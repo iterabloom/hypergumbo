@@ -277,6 +277,60 @@ def test_a_destination_matched_by_a_rename_is_still_a_repoint(tmp_path: Path, et
     assert row["repointed_retyped"] == ("0" if etype == "calls" else "1")
 
 
+T_F = nid("T.f", path="T.swift", span="30-32")
+T_F_NEW_NAME = nid("T.new X.f", path="T.swift", span="30-32")  # the same place and kind, another name
+T_F_WIDER = nid("T.f", path="T.swift", span="30-33")  # an overlap match only
+U_G = nid("U.g", path="U.swift", span="5-9")
+
+
+def test_a_destination_renamed_in_place_is_kept_counted_and_listed_apart(tmp_path: Path) -> None:
+    """Review 3 M1 (scala_cats' 98): the same path, span and kind under another name is
+    one declaration. It compares as kept, is counted and listed apart, and is in no
+    sample and no packet."""
+    pk, keys = tmp_path / "pk", tmp_path / "keys"
+    row = _compare(tmp_path, [edge(S, T_F, 10)], [edge(S, T_F_NEW_NAME, 10)],
+                   NODES + [T_F], NODES + [T_F_NEW_NAME], packet=pk, key_dir=keys)
+    assert (row["gained"], row["lost"], row["repointed"], row["repointed_renamed"]) == ("0", "0", "0", "0")
+    assert row["dst_renamed_in_place"] == "1"
+    out = tmp_path / "new" / "compare_base" / "t"
+    assert [json.loads(x) for x in (out / "dst_renamed_in_place.jsonl").read_text().splitlines()] == [
+        [S, 10, T_F, T_F_NEW_NAME]]
+    assert (out / "samples.txt").read_text() == ""
+    assert (pk / "packet_arms.jsonl").read_text() == ""
+    assert (row["pairs_before"], row["pairs_after"]) == ("1", "1")
+
+
+def test_a_place_held_twice_is_not_a_rename_in_place(tmp_path: Path) -> None:
+    """Exactly one node at that place and kind in each arm, or it stays a re-point."""
+    twin = nid("T.g", path="T.swift", span="30-32")
+    row = _compare(tmp_path, [edge(S, T_F, 10)], [edge(S, T_F_NEW_NAME, 10)],
+                   NODES + [T_F], NODES + [T_F_NEW_NAME, twin])
+    assert (row["repointed"], row["dst_renamed_in_place"]) == ("1", "0")
+
+
+def test_an_overlap_rename_at_a_site_with_another_change_is_annotated_on_both_units(
+        tmp_path: Path) -> None:
+    """Review 3 M1 (`b1_renamed_dst_plus_extra`): T.f 30-32 -> T.f 30-33 plus a new U.g at
+    the same line read gained 2, lost 1 with nothing beside them. The counts stand; both
+    ends of the rename carry the annotation, in the row and in the lists."""
+    row = _compare(tmp_path, [edge(S, T_F, 10)], [edge(S, T_F_WIDER, 10), edge(S, U_G, 10)],
+                   NODES + [T_F], NODES + [T_F_WIDER, U_G])
+    assert (row["gained"], row["lost"], row["repointed"]) == ("2", "1", "0")
+    assert (row["lost_dst_renamed_here"], row["gained_dst_renamed_here"]) == ("1", "1")
+    out = tmp_path / "new" / "compare_base" / "t"
+    lost = [json.loads(x) for x in (out / "lost.jsonl").read_text().splitlines()]
+    gained = [json.loads(x) for x in (out / "gained.jsonl").read_text().splitlines()]
+    assert lost == [[S, 10, T_F, "lost_one_dst", "dst_renamed_here"]]
+    assert sorted(gained) == sorted([[S, 10, T_F_WIDER, "gained_extra_dst", "dst_renamed_here"],
+                                     [S, 10, U_G, "gained_extra_dst"]])
+
+
+def test_an_overlap_rename_alone_is_still_a_flagged_repoint(tmp_path: Path) -> None:
+    row = _compare(tmp_path, [edge(S, T_F, 10)], [edge(S, T_F_WIDER, 10)],
+                   NODES + [T_F], NODES + [T_F_WIDER])
+    assert (row["repointed"], row["repointed_renamed"], row["dst_renamed_in_place"]) == ("1", "1", "0")
+
+
 def test_a_declaration_whose_name_changed_in_place_is_a_rename() -> None:
     """Scala names an anonymous instance's member under the instance: same span, new name."""
     old = nid("Show.contramap", path="S.scala", span="83-83", lang="scala")
@@ -608,6 +662,7 @@ def test_the_list_files_are_the_ones_the_docstring_names(tmp_path: Path) -> None
     _compare(tmp_path, [edge(S, D1, 10)], [edge(S, D2, 10)])
     made = {p.name for p in (tmp_path / "new" / "compare_base" / "t").iterdir()}
     assert made == {"gained.jsonl", "lost.jsonl", "repointed.jsonl", "retyped.jsonl", "samples.txt",
+                    "dst_renamed_in_place.jsonl",
                     "repointed_other_name.txt", "suspect_callers.tsv", "summary.json"}
     doc = ma.__doc__ or ""
     assert all(f"``{name}``" in doc for name in made)
@@ -780,8 +835,8 @@ def test_the_raw_pair_check_refuses_a_site_count_that_drops_an_edge(
     """Review M1: a miscount of the site definition passes both bookkeeping checks."""
     real = ma.resolved_units
 
-    def drops_d2(arm: Any, language: str, rename: Any = None) -> Any:
-        units, types, capped, no_line = real(arm, language, rename)
+    def drops_d2(arm: Any, language: str, rename: Any = None, dst_rename: Any = None) -> Any:
+        units, types, capped, no_line = real(arm, language, rename, dst_rename)
         keep = {u: e for u, e in units.items() if u[2] != D2}
         return keep, {u: types[u] for u in keep}, capped, no_line
 
@@ -807,8 +862,8 @@ def test_a_failed_run_removes_the_trees_it_had_already_staged(
     """Tree a passes and is staged, tree b then fails: nothing of the run stays."""
     real = ma.resolved_units
 
-    def drops_d2(arm: Any, language: str, rename: Any = None) -> Any:
-        units, types, capped, no_line = real(arm, language, rename)
+    def drops_d2(arm: Any, language: str, rename: Any = None, dst_rename: Any = None) -> Any:
+        units, types, capped, no_line = real(arm, language, rename, dst_rename)
         keep = {u: e for u, e in units.items() if u[2] != D2}
         return keep, {u: types[u] for u in keep}, capped, no_line
 
