@@ -227,7 +227,7 @@ MODULE_KEY_NOTIONS: Final[tuple[ModuleKeyNotion, ...]] = (
                     "packages/hypergumbo-lang-mainstream/src/"
                     "hypergumbo_lang_mainstream/swift.py"
                 ),
-                line=4672,
+                line=4793,
                 anchor='module_hint=_external_type or "external",',
                 note=(
                     "WAS the conflation in its purest form, and the single "

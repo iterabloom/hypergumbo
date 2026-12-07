@@ -65,6 +65,12 @@ This analyzer uses tree-sitter to parse Swift files and extract:
   identifier without them keeps them
 - Initialisers (``constructor``, ``Type.init``, with ``meta["arg_labels"]`` and
   ``meta["parameters"]``) and deinitialisers (``method``, ``Type.deinit``)
+- A type's supertypes (``meta["base_classes"]``): its declaration's clause,
+  each name read whole (``Swift.Decodable``), then the conformances each
+  ``extension`` of it writes in any file, where exactly one type the
+  extension can see answers the name it writes (``_swift_extended_type``);
+  joined once Pass 1 has read every file and before Pass 2 reads a call, so
+  the analyzer's own ancestor walk and the linkers see the same supertypes
 - Enum cases and protocol requirements as ``field`` / member symbols (a
   requirement's id hashes ``async``, as a method's does)
 - Stored properties (``field``) and top-level bindings (``variable``)
@@ -843,15 +849,129 @@ def _extract_base_classes_swift(node: "tree_sitter.Node", source: bytes) -> list
     for child in node.children:
         if child.type == "inheritance_specifier":
             user_type = find_child_by_type(child, "user_type")
-            if user_type:
-                segments = [
-                    _swift_name(part, source)
-                    for part in user_type.children if part.type == "type_identifier"
-                ]
-                if segments:
-                    base_classes.append(".".join(segments))
+            name = _swift_user_type_name(user_type, source) if user_type else ""
+            if name:
+                base_classes.append(name)
 
     return base_classes
+
+
+def _swift_user_type_name(user_type: "tree_sitter.Node", source: bytes) -> str:
+    """The name a ``user_type`` writes, every dotted segment kept and its type
+    arguments left out (``Swift.Decodable``, ``Outer.Inner`` for
+    ``Outer<X>.Inner``), or ``""``: a supertype in an inheritance clause and
+    the type an ``extension`` names are read alike."""
+    return ".".join(
+        _swift_name(part, source)
+        for part in user_type.children if part.type == "type_identifier"
+    )
+
+
+class _SwiftExtension(NamedTuple):
+    """An ``extension`` that writes conformances: its file, the type name it
+    writes (:func:`_swift_user_type_name`) and the names in its inheritance
+    clause (:func:`_extract_base_classes_swift`)."""
+
+    path: str
+    name: str
+    conformances: list[str]
+
+
+def _swift_extensions(tree_root: "tree_sitter.Node", source: bytes, path: str) -> list[_SwiftExtension]:
+    """Every ``extension`` of the file at ``path`` that writes a conformance,
+    in source order. A conditional one (``where Element: Decodable``) is
+    listed like any other: which instantiations it holds for is not read."""
+    found: list[_SwiftExtension] = []
+    if b"extension" not in source:
+        return found
+    for node in iter_tree(tree_root):
+        if node.type != "class_declaration":
+            continue
+        kind = node.child_by_field_name("declaration_kind")
+        named = node.child_by_field_name("name")
+        if kind is None or kind.type != "extension" or named is None:
+            continue
+        conformances = _extract_base_classes_swift(node, source)
+        name = _swift_user_type_name(named, source) if named.type == "user_type" else ""
+        if conformances and name:
+            found.append(_SwiftExtension(path, name, conformances))
+    return found
+
+
+def _swift_extended_type(
+    extension: _SwiftExtension,
+    type_decls: dict[str, list[Symbol]],
+    local_types: set[str],
+    typealiases: set[str],
+    module_of: Callable[[str], str],
+    file_imports: dict[str, set[str]],
+    modules: set[str],
+) -> Optional[Symbol]:
+    """The ONE type of the run an ``extension`` extends, or ``None``.
+
+    A type answers the extension's written name when its chain of types
+    (:func:`_swift_type_chain`, no module) is that name, or, the name's first
+    segment being a module of the tree (``extension Alamofire.HTTPHeaders``),
+    the rest of the name in that module; and the extension can see it
+    (:func:`_swift_extension_reaches`, the rule an extension's ``init``
+    follows). A top-level ``extension Result`` is therefore not answered by a
+    nested ``PathMonitor.Result``: Swift resolves the name at file scope. A
+    local type is answered by nothing (no extension reaches into a body).
+    None when no type answers (an extension of a library type, which no
+    symbol of the run carries), when several do (namesakes in two visible
+    modules, a type declared twice under ``#if``), when the name is also a
+    typealias of the run (the type it stands for is not read), or when the
+    one that answers is a protocol, whose extension writes no conformance."""
+    written = extension.name
+    if written.rsplit(".", 1)[-1] in typealiases:
+        return None
+    spellings: set[tuple[Optional[str], str]] = {(None, written)}
+    head, _, rest = written.partition(".")
+    if rest and head in modules:
+        spellings.add((head, rest))
+    answers = [
+        decl for decl in type_decls.get(written.rsplit(".", 1)[-1], ())
+        if decl.id not in local_types
+        and any(
+            _swift_type_chain(decl, module_of) == chain
+            and (module is None or module_of(decl.path) == module)
+            for module, chain in spellings
+        )
+        and _swift_extension_reaches(extension.path, decl.path, module_of, file_imports)
+    ]
+    if len(answers) != 1 or answers[0].kind == "protocol":
+        return None
+    return answers[0]
+
+
+def _swift_state_extension_conformances(
+    extensions: list[_SwiftExtension],
+    type_decls: dict[str, list[Symbol]],
+    local_types: set[str],
+    typealiases: set[str],
+    module_of: Callable[[str], str],
+    file_imports: dict[str, set[str]],
+    modules: set[str],
+) -> None:
+    """Join each extension's conformances to the ``base_classes`` of the one
+    type it extends (:func:`_swift_extended_type`): after the declaration's
+    own entries, in the order the extensions are read, each name once. A
+    conformance is a conformance wherever it is written, so every reader of
+    ``base_classes`` (the inheritance linker, the shared pass's ancestors,
+    the analyzer's own ancestor walk, framework ``base_class:`` rows) sees
+    it. The inheritance edge drawn from such an entry carries the type's
+    declaration line, not the extension's."""
+    for extension in extensions:
+        target = _swift_extended_type(
+            extension, type_decls, local_types, typealiases, module_of, file_imports, modules,
+        )
+        if target is None:
+            continue
+        bases = list((target.meta or {}).get("base_classes") or [])
+        for name in extension.conformances:
+            if name not in bases:
+                bases.append(name)
+        target.meta = {**(target.meta or {}), "base_classes": bases}
 
 
 def _subscript_name(node: "tree_sitter.Node", source: bytes) -> str:
@@ -2137,17 +2257,18 @@ def _swift_owner_matches(init: Symbol, owner: str, module_of: Callable[[str], st
 
 
 def _swift_extension_reaches(
-    init: Symbol, path: str, module_of: Callable[[str], str],
+    extension_path: str, path: str, module_of: Callable[[str], str],
     file_imports: dict[str, set[str]],
 ) -> bool:
-    """Whether an ``init`` declared in an EXTENSION is seen from the file at
+    """Whether an EXTENSION written in the file at ``extension_path`` (an
+    ``init`` it declares, a conformance it writes) is seen from the file at
     ``path`` (the type's own declaration, or, for a library type, the call):
     the extension is in that file's module, or the extension's file imports
     that module, or that file imports the extension's. An extension elsewhere
     names some other type of that name, or one that file cannot see."""
-    module, own = module_of(path), module_of(init.path)
+    module, own = module_of(path), module_of(extension_path)
     return (
-        own == module or module in file_imports.get(init.path, ())
+        own == module or module in file_imports.get(extension_path, ())
         or own in file_imports.get(path, ())
     )
 
@@ -4231,7 +4352,7 @@ def _extract_edges_from_file(
             if declared_in is not None and (built is None or declared_in.id != built.id):
                 continue
             if declared_in is None and not _swift_extension_reaches(
-                init, built.path if built is not None else _caller_path,
+                init.path, built.path if built is not None else _caller_path,
                 module_of, file_imports,
             ):
                 continue
@@ -5462,6 +5583,13 @@ class SwiftAnalyzer(TreeSitterAnalyzer):
         self._modules: _SwiftModules | None = None
         self._import_scopes: dict[str, ImportScope] = {}
         self._file_imports: dict[str, set[str]] = {}
+        #: Every ``extension`` of the run that writes a conformance, read in
+        #: Pass 1 (:func:`_swift_extensions`). Pass 2's first file joins them
+        #: to the types they extend (:func:`_swift_state_extension_conformances`)
+        #: and empties the list, BEFORE any call is read: the analyzer's own
+        #: ancestor walk reads ``base_classes`` from Pass 2's first call on,
+        #: so in-file and cross-file answers see the same supertypes.
+        self._extensions: list[_SwiftExtension] = []
 
     def analyze(self, repo_root: Path, max_files: Optional[int] = None) -> AnalysisResult:
         """The base two-pass analysis, with each file's module found by
@@ -5477,6 +5605,7 @@ class SwiftAnalyzer(TreeSitterAnalyzer):
             self._modules = None
             self._import_scopes = {}
             self._file_imports = {}
+            self._extensions = []
         return result
 
     def _module(self, rel_path: str) -> str:
@@ -5494,6 +5623,7 @@ class SwiftAnalyzer(TreeSitterAnalyzer):
         self._file_imports[rel_path] = {
             path for path, kind in _swift_imports(tree, source) if kind is None
         }
+        self._extensions.extend(_swift_extensions(tree.root_node, source, rel_path))
         for sym in analysis.symbols:
             node = analysis.node_for_symbol.get(sym.id)
             if node is None:  # pragma: no cover - every symbol the extractor emits has its node
@@ -5539,8 +5669,15 @@ class SwiftAnalyzer(TreeSitterAnalyzer):
         """Extract call and import edges from a Swift file, and its import
         table (:func:`_swift_import_scope`) for the linkers."""
         modules = self._modules.module_of if self._modules is not None else {}
+        named_modules = {m for m in modules.values() if m}
+        extensions, self._extensions = self._extensions, []
+        if extensions:
+            _swift_state_extension_conformances(
+                extensions, self._type_decls, self._local_types, self._typealiases,
+                self._module, self._file_imports, named_modules,
+            )
         self._import_scopes[rel_path] = _swift_import_scope(
-            tree, source, self._module(rel_path), {m for m in modules.values() if m},
+            tree, source, self._module(rel_path), named_modules,
         )
         return _extract_edges_from_file(
             tree, source, rel_path,

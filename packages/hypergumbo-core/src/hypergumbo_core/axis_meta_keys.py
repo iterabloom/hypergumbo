@@ -1182,9 +1182,18 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
     # Symbol.meta — declaration-shape annotations.
     # ------------------------------------------------------------------
     MetaKeySpec("base_classes", AXIS_SYMBOL_META,
-                "Base-class names on class / interface Symbols; the "
-                "class of a Haskell ``instance`` Symbol. framework_patterns "
-                "reads it (Django Model, SQLAlchemy Base, Yesod, etc.)."),
+                "Supertype names on class / interface Symbols, as the "
+                "analyzer reads them (swift: every dotted segment kept, "
+                "``Swift.Decodable``, type arguments left out): the "
+                "declaration's own clause first, in order, then the "
+                "conformances written on every extension of the type in any "
+                "file (swift) and the bases and protocols of the class's "
+                "other parts in its file (objc); the class of a Haskell "
+                "``instance`` Symbol. A swift extension's conformance is "
+                "listed only when exactly one type the extension can see "
+                "answers its name, and a conditional one (``where Element: "
+                "Decodable``) is listed like any other. The inheritance "
+                "linker and framework_patterns' ``base_class:`` rows read it."),
     MetaKeySpec("anonymous", AXIS_SYMBOL_META,
                 "The source gives this type no name; ``name`` is the "
                 "analyzer's label. True on the type Symbol of an anonymous "
