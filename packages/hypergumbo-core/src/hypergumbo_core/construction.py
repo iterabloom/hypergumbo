@@ -130,20 +130,39 @@ RUNS_WITH_TYPE_VALUES: frozenset[str] = frozenset({
 #: linker, where it binds the construction to its type. Such a construction
 #: reaches the chosen constructor alone; one that selects none (no companion
 #: edge) reaches every constructor of the class. A language joins only with
-#: its row of ``_COUNTS_AN_UNDECLARED_INITIALIZER_TAKES``.
+#: its row of ``_UNDECLARED_INITIALIZER_ROWS``.
 _CHOSEN_INITIALIZER_LANGUAGES: frozenset[str] = frozenset({"cpp"})
 
 
-#: Argument counts an initializer with NO declaration takes, per language
-#: (:func:`undeclared_initializer_competes`). C++ gives nearly every class a
-#: copy and a move constructor, each of one argument, so a construction
-#: passing one argument may be a copy (``features(features)`` in a
-#: member-initializer list) and its count does not say that a declared
-#: one-parameter constructor runs. Measured on binaryen ``src``: of 14
-#: one-argument constructions read where one declared constructor took the
-#: count, 3 were copies.
-_COUNTS_AN_UNDECLARED_INITIALIZER_TAKES: dict[str, frozenset[int]] = {
-    "cpp": frozenset({1}),
+#: What a call states, as the inherited-calls pass holds it: the stub's own
+#: ``meta`` (``argument_count``; ``arguments`` when the analyzer stated them,
+#: read through ``arguments.stated``), or ``None``.
+_Stated = Optional[Mapping[str, Any]]
+
+#: A language's row: whether an initializer the source does not declare
+#: could run for a construction of ``constructed``, given the initializers
+#: found for it and what the call states.
+_UndeclaredInitializerRow = Callable[["Symbol", Sequence["Symbol"], _Stated], bool]
+
+
+def _cpp_copy_or_move_may_run(
+    constructed: "Symbol", initializers: Sequence["Symbol"], stated: _Stated,
+) -> bool:
+    """C++'s row. C++ gives nearly every class a copy and a move constructor,
+    each of one argument, so a construction passing one argument may be a
+    copy (``features(features)`` in a member-initializer list) and its count
+    does not say that a declared one-parameter constructor runs; a count the
+    call does not state may be one. Measured on binaryen ``src``: of 14
+    one-argument constructions read where one declared constructor took the
+    count, 3 were copies. The type and its initializers are not read."""
+    count = (stated or {}).get("argument_count")
+    return count is None or count == 1
+
+
+#: The row of each language that draws the chosen-initializer edge
+#: (:func:`undeclared_initializer_competes`).
+_UNDECLARED_INITIALIZER_ROWS: dict[str, _UndeclaredInitializerRow] = {
+    "cpp": _cpp_copy_or_move_may_run,
 }
 
 
@@ -155,33 +174,35 @@ def chooses_initializer(language: str) -> bool:
     return language in _CHOSEN_INITIALIZER_LANGUAGES
 
 
-def undeclared_initializer_competes(language: str, argument_count: Optional[int]) -> bool:
-    """Whether an initializer the source does NOT declare could take a
-    construction of a type of ``language`` passing ``argument_count``
-    arguments. Then no declared initializer is known to be the one that runs,
-    and none is chosen, whatever the declared ones say.
+def undeclared_initializer_competes(
+    constructed: "Symbol", initializers: Sequence["Symbol"], stated: _Stated,
+) -> bool:
+    """Whether an initializer the source does NOT declare could run for a
+    construction of the type ``constructed``, whose declared initializers
+    are ``initializers``, by a call stating ``stated``. Then no declared
+    initializer is known to be the one that runs, and none is chosen,
+    whatever the declared ones say.
 
-    Per language (``_COUNTS_AN_UNDECLARED_INITIALIZER_TAKES``): C++'s implicit
-    copy and move constructors take one argument, so a count of one competes,
-    and so does a count the call does not state (it may be one). A language
-    with no row knows of no undeclared initializer, and none competes."""
-    takes = _COUNTS_AN_UNDECLARED_INITIALIZER_TAKES.get(language)
-    if takes is None:
-        return False
-    return argument_count is None or argument_count in takes
+    The constructed type's language picks the row
+    (``_UNDECLARED_INITIALIZER_ROWS``), a function of the type, its
+    initializers and the call's facts (C++: :func:`_cpp_copy_or_move_may_run`).
+    A language with no row knows of no undeclared initializer, and none
+    competes."""
+    row = _UNDECLARED_INITIALIZER_ROWS.get(constructed.language or "")
+    return row is not None and row(constructed, initializers, stated)
 
 
 def chosen_initializer(
+    constructed: "Symbol",
     initializers: Sequence["Symbol"],
-    argument_count: Optional[int],
+    stated: _Stated,
     *,
-    language: str,
     screen: Optional[Callable[[list["Symbol"]], list["Symbol"]]] = None,
     prefer: Optional[Callable[[list["Symbol"], Optional[int]], list["Symbol"]]] = None,
     after: Optional[Callable[[list["Symbol"]], list["Symbol"]]] = None,
 ) -> Optional["Symbol"]:
-    """The ONE declared initializer of a constructed type that a construction
-    passing ``argument_count`` arguments selects, or ``None``.
+    """The ONE declared initializer of the type ``constructed`` that a
+    construction stating ``stated`` selects, or ``None``.
 
     ``initializers`` are the type's own, as the caller finds them (the
     inherited-calls pass: the ones the method index puts under it by its own
@@ -194,24 +215,26 @@ def chosen_initializer(
        pass's ``overload_arity.screened``: labels, static or instance,
        access). It runs BEFORE the count, so a lone initializer taking the
        count with the wrong labels is not chosen;
-    3. the count: ``prefer`` where the language ranks the ones that take it
-       and the facts show the preferred one can (``best_by_arity_shown``),
-       else every one that can take it (``overload_arity.narrow_by_arity``;
-       one of unknown arity can take any count), with no preference;
+    3. the count (``stated["argument_count"]``): ``prefer`` where the
+       language ranks the ones that take it and the facts show the preferred
+       one can (``best_by_arity_shown``), else every one that can take it
+       (``overload_arity.narrow_by_arity``; one of unknown arity can take any
+       count), with no preference;
     4. ``after``, over the ones still several: the stated types
        (``overload_arity.best_by_arguments``).
 
     Exactly one left is the choice; none or several choose nothing (a tie
     stays a tie), and the construction then reaches every initializer of its
     type (:func:`initializer_hops`)."""
-    if undeclared_initializer_competes(language, argument_count):
+    if undeclared_initializer_competes(constructed, initializers, stated):
         return None
+    count = (stated or {}).get("argument_count")
     candidates = list(initializers)
     if screen is not None:
         candidates = screen(candidates)
     candidates = (
-        prefer(candidates, argument_count) if prefer is not None
-        else narrow_by_arity(candidates, argument_count)
+        prefer(candidates, count) if prefer is not None
+        else narrow_by_arity(candidates, count)
     )
     if len(candidates) > 1 and after is not None:
         candidates = after(candidates)

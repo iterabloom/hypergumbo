@@ -108,10 +108,10 @@ def test_one_argument_never_chooses_in_cpp() -> None:
     """``features(features)`` copies: the implicit copy constructor takes one
     argument and has no declaration, so the one declared constructor of one
     parameter is not known to be what runs."""
-    assert not undeclared_initializer_competes("cpp", 0)
-    assert not undeclared_initializer_competes("cpp", 2)
-    assert undeclared_initializer_competes("cpp", 1)
-    assert undeclared_initializer_competes("cpp", None)
+    assert not undeclared_initializer_competes(A, [], {"argument_count": 0})
+    assert not undeclared_initializer_competes(A, [], {"argument_count": 2})
+    assert undeclared_initializer_competes(A, [], {"argument_count": 1})
+    assert undeclared_initializer_competes(A, [], {})
     edges = _link([A, NO_ARGUMENTS, NAMED, CALLER], [_construction(CALLER, 21, 1)])
     assert _targets(edges) == [(A.id, 21)]
 
