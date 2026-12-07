@@ -1,0 +1,40 @@
+Original commit body from b736b365a789372b317ad6bff8a1766839264f80:
+
+## What this does
+
+A pre-PR run (`scripts/prepr`) now announces itself, and a test or analysis run started meanwhile in ANOTHER worktree of the repository waits for it instead of running beside it. Until now the run refused to start unless every other worktree had been quiet for ten minutes, so an orchestrating agent had to message its worker agents to stop testing, keep a signal file, and run a hand-made waiter; and nothing saw a worker run that started AFTER the pre-PR run began.
+
+- **The gate:** two lock files in the git common directory (`hypergumbo-test-gate/gate`, `runs`). The pre-PR run holds `gate` for its life; a guarded run passes a turnstile (`gate` shared, then `runs` shared, then releases `gate`) and holds `runs` for its life. One lock would starve the pre-PR run: flock has no writer preference (measured).
+- **What waits, in every checkout but the pre-PR run's own:** `smart-test` (explicit targeted runs included), `typed-self-map`, `check-package-coverage`, `measure-arms survey` (before each tree). A graph rebuild gives way. The run records showed why the scope is this wide: the 10 GB step killed on an earlier pull request had a graph rebuild and a survey beside it, not a test run.
+- **A waiting run says so in one line at once** (who has the machine, since when, at which step, when it gives up, and what to do: run it in the background, keep writing code, kill nothing, no direct pytest), and gives up after 3 hours with exit 75.
+- **The pre-PR run's start:** it waits up to 20 minutes for the runs already going, then refuses and names them. The ten-minute quiet window is gone. A second pre-PR run of the repository is refused at once.
+- **Three cases pass without waiting, each read from the kernel or from what the run does, never from a variable:** a run that starts no pytest (`smart-test --manifest` with no test file); a run whose checkout is the pre-PR run's (its own steps: the lock's holder is found by the open descriptor's path and its `fdinfo` lock line, and its working directory compared with the run's root); a run started inside a run that already holds its place. `CI`, `SMART_TEST_ACTIVE`, target mode and every `GIT_*` variable were tried as doors: each waits.
+- A pre-PR run killed with SIGKILL frees the gate at once (its steps do not inherit the descriptor) and its running step ends (parent-death signal; a Python fallback where `setpriv` is absent).
+
+## Governance files
+
+`AGENTS.md` (one sentence: what the pre-PR run refuses on) and the multi-package playbook's worker rule (a test run started during the orchestrator's pre-PR run waits: run tests in the background and keep writing code). The owner approved these edits.
+
+## How it was checked
+
+- Designed against an adversarial review of the first sketch, which ran seven lock experiments and found a timed deadlock, a variable that opened the gate to anyone, and a lock that outlived its owner in a detached helper; none of the three is in what was built.
+- An independent code review of the build re-ran those failure sequences on the real scripts in scratch repositories and found variables and a flag that opened the gate; a second round removed every exemption by variable. A narrow re-check then tried 14 ways in from another worktree: each waits.
+- Tests: one scratch repository with a linked worktree per close condition, each red under its mutation; no test touches the real repository's gate. The gate tests also pass with no `setpriv` on PATH.
+- **The pre-PR run of this branch was itself the first real run of the new scripts** (the gate held by the real pre-PR script, its own steps passing by checkout): typed self-map passed, 6,753 tests in the self-selected run, every package alone at 100% coverage, the tests no package owns (3,477), claims coverage and the I/O allowlist.
+
+## Not covered (stated in `scripts/prepr --help`)
+
+Runs in the pre-PR run's own checkout; another clone; `hypergumbo run` and any analysis by hand; pytest started directly; a worktree whose scripts predate this change (seen only when live at the start: it gets no message); removing the gate's files or taking their locks by hand (deliberate acts); `check-package-coverage`'s default parallel mode under the parent-death signal.
+
+## Not verified
+
+- A file system where the lock table and `stat` disagree (overlayfs, btrfs): the holder lookup no longer compares device numbers, and a stand-in test pins that, but no real overlayfs was available. This pull request's CI is the first run on one.
+- Whether the CI image has `setpriv`, and what running as root changes (one test can at worst miss its mutant there).
+- A real use by a worker agent testing in a worktree during a pre-PR run: the item's last close condition, open until it happens.
+- What an agent harness's 600-second cut does to a waiting run (a kill of the shell or of its whole group was tried and leaves the worktree free).
+
+## Not built
+
+Targeted runs capped at one worker instead of waiting (unmeasured); a switch for the final checks without the typed self-map (it is the route-around an earlier review rejected); reuse of a typed self-map pass for an identical tree.
+
+Addresses WI-ruvab-movin-muboj-morah-fudig-guhiv-tadig-bugud
