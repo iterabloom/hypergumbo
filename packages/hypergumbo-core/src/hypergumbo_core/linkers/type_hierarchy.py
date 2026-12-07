@@ -23,10 +23,11 @@ How It Works
    extension of the protocol writes (Swift's `extension P { func f() {..} }`
    for `protocol P { func f() }`; `protocol_defaults` says which pairs),
    whether or not a type conforms, with the same confidence, evidence and
-   rank; `derived_from` names the two ends, since no inheritance edge leads
-   from a protocol to its extension. A call on a value of the protocol binds
-   the requirement (the inherited-calls pass), and this edge reaches the
-   default it may run
+   rank; `derived_from` names the two ends and then the protocol both are
+   placed under (where rule 3 names the inheritance edges), since no
+   inheritance edge leads from a protocol to its extension. A call on a
+   value of the protocol binds the requirement (the inherited-calls pass),
+   and this edge reaches the default it may run
 
 Use Case
 --------
@@ -983,7 +984,7 @@ def _requirement_default_edges(ctx: LinkerContext, run: AnalysisRun) -> list[Edg
                         origin=PASS_ID,
                         origin_run_id=run.execution_id,
                         evidence_type="type_hierarchy",
-                        derived_from=[requirement.id, default.id],
+                        derived_from=[requirement.id, default.id, protocol.id],
                     ))
     return edges
 
