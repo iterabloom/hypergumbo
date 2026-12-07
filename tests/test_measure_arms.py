@@ -24,6 +24,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -83,7 +84,8 @@ def make_arm(d: Path, maps: dict[str, tuple[list[str], list[dict[str, Any]]]], *
              tree_path: str = "/repo", dirty: bool = False, lang: str = "swift",
              trees_sha: str = "t" * 64, gz: bool = True, foreign: list[str] | None = None,
              backend: str | None = None, python: str | None = "3.12.3",
-             grammars: dict[str, str] | None = None) -> Path:
+             grammars: dict[str, str] | None = None,
+             grammar_digests: dict[str, str] | None = None) -> Path:
     d.mkdir(parents=True, exist_ok=True)
     trees = {}
     for tree, (nodes, edges) in maps.items():
@@ -93,6 +95,8 @@ def make_arm(d: Path, maps: dict[str, tuple[list[str], list[dict[str, Any]]]], *
                        "backend": backend or ma.BACKEND, "analyzer_identity": "i" * 16,
                        "foreign_modules": foreign or [], "python_version": python,
                        "grammars": {"tree-sitter-swift": "0.7.1"} if grammars is None else grammars,
+                       "grammar_digests": ({"tree-sitter-swift": "d" * 16} if grammar_digests is None
+                                           else grammar_digests),
                        "trees_sha256": trees_sha, "map": f"{tree}.json.gz"}
     (d / ma.MANIFEST).write_text(json.dumps({
         "flags": flags or list(ma.SURVEY_FLAGS), "backend": ma.BACKEND, "trees": trees,
@@ -722,6 +726,9 @@ def test_mismatched_manifests_are_refused(tmp_path: Path, field: str, value: Any
     ("grammars", {"tree-sitter-swift": "0.7.1", "tree_sitter_kotlin": "1.0"},
      "tree_sitter_kotlin: base None, after 1.0"),
     ("python", None, "do not record the Python version and the grammar versions"),
+    ("grammar_digests", {"tree-sitter-swift": "e" * 16},
+     f"tree-sitter-swift: base {'d' * 16}, after {'e' * 16}"),
+    ("grammar_digests", {}, f"tree-sitter-swift: base {'d' * 16}, after None"),
 ])
 def test_arms_of_another_python_or_grammar_are_refused(tmp_path: Path, field: str, value: Any,
                                                         says: str) -> None:
@@ -1511,10 +1518,52 @@ def test_covered_says_why_a_commit_is_not_covered(repo: Path, tmp_path: Path, ro
     assert ("rows are for commits not in this range" in out) == (rows_for == "rebased")
 
 
-@pytest.mark.parametrize("rel", ["packages/p/pyproject.toml", 'packages/p/src/p/we"ird.py'])
-def test_covered_needs_rows_for_a_pin_and_for_a_quoted_path(repo: Path, tmp_path: Path, rel: str) -> None:
-    """Review 2 M6 (a grammar pin in pyproject.toml rode along) and L7 (a path holding a
-    double quote was still quoted by diff-tree, and failed the match)."""
+@pytest.mark.parametrize("rel", ["packages/p/pyproject.toml", "packages/p/requirements-grammars.txt"])
+def test_covered_puts_a_dependency_pin_in_its_own_class_rows_or_not(
+        repo: Path, tmp_path: Path, rel: str, capsys: pytest.CaptureFixture[str]) -> None:
+    """Review 3 M2: both arms run in one environment, so a row cannot have seen a pin;
+    with rows, covered counted the pin commit as measured."""
+    trees, sha, b0 = _cov_setup(repo, tmp_path)
+    c1 = _commit(repo, rel, "tree-sitter-swift==0.7.5\n")
+    arm = tmp_path / "arm"
+    arm.mkdir()
+    ma.append_rows(arm / ma.MEASURED, [_row(c1, "t", sha, base=b0)])
+    capsys.readouterr()
+    assert ma.run_covered(f"{b0}..{c1}", [arm], trees, repo=repo) == 1
+    out = capsys.readouterr().out
+    assert f"first not covered: {c1}" in out
+    assert f"  dependency change: needs other evidence ({rel})" in out
+    assert "  t: " not in out  # never "needs rows"
+    assert "covered: all" not in out
+
+
+def test_covered_names_a_commit_of_source_and_pin_in_both_classes(
+        repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    trees, sha, b0 = _cov_setup(repo, tmp_path)
+    (repo / "packages" / "p" / "src").mkdir(parents=True, exist_ok=True)
+    (repo / "packages" / "p" / "src" / "m.py").write_text("1\n")
+    (repo / "packages" / "p" / "pyproject.toml").write_text("[project]\n")
+    _git(repo, "add", "packages")
+    _git(repo, "commit", "-q", "-m", "source and pin")
+    c1 = _git(repo, "rev-parse", "HEAD")
+    arm = tmp_path / "arm"
+    arm.mkdir()
+    capsys.readouterr()
+    assert ma.run_covered(f"{b0}..{c1}", [arm], trees, repo=repo) == 1
+    out = capsys.readouterr().out
+    assert "dependency change: needs other evidence (packages/p/pyproject.toml)" in out
+    assert f"first unmeasured: {c1}" in out and "  t: no row\n" in out
+    ma.append_rows(arm / ma.MEASURED, [_row(c1, "t", sha, base=b0)])
+    capsys.readouterr()
+    assert ma.run_covered(f"{b0}..{c1}", [arm], trees, repo=repo) == 1  # rows are not enough
+    out = capsys.readouterr().out
+    assert f"first not covered: {c1}" in out and "needs other evidence" in out and "  t: " not in out
+
+
+@pytest.mark.parametrize("rel", ['packages/p/src/p/we"ird.py'])
+def test_covered_needs_rows_for_a_quoted_path(repo: Path, tmp_path: Path, rel: str) -> None:
+    """Review 2 L7: a path holding a double quote was still quoted by diff-tree, and
+    failed the match."""
     trees, sha, b0 = _cov_setup(repo, tmp_path)
     c1 = _commit(repo, rel, "x\n")
     arm = tmp_path / "arm"
@@ -1543,7 +1592,7 @@ def test_covered_names_its_repository(repo: Path, tmp_path: Path,
 
 @pytest.mark.parametrize("path,measured", [
     ("packages/hypergumbo-core/src/hypergumbo_core/ir.py", True),
-    ("packages/hypergumbo-lang-mainstream/pyproject.toml", True),   # a grammar pin (review 2 M6)
+    ("packages/hypergumbo-lang-mainstream/pyproject.toml", False),  # a pin: its own class
     ("pyproject.toml", False),
     ("packages/hypergumbo-core/tests/test_ir.py", False),
     ("packages/x/src/x/tests/helper.py", False),
@@ -1554,6 +1603,16 @@ def test_covered_names_its_repository(repo: Path, tmp_path: Path,
 ])
 def test_which_files_need_rows(path: str, measured: bool) -> None:
     assert ma.is_measured_source(path) is measured
+
+
+@pytest.mark.parametrize("path,pin", [
+    ("packages/hypergumbo-lang-mainstream/pyproject.toml", True),
+    ("packages/x/requirements.txt", True), ("packages/x/requirements-dev.txt", True),
+    ("pyproject.toml", False), ("requirements.txt", False),
+    ("packages/x/src/x/requirements.txt", True), ("packages/x/src/x/mod.py", False),
+])
+def test_which_files_are_dependency_pins(path: str, pin: bool) -> None:
+    assert ma.is_dependency_pin(path) is pin
 
 
 # ----------------------------------------------------------------- survey ---
@@ -1764,6 +1823,8 @@ def test_survey_writes_the_manifest_and_skips_a_done_tree(
     assert isinstance(entry["grammars"], dict)
     assert all(g.lower().replace("_", "-").startswith("tree-sitter") for g in entry["grammars"])
     assert "tree-sitter" in {g.lower().replace("_", "-") for g in entry["grammars"]}  # a core dependency
+    assert entry["grammar_digests"].keys() == entry["grammars"].keys()
+    assert all(re.fullmatch(r"[0-9a-f]{16}", d) for d in entry["grammar_digests"].values())
     assert "survey: not checked: git-ignored compiled files under packages/*/src" in \
         capsys.readouterr().out
     assert ma.run_survey(s["trees"], s["out"], root=s["root"], wait=s["wait"]) == 0
@@ -1787,7 +1848,8 @@ def test_survey_refuses_dirty_source_and_records_allow_dirty(survey_setup: dict[
 @pytest.mark.parametrize("field,value", [("analyzer_identity", "f" * 16), ("tree_commit", "e" * 40),
                                          ("path", "/elsewhere"), ("flags", ["--other"]),
                                          ("commit", "d" * 40), ("python_version", "3.9.0"),
-                                         ("grammars", {"tree-sitter-x": "9"})])
+                                         ("grammars", {"tree-sitter-x": "9"}),
+                                         ("grammar_digests", {"tree-sitter-x": "0" * 16})])
 def test_a_done_tree_is_surveyed_again_when_anything_it_was_made_with_differs(
         survey_setup: dict[str, Any], field: str, value: Any) -> None:
     """Review: deleting any one of the skip's comparisons failed no test."""
@@ -1883,6 +1945,29 @@ def test_main_dispatches_and_turns_a_refusal_into_exit_2(
     assert ma.main(["survey", str(trees), str(tmp_path / "o"), "--allow-dirty",
                     "--min-available-gb", "2", "--mem-wait-minutes", "1"]) == 0
     assert seen == {"allow_dirty": True, "min_gb": 2.0, "mem_wait_s": 60.0}
+
+
+def test_the_probe_digests_a_grammar_rebuilt_under_the_same_version(tmp_path: Path) -> None:
+    """Review 3 M2: the three grammars built from source are always 0.1.0, so a rebuild
+    changed nothing the manifest recorded."""
+    site = tmp_path / "site"
+    pkg, info = site / "tree_sitter_fake", site / "tree_sitter_fake-0.1.0.dist-info"
+    pkg.mkdir(parents=True)
+    info.mkdir()
+    (pkg / "__init__.py").write_text("LANGUAGE = 1\n")
+    (info / "METADATA").write_text("Metadata-Version: 2.1\nName: tree-sitter-fake\nVersion: 0.1.0\n")
+    (info / "RECORD").write_text("tree_sitter_fake/__init__.py,,\ntree_sitter_fake-0.1.0.dist-info/METADATA,,\n")
+
+    def probe() -> tuple[str, str]:
+        env = {"PATH": os.environ.get("PATH", ""), "PYTHONPATH": str(site)}
+        out = subprocess.run([sys.executable, "-c", ma.PROBE, "no.such.group"], env=env,
+                             capture_output=True, text=True, check=True).stdout
+        got = json.loads(out.strip().splitlines()[-1])
+        return got["grammars"]["tree-sitter-fake"], got["grammar_digests"]["tree-sitter-fake"]
+    version, first = probe()
+    assert probe() == (version, first)  # control: the same files, the same digest
+    (pkg / "__init__.py").write_text("LANGUAGE = 2\n")
+    assert probe()[0] == "0.1.0" and probe()[1] != first
 
 
 def test_survey_help_names_what_it_does_not_check(capsys: pytest.CaptureFixture[str]) -> None:

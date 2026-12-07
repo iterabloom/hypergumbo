@@ -52,12 +52,15 @@ Three subcommands (run with the venv's interpreter, which the analysis reuses):
     commit, identity, flags, path and tree state is skipped and said. Not
     seen: a gitignored file under ``packages/*/src`` (a sourceless ``.pyc``,
     a ``.so``); the survey says so on every run and in its help. The probe
-    also records the Python version and the installed version of every
-    ``tree-sitter*`` / ``tree_sitter*`` distribution, and ``compare``
-    refuses two arms whose Python minor version or grammar versions differ,
-    naming them (the analyzer identity folds grammar versions in, but the
-    two arms' identities differ anyway, so it cannot show this); a tree
-    surveyed under another Python or grammar version is surveyed again.
+    also records the Python version and, for every installed
+    ``tree-sitter*`` / ``tree_sitter*`` distribution, its version and a
+    digest of its installed files (``grammar_digests``: the grammars built
+    from source are always version ``0.1.0``, so only the digest shows a
+    rebuild), and ``compare`` refuses two arms whose Python minor version,
+    grammar versions or grammar digests differ, naming them (the analyzer
+    identity folds grammar versions in, but the two arms' identities differ
+    anyway, so it cannot show this); a tree surveyed under another Python,
+    grammar version or grammar digest is surveyed again.
 
 ``compare <base-dir> <new-dir>``
     THE UNIT IS A RESOLVED CALL SITE: ``(caller, call line, destination)``,
@@ -249,10 +252,15 @@ Three subcommands (run with the venv's interpreter, which the analysis reuses):
     Reads the rows of every directory (its ``MEASURED.tsv``) and TSV given,
     merged: ``compare`` writes into each after arm by default, so a range of
     several measured commits needs every after arm named (or one shared
-    ``--out``). Walks the range oldest first. A commit that changes a file
-    under ``packages/*/src`` (not in a ``tests`` directory, not a
-    ``conftest.py``) or a ``pyproject.toml`` under ``packages/`` (a grammar
-    pin changes every map; paths read with ``-z``, never quoted) is measured
+    ``--out``). Walks the range oldest first. A commit that changes a
+    ``pyproject.toml`` or ``requirements*.txt`` under ``packages/`` (a
+    dependency pin: a grammar version, an entry point) is NOT MEASURABLE by
+    this instrument: both arms of a comparison run in one environment, so no
+    row can have seen the pin. Such a commit is never covered and never
+    "needs rows": ``covered`` stops at it and names it in its own class,
+    "dependency change: needs other evidence" (exit 1). A commit that
+    changes a file under ``packages/*/src`` (not in a ``tests`` directory,
+    not a ``conftest.py``; paths read with ``-z``, never quoted) is measured
     when the rows hold, for every tree
     of the trees file, a row that compares THAT commit with THE RANGE'S BASE:
     clean, made with the same trees file (sha256), so a row for a shorter list
@@ -268,7 +276,9 @@ Three subcommands (run with the venv's interpreter, which the analysis reuses):
     ``dirty:after``, ``dirty:both``); another trees file; and, when the
     commit has no row at all, how many rows are for commits outside the
     range (a rebase gives the same patches new ids). The safe path is the
-    printed command; taking an unmeasured commit means typing its sha. Exit 0
+    printed command; taking an unmeasured commit means typing its sha. A
+    commit that changes both source and a pin needs rows AND is named in the
+    dependency class. Exit 0
     when the whole range is covered. Refused (exit 2): a ``...`` range, a
     range whose left end is not an ancestor of its right end (reversed or
     diverged), an empty range, and a range holding a merge commit (named; the
@@ -337,7 +347,7 @@ ANALYZER_GROUP = "hypergumbo.analyzers"
 #: resolves to, every entry point of the group with the file of its module
 #: and of each analyzer module it lists, and the identity hash.
 PROBE = r"""
-import importlib, importlib.metadata, importlib.util, json, pkgutil, sys
+import hashlib, importlib, importlib.metadata, importlib.util, json, pkgutil, sys
 eps = {}
 for ep in importlib.metadata.entry_points(group=sys.argv[1]):
     rec = {"value": ep.value, "modules": {}}
@@ -372,13 +382,24 @@ try:
     identity = compute_analyzer_identity_hash()
 except Exception:
     pass
-grammars = {}
+grammars, digests = {}, {}
 for dist in importlib.metadata.distributions():
     dname = dist.metadata["Name"] or ""
     if dname.lower().replace("_", "-").startswith("tree-sitter"):
         grammars[dname] = dist.version
+        h = hashlib.sha256()
+        for f in sorted(dist.files or (), key=str):
+            if "__pycache__" in f.parts:
+                continue
+            try:
+                body = hashlib.sha256(dist.locate_file(f).read_bytes()).hexdigest()
+            except OSError:
+                body = "-"
+            h.update(f"{f}\0{body}\n".encode())
+        digests[dname] = h.hexdigest()[:16]
 print(json.dumps({"modules": mods, "entry_points": eps, "identity": identity,
-                  "python_version": ".".join(map(str, sys.version_info[:3])), "grammars": grammars}))
+                  "python_version": ".".join(map(str, sys.version_info[:3])), "grammars": grammars,
+                  "grammar_digests": digests}))
 """
 
 JUDGE_BRIEF = """# Judge brief: does this call run this target?
@@ -553,7 +574,7 @@ def verify_interpreter(root: Path, python: str, env: dict[str, str],
     foreign = sorted(f"{n}: {w}" for n, w in modules.items() if n not in shipped)
     return {"identity": probe["identity"], "foreign_modules": foreign,
             "analyzer_entry_points": sorted(installed), "python_version": probe["python_version"],
-            "grammars": probe["grammars"]}
+            "grammars": probe["grammars"], "grammar_digests": probe["grammar_digests"]}
 
 
 def dirty_paths(root: Path) -> list[str]:
@@ -678,7 +699,8 @@ def run_survey(trees_file: Path, out_dir: Path, *, root: Optional[Path] = None,
                 and old["analyzer_identity"] == probe["identity"] and old["flags"] == list(SURVEY_FLAGS)
                 and old["tree_commit"] == tcommit and old["path"] == path
                 and old.get("python_version") == probe["python_version"]
-                and old.get("grammars") == probe["grammars"]):
+                and old.get("grammars") == probe["grammars"]
+                and old.get("grammar_digests") == probe["grammar_digests"]):
             print(f"{tree}: already surveyed at {commit[:12]} with these flags; skipped")
             continue
         wait(tree, min_gb, mem_wait_s)
@@ -708,6 +730,7 @@ def run_survey(trees_file: Path, out_dir: Path, *, root: Optional[Path] = None,
             "analyzer_entry_points": probe["analyzer_entry_points"], "trees_sha256": trees_sha,
             "wall_seconds": wall, "map": gz.name, "python": python,
             "python_version": probe["python_version"], "grammars": probe["grammars"],
+            "grammar_digests": probe["grammar_digests"],
         }
         _write_json(manifest_path, manifest)
         print(f"{tree}: surveyed in {wall} s at {commit[:12]}{' (dirty)' if dirty else ''}")
@@ -1428,9 +1451,10 @@ def _arm_trees(base_dir: Path, new_dir: Path, language: Optional[str], no_manife
         if n.get("tree_commit") is None:
             raise Refusal(f"{tree}: no tree commit or content digest in the manifests (surveyed "
                           "before trees were digested): re-survey, or compare with --no-manifest")
-        if any(a.get(k) is None for a in (b, n) for k in ("python_version", "grammars")):
+        if any(a.get(k) is None for a in (b, n) for k in ("python_version", "grammars", "grammar_digests")):
             raise Refusal(f"{tree}: the manifests do not record the Python version and the grammar "
-                          "versions (surveyed before they were): re-survey, or --no-manifest")
+                          "versions and digests (surveyed before they were): re-survey, or "
+                          "--no-manifest")
         minor = [".".join(str(a["python_version"]).split(".")[:2]) for a in (b, n)]
         if minor[0] != minor[1]:
             raise Refusal(f"{tree}: the arms ran under Python {minor[0]} (base) and {minor[1]} (after)")
@@ -1439,6 +1463,13 @@ def _arm_trees(base_dir: Path, new_dir: Path, language: Optional[str], no_manife
                             for g in b["grammars"].keys() | n["grammars"].keys()
                             if b["grammars"].get(g) != n["grammars"].get(g))
             raise Refusal(f"{tree}: the arms ran with other grammar versions:\n  " + "\n  ".join(differ))
+        if b["grammar_digests"] != n["grammar_digests"]:
+            bd, nd = b["grammar_digests"], n["grammar_digests"]
+            differ = sorted(f"{g}: base {bd.get(g)}, after {nd.get(g)}" for g in bd.keys() | nd.keys()
+                            if bd.get(g) != nd.get(g))
+            raise Refusal(f"{tree}: the arms ran with grammars whose installed files differ under the "
+                          "same version (a grammar rebuilt from source keeps its version):\n  "
+                          + "\n  ".join(differ))
         if n.get("foreign_modules"):
             print(f"{tree}: both arms ran with modules no checkout ships: "
                   + "; ".join(n["foreign_modules"]))
@@ -1875,14 +1906,19 @@ def _print_table(rows: list[dict[str, Any]]) -> None:
 
 # --------------------------------------------------------------- covered ---
 
+def is_dependency_pin(path: str) -> bool:
+    """A ``pyproject.toml`` or ``requirements*.txt`` under ``packages/``: a
+    dependency pin (a grammar version, an entry point). Both arms of a
+    comparison run in one environment, so no row can have seen the change."""
+    name = path.rsplit("/", 1)[-1]
+    return path.startswith("packages/") and (
+        name == "pyproject.toml" or (name.startswith("requirements") and name.endswith(".txt")))
+
+
 def is_measured_source(path: str) -> bool:
     """A file under ``packages/*/src`` that is not in a ``tests`` directory and
-    not a ``conftest.py``, or a ``pyproject.toml`` under ``packages/`` (a
-    grammar pin or an entry point changes every map): a change there needs
-    its rows. A production module named ``test_*`` (``test_masking.py``) is
-    measured like any other."""
-    if path.startswith("packages/") and path.endswith("/pyproject.toml"):
-        return True
+    not a ``conftest.py``: a change there needs its rows. A production module
+    named ``test_*`` (``test_masking.py``) is measured like any other."""
     if not re.match(r"packages/[^/]+/src/", path):
         return False
     return "/tests/" not in path and path.rsplit("/", 1)[-1] != "conftest.py"
@@ -1984,16 +2020,21 @@ def run_covered(span: str, sources: list[Path], trees_file: Optional[Path] = Non
             measured[row["commit"]].add(row["tree"])
     prefix: list[str] = []
     for i, commit in enumerate(commits):
-        if any(is_measured_source(f) for f in changed_paths(repo, commit)) and not (
-                trees <= measured.get(commit, set())):
-            missing = sorted(trees - measured.get(commit, set()))
+        paths = changed_paths(repo, commit)
+        pins = [f for f in paths if is_dependency_pin(f)]
+        missing = (sorted(trees - measured.get(commit, set()))
+                   if any(is_measured_source(f) for f in paths) else [])
+        if missing or pins:
             print(f"measured prefix: {len(prefix)} of {len(commits)} commits (against {base[:12]})")
             print(("git cherry-pick " + " ".join(prefix)) if prefix else "nothing to cherry-pick")
-            print(f"first unmeasured: {_subject(repo, commit)}")
+            print(f"{'first unmeasured' if missing else 'first not covered'}: {_subject(repo, commit)}")
+            if pins:
+                print("  dependency change: needs other evidence (" + ", ".join(pins) + "): both arms "
+                      "of a comparison run in one environment, so no row can have seen it")
             for t in missing:
                 print(f"  {t}: {why_not(commit, t, all_rows, base, sha)}")
             elsewhere = sum(1 for r in all_rows if r.get("commit") not in {base, *commits, "-", ""})
-            if not any(r.get("commit") == commit for r in all_rows) and elsewhere:
+            if missing and not any(r.get("commit") == commit for r in all_rows) and elsewhere:
                 print(f"  {elsewhere} rows are for commits not in this range: a rebase gives the same "
                       "patches new ids, and rows made before it do not count after it "
                       "(re-measure the rebased commits)")
