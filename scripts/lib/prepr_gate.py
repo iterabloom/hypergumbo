@@ -21,7 +21,7 @@ UNLIKE THE SHELL SIDE, NO HOLDER CHECK: a survey waits for ANY pre-PR run of the
 repository, its own checkout's included, and a rebuild gives way to any. A pre-PR run
 never starts either itself, so nothing of its own is held back. The state file (pid,
 checkout, step) is shown only when its pid holds the gate, read from the kernel
-(``/proc/<pid>/fdinfo`` lock lines), as the shell side does.
+(:func:`holds`: the descriptor's link and its ``fdinfo`` lock line), as the shell side does.
 
 THE WAIT polls (``LOCK_SH | LOCK_NB`` every two seconds): Python's ``flock`` has no timeout,
 and flock has no writer preference anyway, so queueing in the kernel would buy nothing.
@@ -77,20 +77,25 @@ def span(seconds_: float) -> str:
     return f"{whole // 60} min" if whole >= 60 else f"{whole} s"
 
 
-def _lock_id(path: Path) -> str:
-    """The file's id as /proc/locks prints it: major:minor in hex, the inode."""
-    st = os.stat(path)
-    return f"{os.major(st.st_dev):02x}:{os.minor(st.st_dev):02x}:{st.st_ino}"
-
-
-def _holds_write(pid: str, lock_id: str) -> bool:
-    """Whether process ``pid`` holds the exclusive flock ``lock_id`` (an fdinfo lock line)."""
-    pattern = re.compile(rf"^lock:.*FLOCK +ADVISORY +WRITE \d+ {re.escape(lock_id)} ", re.M)
+def holds(pid: object, path: Path, kinds: tuple[str, ...] = ("WRITE",)) -> bool:
+    """Whether process ``pid`` holds a flock of one of ``kinds`` on ``path``: one of its
+    descriptors IS the file (``/proc/<pid>/fd/<n>`` reads its canonical path) and that
+    descriptor's ``fdinfo`` has a ``lock:`` line of that kind. Never by the device and inode
+    ``/proc/locks`` prints: on overlayfs and btrfs they are not the numbers ``stat`` gives.
+    A process that cannot be read holds nothing here (the caller then waits)."""
+    pattern = re.compile(rf"^lock:.*FLOCK +ADVISORY +({'|'.join(kinds)}) ", re.M)
     try:
-        fdinfo = Path(f"/proc/{pid}/fdinfo")
-        return any(pattern.search(f.read_text()) for f in fdinfo.iterdir())
+        want = os.path.realpath(path, strict=True)
+        for fd in os.listdir(f"/proc/{pid}/fd"):
+            try:
+                if (os.readlink(f"/proc/{pid}/fd/{fd}") == want
+                        and pattern.search(Path(f"/proc/{pid}/fdinfo/{fd}").read_text())):
+                    return True
+            except OSError:  # closed between the listing and the read
+                continue
     except OSError:
-        return False
+        pass
+    return False
 
 
 def describe(directory: Path) -> str:
@@ -98,7 +103,7 @@ def describe(directory: Path) -> str:
     try:
         state = dict(line.split("=", 1) for line in
                      (directory / "state").read_text().splitlines() if "=" in line)
-        if _holds_write(state["pid"], _lock_id(directory / "gate")):
+        if holds(state["pid"], directory / "gate"):
             return (f"the pre-PR run of {state['checkout']} (pid {state['pid']}, at "
                     f"\"{state['step']}\")")
     except (OSError, KeyError, ValueError):

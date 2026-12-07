@@ -154,6 +154,16 @@ def test_the_state_is_shown_only_when_its_pid_holds_the_gate(
         "a state file naming a process that does not hold the gate is not believed")
 
 
+def test_the_holder_is_found_where_stat_and_the_lock_table_disagree_on_the_device(
+        tmp_path: Path, holder: subprocess.Popen[bytes], monkeypatch: pytest.MonkeyPatch) -> None:
+    """On overlayfs (CI's containers) and btrfs the device /proc/locks prints is not the one
+    stat gives: a holder matched by those numbers is never found there."""
+    monkeypatch.setattr(os, "major", lambda dev: 0xABC)
+    monkeypatch.setattr(os, "minor", lambda dev: 0xDE)
+    assert prepr_gate.pre_pr_run(tmp_path / "repo") == (
+        f'the pre-PR run of {tmp_path / "repo"} (pid {holder.pid}, at "final checks")')
+
+
 @pytest.mark.parametrize("value", ["0", "-1", "2.5", "soon"])
 def test_a_bound_is_a_positive_whole_number_of_seconds(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str) -> None:

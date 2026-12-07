@@ -396,15 +396,33 @@ def test_a_second_pre_pr_run_of_the_repository_is_refused_at_once_naming_the_fir
 # (3) The pre-PR run's own steps, auto-pr's manifest run and anything in another repository
 # are not delayed.
 
-@pytest.mark.parametrize("spelling", ["physical", "through a symlink"])
+# On overlayfs (CI's containers) and btrfs the device and inode /proc/locks prints are not the
+# numbers stat gives. A `stat` that reports another device stands in for such a file system:
+# the holder must be found without comparing the two.
+STAT_ON_ANOTHER_DEVICE = """#!/bin/bash
+case " $* " in *" %d "*) d=$({stat} "$@") && echo $((d + 1)); exit ;; esac
+exec {stat} "$@"
+"""
+
+
+def _stat_on_another_device(b: "Bed") -> dict[str, str]:
+    shim = b.tmp / "another-device"
+    _executable(shim / "stat", STAT_ON_ANOTHER_DEVICE.format(stat=shutil.which("stat")))
+    return {"PATH": f"{shim}:{os.environ['PATH']}"}
+
+
+@pytest.mark.parametrize("spelling", ["physical", "through a symlink", "stat on another device"])
 def test_the_pre_pr_runs_own_real_smart_test_step_does_not_wait(bed, spelling: str) -> None:
     b = bed()
     root = b.main
-    if spelling != "physical":
+    extra: dict[str, str] = {}
+    if spelling == "through a symlink":
         root = b.tmp / "main-link"
         root.symlink_to(b.main)
+    elif spelling == "stat on another device":
+        extra = _stat_on_another_device(b)
     prepr = b.prepr(SELF_REAL=str(root / "scripts" / "real-smart-test"),
-                    SELF_REAL_LOG=str(b.file("own.log")), HG_TEST_GATE_GIVE_UP="20")
+                    SELF_REAL_LOG=str(b.file("own.log")), HG_TEST_GATE_GIVE_UP="20", **extra)
     assert prepr.wait(timeout=180) == 0, (b.summary(), b.read("own.log"))
     assert "WAITING" not in b.read("own.log"), b.read("own.log")
     assert b.read("mark").startswith("self-selected run starting"), (
