@@ -276,13 +276,15 @@ table unless said otherwise:
   receiver type), runs an initializer and constructs nothing: when the
   delegated-to type is declared in another file than the call (in the
   call's own file the analyzer binds it), a ``calls`` edge to the ONE
-  initializer of that type that takes the call (``delegation_edges``;
-  ``construction.initializers_taking``: the chooser above without its
-  competitor row), else unresolved, its candidates stated when several take
-  it. ``self.init``: the enclosing type. ``super.init``: the first name of the
-  class's clause when one repository class the file sees answers it, none
-  when its superclass chain may reach a library class, whose initializers
-  may be inherited and are not seen.
+  candidate that takes the call (``delegation_edges``;
+  ``construction.initializers_taking``: the chooser's screen, count and
+  stated types), else unresolved, its candidates stated when several take
+  it. ``self.init``: the enclosing type's initializers, and nothing when
+  the type's row of undeclared competitors says another may take the call,
+  as for a construction. ``super.init``: the superclass's DESIGNATED
+  initializers, the non-``convenience`` ones its body declares, else
+  (inherited) the next class's up; nothing at a class the run does not
+  declare.
 
 A receiver stated by where it came from
 ---------------------------------------
@@ -370,7 +372,7 @@ from ..candidates import tied_callables
 from ..construction import (
     ConstructionWorld, _inside, _last, _named_in, _start, chooses_initializer,
     chosen_initializer, constructed_by_a_call, initializers_by_name, initializers_taking,
-    rules_out_by_stated_types, swift_superclass_chain_leaves_the_repository, world_of,
+    rules_out_by_stated_types, undeclared_initializer_competes, world_of,
 )
 from ..edge_types import INHERITANCE_EDGE_TYPES
 from ..fallback_coherence import FALLBACK_META_KEY
@@ -1822,29 +1824,34 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
     def delegation_edges(stub: Edge, caller: Symbol, ledger: _Ledger) -> list[Edge] | None:
         """A Swift delegation, ``self.init(..)`` / ``super.init(..)`` in an
         initializer, to an initializer declared in ANOTHER file than the
-        call: a ``calls`` edge (it constructs nothing) to the ONE initializer
-        of the delegated-to type that takes it (``construction.initializers_taking``:
-        the call's screen with ``@_disfavoredOverload`` read by no one, the
-        count, the stated types; no competitor row), or ``[]`` with the
-        candidates stated when several do. ``None``: the stub is no
-        delegation (an ``init`` called on the type the enclosing type names,
-        from an initializer, ``enclosing_class`` stated and no receiver
-        type or qualifier: the stub the Swift analyzer writes for one).
+        call: a ``calls`` edge (it constructs nothing) to the ONE candidate
+        that takes it (``construction.initializers_taking``: the call's
+        screen with ``@_disfavoredOverload`` read by no one, the count, the
+        stated types), or ``[]`` with the candidates stated when several do.
+        ``None``: the stub is no delegation (an ``init`` called on the type
+        the enclosing type names, from an initializer, ``enclosing_class``
+        stated and no receiver type or qualifier: the stub the Swift analyzer
+        writes for one).
 
-        The delegated-to type: for ``self.init`` the enclosing type, the one
-        whose body holds the initializer, else the one the extension's chain
-        names from the caller's file (``construction._named_in``); its
-        candidates are its body's initializers and its extensions' the
-        caller's file sees (``construction.initializers_by_name``), the
-        caller left out. For ``super.init`` (``super_receiver``) the
-        enclosing class's superclass: the first name of its clause, when
-        exactly one repository CLASS the caller's file sees answers it (its
-        own module's before an imported one's); none when that class's
-        superclass chain may reach a library class
-        (``construction.swift_superclass_chain_leaves_the_repository``), whose
-        initializers it may inherit and the run does not see. A type
-        declared in the caller's own file was the analyzer's to answer
-        (``_choose_init``, its own rule): ``[]``."""
+        ``self.init``: the enclosing type, the one whose body holds the
+        initializer, else the one the extension's chain names from the
+        caller's file (``construction._named_in``). Its candidates are its
+        body's initializers and its extensions' the caller's file sees
+        (``construction.initializers_by_name``), the caller left out; and as
+        for a construction, nothing is drawn when an initializer the source
+        does not declare may take the call
+        (``construction.undeclared_initializer_competes``: a struct's
+        memberwise init beside inits written only in extensions, a class's
+        inherited designated inits, a protocol's or a library's).
+
+        ``super.init``: only a DESIGNATED initializer of the superclass
+        (:func:`_designated_initializers`): the ones its body declares that
+        are not ``convenience`` (Symbol ``modifiers``), all of them when it
+        declares one; else, inherited, the next class's up, and nothing at a
+        class the run does not declare or cannot name.
+
+        A delegated-to type declared in the caller's own file was the
+        analyzer's to answer (``_choose_init``, its own rule): ``[]``."""
         meta = stub.meta or {}
         language = caller.language or ""
         if (
@@ -1857,12 +1864,17 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
         world = named_after_the_type(language)
         target = _enclosing_type(caller, world)
         if target is not None and meta.get("super_receiver"):
-            target = _superclass(target, caller.path, world)
-            if target is not None and swift_superclass_chain_leaves_the_repository(target, world):
-                return []
+            target = _superclass(target, world)
         if target is None or target.path == caller.path:
             return []
-        placed = initializers_by_name(target, world, caller.path)
+        if meta.get("super_receiver"):
+            placed = _designated_initializers(target, world)
+        else:
+            placed = initializers_by_name(target, world, caller.path)
+            if placed is not None and undeclared_initializer_competes(
+                target, placed, stub.meta, world,
+            ):
+                return []
         if placed is None:
             return []
         narrow = narrowing(stub, caller)
@@ -2399,13 +2411,15 @@ def _enclosing_type(caller: Symbol, world: ConstructionWorld) -> Symbol | None:
     return _named_in(caller.path, holders, world)
 
 
-def _superclass(own: Symbol, path: str, world: ConstructionWorld) -> Symbol | None:
-    """The superclass of the Swift class ``own`` as the file at ``path``
-    sees it: the first name of its clause (``base_classes``, the
+def _superclass(own: Symbol, world: ConstructionWorld) -> Symbol | None:
+    """The superclass of the Swift class ``own``, as the file that declares
+    it sees it: the first name of its clause (``base_classes``, the
     declaration's own entries first), when it names a repository CLASS that
     file sees, one only, or one of its own module before imported ones
     (``construction._named_in``); else ``None`` (a library superclass, a
-    first name that is a protocol, a struct)."""
+    first name that is a protocol, a struct, two classes the file cannot
+    tell apart)."""
+    path = own.path
     bases = (own.meta or {}).get("base_classes") or []
     if own.kind != "class" or not bases:
         return None
@@ -2420,6 +2434,35 @@ def _superclass(own: Symbol, path: str, world: ConstructionWorld) -> Symbol | No
     if len(seen) == 1:
         return seen[0]
     return _named_in(path, seen, world) if seen else None
+
+
+def _designated_initializers(cls: Symbol, world: ConstructionWorld) -> list[Symbol] | None:
+    """The designated initializers of the Swift class ``cls``, which a
+    ``super.init(..)`` in its subclass may run, as Swift finds them: the
+    ones its BODY declares that are not ``convenience`` (an extension of a
+    class adds convenience inits only), all of them when it declares one,
+    whatever its own superclass is; when it declares none, it inherits its
+    superclass's designated inits, asked the same way one class up.
+    ``None`` when they cannot be told: its inits cannot be placed
+    (``construction.initializers_by_name``), or the walk reaches a class
+    with no superclass the run declares and names (a library class
+    (``NSObject``), whose inits are not seen; a root class, whose one is the
+    implicit ``init()``). Only the body is read: what an extension of a
+    class adds is a convenience init."""
+    seen: set[str] = set()
+    current: Symbol | None = cls
+    while current is not None and current.id not in seen:
+        seen.add(current.id)
+        chain = world.chain(current)
+        designated = [
+            init for init in world.initializers_named(_last(current.name))
+            if _inside(init, current) and world.chain(init).rsplit(".", 1)[0] == chain
+            and "convenience" not in (init.modifiers or [])
+        ]
+        if designated:
+            return designated
+        current = _superclass(current, world)
+    return None
 
 
 def _evidence_of(stub: Edge) -> str:
