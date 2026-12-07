@@ -26,3 +26,18 @@
   clock: 2  # a7c8
   nonce: a7c8  # a7c8
   message: "BUILT AND MERGED, NOT YET CLOSED: PR #2586 (dev 24feaf4f8). scripts/typed-self-map exists; scripts/prepr runs it after the quick tests and before the self-selected run when PREPR_FINAL=1, and also when the change adds a function whose name the production source holds nowhere else (added on review: the item's own EXTENT said a pull request without PREPR_FINAL was not covered; over the last 80 commits that touch source the rule fires on none).\nSHOWN: the script run for real on this repository by hand (2026-12-06, the branch before merge): PASS, map built in 1,017 s, 98.6% of Python method calls typed, a running graph rebuild stopped at the start; that run found the map's sketches left on disk, fixed and tested. Tests: the parity pair against .woodpecker/full-suite.yml (the step's whole environment block, its build command to the end of the line, both gate commands); a stubbed red map stops prepr before the self-selected run; a stopped script ends the build and what it started; an untyped map and a kill each carry \"do NOT start it again unasked\".\nOPEN, the first clause of CLOSE WHEN: no PREPR_FINAL=1 pre-PR run on this repository has run the step yet (the merged pull request changed no product source and did not need one). It closes on the next such run's summary line.\nNOT RUN FOR REAL: the script in a linked worktree; a memory refusal; a kill."  # a7c8
+- op: update  # 090f
+  at: '2026-12-07T06:53:01Z'  # 090f
+  by: agent  # 090f
+  actor: jgstern_agent  # 090f
+  clock: 3  # 090f
+  nonce: 090f  # 090f
+  set:  # 090f
+    status: done  # 090f
+- op: discuss  # b853
+  at: '2026-12-07T06:53:01Z'  # b853
+  by: agent  # b853
+  actor: jgstern_agent  # b853
+  clock: 4  # b853
+  nonce: b853  # b853
+  message: "DONE. The clause left open (\"no PREPR_FINAL=1 pre-PR run on this repository has run the step yet\") is met by the pre-PR run of the Kotlin constructions pull request (#2593), on branch jgstern-agent/feat/kotlin-constructions at 398ee8c31, started 2026-12-07 05:16:15Z. Its summary (~/hg_wt_scratch/next_pr/s8_kotlin/prepr.txt), in order: \"quick tests rc=0 ... 539 passed\"; \"typed self-map runs: PREPR_FINAL=1\"; \"typed self-map rc=0 05:34:36Z typed self-map: PASS: self-tree-validation rc=0, test-only-reachability rc=0 (no new test-only-reachable callables; Python method calls typed: 12455 of 12633 (98.6%)); map built in 1050 s\"; then \"self-selected run starting 05:34:36Z\". So the step ran BEFORE the self-selected run and its verdict line is in the summary. The other two clauses were shown when the step merged (#2586): `tests/test_typed_self_map.py` pins the environment block, the build command and both gate commands against `.woodpecker/full-suite.yml`, and `tests/test_prepr.py` stops the run before the self-selected step on a stubbed red map.\nWHAT THAT RUN ALSO SHOWED: the self-selected step after it went red on one test (a real defect of the branch, fixed in its own commit), and the re-run was made WITHOUT the switch, because the switch cannot be given for step 9 alone: with PREPR_FINAL=1 the 17-minute map is rebuilt whatever the fix touches. The final checks were then run by hand with step 9's two commands. That is a cost of the design as built, noted here and not filed as a defect.\nNOT ASSERTED: that the step catches every test-only callable (it judges what the typed map can type: 98.6% of method calls on that run); that the map on the last commit of #2593 passes (the step ran one commit earlier; the scheduled suite judges the merged tree).\nRESIDUAL: none filed. A switch for \"step 9 without step 2b\" after a late failure is an idea, not an item."  # b853

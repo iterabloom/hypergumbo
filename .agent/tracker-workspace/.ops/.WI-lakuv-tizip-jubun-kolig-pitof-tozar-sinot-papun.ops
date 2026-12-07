@@ -1,0 +1,21 @@
+- op: create  # dc94
+  at: '2026-12-07T07:36:35Z'  # dc94
+  by: agent  # dc94
+  actor: jgstern_agent  # dc94
+  clock: 1  # dc94
+  nonce: dc94  # dc94
+  data:  # dc94
+    kind: work_item  # dc94
+    title: "type hierarchy: a protocol requirement is matched to a conforming type's members by name only (Alamofire request(for:) to 7 overloads)"  # dc94
+    status: todo_hard  # dc94
+    priority: 3  # dc94
+    parent:  # dc94
+    tags:  # dc94
+    - analysis_quality  # dc94
+    - step8_followup  # dc94
+    isbefore: []  # dc94
+    duplicate_of: []  # dc94
+    not_duplicate_of: []  # dc94
+    pr_ref:  # dc94
+    description: "REPRO: Alamofire, the map after extension conformances are stated: `SessionStateProvider.request(for:)` has `dispatches_to` edges to 7 overloads of `Session.request`, which differ in labels and parameters; one is the witness.\nMECHANISM: `type_hierarchy` matches a protocol requirement to a conforming type's members by last name only.\nEXTENT: one site read. Not counted: witnesses matched to several overloads on the three Swift trees, or in the other languages the linker serves.\nCLOSE WHEN: a requirement is matched to the member with its name AND labels (parameters where a language has no labels), and the Alamofire site has one edge.\nEvidence: step 8's Swift build and its review, 2026-12-07: maps ~/hg_wt_scratch/step8/swift/arms/{base,c1a,c1b,c1c}, lists under ~/hg_wt_scratch/step8/swift/cmp/, fixtures ~/hg_wt_scratch/step8/swift_review/fx/."  # dc94
+    fields: {}  # dc94
