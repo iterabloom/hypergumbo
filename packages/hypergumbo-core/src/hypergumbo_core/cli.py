@@ -10286,11 +10286,14 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
 
     from .language_attributes import signalling_decorators
 
-    def _has_annotation_signal(meta: dict, language: Any) -> bool:
+    def _has_annotation_signal(meta: dict, language: Any, on_type: bool = False) -> bool:
         # A language's own attribute (Swift's ``@available``,
-        # ``@usableFromInline``) registers nothing: not a signal.
-        return bool(signalling_decorators(language, meta.get("decorators") or [])
-                    or meta.get("annotations") or meta.get("concepts"))
+        # ``@usableFromInline``) registers nothing: not a signal. On the
+        # containing type, only one handing EVERY member to a runtime is.
+        decorators = signalling_decorators(
+            language, meta.get("decorators") or [], on_type=on_type,
+        )
+        return bool(decorators or meta.get("annotations") or meta.get("concepts"))
 
     for sym_id, node in production_symbols.items():
         if sym_id not in reachable:
@@ -10317,6 +10320,7 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
                     parent_meta = class_meta_by_id.get(parent_class_id, {})
                     if _has_annotation_signal(
                         parent_meta, class_language_by_id.get(parent_class_id),
+                        on_type=True,
                     ):
                         continue
             # Skip candidates that are part of the repo's public API
