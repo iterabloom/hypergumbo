@@ -233,6 +233,24 @@ def test_it_does_not_start_while_a_test_run_has_the_checkout(bench: Bench) -> No
     assert bench.rebuild().returncode == 0
 
 
+def test_it_gives_way_to_a_pre_pr_run_of_the_repository(bench: Bench) -> None:
+    """A rebuild (4 GB) beside the typed self-map (10 GB) is how the map got killed for
+    memory: while a pre-PR run holds the repository's test gate, it does not start."""
+    gate = bench.repo / ".git" / "hypergumbo-test-gate" / "gate"
+    gate.parent.mkdir()
+    gate.touch()
+    held = os.open(gate, os.O_RDWR)
+    try:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        done = bench.rebuild()
+    finally:
+        os.close(held)
+    assert done.returncode == 2, done.stderr
+    assert "not started: a pre-PR run of this repository has the machine" in done.stderr
+    assert bench.hg_calls() == [] and bench.left_behind() == []
+    assert bench.rebuild().returncode == 0, "the gate let go: it starts"
+
+
 def test_it_does_not_start_short_of_memory(bench: Bench) -> None:
     done = bench.rebuild("--min-free-mb", str(10**9))
     assert done.returncode == 2

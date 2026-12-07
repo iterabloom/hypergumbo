@@ -1,0 +1,176 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The test gate's Python side: a survey tree waits for a pre-PR run; a graph rebuild gives way.
+
+``scripts/lib/test-gate.sh`` is the gate (its header says why it exists and how the two
+locks work): a pre-PR run (``scripts/prepr``) holds ``gate`` EXCLUSIVE in
+``<git common dir>/hypergumbo-test-gate/`` for its whole life; a guarded run passes a
+turnstile (``gate`` shared, then ``runs`` shared, then ``gate`` released on its own
+descriptor) and holds ``runs`` shared while it runs, which is what the pre-PR run's start
+barrier waits for. This module is the same turnstile for the two Python callers:
+
+* ``measure-arms survey`` calls :func:`pass_gate` before each tree and holds the returned
+  descriptor while the tree's analysis runs (the analysis inherits it through ``pass_fds``,
+  so a survey killed mid-tree still holds a pre-PR run off while its analysis lives). A
+  survey of a real repository takes gigabytes for minutes, and two of the recorded slow
+  pre-PR runs had surveys beside them.
+* ``coverage-select graph-rebuild`` asks :func:`pre_pr_run` after its settle and does not
+  start (4 GB for minutes) while one is going: a rebuild beside the typed self-map is how
+  that map was killed for memory.
+
+UNLIKE THE SHELL SIDE, NO HOLDER CHECK: a survey waits for ANY pre-PR run of the
+repository, its own checkout's included, and a rebuild gives way to any. A pre-PR run
+never starts either itself, so nothing of its own is held back. The state file (pid,
+checkout, step) is shown only when its pid holds the gate, read from the kernel
+(``/proc/<pid>/fdinfo`` lock lines), as the shell side does.
+
+THE WAIT polls (``LOCK_SH | LOCK_NB`` every two seconds): Python's ``flock`` has no timeout,
+and flock has no writer preference anyway, so queueing in the kernel would buy nothing.
+Its bounds are the shell side's seams, ``HG_TEST_GATE_GIVE_UP`` (default 3 h) and
+``HG_TEST_GATE_NOTE_EVERY`` (default 600 s), each a positive whole number of seconds;
+no value turns the wait off.
+"""
+from __future__ import annotations
+
+import fcntl
+import os
+import re
+import subprocess
+import time
+from pathlib import Path
+from typing import Callable, Optional
+
+GIVE_UP_DEFAULT = 10800
+NOTE_DEFAULT = 600
+
+
+class GaveUp(Exception):
+    """The bound passed with a pre-PR run still going; nothing ran."""
+
+
+def gate_dir(checkout: Path) -> Optional[Path]:
+    """``<git common dir>/hypergumbo-test-gate`` of the repository ``checkout`` is in;
+    None when it is in none."""
+    proc = subprocess.run(  # noqa: S603 - fixed argv
+        ["git", "-C", str(checkout), "rev-parse",  # noqa: S607 - git from PATH, as every script here
+         "--path-format=absolute", "--git-common-dir"],
+        capture_output=True, text=True)
+    common = proc.stdout.strip()
+    return Path(common) / "hypergumbo-test-gate" if proc.returncode == 0 and common else None
+
+
+def seconds(name: str, default: int) -> int:
+    """A seam's value: ``default`` when unset, else a positive whole number."""
+    value = os.environ.get(name, "")
+    if not value:
+        return default
+    if not re.fullmatch(r"[1-9][0-9]*", value):
+        raise ValueError(f"{name}={value}: a positive whole number of seconds "
+                         "(no value turns the wait off)")
+    return int(value)
+
+
+def span(seconds_: float) -> str:
+    """A length of time in words: "3 h", "47 min", "12 s" (the shell side's)."""
+    whole = int(seconds_)
+    if whole >= 3600 and whole % 3600 == 0:
+        return f"{whole // 3600} h"
+    return f"{whole // 60} min" if whole >= 60 else f"{whole} s"
+
+
+def _lock_id(path: Path) -> str:
+    """The file's id as /proc/locks prints it: major:minor in hex, the inode."""
+    st = os.stat(path)
+    return f"{os.major(st.st_dev):02x}:{os.minor(st.st_dev):02x}:{st.st_ino}"
+
+
+def _holds_write(pid: str, lock_id: str) -> bool:
+    """Whether process ``pid`` holds the exclusive flock ``lock_id`` (an fdinfo lock line)."""
+    pattern = re.compile(rf"^lock:.*FLOCK +ADVISORY +WRITE \d+ {re.escape(lock_id)} ", re.M)
+    try:
+        fdinfo = Path(f"/proc/{pid}/fdinfo")
+        return any(pattern.search(f.read_text()) for f in fdinfo.iterdir())
+    except OSError:
+        return False
+
+
+def describe(directory: Path) -> str:
+    """The state file's account of the pre-PR run when its pid holds the gate."""
+    try:
+        state = dict(line.split("=", 1) for line in
+                     (directory / "state").read_text().splitlines() if "=" in line)
+        if _holds_write(state["pid"], _lock_id(directory / "gate")):
+            return (f"the pre-PR run of {state['checkout']} (pid {state['pid']}, at "
+                    f"\"{state['step']}\")")
+    except (OSError, KeyError, ValueError):
+        pass
+    return "a pre-PR run of this repository"
+
+
+def _held(gate: int) -> bool:
+    """Whether the gate is held exclusive (a pre-PR run); leaves it unlocked by us."""
+    try:
+        fcntl.flock(gate, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    fcntl.flock(gate, fcntl.LOCK_UN)
+    return False
+
+
+def pre_pr_run(checkout: Path) -> Optional[str]:
+    """What has the machine when a pre-PR run of the repository holds the gate, else None."""
+    directory = gate_dir(checkout)
+    if directory is None or not (directory / "gate").exists():
+        return None
+    gate = os.open(directory / "gate", os.O_RDWR)
+    try:
+        return describe(directory) if _held(gate) else None
+    finally:
+        os.close(gate)
+
+
+def pass_gate(checkout: Path, who: str, *, say: Callable[[str], None] = print,
+              sleep: Callable[[float], None] = time.sleep,
+              clock: Callable[[], float] = time.monotonic) -> Optional[int]:
+    """The turnstile. Returns the descriptor of ``runs``, held shared (the caller closes it
+    when its run ends), or None when ``checkout`` is in no repository. Raises
+    :class:`GaveUp` after ``HG_TEST_GATE_GIVE_UP`` seconds with the gate still held."""
+    directory = gate_dir(checkout)
+    if directory is None:
+        return None
+    give_up = seconds("HG_TEST_GATE_GIVE_UP", GIVE_UP_DEFAULT)
+    note = seconds("HG_TEST_GATE_NOTE_EVERY", NOTE_DEFAULT)
+    directory.mkdir(parents=True, exist_ok=True)
+    gate = os.open(directory / "gate", os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        began = clock()
+        said = ""
+        last_note = began
+        while True:
+            try:
+                fcntl.flock(gate, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                pass
+            now = clock()
+            what = describe(directory)
+            if not said:
+                say(f"{who}: WAITING: {what} has the machine. This starts by itself when it "
+                    f"ends; it gives up after {span(give_up)} (exit 75). Run this command in the "
+                    "background (a foreground call is cut at 600 s) and keep writing code "
+                    "meanwhile; do not kill either run.")
+                said, last_note = what, now
+            elif what != said and now - last_note >= note:
+                say(f"{who}: still waiting: {what}")
+                said, last_note = what, now
+            if now - began >= give_up:
+                raise GaveUp(f"{who}: GAVE UP after {span(give_up)}: {what} is still going; "
+                             "nothing ran; run this again later, in the background")
+            sleep(min(2.0, give_up - (now - began)))
+        if said:
+            say(f"{who}: the pre-PR run ended; waited {span(clock() - began)}; starting")
+        runs = os.open(directory / "runs", os.O_RDWR | os.O_CREAT, 0o644)
+        fcntl.flock(runs, fcntl.LOCK_SH)
+        fcntl.flock(gate, fcntl.LOCK_UN)
+        return runs
+    finally:
+        os.close(gate)
