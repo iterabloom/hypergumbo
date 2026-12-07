@@ -664,6 +664,7 @@ def test_the_record_line_holds_what_a_rerun_compares(tmp_path: Path) -> None:
     assert record["quick"] == "tests/test_x.py"
     assert record["rerun"] == "none"
     assert record["dirty"] == ""  # clean
+    assert record["pythonpath"] == ""  # as given: none here
 
 
 def test_with_no_merge_base_the_record_says_none(tmp_path: Path) -> None:
@@ -1000,12 +1001,17 @@ def _tamper(summary: Path, field: str, value: str) -> None:
 @pytest.mark.parametrize(("field", "how"), [
     ("root", "tamper"), ("env", "tamper"), ("base_tree", "origin/dev moved"),
     ("switches", "PREPR_FINAL=1 now"), ("quick", "other quick files"),
+    ("pythonpath", "PYTHONPATH in the first run only"),
 ])
 def test_a_rerun_under_other_conditions_is_refused_naming_the_field(
         tmp_path: Path, field: str, how: str) -> None:
+    """PYTHONPATH (the code review's M2): in a linked worktree the pin decides whether the
+    tests import the worktree's source or the main checkout's."""
     repo = _repo(tmp_path)
-    rc, first, _calls = _run(repo, tmp_path, "logs1", "w", "tests/test_b.py")
+    first_env = {"PYTHONPATH": "/somewhere/worktree/src"} if field == "pythonpath" else {}
+    rc, first, _calls = _run(repo, tmp_path, "logs1", "w", "tests/test_b.py", **first_env)
     assert rc == 0, first
+    assert _record(first)["pythonpath"] == first_env.get("PYTHONPATH", "")
     _commit(repo, {"tests/test_b.py": "def test_fixed(): pass\n"})
     quick, env = ["tests/test_b.py"], {}
     if how == "tamper":
@@ -1014,11 +1020,13 @@ def test_a_rerun_under_other_conditions_is_refused_naming_the_field(
         _git(repo, "update-ref", "refs/remotes/origin/dev", "HEAD~1")
     elif how == "PREPR_FINAL=1 now":
         env = {"PREPR_FINAL": "1"}
-    else:
+    elif how == "other quick files":
         quick = ["tests/test_other.py"]
     rc, summary, calls = _rerun(repo, tmp_path, "logs1", "logs2", *quick, **env)
     assert rc == 2 and not calls, summary
     assert summary[-1].startswith(f"REFUSED: PREPR_RERUN: {field} differs: "), summary
+    if field == "pythonpath":  # both values named
+        assert "'/somewhere/worktree/src' in " in summary[-1] and "'' here" in summary[-1], summary
 
 
 def test_a_rerun_of_a_run_that_stopped_before_the_self_selected_run_passed_is_refused(
