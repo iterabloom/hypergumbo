@@ -254,9 +254,27 @@ def test_a_renamed_id_is_a_rename_and_its_edges_match_through_it(tmp_path: Path)
     row = _compare(tmp_path, base, new, NODES, new_nodes)
     assert row["ids_renamed"] == "2"
     assert (row["ids_gone"], row["ids_new"]) == ("0", "0")
-    assert (row["gained"], row["lost"], row["repointed"]) == ("0", "0", "0")
+    # the caller is matched through its rename; the destination is not: one re-point, flagged
+    assert (row["gained"], row["lost"], row["repointed"], row["repointed_renamed"]) == ("0", "0", "1", "1")
+    assert row["repointed_other_name"] == "0"
     summary = json.loads((tmp_path / "new" / "compare_base" / "t" / "summary.json").read_text())
     assert summary["renamed"] == {S: moved_s, D1: moved_d1}
+
+
+F_OUTER = nid("T.f", path="T.swift", span="30-50")
+F_INNER = nid("T.f", path="T.swift", span="40-44")
+
+
+@pytest.mark.parametrize("etype", ["calls", "instantiates"])
+def test_a_destination_matched_by_a_rename_is_still_a_repoint(tmp_path: Path, etype: str) -> None:
+    """Review 2 L8 (`r1_overlap_rename_hides_repoint`, `r2_..._plus_retype`): the base
+    resolves to the enclosing T.f, the after arm to a nested T.f; the overlap rename
+    read 0/0/0, and with a re-type, `retyped 1`."""
+    row = _compare(tmp_path, [edge(S, F_OUTER, 60)], [edge(S, F_INNER, 60, etype=etype)],
+                   NODES + [F_OUTER], NODES + [F_INNER])
+    assert row["ids_renamed"] == "1"  # reach: the rename rule matched the two ids
+    assert (row["repointed"], row["repointed_renamed"], row["retyped"]) == ("1", "1", "0")
+    assert row["repointed_retyped"] == ("0" if etype == "calls" else "1")
 
 
 def test_a_declaration_whose_name_changed_in_place_is_a_rename() -> None:
