@@ -2009,6 +2009,11 @@ module_completeness:
     retrieved: "2026-08-15"
     notes: >-
       Constructor and __call__ protocol; no I/O of its own.
+  - module: argparse.Namespace
+    completeness: complete
+    retrieved: "2026-12-07"
+    notes: >-
+      An attribute holder (constructor, __contains__, __eq__, __repr__); no I/O of its own. A call through an attribute it stores (`args.func(args)`) runs the callable the program put there.
   - module: typing
     completeness: complete
     retrieved: "2026-08-15"
