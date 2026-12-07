@@ -118,8 +118,10 @@ type read from its own side's place, the inheritance index for ancestors);
 an argument stated by its origin is typed as a receiver's origin is
 (below), only when the stated types leave a tie. The same step narrows the
 overloads the declared-name step and a construction's initializer choose
-among. In Swift the call's labels and the members' modifiers screen the
-candidates BEFORE the count (:class:`_Narrowing`): an overload the labels
+among (a construction's initializer through
+``construction.chosen_initializer``). In Swift the call's labels and the
+members' modifiers screen the candidates BEFORE the count
+(:class:`_Narrowing`): an overload the labels
 cannot bind (``argument_fit.bindings``) or the call cannot reach
 (``overload_arity.reaches``: a type member from a call on a value, an
 instance member from a call on the type, a ``fileprivate`` member from
@@ -242,9 +244,17 @@ table unless said otherwise:
   (``type_visibility.visible_declarations``): ``same_module``, ``import`` or
   ``qualified``. Not visible, or two candidates: unresolved. A construction
   bound to its type gets a second ``instantiates`` edge straight to the one
-  initializer that can take its argument count, in a language whose walks
-  read it (``construction.count_can_choose``; C++), and there every site of
-  one (caller, type) pair is drawn so the folded edge lists each line.
+  initializer it selects, in a language whose walks read it
+  (``construction.chooses_initializer``; C++), and there every site of one
+  (caller, type) pair is drawn so the folded edge lists each line. One
+  chooser selects it (``construction.chosen_initializer``): of the
+  initializers the type contains, whatever they are named, the ones the
+  method index puts under it and the ones declared under its qualified
+  name, none when an initializer the source
+  does not declare competes (``construction.undeclared_initializer_competes``:
+  C++'s implicit copy constructor for one argument), else the call's screen
+  (labels, modifiers) before the count, then the stated types; one left is
+  chosen.
 
 A receiver stated by where it came from
 ---------------------------------------
@@ -316,6 +326,7 @@ import re
 import time
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any, Callable, Iterable, Mapping, Sequence, TypeVar
 
 from .. import resolved_by
@@ -326,7 +337,7 @@ from ..argument_fit import (
 from ..arguments import stated as stated_arguments
 from ..axis_meta_keys import call_family_edge_types
 from ..candidates import tied_callables
-from ..construction import chooses_initializer, count_can_choose
+from ..construction import chooses_initializer, chosen_initializer, contained_initializers
 from ..edge_types import INHERITANCE_EDGE_TYPES
 from ..fallback_coherence import FALLBACK_META_KEY
 from ..import_scope import MODULES_ARE_FILES, ImportScope
@@ -336,7 +347,7 @@ from ..ir import (
 from ..member_names import member_owner
 from ..overload_arity import (
     PARAMETERS_KEY, Judge, best_by_arguments, best_by_arity, best_by_arity_shown,
-    by_type_arguments, narrow_by_arity, screened, written_type_arguments,
+    by_type_arguments, screened, written_type_arguments,
 )
 from ..paths import is_header_file
 from ..receiver_origin import CALL, stated as stated_origin
@@ -1650,6 +1661,9 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
         return None if answer is None else bound_to(stub, *answer, ledger)
 
     initializers_by_declared_owner: dict[tuple[str, str], list[Symbol]] | None = None
+    #: ``type id -> [initializers it contains]``, built at the first
+    #: construction that asks (``construction.contained_initializers``).
+    initializers_by_container: dict[str, list[Symbol]] | None = None
 
     def initializers_declared_under(constructed: Symbol) -> list[Symbol]:
         """The initializers of ``constructed``'s language whose qualified name
@@ -1671,44 +1685,60 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
 
     def chosen_initializer_edge(stub: Edge, constructed: Symbol, scoped: str) -> Edge | None:
         """A construction's second edge, straight to the ONE initializer of
-        the constructed type that can take its argument count
-        (``construction.chooses_initializer``; C++ ``C x(1, 2)`` to
-        ``C::C(int, int)``). ``None`` when the count cannot choose in that
-        language (``construction.count_can_choose``: no count on the stub, or
-        a count an undeclared initializer takes, as C++'s implicit copy
-        constructor takes one), or when none or several initializers can
-        take it: the construction then reaches every initializer of the
-        type. An initializer of unknown arity can take any count. Argument
-        types are not read."""
-        argument_count = (stub.meta or {}).get("argument_count")
-        if not count_can_choose(constructed.language or "", argument_count):
+        the constructed type it selects (``construction.chosen_initializer``:
+        no undeclared initializer competing, the call's screen in a language
+        whose table reads labels or modifiers, then the count, then the
+        stated types; C++ ``C x(1, 2)`` to ``C::C(int, int)``), in a language
+        that draws the edge (``construction.chooses_initializer``). ``None``
+        when it selects none or several: the construction then reaches every
+        initializer of the type.
+
+        The candidates are every initializer the type may own, from three
+        readings that each miss some: the ones the containment linker roots
+        at it, whatever the language names them (``T.init``,
+        ``C.constructor``, a ``constructor`` symbol); the ones the method
+        index puts under it by the type's own name (C++ ``C::C``: an
+        out-of-line definition ``ns::C::C`` of a class whose qualified name
+        omits ``ns`` is rooted at its FILE by containment, and only the index
+        credits it to ``C``); and the ones declared under its qualified name.
+        Each settles an owner among namesakes its own way, and a constructor
+        one credits to a namesake must still count against a choice here: a
+        candidate too many costs a choice, one too few draws a wrong edge."""
+        nonlocal initializers_by_container
+        if not chooses_initializer(constructed.language or ""):
             return None
-        # Every initializer the type may own: the ones the method index puts
-        # under it, and the ones declared under its qualified name. The index
-        # settles an owner among namesakes by position and file, and a
-        # constructor it credits to a namesake must still count against a
-        # choice here: a candidate too many costs a choice, one too few
-        # draws a wrong edge.
+        if initializers_by_container is None:
+            initializers_by_container = contained_initializers(ctx.symbols, ctx.edges)
         initializers = {
             member.id: member
-            for owner_id, member in method_index.methods_by_short_name.get(
-                short_name(constructed.name), (),
-            )
+            for member in initializers_by_container.get(constructed.id, ())
+        }
+        for owner_id, member in method_index.methods_by_short_name.get(
+            short_name(constructed.name), (),
+        ):
             if owner_id == constructed.id and is_initializer(
                 member.kind, member.name, member.language or "",
-            )
-        }
+            ):
+                initializers.setdefault(member.id, member)
         for member in initializers_declared_under(constructed):
             initializers.setdefault(member.id, member)
-        taking = narrow_by_arity(list(initializers.values()), argument_count)
         caller = symbol_by_id.get(stub.src)
-        narrow = narrowing(stub, caller) if caller is not None and len(taking) > 1 else None
-        if narrow is not None:
-            taking = narrow(taking)
-        if len(taking) != 1:
+        narrow = narrowing(stub, caller) if caller is not None else None
+        screen: Callable[[list[Symbol]], list[Symbol]] | None = None
+        prefer: Callable[[list[Symbol], int | None], list[Symbol]] | None = None
+        if isinstance(narrow, _Narrowing) and caller is not None:
+            # The screen and the count's preference of the call, from where
+            # it is written (``_Narrowing``; Swift).
+            screen = partial(narrow.screen, caller_id=caller.id)
+            prefer = partial(narrow.prefer, caller_id=caller.id)
+        chosen = chosen_initializer(
+            list(initializers.values()), (stub.meta or {}).get("argument_count"),
+            language=constructed.language or "", screen=screen, prefer=prefer, after=narrow,
+        )
+        if chosen is None:
             return None
         return Edge.create(
-            src=stub.src, dst=taking[0].id, edge_type="instantiates",
+            src=stub.src, dst=chosen.id, edge_type="instantiates",
             line=stub.line, origin=PASS_ID, origin_run_id=run.execution_id,
             evidence_type="ast_new", is_resolved=True,
             derived_from=[stub.id, constructed.id], resolved_by=scoped,

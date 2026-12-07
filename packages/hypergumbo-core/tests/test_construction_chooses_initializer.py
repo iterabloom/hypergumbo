@@ -4,7 +4,9 @@
 Where the inherited-calls linker binds a construction to its type, a language
 of ``construction.chooses_initializer`` (C++) gets a second ``instantiates``
 edge, at the same caller and line, straight to the constructor that can take
-the written number of arguments, when exactly one can. A walk then reaches
+the written number of arguments, when exactly one can
+(``construction.chosen_initializer``, whose own tests are
+``test_construction_chosen_initializer.py``). A walk then reaches
 that constructor and not every one of the class
 (``test_construction_reaches_cpp_constructor.py`` pins the reading side).
 None or several admitting the count draws no second edge. Every site of one
@@ -19,8 +21,8 @@ from typing import Any
 from hypergumbo_core.analyze.base import make_unresolved_edge
 from hypergumbo_core.construction import (
     chooses_initializer,
-    count_can_choose,
     initializer_hops,
+    undeclared_initializer_competes,
 )
 from hypergumbo_core.import_scope import ImportScope
 from hypergumbo_core.ir import Edge, Span, Symbol, deduplicate_edges
@@ -106,10 +108,10 @@ def test_one_argument_never_chooses_in_cpp() -> None:
     """``features(features)`` copies: the implicit copy constructor takes one
     argument and has no declaration, so the one declared constructor of one
     parameter is not known to be what runs."""
-    assert count_can_choose("cpp", 0) and count_can_choose("cpp", 2)
-    assert not count_can_choose("cpp", 1)
-    assert not count_can_choose("cpp", None)
-    assert not count_can_choose("java", 2)
+    assert not undeclared_initializer_competes("cpp", 0)
+    assert not undeclared_initializer_competes("cpp", 2)
+    assert undeclared_initializer_competes("cpp", 1)
+    assert undeclared_initializer_competes("cpp", None)
     edges = _link([A, NO_ARGUMENTS, NAMED, CALLER], [_construction(CALLER, 21, 1)])
     assert _targets(edges) == [(A.id, 21)]
 
