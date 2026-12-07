@@ -67,7 +67,7 @@ def _type(name: str, kind: str = "struct", *, path: str = "T.swift", lines: tupl
 
 
 def _init(owner: str, line: int, labels: list[Optional[str]], *, path: str = "T.swift",
-          modifiers: Optional[list[str]] = None) -> Symbol:
+          modifiers: Optional[list[str]] = None, types: Optional[list[str]] = None) -> Symbol:
     short = owner.rsplit(".", 1)[-1]
     return Symbol(
         id=f"swift:{path}:{line}-{line}:{short}.init:constructor", name=f"{short}.init",
@@ -75,7 +75,7 @@ def _init(owner: str, line: int, labels: list[Optional[str]], *, path: str = "T.
         span=Span(start_line=line, end_line=line, start_col=4, end_col=40),
         origin="test", origin_run_id="test-run", modifiers=modifiers or [],
         meta={"arg_labels": labels,
-              PARAMETERS_KEY: [parameter_entry(label or f"p{i}", "Int")
+              PARAMETERS_KEY: [parameter_entry(label or f"p{i}", (types or [])[i] if types else "Int")
                                for i, label in enumerate(labels)]},
     )
 
@@ -221,11 +221,42 @@ class TestTheCompetitorRow:
         own = _init("S", 3, ["v"])
         assert _competes(coded, [own], _call("from"))
         # Controls: labels the supplied init cannot take; a call stating no
-        # arguments may be any; a written ``init(from:)`` answers the
-        # required one.
+        # arguments may be any; a written ``init(from:)`` of a ``Decoder``
+        # answers the required one.
         assert not _competes(coded, [own], _call("v"))
         assert _competes(coded, [own], {"argument_count": 1})
-        assert not _competes(coded, [own, _init("S", 4, ["from"])], _call("from"))
+        assert not _competes(coded, [own, _init("S", 4, ["from"], types=["Decoder"])], _call("from"))
+
+    def test_a_required_shape_is_answered_only_by_an_init_of_its_type(self) -> None:
+        """A declared init of a required shape's labels answers it only when
+        its parameter is of the type the protocol demands; one of another
+        type is an overload, and the synthesized one still competes."""
+        coded = _type("S", bases=["Decodable"])
+        for written in ("Decoder", "any Decoder", "Swift.Decoder", "any  Swift.Decoder"):
+            assert not _competes(coded, [_init("S", 4, ["from"], types=[written])], _call("from")), written
+        for written in ("Data", "some Decoder", ""):
+            assert _competes(coded, [_init("S", 4, ["from"], types=[written])], _call("from")), written
+        # An enum's ``init?(rawValue:)`` takes its raw type, the first name of its clause.
+        level = _type("Level", "enum", bases=["Int", "Codable"])
+        assert _competes(level, [_init("Level", 3, ["rawValue"], types=["String"])], _call("rawValue"))
+        assert not _competes(level, [_init("Level", 3, ["rawValue"], types=["Int"])], _call("rawValue"))
+        assert not _competes(level, [_init("Level", 3, ["rawValue"], types=["Swift.Int"])], _call("rawValue"))
+        # An enum whose library name is not first in its clause: no raw type
+        # the run can read, so no declared init is the required one.
+        proto = _type("P", "protocol", path="P.swift")
+        late = _type("E", "enum", bases=["P", "Int"])
+        assert _competes(late, [_init("E", 3, ["rawValue"], types=["Int"])], _call("rawValue"), proto)
+        # Where the protocol fixes no type (a struct's ``RawValue``, an enum
+        # with no raw type conforming itself (swift-nio's ``HTTPMethod``), a
+        # literal's associated type), the declared init decides it.
+        raw = _type("M", bases=["RawRepresentable"])
+        assert not _competes(raw, [_init("M", 3, ["rawValue"], types=["String"])], _call("rawValue"))
+        method = _type("HTTPMethod", "enum", bases=["Equatable", "Sendable", "RawRepresentable"])
+        assert not _competes(method, [_init("HTTPMethod", 3, ["rawValue"], types=["String"])],
+                             _call("rawValue"))
+        literal = _type("L", bases=["ExpressibleByStringLiteral"])
+        assert not _competes(literal, [_init("L", 3, ["stringLiteral"], types=["String"])],
+                             _call("stringLiteral"))
 
     def test_a_protocol_extensions_init_competes_whatever_is_declared(self) -> None:
         coll = _type("S", bases=["RangeReplaceableCollection"])

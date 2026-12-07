@@ -418,3 +418,114 @@ class TestTheRules:
         stated = {"argument_count": 1, "arguments": [{"label": "a"}]}
         assert initializers_taking([init], stated) == [init]
         assert initializers_taking([init], {"argument_count": 2}) == []
+
+
+def _chosen(symbols: dict[str, Symbol], edges: list[Edge], path: str, line: int) -> list[str]:
+    """``name@path:line`` of each initializer a construction at ``path``:``line``
+    is drawn to (the chosen-initializer ``instantiates`` edge)."""
+    return sorted(
+        f"{symbols[e.dst].name}@{symbols[e.dst].path}:{symbols[e.dst].span.start_line}"
+        for e in edges
+        if e.is_resolved and e.edge_type == "instantiates" and e.dst in symbols
+        and symbols[e.dst].kind == "constructor" and e.line == line
+        and symbols[e.src].path == path
+    )
+
+
+class TestARequiredShapeIsADeclaredInitOfItsType:
+    """The re-check's ``fx/n_d6c`` / ``n_d6d`` / ``n_d6b``: a declared init of
+    a library-required shape's labels replaces the synthesized one only when
+    its parameter is of the type the protocol demands; else the synthesized
+    one competes, for a delegation as for a construction."""
+
+    _USE_LEVEL = (
+        "extension Level {\n    init?(code: Int) { self.init(rawValue: code) }\n}\n"
+        "func useLevel(c: Int) -> Level? { Level(rawValue: c) }\n"
+    )
+
+    def _level(self, raw_type: str) -> str:
+        return (
+            "enum Level: Int {\n    case low = 0, high = 1\n"
+            f"    init?(rawValue: {raw_type}) {{ return nil }}\n}}\n"
+        )
+
+    def test_a_raw_value_init_of_another_type(self, tmp_path: Path) -> None:
+        symbols, stubs, edges, passed = _linked(
+            tmp_path, {"A.swift": self._level("String"), "B.swift": self._USE_LEVEL},
+        )
+        _delegation(symbols, stubs, "B.swift", 2)
+        assert _runs(symbols, edges, "B.swift", 2) == []
+        assert _refused(passed, stubs, symbols, "B.swift", 2) == []
+        assert _chosen(symbols, edges, "B.swift", 4) == []
+
+    def test_control_the_raw_value_init_of_the_raw_type(self, tmp_path: Path) -> None:
+        symbols, stubs, edges, _ = _linked(
+            tmp_path, {"A.swift": self._level("Int"), "B.swift": self._USE_LEVEL},
+        )
+        _delegation(symbols, stubs, "B.swift", 2)
+        assert _runs(symbols, edges, "B.swift", 2) == ["Level.init@A.swift:3"]
+        assert _chosen(symbols, edges, "B.swift", 4) == ["Level.init@A.swift:3"]
+
+    _USE_PAYLOAD = (
+        "extension Payload {\n    init(decoder d: Decoder) throws { try self.init(from: d) }\n}\n"
+        "func usePayload(d: Decoder) throws -> Payload { try Payload(from: d) }\n"
+    )
+
+    def _payload(self, parameter: str) -> str:
+        return (
+            "import Foundation\nstruct Payload: Decodable {\n    var a: Int\n"
+            "    init(a: Int) { self.a = a }\n"
+            f"    init(from {parameter}) throws {{ self.a = 0 }}\n}}\n"
+        )
+
+    def test_a_from_init_of_another_type(self, tmp_path: Path) -> None:
+        symbols, stubs, edges, _ = _linked(
+            tmp_path, {"A.swift": self._payload("data: Data"), "B.swift": self._USE_PAYLOAD},
+        )
+        _delegation(symbols, stubs, "B.swift", 2)
+        assert _runs(symbols, edges, "B.swift", 2) == []
+        assert _chosen(symbols, edges, "B.swift", 4) == []
+
+    def test_control_the_from_init_of_a_decoder(self, tmp_path: Path) -> None:
+        symbols, stubs, edges, _ = _linked(
+            tmp_path, {"A.swift": self._payload("decoder: any Decoder"), "B.swift": self._USE_PAYLOAD},
+        )
+        _delegation(symbols, stubs, "B.swift", 2)
+        assert _runs(symbols, edges, "B.swift", 2) == ["Payload.init@A.swift:5"]
+        assert _chosen(symbols, edges, "B.swift", 4) == ["Payload.init@A.swift:5"]
+
+    def test_inits_of_other_raw_types_do_not_answer_each_other(self, tmp_path: Path) -> None:
+        """``fx/n_d6b``: two extension inits ``init?(rawValue: String)`` and
+        ``init?(rawValue: Double)``, each calling ``self.init(rawValue:)``
+        with an ``Int``: the synthesized ``init?(rawValue: Int)`` runs, and
+        neither is drawn to the other."""
+        ext_b = (
+            "extension Color: Equatable {\n"
+            "    init?(rawValue: String) { self.init(rawValue: Int(rawValue)!) }\n}\n"
+        )
+        ext_c = (
+            "extension Color {\n"
+            "    init?(rawValue: Double) { self.init(rawValue: Int(rawValue)) }\n}\n"
+        )
+        symbols, stubs, edges, passed = _linked(tmp_path, {
+            "A.swift": "enum Color: Int { case red, green }\n", "B.swift": ext_b, "C.swift": ext_c,
+        })
+        for path in ("B.swift", "C.swift"):
+            _delegation(symbols, stubs, path, 2)
+            assert _runs(symbols, edges, path, 2) == []
+            assert _refused(passed, stubs, symbols, path, 2) == []
+
+    def test_control_an_enum_with_no_raw_type_conforming_itself(self, tmp_path: Path) -> None:
+        """swift-nio's ``HTTPMethod``: an enum with no raw type that conforms
+        to ``RawRepresentable`` in an extension declaring ``init(rawValue:
+        String)``. That init IS the conformance's (``RawValue`` is the type it
+        takes), and a construction in another file runs it."""
+        method = (
+            "enum Method: Equatable { case get; case raw(String) }\n"
+            "extension Method: RawRepresentable {\n"
+            "    init(rawValue: String) { self = .raw(rawValue) }\n"
+            "    var rawValue: String { \"\" }\n}\n"
+        )
+        use = "func use() -> Method { Method(rawValue: \"GET\") }\n"
+        symbols, _, edges, _ = _linked(tmp_path, {"A.swift": method, "B.swift": use})
+        assert _chosen(symbols, edges, "B.swift", 1) == ["Method.init@A.swift:3"]
