@@ -268,7 +268,8 @@ receiver itself:
    a builtin value there types nothing.
 2. The result's type, from the ONE declaration the producing call reached:
    a type (a Kotlin, Scala or Swift bare call naming a type constructs it)
-   is the type; a callable's ``meta["return_type"]`` is asked which
+   is the type, read off the construction's edge to the type and never off
+   a second edge to the initializer it selected (``_what_the_call_made``); a callable's ``meta["return_type"]`` is asked which
    declaration it means FROM THE CALLEE'S PLACE (``_type_meant`` with the
    callee as the asker and its file's table: okhttp's ``fun code(..):
    Builder`` is ``Response.Builder`` because it is declared inside
@@ -323,6 +324,7 @@ from ..argument_fit import (
     MEANT_KEY, NOT_DECLARED, TABLES, Meant, TypeWorld, bound_types, judges, verdicts,
 )
 from ..arguments import stated as stated_arguments
+from ..axis_meta_keys import call_family_edge_types
 from ..candidates import tied_callables
 from ..construction import chooses_initializer, count_can_choose
 from ..edge_types import INHERITANCE_EDGE_TYPES
@@ -1328,6 +1330,21 @@ def _rust_return_type(callee: Symbol) -> tuple[str, bool] | None:
     return dotted(head) + written[len(written.split("<", 1)[0]):], False
 
 
+def _what_the_call_made(drawn: Iterable[Edge], types: Mapping[str, Symbol]) -> set[str]:
+    """The ids of what a producing call resolved to, read off the edges its
+    answer drew: the target of a ``calls`` edge, and of a construction the
+    TYPE it made, the dst of its ``instantiates`` edge to a type (``types``,
+    the run's type index). A construction that selected one initializer
+    draws a second ``instantiates`` edge, straight to that initializer
+    (``chosen_initializer_edge``): it names the code the construction ran,
+    not the value it made, so it is never read here, and the receiver of
+    ``A().run()`` is typed ``A`` whether or not an initializer was chosen."""
+    return {
+        e.dst for e in drawn
+        if e.edge_type == "calls" or (e.edge_type == "instantiates" and e.dst in types)
+    }
+
+
 def _a_trait_among(ids: Iterable[str], class_symbols: dict[str, Symbol]) -> bool:
     """Is one of the declarations ``ids`` a trait? A trait's ``Self`` is the
     type that implements it, which no declaration of the trait says."""
@@ -1758,7 +1775,8 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
         caller, with the machinery a stub of it gets (``answer``) and a
         scratch ledger: ONE, or the overloads of one callable it tied among
         (ADR-0064 ruling 4), or none. A producing call on a receiver of its own is answered
-        only through that receiver's type."""
+        only through that receiver's type. A construction counts once, by
+        the type it made (``_what_the_call_made``)."""
         language = caller.language or ""
         producing = make_unresolved_edge(
             language, caller.id, origin["callee"], line, PASS_ID, run.execution_id,
@@ -1778,7 +1796,7 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             if typed is None:
                 return []
             drawn = on_a_typed_receiver(producing, language, *typed, scratch)
-        targets = {e.dst for e in drawn if e.edge_type == "calls"}
+        targets = _what_the_call_made(drawn, class_symbols)
         if len(targets) == 1:
             return [symbol_by_id[targets.pop()]]
         tied = [
@@ -2053,8 +2071,9 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
         return [emitted]
 
     new_edges: list[Edge] = []
+    family = call_family_edge_types()
     for edge in ctx.edges:
-        if edge.is_resolved or edge.edge_type not in ("calls", "instantiates"):
+        if edge.is_resolved or edge.edge_type not in family:
             continue
         new_edges.extend(answer(edge, ledger))
 

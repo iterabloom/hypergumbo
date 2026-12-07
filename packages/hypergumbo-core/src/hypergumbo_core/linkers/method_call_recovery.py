@@ -49,7 +49,8 @@ A single post-analysis pass, language-agnostic. For each caller N:
      written on the caller's parent (``super.m()``), which a class the caller
      constructs is not.
   3x. Skip an unresolved edge an earlier linker already resolved (a resolved
-     ``calls`` edge names it in ``derived_from``): the stub stays in the
+     edge of the call family names it in ``derived_from``; a construction
+     written as a call is answered by ``instantiates``): the stub stays in the
      graph beside its answer, and a class the caller constructs is no second
      answer (``Protocol.read(new RedisInputStream(is))``, bound to
      ``Protocol.read`` through its ``qualifier``, was also given
@@ -141,6 +142,7 @@ from collections import defaultdict
 from typing import TYPE_CHECKING
 
 from .. import resolved_by
+from ..axis_meta_keys import call_family_edge_types
 from ..member_names import member_short_name
 from ..argument_fit import TABLES, judges
 from ..arguments import stated as stated_arguments
@@ -169,7 +171,7 @@ PASS_ID = make_pass_id("method-call-recovery-linker")
 # while kotlin and swift, where construction is call syntax (``Foo()``), emit
 # ``calls``. ruby emits ``instantiates`` with ``Klass#initialize`` as dst
 # (INV-kahig), a method, so it never supplies a hint here.
-_CLASS_HINT_EDGE_TYPES = frozenset({"calls", "instantiates"})
+_CLASS_HINT_EDGE_TYPES = call_family_edge_types()
 
 
 def short_name(name: str) -> str:
@@ -486,8 +488,12 @@ def link_method_call_recovery(ctx: LinkerContext) -> LinkerResult:
     class_hints: dict[NodeId, list[Edge]] = defaultdict(list)
     unresolved: dict[NodeId, list[tuple[str, Edge]]] = defaultdict(list)
     resolved_targets: dict[str, set[str]] = defaultdict(set)
+    # A stub any resolved edge of the call family names is answered: a
+    # construction written as a call (``Foo(x)``) is answered by an
+    # ``instantiates`` edge.
+    family = call_family_edge_types()
     answered = {
-        stub for e in ctx.edges if e.edge_type == "calls" and e.is_resolved
+        stub for e in ctx.edges if e.edge_type in family and e.is_resolved
         for stub in e.derived_from or ()
     }
     for e in ctx.edges:

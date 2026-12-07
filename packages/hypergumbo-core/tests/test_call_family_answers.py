@@ -1,0 +1,193 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# covers: packages/hypergumbo-core/src/hypergumbo_core/linkers/inherited_calls.py
+# covers: packages/hypergumbo-core/src/hypergumbo_core/linkers/single_holder_name.py
+# covers: packages/hypergumbo-core/src/hypergumbo_core/linkers/method_call_recovery.py
+"""A construction answers a call as a call does (the call family).
+
+A construction written as a call (Kotlin ``Request.Builder()``, Swift
+``Store(..)``) is a ``calls`` stub, and once it is bound to a type its answer
+is a construction: an ``instantiates`` edge to the type, and, when exactly one
+declared initializer takes the call, a second ``instantiates`` edge to it (C++
+has both since the construction choice was built). The readers of "what did
+this call draw" and "is this stub answered" must read the CALL FAMILY
+(``axis_meta_keys.call_family_edge_types``), not ``calls`` alone:
+
+* a receiver produced by a construction (``A().run()``) is typed by the
+  construction's TYPE edge, never by the initializer edge
+  (``inherited_calls._what_the_call_made``); reading ``calls`` alone types it
+  from nothing, and reading both edges finds two targets;
+* a stub some edge of the call family names in ``derived_from`` is answered,
+  and neither the name step (``single_holder_name``) nor the recovery
+  (``method_call_recovery``) binds it a second time.
+
+No analyzer draws these shapes yet, so every fixture is built by hand: the
+edges and stubs are given to the linkers directly, and the producing call of
+a receiver origin is made a construction stub where the pass mints it. Each
+test has a control that differs by the one thing under test.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, ClassVar
+
+import pytest
+
+from hypergumbo_core.analyze.base import make_unresolved_edge
+from hypergumbo_core.import_scope import MODULES_ARE_FILES, ImportScope
+from hypergumbo_core.ir import Edge, Span, Symbol
+from hypergumbo_core.linkers import inherited_calls
+from hypergumbo_core.linkers.inherited_calls import _what_the_call_made, link_inherited_calls
+from hypergumbo_core.linkers.method_call_recovery import link_method_call_recovery
+from hypergumbo_core.linkers.registry import LinkerContext
+from hypergumbo_core.linkers.single_holder_name import link_single_holder_name
+from hypergumbo_core.overload_arity import PARAMETERS_KEY, parameter_entry
+from hypergumbo_core.receiver_origin import call_origin
+
+PATH = "src/a.cpp"
+
+
+def _symbol(kind: str, name: str, lines: tuple[int, int], *, language: str = "cpp",
+            path: str = PATH, meta: dict[str, Any] | None = None) -> Symbol:
+    return Symbol(
+        id=f"{language}:{path}:{lines[0]}-{lines[1]}:{name}:{kind}", name=name, kind=kind,
+        language=language, path=path, qualified_name=name,
+        span=Span(start_line=lines[0], end_line=lines[1], start_col=0, end_col=0),
+        origin="test", origin_run_id="test-run", meta=meta,
+    )
+
+
+def _edge(src: str, dst: str, edge_type: str, line: int, **facts: Any) -> Edge:
+    return Edge.create(src=src, dst=dst, edge_type=edge_type, line=line, origin="test",
+                       origin_run_id="test-run", **facts)
+
+
+# ``A`` declares ``A()`` and ``A(int, int)`` and a method ``run()``; ``main``
+# writes ``A().run()``.
+A = _symbol("struct", "A", (1, 9))
+A_NONE = _symbol("method", "A::A", (2, 2), meta={PARAMETERS_KEY: []})
+A_TWO = _symbol("method", "A::A", (3, 3), meta={PARAMETERS_KEY: [
+    parameter_entry("a", "int"), parameter_entry("b", "int"),
+]})
+A_RUN = _symbol("method", "A::run", (4, 4), meta={PARAMETERS_KEY: []})
+MAIN = _symbol("function", "main", (20, 40))
+CONTAINS = [_edge(A.id, member.id, "contains", member.span.start_line)
+            for member in (A_NONE, A_TWO, A_RUN)]
+
+
+class TestWhatTheCallMade:
+    """``_what_the_call_made``: the drawn edges given directly."""
+
+    TYPES: ClassVar[dict[str, Symbol]] = {A.id: A}
+
+    def test_a_construction_made_its_type_not_its_initializer(self) -> None:
+        drawn = [
+            _edge(MAIN.id, A.id, "instantiates", 21, is_resolved=True),
+            _edge(MAIN.id, A_NONE.id, "instantiates", 21, is_resolved=True),
+        ]
+        assert _what_the_call_made(drawn, self.TYPES) == {A.id}
+
+    def test_control_a_call_made_what_its_callee_is(self) -> None:
+        drawn = [_edge(MAIN.id, A_RUN.id, "calls", 21, is_resolved=True)]
+        assert _what_the_call_made(drawn, self.TYPES) == {A_RUN.id}
+
+    def test_an_initializer_edge_alone_made_nothing_here(self) -> None:
+        """The type edge stands for what was made; an initializer edge with
+        no type edge beside it names code that ran, not a type."""
+        drawn = [_edge(MAIN.id, A_NONE.id, "instantiates", 21, is_resolved=True)]
+        assert _what_the_call_made(drawn, self.TYPES) == set()
+
+
+class TestAReceiverProducedByAConstruction:
+    """``A().run()`` with the producing call ``A()`` answered as a
+    construction: the pass draws ``instantiates`` to ``A`` and to ``A()``
+    (C++ chooses an initializer), and ``run`` is Site 2's on ``A``."""
+
+    @staticmethod
+    def _link(monkeypatch: pytest.MonkeyPatch, constructs: bool) -> list[Edge]:
+        mint = inherited_calls.make_unresolved_edge
+
+        def minting(*args: Any, **kwargs: Any) -> Edge:
+            return mint(*args, **kwargs, instantiates=constructs)
+
+        monkeypatch.setattr(inherited_calls, "make_unresolved_edge", minting)
+        stub = make_unresolved_edge(
+            "cpp", MAIN.id, "run", 21, "test-pass", "test-run", call_construct="method",
+            argument_count=0, receiver_origin=call_origin("A", argument_count=0),
+        )
+        context = LinkerContext(
+            repo_root=Path("/"), symbols=[A, A_NONE, A_TWO, A_RUN, MAIN],
+            edges=[*CONTAINS, stub], import_scopes={PATH: ImportScope()},
+        )
+        return link_inherited_calls(context).edges
+
+    def test_the_receiver_is_typed_from_the_type_edge(
+        self, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        (edge,) = self._link(monkeypatch, constructs=True)
+        assert (edge.dst, edge.edge_type, edge.resolved_by) == (
+            A_RUN.id, "calls", "receiver_type",
+        )
+
+    def test_control_a_plain_call_named_a_struct_types_nothing(
+        self, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """C++ does not let a bare call name a type: the same producing call
+        as a ``calls`` stub resolves to nothing, and ``run`` stays open."""
+        assert self._link(monkeypatch, constructs=False) == []
+
+
+KOTLIN_FILE = "src/main.kt"
+
+
+class TestAStubAnsweredByAConstruction:
+    """A ``calls`` stub ``Foo(x)`` that an earlier linker answered with an
+    ``instantiates`` edge (``derived_from`` names the stub)."""
+
+    @staticmethod
+    def _answer(stub: Edge, target: Symbol) -> Edge:
+        return _edge(stub.src, target.id, "instantiates", stub.line, is_resolved=True,
+                     evidence_type="ast_new", derived_from=[stub.id, target.id],
+                     resolved_by="same_module")
+
+    def test_the_name_step_does_not_bind_it_again(self) -> None:
+        holder = _symbol("method", "Queue.drain", (1, 5), language="typescript",
+                         path="src/queue.ts")
+        caller = _symbol("function", "run", (10, 20), language="typescript", path="src/main.ts")
+        built = _symbol("class", "drain", (1, 30), language="typescript", path="src/b.ts")
+        stub = make_unresolved_edge("typescript", caller.id, "drain", 12, "test-pass",
+                                    "test-run", call_construct="method")
+
+        def link(edges: list[Edge]) -> list[Edge]:
+            return link_single_holder_name(LinkerContext(
+                repo_root=Path("/"), symbols=[holder, caller, built], edges=edges,
+                import_scopes={"src/main.ts": ImportScope(
+                    module_kind=MODULES_ARE_FILES, library_names_screened=True,
+                )},
+            )).edges
+
+        # Control: the stub unanswered is bound to the one holder of its name.
+        (bound,) = link([stub])
+        assert bound.dst == holder.id
+        assert link([stub, self._answer(stub, built)]) == []
+
+    def test_the_recovery_does_not_bind_it_again(self) -> None:
+        main = _symbol("function", "main", (5, 9), language="kotlin", path=KOTLIN_FILE)
+        runner = _symbol("class", "Runner", (1, 30), language="kotlin", path="src/runner.kt")
+        run = _symbol("method", "Runner.run", (10, 20), language="kotlin", path="src/runner.kt")
+        made = _symbol("class", "run", (1, 9), language="kotlin", path="src/run.kt")
+        stub = _edge(main.id, "kotlin:external:0-0:run:unresolved", "calls", 7,
+                     evidence_type="ast_method_unresolved")
+        edges = [
+            _edge(main.id, runner.id, "calls", 7, is_resolved=True),
+            _edge(runner.id, run.id, "contains", 10),
+            stub,
+        ]
+        symbols = [main, runner, run, made]
+        # Control: unanswered, the class the caller constructs supplies ``run``.
+        (recovered,) = link_method_call_recovery(LinkerContext(
+            repo_root=Path("/"), symbols=symbols, edges=edges,
+        )).edges
+        assert recovered.dst == run.id
+        assert link_method_call_recovery(LinkerContext(
+            repo_root=Path("/"), symbols=symbols, edges=[*edges, self._answer(stub, made)],
+        )).edges == []
