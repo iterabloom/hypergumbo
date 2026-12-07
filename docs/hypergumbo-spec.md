@@ -1124,7 +1124,7 @@ Single file: `survey.json`
 ### Top-level structure
 ```json
 {
-  "schema_version": "0.28.0",
+  "schema_version": "0.28.1",
   "confidence_model": "hypergumbo-evidence-v2.3",
   "stable_id_scheme": "hypergumbo-stableid-v21",
   "shape_id_scheme": "hypergumbo-shapeid-v4",
@@ -1355,7 +1355,7 @@ Field semantics (`id`, `stable_id`, `shape_id`, `fingerprint`, `origin`, `qualit
 
 *Signature & language annotations:*
 - `parameters` (optional, list): structured parameter list (name/type/default); `params` is the short-form name-only variant.
-- `return_type` / `inferred_return_type` (optional): declared / inferred return type. `return_type` is the type as the source writes it, type arguments kept (`List<Owner>`, `Response.Builder`, `Call?`); a reader that wants the type's name alone strips the rest. Absent where the source declares none (and for Java `void`, Kotlin `Unit`). Kotlin writes it since `SCHEMA_VERSION` 0.25.0; Java wrote a short name before 0.25.0 (`Response` for `Response<User>`, nothing for a dotted or array type) and writes the type node's text since, primitives included. C# and Rust write it since 0.26.5 (`Task<User>`, `Foo?`; `&mut SearcherBuilder`, `Self`, `crate::a::Foo`, `Result<Foo, E>`; nothing for C# `void` or a Rust function that writes no return type or `-> ()`).
+- `return_type` / `inferred_return_type` (optional): declared / inferred return type. `return_type` is the type as the source writes it, type arguments kept (`List<Owner>`, `Response.Builder`, `Call?`); a reader that wants the type's name alone strips the rest. Absent where the source declares none (and for Java `void`, Kotlin `Unit`). Kotlin writes it since `SCHEMA_VERSION` 0.25.0; Java wrote a short name before 0.25.0 (`Response` for `Response<User>`, nothing for a dotted or array type) and writes the type node's text since, primitives included. C# and Rust write it since 0.26.5 (`Task<User>`, `Foo?`; `&mut SearcherBuilder`, `Self`, `crate::a::Foo`, `Result<Foo, E>`; nothing for C# `void` or a Rust function that writes no return type or `-> ()`). Swift writes it since 0.28.1 on a function, a method, a protocol requirement and an extension member that writes `->` (`some View`, `EventLoopFuture<Void>`, `Self.Element`); nothing for an initializer or where no arrow is written. No shared pass types a Swift receiver from it: its one Swift reader pairs a protocol requirement with its default implementation.
 - `display_name` (optional): human-readable name overriding the default.
 - `scope` (optional): lexical scope qualifier (`workgroup`, `thread_local`), distinct from `visibility` / `static`.
 - `import_path` (optional): source-language import path when it differs from the identifier.
@@ -1439,6 +1439,7 @@ The axis is open: the registry at `packages/hypergumbo-core/src/hypergumbo_core/
 * `defines_target` — definition relationship
 * 🟩 `renders` — template rendering (Rails / Django / Phoenix / Spring MVC / Laravel Blade controllers → view templates)
 * `implements` — class implements interface (Java, TypeScript, Go via `var _ Interface = &Struct{}`)
+* `dispatches_to` — a declaration whose call may run another at run time: an interface or protocol method to each implementation, a base method to its overrides (the type-hierarchy linker), a route marker to its handler. Since `SCHEMA_VERSION` 0.28.1 a Swift protocol requirement also dispatches to each default implementation an extension of that protocol supplies (same name, labels, static-ness, written parameter types and written return type; an `async` member is no default of a synchronous requirement). Not followed by forward slices.
 * `extends` — class extends base class. External/stdlib bases (`Enum`, `Exception`, `argparse.ArgumentParser`, Kotlin/Ruby library superclasses, …) are represented as unresolved-external edges (`is_resolved=False`, an `external_symbol` boundary dst), not dropped — recovered uniformly for every OO language by the framework-agnostic inheritance-linker chokepoint (WI-jubag Approach C) when the per-analyzer resolver leaves a base unresolved
 * JNI Java native method → C implementation: canonical `calls` + `meta["bridge_kind"] = "native"` (see [§7 JNI bridge detection](#jni-boundary-detection-java--c)); pre-WI-mifor-vabul this was a distinct edge_type `native_bridge`, retained as a deprecated registry entry until Phase 4b'
 * IPC send (Electron / WebSocket / EventEmitter / message queue): canonical `event_publishes` + `meta["channel_kind"]` in `{"ipc", "websocket", "queue", "message_bus", "crdt"}` (see [§7 IPC/Message Channel Detection](#ipcmessage-channel-detection)); pre-WI-hahap-farid this was a distinct edge_type `message_send`, retained as a deprecated registry entry until Phase 4b'
@@ -2732,7 +2733,7 @@ This appendix defines the **technical contract** for output consumers: which fie
 
 Output carries version numbers along **three deliberately independent axes** (WI-bobog / WI-romup). Consumers must not conflate them, and producers must not consolidate them onto one number or rename the wire fields (each has consumers, so a rename is a breaking change):
 
-1. **Top-level format version** — `schema_version` (currently `0.28.0`, the `SCHEMA_VERSION` constant). The version of the survey (`view: "behavior_map"`) JSON format. Breaking output changes bump minor.
+1. **Top-level format version** — `schema_version` (currently `0.28.1`, the `SCHEMA_VERSION` constant). The version of the survey (`view: "behavior_map"`) JSON format. Breaking output changes bump minor.
 2. **Tool/package version** — `__version__`, surfaced under **three** names that are **not** schema versions: `reproducibility_context.hypergumbo_version` (bare, e.g. `7.0.0`), `analysis_runs[].version` (bare, e.g. `7.0.0`), and `limits.analyzer_version` (prefixed, `hypergumbo-<__version__>`). Increments every release; says nothing about output format. **Only `limits.analyzer_version` carries the `hypergumbo-` prefix**, and that is deliberate — it is the one surface that names the *producing tool* rather than reporting the version of a record the tool is already the author of. Consumers joining these for an equality check must strip the prefix from `analyzer_version`; they are the same underlying `__version__` (WI-tinul, which recorded the three-way disagreement and the failed join).
 3. **Per-view / per-sub-schema versions** — several JSON surfaces version their own wire shape independently of axes 1–2:
    - The CLI **read-view** envelopes (`routes`, `test-coverage`, `config`, `catalog`, `cache-status`, `repeat-finder`) share `READ_VIEW_SCHEMA_VERSION` (currently `0.1.0`), a single placeholder for the views that have not needed to evolve independently. A view that does need to promotes to its own named constant, and `dead-code-maybe` already has: it carries `DEAD_CODE_MAYBE_SCHEMA_VERSION` (currently `0.7.0`), not the shared placeholder.
