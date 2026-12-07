@@ -570,6 +570,20 @@ class TestThePassDrawsTheConstruction:
         symbols, edges = _linked(tmp_path, files)
         assert _drawn(symbols, edges, 2) == [("instantiates", "Del", 1)]
 
+    def test_a_disfavoured_init_alone_taking_the_labels_is_chosen(self, tmp_path: Path) -> None:
+        """Control of the rule above: ``@_disfavoredOverload`` only loses to
+        another init that takes the call; one that ALONE takes the labels
+        runs, in one file and across files."""
+        types = ("struct D1 {\n    init(a: Int) {}\n"
+                 "    @_disfavoredOverload init(b: String) {}\n}\n")
+        use = 'func use() {\n    _ = D1(b: "x")\n}\n'
+        for files, shift in (({"T.swift": types, "U.swift": use}, 0),
+                             ({"T.swift": types + use}, types.count("\n"))):
+            symbols, edges = _linked(tmp_path / str(shift), files)
+            assert _drawn(symbols, edges, 2 + shift) == [
+                ("instantiates", "D1", 1), ("instantiates", "D1.init", 3),
+            ]
+
     def test_an_inherited_init_refuses_in_file_and_across(self, tmp_path: Path) -> None:
         """The review's shapes: ``D3("s")`` runs ``B3``'s convenience init,
         which ``D3`` inherits by overriding every designated one; ``D5(v)``
@@ -681,6 +695,12 @@ class TestThePassDrawsTheConstruction:
         # A function reference names an init without running it: no
         # construction (across files it is reported, unbound).
         assert [d[:2] for d in _drawn(*in_file, 6 + shift)] == [("calls", "S1.init")]
+        # Across files the reference is reported (a stub at the line), unbound.
+        assert [
+            e for e in across[1]
+            if not e.is_resolved and e.line == 6 and e.src.split(":")[1] == "U.swift"
+            and e.edge_type == "calls"
+        ]
         assert _drawn(*across, 6) == []
         for linked, at in ((across, 0), (in_file, shift)):
             assert [d[:2] for d in _drawn(*linked, 7 + at)] == [
@@ -707,13 +727,20 @@ class TestThePassDrawsTheConstruction:
         another file's type are reported as ``instantiates`` stubs, which the
         pass binds as a bare ``T(..)``: the type, and the init it selects."""
         types = ("struct Box<V> { init(v: V) {} }\n"
-                 "struct Plain { init(a: Int) {} }\n")
+                 "struct Plain { init(a: Int) {} }\n"
+                 "func takes(_ p: Plain) {}\n")
         use = ("func use() {\n    _ = Box<Int>(v: 1)\n    _ = Plain.init(a: 2)\n"
                "    let p: Plain = .init(a: 3)\n    takes(.init(a: 4))\n}\n")
         symbols, edges = _linked(tmp_path, {"T.swift": types, "U.swift": use})
         assert [d[1] for d in _drawn(symbols, edges, 2)] == ["Box", "Box.init"]
         assert [d[1] for d in _drawn(symbols, edges, 3)] == ["Plain", "Plain.init"]
         assert [d[1] for d in _drawn(symbols, edges, 4)] == ["Plain", "Plain.init"]
-        # Control: an implicit ``.init`` in argument position states no type.
-        assert _drawn(symbols, edges, 5) == []
+        # Control: an implicit ``.init`` in argument position states no type:
+        # it is reported (a stub at the line), and only ``takes`` is drawn.
+        assert [
+            e.dst.split(":")[-2] for e in edges
+            if not e.is_resolved and e.line == 5 and e.src.split(":")[1] == "U.swift"
+            and e.edge_type in ("calls", "instantiates")
+        ].count("init") == 1
+        assert _drawn(symbols, edges, 5) == [("calls", "takes", 3)]
 
