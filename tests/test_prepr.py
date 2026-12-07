@@ -6,7 +6,8 @@ holds stand-ins for the tools prepr calls (smart-test, the checks, the
 architecture generator). Every stand-in appends its name, arguments and the
 three environment variables prepr sets for a step (the two of the per-package
 step, and the final checks' PKGCOV_DIR) to a calls file, and exits 1 when its
-command line matches ``FAIL_ON``. So a case reads which steps ran, with what,
+command line matches ``FAIL_ON`` (and writes the file ``TOUCH`` when it matches
+``TOUCH_ON``: a file that appears in the tree while the run goes). So a case reads which steps ran, with what,
 and what the summary's last line (the verdict) says. The repository holds
 ``run_state.py`` (the pass cache's environment id, which the record line
 carries), two packages' tests and a package conftest, so a rerun
@@ -50,6 +51,9 @@ if [ "$name" = smart-test ] && [ -n "${PYTHONPATH:-}" ]; then
   python3 -c 'import numpy' 2>&1 | grep -q 'not installed in CI (stub)' && echo "numpy-blocked" >> "$CALLS"
 fi
 if [ "$name" = generate-architecture ]; then echo "generated 3 commit(s) ago"; fi
+if [ -n "${TOUCH_ON:-}" ] && echo "$line" | grep -qE -e "$TOUCH_ON"; then
+  mkdir -p "$(dirname "$TOUCH")"; echo "appeared" > "$TOUCH"
+fi
 if [ "$name" = smart-test ] && [ $# -eq 0 ] && [ -n "${PASS_LINE:-}" ]; then echo "$PASS_LINE"; fi
 if [ -n "${REFUSE_ON:-}" ] && echo "$line" | grep -qE -e "$REFUSE_ON"; then echo "stub: NOT RUN"; exit 2; fi
 if [ -n "${FAIL_ON:-}" ] && echo "$line" | grep -qE -e "$FAIL_ON"; then echo "❌ stub red"; exit 1; fi
@@ -129,7 +133,7 @@ def _run(repo: Path, tmp_path: Path, *args: str, **env: str) -> tuple[int, list[
     calls = tmp_path / "calls.txt"
     calls.write_text("")
     full_env = {k: v for k, v in os.environ.items()
-                if not k.startswith("PREPR_") and k not in ("FAIL_ON", "REFUSE_ON", "PYTHONPATH")}
+                if not k.startswith("PREPR_") and k not in ("FAIL_ON", "REFUSE_ON", "PYTHONPATH", "TOUCH_ON", "TOUCH")}
     full_env.update(CALLS=str(calls), **env)
     proc = subprocess.run(["bash", str(repo / "scripts" / "prepr"), *args], cwd=tmp_path,
                           env=full_env, capture_output=True, text=True, timeout=120)
@@ -659,6 +663,7 @@ def test_the_record_line_holds_what_a_rerun_compares(tmp_path: Path) -> None:
                                   "PREPR_SMART_FLAGS=")
     assert record["quick"] == "tests/test_x.py"
     assert record["rerun"] == "none"
+    assert record["dirty"] == ""  # clean
 
 
 def test_with_no_merge_base_the_record_says_none(tmp_path: Path) -> None:
@@ -860,6 +865,70 @@ def test_a_rerun_on_a_dirty_tree_is_refused(tmp_path: Path, how: str) -> None:
     rc, summary, calls = _rerun(repo, tmp_path, "logs1", "logs2")
     assert rc == 2 and not calls, summary
     assert "the working tree is not clean" in summary[-1], summary
+    # Removing it is not neutral: the next rerun would judge a tree the earlier run did not.
+    assert "remove it" not in summary[-1], summary
+    assert ("a rerun leans only on runs of a clean tree" in summary[-1]
+            and "run prepr in full" in summary[-1]), summary
+
+
+def _vouches(summary: list[str]) -> list[str]:
+    return [line for line in summary if line.startswith("vouch\t")]
+
+
+@pytest.mark.parametrize("how", ["an untracked test file", "a modified source file"])
+def test_a_rerun_of_a_run_on_a_dirty_tree_is_refused(tmp_path: Path, how: str) -> None:
+    """The code review's sequence (H1): an untracked test file sat in core during run 1,
+    whose package coverage of core passed and was vouched for with HEAD's SHA; the fix
+    was committed by name, the file removed, and the rerun leaned on that pass: PARTIAL,
+    for a tree the final commit lacks. A pass of a dirty tree is not a pass of a commit."""
+    repo = _repo(tmp_path)
+    stray = repo / ("packages/hypergumbo-core/tests/test_x_untracked.py" if how.startswith("an")
+                    else "packages/hypergumbo-core/src/a.py")
+    stray.write_text("def test_covers_a_line(): pass\n")
+    rc, first, _calls = _run(repo, tmp_path, "logs1", "w", PREPR_FINAL="1",
+                             FAIL_ON="^check-package-coverage --serial hypergumbo-lang-mainstream")
+    assert rc == 1 and first[-1].startswith("STOP: package coverage"), first  # reach
+    assert _record(first)["dirty"] == str(stray.relative_to(repo)), first
+    assert not _vouches(first), first  # nothing vouched for
+    assert any(line.startswith("no vouch for selected: the working tree is not clean")
+               for line in first), first
+    (repo / "packages/hypergumbo-lang-mainstream/tests/test_m.py").write_text("def test_f(): pass\n")
+    _git(repo, "add", "packages/hypergumbo-lang-mainstream/tests/test_m.py")
+    _git(repo, "commit", "-q", "-m", "fix")
+    if how.startswith("an"):
+        stray.unlink()
+    else:
+        _git(repo, "checkout", "--", "packages/hypergumbo-core/src/a.py")
+    rc, summary, calls = _rerun(repo, tmp_path, "logs1", "logs2", PREPR_FINAL="1")
+    assert rc == 2 and not calls, summary
+    assert summary[-1].startswith("REFUSED: PREPR_RERUN: "), summary
+    assert "dirty=" in summary[-1] and str(stray.relative_to(repo)) in summary[-1], summary
+
+
+def test_a_file_that_appears_mid_run_leaves_the_steps_after_it_unvouched(tmp_path: Path) -> None:
+    """The record says clean; the tree is not when the self-selected run passes."""
+    repo = _repo(tmp_path)
+    rc, first, _calls = _run(repo, tmp_path, "logs1", "w", PREPR_FINAL="1",
+                             TOUCH_ON="^check-claims-coverage",
+                             TOUCH="packages/hypergumbo-core/tests/test_late.py")
+    assert (repo / "packages/hypergumbo-core/tests/test_late.py").is_file()  # reach
+    assert _record(first)["dirty"] == "", first
+    assert any(line.startswith("self-selected run rc=0") for line in first), first  # the rc line stays
+    assert not _vouches(first), first
+    assert any(line.startswith("no vouch for selected: the working tree is not clean "
+                               "(packages/hypergumbo-core/tests/test_late.py)") for line in first), first
+
+
+def test_a_rerun_of_a_run_whose_record_has_no_dirty_field_is_refused(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    rc, first, _calls = _run(repo, tmp_path, "logs1", "w")
+    assert rc == 0, first
+    summary_file = tmp_path / "logs1" / "prepr.txt"
+    summary_file.write_text(re.sub(r"\tdirty=[^\t\n]*", "", summary_file.read_text()))
+    _commit(repo, {"tests/test_b.py": "def test_fixed(): pass\n"})
+    rc, summary, calls = _rerun(repo, tmp_path, "logs1", "logs2")
+    assert rc == 2 and not calls, summary
+    assert "has no dirty= field" in summary[-1], summary
 
 
 def test_tracker_data_does_not_make_the_tree_dirty(tmp_path: Path) -> None:
