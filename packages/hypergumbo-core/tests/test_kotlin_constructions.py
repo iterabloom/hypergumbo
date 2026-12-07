@@ -104,10 +104,13 @@ _LINE = {
 }
 
 
-def _linked(tmp_path: Path, source: str) -> tuple[dict[str, Symbol], list[Edge]]:
+def _linked(tmp_path: Path, source: str | dict[str, str]) -> tuple[dict[str, Symbol], list[Edge]]:
     """The Kotlin analyzer, then the containment linker and the
-    inherited-calls pass over what it emitted, in their registered order."""
-    (tmp_path / "A.kt").write_text(source)
+    inherited-calls pass over what it emitted, in their registered order.
+    ``source`` is ``A.kt``'s text, or the text of each file by its path."""
+    for rel, text in ({"A.kt": source} if isinstance(source, str) else source).items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text)
     result = analyze_kotlin(tmp_path)
     edges = list(result.edges)
     for link in (link_containment, link_inherited_calls):
@@ -173,6 +176,51 @@ def test_a_companion_invoke_is_a_candidate_beside_the_constructors(tmp_path: Pat
     assert _drawn(symbols, edges, "use", _LINE['V("s")']) == [("instantiates", "V", "")]
     assert _drawn(symbols, edges, "use", _LINE["V(1)"]) == [
         ("instantiates", "V", ""), ("instantiates", "V.constructor", "(a: Int)"),
+    ]
+
+
+def test_a_lone_constructor_the_stated_types_rule_out_is_not_chosen(tmp_path: Path) -> None:
+    """``Bar("s")`` where ``Bar(x: Int)`` is the one constructor taking one
+    argument, and an extension ``operator fun Bar.Companion.invoke(s:
+    String)`` in another file is what runs: the stated ``String`` is a
+    definite mismatch for ``Int``, so no constructor is chosen though the
+    count leaves one (the review's k13)."""
+    symbols, edges = _linked(tmp_path, {
+        "a/Bar.kt": "package a\n\nclass Bar(val x: Int) {\n    companion object\n}\n",
+        "a/BarExt.kt": "package a\n\noperator fun Bar.Companion.invoke(s: String): Bar = Bar(s.length)\n",
+        "b/Use.kt": (
+            "package b\n\nimport a.Bar\nimport a.invoke\n\nfun useBar(n: Int) {\n    Bar(\"s\")\n"
+            "    Bar(n)\n    Bar(n.plus(1))\n}\n"
+        ),
+    })
+    assert _drawn(symbols, edges, "useBar", 7) == [("instantiates", "Bar", "")]
+    # Control: a stated ``Int`` fits, and an argument of no stated type is
+    # never a mismatch: the one constructor is chosen.
+    assert _drawn(symbols, edges, "useBar", 8) == [
+        ("instantiates", "Bar", ""), ("instantiates", "Bar.constructor", "(x: Int)"),
+    ]
+    assert _drawn(symbols, edges, "useBar", 9) == [
+        ("instantiates", "Bar", ""), ("instantiates", "Bar.constructor", "(x: Int)"),
+    ]
+
+
+def test_a_trailing_lambda_counts_and_is_judged(tmp_path: Path) -> None:
+    """A trailing lambda is an argument: ``L(1) { }`` takes the constructor
+    whose last parameter is a function, ``L5(1) { }`` none (its two-argument
+    constructor takes a ``String``, which a lambda is not; the source does not
+    compile)."""
+    symbols, edges = _linked(tmp_path, (
+        "package p\n\nclass L(a: Int, f: () -> Unit) {\n    constructor(a: Int, b: Int) : this(a, {})\n}\n\n"
+        "class L5(a: Int) {\n    constructor(a: Int, b: String) : this(a)\n}\n\n"
+        "fun useLambda() {\n    L(1) { }\n    L5(1) { }\n    L5(1)\n}\n"
+    ))
+    assert _drawn(symbols, edges, "useLambda", 12) == [
+        ("instantiates", "L", ""), ("instantiates", "L.constructor", "(a: Int, f: () -> Unit)"),
+    ]
+    assert _drawn(symbols, edges, "useLambda", 13) == [("instantiates", "L5", "")]
+    # Control: one argument, the primary.
+    assert _drawn(symbols, edges, "useLambda", 14) == [
+        ("instantiates", "L5", ""), ("instantiates", "L5.constructor", "(a: Int)"),
     ]
 
 

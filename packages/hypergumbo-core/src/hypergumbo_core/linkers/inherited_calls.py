@@ -342,12 +342,14 @@ from typing import Any, Callable, Iterable, Mapping, Sequence, TypeVar
 from .. import resolved_by
 from ..analyze.base import make_unresolved_edge
 from ..argument_fit import (
-    MEANT_KEY, NOT_DECLARED, TABLES, Meant, TypeWorld, bound_types, judges, verdicts,
+    MEANT_KEY, MISMATCH, NOT_DECLARED, TABLES, Meant, TypeWorld, bound_types, judges, verdicts,
 )
 from ..arguments import stated as stated_arguments
 from ..axis_meta_keys import call_family_edge_types
 from ..candidates import tied_callables
-from ..construction import chooses_initializer, chosen_initializer, constructed_by_a_call
+from ..construction import (
+    chooses_initializer, chosen_initializer, constructed_by_a_call, rules_out_by_stated_types,
+)
 from ..edge_types import INHERITANCE_EDGE_TYPES
 from ..fallback_coherence import FALLBACK_META_KEY
 from ..import_scope import MODULES_ARE_FILES, ImportScope
@@ -1814,6 +1816,15 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             # it is written (``_Narrowing``; Swift).
             screen = partial(narrow.screen, caller_id=caller.id)
             prefer = partial(narrow.prefer, caller_id=caller.id)
+        arguments = stated_arguments(stub.meta)
+        if (
+            caller is not None and arguments is not None and argument_types is not None
+            and rules_out_by_stated_types(language)
+        ):
+            # Before the count, as a filter is the same after it: an
+            # initializer the stated types definitely contradict, even the
+            # only one left (``construction.rules_out_by_stated_types``).
+            screen = _without_a_mismatch(screen, arguments, argument_types.judge_for(caller))
         chosen = chosen_initializer(
             constructed, list(initializers.values()), stub.meta,
             screen=screen, prefer=prefer, after=narrow,
@@ -2212,6 +2223,27 @@ _BARE_CALL_MAY_NAME_A_TYPE = frozenset({"kotlin", "scala", "swift"})
 #: body): a construction's candidates are the ones the type contains within
 #: its own span (``written_in_the_type`` in :func:`link_inherited_calls`).
 _INITIALIZERS_WRITTEN_IN_THE_TYPE = frozenset({"kotlin"})
+
+
+def _without_a_mismatch(
+    screen: Callable[[list[Symbol]], list[Symbol]] | None,
+    arguments: Sequence[Mapping[str, Any]],
+    judge: Judge,
+) -> Callable[[list[Symbol]], list[Symbol]]:
+    """``screen`` (or none), then drop every candidate that states its
+    parameters and for which some stated argument is a definite
+    ``MISMATCH``. None may be left: unlike ``best_by_arguments``, which keeps
+    every overload when all mismatch (a fact is wrong somewhere), a
+    construction then reaches the type alone."""
+
+    def screened_out(candidates: list[Symbol]) -> list[Symbol]:
+        left = screen(candidates) if screen is not None else candidates
+        return [
+            c for c in left
+            if PARAMETERS_KEY not in (c.meta or {}) or MISMATCH not in judge(arguments, c)
+        ]
+
+    return screened_out
 
 
 def _within(inner: Span | None, outer: Span | None) -> bool:
