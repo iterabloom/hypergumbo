@@ -691,6 +691,39 @@ func use(n: Int, f: Foo) {
         # Control: every argument labelled, as the extension's init writes it.
         assert _at(calls, 12) == [(12, "use", "String.init", 4)]
 
+    def test_a_library_types_call_of_no_argument_proves_nothing(self, tmp_path: Path) -> None:
+        # ``String.init()`` / ``Self.init()``: an extension's ``init()`` binds
+        # exactly, but the library type's own inits (``String``'s ``init()``)
+        # are unseen: a call of no argument labels none, and chooses nothing.
+        result, by_id = _analyze(tmp_path, {"A.swift": """\
+extension String {
+    init() { self = "s" }
+    static func make() -> String { Self.init() }
+}
+func use() {
+    _ = String.init()
+}
+"""})
+        calls = _calls(result, by_id)
+        for line in (3, 6):
+            assert not [c for c in _at(calls, line) if c[3] is not None], line
+
+    def test_a_declared_types_unlabelled_delegation_is_chosen(self, tmp_path: Path) -> None:
+        # The labelling rule is a library type's only: a type the run
+        # declares runs ``init(_ v:)`` for ``self.init(1)`` and ``Self.init(2)``.
+        result, by_id = _analyze(tmp_path, {"A.swift": """\
+struct Repo {
+    init(_ v: Int) {}
+    init(s: String) { self.init(1) }
+}
+extension Repo {
+    init(t: String) { self.init(2) }
+}
+"""})
+        calls = _calls(result, by_id)
+        assert _at(calls, 3) == [(3, "Repo.init", "Repo.init", 2)]
+        assert _at(calls, 6) == [(6, "Repo.init", "Repo.init", 2)]
+
     def test_self_init_does_not_delegate_to_itself(self, tmp_path: Path) -> None:
         result, by_id = _analyze(tmp_path, {"A.swift": """\
 class Q {
