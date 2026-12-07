@@ -187,10 +187,11 @@
 # tracer suspicion alone, `COVERAGE_CORE=ctrace scripts/smart-test <files>`.
 #
 # AFTER A LATE STOP: WHAT TO RUN AGAIN. What the fix touched decides.
-#   - A test file: that file, and its package's steps (its package alone in
-#     step 10, its directory under CI's conditions in step 11). PREPR_RERUN
-#     does that: PREPR_RERUN=<the stopped run's log dir> scripts/prepr
-#     <a new log dir> "<words>" [quick files: the same as there].
+#   - A test file: that file, the test files that import it, and its
+#     package's steps (its package alone in step 10, its directory under CI's
+#     conditions in step 11). PREPR_RERUN does that: PREPR_RERUN=<the stopped
+#     run's log dir> scripts/prepr <a new log dir> "<words>" [quick files:
+#     the same as there].
 #   - A package's conftest.py: every test under its directory, in every shape
 #     the package's tests run in (the combined run, the package alone, CI's
 #     conditions). PREPR_RERUN does that too.
@@ -217,9 +218,16 @@
 #     (reruns chain: the vouch carries the commit the run really ran at);
 #   - at least one test file changed since that pass.
 # Under it:
-#   - step 7 runs the test files changed since the self-selected run passed
-#     (and, for a changed conftest.py, every test file under its directory),
-#     named, with the pass cache off, in place of the self-selected run;
+#   - step 7 runs, in place of the self-selected run, the test files changed
+#     since it passed; every test file under tests/ or packages/*/tests that
+#     names one of their modules as a word, and the files that name those,
+#     until no more are added (an import in any form names the module:
+#     `from test_x import`, `from .test_x import`, `import test_x`, and the
+#     "test_x::test_name" strings the call-anchor gates import by name; a file
+#     that only mentions it runs too; a module name computed at run time is
+#     not seen; another .py file under a tests directory that names one, a
+#     conftest or a helper, is refused); and, for a changed conftest.py,
+#     every test file under its directory: named, with the pass cache off;
 #   - step 10's per-package coverage runs for a package whose tests changed
 #     since it passed, that did not pass there, or whose tests name a changed
 #     package's tests directory; the unowned tests run;
@@ -405,10 +413,26 @@ if [ -n "$RERUN" ]; then
       [ -f "$path" ] || refuse "PREPR_RERUN: $path was deleted or renamed since $step passed at ${sha:0:12}: a rerun runs changed test files, and cannot run that one; run prepr in full"
     done < <(changed_since "$sha")
   done <<< "$VOUCHES"
-  RUN_FILES=$( { changed_since "$SEL_SHA" | grep -E "$TEST_FILE"
+  # The changed test files, then every test file that names one of their modules as a word (an
+  # import in any form names it, as does a "test_x::test_name" the call-anchor gates import by
+  # name), until no more are added; then every test file under a changed conftest's directory.
+  # Another .py file under a tests directory that names one (a conftest, a helper) changes what
+  # tests it reaches in ways a list of files cannot follow: refused.
+  RUN_FILES=$(changed_since "$SEL_SHA" | grep -E "$TEST_FILE" | sort -u | tr '\n' ' ')
+  while [ -n "$RUN_FILES" ]; do
+    stems=(); for f in $RUN_FILES; do stems+=(-e "$(basename "$f" .py)"); done
+    hits=$(git grep -lwF "${stems[@]}" -- 'tests/*.py' 'packages/*/tests/*.py')
+    other=$(printf '%s\n' "$hits" | grep . | grep -vE "$TEST_FILE" | head -1)
+    [ -z "$other" ] || refuse "PREPR_RERUN: $other names the module of a test file a rerun would run ($(printf '%s' "$RUN_FILES" | sed 's/ $//')) and is not a test file itself: what it reaches a rerun cannot narrow; run prepr in full"
+    more=$( { printf '%s\n' $RUN_FILES; printf '%s\n' "$hits" | grep -E "$TEST_FILE"
+            } | sort -u | tr '\n' ' ')
+    [ "$more" = "$RUN_FILES" ] && break
+    RUN_FILES=$more
+  done
+  RUN_FILES=$( { printf '%s\n' $RUN_FILES
                  for c in $(changed_since "$SEL_SHA" | grep -E "$CONFTEST"); do
                    git ls-files -- "${c%conftest.py}" | grep -E "$TEST_FILE"
-                 done; } | sort -u | tr '\n' ' ')
+                 done; } | grep . | sort -u | tr '\n' ' ')
   [ -n "$RUN_FILES" ] || refuse "PREPR_RERUN: no test file changed since the self-selected run passed at ${SEL_SHA:0:12} in $SEL_DIR, and a rerun runs those in its place: run prepr in full"
 fi
 NOT_HERE=(); OFF=()
@@ -590,13 +614,13 @@ fi
 if [ -n "$RERUN" ]; then
   phase "changed test files"
   n=$(wc -w <<< "$RUN_FILES")
-  say "changed test files starting $(date -u +%H:%M:%SZ) load $(load): $n file(s) changed since the self-selected run passed at ${SEL_SHA:0:12} in $SEL_DIR, run in its place"
+  say "changed test files starting $(date -u +%H:%M:%SZ) load $(load): $n file(s), run in place of the self-selected run (passed at ${SEL_SHA:0:12} in $SEL_DIR): those changed since, the test files that import them, every test file under a changed conftest's directory"
   step scripts/smart-test --no-pass-cache $RUN_FILES > "$T/selected.log" 2>&1; rc=$?
   say "changed test files rc=$rc $(verdict_of "$T/selected.log")"
   restore_manifest
   [ $rc = 0 ] || stop "the changed test files; see $T/selected.log ($(grep -a '^FAILED ' "$T/selected.log" | head -3 | tr '\n' ' '))"
   LEAN_SHA=$SEL_SHA; LEAN_DIR=$SEL_DIR
-  lean selected - "self-selected run" "in its place the $n test file(s) changed since ran"
+  lean selected - "self-selected run" "in its place $n test file(s) ran (those changed since, their importers, a changed conftest's directory)"
 else
   phase "self-selected run"
   say "self-selected run starting $(date -u +%H:%M:%SZ) load $(load)"

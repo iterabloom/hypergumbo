@@ -744,7 +744,7 @@ def test_a_rerun_after_a_test_fix_runs_that_file_in_place_of_the_self_selected_r
     verdict = summary[-1]
     assert verdict.startswith("PARTIAL: ") and not verdict.startswith("DONE"), verdict
     assert (f"not run here: self-selected run, passed at {selected_at[:12]} in "
-            f"{tmp_path / 'logs1'}, in its place the 1 test file(s) changed since ran") in verdict
+            f"{tmp_path / 'logs1'}, in its place 1 test file(s) ran") in verdict
     assert "PR CI runs the manifest's tests (not run: self-claims" in verdict, verdict
     assert _record(summary)["rerun"] == str(tmp_path / "logs1")
 
@@ -806,6 +806,40 @@ def test_a_rerun_restricts_each_package_alone_to_the_directories_that_changed(
     assert "each package alone for packages/hypergumbo-core/tests, passed at " in summary[-1]
 
 
+@pytest.mark.parametrize("line", [
+    "from test_a import X", "    from test_a import (\n        X,\n    )", "import test_a",
+    "from .test_a import X", "from tests.test_a import X",
+    "CLASSIFIED = {'c': ('verified', 'test_a::test_fixed')}",
+], ids=["from", "indented", "import", "relative", "dotted", "a name the call-anchor gates import"])
+def test_a_rerun_runs_the_test_files_that_import_a_changed_one(tmp_path: Path, line: str) -> None:
+    """A changed test module's importers run with it (the code review's M1: the repository
+    has 18 importers of 9 test modules, tests/test_prepr_gate.py of test_prepr among them)."""
+    repo = _repo(tmp_path, change={"tests/test_b.py": line + "\n",
+                                   "tests/test_c.py": "from test_b import Y\n",
+                                   "tests/test_d.py": "from test_a_more import Z\n"})
+    rc, first, _calls = _run(repo, tmp_path, "logs1", "w")
+    assert rc == 0, first
+    _commit(repo, {"packages/hypergumbo-core/tests/test_a.py": "def test_fixed(): pass\n"})
+    rc, summary, calls = _rerun(repo, tmp_path, "logs1", "logs2")
+    assert rc == 0, summary
+    # test_c imports an importer; test_d names another module, which a word match tells apart.
+    assert _changed_run(calls) == ["packages/hypergumbo-core/tests/test_a.py", "tests/test_b.py",
+                                   "tests/test_c.py"], calls
+    assert "in its place 3 test file(s) ran" in summary[-1], summary[-1]
+
+
+@pytest.mark.parametrize("other", ["tests/helpers.py", "packages/hypergumbo-core/tests/conftest.py"])
+def test_a_rerun_refuses_when_a_file_other_than_a_test_imports_a_changed_one(
+        tmp_path: Path, other: str) -> None:
+    repo = _repo(tmp_path, change={other: "from test_b import X\n"})
+    rc, first, _calls = _run(repo, tmp_path, "logs1", "w")
+    assert rc == 0, first
+    _commit(repo, {"tests/test_b.py": "def test_fixed(): pass\n"})
+    rc, summary, calls = _rerun(repo, tmp_path, "logs1", "logs2")
+    assert rc == 2 and not calls, summary
+    assert summary[-1].startswith(f"REFUSED: PREPR_RERUN: {other} names the module of a test file"), summary
+
+
 def test_reruns_chain_on_the_commit_the_self_selected_run_really_ran_at(tmp_path: Path) -> None:
     repo = _repo(tmp_path)
     rc, first, _calls = _run(repo, tmp_path, "logs1", "w")
@@ -819,7 +853,7 @@ def test_reruns_chain_on_the_commit_the_self_selected_run_really_ran_at(tmp_path
     assert rc == 0, summary
     assert _changed_run(calls) == ["packages/hypergumbo-core/tests/test_a.py", "tests/test_b.py"]
     assert (f"self-selected run, passed at {selected_at[:12]} in {tmp_path / 'logs1'}, "
-            "in its place the 2 test file(s)") in summary[-1], summary[-1]
+            "in its place 2 test file(s) ran") in summary[-1], summary[-1]
 
 
 def test_a_rerun_whose_changed_tests_go_red_stops_there(tmp_path: Path) -> None:
@@ -1031,7 +1065,7 @@ def test_help_says_what_to_run_again_after_which_fix(flag: str) -> None:
     proc = subprocess.run(["bash", str(PREPR), flag], capture_output=True, text=True)
     assert proc.returncode == 0
     flat = " ".join(proc.stdout.split())
-    for phrase in ("AFTER A LATE STOP: WHAT TO RUN AGAIN", "A test file: that file, and its package's steps",
+    for phrase in ("AFTER A LATE STOP: WHAT TO RUN AGAIN", "A test file: that file, the test files that import it, and its package's steps",
                    "A package's conftest.py: every test under its directory, in every shape",
                    "Anything else (a source file", "run prepr again in full",
                    "PREPR_RERUN=<the stopped run's log dir>", "PARTIAL:", "NOT BUILT",
