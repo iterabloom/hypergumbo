@@ -1592,48 +1592,77 @@ def call_name(node: dict[str, Any]) -> str:
     return parts[-1]
 
 
+def apportion(sizes: dict[Any, int], budget: int) -> dict[Any, int]:
+    """``budget`` split over the keys in proportion to ``sizes`` (largest
+    remainder, ties in key order), never more than a key's size."""
+    total = sum(sizes.values())
+    budget = min(budget, total)
+    if total <= 0 or budget <= 0:
+        return dict.fromkeys(sizes, 0)
+    share = {k: budget * v / total for k, v in sizes.items()}
+    alloc = {k: int(share[k]) for k in sizes}
+    order = sorted(sizes, key=lambda k: (-(share[k] - alloc[k]), list(sizes).index(k)))
+    for k in order[:budget - sum(alloc.values())]:
+        alloc[k] += 1
+    return alloc
+
+
 def write_packet(packet_dir: Path, key_dir: Path, name: str, items: list[dict[str, Any]],
-                 plants: Optional[int], seed: int) -> tuple[int, int]:
+                 plants: Optional[int], seed: int) -> tuple[int, int, int]:
     """Write ``packet_<name>.jsonl`` (one item per site) and the key apart.
+    Returns the counts of real items, same-name plants and other-name plants.
 
     A plant REPLACES the real item at its site, so no site is in the packet
-    twice and a lone item is as likely a plant as a paired one; plant sites
-    are drawn, seeded, from the sampled sites, and a site with no admissible
-    plant is passed over for the next. With no ``plants`` given, one item in
-    five is a plant, rounded down: a packet of fewer than five items has none.
-    A plant is drawn from the namesakes in the LOCALITY CLASS of the real
-    target it replaces (:func:`locality`: the caller's own file, the
-    caller's first two directories, elsewhere) when one is there, else from
-    the next class (own, near, elsewhere, round), so plants sit where real
-    targets sit; the shares of the three classes, real items against
-    plants, are printed."""
+    twice and a lone item is as likely a plant as a paired one. With no
+    ``plants`` given, one item in five is a plant, rounded down: a packet of
+    fewer than five items has none. PLANT SITES ARE CHOSEN PER LOCALITY CLASS
+    (:func:`locality`: the target in the caller's own file, under the
+    caller's first two directories, elsewhere): the plants asked are split
+    over the three classes in proportion to the real items of each class,
+    and each class's plants sit at sites of that class, drawn from targets
+    of that class; a class with no admissible plant gets none, nothing falls
+    through to another class, and the run prints, per class, how many were
+    asked and given. In a class, a site takes a SAME-NAME plant
+    (:func:`plant_candidates`: the call name of the real target, which a
+    judge must read the call to tell apart) while there are such sites;
+    where they are fewer than asked, the rest are OTHER-NAME plants
+    (:func:`weak_candidates`), labelled ``plant_strength: other_name`` in
+    the key and counted apart wherever the run prints plants. An other-name
+    plant checks only that the judge reads the site."""
     _check_key_dir(packet_dir, key_dir)
     rng = random.Random(f"{seed}:packet:{name}")  # noqa: S311 - a seeded draw, not a secret
     want = len(items) // 5 if plants is None else plants
     out = [dict(i) for i in items]
-    planted = 0
-    for i in rng.sample(range(len(out)), len(out)):
-        if planted >= want:
-            break
-        cands = out[i].pop("_plants")
-        real_class = locality(out[i]["caller_file"], out[i]["target_file"])
-        by_class: dict[int, list[tuple[str, dict[str, Any]]]] = defaultdict(list)
-        for c in cands:
-            by_class[locality(out[i]["caller_file"], c[1]["target_file"])].append(c)
-        pool = next((by_class[(real_class + k) % 3] for k in range(3) if by_class[(real_class + k) % 3]),
-                    [])
-        if pool:
-            dst, fields = rng.choice(pool)
-            real_key = out[i]["_key"]
-            out[i] = dict(out[i], **fields, _key=dict(
-                real_key, kind="plant", dst=dst, replaces=real_key["dst"],
-                locality=LOCALITIES[locality(out[i]["caller_file"], fields["target_file"])],
-                replaced_locality=LOCALITIES[real_class]))
-            planted += 1
+    classes = [locality(i["caller_file"], i["target_file"]) for i in out]
+    asked = apportion({c: classes.count(c) for c in range(3)}, want)
+    given = {c: [0, 0] for c in range(3)}
+    for c in range(3):
+        sites = [n for n in rng.sample(range(len(out)), len(out)) if classes[n] == c]
+        for strength, pool_key in (("same_name", "_plants"), ("other_name", "_weak")):
+            for n in sites:
+                if sum(given[c]) >= asked[c]:
+                    break
+                if out[n]["_key"]["kind"] == "plant":
+                    continue
+                pool = [p for p in out[n][pool_key]
+                        if locality(out[n]["caller_file"], p[1]["target_file"]) == c]
+                if not pool:
+                    continue
+                dst, fields = rng.choice(pool)
+                real_key = out[n]["_key"]
+                out[n] = dict(out[n], **fields, _key=dict(
+                    real_key, kind="plant", plant_strength=strength, dst=dst, replaces=real_key["dst"],
+                    locality=LOCALITIES[c], replaced_locality=LOCALITIES[c]))
+                given[c][0 if strength == "same_name" else 1] += 1
     rng.shuffle(out)
-    shares = ("packet locality (" + " / ".join(LOCALITIES) + "): real "
-              + locality_shares([i for i in out if i["_key"]["kind"] == "real"])
-              + ", plants " + locality_shares([i for i in out if i["_key"]["kind"] == "plant"]))
+    def shares(strength: Optional[str]) -> str:
+        return locality_shares([i for i in out if i["_key"]["kind"] == ("real" if strength is None else "plant")
+                                and i["_key"].get("plant_strength") == strength])
+    lines = ["packet locality (" + " / ".join(LOCALITIES) + "): real " + shares(None)
+             + ", same-name plants " + shares("same_name") + ", other-name plants " + shares("other_name")]
+    if want:
+        lines.append("packet plants per class (asked: same-name + other-name given): " + "; ".join(
+            f"{LOCALITIES[c]} {asked[c]}: {given[c][0]} + {given[c][1]}" for c in range(3)))
     packet_dir.mkdir(parents=True, exist_ok=True)
     key_dir.mkdir(parents=True, exist_ok=True)
     key = {}
@@ -1642,13 +1671,17 @@ def write_packet(packet_dir: Path, key_dir: Path, name: str, items: list[dict[st
             iid = f"{name}-{n:03d}"
             key[iid] = item.pop("_key")
             item.pop("_plants", None)
+            item.pop("_weak", None)
             fh.write(json.dumps(dict(item, id=iid)) + "\n")
     (packet_dir / "BRIEF.md").write_text(JUDGE_BRIEF)
     _write_json(key_dir / f"key_{name}.json", key)
-    if planted < want:
-        print(f"packet: {planted} plants of the {want} asked (no other site has an admissible plant)")
-    print(shares)
-    return len(out) - planted, planted
+    strong = sum(g[0] for g in given.values())
+    weak = sum(g[1] for g in given.values())
+    if strong + weak < want:
+        print(f"packet: {strong + weak} plants of the {want} asked ({strong} same-name, {weak} other-name; "
+              "a class with no admissible plant gets none)")
+    print("\n".join(lines))
+    return len(out) - strong - weak, strong, weak
 
 
 #: The three locality classes of a target relative to its caller.
@@ -1690,6 +1723,27 @@ def plant_candidates(new: Arm, target: dict[str, Any], reached: set[str]) -> lis
             and call_name(n) == want]
 
 
+def weak_candidates(new: Arm, target: dict[str, Any], caller_file: Any, reached: set[str],
+                    fields_of: dict[str, dict[str, Any]]) -> list[tuple[str, dict[str, Any]]]:
+    """WEAK plants, for where :func:`plant_candidates` gives too few: a
+    repository node of the after arm of the target's kind family and of the
+    target's locality class (:func:`locality`) relative to the caller, with
+    ANOTHER call name, not in ``reached``. Such a plant is plainly wrong to
+    anyone who reads the call, so it checks only that the judge reads the
+    site, not that the judge can tell a near miss."""
+    want, family = call_name(target), _family(target.get("kind"))
+    cls = locality(caller_file, target.get("path"))
+    out = []
+    for i, n in sorted(new.nodes.items(), key=lambda kv: (_place(kv[1]), str(kv[1].get("name")), kv[0])):
+        if (new.is_repo_node(i) and n.get("kind") != "file" and i not in reached
+                and _family(n.get("kind")) == family and call_name(n) != want
+                and locality(caller_file, n.get("path")) == cls):
+            if i not in fields_of:
+                fields_of[i] = _target_fields(new, i)
+            out.append((i, fields_of[i]))
+    return out
+
+
 def collect_packet(diff: TreeDiff, base: Arm, new: Arm, t: dict[str, Any], how: str,
                    picked: list[Any], by_site: dict[Any, list[dict[str, Any]]], seed: int) -> None:
     """Packet candidates for the sampled sites, gathered per site: the NEW
@@ -1702,6 +1756,7 @@ def collect_packet(diff: TreeDiff, base: Arm, new: Arm, t: dict[str, Any], how: 
     inverse = {v: k for k, v in diff.renamed.items()}
     back = {v: k for k, v in diff.dst_in_place.items()}
     other_name = set(diff.repointed_other_name)
+    fields_of: dict[str, dict[str, Any]] = {}
     for it in picked:
         src, line = it[0], it[1]
         which = "new"
@@ -1722,7 +1777,9 @@ def collect_packet(diff: TreeDiff, base: Arm, new: Arm, t: dict[str, Any], how: 
                      "edge_type": _types_txt(types), "src": src, "line": line, "dst": dst,
                      **({"which": which} if how == "repointed" else {})},
             "_order": (PACKET_KINDS.index(how), _place(arm.nodes.get(target_id))),
-            "_plants": plant_candidates(new, arm.nodes.get(target_id) or {}, reached)})
+            "_plants": plant_candidates(new, arm.nodes.get(target_id) or {}, reached),
+            "_weak": weak_candidates(new, arm.nodes.get(target_id) or {}, caller.get("path"), reached,
+                                     fields_of)})
 
 
 #: The kinds a packet item can be, in the order a site's items are drawn from.
@@ -1867,10 +1924,10 @@ def run_compare(base_dir: Path, new_dir: Path, *, language: Optional[str] = None
     _print_table(rows)
     print(f"rows written to {dest / MEASURED}; samples and lists under {out_root}")
     if packet is not None and key_dir is not None:
-        n_real, n_plant = write_packet(packet, key_dir, packet_name, draw_per_site(by_site, seed),
-                                       plants, seed)
-        print(f"packet {packet / f'packet_{packet_name}.jsonl'}: {n_real} items, {n_plant} plants; "
-              f"key in {key_dir}")
+        n_real, strong, weak = write_packet(packet, key_dir, packet_name, draw_per_site(by_site, seed),
+                                            plants, seed)
+        print(f"packet {packet / f'packet_{packet_name}.jsonl'}: {n_real + strong + weak} items, "
+              f"{strong} same-name plants, {weak} other-name plants; key in {key_dir}")
     return 0
 
 
