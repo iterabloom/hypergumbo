@@ -356,6 +356,9 @@ COLUMNS: tuple[str, ...] = (
 #: The table's abbreviations: printed under the table, by ``compare --help``,
 #: and at the end of this module's docstring.
 TABLE_KEY: tuple[tuple[str, str], ...] = (
+    ("tree, lang", "the tree's name in the trees file, and the language whose sites are counted"),
+    ("state", "clean; dirty:base / dirty:after / dirty:both (an arm surveyed with uncommitted "
+              "source); legacy (arms with no manifest)"),
     ("before, after", "resolved sites in the base and the after arm"),
     ("gained", "sites only the after arm resolves: g.new + g.xtra"),
     ("g.new", "gained where the base resolves nothing at that caller and line"),
@@ -938,6 +941,9 @@ class TreeDiff:
     #: per (caller, line): the ``meta.candidates`` of unresolved stubs there, in
     #: either arm (base ids and their renames): never a plant
     tie_candidates: dict[Site, set[str]] = field(default_factory=dict)
+    #: per (caller, line): the call names of the unresolved, unsuperseded stubs
+    #: there, in either arm (:func:`open_stub_names`): never an other-name plant
+    open_stubs: dict[Site, set[str]] = field(default_factory=dict)
     per_type: dict[str, TypeCounts] = field(default_factory=dict)
     capped_before: int = 0
     capped_after: int = 0
@@ -1052,6 +1058,7 @@ def find_in_place(base: Arm, new: Arm) -> dict[str, str]:
     from the after arm whose (path, start line, end line, kind) EXACTLY ONE node
     holds in each arm, that node being absent by id from the base. One file at
     one commit puts one declaration at one place: this is identity, not a guess.
+    A node that states no path or no span has no place and is never matched.
     A match by overlapping span only is left to :func:`find_renames` (a re-point
     flagged ``rp.ren``)."""
     def key(n: dict[str, Any]) -> tuple[Any, ...]:
@@ -1063,6 +1070,8 @@ def find_in_place(base: Arm, new: Arm) -> dict[str, str]:
     out = {}
     for i, n in base.nodes.items():
         k = key(n)
+        if None in k[:3]:
+            continue
         if i not in new.nodes and in_base[k] == 1 and in_new[k] == 1 and k in fresh:
             out[i] = fresh[k]
     return out
@@ -1302,7 +1311,7 @@ def compare_arms(base: Arm, new: Arm, language: str) -> TreeDiff:
                     lost_dst_renamed_here=lost_here, gained_dst_renamed_here=gained_here,
                     suspect_callers=suspect_callers(gained, lost),
                     base_edges=bu, new_edges=nu, base_types=btypes, new_types=ntypes,
-                    per_type=per_type, tie_candidates=dict(ties), capped_before=bcap,
+                    per_type=per_type, tie_candidates=dict(ties), open_stubs=dict(stubs), capped_before=bcap,
                     same_site_sup_before=same_site_supersessions(base, language),
                     same_site_sup_after=same_site_supersessions(new, language), capped_after=ncap,
                     no_line_before=bnol, no_line_after=nnol)
@@ -1824,15 +1833,16 @@ def plant_candidates(new: Arm, target: dict[str, Any], reached: set[str],
 
 
 def weak_candidates(new: Arm, target: dict[str, Any], caller_file: Any, reached: set[str],
-                    reached_names: frozenset[str],
+                    reached_names: frozenset[str], open_names: frozenset[str],
                     fields_of: dict[str, dict[str, Any]]) -> list[tuple[str, dict[str, Any]]]:
     """WEAK plants, for where :func:`plant_candidates` gives too few: a
     repository node of the after arm of the target's kind family and of the
     target's locality class (:func:`locality`) relative to the caller, with
-    ANOTHER call name, not in ``reached`` and not of the qualified name of a
-    destination reached there (an overload of it). Such a plant is plainly wrong to
-    anyone who reads the call, so it checks only that the judge reads the
-    site, not that the judge can tell a near miss."""
+    ANOTHER call name, not in ``reached``, not of the qualified name of a
+    destination reached there (an overload of it), and not of a call name in
+    ``open_names`` (a call on that line no arm resolves may run it). Such a
+    plant is plainly wrong to anyone who reads the line, so it checks only that
+    the judge reads the site, not that the judge can tell a near miss."""
     want, family = call_name(target), _family(target.get("kind"))
     cls = locality(caller_file, target.get("path"))
     out = []
@@ -1840,6 +1850,7 @@ def weak_candidates(new: Arm, target: dict[str, Any], caller_file: Any, reached:
         if (new.is_repo_node(i) and n.get("kind") != "file" and i not in reached
                 and n.get("name") not in reached_names
                 and _family(n.get("kind")) == family and call_name(n) != want
+                and call_name(n) not in open_names
                 and locality(caller_file, n.get("path")) == cls):
             if i not in fields_of:
                 fields_of[i] = _target_fields(new, i)
@@ -1887,7 +1898,8 @@ def collect_packet(diff: TreeDiff, base: Arm, new: Arm, t: dict[str, Any], how: 
                        str((arm.nodes.get(target_id) or {}).get("name"))),
             "_plants": plant_candidates(new, arm.nodes.get(target_id) or {}, reached, names),
             "_weak": weak_candidates(new, arm.nodes.get(target_id) or {}, caller.get("path"), reached,
-                                     names, fields_of)})
+                                     names, frozenset(diff.open_stubs.get((src, line), ())),
+                                     fields_of)})
 
 
 #: The kinds a packet item can be, in the order a site's items are drawn from.

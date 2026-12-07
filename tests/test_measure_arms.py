@@ -1473,6 +1473,41 @@ def test_an_other_name_plant_has_another_call_name_and_is_not_reached(tmp_path: 
         assert k["kind"] == "plant" and k["dst"] not in {own, overload, reached}
 
 
+def test_a_symbol_an_open_call_on_the_line_names_is_no_other_name_plant(tmp_path: Path) -> None:
+    """A second call on the line that no arm resolves (`Box(..)` beside an open `Crate(..)`) may
+    run the symbol of its name: planted, a judge who says "right" would be right."""
+    own = nid("Box.init", kind="constructor", span="80-85")
+    named = nid("Crate.init", kind="constructor", span="90-95")
+    other = nid("Pile.init", kind="constructor", span="100-105")
+    stub = "swift:<external>:0-0:Crate:function"
+    picked = set()
+    for sd in range(8):
+        _, key = _packet(tmp_path / f"s{sd}", [edge(S, stub, 30, resolved=False)],
+                         [edge(S, own, 30), edge(S, stub, 30, resolved=False)],
+                         NODES + [own, named, other], plants=1, seed=sd)
+        (k,) = key.values()
+        assert (k["kind"], k["plant_strength"]) == ("plant", "other_name")
+        picked.add(k["dst"])
+    assert named not in picked and picked
+
+
+def test_a_node_with_no_place_is_never_renamed_in_place(tmp_path: Path) -> None:
+    """Two nodes that state no path and no span share the key (None, None, None, kind): no place,
+    so no identity. The re-point between them is a re-point."""
+    gone = {"id": "x:A.f", "language": "swift", "name": "A.f", "kind": "method"}
+    fresh = {"id": "x:B.g", "language": "swift", "name": "B.g", "kind": "method"}
+    b = make_arm(tmp_path / "base", {"t": ([S, gone], [edge(S, "x:A.f", 30)])})
+    n = make_arm(tmp_path / "new", {"t": ([S, fresh], [edge(S, "x:B.g", 30)])})
+    assert ma.run_compare(b, n) == 0
+    (row,) = ma.read_rows(n / "MEASURED.tsv")
+    assert (row["dst_renamed_in_place"], row["repointed"]) == ("0", "1")
+
+
+def test_the_table_key_defines_the_row_labels_too() -> None:
+    defined = {k.strip() for keys, _ in ma.TABLE_KEY for k in keys.split(",")}
+    assert {"tree", "lang", "state"} <= defined
+
+
 def test_a_same_name_plant_comes_first_in_its_class(tmp_path: Path) -> None:
     own, twin = nid("T4.m4", span="80-85"), nid("Z.m4", span="90-95")
     _, key = _packet(tmp_path, [], [edge(S, own, 30)], NODES + [own, twin], plants=1)
