@@ -35,17 +35,19 @@ def _run(
 
 
 def _calls(symbols: list[Symbol], edges: list[Edge]) -> dict[tuple[str, int], list[str]]:
-    """``(source name, call line)`` -> the targets, as ``name@path:line`` (or the raw dst)."""
+    """``(source name, call line)`` -> the targets of its ``calls`` and
+    ``instantiates`` edges, as ``name@path:line`` (or the raw dst), sorted. A
+    construction has an edge to its type and one to the init it chooses."""
     by_id = {s.id: s for s in symbols}
     out: dict[tuple[str, int], list[str]] = {}
     for e in edges:
-        if e.edge_type != "calls":
+        if e.edge_type not in ("calls", "instantiates"):
             continue
         src = by_id.get(e.src)
         dst = by_id.get(e.dst)
         target = f"{dst.name}@{dst.path}:{dst.span.start_line}" if dst else e.dst
         out.setdefault((src.name if src else e.src, e.line), []).append(target)
-    return out
+    return {key: sorted(targets) for key, targets in out.items()}
 
 
 def test_the_items_repro(tmp_path: Path) -> None:
@@ -61,8 +63,8 @@ def test_the_items_repro(tmp_path: Path) -> None:
         "}\n"
     )})
     calls = _calls(symbols, edges)
-    assert calls[("f", 3)] == ["Inner.init@a.swift:2"]
-    assert calls[("g", 7)] == ["Inner.init@a.swift:6"]
+    assert calls[("f", 3)] == ["Inner.init@a.swift:2", "Inner@a.swift:2"]
+    assert calls[("g", 7)] == ["Inner.init@a.swift:6", "Inner@a.swift:6"]
 
 
 _FORMS = (
@@ -125,7 +127,8 @@ def test_each_construction_reaches_its_own_copys_init(tmp_path: Path, container:
     by_id = {s.id: s for s in symbols}
     inits = [
         e for e in edges
-        if e.edge_type == "calls" and e.dst in by_id and by_id[e.dst].kind == "constructor"
+        if e.edge_type in ("calls", "instantiates") and e.dst in by_id
+        and by_id[e.dst].kind == "constructor"
     ]
     checked = 0
     for edge in inits:
@@ -161,14 +164,15 @@ def test_a_local_type_shadows_a_top_level_one_only_inside_its_function(
     top_init = lines.index("    init(x: Int) {}") + 1
     local_init = lines.index("    struct Shadow { init(x: Int) {} }") + 1
     calls = _calls(symbols, edges)
+    top_type = lines.index("struct Shadow {") + 1
     assert calls[("shadowing", lines.index("    _ = Shadow(x: 1)") + 1)] == [
-        f"Shadow.init@a.swift:{local_init}"
+        f"Shadow.init@a.swift:{local_init}", f"Shadow@a.swift:{local_init}",
     ]
     assert calls[("elsewhere", lines.index("    _ = Shadow(x: 2)") + 1)] == [
-        f"Shadow.init@a.swift:{top_init}"
+        f"Shadow.init@a.swift:{top_init}", f"Shadow@a.swift:{top_type}",
     ]
     assert calls[("elsewhere", lines.index("    _ = Shadow.init(x: 3)") + 1)] == [
-        f"Shadow.init@a.swift:{top_init}"
+        f"Shadow.init@a.swift:{top_init}", f"Shadow@a.swift:{top_type}",
     ]
 
 
@@ -177,11 +181,11 @@ def test_a_local_type_never_answers_for_a_type_of_another_file(
     tmp_path: Path, other_file: str,
 ) -> None:
     from _swift_linked import analyze_and_link
-    """A function-local type is visible only in its function. Since ADR-0064's
-    batch 5d a construction of a type another file declares is bound by the
-    shared lookup, to the TYPE (no init is chosen there), and a local type's
-    qualified name holds its function (``shadowing.Shadow``), so the lookup
-    from ``elsewhere`` never reaches it, in either file order."""
+    """A function-local type is visible only in its function. A construction of
+    a type another file declares is bound by the shared lookup (to the type
+    and the init it chooses), and a local type's qualified name holds its
+    function (``shadowing.Shadow``), so the lookup from ``elsewhere`` never
+    reaches it, in either file order."""
     symbols, edges = _run(tmp_path, {
         "m.swift": (
             "func shadowing() {\n"
@@ -196,8 +200,9 @@ def test_a_local_type_never_answers_for_a_type_of_another_file(
         other_file: "struct Shadow {\n    init(x: Int) {}\n}\n",
     }, analyze_and_link)
     calls = _calls(symbols, edges)
-    assert calls[("shadowing", 3)] == ["Shadow.init@m.swift:2"]
+    assert calls[("shadowing", 3)] == ["Shadow.init@m.swift:2", "Shadow@m.swift:2"]
     assert f"Shadow@{other_file}:1" in calls[("elsewhere", 6)]
+    assert f"Shadow.init@{other_file}:2" in calls[("elsewhere", 6)]
     assert not any("@m.swift" in t for t in calls[("elsewhere", 6)]), calls[("elsewhere", 6)]
     # ADR-0064 (batch 5d): ``Shadow.init`` names a type no position of this
     # file gives, so the analyzer chooses no init among the run's; it reports
@@ -221,7 +226,7 @@ def test_a_local_type_is_not_reached_from_outside_its_function(tmp_path: Path) -
         "}\n"
     )})
     calls = _calls(symbols, edges)
-    assert calls[("f", 3)] == ["Hidden.init@a.swift:2"]
+    assert calls[("f", 3)] == ["Hidden.init@a.swift:2", "Hidden@a.swift:2"]
     for line in (6, 7):
         assert all("@a.swift" not in t for t in calls[("g", line)]), calls[("g", line)]
 
@@ -283,7 +288,7 @@ def test_a_segment_a_local_types_body_does_not_declare_names_nothing(tmp_path: P
         "}\n"
     )})
     calls = _calls(symbols, edges)
-    assert calls[("f", 8)] == ["Real.init@a.swift:6"]
+    assert calls[("f", 8)] == ["Real.init@a.swift:6", "Real@a.swift:6"]
     for line in (9, 10, 11):
         assert all("@a.swift" not in t for t in calls.get(("f", line), [])), (
             line, calls.get(("f", line)),

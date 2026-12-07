@@ -70,9 +70,16 @@ def _hints(edges: list[Edge], method: str) -> dict[int | None, object]:
 
 
 def _constructions(edges: list[Edge]) -> dict[int | None, list[str]]:
+    """The init each construction of ``TestStore`` reaches, by line: its
+    second ``instantiates`` edge (the first is to the type, every site)."""
     out: dict[int | None, list[str]] = {}
+    types = {
+        e.line for e in edges
+        if e.edge_type == "instantiates" and e.dst.endswith(":TestStore:class")
+    }
     for e in edges:
-        if e.edge_type == "calls" and "TestStore" in e.dst and not e.dst.endswith(":unresolved"):
+        if e.edge_type == "instantiates" and ":TestStore.init:" in e.dst:
+            assert e.line in types, e.line
             out.setdefault(e.line, []).append(e.dst)
     return out
 
@@ -120,7 +127,7 @@ class TestTheConstructionIsOneCall:
             "    TestStore(initialState: 1) { Feature() }\n"                       # 14
             "}\n"
         ))
-        # One construction edge per site, each on the init the WHOLE call binds.
+        # One init edge per site, each on the init the WHOLE call binds.
         assert _constructions(edges) == {
             10: [INIT_CLOSURE],
             11: [INIT_PLAIN],

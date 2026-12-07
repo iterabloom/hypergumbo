@@ -322,6 +322,22 @@ class TestThePassDrawsTheConstruction:
         for line, name in ((3, "Memberwise"), (5, "FromObjC"), (7, "Coded"), (8, "Client")):
             assert [d[1] for d in _drawn(symbols, edges, line)] == [name], line
 
+    def test_in_one_file_the_analyzer_draws_the_same(self, tmp_path: Path) -> None:
+        """The same calls in the types' own file: the analyzer's in-file
+        construction asks the same chooser, so every site lands alike."""
+        symbols, edges = _linked(tmp_path, {"Types.swift": _TYPES + _USE, "More.swift": _MORE})
+        shift = _TYPES.count("\n")
+        across = {
+            2: [("instantiates", "Own", 2), ("instantiates", "Own.init", 3)],
+            4: [("instantiates", "Designated", 7), ("instantiates", "Designated.init", 7)],
+            6: [("instantiates", "Coded", 9), ("instantiates", "Coded.init", 9)],
+            9: [("instantiates", "Grown", 12), ("instantiates", "Grown.init", 1)],
+        }
+        for line, expected in across.items():
+            assert _drawn(symbols, edges, line + shift) == expected, line
+        for line, name in ((3, "Memberwise"), (5, "FromObjC"), (7, "Coded"), (8, "Client")):
+            assert [d[1] for d in _drawn(symbols, edges, line + shift)] == [name], line
+
     def test_a_definite_mismatch_drops_the_last_init(self, tmp_path: Path) -> None:
         # A closure is no ``Int`` (``argument_fit``: a builtin value type):
         # the lone init is not what ran, so the type edge stands alone.

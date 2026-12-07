@@ -64,6 +64,12 @@ def _calls(result: AnalysisResult, caller: str) -> list[Edge]:
     return [e for e in result.edges if e.edge_type == "calls" and e.src == src]
 
 
+def _built(result: AnalysisResult, caller: str) -> list[Edge]:
+    """The ``instantiates`` edges the analyzer emits from the symbol named ``caller``."""
+    src = next(s.id for s in result.symbols if s.name == caller)
+    return [e for e in result.edges if e.edge_type == "instantiates" and e.src == src]
+
+
 def _one(edges: list[Edge], callee: str) -> Edge:
     found = [e for e in edges if (e.meta or {}).get("callee_name") == callee]
     assert len(found) == 1, (callee, [(e.dst, e.meta) for e in edges])
@@ -223,7 +229,7 @@ def test_every_file_hands_over_its_import_table(tmp_path: Path) -> None:
 # ------------------------------------------------- what the analyzer binds
 
 
-def test_a_construction_its_position_sees_is_bound_to_the_init_its_labels_choose(
+def test_a_construction_its_position_sees_is_bound_to_the_type_and_the_init_its_labels_choose(
     tmp_path: Path,
 ) -> None:
     result = _analyze(tmp_path, {"Sources/App/a.swift": (
@@ -235,19 +241,20 @@ def test_a_construction_its_position_sees_is_bound_to_the_init_its_labels_choose
         "func make() { _ = Box(y: 1) }\n"
     )})
     by_id = {s.id: s for s in result.symbols}
-    made = [e for e in _calls(result, "make") if e.is_resolved]
-    assert [(by_id[e.dst].span.start_line, e.resolved_by) for e in made] == [(3, "lexical_scope")]
+    made = [e for e in _built(result, "make") if e.is_resolved]
+    assert sorted((by_id[e.dst].span.start_line, e.resolved_by) for e in made) == [
+        (1, "lexical_scope"), (3, "lexical_scope"),
+    ]
     delegating = [e for e in result.edges if e.edge_type == "calls" and e.line == 4 and e.is_resolved]
     assert [(by_id[e.dst].span.start_line, e.resolved_by) for e in delegating] == [(2, "own_type")]
 
 
-def test_an_extension_init_of_the_same_module_is_a_candidate_and_of_another_is_not(
-    tmp_path: Path,
-) -> None:
-    """The owner test compares the type chains without their modules: the
-    extension's ``App.Inner`` is ``Inner``, a suffix of ``Outer.Inner``. An
-    extension in a module that neither imports nor is imported by ``App``
-    extends some other ``Inner``."""
+def test_an_extension_init_is_the_types_whose_chain_it_names(tmp_path: Path) -> None:
+    """An extension is written at file scope and names its type by the whole
+    chain, compared without the module (``App.Outer.Inner`` is
+    ``Outer.Inner``): ``extension Outer.Inner`` adds to the nested type, while
+    ``extension Inner`` extends a top-level ``Inner`` the run does not
+    declare, and gives the nested one nothing."""
     result = _analyze(tmp_path, {
         "Sources/App/a.swift": (
             "struct Outer {\n"
@@ -256,16 +263,15 @@ def test_an_extension_init_of_the_same_module_is_a_candidate_and_of_another_is_n
             "    func far() { _ = Inner(v: 2) }\n"
             "}\n"
         ),
-        "Sources/App/ext.swift": "extension Inner { init(w: Int) { self.init(x: w) } }\n",
-        "Sources/Far/ext.swift": "extension Inner { init(v: Int) { self.init(x: v) } }\n",
+        "Sources/App/ext.swift": "extension Outer.Inner { init(w: Int) { self.init(x: w) } }\n",
+        "Sources/App/top.swift": "extension Inner { init(v: Int) { fatalError() } }\n",
     })
     by_id = {s.id: s for s in result.symbols}
-    [near] = [e for e in _calls(result, "Outer.near") if e.is_resolved]
-    assert (by_id[near.dst].kind, by_id[near.dst].path) == ("constructor", "Sources/App/ext.swift")
-    # ``Inner(v:)``: no init of ``Outer.Inner`` this module sees takes it, so
-    # the construction lands on the type.
-    [far] = [e for e in _calls(result, "Outer.far") if e.is_resolved]
-    assert (by_id[far.dst].kind, by_id[far.dst].path) == ("struct", "Sources/App/a.swift")
+    near = sorted((by_id[e.dst].kind, by_id[e.dst].path) for e in _built(result, "Outer.near"))
+    assert near == [("constructor", "Sources/App/ext.swift"), ("struct", "Sources/App/a.swift")]
+    # ``Inner(v:)``: no init of ``Outer.Inner`` takes it: the type alone.
+    far = [(by_id[e.dst].kind, by_id[e.dst].path) for e in _built(result, "Outer.far")]
+    assert far == [("struct", "Sources/App/a.swift")]
 
 
 def test_the_edge_pass_alone_reads_every_file_as_the_unnamed_module() -> None:
@@ -282,8 +288,9 @@ def test_the_edge_pass_alone_reads_every_file_as_the_unnamed_module() -> None:
         file_symbols=analysis.symbols, initializers=initializers,
         type_decls={"Box": [s for s in analysis.symbols if s.kind == "struct"]},
     )
-    [made] = [e for e in edges if e.edge_type == "calls"]
-    assert made.dst == initializers["Box"][0].id
+    made = sorted(e.dst for e in edges if e.edge_type == "instantiates")
+    assert made == sorted([initializers["Box"][0].id, *(t.id for t in analysis.symbols
+                                                       if t.kind == "struct")])
 
 
 def test_a_library_types_extension_init_takes_only_an_exact_binding(tmp_path: Path) -> None:
@@ -319,10 +326,15 @@ def test_a_local_type_is_named_by_its_function_and_never_answers_elsewhere(
     assert sorted(s.qualified_name for s in result.symbols if "Shadow" in s.name) == [
         "App.Shadow", "App.Shadow.init", "App.shadowing.Shadow", "App.shadowing.Shadow.init",
     ]
-    [edge] = [e for e in _calls(result, "elsewhere") if e.is_resolved]
-    assert (by_id[edge.dst].path, by_id[edge.dst].kind) == ("Sources/App/top.swift", "struct")
-    [own] = [e for e in _calls(result, "shadowing") if e.is_resolved]
-    assert by_id[own.dst].qualified_name == "App.shadowing.Shadow.init"
+    elsewhere = sorted(
+        (by_id[e.dst].path, by_id[e.dst].kind) for e in _built(result, "elsewhere")
+        if e.is_resolved
+    )
+    assert elsewhere == [
+        ("Sources/App/top.swift", "constructor"), ("Sources/App/top.swift", "struct"),
+    ]
+    own = sorted(by_id[e.dst].qualified_name for e in _built(result, "shadowing"))
+    assert own == ["App.shadowing.Shadow", "App.shadowing.Shadow.init"]
 
 
 # ------------------------------------------------- what the analyzer reports
