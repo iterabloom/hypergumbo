@@ -314,11 +314,14 @@ def _decl(kind: str, language: str, name: str, path: str, *, lines: tuple[int, i
     )
 
 
-def test_scala_and_swift_constructions_written_as_calls_do_not_move() -> None:
+def test_a_scala_construction_written_as_a_call_does_not_move() -> None:
     """Only a language listed as constructing by a call is re-typed: a Scala
-    ``Foo(x)`` (a case class's ``apply``) and a Swift ``Store(..)`` stay
-    ``calls`` to the type."""
-    for language, kind, path in (("scala", "class", "app/Foo.scala"), ("swift", "struct", "App/Foo.swift")):
+    ``Foo(x)`` (a case class's ``apply``) stays ``calls`` to the type; a
+    Swift ``Foo(..)`` is a construction too (``test_swift_constructions``)."""
+    for language, kind, path, drawn in (
+        ("scala", "class", "app/Foo.scala", "calls"),
+        ("swift", "struct", "App/Foo.swift", "instantiates"),
+    ):
         own = _decl(kind, language, "Foo", path)
         caller = _decl("function", language, "run", path.replace("Foo", "Run"), lines=(10, 20))
         stub = make_unresolved_edge(language, caller.id, "Foo", 12, "test-pass", "test-run")
@@ -327,7 +330,7 @@ def test_scala_and_swift_constructions_written_as_calls_do_not_move() -> None:
             import_scopes={caller.path: ImportScope(own_namespace="app")},
         )
         (edge,) = link_inherited_calls(ctx).edges
-        assert (edge.dst, edge.edge_type) == (own.id, "calls")
+        assert (edge.dst, edge.edge_type) == (own.id, drawn)
     # Control: the same shape in Kotlin is a construction.
     own = _decl("class", "kotlin", "Foo", "app/Foo.kt")
     caller = _decl("function", "kotlin", "run", "app/Run.kt", lines=(10, 20))
