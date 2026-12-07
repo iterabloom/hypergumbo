@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # covers: packages/hypergumbo-core/src/hypergumbo_core/protocol_defaults.py
 # covers: packages/hypergumbo-core/src/hypergumbo_core/linkers/inherited_calls.py
+# covers: packages/hypergumbo-core/src/hypergumbo_core/linkers/type_hierarchy.py
 """A Swift protocol requirement and its default implementation (WI-volul).
 
 ``protocol P { func f() }`` and ``extension P { func f() { .. } }`` are two
@@ -9,7 +10,9 @@ type binds the REQUIREMENT, the declaration on the receiver's static type, as
 an interface call does in Java and Kotlin (owner, 2026-12-06); before, the two
 tied and the call stayed unresolved. A call on a value of a CONCRETE type that
 declares no ``f`` runs the default in Swift, not the requirement: it keeps the
-tie it had.
+tie it had. The requirement has a ``dispatches_to`` edge to each of its
+default implementations (the type-hierarchy linker), so a default reached only
+through its requirement is not dead code.
 
 The pass tests run the Swift analyzer, the containment and inheritance
 linkers and the inherited-calls pass across files. Each test asserts the shape reaches the
@@ -17,15 +20,21 @@ rule (the stub states what the walk starts from), and has a control.
 """
 from __future__ import annotations
 
+import argparse
+import json
 from pathlib import Path
 from typing import Any, Optional
 
+import pytest
+
+from hypergumbo_core.cli import cmd_dead_code_maybe, run_behavior_map
 from hypergumbo_core.construction import ConstructionWorld
 from hypergumbo_core.ir import Edge, Span, Symbol
 from hypergumbo_core.linkers.containment import link_containment
 from hypergumbo_core.linkers.inheritance import link_inheritance
 from hypergumbo_core.linkers.inherited_calls import link_inherited_calls
 from hypergumbo_core.linkers.registry import LinkerContext, LinkerResult
+from hypergumbo_core.linkers.type_hierarchy import link_type_hierarchy
 from hypergumbo_core.overload_arity import PARAMETERS_KEY, parameter_entry
 from hypergumbo_core.protocol_defaults import (
     default_implementations, is_protocol, is_requirement, requirement_standing_for,
@@ -297,3 +306,130 @@ class TestWhichPairs:
         assert requirement_standing_for([first, second], protocol, world) is None
         stranger = _symbol("P.f", "method", (7, 7), labels=["x"])
         assert requirement_standing_for([requirement, first, stranger], protocol, world) is None
+
+
+# ---------------------------------------------------------------------------
+# The dispatch edge from a requirement to its defaults.
+# ---------------------------------------------------------------------------
+
+
+def _dispatched(tmp_path: Path, files: dict[str, str]) -> tuple[dict[str, Symbol], list[Edge]]:
+    """The run of :func:`_linked`, then the type-hierarchy linker: the symbols
+    and its ``dispatches_to`` edges."""
+    symbols, _, edges, _ = _linked(tmp_path, files)
+    result = analyze_swift(tmp_path)
+    drawn = link_type_hierarchy(LinkerContext(
+        repo_root=tmp_path, symbols=list(symbols.values()), edges=edges,
+        import_scopes=result.import_scopes,
+    )).edges
+    return symbols, [e for e in drawn if e.edge_type == "dispatches_to"]
+
+
+def _pairs(symbols: dict[str, Symbol], edges: list[Edge]) -> list[tuple[str, str]]:
+    def at(symbol_id: str) -> str:
+        symbol = symbols[symbol_id]
+        return f"{symbol.name}@{symbol.path}:{symbol.span.start_line}"
+    return sorted((at(e.src), at(e.dst)) for e in edges)
+
+
+class TestTheRequirementDispatchesToItsDefaults:
+    def test_with_no_conforming_type(self, tmp_path: Path) -> None:
+        """Reach: no type conforms, so no inheritance edge exists; the edge is
+        drawn all the same, with the conventions of a dispatch to a
+        conforming type's implementation."""
+        protocol = "protocol P {\n    func f()\n}\n"
+        extension = "extension P {\n    func f() {}\n    func helper() {}\n}\n"
+        symbols, edges = _dispatched(tmp_path, {"P.swift": protocol, "E.swift": extension})
+        assert _pairs(symbols, edges) == [("P.f@P.swift:2", "P.f@E.swift:2")]
+        edge = edges[0]
+        assert edge.evidence_type == "type_hierarchy"
+        assert edge.confidence == 0.85 and edge.rank_score == 0.85
+        assert edge.derived_from == [edge.src, edge.dst]
+        assert edge.line == 2
+
+    def test_beside_the_conforming_types_implementation(self, tmp_path: Path) -> None:
+        symbols, edges = _dispatched(tmp_path, {
+            "P.swift": "protocol P {\n    func f()\n}\nextension P {\n    func f() {}\n}\n",
+            "S.swift": "struct S: P {\n    func f() {}\n}\n",
+        })
+        assert ("P.f@P.swift:2", "P.f@P.swift:5") in _pairs(symbols, edges)
+        assert ("P.f@P.swift:2", "S.f@S.swift:2") in _pairs(symbols, edges)
+
+    def test_two_conditional_extensions_each_get_one(self, tmp_path: Path) -> None:
+        protocol = (
+            "protocol P {\n    func f()\n}\n"
+            "extension P where Self: Equatable {\n    func f() {}\n}\n"
+            "extension P where Self: Hashable {\n    func f() {}\n}\n"
+        )
+        symbols, edges = _dispatched(tmp_path, {"P.swift": protocol})
+        assert _pairs(symbols, edges) == [
+            ("P.f@P.swift:2", "P.f@P.swift:5"), ("P.f@P.swift:2", "P.f@P.swift:8"),
+        ]
+        assert all(abs((e.rank_score or 0) - 0.85 / 2 ** 0.5) < 1e-9 for e in edges)
+
+    def test_a_default_in_a_test_file_ranks_low(self, tmp_path: Path) -> None:
+        symbols, edges = _dispatched(tmp_path, {
+            "Sources/P.swift": "protocol P {\n    func f()\n}\n",
+            "Tests/PTests.swift": "extension P {\n    func f() {}\n}\n",
+        })
+        assert len(edges) == 1 and edges[0].rank_score == 0.30
+
+    def test_control_no_edge_to_what_is_no_default(self, tmp_path: Path) -> None:
+        """An extension member of another signature is no default of
+        ``P.f``. A refining protocol's extension member is not paired here
+        either; the hierarchy walk already reaches it, as a child type's
+        member of the name (``Q`` extends ``P``): those edges, older than
+        this rule, name an inheritance edge in ``derived_from``; no edge of
+        this rule (the two ends alone) is drawn."""
+        protocol = (
+            "protocol P {\n    func f(_ v: Int)\n}\n"
+            "extension P {\n    func f(_ v: String) {}\n    func g() {}\n}\n"
+            "protocol Q: P {}\n"
+            "extension Q {\n    func f(_ v: Int) {}\n}\n"
+        )
+        symbols, edges = _dispatched(tmp_path, {"P.swift": protocol})
+        assert ("P.f@P.swift:2", "Q.f@P.swift:10") in _pairs(symbols, edges)
+        assert ("P.f@P.swift:2", "P.f@P.swift:5") not in _pairs(symbols, edges)
+        assert [e for e in edges if len(e.derived_from or []) == 2] == []
+
+
+GREETER = """\
+protocol Greeter {
+    func greet()
+}
+extension Greeter {
+    func greet() { helperOfDefault() }
+    func helperOfDefault() {}
+    func unusedHelper() {}
+}
+struct Plain: Greeter {}
+"""
+
+
+def test_a_default_reached_through_its_requirement_is_not_dead(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """``g.greet()`` on a ``Greeter`` binds the requirement; the default and
+    what it calls are reached through the dispatch edge. Control: an
+    extension member nothing calls is listed."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "P.swift").write_text(GREETER)
+    (repo / "main.swift").write_text("let g: Greeter = Plain()\ng.greet()\n")
+    out = tmp_path / "hg.json"
+    run_behavior_map(repo_root=repo, out_path=out, include_sketch_precomputed=False)
+    graph = json.loads(out.read_text())
+    # Reach: the call binds the requirement, and only the dispatch edge
+    # leads on to the default.
+    requirement, default = (f"swift:P.swift:{n}-{n}:Greeter.greet:method" for n in (2, 5))
+    assert any(e["type"] == "calls" and e["dst"] == requirement for e in graph["edges"])
+    assert [
+        e["src"] for e in graph["edges"] if e["dst"] == default and e["type"] != "contains"
+    ] == [requirement]
+    capsys.readouterr()
+    args = argparse.Namespace(
+        path=str(repo), input=str(out), format="json", seeds="entrypoints", min_confidence=0.0,
+    )
+    assert cmd_dead_code_maybe(args) == 0
+    dead = sorted(c["name"] for c in json.loads(capsys.readouterr().out)["dead_candidates"])
+    assert dead == ["Greeter.unusedHelper"]
