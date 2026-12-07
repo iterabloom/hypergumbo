@@ -471,7 +471,7 @@ def _swift_undeclared_may_run(
     if constructed.kind == "enum" and any(unknown(base) for base in bases):
         shapes += _RAW_VALUE
 
-    def declared(inits: Iterable["Symbol"]) -> list[_SupplyShape]:
+    def shapes_of(inits: Iterable["Symbol"]) -> list[_SupplyShape]:
         return [
             (tuple((i.meta or {}).get("arg_labels") or ()),
              tuple((i.meta or {}).get(PARAMETERS_KEY) or ()), False)
@@ -480,14 +480,14 @@ def _swift_undeclared_may_run(
 
     for protocol in protocols:
         if world is not None:
-            shapes += declared(
+            shapes += shapes_of(
                 i for i in world.initializers_named(protocol.name) if not _inside(i, protocol)
             )
     for ancestor in ancestors:
         inherited = initializers_by_name(ancestor, world) if world is not None else None
         if inherited is None:
             return True
-        shapes += declared(inherited)
+        shapes += shapes_of(inherited)
     declared = {tuple((i.meta or {}).get("arg_labels") or ()) for i in initializers}
     return any(
         not (required and labels in declared)
