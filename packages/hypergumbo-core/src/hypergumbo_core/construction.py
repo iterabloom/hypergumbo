@@ -60,7 +60,7 @@ members. A C++ constructor is the member named after its class
 constructor (:func:`chosen_initializer`, the one chooser: none when an
 undeclared initializer competes, :func:`undeclared_initializer_competes`;
 else the call's screen, then its argument count, then its stated types, over
-the type's initializers, :func:`contained_initializers` among them) the
+the initializers the inherited-calls linker finds for the type) the
 inherited-calls linker also draws an ``instantiates`` edge straight to it at
 the same caller and line, and that construction reaches it alone
 (``_CHOSEN_INITIALIZER_LANGUAGES``); otherwise it reaches every constructor.
@@ -184,10 +184,8 @@ def chosen_initializer(
     passing ``argument_count`` arguments selects, or ``None``.
 
     ``initializers`` are the type's own, as the caller finds them (the
-    inherited-calls pass: the ones the type contains,
-    :func:`contained_initializers`, whatever they are named; the ones the
-    method index puts under it; the ones declared under its qualified name).
-    In order:
+    inherited-calls pass: the ones the method index puts under it by its own
+    name, and the ones declared under its qualified name). In order:
 
     1. none when an undeclared initializer competes
        (:func:`undeclared_initializer_competes`);
@@ -250,26 +248,6 @@ def _constructed_types(by_id: Mapping[Any, Any], edges: list[Any]) -> set[str]:
     return constructed
 
 
-def _contained(
-    by_id: Mapping[Any, Any], edges: Iterable[Any], accept: Callable[[Any], bool],
-    owners: Optional[set[str]] = None,
-) -> dict[str, list[Any]]:
-    """``owner id -> [member nodes]``: the members each owner ``contains``
-    (of ``owners`` only, when given) that ``accept`` takes, in edge order. A
-    ``contains`` edge whose member has no node names nothing."""
-    members: dict[str, list[Any]] = {}
-    for edge in edges:
-        if _edge(edge, "type") != "contains":
-            continue
-        owner = _edge(edge, "src") or ""
-        if owners is not None and owner not in owners:
-            continue
-        member = by_id.get(_edge(edge, "dst") or "")
-        if member is not None and accept(member):
-            members.setdefault(owner, []).append(member)
-    return members
-
-
 def _members_of_constructed_types(
     nodes: Iterable[Any], edges: list[Any], accept: Callable[[Any], bool],
 ) -> dict[str, list[str]]:
@@ -279,21 +257,17 @@ def _members_of_constructed_types(
     constructed = _constructed_types(by_id, edges)
     if not constructed:
         return {}
-    return {
-        owner: [_node(member, "id") for member in members]
-        for owner, members in _contained(by_id, edges, accept, constructed).items()
-    }
-
-
-def contained_initializers(
-    symbols: Iterable["Symbol"], edges: Iterable[Any],
-) -> dict[str, list["Symbol"]]:
-    """``type id -> [initializer symbols]``: the initializers each type
-    ``contains`` (:func:`symbol_kinds.is_initializer`), found by containment,
-    whatever the language names them (C++ ``C::C``, Swift ``T.init``, Kotlin
-    ``C.constructor``, any ``constructor`` symbol)."""
-    by_id = {symbol.id: symbol for symbol in symbols}
-    return _contained(by_id, edges, _is_initializer_node)
+    members: dict[str, list[str]] = {}
+    for edge in edges:
+        if _edge(edge, "type") != "contains":
+            continue
+        owner = _edge(edge, "src") or ""
+        if owner not in constructed:
+            continue
+        member = by_id.get(_edge(edge, "dst") or "")
+        if member is not None and accept(member):
+            members.setdefault(owner, []).append(_node(member, "id"))
+    return members
 
 
 def _is_initializer_node(node: Any) -> bool:

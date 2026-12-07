@@ -17,8 +17,9 @@ A construction reaches the ONE declared initializer it selects, or none:
    (``overload_arity.best_by_arity_shown``), else every one that takes it;
 4. the stated types over the ones still several.
 
-The candidates are found by containment (``contained_initializers``): the
-initializers the type contains, whatever they are named.
+The pass finds the candidates by the method index and the qualified names,
+never by the containment linker's ``contains`` edges, which root a member
+defined in another file at the first namesake of its owner.
 
 The chooser's own tests use Swift-shaped symbols (the fixture language of
 the overload tests, a language with labels) and give the chooser the screen
@@ -37,7 +38,6 @@ from hypergumbo_core.construction import (
     _CHOSEN_INITIALIZER_LANGUAGES,
     _COUNTS_AN_UNDECLARED_INITIALIZER_TAKES,
     chosen_initializer,
-    contained_initializers,
     undeclared_initializer_competes,
 )
 from hypergumbo_core.import_scope import ImportScope
@@ -167,86 +167,74 @@ class TestTheCompetitorPredicate:
         assert _CHOSEN_INITIALIZER_LANGUAGES <= set(_COUNTS_AN_UNDECLARED_INITIALIZER_TAKES)
 
 
-# --- containment, through the pass (C++) -------------------------------------
-
-PATH = "src/a.cpp"
+# --- namesakes in other namespaces, through the pass (C++) -------------------
 
 
-def _cpp(kind: str, name: str, lines: tuple[int, int], *, qualified: str | None = None,
-         meta: dict[str, Any] | None = None) -> Symbol:
+def _cpp(path: str, kind: str, name: str, lines: tuple[int, int], qualified: str,
+         params: int | None = None) -> Symbol:
+    meta = None if params is None else {
+        PARAMETERS_KEY: [parameter_entry(n, "int") for n in "xy"[:params]],
+    }
     return Symbol(
-        id=f"cpp:{PATH}:{lines[0]}-{lines[1]}:{name}:{kind}", name=name, kind=kind,
-        language="cpp", path=PATH, qualified_name=qualified or name,
+        id=f"cpp:{path}:{lines[0]}-{lines[1]}:{name.replace('::', '..')}:{kind}", name=name,
+        kind=kind, language="cpp", path=path, qualified_name=qualified,
         span=Span(start_line=lines[0], end_line=lines[1], start_col=0, end_col=0),
         origin="test", origin_run_id="test-run", meta=meta,
     )
 
 
-A = _cpp("struct", "A", (1, 9))
-# A constructor named by no convention the old lookup read (``A::A``), and
-# declared under no qualified name of ``A``: only containment roots it at A.
-MAKE = _cpp("constructor", "make", (2, 2), qualified="elsewhere::make",
-            meta={PARAMETERS_KEY: []})
-TWO = _cpp("method", "A::A", (3, 3), meta={PARAMETERS_KEY: [
-    parameter_entry("a", "int"), parameter_entry("b", "int"),
-]})
-CALLER = _cpp("function", "run", (20, 40))
-
-
-def _contains(*members: Symbol) -> list[Edge]:
+def _contains(owner: Symbol, *members: Symbol) -> list[Edge]:
+    """The ``contains`` edges the containment linker draws: a member defined
+    out of line in another file is rooted at the FIRST same-language type of
+    its owner's short name (``containment._find_parent``)."""
     return [
-        Edge.create(src=A.id, dst=m.id, edge_type="contains", line=m.span.start_line,
+        Edge.create(src=owner.id, dst=m.id, edge_type="contains", line=m.span.start_line,
                     origin="test", origin_run_id="test-run")
         for m in members
     ]
 
 
-def _link(edges: list[Edge], count: int) -> list[str]:
-    stub = make_unresolved_edge("cpp", CALLER.id, "A", 21, "test-pass", "test-run",
-                                instantiates=True, argument_count=count)
-    context = LinkerContext(
-        repo_root=Path("/"), symbols=[A, MAKE, TWO, CALLER], edges=[*edges, stub],
-        import_scopes={PATH: ImportScope()},
-    )
-    return [edge.dst for edge in link_inherited_calls(context).edges]
+class TestANamesakesConstructorIsNoCandidate:
+    """``namespace a { struct C }`` and ``namespace b { struct C }``, each
+    defining its members out of line in its own ``c.cpp``. The containment
+    linker roots both namespaces' ``C::C`` and ``C::run`` at ``a::C``, the
+    first namesake. The method index and the qualified names put each
+    constructor under its own type."""
 
+    A_C = _cpp("a/c.hpp", "struct", "C", (3, 7), "a::C")
+    B_C = _cpp("b/c.hpp", "struct", "C", (3, 6), "b::C")
+    B_CTOR = _cpp("b/c.cpp", "method", "C::C", (3, 3), "b::C::C", params=2)
+    USE_A = _cpp("a/use.cpp", "function", "use_a", (3, 6), "a::use_a", params=0)
+    USE_B = _cpp("b/use.cpp", "function", "use_b", (3, 6), "b::use_b", params=0)
 
-def test_containment_finds_a_constructor_whatever_it_is_named() -> None:
-    assert _link(_contains(MAKE, TWO), 0) == [A.id, MAKE.id]
-    # Control: not contained, it is no candidate, and nothing takes no argument.
-    assert _link(_contains(TWO), 0) == [A.id]
+    def _link(self, symbols: list[Symbol], edges: list[Edge], caller: Symbol) -> list[str]:
+        stub = make_unresolved_edge("cpp", caller.id, "C", caller.span.start_line + 1,
+                                    "test-pass", "test-run", instantiates=True,
+                                    argument_count=2)
+        context = LinkerContext(
+            repo_root=Path("/"), symbols=symbols, edges=[*edges, stub],
+            import_scopes={s.path: ImportScope() for s in symbols},
+        )
+        return [edge.dst for edge in link_inherited_calls(context).edges]
 
+    def test_an_aggregate_gets_no_initializer_edge_from_its_namesake(self) -> None:
+        """``a::C`` declares no constructor (``C c{1, 2}``, ``C c(1, 2)``
+        initialize an aggregate); ``b::C(int, int)`` is contained by
+        ``a::C``. No initializer of ``a::C`` is chosen."""
+        symbols = [self.A_C, self.B_C, self.B_CTOR, self.USE_A, self.USE_B]
+        edges = _contains(self.A_C, self.B_CTOR)
+        assert self._link(symbols, edges, self.USE_A) == [self.A_C.id]
+        # Control: ``b::C``'s own construction chooses its constructor.
+        assert self._link(symbols, edges, self.USE_B) == [self.B_C.id, self.B_CTOR.id]
 
-def test_a_contained_constructor_counts_against_a_choice() -> None:
-    """``A(int, int)`` is declared under ``A``'s name; a contained
-    constructor of unknown arity can take two arguments as well."""
-    unknown = _cpp("constructor", "make", (2, 2), qualified="elsewhere::make")
-    stub = make_unresolved_edge("cpp", CALLER.id, "A", 21, "test-pass", "test-run",
-                                instantiates=True, argument_count=2)
-    contains = [
-        Edge.create(src=A.id, dst=unknown.id, edge_type="contains", line=2,
-                    origin="test", origin_run_id="test-run"),
-    ]
-
-    def link(edges: list[Edge]) -> list[str]:
-        return [edge.dst for edge in link_inherited_calls(LinkerContext(
-            repo_root=Path("/"), symbols=[A, unknown, TWO, CALLER], edges=[*edges, stub],
-            import_scopes={PATH: ImportScope()},
-        )).edges]
-
-    assert link(contains) == [A.id]
-    # Control: uncontained, the one declared under the name is chosen.
-    assert link([]) == [A.id, TWO.id]
-
-
-def test_contained_initializers_by_type() -> None:
-    method = _cpp("method", "A::run", (4, 4))
-    dangling = Edge.create(src=A.id, dst="cpp:src/a.cpp:99-99:A::A:method",
-                           edge_type="contains", line=99, origin="test",
-                           origin_run_id="test-run")
-    found = contained_initializers([A, MAKE, TWO, method], [*_contains(MAKE, TWO, method),
-                                                             dangling])
-    assert found == {A.id: [MAKE, TWO]}
+    def test_two_namesakes_that_take_the_count_choose_the_callers_own(self) -> None:
+        """Both ``a::C`` and ``b::C`` declare ``C(int, int)``; containment
+        roots both at ``a::C``. ``a::C``'s construction chooses ``a::C::C``."""
+        a_ctor = _cpp("a/c.cpp", "method", "C::C", (3, 3), "a::C::C", params=2)
+        symbols = [self.A_C, self.B_C, a_ctor, self.B_CTOR, self.USE_A, self.USE_B]
+        edges = _contains(self.A_C, a_ctor, self.B_CTOR)
+        assert self._link(symbols, edges, self.USE_A) == [self.A_C.id, a_ctor.id]
+        assert self._link(symbols, edges, self.USE_B) == [self.B_C.id, self.B_CTOR.id]
 
 
 def test_the_stated_types_are_asked_only_of_several() -> None:
@@ -292,11 +280,9 @@ class TestThePassHandsTheScreenToTheChooser:
             "swift", self.MAKER.id, "Store", 55, "test-pass", "test-run",
             instantiates=True, argument_count=1, arguments=[{"label": label}],
         )
-        contains = Edge.create(src=self.STORE.id, dst=INITIAL_STATE.id, edge_type="contains",
-                               line=10, origin="test", origin_run_id="test-run")
         return [edge.dst for edge in link_inherited_calls(LinkerContext(
             repo_root=Path("/"), symbols=[self.STORE, INITIAL_STATE, self.MAKER],
-            edges=[contains, stub], import_scopes={SWIFT_FILE: ImportScope()},
+            edges=[stub], import_scopes={SWIFT_FILE: ImportScope()},
         )).edges]
 
     def test_the_wrong_label_chooses_nothing(self, monkeypatch: Any) -> None:
