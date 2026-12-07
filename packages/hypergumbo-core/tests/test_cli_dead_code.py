@@ -791,6 +791,62 @@ class TestDeadCodeMaybe:
         dead_names = {d["name"] for d in output["dead_candidates"]}
         assert "doWork" in dead_names
 
+    def test_exclude_annotated_a_languages_own_attribute_is_no_signal(
+        self, tmp_path: Path,
+    ) -> None:
+        """A Swift attribute the language defines (``@available``,
+        ``@usableFromInline``, ``@inlinable``, ``@_spi``) registers nothing,
+        on the candidate or on its type; a macro (``@Reducer``) may, and still
+        excludes, and so does a language attribute a runtime calls through
+        (``@IBAction``). A Python decorator of the same name is still a
+        signal: only Swift has a table."""
+        import argparse
+        import io
+        import sys
+
+        def swift(name: str, kind: str, line: int, decorators: list[str]) -> dict:
+            return {"id": f"swift:A.swift:{line}-{line + 1}:{name}:{kind}", "name": name,
+                    "kind": kind, "language": "swift", "path": "A.swift",
+                    "span": {"start_line": line, "end_line": line + 1},
+                    "meta": {"decorators": [{"name": d} for d in decorators]}}
+
+        nodes = [
+            swift("Storage", "class", 1, ["usableFromInline", "available"]),
+            swift("Storage.dump", "method", 2, []),
+            swift("Spi", "struct", 10, ["_spi"]),
+            swift("Spi.run", "method", 11, ["inlinable"]),
+            swift("Feature", "struct", 20, ["Reducer"]),
+            swift("Feature.reduce", "method", 21, []),
+            swift("Mixed", "class", 30, ["available", "Observable"]),
+            swift("Mixed.go", "method", 31, []),
+            swift("Panel", "class", 40, ["MainActor"]),
+            swift("Panel.tapped", "method", 41, ["IBAction"]),
+            {"id": "py:a.py:1-5:legacy:function", "name": "legacy", "kind": "function",
+             "language": "python", "path": "a.py", "span": {"start_line": 1, "end_line": 5},
+             "meta": {"decorators": [{"name": "available"}]}},
+        ]
+        edges = [
+            {"id": f"e{i}", "src": nodes[i]["id"], "dst": nodes[i + 1]["id"],
+             "type": "contains", "line": 1, "confidence": 1.0}
+            for i in (0, 2, 4, 6, 8)
+        ]
+        bm_path = _make_behavior_map(tmp_path, nodes, edges)
+        args = argparse.Namespace(
+            path=str(tmp_path), input=str(bm_path), format="json",
+            seeds="entrypoints", min_confidence=0.0, exclude_annotated=True,
+        )
+        captured = io.StringIO()
+        old_stdout = sys.stdout
+        sys.stdout = captured
+        try:
+            cmd_dead_code_maybe(args)
+        finally:
+            sys.stdout = old_stdout
+        dead_names = {d["name"] for d in json.loads(captured.getvalue())["dead_candidates"]}
+        assert {"Storage.dump", "Spi.run"} <= dead_names
+        # A runtime calls an ``@IBAction``: the language's, and still a signal.
+        assert not {"Feature.reduce", "Mixed.go", "Panel.tapped", "legacy"} & dead_names
+
     def test_path_shape_boost_api_dir(self, tmp_path: Path) -> None:
         """Candidates in api/ dir get a path_shape_boost of 1."""
         import argparse
