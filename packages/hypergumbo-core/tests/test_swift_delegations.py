@@ -567,3 +567,45 @@ class TestTheSuperInitWalkStopsAtAMacro:
         )
         assert _delegation(symbols, stubs, "L.swift", 2).get("super_receiver") is True
         assert _runs(symbols, edges, "L.swift", 2) == ["Base.init@A.swift:3"]
+
+
+class TestTheDelegationShapesTheRecheckNamed:
+    """Shapes the re-check found no test for: a superclass with a designated
+    and a convenience init of the same labels, a superclass that declares no
+    init under a repository class, and one known miss pinned."""
+
+    def test_the_designated_one_of_two_inits_of_the_same_labels(self, tmp_path: Path) -> None:
+        base = (
+            "class Base {\n    init(_ a: Int) { }\n"
+            "    convenience init(_ s: String) { self.init(0) }\n}\n"
+        )
+        sub = "class Sub: Base {\n    init() { super.init(1) }\n}\n"
+        symbols, stubs, edges, _ = _linked(tmp_path, {"Base.swift": base, "Sub.swift": sub})
+        assert _delegation(symbols, stubs, "Sub.swift", 2).get("super_receiver") is True
+        assert _runs(symbols, edges, "Sub.swift", 2) == ["Base.init@Base.swift:2"]
+
+    def test_a_superclass_declaring_no_init_under_a_repository_class(self, tmp_path: Path) -> None:
+        """``fx/n_e3``: ``Mid: Top`` declares no init and inherits
+        ``Top.init(y:)``, which ``super.init(y:)`` in ``Leaf: Mid`` runs."""
+        top = "class Top {\n    init(y: Int) { }\n}\nclass Mid: Top { }\n"
+        leaf = "class Leaf: Mid {\n    init() { super.init(y: 2) }\n}\n"
+        symbols, stubs, edges, _ = _linked(tmp_path, {"Top.swift": top, "Leaf.swift": leaf})
+        assert _delegation(symbols, stubs, "Leaf.swift", 2).get("super_receiver") is True
+        assert _runs(symbols, edges, "Leaf.swift", 2) == ["Top.init@Top.swift:2"]
+
+    def test_known_miss_a_class_with_a_designated_init_under_a_library_class(
+        self, tmp_path: Path,
+    ) -> None:
+        """KNOWN MISS, pinned (``fx/n_d9``): ``K: NSObject`` declares a
+        designated ``init(x:)`` and does not override ``init()``, so it
+        inherits nothing from ``NSObject`` and ``self.init(x: i)`` runs
+        ``K.init(x:)``. The competitor row counts a library first base as a
+        source of inherited inits whatever the class declares, so nothing is
+        drawn. A change that draws the edge turns this test red on purpose:
+        update it then."""
+        k = "import Foundation\nclass K: NSObject {\n    init(x: Int) { super.init() }\n}\n"
+        ext = "extension K {\n    convenience init(i: Int) { self.init(x: i) }\n}\n"
+        symbols, stubs, edges, passed = _linked(tmp_path, {"K.swift": k, "E.swift": ext})
+        _delegation(symbols, stubs, "E.swift", 2)
+        assert _runs(symbols, edges, "E.swift", 2) == []
+        assert _refused(passed, stubs, symbols, "E.swift", 2) == []

@@ -1424,9 +1424,11 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 "no key for an initialiser or where no ``->`` is written). "
                 "Read by the inherited-calls linker, from the "
                 "callee's own place, to type a receiver a stub's "
-                "``receiver_origin`` says is the callee's result, and by the "
+                "``receiver_origin`` says is the callee's result, by the "
                 "method-call-recovery linker (a stub's own language's values "
-                "only)."),
+                "only), and by the Swift requirement/default pairing "
+                "(``protocol_defaults``: a default returns the type its "
+                "requirement does)."),
     MetaKeySpec("inferred_return_type", AXIS_SYMBOL_META,
                 "Inferred return type for Symbols whose declared "
                 "type is missing. Set by the limited type-inference "
