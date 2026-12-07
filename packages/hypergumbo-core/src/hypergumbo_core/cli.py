@@ -207,6 +207,7 @@ import gc
 import functools
 import json
 import math
+import errno
 import os
 import resource
 import shutil
@@ -14972,19 +14973,44 @@ def _main(argv: Optional[List[str]]) -> int:
     # directory a caller then asks git or a probe about. Nothing above this
     # point starts a program (``test_probe_trap_repositories``'s order pin
     # lists what sits here). A name that cannot be resolved (a symlink
-    # loop) ends here in one line. Restored exactly, on every exit path,
+    # loop: ``_unresolvable_path``, or ``resolve`` raising) ends here in one
+    # line and exit 2. Restored exactly, on every exit path,
     # the backend choice's own exits included.
     from .tool_path import restore_analysis_root, set_analysis_root
     named = getattr(args, "path", None)
-    try:
-        previous_root = set_analysis_root(Path(named) if isinstance(named, str) else None)
-    except (RuntimeError, OSError) as exc:
-        print(f"hypergumbo: error: cannot resolve the path {named!r}: {exc}", file=sys.stderr)
+    unresolvable = _unresolvable_path(named) if isinstance(named, str) else None
+    if unresolvable is None:
+        try:
+            previous_root = set_analysis_root(Path(named) if isinstance(named, str) else None)
+        except (RuntimeError, OSError) as exc:
+            unresolvable = str(exc)
+    if unresolvable is not None:
+        print(f"hypergumbo: error: cannot resolve the path {named!r}: {unresolvable}",
+              file=sys.stderr)
         return 2
     try:
         return _dispatch(args, backend_choice, debug_flag)
     finally:
         restore_analysis_root(previous_root)
+
+
+def _unresolvable_path(named: str) -> Optional[str]:
+    """Why ``named`` cannot be resolved (a symlink loop), or None.
+
+    Asked of ``os.stat`` before the root is declared, because the answer of
+    ``Path.resolve`` differs by version: up to 3.12 non-strict ``resolve``
+    raises on a loop, from 3.13 it returns a path. ``os.stat`` fails with
+    ``ELOOP`` on every version. Any other failure (``ENOENT`` for a path
+    that does not exist, ``ENOTDIR``) is not this refusal: the command says
+    what it says about such a path, as before. ``_main`` keeps a guard for
+    ``resolve`` raising as well.
+    """
+    try:
+        os.stat(named)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            return exc.strerror or "too many levels of symbolic links"
+    return None
 
 
 def _dispatch(args: argparse.Namespace, backend_choice: Optional[str], debug_flag: bool) -> int:

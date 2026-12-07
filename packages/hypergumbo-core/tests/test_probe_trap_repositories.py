@@ -618,23 +618,37 @@ class TestTheRootIsDeclaredBeforeAnythingStarts:
             "_strip_backend_flag", "Subscript.startswith", "candidate.startswith",
             "Path", "Call.exists", "difflib.get_close_matches", "sorted", "print",
             "Constant.join", "list", "parser.parse_args", "hasattr", "getattr",
-            "parser.print_help",
+            "parser.print_help", "isinstance", "_unresolvable_path",
         }, above
 
-    def test_a_name_that_cannot_be_resolved_ends_in_one_line(
-        self, tmp_path: Path, capsys: Any,
-    ) -> None:
-        """A symlink loop: one line on stderr and a non-zero exit, no traceback."""
+    def _one_line(self, argv: "list[str]", capsys: Any) -> None:
         from hypergumbo_core.cli import main
         from hypergumbo_core.tool_path import analysis_root
 
-        (tmp_path / "a").symlink_to(tmp_path / "b")
-        (tmp_path / "b").symlink_to(tmp_path / "a")
-        assert main(["survey", str(tmp_path / "a" / "sub")]) == 2
+        assert main(argv) == 2
         err = capsys.readouterr().err
         assert "Traceback" not in err and len(err.strip().splitlines()) == 1, err
         assert err.startswith("hypergumbo: error: cannot resolve the path"), err
         assert analysis_root() is None
+
+    def test_a_symlink_loop_ends_in_one_line(self, tmp_path: Path, capsys: Any) -> None:
+        """Found by ``os.stat`` failing with ELOOP, which every Python version
+        raises (``Path.resolve`` stopped raising on a loop in 3.13)."""
+        (tmp_path / "a").symlink_to(tmp_path / "b")
+        (tmp_path / "b").symlink_to(tmp_path / "a")
+        self._one_line(["survey", str(tmp_path / "a" / "sub")], capsys)
+
+    def test_resolve_raising_ends_in_one_line_too(
+        self, tmp_path: Path, capsys: Any, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """The guard kept for ``resolve`` raising on a name ``os.stat`` passed."""
+        import hypergumbo_core.tool_path as tool_path
+
+        def loop(named: Path) -> Path:
+            raise RuntimeError(f"Symlink loop from {str(named)!r}")
+
+        monkeypatch.setattr(tool_path, "enclosing_repository", loop)
+        self._one_line(["survey", str(tmp_path)], capsys)
 
 
 # ---------------------------------------------------------------------------
