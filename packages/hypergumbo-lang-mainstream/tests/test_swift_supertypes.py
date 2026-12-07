@@ -143,3 +143,25 @@ def _hint_of(tmp_path: Path, callee: str) -> object:
              and (e.meta or {}).get("callee_name") == callee]
     assert calls
     return (calls[0].meta or {}).get("receiver_type_hint")
+
+
+class TestATypesAttributesAreItsDecorators:
+    def test_each_type_kind_states_its_attributes(self, tmp_path: Path) -> None:
+        types = _types(tmp_path, {"A.swift": (
+            "@DependencyClient\nstruct Client { var fetch: () -> Int }\n"
+            "@available(iOS 13, *) public final class K: Base {}\n"
+            "@objc protocol P {}\n"
+            "@frozen enum E { case a }\n"
+            "class Base {}\n"
+        )})
+        assert "Client" in types
+        assert types["Client"]["decorators"] == [{"name": "DependencyClient"}]
+        assert types["K"] == {"base_classes": ["Base"], "decorators": [{"name": "available"}]}
+        assert types["P"]["decorators"] == [{"name": "objc"}]
+        assert types["E"]["decorators"] == [{"name": "frozen"}]
+
+    def test_control_a_type_with_no_attribute_states_none(self, tmp_path: Path) -> None:
+        types = _types(tmp_path, {"A.swift": "public struct S {}\nclass Base {}\n"})
+        assert "S" in types
+        assert "decorators" not in types["S"]
+        assert "decorators" not in types["Base"]

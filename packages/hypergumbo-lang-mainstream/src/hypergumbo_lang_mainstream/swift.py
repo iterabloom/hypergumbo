@@ -70,7 +70,9 @@ This analyzer uses tree-sitter to parse Swift files and extract:
   ``extension`` of it writes in any file, where exactly one type the
   extension can see answers the name it writes (``_swift_extended_type``);
   joined once Pass 1 has read every file and before Pass 2 reads a call, so
-  the analyzer's own ancestor walk and the linkers see the same supertypes
+  the analyzer's own ancestor walk and the linkers see the same supertypes;
+  and its attributes (``meta["decorators"]``, as a callable's:
+  ``@DependencyClient``, ``@MainActor``)
 - Enum cases and protocol requirements as ``field`` / member symbols (a
   requirement's id hashes ``async``, as a method's does)
 - Stored properties (``field``) and top-level bindings (``variable``)
@@ -854,6 +856,23 @@ def _extract_base_classes_swift(node: "tree_sitter.Node", source: bytes) -> list
                 base_classes.append(name)
 
     return base_classes
+
+
+def _swift_type_meta(node: "tree_sitter.Node", source: bytes) -> Optional[dict[str, Any]]:
+    """A type declaration's meta: its supertypes as its own clause writes
+    them (``base_classes``; an extension's are joined later,
+    :func:`_swift_state_extension_conformances`) and its attributes
+    (``decorators``, :func:`_swift_attributes`: ``@DependencyClient``,
+    ``@MainActor``, ``@available``), each when it has any. A macro
+    attribute may add members the source does not write, initializers among
+    them, so a reader that must know every initializer of a type reads it."""
+    base_classes = _extract_base_classes_swift(node, source)
+    attributes = _swift_attributes(node, source)
+    meta: dict[str, Any] = {
+        **({"base_classes": base_classes} if base_classes else {}),
+        **({"decorators": attributes} if attributes else {}),
+    }
+    return meta or None
 
 
 def _swift_user_type_name(user_type: "tree_sitter.Node", source: bytes) -> str:
@@ -2854,8 +2873,7 @@ def _extract_parsed_symbols(
                 start_line = node.start_point[0] + 1
                 end_line = node.end_point[0] + 1
 
-                base_classes = _extract_base_classes_swift(node, source)
-                meta = {"base_classes": base_classes} if base_classes else None
+                meta = _swift_type_meta(node, source)
 
                 type_modifiers = _extract_modifiers_swift(node)
                 type_ancestors = _get_swift_type_ancestors(node, source)
@@ -2897,8 +2915,7 @@ def _extract_parsed_symbols(
                 start_line = node.start_point[0] + 1
                 end_line = node.end_point[0] + 1
 
-                base_classes = _extract_base_classes_swift(node, source)
-                meta = {"base_classes": base_classes} if base_classes else None
+                meta = _swift_type_meta(node, source)
 
                 proto_modifiers = _extract_modifiers_swift(node)
                 type_ancestors = _get_swift_type_ancestors(node, source)
