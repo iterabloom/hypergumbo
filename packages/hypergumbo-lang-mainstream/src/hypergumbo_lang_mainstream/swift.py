@@ -166,28 +166,39 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
      observer -- not the property's initialiser, which stays on the type
      (WI-sogof); a call in no function is anchored on its enclosing class or
      protocol body, else the file (INV-bamij).
-   - A construction lands on the ``init`` it runs (WI-sogof): ``T(...)`` once
-     ``T`` resolves to a type, and ``T.init`` / ``self.init`` / ``Self.init`` /
-     ``super.init`` where the call's POSITION gives the type: the enclosing
-     type's declaration (in an extension, the extended type where this file
-     declares it in view), the class's superclass, a ``T`` this file declares
-     in view. The init is chosen among that type's inits by argument labels
-     in Swift's order (``argument_fit.binds``, the rule the shared pass
-     applies to a method's overloads: defaults may be omitted, a variadic
-     absorbs, a trailing closure binds forward to a parameter that can take
-     one), an exact binding
-     before a defaulted one; an init in the body of another same-named type
-     is not a candidate, one in an extension is when the extension's module
-     can see the type (``_swift_extension_reaches``). A delegating
-     ``self.init`` never runs its own init. A closure binds no parameter
-     whose type the run declares as a class, struct or enum
-     (``_swift_closure_named``; a generic parameter, a typealias, a protocol
-     or a type the run does not declare may take one). Several left in the
-     deciding tier, or none -- a memberwise, inherited or library init,
-     which has no symbol -- lands on the type for ``T(...)``, and is reported
-     for ``.init``: no init is picked by position (ADR-0064 rulings 3, 4). A type the run
-     does not declare (an extension of ``OperationQueue``) takes only an
-     exact binding among its extensions' inits, since its own are unseen.
+   - A construction of a type this file declares in view -- ``T(...)`` once
+     ``T`` resolves to a type, ``T.init(...)`` -- is an ``instantiates`` edge
+     to the type, and a second, same caller and line, to the ``init`` the
+     core's chooser selects (``construction.chosen_initializer``, the rule the
+     inherited-calls pass applies across files): among the inits
+     ``construction.initializers_by_name`` places under the type (its body's,
+     and its extensions' wherever they are, an extension placed by the chain
+     it names), none where an init the source does not declare may run
+     (``construction``'s Swift row: a struct's memberwise init, a class's
+     inherited ones, a macro's, a library protocol's, read from the type's
+     ``base_classes`` and ``decorators``); then the call's screen
+     (``_swift_init_narrowing``: the labels in Swift's order by
+     ``argument_fit.binds`` -- defaults may be omitted, a variadic absorbs, a
+     trailing closure binds forward to a parameter that can take one -- the
+     member's reach, ``@_disfavoredOverload``), Swift's rank of an exact
+     binding before a defaulted one where the facts show it, then the stated
+     arguments. A closure binds no parameter whose type the run declares as
+     a class, struct or enum (``_swift_closure_named``; a generic parameter,
+     a typealias, a protocol or a type the run does not declare may take
+     one): the analyzer's own oracle, which the pass does not have. Several
+     left, or none, leave the type edge alone: no init is picked by
+     position (ADR-0064 rulings 3, 4).
+   - ``self.init`` / ``Self.init`` / ``super.init`` run an init without
+     constructing, where the call's POSITION gives the type (the enclosing
+     type's declaration -- in an extension, the extended type where this file
+     declares it in view -- or the class's superclass): a ``calls`` edge to
+     the init the same screen and rank choose among that type's (an init in
+     the body of another same-named type is not a candidate, one in an
+     extension is when the extension's module can see the type,
+     ``_swift_extension_reaches``), else a reported call. A delegating
+     ``self.init`` never runs its own init. ``T.init`` of a type the run does
+     not declare (an extension of ``OperationQueue``) takes only an exact
+     binding among its extensions' inits, since its own are unseen.
    - The type a construction names is found by Swift's lexical scoping
      (WI-kipof): the innermost block, type body or file around the call that
      declares it in this file (``T`` for ``T(...)``, ``T.init`` and a
@@ -196,7 +207,8 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
      bare ``T(...)`` naming a type this file does not declare in view is
      reported as a bare call, and the shared lookup binds it to the type its
      name means through the file's table (``inherited_calls``'
-     ``_BARE_CALL_MAY_NAME_A_TYPE``), as Kotlin's; no init is chosen there.
+     ``_BARE_CALL_MAY_NAME_A_TYPE``), as Kotlin's, and draws the same two
+     edges by the same chooser.
 
 The base class handles grammar checking, parser creation, file discovery,
 and result assembly. This module provides only the Swift-specific extraction
@@ -273,12 +285,15 @@ from hypergumbo_core.analyze.base import (
     resolving_type_names,
 )
 from hypergumbo_core.argument_fit import (
-    AUTOCLOSURE, EXACT, FITS, NOT_DECLARED, Named, TypeWorld, binds, bound_types, verdicts,
+    AUTOCLOSURE, NOT_DECLARED, Named, TypeWorld, binds, bound_types, verdicts,
 )
-from hypergumbo_core.argument_fit import shown as shown_verdicts
 from hypergumbo_core.arguments import KEY_PATH, LAMBDA, argument_entry
+from hypergumbo_core.construction import (
+    ConstructionWorld, chosen_initializer, initializers_by_name, initializers_taking,
+)
 from hypergumbo_core.overload_arity import (
-    OverloadChoice, choose_overload, parameter_entry, scoped_table_stable_id,
+    OverloadChoice, best_by_arguments, best_by_arity_shown, choose_overload, parameter_entry,
+    scoped_table_stable_id, screened,
 )
 from hypergumbo_core.paths import normalize_path
 from hypergumbo_core.symbol_kinds import type_like_kind_names
@@ -2188,35 +2203,74 @@ _NO_TYPES = TypeWorld(
 )
 
 
-def _swift_not_outranked(
-    exact: list[Symbol], loose: list[Symbol], arguments: list[dict[str, Any]],
-) -> list[Symbol]:
-    """The inits needing a default (``loose``) that an exact binding does
-    NOT outrank, by the pass's rule (``overload_arity.best_by_arity_shown``):
-    Swift's rank holds where an exact one is shown to take the call (every
-    argument ``EXACT`` or ``FITS``; a call of no argument) or a loose one
-    meets the arguments at the same written types as an exact one; else the
-    loose one stays beside them, and the choice is left open."""
+class _SwiftInitNarrowing(NamedTuple):
+    """A call's ``screen``, ``prefer`` and ``after`` for the core's
+    initializer choice (``construction.chosen_initializer``,
+    ``construction.initializers_taking``), as the analyzer judges a call it
+    resolves in file: the steps the inherited-calls pass builds for a stub
+    (its ``_Narrowing``), from the same functions, with the analyzer's
+    oracle in place of the pass's type world."""
+
+    screen: Callable[[list[Symbol]], list[Symbol]]
+    prefer: Callable[[list[Symbol], Optional[int]], list[Symbol]]
+    after: Callable[[list[Symbol]], list[Symbol]]
+    stated: dict[str, Any]
+
+
+def _swift_init_narrowing(
+    arguments: tuple[list[dict[str, Any]], Optional[int]],
+    named_of: Callable[[Symbol], Optional[Named]],
+    caller: Symbol,
+) -> _SwiftInitNarrowing:
+    """How the initializers of a call passing ``arguments``
+    (:func:`_swift_call_arguments`) written in ``caller`` are narrowed:
+
+    * ``screen``: the ones the arguments bind (:func:`_swift_init_binding`,
+      with ``named_of(init)``, what the run knows of a parameter's type name,
+      so a closure binds no parameter of a struct the run declares), then
+      the pass's screen (``overload_arity.screened``: reach, labels, a
+      definite ``MISMATCH``, ``@_disfavoredOverload``);
+    * ``prefer``: Swift's rank for the count where the facts show it
+      (``overload_arity.best_by_arity_shown``);
+    * ``after``: the stated arguments (``overload_arity.best_by_arguments``).
+
+    The judge is :func:`hypergumbo_core.argument_fit.verdicts` in a world of
+    no type (``_NO_TYPES``): the analyzer states no argument's type, so only
+    a closure's and a key path's verdicts are known. ``caller`` is set aside
+    by the count where another remains, as the pass sets it aside."""
+    entries = arguments[0]
 
     def labels(init: Symbol) -> Any:
         return (init.meta or {}).get("arg_labels")
 
     def params(init: Symbol) -> Any:
-        return (init.meta or {}).get("parameters")
+        return (init.meta or {}).get("parameters") or []
 
-    def shown(init: Symbol) -> bool:
-        found = verdicts(arguments, params(init) or [], language="swift", world=_NO_TYPES,
-                         labels=labels(init))
-        return all(v in (EXACT, FITS) for v in shown_verdicts(arguments, found))
+    def judge(stated: Any, init: Symbol) -> list[str]:
+        return verdicts(stated, params(init), language="swift", world=_NO_TYPES,
+                        labels=labels(init))
 
-    if any(shown(init) for init in exact):
-        return []
-    readings = [bound_types(arguments, labels(init), params(init)) for init in exact]
-    return [
-        init for init in loose
-        if (own := bound_types(arguments, labels(init), params(init))) is None
-        or own not in readings
-    ]
+    def screen(candidates: list[Symbol]) -> list[Symbol]:
+        binding = [
+            init for init in candidates
+            if _swift_init_binding(init, arguments, named_of(init)) is not None
+        ]
+        return screened(binding, entries, judge, language="swift", on_type=None,
+                        caller_path=caller.path, caller_id=caller.id)
+
+    def prefer(candidates: list[Symbol], count: Optional[int]) -> list[Symbol]:
+        return best_by_arity_shown(
+            candidates, count, entries, judge,
+            lambda init: bound_types(entries, labels(init), params(init)),
+            caller_id=caller.id,
+        )
+
+    def after(candidates: list[Symbol]) -> list[Symbol]:
+        return best_by_arguments(candidates, entries, judge)
+
+    return _SwiftInitNarrowing(
+        screen, prefer, after, {"argument_count": len(entries), "arguments": entries},
+    )
 
 
 #: The kinds of a Swift type no closure is a value of (an ``actor`` is
@@ -4351,13 +4405,25 @@ def _extract_edges_from_file(
         declared_names.add(name)
         _bind(at, name, None, visible_from, visible_to)
 
+    def _named_of(generic: frozenset[str]) -> Callable[[Symbol], Named]:
+        # What the run knows of an init's parameter type names: its own
+        # generic parameters and ``generic`` (the built type's) are not known.
+        def named_of(init: Symbol) -> Named:
+            return _swift_closure_named(
+                type_parameters.get(init.id, frozenset()) | generic, typealiases, type_decls,
+            )
+        return named_of
+
     def _choose_init(
-        owner: str, call: "tree_sitter.Node", built: Symbol | None,
+        owner: str, call: "tree_sitter.Node", built: Symbol | None, caller: Symbol,
         delegating_from: Symbol | None = None,
     ) -> OverloadChoice | None:
-        # WI-sogof: the init of the type ``built`` (spelled ``owner``, dotted,
-        # outermost first, no module) a construction runs, chosen by argument
-        # labels among that type's inits (``initializers``).
+        # WI-sogof: the init a call that RUNS an init of the type ``built``
+        # (spelled ``owner``, dotted, outermost first, no module) without
+        # constructing it runs: a delegating ``self.init`` / ``Self.init``, a
+        # ``super.init``, or ``T.init`` on a type the run does not declare.
+        # A construction of a type the run declares is chosen by
+        # ``_construction_init`` instead.
         # * An init in the body of a different declaration of that name is
         #   not its: a project may declare many same-named types (vapor nests
         #   a ``Storage`` class in each extension of ``Application``; a test
@@ -4369,22 +4435,20 @@ def _extract_edges_from_file(
         #   extensions of it that the CALLER's module declares or imports, and
         #   only an exact binding is evidence, since its own inits are unseen.
         # * A delegating ``self.init`` never runs the init it is in.
-        # * An exact binding outranks one that needs defaults, as in Swift
-        #   (``_swift_init_binding``).
-        # * A closure binds no parameter of a class, struct or enum the run
-        #   declares (``_swift_closure_named``).
-        # * The exact binding outranks only where the facts show it takes the
-        #   call, or the other meets the same types (``_swift_not_outranked``).
-        # None -- a memberwise, inherited or library init, which has no
-        # symbol -- is ``None``; several in the deciding tier are an
-        # ``ambiguous`` choice, whose ``admitted`` are the tie. Either way the
-        # caller falls back to its default landing (the type, or a reported
-        # call, which states the tie as its ``candidates``): no init is picked
-        # by position (ADR-0064 rulings 3, 4).
+        # * Then the core's steps (``construction.initializers_taking``) with
+        #   the analyzer's narrowing (``_swift_init_narrowing``): the screen,
+        #   Swift's rank for the count where the facts show it, the stated
+        #   arguments. No undeclared initializer is asked about: the call does
+        #   not construct the type.
+        # None left -- a memberwise, inherited or library init, which has no
+        # symbol -- is ``None``; several are an ``ambiguous`` choice, whose
+        # ``admitted`` are the tie. Either way the caller falls back to its
+        # default landing (a reported call, which states the tie as its
+        # ``candidates``): no init is picked by position (ADR-0064 rulings 3, 4).
         args = _swift_call_arguments(call, source)
         built_generic = type_parameters.get(built.id, frozenset()) if built else frozenset()
-        exact: list[Symbol] = []
-        loose: list[Symbol] = []
+        named_of = _named_of(built_generic)
+        found: list[Symbol] = []
         for init in initializers.get(owner.rsplit(".", 1)[-1], ()):
             if init is delegating_from or not _swift_owner_matches(init, owner, module_of):
                 continue
@@ -4396,18 +4460,70 @@ def _extract_edges_from_file(
                 module_of, file_imports,
             ):
                 continue
-            binding = _swift_init_binding(init, args, _swift_closure_named(
-                type_parameters.get(init.id, frozenset()) | built_generic,
-                typealiases, type_decls,
-            ))
-            if binding is not None:
-                (exact if binding else loose).append(init)
-        if built is None:
-            loose = []
-        elif exact and loose:
-            exact = exact + _swift_not_outranked(exact, loose, args[0])
-        choice = choose_overload([exact, loose], None)
+            binding = _swift_init_binding(init, args, named_of(init))
+            if binding or (binding is not None and built is not None):
+                found.append(init)
+        narrowing = _swift_init_narrowing(args, named_of, caller)
+        left = initializers_taking(
+            found, narrowing.stated,
+            screen=narrowing.screen, prefer=narrowing.prefer, after=narrowing.after,
+        )
+        choice = choose_overload([left], None)
         return None if choice.symbol is None else choice
+
+    #: The run's Swift types and initializers by name, for the core's
+    #: construction rules: the tables the pass reads, from the analyzer's.
+    world = ConstructionWorld(
+        types_named=lambda name: type_decls.get(name, []),
+        initializers_named=lambda name: initializers.get(name, []),
+        chain=lambda symbol: _swift_type_chain(symbol, module_of),
+    )
+
+    def _construction_init(
+        constructed: Symbol, call: "tree_sitter.Node", caller: Symbol,
+    ) -> Symbol | None:
+        # A construction of a type the run declares (``T(..)``, ``T.init(..)``):
+        # the ONE init the core's chooser selects
+        # (``construction.chosen_initializer``), among the inits
+        # ``construction.initializers_by_name`` places under the type, with
+        # the competitor row and the analyzer's narrowing -- the rule the
+        # pass applies to a construction it binds across files.
+        placed = initializers_by_name(constructed, world)
+        if placed is None:
+            return None
+        args = _swift_call_arguments(call, source)
+        narrowing = _swift_init_narrowing(
+            args, _named_of(type_parameters.get(constructed.id, frozenset())), caller,
+        )
+        return chosen_initializer(
+            constructed, placed, narrowing.stated, screen=narrowing.screen,
+            prefer=narrowing.prefer, after=narrowing.after, world=world,
+        )
+
+    def _draw_construction(
+        named: Symbol, call: "tree_sitter.Node", caller: Symbol, line: int, by: str,
+    ) -> None:
+        # A call whose position names the type ``named`` (a bare ``T(..)``,
+        # ``T.init(..)``) constructs it: the lexical walk answers only a
+        # ``class_declaration`` (a class, struct, enum or actor; a protocol
+        # is declared otherwise), each a kind a construction lands on
+        # (``construction.constructed_by_a_call``). An ``instantiates`` edge
+        # to the type at every site, and a second, same caller and line, to
+        # the init the core chooses (``_construction_init``), as the pass
+        # draws one bound across files.
+        for target in (named, _construction_init(named, call, caller)):
+            if target is not None:
+                edges.append(Edge.create(
+                    src=caller.id,
+                    dst=target.id,
+                    edge_type="instantiates",
+                    line=line,
+                    evidence_type="ast_call",
+                    origin=PASS_ID,
+                    origin_run_id=run_id,
+                    meta={"call_construct": "function"},
+                    resolved_by=by,
+                ))
 
     def _undeclared(owner: str) -> bool:
         # A type the run declares no symbol for: a library's.
@@ -4465,15 +4581,6 @@ def _extract_edges_from_file(
             built, final_miss = _lexical_walk(spelled, call)
             return (None, None) if final_miss else (spelled, built)
         return None, None
-
-    def _constructed(callee: Symbol, call: "tree_sitter.Node") -> Symbol:
-        # WI-sogof: a bare call whose position gives a TYPE is a construction;
-        # land it on the init that runs, else keep the type.
-        choice = _choose_init(_swift_type_chain(callee, module_of), call, callee)
-        return (
-            choice.symbol if choice is not None and not choice.ambiguous
-            and choice.symbol is not None else callee
-        )
 
     # WI-kipof: this file's nominal types by name, then by the node that
     # HOLDS each declaration (a block, a type body, the file), and each type's
@@ -4690,26 +4797,37 @@ def _extract_edges_from_file(
                     # type's by labels -- where the call's POSITION gives the
                     # type (``_init_owner``: the enclosing type's declaration,
                     # its superclass or a ``T`` this file declares in view).
-                    # Any other ``.init`` is reported below.
+                    # ``T.init(...)`` of a type this file declares in view is
+                    # a construction (``_draw_construction``); the others run
+                    # an init without constructing (``_choose_init``). Any
+                    # other ``.init`` is reported below.
                     _is_init_call = has_receiver and callee_name == "init" and _implicit is None
                     _init_choice = None
                     _init_by = resolved_by.QUALIFIED  # ``T.init``: the type named
                     if _is_init_call:
                         _owner, _built = _init_owner(node)
-                        if _receiver is not None and (
+                        _own_type = _receiver is not None and (
                             _receiver.type in ("self_expression", "super_expression")
                             or node_text(_receiver, source) == "Self"
-                        ):
+                        )
+                        if _own_type:
                             # The enclosing type, or its superclass.
                             _init_by = resolved_by.OWN_TYPE
-                        _init_choice = _choose_init(
-                            _owner, node, _built,
-                            delegating_from=(
-                                current_function
-                                if _receiver is not None and _receiver.type == "self_expression"
-                                else None
-                            ),
-                        ) if _owner and (_built is not None or _undeclared(_owner)) else None
+                        elif _built is not None:
+                            _draw_construction(
+                                _built, node, current_function, _line, resolved_by.QUALIFIED,
+                            )
+                            resolved = True
+                        if not resolved:
+                            _init_choice = _choose_init(
+                                _owner, node, _built, current_function,
+                                delegating_from=(
+                                    current_function
+                                    if _receiver is not None
+                                    and _receiver.type == "self_expression"
+                                    else None
+                                ),
+                            ) if _owner and (_built is not None or _undeclared(_owner)) else None
                     if (
                         _init_choice is not None and not _init_choice.ambiguous
                         and _init_choice.symbol is not None
@@ -4861,23 +4979,15 @@ def _extract_edges_from_file(
 
                     # WI-kipof: a bare ``T(...)`` names the type its position
                     # sees -- the innermost block, type body or file of this
-                    # file declaring ``T`` -- and runs the init its labels
-                    # choose (``_constructed``).
+                    # file declaring ``T`` -- and constructs it
+                    # (``_draw_construction``).
                     if not resolved:
                         _lexical = _lexical_type(callee_name, node)
                         if _lexical is not None:
-                            callee = _constructed(_lexical, node)
-                            edges.append(Edge.create(
-                                src=current_function.id,
-                                dst=callee.id,
-                                edge_type="calls",
-                                line=_line,
-                                evidence_type="ast_call",
-                                origin=PASS_ID,
-                                origin_run_id=run_id,
-                                meta={"call_construct": "function"},
-                                resolved_by=resolved_by.LEXICAL_SCOPE,
-                            ))
+                            _draw_construction(
+                                _lexical, node, current_function, _line,
+                                resolved_by.LEXICAL_SCOPE,
+                            )
                             resolved = True
 
                     if not resolved:

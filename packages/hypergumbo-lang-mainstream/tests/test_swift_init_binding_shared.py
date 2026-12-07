@@ -35,17 +35,17 @@ SRC = (
 
 def test_a_trailing_closure_binds_a_type_alias_parameter(tmp_path: Path) -> None:
     (tmp_path / "a.swift").write_text(SRC)
-    lands = {
-        e.line: e.dst for e in analyze_swift(tmp_path).edges
-        if e.edge_type == "calls" and e.line in (8, 9, 10)
-    }
+    lands: dict[int, list[str]] = {}
+    for e in analyze_swift(tmp_path).edges:
+        if e.edge_type == "instantiates" and e.line in (8, 9, 10):
+            lands.setdefault(e.line, []).append(e.dst)
     # Reach: the alias-typed init is run; controls: an ``Int`` and a
     # ``some P`` parameter take no closure, so those constructions bind no
-    # init and land on the type.
-    assert lands == {
-        8: "swift:a.swift:3-3:T.init:constructor",
-        9: "swift:a.swift:2-6:T:class",
-        10: "swift:a.swift:2-6:T:class",
+    # init and land on the type alone.
+    assert {line: sorted(dsts) for line, dsts in lands.items()} == {
+        8: ["swift:a.swift:2-6:T:class", "swift:a.swift:3-3:T.init:constructor"],
+        9: ["swift:a.swift:2-6:T:class"],
+        10: ["swift:a.swift:2-6:T:class"],
     }
 
 

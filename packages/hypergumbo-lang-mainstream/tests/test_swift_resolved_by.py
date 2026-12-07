@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""WI-hirol: every route by which a Swift ``calls`` edge is bound states its mark.
+"""WI-hirol: every route by which a Swift call edge is bound states its mark.
 
 ``Edge.resolved_by`` names what scoped the choice of the callee
 (:mod:`hypergumbo_core.resolved_by`). One fixture tree holds one caller per
@@ -8,13 +8,14 @@ Since ADR-0064's batch 5d most of them are bound by the shared linkers from
 the analyzer's call facts (``_swift_linked.analyze_and_link``):
 
 - ``Widget.init(...)`` chosen within the type the call names, which this file
-  declares in view: ``qualified``; ``self.init`` / ``super.init``: ``own_type``
-  (the analyzer);
+  declares in view: ``qualified`` (a construction: ``instantiates``);
+  ``self.init`` / ``super.init``: ``own_type`` (the analyzer, ``calls``);
 - ``w.draw()`` on a typed receiver (this file's or another's): ``receiver_type``;
   ``Tool.helper()`` on a type the call names: ``qualified`` (the linkers);
 - a bare ``Widget(...)`` the call's position sees: ``lexical_scope`` (the
   analyzer); a bare ``Gadget()`` of another file: ``same_module`` (the shared
-  lookup, to the type);
+  lookup, to the type; a class with no init in its body selects none). A
+  construction's edges are ``instantiates``;
 - a bare function of the caller's module: ``same_module``; a bare call of a
   method of the enclosing type (Swift's implicit ``self``): ``own_type`` (the
   linkers).
@@ -94,12 +95,13 @@ def test_route_states_its_mark(analysis, caller, callee, mark) -> None:
     by_id = {s.id: s for s in analysis.symbols}
     found = [
         e for e in analysis.edges
-        if e.edge_type == "calls" and e.is_resolved
+        if e.edge_type in ("calls", "instantiates") and e.is_resolved
         and e.src in by_id and by_id[e.src].name == caller
         and e.dst in by_id and by_id[e.dst].name == callee
     ]
     assert len(found) == 1, (caller, callee, [
         e.dst for e in analysis.edges
-        if e.edge_type == "calls" and e.src in by_id and by_id[e.src].name == caller
+        if e.edge_type in ("calls", "instantiates") and e.src in by_id
+        and by_id[e.src].name == caller
     ])
     assert found[0].resolved_by == mark

@@ -64,10 +64,12 @@ def _stubs(edges: list[Edge], method: str) -> list[dict[str, object]]:
     ]
 
 
-def _resolved(edges: list[Edge], needle: str) -> list[tuple[int | None, str]]:
+def _resolved(
+    edges: list[Edge], needle: str, edge_type: str = "calls",
+) -> list[tuple[int | None, str]]:
     return sorted(
         ((e.line, e.dst) for e in edges
-         if e.edge_type == "calls" and needle in e.dst and not e.dst.endswith(":unresolved")),
+         if e.edge_type == edge_type and needle in e.dst and not e.dst.endswith(":unresolved")),
         key=lambda r: r[0] or 0,
     )
 
@@ -123,7 +125,7 @@ class TestTheGenericSpellingReadsAsThePlainOne:
             "    d.put()\n"                                  # 18
             "    return 0\n"
         ))
-        assert _resolved(edges, "Box.init") == [
+        assert _resolved(edges, "Box.init", "instantiates") == [
             (15, "swift:a.swift:2-2:Box.init:constructor"),
             (17, "swift:a.swift:3-3:Box.init:constructor"),
         ]

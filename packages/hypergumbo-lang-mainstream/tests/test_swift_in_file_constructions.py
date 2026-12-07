@@ -1,0 +1,91 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/swift.py
+"""A construction the Swift analyzer resolves in file asks the core's chooser.
+
+``T(..)`` and ``T.init(..)`` of a type the file declares in view draw an
+``instantiates`` edge to the type and, when the core's chooser selects one
+(``construction.chosen_initializer``), a second to the init: the candidates
+``construction.initializers_by_name`` places under the type, the competitor
+row with the run's tables (an extension's conformance in another file
+included), the analyzer's own screen. ``self.init`` / ``Self.init`` run an
+init without constructing and stay ``calls``.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+from hypergumbo_lang_mainstream.swift import analyze_swift
+
+
+def _at(tmp_path: Path, files: dict[str, str], path: str, line: int) -> list[tuple[str, str, int]]:
+    """``(edge type, target name, target line)`` of each resolved call-family
+    edge at ``line`` of ``path``."""
+    for name, text in files.items():
+        (tmp_path / name).write_text(text)
+    result = analyze_swift(tmp_path)
+    by_id = {s.id: s for s in result.symbols}
+    return sorted(
+        (e.edge_type, by_id[e.dst].name, by_id[e.dst].span.start_line)
+        for e in result.edges
+        if e.edge_type in ("calls", "instantiates") and e.dst in by_id and e.line == line
+        and by_id[e.src].path == path
+    )
+
+
+def test_an_extensions_conformance_in_another_file_refuses_in_file(tmp_path: Path) -> None:
+    files = {
+        "A.swift": "struct Coded {\n    init(v: Int) {}\n}\n"
+                   "func use(d: Decoder) throws {\n    _ = try Coded(from: d)\n    _ = Coded(v: 1)\n}\n",
+        "B.swift": "extension Coded: Decodable {}\n",
+    }
+    assert _at(tmp_path, files, "A.swift", 5) == [("instantiates", "Coded", 1)]
+    # Control: labels the supplied ``init(from:)`` cannot take.
+    assert _at(tmp_path, files, "A.swift", 6) == [
+        ("instantiates", "Coded", 1), ("instantiates", "Coded.init", 2),
+    ]
+
+
+def test_two_types_of_one_chain_beside_an_extension_init_choose_nothing(tmp_path: Path) -> None:
+    files = {
+        "A.swift": "#if os(Linux)\nstruct Twin { init(a: Int) {} }\n#else\n"
+                   "struct Twin { init(a: Int) {} }\n#endif\n"
+                   "func use() {\n    _ = Twin(a: 1)\n}\n",
+        "B.swift": "extension Twin { init(b: Int) { self.init(a: b) } }\n",
+    }
+    assert [d[:2] for d in _at(tmp_path, files, "A.swift", 7)] == [("instantiates", "Twin")]
+
+
+def test_control_two_types_of_one_chain_with_no_extension_init(tmp_path: Path) -> None:
+    files = {
+        "A.swift": "#if os(Linux)\nstruct Twin { init(a: Int) {} }\n#else\n"
+                   "struct Twin { init(a: Int) {} }\n#endif\n"
+                   "func use() {\n    _ = Twin(a: 1)\n}\n",
+    }
+    assert [d[:2] for d in _at(tmp_path, files, "A.swift", 7)] == [
+        ("instantiates", "Twin"), ("instantiates", "Twin.init"),
+    ]
+
+
+def test_an_extension_of_a_shadowed_library_type_is_not_the_nested_types(
+    tmp_path: Path,
+) -> None:
+    # ``extension Result`` extends Swift's ``Result``; inside ``PathMonitor``
+    # ``Result(z: 1)`` names the nested type, whose own init does not take it.
+    files = {
+        "A.swift": "enum PathMonitor {\n    struct Result {\n        init(r: Int) {}\n    }\n"
+                   "    static func use() {\n        _ = Result(r: 1)\n        _ = Result(z: 1)\n"
+                   "    }\n}\n",
+        "B.swift": "extension Result { init(z: Int) { fatalError() } }\n",
+    }
+    assert _at(tmp_path, files, "A.swift", 6) == [
+        ("instantiates", "Result", 2), ("instantiates", "Result.init", 3),
+    ]
+    assert _at(tmp_path, files, "A.swift", 7) == [("instantiates", "Result", 2)]
+
+
+def test_self_init_runs_an_init_without_constructing(tmp_path: Path) -> None:
+    files = {"A.swift": "struct S {\n    init(a: Int) {}\n"
+                        "    static func make() -> S { Self.init(a: 1) }\n"
+                        "    init(b: Int) { self.init(a: b) }\n}\n"}
+    assert _at(tmp_path, files, "A.swift", 3) == [("calls", "S.init", 2)]
+    assert _at(tmp_path, files, "A.swift", 4) == [("calls", "S.init", 2)]
