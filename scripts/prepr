@@ -151,9 +151,11 @@
 # the code; the final checks and step 11 run on the committed manifest.
 #
 # THE FINAL CHECKS (step 10) replace `smart-test --full` before a large PR:
-# `check-package-coverage --serial <package>`, once for each package
-# directory under packages/ but packages/hypergumbo (its own log, and its own
-# line in the summary), runs that package's tests alone with its coverage, and
+# `check-package-coverage --serial <package>...`, one call naming each package
+# directory under packages/ but packages/hypergumbo (a directory its map lacks
+# exits 2 and stops the run, never skipped; its log is <log-dir>/pkgcov.log),
+# runs each package's tests alone with its coverage (its line per package,
+# `✅ PASSED (<tests dir>)`, is that package's pass), and
 # `smart-test tests/ packages/hypergumbo/tests` runs the test files that check
 # does not. Together they run every test file --full runs. What they do not
 # test is interference between test files of different packages in one
@@ -232,9 +234,10 @@
 #     not seen; another .py file under a tests directory that names one, a
 #     conftest or a helper, is refused); and, for a changed conftest.py,
 #     every test file under its directory: named, with the pass cache off;
-#   - step 10's per-package coverage runs for a package whose tests changed
-#     since it passed, that did not pass there, or whose tests name a changed
-#     package's tests directory; the unowned tests run;
+#   - step 10's one check-package-coverage call names the packages whose
+#     tests changed since they passed, that did not pass there, or whose tests
+#     name a changed package's tests directory (no call when there is none);
+#     the unowned tests run;
 #   - step 11 runs for a directory restricted the same way, and for one whose
 #     manifest tests differ from those it passed on;
 #   - everything else runs: the cheap steps (1 to 4), self-claims and the
@@ -670,12 +673,14 @@ say "manifest commit rc=$rc $(git log --oneline -1)"
 [ $rc = 0 ] || stop "manifest commit; see $T/manifest_commit.log"
 
 # 10. The final checks (see the header): every package alone, then the test files no package
-# owns. One check-package-coverage per package, so that each package's pass is its own line (and
-# its own vouch, which a rerun can lean on); every package runs before a red one stops the run.
+# owns. ONE check-package-coverage call names the packages to run (its start-up and its probe
+# of the embedding libraries, about 5 s and 1 GB each, are paid once); its line per package is
+# that package's pass, and its own vouch, which a rerun can lean on. Every package runs before a
+# red one stops the run. A package directory its map lacks exits 2: red, never skipped.
 if [ "${PREPR_FINAL:-0}" = 1 ]; then
   phase "final checks"
   say "final checks starting $(date -u +%H:%M:%SZ) load $(load)"
-  red=""
+  PKGS=()
   for d in packages/*/tests; do
     [ -d "$d" ] && [ "$d" != packages/hypergumbo/tests ] || continue
     pkg=${d#packages/}; pkg=${pkg%/tests}
@@ -683,12 +688,23 @@ if [ "${PREPR_FINAL:-0}" = 1 ]; then
       lean pkgcov "$d" "check-package-coverage of $pkg"
       continue
     fi
-    PKGCOV_DIR=$T/pkgcov step scripts/check-package-coverage --serial "$pkg" > "$T/pkgcov_$pkg.log" 2>&1; rc=$?
-    say "check-package-coverage --serial $pkg rc=$rc $(tail -1 "$T/pkgcov_$pkg.log" | cut -c1-110)"
-    if [ $rc = 0 ]; then vouch pkgcov "$d" "$(git rev-parse HEAD)" "$T"; else red="$red $pkg"; fi
+    PKGS+=("$pkg")
   done
-  restore_manifest
-  [ -z "$red" ] || stop "package coverage:$red; see $T/pkgcov_<package>.log"
+  if [ ${#PKGS[@]} != 0 ]; then
+    PKGCOV_DIR=$T/pkgcov step scripts/check-package-coverage --serial "${PKGS[@]}" > "$T/pkgcov.log" 2>&1; rc=$?
+    say "check-package-coverage --serial ${PKGS[*]} rc=$rc $(tail -1 "$T/pkgcov.log" | cut -c1-110)"
+    red=""
+    for pkg in "${PKGS[@]}"; do
+      if grep -qaF "✅ PASSED (packages/$pkg/tests)" "$T/pkgcov.log"; then
+        vouch pkgcov "packages/$pkg/tests" "$(git rev-parse HEAD)" "$T"
+      else
+        red="$red $pkg"
+      fi
+    done
+    restore_manifest
+    [ $rc = 0 ] || stop "package coverage:${red:- none named as failed, exit $rc}; see $T/pkgcov.log"
+    [ -z "$red" ] || say "no PASSED line for:$red (exit 0): not vouched for"
+  fi
   step scripts/smart-test tests/ packages/hypergumbo/tests -n 3 > "$T/unowned.log" 2>&1; rc=$?
   say "tests/ and packages/hypergumbo/tests rc=$rc $(verdict_of "$T/unowned.log")"
   restore_manifest

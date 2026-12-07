@@ -272,6 +272,21 @@ def test_a_package_is_accepted_by_its_full_name_and_its_short_one(
         assert f"Mode: serial (1 packages: {short})" in out, (spelling, out)
 
 
+@pytest.mark.parametrize("mode", ["--serial", "--parallel"])
+@pytest.mark.parametrize("rc", ["0", "1"], ids=["passed", "failed"])
+def test_each_package_s_line_names_its_tests_directory(tmp_path: Path, mode: str, rc: str) -> None:
+    """prepr's final checks run every package in one call and read each package's pass from
+    its line (one call pays the embedding-library probe once, not once per package)."""
+    place = _checkout(tmp_path / "checkout")
+    args = ["core", "mainstream"] if mode == "--parallel" else ["--serial", "core", "mainstream"]
+    run = _start(place, _env(tmp_path, runs=1, STUB_RC=rc), *args)
+    out = run.communicate(timeout=120)[0]
+    assert run.returncode == int(rc), out
+    word = "✅ PASSED" if rc == "0" else "❌ FAILED"
+    for short, full in (("core", "hypergumbo-core"), ("mainstream", "hypergumbo-lang-mainstream")):
+        assert f"[{short}] {word} (packages/{full}/tests)" in out.splitlines(), out
+
+
 @pytest.mark.parametrize("argument", ["hypergumbo", "nonsense", "--fast"])
 def test_an_unknown_argument_exits_2_and_names_the_accepted_ones(
         tmp_path: Path, argument: str) -> None:
