@@ -11,17 +11,32 @@
 #   quick files the tests you changed or wrote, run first, in seconds
 #
 # THE VERDICT is the last line of prepr.txt: DONE (every step passed, exit 0),
-# STOP: <step> (a step that later steps depend on went red; the run ended
-# there, exit 1), FAILED: <n> step(s) (a step went red that nothing after
-# it depends on; the run went on, exit 1), or REFUSED: <why> (it did not
-# start: no step ran, exit 2). A DONE line ends in one parenthesis naming
-# each optional long step that did not run and why: its switch is off (and
-# which switch runs it), or the change does not call for it ("every optional
-# step ran" when none): a dropped switch never hides behind a plain DONE.
-# Read prepr.txt before stopping a run by hand: its finished steps need not
-# be repeated.
+# PARTIAL: (a run under PREPR_RERUN: every step it ran passed, and it names
+# each step it did not run here and the earlier pass it leans on; exit 0;
+# never a word beginning with DONE, so nothing that looks for DONE takes it
+# for one), STOP: <step> (a step that later steps depend on went red; the run
+# ended there, exit 1), FAILED: <n> step(s) (a step went red that nothing
+# after it depends on; the run went on, exit 1), or REFUSED: <why> (it did
+# not start: no step ran, exit 2). A DONE or PARTIAL line ends in one
+# parenthesis naming each optional long step that did not run and why: its
+# switch is off (and which switch runs it), or the change does not call for
+# it ("every optional step ran" when none): a dropped switch never hides
+# behind a plain DONE. Read prepr.txt before stopping a run by hand: its
+# finished steps need not be repeated.
 #
-# IT REFUSES TO START, before any step, in four cases (a refusal leaves an
+# THE SUMMARY'S SECOND LINE is the run's record, tab-separated after the word
+# `record`: root= (the checkout), head= (the full HEAD at the start),
+# base_tree= (the tree of the merge-base with origin/dev, or none), env= (the
+# pass cache's environment id: the Python version and the installed
+# distributions, hypergumbo_core/run_state.py; unknown when it cannot be
+# read), switches= (PREPR_FINAL, PREPR_SELF_CLAIMS, PREPR_PER_PACKAGE,
+# PREPR_SMART_FLAGS), quick= (the quick files) and rerun= (the log
+# directory of the run this one leans on, or none). A step a rerun may lean
+# on adds a line `vouch<TAB><step><TAB><what><TAB><commit><TAB><log dir>`
+# when it passes: the commit it really ran at and the log directory of the
+# run that ran it.
+#
+# IT REFUSES TO START, before any step, in five cases (a refusal leaves an
 # earlier summary in the same log directory in place and adds its line):
 #   - A PREPR_* variable it does not know, or a value a switch does not take.
 #     A mistyped switch is otherwise ignored without a word, and a switch set
@@ -33,6 +48,8 @@
 #   - A log directory inside the repository that git does not ignore: its
 #     files (step 11 writes modules named numpy and torch there) would be
 #     part of the tree the checks analyse.
+#   - A PREPR_RERUN that does not hold (AFTER A LATE STOP, below): the line
+#     names the field or the file.
 #
 # WHAT WAITS FOR A PRE-PR RUN. A pre-PR run beside worker test runs and
 # surveys took 1.3 to 1.9 times as long, and its 10 GB step was killed for
@@ -104,7 +121,8 @@
 #   6. the typed self-map (scripts/typed-self-map): PREPR_FINAL=1, or
 #      the change adds a function nothing else in production names     STOP
 #   7. a self-selected smart-test run (it may skip test files a
-#      recorded run vouches for, and then says so on the next line)    STOP
+#      recorded run vouches for, and then says so on the next line);
+#      under PREPR_RERUN the changed test files instead                STOP
 #   8. docs/ARCHITECTURE.md, regenerated and committed when needed
 #   9. the test manifest, generated and committed                      STOP
 #  10. the final checks                      (PREPR_FINAL=1)           STOP
@@ -123,26 +141,28 @@
 # the code; the final checks and step 11 run on the committed manifest.
 #
 # THE FINAL CHECKS (step 10) replace `smart-test --full` before a large PR:
-# `check-package-coverage --serial` runs every package's tests, each package
-# alone and with its coverage, and `smart-test tests/ packages/hypergumbo/tests`
-# runs the test files that check does not. Together they run every test file
-# --full runs. What they do not test is interference between test files of
-# different packages in one process: run `smart-test --full` as well only
-# when the change touches state shared across packages (a registry, a shared
-# fixture, a conftest). Turn step 10 on for a PR that removes or moves src
-# code or changes an analyzer: a line covered only through another package's
-# analyzer loses its coverage with no diff, and only a per-package run sees it.
-# check-package-coverage keeps its coverage data and logs under
-# <log-dir>/pkgcov (PKGCOV_DIR), in a directory of its own run
-# (check-package-coverage --help says why).
+# `check-package-coverage --serial <package>`, once for each package
+# directory under packages/ but packages/hypergumbo (its own log, and its own
+# line in the summary), runs that package's tests alone with its coverage, and
+# `smart-test tests/ packages/hypergumbo/tests` runs the test files that check
+# does not. Together they run every test file --full runs. What they do not
+# test is interference between test files of different packages in one
+# process: run `smart-test --full` as well only when the change touches state
+# shared across packages (a registry, a shared fixture, a conftest). Turn
+# step 10 on for a PR that removes or moves src code or changes an analyzer: a
+# line covered only through another package's analyzer loses its coverage
+# with no diff, and only a per-package run sees it. Each package's run keeps
+# its coverage data and logs under <log-dir>/pkgcov (PKGCOV_DIR), in a
+# directory of its own (the header of scripts/check-package-coverage says
+# why).
 #
 # STEP 6, THE TYPED SELF-MAP: the scheduled suite's self-tree validation and
 # test-only-reachability gates, which pull-request CI does not run. It runs
 # before the self-selected run because it takes 15 to 20 minutes and its red
 # invalidates every step after it. It reads more than source (the tests, the
 # catalogues under packages/*/src, the .ci baselines; `run .` analyses the
-# tree), so a fix to any of them can change its verdict. It runs with
-# PREPR_FINAL=1, and without
+# tree), so a fix to any of them can change its verdict, and a rerun never
+# skips it. It runs with PREPR_FINAL=1, and without
 # it when the change adds a `def` under packages/*/src whose name appears
 # nowhere else in production source: the commonest way that gate goes red (a
 # function only tests call). Neither holds: it is not run, and what it would
@@ -160,11 +180,66 @@
 # round later: it runs the manifest's tests under the same conditions. For a
 # tracer suspicion alone, `COVERAGE_CORE=ctrace scripts/smart-test <files>`.
 #
+# AFTER A LATE STOP: WHAT TO RUN AGAIN. What the fix touched decides.
+#   - A test file: that file, and its package's steps (its package alone in
+#     step 10, its directory under CI's conditions in step 11). PREPR_RERUN
+#     does that: PREPR_RERUN=<the stopped run's log dir> scripts/prepr
+#     <a new log dir> "<words>" [quick files: the same as there].
+#   - A package's conftest.py: every test under its directory, in every shape
+#     the package's tests run in (the combined run, the package alone, CI's
+#     conditions). PREPR_RERUN does that too.
+#   - Anything else (a source file, a catalogue or other data file under
+#     packages/*/src, a pyproject.toml, the root conftest.py, a helper or a
+#     fixture under tests, a test file deleted or renamed, a script, a doc):
+#     run prepr again in full. PREPR_RERUN refuses it.
+# PREPR_RERUN=<log dir> is checked by this script, not claimed by its caller.
+# It is REFUSED (exit 2, naming the field or the file) unless all hold:
+#   - that directory is not this run's, and its prepr.txt has a record line
+#     whose root, env, base_tree, switches and quick equal this run's (env not
+#     unknown);
+#   - its head, and the commit of each pass it vouches for, is an ancestor of
+#     HEAD;
+#   - every path changed since each of those passes, the manifest,
+#     docs/ARCHITECTURE.md (prepr's own commits) and tracker data aside, is a
+#     test file (tests/test_*.py or tests/BRANCHES_test_*.py, at the top or in
+#     a package) or a tests/conftest.py, and still exists;
+#   - the working tree is clean (untracked files that git does not ignore
+#     included; tracker data aside);
+#   - the self-selected run passed there, or was itself vouched for there
+#     (reruns chain: the vouch carries the commit the run really ran at);
+#   - at least one test file changed since that pass.
+# Under it:
+#   - step 7 runs the test files changed since the self-selected run passed
+#     (and, for a changed conftest.py, every test file under its directory),
+#     named, with the pass cache off, in place of the self-selected run;
+#   - step 10's per-package coverage runs for a package whose tests changed
+#     since it passed, that did not pass there, or whose tests name a changed
+#     package's tests directory; the unowned tests run;
+#   - step 11 runs for a directory restricted the same way, and for one whose
+#     manifest tests differ from those it passed on;
+#   - everything else runs: the cheap steps (1 to 4), self-claims and the
+#     typed self-map when their switch or the change calls for them, the
+#     architecture and the manifest.
+# The verdict is then PARTIAL: it names each step not run here, the commit it
+# passed at and the log directory that holds the pass. The backstop of what
+# it leans on: PR CI runs the manifest's tests with coverage.
+#
+# NOT BUILT, on purpose: a ledger of step passes; declared inputs per step;
+# automatic reuse of an earlier pass; any skip of the typed self-map,
+# self-claims, the cheap steps or the manifest; a free PREPR_FROM=<step>; a
+# free PREPR_PACKAGE=<name> (the restriction above is derived from the change
+# and checked); making two checkouts' check-package-coverage runs wait for
+# each other. A rerun's pass of the changed test files is not itself vouched
+# for: a rerun after a rerun runs every test file changed since the
+# self-selected run passed, the earlier rerun's included.
+#
 # Environment (anything else named PREPR_* is refused):
 #   PREPR_SMART_FLAGS    extra flags for steps 7 and 9 (e.g. --no-narrow)
 #   PREPR_SELF_CLAIMS=1  step 5, for a change aimed at the claims machinery
 #   PREPR_FINAL=1        step 10, and step 6 whatever the change
 #   PREPR_PER_PACKAGE=0  step 11 off, when the change would turn it on
+#   PREPR_RERUN=<dir>    the log directory of a run that stopped late; after a
+#                        fix to test files only (AFTER A LATE STOP, above)
 #   PREPR_START_WAIT=<s> how long the start waits for live runs (default 1200;
 #                        a positive whole number of seconds; a test seam)
 set -u
@@ -196,6 +271,7 @@ mkdir -p "$T" || exit 1
 [ -f .venv/bin/activate ] && source .venv/bin/activate
 FLAGS=${PREPR_SMART_FLAGS:-}
 S=$T/prepr.txt
+TAB=$'\t'
 say() { echo "$*" >> "$S"; }
 stop() { say "STOP: $*"; exit 1; }
 restore_manifest() { git checkout -- .ci/affected-tests.txt 2>/dev/null; }
@@ -208,18 +284,110 @@ load() { cut -d' ' -f1 /proc/loadavg 2>/dev/null; }
 # this script defines none.
 for name in $(compgen -v PREPR_); do
   case $name in
-    PREPR_SMART_FLAGS) ;;
+    PREPR_SMART_FLAGS|PREPR_RERUN) ;;
     PREPR_SELF_CLAIMS|PREPR_FINAL)
       case ${!name} in ''|0|1) ;; *) refuse "$name=${!name}: the value is 0 or 1" ;; esac ;;
     PREPR_PER_PACKAGE)
       case ${!name} in ''|0) ;; *) refuse "$name=${!name}: the step is not switched on by hand. It runs when the change adds an import of numpy, torch or sentence_transformers or touches a dependency line naming one of them; 0 turns it off (scripts/prepr --help)" ;; esac ;;
     PREPR_START_WAIT)
       [[ ${!name} =~ ^[1-9][0-9]*$ ]] || refuse "$name=${!name}: a positive whole number of seconds (no value turns the wait off)" ;;
-    *) refuse "$name is not a switch of prepr (known: PREPR_SMART_FLAGS, PREPR_SELF_CLAIMS, PREPR_FINAL, PREPR_PER_PACKAGE, PREPR_START_WAIT)" ;;
+    *) refuse "$name is not a switch of prepr (known: PREPR_SMART_FLAGS, PREPR_SELF_CLAIMS, PREPR_FINAL, PREPR_PER_PACKAGE, PREPR_RERUN, PREPR_START_WAIT)" ;;
   esac
 done
 
-OFF=()  # the optional steps that did not run, and why: the verdict's parenthesis
+# Before any step: what this run is (its record line: THE SUMMARY'S SECOND LINE in the header).
+# The environment id is the pass cache's (run_state.environment_id), loaded from this checkout's
+# file by path (-B: no bytecode written beside it), so no installed hypergumbo is needed; for the
+# interpreter the tests run under.
+clean() { printf '%s' "$*" | tr '\t\n' '  '; }
+field_of() { printf '%s\n' "$1" | tr '\t' '\n' | sed -n "s/^$2=//p"; }
+HEAD_SHA=$(git rev-parse HEAD)
+BASE=$(git merge-base HEAD origin/dev 2>/dev/null) || BASE=""
+BASE_TREE=none
+[ -z "$BASE" ] || BASE_TREE=$(git rev-parse "$BASE^{tree}")
+PY=python; command -v python >/dev/null 2>&1 || PY=python3
+ENV_ID=$("$PY" -B - "$ROOT/packages/hypergumbo-core/src/hypergumbo_core/run_state.py" 2>/dev/null <<'EOF'
+import importlib.util
+import sys
+from importlib import metadata
+
+spec = importlib.util.spec_from_file_location("prepr_run_state", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = module
+spec.loader.exec_module(module)
+print(module.environment_id(sys.version, [
+    (dist.metadata["Name"] or "", dist.version) for dist in metadata.distributions()]))
+EOF
+)
+[[ "$ENV_ID" =~ ^[0-9a-f]{64}$ ]] || ENV_ID=unknown
+SWITCHES="PREPR_FINAL=${PREPR_FINAL:-0} PREPR_SELF_CLAIMS=${PREPR_SELF_CLAIMS:-0} PREPR_PER_PACKAGE=${PREPR_PER_PACKAGE:-decided} PREPR_SMART_FLAGS=$FLAGS"
+RERUN=""
+[ -z "${PREPR_RERUN:-}" ] || RERUN=$(realpath -m "$PREPR_RERUN")
+RECORD="record${TAB}root=$ROOT${TAB}head=$HEAD_SHA${TAB}base_tree=$BASE_TREE${TAB}env=$ENV_ID${TAB}switches=$(clean "$SWITCHES")${TAB}quick=$(clean "$QUICK")${TAB}rerun=${RERUN:-none}"
+
+# PREPR_RERUN (AFTER A LATE STOP in the header). What may differ from a pass without touching it:
+# prepr's own commits (the manifest, docs/ARCHITECTURE.md) and tracker data, as for the pass cache.
+INERT='^(\.ci/affected-tests\.txt|docs/ARCHITECTURE\.md)$|(^|/)\.ops/.*\.ops$'
+TEST_FILE='^(packages/[^/]+/)?tests/(test_|BRANCHES_test_)[^/]*\.py$'
+CONFTEST='^(packages/[^/]+/)?tests/conftest\.py$'
+changed_since() { git diff --no-renames --name-only "$1" "$HEAD_SHA" -- | grep -vE "$INERT"; }
+tests_dir_of() { sed -nE 's#^((packages/[^/]+/)?tests)/.*#\1#p'; }
+# Whether the earlier run's pass of step $1 for the tests directory $2 holds here: it passed there,
+# no test of $2 changed since, and no test of $2 names a tests directory that changed since (the
+# top-level tests/ is not looked for: every test names a "tests" directory). Sets LEAN_SHA and
+# LEAN_DIR to the pass's commit and log directory.
+leaned_on() {
+  local line c
+  line=$(printf '%s\n' "$VOUCHES" | awk -F'\t' -v s="$1" -v w="$2" '$1 == "vouch" && $2 == s && $3 == w' | tail -1)
+  [ -n "$line" ] || return 1
+  IFS=$'\t' read -r _ _ _ LEAN_SHA LEAN_DIR <<< "$line"
+  for c in $(changed_since "$LEAN_SHA" | tests_dir_of | sort -u); do
+    [ "$c" = "$2" ] && return 1
+    [ "$c" != tests ] && git grep -q -F -e "$c" -- "$2" && return 1
+  done
+  return 0
+}
+# Copy the pass leaned on into this run's summary (so a rerun of this one can lean on it too) and
+# name it in the verdict: lean <step> <what> <name in the verdict> [<more about it>].
+lean() {
+  say "vouch${TAB}$1${TAB}$2${TAB}$LEAN_SHA${TAB}$LEAN_DIR"
+  NOT_HERE+=("$3, passed at ${LEAN_SHA:0:12} in $LEAN_DIR${4:+, $4}")
+}
+VOUCHES=""; SEL_SHA=""; SEL_DIR=""; RUN_FILES=""
+if [ -n "$RERUN" ]; then
+  [ "$RERUN" != "$T" ] || refuse "PREPR_RERUN=$PREPR_RERUN is this run's own log directory, which it writes over: give this run a new one"
+  EARLIER=$RERUN/prepr.txt
+  [ -f "$EARLIER" ] || refuse "PREPR_RERUN=$PREPR_RERUN: there is no prepr.txt there"
+  THEIRS=$(grep -a "^record$TAB" "$EARLIER")
+  [ "$(printf '%s' "$THEIRS" | grep -c '^record')" = 1 ] || refuse "PREPR_RERUN: $EARLIER has no record line (a run that predates reruns): run prepr in full"
+  [ "$ENV_ID" != unknown ] || refuse "PREPR_RERUN: this run's environment id could not be read (with $PY, from packages/hypergumbo-core/src/hypergumbo_core/run_state.py): run prepr in full"
+  for field in root env base_tree switches quick; do
+    [ "$(field_of "$THEIRS" $field)" = "$(field_of "$RECORD" $field)" ] || refuse "PREPR_RERUN: $field differs: '$(field_of "$THEIRS" $field)' in $EARLIER, '$(field_of "$RECORD" $field)' here; run prepr in full"
+  done
+  head=$(field_of "$THEIRS" head)
+  git merge-base --is-ancestor "$head" HEAD 2>/dev/null || refuse "PREPR_RERUN: head $head of $EARLIER is not an ancestor of HEAD (rebased, reset or gone): run prepr in full"
+  dirty=$(git status --porcelain --untracked-files=all | cut -c4- | grep -vE "$INERT" | head -1)
+  [ -z "$dirty" ] || refuse "PREPR_RERUN: the working tree is not clean ($dirty): a rerun judges commits only; commit it or remove it"
+  VOUCHES=$(grep -a "^vouch$TAB" "$EARLIER")
+  IFS=$'\t' read -r _ _ _ SEL_SHA SEL_DIR < <(printf '%s\n' "$VOUCHES" | grep -a "^vouch${TAB}selected$TAB" | tail -1)
+  [ -n "$SEL_SHA" ] || refuse "PREPR_RERUN: the self-selected run did not pass in $EARLIER, and nothing there vouches for it: run prepr in full"
+  while IFS=$'\t' read -r _ step what sha dir; do
+    [ "$what" = - ] || step="$step $what"
+    git merge-base --is-ancestor "$sha" HEAD 2>/dev/null || refuse "PREPR_RERUN: $step passed at $sha in $dir, which is not an ancestor of HEAD: run prepr in full"
+    while read -r path; do
+      if [[ ! $path =~ $TEST_FILE && ! $path =~ $CONFTEST ]]; then
+        refuse "PREPR_RERUN: $path changed since $step passed at ${sha:0:12} and is neither a test file nor a tests/conftest.py: run prepr in full"
+      fi
+      [ -f "$path" ] || refuse "PREPR_RERUN: $path was deleted or renamed since $step passed at ${sha:0:12}: a rerun runs changed test files, and cannot run that one; run prepr in full"
+    done < <(changed_since "$sha")
+  done <<< "$VOUCHES"
+  RUN_FILES=$( { changed_since "$SEL_SHA" | grep -E "$TEST_FILE"
+                 for c in $(changed_since "$SEL_SHA" | grep -E "$CONFTEST"); do
+                   git ls-files -- "${c%conftest.py}" | grep -E "$TEST_FILE"
+                 done; } | sort -u | tr '\n' ' ')
+  [ -n "$RUN_FILES" ] || refuse "PREPR_RERUN: no test file changed since the self-selected run passed at ${SEL_SHA:0:12} in $SEL_DIR, and a rerun runs those in its place: run prepr in full"
+fi
+NOT_HERE=(); OFF=()
 
 # Before any step: the test gate (scripts/lib/test-gate.sh; prepr --help, WHAT WAITS). Taken
 # here, it admits no new run of another checkout until this script's process ends. Every step
@@ -299,6 +467,7 @@ flock -u "$RUNS"; exec {RUNS}>&-
 
 : > "$S"
 say "branch $(git branch --show-current) head $(git log --oneline -1) started $(date -u +%H:%M:%SZ)${WAITED_FOR:+ after waiting $(test_gate_span $(( $(date +%s) - BEGAN ))) for: $WAITED_FOR}"
+say "$RECORD"
 
 # 1. Line citations (module_key_axis / signature_axis registries) go stale whenever a cited
 # file moves; that stopped two PRs ten minutes into the self-selected run. The check takes 1 s.
@@ -316,7 +485,7 @@ DOCS=$(ls tests/test_readme_prose.py packages/hypergumbo-core/tests/test_readme_
   tests/test_cli_docs_prose_gate.py tests/test_spec*.py packages/hypergumbo-core/tests/test_spec*.py \
   tests/test_adr*.py 2>/dev/null | tr '\n' ' ')
 GATES=""
-if BASE=$(git merge-base HEAD origin/dev 2>/dev/null); then
+if [ -n "$BASE" ]; then
   git diff --name-only "$BASE" HEAD | grep -q '^packages/[^/]*/src/' && WANT_GATES=1 || WANT_GATES=0
 else
   WANT_GATES=1; say "no merge-base with origin/dev: the source gates run"
@@ -367,7 +536,7 @@ fi
 # once (its own `def`) has no production caller by name: dunder methods are left out, and a
 # name is read from the committed tree, as the diff is.
 NEWDEFS=""
-if [ -n "${BASE:-}" ]; then
+if [ -n "$BASE" ]; then
   for name in $(git diff -U0 "$BASE" HEAD -- 'packages/*/src/*.py' \
       | sed -nE 's/^\+[[:space:]]*(async[[:space:]]+)?def[[:space:]]+([A-Za-z_][A-Za-z0-9_]*).*/\2/p' \
       | grep -vE '^__.*__$' | sort -u); do
@@ -391,16 +560,32 @@ fi
 
 # 7. ONE RUN THAT SELECTS FOR ITSELF: only such a run (or --full) is folded into the selection
 # index, so without it the by-statement selector has no record of this branch's functions.
-phase "self-selected run"
-say "self-selected run starting $(date -u +%H:%M:%SZ) load $(load)"
-step scripts/smart-test $FLAGS > "$T/selected.log" 2>&1; rc=$?
-say "self-selected run rc=$rc $(grep -aE '✅|❌' "$T/selected.log" | head -1 | cut -c1-90)"
-# A run that leaned on a recorded pass ran fewer tests than it selected: the count above is
-# never to be read as the whole selection (smart-test's pass cache; --no-pass-cache in
-# PREPR_SMART_FLAGS, or SMART_TEST_PASS_CACHE=0, runs every file).
-grep -a '^Pass cache' "$T/selected.log" | head -1 | cut -c1-200 | sed 's/^/  /' >> "$S"
-restore_manifest
-[ $rc = 0 ] || stop "self-selected run; see $T/selected.log ($(grep -a '^FAILED ' "$T/selected.log" | head -3 | tr '\n' ' '))"
+# Under PREPR_RERUN the test files changed since the run it leans on passed it run in its place
+# (the pass cache off: a file it skipped would not have run here), and that pass is vouched for
+# again with the commit it really ran at.
+if [ -n "$RERUN" ]; then
+  phase "changed test files"
+  n=$(wc -w <<< "$RUN_FILES")
+  say "changed test files starting $(date -u +%H:%M:%SZ) load $(load): $n file(s) changed since the self-selected run passed at ${SEL_SHA:0:12} in $SEL_DIR, run in its place"
+  step scripts/smart-test --no-pass-cache $RUN_FILES > "$T/selected.log" 2>&1; rc=$?
+  say "changed test files rc=$rc $(verdict_of "$T/selected.log")"
+  restore_manifest
+  [ $rc = 0 ] || stop "the changed test files; see $T/selected.log ($(grep -a '^FAILED ' "$T/selected.log" | head -3 | tr '\n' ' '))"
+  LEAN_SHA=$SEL_SHA; LEAN_DIR=$SEL_DIR
+  lean selected - "self-selected run" "in its place the $n test file(s) changed since ran"
+else
+  phase "self-selected run"
+  say "self-selected run starting $(date -u +%H:%M:%SZ) load $(load)"
+  step scripts/smart-test $FLAGS > "$T/selected.log" 2>&1; rc=$?
+  say "self-selected run rc=$rc $(grep -aE '✅|❌' "$T/selected.log" | head -1 | cut -c1-90)"
+  # A run that leaned on a recorded pass ran fewer tests than it selected: the count above is
+  # never to be read as the whole selection (smart-test's pass cache; --no-pass-cache in
+  # PREPR_SMART_FLAGS, or SMART_TEST_PASS_CACHE=0, runs every file).
+  grep -a '^Pass cache' "$T/selected.log" | head -1 | cut -c1-200 | sed 's/^/  /' >> "$S"
+  restore_manifest
+  [ $rc = 0 ] || stop "self-selected run; see $T/selected.log ($(grep -a '^FAILED ' "$T/selected.log" | head -3 | tr '\n' ' '))"
+  say "vouch${TAB}selected${TAB}-${TAB}$HEAD_SHA${TAB}$T"
+fi
 
 # 8. Regenerate docs/ARCHITECTURE.md only when CI's own check (1 s) would fail, or the doc is
 # within 5 commits of the 30-commit window: auto-pr may rebase the branch onto a newer dev.
@@ -430,14 +615,26 @@ git add .ci/affected-tests.txt && step git commit -s -q -m "ci: test manifest fo
 say "manifest commit rc=$rc $(git log --oneline -1)"
 [ $rc = 0 ] || stop "manifest commit; see $T/manifest_commit.log"
 
-# 10. The final checks (see the header): every package alone, then the test files no package owns.
+# 10. The final checks (see the header): every package alone, then the test files no package
+# owns. One check-package-coverage per package, so that each package's pass is its own line (and
+# its own vouch, which a rerun can lean on); every package runs before a red one stops the run.
 if [ "${PREPR_FINAL:-0}" = 1 ]; then
   phase "final checks"
   say "final checks starting $(date -u +%H:%M:%SZ) load $(load)"
-  PKGCOV_DIR=$T/pkgcov step scripts/check-package-coverage --serial > "$T/pkgcov.log" 2>&1; rc=$?
-  say "check-package-coverage --serial rc=$rc $(tail -1 "$T/pkgcov.log" | cut -c1-110)"
+  red=""
+  for d in packages/*/tests; do
+    [ -d "$d" ] && [ "$d" != packages/hypergumbo/tests ] || continue
+    pkg=${d#packages/}; pkg=${pkg%/tests}
+    if [ -n "$RERUN" ] && leaned_on pkgcov "$d"; then
+      lean pkgcov "$d" "check-package-coverage of $pkg"
+      continue
+    fi
+    PKGCOV_DIR=$T/pkgcov step scripts/check-package-coverage --serial "$pkg" > "$T/pkgcov_$pkg.log" 2>&1; rc=$?
+    say "check-package-coverage --serial $pkg rc=$rc $(tail -1 "$T/pkgcov_$pkg.log" | cut -c1-110)"
+    if [ $rc = 0 ]; then say "vouch${TAB}pkgcov${TAB}$d${TAB}$(git rev-parse HEAD)${TAB}$T"; else red="$red $pkg"; fi
+  done
   restore_manifest
-  [ $rc = 0 ] || stop "package coverage; see $T/pkgcov.log"
+  [ -z "$red" ] || stop "package coverage:$red; see $T/pkgcov_<package>.log"
   step scripts/smart-test tests/ packages/hypergumbo/tests -n 3 > "$T/unowned.log" 2>&1; rc=$?
   say "tests/ and packages/hypergumbo/tests rc=$rc $(verdict_of "$T/unowned.log")"
   restore_manifest
@@ -458,7 +655,7 @@ WHY=""; WHY_NOT="not needed for this change (it adds no import of numpy, torch o
 WHY_OFF="decided from the change, which adds no import of a library CI lacks and touches no dependency line naming one"
 if [ "${PREPR_PER_PACKAGE:-}" = 0 ]; then
   WHY_NOT="off (PREPR_PER_PACKAGE=0)"; WHY_OFF="switch off, PREPR_PER_PACKAGE=0"
-elif [ -z "${BASE:-}" ]; then
+elif [ -z "$BASE" ]; then
   WHY_NOT="no merge-base with origin/dev to read the change from (PR CI runs under the same conditions)"
   WHY_OFF="decided from the change, and there is no merge-base with origin/dev to read it from"
 # `import a, numpy`, `import numpy.linalg as la`, `from torch import nn`.
@@ -480,6 +677,12 @@ if [ -n "$WHY" ]; then
   for d in packages/*/tests tests; do
     files=$(git show HEAD:.ci/affected-tests.txt | grep "^$d/" | tr '\n' ' ')
     [ -z "$files" ] && { say "$d: no manifest tests"; continue; }
+    # A rerun leans on an earlier pass only when the manifest gave this directory the same tests.
+    if [ -n "$RERUN" ] && leaned_on alone "$d" \
+        && [ "$(git show "$LEAN_SHA:.ci/affected-tests.txt" 2>/dev/null | grep "^$d/" | tr '\n' ' ')" = "$files" ]; then
+      lean alone "$d" "each package alone for $d"
+      continue
+    fi
     log=$T/stub_$(echo "$d" | tr '/' '_').log
     # COVERAGE_CORE=ctrace: CI is Python 3.11, where coverage measures through sys.settrace;
     # 3.12 measures another way and hides a test that leaves the tracer changed.
@@ -487,6 +690,7 @@ if [ -n "$WHY" ]; then
     # worktree that pin is what makes the tests import the worktree's source.
     COVERAGE_CORE=ctrace PYTHONPATH=$STUBS${PYTHONPATH:+:$PYTHONPATH} step scripts/smart-test $files -n 3 > "$log" 2>&1; rc=$?
     say "$d rc=$rc $(date -u +%H:%M:%SZ) $(verdict_of "$log")"
+    [ $rc != 0 ] || say "vouch${TAB}alone${TAB}$d${TAB}$(git rev-parse HEAD)${TAB}$T"
     restore_manifest
   done
 else
@@ -500,8 +704,12 @@ if grep -q 'rc=[1-9]' "$S"; then
   say "FAILED: $(grep -c 'rc=[1-9]' "$S") step(s) above did not pass  $(date -u +%H:%M:%SZ)"
   exit 1
 fi
-# THE VERDICT (header): what did not run, and why, in one parenthesis.
+# THE VERDICT (header): what did not run, and why, in one parenthesis; a rerun says PARTIAL.
 joined() { local out="" item; for item in "$@"; do out="$out${out:+; }$item"; done; printf '%s' "$out"; }
 NOTE="(every optional step ran)"
 [ ${#OFF[@]} = 0 ] || NOTE="(not run: $(joined "${OFF[@]}"))"
+if [ ${#NOT_HERE[@]} != 0 ]; then
+  say "PARTIAL: $(date -u +%H:%M:%SZ) not run here: $(joined "${NOT_HERE[@]}"); PR CI runs the manifest's tests $NOTE"
+  exit 0
+fi
 say "DONE $(date -u +%H:%M:%SZ) $NOTE"
