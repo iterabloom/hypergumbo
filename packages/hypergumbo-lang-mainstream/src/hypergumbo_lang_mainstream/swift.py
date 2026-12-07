@@ -175,8 +175,10 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
      inherited-calls pass applies across files): among the inits
      ``construction.initializers_by_name`` places under the type (its body's,
      and its extensions' wherever they are, an extension placed by the chain
-     it names; of two types of one chain, the one the call's file sees,
-     ``_swift_sees``), none where an init the source does not declare may run
+     it names; of two types of one chain, the one the call's file names, its
+     own module's before an imported one's, ``_swift_sees``; none where an
+     extension's own file leaves its type undecided and it may be that one),
+     none where an init the source does not declare may run
      (``construction``'s Swift row: a struct's memberwise init, a class's
      inherited ones, a macro's, a library protocol's, read from the type's
      ``base_classes`` and ``decorators``); then the call's screen
@@ -4591,6 +4593,7 @@ def _extract_edges_from_file(
         initializers_named=lambda name: initializers.get(name, []),
         chain=lambda symbol: _swift_type_chain(symbol, module_of),
         sees=lambda path, declared: _swift_sees(path, declared, module_of, file_imports),
+        same_module=lambda path, declared: module_of(path) == module_of(declared),
     )
 
     def _construction_init(
