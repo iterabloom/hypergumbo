@@ -36,6 +36,7 @@ import os
 import shutil
 import signal
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Callable
@@ -678,6 +679,185 @@ def test_a_sigkilled_pre_pr_run_leaves_the_gate_free_and_its_step_ends(bed, setp
                          env=b.env(HG_TEST_GATE_GIVE_UP="5"), capture_output=True, text=True,
                          timeout=120)
     assert run.returncode == 0 and "WAITING" not in run.stderr, run.stderr
+
+
+# ---------------------------------------------------------------------------------------
+# Behaviours each guarded by one test: the turnstile's order, the rate of "still waiting",
+# the two default bounds, the rebuild stopped at the start, an unreadable holder, the
+# package-coverage pytest ending with its script, and the take retried past a turnstile.
+
+def _scratch_repo(where: Path) -> Path:
+    where.mkdir(parents=True, exist_ok=True)
+    _git(where, "init", "-q")
+    return where
+
+
+# The helper's own turnstile, run alone in a scratch repository; `flock` is logged first.
+TURNSTILE = """source "$1"; log=$2
+flock() { echo "flock $*" >> "$log"; command flock "$@"; }
+test_gate_pass a-run "$3"; rc=$?
+echo "runs $TEST_GATE_RUNS_FD" >> "$log"
+exit $rc
+"""
+
+
+def _turnstile(repo: Path, log: Path, **env: str) -> subprocess.Popen[str]:
+    clean = {k: v for k, v in os.environ.items() if not k.startswith("HG_TEST_GATE_")}
+    return subprocess.Popen(["bash", "-c", TURNSTILE, "x", str(SCRIPTS / "lib" / "test-gate.sh"),
+                             str(log), str(repo)], env={**clean, **env}, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, text=True, start_new_session=True)
+
+
+def _gate_of(repo: Path) -> Path:
+    gate = repo / ".git" / "hypergumbo-test-gate" / "gate"
+    gate.parent.mkdir(parents=True, exist_ok=True)
+    gate.touch()
+    return gate
+
+
+def _state(repo: Path, step: str) -> None:
+    state = repo / ".git" / "hypergumbo-test-gate" / "state"
+    (state.parent / "state.new").write_text(f"pid={os.getpid()}\ncheckout=/elsewhere\nsince=1\n"
+                                            f"step={step}\nstep_since=1\n")
+    (state.parent / "state.new").rename(state)
+
+
+def test_the_turnstile_lets_go_of_the_gate_only_after_it_holds_runs(tmp_path: Path) -> None:
+    """Released first, the gate would let a pre-PR run in between: its barrier would find no
+    run going, and this run would start beside it."""
+    log = tmp_path / "flock.log"
+    proc = _turnstile(_scratch_repo(tmp_path / "repo"), log)
+    assert proc.wait(timeout=60) == 0, proc.stderr.read()
+    lines = log.read_text().splitlines()
+    runs = lines[-1].split()[1]
+    took = lines.index(f"flock -s {runs}")
+    let_go = next(n for n, line in enumerate(lines) if line.startswith("flock -u "))
+    assert took < let_go, lines
+
+
+def test_still_waiting_is_said_at_most_once_per_note_period(tmp_path: Path) -> None:
+    repo = _scratch_repo(tmp_path / "repo")
+    fd = os.open(_gate_of(repo), os.O_RDWR)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    try:
+        _state(repo, "step 0")
+        proc = _turnstile(repo, tmp_path / "flock.log", HG_TEST_GATE_NOTE_EVERY="8",
+                          HG_TEST_GATE_GIVE_UP="11")
+        n = 0
+        while proc.poll() is None:  # the step changes three times a second
+            n += 1
+            _state(repo, f"step {n}")
+            time.sleep(0.3)
+        err = proc.stderr.read()
+    finally:
+        os.close(fd)
+    assert proc.returncode == 75, err
+    assert 1 <= err.count("still waiting") <= 2, err
+
+
+def test_the_default_bounds_are_the_ones_the_help_states(bed, tmp_path: Path) -> None:
+    """A waiting run gives up 3 hours after it began; a pre-PR run's start waits up to 20
+    minutes for the runs already going."""
+    helps = " ".join(subprocess.run(["bash", str(SCRIPTS / "prepr"), "--help"], capture_output=True,
+                                    text=True).stdout.split())
+    assert "it gives up after 3 hours with exit 75" in helps
+    assert "up to 20 minutes (PREPR_START_WAIT)" in helps and "(default 1200;" in helps
+    repo = _scratch_repo(tmp_path / "repo")
+    fd = os.open(_gate_of(repo), os.O_RDWR)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    try:
+        began = time.time()
+        proc = _turnstile(repo, tmp_path / "flock.log")
+        line = proc.stderr.readline()
+        os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait(timeout=30)
+    finally:
+        os.close(fd)
+    at = line.split("gives up at ", 1)[1][:6]
+    assert at in {time.strftime("%H:%MZ", time.gmtime(began + 10800 + d)) for d in (0, 60)}, line
+    b = bed()
+    b.smart_test(b.wt, "tests/test_hold.py", log="hold.log")
+    assert _until(b.file("held").exists), b.read("hold.log")
+    prepr = b.prepr()
+    assert _until(lambda: "prepr: waiting up to " in b.read("prepr.out")), b.read("prepr.out")
+    assert "prepr: waiting up to 20 min for test runs" in b.read("prepr.out"), b.read("prepr.out")
+    b.file("let-go").touch()
+    assert prepr.wait(timeout=120) == 0, b.summary()
+
+
+def test_a_pre_pr_run_stops_a_graph_rebuild_that_is_running_at_its_start(bed) -> None:
+    b = bed()
+    work = b.tmp / "rebuild"
+    work.mkdir()
+    rebuild = subprocess.Popen(["bash", "-c", "sleep 300; :", "graph-rebuild"],
+                               start_new_session=True)
+    try:
+        (work / "rebuild.pid").write_text(f"{rebuild.pid}\n")
+        prepr = b.prepr(HG_GRAPH_REBUILD_DIR=str(work))
+        assert prepr.wait(timeout=120) == 0, b.summary()
+        assert rebuild.wait(timeout=30) == -signal.SIGTERM
+    finally:
+        if rebuild.poll() is None:
+            rebuild.kill()
+            rebuild.wait()
+
+
+# A holder the kernel will not describe to another process: not dumpable, so its /proc/<pid>/fd
+# and cwd cannot be read by a process without CAP_SYS_PTRACE.
+UNREADABLE = """import ctypes, fcntl, os, sys, time
+fd = os.open(sys.argv[1], os.O_RDWR)
+fcntl.flock(fd, fcntl.LOCK_EX)
+ctypes.CDLL(None).prctl(4, 0)  # PR_SET_DUMPABLE
+open(sys.argv[2], "w").close()
+time.sleep(120)
+"""
+
+
+def test_a_holder_that_cannot_be_read_is_waited_for(tmp_path: Path) -> None:
+    repo = _scratch_repo(tmp_path / "repo")
+    ready = tmp_path / "ready"
+    holder = subprocess.Popen([sys.executable, "-c", UNREADABLE, str(_gate_of(repo)), str(ready)],
+                              cwd="/")
+    try:
+        assert _until(ready.exists, 30)
+        proc = _turnstile(repo, tmp_path / "flock.log", HG_TEST_GATE_GIVE_UP="2")
+        assert proc.wait(timeout=60) == 75, proc.stderr.read()
+        assert "a-run: WAITING: " in proc.stderr.read()
+    finally:
+        holder.kill()
+        holder.wait()
+
+
+def test_check_package_coverage_serial_ends_its_pytest_when_it_dies(bed) -> None:
+    b = bed()
+    stubs = b.tmp / "stub-bin"
+    _executable(stubs / "pytest", f'#!/bin/bash\necho $$ > {b.file("pytest-pid")}\nsleep 300\n')
+    run = b._start(["bash", str(b.wt / "scripts" / "check-package-coverage"), "--serial", "core"],
+                   b.wt, "pkgcov.log", b.env(PATH=f"{stubs}:{b.env()['PATH']}"))
+    assert _until(lambda: b.read("pytest-pid").strip(), 60), b.read("pkgcov.log")
+    pytest_pid = int(b.read("pytest-pid"))
+    b.sleepers.append(pytest_pid)
+    os.kill(run.pid, signal.SIGKILL)  # the script, not its group
+    run.wait(timeout=30)
+    assert _until(lambda: not Path(f"/proc/{pytest_pid}").exists()
+                  or Path(f"/proc/{pytest_pid}/stat").read_text().rsplit(")", 1)[1].split()[0] == "Z",
+                  20), "the package's pytest outlived check-package-coverage --serial"
+
+
+def test_the_gate_take_waits_out_a_run_in_its_turnstile(bed) -> None:
+    """A run holds the gate shared for the moment of its turnstile: prepr retries the take."""
+    b = bed()
+    b.gate.parent.mkdir(parents=True, exist_ok=True)
+    b.gate.touch()
+    fd = os.open(b.gate, os.O_RDWR)
+    fcntl.flock(fd, fcntl.LOCK_SH)
+    try:
+        prepr = b.prepr()
+        time.sleep(3)
+    finally:
+        os.close(fd)
+    assert prepr.wait(timeout=120) == 0, b.summary()
+    assert b.summary()[-1].startswith("DONE"), b.summary()
 
 
 # ---------------------------------------------------------------------------------------
