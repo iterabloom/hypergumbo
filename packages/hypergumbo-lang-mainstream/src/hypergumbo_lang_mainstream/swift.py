@@ -68,7 +68,9 @@ This analyzer uses tree-sitter to parse Swift files and extract:
 - A type's supertypes (``meta["base_classes"]``): its declaration's clause,
   each name read whole (``Swift.Decodable``), then the conformances each
   ``extension`` of it writes in any file, where exactly one type the
-  extension can see answers the name it writes (``_swift_extended_type``);
+  extension's file can see (its module, or one it imports:
+  ``_swift_extension_sees``) answers the name it writes
+  (``_swift_extended_type``);
   joined once Pass 1 has read every file and before Pass 2 reads a call, so
   the analyzer's own ancestor walk and the linkers see the same supertypes;
   and its attributes (``meta["decorators"]``, as a callable's:
@@ -932,8 +934,9 @@ def _swift_extended_type(
     (:func:`_swift_type_chain`, no module) is that name, or, the name's first
     segment being a module of the tree (``extension Alamofire.HTTPHeaders``),
     the rest of the name in that module; and the extension can see it
-    (:func:`_swift_extension_reaches`, the rule an extension's ``init``
-    follows). A top-level ``extension Result`` is therefore not answered by a
+    (:func:`_swift_extension_sees`: the extension's own module, or a module
+    its file imports; never because the TYPE's file imports the extension's
+    module). A top-level ``extension Result`` is therefore not answered by a
     nested ``PathMonitor.Result``: Swift resolves the name at file scope. A
     local type is answered by nothing (no extension reaches into a body).
     None when no type answers (an extension of a library type, which no
@@ -956,7 +959,7 @@ def _swift_extended_type(
             and (module is None or module_of(decl.path) == module)
             for module, chain in spellings
         )
-        and _swift_extension_reaches(extension.path, decl.path, module_of, file_imports)
+        and _swift_extension_sees(extension.path, decl.path, module_of, file_imports)
     ]
     if len(answers) != 1 or answers[0].kind == "protocol":
         return None
@@ -2275,20 +2278,36 @@ def _swift_owner_matches(init: Symbol, owner: str, module_of: Callable[[str], st
     )
 
 
+def _swift_extension_sees(
+    extension_path: str, path: str, module_of: Callable[[str], str],
+    file_imports: dict[str, set[str]],
+) -> bool:
+    """Whether the EXTENSION written in the file at ``extension_path`` can
+    name a type declared in the file at ``path``: the two are in one module,
+    or the extension's file imports the type's module. This is what ties a
+    conformance to a type (:func:`_swift_extended_type`): an extension
+    resolves its written name from its own file, so a type it cannot see is
+    not the one it extends, whatever imports the type's file makes."""
+    module, own = module_of(path), module_of(extension_path)
+    return own == module or module in file_imports.get(extension_path, ())
+
+
 def _swift_extension_reaches(
     extension_path: str, path: str, module_of: Callable[[str], str],
     file_imports: dict[str, set[str]],
 ) -> bool:
-    """Whether an EXTENSION written in the file at ``extension_path`` (an
-    ``init`` it declares, a conformance it writes) is seen from the file at
-    ``path`` (the type's own declaration, or, for a library type, the call):
-    the extension is in that file's module, or the extension's file imports
-    that module, or that file imports the extension's. An extension elsewhere
-    names some other type of that name, or one that file cannot see."""
-    module, own = module_of(path), module_of(extension_path)
+    """Whether an ``init`` an EXTENSION in the file at ``extension_path``
+    declares is a candidate seen from the file at ``path`` (the constructed
+    type's own declaration, or, for a library type, the call): the extension
+    sees that file's module (:func:`_swift_extension_sees`), or that file
+    imports the extension's module. The last clause is the CALLER's side of
+    an init (a call that imports the module declaring ``extension URL { init
+    ... }`` can run that init), and is what the init chooser needs; it is
+    not a reason to tie a conformance, which :func:`_swift_extension_sees`
+    decides. An extension elsewhere names some other type of that name."""
     return (
-        own == module or module in file_imports.get(extension_path, ())
-        or own in file_imports.get(path, ())
+        _swift_extension_sees(extension_path, path, module_of, file_imports)
+        or module_of(extension_path) in file_imports.get(path, ())
     )
 
 

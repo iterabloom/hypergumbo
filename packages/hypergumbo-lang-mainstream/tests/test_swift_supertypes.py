@@ -119,6 +119,35 @@ class TestAnExtensionsConformanceIsTheTypes:
                  if s.name == "Headers"}
         assert bases == {"Sources/Lib/H.swift": ["Decodable"], "Tests/LibTests/T.swift": None}
 
+    def test_an_extension_states_only_what_it_can_see(self, tmp_path: Path) -> None:
+        """A conformance is tied to a type only when the EXTENSION's file can
+        name the type: its own module, or a module it imports. ``High``
+        imports ``Low``, so ``High`` sees ``Low``'s extension of ``Result``;
+        that extension cannot see ``High.Result`` (it extends Swift's), and
+        states nothing on it. A same-module conformance is not lost to a
+        namesake in a module that imports this one."""
+        _modules(tmp_path, {
+            "Low/Ext.swift": "public protocol LowP {}\nextension Result: LowP {}\n",
+            "High/Types.swift": "import Low\npublic enum Result { case a }\n",
+            "A/T.swift": "public struct Thing {}\npublic protocol AP {}\nextension Thing: AP {}\n",
+            "B/T.swift": "import A\npublic struct Thing {}\n",
+            "C/E.swift": "import A\npublic protocol CP {}\nextension Thing: CP {}\n",
+        })
+        bases = {s.qualified_name: (s.meta or {}).get("base_classes")
+                 for s in analyze_swift(tmp_path).symbols if s.kind in ("struct", "enum")}
+        assert bases == {"High.Result": None, "A.Thing": ["AP", "CP"], "B.Thing": None}
+
+    def test_control_an_extension_in_an_importing_module_states_it(
+        self, tmp_path: Path,
+    ) -> None:
+        _modules(tmp_path, {
+            "Low/T.swift": "public enum Result { case a }\n",
+            "High/Ext.swift": "import Low\npublic protocol HighP {}\nextension Result: HighP {}\n",
+        })
+        bases = {s.qualified_name: (s.meta or {}).get("base_classes")
+                 for s in analyze_swift(tmp_path).symbols if s.kind == "enum"}
+        assert bases == {"Low.Result": ["HighP"]}
+
     def test_the_analyzers_own_walk_reads_them(self, tmp_path: Path) -> None:
         # In place before Pass 2: what ``p.describe()`` returns is found
         # through the protocol ``Plain`` conforms to in an extension, so the
@@ -135,6 +164,15 @@ class TestAnExtensionsConformanceIsTheTypes:
         for name, text in {"Decl.swift": _DECLARED, "Use.swift": use}.items():
             (tmp_path / name).write_text(text)
         assert _hint_of(tmp_path, "uppercased") is None
+
+
+def _modules(tmp_path: Path, files: dict[str, str]) -> None:
+    """A SwiftPM tree: each ``<Module>/<file>`` under ``Sources``."""
+    (tmp_path / "Package.swift").write_text("// swift-tools-version:5.9\n")
+    for rel, text in files.items():
+        target = tmp_path / "Sources" / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text)
 
 
 def _hint_of(tmp_path: Path, callee: str) -> object:
