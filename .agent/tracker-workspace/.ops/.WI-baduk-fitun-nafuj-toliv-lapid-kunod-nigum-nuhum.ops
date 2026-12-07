@@ -1,0 +1,21 @@
+- op: create  # 560d
+  at: '2026-12-07T05:06:45Z'  # 560d
+  by: agent  # 560d
+  actor: jgstern_agent  # 560d
+  clock: 1  # 560d
+  nonce: 560d  # 560d
+  data:  # 560d
+    kind: work_item  # 560d
+    title: "kotlin: the map does not say a member is declared in a companion object, so an instance invoke competes with the constructors"  # 560d
+    status: todo_hard  # 560d
+    priority: 3  # 560d
+    parent:  # 560d
+    tags:  # 560d
+    - analysis_quality  # 560d
+    - step8_followup  # 560d
+    isbefore: []  # 560d
+    duplicate_of: []  # 560d
+    not_duplicate_of: []  # 560d
+    pr_ref:  # 560d
+    description: "OBSERVED: the Kotlin map does not say that a member is declared in a companion object. A companion's `operator fun invoke` and an instance one have the same name, kind (`method`), qualified name (`p.C.invoke`), modifiers, meta keys and `contains` parent; the companion object has no symbol; the label \"companion\" is hashed into the member's stable id only (`kotlin.py`, `_kotlin_scope`). Shown on a fixture (~/hg_wt_scratch/step8/kotlin_review/fx/k6) and on the okhttp and detekt maps.\nWHAT IT COSTS, measured: step 8 chooses the constructor a construction `C(..)` selects, and only a COMPANION's `invoke` can take that call. Unable to tell, every `invoke` the class contains competes, so a class with an instance `invoke` (the use-case idiom `class GetUser(repo) { operator fun invoke(id) }`) keeps its constructions on the type edge. detekt: 4 classes with an `invoke`; RuleSet 26 construction sites (25 on the type edge only), SingleRuleProvider 4 (all). okhttp: 0 classes. And a call a companion's `invoke` IS chosen for is drawn as a construction of the type, not as a call of the invoke.\nALSO UNSTATED, same root: nothing reaches a companion member as \"callable on the type\" (a static, in other languages' terms: Rust and Swift state `static`).\nCLOSE WHEN: the Kotlin analyzer states the fact by a registered key or a symbol, only a companion's `invoke` competes with the constructors, `fx/k6` draws its constructor edge, and the two detekt classes' sites are re-read.\nEvidence: the step 8 Kotlin worker's measurement, 2026-12-07, maps ~/hg_wt_scratch/step8/kotlin/ma/{base18,after} (base dev 9bcd8fef4; after = branch wt/s8_kotlin at 7e0c717c4), lists under ma/cmp/."  # 560d
+    fields: {}  # 560d

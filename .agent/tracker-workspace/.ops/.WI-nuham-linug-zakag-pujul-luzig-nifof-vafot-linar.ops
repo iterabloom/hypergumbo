@@ -1,0 +1,21 @@
+- op: create  # 1d4d
+  at: '2026-12-07T05:12:19Z'  # 1d4d
+  by: agent  # 1d4d
+  actor: jgstern_agent  # 1d4d
+  clock: 1  # 1d4d
+  nonce: 1d4d  # 1d4d
+  data:  # 1d4d
+    kind: work_item  # 1d4d
+    title: "test reach stops at a constructed class where no constructor edge is drawn: a Java or Python constructor's body is not reached from new Svc()"  # 1d4d
+    status: todo_hard  # 1d4d
+    priority: 3  # 1d4d
+    parent:  # 1d4d
+    tags:  # 1d4d
+    - analysis_quality  # 1d4d
+    - step8_followup  # 1d4d
+    isbefore: []  # 1d4d
+    duplicate_of: []  # 1d4d
+    not_duplicate_of: []  # 1d4d
+    pr_ref:  # 1d4d
+    description: "REPRO (2026-12-07, the narrow check of step 8's Kotlin part, fixtures ~/hg_wt_scratch/step8/kotlin_check2/fx/jreach and fx/preach, maps in out/): Java `public Svc() { helper(); }` and a test that does `new Svc();`. `test-coverage` does not count `helper` as tested (0 of 5), with dev's code and with step 8's. Python, the same shape: 0 of 9.\nMECHANISM: the test-reach walk (`reach_by_tests`) follows call-family edges and the anchor edges. A Java or Python construction lands on the CLASS (or, for some Java sites, on a constructor), and nothing in that walk leads from a class to its initializers: `anchor_execution` adds member-to-container and file-to-class edges only, and the hop from a constructed type to its initializers (`construction.initializer_hops`) is taken by `dead-code-maybe`, slice and taint, not by test reach. Kotlin and C++ reach the constructor because they draw an edge to the chosen one. Step 8 made the walk follow `instantiates` (jedis: +0 functions, which is this gap).\nEXTENT: every language whose constructions land on the type without a constructor edge (Java where the edge lands on the class, Python, JS/TS, Dart, PHP, C# for its class-landing sites, Scala `new`; a Kotlin or C++ construction left tied). Not measured: how many functions per tree it leaves \"untested\". Sibling: WI-mofaz (the two walks read different edge sets).\nCLOSE WHEN: on both fixtures `helper` is tested, by test reach taking the same initializer hop the other walks take, and the before/after of `test-coverage` on the 18 stored step 8 maps is tabled with a seeded 30 of the newly reached functions read (at least 27 run by a test that constructs the type)."  # 1d4d
+    fields: {}  # 1d4d

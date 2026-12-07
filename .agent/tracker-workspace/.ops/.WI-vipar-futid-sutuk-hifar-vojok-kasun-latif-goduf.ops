@@ -1,0 +1,21 @@
+- op: create  # 1a22
+  at: '2026-12-07T05:12:33Z'  # 1a22
+  by: agent  # 1a22
+  actor: jgstern_agent  # 1a22
+  clock: 1  # 1a22
+  nonce: 1a22  # 1a22
+  data:  # 1a22
+    kind: work_item  # 1a22
+    title: "a class that constructs itself gets the constructor edge and no type edge (4 okhttp sites)"  # 1a22
+    status: todo_soft  # 1a22
+    priority: 3  # 1a22
+    parent:  # 1a22
+    tags:  # 1a22
+    - analysis_quality  # 1a22
+    - step8_followup  # 1a22
+    isbefore: []  # 1a22
+    duplicate_of: []  # 1a22
+    not_duplicate_of: []  # 1a22
+    pr_ref:  # 1a22
+    description: "OBSERVED (2026-12-07, step 8 Kotlin measurement, map ~/hg_wt_scratch/step8/kotlin/ma/after/): where a class constructs itself (okhttp `Headers.kt:332` `val EMPTY = Headers(emptyArray())` in the companion, `PublicSuffixDatabase.kt:156`, hpackjson `Story.kt:32`, `DerTest.kt:972`) the caller IS the class, and no edge from a class to itself is drawn, before or after step 8. After step 8 the edge to the chosen constructor is drawn (right), so those four sites have a constructor edge and no type edge: the two-edge form of a construction is incomplete there. \"Who constructs Headers\" asked of the type's incoming `instantiates` edges misses the site; asked of the constructor's, finds it.\nMECHANISM: a (caller, target) pair with caller == target is not drawn by the shared pass (a self-loop). Whether the caller should be the class at all is a second question: the code sits in a companion object or a property initializer, which have no symbol of their own (see the companion fact, WI-baduk).\nEXTENT: 4 sites on okhttp; detekt not counted. Other languages that will draw two edges (C++ today, Swift next) not checked.\nCLOSE WHEN: a ruling says whether a self-pair draws the type edge, and the four sites match it."  # 1a22
+    fields: {}  # 1a22

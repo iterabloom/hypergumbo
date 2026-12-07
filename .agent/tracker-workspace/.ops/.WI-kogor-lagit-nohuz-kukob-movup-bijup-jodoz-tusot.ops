@@ -1,0 +1,21 @@
+- op: create  # 21b7
+  at: '2026-12-07T04:35:08Z'  # 21b7
+  by: agent  # 21b7
+  actor: jgstern_agent  # 21b7
+  clock: 1  # 21b7
+  nonce: 21b7  # 21b7
+  data:  # 21b7
+    kind: work_item  # 21b7
+    title: "measure-arms: six leftovers of its last check (a lost site listed under the after arm's id, unsampled kinds not named, a missing arm directory is a traceback, three stated limits)"  # 21b7
+    status: todo_soft  # 21b7
+    priority: 3  # 21b7
+    parent:  # 21b7
+    tags:  # 21b7
+    - developer_experience  # 21b7
+    - process_guards_12062026  # 21b7
+    isbefore: []  # 21b7
+    duplicate_of: []  # 21b7
+    not_duplicate_of: []  # 21b7
+    pr_ref:  # 21b7
+    description: "What is left of `scripts/measure-arms` after PR #2591 (merged 2026-12-07, dev 4aae8181c): found by its last re-run check (~/hg_wt_scratch/measure_arms/check4/CHECK.md, inputs under check4/) and its third review (review3/CODE_REVIEW.md), not fixed.\n1. REPRO check4/d1/c_inplace_plus_loss: a LOST site whose destination was renamed in place is listed in `lost.jsonl` and in the packet key under the AFTER arm's id (`T.g`) with arm \"base\", though the base holds only `T.f`. The packet and samples show the right name. MECHANISM: the site is carried under the mapped id and not mapped back for the list.\n2. REPRO check4/d34/K_kinds with `--sample 1`: with a budget smaller than the number of non-empty kinds, the commonest kinds get no item (as the docstring says) and nothing printed, in `summary.json` or in `samples.txt` names the kinds that got none.\n3. REPRO review3/mycases/legacy_o3 (an arm directory that does not exist): a FileNotFoundError traceback and \"internal error (exit 2)\" instead of a refusal naming the directory.\n4. An id renamed in place is counted under `-` and `+` of the `ids -/+/r` column, not under `r`, beside `in.pl`: the column's key says \"matched as renames\" without saying which rename.\n5. Stated limits, in the docstring, with no count of how often they bite: two same-name calls on one line with no stub left are read as one site (`rp.os` flags the case where a stub is left: 360 re-points on swift-composable-architecture between two stored arms, not established how many are two calls); an extra and a lost destination at one site are not paired, so a replacement and an addition read alike.\n6. `survey` does not see git-ignored compiled files under `packages/*/src` (it says so on every run).\nEXTENT: one script and its tests. Not checked: `survey`'s digest of installed grammar files against a real rebuild of a source-built grammar (tested on a hand-made distribution only); any Kotlin map.\nCLOSE WHEN: 1 to 4 each have a test that fails before the change (the list and key name the base id; the run names the kinds that got no item; a missing arm directory is a refusal; the ids column's key says what `r` counts), and 5 and 6 are either measured on one stored comparison or stay stated in the docstring by a sentence this item's closing note quotes."  # 21b7
+    fields: {}  # 21b7
