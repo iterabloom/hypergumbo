@@ -190,6 +190,10 @@ class TestTheCompetitorRow:
         assert not _competes(leaf, [own], _call(None),
                              _type("Mid", "class", path="M.swift", bases=["Equatable"]))
         assert not _competes(leaf, [own], _call(None), _type("Mid", "class", path="M.swift"))
+        # A repository protocol first: no superclass, so no library init.
+        assert not _competes(leaf, [own], _call(None),
+                             _type("Mid", "class", path="M.swift", bases=["RepoP"]),
+                             _type("RepoP", "protocol", path="P.swift"))
 
     def test_an_ancestors_conformance_is_the_subclasss(self) -> None:
         """A protocol extension's init reaches a subclass through its
