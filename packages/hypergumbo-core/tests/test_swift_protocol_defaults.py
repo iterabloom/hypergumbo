@@ -439,6 +439,36 @@ class TestTheReturnTypeIsPartOfThePair:
         assert return_type_written(declaring({"return_type": "Self.Value"})) == "Value"
         assert return_type_written(declaring({"return_type": "(Int) -> Int"})) == "(Int)->Int"
         assert return_type_written(declaring({})) == return_type_written(declaring(None)) == ""
+        assert return_type_written(declaring({"return_type": "Void"})) == ""
+        assert return_type_written(declaring({"return_type": "( )"})) == ""
+        assert return_type_written(declaring({"return_type": "Swift.Void"})) == "Swift.Void"
+
+    def test_void_and_no_arrow_are_one_return_type(self, tmp_path: Path) -> None:
+        """The re-check's ``fx/p_rt`` ``v1`` / ``v2`` / ``v3``: a requirement
+        and a default that return nothing, one by writing no arrow and the
+        other ``-> Void`` or ``-> ()``, are paired."""
+        protocol = (
+            "protocol P {\n    func v1()\n    func v2() -> Void\n    func v3() -> ()\n}\n"
+            "extension P {\n    func v1() -> Void { }\n    func v2() { }\n"
+            "    func v3() -> Void { }\n}\n"
+        )
+        symbols, drawn = _dispatched(tmp_path, {"P.swift": protocol})
+        assert _pairs(symbols, drawn) == [
+            ("P.v1@P.swift:2", "P.v1@P.swift:7"),
+            ("P.v2@P.swift:3", "P.v2@P.swift:8"),
+            ("P.v3@P.swift:4", "P.v3@P.swift:9"),
+        ]
+
+    def test_control_other_spellings_of_one_type_stay_unpaired(self, tmp_path: Path) -> None:
+        """``[Int]`` / ``Array<Int>`` and ``Int?`` / ``Optional<Int>`` are one
+        type each, and are not paired (a limit: the call stays a tie)."""
+        protocol = (
+            "protocol P {\n    func arr() -> [Int]\n    func opt() -> Int?\n}\n"
+            "extension P {\n    func arr() -> Array<Int> { [] }\n"
+            "    func opt() -> Optional<Int> { nil }\n}\n"
+        )
+        symbols, drawn = _dispatched(tmp_path, {"P.swift": protocol})
+        assert _pairs(symbols, drawn) == []
 
 
 GREETER = """\

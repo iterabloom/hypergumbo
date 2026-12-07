@@ -37,8 +37,8 @@ WHICH PAIRS. A member is a default implementation of a requirement when:
   argument labels (``meta["arg_labels"]``), the same static-ness
   (``meta["static"]``), the same parameter types AS WRITTEN (whitespace
   aside, ``meta["parameters"]``) and the same RETURN TYPE as written
-  (``meta["return_type"]``, whitespace and a leading ``Self.`` aside; none
-  on both sides agrees). A
+  (``meta["return_type"]``, whitespace and a leading ``Self.`` aside;
+  ``Void``, ``()`` and no arrow are one type, returning nothing). A
   member of another return type cannot witness the requirement
   (``func value() -> String`` beside ``func value() -> Int``): it is an
   overload a call binds statically. Labels alone are not enough: a protocol may
@@ -48,8 +48,9 @@ WHICH PAIRS. A member is a default implementation of a requirement when:
   labels would draw a dispatch from each requirement to every one of them.
   The cost runs the other way: a default that spells a type differently
   (``Body.State`` for ``State`` under ``where Body: Reducer<State, Action>``,
-  a typealias, a renamed generic parameter) is not paired, and a call
-  between the two stays a tie.
+  a typealias, a renamed generic parameter; as a return type also ``[Int]``
+  for ``Array<Int>`` and ``Int?`` for ``Optional<Int>``) is not paired, and
+  a call between the two stays a tie, the tie the call had with no pairing.
 
 EFFECTS. An ``async`` member (``async`` in ``Symbol.modifiers``) is no
 default of a synchronous requirement: it cannot witness it (swift-nio's
@@ -128,13 +129,18 @@ def _written(text: str) -> str:
     return re.sub(r"\s+", "", text)
 
 
+#: The spellings of "returns nothing" besides writing no arrow.
+_NOTHING = frozenset({"Void", "()"})
+
+
 def return_type_written(member: "Symbol") -> str:
     """The return type ``member`` declares, as written
     (``meta["return_type"]``, ADR-0058's home of the fact), whitespace and a
-    leading ``Self.`` dropped; ``""`` for none."""
+    leading ``Self.`` dropped; ``""`` for none, ``Void`` and ``()``."""
     declared = (member.meta or {}).get("return_type")
     written = _written(declared) if isinstance(declared, str) else ""
-    return written[len("Self."):] if written.startswith("Self.") else written
+    written = written[len("Self."):] if written.startswith("Self.") else written
+    return "" if written in _NOTHING else written
 
 
 def _signature(member: "Symbol") -> tuple[Any, ...]:
