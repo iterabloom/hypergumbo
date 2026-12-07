@@ -264,8 +264,11 @@ test_gate_pass() {
                 [ -z "$pidfile" ] || echo $$ > "$pidfile"
                 return 75
             fi
-            chunk=60
-            [ "$note" -lt "$chunk" ] && chunk=$note
+            # It wakes four times per note period, at most every 60 s: a step change is seen
+            # soon, and the note's own bound (above) is what limits the "still waiting" lines.
+            chunk=$((note / 4))
+            [ "$chunk" -ge 1 ] || chunk=1
+            [ "$chunk" -le 60 ] || chunk=60
             [ "$left" -lt "$chunk" ] && chunk=$left
             # The helper that waits is started without fd 9 (smart-test's checkout lock) and
             # under WITH_PARENT: a waiting run killed or cut leaves no helper holding its
