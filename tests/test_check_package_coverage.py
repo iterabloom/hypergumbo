@@ -9,11 +9,27 @@ omitted it — so the local parity tool silently skipped one of the six
 marker-required packages, and a rust-analyzer coverage gap would not surface
 locally before pushing. These static guards pin that rust-analyzer is both
 runnable by default and selectable by name.
+
+The cases below them run the script in scratch checkouts with a stand-in
+``pytest`` on PATH (and a ``python3`` that has no embedding libraries, so the
+coverage-config probe is instant). The stand-in leaves a worker data file
+beside ``COVERAGE_FILE`` the way pytest-cov's xdist workers do, waits until
+every run of the case has left its own, and lists the directory pytest-cov's
+master would combine from. Two runs that share that directory combine each
+other's data (WI-muman): each run now has a directory of its own.
 """
+# covers: scripts/check-package-coverage
 from __future__ import annotations
 
+import hashlib
+import os
 import re
+import shutil
+import subprocess
+import uuid
 from pathlib import Path
+
+import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = REPO_ROOT / "scripts" / "check-package-coverage"
@@ -47,19 +63,6 @@ def test_rust_analyzer_in_default_targets() -> None:
     )
 
 
-def test_rust_analyzer_accepted_as_arg() -> None:
-    """The arg parser must accept `rust-analyzer` as a package selector (else it
-    hits the `Unknown argument; exit 1` catch-all)."""
-    accept_lines = [ln for ln in _text().splitlines() if 'TARGETS+=("$arg")' in ln]
-    assert accept_lines, 'no `TARGETS+=("$arg")` accept line found'
-    assert any("rust-analyzer" in ln for ln in accept_lines), (
-        "check-package-coverage's arg parser does not accept `rust-analyzer` as a "
-        "package selector — `check-package-coverage rust-analyzer` would fail with "
-        "`Unknown argument`. Add it to the case alternation (WI-kalub Step 4). "
-        "Accept line(s):\n  " + "\n  ".join(accept_lines)
-    )
-
-
 def _extract(name: str) -> str:
     lines = _text().splitlines()
     start = next(i for i, ln in enumerate(lines) if ln.startswith(f"{name}() {{"))
@@ -67,30 +70,216 @@ def _extract(name: str) -> str:
     return "\n".join(lines[start:end + 1])
 
 
-def test_a_package_run_that_collected_nothing_is_not_called_a_gap() -> None:
+def test_a_package_run_that_collected_nothing_is_not_called_a_gap(tmp_path: Path) -> None:
     """INV-tazur analogue: exit 5 ("no tests ran") is not a coverage gap.
 
     The real ``report_failure`` is extracted and driven against a log of the
-    shape pytest writes when it collects nothing. It used to print "Coverage
+    shape pytest writes when it collects nothing, in a run directory of its own. It used to print "Coverage
     gaps for <pkg>:" over an empty list, followed by advice to move tests
     between packages.
     """
-    import subprocess
-    import uuid
-
     pkg = f"inv-tazur-{uuid.uuid4().hex[:8]}"
-    log = Path(f"/tmp/pkg-cov-{pkg}.log")
-    log.write_text("\nno tests ran in 0.42s\n")
-    try:
-        script = (
-            _extract("collected_nothing") + "\n"
-            + _extract("report_failure") + "\n"
-            + f"report_failure {pkg}\n"
-        )
-        out = subprocess.run(
-            ["bash", "-c", script], capture_output=True, text=True, check=True,
-        ).stdout
-    finally:
-        log.unlink()
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    (run_dir / f"{pkg}.log").write_text("\nno tests ran in 0.42s\n")
+    script = (
+        f"RUN_DIR={run_dir}\n"
+        + _extract("collected_nothing") + "\n"
+        + _extract("report_failure") + "\n"
+        + f"report_failure {pkg}\n"
+    )
+    out = subprocess.run(
+        ["bash", "-c", script], capture_output=True, text=True, check=True,
+    ).stdout
     assert "collected 0 tests" in out, out
     assert "Coverage gaps" not in out, out
+
+
+# ---------------------------------------------------------------------------------------
+# Running the script: scratch checkouts, a stand-in pytest.
+
+PYTEST_STUB = r"""#!/bin/bash
+touch "$COVERAGE_FILE.$$"
+echo "$$" > "$BARRIER/$$"
+i=0
+while [ "$(ls "$BARRIER" | wc -l)" -lt "$RUNS" ] && [ $i -lt 600 ]; do sleep 0.1; i=$((i + 1)); done
+echo "mine: $(basename "$COVERAGE_FILE").$$"
+ls -A "$(dirname "$COVERAGE_FILE")" | sed 's/^/listed: /'
+exit "${STUB_RC:-0}"
+"""
+
+
+def _checkout(where: Path) -> Path:
+    """A scratch checkout holding only the script: no test gate, so nothing waits."""
+    (where / "scripts").mkdir(parents=True)
+    shutil.copy2(SCRIPT, where / "scripts" / "check-package-coverage")
+    return where
+
+
+def _env(tmp_path: Path, runs: int, **extra: str) -> dict[str, str]:
+    """``runs``: how many runs of the case the stand-in waits for before it lists."""
+    stubs = tmp_path / "stub-bin"
+    if not stubs.exists():
+        stubs.mkdir()
+        (stubs / "pytest").write_text(PYTEST_STUB)
+        (stubs / "python3").write_text("#!/bin/bash\nexit 1\n")
+        for name in ("pytest", "python3"):
+            (stubs / name).chmod(0o755)
+    barrier = tmp_path / f"barrier-{uuid.uuid4().hex[:8]}"
+    barrier.mkdir()
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("PKGCOV_DIR", "COVERAGE_FILE", "STUB_RC")}
+    env.update(PATH=f"{stubs}{os.pathsep}{env.get('PATH', '')}", BARRIER=str(barrier),
+               RUNS=str(runs), PKGCOV_DIR=str(tmp_path / "pkgcov"))
+    env.update(extra)
+    return env
+
+
+def _start(checkout: Path, env: dict[str, str], *args: str) -> subprocess.Popen[str]:
+    return subprocess.Popen(["bash", str(checkout / "scripts" / "check-package-coverage"), *args],
+                            cwd=checkout, env=env, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True)
+
+
+def _run_dir(out: str) -> Path:
+    found = re.findall(r"^Run directory: (.+)$", out, re.MULTILINE)
+    assert len(found) == 1, out  # printed once
+    return Path(found[0])
+
+
+def _worker_files(log: str) -> tuple[str, set[str]]:
+    mine = re.findall(r"^mine: (.+)$", log, re.MULTILINE)
+    assert len(mine) == 1, log  # reach: the stand-in ran
+    listed = set(re.findall(r"^listed: (.*\.coverage\..+)$", log, re.MULTILINE))
+    return mine[0], listed
+
+
+@pytest.mark.parametrize("checkouts", [2, 1], ids=["two checkouts", "one checkout"])
+def test_two_runs_at_once_never_see_each_others_coverage_data(
+        tmp_path: Path, checkouts: int) -> None:
+    """WI-muman: with one fixed data file under /tmp, pytest-cov's master combined every
+    worker file of that name in /tmp, the other run's included (a log listed another
+    checkout's paths at 98.90%). Each run has its own directory now."""
+    places = [_checkout(tmp_path / f"checkout{n}") for n in range(checkouts)]
+    env = _env(tmp_path, runs=2, STUB_RC="1")  # a failed run keeps its directory
+    runs = [_start(places[n % checkouts], env, "core") for n in range(2)]
+    outs = [run.communicate(timeout=120)[0] for run in runs]
+    dirs = [_run_dir(out) for out in outs]
+    assert dirs[0] != dirs[1], outs
+    for out, run_dir in zip(outs, dirs):
+        assert run_dir.parent == tmp_path / "pkgcov", out
+        mine, listed = _worker_files((run_dir / "core.log").read_text())
+        assert listed == {mine}, (out, listed)
+
+
+def test_a_worker_file_left_at_the_old_fixed_path_is_not_combined(tmp_path: Path) -> None:
+    """A killed earlier run left its worker files beside the fixed data file, from any
+    checkout: the next run combined them, which can turn a gap into a pass."""
+    left = Path(f"/tmp/pkg-cov-core.coverage.{uuid.uuid4().hex[:8]}")
+    left.write_text("")
+    try:
+        place = _checkout(tmp_path / "checkout")
+        run = _start(place, _env(tmp_path, runs=1, STUB_RC="1"), "core")
+        out = run.communicate(timeout=120)[0]
+    finally:
+        left.unlink()
+    mine, listed = _worker_files((_run_dir(out) / "core.log").read_text())
+    assert listed == {mine}, listed
+
+
+def _key(checkout: Path) -> str:
+    return hashlib.sha256(str(checkout.resolve()).encode()).hexdigest()[:12]
+
+
+def _dead_pid() -> int:
+    proc = subprocess.Popen(["true"])
+    proc.wait()
+    return proc.pid
+
+
+def test_a_run_removes_only_this_checkouts_directories_whose_run_is_gone(
+        tmp_path: Path) -> None:
+    place = _checkout(tmp_path / "checkout")
+    parent = tmp_path / "pkgcov"
+    stale, live, other = (parent / f"{_key(place)}.stale1", parent / f"{_key(place)}.live01",
+                          parent / f"{'0' * 12}.stale2")
+    for where, pid in ((stale, _dead_pid()), (live, os.getpid()), (other, _dead_pid())):
+        where.mkdir(parents=True)
+        (where / "pid").write_text(f"{pid}\n")
+        (where / "core.coverage.1").write_text("")
+    run = _start(place, _env(tmp_path, runs=1), "core")
+    out = run.communicate(timeout=120)[0]
+    assert run.returncode == 0, out  # reach
+    assert not stale.exists(), "a dead run's directory of this checkout was kept"
+    assert live.exists(), "a live run's directory was removed"
+    assert other.exists(), "another checkout's directory was removed"
+
+
+def test_a_passed_run_removes_its_directory_and_a_failed_one_keeps_it(tmp_path: Path) -> None:
+    place = _checkout(tmp_path / "checkout")
+    passed = _start(place, _env(tmp_path, runs=1), "core")
+    out = passed.communicate(timeout=120)[0]
+    assert passed.returncode == 0, out
+    assert not _run_dir(out).exists(), out
+    failed = _start(place, _env(tmp_path, runs=1, STUB_RC="1"), "core")
+    out = failed.communicate(timeout=120)[0]
+    assert failed.returncode == 1, out
+    assert (_run_dir(out) / "core.log").is_file(), out
+    assert f"log: {_run_dir(out) / 'core.log'}" in out, out
+
+
+def test_without_pkgcov_dir_the_runs_go_under_the_cache_directory(tmp_path: Path) -> None:
+    """Real disk, never /tmp, which can be held in memory."""
+    place = _checkout(tmp_path / "checkout")
+    env = _env(tmp_path, runs=1, STUB_RC="1", XDG_CACHE_HOME=str(tmp_path / "cache"))
+    del env["PKGCOV_DIR"]
+    out = _start(place, env, "core").communicate(timeout=120)[0]
+    run_dir = _run_dir(out)
+    assert run_dir.parent == tmp_path / "cache" / "hypergumbo-pkgcov", out
+    assert run_dir.name.startswith(f"{_key(place)}."), run_dir
+
+
+# ---------------------------------------------------------------------------------------
+# Package arguments: the short names and the full ones.
+
+def _packages_alone() -> dict[str, str]:
+    """Each package directory whose tests run alone: every one under packages/ but the
+    distribution package's, whose tests no package owns (prepr's final checks run them)."""
+    return {d.name: f"packages/{d.name}/tests" for d in sorted((REPO_ROOT / "packages").iterdir())
+            if (d / "tests").is_dir() and d.name != "hypergumbo"}
+
+
+def _short_names() -> dict[str, str]:
+    """The script's PACKAGES map: short name -> test directory."""
+    return dict(re.findall(r'^\s*\["([^"]+)"\]="(\S+) \S+"$', _text(), re.MULTILINE))
+
+
+def test_the_map_names_every_package_directory_once() -> None:
+    assert sorted(_short_names().values()) == sorted(_packages_alone().values())
+
+
+@pytest.mark.parametrize("full", sorted(_packages_alone()))
+def test_a_package_is_accepted_by_its_full_name_and_its_short_one(
+        tmp_path: Path, full: str) -> None:
+    """A worker brief told workers to pass the full name, and the script exited 1 with
+    "Unknown argument" (WI-muman)."""
+    (short,) = [s for s, tests in _short_names().items() if tests == f"packages/{full}/tests"]
+    place = _checkout(tmp_path / "checkout")
+    for spelling in (full, short):
+        run = _start(place, _env(tmp_path, runs=1), "--serial", spelling)
+        out = run.communicate(timeout=120)[0]
+        assert run.returncode == 0, (spelling, out)
+        assert f"Mode: serial (1 packages: {short})" in out, (spelling, out)
+
+
+@pytest.mark.parametrize("argument", ["hypergumbo", "nonsense", "--fast"])
+def test_an_unknown_argument_exits_2_and_names_the_accepted_ones(
+        tmp_path: Path, argument: str) -> None:
+    place = _checkout(tmp_path / "checkout")
+    run = _start(place, _env(tmp_path, runs=1), "core", argument)
+    out = run.communicate(timeout=120)[0]
+    assert run.returncode == 2, out
+    assert f"Unknown argument: {argument}" in out, out
+    for name in (*_short_names(), *_packages_alone(), "--quick", "--serial"):
+        assert re.search(rf"(^|[\s(]){re.escape(name)}([,\s)]|$)", out), (name, out)
+    assert "Run directory" not in out, "it ran before refusing"
