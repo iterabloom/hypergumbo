@@ -1079,13 +1079,16 @@ def test_a_plant_is_a_symbol_the_call_cannot_be_reaching(tmp_path: Path, namesak
                                                         admissible: bool) -> None:
     """Review M3: overloads and a partial type's other parts were planted as wrong."""
     items, key = _packet(tmp_path, [], [edge(S, D4, 30)], NODES + [namesake], plants=1)
-    kinds = [k["kind"] for k in key.values()]
-    assert kinds == (["plant"] if admissible else ["real"])
+    same_name = [k["dst"] for k in key.values() if k.get("plant_strength") == "same_name"]
+    assert same_name == ([namesake] if admissible else [])
+    assert namesake not in {k["dst"] for k in key.values()} or admissible
     # a namesake this caller and line reach in the base arm only is not a plant either
     reached = nid("Y.m4", path="Y.swift", span="1-5")
     items, key = _packet(tmp_path / "r", [edge(S, reached, 30)], [edge(S, D4, 30)],
                          NODES + [reached], plants=1)
-    assert [(k["how"], k["kind"]) for k in key.values()] == [("repointed", "real")]
+    assert [k["how"] for k in key.values()] == ["repointed"]
+    assert reached not in {k["dst"] for k in key.values()}
+    assert not [k for k in key.values() if k.get("plant_strength") == "same_name"]
 
 
 def test_a_constructor_plant_is_another_type_of_the_name() -> None:
@@ -1205,7 +1208,7 @@ def test_plants_default_to_one_item_in_five_and_say_when_short(
     b = make_arm(tmp_path / "base", {"t": (NODES, [])})
     n = make_arm(tmp_path / "new", {"t": (NODES, [edge(S, D1, ln) for ln in range(10, 16)])})
     assert ma.run_compare(b, n, packet=tmp_path / "pk", key_dir=tmp_path / "k") == 0
-    assert "0 plants of the 1 asked" in capsys.readouterr().out  # D1 has no namesake
+    assert "0 same-name plants, 1 other-name plants" in capsys.readouterr().out  # D1 has no namesake
     twins = [nid(f"Z{i}.m1", path=f"Z{i}.swift", span="1-2") for i in range(3)]
     n2 = make_arm(tmp_path / "new2", {"t": (NODES + twins, [edge(S, D1, ln) for ln in range(10, 21)])})
     b2 = make_arm(tmp_path / "base2", {"t": (NODES + twins, [])})
@@ -1237,7 +1240,8 @@ def test_a_tie_candidate_at_the_site_is_never_a_plant(tmp_path: Path, arm: str, 
     if arm == "control":
         base = [other_line]
     _, key = _packet(tmp_path, base, new, NODES + [TWIN], plants=1)
-    assert [k["kind"] for k in key.values()] == (["plant"] if arm == "control" else ["real"])
+    planted = [k["dst"] for k in key.values() if k["kind"] == "plant"]
+    assert (TWIN in planted) == (arm == "control")
 
 
 def test_locality_classes() -> None:
@@ -1261,11 +1265,69 @@ def test_a_plant_sits_in_the_locality_class_of_the_target_it_replaces(
         (k,) = key.values()
         assert (k["kind"], k["dst"], k["locality"], k["replaced_locality"]) == (
             "plant", own_twin, "own_file", "own_file")
-    assert "packet locality (own_file / near / elsewhere): real -, plants 1.00/0.00/0.00 of 1" \
-        in capsys.readouterr().out
-    # control: with no namesake in its class, the next class (near, then elsewhere)
+    assert ("packet locality (own_file / near / elsewhere): real -, same-name plants 1.00/0.00/0.00 "
+            "of 1, other-name plants -") in capsys.readouterr().out
+    # with no namesake in its class, no fall-through to another class: an other-name plant
+    # of its own class
     _, key = _packet(tmp_path / "far", [], [edge(S, own, 30)], NODES + [own, far_twin], plants=1)
-    assert [k["locality"] for k in key.values()] == ["elsewhere"]
+    assert [(k["locality"], k["plant_strength"]) for k in key.values()] == [("own_file", "other_name")]
+    assert far_twin not in {k["dst"] for k in key.values()}
+
+
+OWN_T = nid("Own", kind="struct", span="40-60")                        # in the caller's file
+FAR_NAMESAKE = nid("X.Own", kind="struct", path="Far/Away/X.swift", span="1-5")
+
+
+def test_a_plant_class_with_no_admissible_plant_gets_none_and_says_so(
+        tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Review 3 M3: a site whose target is in the caller's file took a plant from
+    elsewhere (fall-through), so P(plant | elsewhere) was 0.29 against 0.04 for own-file
+    items. Now a class gets its plants from its own targets or none."""
+    _, key = _packet(tmp_path, [], [edge(S, OWN_T, 30, etype="instantiates")],
+                     NODES + [OWN_T, FAR_NAMESAKE], plants=1)
+    assert [k["kind"] for k in key.values()] == ["real"]
+    out = capsys.readouterr().out
+    assert "own_file 1: 0 + 0; near 0: 0 + 0; elsewhere 0: 0 + 0" in out
+    assert "0 plants of the 1 asked (0 same-name, 0 other-name" in out
+
+
+def test_where_no_namesake_exists_the_plant_is_an_other_name_plant_labelled_so(
+        tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Review 3 M3: on the simulated next build no item had a namesake: 0 plants of 18."""
+    own = nid("T4.m4", span="80-85")
+    helper = nid("Helper.h", span="100-110")
+    _, key = _packet(tmp_path, [], [edge(S, own, 30)], NODES + [own, helper], plants=1)
+    (k,) = key.values()
+    assert (k["kind"], k["plant_strength"], k["locality"]) == ("plant", "other_name", "own_file")
+    assert k["dst"] in {S, helper}
+    out = capsys.readouterr().out
+    assert "0 same-name plants, 1 other-name plants" in out
+    assert "same-name plants -, other-name plants 1.00/0.00/0.00 of 1" in out
+
+
+def test_a_same_name_plant_comes_first_in_its_class(tmp_path: Path) -> None:
+    own, twin = nid("T4.m4", span="80-85"), nid("Z.m4", span="90-95")
+    _, key = _packet(tmp_path, [], [edge(S, own, 30)], NODES + [own, twin], plants=1)
+    (k,) = key.values()
+    assert (k["plant_strength"], k["dst"]) == ("same_name", twin)
+
+
+def test_plant_sites_split_over_the_classes_in_proportion_to_the_real_items(tmp_path: Path) -> None:
+    owns = [nid(f"O{i}.m", span=f"{100 + 10 * i}-{105 + 10 * i}") for i in range(5)]
+    fars = [nid(f"F{i}.m", path="Far/Away/F.swift", span=f"{10 * i + 1}-{10 * i + 5}") for i in range(5)]
+    new = [edge(S, d, 10 + n) for n, d in enumerate(owns + fars)]
+    for sd in range(4):
+        _, key = _packet(tmp_path / f"s{sd}", [], new, NODES + owns + fars, plants=2, seed=sd)
+        plants = [k for k in key.values() if k["kind"] == "plant"]
+        assert sorted(k["locality"] for k in plants) == ["elsewhere", "own_file"]
+        assert all(k["locality"] == k["replaced_locality"] for k in plants)
+
+
+def test_apportion() -> None:
+    assert ma.apportion({0: 5, 1: 0, 2: 5}, 2) == {0: 1, 1: 0, 2: 1}
+    assert ma.apportion({0: 1, 1: 1, 2: 8}, 3) == {0: 0, 1: 0, 2: 3}
+    assert ma.apportion({0: 1, 1: 0, 2: 0}, 3) == {0: 1, 1: 0, 2: 0}
+    assert ma.apportion({0: 0, 1: 0, 2: 0}, 2) == {0: 0, 1: 0, 2: 0}
 
 
 @pytest.mark.parametrize("key_rel", ["pk", "pk/keys", "."])
