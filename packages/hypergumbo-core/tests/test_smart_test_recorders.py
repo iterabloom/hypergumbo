@@ -523,17 +523,21 @@ def test_the_cycle_log_collector_does_not_hold_the_smart_test_lock(tmp_path) -> 
     (call,) = _record_run(tmp_path, setup=[
         "RUN_RECORDS=true",
         'exec 9>"$TOOLS_ROOT/smart-test.lock"',
+        # The test gate's runs lock, as test_gate_pass leaves it to the run.
+        # Read by the file it names: bash keeps saved copies of descriptors at 10 and up.
+        'exec {TEST_GATE_RUNS_FD}>"$TOOLS_ROOT/runs"', 'export SEEN_RUNS_FILE="$TOOLS_ROOT/runs"',
         f"printf '#!/usr/bin/env bash\\n"
-        f"if [[ -e /proc/self/fd/9 ]]; then echo open; else echo closed; fi > {seen}\\n' "
+        f"if [[ -e /proc/self/fd/9 ]]; then echo open; else echo closed; fi > {seen}.tmp\\n"
+        f"if find /proc/$$/fd -lname \"$SEEN_RUNS_FILE\" | grep -q .; then echo open; else echo closed; fi >> {seen}.tmp\\n"
+        f"mv {seen}.tmp {seen}\\n' "
         '> "$TOOLS_ROOT/scripts/cycle-log"',
         'chmod +x "$TOOLS_ROOT/scripts/cycle-log"'])
     assert "|run-record|" in call
-    # The shell creates the file before ``echo`` writes to it: wait for the
-    # line, not for the file.
     deadline = time.monotonic() + 10
-    while not (seen.exists() and seen.read_text().strip()) and time.monotonic() < deadline:
+    while not seen.exists() and time.monotonic() < deadline:
         time.sleep(0.05)
-    assert seen.read_text().strip() == "closed"
+    assert seen.read_text().split() == ["closed", "closed"], (
+        "fd 9 (the checkout lock), then the test gate's runs lock")
 
 
 def test_a_dead_helper_does_not_change_the_runs_outcome(tmp_path) -> None:

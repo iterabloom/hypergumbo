@@ -187,7 +187,15 @@ if ! flock -n 9; then
     holders=$(find /proc -maxdepth 3 -path '/proc/[0-9]*/fd/*' -lname "$lock_path" 2>/dev/null \
         | cut -d/ -f3 | grep -vx "$$" | sort -un | tr '\n' ' ' || true)
     holders="${holders% }"
-    shell=$(cat "$LOCKFILE.pid" 2>/dev/null || true)
+    shell=$(head -1 "$LOCKFILE.pid" 2>/dev/null || true)
+    # A run that waits at the test gate says so on the pid file's second line:
+    # it is queued, not stuck, and killing it loses a run that would have run.
+    queued=$(sed -n 's/^waiting //p' "$LOCKFILE.pid" 2>/dev/null || true)
+    if [[ -n "$queued" ]] && [[ "$shell" =~ ^[0-9]+$ ]] && [[ " $holders " == *" $shell "* ]]; then
+        echo "ERROR: a run of this worktree (pid $shell) is queued behind the pre-PR run of $queued;" >&2
+        echo "it starts by itself when that run ends. Wait for its notification; do not kill it." >&2
+        exit 1
+    fi
     echo "ERROR: Another smart-test is already running: ${holders:-no process found in /proc} hold(s) $LOCKFILE." >&2
     echo "Refusing to start a second instance — two parallel pytest -n auto" >&2
     echo "runs consume all CPU cores and may flake xdist." >&2
@@ -217,13 +225,20 @@ trap _cleanup_lock EXIT
 # pytest is a foreground child, and bash runs no trap while it waits for one.
 # A SIGTERM or SIGKILL to this shell therefore used to leave pytest running to
 # its end, holding the lock. WITH_PARENT starts a command so that the kernel
-# sends it SIGTERM when this shell dies, whatever killed the shell (setpriv is
-# util-linux; without it the command is started as before). pytest's workers
-# end by themselves when their master is gone: 5 s later, or up to 15 s where
-# SIGINT is ignored (a run started in the background).
+# sends it SIGTERM when this shell dies, whatever killed the shell. It is
+# defined in scripts/lib/test-gate.sh, which prepr's steps use too. pytest's
+# workers end by themselves when their master is gone: 5 s later, or up to
+# 15 s where SIGINT is ignored (a run started in the background).
+#
+# THE TEST GATE (scripts/lib/test-gate.sh, scripts/prepr --help): a run of
+# this script waits, after its arguments are read, while a pre-PR run of
+# ANOTHER checkout of the repository is going. A copy of this script without
+# that file beside it (a scratch repository a test made, or a worktree whose
+# scripts predate the gate) neither waits nor starts pytest with WITH_PARENT.
 WITH_PARENT=()
-if command -v setpriv &>/dev/null; then
-    WITH_PARENT=(setpriv --pdeathsig TERM)
+TEST_GATE_RUNS_FD=""
+if [[ -f "$TOOLS_ROOT/scripts/lib/test-gate.sh" ]]; then
+    source "$TOOLS_ROOT/scripts/lib/test-gate.sh"
 fi
 
 # ── A graph rebuild gives way to a test run ──
@@ -274,6 +289,9 @@ start_graph_rebuild() {
     fi
     [[ -n "$hg" ]] || return 0
     (
+        # The test gate's runs lock (inherited, it would hold off a pre-PR run
+        # for as long as the analysis took, after this run had ended).
+        [[ -z "${TEST_GATE_RUNS_FD:-}" ]] || exec {TEST_GATE_RUNS_FD}>&-
         build=$(stable_analyzer_build "$hg")
         commit=$(git merge-base HEAD "${BASE_BRANCH:-origin/dev}" 2>/dev/null || true)
         [[ -n "$build" ]] && [[ -n "$commit" ]] || exit 0
@@ -610,6 +628,17 @@ if [[ -n "${CI:-}" ]] || [[ -n "$STARTED_UNDER_SMART_TEST" ]] || [[ "$TARGET_MOD
     # The records are this developer's too.
     SELECT_PASS_CACHE=false
 fi
+# ── The test gate: wait while a pre-PR run of another checkout is going ──
+# (scripts/lib/test-gate.sh; scripts/prepr --help, WHAT WAITS). After the
+# arguments are read, so that --manifest (no tests: auto-pr's run) passes,
+# and before the mypy ratchet, which is a minute of one core. Not in CI, not
+# in a run a test started, not in target mode (another repository). A run in
+# the pre-PR run's own checkout passes: its holder is read from the kernel.
+if [[ -z "${CI:-}" ]] && [[ -z "$STARTED_UNDER_SMART_TEST" ]] && [[ "$TARGET_MODE" != "true" ]] \
+        && [[ "$MANIFEST_ONLY" != "true" ]] && declare -F test_gate_pass >/dev/null; then
+    test_gate_pass smart-test "$REPO_ROOT" "$REPO_ROOT/$LOCKFILE.pid" || exit $?
+fi
+
 # Pytest arguments the caller gave (a filter, a plugin switch, an option of a
 # test's own): the run they make is not the run a record describes, so such a
 # run neither leans on a record nor leaves one to lean on.
@@ -1796,10 +1825,12 @@ run_pytest() {
             # minutes). Its own lock serialises two of them. Never fails the run.
             # 9>&- closes the smart-test lock (fd 9, the flock guard) in the
             # collector: inherited, it would hold the lock after this run ended
-            # and refuse every smart-test until the collector finished.
+            # and refuse every smart-test until the collector finished. The
+            # test gate's runs lock is closed for the same reason.
             local cycle_log="${TOOLS_ROOT:-${REPO_ROOT:-$PWD}}/scripts/cycle-log"
             if [[ -x "$cycle_log" ]]; then
-                ( "$cycle_log" --repo-root "${REPO_ROOT:-$PWD}" collect --quiet \
+                ( [[ -z "${TEST_GATE_RUNS_FD:-}" ]] || exec {TEST_GATE_RUNS_FD}>&-
+                  "$cycle_log" --repo-root "${REPO_ROOT:-$PWD}" collect --quiet \
                     </dev/null >/dev/null 2>&1 9>&- & )
             fi
         fi

@@ -22,16 +22,50 @@
 #   - A PREPR_* variable it does not know, or a value a switch does not take.
 #     A mistyped switch is otherwise ignored without a word, and a switch set
 #     for a change it is not for costs its whole run time.
-#   - Another worktree of this repository is running tests: a smart-test or
-#     a typed-self-map is alive there, or its .ci/pytest-output.log was
-#     written in the last ten minutes. A pre-PR run beside worker test runs
-#     takes two to three times as long, and its 10 GB step gets killed. There
-#     is no switch for this: the evidence is a live process and a file time,
-#     so it lapses by itself. Not seen: a run that starts after this one, an
-#     analysis of a real repository, another clone.
+#   - Another pre-PR run of this repository is going (in any of its
+#     worktrees): the line names its checkout, pid, start and step.
 #   - A log directory inside the repository that git does not ignore: its
 #     files (step 10 writes modules named numpy and torch there) would be
 #     part of the tree the checks analyse.
+#
+# WHAT WAITS FOR A PRE-PR RUN. A pre-PR run beside worker test runs and
+# surveys took 1.3 to 1.9 times as long, and its 10 GB step was killed for
+# memory beside a graph rebuild and a survey. So from before its first step
+# to its end it holds a lock in the repository's git directory
+# (scripts/lib/test-gate.sh says how), and in every OTHER checkout of the
+# repository these wait until it has ended, then start by themselves:
+# scripts/smart-test (an explicit run of a few files too; not --manifest,
+# which runs no tests, so auto-pr is never held), scripts/typed-self-map,
+# scripts/check-package-coverage, and measure-arms survey (before each tree,
+# in every checkout, this one's too). A graph rebuild gives way (it does not
+# start), and one that is running when the pre-PR run starts is stopped. A
+# waiting run prints one line at once (what it waits for, since when, when it
+# gives up, and what to do: run it in the background and keep writing code;
+# kill nothing; no pytest started directly), a line when the step it waits
+# behind changes (at most one in ten minutes), and a line when it starts; it
+# gives up after 3 hours with exit 75, having run nothing. Its own steps, in
+# its own checkout, never wait: the lock's holder is read from the kernel and
+# compared with the run's checkout, so no variable opens it. The tracker's
+# sync runs no tests and is not held.
+#
+# ITS START WAITS for the runs that are already going (the lock admits no new
+# one meanwhile): up to 20 minutes (PREPR_START_WAIT), saying so at once on
+# stderr and as the first line of its summary, and then it starts and says
+# how long it waited; if they are still going then, it is REFUSED (exit 2),
+# naming them, and the summary keeps its waiting line. A worktree whose
+# scripts predate the lock (no scripts/lib/test-gate.sh) is waited for while
+# its smart-test or typed-self-map is alive at the start.
+#
+# NOT COVERED: runs in the pre-PR run's own checkout (they are its own steps,
+# or started there by hand); another clone (it has a git directory of its
+# own); pytest started directly (`python -m pytest`, `SMART_TEST_ACTIVE=1
+# pytest`); `hypergumbo run` or any other analysis started by hand; a worktree
+# whose scripts predate the lock, when its run starts after this one; a file
+# system on which flock is not local (not checked). check-package-coverage
+# and typed-self-map run by hand do not announce themselves as this run does:
+# nothing waits for them. Not built: the final checks without the typed
+# self-map (a switch to skip the map is the route around it that sent #2580
+# without it), and reusing a typed self-map PASS for an unchanged tree.
 #
 # Steps, in order:
 #   1. line citations (scripts/repin-line-citations --check)          STOP
@@ -89,6 +123,8 @@
 #   PREPR_SELF_CLAIMS=1  step 6, for a change aimed at the claims machinery
 #   PREPR_FINAL=1        step 9, and step 2b whatever the change
 #   PREPR_PER_PACKAGE=0  step 10 off, when the change would turn it on
+#   PREPR_START_WAIT=<s> how long the start waits for live runs (default 1200;
+#                        a positive whole number of seconds; a test seam)
 set -u
 
 if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
@@ -135,41 +171,82 @@ for name in $(compgen -v PREPR_); do
       case ${!name} in ''|0|1) ;; *) refuse "$name=${!name}: the value is 0 or 1" ;; esac ;;
     PREPR_PER_PACKAGE)
       case ${!name} in ''|0) ;; *) refuse "$name=${!name}: the step is not switched on by hand. It runs when the change adds an import of numpy, torch or sentence_transformers or touches a dependency line naming one of them; 0 turns it off (scripts/prepr --help)" ;; esac ;;
-    *) refuse "$name is not a switch of prepr (known: PREPR_SMART_FLAGS, PREPR_SELF_CLAIMS, PREPR_FINAL, PREPR_PER_PACKAGE)" ;;
+    PREPR_START_WAIT)
+      [[ ${!name} =~ ^[1-9][0-9]*$ ]] || refuse "$name=${!name}: a positive whole number of seconds (no value turns the wait off)" ;;
+    *) refuse "$name is not a switch of prepr (known: PREPR_SMART_FLAGS, PREPR_SELF_CLAIMS, PREPR_FINAL, PREPR_PER_PACKAGE, PREPR_START_WAIT)" ;;
   esac
 done
 
-# Before any step: the other worktrees of this repository. smart-test's lock sees one checkout;
-# a run in another is read here, without locking (taking its lock to look would refuse a run that
-# starts in that instant): the pid file smart-test keeps beside its lock, and the time of its
-# last output log. The graph rebuild's own checkout is not a test run.
-HERE=$(pwd -P)
+# Before any step: the test gate (scripts/lib/test-gate.sh; prepr --help, WHAT WAITS). Taken
+# here, it admits no new run of another checkout until this script's process ends. Every step
+# below is started with its descriptor closed (step, below): a child holding it would hold the
+# gate after this run had ended (a detached graph rebuild for minutes), and the kernel frees it
+# at this process's death, SIGKILL included, only when no child shares it. WITH_PARENT ends a
+# step when this process dies.
+[ -f "$ROOT/scripts/lib/test-gate.sh" ] || refuse "scripts/lib/test-gate.sh is missing: without it nothing waits for this run"
+source "$ROOT/scripts/lib/test-gate.sh"
+test_gate_take "$ROOT"; rc=$?
+[ $rc = 3 ] && refuse "$TEST_GATE_WHY; start this one after it ends"
+[ $rc = 0 ] || refuse "the test gate: $TEST_GATE_WHY"
+step() { ${WITH_PARENT[@]+"${WITH_PARENT[@]}"} "$@" {TEST_GATE_FD}>&-; }
+phase() { test_gate_step "$1"; }
+phase "waiting for the runs that are going"
+# A graph rebuild (4 GB) running now is stopped; one that starts later gives way by itself.
 REBUILD="${HG_GRAPH_REBUILD_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/hypergumbo-graph-rebuild}"
-BUSY=""
-while read -r wt; do
-  [ -d "$wt" ] || continue
-  [ "$(cd "$wt" && pwd -P)" = "$HERE" ] && continue
-  case $wt in "$REBUILD"/*) continue ;; esac
-  pid=$(cat "$wt/.ci/.smart-test.lock.pid" 2>/dev/null)
-  # The pid file can outlive its process and the number be given to another, so the process
-  # must BE one of the two scripts that write that file.
-  if [[ "$pid" =~ ^[0-9]+$ ]] && grep -qaE 'smart-test|typed-self-map' "/proc/$pid/cmdline" 2>/dev/null; then
-    BUSY="$BUSY $wt (a test run, pid $pid);"
-    continue
-  fi
-  # Written in the last ten minutes; a time in the future is not evidence of a run.
-  written=$(stat -c %Y "$wt/.ci/pytest-output.log" 2>/dev/null) || continue
-  age=$(( $(date +%s) - written ))
-  [ "$age" -ge 0 ] && [ "$age" -lt 600 ] && BUSY="$BUSY $wt (a test run ended less than 10 minutes ago);"
-done < <(git worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p')
-[ -z "$BUSY" ] || refuse "another worktree of this repository is running tests:$BUSY start the pre-PR run when they are quiet"
+rebuild=$(cat "$REBUILD/rebuild.pid" 2>/dev/null)
+if [[ "$rebuild" =~ ^[0-9]+$ ]] && grep -q -a 'graph-rebuild' "/proc/$rebuild/cmdline" 2>/dev/null; then
+  kill -TERM -- "-$rebuild" 2>/dev/null || kill -TERM "$rebuild" 2>/dev/null
+fi
 
-: > "$S"
-say "branch $(git branch --show-current) head $(git log --oneline -1) started $(date -u +%H:%M:%SZ)"
+# The start barrier: the runs already going hold `runs` shared; an exclusive wait on it ends when
+# they have, and none starts meanwhile (the gate is held). A run queued at the gate holds no
+# `runs` lock, so it is never waited for. A worktree whose scripts predate the gate (no
+# scripts/lib/test-gate.sh) takes no lock: its smart-test or typed-self-map is read from the pid
+# file it keeps beside its checkout lock, without locking, and must BE one of the two (a pid file
+# can outlive its process and the number be given to another).
+HERE=$(pwd -P)
+old_style_runs() {
+  local wt pid
+  while read -r wt; do
+    [ -d "$wt" ] || continue
+    [ "$(cd "$wt" && pwd -P)" = "$HERE" ] && continue
+    case $wt in "$REBUILD"/*) continue ;; esac
+    [ -f "$wt/scripts/lib/test-gate.sh" ] && continue
+    pid=$(cat "$wt/.ci/.smart-test.lock.pid" 2>/dev/null | head -1)
+    if [[ "$pid" =~ ^[0-9]+$ ]] && grep -qaE 'smart-test|typed-self-map' "/proc/$pid/cmdline" 2>/dev/null; then
+      printf '%s (a test run whose scripts predate the gate, pid %s); ' "$wt" "$pid"
+    fi
+  done < <(git worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p')
+}
+WAIT_S=${PREPR_START_WAIT:-1200}
+exec {RUNS}>>"$TEST_GATE_DIR/runs"
+BEGAN=$(date +%s); GOT=0; WAITED_FOR=""
+while :; do
+  [ $GOT = 1 ] || { flock -x -n "$RUNS" && GOT=1; }
+  OLD=$(old_style_runs)
+  [ $GOT = 1 ] && [ -z "$OLD" ] && break
+  LIVE="$([ $GOT = 1 ] || test_gate_live_runs "$TEST_GATE_DIR/runs")$OLD"
+  if [ -z "$WAITED_FOR" ]; then
+    WAITED_FOR=${LIVE:-runs that have just ended}
+    WAITED_FOR=${WAITED_FOR%; }
+    : > "$S"
+    say "waiting up to $(test_gate_span "$WAIT_S") for test runs of this repository to end (none starts meanwhile): $WAITED_FOR"
+    echo "prepr: $(tail -1 "$S")" >&2
+  fi
+  LEFT=$((BEGAN + WAIT_S - $(date +%s)))
+  [ $LEFT -gt 0 ] || refuse "after $(test_gate_span "$WAIT_S") these runs are still going: ${LIVE%; }; nothing ran, and the runs queued behind this one now start; start the pre-PR run when they end"
+  [ $LEFT -gt 5 ] && LEFT=5
+  if [ $GOT = 1 ]; then sleep "$LEFT"; else flock -x -w "$LEFT" "$RUNS" && GOT=1; fi
+done
+flock -u "$RUNS"; exec {RUNS}>&-
+
+[ -n "$WAITED_FOR" ] || : > "$S"
+say "branch $(git branch --show-current) head $(git log --oneline -1) started $(date -u +%H:%M:%SZ)${WAITED_FOR:+ after waiting $(test_gate_span $(( $(date +%s) - BEGAN ))) for: $WAITED_FOR}"
 
 # 1. Line citations (module_key_axis / signature_axis registries) go stale whenever a cited
 # file moves; that stopped two PRs ten minutes into the self-selected run. The check takes 1 s.
-scripts/repin-line-citations --check > "$T/citations.log" 2>&1; rc=$?
+phase "line citations"
+step scripts/repin-line-citations --check > "$T/citations.log" 2>&1; rc=$?
 say "line citations rc=$rc $(grep -c '^off' "$T/citations.log") off"
 [ $rc = 0 ] || stop "stale line citations; run scripts/repin-line-citations and commit (see $T/citations.log)"
 
@@ -191,7 +268,8 @@ if [ $WANT_GATES = 1 ]; then
   GATES="$(ls packages/*/tests/test_call_anchor_gate*.py 2>/dev/null | tr '\n' ' ')"
   GATES="$GATES tests/test_check_allowlist_commands.py::test_live_tree_passes"
 fi
-scripts/smart-test $QUICK $DOCS $GATES -n 3 --no-cov > "$T/quick.log" 2>&1; rc=$?
+phase "quick tests"
+step scripts/smart-test $QUICK $DOCS $GATES -n 3 --no-cov > "$T/quick.log" 2>&1; rc=$?
 say "quick tests rc=$rc $(verdict_of "$T/quick.log")"
 restore_manifest
 # A red test step stops the run: every later step is redone after the fix anyway, and a red
@@ -215,7 +293,8 @@ SELFMAP=""
 [ "${PREPR_FINAL:-0}" != 1 ] || SELFMAP="PREPR_FINAL=1"
 if [ -n "$SELFMAP" ]; then
   say "typed self-map runs: $SELFMAP"
-  scripts/typed-self-map --log-dir "$T/selfmap" > "$T/selfmap.log" 2>&1; rc=$?
+  phase "typed self-map"
+  step scripts/typed-self-map --log-dir "$T/selfmap" > "$T/selfmap.log" 2>&1; rc=$?
   say "typed self-map rc=$rc $(date -u +%H:%M:%SZ) $(tail -1 "$T/selfmap.log" | cut -c1-400)"
   [ $rc != 2 ] || stop "the typed self-map did not run (its line above says why); see $T/selfmap.log"
   [ $rc = 0 ] || stop "typed self-map; see $T/selfmap.log"
@@ -225,8 +304,9 @@ fi
 
 # 3. ONE RUN THAT SELECTS FOR ITSELF: only such a run (or --full) is folded into the selection
 # index, so without it the by-statement selector has no record of this branch's functions.
+phase "self-selected run"
 say "self-selected run starting $(date -u +%H:%M:%SZ) load $(load)"
-scripts/smart-test $FLAGS > "$T/selected.log" 2>&1; rc=$?
+step scripts/smart-test $FLAGS > "$T/selected.log" 2>&1; rc=$?
 say "self-selected run rc=$rc $(grep -aE '✅|❌' "$T/selected.log" | head -1 | cut -c1-90)"
 # A run that leaned on a recorded pass ran fewer tests than it selected: the count above is
 # never to be read as the whole selection (smart-test's pass cache; --no-pass-cache in
@@ -238,23 +318,25 @@ restore_manifest
 # 4. Regenerate docs/ARCHITECTURE.md only when CI's own check (1 s) would fail, or the doc is
 # within 5 commits of the 30-commit window: auto-pr may rebase the branch onto a newer dev.
 # The regeneration takes 6-9 min.
-scripts/generate-architecture --check > "$T/arch_check.log" 2>&1; rc=$?
+phase "architecture"
+step scripts/generate-architecture --check > "$T/arch_check.log" 2>&1; rc=$?
 AGE=$(grep -oE 'generated [0-9]+ commit' "$T/arch_check.log" | grep -oE '[0-9]+')
 if [ $rc != 0 ] || [ -z "$AGE" ] || [ "$AGE" -ge 25 ]; then
-  scripts/generate-architecture > "$T/arch.log" 2>&1
+  step scripts/generate-architecture > "$T/arch.log" 2>&1
   say "generate-architecture rc=$? (its --check exited $rc; doc age ${AGE:-?}) $(date -u +%H:%M:%SZ)"
 else
   say "generate-architecture skipped: check passes, doc ${AGE} commit(s) old (regenerates at 25)"
 fi
 if ! git diff --quiet -- docs/ARCHITECTURE.md; then
-  git add docs/ARCHITECTURE.md && git commit -s -q -m "docs: regenerate ARCHITECTURE.md for the $WORDS branch" > "$T/arch_commit.log" 2>&1
+  git add docs/ARCHITECTURE.md && step git commit -s -q -m "docs: regenerate ARCHITECTURE.md for the $WORDS branch" > "$T/arch_commit.log" 2>&1
   say "architecture commit rc=$? ($(git diff HEAD~1 --stat -- docs/ARCHITECTURE.md | tail -1))"
 else
   say "ARCHITECTURE.md unchanged"
 fi
 
 # 5. A red claims gate changes the catalogue, and that changes the manifest: stop here.
-scripts/check-claims-coverage > "$T/claimscov.log" 2>&1; rc=$?
+phase "claims coverage"
+step scripts/check-claims-coverage > "$T/claimscov.log" 2>&1; rc=$?
 say "check-claims-coverage rc=$rc"
 [ $rc = 0 ] || stop "claims coverage; see $T/claimscov.log"
 
@@ -263,7 +345,8 @@ say "check-claims-coverage rc=$rc"
 # merges until a fix names it (scheduled-gate). Step 5 is the cheap guard for the commonest
 # drift, an uncatalogued import, and PR CI runs it too.
 if [ "${PREPR_SELF_CLAIMS:-0}" = 1 ]; then
-  scripts/check-self-claims > "$T/selfclaims.log" 2>&1; rc=$?
+  phase "self-claims"
+  step scripts/check-self-claims > "$T/selfclaims.log" 2>&1; rc=$?
   say "check-self-claims rc=$rc $(tail -1 "$T/selfclaims.log" | cut -c1-110)"
   [ $rc = 0 ] || stop "self-claims; see $T/selfclaims.log"
 else
@@ -271,25 +354,28 @@ else
 fi
 
 # 7. The I/O allowlist.
-scripts/check-io-allowlist > "$T/ioallow.log" 2>&1
+phase "io allowlist"
+step scripts/check-io-allowlist > "$T/ioallow.log" 2>&1
 say "check-io-allowlist rc=$? $(tail -1 "$T/ioallow.log" | cut -c1-110)"
 
 # 8. The manifest CI selects its tests from, committed.
-scripts/smart-test --manifest $FLAGS > "$T/manifest.log" 2>&1; rc=$?
+phase "manifest"
+step scripts/smart-test --manifest $FLAGS > "$T/manifest.log" 2>&1; rc=$?
 say "manifest rc=$rc $(date -u +%H:%M:%SZ) $(grep '^# Mode\|^# Selected\|^# Reason' .ci/affected-tests.txt | tr '\n' ' ' | cut -c1-300)"
 [ $rc = 0 ] || stop "manifest; see $T/manifest.log"
-git add .ci/affected-tests.txt && git commit -s -q -m "ci: test manifest for the $WORDS PR" > "$T/manifest_commit.log" 2>&1; rc=$?
+git add .ci/affected-tests.txt && step git commit -s -q -m "ci: test manifest for the $WORDS PR" > "$T/manifest_commit.log" 2>&1; rc=$?
 say "manifest commit rc=$rc $(git log --oneline -1)"
 [ $rc = 0 ] || stop "manifest commit; see $T/manifest_commit.log"
 
 # 9. The final checks (see the header): every package alone, then the test files no package owns.
 if [ "${PREPR_FINAL:-0}" = 1 ]; then
+  phase "final checks"
   say "final checks starting $(date -u +%H:%M:%SZ) load $(load)"
-  scripts/check-package-coverage --serial > "$T/pkgcov.log" 2>&1; rc=$?
+  step scripts/check-package-coverage --serial > "$T/pkgcov.log" 2>&1; rc=$?
   say "check-package-coverage --serial rc=$rc $(tail -1 "$T/pkgcov.log" | cut -c1-110)"
   restore_manifest
   [ $rc = 0 ] || stop "package coverage; see $T/pkgcov.log"
-  scripts/smart-test tests/ packages/hypergumbo/tests -n 3 > "$T/unowned.log" 2>&1; rc=$?
+  step scripts/smart-test tests/ packages/hypergumbo/tests -n 3 > "$T/unowned.log" 2>&1; rc=$?
   say "tests/ and packages/hypergumbo/tests rc=$rc $(verdict_of "$T/unowned.log")"
   restore_manifest
   [ $rc = 0 ] || stop "tests/ and packages/hypergumbo/tests; see $T/unowned.log"
@@ -318,6 +404,7 @@ elif git diff "$BASE" HEAD -- '*pyproject.toml' '*requirements*.txt' | grep -E '
   WHY="the change touches a dependency line naming a library CI lacks"
 fi
 if [ -n "$WHY" ]; then
+  phase "each package alone"
   say "each-package-alone stage runs: $WHY"
   STUBS=$T/ci_stubs
   for lib in numpy torch sentence_transformers; do
@@ -332,7 +419,7 @@ if [ -n "$WHY" ]; then
     # 3.12 measures another way and hides a test that leaves the tracer changed.
     # The stand-ins go FIRST on the path the caller pinned, never in its place: in a linked
     # worktree that pin is what makes the tests import the worktree's source.
-    COVERAGE_CORE=ctrace PYTHONPATH=$STUBS${PYTHONPATH:+:$PYTHONPATH} scripts/smart-test $files -n 3 > "$log" 2>&1; rc=$?
+    COVERAGE_CORE=ctrace PYTHONPATH=$STUBS${PYTHONPATH:+:$PYTHONPATH} step scripts/smart-test $files -n 3 > "$log" 2>&1; rc=$?
     say "$d rc=$rc $(date -u +%H:%M:%SZ) $(verdict_of "$log")"
     restore_manifest
   done

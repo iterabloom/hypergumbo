@@ -24,6 +24,7 @@ from pathlib import Path
 import pytest
 
 PREPR = Path(__file__).resolve().parent.parent / "scripts" / "prepr"
+GATE_HELPER = PREPR.parent / "lib" / "test-gate.sh"
 
 TOOLS = ("repin-line-citations", "generate-architecture", "check-claims-coverage",
          "check-self-claims", "check-io-allowlist", "check-package-coverage",
@@ -65,8 +66,9 @@ def _git(repo: Path, *args: str) -> str:
 def _repo(tmp_path: Path, *, src_change: bool = False, origin_dev: bool = True,
           change: dict[str, str] | None = None) -> Path:
     repo = tmp_path / "repo"
-    (repo / "scripts").mkdir(parents=True)
+    (repo / "scripts" / "lib").mkdir(parents=True)
     (repo / "scripts" / "prepr").write_text(PREPR.read_text())
+    (repo / "scripts" / "lib" / "test-gate.sh").write_text(GATE_HELPER.read_text())
     for name in (*TOOLS, "smart-test"):
         stub = repo / "scripts" / name
         stub.write_text(STUB)
@@ -295,6 +297,8 @@ def test_each_package_alone_can_be_turned_off(tmp_path: Path) -> None:
                                "line naming one of them"),
     ("PREPR_FINAL", "yes", "PREPR_FINAL=yes: the value is 0 or 1"),
     ("PREPR_SELF_CLAIMS", "true", "PREPR_SELF_CLAIMS=true: the value is 0 or 1"),
+    ("PREPR_START_WAIT", "0", "PREPR_START_WAIT=0: a positive whole number of seconds"),
+    ("PREPR_START_WAIT", "20m", "PREPR_START_WAIT=20m: a positive whole number of seconds"),
 ])
 def test_a_switch_prepr_does_not_know_is_refused_before_any_step(
         tmp_path: Path, variable: str, value: str, says: str) -> None:
@@ -306,10 +310,14 @@ def test_a_switch_prepr_does_not_know_is_refused_before_any_step(
     assert not calls, "a step ran before the refusal"
 
 
-def _worktree(repo: Path, tmp_path: Path) -> Path:
+def _worktree(repo: Path, tmp_path: Path, *, predates_the_gate: bool = False) -> Path:
+    """A linked worktree; ``predates_the_gate``: its scripts have no test gate (a branch cut
+    before it), so its runs take no lock and only their pid file says they are going."""
     other = tmp_path / "other-worktree"
     _git(repo, "worktree", "add", "-q", str(other), "-b", "other")
     (other / ".ci").mkdir(exist_ok=True)
+    if predates_the_gate:
+        (other / "scripts" / "lib" / "test-gate.sh").unlink()
     return other
 
 
@@ -319,65 +327,69 @@ def _sleeper(*named: str) -> subprocess.Popen[bytes]:
 
 
 @pytest.mark.parametrize("script", ["scripts/smart-test", "scripts/typed-self-map"])
-def test_a_test_run_in_another_worktree_refuses_the_start(tmp_path: Path, script: str) -> None:
+def test_a_run_in_a_worktree_whose_scripts_predate_the_gate_holds_the_start(
+        tmp_path: Path, script: str) -> None:
+    """Such a run takes no lock; its pid file is read, and the start waits for it, then
+    refuses at its bound (tests/test_prepr_gate.py has the runs that take the lock)."""
     repo = _repo(tmp_path)
-    other = _worktree(repo, tmp_path)
+    other = _worktree(repo, tmp_path, predates_the_gate=True)
     running = _sleeper(script)
     try:
         (other / ".ci" / ".smart-test.lock.pid").write_text(f"{running.pid}\n")
-        rc, summary, calls = _run(repo, tmp_path, "logs", "w")
+        rc, summary, calls = _run(repo, tmp_path, "logs", "w", PREPR_START_WAIT="1")
     finally:
         running.kill()
+        running.wait()
     assert rc == 2
-    assert summary[-1].startswith("REFUSED: "), summary
+    assert summary[0].startswith("waiting up to 1 s for test runs"), summary
+    assert summary[-1].startswith("REFUSED: after 1 s these runs are still going: "), summary
     assert str(other) in summary[-1] and f"pid {running.pid}" in summary[-1]
     assert not calls, "a step ran beside another worktree's test run"
 
 
-def test_a_pid_file_naming_some_other_live_process_does_not_refuse_the_start(
+def test_a_pid_file_naming_some_other_live_process_does_not_hold_the_start(
         tmp_path: Path) -> None:
-    """A killed run leaves its pid file, and the number is given to another process. With
-    no switch to override the refusal, a stale file must never hold a run back."""
+    """A killed run leaves its pid file, and the number is given to another process. A
+    stale file must never hold a run back."""
     repo = _repo(tmp_path)
-    other = _worktree(repo, tmp_path)
+    other = _worktree(repo, tmp_path, predates_the_gate=True)
     unrelated = _sleeper()
     try:
         (other / ".ci" / ".smart-test.lock.pid").write_text(f"{unrelated.pid}\n")
-        rc, summary, calls = _run(repo, tmp_path, "logs", "w")
+        rc, summary, calls = _run(repo, tmp_path, "logs", "w", PREPR_START_WAIT="1")
     finally:
         unrelated.kill()
+        unrelated.wait()
     assert rc == 0 and calls, summary
+    assert summary[0].startswith("branch "), "it did not wait"
 
 
-def test_a_test_run_that_ended_minutes_ago_in_another_worktree_refuses_the_start(
-        tmp_path: Path) -> None:
+def test_a_pid_file_of_a_worktree_with_the_gate_is_not_read(tmp_path: Path) -> None:
+    """A run of such a worktree that is queued behind this one keeps its pid file (it holds
+    its checkout lock while it waits): read, the two would wait for each other until the
+    bound. Its live runs hold the gate's runs lock instead."""
     repo = _repo(tmp_path)
     other = _worktree(repo, tmp_path)
-    (other / ".ci" / "pytest-output.log").write_text("x\n")
-    rc, summary, calls = _run(repo, tmp_path, "logs", "w")
-    assert rc == 2 and not calls
-    assert str(other) in summary[-1] and "less than 10 minutes ago" in summary[-1], summary
+    running = _sleeper("scripts/smart-test")
+    try:
+        (other / ".ci" / ".smart-test.lock.pid").write_text(f"{running.pid}\nwaiting {repo}\n")
+        rc, summary, calls = _run(repo, tmp_path, "logs", "w", PREPR_START_WAIT="1")
+    finally:
+        running.kill()
+        running.wait()
+    assert rc == 0 and calls and summary[0].startswith("branch "), summary
 
 
-def test_a_quiet_worktree_does_not_refuse_the_start(tmp_path: Path) -> None:
-    """Control: a pid file a killed run left behind, and a log eleven minutes old."""
+def test_a_test_run_that_ended_a_minute_ago_does_not_hold_the_start(tmp_path: Path) -> None:
+    """The ten-minute window of the output log is gone: what is going holds a lock."""
     repo = _repo(tmp_path)
-    other = _worktree(repo, tmp_path)
-    gone = subprocess.Popen(["true"])
-    gone.wait()
-    (other / ".ci" / ".smart-test.lock.pid").write_text(f"{gone.pid}\n")
-    log = other / ".ci" / "pytest-output.log"
-    log.write_text("x\n")
-    old = log.stat().st_mtime - 11 * 60
-    os.utime(log, (old, old))
-    rc, summary, calls = _run(repo, tmp_path, "logs", "w")
-    assert rc == 0 and calls, summary
-    ahead = time.time() + 3600  # a clock that was wrong when the log was written
-    os.utime(log, (ahead, ahead))
-    rc, summary, calls = _run(repo, tmp_path, "logs", "w")
-    # A second run in one scratch repository has no new manifest to commit, so only the
-    # start is read: it was not refused, and steps ran.
-    assert rc != 2 and calls and not summary[-1].startswith("REFUSED"), summary
+    for predates in (False, True):
+        other = _worktree(repo, tmp_path, predates_the_gate=predates)
+        (other / ".ci" / "pytest-output.log").write_text("x\n")
+        rc, summary, calls = _run(repo, tmp_path, "logs", "w", PREPR_START_WAIT="1")
+        assert rc != 2 and calls and summary[0].startswith("branch "), summary
+        _git(repo, "worktree", "remove", "--force", str(other))
+        _git(repo, "branch", "-D", "other")
 
 
 def test_a_refusal_keeps_the_summary_of_the_run_before_it(tmp_path: Path) -> None:
@@ -494,7 +506,9 @@ def test_help_states_the_verdicts_and_the_final_check_rule(flag: str) -> None:
     proc = subprocess.run(["bash", str(PREPR), flag], capture_output=True, text=True)
     assert proc.returncode == 0
     for phrase in ("DONE", "STOP", "FAILED", "REFUSED", "THE FINAL CHECKS", "smart-test --full",
-                   "PREPR_FINAL=1", "typed self-map", "Another worktree"):
+                   "PREPR_FINAL=1", "typed self-map", "WHAT WAITS FOR A PRE-PR RUN",
+                   "ITS START WAITS", "NOT COVERED", "Another pre-PR run of this repository",
+                   "PREPR_START_WAIT", "exit 75", "in the background"):
         assert phrase in proc.stdout, phrase
     assert "set -u" not in proc.stdout
 
@@ -503,3 +517,14 @@ def test_missing_arguments_print_usage_and_exit_2() -> None:
     proc = subprocess.run(["bash", str(PREPR), "only-one"], capture_output=True, text=True)
     assert proc.returncode == 2
     assert "usage: scripts/prepr" in proc.stderr
+
+
+def test_without_its_gate_helper_it_refuses_before_any_step(tmp_path: Path) -> None:
+    """The helper is what makes other worktrees wait: a copy of prepr without it would run
+    with nothing held off, and say nothing."""
+    repo = _repo(tmp_path)
+    (repo / "scripts" / "lib" / "test-gate.sh").unlink()
+    rc, summary, calls = _run(repo, tmp_path, "logs", "w")
+    assert rc == 2 and not calls
+    assert summary[-1] == ("REFUSED: scripts/lib/test-gate.sh is missing: without it nothing "
+                           "waits for this run"), summary

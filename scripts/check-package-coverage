@@ -51,6 +51,18 @@ for arg in "$@"; do
     esac
 done
 
+# THE TEST GATE (scripts/lib/test-gate.sh, scripts/prepr --help): while a
+# pre-PR run of ANOTHER checkout of the repository is going, this waits for it
+# to end (nine packages, each `-n auto`, beside it is the heaviest load there
+# is). Under prepr (its own checkout) it does not wait. A run of this script
+# started by hand announces nothing: no other run waits for it. WITH_PARENT
+# (from the same file) ends a package's pytest when this script dies.
+WITH_PARENT=()
+if [[ -f "$REPO_ROOT/scripts/lib/test-gate.sh" ]]; then
+    source "$REPO_ROOT/scripts/lib/test-gate.sh"
+    test_gate_pass check-package-coverage "$REPO_ROOT" || exit $?
+fi
+
 # Default to all packages
 if [[ ${#TARGETS[@]} -eq 0 ]]; then
     TARGETS=("core" "mainstream" "common" "extended" "tracker" "rust-analyzer" "scip-python" "scip-typescript" "scip-java")
@@ -80,7 +92,7 @@ run_package() {
     # Each parallel run needs its own .coverage file to avoid collisions
     local cov_file="/tmp/pkg-cov-$pkg.coverage"
 
-    SMART_TEST_ACTIVE=1 COVERAGE_FILE="$cov_file" pytest "$test_dir" \
+    SMART_TEST_ACTIVE=1 COVERAGE_FILE="$cov_file" ${WITH_PARENT[@]+"${WITH_PARENT[@]}"} pytest "$test_dir" \
         -n auto \
         --cov="$src_dir" $COV_CONFIG \
         --cov-fail-under=100 \

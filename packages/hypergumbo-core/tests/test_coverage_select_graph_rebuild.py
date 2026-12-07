@@ -408,6 +408,7 @@ _STUB_HELPER = """#!/usr/bin/env bash
     ( IFS='|'; printf '%s\\n' "$*" )
     [ "$(ps -o pgid= -p $$ | tr -d ' ')" = "$$" ] && echo "leads-its-group" || echo "in-the-callers-group"
     [ -e /proc/$$/fd/9 ] && echo "holds-fd-9" || echo "fd-9-closed"
+    find /proc/$$/fd -lname "$SEEN_RUNS_FILE" | grep -q . && echo "holds-runs" || echo "runs-closed"
 }} > "{out}"
 """
 
@@ -440,6 +441,9 @@ def _start(tmp_path: Path, *, use: str = "true", build: str = "0123456789abcdef"
         f'STABLE_HG="{hg if installed else ""}"', f'HOME="{tmp_path}/no-home"',
         "BASE_BRANCH=main", f'GRAPH_REBUILD_DIR="{tmp_path}/rebuild"',
         f'exec 9>"{tmp_path}/the.lock"',
+        # The test gate's runs lock, as test_gate_pass leaves it to the run.
+        # (Read by the file it names: bash keeps saved copies of descriptors at 10 and up.)
+        f'exec {{TEST_GATE_RUNS_FD}}>"{tmp_path}/runs"', f'export SEEN_RUNS_FILE="{tmp_path}/runs"',
         _function("stable_analyzer_build"), _function("start_graph_rebuild"),
         "start_graph_rebuild", 'echo "PARENT=$$"',
         # Give the background child time to write, as the real run's tests do.
@@ -453,13 +457,15 @@ def _start(tmp_path: Path, *, use: str = "true", build: str = "0123456789abcdef"
 def test_a_run_starts_a_rebuild_of_its_baseline_that_holds_no_lock(tmp_path: Path) -> None:
     said, base, parent = _start(tmp_path)
     assert said is not None, "the helper was not started"
-    call, group, descriptor = said
+    call, group, descriptor, runs = said
     assert call == (f"--repo-root|{tmp_path}/repo|graph-rebuild|--commit|{base}|--hg|{tmp_path}/hg"
                     f"|--build|0123456789abcdef|--after-pid|{parent}|--work-dir|{tmp_path}/rebuild"), (
         "the BASELINE (the merge-base with the base branch), not the branch's own commit")
     assert group == "leads-its-group", "smart-test stops it by its process group"
     assert descriptor == "fd-9-closed", (
         "a child holding the lock's descriptor holds the lock for as long as it runs")
+    assert runs == "runs-closed", (
+        "holding the test gate's runs lock, it would hold a pre-PR run off after this run ended")
 
 
 @pytest.mark.parametrize("setup", [
