@@ -50,8 +50,14 @@ their commits by cherry-pick in a separate place.
   file with its percent and missing lines in that run; the worker reads it on the round's last run and
   covers every line it added (a line of older code that other tests cover may stay listed). The gate itself
   (`--gate-changed` over a part of the tests goes red on lines the rest cover) and `check-package-coverage`
-  are the orchestrator's: its pre-PR run holds both, once, on the integrated tip, and refuses to start while
-  a worktree is testing or tested in the last ten minutes.
+  are the orchestrator's: its pre-PR run holds both, once, on the integrated tip.
+- A test run started while the orchestrator's pre-PR run is going waits for it: run tests in the background
+  and keep writing code. A waiting `smart-test` (as `typed-self-map`, `check-package-coverage` and each tree
+  of `measure-arms survey`) says so at once on stderr, starts by itself when the pre-PR run ends, and gives
+  up after 3 hours with exit 75 having run nothing. Do not kill it, and do not route around it with pytest
+  started directly; a second run in the same worktree is told the first is queued. Nothing waits for a
+  worker's run but the pre-PR run's own start, for at most 20 minutes, and no run starts meanwhile
+  (`scripts/prepr --help`, WHAT WAITS FOR A PRE-PR RUN).
 - A new test starts a child process only when the child is the thing under test (CI is Python 3.11, runs as
   root, and lacks numpy and torch: see the coverage playbook).
 - One commit per sub-point, `git commit -s -F <file>`, files staged by name. Never `git stash`, `git clean`,
@@ -111,8 +117,9 @@ is the cheapest of the three.
    run `scripts/repin-line-citations` after.
 3. A pending tracker `.ops` file blocks checking out a branch cut from an older dev: rebuild the branch from
    dev's head by cherry-pick instead.
-4. Run `PREPR_FINAL=1 scripts/prepr` on the integrated tip, once the workers are quiet (it refuses to start
-   while a worktree is testing). In order, it runs the typed self-map gates (`scripts/typed-self-map`:
+4. Run `PREPR_FINAL=1 scripts/prepr` on the integrated tip, in the background. No message to the workers:
+   its start waits (up to 20 minutes) for the runs already going in their worktrees, and from then until it
+   ends their new runs wait for it. In order, it runs the typed self-map gates (`scripts/typed-self-map`:
    test-only reachability and self-tree validation, which no pull-request CI runs; first, because a red
    there invalidates every step after it), the self-selected run, and the final checks:
    `scripts/check-package-coverage --serial` (a line covered only through another package's analyzer loses
