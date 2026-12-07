@@ -260,7 +260,9 @@ table unless said otherwise:
   instance's, which the map does not tell apart, an ``invoke`` chosen
   drawing nothing; in Swift, whose ``init`` may be written in an extension
   in any file, the ones ``construction.initializers_by_name`` places under
-  the type, none where it cannot place them), none when an initializer the
+  the type, of two types of one chain the one the caller's file sees (its
+  table's own namespace, or one it opens), none where it cannot place them),
+  none when an initializer the
   source does not declare competes
   (``construction.undeclared_initializer_competes``: C++'s implicit copy
   constructor for one argument; none in Kotlin, where every constructor
@@ -1806,10 +1808,25 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
                 return qualified[len(module) + 1:] if module and qualified.startswith(
                     f"{module}.") else qualified
 
+            def sees(path: str, declared: str) -> bool:
+                # One module, or ``path`` imports ``declared``'s (the tables'
+                # own namespace and open imports). The analyzer gives every
+                # file a table, and the pass binds no Swift call of a file
+                # without one, so both are there; were one not, the file
+                # sees nothing it can be shown to.
+                scope, other = ctx.import_scopes.get(path), ctx.import_scopes.get(declared)
+                if scope is None or other is None:  # pragma: no cover - every Swift file has a table
+                    return False
+                return (
+                    scope.own_namespace == other.own_namespace
+                    or other.own_namespace in scope.wildcard_modules
+                )
+
             worlds[language] = ConstructionWorld(
                 types_named=lambda name: types.get(name, []),
                 initializers_named=lambda name: inits.get(name, []),
                 chain=chain,
+                sees=sees,
             )
         return worlds[language]
 
@@ -1854,11 +1871,14 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
         if not chooses_initializer(language):
             return None
         world: ConstructionWorld | None = None
+        caller = symbol_by_id.get(stub.src)
         if language in _INITIALIZERS_WRITTEN_IN_THE_TYPE:
             initializers = {member.id: member for member in written_in_the_type(constructed)}
         elif language in _INITIALIZERS_NAMED_AFTER_THE_TYPE:
             world = named_after_the_type(language)
-            placed = initializers_by_name(constructed, world)
+            placed = initializers_by_name(
+                constructed, world, caller.path if caller is not None else None,
+            )
             if placed is None:
                 return None
             initializers = {member.id: member for member in placed}
@@ -1874,7 +1894,6 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             }
             for member in initializers_declared_under(constructed):
                 initializers.setdefault(member.id, member)
-        caller = symbol_by_id.get(stub.src)
         narrow = narrowing(stub, caller) if caller is not None else None
         screen: Callable[[list[Symbol]], list[Symbol]] | None = None
         prefer: Callable[[list[Symbol], int | None], list[Symbol]] | None = None
