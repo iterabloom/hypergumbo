@@ -250,6 +250,32 @@ class TestTheCompetitorRow:
         assert _competes(s, [own], _call("from"), refining)
         assert not _competes(s, [own], _call("v"), refining)
 
+    def test_a_protocol_met_under_two_spellings_is_read_once(self) -> None:
+        # ``struct S: P, Q`` with ``protocol Q: Mod.P``: the second spelling
+        # finds the protocol already met, and its extension's init is read
+        # once: ``S(p:)`` competes, ``S(q:)`` (the type's own) does not.
+        proto = _type("P", "protocol", path="P.swift", lines=(1, 3))
+        refining = _type("Q", "protocol", path="Q.swift", bases=["Mod.P"])
+        from_extension = _init("P", 5, ["p"], path="P.swift")
+        s = _type("S", bases=["P", "Q"])
+        own = _init("S", 3, ["q"])
+        assert _competes(s, [own], _call("p"), proto, refining, from_extension)
+        assert not _competes(s, [own], _call("q"), proto, refining, from_extension)
+
+    def test_an_ancestor_whose_initializers_cannot_be_placed_competes(self) -> None:
+        # ``class Leaf: Mid`` where two classes of the chain ``Mid`` exist
+        # (under ``#if``) beside an extension init of ``Mid``: which inits
+        # ``Mid`` has, and so which ``Leaf`` may inherit, is not known, and
+        # ``Leaf``'s own init is not chosen.
+        own = _init("Leaf", 3, [None])
+        leaf = _type("Leaf", "class", bases=["Mid"])
+        twin = _type("Mid", "class", path="M.swift", lines=(1, 3))
+        other = _type("Mid", "class", path="M.swift", lines=(5, 7))
+        extension = _init("Mid", 9, ["k"], path="E.swift")
+        assert _competes(leaf, [own], _call(None), twin, other, extension)
+        # Control: one ``Mid``, whose extension's init does not take the call.
+        assert not _competes(leaf, [own], _call(None), twin, extension)
+
     def test_an_integer_protocol_competes_with_any_call(self) -> None:
         own = _init("S", 3, ["v"])
         assert _competes(_type("S", bases=["FixedWidthInteger"]), [own], _call("v"))
