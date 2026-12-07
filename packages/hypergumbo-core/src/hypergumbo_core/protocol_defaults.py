@@ -35,15 +35,29 @@ WHICH PAIRS. A member is a default implementation of a requirement when:
   (``construction.initializers_by_name``), so the two readers agree with it;
 * it has the requirement's signature: one kind, one short name, the same
   argument labels (``meta["arg_labels"]``), the same static-ness
-  (``meta["static"]``) and the same parameter types AS WRITTEN (whitespace
-  aside, ``meta["parameters"]``). Labels alone are not enough: a protocol may
+  (``meta["static"]``), the same parameter types AS WRITTEN (whitespace
+  aside, ``meta["parameters"]``) and the same RETURN TYPE as written (the
+  ``signature`` text after the arrow that follows the parameter list,
+  whitespace and a leading ``Self.`` aside; none on both sides agrees). A
+  member of another return type cannot witness the requirement
+  (``func value() -> String`` beside ``func value() -> Int``): it is an
+  overload a call binds statically. Labels alone are not enough: a protocol may
   declare overloads of one name and labels for different types (Alamofire's
   ``EventMonitor.request(_:didParseResponse:)`` for a ``DataRequest`` and for
   a ``DownloadRequest``), and its extension gives each a default; pairing by
   labels would draw a dispatch from each requirement to every one of them.
   The cost runs the other way: a default that spells a type differently
   (``Body.State`` for ``State`` under ``where Body: Reducer<State, Action>``,
-  or a typealias) is not paired, and a call between the two stays a tie.
+  a typealias, a renamed generic parameter) is not paired, and a call
+  between the two stays a tie.
+
+NOT TOLD APART: EFFECTS. An ``async`` member cannot witness a synchronous
+requirement (swift-nio's ``Channel.writeAndFlush`` and its ``async``
+overload in an extension of ``Channel``), and a throwing one a non-throwing
+requirement. The Swift analyzer records effects nowhere a reader can see
+(not in ``signature``, ``modifiers`` or ``meta``; ``async`` enters the
+stable id's hash only), so a member that differs from a requirement by its
+effects alone is paired with it.
 
 A member of a protocol's extension that matches no requirement is no default
 implementation: Swift dispatches it statically, and a call binds it directly.
@@ -108,18 +122,44 @@ def is_requirement(member: "Symbol", protocol: "Symbol") -> bool:
     return is_protocol(protocol) and _inside(member, protocol)
 
 
+def _written(text: str) -> str:
+    """A type as written, whitespace dropped."""
+    return re.sub(r"\s+", "", text)
+
+
+def return_type_written(signature: Optional[str]) -> str:
+    """The return type a Swift ``signature`` text writes (``(x: Int) ->
+    [String]``: the text after the arrow that follows the parameter list),
+    whitespace and a leading ``Self.`` dropped; ``""`` for none."""
+    text = signature or ""
+    start = text.find("(")
+    depth = 0
+    for at in range(max(start, 0), len(text)):
+        if text[at] == "(":
+            depth += 1
+        elif text[at] == ")":
+            depth -= 1
+            if depth == 0:
+                rest = text[at + 1:].strip()
+                written = _written(rest[2:]) if rest.startswith("->") else ""
+                return written[len("Self."):] if written.startswith("Self.") else written
+    return ""
+
+
 def _signature(member: "Symbol") -> tuple[Any, ...]:
     """What a requirement and its default share: kind, short name, labels,
-    static-ness and the parameter types as written (whitespace dropped)."""
+    static-ness, the parameter types and the return type as written
+    (whitespace dropped)."""
     meta = member.meta or {}
     parameters = meta.get("parameters") or ()
     return (
         member.kind, _last(member.name), tuple(meta.get("arg_labels") or ()),
         bool(meta.get("static")),
         tuple(
-            re.sub(r"\s+", "", str(p.get("type") or "")) if isinstance(p, dict) else None
+            _written(str(p.get("type") or "")) if isinstance(p, dict) else None
             for p in parameters
         ),
+        return_type_written(member.signature),
     )
 
 

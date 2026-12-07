@@ -38,7 +38,7 @@ from hypergumbo_core.linkers.type_hierarchy import link_type_hierarchy
 from hypergumbo_core.overload_arity import PARAMETERS_KEY, parameter_entry
 from hypergumbo_core.protocol_defaults import (
     default_implementations, is_protocol, is_requirement, requirement_standing_for,
-    supplies_defaults_in_extensions,
+    return_type_written, supplies_defaults_in_extensions,
 )
 from hypergumbo_lang_mainstream.swift import analyze_swift
 
@@ -392,6 +392,45 @@ class TestTheRequirementDispatchesToItsDefaults:
         assert ("P.f@P.swift:2", "Q.f@P.swift:10") in _pairs(symbols, edges)
         assert ("P.f@P.swift:2", "P.f@P.swift:5") not in _pairs(symbols, edges)
         assert [e for e in edges if any(i in symbols for i in (e.derived_from or [])[2:])] == []
+
+
+class TestTheReturnTypeIsPartOfThePair:
+    """A member of the requirement's labels and parameter types that returns
+    another type cannot witness it (the review's ``fx/a7``)."""
+
+    _OTHER_RETURN = (
+        "protocol P {\n    func value() -> Int\n}\n"
+        "extension P {\n    func value() -> String { \"\" }\n}\n"
+    )
+
+    def test_no_dispatch_edge_and_the_call_stays_open(self, tmp_path: Path) -> None:
+        use = "func use(p: P) -> String { let s: String = p.value(); return s }\n"
+        symbols, stubs, edges, passed = _linked(
+            tmp_path / "linked", {"P.swift": self._OTHER_RETURN, "U.swift": use},
+        )
+        # Reach: the call states the protocol as its receiver's type, and the
+        # two members are its candidates.
+        assert _stub(symbols, stubs, "use").get("receiver_type_hint") == "P"
+        assert _at(symbols, edges, "use") == []
+        assert _refused(symbols, stubs, passed, "use") == ["P.value@2", "P.value@5"]
+        symbols, drawn = _dispatched(tmp_path / "dispatched", {"P.swift": self._OTHER_RETURN})
+        assert _pairs(symbols, drawn) == []
+
+    def test_control_self_qualified_return_type_is_one_type(self, tmp_path: Path) -> None:
+        """Alamofire's ``-> SerializedObject`` requirement and its default's
+        ``-> Self.SerializedObject``: one return type, paired."""
+        protocol = (
+            "protocol P {\n    associatedtype Value\n    func value() -> Value\n}\n"
+            "extension P {\n    func value() -> Self.Value { fatalError() }\n}\n"
+        )
+        symbols, drawn = _dispatched(tmp_path, {"P.swift": protocol})
+        assert _pairs(symbols, drawn) == [("P.value@P.swift:3", "P.value@P.swift:6")]
+
+    def test_the_written_return_type(self) -> None:
+        assert return_type_written("(_: Int) -> [String: Int]") == "[String:Int]"
+        assert return_type_written("(x: (Int) -> Int)") == ""
+        assert return_type_written("(x: (Int) -> Int) -> Self.Value") == "Value"
+        assert return_type_written("()") == return_type_written(None) == ""
 
 
 GREETER = """\
