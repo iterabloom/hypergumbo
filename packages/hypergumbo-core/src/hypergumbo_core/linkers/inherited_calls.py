@@ -1720,8 +1720,8 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             screen = partial(narrow.screen, caller_id=caller.id)
             prefer = partial(narrow.prefer, caller_id=caller.id)
         chosen = chosen_initializer(
-            list(initializers.values()), (stub.meta or {}).get("argument_count"),
-            language=constructed.language or "", screen=screen, prefer=prefer, after=narrow,
+            constructed, list(initializers.values()), stub.meta,
+            screen=screen, prefer=prefer, after=narrow,
         )
         if chosen is None:
             return None

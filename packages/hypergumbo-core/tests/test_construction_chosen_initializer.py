@@ -36,7 +36,7 @@ from hypergumbo_core.analyze.base import make_unresolved_edge
 from hypergumbo_core.argument_fit import NOT_DECLARED, TypeWorld, bound_types, verdicts
 from hypergumbo_core.construction import (
     _CHOSEN_INITIALIZER_LANGUAGES,
-    _COUNTS_AN_UNDECLARED_INITIALIZER_TAKES,
+    _UNDECLARED_INITIALIZER_ROWS,
     chosen_initializer,
     undeclared_initializer_competes,
 )
@@ -92,10 +92,21 @@ def _choose(initializers: list[Symbol], arguments: list[dict[str, Any]]) -> Symb
                                   (c.meta or {}).get(PARAMETERS_KEY)),
         )
 
-    return chosen_initializer(initializers, len(arguments), language="swift",
+    return chosen_initializer(STORE, initializers,
+                              {"argument_count": len(arguments), "arguments": arguments},
                               screen=screen, prefer=prefer)
 
 
+def _type(language: str, path: str = SWIFT_FILE) -> Symbol:
+    return Symbol(
+        id=f"{language}:{path}:1-40:Store:class", name="Store", kind="class",
+        language=language, path=path, qualified_name="App.Store",
+        span=Span(start_line=1, end_line=40, start_col=0, end_col=0),
+        origin="test", origin_run_id="test-run",
+    )
+
+
+STORE = _type("swift")
 INITIAL_STATE = _init(10, ["initialState"], ["State"])
 REDUCER = _init(20, ["reducer"], ["Reducer"])
 
@@ -140,31 +151,34 @@ def test_with_no_screen_the_count_chooses_with_no_preference() -> None:
         parameter_entry("a", "Int"), parameter_entry("b", "Int"),
         parameter_entry("c", "Int", default=True),
     ]}
-    assert chosen_initializer([exact, defaulted], 2, language="kotlin") is None
-    assert chosen_initializer([exact, defaulted], 3, language="kotlin") == defaulted
+    kotlin = _type("kotlin")
+    assert chosen_initializer(kotlin, [exact, defaulted], {"argument_count": 2}) is None
+    assert chosen_initializer(kotlin, [exact, defaulted], {"argument_count": 3}) == defaulted
 
 
 class TestTheCompetitorPredicate:
     def test_cpp_one_argument_or_an_unknown_count_competes(self) -> None:
-        assert undeclared_initializer_competes("cpp", 1)
-        assert undeclared_initializer_competes("cpp", None)
-        assert not undeclared_initializer_competes("cpp", 0)
-        assert not undeclared_initializer_competes("cpp", 2)
+        cpp = _type("cpp", "src/a.hpp")
+        assert undeclared_initializer_competes(cpp, [], {"argument_count": 1})
+        assert undeclared_initializer_competes(cpp, [], {})
+        assert undeclared_initializer_competes(cpp, [], None)
+        assert not undeclared_initializer_competes(cpp, [], {"argument_count": 0})
+        assert not undeclared_initializer_competes(cpp, [], {"argument_count": 2})
         # A language with no row knows of no undeclared initializer.
-        assert not undeclared_initializer_competes("java", 1)
+        assert not undeclared_initializer_competes(_type("java"), [], {"argument_count": 1})
 
     def test_a_competitor_refuses_the_one_declared_initializer_that_takes_the_count(
         self,
     ) -> None:
         one = _init(10, [None], ["Int"])
-        assert chosen_initializer([one], 1, language="cpp") is None
+        assert chosen_initializer(_type("cpp"), [one], {"argument_count": 1}) is None
         # Control: the same initializer and count where nothing competes.
-        assert chosen_initializer([one], 1, language="java") == one
+        assert chosen_initializer(_type("java"), [one], {"argument_count": 1}) == one
 
     def test_every_language_that_draws_the_edge_has_its_row(self) -> None:
         """A language joins the chooser's languages with its competitors
         stated: a missing row would read as "none competes"."""
-        assert _CHOSEN_INITIALIZER_LANGUAGES <= set(_COUNTS_AN_UNDECLARED_INITIALIZER_TAKES)
+        assert _CHOSEN_INITIALIZER_LANGUAGES <= set(_UNDECLARED_INITIALIZER_ROWS)
 
 
 # --- namesakes in other namespaces, through the pass (C++) -------------------
@@ -237,6 +251,48 @@ class TestANamesakesConstructorIsNoCandidate:
         assert self._link(symbols, edges, self.USE_B) == [self.B_C.id, self.B_CTOR.id]
 
 
+class TestThePassHandsTheRowTheConstruction:
+    """The pass asks the constructed type's row with the type, the
+    initializers it found and the stub's own ``meta`` (the count and the
+    stated arguments), the facts a row of a later language reads."""
+
+    B_C = TestANamesakesConstructorIsNoCandidate.B_C
+    B_CTOR = TestANamesakesConstructorIsNoCandidate.B_CTOR
+    USE_B = TestANamesakesConstructorIsNoCandidate.USE_B
+
+    def _link(self, monkeypatch: Any, competes: bool) -> tuple[list[str], list[Any], Edge]:
+        from hypergumbo_core import construction
+
+        asked: list[Any] = []
+
+        def row(constructed: Symbol, initializers: Any, stated: Any) -> bool:
+            asked.append((constructed, list(initializers), stated))
+            return competes
+
+        monkeypatch.setattr(construction, "_UNDECLARED_INITIALIZER_ROWS", {"cpp": row})
+        stub = make_unresolved_edge(
+            "cpp", self.USE_B.id, "C", 4, "test-pass", "test-run", instantiates=True,
+            argument_count=2, arguments=[{"type": "int"}, {"type": "int"}],
+        )
+        symbols = [self.B_C, self.B_CTOR, self.USE_B]
+        edges = link_inherited_calls(LinkerContext(
+            repo_root=Path("/"), symbols=symbols, edges=[stub],
+            import_scopes={s.path: ImportScope() for s in symbols},
+        )).edges
+        return [edge.dst for edge in edges], asked, stub
+
+    def test_a_row_that_competes_refuses_the_choice(self, monkeypatch: Any) -> None:
+        drawn, asked, stub = self._link(monkeypatch, competes=True)
+        assert drawn == [self.B_C.id]
+        assert asked == [(self.B_C, [self.B_CTOR], stub.meta)]
+        assert asked[0][2]["arguments"] == [{"type": "int"}, {"type": "int"}]
+
+    def test_control_a_row_that_does_not_compete(self, monkeypatch: Any) -> None:
+        drawn, asked, _ = self._link(monkeypatch, competes=False)
+        assert drawn == [self.B_C.id, self.B_CTOR.id]
+        assert len(asked) == 1
+
+
 def test_the_stated_types_are_asked_only_of_several() -> None:
     """``after`` (the stated types) narrows what the count leaves several,
     and is not asked of one."""
@@ -248,8 +304,9 @@ def test_the_stated_types_are_asked_only_of_several() -> None:
         asked.append(len(candidates))
         return [c for c in candidates if c is other]
 
-    assert chosen_initializer([one, other], 1, language="java", after=after) == other
-    assert chosen_initializer([one], 1, language="java", after=after) == one
+    java = _type("java")
+    assert chosen_initializer(java, [one, other], {"argument_count": 1}, after=after) == other
+    assert chosen_initializer(java, [one], {"argument_count": 1}, after=after) == one
     assert asked == [2]
 
 
@@ -258,12 +315,6 @@ class TestThePassHandsTheScreenToTheChooser:
     C++ draws the second edge in the product; here the test registers Swift
     for its own run, to show the pass screens the call before the count."""
 
-    STORE = Symbol(
-        id=f"swift:{SWIFT_FILE}:1-40:Store:class", name="Store", kind="class",
-        language="swift", path=SWIFT_FILE, qualified_name="App.Store",
-        span=Span(start_line=1, end_line=40, start_col=0, end_col=0),
-        origin="test", origin_run_id="test-run",
-    )
     MAKER = Symbol(
         id=f"swift:{SWIFT_FILE}:50-60:make:function", name="make", kind="function",
         language="swift", path=SWIFT_FILE, qualified_name="App.make",
@@ -281,15 +332,15 @@ class TestThePassHandsTheScreenToTheChooser:
             instantiates=True, argument_count=1, arguments=[{"label": label}],
         )
         return [edge.dst for edge in link_inherited_calls(LinkerContext(
-            repo_root=Path("/"), symbols=[self.STORE, INITIAL_STATE, self.MAKER],
+            repo_root=Path("/"), symbols=[STORE, INITIAL_STATE, self.MAKER],
             edges=[stub], import_scopes={SWIFT_FILE: ImportScope()},
         )).edges]
 
     def test_the_wrong_label_chooses_nothing(self, monkeypatch: Any) -> None:
-        assert self._link(monkeypatch, "reducer") == [self.STORE.id]
+        assert self._link(monkeypatch, "reducer") == [STORE.id]
 
     def test_control_the_right_label_chooses_the_initializer(self, monkeypatch: Any) -> None:
-        assert self._link(monkeypatch, "initialState") == [self.STORE.id, INITIAL_STATE.id]
+        assert self._link(monkeypatch, "initialState") == [STORE.id, INITIAL_STATE.id]
 
 
 def test_an_out_of_line_constructor_only_the_method_index_credits_is_a_candidate() -> None:
