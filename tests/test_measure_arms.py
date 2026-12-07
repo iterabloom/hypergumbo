@@ -82,7 +82,8 @@ def make_arm(d: Path, maps: dict[str, tuple[list[str], list[dict[str, Any]]]], *
              commit: str = SHA_C, flags: list[str] | None = None, tree_commit: str | None = "a" * 40,
              tree_path: str = "/repo", dirty: bool = False, lang: str = "swift",
              trees_sha: str = "t" * 64, gz: bool = True, foreign: list[str] | None = None,
-             backend: str | None = None) -> Path:
+             backend: str | None = None, python: str | None = "3.12.3",
+             grammars: dict[str, str] | None = None) -> Path:
     d.mkdir(parents=True, exist_ok=True)
     trees = {}
     for tree, (nodes, edges) in maps.items():
@@ -90,7 +91,8 @@ def make_arm(d: Path, maps: dict[str, tuple[list[str], list[dict[str, Any]]]], *
         trees[tree] = {"language": lang, "path": tree_path, "tree_commit": tree_commit,
                        "commit": commit, "dirty": dirty, "flags": flags or list(ma.SURVEY_FLAGS),
                        "backend": backend or ma.BACKEND, "analyzer_identity": "i" * 16,
-                       "foreign_modules": foreign or [],
+                       "foreign_modules": foreign or [], "python_version": python,
+                       "grammars": {"tree-sitter-swift": "0.7.1"} if grammars is None else grammars,
                        "trees_sha256": trees_sha, "map": f"{tree}.json.gz"}
     (d / ma.MANIFEST).write_text(json.dumps({
         "flags": flags or list(ma.SURVEY_FLAGS), "backend": ma.BACKEND, "trees": trees,
@@ -578,6 +580,26 @@ def test_mismatched_manifests_are_refused(tmp_path: Path, field: str, value: Any
     assert not (n / ma.MEASURED).exists()
     make_arm(tmp_path / "same", {"t": (NODES, es)})  # control: equal manifests compare
     assert ma.run_compare(b, tmp_path / "same") == 0
+
+
+@pytest.mark.parametrize("field,value,says", [
+    ("python", "3.11.9", "ran under Python 3.12 (base) and 3.11 (after)"),
+    ("grammars", {"tree-sitter-swift": "0.7.2"}, "tree-sitter-swift: base 0.7.1, after 0.7.2"),
+    ("grammars", {"tree-sitter-swift": "0.7.1", "tree_sitter_kotlin": "1.0"},
+     "tree_sitter_kotlin: base None, after 1.0"),
+    ("python", None, "do not record the Python version and the grammar versions"),
+])
+def test_arms_of_another_python_or_grammar_are_refused(tmp_path: Path, field: str, value: Any,
+                                                        says: str) -> None:
+    """Review 2 item 8: grammar versions could differ between the arms unseen."""
+    es = [edge(S, D1, 10)]
+    b = make_arm(tmp_path / "base", {"t": (NODES, es)})
+    n = make_arm(tmp_path / "new", {"t": (NODES, es)}, **{field: value})
+    with pytest.raises(ma.Refusal) as refused:
+        ma.run_compare(b, n)
+    assert says in str(refused.value)
+    make_arm(tmp_path / "patch", {"t": (NODES, es)}, python="3.12.7")  # control: a patch level
+    assert ma.run_compare(b, tmp_path / "patch") == 0
 
 
 def test_foreign_modules_are_printed_and_a_digestless_manifest_refused(
@@ -1529,6 +1551,11 @@ def test_survey_writes_the_manifest_and_skips_a_done_tree(
     assert entry["tree_commit"].startswith("content:") and entry["language"] == "swift"
     assert entry["analyzer_entry_points"] == []
     assert "analyzer_identity" in entry and entry["wall_seconds"] >= 0
+    assert entry["python_version"] == ".".join(map(str, sys.version_info[:3]))
+    assert isinstance(entry["grammars"], dict)
+    assert all(g.lower().replace("_", "-").startswith("tree-sitter") for g in entry["grammars"])
+    assert "survey: not checked: git-ignored compiled files under packages/*/src" in \
+        capsys.readouterr().out
     assert ma.run_survey(s["trees"], s["out"], root=s["root"], wait=s["wait"]) == 0
     assert len(s["calls"]) == 1 and "already surveyed" in capsys.readouterr().out
 
@@ -1549,7 +1576,8 @@ def test_survey_refuses_dirty_source_and_records_allow_dirty(survey_setup: dict[
 
 @pytest.mark.parametrize("field,value", [("analyzer_identity", "f" * 16), ("tree_commit", "e" * 40),
                                          ("path", "/elsewhere"), ("flags", ["--other"]),
-                                         ("commit", "d" * 40)])
+                                         ("commit", "d" * 40), ("python_version", "3.9.0"),
+                                         ("grammars", {"tree-sitter-x": "9"})])
 def test_a_done_tree_is_surveyed_again_when_anything_it_was_made_with_differs(
         survey_setup: dict[str, Any], field: str, value: Any) -> None:
     """Review: deleting any one of the skip's comparisons failed no test."""
@@ -1645,3 +1673,10 @@ def test_main_dispatches_and_turns_a_refusal_into_exit_2(
     assert ma.main(["survey", str(trees), str(tmp_path / "o"), "--allow-dirty",
                     "--min-available-gb", "2", "--mem-wait-minutes", "1"]) == 0
     assert seen == {"allow_dirty": True, "min_gb": 2.0, "mem_wait_s": 60.0}
+
+
+def test_survey_help_names_what_it_does_not_check(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        ma.main(["survey", "--help"])
+    assert "Not checked: git-ignored compiled files under packages/*/src" in \
+        " ".join(capsys.readouterr().out.split())
