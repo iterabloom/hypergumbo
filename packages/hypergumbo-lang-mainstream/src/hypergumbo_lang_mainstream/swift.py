@@ -830,18 +830,26 @@ def _extract_base_classes_swift(node: "tree_sitter.Node", source: bytes) -> list
         class Car: Vehicle, Drivable { } -> ["Vehicle", "Drivable"]
         struct Point: Equatable { }      -> ["Equatable"]
 
-    The AST has `inheritance_specifier` nodes containing `user_type` with `type_identifier`.
+    The AST has `inheritance_specifier` nodes containing `user_type` with one
+    `type_identifier` per dotted segment. A name is read WHOLE, its dotted
+    qualifier kept: ``Swift.Decodable`` is ``Swift.Decodable`` (read by its
+    first segment it would be ``Swift``, a module, which no reader can tell
+    from a supertype), ``Outer.Inner`` is ``Outer.Inner``. Type arguments
+    are not part of the name (``Base<Int>`` is ``Base``), as a reader of a
+    supertype looks a declaration up by its name.
     """
     base_classes: list[str] = []
 
     for child in node.children:
         if child.type == "inheritance_specifier":
-            # Get the type from user_type -> type_identifier
             user_type = find_child_by_type(child, "user_type")
             if user_type:
-                type_id = find_child_by_type(user_type, "type_identifier")
-                if type_id:
-                    base_classes.append(_swift_name(type_id, source))
+                segments = [
+                    _swift_name(part, source)
+                    for part in user_type.children if part.type == "type_identifier"
+                ]
+                if segments:
+                    base_classes.append(".".join(segments))
 
     return base_classes
 
