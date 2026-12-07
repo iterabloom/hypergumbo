@@ -68,6 +68,10 @@ def _fixture_repo(tmp_path: Path, files: dict[str, str]) -> Path:
     repo = tmp_path / "repo"
     (repo / "scripts").mkdir(parents=True)
     shutil.copy2(SMART_TEST, repo / "scripts" / "smart-test")
+    # Its helper: WITH_PARENT and the test gate (without it the copy runs as a worktree
+    # whose scripts predate the gate).
+    (repo / "scripts" / "lib").mkdir()
+    shutil.copy2(SMART_TEST.parent / "lib" / "test-gate.sh", repo / "scripts" / "lib")
     shutil.copy2(REPO_ROOT / ".coveragerc.no-embeddings", repo)
     ratchet = repo / "scripts" / "check-mypy-ratchet"
     ratchet.write_text("#!/usr/bin/env bash\nexit 0\n")

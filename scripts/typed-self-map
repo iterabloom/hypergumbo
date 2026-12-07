@@ -32,6 +32,7 @@
 #   0  PASS      the map was built and both gates passed; the map is removed
 #   1  FAIL      a gate went red (the map is kept), the build failed, or it was KILLED
 #   2  NOT RUN   it refused to start; the line says why
+#   75 GAVE UP   it waited 3 hours behind a pre-PR run of another checkout; nothing was built
 # A build killed for memory is reported, never started again by this script: say so to
 # whoever owns the machine and wait (AGENTS.md, "a background run killed for low memory").
 # The kernel may kill the indexer and not the build: the map is then written without the
@@ -47,8 +48,9 @@
 #   - It takes this checkout's smart-test lock and writes its pid file, and stops a graph
 #     rebuild that is running. A test run or a rebuild (4 GB) starting beside the map (about
 #     10 GB) is how the build gets killed; holding the lock, neither starts IN THIS CHECKOUT.
-#     A run in another worktree is not held off: prepr refuses to start while one is testing,
-#     and nothing sees one that starts later.
+#     In another checkout of the repository, a pre-PR run holds this script off until it has
+#     ended (scripts/lib/test-gate.sh): it waits, saying so on stderr. Nothing waits for a
+#     run of this script started by hand: only a pre-PR run announces itself.
 #   - It refuses a log directory inside the repository that git does not ignore: the logs
 #     would be part of the tree the map analyses.
 #   - It waits, for a bounded time, until 13 GB of memory is available, then refuses.
@@ -139,6 +141,16 @@ print("; ".join(bad))
 EOF
 )
 [ -z "$OUTSIDE" ] || not_run "the analyzer is not this checkout's ($ROOT): $OUTSIDE"
+
+# 1b. The test gate (scripts/lib/test-gate.sh): while a pre-PR run of another checkout of the
+# repository is going, wait for it; before the checkout lock, so that a run queued here holds
+# nothing of this checkout. A copy without that file (a test's scratch repository) does not wait.
+if [ -f "$ROOT/scripts/lib/test-gate.sh" ]; then
+  source "$ROOT/scripts/lib/test-gate.sh"
+  test_gate_pass typed-self-map "$ROOT"; rc=$?
+  [ $rc = 75 ] && { verdict "GAVE UP: a pre-PR run of another checkout was still going (its line above); nothing was built"; rmdir "$WORK" 2>/dev/null; exit 75; }
+  [ $rc = 0 ] || not_run "a test seam has a value it does not take (the line above)"
+fi
 
 # 2. No test run and no graph rebuild beside the map: the smart-test lock, as smart-test takes it.
 LOCKFILE=.ci/.smart-test.lock

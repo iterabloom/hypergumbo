@@ -1,0 +1,483 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The test gate, end to end: a pre-PR run announces itself and the runs of other worktrees wait.
+
+``scripts/lib/test-gate.sh`` holds the mechanism and says why (two locks, a turnstile, the
+holder read from the kernel). Every case here runs the shipped scripts for real, in a
+scratch repository made by ``git init`` with linked worktrees of its own, so the gate a case
+takes is in that repository's git directory: the real repository's gate is never touched
+(one case pins that: a gate held in one scratch repository holds nothing in another).
+
+THE BED. The main checkout of the scratch repository holds the real ``prepr``, the real
+helper and the real ``smart-test``, committed, so each linked worktree runs the real
+scripts. In the main checkout only, ``scripts/smart-test`` is then overwritten (not
+committed) by ``test_prepr``'s stand-in, extended so that its self-selected call (no
+arguments) can say it has started, start the real smart-test as a step of its own, leave a
+sleeper behind, and wait for a release file. So the pre-PR run's step 3 lasts exactly as
+long as a case wants, and a case synchronises on files the stand-ins write, never on a
+fixed sleep beating a loaded machine. Bounds are the scripts' own seams
+(``HG_TEST_GATE_GIVE_UP``, ``PREPR_START_WAIT``).
+
+THE PROBE TEST that the real smart-test runs in a worktree, ``tests/test_mark.py``, writes
+the last line of the pre-PR run's summary as it saw it when it ran: ``DONE`` means it ran
+after the pre-PR run had ended.
+
+One section per close condition of the item (WI-ruvab): (1) a run in a linked worktree
+waits and says why; (2) a pre-PR run waits for the runs already going, with no
+ten-minute window, and is not held by a run queued behind it; (3) the pre-PR run's own
+steps and ``smart-test --manifest`` (auto-pr's run) are not delayed, nor is anything in
+another repository; (4) a SIGKILLed pre-PR run leaves the gate free. (5) prepr's help is
+pinned in ``test_prepr.py``.
+"""
+# covers: scripts/prepr, scripts/lib/test-gate.sh, scripts/smart-test, scripts/typed-self-map, scripts/check-package-coverage
+from __future__ import annotations
+
+import fcntl
+import os
+import shutil
+import signal
+import subprocess
+import time
+from pathlib import Path
+from typing import Callable
+
+import pytest
+
+from test_prepr import STUB, TOOLS
+from test_smart_test_zero_collect import _environment
+
+REPO = Path(__file__).resolve().parent.parent
+SCRIPTS = REPO / "scripts"
+
+# test_prepr's stand-in, and for the self-selected call what a case asks of it.
+MAIN_STUB = STUB.replace('echo "✅ stub green"\n', r'''if [ "$name" = smart-test ] && [ $# -eq 0 ]; then
+  [ -z "${SELF_SLEEPER:-}" ] || { sleep 300 & echo $! > "$SELF_SLEEPER"; }
+  [ -z "${SELF_STARTED:-}" ] || echo $$ > "$SELF_STARTED"
+  if [ -n "${SELF_REAL:-}" ]; then
+    "$SELF_REAL" tests/test_mark.py -n0 -p no:cacheprovider --no-select-shadow --no-select-union \
+      > "$SELF_REAL_LOG" 2>&1 || { echo "❌ the real run failed"; exit 1; }
+  fi
+  if [ -n "${SELF_RELEASE:-}" ]; then
+    i=0; while [ ! -e "$SELF_RELEASE" ] && [ $i -lt 1800 ]; do sleep 0.1; i=$((i + 1)); done
+  fi
+fi
+echo "✅ stub green"
+''')
+
+MARK_TEST = '''import os
+from pathlib import Path
+
+
+def test_mark():
+    summary = Path(os.environ["GATE_TEST_SUMMARY"])
+    lines = summary.read_text().splitlines() if summary.exists() else []
+    Path(os.environ["GATE_TEST_MARK"]).write_text(lines[-1] if lines else "no summary")
+'''
+
+HOLD_TEST = '''import os
+import time
+from pathlib import Path
+
+
+def test_hold():
+    Path(os.environ["GATE_TEST_HELD"]).write_text(str(os.getpid()))
+    deadline = time.monotonic() + 180
+    while not Path(os.environ["GATE_TEST_LET_GO"]).exists() and time.monotonic() < deadline:
+        time.sleep(0.1)
+'''
+
+
+def _git(cwd: Path, *args: str) -> str:
+    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True,
+                          text=True).stdout
+
+
+def _until(condition: Callable[[], object], seconds: float = 120) -> bool:
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if condition():
+            return True
+        time.sleep(0.05)
+    return bool(condition())
+
+
+def _executable(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    path.chmod(0o755)
+
+
+class Bed:
+    """A scratch repository with the real scripts, its main checkout and linked worktrees."""
+
+    def __init__(self, tmp_path: Path, worktrees: int = 1) -> None:
+        self.tmp = tmp_path
+        tmp_path.mkdir(parents=True, exist_ok=True)
+        self.main = tmp_path / "main"
+        self.logs = tmp_path / "logs"
+        self.calls = tmp_path / "calls.txt"
+        self.calls.write_text("")
+        self.started: list[subprocess.Popen[bytes]] = []
+        self.sleepers: list[int] = []
+        main = self.main
+        (main / "scripts" / "lib").mkdir(parents=True)
+        for name in ("prepr", "smart-test", "typed-self-map", "check-package-coverage"):
+            shutil.copy2(SCRIPTS / name, main / "scripts" / name)
+        shutil.copy2(SCRIPTS / "lib" / "test-gate.sh", main / "scripts" / "lib" / "test-gate.sh")
+        shutil.copy2(REPO / ".coveragerc.no-embeddings", main)
+        _executable(main / "scripts" / "check-mypy-ratchet", "#!/usr/bin/env bash\nexit 0\n")
+        for name in TOOLS:
+            if name not in ("typed-self-map", "check-package-coverage"):
+                _executable(main / "scripts" / name, STUB)
+        (main / "tests").mkdir()
+        (main / "tests" / "test_mark.py").write_text(MARK_TEST)
+        (main / "tests" / "test_hold.py").write_text(HOLD_TEST)
+        (main / ".ci").mkdir()
+        (main / ".ci" / "affected-tests.txt").write_text("# Mode: old\n")
+        (main / "README.md").write_text("x\n")
+        (main / "packages").mkdir()  # typed-self-map reads it before anything else
+        (main / "packages" / "README").write_text("x\n")
+        _git(main, "init", "-q", "-b", "feature")
+        _git(main, "config", "user.name", "t")
+        _git(main, "config", "user.email", "t@example.invalid")
+        _git(main, "add", "-A")
+        _git(main, "commit", "-q", "-m", "base")
+        _git(main, "update-ref", "refs/remotes/origin/dev", "HEAD")
+        self.worktrees = []
+        for n in range(worktrees):
+            wt = tmp_path / f"wt{n}"
+            _git(main, "worktree", "add", "-q", str(wt), "-b", f"other{n}")
+            self.worktrees.append(wt)
+        # The main checkout's steps are the stand-ins; the real script stays beside them.
+        shutil.copy2(main / "scripts" / "smart-test", main / "scripts" / "real-smart-test")
+        _executable(main / "scripts" / "smart-test", MAIN_STUB)
+        self.gate = Path(_git(main, "rev-parse", "--path-format=absolute", "--git-common-dir")
+                         .strip()) / "hypergumbo-test-gate" / "gate"
+
+    @property
+    def wt(self) -> Path:
+        return self.worktrees[0]
+
+    def file(self, name: str) -> Path:
+        return self.tmp / name
+
+    def env(self, **extra: str) -> dict[str, str]:
+        env = {k: v for k, v in _environment(self.tmp).items()
+               if not k.startswith(("PREPR_", "HG_TEST_GATE_", "SELF_", "GATE_TEST_"))
+               and k not in ("FAIL_ON", "REFUSE_ON", "PASS_LINE")}
+        env.update(CALLS=str(self.calls), GATE_TEST_SUMMARY=str(self.logs / "prepr.txt"),
+                   GATE_TEST_MARK=str(self.file("mark")), GATE_TEST_HELD=str(self.file("held")),
+                   GATE_TEST_LET_GO=str(self.file("let-go")), HG_TEST_GATE_GIVE_UP="150")
+        env.update(extra)
+        return env
+
+    def _start(self, argv: list[str], cwd: Path, log: str, env: dict[str, str]) -> subprocess.Popen[bytes]:
+        with open(self.file(log), "w") as out:
+            proc = subprocess.Popen(argv, cwd=cwd, env=env, stdout=out, stderr=subprocess.STDOUT,
+                                    start_new_session=True)
+        self.started.append(proc)
+        return proc
+
+    def prepr(self, **extra: str) -> subprocess.Popen[bytes]:
+        return self._start(["bash", str(self.main / "scripts" / "prepr"), str(self.logs), "w"],
+                           self.tmp, "prepr.out", self.env(**extra))
+
+    def smart_test(self, where: Path, *args: str, log: str = "run.log",
+                   **extra: str) -> subprocess.Popen[bytes]:
+        return self._start(["bash", str(where / "scripts" / "smart-test"), "--no-select-shadow",
+                            "--no-select-union", "-n0", "-p", "no:cacheprovider", *args],
+                           where, log, self.env(**extra))
+
+    def read(self, name: str) -> str:
+        path = self.file(name)
+        return path.read_text() if path.exists() else ""
+
+    def summary(self) -> list[str]:
+        path = self.logs / "prepr.txt"
+        return path.read_text().splitlines() if path.exists() else []
+
+    def steps(self) -> list[str]:
+        return self.calls.read_text().splitlines()
+
+    def gate_free(self) -> bool:
+        fd = os.open(self.gate, os.O_RDWR)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except BlockingIOError:
+            return False
+        finally:
+            os.close(fd)
+
+    def end(self) -> None:
+        """Kill what this bed started, by the pids it recorded."""
+        for proc in self.started:
+            if proc.poll() is None:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
+            proc.wait(timeout=30)
+        for pid in self.sleepers:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+
+@pytest.fixture
+def bed(tmp_path: Path):
+    made: list[Bed] = []
+
+    def make(worktrees: int = 1) -> Bed:
+        made.append(Bed(tmp_path, worktrees))
+        return made[-1]
+
+    yield make
+    for b in made:
+        b.end()
+
+
+def _waiting_line(text: str) -> str:
+    return next((line for line in text.splitlines() if ": WAITING: " in line), "")
+
+
+# ---------------------------------------------------------------------------------------
+# (1) With a pre-PR run going in one checkout, a run in a linked worktree does not start its
+# tests until that run has ended, and says why while it waits.
+
+def test_a_run_in_a_linked_worktree_waits_for_the_pre_pr_run_and_says_why(bed) -> None:
+    b = bed()
+    prepr = b.prepr(SELF_STARTED=str(b.file("self-started")), SELF_RELEASE=str(b.file("release")))
+    assert _until(b.file("self-started").exists), b.read("prepr.out")
+    run = b.smart_test(b.wt, "tests/test_mark.py")
+    assert _until(lambda: _waiting_line(b.read("run.log")) or b.file("mark").exists())
+    assert not b.file("mark").exists(), "the worktree's test ran beside the pre-PR run"
+    line = _waiting_line(b.read("run.log"))
+    assert line.startswith("smart-test: WAITING: the pre-PR run of ") and str(b.main) in line, line
+    assert f"pid {prepr.pid}" in line and 'at "self-selected run"' in line, line
+    for told in ("gives up at", "(exit 75)", "in the background", "keep writing code",
+                 "do not kill either run", "do not run pytest directly"):
+        assert told in line, told
+    # A second run in that worktree is told the first is queued, and is offered no kill.
+    second = subprocess.run(["bash", str(b.wt / "scripts" / "smart-test"), "tests/test_mark.py"],
+                            cwd=b.wt, env=b.env(), capture_output=True, text=True, timeout=60)
+    assert second.returncode == 1
+    assert f"is queued behind the pre-PR run of {b.main}" in second.stderr, second.stderr
+    assert "kill " not in second.stderr.replace("do not kill it", ""), second.stderr
+    b.file("release").touch()
+    assert prepr.wait(timeout=120) == 0, b.summary()
+    assert run.wait(timeout=120) == 0, b.read("run.log")
+    assert b.read("mark").startswith("DONE"), (
+        f"the worktree's test saw the pre-PR run's summary end in {b.read('mark')!r}")
+    assert "smart-test: the pre-PR run ended at " in b.read("run.log")
+    assert not (b.wt / ".ci" / ".smart-test.lock.pid").exists()
+
+
+def test_a_waiting_run_gives_up_at_its_bound_with_exit_75_and_runs_nothing(bed) -> None:
+    b = bed()
+    b.prepr(SELF_STARTED=str(b.file("self-started")), SELF_RELEASE=str(b.file("release")))
+    assert _until(b.file("self-started").exists), b.read("prepr.out")
+    run = b.smart_test(b.wt, "tests/test_mark.py", HG_TEST_GATE_GIVE_UP="2")
+    assert run.wait(timeout=120) == 75, b.read("run.log")
+    assert "smart-test: GAVE UP after 2 s: the pre-PR run of " in b.read("run.log")
+    assert not b.file("mark").exists()
+    b.file("release").touch()
+
+
+def test_a_waiting_run_says_when_the_step_it_waits_behind_changes(bed) -> None:
+    """A stand-in pre-PR run takes the gate with the helper's own functions and moves from
+    one step to the next on a signal file; the waiting run notes the change once."""
+    b = bed()
+    holder = b.file("holder.sh")
+    holder.write_text(f"""source scripts/lib/test-gate.sh
+test_gate_take "$PWD" || exit 1
+test_gate_step "first step"; touch {b.file('took')}
+until [ -e {b.file('next')} ]; do sleep 0.1; done
+test_gate_step "second step"
+until [ -e {b.file('release')} ]; do sleep 0.1; done
+""")
+    b._start(["bash", str(holder)], b.main, "holder.out", b.env())
+    assert _until(b.file("took").exists), b.read("holder.out")
+    run = b.smart_test(b.wt, "tests/test_mark.py", HG_TEST_GATE_NOTE_EVERY="1")
+    assert _until(lambda: _waiting_line(b.read("run.log")))
+    assert 'at "first step"' in _waiting_line(b.read("run.log"))
+    b.file("next").touch()
+    assert _until(lambda: 'still waiting: the pre-PR run is at "second step" since ' in b.read("run.log"))
+    assert not b.file("mark").exists()
+    b.file("release").touch()
+    assert run.wait(timeout=120) == 0, b.read("run.log")
+    assert b.read("run.log").count("still waiting") == 1, b.read("run.log")
+
+
+@pytest.mark.parametrize("value", ["0", "-5", "1.5", "never", " 60"])
+def test_a_bound_takes_a_positive_whole_number_of_seconds_and_nothing_else(bed, value: str) -> None:
+    b = bed()
+    done = subprocess.run(["bash", str(b.wt / "scripts" / "smart-test"), "tests/test_mark.py"],
+                          cwd=b.wt, env=b.env(HG_TEST_GATE_GIVE_UP=value), capture_output=True,
+                          text=True, timeout=60)
+    assert done.returncode == 2 and "a positive whole number of seconds" in done.stderr, done.stderr
+    assert not b.file("mark").exists()
+
+
+@pytest.mark.parametrize("script", ["typed-self-map", "check-package-coverage"])
+def test_the_two_long_scripts_wait_too(bed, script: str) -> None:
+    b = bed()
+    b.prepr(SELF_STARTED=str(b.file("self-started")), SELF_RELEASE=str(b.file("release")))
+    assert _until(b.file("self-started").exists), b.read("prepr.out")
+    done = subprocess.run(["bash", str(b.wt / "scripts" / script)], cwd=b.wt,
+                          env=b.env(HG_TEST_GATE_GIVE_UP="2"), capture_output=True, text=True,
+                          timeout=120)
+    assert done.returncode == 75, done.stdout + done.stderr
+    assert f"{script}: WAITING: the pre-PR run of {b.main}" in done.stderr, done.stderr
+    b.file("release").touch()
+
+
+# ---------------------------------------------------------------------------------------
+# (2) A pre-PR run started while a worktree's test run is live waits for it, then starts,
+# without the ten-minute window; a run queued behind it does not extend the wait.
+
+def test_a_pre_pr_run_waits_for_a_live_run_and_not_for_one_queued_behind_it(bed) -> None:
+    b = bed(worktrees=2)
+    hold = b.smart_test(b.wt, "tests/test_hold.py", log="hold.log")
+    assert _until(b.file("held").exists), b.read("hold.log")
+    prepr = b.prepr(PREPR_START_WAIT="90")
+    assert _until(lambda: b.summary()[:1] and b.summary()[0].startswith("waiting up to")), \
+        b.read("prepr.out")
+    first = b.summary()[0]
+    assert first.startswith("waiting up to 1 min for test runs of this repository to end "
+                            "(none starts meanwhile): "), first
+    assert str(b.wt) in first and "smart-test since" in first, first
+    assert f"prepr: {first}" in b.read("prepr.out"), "said at once on stderr"
+    assert not b.steps(), "a step ran beside the live run"
+    queued = b.smart_test(b.worktrees[1], "tests/test_mark.py", log="queued.log")
+    assert _until(lambda: _waiting_line(b.read("queued.log")))
+    b.file("let-go").touch()
+    assert hold.wait(timeout=120) == 0, b.read("hold.log")
+    assert prepr.wait(timeout=120) == 0, b.summary()
+    summary = b.summary()
+    assert summary[1].startswith("branch ") and " after waiting " in summary[1], summary
+    assert str(b.wt) in summary[1] and summary[-1].startswith("DONE"), summary
+    assert queued.wait(timeout=120) == 0, b.read("queued.log")
+    assert b.read("mark").startswith("DONE"), "the queued run ran after the pre-PR run"
+
+
+def test_at_its_bound_the_start_is_refused_naming_the_run_and_nothing_ran(bed) -> None:
+    b = bed()
+    hold = b.smart_test(b.wt, "tests/test_hold.py", log="hold.log")
+    assert _until(b.file("held").exists), b.read("hold.log")
+    prepr = b.prepr(PREPR_START_WAIT="2")
+    assert prepr.wait(timeout=120) == 2
+    summary = b.summary()
+    assert summary[0].startswith("waiting up to 2 s"), summary
+    assert summary[-1].startswith("REFUSED: after 2 s these runs are still going: "), summary
+    assert str(b.wt) in summary[-1] and "the runs queued behind this one now start" in summary[-1]
+    assert not b.steps()
+    b.file("let-go").touch()
+    assert hold.wait(timeout=120) == 0
+
+
+def test_a_second_pre_pr_run_of_the_repository_is_refused_at_once_naming_the_first(bed) -> None:
+    b = bed()
+    first = b.prepr(SELF_STARTED=str(b.file("self-started")), SELF_RELEASE=str(b.file("release")))
+    assert _until(b.file("self-started").exists), b.read("prepr.out")
+    other_logs = b.tmp / "logs2"
+    done = subprocess.run(["bash", str(b.wt / "scripts" / "prepr"), str(other_logs), "w"],
+                          cwd=b.tmp, env=b.env(), capture_output=True, text=True, timeout=60)
+    assert done.returncode == 2, done.stderr
+    said = (other_logs / "prepr.txt").read_text().splitlines()[-1]
+    assert said.startswith(f"REFUSED: another pre-PR run of this repository is going: {b.main} "
+                           f"(pid {first.pid}, since "), said
+    assert 'at "self-selected run"' in said and said.endswith("start this one after it ends"), said
+    b.file("release").touch()
+    assert first.wait(timeout=120) == 0
+
+
+# ---------------------------------------------------------------------------------------
+# (3) The pre-PR run's own steps, auto-pr's manifest run and anything in another repository
+# are not delayed.
+
+@pytest.mark.parametrize("spelling", ["physical", "through a symlink"])
+def test_the_pre_pr_runs_own_real_smart_test_step_does_not_wait(bed, spelling: str) -> None:
+    b = bed()
+    root = b.main
+    if spelling != "physical":
+        root = b.tmp / "main-link"
+        root.symlink_to(b.main)
+    prepr = b.prepr(SELF_REAL=str(root / "scripts" / "real-smart-test"),
+                    SELF_REAL_LOG=str(b.file("own.log")), HG_TEST_GATE_GIVE_UP="20")
+    assert prepr.wait(timeout=180) == 0, (b.summary(), b.read("own.log"))
+    assert "WAITING" not in b.read("own.log"), b.read("own.log")
+    assert b.read("mark").startswith("self-selected run starting"), (
+        "the step's test ran while the pre-PR run was at its self-selected step")
+
+
+def test_the_manifest_run_in_a_worktree_does_not_wait(bed) -> None:
+    """auto-pr's only test-machinery call is `smart-test --manifest`: no tests run."""
+    b = bed()
+    b.prepr(SELF_STARTED=str(b.file("self-started")), SELF_RELEASE=str(b.file("release")))
+    assert _until(b.file("self-started").exists), b.read("prepr.out")
+    done = subprocess.run(["bash", str(b.wt / "scripts" / "smart-test"), "--manifest"], cwd=b.wt,
+                          env=b.env(HG_TEST_GATE_GIVE_UP="2"), capture_output=True, text=True,
+                          timeout=120)
+    assert "WAITING" not in done.stderr and done.returncode != 75, done.stderr
+    assert "# Generated by smart-test at " in (b.wt / ".ci" / "affected-tests.txt").read_text()
+    assert not b.gate_free(), "the pre-PR run is still going"  # reach
+    b.file("release").touch()
+
+
+def test_a_gate_held_in_one_repository_holds_nothing_in_another(bed, tmp_path: Path) -> None:
+    """The real repository's gate is not this test's to touch: a scratch gate is held, and
+    a run in a second scratch repository starts at once."""
+    holder = bed()
+    holder.gate.parent.mkdir(parents=True, exist_ok=True)
+    holder.gate.touch()
+    fd = os.open(holder.gate, os.O_RDWR)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        other = Bed(tmp_path / "other", worktrees=1)
+        try:
+            done = subprocess.run(["bash", str(other.wt / "scripts" / "smart-test"),
+                                   "tests/test_mark.py", "-n0", "-p", "no:cacheprovider"],
+                                  cwd=other.wt, env=other.env(HG_TEST_GATE_GIVE_UP="2"),
+                                  capture_output=True, text=True, timeout=120)
+        finally:
+            other.end()
+        assert done.returncode == 0 and "WAITING" not in done.stderr, done.stdout + done.stderr
+    finally:
+        os.close(fd)
+
+
+def test_neither_the_tracker_nor_auto_pr_knows_the_gate() -> None:
+    """The tracker's sync runs no tests and auto-pr's one test-machinery call is the exempt
+    --manifest: neither may wait on, or deadlock with, a pre-PR run of its own checkout."""
+    users = _git(REPO, "grep", "-l", "-E", r"test-gate\.sh|hypergumbo-test-gate|prepr_gate",
+                 "--", ".").split()
+    assert "scripts/smart-test" in users and "scripts/prepr" in users, users  # reach
+    assert not [u for u in users if u.startswith("packages/hypergumbo-tracker/")], users
+    assert "scripts/auto-pr" not in users and "scripts/lib/forgejo-api.sh" not in users, users
+
+
+# ---------------------------------------------------------------------------------------
+# (4) A pre-PR run killed with SIGKILL leaves the gate free; its running step ends.
+
+def test_a_sigkilled_pre_pr_run_leaves_the_gate_free_and_its_step_ends(bed) -> None:
+    b = bed()
+    prepr = b.prepr(SELF_STARTED=str(b.file("self-started")), SELF_RELEASE=str(b.file("release")),
+                    SELF_SLEEPER=str(b.file("sleeper")))
+    assert _until(lambda: b.file("self-started").exists() and b.read("sleeper").strip())
+    b.sleepers.append(int(b.read("sleeper")))
+    step = int(b.read("self-started"))
+    assert not b.gate_free(), "the gate is held while the run goes"  # reach
+    os.kill(prepr.pid, signal.SIGKILL)
+    prepr.wait(timeout=30)
+    assert _until(b.gate_free, 30), (
+        "the gate outlived the pre-PR run: a child (the sleeper its step left) holds it")
+    assert _until(lambda: not Path(f"/proc/{step}").exists()
+                  or Path(f"/proc/{step}/stat").read_text().rsplit(")", 1)[1].split()[0] == "Z", 60), \
+        "the running step outlived the pre-PR run"
+    run = subprocess.run(["bash", str(b.wt / "scripts" / "smart-test"), "tests/test_mark.py",
+                          "-n0", "-p", "no:cacheprovider"], cwd=b.wt,
+                         env=b.env(HG_TEST_GATE_GIVE_UP="5"), capture_output=True, text=True,
+                         timeout=120)
+    assert run.returncode == 0 and "WAITING" not in run.stderr, run.stderr
+
