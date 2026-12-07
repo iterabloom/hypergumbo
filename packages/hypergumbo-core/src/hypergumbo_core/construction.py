@@ -97,7 +97,6 @@ from typing import TYPE_CHECKING, Any, NamedTuple, Optional
 
 from .argument_fit import cannot_bind
 from .arguments import stated as stated_arguments
-from .overload_arity import PARAMETERS_KEY
 from .symbol_kinds import is_initializer
 
 if TYPE_CHECKING:
@@ -427,6 +426,10 @@ def _swift_undeclared_may_run(
     Failable, ``convenience`` and ``required`` inits are declared ones,
     candidates like any other. ``world`` ``None``: no repository type is
     seen, so every supertype the clause names is a library one."""
+    # Imported here, as the count rule is (``initializers_taking``): the
+    # schema generator imports this module with no site-packages on the path.
+    from .overload_arity import PARAMETERS_KEY
+
     decorators = (constructed.meta or {}).get("decorators") or []
     if any(
         not isinstance(d, Mapping) or d.get("name") not in _SWIFT_ATTRIBUTES_ADDING_NO_INITIALIZER
