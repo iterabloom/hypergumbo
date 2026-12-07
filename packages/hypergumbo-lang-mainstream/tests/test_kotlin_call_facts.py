@@ -427,14 +427,17 @@ def _map(tmp_path: Path, files: dict[str, str]) -> dict[str, Any]:
     return json.loads(out.read_text())
 
 
-def _resolved(data: dict[str, Any], caller: str, callee: str) -> list[tuple[str, str]]:
+def _resolved(
+    data: dict[str, Any], caller: str, callee: str, types: tuple[str, ...] = ("calls", "instantiates"),
+) -> list[tuple[str, str]]:
     """(target's qualified name, mark) of each resolved call from ``caller``
-    to a declaration whose short name is ``callee``."""
+    to a declaration whose short name is ``callee``: a ``calls`` edge, or an
+    ``instantiates`` one (a construction, WI-bajik)."""
     nodes = {n["id"]: n for n in data["nodes"]}
     return sorted(
         (nodes[e["dst"]].get("qualified_name") or "", (e.get("meta") or {}).get("resolved_by"))
         for e in data["edges"]
-        if e["type"] == "calls" and e.get("is_resolved")
+        if e["type"] in types and e.get("is_resolved")
         and not (e.get("meta") or {}).get("superseded_by")
         and nodes.get(e["src"], {}).get("name") == caller
         and e["dst"] in nodes and nodes[e["dst"]]["name"].rsplit(".", 1)[-1] == callee
@@ -474,6 +477,9 @@ def test_end_to_end_a_construction_of_an_imported_and_of_a_same_package_type(
     })
     assert _resolved(data, "Use.make", "Request") == [("okhttp3.Request", "import")]
     assert _resolved(data, "Use.make", "Conn") == [("legacy.Conn", "same_module")]
+    # Each a construction (WI-bajik): no ``calls`` record of the pair.
+    assert _resolved(data, "Use.make", "Request", ("instantiates",)) == [("okhttp3.Request", "import")]
+    assert _resolved(data, "Use.make", "Request", ("calls",)) == []
 
 
 def test_end_to_end_a_call_on_a_type_reaches_that_types_member(tmp_path: Path) -> None:

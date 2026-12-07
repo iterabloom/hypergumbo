@@ -777,7 +777,8 @@ def test_a_bare_call_names_a_type_of_the_callers_package_or_an_imported_one() ->
     caller = _decl("function", "okhttp3", "run", "okhttp3/Cache.kt", lines=(10, 20))
     stub = make_unresolved_edge("kotlin", caller.id, "Request", 12, "test-pass", "test-run")
     (edge,) = _named_link([own, other, caller], stub, ImportScope(), caller.path)
-    assert (edge.dst, edge.edge_type, edge.is_resolved) == (own.id, "calls", True)
+    # A construction (WI-bajik): ``instantiates``, as a ``new`` is.
+    assert (edge.dst, edge.edge_type, edge.is_resolved) == (own.id, "instantiates", True)
     assert edge.resolved_by == "same_module"
     assert edge.derived_from[0] == stub.id
     imported = ImportScope()

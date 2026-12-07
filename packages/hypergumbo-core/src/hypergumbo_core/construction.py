@@ -5,7 +5,8 @@ on the constructed type (INV-rolok, WI-satal, WI-jatob).
 THE GRAPH SHAPE. ruby resolves ``Klass.new`` to ``Klass#initialize``, and
 csharp lands a construction on a ``constructor`` symbol, so a walk over their
 ``instantiates`` edges enters the initializer. py / js_ts / java / dart / cpp /
-rust land the edge on the TYPE node, and every edge leaving a type node
+rust / kotlin land the edge on the TYPE node (Kotlin's construction is a call
+the inherited-calls linker binds to the type, :func:`constructed_by_a_call`), and every edge leaving a type node
 (``contains``, ``extends``, ``decorated_by``) is non-traversable, so a walk
 arrives at the type and stops. What the initializer does (open a file, launch
 a program, send a request with the constructor's arguments) is unreachable
@@ -40,8 +41,9 @@ a ``contains`` edge from the type, qualifies:
   (:func:`symbol_kinds.is_initializer`). java and dart emit their initializers
   as ``constructor`` symbols, which the predicate accepts, but the containment
   linker does not root a ``constructor`` at its class, so java and dart get no
-  pairs. Rust has no initializer (``T::new`` is an ordinary associated
-  function), so it gets none either;
+  pairs. Kotlin's are named ``C.constructor``, which the containment linker
+  roots at ``C``, so Kotlin gets them. Rust has no initializer (``T::new`` is
+  an ordinary associated function), so it gets none either;
 * for :func:`runs_with_type_hops`, the member carries the symbol meta key
   ``runs_with_type`` with a value of ``RUNS_WITH_TYPE_VALUES`` (``destructor``,
   ``operator``, ``conversion``, ``trait_impl``), which each analyzer writes
@@ -65,7 +67,9 @@ for the type) the
 inherited-calls linker also draws an ``instantiates`` edge straight to it at
 the same caller and line, and that construction reaches it alone
 (``_CHOSEN_INITIALIZER_LANGUAGES``); otherwise it reaches every constructor.
-A destructor is no initializer.
+A Kotlin call that selects a companion's ``operator fun invoke`` draws no
+such edge and so reaches every constructor, though none runs. A destructor is
+no initializer.
 
 Edges and nodes arrive in three shapes across the consumers (behavior-map
 dicts, ``Edge`` objects, ``Symbol`` objects), read through one accessor each so
@@ -132,7 +136,16 @@ RUNS_WITH_TYPE_VALUES: frozenset[str] = frozenset({
 #: reaches the chosen constructor alone; one that selects none (no companion
 #: edge) reaches every constructor of the class. A language joins only with
 #: its row of ``_UNDECLARED_INITIALIZER_ROWS``.
-_CHOSEN_INITIALIZER_LANGUAGES: frozenset[str] = frozenset({"cpp"})
+_CHOSEN_INITIALIZER_LANGUAGES: frozenset[str] = frozenset({"cpp", "kotlin"})
+
+#: Languages that write a construction as a call of the type's name (Kotlin
+#: ``Request(url)``, no ``new``): a call the inherited-calls linker binds to
+#: a type of the language it constructs (:func:`constructed_by_a_call`) is an
+#: ``instantiates`` edge, as a ``new`` is in Java. Scala and Swift write it so
+#: too and are not listed: a Scala ``Foo(x)`` runs the companion's ``apply``
+#: and Scala also holds ``new Foo`` as a construction, and neither has been
+#: measured.
+_CONSTRUCTED_BY_A_CALL_LANGUAGES: frozenset[str] = frozenset({"kotlin"})
 
 
 #: What a call states, as the inherited-calls pass holds it: the stub's own
@@ -160,10 +173,25 @@ def _cpp_copy_or_move_may_run(
     return count is None or count == 1
 
 
+def _kotlin_synthesized_may_run(
+    constructed: "Symbol", initializers: Sequence["Symbol"], stated: _Stated,
+) -> bool:
+    """Kotlin's row. A class that writes no constructor, primary or
+    secondary, has the one Kotlin synthesizes (no parameters), which no
+    symbol stands for; one that writes any has no other. So the synthesized
+    one competes exactly when no ``constructor`` is among the candidates (a
+    companion's ``operator fun invoke``, a candidate too, is not one). The
+    type and the call's facts are not read."""
+    return not any(
+        is_initializer(i.kind, i.name, i.language or "") for i in initializers
+    )
+
+
 #: The row of each language that draws the chosen-initializer edge
 #: (:func:`undeclared_initializer_competes`).
 _UNDECLARED_INITIALIZER_ROWS: dict[str, _UndeclaredInitializerRow] = {
     "cpp": _cpp_copy_or_move_may_run,
+    "kotlin": _kotlin_synthesized_may_run,
 }
 
 
@@ -248,6 +276,20 @@ def _is_constructed_type(node: Any) -> bool:
         _node(node, "language") or "", _CONSTRUCTED_KINDS,
     )
     return _node(node, "kind") in kinds
+
+
+def constructed_by_a_call(constructed: Any, caller_language: str) -> bool:
+    """Whether a call written in ``caller_language`` that names the type
+    ``constructed`` constructs it: the language writes a construction as a
+    call (``_CONSTRUCTED_BY_A_CALL_LANGUAGES``), the type is of that
+    language, and it is a kind a construction lands on
+    (``_CONSTRUCTED_TYPES_BY_LANGUAGE``; a Kotlin ``interface`` called with a
+    lambda is a SAM conversion, no construction)."""
+    return (
+        caller_language in _CONSTRUCTED_BY_A_CALL_LANGUAGES
+        and _node(constructed, "language") == caller_language
+        and _is_constructed_type(constructed)
+    )
 
 
 def _edge_lines(edge: Any) -> list[Optional[int]]:

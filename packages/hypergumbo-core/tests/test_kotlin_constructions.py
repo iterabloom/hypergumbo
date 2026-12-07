@@ -1,0 +1,396 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# covers: packages/hypergumbo-core/src/hypergumbo_core/construction.py
+# covers: packages/hypergumbo-core/src/hypergumbo_core/linkers/inherited_calls.py
+# covers: packages/hypergumbo-core/src/hypergumbo_core/finalize.py
+"""A Kotlin construction is ``instantiates``, and reaches the constructor it
+selects (WI-bajik).
+
+Kotlin writes a construction as a call (``Request(url)``). Once the
+inherited-calls pass binds such a call to a ``class`` of the repository it is
+a construction: an ``instantiates`` edge to the class, at every site, and a
+second ``instantiates`` edge, same caller and line, to the ONE constructor
+the call selects (``construction.chosen_initializer``). The candidates are
+the constructors the class contains within its own span, and an ``operator
+fun invoke`` it contains (a companion's), which a call ``V(..)`` can run
+instead; a class that writes no constructor has the one Kotlin synthesizes,
+which no symbol stands for, so nothing is chosen
+(``undeclared_initializer_competes``). The count takes no preference for
+fewer defaults; the stated argument types decide among the ones it leaves;
+a tie leaves the type edge alone.
+
+The tests run the Kotlin analyzer, the containment linker (the candidates)
+and the inherited-calls pass, the production path. Each asserts the edge it
+is about first and has a control.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+from hypergumbo_core.analyze.base import make_unresolved_edge
+from hypergumbo_core.arbitration import BUILTIN_POLICY
+from hypergumbo_core.construction import (
+    _CHOSEN_INITIALIZER_LANGUAGES,
+    _UNDECLARED_INITIALIZER_ROWS,
+    constructed_by_a_call,
+    undeclared_initializer_competes,
+)
+from hypergumbo_core.finalize import _demote_stubs_stated_as_consumed
+from hypergumbo_core.import_scope import ImportScope
+from hypergumbo_core.ir import Edge, Span, Symbol
+from hypergumbo_core.linkers.containment import link_containment
+from hypergumbo_core.linkers.inherited_calls import _within, link_inherited_calls
+from hypergumbo_core.linkers.registry import LinkerContext, get_all_linkers
+from hypergumbo_core.pass_metadata import _resolve_linker_pass_id
+from hypergumbo_lang_mainstream.kotlin import analyze_kotlin
+
+_SHAPES = """package p
+
+class Plain { fun h() = 1 }
+
+class K(a: Int) {
+    constructor(s: String) : this(s.length)
+}
+
+class Builder {
+    constructor()
+    internal constructor(other: Builder)
+    fun build(): Req = Req(this)
+}
+
+class Req internal constructor(builder: Builder) {
+    constructor(url: String, method: String = "GET") : this(Builder())
+}
+
+class V(a: Int) {
+    companion object {
+        operator fun invoke(s: String): V = V(s.length)
+    }
+}
+
+fun interface Handler { fun handle(): Int }
+
+class Outer {
+    class Nested(val q: Int)
+    fun make() = Nested(1)
+}
+
+fun use(x: Any, url: String) {
+    Plain()
+    K(5)
+    K("s")
+    K(x)
+    Builder()
+    Req(url)
+    Req(x)
+    V(1)
+    V("s")
+    Handler { 1 }
+    Outer.Nested(2)
+    Builder().build()
+}
+"""
+
+#: The line of each call in ``use``, by the text that starts it.
+_LINE = {
+    call: next(
+        number for number, text in enumerate(_SHAPES.splitlines(), 1)
+        if number > _SHAPES.splitlines().index("fun use(x: Any, url: String) {")
+        and text.strip().startswith(call)
+    )
+    for call in (
+        "Plain()", "K(5)", 'K("s")', "K(x)", "Builder()", "Req(url)", "Req(x)", "V(1)",
+        'V("s")', "Handler", "Outer.Nested(2)", "Builder().build()",
+    )
+}
+
+
+def _linked(tmp_path: Path, source: str) -> tuple[dict[str, Symbol], list[Edge]]:
+    """The Kotlin analyzer, then the containment linker and the
+    inherited-calls pass over what it emitted, in their registered order."""
+    (tmp_path / "A.kt").write_text(source)
+    result = analyze_kotlin(tmp_path)
+    edges = list(result.edges)
+    for link in (link_containment, link_inherited_calls):
+        edges += link(LinkerContext(
+            repo_root=tmp_path, symbols=result.symbols, edges=edges,
+            import_scopes=result.import_scopes,
+        )).edges
+    return {s.id: s for s in result.symbols}, edges
+
+
+def _drawn(symbols: dict[str, Symbol], edges: list[Edge], caller: str, line: int) -> list[tuple]:
+    """``(edge type, target name, target signature)`` of every resolved
+    call-family edge the caller has at ``line``."""
+    return sorted(
+        (e.edge_type, symbols[e.dst].name, symbols[e.dst].signature or "")
+        for e in edges
+        if e.is_resolved and e.edge_type in ("calls", "instantiates")
+        and e.dst in symbols and symbols[e.src].name == caller and e.line == line
+    )
+
+
+def test_a_construction_is_instantiates_and_reaches_the_constructor_it_selects(
+    tmp_path: Path,
+) -> None:
+    symbols, edges = _linked(tmp_path, _SHAPES)
+    at = lambda call: _drawn(symbols, edges, "use", _LINE[call])  # noqa: E731
+    # The review's K1: primary ``(a: Int)`` beside ``constructor(s: String)``;
+    # the stated type decides, never the count alone.
+    assert at("K(5)") == [("instantiates", "K", ""), ("instantiates", "K.constructor", "(a: Int)")]
+    assert at('K("s")') == [
+        ("instantiates", "K", ""), ("instantiates", "K.constructor", "(s: String)"),
+    ]
+    # The count alone: one constructor of a class with no primary takes none.
+    assert at("Builder()") == [("instantiates", "Builder", ""), ("instantiates", "Builder.constructor", "()")]
+    # A nested class, written qualified, is constructed too.
+    assert at("Outer.Nested(2)") == [
+        ("instantiates", "Nested", ""), ("instantiates", "Nested.constructor", "(q: Int)"),
+    ]
+    # Control: the call is no longer drawn as ``calls`` to the class.
+    assert not [e for e in edges if e.is_resolved and e.edge_type == "calls"
+                and symbols.get(e.dst, None) is not None and symbols[e.dst].kind == "class"]
+
+
+def test_what_chooses_nothing_leaves_the_type_edge_alone(tmp_path: Path) -> None:
+    symbols, edges = _linked(tmp_path, _SHAPES)
+    at = lambda call: _drawn(symbols, edges, "use", _LINE[call])  # noqa: E731
+    # A class that writes no constructor: Kotlin's synthesized one runs.
+    assert at("Plain()") == [("instantiates", "Plain", "")]
+    # Both constructors take one argument and the type of ``x`` is not known.
+    assert at("K(x)") == [("instantiates", "K", "")]
+    assert at("Req(x)") == [("instantiates", "Req", "")]
+    # Control: where the stated type decides, the constructor is reached.
+    assert at("Req(url)") == [
+        ("instantiates", "Req", ""), ("instantiates", "Req.constructor", "(url: String, method: String)"),
+    ]
+
+
+def test_a_companion_invoke_is_a_candidate_beside_the_constructors(tmp_path: Path) -> None:
+    """``V("s")`` runs the companion's ``operator fun invoke(s: String)``, not
+    a constructor: nothing is chosen. ``V(1)``: the invoke cannot take an
+    ``Int``, and the primary constructor is chosen."""
+    symbols, edges = _linked(tmp_path, _SHAPES)
+    assert _drawn(symbols, edges, "use", _LINE['V("s")']) == [("instantiates", "V", "")]
+    assert _drawn(symbols, edges, "use", _LINE["V(1)"]) == [
+        ("instantiates", "V", ""), ("instantiates", "V.constructor", "(a: Int)"),
+    ]
+
+
+def test_a_call_bound_to_an_interface_stays_a_call(tmp_path: Path) -> None:
+    """``Handler { 1 }`` is a SAM conversion of a ``fun interface``: no
+    constructor runs, and the edge stays ``calls``."""
+    symbols, edges = _linked(tmp_path, _SHAPES)
+    assert _drawn(symbols, edges, "use", _LINE["Handler"]) == [("calls", "Handler", "")]
+
+
+def test_every_site_of_one_pair_is_drawn_with_its_own_choice(tmp_path: Path) -> None:
+    """``K(5)`` and ``K("s")`` in one caller: one (caller, class) pair, two
+    sites, each with the constructor it selects; and the type edge for each
+    line."""
+    symbols, edges = _linked(tmp_path, _SHAPES)
+    lines = sorted(
+        e.line for e in edges
+        if e.edge_type == "instantiates" and e.is_resolved and symbols[e.dst].name == "K"
+        and symbols[e.src].name == "use"
+    )
+    assert lines == [_LINE["K(5)"], _LINE['K("s")'], _LINE["K(x)"]]
+
+
+def test_a_receiver_made_by_a_construction_is_typed_by_it(tmp_path: Path) -> None:
+    """``Builder().build()``: the receiver is what the construction made,
+    read off its type edge, never the constructor edge."""
+    symbols, edges = _linked(tmp_path, _SHAPES)
+    drawn = _drawn(symbols, edges, "use", _LINE["Builder().build()"])
+    assert ("calls", "Builder.build", "(): Req") in drawn
+    assert ("instantiates", "Builder", "") in drawn
+    # Control: the constructor the construction ran is no receiver.
+    assert ("instantiates", "Builder.constructor", "()") in drawn
+
+
+def test_a_function_named_like_the_class_keeps_the_answer_it_had(tmp_path: Path) -> None:
+    """A function and a class of one name both visible: where the function
+    takes the count, the name is bound to the function, as before this, and
+    nothing is constructed (``_declaration_named`` compares the function's
+    arity with a class's unknown one; the constructors are not compared:
+    filed, not built here). Where only the class takes it, a construction."""
+    symbols, edges = _linked(tmp_path, (
+        "package p\n\nclass Foo(a: Int)\n\nfun Foo(s: String): Foo = Foo(s.length)\n\n"
+        "fun use() {\n    Foo(1)\n    Foo(1, 2)\n}\n"
+    ))
+    assert _drawn(symbols, edges, "use", 8) == [("calls", "Foo", "(s: String): Foo")]
+    # Control: two arguments, which the function cannot take.
+    assert _drawn(symbols, edges, "use", 9) == [("instantiates", "Foo", "")]
+
+
+def _decl(kind: str, language: str, name: str, path: str, *, lines: tuple[int, int] = (1, 9)) -> Symbol:
+    return Symbol(
+        id=f"{language}:{path}:{lines[0]}-{lines[1]}:{name}:{kind}", name=name, kind=kind,
+        language=language, path=path, qualified_name=f"app.{name}",
+        span=Span(start_line=lines[0], end_line=lines[1], start_col=0, end_col=0),
+        origin="test", origin_run_id="test-run",
+    )
+
+
+def test_scala_and_swift_constructions_written_as_calls_do_not_move() -> None:
+    """Only a language listed as constructing by a call is re-typed: a Scala
+    ``Foo(x)`` (a case class's ``apply``) and a Swift ``Store(..)`` stay
+    ``calls`` to the type."""
+    for language, kind, path in (("scala", "class", "app/Foo.scala"), ("swift", "struct", "App/Foo.swift")):
+        own = _decl(kind, language, "Foo", path)
+        caller = _decl("function", language, "run", path.replace("Foo", "Run"), lines=(10, 20))
+        stub = make_unresolved_edge(language, caller.id, "Foo", 12, "test-pass", "test-run")
+        ctx = LinkerContext(
+            repo_root=Path("/"), symbols=[own, caller], edges=[stub],
+            import_scopes={caller.path: ImportScope(own_namespace="app")},
+        )
+        (edge,) = link_inherited_calls(ctx).edges
+        assert (edge.dst, edge.edge_type) == (own.id, "calls")
+    # Control: the same shape in Kotlin is a construction.
+    own = _decl("class", "kotlin", "Foo", "app/Foo.kt")
+    caller = _decl("function", "kotlin", "run", "app/Run.kt", lines=(10, 20))
+    stub = make_unresolved_edge("kotlin", caller.id, "Foo", 12, "test-pass", "test-run")
+    ctx = LinkerContext(
+        repo_root=Path("/"), symbols=[own, caller], edges=[stub],
+        import_scopes={caller.path: ImportScope(own_namespace="app")},
+    )
+    (edge,) = link_inherited_calls(ctx).edges
+    assert (edge.dst, edge.edge_type) == (own.id, "instantiates")
+
+
+def test_the_kotlin_row() -> None:
+    """Kotlin chooses (``_CHOSEN_INITIALIZER_LANGUAGES``) with its row: the
+    synthesized constructor competes exactly when no constructor is
+    declared."""
+    assert "kotlin" in _CHOSEN_INITIALIZER_LANGUAGES and "kotlin" in _UNDECLARED_INITIALIZER_ROWS
+    plain = _decl("class", "kotlin", "Plain", "app/Plain.kt")
+    ctor = _decl("constructor", "kotlin", "Plain.constructor", "app/Plain.kt", lines=(1, 1))
+    invoke = _decl("method", "kotlin", "Plain.invoke", "app/Plain.kt", lines=(3, 3))
+    assert undeclared_initializer_competes(plain, [], {"argument_count": 0})
+    assert undeclared_initializer_competes(plain, [invoke], {"argument_count": 1})
+    # Control: a declared constructor answers for itself.
+    assert not undeclared_initializer_competes(plain, [ctor, invoke], {"argument_count": 0})
+    # What a bare call constructs: a Kotlin class, not an interface, not a Scala class.
+    assert constructed_by_a_call(plain, "kotlin")
+    assert not constructed_by_a_call(_decl("interface", "kotlin", "I", "app/I.kt"), "kotlin")
+    assert not constructed_by_a_call(_decl("class", "scala", "S", "app/S.scala"), "scala")
+    # A call written in another language than the type's constructs nothing here.
+    assert not constructed_by_a_call(plain, "java")
+
+
+def test_a_constructor_pair_already_held_by_a_call_is_not_drawn_again(tmp_path: Path) -> None:
+    """A (caller, constructor) pair another producer already holds as
+    ``calls`` (a backend's reference to the constructor) gets no
+    ``instantiates`` record beside it: the stub is stated as consumed
+    instead. The type edge is drawn."""
+    (tmp_path / "A.kt").write_text("package p\n\nclass B(a: Int)\n\nfun use() {\n    B(1)\n}\n")
+    result = analyze_kotlin(tmp_path)
+    edges = list(result.edges)
+    edges += link_containment(LinkerContext(
+        repo_root=tmp_path, symbols=result.symbols, edges=edges, import_scopes=result.import_scopes,
+    )).edges
+    by_name = {s.name: s for s in result.symbols}
+    held = Edge.create(
+        src=by_name["use"].id, dst=by_name["B.constructor"].id, edge_type="calls", line=6,
+        origin="backend", origin_run_id="r", evidence_type="ast_call", is_resolved=True,
+    )
+    linked = link_inherited_calls(LinkerContext(
+        repo_root=tmp_path, symbols=result.symbols, edges=[*edges, held],
+        import_scopes=result.import_scopes,
+    ))
+    drawn = sorted((e.edge_type, e.dst) for e in linked.edges)
+    assert drawn == [("instantiates", by_name["B"].id)]
+    assert [target for _stub, target in linked.consumed] == [by_name["B.constructor"].id]
+    # Control: without the held edge the constructor edge is drawn.
+    alone = link_inherited_calls(LinkerContext(
+        repo_root=tmp_path, symbols=result.symbols, edges=edges, import_scopes=result.import_scopes,
+    ))
+    assert sorted(e.dst for e in alone.edges) == sorted([by_name["B"].id, by_name["B.constructor"].id])
+
+
+def test_a_type_pair_already_held_by_a_call_is_not_drawn_again(tmp_path: Path) -> None:
+    """One pair, one record: a (caller, class) pair the run already holds as
+    ``calls`` gets no ``instantiates`` edge beside it, and the stub is stated
+    as consumed against it."""
+    (tmp_path / "A.kt").write_text("package p\n\nclass B\n\nfun use() {\n    B()\n}\n")
+    result = analyze_kotlin(tmp_path)
+    by_name = {s.name: s for s in result.symbols}
+    held = Edge.create(
+        src=by_name["use"].id, dst=by_name["B"].id, edge_type="calls", line=6,
+        origin="backend", origin_run_id="r", evidence_type="ast_call", is_resolved=True,
+    )
+    linked = link_inherited_calls(LinkerContext(
+        repo_root=tmp_path, symbols=result.symbols, edges=[*result.edges, held],
+        import_scopes=result.import_scopes,
+    ))
+    assert linked.edges == []
+    assert [target for _stub, target in linked.consumed] == [by_name["B"].id]
+    # Control: without it the construction is drawn.
+    alone = link_inherited_calls(LinkerContext(
+        repo_root=tmp_path, symbols=result.symbols, edges=list(result.edges),
+        import_scopes=result.import_scopes,
+    ))
+    assert [(e.edge_type, e.dst) for e in alone.edges] == [("instantiates", by_name["B"].id)]
+
+
+def test_a_constructor_contained_from_outside_the_type_is_no_candidate(tmp_path: Path) -> None:
+    """A ``contains`` edge to a constructor outside the type's span (the
+    containment linker roots a member of another file at the first namesake
+    of its owner) does not make it a candidate."""
+    (tmp_path / "A.kt").write_text("package p\n\nclass B\n\nfun use() {\n    B(1)\n}\n")
+    (tmp_path / "Z.kt").write_text("package p\n\nclass Other(a: Int)\n")
+    result = analyze_kotlin(tmp_path)
+    by_name = {s.name: s for s in result.symbols}
+    stray = Edge.create(
+        src=by_name["B"].id, dst=by_name["Other.constructor"].id, edge_type="contains", line=3,
+        origin="containment", origin_run_id="r", evidence_type="naming_convention", is_resolved=True,
+    )
+    linked = link_inherited_calls(LinkerContext(
+        repo_root=tmp_path, symbols=result.symbols, edges=[*result.edges, stray],
+        import_scopes=result.import_scopes,
+    ))
+    assert [(e.edge_type, e.dst) for e in linked.edges] == [("instantiates", by_name["B"].id)]
+    # Control: the same constructor contained from inside the span is chosen.
+    inside = Edge.create(
+        src=by_name["Other"].id, dst=by_name["Other.constructor"].id, edge_type="contains", line=3,
+        origin="containment", origin_run_id="r", evidence_type="naming_convention", is_resolved=True,
+    )
+    use = by_name["use"]
+    stub = make_unresolved_edge("kotlin", use.id, "Other", 6, "test-pass", "test-run", argument_count=1)
+    linked = link_inherited_calls(LinkerContext(
+        repo_root=tmp_path, symbols=result.symbols, edges=[stub, inside],
+        import_scopes=result.import_scopes,
+    ))
+    assert sorted(e.dst for e in linked.edges) == sorted([by_name["Other"].id, by_name["Other.constructor"].id])
+
+
+def test_a_call_stub_answered_by_a_construction_is_demoted() -> None:
+    """finalize marks a stub stated consumed against the edge held for its
+    pair: for a ``calls`` stub of a construction that edge is ``instantiates``."""
+    (granted,) = [_resolve_linker_pass_id(lk) for lk in get_all_linkers() if lk.name == "inherited-calls-linker"]
+    stub = make_unresolved_edge("kotlin", "kotlin:a.kt:1-9:use:function", "B", 3, "test-pass", "test-run")
+    stub.meta = {**(stub.meta or {}), "consumed_by": {granted: "kotlin:b.kt:1-2:B:class"}}
+    held = Edge.create(
+        src="kotlin:a.kt:1-9:use:function", dst="kotlin:b.kt:1-2:B:class", edge_type="instantiates",
+        line=3, origin="p", origin_run_id="r", evidence_type="ast_new", is_resolved=True,
+    )
+    assert _demote_stubs_stated_as_consumed([stub, held], BUILTIN_POLICY) == 1
+    assert stub.meta["superseded_by"] == held.id
+    # Control: an edge of no call family type answers nothing.
+    other = make_unresolved_edge("kotlin", "kotlin:a.kt:1-9:use:function", "B", 3, "test-pass", "test-run")
+    other.meta = {**(other.meta or {}), "consumed_by": {granted: "kotlin:b.kt:1-2:B:class"}}
+    refs = Edge.create(
+        src="kotlin:a.kt:1-9:use:function", dst="kotlin:b.kt:1-2:B:class", edge_type="references",
+        line=3, origin="p", origin_run_id="r", evidence_type="ast_new", is_resolved=True,
+    )
+    assert _demote_stubs_stated_as_consumed([other, refs], BUILTIN_POLICY) == 0
+
+
+def test_a_member_with_no_span_is_not_written_in_the_type() -> None:
+    """A candidate must lie inside the type's span; a symbol with no span
+    states no place and is not one."""
+    outer = Span(start_line=1, end_line=9, start_col=0, end_col=1)
+    assert not _within(None, outer)
+    assert not _within(outer, None)
+    # Control: a span inside is, one that ends after is not.
+    assert _within(Span(start_line=1, end_line=1, start_col=7, end_col=15), outer)
+    assert not _within(Span(start_line=5, end_line=10, start_col=0, end_col=1), outer)

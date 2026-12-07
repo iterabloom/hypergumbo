@@ -2205,10 +2205,11 @@ def _extract_parsed_symbols(
         # written with, as Scala's ``def this`` is ``Foo.this``), its id over
         # its parameter list like an overload's. The calls in its body are
         # drawn from its class (``_get_enclosing_function`` stops at a
-        # ``fun`` only): a Kotlin construction ``C(x)`` is a ``calls`` edge
-        # to the class, which ``construction.initializer_hops`` (reading
-        # ``instantiates``) does not carry on to a constructor, so drawn from
-        # the constructor they would be unreachable from the construction.
+        # ``fun`` only), as the calls of default values, property
+        # initializers and ``init`` blocks are: a construction ``C(x)`` is an
+        # ``instantiates`` edge to the class at every site (the
+        # inherited-calls linker), and to a constructor only where it
+        # selects one, so what runs on a construction stays on the class.
         if node.type in ("function_declaration", "secondary_constructor"):
             is_constructor = node.type == "secondary_constructor"
             name_node = _find_child_by_field(node, "name")

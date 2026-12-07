@@ -81,6 +81,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Optional
 
 from .arbitration import BUILTIN_POLICY, ArbitrationPolicy
+from .axis_meta_keys import call_family_edge_types
 from .arbitration import SUPERSEDED_STUB_RANK_FACTOR as SUPERSEDED_STUB_RANK_FACTOR  # re-export: the §14 level
 from .ir import (
     CONFIDENCE_SOURCE_EVIDENCE_DERIVED,
@@ -578,8 +579,10 @@ def _demote_stubs_stated_as_consumed(
     stamps the stub's ``meta["consumed_by"]`` (pass id -> target id,
     ``linkers.registry.stamp_consumed``). A stub stamped by a pass that may
     supersede is marked against the resolved edge with its ``src``, that
-    target and its ``edge_type``: the first in list order, so the one the
-    dedup fold kept. The mark is not gated on that edge's origin -- the
+    target and its ``edge_type``, or, for a stub of the call family, another
+    type of the family after its own (a call that constructs is held as
+    ``instantiates``: Kotlin ``Request(url)``): the first in list order, so
+    the one the dedup fold kept. The mark is not gated on that edge's origin -- the
     statement is the granted pass's, the edge is only the one that survived
     -- and no edge, no mark (removed, remapped or demoted since). Passes are
     read in sorted order; the first that finds an edge marks. Runs after the
@@ -587,6 +590,7 @@ def _demote_stubs_stated_as_consumed(
     once.
     """
     allowed = _passes_that_may_supersede()
+    family = call_family_edge_types()
     held: dict[tuple[str, str, str], Edge] = {}
     for edge in edges:
         if edge.is_resolved:
@@ -602,7 +606,14 @@ def _demote_stubs_stated_as_consumed(
         for pass_id in sorted(stated):
             if pass_id not in allowed:
                 continue
-            resolved = held.get((stub.src, stated[pass_id], stub.edge_type))
+            types = [stub.edge_type]
+            if stub.edge_type in family:
+                types += sorted(family - {stub.edge_type})
+            resolved = next(
+                (found for found in (held.get((stub.src, stated[pass_id], t)) for t in types)
+                 if found is not None),
+                None,
+            )
             if resolved is None:
                 continue
             base = stub.rank_score if stub.rank_score is not None else stub.confidence
