@@ -39,3 +39,107 @@ class TestASupertypeNameIsReadWhole:
             "class D: Base<Int>, P {}\n"
         )})
         assert types["D"]["base_classes"] == ["Base", "P"]
+
+
+_DECLARED = """\
+public protocol Shape { func area() -> Int }
+extension Shape { public func describe() -> String { "s" } }
+public struct Bag: Equatable {
+    var items: [Int]
+    public init(items: [Int]) { self.items = items }
+}
+public enum Plain { case a, b }
+public enum Outer { public struct Inner {} }
+enum Holder { struct Result {} }
+public struct Result {}
+"""
+
+_EXTENDED = """\
+extension Bag: RangeReplaceableCollection, Equatable {
+    public init() { self.items = [] }
+}
+extension Bag: Decodable where Element: Decodable {}
+extension Plain: Shape { public func area() -> Int { 1 } }
+extension Outer.Inner: Hashable {}
+extension Result: Sendable {}
+extension Optional: Shape { public func area() -> Int { 0 } }
+extension Shape: CustomStringConvertible {}
+"""
+
+
+class TestAnExtensionsConformanceIsTheTypes:
+    def test_conformances_join_after_the_declarations_own(self, tmp_path: Path) -> None:
+        types = _types(tmp_path, {"Decl.swift": _DECLARED, "Ext.swift": _EXTENDED})
+        assert "Bag" in types
+        # The declaration's own first, then each extension's in order, each
+        # name once; a conditional conformance like any other.
+        assert types["Bag"]["base_classes"] == [
+            "Equatable", "RangeReplaceableCollection", "Decodable",
+        ]
+        assert types["Plain"]["base_classes"] == ["Shape"]
+
+    def test_a_dotted_extension_name_is_the_nested_type(self, tmp_path: Path) -> None:
+        for name, text in {"Decl.swift": _DECLARED, "Ext.swift": _EXTENDED}.items():
+            (tmp_path / name).write_text(text)
+        result = analyze_swift(tmp_path)
+        bases = {s.qualified_name: (s.meta or {}).get("base_classes") for s in result.symbols
+                 if s.kind == "struct"}
+        assert bases["Outer.Inner"] == ["Hashable"]
+        # A top-level ``extension Result`` is the top-level Result, never the
+        # nested ``Holder.Result``.
+        assert bases["Result"] == ["Sendable"]
+        assert bases["Holder.Result"] is None
+
+    def test_control_nothing_is_stated_without_exactly_one_type(self, tmp_path: Path) -> None:
+        types = _types(tmp_path, {
+            "Decl.swift": _DECLARED,
+            "Ext.swift": _EXTENDED,
+            # Twice under #if: two declarations answer, so neither states it.
+            "Twin.swift": "#if os(Linux)\nstruct Twin {}\n#else\nstruct Twin {}\n#endif\n"
+                          "extension Twin: Hashable {}\n",
+        })
+        twins = [s for s in analyze_swift(tmp_path).symbols if s.name == "Twin"]
+        assert len(twins) == 2
+        assert all("base_classes" not in (s.meta or {}) for s in twins)
+        # A protocol's extension writes no conformance it could carry.
+        assert "base_classes" not in types["Shape"]
+
+    def test_a_leading_module_name_is_the_module(self, tmp_path: Path) -> None:
+        (tmp_path / "Package.swift").write_text("// swift-tools-version:5.9\n")
+        lib = tmp_path / "Sources" / "Lib"
+        tests = tmp_path / "Tests" / "LibTests"
+        lib.mkdir(parents=True)
+        tests.mkdir(parents=True)
+        (lib / "H.swift").write_text("public struct Headers {}\n")
+        (tests / "T.swift").write_text(
+            "import Lib\nstruct Headers {}\nextension Lib.Headers: Decodable {}\n",
+        )
+        result = analyze_swift(tmp_path)
+        bases = {s.path: (s.meta or {}).get("base_classes") for s in result.symbols
+                 if s.name == "Headers"}
+        assert bases == {"Sources/Lib/H.swift": ["Decodable"], "Tests/LibTests/T.swift": None}
+
+    def test_the_analyzers_own_walk_reads_them(self, tmp_path: Path) -> None:
+        # In place before Pass 2: what ``p.describe()`` returns is found
+        # through the protocol ``Plain`` conforms to in an extension, so the
+        # local ``d`` is typed and its call states the receiver's type.
+        use = ("func use(p: Plain) -> String {\n    let d = p.describe()\n"
+               "    return d.uppercased()\n}\n")
+        for name, text in {"Decl.swift": _DECLARED, "Ext.swift": _EXTENDED, "Use.swift": use}.items():
+            (tmp_path / name).write_text(text)
+        assert _hint_of(tmp_path, "uppercased") == "String"
+
+    def test_control_without_the_extension_nothing_types_the_local(self, tmp_path: Path) -> None:
+        use = ("func use(p: Plain) -> String {\n    let d = p.describe()\n"
+               "    return d.uppercased()\n}\n")
+        for name, text in {"Decl.swift": _DECLARED, "Use.swift": use}.items():
+            (tmp_path / name).write_text(text)
+        assert _hint_of(tmp_path, "uppercased") is None
+
+
+def _hint_of(tmp_path: Path, callee: str) -> object:
+    """The ``receiver_type_hint`` the call of ``callee`` states (it must exist)."""
+    calls = [e for e in analyze_swift(tmp_path).edges if e.edge_type == "calls"
+             and (e.meta or {}).get("callee_name") == callee]
+    assert calls
+    return (calls[0].meta or {}).get("receiver_type_hint")
