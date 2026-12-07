@@ -1,0 +1,21 @@
+- op: create  # 776d
+  at: '2026-12-07T03:04:34Z'  # 776d
+  by: agent  # 776d
+  actor: jgstern_agent  # 776d
+  clock: 1  # 776d
+  nonce: 776d  # 776d
+  data:  # 776d
+    kind: work_item  # 776d
+    title: "kotlin: an annotation is bound to a repository class of its short name (@Suppress to detekt's test class Suppress, 133 decorated_by edges)"  # 776d
+    status: todo_hard  # 776d
+    priority: 3  # 776d
+    parent:  # 776d
+    tags:  # 776d
+    - analysis_quality  # 776d
+    - step8_followup  # 776d
+    isbefore: []  # 776d
+    duplicate_of: []  # 776d
+    not_duplicate_of: []  # 776d
+    pr_ref:  # 776d
+    description: "REPRO (2026-12-07, found by the step 8 Kotlin worker; base map ~/hg_wt_scratch/step8/core/maps/base/kotlin_detekt.json.gz, dev 9bcd8fef4, `--backend tree-sitter`): 133 `decorated_by` edges land on detekt's own test class `Suppress` (detekt-test-assertj, FindingAssertSpec.kt:59), from declarations annotated `@Suppress(..)`, which is `kotlin.Suppress` of the standard library. The files neither import that test class nor share its package.\nMECHANISM: the target of a Kotlin `decorated_by` edge is looked up by the annotation's short name over the whole repository, with no import table and no default scope (`kotlin.*`), so a repository class that happens to carry a library annotation's name takes every use of it. Where exactly the lookup lives was not located (the builder read its effect on the map, not its code).\nEXTENT: Kotlin on detekt, 133 edges on one namesake. Not checked: other namesakes on detekt, okhttp (the builder saw none there), other trees; the other analyzers that draw `decorated_by` (Java, C#, Rust, Python) and whether they resolve by short name too; what reads the edge (framework entrypoints keyed on a decorator read `meta.decorators` by name, which is not affected; anything walking `decorated_by` into the test class is).\nCLOSE WHEN: on detekt no `decorated_by` edge lands on a class the annotating file neither imports nor shares a package with, and a fixture with a repository class named like a `kotlin.*` annotation draws no edge to it from a file that does not import it."  # 776d
+    fields: {}  # 776d

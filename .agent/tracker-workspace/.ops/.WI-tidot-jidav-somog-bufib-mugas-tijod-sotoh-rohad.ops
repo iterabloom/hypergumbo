@@ -1,0 +1,21 @@
+- op: create  # 7263
+  at: '2026-12-07T03:29:03Z'  # 7263
+  by: agent  # 7263
+  actor: jgstern_agent  # 7263
+  clock: 1  # 7263
+  nonce: '7263'  # 7263
+  data:  # 7263
+    kind: work_item  # 7263
+    title: "ranking: instantiates has no edge-type weight, so a construction counts 0.5 where a call counts 1.0 (decided, or a fall-through?)"  # 7263
+    status: todo_hard  # 7263
+    priority: 3  # 7263
+    parent:  # 7263
+    tags:  # 7263
+    - analysis_quality  # 7263
+    - step8_followup  # 7263
+    isbefore: []  # 7263
+    duplicate_of: []  # 7263
+    not_duplicate_of: []  # 7263
+    pr_ref:  # 7263
+    description: "OBSERVED (2026-12-07, by the independent review of step 8's Kotlin part, reading `ranking.py`): `DEFAULT_EDGE_TYPE_WEIGHTS` has an entry for `calls` (1.0) and none for `instantiates`, so a construction counts the default 0.5 in centrality and in the sketch's key symbols, in every language that draws `instantiates` (Java, C#, C++, Python, JS/TS, Dart, PHP, Scala `new`, and Kotlin once step 8 merges). Nothing found says whether 0.5 was chosen for constructions or is the fall-through for an edge type nobody listed.\nWHY IT IS FILED NOW: step 8 re-types Kotlin constructions from `calls` to `instantiates`, so Kotlin classes that are constructed often lose rank: simulated top-30 overlap 26 of 30 on okhttp (out: `Builder` twice, `Cache`, `Header`) and on detekt (out: `ProjectLayout`, `DslGradleRunner`, `RuleSet`, `TextLocation`). Step 8 does not change the weight: after it a Kotlin construction weighs what a Java one always has.\nTHE QUESTION (the owner's): what a construction weighs against a call. Not judged: whether the Kotlin lists are better or worse after; the effect of any other weight on the other languages' sketches.\nCLOSE WHEN: `instantiates` has a stated weight (an entry, or a sentence saying the default is meant), and if the weight changes, the top-30 change is reported on one tree per language that draws the edge."  # 7263
+    fields: {}  # 7263
