@@ -14,8 +14,12 @@
 # STOP: <step> (a step that later steps depend on went red; the run ended
 # there, exit 1), FAILED: <n> step(s) (a step went red that nothing after
 # it depends on; the run went on, exit 1), or REFUSED: <why> (it did not
-# start: no step ran, exit 2). Read prepr.txt before stopping a run
-# by hand: its finished steps need not be repeated.
+# start: no step ran, exit 2). A DONE line ends in one parenthesis naming
+# each optional long step that did not run and why: its switch is off (and
+# which switch runs it), or the change does not call for it ("every optional
+# step ran" when none): a dropped switch never hides behind a plain DONE.
+# Read prepr.txt before stopping a run by hand: its finished steps need not
+# be repeated.
 #
 # IT REFUSES TO START, before any step, in four cases (a refusal leaves an
 # earlier summary in the same log directory in place and adds its line):
@@ -27,7 +31,7 @@
 #   - A checkout whose path holds a tab or a newline: the test gate could not
 #     find its own holder there, and its steps would wait for it.
 #   - A log directory inside the repository that git does not ignore: its
-#     files (step 10 writes modules named numpy and torch there) would be
+#     files (step 11 writes modules named numpy and torch there) would be
 #     part of the tree the checks analyse.
 #
 # WHAT WAITS FOR A PRE-PR RUN. A pre-PR run beside worker test runs and
@@ -94,38 +98,51 @@
 #   2. quick tests: the files given, the docs prose gates and, when a
 #      packages/*/src file changed since the merge-base with origin/dev,
 #      every call-anchor gate and the allowlist-commands live tree     STOP
-#  2b. the typed self-map (scripts/typed-self-map): PREPR_FINAL=1, or
+#   3. check-io-allowlist                                              STOP
+#   4. check-claims-coverage                                           STOP
+#   5. check-self-claims                     (PREPR_SELF_CLAIMS=1)     STOP
+#   6. the typed self-map (scripts/typed-self-map): PREPR_FINAL=1, or
 #      the change adds a function nothing else in production names     STOP
-#   3. a self-selected smart-test run (it may skip test files a
+#   7. a self-selected smart-test run (it may skip test files a
 #      recorded run vouches for, and then says so on the next line)    STOP
-#   4. docs/ARCHITECTURE.md, regenerated and committed when needed
-#   5. check-claims-coverage                                           STOP
-#   6. check-self-claims                     (PREPR_SELF_CLAIMS=1)     STOP
-#   7. check-io-allowlist
-#   8. the test manifest, generated and committed                      STOP
-#   9. the final checks                      (PREPR_FINAL=1)           STOP
-#  10. each package alone, CI's conditions   (decided from the change)
+#   8. docs/ARCHITECTURE.md, regenerated and committed when needed
+#   9. the test manifest, generated and committed                      STOP
+#  10. the final checks                      (PREPR_FINAL=1)           STOP
+#  11. each package alone, CI's conditions   (decided from the change)
 # A red test step stops 15 s after its first failure (smart-test's grace),
 # not at once.
+# WHY THIS ORDER. The checks that take seconds to two minutes and stop the
+# run (1 to 4) come before the long steps: a two-minute claims check once
+# stopped a run 61 minutes in, after the typed self-map and the self-selected
+# run had passed, and its fix (one catalogue entry) then cost both again.
+# Claims coverage stays before the manifest (9): a red claims gate changes the
+# catalogue, and that changes the manifest. Self-claims and the typed self-map
+# (5, 6: 8 to 20 minutes each) come before the self-selected run (7, about
+# 30): a red in either invalidates every step after it. The architecture
+# check and the manifest commit (8, 9) follow the last step that can stop on
+# the code; the final checks and step 11 run on the committed manifest.
 #
-# THE FINAL CHECKS (step 9) replace `smart-test --full` before a large PR:
+# THE FINAL CHECKS (step 10) replace `smart-test --full` before a large PR:
 # `check-package-coverage --serial` runs every package's tests, each package
 # alone and with its coverage, and `smart-test tests/ packages/hypergumbo/tests`
 # runs the test files that check does not. Together they run every test file
 # --full runs. What they do not test is interference between test files of
 # different packages in one process: run `smart-test --full` as well only
 # when the change touches state shared across packages (a registry, a shared
-# fixture, a conftest). Turn step 9 on for a PR that removes or moves src
+# fixture, a conftest). Turn step 10 on for a PR that removes or moves src
 # code or changes an analyzer: a line covered only through another package's
 # analyzer loses its coverage with no diff, and only a per-package run sees it.
 # check-package-coverage keeps its coverage data and logs under
 # <log-dir>/pkgcov (PKGCOV_DIR), in a directory of its own run
 # (check-package-coverage --help says why).
 #
-# STEP 2B, THE TYPED SELF-MAP: the scheduled suite's self-tree validation and
-# test-only-reachability gates, which pull-request CI does not run. It is
-# placed early because it reads only source, takes 15 to 20 minutes, and its
-# red invalidates every step after it. It runs with PREPR_FINAL=1, and without
+# STEP 6, THE TYPED SELF-MAP: the scheduled suite's self-tree validation and
+# test-only-reachability gates, which pull-request CI does not run. It runs
+# before the self-selected run because it takes 15 to 20 minutes and its red
+# invalidates every step after it. It reads more than source (the tests, the
+# catalogues under packages/*/src, the .ci baselines; `run .` analyses the
+# tree), so a fix to any of them can change its verdict. It runs with
+# PREPR_FINAL=1, and without
 # it when the change adds a `def` under packages/*/src whose name appears
 # nowhere else in production source: the commonest way that gate goes red (a
 # function only tests call). Neither holds: it is not run, and what it would
@@ -133,7 +150,7 @@
 # receiver the map cannot type) is found by the scheduled suite after the
 # merge, which then stops merges until a fix names it.
 #
-# STEP 10 IS DECIDED FROM THE CHANGE, not by a switch. It runs the manifest's
+# STEP 11 IS DECIDED FROM THE CHANGE, not by a switch. It runs the manifest's
 # tests with stand-ins that make numpy, torch and sentence_transformers fail
 # to import, as they do in CI, under the tracer CI's Python uses. It runs when
 # the change since the merge-base adds an import of one of the three in a .py
@@ -144,10 +161,10 @@
 # tracer suspicion alone, `COVERAGE_CORE=ctrace scripts/smart-test <files>`.
 #
 # Environment (anything else named PREPR_* is refused):
-#   PREPR_SMART_FLAGS    extra flags for steps 3 and 8 (e.g. --no-narrow)
-#   PREPR_SELF_CLAIMS=1  step 6, for a change aimed at the claims machinery
-#   PREPR_FINAL=1        step 9, and step 2b whatever the change
-#   PREPR_PER_PACKAGE=0  step 10 off, when the change would turn it on
+#   PREPR_SMART_FLAGS    extra flags for steps 7 and 9 (e.g. --no-narrow)
+#   PREPR_SELF_CLAIMS=1  step 5, for a change aimed at the claims machinery
+#   PREPR_FINAL=1        step 10, and step 6 whatever the change
+#   PREPR_PER_PACKAGE=0  step 11 off, when the change would turn it on
 #   PREPR_START_WAIT=<s> how long the start waits for live runs (default 1200;
 #                        a positive whole number of seconds; a test seam)
 set -u
@@ -201,6 +218,8 @@ for name in $(compgen -v PREPR_); do
     *) refuse "$name is not a switch of prepr (known: PREPR_SMART_FLAGS, PREPR_SELF_CLAIMS, PREPR_FINAL, PREPR_PER_PACKAGE, PREPR_START_WAIT)" ;;
   esac
 done
+
+OFF=()  # the optional steps that did not run, and why: the verdict's parenthesis
 
 # Before any step: the test gate (scripts/lib/test-gate.sh; prepr --help, WHAT WAITS). Taken
 # here, it admits no new run of another checkout until this script's process ends. Every step
@@ -314,7 +333,36 @@ restore_manifest
 # found here would otherwise surface an hour later, at the verdict.
 [ $rc = 0 ] || stop "quick tests; see $T/quick.log"
 
-# 2b. The typed self-map (see the header). Its own script holds the rules of the run; whether
+# 3. The I/O allowlist (seconds; PR CI runs it too). It stops the run: a site missing from the
+# list is fixed in the list or in the source, and a source fix redoes every step after this one.
+phase "io allowlist"
+step scripts/check-io-allowlist > "$T/ioallow.log" 2>&1; rc=$?
+say "check-io-allowlist rc=$rc $(tail -1 "$T/ioallow.log" | cut -c1-110)"
+[ $rc = 0 ] || stop "io allowlist; see $T/ioallow.log"
+
+# 4. A red claims gate changes the catalogue, and that changes the manifest: stop here.
+phase "claims coverage"
+step scripts/check-claims-coverage > "$T/claimscov.log" 2>&1; rc=$?
+say "check-claims-coverage rc=$rc"
+[ $rc = 0 ] || stop "claims coverage; see $T/claimscov.log"
+
+# 5. check-self-claims (8-12 min) is off by default (owner, 2026-11-19): PR CI (Woodpecker) has
+# no self-claims arm; the full-suite cron runs it three times a day, and a drift there stops
+# merges until a fix names it (scheduled-gate). Step 4 is the cheap guard for the commonest
+# drift, an uncatalogued import, and PR CI runs it too: Woodpecker's claims-coverage step, when
+# a file under packages/*/src or docs/io-primitives-overlays, docs/hypergumbo.claims.yaml or the
+# script changed.
+if [ "${PREPR_SELF_CLAIMS:-0}" = 1 ]; then
+  phase "self-claims"
+  step scripts/check-self-claims > "$T/selfclaims.log" 2>&1; rc=$?
+  say "check-self-claims rc=$rc $(tail -1 "$T/selfclaims.log" | cut -c1-110)"
+  [ $rc = 0 ] || stop "self-claims; see $T/selfclaims.log"
+else
+  say "check-self-claims skipped (off by default; the full-suite cron runs it; PREPR_SELF_CLAIMS=1 runs it here)"
+  OFF+=("self-claims: switch off, PREPR_SELF_CLAIMS=1 runs it")
+fi
+
+# 6. The typed self-map (see the header). Its own script holds the rules of the run; whether
 # it runs is decided here. A function the change adds whose name the production source holds
 # once (its own `def`) has no production caller by name: dunder methods are left out, and a
 # name is read from the committed tree, as the diff is.
@@ -338,9 +386,10 @@ if [ -n "$SELFMAP" ]; then
   [ $rc = 0 ] || stop "typed self-map; see $T/selfmap.log"
 else
   say "typed self-map skipped (no PREPR_FINAL=1, and every function the change adds is named elsewhere in production source; a production caller removed is not seen here: the scheduled suite judges it after the merge)"
+  OFF+=("typed self-map: switch off and the change adds no function only tests name, PREPR_FINAL=1 runs it")
 fi
 
-# 3. ONE RUN THAT SELECTS FOR ITSELF: only such a run (or --full) is folded into the selection
+# 7. ONE RUN THAT SELECTS FOR ITSELF: only such a run (or --full) is folded into the selection
 # index, so without it the by-statement selector has no record of this branch's functions.
 phase "self-selected run"
 say "self-selected run starting $(date -u +%H:%M:%SZ) load $(load)"
@@ -353,7 +402,7 @@ grep -a '^Pass cache' "$T/selected.log" | head -1 | cut -c1-200 | sed 's/^/  /' 
 restore_manifest
 [ $rc = 0 ] || stop "self-selected run; see $T/selected.log ($(grep -a '^FAILED ' "$T/selected.log" | head -3 | tr '\n' ' '))"
 
-# 4. Regenerate docs/ARCHITECTURE.md only when CI's own check (1 s) would fail, or the doc is
+# 8. Regenerate docs/ARCHITECTURE.md only when CI's own check (1 s) would fail, or the doc is
 # within 5 commits of the 30-commit window: auto-pr may rebase the branch onto a newer dev.
 # The regeneration takes 6-9 min.
 phase "architecture"
@@ -372,31 +421,7 @@ else
   say "ARCHITECTURE.md unchanged"
 fi
 
-# 5. A red claims gate changes the catalogue, and that changes the manifest: stop here.
-phase "claims coverage"
-step scripts/check-claims-coverage > "$T/claimscov.log" 2>&1; rc=$?
-say "check-claims-coverage rc=$rc"
-[ $rc = 0 ] || stop "claims coverage; see $T/claimscov.log"
-
-# 6. check-self-claims (8-12 min) is off by default (owner, 2026-11-19): PR CI has no
-# self-claims arm; the full-suite cron runs it three times a day, and a drift there stops
-# merges until a fix names it (scheduled-gate). Step 5 is the cheap guard for the commonest
-# drift, an uncatalogued import, and PR CI runs it too.
-if [ "${PREPR_SELF_CLAIMS:-0}" = 1 ]; then
-  phase "self-claims"
-  step scripts/check-self-claims > "$T/selfclaims.log" 2>&1; rc=$?
-  say "check-self-claims rc=$rc $(tail -1 "$T/selfclaims.log" | cut -c1-110)"
-  [ $rc = 0 ] || stop "self-claims; see $T/selfclaims.log"
-else
-  say "check-self-claims skipped (off by default; the full-suite cron runs it; PREPR_SELF_CLAIMS=1 runs it here)"
-fi
-
-# 7. The I/O allowlist.
-phase "io allowlist"
-step scripts/check-io-allowlist > "$T/ioallow.log" 2>&1
-say "check-io-allowlist rc=$? $(tail -1 "$T/ioallow.log" | cut -c1-110)"
-
-# 8. The manifest CI selects its tests from, committed.
+# 9. The manifest CI selects its tests from, committed.
 phase "manifest"
 step scripts/smart-test --manifest $FLAGS > "$T/manifest.log" 2>&1; rc=$?
 say "manifest rc=$rc $(date -u +%H:%M:%SZ) $(grep '^# Mode\|^# Selected\|^# Reason' .ci/affected-tests.txt | tr '\n' ' ' | cut -c1-300)"
@@ -405,7 +430,7 @@ git add .ci/affected-tests.txt && step git commit -s -q -m "ci: test manifest fo
 say "manifest commit rc=$rc $(git log --oneline -1)"
 [ $rc = 0 ] || stop "manifest commit; see $T/manifest_commit.log"
 
-# 9. The final checks (see the header): every package alone, then the test files no package owns.
+# 10. The final checks (see the header): every package alone, then the test files no package owns.
 if [ "${PREPR_FINAL:-0}" = 1 ]; then
   phase "final checks"
   say "final checks starting $(date -u +%H:%M:%SZ) load $(load)"
@@ -419,9 +444,10 @@ if [ "${PREPR_FINAL:-0}" = 1 ]; then
   [ $rc = 0 ] || stop "tests/ and packages/hypergumbo/tests; see $T/unowned.log"
 else
   say "final checks skipped (PREPR_FINAL=1 runs them: for a PR that removes or moves src code or changes an analyzer)"
+  OFF+=("final checks: switch off, PREPR_FINAL=1 runs them")
 fi
 
-# 10. EACH PACKAGE ALONE, with only its manifest tests, under CI's conditions: the Python 3.11
+# 11. EACH PACKAGE ALONE, with only its manifest tests, under CI's conditions: the Python 3.11
 # tracer, and import failures for the optional libraries CI lacks. Not run by default (owner,
 # 2026-11-24): in 58 recorded runs it caught nothing the steps above had missed, and took
 # 10-20 minutes. It is decided from the change (see the header), not switched on. The stand-ins
@@ -429,10 +455,12 @@ fi
 # repository hypergumbo analyses.
 LACKED='numpy|torch|sentence[-_]transformers'
 WHY=""; WHY_NOT="not needed for this change (it adds no import of numpy, torch or sentence_transformers and touches no dependency line naming one; PR CI runs under the same conditions)"
+WHY_OFF="decided from the change, which adds no import of a library CI lacks and touches no dependency line naming one"
 if [ "${PREPR_PER_PACKAGE:-}" = 0 ]; then
-  WHY_NOT="off (PREPR_PER_PACKAGE=0)"
+  WHY_NOT="off (PREPR_PER_PACKAGE=0)"; WHY_OFF="switch off, PREPR_PER_PACKAGE=0"
 elif [ -z "${BASE:-}" ]; then
   WHY_NOT="no merge-base with origin/dev to read the change from (PR CI runs under the same conditions)"
+  WHY_OFF="decided from the change, and there is no merge-base with origin/dev to read it from"
 # `import a, numpy`, `import numpy.linalg as la`, `from torch import nn`.
 elif git diff "$BASE" HEAD -- '*.py' \
     | grep -qE "^\+[[:space:]]*(import[[:space:]]+([^#]*[[:space:],])?($LACKED)([[:space:].,]|\$)|from[[:space:]]+($LACKED)([[:space:].]|\$))"; then
@@ -463,6 +491,7 @@ if [ -n "$WHY" ]; then
   done
 else
   say "each-package-alone stage not run: $WHY_NOT"
+  OFF+=("each package alone: $WHY_OFF")
 fi
 
 git status --short | grep -v "\.ops" >> "$S"
@@ -471,4 +500,8 @@ if grep -q 'rc=[1-9]' "$S"; then
   say "FAILED: $(grep -c 'rc=[1-9]' "$S") step(s) above did not pass  $(date -u +%H:%M:%SZ)"
   exit 1
 fi
-say "DONE $(date -u +%H:%M:%SZ)"
+# THE VERDICT (header): what did not run, and why, in one parenthesis.
+joined() { local out="" item; for item in "$@"; do out="$out${out:+; }$item"; done; printf '%s' "$out"; }
+NOTE="(every optional step ran)"
+[ ${#OFF[@]} = 0 ] || NOTE="(not run: $(joined "${OFF[@]}"))"
+say "DONE $(date -u +%H:%M:%SZ) $NOTE"

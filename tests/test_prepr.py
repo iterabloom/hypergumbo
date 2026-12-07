@@ -17,6 +17,7 @@ whether ``import numpy`` fails with the per-run CI stand-in's message.
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 import time
@@ -186,12 +187,16 @@ def test_a_red_quick_step_stops_the_run_there(tmp_path: Path) -> None:
 
 
 def test_a_red_step_nothing_depends_on_runs_on_and_ends_failed(tmp_path: Path) -> None:
-    repo = _repo(tmp_path)
-    rc, summary, calls = _run(repo, tmp_path, "logs", "w", FAIL_ON="^check-io-allowlist")
+    """Step 11, each package alone: a red directory does not stop the next one."""
+    repo = _repo(tmp_path, change={"packages/hypergumbo-core/src/a.py": "import numpy\n"})
+    rc, summary, calls = _run(repo, tmp_path, "logs", "w",
+                              FAIL_ON="^smart-test packages/hypergumbo-core/tests/test_a.py")
     assert rc == 1
     assert summary[-1].startswith("FAILED: 1 step(s)"), summary
-    assert _ran(calls, "smart-test --manifest"), calls  # the run went on past the red
+    assert _ran(calls, "smart-test tests/test_b.py"), calls  # the run went on past the red
     assert _git(repo, "log", "-1", "--format=%s").strip() == "ci: test manifest for the w PR"
+
+
 
 
 def test_the_final_checks_run_every_package_alone_then_the_unowned_tests(tmp_path: Path) -> None:
@@ -554,3 +559,80 @@ def test_without_its_gate_helper_it_refuses_before_any_step(tmp_path: Path) -> N
     assert rc == 2 and not calls
     assert summary[-1] == ("REFUSED: scripts/lib/test-gate.sh is missing: without it nothing "
                            "waits for this run"), summary
+
+
+# ---------------------------------------------------------------------------------------
+# The order: the cheap checks that stop a run come before the long steps (WI-jufat: a
+# two-minute claims check stopped a run 61 minutes in).
+
+def _names(calls: list[str]) -> list[str]:
+    return [c.split("|")[0].strip() for c in calls]
+
+
+def test_the_steps_run_in_the_order_the_help_states(tmp_path: Path) -> None:
+    repo = _repo(tmp_path, change={"packages/hypergumbo-core/src/a.py": "import numpy\n"})
+    rc, summary, calls = _run(repo, tmp_path, "logs", "w", "tests/test_x.py",
+                              PREPR_FINAL="1", PREPR_SELF_CLAIMS="1")
+    assert rc == 0, summary
+    names = _names(calls)
+
+    def first(prefix: str) -> int:
+        return next(i for i, name in enumerate(names) if name.startswith(prefix))
+
+    order = [first("repin-line-citations"), first("smart-test tests/test_x.py"),
+             first("check-io-allowlist"), first("check-claims-coverage"),
+             first("check-self-claims"), first("typed-self-map"), names.index("smart-test"),
+             first("generate-architecture"), names.index("smart-test --manifest"),
+             first("check-package-coverage"),
+             names.index("smart-test tests/ packages/hypergumbo/tests -n 3"),
+             next(i for i, c in enumerate(calls) if "COVERAGE_CORE=ctrace" in c)]
+    assert order == sorted(order), names
+
+
+@pytest.mark.parametrize(("red", "says"), [("^check-io-allowlist", "STOP: io allowlist"),
+                                           ("^check-claims-coverage", "STOP: claims coverage")])
+def test_a_red_cheap_check_stops_the_run_before_the_long_steps(
+        tmp_path: Path, red: str, says: str) -> None:
+    rc, summary, calls = _run(_repo(tmp_path), tmp_path, "logs", "w", PREPR_FINAL="1",
+                              PREPR_SELF_CLAIMS="1", FAIL_ON=red)
+    assert rc == 1
+    assert summary[-1].startswith(says), summary
+    assert _ran(calls, red.lstrip("^")), calls  # reach
+    for long_step in ("check-self-claims", "typed-self-map", "check-package-coverage"):
+        assert not _ran(calls, long_step), calls
+    assert "smart-test" not in _names(calls), calls  # no self-selected run
+
+
+# ---------------------------------------------------------------------------------------
+# The verdict's parenthesis.
+
+def test_a_done_names_each_optional_step_that_did_not_run_and_why(tmp_path: Path) -> None:
+    """A dropped PREPR_FINAL ended in a plain DONE on a run with no typed self-map and no
+    final checks (WI-jufat, 2026-12-07)."""
+    rc, summary, _calls = _run(_repo(tmp_path), tmp_path, "logs", "w")
+    assert rc == 0, summary
+    verdict = summary[-1]
+    assert verdict.startswith("DONE "), verdict
+    assert verdict.count("(") == 1 and verdict.endswith(")"), verdict
+    for said in ("typed self-map: switch off and the change adds no function only tests name, "
+                 "PREPR_FINAL=1 runs it",
+                 "self-claims: switch off, PREPR_SELF_CLAIMS=1 runs it",
+                 "final checks: switch off, PREPR_FINAL=1 runs them",
+                 "each package alone: decided from the change"):
+        assert said in verdict, (said, verdict)
+
+
+def test_a_done_with_every_optional_step_says_so(tmp_path: Path) -> None:
+    """Control for the case above."""
+    repo = _repo(tmp_path, change={"packages/hypergumbo-core/src/a.py": "import numpy\n"})
+    rc, summary, _calls = _run(repo, tmp_path, "logs", "w", PREPR_FINAL="1",
+                               PREPR_SELF_CLAIMS="1")
+    assert rc == 0, summary
+    assert re.fullmatch(r"DONE \d\d:\d\d:\d\dZ \(every optional step ran\)", summary[-1]), summary
+
+
+def test_a_switch_turned_off_is_named_as_such(tmp_path: Path) -> None:
+    repo = _repo(tmp_path, change={"packages/hypergumbo-core/src/a.py": "import numpy\n"})
+    rc, summary, _calls = _run(repo, tmp_path, "logs", "w", PREPR_PER_PACKAGE="0")
+    assert rc == 0, summary
+    assert "each package alone: switch off, PREPR_PER_PACKAGE=0" in summary[-1], summary
