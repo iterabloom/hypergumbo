@@ -637,6 +637,35 @@ extension OperationQueue {
         assert _at(calls, 3)[0][2].endswith(":init:unresolved")
         assert _at(calls, 6) == [(6, "OperationQueue.init", "OperationQueue.init", 2)]
 
+    def test_an_undeclared_types_extension_init_needs_every_argument_labelled(
+        self, tmp_path: Path,
+    ) -> None:
+        # The review's shape: ``String.init(n)`` runs the standard library's
+        # ``init(_:)``, which the run cannot see, not the extension's
+        # ``init(_ f: Foo)``; ``Self.init(0)`` in ``extension Int`` likewise.
+        # An unlabelled argument, or none, proves nothing of a library type.
+        result, by_id = _analyze(tmp_path, {"A.swift": """\
+struct Foo {}
+extension String {
+    init(_ f: Foo) { self = "foo" }
+    init(foo: Foo) { self = "x" }
+}
+extension Int {
+    init(_ f: Foo) { self = 0 }
+    static func zero() -> Int { Self.init(0) }
+}
+func use(n: Int, f: Foo) {
+    _ = String.init(n)
+    _ = String.init(foo: f)
+    _ = String.init()
+}
+"""})
+        calls = _calls(result, by_id)
+        for line in (8, 11, 13):
+            assert not [c for c in _at(calls, line) if c[3] is not None], line
+        # Control: every argument labelled, as the extension's init writes it.
+        assert _at(calls, 12) == [(12, "use", "String.init", 4)]
+
     def test_self_init_does_not_delegate_to_itself(self, tmp_path: Path) -> None:
         result, by_id = _analyze(tmp_path, {"A.swift": """\
 class Q {

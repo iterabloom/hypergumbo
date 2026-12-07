@@ -225,7 +225,9 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
      no construction: the core's chooser and its competitor row are not
      asked. A delegating ``self.init`` never runs its own init. ``T.init`` of a type the run does
      not declare (an extension of ``OperationQueue``) takes only an exact
-     binding among its extensions' inits, since its own are unseen.
+     binding among its extensions' inits, and only for a call that labels
+     every argument (one at least), since its own are unseen: ``String.init(n)``
+     runs the standard library's ``init(_:)``, whatever an extension adds.
    - The type a construction names is found by Swift's lexical scoping
      (WI-kipof): the innermost block, type body or file around the call that
      declares it in this file (``T`` for ``T(...)``, ``T.init`` and a
@@ -4534,7 +4536,8 @@ def _extract_edges_from_file(
         # * ``built`` is ``None`` for a type the run does not DECLARE (Alamofire's
         #   ``extension OperationQueue``): its candidates are the inits of the
         #   extensions of it that the CALLER's file sees, and only an exact
-        #   binding is evidence, since its own inits are unseen.
+        #   binding of a call that labels every argument (one at least) is
+        #   evidence, since its own inits are unseen.
         # * A delegating ``self.init`` never runs the init it is in.
         # * An exact binding outranks one that needs defaults, as in Swift
         #   (``_swift_init_binding``), only where the facts show it takes the
@@ -4550,6 +4553,12 @@ def _extract_edges_from_file(
         # states the tie as its ``candidates``): no init is picked by
         # position (ADR-0064 rulings 3, 4).
         args = _swift_call_arguments(call, source)
+        if built is None and (not args[0] or not all(a.get("label") for a in args[0])):
+            # A type the run does not declare has initializers the run does
+            # not see (``String(n)`` is the standard library's ``init(_:)``):
+            # an extension's init is chosen only for a call that labels every
+            # argument, as the extension writes it.
+            return None
         built_generic = type_parameters.get(built.id, frozenset()) if built else frozenset()
         named_of = _named_of(built_generic)
         exact: list[Symbol] = []
