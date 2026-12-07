@@ -64,35 +64,61 @@
 # WITH_PARENT starts a command so that the kernel sends it SIGTERM when the calling shell
 # dies, whatever killed the shell: the parent-death signal, set by setpriv (util-linux) or,
 # where an image lacks it, by a small Python wrapper that sets it with prctl and then execs
-# the command, so the behaviour is the same on every machine. The wrapper also checks that
-# its parent did not die before the signal was set (it then ends itself). The one definition:
-# scripts/smart-test, scripts/typed-self-map, scripts/check-package-coverage and prepr's
-# steps take it from here.
-WITH_PARENT=()
-if command -v setpriv >/dev/null 2>&1; then
-    WITH_PARENT=(setpriv --pdeathsig TERM)
-elif command -v python3 >/dev/null 2>&1; then
-    WITH_PARENT=(python3 -I -c 'import ctypes, os, signal, sys
-parent = os.getppid()
+# the command, so the behaviour is the same on every machine. The wrapper is given the pid
+# of the shell that starts it ($BASHPID when the array is made) and ends itself at once when
+# its parent is no longer that shell: a shell that died before the signal was set. Python
+# ignores SIGPIPE and SIGXFSZ, and an exec keeps an ignored disposition, so the wrapper
+# restores both before the exec (`yes | head` then ends as under setpriv). The one
+# definition: scripts/smart-test, scripts/typed-self-map, scripts/check-package-coverage and
+# prepr's steps take it from here. A subshell that starts commands under it calls
+# test_gate_with_parent first, so that the pid is its own.
+test_gate_with_parent() {
+    WITH_PARENT=()
+    if command -v setpriv >/dev/null 2>&1; then
+        WITH_PARENT=(setpriv --pdeathsig TERM)
+    elif command -v python3 >/dev/null 2>&1; then
+        WITH_PARENT=(python3 -I -c 'import ctypes, os, signal, sys
 ctypes.CDLL(None, use_errno=True).prctl(1, signal.SIGTERM)  # PR_SET_PDEATHSIG
-if os.getppid() != parent:
+shell = int(sys.argv[1])  # the starting shell; this is it when the shell exec-ed it
+if os.getppid() != shell and os.getpid() != shell:
     os.kill(os.getpid(), signal.SIGTERM)
-os.execvp(sys.argv[1], sys.argv[1:])')
-fi
+signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+signal.signal(signal.SIGXFSZ, signal.SIG_DFL)
+os.execvp(sys.argv[2], sys.argv[2:])' "$BASHPID")
+    fi
+}
+test_gate_with_parent
 
 # The descriptor of `runs` a guarded run holds; a helper detached to outlive the run closes
 # it (scripts/smart-test, start_graph_rebuild and the cycle-log collector).
 TEST_GATE_RUNS_FD=""
 
-# The gate directory of the repository <checkout> belongs to; nothing printed and 1 when it
-# is in no repository. Asked with GIT_DIR, GIT_COMMON_DIR and GIT_WORK_TREE unset: a git hook
-# sets them, and the gate belongs to the checkout the run tests, not to the caller's.
+# The gate directory of the repository <checkout> belongs to. Asked with EVERY GIT_* variable
+# removed from git's environment: a git hook sets GIT_DIR and its kin, GIT_CONFIG_COUNT or
+# GIT_CONFIG_PARAMETERS can break the command, and the gate belongs to the checkout the run
+# tests, not to the caller's environment. Returns 0 and prints the directory; 1 when git says
+# the checkout is not a git repository (nothing printed); 2 on any other failure of git,
+# printing git's message (a broken environment: neither waited for nor run through).
 test_gate_dir() {
-    local common
-    common=$(env -u GIT_DIR -u GIT_COMMON_DIR -u GIT_WORK_TREE \
-        git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
-    [ -n "$common" ] || return 1
-    printf '%s/hypergumbo-test-gate\n' "$common"
+    local -a clean=()
+    local name common err rc
+    for name in $(compgen -e); do
+        [[ $name == GIT_* ]] && clean+=(-u "$name")
+    done
+    err=$(mktemp 2>/dev/null) || err=/dev/null
+    common=$(env ${clean[@]+"${clean[@]}"} git -C "$1" rev-parse --path-format=absolute \
+        --git-common-dir 2>"$err"); rc=$?
+    if [ $rc = 0 ] && [ -n "$common" ]; then
+        [ "$err" = /dev/null ] || rm -f "$err"
+        printf '%s/hypergumbo-test-gate\n' "$common"
+        return 0
+    fi
+    if grep -qs 'not a git repository' "$err"; then rc=1; else
+        printf '%s\n' "$(head -1 "$err" 2>/dev/null)${common:+ (git printed: $common)}"
+        rc=2
+    fi
+    [ "$err" = /dev/null ] || rm -f "$err"
+    return $rc
 }
 
 # A seam's value: the default when unset, else a positive whole number or an error.
@@ -212,10 +238,15 @@ test_gate_in_a_run() {
 test_gate_pass() {
     local who=$1 root=$2 pidfile=${3:-} dir g give_up note began now left chunk holders
     local said="" seen="" ended h step said_step="" last_note
-    if ! dir=$(test_gate_dir "$root"); then
-        echo "$who: $root is in no git repository: this run waits for no pre-PR run" >&2
-        return 0
-    fi
+    dir=$(test_gate_dir "$root")
+    case $? in
+        0) ;;
+        1) echo "$who: $root is in no git repository: this run waits for no pre-PR run" >&2
+           return 0 ;;
+        *) echo "$who: git fails in $root, so the test gate cannot be found: ${dir:-no message};" \
+               "fix the environment (nothing ran)" >&2
+           return 2 ;;
+    esac
     give_up=$(test_gate_seconds HG_TEST_GATE_GIVE_UP 10800) || return 2
     note=$(test_gate_seconds HG_TEST_GATE_NOTE_EVERY 600) || return 2
     if ! mkdir -p "$dir" 2>/dev/null || ! exec {g}<>"$dir/gate"; then
@@ -307,10 +338,12 @@ test_gate_pass() {
 test_gate_take() {
     local dir holders tries=0
     TEST_GATE_WHY=""
-    if ! dir=$(test_gate_dir "$1"); then
-        TEST_GATE_WHY="no git common directory for $1"
-        return 1
-    fi
+    dir=$(test_gate_dir "$1")
+    case $? in
+        0) ;;
+        1) TEST_GATE_WHY="$1 is in no git repository"; return 1 ;;
+        *) TEST_GATE_WHY="git fails in $1: ${dir:-no message}"; return 1 ;;
+    esac
     if ! mkdir -p "$dir" 2>/dev/null || ! exec {TEST_GATE_FD}<>"$dir/gate"; then
         TEST_GATE_WHY="cannot open $dir/gate"
         return 1
