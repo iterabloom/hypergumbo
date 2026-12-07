@@ -1,0 +1,58 @@
+Original commit body from 6fa8b22a8f1b4cff1a15cc2c2190428ac234b852:
+
+## What this does
+
+A Kotlin construction of a repository class (`Request(url)`) was one `calls` edge to the class. Kotlin writes a construction as a call, so the map could not tell "this code constructs `Request`" from "this code calls something named `Request`", and no edge reached the constructor that runs. Now:
+
+- the construction is an `instantiates` edge to the class, at every site;
+- when exactly one declared constructor takes the call, a second `instantiates` edge goes to it (C++ has had this shape since the earlier constructor work); a tie, or a call an `operator fun invoke` of the class could take, keeps the edge to the class alone;
+- a primary constructor written in the source is a `constructor` symbol with its parameters.
+
+`SCHEMA_VERSION` 0.27.0: a minor step, because an existing edge changes type for one language. Swift follows in its own pull request; Scala does not (its measurement found one site per tree).
+
+## How it is built
+
+- **One chooser** in core, `construction.chosen_initializer`, for C++ and Kotlin: no undeclared initializer may compete (a row per language: C++'s copy or move constructor at one argument; Kotlin none), then the argument count with no preference for fewer defaults, then the argument types and names the call states. For Kotlin a constructor the stated types rule out is never chosen, even when it is the only one left.
+- **Candidates** for Kotlin are the constructors written inside the class's own span. A `contains` edge is not read across files: the containment linker attaches a member defined elsewhere to the first type of its name, which on a namesake draws a wrong constructor edge (found by review on a C++ fixture, before any tree showed it).
+- **One record per pair.** A re-typed construction checks the held pairs of both edge types, states its stub consumed, and keeps the confidence its bind had.
+- **A receiver produced by a construction** (`Request.Builder().url(..)`) is typed from the construction's edge to the type, never from its edge to the constructor.
+- **Test reach follows constructions.** `test-coverage`, jank's untested column and the sketch's coverage line walked `calls` edges only; a re-typed construction would have stopped reaching what it runs. One definition now follows `instantiates` too, for every language.
+
+## Measured
+
+dev 9bcd8fef4 against the branch, `--backend tree-sitter`, with `scripts/measure-arms`; the integrated branch's `packages/` are byte-identical to the measured commit.
+
+| Tree | Sites re-typed | Constructor edges gained | Newly resolved | Lost | Re-pointed |
+|---|---|---|---|---|---|
+| okhttp | 4,367 | 3,328 | 16 | 18 | 4 |
+| detekt | 2,984 | 2,248 | 0 | 0 | 0 |
+
+- **16 other trees** (C++ ×4, Java, C#, Scala ×2, Rust, Python, JavaScript, Dart, Ruby, Swift ×3): no node and no edge differs, by a comparison of every field.
+- **Every lost, re-pointed and newly resolved site on okhttp was read.** The 18 lost were each wrong before. They and the 4 re-points belong to the recovery linker, which types an untyped receiver from the nearest construction in the caller and now sees every site: 17 sites went from wrong to right, 4 stayed wrong, 1 went from right to wrong (`DuplexTest.kt:649`).
+- **Read blind against the source, wrong targets planted:** 96 of 96 sampled constructor edges right; 24 of 24 plants rejected (3 namesakes, 21 symbols of another name, which only show the judge read the site).
+- **Against a per-site prediction made before the build:** 1,304 of 1,304 and 38 of 38 sites where one constructor was predicted, 122 of 122 on a primary. 525 okhttp sites predicted tied by count alone are decided by stated types or names; 30 of 30 read are right.
+- **`dead-code-maybe`:** the same candidates on both trees. Node ids: none moved (okhttp +367 constructor nodes, detekt +672).
+- **Test reach**, on 18 stored maps: 78 more tested functions on 7 trees (libzmq 226 → 280), none fewer. Of a seeded 30 read, 29 are run by a test; the other is reached through a class's member declaration, a path that existed before.
+
+## What gets worse or stays wrong
+
+- **Ranking.** Centrality gives an `instantiates` edge the default 0.5 where a `calls` edge has 1.0, so Kotlin classes that are constructed often lose rank: the top 30 keeps 21 on okhttp and 24 on detekt. Not changed here; a Kotlin construction now weighs what a Java one always has.
+- The one okhttp site that went from right to wrong, above.
+- The map does not say which `invoke` is a companion's, so an instance `invoke` competes with the constructors: 29 detekt construction sites stay on the type edge.
+- A test that constructs a Java or Python class still does not reach the constructor's body (those languages draw no constructor edge).
+
+## Checks
+
+Three builds in worktrees, each read by an independent reviewer before its long measurement: the core part (1 high, 2 medium: the namesake error above, and a chooser signature that could only express C++), the Kotlin part (2 high, 4 medium: a reordered check that would have left answered C++ stubs standing, and a constructor chosen against a stated argument type), then a re-run of the reviewers' fixtures on the fixed code. The pre-PR run: the typed self-map gates pass (self-tree validation, and no new test-only-reachable callable; 98.6% of Python method calls typed), on the commit before the last one. Its self-selected run then failed one test of 14,215: the schema generator, which must run with no installed package, could not import through a new top-level import of `construction.py`. That is fixed in its own commit (the import moved into the function that uses it), and the rest was run on the fixed code: 37,522 tests in the self-selected run, every package alone at 100% coverage, the 3,401 tests no package owns, claims coverage and the I/O allowlist. The typed self-map was not repeated after the import fix.
+
+## Not asserted
+
+- Any Kotlin tree other than okhttp and detekt.
+- The `--backend scip-java` run: not made. The backend's record of a primary constructor is expected to fold with the new node, by a recorded fixture only.
+- That every `class_hint` bind of the recovery linker is right: 6 read sites are wrong before and after.
+
+## Known limits, filed
+
+A named argument no parameter has does not rule a candidate out; `this(..)` / `super(..)` delegation draws no edge; a function named like a class takes the call when it takes the count; a class that constructs itself has the constructor edge and no type edge (4 okhttp sites); an annotation argument reads as a construction.
+
+Addresses WI-bajik-dupif-radas-zufof-kizup-sifug-vulig-rohil
