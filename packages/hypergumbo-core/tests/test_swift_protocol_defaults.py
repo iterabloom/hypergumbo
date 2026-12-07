@@ -473,3 +473,12 @@ def test_a_default_reached_through_its_requirement_is_not_dead(
     assert cmd_dead_code_maybe(args) == 0
     dead = sorted(c["name"] for c in json.loads(capsys.readouterr().out)["dead_candidates"])
     assert dead == ["Greeter.unusedHelper"]
+
+
+def test_a_member_filed_under_no_tied_name_has_no_owner() -> None:
+    """``_owner_of`` answers ``None``, not ``StopIteration``, for a member the
+    index files under none of the names."""
+    from hypergumbo_core.linkers.inherited_calls import _owner_of
+    from hypergumbo_core.linkers.type_hierarchy import build_method_index
+
+    assert _owner_of(build_method_index([], {}, {}), {"f"}, "swift:x:1-1:P.f:method") is None

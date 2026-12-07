@@ -12,7 +12,7 @@ call ``p.f()`` tied between them; and no edge says that the requirement may
 run the default, so a default reached only through its requirement is listed
 as dead code.
 
-THE RULE (WI-volul, owner 2026-12-06). A call on a value whose static type is
+THE RULE. A call on a value whose static type is
 a protocol binds the REQUIREMENT, the declaration on the receiver's static
 type, as an interface call does in Java and Kotlin; the requirement has a
 ``dispatches_to`` edge to each of its default implementations, the kind of
