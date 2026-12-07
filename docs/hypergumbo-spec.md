@@ -1124,7 +1124,7 @@ Single file: `survey.json`
 ### Top-level structure
 ```json
 {
-  "schema_version": "0.27.0",
+  "schema_version": "0.27.1",
   "confidence_model": "hypergumbo-evidence-v2.3",
   "stable_id_scheme": "hypergumbo-stableid-v21",
   "shape_id_scheme": "hypergumbo-shapeid-v4",
@@ -1340,9 +1340,9 @@ Field semantics (`id`, `stable_id`, `shape_id`, `fingerprint`, `origin`, `qualit
 - `block_type` (optional): sub-classification of a generic `block` node (`datasource`, `generator`).
 
 *Declaration & visibility shape:*
-- `base_classes` (optional, list): a class's direct base-class names, as written. `parent_base_classes` (optional, list): on a method, the base-class names of its own class, as written (Python, Java, Objective-C and Ruby analyzers; Ruby writes it on public instance methods only); `parent_base_class:` framework rows read it. No linker writes either.
+- `base_classes` (optional, list): a class's direct base-class names, as written, a dotted qualifier kept (`Swift.Error`, not `Swift`). Since `SCHEMA_VERSION` 0.27.1 a Swift type also lists, after its declaration's own entries, the conformances written on its extensions in any file (`extension Session: RequestDelegate`), a conditional one (`where Element: Decodable`) like any other; an extension's conformance is stated only when exactly one type the extension can see answers its name (its own module's, or one of a module its file imports), so an extension of a library type, or of a name several types answer, states nothing. `parent_base_classes` (optional, list): on a method, the base-class names of its own class, as written (Python, Java, Objective-C and Ruby analyzers; Ruby writes it on public instance methods only); `parent_base_class:` framework rows read it. No linker writes either.
 - `type_arity` (optional, integer; added at `SCHEMA_VERSION` 0.22.2): on a type symbol, how many type parameters the declaration takes; `0` for a non-generic one, written as `0` and never omitted by a producer that states it (an absent key means the producer does not say). It tells `Policy` from `Policy<TResult>`, which share a name and a qualified name (C#). Read by the shared call resolution (ADR-0064).
-- `decorators` / `annotations` (optional, list): Python-style decorators / Java-Kotlin annotations (kept distinct). Swift writes a declaration's attributes in `decorators` since 0.26.6 (`@Test`, `@MainActor`, `@_disfavoredOverload`), the name without the `@`.
+- `decorators` / `annotations` (optional, list): Python-style decorators / Java-Kotlin annotations (kept distinct). Swift writes a declaration's attributes in `decorators` since 0.26.6 (`@Test`, `@MainActor`, `@_disfavoredOverload`), the name without the `@`, its arguments and its type arguments; since 0.27.1 on type declarations too (`@Reducer`, `@available`).
 - `visibility_signal` (optional): which signal set the typed `Symbol.visibility` — `language_modifier` / `name_convention` / `default` (INV-jusot).
 - `exported` (optional, bool): exported from its file (ES `export`, Go capitalized name).
 - `export_scope` (optional, since `SCHEMA_VERSION` 0.26.2): whom a symbol that is not public is exported to, the producer's positive claim that it is API all the same. `library` on a Solidity library's `internal` function (exported to the library's users; `visibility` stays `internal`). The finalize visibility pass keeps `supply_chain.is_exported` at a non-public `visibility` only where this key is set; the key keeps a flag and never sets one.
@@ -2732,7 +2732,7 @@ This appendix defines the **technical contract** for output consumers: which fie
 
 Output carries version numbers along **three deliberately independent axes** (WI-bobog / WI-romup). Consumers must not conflate them, and producers must not consolidate them onto one number or rename the wire fields (each has consumers, so a rename is a breaking change):
 
-1. **Top-level format version** — `schema_version` (currently `0.27.0`, the `SCHEMA_VERSION` constant). The version of the survey (`view: "behavior_map"`) JSON format. Breaking output changes bump minor.
+1. **Top-level format version** — `schema_version` (currently `0.27.1`, the `SCHEMA_VERSION` constant). The version of the survey (`view: "behavior_map"`) JSON format. Breaking output changes bump minor.
 2. **Tool/package version** — `__version__`, surfaced under **three** names that are **not** schema versions: `reproducibility_context.hypergumbo_version` (bare, e.g. `7.0.0`), `analysis_runs[].version` (bare, e.g. `7.0.0`), and `limits.analyzer_version` (prefixed, `hypergumbo-<__version__>`). Increments every release; says nothing about output format. **Only `limits.analyzer_version` carries the `hypergumbo-` prefix**, and that is deliberate — it is the one surface that names the *producing tool* rather than reporting the version of a record the tool is already the author of. Consumers joining these for an equality check must strip the prefix from `analyzer_version`; they are the same underlying `__version__` (WI-tinul, which recorded the three-way disagreement and the failed join).
 3. **Per-view / per-sub-schema versions** — several JSON surfaces version their own wire shape independently of axes 1–2:
    - The CLI **read-view** envelopes (`routes`, `test-coverage`, `config`, `catalog`, `cache-status`, `repeat-finder`) share `READ_VIEW_SCHEMA_VERSION` (currently `0.1.0`), a single placeholder for the views that have not needed to evolve independently. A view that does need to promotes to its own named constant, and `dead-code-maybe` already has: it carries `DEAD_CODE_MAYBE_SCHEMA_VERSION` (currently `0.7.0`), not the shared placeholder.
