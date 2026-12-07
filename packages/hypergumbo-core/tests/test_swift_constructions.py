@@ -178,8 +178,11 @@ class TestTheCompetitorRow:
     def test_an_attribute_not_the_languages_own_may_be_a_macro(self) -> None:
         own = _init("S", 3, ["c"])
         assert _competes(_type("S", decorators=["DependencyClient"]), [own], _call("c"))
-        # Control: the language's own attribute.
-        assert not _competes(_type("S", decorators=["available"]), [own], _call("c"))
+        assert _competes(_type("S", decorators=["Observable", "MainActor"]), [own], _call("c"))
+        # Controls: the language's own attributes, as ``language_attributes``
+        # tables them (one the row did not list before, an underscored one).
+        for attribute in ("available", "UIApplicationMain", "_alwaysEmitIntoClient"):
+            assert not _competes(_type("S", decorators=[attribute]), [own], _call("c")), attribute
 
     def test_a_supplying_protocol_competes_where_its_labels_bind(self) -> None:
         coded = _type("S", bases=["Decodable"])
