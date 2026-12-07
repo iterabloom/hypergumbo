@@ -37,12 +37,18 @@ import fcntl
 import os
 import re
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Callable, Optional
 
 GIVE_UP_DEFAULT = 10800
 NOTE_DEFAULT = 600
+
+
+def _to_stderr(line: str) -> None:
+    """Where a waiting run says so: stderr, as the shell side does."""
+    print(line, file=sys.stderr)
 
 
 class GaveUp(Exception):
@@ -158,7 +164,7 @@ def pre_pr_run(checkout: Path) -> Optional[str]:
         os.close(gate)
 
 
-def pass_gate(checkout: Path, who: str, *, say: Callable[[str], None] = print,
+def pass_gate(checkout: Path, who: str, *, say: Callable[[str], None] = _to_stderr,
               sleep: Callable[[float], None] = time.sleep,
               clock: Callable[[], float] = time.monotonic) -> Optional[int]:
     """The turnstile. Returns the descriptor of ``runs``, held shared (the caller closes it

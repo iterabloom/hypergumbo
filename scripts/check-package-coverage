@@ -56,7 +56,12 @@ done
 # to end (nine packages, each `-n auto`, beside it is the heaviest load there
 # is). Under prepr (its own checkout) it does not wait. A run of this script
 # started by hand announces nothing: no other run waits for it. WITH_PARENT
-# (from the same file) ends a package's pytest when this script dies.
+# (from the same file) ends a package's pytest when this script dies, in
+# --serial mode only (prepr's final checks run that): there the pytest's
+# parent is this script. In the default parallel mode each pytest's parent is
+# a `run_package &` subshell, which outlives a killed script: its pytests run
+# on to their end, holding `runs`, and a pre-PR run started meanwhile waits
+# for them (up to its start bound).
 WITH_PARENT=()
 if [[ -f "$REPO_ROOT/scripts/lib/test-gate.sh" ]]; then
     source "$REPO_ROOT/scripts/lib/test-gate.sh"
