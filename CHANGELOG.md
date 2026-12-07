@@ -27,7 +27,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 #### Versions and exit codes
 
-- **Behavior map `SCHEMA_VERSION` 0.21.0 → 0.27.0**:
+- **Behavior map `SCHEMA_VERSION` 0.21.0 → 0.27.1**:
   - 0.22.0: entry `kind` loses 23 values nothing produced (`cli_main`, `electron_renderer`, 21 framework-named kinds).
   - 0.22.1–0.22.3 (additions): `resolved_by` on resolved calls, naming what scoped the target; call facts `qualifier`, `super_receiver`, `stdlib_member_name`, `argument_count` on unresolved calls; `type_arity` on type nodes.
   - 0.23.0: seven call evidence types fold into `ast_call`.
@@ -46,6 +46,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
   - 0.26.5 (additions): `return_type` on C# and Rust functions, as the source writes it; `static` on a Rust function of an `impl` or a trait that takes no `self`; `receiver_origin` from the C# and Rust analyzers. A C# null-conditional call (`a?.M()`) is a call edge, where it was none.
   - 0.26.6 (additions): `anonymous` on the class node of a Scala anonymous class; Swift writes `static` on type members, its attributes in `decorators`, and `arguments` on call edges (labels; a closure's `arity` and whether it is the `trailing` one; the `shape` value `key_path`).
   - 0.27.0: a Kotlin construction of a repository class (`Request(url)`) is an `instantiates` edge to the class, where it was a `calls` edge; a consumer that counts Kotlin constructions among `calls` edges reads fewer. A second `instantiates` edge lands on the constructor the call selects, when exactly one does. A Kotlin primary constructor written in the source is a `constructor` node.
+  - 0.27.1 (additions): a Swift type's `base_classes` list the conformances written on its extensions; a Swift type declaration carries its attributes in `decorators`. A qualified Swift supertype is kept whole (`Swift.Error`, where the entry was `Swift`), and a Swift attribute is written by its name alone (`Generic`, where a callable's `@Generic<Int>` was `Generic<Int>`).
 - **`stable_id_scheme` v15 → v21** (`hgstableid21:`): many digests change, most in C++, Python, Swift, Rust, Scala, Kotlin, D, Solidity, C and JS/TS (spec: "`stable_id_scheme` version history").
 - **`verify-claims --json` 3.1 → 3.2** adds `withheld_flows`.
 - **`validation_report` 0.5 → 0.6** adds `name_slot_stats.column_suffixed`, the count of node ids carrying `@<column>`.
@@ -148,6 +149,9 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **Rows gain `adopts:`** for modules a type takes in with `use` or `include`.
 
 ### Changed
+
+- **A Swift conformance written on an extension is the type's.** `extension Session: RequestDelegate` was recorded nowhere; the type now lists it with its declaration's own supertypes, so inheritance edges, protocol-witness dispatch and calls to protocol-extension members follow it (swift-nio: 7 more resolved call sites, 7 of 7 right; 40 fewer dead-code candidates, each reached through a witness). A qualified supertype is read whole (`Swift.Error`, not `Swift`). Not stated: a conformance on an extension of a library type, or of a name several types answer.
+- **`dead-code-maybe --exclude-annotated` no longer hides Swift code behind the language's own attributes.** `@inlinable`, `@available`, `@usableFromInline` and the like register nothing with any framework; a macro, a property wrapper, `@objc`, `@IBAction` and `@main` still exclude. 119 candidates return on three measured repositories.
 
 - **Kotlin constructions are `instantiates`, and reach the constructor they select.** `Request(url)` was a `calls` edge to the class. It is now an `instantiates` edge to the class and, when exactly one declared constructor takes the call (by argument count, then by the types and names the call states), a second one to that constructor. A written primary constructor is a `constructor` symbol with its parameters. On okhttp 3,328 constructions gained their constructor, on detekt 2,248; of 96 read blind, 96 were right. A call tied among constructors, or one an `operator fun invoke` of the class could take, keeps the edge to the class alone.
 - **`test-coverage`, jank's untested column and the sketch's coverage line follow constructions.** A test reaches what `instantiates` edges lead to as well as `calls` edges: where the map draws an edge to the constructor a construction selects (C++, Kotlin), the constructor and what it calls count as tested. Seven of 18 measured repositories gain tested functions (libzmq 226 → 280), none loses any.
