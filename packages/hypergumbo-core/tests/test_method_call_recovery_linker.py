@@ -1268,3 +1268,32 @@ class TestNoCallOnAnInstanceRunsAnInitializer:
         ]
         result = link_method_call_recovery(_ctx([caller, cls, init, request], edges))
         assert [e.dst for e in result.edges] == [request.id]
+
+    def test_no_language_initializer_is_a_recovered_member(self) -> None:
+        """The rule keys on the initializer, not on Swift: a Python
+        ``__init__`` and a Kotlin constructor never answer a stub of their
+        name either, while a method of the same class still does."""
+        for language, ext, init_name, init_kind in (
+            ("python", "py", "__init__", "method"),
+            ("kotlin", "kt", "Conn.init", "constructor"),
+        ):
+            path = f"conn.{ext}"
+            caller = _sym(f"{language}:main.{ext}:1-9:main:function", "main", "function",
+                          language=language, path=f"main.{ext}", start=1, end=9)
+            cls = _sym(f"{language}:{path}:1-30:Conn:class", "Conn", "class",
+                       language=language, path=path, start=1, end=30)
+            init = _sym(f"{language}:{path}:2-4:{init_name}:{init_kind}",
+                        f"Conn.{init_name}" if language == "python" else init_name,
+                        init_kind, language=language, path=path, start=2, end=4)
+            connect = _sym(f"{language}:{path}:10-12:Conn.connect:method", "Conn.connect",
+                           "method", language=language, path=path, start=10, end=12)
+            short = init_name.rsplit(".", 1)[-1]
+            edges = [
+                _edge(caller.id, cls.id, "instantiates", line=3),
+                _edge(cls.id, init.id, "contains", line=2),
+                _edge(cls.id, connect.id, "contains", line=10),
+                _edge(caller.id, f"{language}:external:0-0:{short}:unresolved", "calls", line=3),
+                _edge(caller.id, f"{language}:external:0-0:connect:unresolved", "calls", line=4),
+            ]
+            result = link_method_call_recovery(_ctx([caller, cls, init, connect], edges))
+            assert [e.dst for e in result.edges] == [connect.id], language
