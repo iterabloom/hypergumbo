@@ -14,8 +14,8 @@ the constructors the class contains within its own span, and every
 ``operator fun invoke`` it contains: a companion's runs for ``V(..)`` instead
 of a constructor, an instance's never does, and the map does not tell them
 apart, so each competes; a class that writes no constructor has the one Kotlin synthesizes,
-which no symbol stands for, so nothing is chosen
-(``undeclared_initializer_competes``). The count takes no preference for
+which no symbol stands for, and then no constructor is a candidate, so nothing is
+chosen. The count takes no preference for
 fewer defaults; the stated argument types decide among the ones it leaves;
 a tie leaves the type edge alone.
 
@@ -31,9 +31,7 @@ from hypergumbo_core.analyze.base import make_unresolved_edge
 from hypergumbo_core.arbitration import BUILTIN_POLICY
 from hypergumbo_core.construction import (
     _CHOSEN_INITIALIZER_LANGUAGES,
-    _UNDECLARED_INITIALIZER_ROWS,
     constructed_by_a_call,
-    undeclared_initializer_competes,
 )
 from hypergumbo_core.finalize import _demote_stubs_stated_as_consumed
 from hypergumbo_core.import_scope import ImportScope
@@ -337,18 +335,11 @@ def test_scala_and_swift_constructions_written_as_calls_do_not_move() -> None:
     assert (edge.dst, edge.edge_type) == (own.id, "instantiates")
 
 
-def test_the_kotlin_row() -> None:
-    """Kotlin chooses (``_CHOSEN_INITIALIZER_LANGUAGES``) with its row: the
-    synthesized constructor competes exactly when no constructor is
-    declared."""
-    assert "kotlin" in _CHOSEN_INITIALIZER_LANGUAGES and "kotlin" in _UNDECLARED_INITIALIZER_ROWS
+def test_what_a_bare_kotlin_call_constructs() -> None:
+    """Kotlin chooses (``_CHOSEN_INITIALIZER_LANGUAGES``); a call of a
+    Kotlin class's name constructs it."""
+    assert "kotlin" in _CHOSEN_INITIALIZER_LANGUAGES
     plain = _decl("class", "kotlin", "Plain", "app/Plain.kt")
-    ctor = _decl("constructor", "kotlin", "Plain.constructor", "app/Plain.kt", lines=(1, 1))
-    invoke = _decl("method", "kotlin", "Plain.invoke", "app/Plain.kt", lines=(3, 3))
-    assert undeclared_initializer_competes(plain, [], {"argument_count": 0})
-    assert undeclared_initializer_competes(plain, [invoke], {"argument_count": 1})
-    # Control: a declared constructor answers for itself.
-    assert not undeclared_initializer_competes(plain, [ctor, invoke], {"argument_count": 0})
     # What a bare call constructs: a Kotlin class, not an interface, not a Scala class.
     assert constructed_by_a_call(plain, "kotlin")
     assert not constructed_by_a_call(_decl("interface", "kotlin", "I", "app/I.kt"), "kotlin")

@@ -260,8 +260,8 @@ table unless said otherwise:
   instance's, which the map does not tell apart, an ``invoke`` chosen
   drawing nothing), none when an initializer the source
   does not declare competes (``construction.undeclared_initializer_competes``:
-  C++'s implicit copy constructor for one argument; Kotlin's synthesized
-  constructor of a class that writes none), else the call's screen
+  C++'s implicit copy constructor for one argument; none in Kotlin, where
+  every constructor that can run is written), else the call's screen
   where its language's table reads labels or modifiers (``argument_fit``)
   before the count, then the stated types; one left is chosen.
 

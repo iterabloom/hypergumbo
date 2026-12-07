@@ -142,10 +142,14 @@ _CHOSEN_INITIALIZER_LANGUAGES: frozenset[str] = frozenset({"cpp", "kotlin"})
 #: Languages that write a construction as a call of the type's name (Kotlin
 #: ``Request(url)``, no ``new``): a call the inherited-calls linker binds to
 #: a type of the language it constructs (:func:`constructed_by_a_call`) is an
-#: ``instantiates`` edge, as a ``new`` is in Java. Scala and Swift write it so
-#: too and are not listed: a Scala ``Foo(x)`` runs the companion's ``apply``
-#: and Scala also holds ``new Foo`` as a construction, and neither has been
-#: measured.
+#: ``instantiates`` edge, as a ``new`` is in Java. Scala and Swift write a
+#: construction as a call too and are not listed. In Scala a call of a type's
+#: name runs its companion's ``apply`` (a case class's synthesized one, or one
+#: written), not a constructor, and a construction is written ``new Foo``,
+#: which is ``instantiates`` already. In Swift the call runs an ``init``, but
+#: the initializers that can compete with the declared ones (a struct's
+#: memberwise init, inherited designated inits, inits a protocol supplies) are
+#: not stated by the map, so a Swift call stays ``calls`` until they are.
 _CONSTRUCTED_BY_A_CALL_LANGUAGES: frozenset[str] = frozenset({"kotlin"})
 
 
@@ -174,25 +178,23 @@ def _cpp_copy_or_move_may_run(
     return count is None or count == 1
 
 
-def _kotlin_synthesized_may_run(
+def _kotlin_none_competes(
     constructed: "Symbol", initializers: Sequence["Symbol"], stated: _Stated,
 ) -> bool:
-    """Kotlin's row. A class that writes no constructor, primary or
-    secondary, has the one Kotlin synthesizes (no parameters), which no
-    symbol stands for; one that writes any has no other. So the synthesized
-    one competes exactly when no ``constructor`` is among the candidates (a
-    companion's ``operator fun invoke``, a candidate too, is not one). The
-    type and the call's facts are not read."""
-    return not any(
-        is_initializer(i.kind, i.name, i.language or "") for i in initializers
-    )
+    """Kotlin's row: none. Every constructor that can run is written, the
+    primary in the class header and each secondary in the body, and each is
+    a ``constructor`` symbol; a class that writes none has only the one
+    Kotlin synthesizes, and then no constructor is among the candidates, so
+    there is nothing to choose. (What else a call of the type's name can
+    run, an ``operator fun invoke``, is a candidate, not a competitor.)"""
+    return False
 
 
 #: The row of each language that draws the chosen-initializer edge
 #: (:func:`undeclared_initializer_competes`).
 _UNDECLARED_INITIALIZER_ROWS: dict[str, _UndeclaredInitializerRow] = {
     "cpp": _cpp_copy_or_move_may_run,
-    "kotlin": _kotlin_synthesized_may_run,
+    "kotlin": _kotlin_none_competes,
 }
 
 
