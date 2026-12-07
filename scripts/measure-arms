@@ -51,7 +51,13 @@ Three subcommands (run with the venv's interpreter, which the analysis reuses):
     never agree by both having none. A tree already surveyed at the same
     commit, identity, flags, path and tree state is skipped and said. Not
     seen: a gitignored file under ``packages/*/src`` (a sourceless ``.pyc``,
-    a ``.so``), and whether the interpreter has the tree-sitter grammars.
+    a ``.so``); the survey says so on every run and in its help. The probe
+    also records the Python version and the installed version of every
+    ``tree-sitter*`` / ``tree_sitter*`` distribution, and ``compare``
+    refuses two arms whose Python minor version or grammar versions differ,
+    naming them (the analyzer identity folds grammar versions in, but the
+    two arms' identities differ anyway, so it cannot show this); a tree
+    surveyed under another Python or grammar version is surveyed again.
 
 ``compare <base-dir> <new-dir>``
     THE UNIT IS A RESOLVED CALL SITE: ``(caller, call line, destination)``,
@@ -177,7 +183,8 @@ Three subcommands (run with the venv's interpreter, which the analysis reuses):
     ``call_lines`` is no site: it is counted apart (``no_line_before`` /
     ``no_line_after``) and never sampled. The arms must agree on
     flags and backend and, per tree, on the path, the tree's state, the
-    language, flags, backend and foreign modules.
+    language, flags, backend and foreign modules, the Python minor version
+    and the grammar versions.
     Samples take the caller line and file from the NEW edge for gained and
     re-pointed sites and from the OLD one for lost sites. ``--packet`` writes
     a blind packet (caller, line, one candidate target; never the arm), ONE
@@ -282,6 +289,10 @@ COLUMNS: tuple[str, ...] = (
     "no_line_before", "no_line_after", "base_arm", "new_arm", "measured_at",
 )
 
+#: What ``survey`` cannot see; it says so on every run and in its help.
+UNCHECKED = ("git-ignored compiled files under packages/*/src (a sourceless .pyc, a .so): "
+             "an import resolves to them and no dirty check sees them")
+
 #: The entry-point group the product discovers analyzers by
 #: (``hypergumbo_core.analyze.registry._load_entry_point_modules``).
 ANALYZER_GROUP = "hypergumbo.analyzers"
@@ -326,7 +337,13 @@ try:
     identity = compute_analyzer_identity_hash()
 except Exception:
     pass
-print(json.dumps({"modules": mods, "entry_points": eps, "identity": identity}))
+grammars = {}
+for dist in importlib.metadata.distributions():
+    dname = dist.metadata["Name"] or ""
+    if dname.lower().replace("_", "-").startswith("tree-sitter"):
+        grammars[dname] = dist.version
+print(json.dumps({"modules": mods, "entry_points": eps, "identity": identity,
+                  "python_version": ".".join(map(str, sys.version_info[:3])), "grammars": grammars}))
 """
 
 JUDGE_BRIEF = """# Judge brief: does this call run this target?
@@ -462,8 +479,9 @@ def verify_interpreter(root: Path, python: str, env: dict[str, str],
     """Run :data:`PROBE` as the survey will run; refuse unless every module the
     checkout ships, and every module an analyzer entry point names, resolves
     inside the checkout, and the entry points installed are the ones the
-    checkout declares. Returns the identity, the foreign modules and the
-    analyzer entry points."""
+    checkout declares. Returns the identity, the foreign modules, the
+    analyzer entry points, the Python version and the installed
+    ``tree-sitter*`` / ``tree_sitter*`` distributions with their versions."""
     group = group or ANALYZER_GROUP
     proc = subprocess.run([python, "-c", PROBE, group],  # noqa: S603 - our interpreter, our probe
                           capture_output=True, text=True, env=env)
@@ -499,7 +517,8 @@ def verify_interpreter(root: Path, python: str, env: dict[str, str],
                       "checkout in it; reinstall the packages):\n  " + "\n  ".join(diff))
     foreign = sorted(f"{n}: {w}" for n, w in modules.items() if n not in shipped)
     return {"identity": probe["identity"], "foreign_modules": foreign,
-            "analyzer_entry_points": sorted(installed)}
+            "analyzer_entry_points": sorted(installed), "python_version": probe["python_version"],
+            "grammars": probe["grammars"]}
 
 
 def dirty_paths(root: Path) -> list[str]:
@@ -611,6 +630,7 @@ def run_survey(trees_file: Path, out_dir: Path, *, root: Optional[Path] = None,
                      "backend": BACKEND, "trees_file": str(trees_file.resolve()),
                      "trees_sha256": trees_sha})
     env = pinned_env(root, out_dir)
+    print(f"survey: not checked: {UNCHECKED}")
     for tree, language, path in trees:
         state = source_state(root)
         commit, dirty, _ = state
@@ -623,7 +643,9 @@ def run_survey(trees_file: Path, out_dir: Path, *, root: Optional[Path] = None,
         old = manifest["trees"].get(tree)
         if (old and gz.is_file() and not old["dirty"] and not dirty and old["commit"] == commit
                 and old["analyzer_identity"] == probe["identity"] and old["flags"] == list(SURVEY_FLAGS)
-                and old["tree_commit"] == tcommit and old["path"] == path):
+                and old["tree_commit"] == tcommit and old["path"] == path
+                and old.get("python_version") == probe["python_version"]
+                and old.get("grammars") == probe["grammars"]):
             print(f"{tree}: already surveyed at {commit[:12]} with these flags; skipped")
             continue
         wait(tree, min_gb, mem_wait_s)
@@ -650,7 +672,9 @@ def run_survey(trees_file: Path, out_dir: Path, *, root: Optional[Path] = None,
             "language": language, "path": path, "tree_commit": tcommit, "commit": commit,
             "dirty": bool(dirty), "flags": list(SURVEY_FLAGS), "backend": BACKEND,
             "analyzer_identity": probe["identity"], "foreign_modules": probe["foreign_modules"],
-            "analyzer_entry_points": probe["analyzer_entry_points"], "trees_sha256": trees_sha, "wall_seconds": wall, "map": gz.name, "python": python,
+            "analyzer_entry_points": probe["analyzer_entry_points"], "trees_sha256": trees_sha,
+            "wall_seconds": wall, "map": gz.name, "python": python,
+            "python_version": probe["python_version"], "grammars": probe["grammars"],
         }
         _write_json(manifest_path, manifest)
         print(f"{tree}: surveyed in {wall} s at {commit[:12]}{' (dirty)' if dirty else ''}")
@@ -1271,6 +1295,17 @@ def _arm_trees(base_dir: Path, new_dir: Path, language: Optional[str], no_manife
         if n.get("tree_commit") is None:
             raise Refusal(f"{tree}: no tree commit or content digest in the manifests (surveyed "
                           "before trees were digested): re-survey, or compare with --no-manifest")
+        if any(a.get(k) is None for a in (b, n) for k in ("python_version", "grammars")):
+            raise Refusal(f"{tree}: the manifests do not record the Python version and the grammar "
+                          "versions (surveyed before they were): re-survey, or --no-manifest")
+        minor = [".".join(str(a["python_version"]).split(".")[:2]) for a in (b, n)]
+        if minor[0] != minor[1]:
+            raise Refusal(f"{tree}: the arms ran under Python {minor[0]} (base) and {minor[1]} (after)")
+        if b["grammars"] != n["grammars"]:
+            differ = sorted(f"{g}: base {b['grammars'].get(g)}, after {n['grammars'].get(g)}"
+                            for g in b["grammars"].keys() | n["grammars"].keys()
+                            if b["grammars"].get(g) != n["grammars"].get(g))
+            raise Refusal(f"{tree}: the arms ran with other grammar versions:\n  " + "\n  ".join(differ))
         if n.get("foreign_modules"):
             print(f"{tree}: both arms ran with modules no checkout ships: "
                   + "; ".join(n["foreign_modules"]))
@@ -1816,7 +1851,8 @@ def _subject(repo: Path, commit: str) -> str:
 def main(argv: Optional[list[str]] = None) -> int:
     ap = argparse.ArgumentParser(prog="measure-arms", description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
-    s = sub.add_parser("survey", help="survey each tree with this checkout's code")
+    s = sub.add_parser("survey", help="survey each tree with this checkout's code",
+                       description=f"Not checked: {UNCHECKED}.")
     s.add_argument("trees_file", type=Path)
     s.add_argument("out_dir", type=Path)
     s.add_argument("--allow-dirty", action="store_true",
