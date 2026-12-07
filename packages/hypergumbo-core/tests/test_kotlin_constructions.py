@@ -262,16 +262,21 @@ def test_a_call_bound_to_an_interface_stays_a_call(tmp_path: Path) -> None:
 
 
 def test_every_site_of_one_pair_is_drawn_with_its_own_choice(tmp_path: Path) -> None:
-    """``K(5)`` and ``K("s")`` in one caller: one (caller, class) pair, two
-    sites, each with the constructor it selects; and the type edge for each
-    line."""
+    """``K(5)``, ``K("s")`` and ``K(x)`` in one caller: one (caller, class)
+    pair, three sites, and each site draws the constructor IT selects (or
+    none), never the first site's choice for all of them; the type edge is
+    drawn at every line."""
     symbols, edges = _linked(tmp_path, _SHAPES)
-    lines = sorted(
-        e.line for e in edges
-        if e.edge_type == "instantiates" and e.is_resolved and symbols[e.dst].name == "K"
-        and symbols[e.src].name == "use"
-    )
-    assert lines == [_LINE["K(5)"], _LINE['K("s")'], _LINE["K(x)"]]
+
+    def drawn_to(name: str) -> list[tuple[int, str]]:
+        return sorted(
+            (e.line, symbols[e.dst].signature or "") for e in edges
+            if e.edge_type == "instantiates" and e.is_resolved and symbols[e.dst].name == name
+            and symbols[e.src].name == "use"
+        )
+
+    assert drawn_to("K.constructor") == [(_LINE["K(5)"], "(a: Int)"), (_LINE['K("s")'], "(s: String)")]
+    assert drawn_to("K") == [(_LINE["K(5)"], ""), (_LINE['K("s")'], ""), (_LINE["K(x)"], "")]
 
 
 def test_a_receiver_made_by_a_construction_is_typed_by_it(tmp_path: Path) -> None:
@@ -432,6 +437,56 @@ def test_a_constructor_contained_from_outside_the_type_is_no_candidate(tmp_path:
         import_scopes=result.import_scopes,
     ))
     assert sorted(e.dst for e in linked.edges) == sorted([by_name["Other"].id, by_name["Other.constructor"].id])
+
+
+def test_a_constructor_outside_the_type_in_the_same_file_is_no_candidate(tmp_path: Path) -> None:
+    """The span rule, not the path: a ``contains`` edge from ``B`` to a
+    constructor of the SAME file that lies outside ``B``'s span (another
+    class's) does not make it a candidate of ``B``."""
+    (tmp_path / "A.kt").write_text(
+        "package p\n\nclass B\n\nclass Other(a: Int)\n\nfun use() {\n    B(1)\n}\n"
+    )
+    result = analyze_kotlin(tmp_path)
+    by_name = {s.name: s for s in result.symbols}
+    assert by_name["B"].path == by_name["Other.constructor"].path
+
+    def contained(owner: str) -> Edge:
+        return Edge.create(
+            src=by_name[owner].id, dst=by_name["Other.constructor"].id, edge_type="contains",
+            line=5, origin="containment", origin_run_id="r", evidence_type="naming_convention",
+            is_resolved=True,
+        )
+
+    linked = link_inherited_calls(LinkerContext(
+        repo_root=tmp_path, symbols=result.symbols, edges=[*result.edges, contained("B")],
+        import_scopes=result.import_scopes,
+    ))
+    assert [(e.edge_type, e.dst) for e in linked.edges if e.line == 8] == [("instantiates", by_name["B"].id)]
+    # Control: the constructor contained by its own class, inside the span,
+    # is chosen for ``Other(1)`` at the same site.
+    stub = make_unresolved_edge("kotlin", by_name["use"].id, "Other", 8, "test-pass", "test-run", argument_count=1)
+    linked = link_inherited_calls(LinkerContext(
+        repo_root=tmp_path, symbols=result.symbols, edges=[stub, contained("Other")],
+        import_scopes=result.import_scopes,
+    ))
+    assert sorted(e.dst for e in linked.edges) == sorted([by_name["Other"].id, by_name["Other.constructor"].id])
+
+
+def test_named_arguments_choose_the_constructor_that_has_those_names(tmp_path: Path) -> None:
+    """Named arguments select by name, not by position: ``M(a = 1, b = "x")``
+    can only be ``constructor(b: String, a: Int)`` (the primary has no
+    ``b``), ``N(b = "q")`` only ``constructor(b: String)``, and ``N(c = 1)``
+    only the primary ``(a: Int = 0, c: Int = 0)``."""
+    symbols, edges = _linked(tmp_path, (
+        "package p\n\n"
+        "class M(a: Int, z: String = \"\") {\n    constructor(b: String, a: Int) : this(a, b)\n}\n\n"
+        "class N(a: Int = 0, c: Int = 0) {\n    constructor(b: String) : this(0)\n}\n\n"
+        "fun useNamed() {\n    M(a = 1, b = \"x\")\n    N(b = \"q\")\n    N(c = 1)\n}\n"
+    ))
+    at = lambda line: _drawn(symbols, edges, "useNamed", line)  # noqa: E731
+    assert at(12) == [("instantiates", "M", ""), ("instantiates", "M.constructor", "(b: String, a: Int)")]
+    assert at(13) == [("instantiates", "N", ""), ("instantiates", "N.constructor", "(b: String)")]
+    assert at(14) == [("instantiates", "N", ""), ("instantiates", "N.constructor", "(a: Int, c: Int)")]
 
 
 def test_a_call_stub_answered_by_a_construction_is_demoted() -> None:
