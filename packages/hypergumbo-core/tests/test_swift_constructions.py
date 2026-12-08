@@ -10,9 +10,8 @@ Bound to a ``class``, ``struct`` or ``enum`` of the repository it is an
 ``instantiates`` edge to the type, at every site; a ``calls`` edge marked
 ``call_construct="constructor"``, same caller and line, goes to the ONE
 declared ``init`` the call selects (``construction.chosen_initializer``).
-The Swift analyzer, for a construction in the type's own file, still draws
-that second edge as ``instantiates``: the in-file expectations below say so,
-and change when the analyzer takes the pass's shape. Two Swift rules of the core
+The Swift analyzer, for a construction in the type's own file, draws the
+same shape. Two Swift rules of the core
 decide which inits are in question:
 
 * the candidates (``construction.initializers_by_name``): an init written in
@@ -508,9 +507,9 @@ def _drawn(symbols: dict[str, Symbol], edges: list[Edge], line: int) -> list[tup
 
 
 #: The label of the edge to the chosen init: the pass's (across files) and
-#: the Swift analyzer's (in the type's own file), until the analyzer takes
-#: the pass's shape.
-ACROSS, IN_FILE = "calls", "instantiates"
+#: the Swift analyzer's (in the type's own file), one shape: a ``calls``
+#: edge marked ``call_construct="constructor"``.
+ACROSS, IN_FILE = "calls", "calls"
 
 
 _TYPES = """\
