@@ -106,3 +106,47 @@ def test_a_member_named_like_the_type_is_no_construction_target(tmp_path: Path) 
     at = _at(tmp_path)
     assert at[13] == [("instantiates", "ExceptionPredicates", "class", "constructor")]
     assert at[6] == [("instantiates", "ExceptionPredicates", "class", "constructor")]
+
+
+_ARITY = {
+    "Builder.cs": (
+        "namespace App {\n"                                                  # 1
+        "    public class Builder { public void Build() {} }\n"              # 2
+        "    public class Builder<T> { public Builder() {} public void Build() {} }\n"  # 3
+        "}\n"
+    ),
+    "Use.cs": (
+        "namespace App {\n"                                                  # 1
+        "    public class Use {\n"                                           # 2
+        "        public void Go() {\n"                                       # 3
+        "            var a = new Builder();\n"                               # 4
+        "            var b = new Builder<int>();\n"                          # 5
+        "        }\n"
+        "    }\n"
+        "}\n"
+    ),
+}
+
+
+def test_a_construction_lands_on_the_type_of_the_arity_it_writes(tmp_path: Path) -> None:
+    """Polly's ``new ResiliencePipelineBuilder()`` beside
+    ``ResiliencePipelineBuilder<TResult>``, whose constructor is the only one
+    of the name: the generic type's constructor is not what a non-generic
+    ``new`` runs, and the generic type is not what it makes. The type of the
+    arity written is constructed, with no constructor of its own declared."""
+    for name, text in _ARITY.items():
+        (tmp_path / name).write_text(text)
+    result = analyze_csharp(tmp_path)
+    by_id = {s.id: s for s in result.symbols}
+    at: dict[int, list[tuple[str, str, object]]] = {}
+    for e in result.edges:
+        if e.edge_type in ("instantiates", "calls") and e.dst in by_id and by_id[e.src].name == "Use.Go":
+            dst = by_id[e.dst]
+            at.setdefault(e.line or 0, []).append(
+                (e.edge_type, dst.kind, (dst.meta or {}).get("type_arity")),
+            )
+    # Control first: the generic construction reaches the generic type and
+    # its constructor.
+    assert sorted(at[5]) == [("calls", "constructor", None), ("instantiates", "class", 1)]
+    # The plain one: the plain type alone.
+    assert at[4] == [("instantiates", "class", 0)]
