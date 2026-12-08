@@ -4,7 +4,8 @@ on the constructed type (INV-rolok, WI-satal, WI-jatob).
 
 THE GRAPH SHAPE. ruby resolves ``Klass.new`` to ``Klass#initialize``, and
 csharp lands a construction on a ``constructor`` symbol, so a walk over their
-``instantiates`` edges enters the initializer. py / js_ts / java / dart / cpp /
+``instantiates`` edges enters the initializer (a shape the registry's rule for
+``instantiates``, a type as dst, no longer admits). py / js_ts / java / dart / cpp /
 rust / kotlin / swift land the edge on the TYPE node (a Kotlin or Swift
 construction is a call bound to the type, :func:`constructed_by_a_call`: by
 the inherited-calls linker, or by the Swift analyzer where the call's own
@@ -73,10 +74,15 @@ constructor (:func:`chosen_initializer`, the one chooser: none when an
 undeclared initializer competes, :func:`undeclared_initializer_competes`;
 else the call's screen where its language has one, then its argument count,
 then its stated types, over the initializers the inherited-calls linker finds
-for the type) the
-inherited-calls linker also draws an ``instantiates`` edge straight to it at
-the same caller and line, and that construction reaches it alone
-(``_CHOSEN_INITIALIZER_LANGUAGES``); otherwise it reaches every constructor.
+for the type; ``_CHOSEN_INITIALIZER_LANGUAGES``) the inherited-calls linker
+also draws a ``calls`` edge marked ``call_construct="constructor"`` straight
+to it at the same caller and line, and that construction reaches it alone;
+otherwise it reaches every constructor. The reading is per site and per
+edge, not per language (``_constructions``): any call-family edge from the
+caller at the site's line to an initializer of the type is the site's
+choice, whichever producer drew it (a SCIP backend's ``calls`` to a
+constructor, an analyzer that draws the pass's shape, or one that still
+draws the initializer as ``instantiates``).
 A Kotlin call that selects an ``operator fun invoke`` the class contains
 (a companion's or an instance's, which the map does not tell apart) draws no
 such edge and so reaches every constructor, though none may run. A Swift
@@ -100,6 +106,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple, Optional
 
 from .argument_fit import cannot_bind
 from .arguments import stated as stated_arguments
+from .axis_meta_keys import call_family_edge_types
 from .language_attributes import is_language_attribute
 from .symbol_kinds import is_initializer
 
@@ -959,8 +966,11 @@ def _constructed_types(by_id: Mapping[Any, Any], edges: list[Any]) -> set[str]:
         if _edge(edge, "type") != "instantiates":
             continue
         target = by_id.get(_edge(edge, "dst") or "")
-        # An unresolved/external dst has no node behind it; a dst that is
-        # ALREADY a callable is the ruby/csharp shape and needs no hop.
+        # An unresolved/external dst has no node behind it. An
+        # ``instantiates`` edge to a callable (an initializer: the shape some
+        # analyzers still draw, against the registry's rule that the dst is a
+        # type) names no constructed type; a walk enters the callable through
+        # the edge itself.
         if target is not None and _is_constructed_type(target):
             constructed.add(_node(target, "id"))
     return constructed
@@ -1013,23 +1023,29 @@ def _initializers_of_constructed_classes(
 def _constructions(
     nodes: Iterable[Any], edges: list[Any],
 ) -> list[tuple[str, str, Optional[int], list[str]]]:
-    """``(caller, class, line, initializers it reaches)`` per construction.
+    """``(caller, class, line, initializers it reaches)`` per construction
+    site: per line of an ``instantiates`` edge to a constructed type (each
+    of its ``call_lines`` when a fold of several sites recorded them).
 
-    A construction reaches every initializer of its class, except in a
-    ``_CHOSEN_INITIALIZER_LANGUAGES`` language when the same caller has an
-    ``instantiates`` edge at the same line straight to one of them: the
-    inherited-calls linker or the Swift analyzer chose that constructor
-    (:func:`chosen_initializer`: the screen, the argument count, then the
-    stated types), and the construction reaches it alone.
+    A site reaches the initializer it chose alone, and every initializer of
+    its class when it chose none. Its choice is a call-family edge from the
+    same caller, at the same line (any of that edge's ``call_lines``), to an
+    initializer of the constructed type: the ``calls`` edge marked
+    ``call_construct="constructor"`` the inherited-calls pass draws where
+    :func:`chosen_initializer` selects one (or an analyzer of the same
+    shape), a backend's ``calls`` to the constructor it resolved, or an
+    ``instantiates`` edge to the initializer where an analyzer still draws
+    that shape. The rule reads the edge, not the language: whichever
+    producer drew the choice, the site reaches what it ran.
     """
     nodes = list(nodes)
     inits = _initializers_of_constructed_classes(nodes, edges)
     if not inits:
         return []
-    by_id = {_node(n, "id"): n for n in nodes}
+    family = call_family_edge_types()
     direct: dict[tuple[str, Optional[int]], set[str]] = {}
     for edge in edges:
-        if _edge(edge, "type") == "instantiates":
+        if _edge(edge, "type") in family:
             for line in _edge_lines(edge):
                 direct.setdefault(
                     (_edge(edge, "src") or "", line), set(),
@@ -1043,9 +1059,6 @@ def _constructions(
         if not members:
             continue
         src = _edge(edge, "src") or ""
-        if _node(by_id[owner], "language") not in _CHOSEN_INITIALIZER_LANGUAGES:
-            out.append((src, owner, _edge(edge, "line"), members))
-            continue
         for line in _edge_lines(edge):
             chosen = [m for m in members if m in direct.get((src, line), ())]
             out.append((src, owner, line, chosen or members))
