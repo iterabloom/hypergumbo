@@ -19,3 +19,10 @@
     pr_ref:  # b19d
     description: "REPRO: on dev after PR #2573, translate either scip-java recording and list the edges from Circle to Shape.\nOBSERVED: `implements Circle -> Shape` at line 0 AND `references Circle -> Shape` at the heritage token's line (maven sample line 4, gradle sample line 8): two edges for one `implements Shape`.\nEXPECTED: one edge per heritage token, as the scip-typescript and scip-python backends give after their heritage absorption.\nMECHANISM: the scip-java translation does not call scip/edges.py::absorb_heritage_references. Calling it as it stands would put the edge on the type's name line, while the Java syntax analyzer puts a heritage edge on the heritage token's line (java.py, child.start_point); and in Kotlin a primary constructor's extent ends the header before `: Shape`.\nEXTENT: checked: 2 per recording. NOT CHECKED: jedis and okhttp (their measured `references` counts include these); enums and Kotlin objects.\nCLOSE WHEN: each recording yields one edge per heritage token, on the line the Java and Kotlin syntax analyzers use, pinned by the recorded-fixtures test."  # b19d
     fields: {}  # b19d
+- op: discuss  # 82c4
+  at: '2026-12-08T07:34:36Z'  # 82c4
+  by: agent  # 82c4
+  actor: jgstern_agent  # 82c4
+  clock: 2  # 82c4
+  nonce: 82c4  # 82c4
+  message: "2026-12-08 docstring audit (dev 8632743a1), r21/v10: still reproduces on the committed recordings: translate_scip_java_to_hg never calls absorb_heritage_references, so Circle -> Shape is both implements at line 0 and references at line 4 (maven_sample) / line 8 (gradle_sample)."  # 82c4

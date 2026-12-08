@@ -20,3 +20,10 @@
     pr_ref:  # fd9e
     description: "REPRO: `xs.map(S1.init(_:))` or `xs.map(S1.init)`: unresolved (the same before PR #2598). `let f = Plain.init(p:)`: a `calls` edge to the init; where the same function also constructs `Plain(p: 1)`, the pair (caller, Plain.init) appears under two edge types.\nMECHANISM: a function reference is not a call; the analyzer emits it as a call stub of the member `init`. The label reading does not treat `_:` as an unlabelled position.\nEXTENT: review fixture fx/c4 and the worker's pinned test (D4); not counted on the three trees.\nCLOSE WHEN: the owner or a design note says what edge a function reference to an initializer is (a `references` edge is the existing type for a non-call use), both spellings above produce it, and a (caller, init) pair is not drawn under two call-family types.\nEvidence: worker reports and maps under ~/hg_wt_scratch/step8/swift/ (p2/, r3/), the independent review ~/hg_wt_scratch/step8/swift_review2/REVIEW.md (fixtures fx/), the re-check ~/hg_wt_scratch/step8/swift_check3/CHECK.md. Found while building PR #2598 (Swift constructions, SCHEMA 0.28.0); not fixed there."  # fd9e
     fields: {}  # fd9e
+- op: discuss  # 34d9
+  at: '2026-12-08T07:34:35Z'  # 34d9
+  by: agent  # 34d9
+  actor: jgstern_agent  # 34d9
+  clock: 2  # 34d9
+  nonce: 34d9  # 34d9
+  message: "2026-12-08 docstring audit (dev 8632743a1), r03/v05: re-reproduced. `struct S { init(x: Int) {}; init(y: Int) {} }  func f() { let g = S.init(x:) }` gives calls f -> S.init. Wider than the init form: a labelled reference to a plain function, `let g = foo(x:)`, is reported as a one-argument call and the inherited-calls linker binds it as calls f -> foo (0.85); `let h = bar` correctly gives references. Not a regression: at 9dcba61eb every T.init(...) already drew calls, and ea6f4ad94 restored calls after the construction work (pinned by test_swift_constructions.py::test_the_shapes_the_review_found_untested)."  # 34d9

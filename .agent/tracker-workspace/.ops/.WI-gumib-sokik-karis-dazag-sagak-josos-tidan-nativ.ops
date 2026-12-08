@@ -1,0 +1,22 @@
+- op: create  # 9d1d
+  at: '2026-12-08T07:34:14Z'  # 9d1d
+  by: agent  # 9d1d
+  actor: jgstern_agent  # 9d1d
+  clock: 1  # 9d1d
+  nonce: 9d1d  # 9d1d
+  data:  # 9d1d
+    kind: work_item  # 9d1d
+    title: "construction_calls reports only the first call site of a collapsed instantiates edge outside the chosen-initializer languages"  # 9d1d
+    status: todo_hard  # 9d1d
+    priority: 3  # 9d1d
+    parent:  # 9d1d
+    tags:  # 9d1d
+    - docstring_audit  # 9d1d
+    - call_graph  # 9d1d
+    - analysis_quality  # 9d1d
+    isbefore: []  # 9d1d
+    duplicate_of: []  # 9d1d
+    not_duplicate_of: []  # 9d1d
+    pr_ref:  # 9d1d
+    description: "Found by the 2026-12-08 docstring staleness audit (dev 8632743a1): a reviewer flagged it and a default-REJECT verifier re-reproduced it on a fixture of its own (reports under ~/hypergumbo_lab_notebook/staleness_audit_12082026/review, blind and verify). Corpus impact not measured. REPRO: Dart `Runner(\"x\")` on line 10 and `Runner(\"y\")` on line 11 in one function collapse to one instantiates edge with call_lines [10, 11]; construction_calls returns triples for line 10 only. MECHANISM: _constructions (construction.py ~1043-1045) emits the edge's first `line` for a language outside _CHOSEN_INITIALIZER_LANGUAGES; the chosen-language branch reads _edge_lines. construction_calls' docstring says every construction. EXTENT: every language outside cpp/kotlin/swift; consumers taint and io_boundary not measured. CLOSE WHEN: the REPRO returns a triple for each of lines 10 and 11. r18, v12."  # 9d1d
+    fields: {}  # 9d1d

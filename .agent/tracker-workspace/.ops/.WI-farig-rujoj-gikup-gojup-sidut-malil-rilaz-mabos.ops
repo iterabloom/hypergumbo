@@ -1,0 +1,21 @@
+- op: create  # 3a4b
+  at: '2026-12-08T04:11:03Z'  # 3a4b
+  by: agent  # 3a4b
+  actor: jgstern_agent  # 3a4b
+  clock: 1  # 3a4b
+  nonce: 3a4b  # 3a4b
+  data:  # 3a4b
+    kind: work_item  # 3a4b
+    title: "No local step lints the top-level tests/ directory: a lint error there passes pre-commit and the pre-PR run and fails CI"  # 3a4b
+    status: todo_hard  # 3a4b
+    priority: 3  # 3a4b
+    parent:  # 3a4b
+    tags:  # 3a4b
+    - ci_infrastructure  # 3a4b
+    - developer_experience  # 3a4b
+    isbefore: []  # 3a4b
+    duplicate_of: []  # 3a4b
+    not_duplicate_of: []  # 3a4b
+    pr_ref:  # 3a4b
+    description: "REPRO (2026-12-08, PR #2604): a new test in tests/test_check_package_coverage.py held `for out, run_dir in zip(outs, dirs):`. The worker's commit passed the pre-commit hook, the integrated branch passed a full `PREPR_FINAL=1 scripts/prepr` run (DONE after 49 minutes), and CI failed at its first step: `ruff check packages/*/src/ packages/*/tests/ tests/` -> `B905 zip() without an explicit strict= parameter --> tests/test_check_package_coverage.py:169`. The local ruff (0.15.0) reports the same error when given the same paths, so this is not the version drift of WI-kirup.\nMECHANISM: the lint paths differ. `.githooks/pre-commit` (near line 207) lints `packages/*/src packages/*/tests`; `.woodpecker/woodpecker.yml` (line 120) lints those and `tests/`. No local step lints the top-level `tests/` directory: `scripts/prepr` runs no lint at all, and a cherry-pick runs no hook.\nEXTENT: every Python file under top-level `tests/` (about 195 files); `scripts/` is linted by neither. Not checked: whether `.github/workflows/ci.yml` lints the same paths as the Woodpecker file; bandit's paths.\nCLOSE WHEN: a lint error planted in a top-level test file is refused by a local step before a push (the pre-commit hook's paths equal CI's, or the pre-PR run lints CI's paths as a cheap stopping check), with a test that reads both path lists and fails when they differ. The hook is a governance file: the change needs the owner's approval."  # 3a4b
+    fields: {}  # 3a4b
