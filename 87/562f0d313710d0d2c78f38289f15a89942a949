@@ -1,0 +1,22 @@
+Original commit body from 0424e4ce7df07e456ab1f46412e209029231c130:
+
+## What this fixes
+
+A flaky test in the pre-PR gate's own tests (merged with the gate). Three waits in `tests/test_prepr_gate.py` ask "has this process ended?" by testing that `/proc/<pid>` exists and then reading `/proc/<pid>/stat`. A process reaped between the two operations raises `FileNotFoundError`, and the test fails on the very end it was waiting for.
+
+Seen once: `test_without_setpriv_a_command_whose_shell_died_before_it_started_ends` failed that way in the quick step of a loaded pre-PR run and passed on the next run. These tests run in the scheduled suite, where a random red stops merges.
+
+## The fix
+
+One helper, `_gone_or_zombie(pid)`, reads the stat file and treats a vanished file as gone. The three waits use it. Its test builds the exact state deterministically (the process's directory listed, its stat file unreadable), with controls for a process that has ended and is not yet reaped, a live process, and this process on the real `/proc`. With the old look-then-read logic put back, the test fails with the `FileNotFoundError` of the flake.
+
+`tests/test_typed_self_map.py` read the same file after a successful signal 0; it is guarded the same way. `tests/test_smart_test_help_and_kill.py` already was.
+
+## Checks
+
+The pre-PR run ended `DONE` naming what it did not run (the typed self-map and the final checks: the change is two test files and adds no function to production source): quick tests 281, the I/O allowlist, claims coverage, 420 tests in the self-selected run. The lint check passes on CI's paths (`packages/*/src packages/*/tests tests/`), run by hand: no local step lints the top-level `tests/` directory. The branch also carries the regenerated ARCHITECTURE.md, which the pre-PR run commits when the document is 25 commits old.
+
+## Not asserted
+
+- That the flake is gone by observation: it was seen once and is not reproducible on demand; the test pins the state that caused it.
+- Other races in these tests.
