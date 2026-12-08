@@ -187,6 +187,12 @@ papering over it. Symptoms:
   and the set didn't follow. Both fail silently because the membership
   test never fires the way the author expected. This is the mirror
   image of the "missing values" shape above.
+- **Readers by exclusion.** A reader that takes every value of the field
+  but an excluded set (a walk over every edge type except `contains`, a
+  count of every out-edge) reads each value without naming it, so a grep for
+  the value, and every shape of Step 4.5, misses it. List them by grepping
+  for the exclusion (`not in`, `!=`, `- {`) on the field, and count what
+  each one does with the suspect values.
 
 Each silent bug becomes a concrete file:line reference for the audit
 write-up. Without these, the audit is just opinion.
@@ -1341,6 +1347,37 @@ runs can find prior work:
   per-argument list on a stub. Filed: none (the folds ride with each
   language's step 1 commit). Full write-up:
   `docs/audits/0031-receiver-facts.md`.
+
+- **2026-12-08 — what an object-creation edge points at (`instantiates`).**
+  Trigger: the cadence hook (529 commits against a threshold of 72); the
+  owner asked for the audit and left the domain to the agent, which took the
+  subject of most commits since the last one (ADR-0064 step 8's
+  constructions). **Confirmed.** One label holds two relationships: "creates
+  a value of type T" (dst a type) and "runs initializer I" (dst a callable).
+  Which one an edge states is chosen per language (Ruby the initializer;
+  Python, Java, JS/TS, Dart, PHP, Scala `new`, Rust the type), per resolution
+  path (C#: the constructor when the analyzer finds one, else the class) and
+  per producer (scip-typescript, on by default, adds `calls` to the
+  constructor beside the syntax `instantiates` to the class); C++, Kotlin and
+  Swift draw both as two `instantiates`. On 21 trees 14,639 of 55,175 live
+  `instantiates` edges point at an initializer. Some constructions are plain
+  `calls` (Ruby `.new` of an inherited `initialize`, Scala case classes).
+
+  The lesson worth carrying: **a reader can read a value without naming
+  it.** Slice, `symbols`, centrality and metrics take every edge type but an
+  excluded set, so `instantiates` never appears in them and the six-shape
+  grep finds none of them (Step 4, "Readers by exclusion"). They are the
+  readers that counted two edges for one construction.
+
+  Silent bugs: the chosen initializer is lost in the walks (a run-wide
+  (class, initializer) pool keeps alive an initializer only a dead site
+  chose); method starvation reads the `calls` label (Kotlin `File(p)` starved,
+  Java `new File(p)` not); C# binds a construction by name to any symbol of
+  the name (152 Polly constructions on a property). The question put to the
+  owner, with an independent review recommending the type as `instantiates`
+  and the chosen initializer as `calls`: what the edge points at and how many
+  edges a site gets. Filed: WI-rapul, WI-dogim, WI-dohoz, WI-hovul, WI-kuhoz,
+  WI-losig, WI-gotoz. Full write-up: `docs/audits/0033-instantiates.md`.
 
 ## Relationship to other playbooks
 
