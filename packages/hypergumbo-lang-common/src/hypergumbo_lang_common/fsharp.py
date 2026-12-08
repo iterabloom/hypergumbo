@@ -139,8 +139,10 @@ for a member of that type:
 - ``Shape(1.0)``, ``new Shape(1.0)``: ``instantiates``, to the type. The
   primary constructor has no symbol of its own, so the type stands for it and
   records its parameters in ``meta["parameters"]``. When the argument count
-  picks out an additional ``new(...)`` and the primary constructor does not
-  take that count, the edge names that constructor.
+  picks out exactly one additional ``new(...)`` and the primary constructor
+  does not take that count, a ``calls`` edge from the same caller at the same
+  line goes to that constructor, marked ``call_construct="constructor"``;
+  several that take the count leave the type edge alone.
 - ``this.Scale 2.0`` (whatever the member calls its self identifier): a
   member of the enclosing type; ``this.Area`` read without arguments reaches
   the property.
@@ -159,8 +161,10 @@ Overloads are chosen by ``overload_arity.choose_overload``: the
 one that takes the call's argument count; several are ONE edge to the first
 by position with ``resolution_quality="ambiguous"`` and confidence
 ``1/sqrt(N)``; none keeps the name's pick, because a tuple passed as one
-value and a partial application make the count unreliable. An abstract slot
-gives way to a body of the same name in the type (its ``default``).
+value and a partial application make the count unreliable. A construction's
+constructors are the exception: a tie among them draws no constructor edge,
+only the type edge. An abstract slot gives way to a body of the same name in
+the type (its ``default``).
 
 Not resolved, by design: a receiver with no stated type (never the member
 name alone), a member reached through a property or a longer chain
@@ -996,7 +1000,13 @@ _FSHARP_NOT_A_READ = frozenset({"dot_expression", "typed_expression", "identifie
 
 class _FsharpTarget(NamedTuple):
     """What a call site resolved to, how sure the choice among overloads is,
-    and what scoped the choice (``by``, the edge's ``resolved_by``)."""
+    and what scoped the choice (``by``, the edge's ``resolved_by``).
+
+    ``initializer``: for a construction (``symbol`` the type), the one
+    additional ``new(...)`` constructor the call selects, drawn as a second
+    edge from the same caller at the same line (``calls``, marked
+    ``call_construct="constructor"``); None when the primary constructor
+    takes the call or the constructors tie."""
 
     symbol: Symbol
     edge_type: str
@@ -1004,6 +1014,7 @@ class _FsharpTarget(NamedTuple):
     confidence: float
     ambiguous: bool
     by: str
+    initializer: Optional["_FsharpTarget"] = None
 
 
 class _FsharpBinding(NamedTuple):
@@ -1502,25 +1513,30 @@ class _FsharpCallResolver:
         constructed = self.type_named(".".join(names), callee)
         if constructed is None or constructed.kind not in _FSHARP_CONSTRUCTED_KINDS:
             return None
-        # The primary constructor has no symbol of its own: the type stands
-        # for it, as the class does where py / js_ts / java land a
-        # construction. An additional ``new(...)`` is a declared callable, so
-        # when the argument count picks one out and the primary constructor
-        # does not take that count, the edge names it (as C# names its
-        # constructor); the walks reach the type from it through ``contains``.
+        # Every construction is ``instantiates`` to the type (the
+        # construction ruling). The primary constructor has no symbol of its
+        # own, so a construction it takes is that edge alone. An additional
+        # ``new(...)`` is a declared callable: when the argument count picks
+        # out exactly one and the primary constructor does not take that
+        # count, the call runs it, a ``calls`` edge beside the type edge
+        # (``initializer``). Several that take the count are a tie, which
+        # leaves the type edge alone.
         constructors = narrow_by_arity([
             member for member in self.index.members_of(constructed, "new")
             if member.kind == "constructor"
         ], arg_count)
         primary = arity_bounds(constructed)
+        initializer = None
         if constructors and (primary is None or not primary.admits(arg_count)):
-            return _fsharp_pick(
-                [constructors], arg_count, "instantiates", "constructor",
+            chosen = _fsharp_pick(
+                [constructors], arg_count, "calls", "constructor",
                 resolved_by.SAME_MODULE,  # resolved_by: closest fit, see report
             )
+            initializer = None if chosen.ambiguous else chosen
         return _FsharpTarget(
             constructed, "instantiates", "constructor", 1.0, False,
             resolved_by.SAME_MODULE,  # resolved_by: closest fit, see report
+            initializer,
         )
 
     def _member(
@@ -1881,6 +1897,8 @@ def _extract_edges_from_file(
                     )
                     if target is not None:
                         edges.append(member_edge(caller, target, node))
+                        if target.initializer is not None:
+                            edges.append(member_edge(caller, target.initializer, node))
                         continue
                     lookup_result = resolver.lookup(
                         callee_name, path_hint=path_hint,
