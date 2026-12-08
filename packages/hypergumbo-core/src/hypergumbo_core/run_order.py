@@ -17,22 +17,20 @@ is the ordering that minimises the expected wait for a first failure when a
 named file is taken to be ``BOOST`` times as likely to fail as another: by
 seconds per expected failure.
 
-WHY NOT "THE NAMED FILES FIRST". That was the order before, in blocks. Its
-blocks can be half the run (a change to a script that eighty tests cite) and
-hold the slowest tests of the suite; a gate that takes fifteen seconds then
-waits behind tests that take two minutes each. Replayed over the red
-self-selected runs on record, each order built only from earlier runs, the
-median share of a run's test time spent before its first failure was 67% for
-the named files in blocks by name, 19% for the whole run cheapest first with
-no rule at all, and 8% for this rule; before the last failure the stop might
-still have seen, 72%, 24% and 19%. Boosts of 3, 10 and 30 gave 10%, 8% and
-9%: the rule is not sensitive to the number, and 10 is not tuned further.
-(The replay used today's timings for past runs, and a stopped run's failure
-list may be cut short; its script and output are in the lab notebook.)
+WHY NOT "THE NAMED FILES FIRST". Putting the named files at the front in
+blocks (the order ``smart-test`` falls back to when it has no timings) makes
+a red run wait longer: a block can be half the run (a change to a script
+that eighty tests cite) and hold the slowest tests of the suite, so a gate
+that takes fifteen seconds waits behind tests that take two minutes each.
+Sorting the whole run cheapest first beats the blocks even with no rule at
+all; the boost improves on that again. The rule is not sensitive to the
+boost's value (3, 10 and 30 order red runs about equally well), so 10 is
+not tuned further. (The replay of recorded red runs behind these claims is
+in the lab notebook.)
 
-WHAT WAS MEASURED AND NOT BUILT. Ordering by how often a file failed before
-did not carry from one branch to another (the failures of a change are its
-own), and "failed last time on this branch" did not move the runs the stop
+WHY NOT ORDER BY FAILURE HISTORY. How often a file failed before does not
+carry from one branch to another (the failures of a change are its own),
+and "failed last time on this branch" does not move the runs the stop
 applies to.
 
 A FILE WITH NO KNOWN COST (new, or never timed) counts as the median known

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Protocol linker: method-call recovery (WI-gigoz / Path B').
+"""Protocol linker: method-call recovery (history: WI-gigoz).
 
 Solves the chained-method-call dead-end problem at the IR level so the
 forward slice can traverse from a caller through ``Class().method()``
@@ -18,11 +18,11 @@ For ``CliRunner().run(args)``:
   - Forward slice intentionally does NOT traverse ``contains`` edges
     (slice.py blocks structural fan-out from class -> sibling methods).
 
-Result: the slice dead-ends at the class node, missing the ~19 nodes that
-slicing the method directly would yield (UAT 2026-04-13 BUG-14).
+Result: without this pass the slice dead-ends at the class node and never
+reaches the method or anything the method calls.
 
-The Fix (Path B')
------------------
+The Fix
+-------
 A single post-analysis pass, language-agnostic. For each caller N:
 
   1. Index N's outgoing ``calls``/``instantiates`` edges that land on a
@@ -62,15 +62,16 @@ A single post-analysis pass, language-agnostic. For each caller N:
      ``derived_from``, or a linker stamped it consumed,
      ``registry.stated_as_consumed``): the stub stays in the
      graph beside its answer, and a class the caller constructs is no second
-     answer (``Protocol.read(new RedisInputStream(is))``, bound to
-     ``Protocol.read`` through its ``qualifier``, was also given
-     ``RedisInputStream.read``).
+     answer (without this, ``Protocol.read(new RedisInputStream(is))``,
+     already bound to ``Protocol.read`` through its ``qualifier``, is also
+     given ``RedisInputStream.read``).
   3a. Drop any hint that CONTRADICTS a ``receiver_type_hint`` the producer
      stamped on the unresolved edge. The premise of step 1 is that the class
      hint IS the receiver; a producer that named a different type for the
-     receiver has already refuted that, and ``audio.getSampleRate()`` in a
-     method that separately instantiates ``OfflineTts`` is the measured case
-     (WI-nakut). No stamp means no second opinion and nothing changes.
+     receiver has already refuted that (``audio.getSampleRate()``, ``audio``
+     stamped ``GeneratedAudio``, in a method that separately instantiates
+     ``OfflineTts``; history: WI-nakut). No stamp means no second opinion and
+     nothing changes.
   3r. Skip a stub an earlier linker left tied among the overloads of one
      callable (``meta.candidates`` of one qualified name): the receiver was
      typed, and the open question is which overload, not which class.
@@ -80,7 +81,8 @@ A single post-analysis pass, language-agnostic. For each caller N:
      constructs. An origin of kind ``call`` refuses nothing: a stub that
      reaches this linker with one is a call the inherited-calls linker could
      not type (a library callee, a callee that declares no return type), and
-     on okhttp the guess made for those was right about four times in five.
+     the class hint's guess for those is right far more often than wrong, so
+     refusing them would drop more correct binds than wrong ones.
      A value the reader does not read is no origin.
   3u. Refuse when the producer stamped ``meta.receiver_builtin_value``: the
      receiver is a literal or a local holding only builtin values
@@ -135,8 +137,8 @@ dangling edge whose dst symbol does not exist in the graph.
 Why a Linker Instead of Per-Analyzer Logic
 ------------------------------------------
 The two input signals (class-hint edge + unresolved-call edge) are
-emitted by the analyzers that handle chained method calls (JS/TS, Java,
-Kotlin, Python observed). A hint counts only when it lands on a
+emitted by the analyzers that handle chained method calls (the languages
+of this linker's ``depends_on``). A hint counts only when it lands on a
 ``kind="class"`` symbol, so Go (``struct``) does not participate. Doing
 the recovery once in linker space avoids per-language type inference and
 extends to any analyzer that follows the emit-and-fall-back convention.
@@ -194,8 +196,8 @@ _CLASS_HINT_EDGE_TYPES = call_family_edge_types()
 def short_name(name: str) -> str:
     """Return the unqualified short name for a symbol.
 
-    Delegates to ``member_names`` — this was one of the three independent
-    copies of the separator vocabulary (INV-tihim).
+    Delegates to ``member_names``, the single home of the owner/member
+    separator vocabulary (history: INV-tihim).
     """
     return member_short_name(name)
 
@@ -232,9 +234,10 @@ def stub_callee_name(edge: Edge) -> str | None:
     return parse_unresolved_name(edge.dst)
 
 
-# Private aliases of the names WI-gifar (PR-1 of INV-nilud) made public for
-# inherited_calls and receiver_type_dispatch. Only
-# test_method_call_recovery_linker.py still imports them.
+# Private aliases of ``short_name`` and ``parse_unresolved_name`` (the public
+# names are what inherited_calls, receiver_type_dispatch and
+# single_holder_name import). Only test_method_call_recovery_linker.py
+# imports these (history: WI-gifar).
 _short_name = short_name
 _parse_unresolved_name = parse_unresolved_name
 
@@ -305,11 +308,9 @@ def _declares_non_callable_value(member: "Symbol") -> bool:
     ``(self) -> int`` is a signature whose RETURN type is int and whose member is
     perfectly callable. Reading the second as the first would refuse real
     methods, so a parenthesised signature is declined outright rather than
-    parsed. (Reading this field at all is the ninth instance of an existing
-    pattern, filed as INV-lotoh: the field's then-``free-text`` justification
-    claimed no consumer branches on the value, which eight other shipped sites
-    already contradicted; ADR-0058 now grandfathers this site. It is also the
-    only place a Python field's declared type is recorded.)
+    parsed. (Branching on the value of ``Symbol.signature`` is a legacy
+    reading that ADR-0058 grandfathers at this site; see INV-lotoh. It is also
+    the only place a Python field's declared type is recorded.)
     """
     signature = (member.signature or "").strip()
     if not signature or "(" in signature:
@@ -318,11 +319,11 @@ def _declares_non_callable_value(member: "Symbol") -> bool:
     return bool(bases) and bases <= _NON_CALLABLE_VALUE_TYPES
 
 
-#: Languages whose calls take no class hint (step 3v). Dart: its adapter
-#: (ADR-0064) reports each receiver Dart's own evidence types; on dart-lang/pub
-#: the class hint then bound 57 calls, 13 of the 15 read wrongly
-#: (``Version.parse`` -> ``LockFile.parse``, a bare ``dir(..)`` -> a method of a
-#: constructed class). Owner ruling, 2026-12-01. The general fact that would
+#: Languages whose calls take no class hint (step 3v), by owner ruling. Dart:
+#: its adapter (ADR-0064) reports each receiver Dart's own evidence types, so
+#: a call it leaves untyped is one the class hint can only guess at, and those
+#: guesses are wrong far more often than right (``Version.parse`` -> ``LockFile.parse``, a bare
+#: ``dir(..)`` -> a method of a constructed class). The general fact that would
 #: refuse these in every language ("the receiver is a named value") has no
 #: field on the stub yet.
 _LANGUAGES_OUT_OF_RECOVERY = frozenset({"dart"})
@@ -341,10 +342,10 @@ def _is_a_property_no_call_reaches(member: "Symbol") -> bool:
     language's call syntax instead of a declared type: a ``field`` of a
     language in :data:`_MEMBER_CALL_NEVER_READS_A_PROPERTY`. It is read before
     the overloads are chosen, so a class declaring both a property and a
-    method ``m`` offers the method. Measured on koel once PHP emitted its
-    promoted constructor properties: ``$this->user()`` and the global
-    ``config()`` were bound to the properties ``user`` and ``config`` of a
-    class the caller constructs (WI-sikih).
+    method ``m`` offers the method. Without it, ``$this->user()`` and the
+    global ``config()`` bind to the properties ``user`` and ``config`` (PHP
+    promoted constructor properties) of a class the caller constructs
+    (history: WI-sikih).
     """
     return member.kind == "field" and member.language in _MEMBER_CALL_NEVER_READS_A_PROPERTY
 
@@ -459,7 +460,7 @@ def _hint_agrees_with_declared(hint_class: "Symbol", declared: str) -> bool:
     Takes a ``Symbol`` rather than an optional one, because a hint edge is
     admitted only when ``hint.dst in class_ids`` and ``class_ids`` is a subset
     of ``sym_by_id``'s keys -- so a missing-symbol branch here would be dead
-    code, and the coverage gate said so.
+    code, which the coverage gate rejects.
     """
     return member_short_name(hint_class.name) == member_short_name(
         without_type_arguments(declared),
@@ -577,8 +578,8 @@ def link_method_call_recovery(ctx: LinkerContext) -> LinkerResult:
         mismatch, no disfavoured one set aside), with no preference among
         them: one is the callee, several are a tie, none is no candidate.
         ``None`` in any other language, or where the stub states no
-        arguments or its caller is no symbol of the run: the count chooses,
-        as before."""
+        arguments or its caller is no symbol of the run: the argument count
+        chooses instead (``best_by_arity``, then ``by_arguments``)."""
         language = call_language(ucall.dst.split(":", 1)[0])
         table = TABLES.get(language)
         arguments = stated_arguments(ucall.meta)
@@ -605,40 +606,6 @@ def link_method_call_recovery(ctx: LinkerContext) -> LinkerResult:
         for name, ucall in unresolved_for_caller:
             if ucall.dst.split(":", 1)[0] in _LANGUAGES_OUT_OF_RECOVERY:
                 continue
-            # A DECLARED RECEIVER TYPE IS EVIDENCE AGAINST A HINT THAT
-            # DISAGREES WITH IT, not a detail to ignore (WI-nakut).
-            #
-            # This linker's premise is that the class hint IS the receiver --
-            # ``CliRunner().run(args)``, where the constructor edge and the
-            # unresolved call name two halves of one expression. Nothing
-            # checked that premise, because for most producers there was no
-            # second opinion available: ``parse_unresolved_name`` reads the id's
-            # name slot and the id says nothing about the receiver.
-            #
-            # java stamps one. Measured on sherpa-onnx after WI-nakut let
-            # java's variable-receiver calls reach this linker at all:
-            #
-            #   float d = audio.getSamples().length / (float) audio.getSampleRate();
-            #
-            # ``audio`` is a ``GeneratedAudio``, the enclosing ``main`` also
-            # instantiates ``OfflineTts``, SIX classes in that repository
-            # declare ``getSampleRate``, and the line-proximity tiebreaker below
-            # chose ``OfflineTts`` -- nine times, in nine example files. The
-            # edge carried ``receiver_type_hint="GeneratedAudio"`` throughout.
-            #
-            # REFUSING RATHER THAN RE-RANKING. A contradicting hint is dropped
-            # from the candidate set, so a caller whose only hint disagrees
-            # recovers NOTHING and the dangling edge stays dangling -- which is
-            # the honest answer, and the same direction ``taint.py`` takes for a
-            # sanitizer ("a typed receiver of the wrong type is evidence AGAINST
-            # this sanitizer, not permission to assume it").
-            #
-            # AS WIDE AS THE EVIDENCE AND NO WIDER. With no stamp nothing
-            # changes, which keeps the WI-gigoz shape this linker was built for
-            # (a constructor receiver has no variable to declare a type for) and
-            # every language that stamps nothing. A stamp naming a type the
-            # repository does not contain also recovers nothing, correctly: a
-            # receiver declared as a library type is not a project class.
             if stated_module_of(ucall) is not None:
                 # A PRODUCER THAT NAMED THE MODULE IS NOT OVERRIDDEN BY A
                 # NAME MATCH (WI-rulik).
@@ -654,11 +621,8 @@ def link_method_call_recovery(ctx: LinkerContext) -> LinkerResult:
                 # than filling a gap. §11 settles that contest by keeping
                 # both edges and §14 declines to demote -- this is the same
                 # rule applied one stage earlier, at the pass that would
-                # otherwise manufacture the contest.
-                #
-                # Measured on a single-backend Python self-survey: 28 of
-                # this linker's 92 edges overrode a stated module and ALL 28
-                # were wrong -- ``tree_sitter_rust.language()`` bound to the
+                # otherwise manufacture the contest. Overriding a stated
+                # module binds ``tree_sitter_rust.language()`` to the
                 # ``Symbol.language`` FIELD, ``builtins.id`` to ``Symbol.id``,
                 # ``os.environ.get`` to ``TrackerSet.get``.
                 #
@@ -672,20 +636,17 @@ def link_method_call_recovery(ctx: LinkerContext) -> LinkerResult:
                 # ``v.p.m()`` is a call on ``v.p``; a class the caller
                 # instantiates is at best ``v``'s type, which is not the
                 # receiver, so this linker's premise is refuted the same way a
-                # contradicting receiver_type_hint refutes it below. Measured on
-                # hummingbird once swift stopped naming the chain head: 46 new
-                # recoveries, ``router.middlewares.add(..)`` into ``Router.add``
-                # among them, and every one sampled wrong. go stamps the same
-                # value for ``resp.Body.Close()``.
+                # contradicting receiver_type_hint refutes it below. Without
+                # this, swift's ``router.middlewares.add(..)`` binds to
+                # ``Router.add``. swift, go (``resp.Body.Close()``) and csharp
+                # stamp the value.
                 continue
             if (ucall.meta or {}).get("super_receiver"):
                 # THE PRODUCER SAID THE CALL IS WRITTEN ON THE PARENT
                 # (``super.m()``). Its receiver is the caller's own parent,
                 # which the inherited walk answers or leaves open; a class
-                # the caller constructs is not it. Measured on
-                # swift-composable-architecture once a construction of
-                # another file's type landed on the type: 5 binds of
-                # ``super.viewDidLoad()``, each to the ``viewDidLoad`` of a
+                # the caller constructs is not it. Without this,
+                # ``super.viewDidLoad()`` binds to the ``viewDidLoad`` of a
                 # sibling controller the caller constructs.
                 continue
             if receiver_varies_by_site(ucall.meta):
@@ -704,9 +665,40 @@ def link_method_call_recovery(ctx: LinkerContext) -> LinkerResult:
             if _states_a_builtin_receiver(ucall):
                 # THE PRODUCER SAID THE RECEIVER IS A BUILTIN VALUE
                 # (WI-sisam): ``f"{v:,}".replace(..)``, ``out = []; ..
-                # out.append(..)``. Measured on polars: the f-string's
-                # ``.replace`` was bound to ``Series.replace``.
+                # out.append(..)``. Without this, the f-string's ``.replace``
+                # binds to ``Series.replace`` when the caller constructs a
+                # ``Series``.
                 continue
+            # A DECLARED RECEIVER TYPE IS EVIDENCE AGAINST A HINT THAT
+            # DISAGREES WITH IT, not a detail to ignore (step 3a; history:
+            # WI-nakut).
+            #
+            # This linker's premise is that the class hint IS the receiver --
+            # ``CliRunner().run(args)``, where the constructor edge and the
+            # unresolved call name two halves of one expression. The
+            # producer's ``receiver_type_hint`` is the only second opinion on
+            # that premise: ``parse_unresolved_name`` reads the id's name slot,
+            # and the id says nothing about the receiver. Ignoring it, in
+            #
+            #   float d = audio.getSamples().length / (float) audio.getSampleRate();
+            #
+            # with ``audio`` stamped ``GeneratedAudio`` and the enclosing
+            # ``main`` also instantiating ``OfflineTts``, the line-proximity
+            # tiebreaker below binds the call to ``OfflineTts.getSampleRate``.
+            #
+            # REFUSING RATHER THAN RE-RANKING. A contradicting hint is dropped
+            # from the candidate set, so a caller whose only hint disagrees
+            # recovers NOTHING and the dangling edge stays dangling -- which is
+            # the honest answer, and the same direction ``taint.py`` takes for a
+            # sanitizer ("a typed receiver of the wrong type is evidence AGAINST
+            # this sanitizer, not permission to assume it").
+            #
+            # AS WIDE AS THE EVIDENCE AND NO WIDER. With no stamp nothing
+            # changes, which keeps the constructor-receiver shape this linker
+            # serves (a constructor receiver has no variable to declare a type
+            # for) and every language that stamps nothing. A stamp naming a type
+            # the repository does not contain also recovers nothing, correctly:
+            # a receiver declared as a library type is not a project class.
             declared = _declared_receiver_type(ucall)
             producer = _stated_receiver_producer(ucall)
             # Find candidate (class_hint_edge, method_symbol) pairs; a hint
@@ -730,8 +722,8 @@ def link_method_call_recovery(ctx: LinkerContext) -> LinkerResult:
                     continue
                 # Of several overloads, the ones that can take the arguments
                 # the call writes (``overload_arity``), then the ones its
-                # stated arguments leave; of those the last, as before the
-                # count was read. None taking it: no candidate.
+                # stated arguments leave; of those the last. None taking it: no
+                # candidate.
                 members = [
                     member for member in class_methods.get(hint.dst, {}).get(name, [])
                     if not _is_a_property_no_call_reaches(member)
@@ -752,8 +744,8 @@ def link_method_call_recovery(ctx: LinkerContext) -> LinkerResult:
                 # value cannot be what this call dispatched to. Dropped from the
                 # CANDIDATE SET rather than abandoning the site, so a sibling
                 # class that really does declare the method still wins -- the
-                # same shape as the declared-receiver refusal above. Measured:
-                # ``m.start()`` / ``m.end()`` on a ``re.Match`` bound to
+                # same shape as the declared-receiver refusal above. Without
+                # it, ``m.start()`` / ``m.end()`` on a ``re.Match`` bind to
                 # ``ItemIdMatch.start`` / ``.end``, both declared ``int``.
                 if _declares_non_callable_value(method):
                     continue

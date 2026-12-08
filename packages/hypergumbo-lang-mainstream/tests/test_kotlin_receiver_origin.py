@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Where an untyped receiver came from: the Kotlin stubs' ``receiver_origin``.
 
-ADR-0064, "Step 1 after the rollout". A call on a receiver the analyzer did
-not type states where the receiver came from, for the shared pass to type it
+A call on a receiver the analyzer did not type states where the receiver
+came from (ADR-0064, "Step 1 after the rollout"), for the shared pass to type it
 from the declared return type of the call it came from: an inline call
 (``f().g()``, ``f()?.g()``, ``f()!!.g()``, ``(f()).g()``), a local bound to
 a call (``val x = f(); x.g()``, ``f()!!``, ``f() ?: return``), a property of
@@ -12,8 +12,9 @@ own stub states it; that is pinned below as a property over every stub of a
 fixture, not only on chosen cases.
 
 What states no origin: a stub that names its receiver otherwise (a type, an
-owner, ``super``), a cast, a call on a value nothing traced, and a chain
-deeper than four calls (a chain cut short would type the wrong call).
+owner, ``super``), a cast, a call on a value nothing traced, and an origin
+deeper than ``receiver_origin.DEPTH_CAP`` calls (a chain cut short would type
+the wrong call).
 """
 from __future__ import annotations
 

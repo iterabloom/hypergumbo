@@ -70,8 +70,8 @@ list verify-claims' unseeded-ingress disclosure reads. It cannot come from
 the capped list, because the per-kind cap drops route handlers in large
 repos. For the same reason ``dead-code-maybe`` seeds its reachability walk
 from ``apply_rank_floor(candidates)``, floored but never capped: the cap is a
-display cap, and seeding from it made an entry past it, and its whole call
-tree, a dead-code candidate (WI-mitoj).
+display cap, and seeding from the capped list would make an entry past the
+cap, and its whole call tree, a dead-code candidate (history: WI-mitoj).
 
 Confidence Scores
 -----------------
@@ -132,11 +132,10 @@ Connectivity-Based Fallback:
 - At most 5 fallback entrypoints are selected, ranked by out-degree, equal
   out-degrees by path, start line, name and symbol id
 - It gives --entry auto something to start from in a repo with no
-  matching YAML patterns (e.g., Rust libraries without pub tracking). The
-  list can still come out empty: a repo with no callable that has an
-  outgoing edge gets no pick, and a pick in test code ranks 0.50 x 0.1 =
-  0.05, under the floor; with no entry left, ``slice --entry auto`` exits
-  with an error
+  matching YAML patterns. The list can still come out empty: a repo with
+  no callable that has an outgoing edge gets no pick, and a pick in test
+  code ranks 0.50 x 0.1 = 0.05, under the floor; with no entry left,
+  ``slice --entry auto`` exits with an error
 
 Ranking Penalties (``rank_score`` only, applied before the boost):
 - Test code (``paths.is_test_node``: the broad ``is_test_file`` path
@@ -323,10 +322,9 @@ def entrypoint_cap_basis(nodes: Sequence[Symbol | Mapping[str, object]]) -> int:
     (:func:`~hypergumbo_core.ir.is_external_boundary`): the cap scales with
     the repository's code, and a stand-in is one node per external name the
     code reaches, minted, merged or split by the boundary pass. Counting
-    them let a change that only minted stand-ins move the cap and with it
-    which entries the overview kept (WI-mitoj: one stand-in per C/C++
-    external took sherpa's cap from 95 to 126). Accepts live symbols or
-    the dicts of a saved map.
+    them would let a change that only mints stand-ins move the cap, and
+    with it which entries the overview keeps (history: WI-mitoj). Accepts
+    live symbols or the dicts of a saved map.
     """
     return sum(1 for node in nodes if not is_external_boundary(node))
 
@@ -1739,9 +1737,9 @@ def _connectivity_fallback(
     """Select entrypoints based on outgoing edge count when no patterns match.
 
     This is a last-resort fallback for repos where no YAML pattern produces
-    an entry that stays above the rank floor (e.g., Rust libraries without
-    visibility tracking, repos in languages without any framework or
-    convention patterns, a library whose only detected entries are tests).
+    an entry that stays above the rank floor (e.g., repos in languages
+    without any framework or convention patterns, a library whose only
+    detected entries are tests).
 
     Only callable symbols (functions, methods, constructors) are considered.
     Confidence is set to 0.50, lower than any concept-based entrypoint, so
@@ -1850,9 +1848,9 @@ def _detect_script_modules(
 # shell scripts that ARE executable entrypoints structurally, but are build
 # tooling — never the developer-facing API surface a forward slice should seed
 # from. Because they sit at the repo root at tier 1 (not a test/utility/vendor
-# path), none of the ranking penalties in ``detect_entrypoints`` fire, and their
-# large out-degree lets the connectivity boost climb their 0.85 base to ~0.98 —
-# outranking real routes/controllers in ``slice --entry auto``. They are demoted
+# path), none of the ranking penalties in ``detect_entrypoint_candidates`` fire,
+# and their large out-degree lets the connectivity boost lift their 0.85 base
+# above real routes/controllers in ``slice --entry auto``. They are demoted
 # explicitly (basename match, gated on SHELL_SCRIPT) so the real API surface wins.
 _BUILD_WRAPPER_BASENAMES: frozenset[str] = frozenset({
     "mvnw", "mvnw.cmd", "gradlew", "gradlew.bat",
@@ -1901,7 +1899,7 @@ def detect_entrypoint_candidates(
 
     Detection sources (ADR-3aaa):
     1. Framework patterns (HTTP routes, CLI commands, controllers, etc.)
-       - Highest confidence (0.95)
+       - Confidence 0.95 for most (0.99 for a manifest-declared executable)
        - Detected via YAML patterns matching decorators, base classes, etc.
     2. Language conventions (main() functions)
        - Confidence per language (``MAIN_FUNCTION_CONFIDENCE``)
@@ -1917,7 +1915,8 @@ def detect_entrypoint_candidates(
     - Test files: 90% penalty (x 0.1, deprioritized not excluded)
     - Utility files: 50% penalty (x 0.5)
     - Vendor/external deps (tier >= 3): 70% penalty (x 0.3)
-    - Connectivity: Up to +25% boost for entrypoints with many outgoing edges
+    - Connectivity: an additive boost of up to +0.25 for entrypoints with
+      many outgoing edges (library exports up to +0.35 more by in-degree)
 
     Args:
         nodes: All symbols in the codebase (with concept metadata from enrichment).
@@ -2288,8 +2287,7 @@ def detect_entrypoint_candidates(
     # Connectivity-based fallback: when no detected entry would stay above
     # the rank floor, select the most-connected callable symbols as
     # pseudo-entrypoints, so that --entry auto has something to start from
-    # in a repo no YAML pattern speaks for (e.g., Rust libraries without pub
-    # tracking). Asked of the final scores, not of whether anything was
+    # in a repo no YAML pattern speaks for. Asked of the final scores, not of whether anything was
     # detected: a library whose only detected entries are its tests has
     # candidates (0.80 x 0.1 = 0.08 each) and, after the floor, no entry.
     # The picks take the path penalties like any entry and no connectivity

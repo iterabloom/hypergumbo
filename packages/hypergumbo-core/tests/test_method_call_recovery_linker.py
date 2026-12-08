@@ -386,15 +386,17 @@ class TestInvZuhubMethodCallRecoveryFallback:
 
 
 # ---------------------------------------------------------------------------
-# _short_name and _parse_unresolved_name have public aliases so other linkers
-# can share the unresolved-dst parsing and qualified-name short-form helpers
-# without re-implementing them (inherited_calls imports
-# parse_unresolved_name). (history: WI-gifar)
+# short_name and parse_unresolved_name are public so other linkers can share
+# the qualified-name short-form and unresolved-dst parsing helpers without
+# re-implementing them (inherited_calls imports short_name;
+# receiver_type_dispatch and single_holder_name import both).
+# _short_name and _parse_unresolved_name are private aliases of the same
+# functions. (history: WI-gifar)
 # ---------------------------------------------------------------------------
 
 
 class TestShortNamePublic:
-    """Public alias short_name matches private implementation."""
+    """The public short_name and its private alias are one function."""
 
     def test_public_name_is_importable(self) -> None:
         from hypergumbo_core.linkers.method_call_recovery import short_name
@@ -425,7 +427,7 @@ class TestShortNamePublic:
 
 
 class TestParseUnresolvedNamePublic:
-    """Public alias parse_unresolved_name matches private implementation."""
+    """The public parse_unresolved_name and its private alias are one function."""
 
     def test_public_name_is_importable(self) -> None:
         from hypergumbo_core.linkers.method_call_recovery import parse_unresolved_name
@@ -637,13 +639,10 @@ class TestAProducerThatNamedTheModuleIsNotOverridden:
 # the declared type is PRESENT and every arm of it names a non-callable value
 # type, never when it is absent or when any arm is something we cannot vouch for.
 #
-# READING ``Symbol.signature`` IS DELIBERATE AND DECLARED. Its ``# axis:
-# free-text`` justification claims no consumer branches on the value; other
-# consumers (analyzers, jackson_dispatch's arity filter) already do, which
-# INV-lotoh tracks. ADR-0033 §1 gives ``free-text`` "no value check", and
-# ADR-0051 records that such a justification "is required to be present, not
-# true" — so this read follows an existing pattern rather than taking a new
-# liberty. It is also the ONLY place a Python field's declared type is
+# READING ``Symbol.signature``'S VALUE IS GRANDFATHERED. Its ``# axis:
+# callable-signature`` declaration (ADR-0058, ``hypergumbo_core.signature_axis``)
+# lists this gate among the consumers allowed to parse the value (history:
+# INV-lotoh). It is also the ONLY place a Python field's declared type is
 # recorded: field symbols carry no declared-type meta key.
 
 
@@ -820,9 +819,8 @@ class TestAMemberChainReceiverIsNotTheClassHint:
 class TestACallOnTheParentIsNotTheClassHint:
     """``super.viewDidLoad()`` in a controller that also constructs a sibling
     controller: the receiver is the caller's own parent, which the inherited
-    walk answers or leaves open. A class the caller constructs is not it.
-    Measured on swift-composable-architecture: 5 such binds, each to a sibling
-    controller's ``viewDidLoad``."""
+    walk answers or leaves open. A class the caller constructs is not it, and
+    binding there would reach the sibling controller's ``viewDidLoad``."""
 
     @staticmethod
     def _fixture(on_parent: bool) -> tuple[list[Symbol], list[Edge]]:
@@ -954,9 +952,9 @@ def test_of_a_classs_overloads_the_one_that_takes_the_arguments_is_recovered() -
 # ── A PHP property is not what a call by its name reaches (WI-sikih) ──
 #
 # PHP's ``$o->m()`` calls the method ``m`` (or ``__call``); a property's value
-# is called as ``($o->m)()``. Once PHP emitted its promoted constructor
-# properties, ``$this->user()`` and the global ``config()`` were bound to the
-# properties ``user`` / ``config`` of a class the caller constructs.
+# is called as ``($o->m)()``. Without the refusal, ``$this->user()`` and the
+# global ``config()`` bind to the properties ``user`` / ``config`` (PHP
+# promoted constructor properties) of a class the caller constructs.
 
 
 def _php_ctx(*members: Symbol) -> tuple[Symbol, LinkerContext]:
@@ -1000,9 +998,9 @@ class TestLanguagesOutOfRecovery:
     Dart's adapter (ADR-0064) stamps ``receiver_type_hint`` wherever Dart's
     own evidence types a receiver; what it leaves unstamped is a value it
     cannot type (a field, an untyped local, a call's result) or a bare call.
-    The class hint then names a class the caller merely constructs: on
-    dart-lang/pub 13 of 15 such binds read were wrong (owner ruling,
-    2026-12-01: Dart opts out).
+    The class hint then names a class the caller merely constructs, and the
+    binds it makes are wrong far more often than right, so Dart opts out (an
+    owner ruling).
     """
 
     def _dart_case(self, language: str) -> list:
@@ -1042,9 +1040,11 @@ class TestAReceiverTheProducerDescribedIsNotGuessed:
     comes from: ``receiver_builtin_value`` (a literal, or a local holding only
     builtin values) and ``receiver_produced_by`` (the callable whose result it
     is). The class hint is refused on the first and kept on the second only
-    when the named callable is the hinted class or one of its members.
-    Measured on polars: ``f"{int(v):,}".replace(..)`` and ``F.col(c).max()``
-    in ``LazyFrame.describe`` were bound to ``Series.replace`` / ``Series.max``.
+    when the named callable is the hinted class, one of its members, or a
+    callable whose declared return type names the class or a class it
+    extends. Without this, ``f"{int(v):,}".replace(..)`` and
+    ``F.col(c).max()`` in a method that constructs a ``Series`` bind to
+    ``Series.replace`` / ``Series.max``.
     """
 
     @staticmethod
@@ -1187,7 +1187,7 @@ class TestAReceiverTheProducerDescribedIsNotGuessed:
 
 
 class TestASwiftCallIsBoundOnlyWhereItsLabelsBind:
-    """Review fixture t1 (the Alamofire ``validate(statusCode:)`` shape):
+    """The Alamofire ``validate(statusCode:)`` shape:
     ``Req().validate(status: 200)`` beside ``validate(_ range: Int)`` and
     ``validate(_ s: String, z: Int = 0)``. The labels bind neither overload,
     so the recovery binds none: it asks the inherited-calls pass's own screen

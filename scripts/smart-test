@@ -3171,9 +3171,8 @@ RUN_ORDER=$( {
 # can be half the run and hold the slowest tests of the suite, and a gate that
 # takes fifteen seconds then waits behind tests of two minutes each. So the
 # run is sorted by cost instead: each file's recent seconds (the test-timing
-# store), divided by ten for a file a rule names. Replayed over the red
-# self-selected runs on record, the median share of a run's test time before
-# its first failure was 67% for the blocks, 8% for this.
+# store), divided by ten for a file a rule names, which brings a red run's
+# first failure far sooner than the blocks do (run_order.py says why).
 #
 # ORDERS, NEVER REMOVES, like the blocks: the helper's answer is taken only
 # when it is the very same files. With no timing store (CI, a fresh machine),

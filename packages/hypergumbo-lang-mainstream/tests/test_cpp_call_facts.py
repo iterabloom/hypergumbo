@@ -127,8 +127,8 @@ def test_every_kind_carries_its_full_declared_name(tmp_path: Path) -> None:
     assert names[("variable", "var")] == "a::b::var"
     # A qualified name with no body declares nothing.
     assert not any(name.endswith("Fwd") for _, name in names)
-    # WI-rosog (C9): the out-of-class member of a class template is named by
-    # the template (``V::m``), as its in-class siblings are.
+    # The out-of-class member of a class template is named by the template
+    # (``V::m``), as its in-class siblings are (history: WI-rosog).
     assert names[("method", "V::m")] == "V::m"
     # Dispatch tables: a function's local one, a file's static one.
     assert names[("variable", "table")] == "table"
@@ -225,7 +225,7 @@ def test_an_own_member_is_bound_among_overloads_keyed_by_the_declared_name(
 ) -> None:
     """``draw()`` and ``draw(int)`` are spelled ``outer::inner::Widget::draw``
     and ``Widget::draw``: one overload set by their declared name, and the
-    argument count chooses (WI-hilum's choice, keyed by declared names)."""
+    argument count chooses among it (history: WI-hilum)."""
     result = _analyze(tmp_path, {"w.cpp": _OWN})
     by_id = {s.id: s for s in result.symbols}
     bound = sorted(
@@ -365,9 +365,9 @@ def test_the_screen_is_the_union_of_its_families() -> None:
 
 
 def test_the_screen_holds_the_public_members_the_reference_lists() -> None:
-    """Checked against cppreference's class pages on 2026-11-29 (WI-dolut): the
-    26 public member functions the families lacked are in them, each in the
-    family of its class; a protected member of a stream buffer (``setg``,
+    """The screen holds the public member functions cppreference's class pages
+    list, each in the family of its class (the 26 below are pinned; history:
+    WI-dolut); a protected member of a stream buffer (``setg``,
     ``underflow``) is called from a derived class, never on an untyped
     receiver, and is not screened."""
     families = cpp_module._CPP_STL_METHODS_BY_FAMILY
@@ -597,7 +597,8 @@ def test_an_untyped_receiver_with_one_holder_stays_unresolved(tmp_path: Path) ->
 def test_with_the_screen_on_the_name_step_binds_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """What was measured ON: the one holder, marked ``name``."""
+    """Control: with the library-name screen on (``LIBRARY_NAMES_SCREENED``),
+    the name step binds the one holder, marked ``name``."""
     monkeypatch.setattr(cpp_module, "LIBRARY_NAMES_SCREENED", True)
     data = _map(tmp_path, {**_NAMESAKES, "main.cpp": "void via_one() { get().drain(); }\n",
                            "c/q.cpp": "class Queue { public: void drain() {} };\n"})
@@ -620,12 +621,11 @@ def test_a_library_call_whose_name_the_tree_also_declares(tmp_path: Path) -> Non
 def test_new_through_an_alias_lands_on_the_class_and_its_no_argument_constructor(
     tmp_path: Path,
 ) -> None:
-    """The inventory's ``new oi::Widget()``: the two constructors are spelled
-    ``outer::inner::Widget::Widget`` and ``Widget::Widget``, and the
-    zero-argument construction had landed on ``Widget(int)``. Now the name
-    means the class through the file's alias, and of the class's two
-    constructors, however each is spelled, the one that takes no argument
-    gets the second edge."""
+    """``new oi::Widget()``: the two constructors are spelled
+    ``outer::inner::Widget::Widget`` and ``Widget::Widget``. The name means
+    the class through the file's alias, and of the class's two constructors,
+    however each is spelled, the one that takes no argument gets the second
+    edge, never ``Widget(int)``."""
     data = _map(tmp_path, {
         "w.hpp": "namespace outer { namespace inner { class Widget { public: Widget(); Widget(int a); }; } }\n",
         "w.cpp": (

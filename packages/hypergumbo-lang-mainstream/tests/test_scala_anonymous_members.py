@@ -4,11 +4,11 @@
 
 ``new T { def m = .. }`` written in a ``def`` of ``trait T`` (or of its
 companion) declares an ``m`` of an anonymous subclass of ``T``. Named
-``T.m``, as the nearest named type would name it, it shared its name with
-``T``'s own ``m``, and a call on a receiver typed ``T`` bound the override:
-http4s ``QueryParamDecoder[T].decode`` reached the instance
+``T.m``, as the nearest named type would name it, it would share its name
+with ``T``'s own ``m``, and a call on a receiver typed ``T`` would bind the
+override (http4s ``QueryParamDecoder[T].decode`` would reach the instance
 ``emapValidatedNel`` returns, cats ``Semigroup[A].combine`` the one
-``reverse`` returns. The member is named by the chain from the nearest named
+``reverse`` returns). The member is named by the chain from the nearest named
 type down to the instance, the instance labelled ``new`` and the types it
 instantiates (the Java analyzer's label for an anonymous class), so a call
 typed ``T`` finds ``T``'s own declaration.
@@ -192,8 +192,8 @@ class TestAnonymousMemberName:
         ``def`` has: the names of the scopes around it, the instance left
         out. The shared call pass takes a caller's lexical, package and
         import scope from its qualified name, so without one every call
-        written in the member is unscoped (on cats, 700 calls that resolved
-        no longer did). The chain can equal a named member's
+        written in the member is unscoped and loses the binds its scope
+        gives. The chain can equal a named member's
         (``anon.Dec.decode`` for an instance a ``val`` of ``object Dec``
         holds): a stated collision, which ``Symbol.name`` does not share."""
         assert _declared_at(result, needle).qualified_name == qualified
@@ -228,8 +228,8 @@ class TestCallTypedTheTypeFindsItsOwnDeclaration:
         # a bare call in the trait: the trait's own member
         ("def describe(v: Int): T = decode(v)", _DEC_DECODE),
         # a bare call in an anonymous class's method: still the named type's
-        # member (its own, then an ancestor's), as when the method was named
-        # under that type
+        # member (its own, then an ancestor's), the same one a method named
+        # under that type binds
         ("sum() + helper(x)", "def sum(): Int = 1"),
         ("sum() + helper(x)", "def helper(v: Int): Int = v"),
         # a receiver a local ``def`` or a sibling member of the anonymous

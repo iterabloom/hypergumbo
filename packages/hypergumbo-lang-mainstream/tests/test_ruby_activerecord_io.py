@@ -4,13 +4,15 @@
 """Rails model calls reach the database boundaries, end to end (WI-fivor).
 
 ``class ApplicationRecord < ActiveRecord::Base``; ``class User <
-ApplicationRecord``; ``User.where / find / create``. Two things had to hold and
-neither did: the inheritance linker named the external base ``Base`` (its last
-segment), so owner_ancestry stamped ``Base`` on every model call, the same
-name an ``ActiveJob::Base`` subclass got; and Ruby had no I/O rows, so
-io-boundaries listed it under ``unsupported_languages``. This file runs the
-ruby analyzer, the linkers, finalize and ``io-boundaries`` over a small Rails
-tree; ``test_activerecord_overlay`` in core pins the rows themselves.
+ApplicationRecord``; ``User.where / find / create``. Two things must hold. The
+inheritance linker names the external base by its qualified name
+(``ActiveRecord.Base``), not its last segment: stamped ``Base``, every model
+call would share its owner ancestry with an ``ActiveJob::Base`` subclass's.
+And the default ``ruby-activerecord`` overlay supplies Ruby's database rows:
+without it, io-boundaries lists Ruby under ``unsupported_languages``. This
+file runs the ruby analyzer, the linkers, finalize and ``io-boundaries`` over
+a small Rails tree; ``test_activerecord_overlay`` in core pins the rows
+themselves.
 """
 
 from __future__ import annotations
