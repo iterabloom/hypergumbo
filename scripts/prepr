@@ -743,6 +743,10 @@ if [ "${PREPR_FINAL:-0}" = 1 ]; then
       fi
     done
     restore_manifest
+    # No line for any package: the check did not run them (an unknown package exits 2), which is
+    # not every package failing.
+    grep -qaE '(✅ PASSED|❌ FAILED) \(packages/' "$T/pkgcov.log" \
+      || stop "package coverage did not run (check-package-coverage exit $rc, no package's line); see $T/pkgcov.log"
     [ $rc = 0 ] || stop "package coverage:${red:- none named as failed, exit $rc}; see $T/pkgcov.log"
     [ -z "$red" ] || say "no PASSED line for:$red (exit 0): not vouched for"
   fi

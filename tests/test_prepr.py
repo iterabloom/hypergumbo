@@ -285,15 +285,16 @@ def test_red_package_coverage_stops_before_the_unowned_tests(tmp_path: Path) -> 
 
 
 @pytest.mark.parametrize("how", ["FAIL_ON", "REFUSE_ON"], ids=["exit 1", "exit 2"])
-def test_package_coverage_that_names_no_package_passed_stops_naming_them_all(
+def test_package_coverage_that_names_no_package_stops_saying_it_did_not_run(
         tmp_path: Path, how: str) -> None:
-    """An exit with no line per package (an unknown package directory exits 2) is red for
-    every package it was given, and vouches for none."""
+    """An exit with no line for any package (an unknown package directory exits 2) is not
+    every package failing: the check did not run them (the re-check's L4). It vouches for none."""
     rc, summary, calls = _run(_repo(tmp_path), tmp_path, "logs", "w", PREPR_FINAL="1",
                               **{how: "^check-package-coverage"})
     assert rc == 1, summary
     assert summary[-1].startswith(
-        "STOP: package coverage: hypergumbo-core hypergumbo-lang-mainstream;"), summary
+        f"STOP: package coverage did not run (check-package-coverage exit {1 if how == 'FAIL_ON' else 2}, "
+        "no package's line)"), summary
     assert not [line for line in summary if line.startswith("vouch\tpkgcov")], summary
 
 
