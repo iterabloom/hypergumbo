@@ -44,9 +44,12 @@
 # It is written only when the pass is a pass of that commit: the tree clean
 # at the run's start and when the step passes (a pass of a dirty tree is not
 # a pass of a commit), and HEAD where it was when the step started (a commit
-# made while it ran was not tested). Otherwise a line
-# `no vouch for <step>: <why>` stands in its place; the step's own rc line
-# stays.
+# made while it ran was not tested), and no tracked file (the inert paths
+# aside) modified since the step started (a change made and undone while it
+# ran). Otherwise a line `no vouch for <step>: <why>` stands in its place;
+# the step's own rc line stays. What these looks cannot see: an untracked
+# file created and removed while the step ran, and git-ignored inputs (.venv
+# beyond its distributions' names and versions, build outputs).
 #
 # IT REFUSES TO START, before any step, in five cases (a refusal leaves an
 # earlier summary in the same log directory in place and adds its line):
@@ -389,18 +392,29 @@ leaned_on() {
   done
   return 0
 }
-# mark: the commit a step a rerun may lean on starts on (AT), taken right before it starts.
-mark() { AT=$(git rev-parse HEAD); }
+# mark: the commit a step a rerun may lean on starts on (AT), and when it starts (BEGAN).
+mark() { AT=$(git rev-parse HEAD); BEGAN=$(date +%s.%N); }
+# The first tracked file, the inert paths aside, modified after the time $1: a change made while
+# the step ran, undone or not (a restore by git checkout gives the file a new modification time).
+touched_since() {
+  git ls-files -z | grep -zvE "$INERT" | xargs -0 -r stat -c '%.9Y %n' 2>/dev/null \
+    | awk -v t="$1" '$1 > t { sub(/^[^ ]+ /, ""); print; exit }'
+}
 # vouch <step> <what> <commit> <log dir>: the line a rerun leans on. A pass of this run (<log dir>
 # is this run's) names the commit its step started on, and is written only when the step tested
 # that commit: the tree clean at the run's start and now, and HEAD where it was when the step
-# started (a commit made meanwhile was not tested). A pass copied from an earlier run (lean) was
-# checked there; here only the tree is looked at.
+# started (a commit made meanwhile was not tested), and no tracked file (the inert paths aside)
+# modified since it started (a change made and undone while it ran). A pass copied from an
+# earlier run (lean) was checked there; here only the tree is looked at.
 vouch() {
   local now why=""; now=$(dirty_path)
   [ -z "$DIRTY$now" ] || why="the working tree is not clean (${now:-$DIRTY}): a pass of a dirty tree is not a pass of a commit"
   if [ -z "$why" ] && [ "$4" = "$T" ] && [ "$(git rev-parse HEAD)" != "$3" ]; then
     why="HEAD moved while it ran (it started on ${3:0:12}): a commit made meanwhile was not tested"
+  fi
+  if [ -z "$why" ] && [ "$4" = "$T" ]; then
+    now=$(touched_since "$BEGAN")
+    [ -z "$now" ] || why="$now changed while it ran (modified after the step started, undone or not)"
   fi
   if [ -n "$why" ]; then
     say "no vouch for $1$([ "$2" = - ] || printf ' %s' "$2"): $why"
