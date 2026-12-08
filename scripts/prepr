@@ -40,11 +40,13 @@
 # the pin decides whether the tests import its source or the main checkout's).
 # A step a rerun may lean on adds a line
 # `vouch<TAB><step><TAB><what><TAB><commit><TAB><log dir>` when it passes: the
-# commit it really ran at and the log directory of the run that ran it. A
-# pass of a dirty tree is not a pass of a commit: no vouch line is written
-# while the tree is dirty, at the start or when the step passes (a line
-# `no vouch for <step>: the working tree is not clean (<path>)` stands in its
-# place; the step's own rc line stays).
+# commit the step started on and the log directory of the run that ran it.
+# It is written only when the pass is a pass of that commit: the tree clean
+# at the run's start and when the step passes (a pass of a dirty tree is not
+# a pass of a commit), and HEAD where it was when the step started (a commit
+# made while it ran was not tested). Otherwise a line
+# `no vouch for <step>: <why>` stands in its place; the step's own rc line
+# stays.
 #
 # IT REFUSES TO START, before any step, in five cases (a refusal leaves an
 # earlier summary in the same log directory in place and adds its line):
@@ -387,12 +389,21 @@ leaned_on() {
   done
   return 0
 }
-# vouch <step> <what> <commit> <log dir>: the line a rerun leans on, written only while the tree
-# is that commit (clean at the start and now): a pass of a dirty tree is not a pass of a commit.
+# mark: the commit a step a rerun may lean on starts on (AT), taken right before it starts.
+mark() { AT=$(git rev-parse HEAD); }
+# vouch <step> <what> <commit> <log dir>: the line a rerun leans on. A pass of this run (<log dir>
+# is this run's) names the commit its step started on, and is written only when the step tested
+# that commit: the tree clean at the run's start and now, and HEAD where it was when the step
+# started (a commit made meanwhile was not tested). A pass copied from an earlier run (lean) was
+# checked there; here only the tree is looked at.
 vouch() {
-  local now; now=$(dirty_path)
-  if [ -n "$DIRTY$now" ]; then
-    say "no vouch for $1$([ "$2" = - ] || printf ' %s' "$2"): the working tree is not clean (${now:-$DIRTY}): a pass of a dirty tree is not a pass of a commit"
+  local now why=""; now=$(dirty_path)
+  [ -z "$DIRTY$now" ] || why="the working tree is not clean (${now:-$DIRTY}): a pass of a dirty tree is not a pass of a commit"
+  if [ -z "$why" ] && [ "$4" = "$T" ] && [ "$(git rev-parse HEAD)" != "$3" ]; then
+    why="HEAD moved while it ran (it started on ${3:0:12}): a commit made meanwhile was not tested"
+  fi
+  if [ -n "$why" ]; then
+    say "no vouch for $1$([ "$2" = - ] || printf ' %s' "$2"): $why"
     return 0
   fi
   say "vouch${TAB}$1${TAB}$2${TAB}$3${TAB}$4"
@@ -646,6 +657,7 @@ if [ -n "$RERUN" ]; then
 else
   phase "self-selected run"
   say "self-selected run starting $(date -u +%H:%M:%SZ) load $(load)"
+  mark
   step scripts/smart-test $FLAGS > "$T/selected.log" 2>&1; rc=$?
   say "self-selected run rc=$rc $(grep -aE '✅|❌' "$T/selected.log" | head -1 | cut -c1-90)"
   # A run that leaned on a recorded pass ran fewer tests than it selected: the count above is
@@ -654,7 +666,7 @@ else
   grep -a '^Pass cache' "$T/selected.log" | head -1 | cut -c1-200 | sed 's/^/  /' >> "$S"
   restore_manifest
   [ $rc = 0 ] || stop "self-selected run; see $T/selected.log ($(grep -a '^FAILED ' "$T/selected.log" | head -3 | tr '\n' ' '))"
-  vouch selected - "$HEAD_SHA" "$T"
+  vouch selected - "$AT" "$T"
 fi
 
 # 8. Regenerate docs/ARCHITECTURE.md only when CI's own check (1 s) would fail, or the doc is
@@ -704,12 +716,13 @@ if [ "${PREPR_FINAL:-0}" = 1 ]; then
     PKGS+=("$pkg")
   done
   if [ ${#PKGS[@]} != 0 ]; then
+    mark
     PKGCOV_DIR=$T/pkgcov step scripts/check-package-coverage --serial "${PKGS[@]}" > "$T/pkgcov.log" 2>&1; rc=$?
     say "check-package-coverage --serial ${PKGS[*]} rc=$rc $(tail -1 "$T/pkgcov.log" | cut -c1-110)"
     red=""
     for pkg in "${PKGS[@]}"; do
       if grep -qaF "✅ PASSED (packages/$pkg/tests)" "$T/pkgcov.log"; then
-        vouch pkgcov "packages/$pkg/tests" "$(git rev-parse HEAD)" "$T"
+        vouch pkgcov "packages/$pkg/tests" "$AT" "$T"
       else
         red="$red $pkg"
       fi
@@ -771,9 +784,10 @@ if [ -n "$WHY" ]; then
     # 3.12 measures another way and hides a test that leaves the tracer changed.
     # The stand-ins go FIRST on the path the caller pinned, never in its place: in a linked
     # worktree that pin is what makes the tests import the worktree's source.
+    mark
     COVERAGE_CORE=ctrace PYTHONPATH=$STUBS${PYTHONPATH:+:$PYTHONPATH} step scripts/smart-test $files -n 3 > "$log" 2>&1; rc=$?
     say "$d rc=$rc $(date -u +%H:%M:%SZ) $(verdict_of "$log")"
-    [ $rc != 0 ] || vouch alone "$d" "$(git rev-parse HEAD)" "$T"
+    [ $rc != 0 ] || vouch alone "$d" "$AT" "$T"
     restore_manifest
   done
 else
