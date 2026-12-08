@@ -56,7 +56,7 @@ def test_a_successful_run_returns_the_index_bytes_and_the_argv_is_pinned(tmp_pat
     assert seen["argv"] == ["/fake/bin/scip-python", "index", "--cwd", str(project),
                             "--project-name", "proj", "--project-version", "0",
                             "--output", str(tmp_path / "index.scip")]
-    assert seen["kwargs"]["cwd"] == str(tmp_path) and seen["kwargs"]["timeout"] == 900.0
+    assert seen["kwargs"]["cwd"] == str(tmp_path) and seen["kwargs"]["timeout"] == 1500.0
 
 
 def test_non_zero_exit_carries_stderr_and_code(tmp_path: Path) -> None:
