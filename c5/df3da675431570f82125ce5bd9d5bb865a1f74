@@ -1,0 +1,3 @@
+Original commit body from 39a344d2d673973a40e10a08183da92ad3ad36f7:
+
+Records archaeology round 4 (PR #2610) in .agent/.last_archaeology_round.json so the session-start reminder counts from it. Also adds one calibration bullet to the archaeology playbook: the size and yield of a round limited to text the earlier rounds had not read (18 of 169 flagged blocks). Both files are governance paths; the owner's standing approval covers them.
