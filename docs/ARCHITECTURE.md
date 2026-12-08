@@ -16,15 +16,15 @@ for focused LLM context.
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
 - **440** Python modules: 153 in the language packages, of which 121 register an analyzer; 65 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 11); 170 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 37 tracker
-- **76463** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 17978, of which 10284 are functions, methods or classes
-- **309847** edges, test code included, by type:
-  - calls: 172834
-  - contains: 71221
-  - imports: 27906
-  - references: 17610
-  - instantiates: 14960
+- **76470** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 17978, of which 10284 are functions, methods or classes
+- **309868** edges, test code included, by type:
+  - calls: 172842
+  - contains: 71227
+  - imports: 27907
+  - references: 17613
+  - instantiates: 14961
   - module_attr_ref: 3109
-  - other: 2207
+  - other: 2209
 
 ## Package Architecture
 
@@ -892,7 +892,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_lang_common.proto`**: Protocol Buffers (Proto) analysis pass using tree-sitter.
 - **`hypergumbo_lang_common.puppet`**: Puppet manifest analyzer using tree-sitter.
 - **`hypergumbo_lang_common.purescript`**: PureScript language analyzer using tree-sitter.
-- **`hypergumbo_lang_common.qml`**: QML (Qt Modeling Language) analyzer using regex patterns.
+- **`hypergumbo_lang_common.qml`**: QML (Qt Modeling Language) analyzer: symbols by regex patterns, cal...
 - **`hypergumbo_lang_common.r_lang`**: R language analysis pass using tree-sitter.
 - **`hypergumbo_lang_common.racket`**: Racket language analyzer using tree-sitter.
 - **`hypergumbo_lang_common.robot`**: Robot Framework analyzer using tree-sitter.
@@ -1084,8 +1084,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: 4911260529c8
-  commit_count: 11147
+  commit: 29fa32b2cd54
+  commit_count: 11154
   hypergumbo: 10.0.0
   python: 3.12.3
 -->

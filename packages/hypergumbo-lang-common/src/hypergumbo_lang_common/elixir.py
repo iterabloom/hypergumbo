@@ -181,8 +181,9 @@ How It Works
 Uses TreeSitterAnalyzer base class for two-pass orchestration:
 1. Pass 1: Parse all files, extract all symbols into global registry
 2. Pass 2: Detect calls (bound to the enclosing module's own function, or to
-   ``Mod.f`` written in full, else reported with their facts and the file's
-   table, ADR-0064), extract Phoenix routes and OTP behaviour callback edges. A call in no ``def`` (module
+   ``Mod.f`` written in full, through an ``alias``, or as ``__MODULE__.f``,
+   else reported with their facts and the file's table, ADR-0064), extract
+   Phoenix routes and OTP behaviour callback edges. A call in no ``def`` (module
    body, ``test`` / ``setup`` blocks) is anchored on its ``defmodule`` /
    ``defprotocol`` / ``defimpl``, else
    the file (``_caller_outside_def``); call-shaped nodes inside ``@spec`` /

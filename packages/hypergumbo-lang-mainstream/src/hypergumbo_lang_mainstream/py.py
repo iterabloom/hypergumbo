@@ -162,11 +162,18 @@ Detected Patterns
   import-anchored path (``flask.request.args``), as it is under ``import
   flask``; a binding of the project gets no path and keeps the ``external``
   placeholder (``_from_import_receiver_path``)
-- Scope of an import: ``imports`` / ``module_imports`` are file-scoped maps, so
-  each call site reads them narrowed by ``ScopeStack.value_shadowed()`` -- a
-  parameter or local named like an import (``def f(socket): socket.socket(h)``)
-  or like a builtin constructor is a value and types nothing, while a
-  function-local ``import`` stays live (INV-dulum). A lambda or comprehension
+- Scope of an import: an ``import`` inside a function binds only in that
+  function and the functions nested in it (``_extract_scoped_imports``).
+  While the edge pass walks a function, ``imports`` / ``module_imports`` hold
+  the file's tables with that function's own imports, and its enclosing
+  functions' imports, layered over them (``_function_import_tables``), so two
+  functions that bind one name to different modules each read their own. The
+  file tables keep a function-local name only when it has one meaning in the
+  file. Each call site also reads the maps narrowed by
+  ``ScopeStack.value_shadowed()`` -- a parameter or local named like an
+  import (``def f(socket): socket.socket(h)``) or like a builtin constructor
+  is a value and types nothing, while a function-local ``import`` stays live
+  (INV-dulum). A lambda or comprehension
   body extends the caller's frame (``ScopeStack.enter_subscope``), so its
   parameters shadow builtins like any other binding (WI-safit)
 - Call-edge tags: ``io_mode`` records a literal mode argument (``open(p, "w")``),
@@ -9543,11 +9550,14 @@ _MapValue = TypeVar("_MapValue")
 def _scope_live(
     mapping: dict[str, _MapValue], shadowed: frozenset[str],
 ) -> dict[str, _MapValue]:
-    """A file-scoped import map as seen from one scope (INV-dulum).
+    """An import map as seen from one scope (INV-dulum).
 
-    ``imports`` and ``module_imports`` are built by an ``ast.walk`` over the
-    whole file. Narrowing them by the scope's value-shadowed names here, once,
-    is what makes every consumer downstream honor the scope without each one
+    ``imports`` and ``module_imports`` hold the file's tables, plus the own
+    imports of the current function and the functions around it while the
+    edge pass walks a function (``_function_import_tables``); they do not
+    know which names a scope's parameters and locals shadow. Narrowing them
+    by the scope's value-shadowed names here, once, is what makes every
+    consumer downstream honor the scope without each one
     growing its own guard -- a per-consumer guard gets applied to one consumer
     and missed on the others (history: WI-hotug). The original map is
     returned, uncopied, when nothing in it is shadowed: the common case.

@@ -146,8 +146,9 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
      ``Self.m()``, ``super.m()`` (``super_receiver``) or bare ``m()``
      (``enclosing_class``; not for a call of a local value, which shadows
      every member), how many arguments it writes (``argument_count``), and
-     what it writes of each (``arguments``: the label, and ``shape: lambda``
-     for a closure; no literal's type, WI-hinos). A
+     what it writes of each (``arguments``: the label, ``shape: lambda``
+     for a closure and ``shape: key_path`` for a key-path literal; no
+     literal's type, WI-hinos). A
      call on a receiver nobody types carries ``stdlib_member_name`` when the
      standard library defines that name on its types
      (:data:`_SWIFT_LIBRARY_MEMBER_NAMES`). The single-holder name linker

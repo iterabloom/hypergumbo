@@ -55,7 +55,8 @@ A single post-analysis pass, language-agnostic. For each caller N:
      constructs is not.
   3x. Skip an unresolved edge an earlier linker already resolved (a resolved
      edge of the call family, ``calls`` or ``instantiates``, names it in
-     ``derived_from``): the stub stays in the
+     ``derived_from``, or a linker stamped it consumed,
+     ``registry.stated_as_consumed``): the stub stays in the
      graph beside its answer, and a class the caller constructs is no second
      answer (``Protocol.read(new RedisInputStream(is))``, bound to
      ``Protocol.read`` through its ``qualifier``, was also given
@@ -98,7 +99,8 @@ A single post-analysis pass, language-agnostic. For each caller N:
      tie-broken edge is capped at confidence 0.5 and marked
      ``meta["disambiguation_fallback"]`` (INV-zuhub).
   5. Skip if the caller already has a direct ``calls`` edge to the
-     resolved method (no duplicates).
+     resolved method or to another overload of its name on the chosen
+     class: that call is answered, and this stub is some other receiver's.
 
 In a language whose table binds arguments by label (Swift), a hinted
 class's overloads of the name are those the inherited-calls pass's own

@@ -40,11 +40,12 @@ trusts, since a fetch starts what the repository's configuration names
 repository wrote goes into that advice: not a remote's name (a subsection
 may hold ``$(...)``), not a URL, not a configuration value, so pasting it
 runs no command the repository chose. The check is made after the failure
-and reads only whether such a key is set, so a partial clone whose contents
-are all present (fetched since) reads like any other, and a failure with
-another cause keeps git's words in front. What jank prints of git's error,
-and every repository value in its report, goes through
-:func:`hypergumbo_core.terminal_text.visible` at the print.
+and returns only whether such a key is set (``remote.<name>.promisor``
+true, or ``extensions.partialclone`` non-empty), never the key's text, so a
+partial clone whose contents are all present (fetched since) reads like any
+other, and a failure with another cause keeps git's words in front. What
+jank prints of git's error, and every repository value in its report, goes
+through :func:`hypergumbo_core.terminal_text.visible` at the print.
 """
 from __future__ import annotations
 

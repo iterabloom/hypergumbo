@@ -133,8 +133,13 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
      ``xs.map(f)`` and ``f(x)``. A bare ``Foo(x)`` that names no ``def``
      around it (a case class's or a companion's ``apply``) is a bare stub
      too: the shared pass says whether ``Foo`` is a function or a type of the
-     caller's package, of an import, or nothing. Nothing looks a callee up by
-     its name among the run's declarations. The name step is off (``library_names_screened`` false): no screen of the
+     caller's package, of an import, or nothing. Nothing binds a callee by
+     its name among the run's declarations. The receiver typer reads them by
+     name, taking every declaration of the name when the file places none,
+     only to type a receiver or a call's result, and to list as
+     ``candidates`` a tie between a case class's synthesised ``apply`` and
+     one its companion declares (``companion_tie``). Such a stub stays
+     unresolved for the shared pass. The name step is off (``library_names_screened`` false): no screen of the
      standard library's member names is kept.
    - A reported method call's ``ExternalRef`` module slot carries the
      receiver's type when the file qualifies it (an import, or an inline
@@ -179,7 +184,9 @@ does not move another's nested ``Inner``'s id or its members' (INV-fabih). For
 a member of a top-level type, and a top-level type, the chain is the nearest
 owner. Emitted names keep the nearest owner. A ``def`` labels the chain by
 its name and hashed signature (``f(Int)Int``, ``this(String)``; ``()`` keeps
-the bare name) and a ``val`` / ``var`` by ``val p``, so the locals of two
+the bare name), a ``val`` / ``var`` by ``val p``, and a companion object
+(one with a class, trait or enum of its name beside it) by ``companion A``,
+as Kotlin's is, so the locals of two
 overloads, two secondary constructors or two vals do not tie (history:
 WI-finam).
 

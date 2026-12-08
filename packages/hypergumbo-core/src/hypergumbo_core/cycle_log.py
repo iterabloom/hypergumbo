@@ -48,9 +48,11 @@ name the PR's branch, so nothing finer is available for the history. Run
 rows store their branch (``branch``), which a finer cut can use.
 
 A PR'S COMMITS are found by walking dev's first-parent history back from the
-merged commit, stopping at the previous merged commit, at a ``tracker:``
-commit (tracker syncs land between PRs and are no PR's work), or at the
-manifest's ``# Baseline:``. A walk that finds no stop within
+merged commit, stopping at an earlier merged commit of the ledger, at the
+manifest's ``# Baseline:``, or where the walk crosses between ``tracker:``
+commits and others: a feature PR stops at a ``tracker:`` commit (tracker
+syncs land between PRs and are no PR's work), and a tracker merge stops at
+the first commit that is not one. A walk that finds no stop within
 :data:`MAX_PR_COMMITS` has no base, and the row's git numbers are null.
 
 UNKNOWN IS NULL, NEVER 0. The first merge in the ledger has no previous

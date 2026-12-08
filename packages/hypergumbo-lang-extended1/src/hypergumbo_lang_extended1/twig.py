@@ -13,7 +13,8 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
 2. Pass 2 (``extract_edges_from_file``): Re-walk the AST to emit the
    template inheritance and composition edges (``extends`` / ``includes``);
    they need no cross-file resolution, so the walk is repeated rather than
-   resolved against a registry
+   resolved against a registry. The same walk collects the macro call sites,
+   which are bound against the file's own macros (see "Macro calls")
 
 The base class handles grammar checking, parser creation, file discovery,
 and result assembly. This module provides only the Twig-specific extraction
@@ -97,8 +98,11 @@ Spans and identity
 ------------------
 tree-sitter-twig attaches the whitespace before a directive to its opening
 ``{%`` / ``{{`` token, so a directive's node starts where the previous one
-ended; ``_directive_span`` starts every symbol (and the line of every edge)
-at the delimiter itself. Each symbol's stable_id (``make_doc_symbol_ids``)
+ended; ``_directive_span`` starts every symbol, and the line of every
+``extends`` / ``includes`` edge, at the delimiter itself; a macro ``calls``
+edge carries the line of the call it is read from, which can be a later line
+than the delimiter of the directive holding it. Each symbol's stable_id
+(``make_doc_symbol_ids``)
 hashes the chain of ``block`` / ``macro`` / ``for`` / ``if`` directives open
 around it (``_Scopes``: the grammar keeps a directive's body as its siblings,
 so the walk tracks open and end tags itself; a block or macro by its name, a

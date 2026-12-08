@@ -257,7 +257,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **ADR-0065** (`jank`). **ADR-0036 Ruling 1 amended**: a name slot may end `@<column>` and is never empty; ADR-0034 accepts the `wasm` language slot.
 - **The spec lists the facts left out of stable ids**, states the schema versions the code has, and states the 0.x version rule (Appendix A).
 - **`docs/VERIFY-CLAIMS-SCOPE.md`** lists the alias and closure forms followed and not.
-- **Comments and docstrings in 120 files state present rules, not history**, and claims found false about the code are corrected; module docstrings: 67 corrected, 29 extended.
+- **Comments and docstrings in 120 files state present rules, not history**, and three staleness audits correct the claims found false about the code; module docstrings: 101 corrected, 29 extended.
 - **Audits 0028 and 0029 record the verdicts on the deleted framework rows.**
 - **Also**: the full suite's schedule (01:00, 09:00, 21:00 UTC); a token rotation procedure (`docs/sops/TOKEN_ROTATION_SOP.md`); a playbook for rewriting history in comments.
 

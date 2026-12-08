@@ -160,7 +160,7 @@ tier, noise, utility, common_method, trivial_sink, generated, file_kind
 are pre-filtered). The stack
 order is invariant — ``_CANONICAL_DAMPENERS`` is defined in
 ``ranking.py`` and pinned by
-``tests/test_ranking.py::test_canonical_dampener_order_pinned``.
+``tests/test_ranking.py::TestCanonicalDampenerStackPinned::test_canonical_dampener_order_pinned``.
 
 Why Progressive Expansion
 -------------------------
@@ -5695,7 +5695,9 @@ def _estimate_test_coverage(
     """Estimate test coverage from call graph using transitive BFS.
 
     Counts how many non-test functions/methods are transitively reachable
-    from test code via *calls* edges only. If ``test_foo()`` calls
+    from test code over the call family (``calls``, ``instantiates``) and
+    the anchor edges, the edges ``reach_by_tests.walked_by_tests`` names.
+    If ``test_foo()`` calls
     ``helper()`` which calls ``core()``, both helper and core are counted
     as tested.
 
@@ -6962,10 +6964,10 @@ def _peek_cached_results(
     """Read an existing on-disk behavior map for ``repo_root`` WITHOUT running
     analysis.
 
-    Mirrors :func:`_generate_sketch_impl`'s read-only auto-discovery so the
-    read-path can be map-scoped even when ``--input`` was not passed but a warm
-    cache exists. Never triggers ``run_behavior_map`` (the impl owns the
-    cold-cache auto-run). Returns ``None`` on any miss/error.
+    The read-only half of :func:`_discover_or_survey`: it finds a warm cache
+    so the read-path can be map-scoped even when ``--input`` was not passed.
+    Never triggers ``run_behavior_map`` (:func:`_discover_or_survey` runs the
+    survey on a cold cache). Returns ``None`` on any miss/error.
     """
     from .survey_io import find_survey_in_dir
     from .sketch_embeddings import _get_results_cache_dir
@@ -7173,7 +7175,9 @@ def _generate_sketch_impl(
         cached_results: If provided, use this behavior map instead of running
             analysis. Should be the parsed JSON from the survey map (survey.json).
             Skips profile detection and analysis phases for faster generation.
-            If None, auto-discovers cached results from ~/.cache/hypergumbo/.
+            If None, falls back to profile detection and direct analysis;
+            the cached-survey discovery and the cold-cache survey happen in
+            :func:`generate_sketch` before this is called.
         with_source: If True, append full source file contents after the sketch.
             Files are ordered by symbol importance density. Uses remaining
             token budget after other sections are filled.

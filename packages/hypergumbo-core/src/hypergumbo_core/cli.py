@@ -114,8 +114,10 @@ is a global flag.
 ``main`` accepts it in any position relative to the subcommand, in both the
 ``--backend X`` and ``--backend=X`` forms, strips it from argv
 (``_strip_backend_flag``, which rejects a missing or unknown value with exit
-2, since argparse never sees the stripped flag), and resolves it at parse
-time (``_apply_backend_choice``). A
+2, since argparse never sees the stripped flag), and resolves it once the
+command line is parsed and the run's root is declared, before the command
+runs (``_apply_backend_choice``, called from ``_dispatch``; a usage error
+therefore exits 2 before the backend is checked). A
 backend whose integration package or binary is missing exits with an error
 right there instead of silently falling back to tree-sitter; the resolved
 choice reaches the analyzer registry's backend gate through its environment
@@ -126,7 +128,11 @@ variable.
 neither a subcommand nor path-like (no separator, no leading ``.``/``~``, not
 on disk) exits 2 with a did-you-mean suggestion instead of falling through to
 sketch. The positional path and ``--path`` collapse into ``args.path``, and
-giving both exits 2. ``main`` asks nothing after a command: ADR-0047 ruling
+giving both exits 2. Before anything can start a program, ``main`` declares
+the run's analysis root, the repository holding the directory the command
+names (``tool_path.set_analysis_root``), and restores it on every exit path.
+A path it cannot resolve (a symlink loop, ``_unresolvable_path``) exits 2 in
+one line. ``main`` asks nothing after a command: ADR-0047 ruling
 9's one-time offer of repo-tier overlay examples is made by ``init-catalogs``
 alone (``_maybe_offer_repo_tier_examples``). ``CatalogueError`` and
 ``SubstrateError`` exit 2 with the loader's message, a broken pipe on stdout
@@ -14894,13 +14900,13 @@ def _main(argv: Optional[List[str]]) -> int:
     # stripping pattern so the flag works in any position relative to the
     # subcommand.
     #
-    # Before setting the env var, check that the backend's Python
-    # integration package (e.g. ``hypergumbo-lang-rust-analyzer``, an
-    # optional extra) is importable; without it the SCIP backend would
-    # silently fall through to tree-sitter with no surface signal. We exit
-    # with a clear error here rather than at first-engagement so the user's
-    # mental model ("--backend rust-analyzer ran, so the SCIP backend
-    # ran") is corrected immediately at parse time (WI-jinoh / BUG-06).
+    # The choice is checked and applied in ``_dispatch``
+    # (``_apply_backend_choice``), after the run's root is declared and
+    # before the command runs: a backend whose integration package (e.g.
+    # ``hypergumbo-lang-rust-analyzer``, an optional extra) or binary is
+    # missing exits with a clear error there, not at first engagement, so
+    # the user's mental model ("--backend rust-analyzer ran, so the SCIP
+    # backend ran") is corrected before any analysis (WI-jinoh / BUG-06).
     argv, backend_choice = _strip_backend_flag(argv, parser)
 
     # If the first positional doesn't name a known subcommand AND clearly

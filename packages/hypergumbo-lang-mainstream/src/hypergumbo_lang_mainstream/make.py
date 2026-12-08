@@ -14,7 +14,7 @@ This analyzer uses tree-sitter to parse Makefiles and extract:
   the ``make_module_import_dst`` stand-in for the name as written
 - Define blocks (functions/macros)
 - ``$(call name,...)`` as a ``calls`` edge to the ``define`` (or the
-  recursively-expanded variable) it expands
+  variable, whatever its assignment operator) it expands
 
 If tree-sitter-make is not installed, the analyzer
 gracefully degrades and returns an empty result.

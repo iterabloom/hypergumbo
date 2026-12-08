@@ -40,9 +40,9 @@ holding a candidate whose bounds admit the argument count decides:
   ``ListNameResolver`` scales an ambiguous guess, every admitted candidate
   kept -- and names the caller's ``preferred`` candidate when it is among
   them, else the first by position. What the analyzer does with it is its
-  own: C++ reads it as a tie, an unresolved call that keeps the admitted
-  candidates (ADR-0064 ruling 4); F#, Nim and Swift draw the edge to the
-  pick, marked ``resolution_quality="ambiguous"``;
+  own: C++ and Swift read it as a tie, an unresolved call that keeps the
+  admitted candidates (ADR-0064 ruling 4; Swift's initializer choice); F#
+  and Nim draw the edge to the pick, marked ``resolution_quality="ambiguous"``;
 * none admits in any tier: ``symbol=None``; the analyzer decides what that
   means in its language (see each analyzer's call path).
 

@@ -74,11 +74,12 @@ function type it declares (``int g(int a)`` -> ``int Function(int)``); a
 named or optional group as its bracket, its parameters and its closing
 bracket; a default value left out, value and presence. The parameters are
 joined by ``,`` and the return type follows. A type's library prefix is
-stripped as the types-first family's shared rule strips it, except where
-that strip would cut at a dot inside a function or record type
-(``int Function(p.A)`` -> ``A)``) or take a modifier with the prefix
-(``required p.Foo`` -> ``Foo``): there the type is written as is, behind its
-modifiers. Until scheme v16 the text was the displayed signature put through
+stripped as the types-first family's shared rule strips it, with two
+exceptions. Where that strip would cut at a dot inside a function or record
+type (``int Function(p.A)`` -> ``A)``), the type is written as is. Where it
+would take a modifier with the prefix (``required p.Foo`` -> ``Foo``), the
+modifiers are set aside, the type's prefix is stripped, and the modifiers are
+written back in front of it (``required Foo``). Until scheme v16 the text was the displayed signature put through
 the shared rule, which drops each comma-separated piece's last word: in a
 ``[int c, String? d]`` group it kept ``c`` and lost the ``]`` (``[`` is a
 bracket to the split, so the group was one piece), a named group lost its
@@ -835,10 +836,12 @@ _DART_TYPE_DECL_TYPES = frozenset(
 
 
 def _dart_type_owner(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
-    """Nearest enclosing type name for a field (class/mixin/extension/enum).
+    """Nearest enclosing type name for a field: a class, mixin, named
+    extension or enum.
 
-    Widens ``_find_enclosing_class`` (which omits enums) for the field path,
-    without changing that helper's existing call-resolution behaviour.
+    Narrower than ``_find_enclosing_class``, which also labels an unnamed
+    extension (by the type it extends) and an extension type; a field of
+    either gets no owner here and is not emitted.
     """
     current = node.parent
     while current is not None:
@@ -1173,10 +1176,10 @@ def _extract_parsed_symbols(
 
         # Value declarations (WI-jusus emission-parity): field / top-level variable.
         # A field carries its owner as prefix (Owner.name); a top-level variable is
-        # bare. Locals never reach here (distinct node type). Fields/variables are
-        # kept OUT of the call-resolution registry (see DartAnalyzer.register_symbol),
-        # so bare-named variables can never clobber a function key nor become a
-        # spurious call/instantiate target.
+        # bare. Locals never reach here (distinct node type). A field or variable
+        # is never a call's or a construction's target: the edge pass reads no
+        # run-wide registry, and a name bound to a value is a call of what the
+        # value holds, which makes no edge (the "Calls" block).
         if node.type in _DART_VALUE_LIST_TYPES:
             parent = node.parent
             if parent is None:  # pragma: no cover - a list node always has a parent
@@ -1786,9 +1789,9 @@ class _DartCalls:
 
     def caller(self, node: "tree_sitter.Node") -> Optional[NodeId]:
         """The id of the symbol whose body holds ``node`` (a function, method,
-        getter or setter), else of the type whose body does, else the file's;
-        None in a constructor (its body, its initializer list) and in an
-        annotation."""
+        getter, setter or constructor, a constructor's initializer list
+        included), else of the type whose body does, else the file's; None in
+        an annotation."""
         current = node.parent
         while current is not None:
             if current.type == "annotation":

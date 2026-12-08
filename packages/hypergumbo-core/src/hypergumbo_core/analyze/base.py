@@ -40,9 +40,9 @@ Shared Components
   After ``post_process``, ``claim_declaration_silence`` records why a run
   that read files emitted nothing: ``no_candidate_construct`` when Pass 1
   declared nothing, ``candidates_unresolved`` when post-processing dropped
-  what it declared; five analyzers that override ``analyze()`` (c,
-  json_config, latex, proto, vue) call the same helper. When the grammar is
-  unavailable the run is returned skipped with
+  what it declared; nine analyzers that override ``analyze()`` (c, csharp,
+  go, json_config, kotlin, latex, proto, ruby, vue) call the same helper.
+  When the grammar is unavailable the run is returned skipped with
   ``skip_reason_code=DEPENDENCY_UNAVAILABLE``.
 - **AnalysisResult**: Universal result type returned by all analyzers
 - **FileAnalysis**: Intermediate per-file analysis result
@@ -110,7 +110,8 @@ Shared helpers
   files, so first-party files never become boundary nodes or rootless
   ``contains`` trees.
 - **Edge and symbol minting.** ``make_unresolved_edge`` builds the standard
-  unresolved call edge (dst ``{lang}:{module_hint}:0-0:{name}:unresolved``);
+  unresolved call edge (dst ``{lang}:{module_hint}:0-0:{name}:unresolved``),
+  or an unresolved ``instantiates`` edge when ``instantiates`` is set;
   ``defer_bare_method_call`` decides when a bare / implicit-``this`` call
   must not bind to another class's method on short-name evidence, and is
   instead deferred to the ``inherited_calls`` walker; ``make_route_symbol``

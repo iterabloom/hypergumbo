@@ -30,9 +30,14 @@ and rebuilt, because a compiler that skips an up-to-date file records
 nothing for it.
 
 A BUILD THAT FAILS IN PART. With ``--continue`` a Gradle build that fails in
-one module exits non-zero after compiling the rest; if scip-java still wrote
-an index, it is returned and the failure is reported through ``log`` as a
-partial index, never as a complete one. A run that wrote no index raises.
+one module exits non-zero after compiling the rest, and scip-java then writes
+no index, though the modules that compiled leave per-file ``.scip`` shards in
+the targetroot. ``scip-java aggregate`` (which runs no build) joins those
+shards and that index is returned; an index scip-java does write on a
+non-zero exit is returned as it is. Either way the failure is reported
+through ``log`` as a partial index, never as a complete one. A failed run
+that leaves no shard, or whose aggregation writes nothing, raises, and so
+does a run that exits 0 without an index.
 
 THE NETWORK GOES THROUGH THE USER'S PROXY (:func:`build_environment`). The
 build tool downloads what the build declares. A JVM does not read the

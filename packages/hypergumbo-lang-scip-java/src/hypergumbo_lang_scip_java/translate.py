@@ -2,7 +2,7 @@
 """SCIP → hypergumbo IR for scip-java output.
 
 The shared importer (``hypergumbo_core.scip``) does the translation. This
-module prepares the index for it, for four things scip-java 0.14.2 does that
+module prepares the index for it, for five things scip-java 0.14.2 does that
 the other SCIP producers do not.
 
 1. **Positions in the typed fields** (:func:`adopt_typed_ranges`). scip-java

@@ -68,7 +68,9 @@ How to use — the full wrapper inventory, by zone:
   ``--home``).
 - **developer_checkout** — :func:`developer_checkout_write`, the example tree
   the repo-tier offer places in ``~/hypergumbo`` on a "y" (ADR-0047 ruling 9).
-- **analyser_backend** — the opt-in SCIP indexers, which READ the analysed
+- **analyser_backend** — the SCIP indexers (opt-in, except scip-typescript, which
+  is on by default whenever its binary is installed:
+  ``backend_selection.SCIP_TYPESCRIPT_DEFAULT``), which READ the analysed
   repository and act on it, so they sit outside ``repo_inspection`` (whose
   split trigger is exactly that): :func:`backend_index_scip_python` (static
   inference: runs none of the project's code, though it launches pip and
@@ -644,9 +646,9 @@ def tmp_artifact_dir(*, prefix: str | None = None) -> Iterator[str]:
     ``build_grammars.build_all_grammars`` (the default grammar build directory,
     which must be private: pip runs the ``setup.py`` written into it), the
     rust-analyzer run in ``graceful_degrade``, scip-python's index scratch and
-    scip-typescript's (its index, the scratch project that names the
-    files no ``tsconfig.json`` of the repository includes, and the working
-    directory of its availability probe).
+    scip-typescript's (its index, and the scratch project that names the
+    files no ``tsconfig.json`` of the repository includes; its availability
+    probe runs from the filesystem root, not from here).
 
     WHY A WRAPPER. Every fs-write primitive on a claimed entry point must
     route through a wrapper, and ``tempfile.TemporaryDirectory`` creates a

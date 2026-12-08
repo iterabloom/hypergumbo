@@ -73,13 +73,15 @@ THE MEASURES, and where each comes from.
                  measure under-counts where the def/use extractor does not
                  model a construct (INV-lupav); it does not over-count. A
                  function the solver bails out of shows ``-``.
-* ``reach``      The farthest a reader has to look back: the most code lines
-                 (as ``loc`` counts them) lying strictly between a definition
-                 made IN THE BODY and a use that reads it. Parameters are left
-                 out, because the signature shows them and nobody scrolls
-                 back for one; counting them made this column the function's
-                 length plus its docstring. A same-line or adjacent-line
-                 dependency reads 0.
+* ``reach``      The farthest a reader has to look back: the most physical
+                 code lines (non-blank, non-comment, not the docstring; the
+                 lines ``loc`` leaves out, those that only continue a string
+                 or close a bracket, DO count here) lying strictly between a
+                 definition made IN THE BODY and a use that reads it.
+                 Parameters are left out, because the signature shows them
+                 and nobody scrolls back for one; counting them made this
+                 column the function's length plus its docstring. A
+                 same-line or adjacent-line dependency reads 0.
 * ``gloc``       Code lines of the same-file module-level bindings the
                  function reads: names bound at module level by assignment,
                  ``def`` or ``class`` (imports are not counted) that appear in

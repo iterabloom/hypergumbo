@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""QML (Qt Modeling Language) analyzer using regex patterns.
+"""QML (Qt Modeling Language) analyzer: symbols by regex patterns, calls by the qmljs grammar.
 
 QML is a declarative UI language used with Qt. Files (.qml) define
 UI components with properties, signals, functions, and nested elements.

@@ -78,8 +78,10 @@ Each ``MetaKeySpec`` also carries three optional contracts:
   value varies by call site. When ``ir.deduplicate_edges``,
   ``ir.apply_external_id_remap`` or the merge pass
   (``analyze/merge_producers.py``) collapses sites that disagree (all three
-  route through ``ir._absorb_call_site``), the singular key is dropped and a
-  derived ``<key>_values`` companion holds the distinct values; those
+  route through ``ir._absorb_call_site``), or the merge pass folds two
+  producers' disagreeing accounts of one site (``ir._absorb_same_site``), the
+  singular key is dropped and a derived ``<key>_values`` companion holds the
+  distinct values; those
   companions are generated into ``META_KEYS`` by
   ``_per_call_site_values_specs`` rather than hand-listed (see
   :func:`per_call_site_keys`).
@@ -560,9 +562,11 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
     MetaKeySpec("resolved_by_values", AXIS_EDGE_META,
                 "Every distinct ``Edge.resolved_by`` among the call sites that "
                 "collapsed into this edge, sorted, capped at "
-                "``ir._CALL_LINES_CAP``. Written by ``ir._absorb_call_site`` "
-                "ONLY when the sites disagreed, in which case the edge's "
-                "``resolved_by`` is null: one site's value would be stated of "
+                "``ir._CALL_LINES_CAP``. Written ONLY when the values "
+                "disagreed (by ``ir._absorb_call_site`` when collapsed sites "
+                "disagree, and by ``ir._absorb_same_site`` when two "
+                "producers' accounts of one site do), in which case the "
+                "edge's ``resolved_by`` is null: one site's value would be stated of "
                 "the whole relationship (INV-vukiv). A site that carried no "
                 "mark is listed as ``null``, sorted first and never capped "
                 "away (INV-rajak). Absence of this key means every collapsed "
@@ -570,10 +574,12 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 applicable_edge_types=_CALL_FAMILY_EDGE_TYPES,
                 write_discipline=DISCIPLINE_SINGLE_WRITER,
                 discipline_note=(
-                    "Sole writer: ir._absorb_call_site, at every collapse "
-                    "site (deduplicate_edges, apply_external_id_remap and the "
-                    "merge pass, which route through the same function). "
-                    "finalize._drop_resolution_mark REMOVES it from an edge "
+                    "Sole writer: ir._absorb_per_call_site_key, reached "
+                    "through ir._absorb_call_site at every collapse of sites "
+                    "(deduplicate_edges, apply_external_id_remap and the "
+                    "merge pass) and through ir._absorb_same_site where the "
+                    "merge pass folds a second producer's account of one "
+                    "site. finalize._drop_resolution_mark REMOVES it from an edge "
                     "whose verdict is unresolved.")),
     MetaKeySpec("resolution_quality", AXIS_EDGE_META,
                 "Pathway-quality label on ``ast_call`` edges "
@@ -2214,8 +2220,10 @@ def _per_call_site_values_specs() -> tuple[MetaKeySpec, ...]:
             spec.axis,
             f"Every distinct ``{spec.name}`` among the call sites that "
             f"collapsed into this edge, sorted, capped at "
-            f"``ir._CALL_LINES_CAP``. Written by ``ir._absorb_call_site`` "
-            f"ONLY when the sites disagreed, in which case the singular "
+            f"``ir._CALL_LINES_CAP``. Written ONLY when the values "
+            f"disagreed (by ``ir._absorb_call_site`` when collapsed sites "
+            f"disagree, and by ``ir._absorb_same_site`` when two producers' "
+            f"accounts of one site do), in which case the singular "
             f"``{spec.name}`` is removed — its presence would state one "
             f"site's value of the whole relationship (INV-vukiv). A site "
             f"that carried no ``{spec.name}`` is listed as ``null``, sorted "
@@ -2225,9 +2233,11 @@ def _per_call_site_values_specs() -> tuple[MetaKeySpec, ...]:
             f"as absence of ``call_lines`` means there was one site.",
             write_discipline=DISCIPLINE_SINGLE_WRITER,
             discipline_note=(
-                "Sole writer: ir._absorb_call_site, at every collapse site "
+                "Sole writer: ir._absorb_per_call_site_key, reached through "
+                "ir._absorb_call_site at every collapse of sites "
                 "(deduplicate_edges, apply_external_id_remap and the merge "
-                "pass, which route through the same function)."
+                "pass) and through ir._absorb_same_site where the merge pass "
+                "folds a second producer's account of one site."
             ),
         )
         for spec in _BASE_META_KEYS
