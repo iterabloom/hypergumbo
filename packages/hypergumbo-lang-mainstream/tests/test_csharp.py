@@ -1368,12 +1368,11 @@ public class Factory
     def test_cross_file_instantiation_targets_constructor(
         self, tmp_path: Path
     ) -> None:
-        """WI-fagit: ``new X(...)`` from another file must land its
-        ``instantiates`` edge on X's CONSTRUCTOR node, not the class node.
-
-        The class node conflates 'referenced as a type' with 'instantiated'; a
-        cross-file instantiation that lands on the class leaves a reverse-slice
-        seeded on the constructor ('who constructs this?') with no callers.
+        """WI-fagit: ``new X(...)`` from another file reaches X's CONSTRUCTOR
+        node, so a reverse slice seeded on the constructor ('who constructs
+        this?') has its caller: a ``calls`` edge marked
+        ``call_construct="constructor"``, beside the construction's one
+        ``instantiates`` edge, to the class.
         """
         (tmp_path / "WaveReader.cs").write_text(
             """namespace N
@@ -1403,15 +1402,20 @@ public class Factory
         by_id = {s.id: s for s in result.symbols}
         inst = [e for e in result.edges if e.edge_type == "instantiates"]
         assert len(inst) == 1
-        dst = by_id[inst[0].dst]
-        assert dst.kind == "constructor"
-        assert dst.name == "WaveReader.WaveReader"
+        assert (by_id[inst[0].dst].kind, by_id[inst[0].dst].name) == ("class", "WaveReader")
+        ran = [e for e in result.edges if e.edge_type == "calls" and e.dst in by_id
+               and by_id[e.dst].kind == "constructor"]
+        assert len(ran) == 1
+        assert by_id[ran[0].dst].name == "WaveReader.WaveReader"
+        assert (ran[0].src, ran[0].line) == (inst[0].src, inst[0].line)
+        assert ran[0].meta["call_construct"] == "constructor"
 
     def test_same_file_instantiation_targets_constructor(
         self, tmp_path: Path
     ) -> None:
-        """Same-file ``new X(...)`` also lands on the constructor when X has an
-        explicit ctor, resolved explicitly via the ``X.X`` key."""
+        """Same-file ``new X(...)`` also reaches the constructor when X has an
+        explicit ctor, resolved explicitly via the ``X.X`` key: a marked
+        ``calls`` beside the ``instantiates`` edge to the class."""
         (tmp_path / "S.cs").write_text(
             """namespace N
 {
@@ -1435,7 +1439,12 @@ public class Factory
         by_id = {s.id: s for s in result.symbols}
         inst = [e for e in result.edges if e.edge_type == "instantiates"]
         assert len(inst) == 1
-        assert by_id[inst[0].dst].kind == "constructor"
+        assert by_id[inst[0].dst].kind == "class"
+        ran = [e for e in result.edges if e.edge_type == "calls" and e.dst in by_id
+               and by_id[e.dst].kind == "constructor"]
+        assert [(e.line, e.meta["call_construct"]) for e in ran] == [
+            (inst[0].line, "constructor"),
+        ]
 
     def test_overloaded_ctor_resolves_by_arity(self, tmp_path: Path) -> None:
         """WI-mivav: ``new X(...)`` binds to the overloaded constructor whose
@@ -1475,7 +1484,7 @@ public class Factory
 
         inst = [
             e for e in result.edges
-            if e.edge_type == "instantiates"
+            if e.edge_type == "calls"
             and by_id.get(e.dst) is not None
             and by_id[e.dst].name == "Widget.Widget"
         ]
@@ -1515,14 +1524,17 @@ public class Factory
 
         result = analyze_csharp(tmp_path)
         by_id = {s.id: s for s in result.symbols}
-        inst = [
+        ran = [
             e for e in result.edges
-            if e.edge_type == "instantiates"
+            if e.edge_type == "calls"
             and by_id.get(e.dst) is not None
             and by_id[e.dst].name == "Widget.Widget"
         ]
-        assert len(inst) == 1
-        assert by_id[inst[0].dst].kind == "constructor"
+        assert len(ran) == 1
+        assert by_id[ran[0].dst].kind == "constructor"
+        assert [by_id[e.dst].name for e in result.edges if e.edge_type == "instantiates"] == [
+            "Widget",
+        ]
 
     def test_instantiation_without_explicit_ctor_targets_class(
         self, tmp_path: Path

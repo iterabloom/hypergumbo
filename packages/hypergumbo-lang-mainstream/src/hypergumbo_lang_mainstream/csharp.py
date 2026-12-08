@@ -107,18 +107,23 @@ This analyzer uses tree-sitter to parse C# files and extract:
 - ``references`` edges for method-group references (a method named as a
   value rather than invoked), tagged ``meta.ref_construct="method_group"``
 - Using directives (imports)
-- Object instantiation (``instantiates`` edges). ``new T(..)`` lands on a
-  constructor of ``T`` when the type declares one, else on the type: this
-  file's declarations of the name first, else the run's (a construction,
-  unlike a call, is still bound here by name). Of several constructors of
-  the name in the run, those of the type arity the construction writes are
+- Object instantiation. ``new T(..)`` is ONE ``instantiates`` edge, to the
+  type ``T``; where one constructor of ``T`` is found, a ``calls`` edge from
+  the same caller at the same line goes to it, marked
+  ``call_construct="constructor"``. A construction, unlike a call, is still
+  bound here by name: this file's declarations first, else the run's, and
+  only a kind a ``new`` constructs (``_CONSTRUCTED_KINDS``; a property or
+  method of the name is none, WI-hovul). Of several constructors of the
+  name in the run, those of the type arity the construction writes are
   kept (``new Policy<int>()`` builds ``Policy<TResult>``;
-  ``_constructor_owner_arities``), then those that take its argument count
-  (``overload_arity.best_by_arity``): one left is the constructor; several
-  are a tie the arguments' types decide, so the construction becomes an
-  unresolved stub carrying the tied constructors as ``candidates``
-  (ADR-0064 ruling 4). A type no declaration of the run names
-  (``new List<int>()``), or one written through its namespace
+  ``_constructor_owners``), then those that take its argument count
+  (``overload_arity.best_by_arity``): one left is the constructor, whose
+  declaring type takes the ``instantiates`` edge; several are a tie the
+  arguments' types decide, so the construction becomes an unresolved stub
+  of the type carrying the tied constructors as ``candidates`` (ADR-0064
+  ruling 4), which the shared pass binds to the type. A type that declares
+  no constructor gets the type edge alone. A type no declaration of the
+  run names (``new List<int>()``), or one written through its namespace
   (``new System.Text.StringBuilder()``), becomes an unresolved stub of the
   type as written, which the linkers bind.
 - ADR-0015 dataflow annotation on the emitted edges
@@ -2918,16 +2923,32 @@ def _constructed_type_as_written(node: "tree_sitter.Node", source: bytes) -> Opt
     return None
 
 
-def _constructor_owner_arities(symbols: list[Symbol]) -> dict[str, int]:
-    """For each constructor of one file's ``symbols``, the type arity of the
-    type that declares it: the tightest type symbol of the constructor's
-    name that encloses it (``meta["type_arity"]``). ``Policy()`` and
-    ``Policy<TResult>()`` share the name ``Policy.Policy``, and only this
-    tells which type a constructor builds. A constructor no type encloses
-    (none, in valid C#) is left out."""
-    types = [s for s in symbols if isinstance((s.meta or {}).get("type_arity"), int)
-             and s.span is not None and s.kind in ("class", "struct", "record")]
-    arities: dict[str, int] = {}
+#: The kinds of the C# symbols that declare constructors: what a ``new``
+#: whose constructor is found constructs.
+_CONSTRUCTOR_OWNER_KINDS: frozenset[str] = frozenset({"class", "struct", "record"})
+
+#: The kinds a ``new T(..)`` constructs: a type that declares constructors,
+#: an ``enum`` (``new E()`` is its zero value) and a delegate type (kind
+#: ``type``: ``new D(M)``). A property, field, method or interface that
+#: shares the name is no construction target (WI-hovul).
+_CONSTRUCTED_KINDS: frozenset[str] = _CONSTRUCTOR_OWNER_KINDS | {"enum", "type"}
+
+
+def _is_constructed_kind(symbol: Symbol) -> bool:
+    """Whether a ``new`` naming ``symbol``'s name can construct ``symbol``."""
+    return symbol.kind in _CONSTRUCTED_KINDS
+
+
+def _constructor_owners(symbols: list[Symbol]) -> dict[str, Symbol]:
+    """For each constructor of one file's ``symbols``, the type that declares
+    it: the tightest type symbol of the constructor's name that encloses it.
+    A construction that finds the constructor lands its ``instantiates``
+    edge on this type, and its type arity (``meta["type_arity"]``) tells
+    ``Policy()`` from ``Policy<TResult>()``, which share the name
+    ``Policy.Policy``. A constructor no type encloses (none, in valid C#) is
+    left out."""
+    types = [s for s in symbols if s.span is not None and s.kind in _CONSTRUCTOR_OWNER_KINDS]
+    owners: dict[str, Symbol] = {}
     for ctor in symbols:
         span = ctor.span
         if ctor.kind != "constructor" or span is None:
@@ -2936,10 +2957,9 @@ def _constructor_owner_arities(symbols: list[Symbol]) -> dict[str, int]:
         around = [t for t in types if t.name.rsplit(".", 1)[-1] == owner
                   and t.span is not None and t.span.encloses(span)]
         if around:
-            tightest = min(around, key=lambda t: t.span.end_line - t.span.start_line
-                           if t.span is not None else 0)
-            arities[ctor.id] = int((tightest.meta or {})["type_arity"])
-    return arities
+            owners[ctor.id] = min(around, key=lambda t: t.span.end_line - t.span.start_line
+                                  if t.span is not None else 0)
+    return owners
 
 
 def _constructed_arity(node: "tree_sitter.Node") -> int:
@@ -2950,6 +2970,34 @@ def _constructed_arity(node: "tree_sitter.Node") -> int:
     listed = (find_child_by_type(written, "type_argument_list")
               if written is not None and written.type == "generic_name" else None)
     return len(listed.named_children) if listed is not None else 0
+
+
+def _owner_arity(owner: Optional[Symbol], written: int) -> int:
+    """The type arity of the type ``owner`` that declares a constructor
+    (``meta["type_arity"]``); ``written``, the arity a construction writes,
+    when no owner or arity is known, so the constructor stays a candidate."""
+    arity = (owner.meta or {}).get("type_arity") if owner is not None else None
+    return arity if isinstance(arity, int) else written
+
+
+def _construction_edge(
+    caller: Symbol, constructed: Symbol, node: "tree_sitter.Node", run: AnalysisRun,
+    by: Optional[str], score: Optional[float] = None,
+) -> Edge:
+    """The ``instantiates`` edge of ``new T(..)`` to the type ``constructed``:
+    the one edge of a construction site, whatever constructor runs."""
+    return Edge.create(
+        src=caller.id,
+        dst=constructed.id,
+        edge_type="instantiates",
+        line=node.start_point[0] + 1,
+        evidence_type="ast_call",
+        resolution_score=score,
+        origin=PASS_ID,
+        origin_run_id=run.execution_id,
+        meta={"call_construct": "constructor"},
+        resolved_by=by,
+    )
 
 
 def _construction_stub(
@@ -3316,7 +3364,7 @@ def _extract_edges_from_file(
     using_aliases: dict[str, str] | None = None,
     field_type_registry: dict[str, dict[str, str]] | None = None,
     global_ctors: dict[str, list[Symbol]] | None = None,
-    ctor_arities: dict[str, int] | None = None,
+    ctor_owners: dict[str, Symbol] | None = None,
     file_symbols: list[Symbol] | None = None,
     absorbed: SymbolsAt | None = None,
 ) -> list[Edge]:
@@ -3397,8 +3445,8 @@ def _extract_edges_from_file(
         using_aliases = {}
     if global_ctors is None:  # pragma: no cover - defensive default
         global_ctors = {}
-    if ctor_arities is None:  # pragma: no cover - defensive default
-        ctor_arities = {}
+    if ctor_owners is None:  # pragma: no cover - defensive default
+        ctor_owners = {}
     try:
         source = file_path.read_bytes()
         tree = parser.parse(source)
@@ -3898,17 +3946,21 @@ def _extract_edges_from_file(
                 ))
 
             if current_function is not None and type_name:
-                # WI-fagit: `new X(...)` invokes the CONSTRUCTOR, so the
-                # 'instantiates' edge must land on the ctor node — not the class
-                # node, which conflates 'referenced as a type' with
-                # 'instantiated' and leaves a reverse-slice on the ctor
-                # ('who constructs this?') with zero callers. Prefer the
-                # `Type.Type` constructor symbol (same-file map first, then the
-                # global registry for cross-file); C# forbids a non-ctor member
-                # named the same as its enclosing type (CS0542), so this key
-                # only ever resolves to a constructor. Fall back to the class
-                # node when the type declares no explicit constructor (the
-                # implicit default ctor has no node to anchor on).
+                # A construction has ONE ``instantiates`` edge, to the type
+                # it constructs; the constructor it runs, where exactly one
+                # is found, is a ``calls`` edge from the same caller at the
+                # same line marked ``call_construct="constructor"``
+                # (``_construction_edge`` draws the type's), so a reverse slice from a
+                # constructor ("who constructs this?") arrives through that
+                # call, and one from the type through ``instantiates``. The
+                # constructor is the ``Type.Type`` symbol (same-file map
+                # first, then the global registry for cross-file); C# forbids
+                # a non-ctor member named the same as its enclosing type
+                # (CS0542), so this key only ever resolves to a constructor,
+                # and the type is the one that declares it
+                # (``_constructor_owners``). A type that declares no explicit
+                # constructor gets the type edge alone (the implicit default
+                # ctor has no node).
                 # WI-mivav: global_symbols/local_symbols are keyed by name and
                 # last-write-wins, so overloaded constructors collapse to one
                 # anchor. When several ctors share this key, the ones that
@@ -3918,9 +3970,14 @@ def _extract_edges_from_file(
                 # WI-tosut): ONE is the constructor; SEVERAL are a tie the
                 # arguments' types decide, which this file does not judge,
                 # so the construction is handed to the shared pass as a stub
-                # with its arguments and the tied constructors as its
-                # candidates (ADR-0064 ruling 4); NONE falls back to the
-                # collapsed pick.
+                # of the type with its arguments and the tied constructors as
+                # its candidates (ADR-0064 ruling 4), which the pass binds to
+                # the type; NONE falls back to the collapsed pick.
+                # WI-hovul: with no constructor found, the type is looked up
+                # by name among the kinds a ``new`` constructs
+                # (``_CONSTRUCTED_KINDS``): a property, field or method of
+                # the name (Polly's ``PolicyBuilder.ExceptionPredicates``
+                # beside the class ``ExceptionPredicates``) is no target.
                 ctor_key = f"{type_name}.{type_name}"
                 ctor = local_symbols.get(ctor_key) or global_symbols.get(ctor_key)
                 overloads = global_ctors.get(ctor_key)
@@ -3930,7 +3987,7 @@ def _extract_edges_from_file(
                 # every one, as before.
                 arity = _constructed_arity(node)
                 of_arity = [c for c in overloads or ()
-                            if ctor_arities.get(c.id, arity) == arity]
+                            if _owner_arity(ctor_owners.get(c.id), arity) == arity]
                 of_the_arity_alone = False
                 if of_arity and overloads and len(of_arity) < len(overloads):
                     overloads = of_arity
@@ -3960,16 +4017,26 @@ def _extract_edges_from_file(
                         tied = matches
                     elif ctor is None:  # pragma: no cover - global_symbols has the key
                         ctor = overloads[0]
+                in_file_type = local_symbols.get(type_name)
                 if tied:
                     edges.append(_construction_stub(
                         current_function, type_name, node, run, stated_arguments,
                         candidates=[c.id for c in tied],
                     ))
                 elif ctor is not None:
+                    declaring_type = ctor_owners.get(ctor.id)
+                    if declaring_type is not None:
+                        edges.append(_construction_edge(
+                            current_function, declaring_type, node, run, _by,
+                        ))
+                    else:  # pragma: no cover - every constructor is in its type
+                        edges.append(_construction_stub(
+                            current_function, type_name, node, run, stated_arguments,
+                        ))
                     edges.append(Edge.create(
                         src=current_function.id,
                         dst=ctor.id,
-                        edge_type="instantiates",
+                        edge_type="calls",
                         line=node.start_point[0] + 1,
                         evidence_type="ast_call",
                         origin=PASS_ID,
@@ -3977,35 +4044,21 @@ def _extract_edges_from_file(
                         meta={"call_construct": "constructor"},
                         resolved_by=_by,
                     ))
-                elif type_name in local_symbols:
-                    target = local_symbols[type_name]
-                    edges.append(Edge.create(
-                        src=current_function.id,
-                        dst=target.id,
-                        edge_type="instantiates",
-                        line=node.start_point[0] + 1,
-                        evidence_type="ast_call",
-                        origin=PASS_ID,
-                        origin_run_id=run.execution_id,
-                        meta={"call_construct": "constructor"},
-                        resolved_by=resolved_by.SAME_FILE,
+                elif in_file_type is not None and _is_constructed_kind(in_file_type):
+                    edges.append(_construction_edge(
+                        current_function, in_file_type, node, run, resolved_by.SAME_FILE,
                     ))
                 else:
                     # Use import path for disambiguation
                     import_hint = using_aliases.get(type_name)
-                    lookup_result = resolver.lookup(type_name, path_hint=import_hint, caller_path=_caller_path)
+                    lookup_result = resolver.lookup(
+                        type_name, path_hint=import_hint, caller_path=_caller_path,
+                        admit=_is_constructed_kind,
+                    )
                     if lookup_result.found and lookup_result.symbol is not None:
-                        edges.append(Edge.create(
-                            src=current_function.id,
-                            dst=lookup_result.symbol.id,
-                            edge_type="instantiates",
-                            line=node.start_point[0] + 1,
-                            evidence_type="ast_call",
-                            resolution_score=lookup_result.confidence,
-                            origin=PASS_ID,
-                            origin_run_id=run.execution_id,
-                            meta={"call_construct": "constructor"},
-                            resolved_by=lookup_result.resolved_by,
+                        edges.append(_construction_edge(
+                            current_function, lookup_result.symbol, node, run,
+                            lookup_result.resolved_by, lookup_result.confidence,
                         ))
                     else:
                         # No type of the run has the name: a library's
@@ -4308,13 +4361,13 @@ class CSharpAnalyzer(TreeSitterAnalyzer):
         # overloads); keyed by the `Type.Type` name so the object-creation site
         # can pick the arity-matching overload.
         global_ctors: dict[str, list[Symbol]] = {}
-        ctor_arities: dict[str, int] = {}
+        ctor_owners: dict[str, Symbol] = {}
         for analysis in file_analyses.values():
             for symbol in analysis.symbols:
                 self.register_symbol(symbol, global_symbols)
                 if symbol.kind == "constructor":
                     global_ctors.setdefault(symbol.name, []).append(symbol)
-            ctor_arities.update(_constructor_owner_arities(analysis.symbols))
+            ctor_owners.update(_constructor_owners(analysis.symbols))
 
         # Aggregate field type registry for chained this.field.field.Method()
         field_type_registry: dict[str, dict[str, str]] = {}
@@ -4338,7 +4391,7 @@ class CSharpAnalyzer(TreeSitterAnalyzer):
                 using_aliases=analysis.import_aliases,
                 field_type_registry=field_type_registry,
                 global_ctors=global_ctors,
-                ctor_arities=ctor_arities,
+                ctor_owners=ctor_owners,
                 file_symbols=analysis.symbols,
                 absorbed=file_absorbed[cs_file],
             )

@@ -133,10 +133,15 @@ def test_a_constructor_is_chosen_from_its_declared_parameters(tmp_path: Path) ->
     result = analyze_csharp(tmp_path)
     lines = {s.id: s.span.start_line for s in result.symbols if s.span}
     bound = {e.line: lines[e.dst] for e in result.edges
-             if e.edge_type == "instantiates" and e.is_resolved}
+             if e.edge_type == "calls" and e.is_resolved
+             and (e.meta or {}).get("call_construct") == "constructor"}
     # Two arguments: (int, int = 0) takes them with no default substituted.
     # Three, or none: only the params constructor takes them.
     assert bound == {10: 4, 11: 5, 12: 5}
+    # Each construction's ``instantiates`` edge is to the class.
+    built = {e.line: lines[e.dst] for e in result.edges
+             if e.edge_type == "instantiates" and e.is_resolved}
+    assert built == {10: 1, 11: 1, 12: 1}
 
 
 def test_a_constructor_tie_is_handed_over_with_its_candidates(tmp_path: Path) -> None:
