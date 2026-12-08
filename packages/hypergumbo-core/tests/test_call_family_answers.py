@@ -34,7 +34,11 @@ from hypergumbo_core.analyze.base import make_unresolved_edge
 from hypergumbo_core.import_scope import MODULES_ARE_FILES, ImportScope
 from hypergumbo_core.ir import Edge, Span, Symbol
 from hypergumbo_core.linkers import inherited_calls
-from hypergumbo_core.linkers.inherited_calls import _what_the_call_made, link_inherited_calls
+from hypergumbo_core.linkers.inherited_calls import (
+    _carrying_the_construction_mark,
+    _what_the_call_made,
+    link_inherited_calls,
+)
 from hypergumbo_core.linkers.method_call_recovery import link_method_call_recovery
 from hypergumbo_core.linkers.registry import LinkerContext
 from hypergumbo_core.linkers.single_holder_name import link_single_holder_name
@@ -258,3 +262,34 @@ class TestAStubAnsweredByAConstruction:
         assert link_method_call_recovery(LinkerContext(
             repo_root=Path("/"), symbols=symbols, edges=[*edges, self._answer(stub, made)],
         )).edges == []
+
+
+def _answer(edge_type: str, dst: str, meta: dict[str, Any] | None = None) -> Edge:
+    return Edge.create(
+        src="ruby:m.rb:1-3:make:function", dst=dst, edge_type=edge_type, line=2,
+        evidence_type="ast_call", meta=meta, origin="inherited-calls-v1", origin_run_id="uuid:test",
+    )
+
+
+def test_a_stub_marked_constructor_marks_its_calls_answer() -> None:
+    """The pass answers a stub for a construction's initializer (Ruby's
+    ``Child.new`` whose ``initialize`` ``Base`` declares) with the mark the
+    analyzer's own edge would carry; an ``instantiates`` answer, and a
+    ``calls`` answer that states its own call construct, are left as drawn."""
+    stub = _answer("calls", "ruby:Child:0-0:initialize:unresolved",
+                   {"call_construct": "constructor"})
+    plain = _answer("calls", "ruby:b.rb:2-3:Base#initialize:method")
+    stated = _answer("calls", "ruby:b.rb:5-6:Base#other:method", {"call_construct": "method"})
+    made = _answer("instantiates", "ruby:b.rb:1-7:Base:class")
+    drawn = _carrying_the_construction_mark(stub, [plain, stated, made])
+    assert [(e.meta or {}).get("call_construct") for e in drawn] == [
+        "constructor", "method", None,
+    ]
+
+
+def test_an_unmarked_stub_leaves_its_answer_unmarked() -> None:
+    """Control: the stub of an ordinary call marks nothing."""
+    stub = _answer("calls", "ruby:Child:0-0:initialize:unresolved", {"call_construct": "method"})
+    plain = _answer("calls", "ruby:b.rb:2-3:Base#initialize:method")
+    assert _carrying_the_construction_mark(stub, [plain])[0].meta is None
+

@@ -118,19 +118,19 @@ def test_an_inherited_initialize_is_the_pass_s_answer_beside_the_type_edge(
     result, names = _analyzed(tmp_path, {"shapes.rb": _SHAPES})
     # The analyzer: the type edge, and the stub the pass answers.
     assert _at(result.edges, names, _CHILD) == [
-        ("calls", "ruby:Child:0-0:initialize:unresolved", False, None),
+        ("calls", "ruby:Child:0-0:initialize:unresolved", False, "constructor"),
         ("instantiates", "Child", True, "constructor"),
     ]
     # After the pass: the chain's initializer, and still one type edge.
     after = _run_inherited_calls_pipeline(result)
     resolved = [t for t in _at(after, names, _CHILD) if t[2]]
     assert resolved == [
-        ("calls", "Base#initialize", True, None),
+        ("calls", "Base#initialize", True, "constructor"),
         ("instantiates", "Child", True, "constructor"),
     ]
     # A mixin is an ancestor too.
     assert [t for t in _at(after, names, _MIXED) if t[2]] == [
-        ("calls", "Greet.initialize", True, None),
+        ("calls", "Greet.initialize", True, "constructor"),
         ("instantiates", "Mixed", True, "constructor"),
     ]
 
@@ -140,7 +140,7 @@ def test_no_ancestor_draws_the_type_edge_alone(tmp_path: Path) -> None:
     assert _at(result.edges, names, _PLAIN) == [("instantiates", "Plain", True, "constructor")]
     # Control: a superclass the run does not declare could still declare
     # ``initialize``, so that site keeps its stub.
-    assert ("calls", "ruby:Lib:0-0:initialize:unresolved", False, None) in _at(
+    assert ("calls", "ruby:Lib:0-0:initialize:unresolved", False, "constructor") in _at(
         result.edges, names, _LIB)
 
 

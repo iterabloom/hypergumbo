@@ -1397,6 +1397,22 @@ def _rust_return_type(callee: Symbol) -> tuple[str, bool] | None:
     return dotted(head) + written[len(written.split("<", 1)[0]):], False
 
 
+def _carrying_the_construction_mark(stub: Edge, drawn: list[Edge]) -> list[Edge]:
+    """``drawn``, the edges a stub was answered with, each ``calls`` edge
+    marked ``call_construct="constructor"`` when the stub is: an analyzer
+    that hands a construction's initializer call to this pass (Ruby's
+    ``X.new`` whose ``initialize`` an ancestor declares) states that the call
+    runs the initializer a construction selected, and the answer says it as
+    the analyzer's own edge would. A ``calls`` answer that already states a
+    call construct keeps it."""
+    if (stub.meta or {}).get("call_construct") != "constructor":
+        return drawn
+    for edge in drawn:
+        if edge.edge_type == "calls" and "call_construct" not in (edge.meta or {}):
+            edge.meta = {**(edge.meta or {}), "call_construct": "constructor"}
+    return drawn
+
+
 def _what_the_call_made(drawn: Iterable[Edge], types: Mapping[str, Symbol]) -> set[str]:
     """The ids of what a producing call resolved to, read off the edges its
     answer drew. The target of a ``calls`` edge is what the call made,
@@ -2396,7 +2412,7 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
     for edge in ctx.edges:
         if edge.is_resolved or edge.edge_type not in family:
             continue
-        new_edges.extend(answer(edge, ledger))
+        new_edges.extend(_carrying_the_construction_mark(edge, answer(edge, ledger)))
 
     run.duration_ms = int((time.time() - start_time) * 1000)
     return LinkerResult(

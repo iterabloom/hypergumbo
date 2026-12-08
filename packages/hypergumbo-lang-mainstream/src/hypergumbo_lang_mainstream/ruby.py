@@ -3217,6 +3217,7 @@ def _draw_construction(
         edges.append(_ruby_stub(
             current_method, "initialize", line, run_id,
             module_hint=klass.name, qualifier=owner_key,
+            call_construct="constructor",
         ))
 
 
