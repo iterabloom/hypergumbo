@@ -9,7 +9,8 @@ step, and the final checks' PKGCOV_DIR) to a calls file, and exits 1 when its
 command line matches ``FAIL_ON``; the stand-in check-package-coverage says
 PASSED or FAILED for each package it is given, as the real one does, FAILED
 for a package matching ``PKG_RED`` (and writes the file ``TOUCH`` when it matches
-``TOUCH_ON``: a file that appears in the tree while the run goes). So a case reads which steps ran, with what,
+``TOUCH_ON``: a file that appears in the tree while the run goes; and commits,
+moving HEAD, when it matches ``COMMIT_ON``). So a case reads which steps ran, with what,
 and what the summary's last line (the verdict) says. The repository holds
 ``run_state.py`` (the pass cache's environment id, which the record line
 carries), two packages' tests and a package conftest, so a rerun
@@ -58,6 +59,9 @@ fi
 if [ "$name" = generate-architecture ]; then echo "generated 3 commit(s) ago"; fi
 if [ -n "${TOUCH_ON:-}" ] && echo "$line" | grep -qE -e "$TOUCH_ON"; then
   mkdir -p "$(dirname "$TOUCH")"; echo "appeared" > "$TOUCH"
+fi
+if [ -n "${COMMIT_ON:-}" ] && echo "$line" | grep -qE -e "$COMMIT_ON"; then
+  git commit -q --allow-empty -m "made while a step ran"
 fi
 if [ "$name" = smart-test ] && [ $# -eq 0 ] && [ -n "${PASS_LINE:-}" ]; then echo "$PASS_LINE"; fi
 if [ -n "${REFUSE_ON:-}" ] && echo "$line" | grep -qE -e "$REFUSE_ON"; then echo "stub: NOT RUN"; exit 2; fi
@@ -151,7 +155,7 @@ def _run(repo: Path, tmp_path: Path, *args: str, **env: str) -> tuple[int, list[
     calls.write_text("")
     full_env = {k: v for k, v in os.environ.items()
                 if not k.startswith("PREPR_") and k not in ("FAIL_ON", "REFUSE_ON", "PYTHONPATH", "TOUCH_ON", "TOUCH",
-                              "MANIFEST_EXTRA", "PKG_RED")}
+                              "MANIFEST_EXTRA", "PKG_RED", "COMMIT_ON")}
     full_env.update(CALLS=str(calls), **env)
     proc = subprocess.run(["bash", str(repo / "scripts" / "prepr"), *args], cwd=tmp_path,
                           env=full_env, capture_output=True, text=True, timeout=120)
@@ -1066,6 +1070,42 @@ def test_a_file_that_appears_mid_run_leaves_the_steps_after_it_unvouched(tmp_pat
     assert not _vouches(first), first
     assert any(line.startswith("no vouch for selected: the working tree is not clean "
                                "(packages/hypergumbo-core/tests/test_late.py)") for line in first), first
+
+
+@pytest.mark.parametrize(("step", "commit_on", "says"), [
+    ("the self-selected run", "^smart-test $", "selected"),
+    ("package coverage", "^check-package-coverage", "pkgcov packages/hypergumbo-core/tests"),
+    ("each package alone", "^smart-test packages/hypergumbo-core/tests/test_a.py",
+     "alone packages/hypergumbo-core/tests"),
+])
+def test_a_commit_made_while_a_step_runs_leaves_it_unvouched(
+        tmp_path: Path, step: str, commit_on: str, says: str) -> None:
+    """The step's pytest tested the commit it started on; a commit made meanwhile (the agent
+    keeps working while prepr runs) was vouched for as if it had been tested (the re-check's
+    M1). A vouch names the commit the step started on, and only when HEAD did not move."""
+    repo = _repo(tmp_path, change={"packages/hypergumbo-core/src/a.py": "import numpy\n"})
+    rc, first, _calls = _run(repo, tmp_path, "logs1", "w", PREPR_FINAL="1", COMMIT_ON=commit_on)
+    assert rc == 0, first
+    assert "made while a step ran" in _git(repo, "log", "--format=%s"), "reach"
+    assert any(line.startswith(f"no vouch for {says}: HEAD moved while it ran") for line in first), first
+    assert not [line for line in _vouches(first)
+                if line.startswith(f"vouch\t{says.replace(' ', chr(9))}\t")], first
+    others = _vouches(first)
+    assert others, first  # the steps before and after it are vouched for
+    for line in others:  # each names the commit its step started on, which is in history
+        _git(repo, "merge-base", "--is-ancestor", line.split("\t")[3], "HEAD")
+
+
+def test_a_rerun_after_a_commit_made_during_package_coverage_runs_that_package_again(
+        tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    rc, first, _calls = _run(repo, tmp_path, "logs1", "w", PREPR_FINAL="1",
+                             PKG_RED="hypergumbo-lang-mainstream", COMMIT_ON="^check-package-coverage")
+    assert rc == 1 and first[-1].startswith("STOP: package coverage"), first
+    _commit(repo, {"packages/hypergumbo-lang-mainstream/tests/test_m.py": "def test_f(): pass\n"})
+    rc, summary, calls = _rerun(repo, tmp_path, "logs1", "logs2", PREPR_FINAL="1")
+    assert rc == 3, summary
+    assert _pkgcov(calls) == [["hypergumbo-core", "hypergumbo-lang-mainstream"]], calls
 
 
 def test_a_rerun_of_a_run_whose_record_has_no_dirty_field_is_refused(tmp_path: Path) -> None:
