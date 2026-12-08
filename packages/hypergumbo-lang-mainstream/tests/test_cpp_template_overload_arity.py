@@ -251,8 +251,9 @@ void build() {
 def test_each_construction_also_lands_on_the_constructor_it_calls(tmp_path: Path) -> None:
     """Every form of construction is reported with the argument count its
     constructor is chosen by, and bound to the class (consumers key on it);
-    the shared linkers draw a second edge to the one constructor that takes
-    the count. One argument chooses none: it may be a copy."""
+    the shared linkers draw a ``calls`` edge, marked
+    ``call_construct="constructor"``, to the one constructor that takes the
+    count. One argument chooses none: it may be a copy."""
     (tmp_path / "a.cpp").write_text(CONSTRUCTIONS)
     # ``Box d(1), *e``: the first declarator's count; the pointer constructs
     # nothing. std::make_unique<Box>(1, 2) constructs Box(1, 2).
@@ -260,17 +261,24 @@ def test_each_construction_also_lands_on_the_constructor_it_calls(tmp_path: Path
     # The folded edges keep the first site's line: the class, ``Box()`` (line
     # 9, also ``Box{}`` at 14) and ``Box(int, int)`` (line 11, also the
     # ``make_unique`` at 13). ``Box b(1)`` and ``Box d(1)`` choose nothing.
-    assert _linked(tmp_path, 9, "instantiates") == [("method", "Box::Box", 3), ("struct", "Box", 2)]
-    assert _linked(tmp_path, 11, "instantiates") == [("method", "Box::Box", 5)]
-    assert _linked(tmp_path, 10, "instantiates") == []
+    assert _linked(tmp_path, 9, "instantiates") == [("struct", "Box", 2)]
+    assert _linked(tmp_path, 9, "calls") == [("method", "Box::Box", 3)]
+    assert _linked(tmp_path, 11, "calls") == [("method", "Box::Box", 5)]
+    assert _linked(tmp_path, 10, "calls") == []
     data = json.loads((tmp_path.parent / f"{tmp_path.name}.map.json").read_text())
     nodes = {n["id"]: n for n in data["nodes"]}
     lines = {
-        nodes[e["dst"]]["span"]["start_line"]: (e.get("meta") or {}).get("call_lines")
+        (e["type"], (e.get("meta") or {}).get("call_construct"), nodes[e["dst"]]["span"]["start_line"]):
+            (e.get("meta") or {}).get("call_lines")
         for e in data["edges"]
-        if e["type"] == "instantiates" and e.get("is_resolved") and e["dst"] in nodes
+        if e["type"] in ("instantiates", "calls") and e.get("is_resolved") and e["dst"] in nodes
+        and nodes[e["src"]]["name"] == "build"
     }
-    assert lines == {2: [9, 10, 11, 12, 13, 14], 3: [9, 14], 5: [11, 13]}
+    assert lines == {
+        ("instantiates", None, 2): [9, 10, 11, 12, 13, 14],
+        ("calls", "constructor", 3): [9, 14],
+        ("calls", "constructor", 5): [11, 13],
+    }
 
 
 def test_a_make_function_with_no_type_argument_constructs_nothing(tmp_path: Path) -> None:

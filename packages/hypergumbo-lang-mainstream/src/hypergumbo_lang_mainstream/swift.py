@@ -175,7 +175,8 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
      ``T`` resolves to a type, ``T.init(...)``, ``Self.init(...)`` and a
      ``self.init(...)`` outside an initializer (on the metatype, in a type
      member) -- is an ``instantiates`` edge
-     to the type, and a second, same caller and line, to the ``init`` the
+     to the type, and a ``calls`` edge, same caller and line, marked
+     ``call_construct="constructor"``, to the ``init`` the
      core's chooser selects (``construction.chosen_initializer``, the rule the
      inherited-calls pass applies across files): among the inits
      ``construction.initializers_by_name`` places under the type (its body's,
@@ -4643,23 +4644,37 @@ def _extract_edges_from_file(
         # ``T.init(..)``) constructs it: the lexical walk answers only a
         # ``class_declaration`` (a class, struct, enum or actor; a protocol
         # is declared otherwise), each a kind a construction lands on
-        # (``construction.constructed_by_a_call``). An ``instantiates`` edge
-        # to the type at every site, and a second, same caller and line, to
-        # the init the core chooses (``_construction_init``), as the pass
-        # draws one bound across files.
-        for target in (named, _construction_init(named, call, caller)):
-            if target is not None:
-                edges.append(Edge.create(
-                    src=caller.id,
-                    dst=target.id,
-                    edge_type="instantiates",
-                    line=line,
-                    evidence_type="ast_call",
-                    origin=PASS_ID,
-                    origin_run_id=run_id,
-                    meta={"call_construct": "function"},
-                    resolved_by=by,
-                ))
+        # (``construction.constructed_by_a_call``). One ``instantiates`` edge
+        # to the type at every site; where the core chooses one init
+        # (``_construction_init``), a ``calls`` edge to it from the same
+        # caller at the same line, marked ``call_construct="constructor"``:
+        # the call runs the init the construction selected, as the pass
+        # draws one bound across files. No ``instantiates`` edge lands on an
+        # init.
+        edges.append(Edge.create(
+            src=caller.id,
+            dst=named.id,
+            edge_type="instantiates",
+            line=line,
+            evidence_type="ast_call",
+            origin=PASS_ID,
+            origin_run_id=run_id,
+            meta={"call_construct": "function"},
+            resolved_by=by,
+        ))
+        chosen = _construction_init(named, call, caller)
+        if chosen is not None:
+            edges.append(Edge.create(
+                src=caller.id,
+                dst=chosen.id,
+                edge_type="calls",
+                line=line,
+                evidence_type="ast_call",
+                origin=PASS_ID,
+                origin_run_id=run_id,
+                meta={"call_construct": "constructor"},
+                resolved_by=by,
+            ))
 
     def _construct_spelled(
         spelled: str, call: "tree_sitter.Node", caller: Symbol, line: int,

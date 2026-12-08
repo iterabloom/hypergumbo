@@ -71,14 +71,19 @@ def _hints(edges: list[Edge], method: str) -> dict[int | None, object]:
 
 def _constructions(edges: list[Edge]) -> dict[int | None, list[str]]:
     """The init each construction of ``TestStore`` reaches, by line: its
-    second ``instantiates`` edge (the first is to the type, every site)."""
+    ``calls`` edge marked ``call_construct="constructor"`` beside the
+    ``instantiates`` edge to the type (every site). No ``instantiates`` edge
+    lands on an init."""
     out: dict[int | None, list[str]] = {}
     types = {
         e.line for e in edges
         if e.edge_type == "instantiates" and e.dst.endswith(":TestStore:class")
     }
     for e in edges:
-        if e.edge_type == "instantiates" and ":TestStore.init:" in e.dst:
+        assert not (e.edge_type == "instantiates" and ":TestStore.init:" in e.dst), e.line
+        if e.edge_type == "calls" and ":TestStore.init:" in e.dst and (
+            (e.meta or {}).get("call_construct") == "constructor"
+        ):
             assert e.line in types, e.line
             out.setdefault(e.line, []).append(e.dst)
     return out

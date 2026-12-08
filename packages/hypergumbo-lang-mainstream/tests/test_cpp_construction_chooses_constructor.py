@@ -4,8 +4,10 @@
 The analyzer reports a construction as an ``instantiates`` stub naming the
 type, with the number of arguments written. The inherited-calls linker binds
 it to the class and, when exactly one declared constructor can take that
-count, draws a second ``instantiates`` edge straight to it
-(``hypergumbo_core.construction``). A constructor no construction's count
+count, draws a ``calls`` edge straight to it from the same caller at the same
+line, marked ``call_construct="constructor"``
+(``hypergumbo_core.construction``); no ``instantiates`` edge lands on a
+constructor. A constructor no construction's count
 admits is then a dead-code candidate, where before every constructor of a
 constructed class was reached.
 
@@ -22,6 +24,7 @@ from typing import Any
 import pytest
 
 from hypergumbo_core.cli import cmd_dead_code_maybe, run_behavior_map
+from hypergumbo_core.symbol_kinds import is_initializer
 
 HEADER = """\
 #pragma once
@@ -68,13 +71,21 @@ def _dead_lines(out: Path, capsys: pytest.CaptureFixture[str]) -> set[tuple[str,
 
 def _constructions(data: dict[str, Any]) -> set[tuple[str, int, str, int]]:
     """(caller, line, target name, target's declaration line) of every resolved
-    ``instantiates`` site."""
+    construction edge: an ``instantiates`` edge to the type, or the ``calls``
+    edge marked ``call_construct="constructor"`` to the constructor chosen.
+    The shape is asserted on the way: no ``instantiates`` edge lands on a
+    constructor, and every marked ``calls`` edge does."""
     nodes = {n["id"]: n for n in data["nodes"]}
     found = set()
     for edge in data["edges"]:
         target = nodes.get(edge["dst"])
-        if edge["type"] != "instantiates" or target is None:
+        marked = (edge.get("meta") or {}).get("call_construct") == "constructor"
+        if target is None or not (
+            edge["type"] == "instantiates" or (edge["type"] == "calls" and marked)
+        ):
             continue
+        initializer = is_initializer(target["kind"], target["name"], target["language"])
+        assert initializer == (edge["type"] == "calls"), edge
         for line in (edge.get("meta") or {}).get("call_lines") or [edge["line"]]:
             found.add((
                 nodes[edge["src"]]["name"], line, target["name"], target["span"]["start_line"],

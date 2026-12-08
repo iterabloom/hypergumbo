@@ -281,8 +281,9 @@ def test_a_struct_named_by_its_constructor_call_stays_the_struct(
     gives the struct, and overload choice is not a licence to swap it for a
     same-named constructor. A construction written as a call is reported as
     one (an ``instantiates`` stub); the shared linkers bind the struct, and
-    beside it the one constructor that takes three arguments. No ``calls``
-    edge is drawn."""
+    beside it a ``calls`` edge marked ``call_construct="constructor"`` to the
+    one constructor that takes three arguments. No ``instantiates`` edge
+    lands on the constructor."""
     (tmp_path / "rule.hpp").write_text("""\
 struct Rule {
   Rule() = default;
@@ -295,10 +296,13 @@ void make() {
   Rule(true, 1.0, 2.0);
 }
 """)
-    assert _linked_at(tmp_path, 3, "instantiates") == [
-        ("Rule", 1, "rule.hpp"), ("Rule::Rule", 3, "rule.hpp"),
-    ]
-    assert _linked_at(tmp_path, 3) == []
+    assert _linked_at(tmp_path, 3, "instantiates") == [("Rule", 1, "rule.hpp")]
+    assert _linked_at(tmp_path, 3, "calls") == [("Rule::Rule", 3, "rule.hpp")]
+    data = json.loads((tmp_path.parent / f"{tmp_path.name}.map.json").read_text())
+    assert [
+        (e.get("meta") or {}).get("call_construct")
+        for e in data["edges"] if e["type"] == "calls" and e.get("is_resolved") and e.get("line") == 3
+    ] == ["constructor"]
 
 
 def test_if_alternatives_of_one_function_are_not_ambiguous(tmp_path: Path) -> None:

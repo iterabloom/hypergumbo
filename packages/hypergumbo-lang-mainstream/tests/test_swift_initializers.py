@@ -19,8 +19,9 @@ Now:
   computed property's accessor calls already were -- but a call in the
   property's INITIALISER stays on the type (INV-bamij);
 * a construction of a type this file declares in view -- ``T(...)``,
-  ``T.init(...)`` -- is an ``instantiates`` edge to the type, and a second
-  one, same caller and line, to the ``init`` the core's chooser selects
+  ``T.init(...)`` -- is an ``instantiates`` edge to the type, and a ``calls``
+  edge, same caller and line, marked ``call_construct="constructor"``, to the
+  ``init`` the core's chooser selects
   (``construction.chosen_initializer``: the competitor row, the labels'
   screen, an exact binding before one that needs defaults where the facts
   show it, Swift's own ranking). A closure is no value of a type the run
@@ -97,10 +98,11 @@ def _analyze(tmp_path: Path, files: dict[str, str]):
 
 
 def _calls(result, by_id) -> list[tuple[int, str, str, int | None]]:
-    """``(line, src name, dst name, dst start line)`` for every ``calls`` edge."""
+    """``(line, src name, dst name, dst start line)`` for every ``calls`` edge
+    but a construction's marked one (``_built`` lists those)."""
     out = []
     for e in result.edges:
-        if e.edge_type != "calls":
+        if e.edge_type != "calls" or (e.meta or {}).get("call_construct") == "constructor":
             continue
         src = by_id.get(e.src)
         dst = by_id.get(e.dst)
@@ -114,12 +116,18 @@ def _calls(result, by_id) -> list[tuple[int, str, str, int | None]]:
 
 
 def _built(result, by_id) -> list[tuple[int, str, str, int | None]]:
-    """``(line, src name, dst name, dst start line)`` for every ``instantiates`` edge."""
+    """``(line, src name, dst name, dst start line)`` for every construction
+    edge: an ``instantiates`` edge to the type, or the ``calls`` edge marked
+    ``call_construct="constructor"`` to the init chosen. The shape is asserted
+    on the way: no ``instantiates`` edge lands on an init, every marked
+    ``calls`` edge does."""
     out = []
     for e in result.edges:
-        if e.edge_type != "instantiates":
+        marked = (e.meta or {}).get("call_construct") == "constructor"
+        if not (e.edge_type == "instantiates" or (e.edge_type == "calls" and marked)):
             continue
         src, dst = by_id[e.src], by_id[e.dst]
+        assert (dst.kind == "constructor") == (e.edge_type == "calls"), (e.edge_type, dst.name)
         out.append((e.line, src.name, dst.name, dst.span.start_line))
     return sorted(out)
 
@@ -288,8 +296,9 @@ func use() {
 
     def test_cross_file_construction(self, tmp_path: Path) -> None:
         # A type of another file is no position's: the call is reported, and
-        # the shared pass binds it to the type and to the init it chooses,
-        # both ``instantiates``, by the same chooser.
+        # the shared pass binds it to the type (``instantiates``) and to the
+        # init it chooses (``calls`` marked ``call_construct="constructor"``),
+        # by the same chooser.
         from _swift_linked import analyze_and_link
 
         for name, text in {
@@ -300,13 +309,15 @@ func use() {
         result = analyze_and_link(tmp_path)
         by_id = {s.id: s for s in result.symbols}
         hits = [
-            (by_id[e.src].name, by_id[e.dst].name, by_id[e.dst].span.start_line, e.resolved_by)
+            (e.edge_type, by_id[e.src].name, by_id[e.dst].name, by_id[e.dst].span.start_line,
+             e.resolved_by, (e.meta or {}).get("call_construct"))
             for e in result.edges
-            if e.edge_type == "instantiates" and e.dst in by_id and e.line == 2
+            if e.edge_type in ("instantiates", "calls") and e.dst in by_id and e.line == 2
             and by_id[e.src].path == "B.swift"
         ]
         assert sorted(hits) == [
-            ("open", "Store", 1, "same_module"), ("open", "Store.init", 3, "same_module"),
+            ("calls", "open", "Store.init", 3, "same_module", "constructor"),
+            ("instantiates", "open", "Store", 1, "same_module", None),
         ]
 
     def test_trailing_closure_and_variadic(self, tmp_path: Path) -> None:
@@ -405,10 +416,11 @@ func use() {
 }
 """})
         hits = [
-            e for e in result.edges if e.edge_type == "instantiates" and e.line == 8
+            e for e in result.edges
+            if e.edge_type in ("instantiates", "calls") and e.line == 8
         ]
-        assert sorted((by_id[e.dst].name, by_id[e.dst].span.start_line) for e in hits) == [
-            ("R", 1), ("R.init", 5),
+        assert sorted((e.edge_type, by_id[e.dst].name, by_id[e.dst].span.start_line) for e in hits) == [
+            ("calls", "R.init", 5), ("instantiates", "R", 1),
         ]
         assert all("resolution_quality" not in e.meta for e in hits)
 
@@ -773,14 +785,16 @@ func b() {
 """,
         })
         hits = sorted(
-            (by_id[e.src].path, by_id[e.dst].kind, by_id[e.dst].path,
+            (e.edge_type, by_id[e.src].path, by_id[e.dst].kind, by_id[e.dst].path,
              e.meta.get("resolution_quality"))
             for e in result.edges
-            if e.edge_type == "instantiates" and e.line == 5 and e.dst in by_id
+            if e.edge_type in ("instantiates", "calls") and e.line == 5 and e.dst in by_id
         )
         assert hits == [
-            ("A.swift", "constructor", "A.swift", None), ("A.swift", "struct", "A.swift", None),
-            ("B.swift", "constructor", "B.swift", None), ("B.swift", "struct", "B.swift", None),
+            ("calls", "A.swift", "constructor", "A.swift", None),
+            ("calls", "B.swift", "constructor", "B.swift", None),
+            ("instantiates", "A.swift", "struct", "A.swift", None),
+            ("instantiates", "B.swift", "struct", "B.swift", None),
         ]
 
 

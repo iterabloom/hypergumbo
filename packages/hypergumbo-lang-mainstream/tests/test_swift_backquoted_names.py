@@ -116,10 +116,16 @@ class TestCallsReachThem:
         inits = sorted(by_name["L.init"], key=lambda s: s.span.start_line)
         assert len(inits) == 2
         assert inits[0].meta["arg_labels"] == ["default"]
-        # A construction: the type, and the init the label chooses.
-        dsts = [e.dst for e in result.edges
-                if e.edge_type == "instantiates" and e.src == by_name["build"][0].id]
-        assert sorted(dsts) == sorted([by_name["L"][0].id, inits[0].id]), dsts
+        # A construction: ``instantiates`` the type, and a ``calls`` marked
+        # ``call_construct="constructor"`` to the init the label chooses.
+        dsts = sorted(
+            (e.edge_type, e.dst, (e.meta or {}).get("call_construct")) for e in result.edges
+            if e.edge_type in ("instantiates", "calls") and e.src == by_name["build"][0].id
+            and e.dst in (by_name["L"][0].id, inits[0].id, inits[1].id)
+        )
+        assert dsts == [
+            ("calls", inits[0].id, "constructor"), ("instantiates", by_name["L"][0].id, "function"),
+        ], dsts
 
 
 def _ids(tmp_path: Path, tag: str, source: str) -> dict[str, list[str | None]]:
