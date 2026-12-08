@@ -33,3 +33,18 @@
   clock: 3  # 3213
   nonce: '3213'  # 3213
   message: "QUEUED (owner 2026-12-07, in session: \"please add WI-muman and WI-jufat to the end of the queue\"). Place: after step 11 (WI-volul + the delegation part of WI-bajik); WI-muman first, then WI-jufat."  # 3213
+- op: update  # 3682
+  at: '2026-12-08T04:11:02Z'  # 3682
+  by: agent  # 3682
+  actor: jgstern_agent  # 3682
+  clock: 4  # 3682
+  nonce: '3682'  # 3682
+  set:  # 3682
+    status: done  # 3682
+- op: discuss  # 89a3
+  at: '2026-12-08T04:11:02Z'  # 89a3
+  by: agent  # 89a3
+  actor: jgstern_agent  # 89a3
+  clock: 5  # 89a3
+  nonce: 89a3  # 89a3
+  message: "CLOSED (2026-12-08). Merged in PR #2604 (dev 872850e05). The close condition, clause by clause:\n\n(1) TWO CONCURRENT RUNS CANNOT READ OR WRITE EACH OTHER'S FILES. Each run writes under a directory of its own (`PKGCOV_DIR`, by default under the user's cache directory, named by checkout; `scripts/prepr` points it at `<log-dir>/pkgcov`). Test, re-run by me on merged dev (154 passed over tests/test_check_package_coverage.py and tests/test_prepr.py): `test_two_runs_at_once_never_see_each_others_coverage_data` starts two runs at once, in two checkouts and in one, with a stand-in pytest that writes `$COVERAGE_FILE.<pid>` and lists what sits beside it; with the fixed /tmp path put back the listing holds both runs' files and the test is red. One real run: the full pre-PR run of the PR itself (~/hg_wt_scratch/next_pr/s13_infra/prepr.txt, 2026-12-08 03:05Z) made one call for the nine packages through its own directory, each at 100%, and the directory was gone after the pass.\n(2) AN UNKNOWN PACKAGE NAME NAMES THE ACCEPTED ONES. Live on merged dev: `scripts/check-package-coverage no-such-package` exits 2 with \"Unknown argument: no-such-package. Accepted: --quick, --serial, a short name (common core extended mainstream ...) or a full one (hypergumbo-core hypergumbo-lang-common ...)\" (~/hg_wt_scratch/step13_14/postmerge_2604/unknown.out). A full package name is accepted (the pre-PR run above passes them).\n\nNOT ASSERTED: two REAL concurrent runs in two checkouts (the test uses a stand-in pytest; real runs were not started side by side); the default parallel mode beyond the test.\n\nRESIDUAL: two checkouts' coverage runs still do not WAIT for each other (memory and CPU; decided against in this change: the gate is about a pre-PR run). Files an old-style run left under /tmp (`/tmp/pkg-cov-*`) are not removed by the new script."  # 89a3

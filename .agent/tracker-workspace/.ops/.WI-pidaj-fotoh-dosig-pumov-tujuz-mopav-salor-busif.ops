@@ -1,0 +1,22 @@
+- op: create  # 8101
+  at: '2026-12-08T07:34:07Z'  # 8101
+  by: agent  # 8101
+  actor: jgstern_agent  # 8101
+  clock: 1  # 8101
+  nonce: '8101'  # 8101
+  data:  # 8101
+    kind: work_item  # 8101
+    title: "make: a variable whose name differs only in case from an earlier one gets no symbol, so $(call FOO) beside Foo = ... makes no edge"  # 8101
+    status: todo_hard  # 8101
+    priority: 3  # 8101
+    parent:  # 8101
+    tags:  # 8101
+    - docstring_audit  # 8101
+    - make  # 8101
+    - analysis_quality  # 8101
+    isbefore: []  # 8101
+    duplicate_of: []  # 8101
+    not_duplicate_of: []  # 8101
+    pr_ref:  # 8101
+    description: "Found by the 2026-12-08 docstring staleness audit (dev 8632743a1): a reviewer flagged it and a default-REJECT verifier re-reproduced it on a fixture of its own (reports under ~/hypergumbo_lab_notebook/staleness_audit_12082026/review, blind and verify). Corpus impact not measured. REPRO: `Foo = a`, `FOO = b`, `all: ; $(call FOO)`: symbols Foo, all (no FOO); no calls edge to FOO. MECHANISM: variable dedup keys on var_name.lower() (make.py ~254); make variable names are case-sensitive, as the module docstring (L49-51) says, and $(call) is looked up by exact case. The docstring's L70-72 (names compared case-insensitively) describes the dedup and changes with the fix. EXTENT: variables and defines in one file. CLOSE WHEN: the REPRO emits both Foo and FOO and $(call FOO) binds to FOO. r24, v06."  # 8101
+    fields: {}  # 8101

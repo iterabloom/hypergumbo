@@ -19,3 +19,10 @@
     pr_ref:  # 9da7
     description: "REPRO: `struct I { virtual bool operator<(const I&) const = 0; virtual operator long() const = 0; };` gives no method symbol for either (`virtual bool lt(..) const = 0` does get one).\nMECHANISM: cpp.py `_cpp_pure_virtual_name` names only identifier / field_identifier and misses `operator_name`; the conversion is a `declaration` node, not a `field_declaration`.\nEXTENT: pure virtual operators and conversions. `_cpp_has_pure_virtual` uses the same lookup, so the class's abstractness reading may be affected (not checked).\nCLOSE WHEN: both emit an abstract method symbol, and a class whose only pure virtual member is an operator reads abstract.\n\nFound while building WI-jatob's type-used hop (2026-12-05). Not queued."  # 9da7
     fields: {}  # 9da7
+- op: discuss  # ffad
+  at: '2026-12-08T07:34:35Z'  # ffad
+  by: agent  # ffad
+  actor: jgstern_agent  # ffad
+  clock: 2  # ffad
+  nonce: ffad  # ffad
+  message: "2026-12-08 docstring audit (dev 8632743a1), r12/v06: re-reproduced. `virtual bool operator==(const X&) const = 0;` and `virtual operator int() const = 0;` emit no symbol and leave the class modifiers []. A pure virtual DESTRUCTOR is a different mechanism (function_definition with pure_virtual_clause), filed separately by this audit."  # ffad

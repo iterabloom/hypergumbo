@@ -1,0 +1,22 @@
+- op: create  # 3d66
+  at: '2026-12-08T07:34:00Z'  # 3d66
+  by: agent  # 3d66
+  actor: jgstern_agent  # 3d66
+  clock: 1  # 3d66
+  nonce: 3d66  # 3d66
+  data:  # 3d66
+    kind: work_item  # 3d66
+    title: "cpp: a pure virtual destructor is not marked abstract and leaves its class not abstract"  # 3d66
+    status: todo_hard  # 3d66
+    priority: 3  # 3d66
+    parent:  # 3d66
+    tags:  # 3d66
+    - docstring_audit  # 3d66
+    - cpp  # 3d66
+    - analysis_quality  # 3d66
+    isbefore: []  # 3d66
+    duplicate_of: []  # 3d66
+    not_duplicate_of: []  # 3d66
+    pr_ref:  # 3d66
+    description: "Found by the 2026-12-08 docstring staleness audit (dev 8632743a1): a reviewer flagged it and a default-REJECT verifier re-reproduced it on a fixture of its own (reports under ~/hypergumbo_lab_notebook/staleness_audit_12082026/review, blind and verify). Corpus impact not measured. REPRO: `class OnlyDtor { public: virtual ~OnlyDtor() = 0; };` gives `class OnlyDtor` modifiers [] and `method ~OnlyDtor` modifiers ['virtual'] (no visibility, no abstract). MECHANISM: tree-sitter parses the line as a function_definition with a pure_virtual_clause child; _cpp_pure_virtual_name and _cpp_has_pure_virtual (cpp.py ~505) read only field_declaration nodes, and cpp.py never mentions pure_virtual_clause. EXTENT: pure virtual destructors; a pure virtual operator or conversion is WI-lapok (another mechanism). CLOSE WHEN: the REPRO gives the destructor modifiers [visibility, 'virtual', 'abstract'] and the class 'abstract', as the module docstring (L52-54) states. r12, v06."  # 3d66
+    fields: {}  # 3d66

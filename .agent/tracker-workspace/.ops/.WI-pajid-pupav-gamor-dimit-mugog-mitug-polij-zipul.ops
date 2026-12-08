@@ -27,3 +27,10 @@
   clock: 2  # aa4b
   nonce: aa4b  # aa4b
   message: "Part (d) of the repro (an activated in-project virtual environment dropped for a user-enabled scip-python run) is ANSWERED in PR #2582, differently from this item's close condition: the index run keeps the bin of the virtual environment the user activated (VIRTUAL_ENV set and its bin on PATH; hypergumbo_lang_scip_python.invoke.index_environment), because without it the run typed about half the calls (this repository: 54.5% against 98.6%). Parts (a) to (c) stand. A conda environment inside the repository is not kept (stated in the docstring, not built)."  # aa4b
+- op: discuss  # 02a6
+  at: '2026-12-08T07:34:35Z'  # 02a6
+  by: agent  # 02a6
+  actor: jgstern_agent  # 02a6
+  clock: 3  # 02a6
+  nonce: 02a6  # 02a6
+  message: "2026-12-08 docstring audit (dev 8632743a1), r21/v10: the scip-java instance of part (c). HYPERGUMBO_SCIP_JAVA=1 (or a trust grant) with no launcher on PATH: analyze_jvm_with_scip_impl gives skip 'scip-java backend not enabled', backend_disabled, no log line, no warning. The install-steps warning at hypergumbo_lang_scip_java/analyzer.py ~119-121 is reached only when the launcher vanishes after the gate found it. Checked and none tells the user: the CLI exit-2 gate (only for --backend scip-java), trust-backend, partial_install_warnings, add-extras --check, verify-claims' could-have-run note, catalog. Suggest CLOSE WHEN also require that an opted-in backend with no binary shows the user how to install it."  # 02a6
