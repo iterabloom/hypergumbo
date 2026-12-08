@@ -244,6 +244,12 @@ Sizes and yields to plan a round by, each from one round on this repository (202
   or more had gone from 124 to 256 (files scored: 1,938 to 2,468). Of the 256, 119 were text
   the rounds had left in place, 71 were new or changed text in existing files, and 66 were in
   new files.
+- **A round over new text only:** 8 days and about 670 commits after the third round, blocks
+  scoring 0.5 or more were 169 in 119 files, but only 18 blocks (in 18 files) were text the
+  rounds had not read; the rest had been read and left. A round over those 18 files (2026-12-08:
+  774 blocks, 5 groups) changed 16, corrected 17 claims its reviewers found false about the code, and
+  took the 0.5 count to 158. To find that text, compare each flagged block's text against the
+  previous round's after-scan, file by file.
 - **The scan** takes under 20 seconds on about 2,500 files.
 
 ## Appendix A. Helper listings
