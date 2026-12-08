@@ -1,0 +1,23 @@
+Original commit body from 56bd87dd42f175ee3d0df1a77e83d46ef093509b:
+
+Archaeology round 4. This changes comments and docstrings only; no code changes.
+
+**Pool**: the 18 files whose comments or docstrings gained text scoring 0.5 or more since round 3. The other 101 flagged files held only text an earlier round had read and left. Five reviewers each read every block of their files (774 blocks) without being told what was suspected.
+
+**What changed**: 16 of the 18 files, plus two shell-script comments carrying the same history (`scripts/smart-test`, `scripts/merge-pr`).
+- Removed: figures measured once, dates and "used to" accounts.
+- Kept, in the present tense: the rules and hazards those accounts justified.
+
+**Claims corrected because they were false about the code**: the commit body lists them. Among them:
+- `check-io-allowlist` cited a launcher expression that appears nowhere.
+- `entrypoints` gave Rust libraries as having no detected entries, but `pub` items are library exports. It also named the wrong function as the place penalties are applied.
+- The method-call recovery tests had the public/private alias direction inverted.
+- A Kotlin test named a depth cap of 4; it is 8.
+
+**Before → after** (blocks scoring 0.5 or more, whole tree): 169 in 119 files → 158 in 109 files. No file is newly flagged.
+
+**Also**:
+- 3 line citations re-pinned.
+- `ARCHITECTURE.md` regenerated: one linker's first line changed.
+- Changelog file count updated.
+- `scripts/merge-pr` is a governance file. Its edit is one comment.
