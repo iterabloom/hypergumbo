@@ -1,0 +1,20 @@
+Original commit body from 6612bd1bf0e60fc5bf0d5dc81bff77619cee8df6:
+
+## What this does
+
+Rewrites the `[Unreleased]` section of `CHANGELOG.md` for a reader who uses the tool. The section had grown to 74.6k characters, three times the whole 10.0.0 section. It told several changes twice: the Kotlin and Swift constructions under both Breaking and Changed, and the overload and receiver work under both Breaking and Added. It also carried paragraphs of measurement detail. It is now 41k characters at the released sections' granularity: one bullet per change, its effect first.
+
+- **Summary**: names the type-checker backends, constructions, `dead-code-maybe`, `jank` and the security work, which it did not before.
+- **Schema versions**: what a reader of the map may have to change is listed apart from additions that need no change.
+- **One place each** for the type-checker backends, constructions and `dead-code-maybe` (0.4.0 to 0.7.0).
+- **Fixed**: the long list of one-line call fixes is grouped by kind (namesakes, scopes, receivers, per language, linkers, edge shape, run-to-run order).
+
+Every `SCHEMA_VERSION`, ADR and version transition is kept; no tracker id appears. The released sections are untouched: `git diff v10.0.0 -- CHANGELOG.md` shows one hunk, inside `[Unreleased]`.
+
+An independent reader compared the old and new text and found meanings narrowed or widened, and user-facing switches and limits dropped. Its findings are applied.
+
+Added from the log since the last audit (2026-11-30): the CI job that runs the real scip-java against its recording, the comment-history reminder, two flaky-test fixes. The tracker changelog gains a line for the comment rewrite, which touched the tracker package too.
+
+## Checks
+
+The pre-PR run ended `DONE`: quick tests (212), the I/O allowlist, claims coverage, and the 48 tests the change selects (the changelog's own tests among them). Documentation only.
