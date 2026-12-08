@@ -2,14 +2,15 @@
 """What a construction runs: its initializer, and the members the language runs
 on the constructed type (INV-rolok, WI-satal, WI-jatob).
 
-THE GRAPH SHAPE. ruby resolves ``Klass.new`` to ``Klass#initialize``, and
-csharp lands a construction on a ``constructor`` symbol, so a walk over their
-``instantiates`` edges enters the initializer (a shape the registry's rule for
-``instantiates``, a type as dst, no longer admits). py / js_ts / java / dart / cpp /
-rust / kotlin / swift land the edge on the TYPE node (a Kotlin or Swift
-construction is a call bound to the type, :func:`constructed_by_a_call`: by
-the inherited-calls linker, or by the Swift analyzer where the call's own
-file declares the type), and every edge leaving a type node
+THE GRAPH SHAPE. Every analyzer lands a construction's ``instantiates`` edge
+on the TYPE node (a Kotlin or Swift construction is a call bound to the type,
+:func:`constructed_by_a_call`: by the inherited-calls linker, or by the Swift
+analyzer where the call's own file declares the type), one edge per
+construction, never on a callable. The initializer a construction selects,
+where one is selected, is a separate ``calls`` edge from the same caller at
+the same line, marked ``call_construct="constructor"``: drawn by the
+inherited-calls linker (C++, Kotlin, Swift across files) or by the analyzer
+(Swift in file, C#, Ruby, F#). Every edge leaving a type node
 (``contains``, ``extends``, ``decorated_by``) is non-traversable, so a walk
 arrives at the type and stops. What the initializer does (open a file, launch
 a program, send a request with the constructor's arguments) is unreachable
@@ -18,12 +19,13 @@ from the type to it. The gap is in the graph shape, not in one consumer's
 edge-type set, so every walk that treats ``instantiates`` as reachability
 reads its steps from here.
 
-WHY THE GRAPH IS NOT RE-POINTED. Re-pointing the emitted ``instantiates`` dst
-at the initializer (csharp's shape) would take the class hint away from
+WHY THE GRAPH IS NOT RE-POINTED. Landing the ``instantiates`` edge on the
+initializer would take the class hint away from
 ``linkers/method_call_recovery``, which keys it on ``e.dst in class_ids``, and
-minting real edges changes the seeds ``detect_entrypoints`` finds. So each walk
-reads pairs from here, in its own terms, after the graph is built, and no
-emitted edge changes:
+name no type at all where the initializer is inherited, and minting an edge
+from every type to its initializers would change the seeds
+``detect_entrypoints`` finds. So each walk reads pairs from here, in its own
+terms, after the graph is built, and no emitted edge changes:
 
 * :func:`initializer_hops` -- ``(class, initializer)`` pairs, for a walk that
   has already arrived at the class (dead code, slice);
@@ -967,10 +969,9 @@ def _constructed_types(by_id: Mapping[Any, Any], edges: list[Any]) -> set[str]:
             continue
         target = by_id.get(_edge(edge, "dst") or "")
         # An unresolved/external dst has no node behind it. An
-        # ``instantiates`` edge to a callable (an initializer: the shape some
-        # analyzers still draw, against the registry's rule that the dst is a
-        # type) names no constructed type; a walk enters the callable through
-        # the edge itself.
+        # ``instantiates`` edge to a callable (against the registry's rule
+        # that the dst is a type; no analyzer draws one) names no constructed
+        # type; a walk enters the callable through the edge itself.
         if target is not None and _is_constructed_type(target):
             constructed.add(_node(target, "id"))
     return constructed
@@ -1034,8 +1035,8 @@ def _constructions(
     ``call_construct="constructor"`` the inherited-calls pass draws where
     :func:`chosen_initializer` selects one (or an analyzer of the same
     shape), a backend's ``calls`` to the constructor it resolved, or an
-    ``instantiates`` edge to the initializer where an analyzer still draws
-    that shape. The rule reads the edge, not the language: whichever
+    ``instantiates`` edge to the initializer in a map an older version
+    wrote. The rule reads the edge, not the language: whichever
     producer drew the choice, the site reaches what it ran.
     """
     nodes = list(nodes)
