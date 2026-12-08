@@ -1,0 +1,47 @@
+Original commit body from b7113696deb3330ff9636923ff31fb4ac982adb0:
+
+## What this fixes
+
+Two defects of the developer scripts, each seen twice.
+
+**`scripts/check-package-coverage` wrote fixed files under `/tmp`.** Two checkouts running it at once wrote the same coverage data and logs: on 2026-12-07 one worktree's log listed another's source paths and reported 98.90%. pytest-cov also combines every data file it finds beside its own, so a killed run's leftovers could be merged into the next run.
+
+**`scripts/prepr` had no way back after a late stop.** On 2026-12-04 three late stops each cost a 98-minute rerun where the fix could affect 21 minutes of steps. On 2026-12-07 a two-minute check stopped a run 61 minutes in; the second pass repeated 32 minutes of tests and ran the final checks by hand, outside the pre-PR gate.
+
+## What it does
+
+- **check-package-coverage** writes each run under a directory of its own (`PKGCOV_DIR`, by default under the user's cache directory, named by checkout; prepr points it at `<log-dir>/pkgcov`). A passed run removes it, a failed one keeps it, and a start removes this checkout's directories whose run is gone. A package's full name is accepted beside the short one; an unknown name exits 2 and names the accepted ones.
+- **Order.** The checks that take two minutes and can stop the run (the I/O allowlist, now a stopping step; claims coverage) come before the typed self-map and the self-selected tests.
+- **The verdict says what did not run.** Every `DONE` names the long steps that were off and why. Exit 0 means `DONE` and nothing else.
+- **`PREPR_RERUN=<the earlier log directory>`**, for a late stop fixed in test files alone. It runs the changed test files and the test files that import them in place of the self-selected run, narrows the per-package steps to the packages touched, and ends `PARTIAL` (exit 3), naming each pass it leaned on and the commit that pass was made on. The script checks the claim and refuses when: anything but a test file changed (a source file, a data file under a package, a root `conftest.py`, `tests/conftest.py`, a `pyproject.toml`, a deleted or renamed test); a helper or conftest names a changed test module; the tree is dirty now or was during the earlier run; the switches, the quick files, `PYTHONPATH` or the installed packages differ; the earlier head is no ancestor. A step that passed while the tree was dirty, or while a commit or an edit landed, is recorded as run and not as a pass to lean on. The typed self-map, the cheap checks and the manifest always run.
+
+## What was decided against, and why
+
+The first design had the script keep a ledger of passes and reuse a step by itself when the files changed since were outside the step's declared inputs. An independent design review showed the declared inputs wrong for nearly every step (the typed self-map reads the whole tree, its baselines and the catalogue files; claims coverage reads the claims file and every `pyproject.toml`), and that declared honestly nothing would have been reused in either incident. Not built: the ledger, declared inputs, automatic reuse, a free start-at-step-N, a free one-package switch, and making two checkouts' coverage runs wait for each other.
+
+## What the two incidents would cost now
+
+| Incident | Cost then | Now |
+|---|---|---|
+| 2026-12-07: claims coverage red after a source-data fix | 61 min to the stop, then about 65 | the stop comes after about 3 minutes; the rerun is refused (not a test-file fix) and the full run is the way, every step on the final commit and inside the gate |
+| 2026-12-04: a package conftest fix after a stop in per-package coverage | 98 min per rerun | the changed tests, that package's coverage and its each-package-alone step: about 29 min by the step times recorded then |
+
+Replayed with stand-in commands in a scratch repository, not timed on real steps.
+
+## Checks
+
+Three rounds. An independent code review of the first build found one high-severity hole (a step that passed on a dirty tree was recorded as a pass of the commit, and a rerun leaned on it) and four medium ones; a re-check of those fixes found three more medium ones (a pass recorded under a commit made while the step ran; an edit made and undone during a step; the pattern for paths that do not count as dirty had no test). All fixed. 246 tests over the five test files that cover the changed scripts and texts; 54 of 54 mutations turn a test red. Over all 2,003 test files of the repository, a rerun after changing one alone would be accepted for 1,941 and refused for 62, with a median of one file to run. The full pre-PR run of this branch, made by the changed script itself, ended `DONE 03:24:48Z (not run: self-claims: switch off, PREPR_SELF_CLAIMS=1 runs it; each package alone: decided from the change, ...)`: the I/O allowlist and claims coverage ran third and fourth, before the typed self-map (pass; map built in 1,099 s); 5,278 tests in the self-selected run; one `check-package-coverage` call for the nine packages, each at 100% in isolation, through a directory of its own that was gone after the pass; 3,575 tests no package owns. Every vouched step wrote its pass record, so an ordinary run in this checkout (pending tracker files present) does not count as dirty.
+
+## Governance files
+
+Four one-phrase edits, each because the change made a sentence false: AGENTS.md (the verdict list gains `PARTIAL` and "exit 0 means DONE only"; the typed self-map runs "before the self-selected tests", not at the start), the coverage playbook (a full package name is accepted), the multi-package playbook and the hook summary in `.agent/hooks/_shared/on_transcript_change.py` (the same change of order).
+
+## Not asserted
+
+- `PREPR_RERUN` on real steps: it was exercised with stand-in commands only. The reordered full run and the per-run coverage directory have had one real run, this branch's own.
+- Python 3.10, 3.11 and 3.13, and running as root, for the new tests (3.12 here).
+- A change in a git-ignored input (`.venv`, build outputs) and an untracked file created and removed during a step are not seen by the dirty check; the header says so.
+- Which of the two workflow files is the live pull-request CI: the script's comment now says only what each file contains.
+
+Addresses WI-muman-vazin-loruk-tudof-tivok-fuvij-zinon-kolun
+Addresses WI-jufat-dakid-sipal-labop-jatof-hadib-zijif-hukak
