@@ -255,8 +255,12 @@ def _gone(pid: int) -> bool:
         os.kill(pid, 0)
     except ProcessLookupError:
         return True
-    # A killed child of this test stays as a zombie until it is reaped.
-    return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] == "Z"
+    # A killed child of this test stays as a zombie until it is reaped; one reaped between
+    # the signal above and this read is gone, not an error.
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] == "Z"
+    except (FileNotFoundError, ProcessLookupError):
+        return True
 
 
 def test_stopping_the_script_ends_the_build_and_what_it_started(tmp_path: Path) -> None:
