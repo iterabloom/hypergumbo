@@ -23,6 +23,20 @@ every archive member; non-regular tar members refused) and
 :class:`SafetyZoneViolation` if it escapes its zone root (symlinks
 included). That check is a real runtime guard, not a label.
 
+One launch wrapper is not transparent either. :func:`repo_inspect_git` is
+the one place hypergumbo starts git, and it hardens every run so the analysed
+repository's configuration can start no program (:func:`_git_launch`): it
+refuses a subcommand outside ``_GIT_SUBCOMMANDS``, passes the ``-c`` options
+of ``_GIT_CONFIG_OVERRIDES`` (fsmonitor, hooks, pager, credential helper,
+signature display and every transport off; a bare repository git only finds
+refused), drops the ``GIT_*`` variables that point git elsewhere, inject
+configuration, name a program to start or loosen the transport rules, sets
+``GIT_NO_LAZY_FETCH`` and its kin (``_GIT_ENV_SET``), resolves git outside
+the repository (``tool_path.resolve_outside``), and runs it from
+``neutral_directory()`` with stdin at ``DEVNULL`` unless the caller hands git
+``input``. Its docstring sweeps what each closes; the ``repo_inspection``
+section comment says why.
+
 Three wrappers PUBLISH rather than write in place: :func:`user_out_open_json_dump`,
 :func:`user_out_open_json_dump_gzip` and :func:`install_artifact_copy` write a
 hidden sibling and rename it over the target only once it is complete
@@ -54,8 +68,10 @@ How to use — the full wrapper inventory, by zone:
 
 - **repo_inspection** — not writes at all. This family wraps SUBPROCESS
   launches against the analysed repository so the taint pass can bin them
-  the same way, narrowing as it goes: :func:`repo_inspect_git` (git plumbing
-  for cache-key fingerprinting and repo identity), :func:`repo_inspect_scan`
+  the same way, narrowing as it goes: :func:`repo_inspect_git` (read-only git
+  plumbing: cache-key fingerprinting, repo identity, discovery's submodule,
+  committed-directory and ignored-and-untracked checks, in-repo catalogue
+  checks and ``jank`` history), :func:`repo_inspect_scan`
   (a read-only content scanner — today the ``gitleaks`` secret scan), and
   :func:`repo_inspect_probe`, the narrowest member, which reads nothing at
   all — not the repository, not the environment — and only asks an external

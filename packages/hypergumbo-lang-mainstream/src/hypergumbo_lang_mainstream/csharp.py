@@ -107,8 +107,20 @@ This analyzer uses tree-sitter to parse C# files and extract:
 - ``references`` edges for method-group references (a method named as a
   value rather than invoked), tagged ``meta.ref_construct="method_group"``
 - Using directives (imports)
-- Object instantiation (``instantiates`` edges, landing on the constructor
-  when the type declares one)
+- Object instantiation (``instantiates`` edges). ``new T(..)`` lands on a
+  constructor of ``T`` when the type declares one, else on the type: this
+  file's declarations of the name first, else the run's (a construction,
+  unlike a call, is still bound here by name). Of several constructors of
+  the name in the run, those of the type arity the construction writes are
+  kept (``new Policy<int>()`` builds ``Policy<TResult>``;
+  ``_constructor_owner_arities``), then those that take its argument count
+  (``overload_arity.best_by_arity``): one left is the constructor; several
+  are a tie the arguments' types decide, so the construction becomes an
+  unresolved stub carrying the tied constructors as ``candidates``
+  (ADR-0064 ruling 4). A type no declaration of the run names
+  (``new List<int>()``), or one written through its namespace
+  (``new System.Text.StringBuilder()``), becomes an unresolved stub of the
+  type as written, which the linkers bind.
 - ADR-0015 dataflow annotation on the emitted edges
 
 If tree-sitter with C# support is not installed, the analyzer

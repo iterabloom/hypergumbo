@@ -34,7 +34,13 @@ Shared Components
   (class -> field -> type) and ``method_return_types`` (qualified method ->
   return type), with the language's library signatures
   (``load_library_signatures``) appended after the analysed rows so a
-  declaration in the repository always wins. During Pass 2,
+  declaration in the repository always wins. The global symbol registry is
+  a ``HolderRegistry`` (from ``symbol_resolution``): it answers as a plain
+  dict but keeps every declaration of a name, so the shared lookup reports
+  a name several declarations hold as a tie instead of binding the one
+  registered last. Before each file of Pass 2 a ``NameResolver`` is told
+  which file it is in (``current_file``), so the one tied declaration in
+  the caller's own file can settle the tie. During Pass 2,
   ``file_symbols`` hands an analyzer every symbol of the current file,
   where the name-keyed ``symbol_by_name`` keeps only one per name.
   After ``post_process``, ``claim_declaration_silence`` records why a run
@@ -111,10 +117,16 @@ Shared helpers
   ``contains`` trees.
 - **Edge and symbol minting.** ``make_unresolved_edge`` builds the standard
   unresolved call edge (dst ``{lang}:{module_hint}:0-0:{name}:unresolved``),
-  or an unresolved ``instantiates`` edge when ``instantiates`` is set;
-  ``defer_bare_method_call`` decides when a bare / implicit-``this`` call
-  must not bind to another class's method on short-name evidence, and is
-  instead deferred to the ``inherited_calls`` walker; ``make_route_symbol``
+  or an unresolved ``instantiates`` edge when ``instantiates`` is set, and
+  lists the tied declarations in ``meta["candidates"]`` when given them;
+  ``refused_tie`` says when a lookup declined to choose among two or more
+  declarations of the repository, so the analyzer emits the call unresolved
+  with ``tie_candidates`` rather than dropping it (a dropped call reads as
+  no call to every consumer); ``defer_bare_method_call`` decides when a
+  bare / implicit-``this`` call must not bind to another class's method on
+  short-name evidence, and is instead deferred to the ``inherited_calls``
+  walker, and ``defer_unresolved_tie`` defers a tie among methods the same
+  way; ``make_route_symbol``
   mints route-marker Symbols with canonical id, ``origin`` and
   ``origin_run_id``.
 - **Call-site annotation.** ``emit_module_attribute_refs`` emits

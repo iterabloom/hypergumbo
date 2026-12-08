@@ -53,6 +53,10 @@ A single post-analysis pass, language-agnostic. For each caller N:
   3w. Refuse when the producer stamped ``meta.super_receiver``: the call is
      written on the caller's parent (``super.m()``), which a class the caller
      constructs is not.
+  3q. Refuse when the stub stands for call sites that differ about their
+     receiver (``ir.receiver_varies_by_site``): no one class the caller
+     constructs is the receiver of them all, and a receiver fact missing
+     from the stub is missing because the sites disagree.
   3x. Skip an unresolved edge an earlier linker already resolved (a resolved
      edge of the call family, ``calls`` or ``instantiates``, names it in
      ``derived_from``, or a linker stamped it consumed,
@@ -105,17 +109,20 @@ A single post-analysis pass, language-agnostic. For each caller N:
 In a language whose table binds arguments by label (Swift), a hinted
 class's overloads of the name are those the inherited-calls pass's own
 screen leaves (``overload_arity.screened``: reachable, the labels bind, no
-definite mismatch, no disfavoured one set aside): one is the candidate,
-several are a tie, none is no candidate. ``Req().validate(status: 200)``
-beside ``validate(_:)`` overloads is bound to neither.
+definite mismatch, no disfavoured one set aside), narrowed by the type
+arguments the call writes (``overload_arity.by_type_arguments``): one is
+the candidate, several are a tie, none is no candidate.
+``Req().validate(status: 200)`` beside ``validate(_:)`` overloads is bound
+to neither.
 
 In every other language, of a hinted class's overloads of the name, the
 candidate is the last of those that take the call's argument count with the
-least help
-(``overload_arity.best_by_arity``) and that the arguments the stub states
-leave (``overload_arity.best_by_arguments``, judged in the world
-``inherited_calls.ArgumentTypes`` gives, built at the first stub that
-states any). Several still left by a stated argument count, in a language
+least help (``overload_arity.best_by_arity``), that the type arguments the
+call writes leave (``overload_arity.by_type_arguments``), and that the
+arguments the stub states leave (``overload_arity.best_by_arguments``,
+judged in the world ``inherited_calls.ArgumentTypes`` gives, built at the
+first stub that states any). Several still left by a stated argument
+count, in a language
 whose overloads are chosen by their parameters' types
 (``argument_fit.judges``), are a tie: when the
 chosen hint's class ties, no edge is drawn and the stub keeps the tied

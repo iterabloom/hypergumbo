@@ -47,8 +47,8 @@ with the reason and counts for nothing. A row whose ``graph`` holds a
 ``survey`` path rather than an ``id`` is of an earlier kind: it compared a
 walk of an older SURVEY seeded with the change's source files only.
 
-THE RUN RECORDS are what a selector that does not exist yet will be judged
-on. The shadow log above stores only the misses of ONE selector, so a new
+THE RUN RECORDS are what any selector other than the shadow one is judged
+on. The shadow log above stores only the misses of ONE selector, so another
 selector cannot be replayed against it. A run record stores the facts
 themselves: the commit, the baseline, which files differed, which test files
 ran, and the id of every test that did not pass (:func:`append_run_record`).
@@ -64,6 +64,22 @@ writes, whether the run was complete and which files had a test that never
 reported or was deselected. The record names the tree by content and the
 environment too (:mod:`~hypergumbo_core.run_state`), both read when the run
 STARTS: what is read afterwards includes whatever the run itself rewrote.
+A record also says where the run's failures stood in the order its targets
+were handed to pytest (:func:`order_facts`), and keeps the part of the run's
+coverage that the pass cache reads, stored beside the snapshots under its own
+digest (:func:`store_kept`, :func:`load_kept`).
+
+THE BY-STATEMENT SELECTOR'S BAR is the third verdict, counted from the run
+records (:func:`evaluate_statement_bar`, printed by ``coverage-select
+statement-bar``). A record holds what the by-statement selector
+(:mod:`~hypergumbo_core.statement_select`) would have selected for the run's
+change, and which of the failed tests it would have left out. The verdict is
+``missed`` when any counted record shows a failed test left out. Otherwise it
+is ``not met`` until :data:`STATEMENT_BAR` runs (one per state of the tree)
+had a failed test at risk and the selector left tests out, and ``met`` after
+that. A record whose change touches the selector's own code
+(:data:`SELECTOR_FILES`) is not counted, and a failed test whose own file the
+change edits is set aside.
 """
 from __future__ import annotations
 

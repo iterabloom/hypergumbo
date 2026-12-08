@@ -61,6 +61,22 @@ unresolved with its candidates (ADR-0064 ruling 4). What each type means
 reaches the judge from the caller as callables, so this module imports no
 linker.
 
+BEFORE AND AROUND THE COUNT. In a language whose table binds by label or
+screens members (Swift), a call is screened before any preference
+(:func:`screened`; asked by the inherited-calls pass, the
+method-call recovery and ``swift.py``'s initializer choice): the candidates
+it :func:`reaches` by their modifiers (no ``private`` / ``fileprivate``
+member of another file; no type member from a call on a value, nor an
+instance member from a call on the type), whose labels its arguments can
+bind, for which no argument is a definite ``MISMATCH``, less a
+``@_disfavoredOverload`` one another viable overload beats
+(:func:`without_disfavoured`; an initializer's screen keeps it). Swift's
+preference for the overload needing no default and no variadic holds only
+where the facts show it takes the call (:func:`best_by_arity_shown`); else
+the others stay beside it as a tie. Overloads differing only in generic
+arity are told apart by the type arguments the call writes
+(:func:`by_type_arguments`, C#).
+
 THE SAME FACT IS AN IDENTITY INPUT (:func:`declared_arity`,
 :func:`declared_arity_stable_id`; WI-tusad). ADR-0035's producer formula hashes
 a callable's parameter count and flags beside its name and scope.

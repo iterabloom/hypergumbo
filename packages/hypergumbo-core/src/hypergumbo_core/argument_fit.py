@@ -71,7 +71,12 @@ declaration kinds that record no supertypes, and two Swift flags:
 arguments bind by label, and a member's modifiers screen the calls that
 reach it (``overload_arity.reaches``). A language with no table is judged by the
 default: ``EXACT`` when both name the same repository declaration, else
-``UNKNOWN``, so nothing is ever dropped in it.
+``UNKNOWN``, so nothing is ever dropped in it. A table's presence is itself
+a fact (:func:`judges`): its language chooses overloads by their
+parameters' types, so a choice the count and the types leave open is a tie
+the callers (``linkers.inherited_calls``, ``linkers.method_call_recovery``)
+keep unresolved; Scala's table
+judges nothing and exists for that alone.
 
 Two entries are wider than a plain reading of the language's conversion
 rules, on purpose, because a stated type does not say it came from a

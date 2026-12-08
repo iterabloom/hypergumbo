@@ -54,7 +54,8 @@ This analyzer uses tree-sitter-java to parse Java files and extract:
   (``instanceof`` included), a ternary whose two branches agree, an array's
   ``.length`` and element, a call's return type where the analyzer types the
   call, else the call's origin (the receiver's builder,
-  ``_receiver_origin``); ``null`` and a lambda as shapes. The variables come from their own map
+  ``_receiver_origin``); ``null`` and a lambda as shapes. The variables
+  come from their own map
   (``named_entries`` in ``_extract_edges``), scoped by Java's block, lambda,
   ``for``, ``catch`` and type-body scopes: ``var_types`` holds a receiver's
   type NAME, never a primitive or an array, and is scoped by method only
@@ -184,7 +185,12 @@ How It Works
    inherited-field call is emitted unresolved with a ``receiver_type_hint`` /
    ``inherited_field_receiver`` hint, a call on a receiver that names a
    project type (``Util.m()``, ``util.Util.m()``) with ``qualifier``, and a
-   ``new T()`` / ``T::new`` as an unresolved ``instantiates`` stub. The file's
+   ``new T()`` / ``T::new`` as an unresolved ``instantiates`` stub. A call on
+   a receiver none of these types (the result of a call the registry does not
+   type, a ``var`` local bound to one, a literal) carries ``receiver_origin``
+   instead, saying where the receiver came from (``_receiver_origin``,
+   ADR-0064 step 1), so the shared pass can resolve the producing call and
+   read its return type. The file's
    imports go to the linkers as one ``ImportScope`` per file
    (``AnalysisResult.import_scopes``, :func:`_java_import_scope`), and the
    Tier-2 ``inherited_calls`` linker says through it which declaration a name

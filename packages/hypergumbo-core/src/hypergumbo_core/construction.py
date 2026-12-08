@@ -44,8 +44,9 @@ a ``contains`` edge from the type, qualifies:
   as ``constructor`` symbols, which the predicate accepts, and the containment
   linker roots a ``constructor`` at its class (a Dart named constructor
   ``C.named`` too), so java and dart get pairs; neither chooses among its
-  constructors, so a construction reaches every one. Kotlin's are named ``C.constructor``, which the containment linker
-  roots at ``C``, so Kotlin gets them. Swift's are named ``T.init``, which it
+  constructors, so a construction reaches every one. Kotlin's are named
+  ``C.constructor``, which the containment linker roots at ``C``, so Kotlin
+  gets them. Swift's are named ``T.init``, which it
   roots at the type of that name: an init in the type's body at that type,
   one in an ``extension`` at the FIRST type of the name, which is another
   type's where several share it (or where a repository type shadows the

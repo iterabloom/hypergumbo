@@ -7,9 +7,24 @@ sits alongside :mod:`hypergumbo_core.scip.index` (which handles the
 Symbol side) and reads the same parsed index — the two functions are
 deliberately split so callers can run either independently.
 
+It also holds :func:`absorb_heritage_references`, a pass over the combined
+output of :func:`scip_index_to_edges` and :mod:`.calls` that the
+scip-typescript and scip-python translations run (scip-java's does not).
+SCIP reports a supertype named in a type's heritage twice, as a
+Relationship and as a reference Occurrence. The pass reads each
+Document's occurrences to find the references after the type's name and
+before its first member's Definition, drops such a ``references`` edge
+when the type has an ``implements`` / ``extends`` relationship edge to the
+same target, and moves that relationship edge from line 0 to the line of
+the type's name, its id re-minted. Given the source text, the keyword
+before the token names the relationship, and a heritage token naming a
+type with no relationship to absorb it becomes that keyword's edge
+itself. The scope bullets below are about :func:`scip_index_to_edges`.
+
 Scope pinned in Slice C:
 
-* Only ``SymbolInformation.relationships`` is consumed. Occurrence-level
+* :func:`scip_index_to_edges` consumes only
+  ``SymbolInformation.relationships``. Occurrence-level
   refs (non-``Definition`` ``Occurrence`` entries, which conceptually
   represent call / read / write sites) are **not** turned into edges by
   this shim. Converting a ref occurrence to a call-graph edge requires

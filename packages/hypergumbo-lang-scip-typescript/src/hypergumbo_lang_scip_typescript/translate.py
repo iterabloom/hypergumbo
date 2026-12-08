@@ -2,7 +2,7 @@
 """SCIP → hypergumbo IR for scip-typescript output.
 
 The shared importer (``hypergumbo_core.scip``) does the translation. This
-module prepares the index for it and tidies what comes out, for six things
+module prepares the index for it and tidies what comes out, for seven things
 scip-typescript 0.4.0 does that the other SCIP producers do not.
 
 1. **One file, several documents** (:func:`keep_first_document_per_path`).
@@ -63,6 +63,18 @@ scip-typescript 0.4.0 does that the other SCIP producers do not.
    (The resolver reads a record's position only where one document defines
    a symbol string more than once; such a record, moved, is not found and
    its edges are dropped as ambiguous, never bound to another record.)
+
+7. **Heritage the kinds cannot name.** TypeScript lets a class
+   ``implements`` a class, so the descriptor's kinds cannot say whether a
+   heritage name is extended or implemented, and the indexer writes no
+   Relationship for ``interface IDerived extends IBase``. The shared
+   :func:`hypergumbo_core.scip.edges.absorb_heritage_references` is given
+   the source text (the lines :class:`ByteColumns` reads), so the keyword
+   before a heritage token names the edge, and a heritage token with no
+   Relationship becomes that keyword's edge on the declaration's name line.
+   A type argument or a constraint in the header stays a reference. Without
+   the repository root the text is absent, and such a token stays a
+   reference.
 
 Only edges between two in-repository records are kept: a reference to a
 library or dependency declaration names no node here.

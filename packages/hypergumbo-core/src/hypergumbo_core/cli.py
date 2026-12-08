@@ -14,6 +14,9 @@ The CLI uses argparse with subcommands for different operations:
 - **Graph queries**: ``slice`` (subgraph from an entry point), ``search``,
   ``routes``, ``explain``, ``symbols``, ``compact``, ``io-boundaries``,
   ``verify-claims``, ``repeat-finder``, ``dead-code-maybe``, ``test-coverage``.
+- **History**: ``jank`` (churn over the first-parent commit history, joined
+  to a survey's complexity, readability band, callers and untested functions
+  when one is given or cached, ADR-0065).
 - **Introspection**: ``catalog`` (analysis passes), ``catalog-inventory``,
   ``config``, ``cache-status`` / ``cache-clear``.
 - **Setup**: ``build-grammars`` (Lean/Wolfram/Circom), ``install-gitleaks`` /
@@ -178,7 +181,13 @@ files. A second walk also steps from the caller of each unresolved call onto
 the callables its facts admit (``unresolved_call_hops``); a candidate that
 walk reaches is listed apart, not reported. An unreached callable is a candidate only if the run holds a call
 edge onto some callable of its language and kind (``call_evidence_groups``);
-the others are withheld and listed apart, with their groups.
+the others are withheld and listed apart, with their groups. What only
+withheld code reaches (from a cross-language demotion, an override of a
+reached method or a group with no call evidence) is withheld with it, in
+``withheld_reached_from_withheld``, with the rules it hangs from. The
+candidates are listed most confident first (``dead_code_structure``: roots
+before what hangs off them, fewest name mentions first), each carrying its
+``hangs_off`` roots and ``name_mentions``.
 
 Why This Design
 ---------------
@@ -200,8 +209,11 @@ Why This Design
   fields (keeping ``discovery_language``, which entrypoint ranking reads
   through ``host_language``, and dropping the rest, ``supply_chain_tier``
   and ``modifiers`` among them), and only its
-  edges go through ``Edge.from_dict``. ``sketch`` is the exception to the
-  reload: the CLI reads a survey only with ``--input``; otherwise
+  edges go through ``Edge.from_dict``. ``jank`` never runs a survey on a
+  miss: it joins the one ``--input`` names or the cached one
+  (``_discover_input_file``), and without either it reports churn alone.
+  ``sketch`` is the exception to the reload: the CLI reads a survey only
+  with ``--input``; otherwise
   ``sketch.py`` finds the cached survey itself and runs a survey only on a
   cache miss. The ``--minimal`` flag (``_add_minimal_argument``) on the
   ``_get_or_run_analysis`` commands skips that auto-survey's side outputs

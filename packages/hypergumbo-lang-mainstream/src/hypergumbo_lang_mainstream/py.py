@@ -141,8 +141,13 @@ Detected Patterns
   (``_call_stub``) with the facts of its site: ``qualifier`` for
   ``mod.f()`` / ``name.m()`` / ``root.a.m()`` on an import,
   ``enclosing_class`` (+ ``super_receiver`` for ``super().m()``),
-  ``receiver_type_hint``, ``inherited_field_receiver``; a bare call carries
-  none (ADR-0064)
+  ``receiver_type_hint``, ``inherited_field_receiver``, and, for a method
+  called on an untyped receiver, what the code says its value is
+  (``_receiver_value_facts``): ``receiver_builtin_value`` when every value
+  it can hold is a builtin value (a literal, ``[]``, ``dict()``), or
+  ``receiver_produced_by`` naming the one callee whose result it holds
+  (``F.col(c).max()`` -> ``col``), facts the method-call-recovery linker
+  may refuse a guess on; a bare call carries none (ADR-0064)
 - External receiver typing: a receiver built by a catalogued or imported
   constructor (``f = open(p)``, ``s = socket.socket()``, ``Path(raw)``), an
   annotated parameter, or an allowlisted derivation of one (``d / "f"``) makes
