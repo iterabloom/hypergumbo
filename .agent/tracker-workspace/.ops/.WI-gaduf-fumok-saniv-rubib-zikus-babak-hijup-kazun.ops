@@ -19,3 +19,10 @@
     pr_ref:  # 4371
     description: "FOUND 2026-10-25 (premise check of META-sigap), fixture only.\n\n`class Local; def initialize; end; end` and, in the SAME file, `Local.new` -> the call resolves to ruby:Local:0-0:initialize:external_symbol (unresolved) although Local and its initialize are defined in that file. Ruby construction calls go through `.new`, which the analyzer emits as a plain calls edge to an external placeholder instead of an instantiates edge to the in-repo class (or a calls edge to its initialize).\n\nExpected: an in-repo `Local.new` binds to the in-repo Local (instantiates, matching java/cs/php/ts in-repo `new Local()`), and its initialize is reachable. Distinct from WI-jubag (EXTERNAL constructors) and INV-dosoz (nested-namespace registration). Not measured on a corpus."  # 4371
     fields: {}  # 4371
+- op: discuss  # c516
+  at: '2026-12-08T21:12:50Z'  # c516
+  by: agent  # c516
+  actor: jgstern_agent  # c516
+  clock: 2  # c516
+  nonce: c516  # c516
+  message: "Concept audit 2026-12-08 (dev c5df3da67, fixture re-run by the orchestrator): the literal repro no longer reproduces: `class Own; def initialize; ... end; end` + `Own.new` is `instantiates -> Own#initialize`, resolved. The mechanism persists in two shapes: a class with no `initialize` anywhere (`Plain.new` -> unresolved `calls -> ruby:Plain:0-0:initialize` placeholder), and a class whose `initialize` is inherited (`Child.new` with `class Child < Base` -> `calls -> Base#initialize`, resolved, no edge names Child). In both the label is `calls`, so INV-kahig's statement (one label for object creation) does not hold for them. The label depends on whether `initialize` is the class's own. Write-up: docs/audits/0033-instantiates.md."  # c516

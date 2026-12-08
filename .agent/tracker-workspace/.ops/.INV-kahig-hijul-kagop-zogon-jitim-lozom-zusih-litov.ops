@@ -58,3 +58,10 @@
   clock: 6  # 347f
   nonce: 347f  # 347f
   message: "Follow-up filed as INV-rolok: python instantiates edges point at the class (8,919 of 11,260 in hypergumbo own graph), class nodes have no traversable out-edges, so construction confers no reachability there. That item carries the full measurement and three unjudged options (re-point dst / linker-minted class-to-init edge / rule it ruby+csharp-only). It also records the honest sizing: the immediate dead-code win is ZERO because 0 of 2,152 dead candidates are __init__, so the cost is a latent recall hole rather than present false positives -- size it on the prospector corpus before picking an option."  # 347f
+- op: discuss  # a9e0
+  at: '2026-12-08T21:12:59Z'  # a9e0
+  by: agent  # a9e0
+  actor: jgstern_agent  # a9e0
+  clock: 7  # a9e0
+  nonce: a9e0  # a9e0
+  message: "Concept audit 2026-12-08 (`instantiates`, dev c5df3da67; write-up docs/audits/0033-instantiates.md). This item's filed repro (ruby + python, one `instantiates` query returns both) still passes. Its STATEMENT (\"one source-language construct (object creation) must produce one relationship label\") does not hold at the pinned tree for these shapes, each run as a fixture: Ruby `.new` of a class whose `initialize` is inherited (`calls -> Base#initialize`) or absent (unresolved `calls`); Scala case-class `Bar(2)` (`calls -> class`); Kotlin and Swift library types (`calls`, WI-jubag); Python lowercase library classes (`calls`); JS/TS with scip-typescript (on by default): `calls -> X.constructor` beside `instantiates -> X` at one site, the option (C) shape this item's ruling rejected (nest, default backends: 210 such sites). Also: C++, Kotlin and Swift draw two `instantiates` per construction (type + chosen initializer; 21-80% of sites on the audit's trees), a shape the 2026-08-20 ruling did not consider. NOT reopened: the filed repro passes, so reopening or re-scoping is the owner's; the audit puts the construction-edge question to the owner."  # a9e0
