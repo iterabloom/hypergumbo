@@ -2,10 +2,10 @@
   "schema": 1,
   "workflow": "full-suite",
   "leg": null,
-  "commit": "86b8385dcef3684558d82de2850e73920431bd20",
-  "pipeline": 7509,
-  "url": "https://ci.revolving-tactile.com.de/repos/1/pipeline/7509",
-  "finished_at": "2026-12-08T01:46:00Z",
+  "commit": "29fa32b2cd54e9c0db328eb83b1f4e4b466844a7",
+  "pipeline": 7531,
+  "url": "https://ci.revolving-tactile.com.de/repos/1/pipeline/7531",
+  "finished_at": "2026-12-08T09:51:10Z",
   "status": "passed",
   "steps": [
     {
@@ -43,7 +43,7 @@
   ],
   "coverage": {
     "percent": 100.0,
-    "statements": 123055,
+    "statements": 123260,
     "missing": 0,
     "uncovered": {},
     "uncovered_truncated": false
