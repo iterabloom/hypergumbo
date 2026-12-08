@@ -9,6 +9,8 @@ This analyzer uses tree-sitter to parse Dart files and extract:
 - Enum declarations
 - Mixin declarations
 - Extension declarations
+- Typedefs (``typedef F = ...`` and ``typedef int F(int x)``; kind
+  ``type_alias``)
 - Field declarations (class/mixin/extension/enum-body values; WI-jusus)
 - Top-level variable declarations (module constants/state; WI-jusus)
 - Import and export statements
@@ -22,7 +24,8 @@ gracefully degrades and returns an empty result.
 How It Works
 ------------
 Uses TreeSitterAnalyzer base class for two-pass orchestration:
-1. Pass 1: Extract classes, functions, methods, constructors, getters, setters, enums, mixins, extensions, fields, top-level variables;
+1. Pass 1: Extract classes, functions, methods, constructors, getters,
+   setters, enums, mixins, extensions, typedefs, fields, top-level variables;
    record each type's heritage clauses, and each file's directives,
    top-level declarations and import table
 2. Pass 2: Detect calls, imports and instantiations, every call shape read by
@@ -45,7 +48,9 @@ Identity (WI-tusad): functions and methods hash their normalized signature
 (``make_typed_stable_id``). Constructors, getters, setters, mixins and
 extensions record no signature; they take the same formula with an empty one,
 over the owner-qualified name (``Mod.Mod.named``). Before, they computed none
-and rode the backstop floor key (kind, file, name). A function declared by a
+and rode the backstop floor key (kind, file, name). A typedef records no
+signature either and hashes its name alone, as Dart has no overloading
+(``_UNSIGNED_PRODUCER_KINDS``). A function declared by a
 bare ``function_signature`` (top level, or local to another function's body)
 hashes its full scope chain (``_dart_scope``; INV-fabih), so a local function
 in two functions no longer ties; the top-level ones keep their values. A
@@ -79,8 +84,8 @@ exceptions. Where that strip would cut at a dot inside a function or record
 type (``int Function(p.A)`` -> ``A)``), the type is written as is. Where it
 would take a modifier with the prefix (``required p.Foo`` -> ``Foo``), the
 modifiers are set aside, the type's prefix is stripped, and the modifiers are
-written back in front of it (``required Foo``). Until scheme v16 the text was the displayed signature put through
-the shared rule, which drops each comma-separated piece's last word: in a
+written back in front of it (``required Foo``). Until scheme v16 the text
+was the displayed signature put through the shared rule, which drops each comma-separated piece's last word: in a
 ``[int c, String? d]`` group it kept ``c`` and lost the ``]`` (``[`` is a
 bracket to the split, so the group was one piece), a named group lost its
 ``}``, function-type parameter names and an untyped parameter's name were

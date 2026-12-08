@@ -27,7 +27,13 @@ This analyzer uses tree-sitter to parse C++ files and extract:
   ``type_hierarchy``; a member DEFINED inline also carries its own as
   ``modifiers``
 - Enum declarations
-- Function definitions (standalone and class methods)
+- Function definitions (standalone and class methods). A definition is
+  public API (``is_exported``) when it is inside ``extern "C"``, or when it
+  is a ``function`` (not a member), not ``static``, not in an unnamed
+  namespace, and the file or a header it reaches declares its name with an
+  export macro (``_mark_exported_functions`` over
+  ``include_closure.exported_functions``); a definition with neither fact
+  leaves ``is_exported`` unset (unobserved)
 - A member the language runs by itself on values of its class carries
   ``meta["runs_with_type"]``, read from the grammar's name leaf
   (``_cpp_language_run_leaf``): a destructor (``destructor_name``, ``~C``)

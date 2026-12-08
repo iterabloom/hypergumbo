@@ -139,15 +139,25 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
      only to type a receiver or a call's result, and to list as
      ``candidates`` a tie between a case class's synthesised ``apply`` and
      one its companion declares (``companion_tie``). Such a stub stays
-     unresolved for the shared pass. The name step is off (``library_names_screened`` false): no screen of the
-     standard library's member names is kept.
+     unresolved for the shared pass. The name step is off
+     (``library_names_screened`` false): no screen of the standard
+     library's member names is kept.
    - A reported method call's ``ExternalRef`` module slot carries the
      receiver's type when the file qualifies it (an import, or an inline
      ``java.io.File``), else the owner of a static call: the file's import
      (``Files.readAllBytes``), java.lang's closed list (``System.getenv``),
      ``scala._``'s implicit ``Console`` / ``Predef`` unless a project type or
      an import binds the name, or a fully-qualified inline path under
-     ``scala`` / ``java`` / ``javax``.
+     ``scala`` / ``java`` / ``javax``. An import inside a block, a class or
+     an object body, of a name the file does not also import at top level,
+     is in force from the end of the import to the end of that body
+     (``_block_scoped_imports``). The edge pass reads, at each node, the
+     imports in force there (``_imports_in_force``), so this slot, the
+     ``System`` / ``Console`` rules below and ``_is_project_type`` see a
+     block's import only inside it. The table handed to the shared pass has
+     one scope per file and records a block's import for the whole file
+     (``_scala_import_scope``), leaving out a name two imports bind to
+     different declarations.
    - A call in no function is anchored on the class/object/trait/enum whose
      body holds it (``_TYPE_BODY_NODES``), else on the file (INV-bamij).
      That type is then the enclosing class of its bare calls, so a ``val``

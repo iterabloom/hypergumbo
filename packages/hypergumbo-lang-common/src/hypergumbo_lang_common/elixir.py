@@ -53,7 +53,14 @@ This analyzer uses tree-sitter to parse Elixir files and extract:
   ``Mix.Tasks.Phx.Gen.Context.build/2``. The last two are load-bearing
   because a qualified call is resolved by EXACT name only, never by bare
   name (WI-kafor), so an alias that is not read is a call that is not
-  resolved.
+  resolved. An ``alias`` written inside a ``def`` / ``defp`` /
+  ``defmacro`` / ``defmacrop`` body holds from where it is written to the
+  end of that function only (``_function_scoped_aliases``, read through
+  ``_aliases_in_force`` when a call's qualifier is expanded), because
+  Elixir scopes ``alias`` lexically: two functions that each write
+  ``alias ..., as: Enc`` each bind their own ``Enc``, and a function that
+  writes none does not expand ``Enc`` at all. A name that a directive
+  outside every function also binds keeps that file-wide meaning.
 - A BARE call to a stdlib-named function takes the module its own file's
   ``import`` directives establish, and NOTHING ELSE (WI-jozap). Three ordered
   rules: an ``import M, only: [f: n]`` list that names the function wins; a

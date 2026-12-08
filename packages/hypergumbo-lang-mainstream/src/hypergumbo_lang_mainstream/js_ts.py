@@ -212,11 +212,17 @@ it sits in, or by a file's table of short names: those are guesses.
   A computed key spelled by a literal (``ws['send'](x)``) runs the same
   cascade; any other key (``obj[k](x)``) emits that placeholder named
   ``<computed>`` (WI-vipos).
-- **``new``** (``instantiates``; the shared pass reads no ``instantiates``
-  stub, so the analyzer binds these): a class the call site sees in scope
-  (``lexical_scope``), else the class the table's binding names in its file,
-  a barrel file followed to the declaring one (``import``), else the
-  run-wide class table by name.
+- **``new``** (``instantiates``; the shared pass binds no ``instantiates``
+  stub of a table whose modules are files, so the analyzer binds these): a
+  class the call site sees in scope (``lexical_scope``), else the class the
+  table's binding names in its file, a barrel file followed to the declaring
+  one (``import``), else the run-wide class table by name. A construction no
+  class of the run matches (a library's ``new Pool()``, a global
+  ``new Map()``) is still emitted as an unresolved ``instantiates`` stub
+  with ``call_construct="constructor"``, under the module its import names,
+  written with the name the module exports (``import { Pool as P }``;
+  ``new P()`` gives ``Pool``), or under the ``external`` placeholder when no
+  import names one.
 - **Enclosing function**: ``_get_enclosing_function`` finds the caller by
   ``symbol_by_position`` (path, line, column), so duplicate names across
   files do not collide. The function-declaration and method branches
@@ -230,7 +236,10 @@ it sits in, or by a file's table of short names: those are guesses.
   ``EventSource.addEventListener`` edges from the literal event argument:
   the crossing kind for an event that carries outside data, ``in_memory``
   for one that does not, ``unresolved`` for a non-literal event (rules in
-  ``_LISTENER_EVENTS``).
+  ``_LISTENER_EVENTS``). ``_stamp_callee_token`` writes ``callee_token``
+  (the line and byte column of the callee's name token) on each ``calls``
+  edge whose callee that token names: the key at which the site-resolution
+  linker joins a semantic backend's index (scip-typescript) to the stub.
 
 Rich Metadata (ADR-3aaa)
 ------------------------
