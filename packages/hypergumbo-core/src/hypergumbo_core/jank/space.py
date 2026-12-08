@@ -29,8 +29,9 @@ split, a merge, a partial move) is recorded and joins nothing: no history is
 attributed silently to one side. A package name reused after its move starts
 a row of its own (:meth:`Rows.row` reads the move's commit index).
 
-Both shares are first settings, chosen on fixture repositories with a known
-move, split and merge; ADR-0065 leaves them to be tuned on real histories.
+Both shares are untuned: they are set so that fixture repositories with a
+known move, split and merge come out right, and ADR-0065 leaves them to be
+tuned on real histories.
 """
 from __future__ import annotations
 

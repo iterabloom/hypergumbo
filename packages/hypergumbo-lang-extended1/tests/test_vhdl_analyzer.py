@@ -110,14 +110,12 @@ end architecture behavioral;
 def test_architecture_with_entity_package_name_collision_prefers_entity(tmp_path):
     """``architecture X of Y`` must bind Y to an entity, not a same-named package.
 
-    WI-morud (sibling to BUG-04 / WI-milak in rust.py): VHDL indexes
-    entities, architectures, packages, and components together by
-    lowercased name. ``architecture X of Y`` requires Y to be an entity,
-    but the dict was kind-blind and last-write-wins, so a project with
-    both ``package Foo`` and ``entity Foo`` would mis-resolve the
-    architecture's implements edge to whichever was inserted last —
-    common in IP-block libraries where the package-of-types and the
-    entity-using-those-types share a name.
+    VHDL indexes entities, architectures, packages, and components
+    together by lowercased name, and ``architecture X of Y`` requires Y to
+    be an entity. A kind-blind, last-write-wins lookup would resolve the
+    implements edge to whichever same-named symbol was inserted last — and
+    IP-block libraries routinely give the package-of-types and the
+    entity-using-those-types one name (history: WI-morud).
     """
     pkg_file = tmp_path / "foo_pkg.vhd"
     pkg_file.write_text("""
@@ -341,7 +339,8 @@ def _sym(result: AnalysisResult, kind: str, name: str, path: str | None = None):
 
 
 def test_entity_instantiation_is_an_instantiates_edge(tmp_path):
-    """The item's repro: ``u1 : entity work.child`` in top's architecture."""
+    """``u1 : entity work.child`` in top's architecture is a resolved edge
+    from that architecture to child's entity."""
     result = _write(tmp_path, {"a.vhd": _CHILD + (
         "entity top is end entity;\narchitecture rtl of top is\nbegin\n"
         "  u1 : entity work.child;\nend architecture;\n")})
@@ -519,9 +518,9 @@ def _top(body: str, *, uses: str = "use work.p.all;\n", decls: str = "") -> str:
 
 
 def test_subprogram_bodies_are_symbols(tmp_path):
-    """The item's repro (``function f`` in top's architecture), a package
-    body's subprograms, nested ones; a specification without a body and an
-    operator are no symbol."""
+    """A subprogram body in an architecture (``function f`` in top's), a
+    package body's subprograms and nested ones are symbols; a specification
+    without a body and an operator are not."""
     result = _write(tmp_path, {"p.vhd": _P + (
         "package body q is\n  function \"+\"(a, b : t) return t is begin return a; end function;\n"
         "  procedure outer is\n    function inner return integer is begin return 0; end;\n"

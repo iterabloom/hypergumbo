@@ -10,9 +10,9 @@ family (``axis_meta_keys.call_family_edge_types``: ``calls`` and
 ``instantiates``) plus the walk-only anchor edges. A test that constructs a
 class (``Svc()`` in Kotlin, ``new Svc()`` in Java) reaches the class, and
 from it the code anchored on the class (default values, property
-initializers, ``init`` blocks), as a test that called it did. The review's
-k10: tested 4 of 5 under ``calls``-only became 0 once the construction was
-``instantiates``.
+initializers, ``init`` blocks), as a test that called it did. A walk over
+``calls`` alone loses all of that: code a test reaches only by constructing
+its class reads as untested.
 """
 from __future__ import annotations
 
@@ -62,8 +62,8 @@ def _symbol(node: dict[str, Any]) -> Symbol:
 
 
 def test_the_sketch_line_and_test_coverage_read_one_definition() -> None:
-    """INV-gifoh: the sketch's figure and test-coverage's agree on one
-    input, the construction included."""
+    """The sketch's figure and test-coverage's agree on one input, the
+    construction included (INV-gifoh)."""
     edges = [_edge(TEST, SVC, "instantiates"), _edge(SVC, HELPER, "calls")]
     typed = [
         Edge.create(src=e["src"], dst=e["dst"], edge_type=e["type"], line=1,

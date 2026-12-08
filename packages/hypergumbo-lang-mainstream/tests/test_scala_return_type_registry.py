@@ -307,8 +307,8 @@ class TestDeliberatelyNotInferred:
     def test_an_untyped_val_is_not_typed_by_another_function(self, edges: list) -> None:
         """``leaky`` in ``leakTarget`` is an inferred val whose type cannot be
         said. ``leakSource`` annotates a ``leaky`` of its own, and that types
-        ``leakSource``'s call only (INV-zabud). Before, the file-wide map
-        answered for both."""
+        ``leakSource``'s call only: a file-wide map would answer for both
+        (history: INV-zabud)."""
         control = _edge(edges, "leaky.flush()", "flush")
         assert _hint(control) == "FileWriter"
         e = _edge(edges, 'leaky.write("leakTarget")', "write")
@@ -485,8 +485,8 @@ class TestSameNamedTypesInTwoPackages:
         self, tmp_path_factory: pytest.TempPathFactory,
     ) -> None:
         """The stub carries the qualified type, and the linker binds each call
-        into its own package (ADR-0064). Before, the analyzer's resolver kept
-        ONE ``Env.version`` and only one of the two calls could bind."""
+        into its own package (ADR-0064). A resolver that keeps ONE
+        ``Env.version`` per simple name could bind only one of the two calls."""
         from _scala_linked import analyze_and_link
 
         root = tmp_path_factory.mktemp("gokop_env")
@@ -1230,10 +1230,10 @@ def _gap_edge(
 
 class TestCompanionApply:
     """``Name(..)`` where a case class ``Name`` has a companion ``object Name``.
-    The run's one-per-name table holds whichever was written last, so with the
-    object below the class the call was typed by neither. The type is what the
-    companion's ``apply`` the call can be returns (by argument count), else the
-    case class its synthesised ``apply`` constructs."""
+    The run's one-per-name table holds whichever was written last, so read
+    alone, with the object below the class, it types the call by neither. The
+    type is what the companion's ``apply`` the call can be returns (by
+    argument count), else the case class its synthesised ``apply`` constructs."""
 
     @pytest.mark.parametrize("needle,callee,hint", [
         ("Uri().withQ(1)", "withQ", "Uri"),               # companion, no apply: the case class

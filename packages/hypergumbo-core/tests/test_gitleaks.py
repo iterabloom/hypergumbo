@@ -443,12 +443,13 @@ class TestScanContentRealBinary:
     Line coverage of ``_scan`` is carried by the mocked
     ``TestScanContent`` suite. This class additionally runs the ACTUAL
     gitleaks binary to catch external-CLI *contract* drift that mocked
-    ``subprocess.run`` tests structurally cannot — specifically the
-    gitleaks 8.30+ regression where ``detect --pipe`` silently ignores
-    stdin and scans the current working directory instead, turning
-    the scan into a no-op that always returns ``[]`` (INV-pirad).
+    ``subprocess.run`` tests structurally cannot — for example, from
+    gitleaks 8.30 ``detect --pipe`` silently ignores stdin and scans the
+    current working directory instead, so a scan invoked that way is a
+    no-op that always returns ``[]``. The scan therefore uses the
+    ``stdin`` subcommand (history: INV-pirad).
 
-    A mocked-args assertion would pass even against the broken invocation;
+    A mocked-args assertion would pass even against a ``detect --pipe`` invocation;
     only feeding a known secret through the real binary proves the scan
     actually reads stdin and discriminates. Gated on availability because
     gitleaks is an opt-in extra (``add-extras``) that base CI does not
@@ -1451,10 +1452,11 @@ class TestVerboseOutput:
 
 class TestTheScanNeverRunsTheRepositorysGitleaks:
     """The scanner is resolved like an availability probe: over the ``PATH``
-    entries that are absolute and outside the analysed repository. A shell
-    that put ``$PWD/bin`` on ``PATH`` and a repository shipping
-    ``bin/gitleaks`` had that program run by ``hypergumbo sketch .``, with the
-    sketch on its stdin. The control arm resolves the way the scan did."""
+    entries that are absolute and outside the analysed repository. A plain
+    ``PATH`` lookup, given a shell with ``$PWD/bin`` on ``PATH`` and a
+    repository shipping ``bin/gitleaks``, would have ``hypergumbo sketch .``
+    run that program with the sketch on its stdin. The control arm
+    (``test_the_trap_is_real``) resolves with that plain lookup."""
 
     def _arm(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
         repo, marker = tmp_path / "repo", tmp_path / "marker"

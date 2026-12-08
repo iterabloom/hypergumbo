@@ -204,8 +204,9 @@ def shell_text(data: bytes) -> bytes:
 #: ``command_name`` holding one is tree-sitter-bash's recovery of a compound
 #: command it did not parse: ``for arg do ... done`` (the POSIX loop over
 #: ``"$@"`` with no ``in`` list, in every Gradle wrapper) and a ``while``
-#: whose condition spans lines gave spring-petclinic's ``mvnw``/``gradlew``
-#: ``do``, ``done`` and ``while`` as launched programs.
+#: whose condition spans lines. Without this set, Maven and Gradle wrapper
+#: scripts (``mvnw``, ``gradlew``) report ``do``, ``done`` and ``while`` as
+#: launched programs.
 SHELL_RESERVED_WORDS: frozenset[str] = frozenset({
     "if", "then", "else", "elif", "fi", "do", "done", "case", "esac",
     "while", "until", "for", "in", "select", "function", "!", "{", "}",
@@ -1542,9 +1543,10 @@ class BashAnalyzer(TreeSitterAnalyzer):
     #: `/dev/null` is separated from the STANDARD STREAMS because they are not
     #: the same fact. A write to `/dev/stderr` really does leave the process
     #: and really can publish a secret — it is a `logging` crossing, not a
-    #: filesystem one — so it is MARKED here and deliberately not reclassified;
-    #: doing that needs the `logging`-vs-`fs_write` decision that is still
-    #: open for the haskell hPutStrLn rows (INV-vaduk shape 4).
+    #: filesystem one — so it is MARKED here and deliberately not reclassified:
+    #: which boundary a marked target crosses is the boundary layer's call
+    #: (`io_boundary`'s target-kind maps and the bash catalogue), not this
+    #: analyzer's (INV-vaduk shape 4).
     _NULL_DEVICE_TARGETS: ClassVar[frozenset[str]] = frozenset({
         "/dev/null",
     })
@@ -1582,12 +1584,15 @@ class BashAnalyzer(TreeSitterAnalyzer):
     ) -> Optional[Edge]:
         """One synthesized edge for a `file_redirect`, or None.
 
-        Returns None only for operators this catalog does not model (here-doc
-        bodies, fd duplication such as `2>&1`, and the process-substitution
-        forms) — NOT for an unresolvable target. A redirect whose target is a
-        variable (`> "$OUT"`) still emits, marked unresolved: the write
-        happened, and staying silent about it would fail open. An honest
-        "wrote somewhere I cannot name" is strictly better than nothing.
+        Returns None for an operator outside :attr:`_REDIRECT_OPS` (fd
+        duplication such as `2>&1`, and bash's `&>` / `&>>` / `>&`) and when
+        there is no enclosing symbol — NOT for an unresolvable target. A
+        redirect whose target is a variable (`> "$OUT"`) or a process
+        substitution (`> >(tee log)`) still emits, marked unresolved: the
+        write happened, and staying silent about it would fail open. An honest
+        "wrote somewhere I cannot name" is strictly better than nothing. A
+        here-doc is a `heredoc_redirect`, not a `file_redirect`, and never
+        reaches this method.
         """
         op_node = next(
             (c for c in node.children if c.type in self._REDIRECT_OPS), None,

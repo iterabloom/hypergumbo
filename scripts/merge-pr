@@ -359,8 +359,8 @@ except Exception:
 			exit 1
 		else
 			# Default-deny, as for the poll's verdicts (ci_verdict_permits_merge):
-			# only a status that says CI passed permits a merge. An unknown state
-			# used to "proceed with caution", which was a merge with no verdict.
+			# only a status that says CI passed permits a merge. Merging on an
+			# unknown state would be a merge with no verdict.
 			echo "❌ CI state is '${ci_state}', not a pass — refusing to merge"
 			echo "   Use --wait-for-ci to poll until CI completes"
 			exit 1

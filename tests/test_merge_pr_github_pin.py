@@ -3,9 +3,8 @@
 
 ``merge-pr`` reads a pull request's head once and then polls or reads that
 commit's CI status. The forge can be behind a push by seconds, and a push can
-land while CI is polled: without a pin, the merge request named no commit, so a
-head that no CI run had checked could be merged on another commit's green. The
-lib records the commit a poll passed on (``CI_PASSED_SHA``) and the merge
+land while CI is polled: a merge request that names no commit lets a head that
+no CI run checked be merged on another commit's green. The lib records the commit a poll passed on (``CI_PASSED_SHA``) and the merge
 request carries it as ``sha``; GitHub then refuses a head that moved (409).
 
 These cases drive the real ``scripts/merge-pr`` and the real lib against the
@@ -96,7 +95,8 @@ class TestMergePrPinsTheCommitItChecked:
         assert sent[0] == {"merge_method": "rebase", "sha": SHA}
 
     def test_a_status_that_cannot_be_read_asks_for_no_merge(self, tmp_path) -> None:
-        """It used to "proceed with caution": a merge with no CI verdict and no pin."""
+        """An unreadable status is no verdict; merging on it would merge with no CI verdict
+        and no pin."""
         r, logs = _run_merge_pr(tmp_path, [
             _MERGE_OK, {"match": f"/commits/{SHA}/status", "code": 500, "body": "{}"}, _PULL_OPEN])
         assert r.returncode == 1, r.stdout + r.stderr
@@ -110,7 +110,7 @@ class TestMergePrPinsTheCommitItChecked:
         assert not _merge_requests(logs["curl"])
 
     def test_a_pending_status_asks_for_no_merge(self, tmp_path) -> None:
-        """Control: the refusal that was already there."""
+        """Control: a pending status is refused."""
         r, logs = _run_merge_pr(tmp_path, [
             _status("pending"),
             {"match": f"GET {PULL}", "code": 200, "body": _pull()},
