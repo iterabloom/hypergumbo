@@ -2,11 +2,11 @@
   "schema": 1,
   "workflow": "nightly",
   "leg": "3.13",
-  "commit": "fdae008e9737ebbb61ed67de53836915ce97a62a",
-  "pipeline": 7485,
-  "url": "https://ci.revolving-tactile.com.de/repos/1/pipeline/7485",
-  "finished_at": "2026-12-07T06:14:17Z",
-  "status": "passed",
+  "commit": "87562f0d313710d0d2c78f38289f15a89942a949",
+  "pipeline": 7521,
+  "url": "https://ci.revolving-tactile.com.de/repos/1/pipeline/7521",
+  "finished_at": "2026-12-08T06:14:49Z",
+  "status": "failed",
   "steps": [
     {
       "name": "build-grammars",
@@ -14,7 +14,7 @@
     },
     {
       "name": "test-matrix",
-      "result": "passed"
+      "result": "not_passed"
     },
     {
       "name": "integration",
@@ -23,7 +23,7 @@
   ],
   "coverage": {
     "percent": 100.0,
-    "statements": 122518,
+    "statements": 123260,
     "missing": 0,
     "uncovered": {},
     "uncovered_truncated": false
