@@ -16,9 +16,10 @@ The vocabulary and the ordering live in core, shared with the CLI, so the
 two cannot disagree about what ``--backend tree-sitter`` means.
 
 "The binary is there" is :func:`hypergumbo_core.scip_typescript_install
-.is_scip_typescript_available` — ``which`` plus a ``--version`` smoke test,
-for a binary (and ``node``) outside ``repo_root``, run from a scratch
-directory.
+.is_scip_typescript_available` — the binary and ``node`` found by ``which``
+over the ``PATH`` entries outside ``repo_root``, and refused when either
+resolves inside it, then a ``--version`` smoke test of the binary, run from
+the filesystem root with that ``PATH``.
 On but not installed returns False silently here (the analyzer's skip says
 why); the CLI's
 ``--backend scip-typescript`` path reports the missing binary at exit 2

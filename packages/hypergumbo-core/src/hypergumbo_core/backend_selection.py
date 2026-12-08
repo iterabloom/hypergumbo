@@ -107,11 +107,12 @@ SCIP_TYPESCRIPT_ON_FLAGS: FrozenSet[str] = frozenset(
 )
 SCIP_TYPESCRIPT_OFF_FLAGS: FrozenSet[str] = RUST_ANALYZER_OFF_FLAGS
 
-#: The scip-java backend: the Java, Kotlin and Scala compilers through
-#: scip-java. Indexing RUNS THE PROJECT'S OWN BUILD (Maven or Gradle, with a
-#: compiler plugin), and the build executes the repository's build scripts,
-#: so this backend has the rust-analyzer backend's tiers: flag > environment >
-#: per-repository trust grant, never a config file (ADR-0045 rulings 2 and 5).
+#: The scip-java backend: the Java and Kotlin compilers through scip-java
+#: (Scala is not claimed). Indexing RUNS THE PROJECT'S OWN BUILD (Maven or
+#: Gradle, with a compiler plugin), and the build executes the repository's
+#: build scripts, so this backend has the rust-analyzer backend's tiers:
+#: flag > environment > per-repository trust grant, never a config file
+#: (ADR-0045 rulings 2 and 5).
 SCIP_JAVA_ENV_VAR = "HYPERGUMBO_SCIP_JAVA"
 SCIP_JAVA_ON_FLAGS: FrozenSet[str] = frozenset({"scip-java", "scip_java"})
 SCIP_JAVA_OFF_FLAGS: FrozenSet[str] = RUST_ANALYZER_OFF_FLAGS

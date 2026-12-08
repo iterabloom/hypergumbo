@@ -41,16 +41,17 @@ a ``contains`` edge from the type, qualifies:
 
 * for :func:`initializer_hops`, the member is an initializer
   (:func:`symbol_kinds.is_initializer`). java and dart emit their initializers
-  as ``constructor`` symbols, which the predicate accepts, but the containment
-  linker does not root a ``constructor`` at its class, so java and dart get no
-  pairs. Kotlin's are named ``C.constructor``, which the containment linker
+  as ``constructor`` symbols, which the predicate accepts, and the containment
+  linker roots a ``constructor`` at its class (a Dart named constructor
+  ``C.named`` too), so java and dart get pairs; neither chooses among its
+  constructors, so a construction reaches every one. Kotlin's are named ``C.constructor``, which the containment linker
   roots at ``C``, so Kotlin gets them. Swift's are named ``T.init``, which it
   roots at the type of that name: an init in the type's body at that type,
   one in an ``extension`` at the FIRST type of the name, which is another
   type's where several share it (or where a repository type shadows the
   library type the extension extends), so a Swift construction that selects
   no init reaches such an init too. Rust has no initializer (``T::new`` is
-  an ordinary associated function), so it gets none either;
+  an ordinary associated function), so it gets none;
 * for :func:`runs_with_type_hops`, the member carries the symbol meta key
   ``runs_with_type`` with a value of ``RUNS_WITH_TYPE_VALUES`` (``destructor``,
   ``operator``, ``conversion``, ``trait_impl``), which each analyzer writes
@@ -1016,8 +1017,9 @@ def _constructions(
     A construction reaches every initializer of its class, except in a
     ``_CHOSEN_INITIALIZER_LANGUAGES`` language when the same caller has an
     ``instantiates`` edge at the same line straight to one of them: the
-    analyzer chose that constructor by the argument count, and the
-    construction reaches it alone.
+    inherited-calls linker or the Swift analyzer chose that constructor
+    (:func:`chosen_initializer`: the screen, the argument count, then the
+    stated types), and the construction reaches it alone.
     """
     nodes = list(nodes)
     inits = _initializers_of_constructed_classes(nodes, edges)

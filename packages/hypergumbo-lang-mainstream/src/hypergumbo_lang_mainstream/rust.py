@@ -95,12 +95,17 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
    ``_is_rust_value_position``), ``module_attr_ref`` edges, use edges, and
    Axum usage contexts, and build each file's import table.
    - The import table (ADR-0064, piece b; ``_rust_import_scope``): every
-     ``use`` and ``mod m;`` binding whose path the crate layout
+     module-scope ``use`` and ``mod m;`` binding whose path the crate layout
      (``_InTreeCrates.locate``, the resolver the ``imports`` edges use) turns
      into a FILE of the tree, as an ``ImportScope`` whose modules are files:
      a path ending at a module file is a namespace binding, a path going on
      to an item an explicit binding, ``use ...::*`` of a module file a
-     wildcard. Libraries are left out. A path a call writes that the
+     wildcard. Libraries are left out, and so is a ``use`` inside a block:
+     it binds its names in that block alone, and the table has one meaning
+     per name. The edge pass reads those per block
+     (``_rust_scoped_use_aliases``, the innermost block winning); a call
+     through one to an item of the tree has no binding in the table and
+     stays an unresolved stub. A path a call writes that the
      analyzer followed to a module file, but that the table cannot read by
      its head (``crate::db::f()`` where ``db.rs`` passes ``f`` on, a
      receiver whose type is written ``crate::db::Conn``), is added as a

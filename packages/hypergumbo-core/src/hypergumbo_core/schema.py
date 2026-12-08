@@ -50,7 +50,7 @@ How It Works
 ------------
 The behavior map is the primary output format for hypergumbo analysis.
 Its top level names several versioned schemes. ``schema_version`` and
-``confidence_model`` are defined here; the five identity schemes, their value
+``confidence_model`` are defined here; the six identity schemes, their value
 labels, ``value_label()`` and ``identity_digest()`` are defined in
 ``identity_schemes.py`` and offered again from this module (the same
 objects). They live there because ``ir`` and ``analyze/base`` need the labels

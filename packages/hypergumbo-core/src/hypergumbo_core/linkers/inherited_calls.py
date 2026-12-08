@@ -91,6 +91,11 @@ for static language semantics):
   rightmost mixin wins, superclass last).
 - ``_walk_left_to_right`` (Swift): left-to-right pre-order DFS (single
   superclass chain, then protocol extensions in declaration order).
+- ``_walk_mixins_then_superclass`` (Dart): the class, then its ``with``
+  mixins (``includes``) right to left, since the last mixin applied
+  overrides the earlier ones, then the superclass (``extends``) and its
+  chain the same way. ``implements`` supplies no implementation and is not
+  walked.
 
 The Scala and Swift analyzers stamp ``receiver_type_hint``, so Site-2
 resolves a method directly on the typed receiver for them; their walkers
@@ -103,7 +108,7 @@ for the source language, Site-2 still resolves a method directly on the
 typed receiver (its step 1); only the ancestor-chain steps need a walker.
 
 Every walk leaves out an ancestor the inheritance linker guessed
-(``_build_inheritance_index``: an edge marked ``disambiguation_fallback``
+(``_build_typed_inheritance_index``: an edge marked ``disambiguation_fallback``
 whose namesakes are different types, not declarations of one type):
 unresolved beats a guess. Where the stub records ``argument_count``, the
 method index is first narrowed to the overloads that take that many
@@ -130,7 +135,13 @@ exactly with the wrong labels. Overloads still several are a TIE in a language w
 chosen by their parameters' types (``argument_fit.judges``: Java, Kotlin,
 C#, Swift, Scala): the call stays unresolved and the linker reports them
 (``LinkerResult.refused``; the registry states them on the stub as
-``candidates``), from every site (ADR-0064 ruling 4; INV-jutog). Elsewhere
+``candidates``), from every site (ADR-0064 ruling 4; INV-jutog). One
+exception, in Swift: when the walk started at a protocol (the receiver's
+static type, or the type a bare call is written in) and the tie, found on a
+protocol, is one requirement of it and that requirement's default
+implementations (``protocol_defaults.requirement_standing_for``), the
+requirement stands for the tie and the Site's edge is drawn to it. A walk
+from a concrete type keeps the tie: there Swift runs a default. Elsewhere
 the walkers keep the one the index lists last and the declared-name step
 the first by position, with one exception: a ``calls`` stub whose analyzer
 already left the call tied among the overloads of ONE callable
@@ -217,7 +228,7 @@ generic namesake by ``meta["type_arity"]``). None, or two: the call stays
 unresolved, whatever namesakes the repository holds. A file with no table is
 untouched by any of this.
 
-Five more things ride on the same loop, each read only for a file with a
+Six more things ride on the same loop, each read only for a file with a
 table unless said otherwise:
 
 * ``meta["qualifier"]`` (``Util.Helper()``: the call names its owner) goes

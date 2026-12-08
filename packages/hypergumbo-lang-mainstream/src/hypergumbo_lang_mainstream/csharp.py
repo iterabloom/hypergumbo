@@ -43,7 +43,11 @@ This analyzer uses tree-sitter to parse C# files and extract:
   here and in the shared pass (``overload_arity.by_type_arguments``;
   WI-tosut part b). The shared pass leaves
   out the overloads that cannot take that many, and so does the analyzer's
-  own bind (``member`` in ``_extract_edges_from_file``; WI-tosut)
+  own bind (``members`` in ``_extract_edges_from_file``), which binds a
+  call only when ONE overload is left (``one``): of several, the
+  arguments' types decide, which only the shared pass judges, so the stub
+  is handed over with its facts and a tie there stays unresolved with its
+  candidates (ADR-0064 ruling 4)
 - Property declarations, whose stable_id is the ADR-0035 producer formula
   (``make_typed_stable_id`` over the declared type and the namespace/type
   chain), not the backstop floor key (WI-tusad). Methods, constructors,

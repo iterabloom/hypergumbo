@@ -46,11 +46,15 @@ This analyzer uses tree-sitter-java to parse Java files and extract:
   how many arguments it writes (``argument_count``, ``_java_argument_count``),
   which the shared pass narrows a name's overloads by, and what each one is
   (``meta["arguments"]``, ``hypergumbo_core.arguments``), which it chooses
-  among the overloads left by: a literal's type, a variable's declared type
-  as written, a construction, a cast, an operator whose result type is
-  definite, a call's return type where the analyzer types the call, else
-  the call's origin (the receiver's builder, ``_receiver_origin``); ``null``
-  and a lambda as shapes. The variables come from their own map
+  among the overloads left by: a literal's type, a variable's or field's
+  declared type as written (``this.f`` included), a static field's type
+  (``Type.FIELD`` or a statically imported field), ``this`` as its own type,
+  a construction (an array's too), a cast, a class literal
+  (``java.lang.Class``), an operator whose result type is definite
+  (``instanceof`` included), a ternary whose two branches agree, an array's
+  ``.length`` and element, a call's return type where the analyzer types the
+  call, else the call's origin (the receiver's builder,
+  ``_receiver_origin``); ``null`` and a lambda as shapes. The variables come from their own map
   (``named_entries`` in ``_extract_edges``), scoped by Java's block, lambda,
   ``for``, ``catch`` and type-body scopes: ``var_types`` holds a receiver's
   type NAME, never a primitive or an array, and is scoped by method only
@@ -151,10 +155,15 @@ How It Works
    - Pass 1: Parse all files, extract all symbols into global registry,
      populate per-file import / static-import / wildcard-import scope
    - Between the passes: build the repo-wide class-parent and class-field maps
-     and a method return-type registry (merged with library signatures; in-repo
-     declarations win) so a receiver assigned from a call
-     (``var w = f.make(); w.write()``) or a chain followed link by link
-     (``s.getOutputStream().write(b)``) gets typed
+     and a method return-type registry of LIBRARY return types: an analysed
+     method's row is written only when every declaration of its name returns
+     one and the same library type, qualified through the declaring file's
+     imports, and the library signatures fill the keys left over. A receiver
+     assigned from such a call (``var w = f.makeWriter(); w.write()``) or a
+     chain followed link by link (``s.getOutputStream().write(b)``) gets
+     typed. A repository return type is not registered: that receiver states
+     where it came from (``receiver_origin``), and the shared pass reads the
+     return type off the callee it resolves
    - Pass 2: Detect calls/inheritance. Resolve base classes against the
      run-wide symbol registries, and method references and annotations
      through the file's import table (``_visible_java_type``);
@@ -199,7 +208,8 @@ How It Works
    with a receiver token is stamped ``call_construct="function"`` when the receiver
    provably names a TYPE (``Files.readAllBytes(p)``), else ``method``; a bare
    ``m(x)`` stays unstamped (``_java_call_construct``, WI-fuvaj). Receivers
-   are typed from constructors, return types, parameters, fields, declared
+   are typed from constructors, library return types (the registry of step 3),
+   parameters, fields, declared
    locals (including ``catch``, for-each, try-with-resources and typed lambda
    parameters), record components and a ``new X().m()`` receiver; the
    ``_ParsedFile`` docstring lists the variable-binding sources and their

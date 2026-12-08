@@ -40,7 +40,9 @@ THE VERDICTS.
       written nullable); a lambda against a builtin, or against a repository
       CLASS (not an interface); in Swift, a closure against what
       :func:`takes_closure` refuses, a repository type's name settling
-      nothing ("ARGUMENTS BOUND BY LABEL");
+      nothing, or against a function type of another parameter count than
+      the one it states, unless that type takes one parameter ("ARGUMENTS
+      BOUND BY LABEL");
   (f) two of the language's library delegate families (C# ``Action<..>``,
       ``Func<..>``; the table's ``delegates``, a name no repository
       declaration means) of another family or another parameter count
@@ -59,10 +61,15 @@ THE VERDICTS.
   stated about; an ancestor walk cut short (``ancestors`` answers ``None``).
 
 THE TABLES (:data:`TABLES`). Data, keyed by the call's language, not code
-per language: the builtin names, the primitives (which no null reaches),
-the top types, the implicit conversions between builtins, the names that
-are arrays, how a variadic parameter's type is written, and the flag for
-user-defined conversions. A language with no table is judged by the
+per language: the builtin names and their qualified aliases, the
+primitives (which no null reaches), the top types, the implicit conversions
+between builtins, the names that are arrays, how a variadic parameter's
+type is written and whether a lone argument there may be the array, the
+flag for user-defined conversions, the delegate families (rule (f)),
+whether function types are written with an arrow (rule (g)), the
+declaration kinds that record no supertypes, and two Swift flags:
+arguments bind by label, and a member's modifiers screen the calls that
+reach it (``overload_arity.reaches``). A language with no table is judged by the
 default: ``EXACT`` when both name the same repository declaration, else
 ``UNKNOWN``, so nothing is ever dropped in it.
 
@@ -89,13 +96,21 @@ defaulted or variadic parameter may be passed over, and the unlabelled
 trailing closure binds forward to the next parameter that can take a
 closure (:func:`takes_closure`: a function type yes; a builtin value type,
 an array, a dictionary, a tuple, ``some P`` / ``any P`` no; a name the
-spelling does not settle, either way). A candidate no binding takes is a
+spelling does not settle, either way), passing over a defaulted or
+variadic one when a later parameter requires an argument (SE-0286's
+backward-compatible rule: ``sheet(isPresented: x) { }`` binds ``content``,
+not ``onDismiss``). A candidate no binding takes is a
 ``MISMATCH``; otherwise each argument is judged against the parameter it
 binds. Swift states no argument types (a Swift literal takes the type its
-context expects), so the verdicts it gets are about closures: a closure
-against a function type ``EXACT``, against what :func:`takes_closure` refuses
-(a builtin value type, an array, a tuple, ``some P`` / ``any P``) ``MISMATCH``,
-and against any other name ``UNKNOWN``: a repository struct's name, seen from
+context expects), so the verdicts it gets are about closures, ``Any`` and
+key paths: every value but the null literal ``FITS`` ``Any``; a key-path
+literal ``FITS`` a type whose name ends in ``KeyPath``; a closure against a
+function type ``EXACT`` where the parameter counts agree or the closure
+states none, ``MISMATCH`` where they differ (``UNKNOWN`` when the function
+type takes one parameter, which may be a tuple the closure destructures),
+against what :func:`takes_closure` refuses (a builtin value type, an array,
+a tuple, ``some P`` / ``any P``) ``MISMATCH``, and against any other name
+``UNKNOWN``: a repository struct's name, seen from
 the callee's place, may be a generic parameter or a typealias of the callee's
 type, and the symbol states neither. ``swift.py``'s own initializer choice
 asks the same :func:`takes_closure` with what the analyzer knows of the name.

@@ -2,7 +2,8 @@
 """Join a survey's columns to the ``jank`` file rows, beside churn and never blended (ADR-0065 §7).
 
 Given a behavior map (``survey.json``) for the repository, each file row
-still present at HEAD gains a ``join`` record:
+still present at HEAD in which the survey found a non-test function or
+method gains a ``join`` record (any other row gains none):
 
 * ``functions``: the non-test functions and methods the survey found there;
 * ``max_cyclomatic``: the highest ``cyclomatic_complexity`` among them
@@ -22,8 +23,9 @@ There is NO combined score, after ``score-readability``'s own argument: a
 blend hides which measure fired. The text table orders the ranked rows by
 band (``split``, ``watch``, ``ok``, then no band) and then by recent churn.
 
-A survey older than HEAD joins what it knows: a file it never saw has an
-empty join, and the survey's path is reported so a reader can tell.
+A survey older than HEAD joins what it knows: a file it never saw gets no
+``join`` record at all, and the JSON names the survey it read
+(``joins.survey``) so a reader can tell.
 """
 from __future__ import annotations
 

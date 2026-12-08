@@ -17,11 +17,15 @@ compiler plugin, and no Scala index has been recorded or measured here; a
 claim nothing checks would put a second producer on a language whose
 syntax arm declares no anchor.
 
-When the gate is False (the default) the analyzer returns a skipped result
-with ``backend_disabled``, so the orchestrator records an honest
-``skipped_passes`` entry. When the launcher is missing the skip carries
-``dependency_unavailable``, and so does a repository with no Maven or
-Gradle build at its root (there is nothing to run). A build that fails and
+When the gate is False the analyzer returns a skipped result with
+``backend_disabled``, so the orchestrator records an honest
+``skipped_passes`` entry. The gate is False both when the backend is not
+opted in (the default) and when it is opted in but the launcher is missing
+or does not answer ``--version``: that skip reads ``backend_disabled`` too,
+and carries no install steps. ``dependency_unavailable`` is the skip of a
+launcher that is gone by the time the index runs, after the gate found it,
+and of a repository with no Maven or Gradle build at its root (there is
+nothing to run). A build that fails and
 writes no index is ``pass_crashed``, with the build's last lines in the
 warning. A build that fails in part and writes an index is a run, with the
 failure in a warning: the index covers what compiled. A completed run that
@@ -116,9 +120,10 @@ def analyze_jvm_with_scip_impl(
             scip_bytes = do_index(repo_root, scratch=Path(scratch), log=recorded)
         symbols, edges = do_translate(scip_bytes, run_id=run.execution_id, log=recorded)
     except (ScipJavaError, DecodeError) as exc:
-        # A backend switched on by a trust grant never meets the CLI's
-        # exit-2 gate, so this warning is where that user learns how to
-        # install the launcher.
+        # A backend switched on by a trust grant or the environment never meets
+        # the CLI's exit-2 gate. The gate already skips a missing launcher as
+        # backend_disabled, so these install steps reach only a launcher that
+        # went away after the gate found it.
         missing = isinstance(exc, (ScipJavaNotInstalled, ScipJavaNoBuild))
         steps = (
             f"\n\n{scip_java_install_steps()}"

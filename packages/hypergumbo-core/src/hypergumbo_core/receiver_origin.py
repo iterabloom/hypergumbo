@@ -18,9 +18,10 @@ two kinds:
   ``argument_count``, ``qualifier`` (the owner it names), its own
   ``receiver_type_hint``, ``enclosing_class`` (a bare or ``this`` call
   written in that type), ``super_receiver`` (only when true) and
-  ``call_construct``. When the producing call's own receiver is itself an
-  untyped call's result, ``receiver`` holds that call's origin, in the same
-  shape (a chain: ``f().g().h()``). The three ways a call result reaches a
+  ``call_construct``. When the producing call's own receiver is itself
+  untyped, ``receiver`` holds that receiver's origin, of either kind:
+  another call (a chain: ``f().g().h()``) or a builtin value
+  (``"x".trim().length()``). The three ways a call result reaches a
   receiver (inline, a local bound to it, a field of the file whose
   initializer is it) are all this kind; nothing says which, because no
   reader needs it.

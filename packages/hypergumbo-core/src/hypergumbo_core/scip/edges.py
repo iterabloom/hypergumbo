@@ -65,8 +65,10 @@ ADR-0023 puts endpoint-independent detail. They were ``has_type`` and
 ``defined_by``, which no registry declared and no consumer had a case
 for; the list-of-tuples indirection hid them from every gate until the
 producer gates learned to follow it (WI-nakur). No measured run has ever
-produced either flag: rust-analyzer leaves ``relationships`` empty and
-scip-python's observed relationships are ``is_implementation`` only.
+produced either flag: rust-analyzer leaves ``relationships`` empty,
+scip-python's observed relationships are ``is_implementation`` only, and
+the recorded scip-typescript and scip-java indexes carry
+``is_implementation`` and ``is_reference`` only.
 
 Flags on the same Relationship entry fan out to one Edge per DISTINCT
 edge type, in the order of :data:`_RELATION_EDGE_TYPES`: a relationship

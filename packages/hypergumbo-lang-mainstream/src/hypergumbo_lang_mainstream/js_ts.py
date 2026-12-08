@@ -292,9 +292,10 @@ How It Works
      whose head this file's table or classes bind, or a bare non-method call
      name its table binds), and never
      for the positional handler of an Express-style route call (the route
-     extractor's). The rows of express, koa, fastify, hapi, socketio,
-     cli-js and electron turn them into middleware, error handlers,
-     websocket / event / IPC handlers and commands.
+     extractor's). The shipped JavaScript rows (express, koa, fastify, hapi,
+     restify, adonisjs, socketio, cli-js and electron among them) turn them
+     into middleware, error handlers, websocket / event / IPC handlers and
+     commands.
    - Pass 3: Build framework UsageContexts straight from each file's AST
      (Express/Hapi routes, Next.js file routes, index-file library
      exports, SPA/Electron bootstrap calls, HTTP-server handler calls, and
@@ -9804,7 +9805,8 @@ def analyze_javascript(
 
     Runs three passes (see the module docstring's How It Works):
     1. Parse all files and extract symbols into global registry
-    2. Detect calls and resolve against global symbol registry
+    2. Detect calls; bind those the file's own evidence settles and emit the
+       rest with facts for the shared pass
     3. Build framework UsageContexts from each file's AST
 
     Returns a JsAnalysisResult with symbols, edges, and provenance.

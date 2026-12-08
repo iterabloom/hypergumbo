@@ -6,6 +6,12 @@ Detects entrypoints via semantic concepts from YAML framework patterns (ADR-3aaa
 - CLI commands (Click, Typer, Cobra, oclif, etc.; an argparse CLI is a
   detection gap)
 - WebSocket handlers
+- Event and IPC handlers (an ``event_handler`` concept; Electron
+  ``ipcMain`` handlers and Tauri commands as ``ipc_handler``)
+- Go ``http.Handler`` implementations (their ``ServeHTTP`` method)
+- Hosted applications: an application object a server or runtime hosts
+  (a Flask / FastAPI ``app``, a Tornado / aiohttp application class) and a
+  Verilog top module
 - Background tasks (Celery, etc.)
 - Scheduled jobs
 - GraphQL resolvers
@@ -125,8 +131,12 @@ Connectivity-Based Fallback:
   given to route-looking handlers in frontend files)
 - At most 5 fallback entrypoints are selected, ranked by out-degree, equal
   out-degrees by path, start line, name and symbol id
-- This ensures --entry auto never hard-fails, even for repos with no
-  matching YAML patterns (e.g., Rust libraries without pub tracking)
+- It gives --entry auto something to start from in a repo with no
+  matching YAML patterns (e.g., Rust libraries without pub tracking). The
+  list can still come out empty: a repo with no callable that has an
+  outgoing edge gets no pick, and a pick in test code ranks 0.50 x 0.1 =
+  0.05, under the floor; with no entry left, ``slice --entry auto`` exits
+  with an error
 
 Ranking Penalties (``rank_score`` only, applied before the boost):
 - Test code (``paths.is_test_node``: the broad ``is_test_file`` path
@@ -665,7 +675,7 @@ def _detect_from_concepts(symbols: List[Symbol]) -> List[Entrypoint]:
     - "route_handler" -> HTTP_ROUTE (a handler the framework reaches through a
       base class or a verb-named method: flask-restful, falcon, nex,
       http.server, servlets; WI-losij. A symbol also carrying "route" is one
-      entrypoint, labelled by the route.)
+      entrypoint, labelled by the route; confidence=0.90)
     - "controller" -> CONTROLLER (request handler class/method)
     - "task" -> BACKGROUND_TASK (async/background job)
     - "scheduled_task" -> SCHEDULED_TASK (cron/periodic job)
@@ -674,14 +684,18 @@ def _detect_from_concepts(symbols: List[Symbol]) -> List[Entrypoint]:
     - "middleware" -> MIDDLEWARE_HANDLER (HTTP middleware handler)
     - "event_handler" -> EVENT_HANDLER (event/message handler)
     - "error_handler" -> ERROR_HANDLER (HTTP / middleware exception handler)
-    - "form" -> FORM (framework-reflected form class)
-    - "serializer" -> SERIALIZER (framework-reflected serializer/DTO class)
+    - "form" -> FORM (framework-reflected form class; confidence=0.90)
+    - "serializer" -> SERIALIZER (framework-reflected serializer/DTO class;
+      confidence=0.90)
     - "command" -> CLI_COMMAND (CLI command handler)
     - "liveview" -> CONTROLLER (Phoenix LiveView - real-time UI)
     - "graphql_resolver" -> GRAPHQL_SERVER (GraphQL resolver)
     - "graphql_schema" -> GRAPHQL_SERVER (GraphQL schema definition)
     - "lifecycle_hook" -> ANDROID_ACTIVITY/ANDROID_APPLICATION/CONTROLLER (Android lifecycle)
     - "go_http_handler" -> GO_HANDLER (Go http.Handler ServeHTTP; confidence=0.90)
+    - "ipc_handler" -> EVENT_HANDLER (Electron ipcMain / Tauri command
+      handler; confidence=0.90)
+    - "servlet" -> CONTROLLER (Scalatra servlet or filter; confidence=0.90)
 
     Detected concepts (generic entrypoint, confidence=0.90):
     - "entrypoint" -> ELECTRON_MAIN (electron) / MAIN_FUNCTION (others: a
@@ -1795,8 +1809,8 @@ def _detect_script_modules(
     Unlike SHELL_SCRIPT / HTML_ENTRY which derive from analyzer-stamped
     ``meta.concepts``, this rule needs the full edge set (inbound-imports
     can only be answered after every analyzer + linker has run), so the
-    detection lives in ``detect_entrypoints`` itself instead of in
-    ``_detect_from_concepts``.
+    detection is called from ``detect_entrypoint_candidates`` instead of
+    from ``_detect_from_concepts``.
 
     Confidence 0.80 (one tier below shell_script / html_entry / main_guard
     at 0.85, because the rule is a structural inference rather than a
