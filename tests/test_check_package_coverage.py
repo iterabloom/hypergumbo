@@ -166,7 +166,7 @@ def test_two_runs_at_once_never_see_each_others_coverage_data(
     outs = [run.communicate(timeout=120)[0] for run in runs]
     dirs = [_run_dir(out) for out in outs]
     assert dirs[0] != dirs[1], outs
-    for out, run_dir in zip(outs, dirs):
+    for out, run_dir in zip(outs, dirs, strict=True):
         assert run_dir.parent == tmp_path / "pkgcov", out
         mine, listed = _worker_files((run_dir / "core.log").read_text())
         assert listed == {mine}, (out, listed)
