@@ -366,7 +366,8 @@ SWITCHES="PREPR_FINAL=${PREPR_FINAL:-0} PREPR_SELF_CLAIMS=${PREPR_SELF_CLAIMS:-0
 # docs/ARCHITECTURE.md) and tracker data, as for the pass cache.
 INERT='^(\.ci/affected-tests\.txt|docs/ARCHITECTURE\.md)$|(^|/)\.ops/.*\.ops$'
 # The first path that makes the tree differ from HEAD (THE SUMMARY'S SECOND LINE: dirty=).
-dirty_path() { git status --porcelain --untracked-files=all | cut -c4- | grep -vE "$INERT" | head -1; }
+# --no-renames: a staged rename prints both sides, so one into an inert path is not read as inert.
+dirty_path() { git status --porcelain --no-renames --untracked-files=all | cut -c4- | grep -vE "$INERT" | head -1; }
 DIRTY=$(dirty_path)
 RECORD="record${TAB}root=$ROOT${TAB}head=$HEAD_SHA${TAB}base_tree=$BASE_TREE${TAB}env=$ENV_ID${TAB}switches=$(clean "$SWITCHES")${TAB}quick=$(clean "$QUICK")${TAB}rerun=${RERUN:-none}${TAB}dirty=$(clean "$DIRTY")${TAB}pythonpath=$(clean "${PYTHONPATH:-}")"
 
