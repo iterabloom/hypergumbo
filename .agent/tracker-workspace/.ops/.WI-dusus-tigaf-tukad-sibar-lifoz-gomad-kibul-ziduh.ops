@@ -1,0 +1,22 @@
+- op: create  # 7b81
+  at: '2026-12-08T02:07:57Z'  # 7b81
+  by: agent  # 7b81
+  actor: jgstern_agent  # 7b81
+  clock: 1  # 7b81
+  nonce: 7b81  # 7b81
+  data:  # 7b81
+    kind: work_item  # 7b81
+    title: "swift: a default implementation in an extension of a refining protocol gets no dispatch edge from the requirement"  # 7b81
+    status: todo_hard  # 7b81
+    priority: 3  # 7b81
+    parent:  # 7b81
+    tags:  # 7b81
+    - swift  # 7b81
+    - shared_call_resolution  # 7b81
+    - step11_followup  # 7b81
+    isbefore: []  # 7b81
+    duplicate_of: []  # 7b81
+    not_duplicate_of: []  # 7b81
+    pr_ref:  # 7b81
+    description: "REPRO (inventory 2026-12-07, ~/hg_wt_scratch/step11/INVENTORY.md, part A second table; pinned in packages/hypergumbo-core/tests/test_swift_protocol_defaults.py: a refining protocol's extension member is not paired): `protocol P { func f() }`, `protocol Q: P {}`, `extension Q { func f() {} }`. No `dispatches_to` edge leaves `P.f` for `Q.f`, so the default is reached by nothing and stays a dead-code candidate; a call on a `Q`-typed value binds `P.f`.\nMECHANISM: a default is paired only when it is written in an extension of the requirement's OWN protocol (hypergumbo_core/protocol_defaults.py, \"WHICH PAIRS\"); a refining protocol's extension is not walked. What Swift picks for a `q.f()` call (the refining protocol's member, statically) was read from the language rules at 60 to 70% confidence by the review, so both the edge and the call's target need deciding.\nEXTENT: 120 such members on the three trees (Alamofire 1, swift-composable-architecture 0, swift-nio 119).\nCLOSE WHEN: the rule for a refining protocol's default is decided (which declaration a `Q`-typed call binds; whether `P.f` dispatches to `Q.f`), built, and the 120 re-read."  # 7b81
+    fields: {}  # 7b81
