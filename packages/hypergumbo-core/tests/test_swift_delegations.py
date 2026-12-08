@@ -422,11 +422,13 @@ class TestTheRules:
 
 def _chosen(symbols: dict[str, Symbol], edges: list[Edge], path: str, line: int) -> list[str]:
     """``name@path:line`` of each initializer a construction at ``path``:``line``
-    is drawn to (the chosen-initializer ``instantiates`` edge)."""
+    is drawn to (the chosen-initializer ``calls`` edge, marked
+    ``call_construct="constructor"``)."""
     return sorted(
         f"{symbols[e.dst].name}@{symbols[e.dst].path}:{symbols[e.dst].span.start_line}"
         for e in edges
-        if e.is_resolved and e.edge_type == "instantiates" and e.dst in symbols
+        if e.is_resolved and e.edge_type == "calls" and e.dst in symbols
+        and (e.meta or {}).get("call_construct") == "constructor"
         and symbols[e.dst].kind == "constructor" and e.line == line
         and symbols[e.src].path == path
     )
