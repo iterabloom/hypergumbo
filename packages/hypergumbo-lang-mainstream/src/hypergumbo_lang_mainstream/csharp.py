@@ -113,10 +113,11 @@ This analyzer uses tree-sitter to parse C# files and extract:
   ``call_construct="constructor"``. A construction, unlike a call, is still
   bound here by name: this file's declarations first, else the run's, and
   only a kind a ``new`` constructs (``_CONSTRUCTED_KINDS``; a property or
-  method of the name is none, WI-hovul). Of several constructors of the
-  name in the run, those of the type arity the construction writes are
-  kept (``new Policy<int>()`` builds ``Policy<TResult>``;
-  ``_constructor_owners``), then those that take its argument count
+  method of the name is none, WI-hovul) of the type arity it writes
+  (``_builds``). Of several constructors of the name in the run, those of
+  the type arity the construction writes are kept (``new Policy<int>()``
+  builds ``Policy<TResult>``; ``_constructor_owners``; none kept: the type
+  of that arity declares none), then those that take its argument count
   (``overload_arity.best_by_arity``): one left is the constructor, whose
   declaring type takes the ``instantiates`` edge; several are a tie the
   arguments' types decide, so the construction becomes an unresolved stub
@@ -227,10 +228,11 @@ function's docstring:
 """
 from __future__ import annotations
 
+from functools import partial
 from pathlib import Path
 import re
 import xml.etree.ElementTree as ET  # nosec B405 - reading the analysed repository's project files
-from typing import TYPE_CHECKING, Any, Callable, ClassVar, Iterator, NamedTuple, Optional, TypeAlias
+from typing import TYPE_CHECKING, Any, Callable, ClassVar, Iterable, Iterator, NamedTuple, Optional, TypeAlias
 
 from hypergumbo_core.dataflow import annotate_dataflow as _annotate_dataflow, get_dataflow_config as _get_dataflow_config
 from hypergumbo_core.discovery import find_files
@@ -240,7 +242,7 @@ from hypergumbo_core.type_visibility import written_arity
 from hypergumbo_core.ir import AnalysisRun, Edge, PASS_VERSION, Span, Symbol, make_pass_id
 from hypergumbo_core.qualified_name_axis import separator_for_language
 from hypergumbo_core import resolved_by
-from hypergumbo_core.symbol_resolution import NameResolver
+from hypergumbo_core.symbol_resolution import HolderRegistry, NameResolver
 from hypergumbo_core.analyze.base import (
     claim_declaration_silence,
     normalize_with_type_parameters,
@@ -2934,9 +2936,25 @@ _CONSTRUCTOR_OWNER_KINDS: frozenset[str] = frozenset({"class", "struct", "record
 _CONSTRUCTED_KINDS: frozenset[str] = _CONSTRUCTOR_OWNER_KINDS | {"enum", "type"}
 
 
-def _is_constructed_kind(symbol: Symbol) -> bool:
-    """Whether a ``new`` naming ``symbol``'s name can construct ``symbol``."""
-    return symbol.kind in _CONSTRUCTED_KINDS
+def _constructed_types(symbols: Iterable[Symbol]) -> dict[str, Symbol]:
+    """The types among ``symbols`` a ``new`` can build, by name, every
+    holder of a name kept (``HolderRegistry``): ``Builder`` and
+    ``Builder<T>`` share the name, and a plain registry keeps the last."""
+    types: dict[str, Symbol] = HolderRegistry()
+    for symbol in symbols:
+        if symbol.kind in _CONSTRUCTED_KINDS:
+            types[symbol.name] = symbol
+    return types
+
+
+def _builds(symbol: Symbol, written_arity: int) -> bool:
+    """Whether a ``new`` naming ``symbol``'s name with ``written_arity`` type
+    arguments can construct ``symbol``: a kind a ``new`` constructs, of the
+    type arity written (``new Builder()`` is not ``Builder<T>``)."""
+    return (
+        symbol.kind in _CONSTRUCTED_KINDS
+        and _type_arity_of(symbol, written_arity) == written_arity
+    )
 
 
 def _constructor_owners(symbols: list[Symbol]) -> dict[str, Symbol]:
@@ -2972,11 +2990,12 @@ def _constructed_arity(node: "tree_sitter.Node") -> int:
     return len(listed.named_children) if listed is not None else 0
 
 
-def _owner_arity(owner: Optional[Symbol], written: int) -> int:
-    """The type arity of the type ``owner`` that declares a constructor
-    (``meta["type_arity"]``); ``written``, the arity a construction writes,
-    when no owner or arity is known, so the constructor stays a candidate."""
-    arity = (owner.meta or {}).get("type_arity") if owner is not None else None
+def _type_arity_of(type_symbol: Optional[Symbol], written: int) -> int:
+    """The type arity of ``type_symbol`` (``meta["type_arity"]``): the type
+    a construction may build, or the one that declares a constructor;
+    ``written``, the arity the construction writes, when no type or arity is
+    known, so the candidate stays one."""
+    arity = (type_symbol.meta or {}).get("type_arity") if type_symbol is not None else None
     return arity if isinstance(arity, int) else written
 
 
@@ -3365,6 +3384,7 @@ def _extract_edges_from_file(
     field_type_registry: dict[str, dict[str, str]] | None = None,
     global_ctors: dict[str, list[Symbol]] | None = None,
     ctor_owners: dict[str, Symbol] | None = None,
+    type_resolver: NameResolver | None = None,
     file_symbols: list[Symbol] | None = None,
     absorbed: SymbolsAt | None = None,
 ) -> list[Edge]:
@@ -3447,6 +3467,8 @@ def _extract_edges_from_file(
         global_ctors = {}
     if ctor_owners is None:  # pragma: no cover - defensive default
         ctor_owners = {}
+    if type_resolver is None:  # pragma: no cover - defensive default
+        type_resolver = NameResolver(_constructed_types(global_symbols.values()))
     try:
         source = file_path.read_bytes()
         tree = parser.parse(source)
@@ -3974,22 +3996,30 @@ def _extract_edges_from_file(
                 # its candidates (ADR-0064 ruling 4), which the pass binds to
                 # the type; NONE falls back to the collapsed pick.
                 # WI-hovul: with no constructor found, the type is looked up
-                # by name among the kinds a ``new`` constructs
-                # (``_CONSTRUCTED_KINDS``): a property, field or method of
+                # by name among the kinds a ``new`` constructs, of the type
+                # arity written (``_builds``): a property, field or method of
                 # the name (Polly's ``PolicyBuilder.ExceptionPredicates``
-                # beside the class ``ExceptionPredicates``) is no target.
+                # beside the class ``ExceptionPredicates``) is no target, nor
+                # is ``Builder<T>`` for ``new Builder()``.
                 ctor_key = f"{type_name}.{type_name}"
                 ctor = local_symbols.get(ctor_key) or global_symbols.get(ctor_key)
                 overloads = global_ctors.get(ctor_key)
                 # The constructors of the type of the arity written
                 # (``new Policy<int>()`` builds ``Policy<TResult>``, never
-                # ``Policy``): one left is the constructor; none left keeps
-                # every one, as before.
+                # ``Policy``): one left is the constructor; none left means
+                # the type of that arity declares none (Polly's
+                # ``new ResiliencePipelineBuilder()`` beside
+                # ``ResiliencePipelineBuilder<TResult>``, whose constructor is
+                # the only one of the name), and the type is looked up below.
                 arity = _constructed_arity(node)
                 of_arity = [c for c in overloads or ()
-                            if _owner_arity(ctor_owners.get(c.id), arity) == arity]
+                            if _type_arity_of(ctor_owners.get(c.id), arity) == arity]
                 of_the_arity_alone = False
-                if of_arity and overloads and len(of_arity) < len(overloads):
+                if overloads and not of_arity and any(
+                    _builds(t, arity) for t in type_resolver.holders(type_name)
+                ):
+                    ctor, overloads = None, None
+                elif of_arity and overloads and len(of_arity) < len(overloads):
                     overloads = of_arity
                     if len(of_arity) == 1:
                         ctor, of_the_arity_alone = of_arity[0], True
@@ -4044,16 +4074,16 @@ def _extract_edges_from_file(
                         meta={"call_construct": "constructor"},
                         resolved_by=_by,
                     ))
-                elif in_file_type is not None and _is_constructed_kind(in_file_type):
+                elif in_file_type is not None and _builds(in_file_type, arity):
                     edges.append(_construction_edge(
                         current_function, in_file_type, node, run, resolved_by.SAME_FILE,
                     ))
                 else:
                     # Use import path for disambiguation
                     import_hint = using_aliases.get(type_name)
-                    lookup_result = resolver.lookup(
+                    lookup_result = type_resolver.lookup(
                         type_name, path_hint=import_hint, caller_path=_caller_path,
-                        admit=_is_constructed_kind,
+                        admit=partial(_builds, written_arity=arity),
                     )
                     if lookup_result.found and lookup_result.symbol is not None:
                         edges.append(_construction_edge(
@@ -4368,6 +4398,11 @@ class CSharpAnalyzer(TreeSitterAnalyzer):
                 if symbol.kind == "constructor":
                     global_ctors.setdefault(symbol.name, []).append(symbol)
             ctor_owners.update(_constructor_owners(analysis.symbols))
+        # The run's types a ``new`` can build, every holder of a name kept
+        # (``Builder`` beside ``Builder<T>``), for the type lookup.
+        type_resolver = NameResolver(_constructed_types(
+            s for analysis in file_analyses.values() for s in analysis.symbols
+        ))
 
         # Aggregate field type registry for chained this.field.field.Method()
         field_type_registry: dict[str, dict[str, str]] = {}
@@ -4392,6 +4427,7 @@ class CSharpAnalyzer(TreeSitterAnalyzer):
                 field_type_registry=field_type_registry,
                 global_ctors=global_ctors,
                 ctor_owners=ctor_owners,
+                type_resolver=type_resolver,
                 file_symbols=analysis.symbols,
                 absorbed=file_absorbed[cs_file],
             )
