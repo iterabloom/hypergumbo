@@ -26,6 +26,7 @@ import pytest
 import tree_sitter_language_pack as tlp
 
 from hypergumbo_core import kept_work
+from hypergumbo_core.analyze import c_family
 from hypergumbo_core.analyze.base import iter_tree
 from hypergumbo_core.analyze.c_family import c_family_open_guards
 
@@ -39,6 +40,50 @@ def _parsed(code: str) -> tuple[bytes, Any]:
 
 _MINE = _parsed("#ifdef MINE\nint mine(void) { return 1; }\n#endif\n")
 _OTHER = _parsed("int other(void) { return 2; }\n")
+
+
+def _empty_this_threads_cache() -> None:
+    with contextlib.suppress(AttributeError):
+        del c_family._GUARD_CACHE.entry
+
+
+@pytest.fixture(autouse=True)
+def _each_test_starts_with_an_empty_cache() -> Iterator[None]:
+    """The tests below count fills, so each must start with this thread's
+    cache empty. The cache outlives a test: the entry the test before left in
+    this thread can match the next test's file, because Python makes equal
+    `bytes` literals of one module one object and a new parse may land at the
+    address of the freed tree (the entry's two keys). Two tests run one after
+    the other on one xdist worker then counted no fill where they expect one."""
+    _empty_this_threads_cache()
+    yield
+
+
+def test_emptying_the_cache_makes_the_next_call_fill_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The fixture's helper does empty it: a filled entry for this very source
+    and tree is gone, and the next call fills."""
+    fills: list[Hashable] = []
+
+    class _Counting:
+        def used(self, fn: Any, entry: Hashable) -> None:
+            return None
+
+        @contextlib.contextmanager
+        def filling(self, fn: Any, entry: Hashable) -> Iterator[None]:
+            fills.append(entry)
+            yield
+
+    source, (_tree, node) = _MINE
+    monkeypatch.setattr(kept_work, "HOOK", _Counting())
+    c_family_open_guards(node, source)
+    c_family_open_guards(node, source)
+    assert len(fills) == 1  # reach: the second call found the entry
+    _empty_this_threads_cache()
+    assert getattr(c_family._GUARD_CACHE, "entry", None) is None
+    c_family_open_guards(node, source)
+    assert len(fills) == 2
 
 
 def _labels(parsed: tuple[bytes, Any]) -> list[str]:
