@@ -102,6 +102,33 @@ def _until(condition: Callable[[], object], seconds: float = 120) -> bool:
     return bool(condition())
 
 
+def _gone_or_zombie(pid: int, proc: Path = Path("/proc")) -> bool:
+    """Has the process ended? Its directory is gone, or its state is `Z` (ended, not yet
+    reaped). The directory can vanish between the look and the read (the process is reaped
+    in that instant): that is "gone", the answer the caller waits for, not an error."""
+    try:
+        stat = (proc / str(pid) / "stat").read_text()
+    except (FileNotFoundError, ProcessLookupError):
+        return True
+    return stat.rsplit(")", 1)[1].split()[0] == "Z"
+
+
+def test_a_process_reaped_between_the_look_and_the_read_counts_as_gone(tmp_path: Path) -> None:
+    """The state the three waits below can meet: `/proc/<pid>` is still listed and its `stat`
+    is already unreadable. Reading it raised FileNotFoundError and failed the test that was
+    waiting for exactly that end (seen once in a loaded run)."""
+    (tmp_path / "7").mkdir()                       # listed, `stat` gone: reaped mid-look
+    assert _gone_or_zombie(7, tmp_path)
+    assert _gone_or_zombie(8, tmp_path)            # not listed at all
+    (tmp_path / "9").mkdir()
+    (tmp_path / "9" / "stat").write_text("9 (sleep (x)) Z 1 9 9 0 -1 4194304\n")
+    assert _gone_or_zombie(9, tmp_path)            # ended, not reaped; a `)` in the name
+    (tmp_path / "10").mkdir()
+    (tmp_path / "10" / "stat").write_text("10 (sleep) S 1 10 10 0 -1 4194304\n")
+    assert not _gone_or_zombie(10, tmp_path)       # control: alive
+    assert not _gone_or_zombie(os.getpid())        # control: the real /proc, this process
+
+
 def _executable(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text)
@@ -700,9 +727,8 @@ def test_without_setpriv_a_command_whose_shell_died_before_it_started_ends(tmp_p
     assert done.returncode == 0, done.stderr
     pid = int(pid_file.read_text())
     try:
-        assert _until(lambda: not Path(f"/proc/{pid}").exists()
-                      or Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] == "Z",
-                      10), "the command outlived the shell that started it"
+        assert _until(lambda: _gone_or_zombie(pid), 10), \
+            "the command outlived the shell that started it"
     finally:
         try:
             os.kill(pid, signal.SIGKILL)
@@ -727,8 +753,7 @@ def test_a_sigkilled_pre_pr_run_leaves_the_gate_free_and_its_step_ends(bed, setp
     prepr.wait(timeout=30)
     assert _until(b.gate_free, 30), (
         "the gate outlived the pre-PR run: a child (the sleeper its step left) holds it")
-    assert _until(lambda: not Path(f"/proc/{step}").exists()
-                  or Path(f"/proc/{step}/stat").read_text().rsplit(")", 1)[1].split()[0] == "Z", 60), \
+    assert _until(lambda: _gone_or_zombie(step), 60), \
         "the running step outlived the pre-PR run"
     run = subprocess.run(["bash", str(b.wt / "scripts" / "smart-test"), "tests/test_mark.py",
                           "-n0", "-p", "no:cacheprovider"], cwd=b.wt,
@@ -897,9 +922,8 @@ def test_check_package_coverage_serial_ends_its_pytest_when_it_dies(bed) -> None
     b.sleepers.append(pytest_pid)
     os.kill(run.pid, signal.SIGKILL)  # the script, not its group
     run.wait(timeout=30)
-    assert _until(lambda: not Path(f"/proc/{pytest_pid}").exists()
-                  or Path(f"/proc/{pytest_pid}/stat").read_text().rsplit(")", 1)[1].split()[0] == "Z",
-                  20), "the package's pytest outlived check-package-coverage --serial"
+    assert _until(lambda: _gone_or_zombie(pytest_pid), 20), \
+        "the package's pytest outlived check-package-coverage --serial"
 
 
 def _flock_children(pid: int) -> set[int]:
