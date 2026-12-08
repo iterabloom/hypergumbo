@@ -1105,6 +1105,24 @@ def test_a_rerun_whose_earlier_head_is_not_an_ancestor_is_refused(tmp_path: Path
     assert "is not an ancestor of HEAD" in summary[-1], summary
 
 
+def test_a_rerun_of_a_rerun_whose_head_is_gone_is_refused_though_its_passes_hold(
+        tmp_path: Path) -> None:
+    """The earlier run's own head is checked, not only the commits of the passes it vouches
+    for: here the second run's head was reset away while the pass it copied still holds."""
+    repo = _repo(tmp_path)
+    rc, first, _calls = _run(repo, tmp_path, "logs1", "w")
+    assert rc == 0, first
+    manifest_commit = _git(repo, "rev-parse", "HEAD").strip()
+    second_head = _commit(repo, {"tests/test_b.py": "def test_one(): pass\n"})
+    rc, second, _calls = _rerun(repo, tmp_path, "logs1", "logs2")
+    assert rc == 3, second
+    _git(repo, "reset", "-q", "--hard", manifest_commit)
+    _commit(repo, {"tests/test_b.py": "def test_two(): pass\n"})
+    rc, summary, calls = _rerun(repo, tmp_path, "logs2", "logs3")
+    assert rc == 2 and not calls, summary
+    assert summary[-1].startswith(f"REFUSED: PREPR_RERUN: head {second_head} of "), summary
+
+
 def _tamper(summary: Path, field: str, value: str) -> None:
     lines = summary.read_text().splitlines()
     lines = [re.sub(rf"\t{field}=[^\t]*", f"\t{field}={value}", line)
