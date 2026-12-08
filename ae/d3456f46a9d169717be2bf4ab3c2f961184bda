@@ -1,0 +1,56 @@
+Original commit body from cadb785ae26f920e9ea8654498c1d47dad8c16c3:
+
+## What this does
+
+Two Swift shapes that every Swift tree left unresolved. `SCHEMA_VERSION` 0.28.1.
+
+**A requirement and its default.** `protocol P { func f() }` and `extension P { func f() { .. } }` are two declarations named `P.f`, so a call `p.f()` on a value of the protocol's type listed both and stayed a tie. The call now binds the requirement, the declaration on the receiver's static type, as an interface call does in Java and Kotlin; and the requirement has a `dispatches_to` edge to each default implementation, the edge that already links it to each conforming type's own. A default reached only through its protocol leaves the `dead-code-maybe` list. A call on a concrete conforming type is not moved.
+
+**A delegation between initializers of two files.** `self.init(..)` inside an initializer and `super.init(..)` to an initializer declared in another file were unresolved. They are now a `calls` edge to the one initializer Swift could run there, and nothing when that is not decided.
+
+## The rules
+
+- A member is a default of a requirement when it is written in an extension of that protocol, is a method, and has the requirement's name, labels, static-ness, parameter types as written and return type as written (a leading `Self.` aside; `Void`, `()` and no arrow are one). An `async` member is no default of a synchronous requirement; the other direction pairs. A member that is no pair stays a second candidate and the call stays unresolved with both listed.
+- The return type and `async` are not parsed out of the signature text (ADR-0058 keeps that list of readers closed): the Swift analyzer writes the declared return type to `meta["return_type"]` and `async` to `modifiers`. No other reader of `return_type` is reached by a Swift symbol; the three trees' edges are identical with and without the key.
+- `self.init`: the type's row of undeclared competitors applies as it does to a construction, so nothing is drawn where a memberwise, inherited or library-supplied initializer could be meant.
+- `super.init`: the candidates are the superclass's designated initializers (declared in its body, not `convenience`); a superclass that declares none hands the question one class up; a class the repository does not declare, or one whose attribute may add initializers, ends the walk with nothing.
+- A construction or delegation written `rawValue:` or `from:` reaches a declared initializer only when it takes the type the language requires. This corrects the constructions of 0.28.0 too.
+
+## Measured
+
+Dev (8b20e37d1) against this branch, `scripts/measure-arms`, resolved call sites:
+
+| Tree | Before | After | Lost or re-pointed | Tie sites | New `dispatches_to` | New delegations |
+|---|---|---|---|---|---|---|
+| Alamofire | 4,082 | 4,088 | 0 | 488 → 488 | 46 | 6 |
+| swift-composable-architecture | 6,479 | 6,485 | 0 | 659 → 658 | 2 | 5 |
+| swift-nio | 33,126 | 33,357 | 0 | 1,959 → 1,759 | 64 | 36 |
+
+- Read blind against the source with planted wrong targets: 58 of 58 gained sites right, 13 of 14 plants rejected (the one accepted names the implementation that runs behind a protocol-typed call).
+- An independent reading of all 47 delegations and of 30 of the 112 dispatch edges: each right.
+- The 15 trees of other languages, surveyed after the second round of fixes: no call site and no edge differs. The later rounds change the Swift analyzer and Swift's rows only (shown on Kotlin, Java and C++ fixtures, not by a second survey).
+- `dead-code-maybe`: production seeds unchanged; 12 swift-nio entries leave the entry-point seeds, each reached through a newly bound delegation.
+
+## Checks
+
+Five rounds. The first independent review found two high-severity mechanisms, both fixed before the measurement above: a delegation chose among declared initializers only (so it bound a wrong one where Swift runs the memberwise, an inherited or only a designated initializer), and a requirement was paired with an extension member of another return type or an `async` overload (3 wrong edges on swift-nio). A re-check of those fixes found four medium ones (a required synthesized shape answered by a declared initializer of another type; a class whose macro adds an initializer; `Void` spellings; `throws`), fixed or stated; a last re-check found two spellings in which the required-shape rule lost released edges, fixed. The pre-PR run with the final checks passed on the final content: the typed self-map (self-tree validation passes; no new test-only-reachable callable; map built in 1,210 s), 50,179 tests in the self-selected run, claims coverage, the I/O allowlist, every package alone at 100% coverage, and the tests no package owns (3,477).
+
+## Also in this pull request
+
+The scip-python index run is given 25 minutes where it had 15 (the owner's decision). A first pre-PR run of this branch stopped at the typed self-map: the index was cut at 900 s and the map had no typed Python pass. Run by hand on this tree it takes about 22 minutes on the six-core machine with the 9 GB heap the map gives it.
+
+## What it costs, and what is not built
+
+- About 87 swift-nio calls on a requirement that has an `async` overload in an extension (`Channel.writeAndFlush`, `setOption`, `getOption`) stay ties of two: which runs depends on `await` at the call site, which no fact states.
+- `throws` is recorded by no analyzer, so a throwing member can pair with a non-throwing requirement (none among the 112 pairs).
+- A default spelled otherwise than its requirement (`[Int]` against `Array<Int>`, a typealias) is a tie as before; a default in an extension of a refining protocol is not drawn (120 on the three trees); requirements that are properties, subscripts or initializers; a concrete receiver whose type declares no `f` of its own.
+- A `self.init` the competitor row refuses though only a declared initializer could be meant (three fixture shapes); a delegation inside ONE file is still chosen by the analyzer's own rule, which does not ask the row.
+- Pre-existing and unchanged: a dispatch edge from a protocol-extension member that is no requirement to a conforming type's method of that name, which Swift dispatches statically.
+
+## Not asserted
+
+- What a Swift compiler picks: none is installed; every reading follows the language rules.
+- Any tree other than these three and the 15 identity trees.
+
+Addresses WI-volul-tosip-nibop-livam-kamak-tiron-kanaz-noful
+Addresses WI-bajik-dupif-radas-zufof-kizup-sifug-vulig-rohil
