@@ -161,7 +161,7 @@ def test_ruby_new_on_a_constant_the_project_does_not_declare_is_a_construction(
     sites = _constructions(result)
     # The target is still the constant's ``new``, which the catalogue rows key.
     assert sites[6] == ("Pathname:new", False, None)
-    assert sites[7] == ("Local#initialize", True, None)
+    assert sites[7] == ("Local", True, None)  # the class; its ``initialize`` is a call
     assert sites[8] == ("Set:new", False, None)
     assert 9 not in sites
     by_line = {e.line: e for e in result.edges if e.edge_type in ("calls", "instantiates")}

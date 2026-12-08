@@ -12,7 +12,7 @@ evidence that chose a call-family edge's target. One fixture line per route:
   repository, nor in a table of the file's other names: ``top_helper`` sent
   from a method of ``Main`` and ``far_helper`` (another file's only
   top-level ``def``) stay unresolved, reported with ``enclosing_class``;
-* ``Svc.make`` and ``Svc.new`` (bound to ``Svc#initialize``) on the constant
+* ``Svc.make`` and ``Svc.new`` (the class, and a call of ``Svc#initialize``) on the constant
   the call site writes are ``qualified``;
 * a local assigned from ``Svc.new`` and then sent ``run`` is
   ``receiver_type``.
@@ -99,5 +99,6 @@ def test_every_route_of_one_file(tmp_path: Path) -> None:
     (far,) = [e for e in edges if e.edge_type == "calls" and e.line == 27]
     assert (far.is_resolved, far.dst) == (False, "ruby:external:0-0:far_helper:unresolved")
     assert _mark(edges, 18, "Svc.make") == "qualified"
-    assert _mark(edges, 19, "Svc#initialize", "instantiates") == "qualified"
+    assert _mark(edges, 19, "Svc", "instantiates") == "qualified"
+    assert _mark(edges, 19, "Svc#initialize") == "qualified"
     assert _mark(edges, 20, "Svc#run") == "receiver_type"
