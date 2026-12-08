@@ -1001,7 +1001,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.linkers.lua_ffi`**: Bridge linker: Lua FFI for connecting LuaJIT FFI calls to C functio...
 - **`hypergumbo_core.linkers.message_dispatch`**: Protocol linker: message dispatch for typed wire protocol message p...
 - **`hypergumbo_core.linkers.message_queue`**: Protocol linker: message queue for detecting pub/sub communication ...
-- **`hypergumbo_core.linkers.method_call_recovery`**: Protocol linker: method-call recovery (WI-gigoz / Path B').
+- **`hypergumbo_core.linkers.method_call_recovery`**: Protocol linker: method-call recovery (history: WI-gigoz).
 - **`hypergumbo_core.linkers.middleware_chain`**: Framework linker: middleware chain for connecting consecutive middl...
 - **`hypergumbo_core.linkers.napi`**: Bridge linker: Node.js N-API for connecting JavaScript/TypeScript c...
 - **`hypergumbo_core.linkers.openapi`**: Framework linker: OpenAPI/Swagger for detecting API schema to handl...
@@ -1084,8 +1084,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: 29fa32b2cd54
-  commit_count: 11154
+  commit: 7ce8767f7ddc
+  commit_count: 11158
   hypergumbo: 10.0.0
   python: 3.12.3
 -->
