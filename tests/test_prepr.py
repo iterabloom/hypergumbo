@@ -1063,18 +1063,48 @@ def test_a_rerun_of_a_run_on_a_dirty_tree_is_refused(tmp_path: Path, how: str) -
     assert "dirty=" in summary[-1] and str(stray.relative_to(repo)) in summary[-1], summary
 
 
-def test_a_file_that_appears_mid_run_leaves_the_steps_after_it_unvouched(tmp_path: Path) -> None:
-    """The record says clean; the tree is not when the self-selected run passes."""
-    repo = _repo(tmp_path)
+@pytest.mark.parametrize("path", [
+    "packages/hypergumbo-core/tests/test_late.py",
+    # The inert paths are the manifest, docs/ARCHITECTURE.md and tracker data, no wider (the
+    # re-check's M3: any path holding .ops, or all of .ci/ and docs/, left every test green).
+    "packages/hypergumbo-core/tests/.ops/evil.py", "x/.ops/evil.py",
+    ".ci/mypy-strict-baseline.json", "docs/hypergumbo-spec.md",
+])
+def test_a_file_that_appears_mid_run_leaves_the_steps_after_it_unvouched(
+        tmp_path: Path, path: str) -> None:
+    """The record says clean; the tree is not when the self-selected run passes. The two
+    files under .ci/ and docs/ are tracked, and changed."""
+    repo = _repo(tmp_path, change={".ci/mypy-strict-baseline.json": "{}\n",
+                                   "docs/hypergumbo-spec.md": "spec\n"})
     rc, first, _calls = _run(repo, tmp_path, "logs1", "w", PREPR_FINAL="1",
-                             TOUCH_ON="^check-claims-coverage",
-                             TOUCH="packages/hypergumbo-core/tests/test_late.py")
-    assert (repo / "packages/hypergumbo-core/tests/test_late.py").is_file()  # reach
+                             TOUCH_ON="^check-claims-coverage", TOUCH=path)
+    assert (repo / path).read_text() == "appeared\n"  # reach
     assert _record(first)["dirty"] == "", first
     assert any(line.startswith("self-selected run rc=0") for line in first), first  # the rc line stays
     assert not _vouches(first), first
-    assert any(line.startswith("no vouch for selected: the working tree is not clean "
-                               "(packages/hypergumbo-core/tests/test_late.py)") for line in first), first
+    assert any(line.startswith(f"no vouch for selected: the working tree is not clean ({path})")
+               for line in first), first
+
+
+def test_tracker_data_that_appears_mid_run_leaves_the_vouches_in_place(tmp_path: Path) -> None:
+    """Control for the case above: an inert path."""
+    repo = _repo(tmp_path)
+    rc, first, _calls = _run(repo, tmp_path, "logs1", "w", TOUCH_ON="^check-claims-coverage",
+                             TOUCH=".agent/tracker-workspace/.ops/.WI-x.ops")
+    assert rc == 0 and (repo / ".agent/tracker-workspace/.ops/.WI-x.ops").is_file(), first
+    assert [line.split("\t")[1] for line in _vouches(first)] == ["selected"], first
+
+
+def test_a_staged_rename_into_an_inert_path_makes_the_tree_dirty(tmp_path: Path) -> None:
+    """git status prints a staged rename as `old -> new`; read whole, a rename into a tracker
+    directory looked inert (the re-check's L1). Read with --no-renames, both sides count."""
+    repo = _repo(tmp_path)
+    (repo / ".agent/tracker/.ops").mkdir(parents=True)
+    _git(repo, "mv", "packages/hypergumbo-core/src/a.py", ".agent/tracker/.ops/a.ops")
+    rc, first, _calls = _run(repo, tmp_path, "logs1", "w")
+    assert rc == 0, first
+    assert _record(first)["dirty"] == "packages/hypergumbo-core/src/a.py", first
+    assert not _vouches(first), first
 
 
 @pytest.mark.parametrize(("step", "commit_on", "says"), [
