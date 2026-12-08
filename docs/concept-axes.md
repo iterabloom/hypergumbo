@@ -78,7 +78,7 @@ Values that name the relationship the edge expresses between src and dst. Per AD
 - **`imports`** — Module imports another module or symbol.
 - **`includes`** — File or class includes / sources / mixes-in another unit's content (LaTeX \include, RST .. include::, Meson subdir, Ruby `include`/`extend` mixin — WI-hatip, Dart `with` mixin — WI-lahub).
 - **`inherits`** — Class/contract inherits from a parent (used by languages where 'inherits' reads more naturally than 'extends').
-- **`instantiates`** — Constructor or factory creates an instance.
+- **`instantiates`** — Src creates a value of type dst (an HDL design-unit instance included). Dst is a type, or an external stand-in naming one, never a callable: the initializer a construction selects is a `calls` edge from the same src at the same line, marked `call_construct="constructor"`.
 - **`links`** — Generic linkage relationship.
 - **`module_attr_ref`** — Reads an attribute on an imported module (e.g., os.environ).
 - **`module_exports`** — Module exposes a symbol as part of its public surface (JS export, Python __all__, Rust pub, etc.).

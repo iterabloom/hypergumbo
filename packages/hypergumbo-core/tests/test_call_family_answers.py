@@ -9,9 +9,10 @@ the CALL FAMILY (``axis_meta_keys.call_family_edge_types``), not ``calls``
 alone:
 
 * what a producing call made (``inherited_calls._what_the_call_made``): the
-  target of a ``calls`` edge, or of an ``instantiates`` edge to a type; an
-  ``instantiates`` edge to an initializer is code a construction ran, not
-  what it made, and is not read;
+  target of a ``calls`` edge, or of an ``instantiates`` edge to a type; the
+  ``calls`` edge marked ``call_construct="constructor"`` to the initializer a
+  construction selected, and an ``instantiates`` edge to an initializer, are
+  code a construction ran, not what it made, and are not read;
 * a stub some resolved edge of the call family names in ``derived_from`` is
   answered, and neither the name step (``single_holder_name``) nor the
   recovery (``method_call_recovery``) binds it a second time.
@@ -77,6 +78,31 @@ class TestWhatTheCallMade:
     TYPES: ClassVar[dict[str, Symbol]] = {A.id: A}
 
     def test_a_construction_made_its_type_not_its_initializer(self) -> None:
+        """The pass's shape: the type edge, and the chosen initializer as a
+        ``calls`` edge marked ``call_construct="constructor"``."""
+        drawn = [
+            _edge(MAIN.id, A.id, "instantiates", 21, is_resolved=True),
+            _edge(MAIN.id, A_NONE.id, "calls", 21, is_resolved=True,
+                  meta={"call_construct": "constructor"}),
+        ]
+        assert _what_the_call_made(drawn, self.TYPES) == {A.id}
+        # Control: the same ``calls`` edge unmarked is a call of ``A()``.
+        drawn[1] = _edge(MAIN.id, A_NONE.id, "calls", 21, is_resolved=True)
+        assert _what_the_call_made(drawn, self.TYPES) == {A.id, A_NONE.id}
+
+    def test_a_folded_site_that_constructs_is_not_what_was_made(self) -> None:
+        """An edge standing for several sites states each one's construct
+        (``call_construct_values``); a site that constructed is read so."""
+        drawn = [
+            _edge(MAIN.id, A.id, "instantiates", 21, is_resolved=True),
+            _edge(MAIN.id, A_NONE.id, "calls", 21, is_resolved=True,
+                  meta={"call_construct_values": [None, "constructor"]}),
+        ]
+        assert _what_the_call_made(drawn, self.TYPES) == {A.id}
+
+    def test_an_initializer_drawn_instantiates_is_not_what_was_made(self) -> None:
+        """The older shape some analyzers still draw: a second
+        ``instantiates`` edge, to the initializer."""
         drawn = [
             _edge(MAIN.id, A.id, "instantiates", 21, is_resolved=True),
             _edge(MAIN.id, A_NONE.id, "instantiates", 21, is_resolved=True),
@@ -111,8 +137,9 @@ class TestWhatTheCallMade:
 
 class TestAReceiverProducedByAConstruction:
     """``A().run()`` with the producing call ``A()`` answered as a
-    construction: the pass draws ``instantiates`` to ``A`` and to ``A()``
-    (C++ chooses an initializer), and ``run`` is Site 2's on ``A``. The pass
+    construction: the pass draws ``instantiates`` to ``A`` and a marked
+    ``calls`` to ``A()`` (C++ chooses an initializer), and ``run`` is Site
+    2's on ``A``. The pass
     mints a producing stub as ``calls`` today; the test mints it as
     ``instantiates``."""
 

@@ -2,14 +2,15 @@
 """A construction is drawn to the one constructor its argument count admits.
 
 Where the inherited-calls linker binds a construction to its type, a language
-of ``construction.chooses_initializer`` (C++) gets a second ``instantiates``
-edge, at the same caller and line, straight to the constructor that can take
-the written number of arguments, when exactly one can
+of ``construction.chooses_initializer`` (C++) gets a ``calls`` edge marked
+``call_construct="constructor"``, at the same caller and line, straight to the
+constructor that can take the written number of arguments, when exactly one can
 (``construction.chosen_initializer``, whose own tests are
 ``test_construction_chosen_initializer.py``). A walk then reaches
 that constructor and not every one of the class
 (``test_construction_reaches_cpp_constructor.py`` pins the reading side).
-None or several admitting the count draws no second edge. Every site of one
+None or several admitting the count draws no second edge, and no
+``instantiates`` edge ever lands on a constructor. Every site of one
 (caller, type) pair is drawn its own edge to the type, so the folded edge
 lists each site's line and each site's choice is read on its own.
 """
@@ -89,7 +90,9 @@ def test_the_one_constructor_that_takes_the_count_gets_the_second_edge() -> None
     stub = _construction(CALLER, 21, 0)
     to_type, to_constructor = _link([A, NO_ARGUMENTS, TWO, CALLER], [stub])
     assert _targets([to_type, to_constructor]) == [(A.id, 21), (NO_ARGUMENTS.id, 21)]
-    assert to_constructor.edge_type == "instantiates" and to_constructor.is_resolved
+    assert to_type.edge_type == "instantiates"
+    assert to_constructor.edge_type == "calls" and to_constructor.is_resolved
+    assert to_constructor.meta == {"call_construct": "constructor"}
     assert to_constructor.src == CALLER.id
     assert to_constructor.resolved_by == to_type.resolved_by == "same_module"
     assert to_constructor.derived_from == [stub.id, A.id]
@@ -311,3 +314,38 @@ def test_every_later_site_of_a_bound_pair_is_stated_consumed(tmp_path: Path) -> 
     assert to_type == [3, 4, 5, 6, 7, 8]
     stated = sorted(stubs[stub] for stub, target in linked.consumed if target == w_type.id)
     assert stated == [4, 5, 6, 7, 8]
+
+
+_CPP_CHOICE_AND_TIE = (
+    "class C {\npublic:\n    C(int a, int b) { }\n    C() { }\n};\n"
+    "class T {\npublic:\n    T(const char* n, int a = 0) { }\n    T(int a, int b) { }\n};\n"
+    "int main() { C x(1, 2); T y(1, 2); return 0; }\n"
+)
+
+
+def test_a_chosen_constructor_is_a_marked_call_beside_the_type_edge(tmp_path: Path) -> None:
+    """Through the C++ analyzer and the pass: ``C x(1, 2)`` with ``C(int, int)``
+    and ``C()`` gives ``instantiates -> C`` and ``calls -> C::C(int, int)``
+    marked ``call_construct="constructor"``, at the same caller and line;
+    ``T y(1, 2)``, which two constructors take, gives the type edge alone. No
+    ``instantiates`` edge lands on a constructor."""
+    from hypergumbo_lang_mainstream.cpp import analyze_cpp
+
+    (tmp_path / "app.cpp").write_text(_CPP_CHOICE_AND_TIE)
+    result = analyze_cpp(tmp_path)
+    linked = link_inherited_calls(LinkerContext(
+        repo_root=tmp_path, symbols=result.symbols, edges=list(result.edges),
+        import_scopes=result.import_scopes,
+    ))
+    by_id = {s.id: s for s in result.symbols}
+    (main,) = [s for s in result.symbols if s.name == "main"]
+    drawn = sorted(
+        (e.edge_type, by_id[e.dst].name, by_id[e.dst].span.start_line, e.line,
+         (e.meta or {}).get("call_construct"))
+        for e in linked.edges if e.src == main.id
+    )
+    assert drawn == [
+        ("calls", "C::C", 3, 11, "constructor"),
+        ("instantiates", "C", 1, 11, None),
+        ("instantiates", "T", 6, 11, None),
+    ]

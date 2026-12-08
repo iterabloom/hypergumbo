@@ -150,8 +150,8 @@ RUNS_WITH_TYPE_VALUES: frozenset[str] = frozenset({
 })
 
 #: Languages in which a construction that selects exactly one declared
-#: initializer (:func:`chosen_initializer`) is drawn a second
-#: ``instantiates`` edge straight to it (C++ ``C x(1, 2)`` ->
+#: initializer (:func:`chosen_initializer`) is drawn a ``calls`` edge marked
+#: ``call_construct="constructor"`` straight to it (C++ ``C x(1, 2)`` ->
 #: ``C::C(int, int)``, at the same caller and line) by the inherited-calls
 #: linker, where it binds the construction to its type. Such a construction
 #: reaches the chosen constructor alone; one that selects none (no companion
@@ -694,8 +694,8 @@ _UNDECLARED_INITIALIZER_ROWS: dict[str, _UndeclaredInitializerRow] = {
 
 
 def chooses_initializer(language: str) -> bool:
-    """Whether a construction in ``language`` is drawn a second ``instantiates``
-    edge straight to the one initializer it selects
+    """Whether a construction in ``language`` is drawn a ``calls`` edge, marked
+    ``call_construct="constructor"``, straight to the one initializer it selects
     (``_CHOSEN_INITIALIZER_LANGUAGES``). The linker that draws the edge and the
     walks that read it ask here, so the set has one home."""
     return language in _CHOSEN_INITIALIZER_LANGUAGES

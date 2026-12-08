@@ -259,9 +259,12 @@ table unless said otherwise:
   drawn ``instantiates``, as a ``new`` is: one pair, one record, so the pair
   sets that say a pair is already held read the calls and the constructions
   for it (``held``), and no ``calls`` record of the pair is drawn. A
-  construction bound to its type gets a second ``instantiates`` edge
-  straight to the one initializer it selects, in a language whose walks
-  read it (``construction.chooses_initializer``; C++, Kotlin, Swift), and there
+  construction bound to its type also gets a ``calls`` edge, from the same
+  caller at the same line, straight to the one initializer it selects,
+  marked ``call_construct="constructor"`` (the call runs the initializer a
+  construction selected; an ``instantiates`` edge names the type made, never
+  a callable), in a language whose pass chooses one
+  (``construction.chooses_initializer``; C++, Kotlin, Swift), and there
   every site of one (caller, type) pair is drawn so the folded edge lists
   each line. One chooser selects it (``construction.chosen_initializer``):
   of the initializers the method index puts under the type and the ones
@@ -320,9 +323,11 @@ receiver itself:
 2. The result's type, from the ONE declaration the producing call reached:
    a type (a Kotlin, Scala or Swift bare call naming a type constructs it)
    is the type. An edge the answer drew to a type stands for the type, a
-   ``calls`` edge or an ``instantiates`` one; an ``instantiates`` edge to an
-   initializer names code a construction ran, not what it made, and is not
-   read (``_what_the_call_made``). A callable's ``meta["return_type"]`` is asked which
+   ``calls`` edge or an ``instantiates`` one; the ``calls`` edge marked
+   ``call_construct="constructor"`` to the initializer a construction
+   selected (and an ``instantiates`` edge to an initializer, where an
+   analyzer draws one) names code the construction ran, not what it made,
+   and is not read (``_what_the_call_made``). A callable's ``meta["return_type"]`` is asked which
    declaration it means FROM THE CALLEE'S PLACE (``_type_meant`` with the
    callee as the asker and its file's table: okhttp's ``fun code(..):
    Builder`` is ``Response.Builder`` because it is declared inside
@@ -379,6 +384,7 @@ from ..argument_fit import (
 )
 from ..arguments import stated as stated_arguments
 from ..axis_meta_keys import call_family_edge_types
+from ..call_constructs import site_constructs
 from ..candidates import tied_callables
 from ..construction import (
     ConstructionWorld, _inside, _last, _named_in, _start, attribute_may_add_initializers,
@@ -1393,14 +1399,18 @@ def _rust_return_type(callee: Symbol) -> tuple[str, bool] | None:
 
 def _what_the_call_made(drawn: Iterable[Edge], types: Mapping[str, Symbol]) -> set[str]:
     """The ids of what a producing call resolved to, read off the edges its
-    answer drew. The target of a ``calls`` edge is what the call made. An
-    ``instantiates`` edge to a type (``types``, the run's type index) is
-    what a construction made; one to anything else (an initializer,
-    ``chosen_initializer_edge``) is code the construction ran, and is not
-    read."""
+    answer drew. The target of a ``calls`` edge is what the call made,
+    except a ``calls`` edge marked ``call_construct="constructor"``: it runs
+    the initializer a construction selected (``chosen_initializer_edge``),
+    and what the construction made is the type its ``instantiates`` edge
+    names. An ``instantiates`` edge to a type (``types``, the run's type
+    index) is what a construction made; one to anything else (an
+    initializer, the shape some analyzers still draw) is code the
+    construction ran, and is not read."""
     return {
         e.dst for e in drawn
-        if e.edge_type == "calls" or (e.edge_type == "instantiates" and e.dst in types)
+        if (e.edge_type == "calls" and "constructor" not in site_constructs(e.meta))
+        or (e.edge_type == "instantiates" and e.dst in types)
     }
 
 
@@ -1698,7 +1708,11 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
         """Whether the run already holds the stub's pair with ``target``:
         among the constructions for a construction, the calls otherwise, and
         for a call re-typed as a construction among both, so that one pair
-        never has a ``calls`` record and an ``instantiates`` one. A pair held
+        never has a ``calls`` record and an ``instantiates`` one. The
+        initializer a construction written as a call selects is asked as
+        re-typed (:func:`chosen_initializer_edge`): its edge is a ``calls``,
+        drawn neither twice nor beside an ``instantiates`` record of the
+        pair. A pair held
         states the stub as consumed against it (``_AnsweredPairs.answered``),
         whether or not the caller then draws its edge (a later site of a pair
         bound here is drawn and stated both)."""
@@ -1736,8 +1750,8 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
 
     def bound_edges(stub: Edge, target: Symbol, scoped: str, ledger: _Ledger) -> list[Edge]:
         """The stub's edges to the declaration ``target``: :func:`bound_to`'s
-        and, for a construction, the second one straight to the initializer
-        it selects (:func:`chosen_initializer_edge`)."""
+        and, for a construction, the marked ``calls`` edge straight to the
+        initializer it selects (:func:`chosen_initializer_edge`)."""
         drawn = [bound_to(stub, target, scoped, ledger)]
         if constructs(stub, target):
             drawn.append(chosen_initializer_edge(stub, target, scoped, ledger))
@@ -1922,7 +1936,8 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
     def chosen_initializer_edge(
         stub: Edge, constructed: Symbol, scoped: str, ledger: _Ledger,
     ) -> Edge | None:
-        """A construction's second edge, straight to the ONE initializer of
+        """A construction's ``calls`` edge, from the constructing caller at
+        the construction's line, straight to the ONE initializer of
         the constructed type it selects (``construction.chosen_initializer``:
         no undeclared initializer competing, the call's screen in a language
         whose table reads labels or modifiers, then the count, then the
@@ -1952,10 +1967,15 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
         The Swift row of the competitor rule reads the run through a
         ``construction.ConstructionWorld`` over the same tables.
 
-        In a language that writes a construction as a call, a (caller,
+        The edge is marked ``call_construct="constructor"``: the call runs
+        the initializer a construction selected, which its endpoints do not
+        say (an explicit or a delegating call of an initializer has the same
+        kinds), and the construction's ``instantiates`` edge stays on the
+        type. In a language that writes a construction as a call, a (caller,
         initializer) pair the run already holds, as ``calls`` or as
-        ``instantiates``, is not drawn again (the stub is stated as consumed
-        against it), as :func:`bound_to` does for the type."""
+        ``instantiates`` (an analyzer's edge of the older shape), is not
+        drawn again (the stub is stated as consumed against it), as
+        :func:`bound_to` does for the type."""
         language = constructed.language or ""
         if not chooses_initializer(language):
             return None
@@ -2010,10 +2030,11 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
         if stub.edge_type != "instantiates" and held(stub, chosen, ledger, retyped=True):
             return None
         return Edge.create(
-            src=stub.src, dst=chosen.id, edge_type="instantiates",
+            src=stub.src, dst=chosen.id, edge_type="calls",
             line=stub.line, origin=PASS_ID, origin_run_id=run.execution_id,
             evidence_type=_evidence_of(stub), is_resolved=True,
             derived_from=[stub.id, constructed.id], resolved_by=scoped,
+            meta={"call_construct": "constructor"},
         )
 
     def on_a_typed_receiver(
