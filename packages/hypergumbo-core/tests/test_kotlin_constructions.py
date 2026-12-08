@@ -2,14 +2,14 @@
 # covers: packages/hypergumbo-core/src/hypergumbo_core/construction.py
 # covers: packages/hypergumbo-core/src/hypergumbo_core/linkers/inherited_calls.py
 # covers: packages/hypergumbo-core/src/hypergumbo_core/finalize.py
-"""A Kotlin construction is ``instantiates``, and reaches the constructor it
+"""A Kotlin construction is ``instantiates``, and calls the constructor it
 selects (WI-bajik).
 
 Kotlin writes a construction as a call (``Request(url)``). Once the
 inherited-calls pass binds such a call to a ``class`` of the repository it is
 a construction: an ``instantiates`` edge to the class, at every site, and a
-second ``instantiates`` edge, same caller and line, to the ONE constructor
-the call selects (``construction.chosen_initializer``). The candidates are
+``calls`` edge marked ``call_construct="constructor"``, same caller and line,
+to the ONE constructor the call selects (``construction.chosen_initializer``). The candidates are
 the constructors the class contains within its own span, and every
 ``operator fun invoke`` it contains: a companion's runs for ``V(..)`` instead
 of a constructor, an instance's never does, and the map does not tell them
@@ -138,15 +138,15 @@ def test_a_construction_is_instantiates_and_reaches_the_constructor_it_selects(
     at = lambda call: _drawn(symbols, edges, "use", _LINE[call])  # noqa: E731
     # The review's K1: primary ``(a: Int)`` beside ``constructor(s: String)``;
     # the stated type decides, never the count alone.
-    assert at("K(5)") == [("instantiates", "K", ""), ("instantiates", "K.constructor", "(a: Int)")]
+    assert at("K(5)") == [("calls", "K.constructor", "(a: Int)"), ("instantiates", "K", "")]
     assert at('K("s")') == [
-        ("instantiates", "K", ""), ("instantiates", "K.constructor", "(s: String)"),
+        ("calls", "K.constructor", "(s: String)"), ("instantiates", "K", ""),
     ]
     # The count alone: one constructor of a class with no primary takes none.
-    assert at("Builder()") == [("instantiates", "Builder", ""), ("instantiates", "Builder.constructor", "()")]
+    assert at("Builder()") == [("calls", "Builder.constructor", "()"), ("instantiates", "Builder", "")]
     # A nested class, written qualified, is constructed too.
     assert at("Outer.Nested(2)") == [
-        ("instantiates", "Nested", ""), ("instantiates", "Nested.constructor", "(q: Int)"),
+        ("calls", "Nested.constructor", "(q: Int)"), ("instantiates", "Nested", ""),
     ]
     # Control: the call is no longer drawn as ``calls`` to the class.
     assert not [e for e in edges if e.is_resolved and e.edge_type == "calls"
@@ -163,7 +163,7 @@ def test_what_chooses_nothing_leaves_the_type_edge_alone(tmp_path: Path) -> None
     assert at("Req(x)") == [("instantiates", "Req", "")]
     # Control: where the stated type decides, the constructor is reached.
     assert at("Req(url)") == [
-        ("instantiates", "Req", ""), ("instantiates", "Req.constructor", "(url: String, method: String)"),
+        ("calls", "Req.constructor", "(url: String, method: String)"), ("instantiates", "Req", ""),
     ]
 
 
@@ -174,7 +174,7 @@ def test_a_companion_invoke_is_a_candidate_beside_the_constructors(tmp_path: Pat
     symbols, edges = _linked(tmp_path, _SHAPES)
     assert _drawn(symbols, edges, "use", _LINE['V("s")']) == [("instantiates", "V", "")]
     assert _drawn(symbols, edges, "use", _LINE["V(1)"]) == [
-        ("instantiates", "V", ""), ("instantiates", "V.constructor", "(a: Int)"),
+        ("calls", "V.constructor", "(a: Int)"), ("instantiates", "V", ""),
     ]
 
 
@@ -205,7 +205,7 @@ def test_an_instance_invoke_competes_too_for_the_map_does_not_tell_it_apart(
     )
     # Control: the same class without the invoke reaches its constructor.
     assert _drawn(symbols, edges, "useCase2", 13) == [
-        ("instantiates", "Plain2", ""), ("instantiates", "Plain2.constructor", "(repo: Any)"),
+        ("calls", "Plain2.constructor", "(repo: Any)"), ("instantiates", "Plain2", ""),
     ]
 
 
@@ -227,10 +227,10 @@ def test_a_lone_constructor_the_stated_types_rule_out_is_not_chosen(tmp_path: Pa
     # Control: a stated ``Int`` fits, and an argument of no stated type is
     # never a mismatch: the one constructor is chosen.
     assert _drawn(symbols, edges, "useBar", 8) == [
-        ("instantiates", "Bar", ""), ("instantiates", "Bar.constructor", "(x: Int)"),
+        ("calls", "Bar.constructor", "(x: Int)"), ("instantiates", "Bar", ""),
     ]
     assert _drawn(symbols, edges, "useBar", 9) == [
-        ("instantiates", "Bar", ""), ("instantiates", "Bar.constructor", "(x: Int)"),
+        ("calls", "Bar.constructor", "(x: Int)"), ("instantiates", "Bar", ""),
     ]
 
 
@@ -245,12 +245,12 @@ def test_a_trailing_lambda_counts_and_is_judged(tmp_path: Path) -> None:
         "fun useLambda() {\n    L(1) { }\n    L5(1) { }\n    L5(1)\n}\n"
     ))
     assert _drawn(symbols, edges, "useLambda", 12) == [
-        ("instantiates", "L", ""), ("instantiates", "L.constructor", "(a: Int, f: () -> Unit)"),
+        ("calls", "L.constructor", "(a: Int, f: () -> Unit)"), ("instantiates", "L", ""),
     ]
     assert _drawn(symbols, edges, "useLambda", 13) == [("instantiates", "L5", "")]
     # Control: one argument, the primary.
     assert _drawn(symbols, edges, "useLambda", 14) == [
-        ("instantiates", "L5", ""), ("instantiates", "L5.constructor", "(a: Int)"),
+        ("calls", "L5.constructor", "(a: Int)"), ("instantiates", "L5", ""),
     ]
 
 
@@ -271,8 +271,8 @@ def test_every_site_of_one_pair_is_drawn_with_its_own_choice(tmp_path: Path) -> 
     def drawn_to(name: str) -> list[tuple[int, str]]:
         return sorted(
             (e.line, symbols[e.dst].signature or "") for e in edges
-            if e.edge_type == "instantiates" and e.is_resolved and symbols[e.dst].name == name
-            and symbols[e.src].name == "use"
+            if e.edge_type in ("calls", "instantiates") and e.is_resolved
+            and symbols[e.dst].name == name and symbols[e.src].name == "use"
         )
 
     assert drawn_to("K.constructor") == [(_LINE["K(5)"], "(a: Int)"), (_LINE['K("s")'], "(s: String)")]
@@ -281,13 +281,14 @@ def test_every_site_of_one_pair_is_drawn_with_its_own_choice(tmp_path: Path) -> 
 
 def test_a_receiver_made_by_a_construction_is_typed_by_it(tmp_path: Path) -> None:
     """``Builder().build()``: the receiver is what the construction made,
-    read off its type edge, never the constructor edge."""
+    read off its type edge, never the marked ``calls`` edge to the
+    constructor it ran."""
     symbols, edges = _linked(tmp_path, _SHAPES)
     drawn = _drawn(symbols, edges, "use", _LINE["Builder().build()"])
     assert ("calls", "Builder.build", "(): Req") in drawn
     assert ("instantiates", "Builder", "") in drawn
-    # Control: the constructor the construction ran is no receiver.
-    assert ("instantiates", "Builder.constructor", "()") in drawn
+    # Control: the constructor the construction ran is drawn, and is no receiver.
+    assert ("calls", "Builder.constructor", "()") in drawn
 
 
 def test_a_function_named_like_the_class_keeps_the_answer_it_had(tmp_path: Path) -> None:
@@ -358,9 +359,8 @@ def test_what_a_bare_kotlin_call_constructs() -> None:
 
 def test_a_constructor_pair_already_held_by_a_call_is_not_drawn_again(tmp_path: Path) -> None:
     """A (caller, constructor) pair another producer already holds as
-    ``calls`` (a backend's reference to the constructor) gets no
-    ``instantiates`` record beside it: the stub is stated as consumed
-    instead. The type edge is drawn."""
+    ``calls`` (a backend's reference to the constructor) gets no second
+    record: the stub is stated as consumed instead. The type edge is drawn."""
     (tmp_path / "A.kt").write_text("package p\n\nclass B(a: Int)\n\nfun use() {\n    B(1)\n}\n")
     result = analyze_kotlin(tmp_path)
     edges = list(result.edges)
@@ -487,9 +487,9 @@ def test_named_arguments_choose_the_constructor_that_has_those_names(tmp_path: P
         "fun useNamed() {\n    M(a = 1, b = \"x\")\n    N(b = \"q\")\n    N(c = 1)\n}\n"
     ))
     at = lambda line: _drawn(symbols, edges, "useNamed", line)  # noqa: E731
-    assert at(12) == [("instantiates", "M", ""), ("instantiates", "M.constructor", "(b: String, a: Int)")]
-    assert at(13) == [("instantiates", "N", ""), ("instantiates", "N.constructor", "(b: String)")]
-    assert at(14) == [("instantiates", "N", ""), ("instantiates", "N.constructor", "(a: Int, c: Int)")]
+    assert at(12) == [("calls", "M.constructor", "(b: String, a: Int)"), ("instantiates", "M", "")]
+    assert at(13) == [("calls", "N.constructor", "(b: String)"), ("instantiates", "N", "")]
+    assert at(14) == [("calls", "N.constructor", "(a: Int, c: Int)"), ("instantiates", "N", "")]
 
 
 def test_a_call_stub_answered_by_a_construction_is_demoted() -> None:
@@ -527,13 +527,14 @@ def test_a_member_with_no_span_is_not_written_in_the_type() -> None:
 
 def test_a_re_typed_construction_keeps_the_confidence_of_its_bind(tmp_path: Path) -> None:
     """The name bind of ``K(5)`` is as certain as it was when it was drawn
-    ``calls``: both edges keep the call's evidence (``ast_call``, 0.85).
+    ``calls``: the type edge and the constructor's ``calls`` edge keep the
+    call's evidence (``ast_call``, 0.85).
     ``ast_new`` (0.95) is the evidence of a ``new``, which Kotlin does not
     write."""
     symbols, edges = _linked(tmp_path, _SHAPES)
     drawn = [
         e for e in edges
-        if e.is_resolved and e.edge_type == "instantiates" and e.line == _LINE["K(5)"]
+        if e.is_resolved and e.edge_type in ("calls", "instantiates") and e.line == _LINE["K(5)"]
         and symbols[e.src].name == "use"
     ]
     assert sorted(symbols[e.dst].name for e in drawn) == ["K", "K.constructor"]

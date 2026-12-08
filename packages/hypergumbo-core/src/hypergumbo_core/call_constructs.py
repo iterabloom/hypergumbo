@@ -4,8 +4,9 @@
 THE AXIOM. ``call_construct`` names the source-language construct that
 produced a call-family edge (``calls`` / ``instantiates``). It is not "the
 syntax of a call": two declared values are constructs that are not calls at
-all. ``constructor`` produces ``calls`` on core's construction edges and
-``instantiates`` elsewhere for one source construct (INV-kahig), and ``assignment`` is a
+all. ``constructor`` marks a ``calls`` edge that runs the initializer a
+construction selected (the construction's ``instantiates`` edge names the
+type) and states the construct on an ``instantiates`` edge, and ``assignment`` is a
 handler registration by property assignment (``ws.onmessage = h``, WI-dosuh)
 that the catalogue matches as a call into ``WebSocket.onmessage``. The key's
 registry entry in :mod:`hypergumbo_core.axis_meta_keys` states the same axiom.
@@ -113,10 +114,13 @@ CALL_CONSTRUCT_VALUES: Final[tuple[CallConstructValue, ...]] = (
     CallConstructValue(
         "constructor", None,
         ("dart", "csharp", "ruby", "javascript", "typescript", "core"),
-        "Object creation. Emitted on `instantiates` (dart, csharp, ruby, and "
-        "the stub of a JavaScript / TypeScript `new` of a class the run does "
-        "not declare) and on `calls` (core's construction edges to an "
-        "initializer) for the same source construct (INV-kahig).",
+        "Object creation. On a `calls` edge: the call runs the initializer a "
+        "construction selected (core's edge to the chosen initializer, and "
+        "the one in memory per construction for taint), which the endpoints "
+        "do not say: an explicit or a delegating call of an initializer has "
+        "the same kinds. On `instantiates` (dart, csharp, ruby, and the stub "
+        "of a JavaScript / TypeScript `new` of a class the run does not "
+        "declare): the construct of the construction itself.",
     ),
     CallConstructValue(
         "assignment", KIND_METHOD, ("javascript", "typescript"),

@@ -347,14 +347,13 @@ def test_call_construct_scope_is_canonical_edge_types():
 
 
 def test_call_construct_scope_covers_instantiates_deliberately():
-    """``instantiates`` is in scope because ``edge_type`` is NOT a function
-    of the construct: ruby emits ``calls`` for the same source construct
-    (``Klass.new`` resolves to ``Klass#initialize``), while dart/csharp emit
-    ``instantiates``. So ``call_construct='constructor'`` is the only
-    cross-language invariant for object creation that survives the
-    relationship-label disagreement, and it is NOT redundant with
-    ``edge_type`` (INV-kahig). This assertion pins the scope as two-valued
-    so a later reader does not "tidy" it back to one.
+    """``instantiates`` is in scope: the call family is read off this scope
+    (``call_family_edge_types``), and a construction's stub states its
+    construct before anything resolves it. On a ``calls`` edge
+    ``call_construct='constructor'`` marks the call of the initializer a
+    construction selected, which the endpoints do not say. This assertion
+    pins the scope as two-valued so a later reader does not "tidy" it back
+    to one.
     """
     spec = find_meta_key("call_construct")
     assert spec is not None

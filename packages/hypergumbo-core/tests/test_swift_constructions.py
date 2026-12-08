@@ -7,9 +7,12 @@ selects when no initializer the source does not declare may run instead
 
 Swift writes a construction as a call of the type's name (``Session()``).
 Bound to a ``class``, ``struct`` or ``enum`` of the repository it is an
-``instantiates`` edge to the type, at every site; a second ``instantiates``
-edge, same caller and line, goes to the ONE declared ``init`` the call
-selects (``construction.chosen_initializer``). Two Swift rules of the core
+``instantiates`` edge to the type, at every site; a ``calls`` edge marked
+``call_construct="constructor"``, same caller and line, goes to the ONE
+declared ``init`` the call selects (``construction.chosen_initializer``).
+The Swift analyzer, for a construction in the type's own file, still draws
+that second edge as ``instantiates``: the in-file expectations below say so,
+and change when the analyzer takes the pass's shape. Two Swift rules of the core
 decide which inits are in question:
 
 * the candidates (``construction.initializers_by_name``): an init written in
@@ -493,13 +496,21 @@ def _linked(
 
 def _drawn(symbols: dict[str, Symbol], edges: list[Edge], line: int) -> list[tuple[str, str, int]]:
     """``(edge type, target name, target line)`` of every resolved call-family
-    edge ``use`` has at ``line``."""
+    edge ``use`` has at ``line``, by target name (the type before its
+    ``init``)."""
     return sorted(
-        (e.edge_type, symbols[e.dst].name, symbols[e.dst].span.start_line)
-        for e in edges
-        if e.is_resolved and e.edge_type in ("calls", "instantiates") and e.dst in symbols
-        and symbols[e.src].name == "use" and e.line == line
+        ((e.edge_type, symbols[e.dst].name, symbols[e.dst].span.start_line)
+         for e in edges
+         if e.is_resolved and e.edge_type in ("calls", "instantiates") and e.dst in symbols
+         and symbols[e.src].name == "use" and e.line == line),
+        key=lambda d: (d[1], d[2], d[0]),
     )
+
+
+#: The label of the edge to the chosen init: the pass's (across files) and
+#: the Swift analyzer's (in the type's own file), until the analyzer takes
+#: the pass's shape.
+ACROSS, IN_FILE = "calls", "instantiates"
 
 
 _TYPES = """\
@@ -541,16 +552,18 @@ class TestThePassDrawsTheConstruction:
     def test_across_files(self, tmp_path: Path) -> None:
         symbols, edges = _linked(tmp_path, {"Types.swift": _TYPES, "More.swift": _MORE,
                                             "Use.swift": _USE})
-        assert _drawn(symbols, edges, 2) == [("instantiates", "Own", 2), ("instantiates", "Own.init", 3)]
+        assert _drawn(symbols, edges, 2) == [("instantiates", "Own", 2), (ACROSS, "Own.init", 3)]
+        (chosen,) = [e for e in edges if e.line == 2 and e.dst.endswith(":Own.init:constructor")]
+        assert chosen.meta == {"call_construct": "constructor"}
         # An extension's init, in another file, of the one type of its chain.
         assert _drawn(symbols, edges, 9) == [
-            ("instantiates", "Grown", 12), ("instantiates", "Grown.init", 1),
+            ("instantiates", "Grown", 12), (ACROSS, "Grown.init", 1),
         ]
         assert _drawn(symbols, edges, 4) == [
-            ("instantiates", "Designated", 7), ("instantiates", "Designated.init", 7),
+            ("instantiates", "Designated", 7), (ACROSS, "Designated.init", 7),
         ]
         assert _drawn(symbols, edges, 6) == [
-            ("instantiates", "Coded", 9), ("instantiates", "Coded.init", 9),
+            ("instantiates", "Coded", 9), (ACROSS, "Coded.init", 9),
         ]
         # The row refuses: the memberwise init, a library superclass, a
         # supplied ``init(from:)``, a macro.
@@ -559,14 +572,15 @@ class TestThePassDrawsTheConstruction:
 
     def test_in_one_file_the_analyzer_draws_the_same(self, tmp_path: Path) -> None:
         """The same calls in the types' own file: the analyzer's in-file
-        construction asks the same chooser, so every site lands alike."""
+        construction asks the same chooser, so every site lands on the same
+        targets (the analyzer's label for the init: ``IN_FILE``)."""
         symbols, edges = _linked(tmp_path, {"Types.swift": _TYPES + _USE, "More.swift": _MORE})
         shift = _TYPES.count("\n")
         across = {
-            2: [("instantiates", "Own", 2), ("instantiates", "Own.init", 3)],
-            4: [("instantiates", "Designated", 7), ("instantiates", "Designated.init", 7)],
-            6: [("instantiates", "Coded", 9), ("instantiates", "Coded.init", 9)],
-            9: [("instantiates", "Grown", 12), ("instantiates", "Grown.init", 1)],
+            2: [("instantiates", "Own", 2), (IN_FILE, "Own.init", 3)],
+            4: [("instantiates", "Designated", 7), (IN_FILE, "Designated.init", 7)],
+            6: [("instantiates", "Coded", 9), (IN_FILE, "Coded.init", 9)],
+            9: [("instantiates", "Grown", 12), (IN_FILE, "Grown.init", 1)],
         }
         for line, expected in across.items():
             assert _drawn(symbols, edges, line + shift) == expected, line
@@ -607,7 +621,7 @@ class TestThePassDrawsTheConstruction:
         # Control: no extension declares one, and each body's init is its own.
         symbols, edges = _linked(tmp_path / "plain", {"T.swift": twins, **use}, (kotlin,))
         assert _drawn(symbols, edges, 2) == [
-            ("instantiates", "Twin", 2), ("instantiates", "Twin.init", 2),
+            ("instantiates", "Twin", 2), (ACROSS, "Twin.init", 2),
         ]
 
     def test_two_modules_of_one_type_name_the_calls_file_sees_one(
@@ -640,7 +654,7 @@ class TestThePassDrawsTheConstruction:
             return sorted(
                 (symbols[e.dst].path, f"{symbols[e.dst].name}@{symbols[e.dst].span.start_line}")
                 for e in edges
-                if e.is_resolved and e.edge_type == "instantiates" and e.dst in symbols
+                if e.is_resolved and e.edge_type in ("calls", "instantiates") and e.dst in symbols
                 and e.src.split(":")[1] == path and e.line == line
             )
 
@@ -709,7 +723,7 @@ class TestThePassDrawsTheConstruction:
             return sorted(
                 f"{symbols[e.dst].path}:{symbols[e.dst].span.start_line}"
                 for e in edges
-                if e.is_resolved and e.edge_type == "instantiates" and e.dst in symbols
+                if e.is_resolved and e.edge_type in ("calls", "instantiates") and e.dst in symbols
                 and e.src.split(":")[1] == path and e.line == line
                 and symbols[e.dst].kind == "constructor"
             )
@@ -747,7 +761,7 @@ class TestThePassDrawsTheConstruction:
                 assert sorted(
                     (symbols[e.dst].path, symbols[e.dst].name)
                     for e in edges
-                    if e.is_resolved and e.edge_type == "instantiates" and e.dst in symbols
+                    if e.is_resolved and e.edge_type in ("calls", "instantiates") and e.dst in symbols
                     and symbols[e.src].path == path and e.line == line
                 ) == [(models, "Transcription"), (models, "Transcription.init")], (path, line)
 
@@ -773,7 +787,7 @@ class TestThePassDrawsTheConstruction:
                              ({"T.swift": types + use}, types.count("\n"))):
             symbols, edges = _linked(tmp_path / str(shift), files)
             assert _drawn(symbols, edges, 2 + shift) == [
-                ("instantiates", "D1", 1), ("instantiates", "D1.init", 3),
+                ("instantiates", "D1", 1), (IN_FILE if shift else ACROSS, "D1.init", 3),
             ]
 
     def test_an_inherited_init_refuses_in_file_and_across(self, tmp_path: Path) -> None:
@@ -845,7 +859,7 @@ class TestThePassDrawsTheConstruction:
             assert at(line) == [], line
         # Control: ``use`` has no parameter of that name.
         assert [d[:2] for d in _drawn(symbols, edges, 12)] == [
-            ("instantiates", "Value"), ("instantiates", "Value.init"),
+            ("instantiates", "Value"), (ACROSS, "Value.init"),
         ]
 
     def test_an_unlabelled_call_is_no_memberwise_one(self, tmp_path: Path) -> None:
@@ -875,14 +889,14 @@ class TestThePassDrawsTheConstruction:
         shift = types.count("\n")
         across = _linked(tmp_path / "across", {"T.swift": types, "U.swift": use})
         in_file = _linked(tmp_path / "in", {"T.swift": types + use})
-        for linked, at in ((across, 0), (in_file, shift)):
+        for linked, at, label in ((across, 0, ACROSS), (in_file, shift, IN_FILE)):
             def drawn(line: int, linked=linked, at=at) -> list[tuple[str, str]]:
                 return [d[:2] for d in _drawn(*linked, line + at)]
             # An actor is constructed as a class is; one with no init has ``init()``.
-            assert drawn(2) == [("instantiates", "Z1"), ("instantiates", "Z1.init")]
+            assert drawn(2) == [("instantiates", "Z1"), (label, "Z1.init")]
             assert drawn(3) == [("instantiates", "Z2")]
             # ``OptionSet`` supplies ``init()``: only the labels of a declared init choose.
-            assert drawn(4) == [("instantiates", "M1"), ("instantiates", "M1.init")]
+            assert drawn(4) == [("instantiates", "M1"), (label, "M1.init")]
             assert drawn(5) == [("instantiates", "M1")]
         # A function reference names an init without running it: no
         # construction (across files it is reported, unbound).
@@ -894,16 +908,16 @@ class TestThePassDrawsTheConstruction:
             and e.edge_type == "calls"
         ]
         assert _drawn(*across, 6) == []
-        for linked, at in ((across, 0), (in_file, shift)):
+        for linked, at, label in ((across, 0, ACROSS), (in_file, shift, IN_FILE)):
             assert [d[:2] for d in _drawn(*linked, 7 + at)] == [
-                ("instantiates", "S1"), ("instantiates", "S1.init"),
+                ("instantiates", "S1"), (label, "S1.init"),
             ]
         # A local function named as a type: Swift calls the function. In one
         # file the analyzer's declared-name rule answers the file's type
         # (a pin of that rule's answer, not of the construction's); across
         # files the local function is called.
         assert [d[:2] for d in _drawn(*in_file, 9 + shift)] == [
-            ("instantiates", "R1"), ("instantiates", "R1.init"),
+            ("instantiates", "R1"), (IN_FILE, "R1.init"),
         ]
         assert [d[:2] for d in _drawn(*across, 9)] == [("calls", "R1")]
         # A closure, which ``init(_ c: Cfg)`` cannot take (the input does not
@@ -911,7 +925,7 @@ class TestThePassDrawsTheConstruction:
         # chooses no init; across files the pass does not, and chooses it.
         assert [d[:2] for d in _drawn(*in_file, 10 + shift)] == [("instantiates", "W2")]
         assert [d[:2] for d in _drawn(*across, 10)] == [
-            ("instantiates", "W2"), ("instantiates", "W2.init"),
+            ("instantiates", "W2"), (ACROSS, "W2.init"),
         ]
 
     def test_a_construction_the_syntax_shows_across_files(self, tmp_path: Path) -> None:
