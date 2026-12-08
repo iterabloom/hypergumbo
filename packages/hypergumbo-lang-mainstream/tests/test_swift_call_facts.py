@@ -65,9 +65,22 @@ def _calls(result: AnalysisResult, caller: str) -> list[Edge]:
 
 
 def _built(result: AnalysisResult, caller: str) -> list[Edge]:
-    """The ``instantiates`` edges the analyzer emits from the symbol named ``caller``."""
+    """The construction edges from the symbol named ``caller``: each
+    ``instantiates`` edge (to a type) and each ``calls`` edge marked
+    ``call_construct="constructor"`` (to the init a construction chose). The
+    shape is asserted on the way: no ``instantiates`` edge lands on an init."""
     src = next(s.id for s in result.symbols if s.name == caller)
-    return [e for e in result.edges if e.edge_type == "instantiates" and e.src == src]
+    by_id = {s.id: s for s in result.symbols}
+    built = [
+        e for e in result.edges if e.src == src and (
+            e.edge_type == "instantiates"
+            or (e.edge_type == "calls" and (e.meta or {}).get("call_construct") == "constructor")
+        )
+    ]
+    for e in built:
+        if e.dst in by_id:
+            assert (by_id[e.dst].kind == "constructor") == (e.edge_type == "calls"), e
+    return built
 
 
 def _one(edges: list[Edge], callee: str) -> Edge:
@@ -288,9 +301,11 @@ def test_the_edge_pass_alone_reads_every_file_as_the_unnamed_module() -> None:
         file_symbols=analysis.symbols, initializers=initializers,
         type_decls={"Box": [s for s in analysis.symbols if s.kind == "struct"]},
     )
-    made = sorted(e.dst for e in edges if e.edge_type == "instantiates")
-    assert made == sorted([initializers["Box"][0].id, *(t.id for t in analysis.symbols
-                                                       if t.kind == "struct")])
+    made = sorted((e.edge_type, e.dst) for e in edges if e.edge_type in ("instantiates", "calls"))
+    assert made == [
+        ("calls", initializers["Box"][0].id),
+        *(("instantiates", t.id) for t in analysis.symbols if t.kind == "struct"),
+    ]
 
 
 def test_a_library_types_extension_init_takes_only_an_exact_binding(tmp_path: Path) -> None:

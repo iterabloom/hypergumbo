@@ -93,11 +93,17 @@ def test_the_probe_reaches_the_base_and_member_constructors(
     assert "Unused::Unused" in dead
     by_id = {n["id"]: n["name"] for n in bm["nodes"]}
     constructed = {
-        by_id.get(e["dst"]) for e in bm["edges"]
-        if e["type"] == "instantiates" and by_id.get(e["src"]) == "Derived::Derived"
+        (e["type"], by_id.get(e["dst"]), (e.get("meta") or {}).get("call_construct"))
+        for e in bm["edges"]
+        if e["type"] in ("instantiates", "calls") and by_id.get(e["src"]) == "Derived::Derived"
     }
-    # Each class, and the one constructor of each that takes no argument.
-    assert constructed == {"Base", "Member", "Base::Base", "Member::Member"}
+    # Each class, and a marked ``calls`` to the one constructor of each that
+    # takes no argument.
+    assert {(t, n) for t, n, _ in constructed} == {
+        ("instantiates", "Base"), ("instantiates", "Member"),
+        ("calls", "Base::Base"), ("calls", "Member::Member"),
+    }
+    assert {c for t, _, c in constructed if t == "calls"} == {"constructor"}
 
 
 def test_only_object_members_are_constructed(tmp_path: Path) -> None:

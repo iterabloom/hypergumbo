@@ -125,10 +125,12 @@ class TestTheGenericSpellingReadsAsThePlainOne:
             "    d.put()\n"                                  # 18
             "    return 0\n"
         ))
-        assert _resolved(edges, "Box.init", "instantiates") == [
+        assert _resolved(edges, "Box.init") == [
             (15, "swift:a.swift:2-2:Box.init:constructor"),
             (17, "swift:a.swift:3-3:Box.init:constructor"),
         ]
+        assert [line for line, _dst in _resolved(edges, ":Box:", "instantiates")] == [15, 17]
+        assert _resolved(edges, "Box.init", "instantiates") == []
         assert [s["receiver_type_hint"] for s in _stubs(edges, "put")] == ["Box", "Box"]
         assert not _stubs(edges, "init")
 

@@ -4,7 +4,8 @@
 
 ``T(..)`` and ``T.init(..)`` of a type the file declares in view draw an
 ``instantiates`` edge to the type and, when the core's chooser selects one
-(``construction.chosen_initializer``), a second to the init: the candidates
+(``construction.chosen_initializer``), a ``calls`` edge to the init, marked
+``call_construct="constructor"``: the candidates
 ``construction.initializers_by_name`` places under the type, the competitor
 row with the run's tables (an extension's conformance in another file
 included), the analyzer's own screen. ``Self.init(..)`` is such a
@@ -42,7 +43,7 @@ def test_an_extensions_conformance_in_another_file_refuses_in_file(tmp_path: Pat
     assert _at(tmp_path, files, "A.swift", 5) == [("instantiates", "Coded", 1)]
     # Control: labels the supplied ``init(from:)`` cannot take.
     assert _at(tmp_path, files, "A.swift", 6) == [
-        ("instantiates", "Coded", 1), ("instantiates", "Coded.init", 2),
+        ("calls", "Coded.init", 2), ("instantiates", "Coded", 1),
     ]
 
 
@@ -63,7 +64,7 @@ def test_control_two_types_of_one_chain_with_no_extension_init(tmp_path: Path) -
                    "func use() {\n    _ = Twin(a: 1)\n}\n",
     }
     assert [d[:2] for d in _at(tmp_path, files, "A.swift", 7)] == [
-        ("instantiates", "Twin"), ("instantiates", "Twin.init"),
+        ("calls", "Twin.init"), ("instantiates", "Twin"),
     ]
 
 
@@ -79,7 +80,7 @@ def test_an_extension_of_a_shadowed_library_type_is_not_the_nested_types(
         "B.swift": "extension Result { init(z: Int) { fatalError() } }\n",
     }
     assert _at(tmp_path, files, "A.swift", 6) == [
-        ("instantiates", "Result", 2), ("instantiates", "Result.init", 3),
+        ("calls", "Result.init", 3), ("instantiates", "Result", 2),
     ]
     assert _at(tmp_path, files, "A.swift", 7) == [("instantiates", "Result", 2)]
 
@@ -97,12 +98,12 @@ def test_self_init_in_an_initializer_runs_an_init_without_constructing(tmp_path:
                         "    static func plain() -> S { S(a: 4) }\n}\n"
                         "class C {\n    init(a: Int) {}\n"
                         "    class func make() -> C { Self.init(a: 1) }\n}\n"}
-    constructs = [("instantiates", "S", 1), ("instantiates", "S.init", 2)]
+    constructs = [("calls", "S.init", 2), ("instantiates", "S", 1)]
     for line in (3, 5, 6, 7):
         assert _at(tmp_path, files, "A.swift", line) == constructs, line
     assert _at(tmp_path, files, "A.swift", 4) == [("calls", "S.init", 2)]
     assert _at(tmp_path, files, "A.swift", 11) == [
-        ("instantiates", "C", 9), ("instantiates", "C.init", 10),
+        ("calls", "C.init", 10), ("instantiates", "C", 9),
     ]
 
 
@@ -236,15 +237,15 @@ def test_a_construction_the_syntax_shows(tmp_path: Path) -> None:
     ``Self(..)``, and ``.init(..)`` initializing a declaration with a written
     type construct the type."""
     files = {"A.swift": _SYNTACTIC}
-    box = [("instantiates", "Box", 1), ("instantiates", "Box.init", 1)]
-    plain = [("instantiates", "Plain", 2), ("instantiates", "Plain.init", 2)]
-    inner = [("instantiates", "In", 3), ("instantiates", "In.init", 3)]
+    box = [("calls", "Box.init", 1), ("instantiates", "Box", 1)]
+    plain = [("calls", "Plain.init", 2), ("instantiates", "Plain", 2)]
+    inner = [("calls", "In.init", 3), ("instantiates", "In", 3)]
     assert _at(tmp_path, files, "A.swift", 7) == box
     assert _at(tmp_path, files, "A.swift", 8) == plain
     assert _at(tmp_path, files, "A.swift", 10) == inner
     assert _at(tmp_path, files, "A.swift", 11) == inner
     assert _at(tmp_path, files, "A.swift", 16) == plain  # a property's value
-    assert _at(tmp_path, files, "A.swift", 17) == [("instantiates", "Q", 16), ("instantiates", "Q.init", 18)]
+    assert _at(tmp_path, files, "A.swift", 17) == [("calls", "Q.init", 18), ("instantiates", "Q", 16)]
     # A library type's: an ``instantiates`` stub of its name.
     assert _stubs(tmp_path, files, "A.swift", 12) == [("instantiates", "Array")]
     assert _stubs(tmp_path, files, "A.swift", 13) == [("instantiates", "URL")]
@@ -270,7 +271,7 @@ def test_a_written_type_is_read_through_try_and_await(tmp_path: Path) -> None:
         "    _ = q\n"
         "}\n"
     )}
-    plain = [("instantiates", "Plain", 1), ("instantiates", "Plain.init", 1)]
+    plain = [("calls", "Plain.init", 1), ("instantiates", "Plain", 1)]
     assert _at(tmp_path, files, "A.swift", 3) == plain
     assert _at(tmp_path, files, "A.swift", 5) == plain
 
@@ -296,7 +297,7 @@ def test_a_member_a_local_type_does_not_declare_constructs_nothing(tmp_path: Pat
     assert _stubs(tmp_path, files, "A.swift", 6) == []
     # Control: a written type the file declares is constructed.
     assert _at(tmp_path, files, "A.swift", 8) == [
-        ("instantiates", "Missing", 1), ("instantiates", "Missing.init", 1),
+        ("calls", "Missing.init", 1), ("instantiates", "Missing", 1),
     ]
 
 
@@ -376,5 +377,40 @@ def test_a_generic_parameter_named_like_a_type_constructs_nothing(tmp_path: Path
         assert _every(tmp_path / str(line), files, "G.swift", line) == [], line
     # Control: where no parameter of that name is in scope, the struct.
     assert _every(tmp_path / "control", files, "G.swift", 19) == [
-        ("instantiates", "Value"), ("instantiates", "Value.init"),
+        ("calls", "Value.init"), ("instantiates", "Value"),
     ]
+
+
+def test_the_chosen_init_is_a_marked_call_beside_the_type_edge(tmp_path: Path) -> None:
+    """One ``instantiates`` edge per construction, to the type; the init the
+    core's chooser selects is a ``calls`` edge from the same caller at the
+    same line, marked ``call_construct="constructor"``. No ``instantiates``
+    edge lands on an init."""
+    (tmp_path / "A.swift").write_text(
+        "struct Box {\n    init(a: Int) {}\n    init(b: Int) {}\n}\n"
+        "func use() {\n    _ = Box(a: 1)\n    _ = Box.init(b: 2)\n    _ = Box(c: 3)\n}\n"
+    )
+    result = analyze_swift(tmp_path)
+    by_id = {s.id: s for s in result.symbols}
+    use = next(s for s in result.symbols if s.name == "use")
+    at = {
+        line: sorted(
+            (e.edge_type, by_id[e.dst].name, by_id[e.dst].kind, (e.meta or {}).get("call_construct"))
+            for e in result.edges
+            if e.src == use.id and e.line == line and e.dst in by_id
+            and e.edge_type in ("calls", "instantiates")
+        )
+        for line in (6, 7, 8)
+    }
+    # Reach: each chosen init is reached by a marked call.
+    for line in (6, 7):
+        assert at[line] == [
+            ("calls", "Box.init", "constructor", "constructor"),
+            ("instantiates", "Box", "struct", "function"),
+        ], line
+    # Control: labels no init takes choose none, and the type edge stands alone.
+    assert at[8] == [("instantiates", "Box", "struct", "function")]
+    assert not any(
+        e.edge_type == "instantiates" and e.dst in by_id and by_id[e.dst].kind == "constructor"
+        for e in result.edges
+    )

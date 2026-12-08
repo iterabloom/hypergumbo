@@ -624,8 +624,8 @@ def test_new_through_an_alias_lands_on_the_class_and_its_no_argument_constructor
     """``new oi::Widget()``: the two constructors are spelled
     ``outer::inner::Widget::Widget`` and ``Widget::Widget``. The name means
     the class through the file's alias, and of the class's two constructors,
-    however each is spelled, the one that takes no argument gets the second
-    edge, never ``Widget(int)``."""
+    however each is spelled, the one that takes no argument gets the marked
+    ``calls`` edge beside the class's ``instantiates``, never ``Widget(int)``."""
     data = _map(tmp_path, {
         "w.hpp": "namespace outer { namespace inner { class Widget { public: Widget(); Widget(int a); }; } }\n",
         "w.cpp": (
@@ -638,13 +638,13 @@ def test_new_through_an_alias_lands_on_the_class_and_its_no_argument_constructor
             "void make() { new oi::Widget(); }\n"
         ),
     })
-    assert _resolved(data, "make", "instantiates") == [
-        ("outer::inner::Widget", "import"), ("outer::inner::Widget::Widget", "import"),
-    ]
+    assert _resolved(data, "make", "instantiates") == [("outer::inner::Widget", "import")]
+    assert _resolved(data, "make") == [("outer::inner::Widget::Widget", "import")]
     nodes = {n["id"]: n for n in data["nodes"]}
     (chosen,) = [
         nodes[e["dst"]] for e in data["edges"]
-        if e["type"] == "instantiates" and nodes.get(e["dst"], {}).get("kind") == "method"
+        if e["type"] == "calls" and nodes.get(e["dst"], {}).get("kind") == "method"
+        and (e.get("meta") or {}).get("call_construct") == "constructor"
     ]
     assert (chosen["name"], chosen["span"]["start_line"]) == ("outer::inner::Widget::Widget", 2)
 
