@@ -131,7 +131,7 @@ def run_scip_python_index(
     cwd: Path,
     project_name: str = "hypergumbo-target",
     scip_python_bin: str = SCIP_PYTHON_BINARY,
-    timeout_sec: float = 900.0,
+    timeout_sec: float = 1500.0,
     which: Optional[Which] = None,
     runner: Optional[Callable[..., Any]] = None,
     environ: Optional[Mapping[str, str]] = None,
@@ -139,9 +139,10 @@ def run_scip_python_index(
     """Run ``scip-python index`` on ``project`` and return the SCIP bytes.
 
     ``cwd`` is a caller-owned scratch directory that receives ``index.scip``;
-    the project itself is never written to. The timeout defaults to 15
-    minutes: ample for an ordinary project, short enough that a large
-    monorepo fails visibly rather than hanging the pipeline.
+    the project itself is never written to. The timeout defaults to 25
+    minutes: a tree of 2,600 Python files (this repository) takes about 22
+    on a six-core machine with a 9 GB heap, and a larger monorepo still
+    fails visibly rather than hanging the pipeline.
     """
     env = os.environ if environ is None else environ
     resolved, refused = resolve_outside(scip_python_bin, project, env, which=which)
