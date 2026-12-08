@@ -151,9 +151,12 @@ def test_every_member_call_lies_inside_its_src(tmp_path: Path) -> None:
 
 def test_an_object_creation_in_an_accessor_is_emitted(tmp_path: Path) -> None:
     """``new B()`` in a getter: the instantiates arm needs an enclosing member
-    and found none, so the edge was dropped."""
-    made = _edges_by_line(_analyze(tmp_path), "instantiates")
-    assert made[15] == [("property", "A.Made", "B.B")], made
+    and found none, so the edge was dropped. It lands on the type ``B``, and
+    its one constructor is a ``calls`` edge from the same accessor."""
+    result = _analyze(tmp_path)
+    made = _edges_by_line(result, "instantiates")
+    assert made[15] == [("property", "A.Made", "B")], made
+    assert ("property", "A.Made", "B.B") in _edges_by_line(result, "calls")[15]
 
 
 def test_a_method_group_in_an_accessor_is_emitted(tmp_path: Path) -> None:

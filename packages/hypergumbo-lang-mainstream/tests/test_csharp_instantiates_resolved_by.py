@@ -2,8 +2,10 @@
 """Each C# ``new`` route stamps what scoped its choice (WI-hirol).
 
 ``Edge.resolved_by`` (:mod:`hypergumbo_core.resolved_by`) names the
-evidence that chose an ``instantiates`` edge's target. One fixture line per
-route of the three creation sites:
+evidence that chose a construction's targets: its ``instantiates`` edge to
+the type and, where one constructor is found, its ``calls`` edge to it
+(marked ``call_construct="constructor"``), both with the same mark. One
+fixture line per route of the three creation sites:
 
 * a ``Type.Type`` constructor in the file's own table, and a class with no
   explicit constructor found there, are ``same_file``;
@@ -50,11 +52,12 @@ def _edges(root: Path) -> list[Edge]:
     return analyze_csharp(root).edges
 
 
-def _mark(edges: list[Edge], line: int, dst_name: str) -> str:
+def _mark(edges: list[Edge], line: int, dst_name: str, edge_type: str = "instantiates") -> str:
     hits = [
         e for e in edges
-        if e.edge_type == "instantiates" and e.is_resolved and e.line == line
+        if e.edge_type == edge_type and e.is_resolved and e.line == line
         and e.dst.split(":")[-2] == dst_name
+        and (edge_type == "instantiates" or (e.meta or {}).get("call_construct") == "constructor")
     ]
     assert len(hits) == 1, [(e.line, e.dst) for e in edges]
     return hits[0].resolved_by
@@ -62,8 +65,11 @@ def _mark(edges: list[Edge], line: int, dst_name: str) -> str:
 
 def test_every_route_of_one_file(tmp_path: Path) -> None:
     edges = _edges(tmp_path)
-    assert _mark(edges, 7, "Svc.Svc") == "name"
+    assert _mark(edges, 7, "Svc.Svc", "calls") == "name"
+    assert _mark(edges, 7, "Svc") == "name"
     assert _mark(edges, 8, "Local") == "same_file"
     assert _mark(edges, 9, "Plain") == "name"
-    assert _mark(edges, 10, "Own.Own") == "same_file"
-    assert _mark(edges, 11, "Single.Single") == "name"
+    assert _mark(edges, 10, "Own.Own", "calls") == "same_file"
+    assert _mark(edges, 10, "Own") == "same_file"
+    assert _mark(edges, 11, "Single.Single", "calls") == "name"
+    assert _mark(edges, 11, "Single") == "name"

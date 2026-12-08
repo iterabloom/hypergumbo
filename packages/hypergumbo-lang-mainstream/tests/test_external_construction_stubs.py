@@ -118,11 +118,12 @@ def test_csharp_new_of_a_library_type_is_a_stub_with_its_argument_count(
     (tmp_path / "Main.cs").write_text(CSHARP)
     sites = _constructions(analyze_csharp(tmp_path))
     assert sites[8] == ("external:List", False, 0)  # type arguments dropped
-    assert sites[9] == ("Local.Local", True, None)
+    # A class the run declares: the type (its constructor is a ``calls``).
+    assert sites[9] == ("Local", True, None)
     # Written through its namespace: reported as written.
     assert sites[10] == ("external:System.Text.StringBuilder", False, 1)
     # A generic class the run declares: bound as a plain name is.
-    assert sites[11] == ("Box.Box", True, None)
+    assert sites[11] == ("Box", True, None)
     # A declared class written through its namespace goes to the linkers.
     assert sites[12] == ("external:App.Plain", False, 0)
     assert sites[13] == ("Plain", True, None)
