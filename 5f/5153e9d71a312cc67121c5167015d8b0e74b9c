@@ -1,0 +1,23 @@
+Original commit body from 8392c18a04457511e2d0448b3c02b7491d70e3aa:
+
+## What this fixes
+
+The nightly Python 3.13 leg went red at 87562f0d with one failure in 46,669 tests: `test_c_family_guards_threads.py::test_another_threads_fill_leaves_this_threads_cache`. The main thread's first call counted no fill (`['other'] == ['MainThread', 'other']`). The other three legs and the full suite passed.
+
+The test file is wrong, not the analyzer. `c_family_open_guards` keeps one cache entry per thread, keyed on the source object and the root node's id, and the entry outlives a test. Two tests of the file use the same `bytes` literal, which Python makes one object, and a new parse can land at the freed tree's address. The entry the previous test left then matches, and the call is served from it without a fill. The failure needs the two fill-counting tests to run one after the other on the same xdist worker.
+
+Reproduced: the two tests called back to back in one process fail 100 of 200 calls. With the thread's cache emptied between them, 0 (`~/hg_wt_scratch/next_pr/cfam_cache/repro_guard.py`).
+
+## The fix
+
+An autouse fixture empties the calling thread's cache entry before each test of the file. A new test pins the helper: it fills the entry for a source and tree, empties it, and sees the next call fill again. With the helper made a no-op, that test is red.
+
+Tests only; no source file changes.
+
+## Checks
+
+The pre-PR run ended `DONE`: quick tests (216), the I/O allowlist, claims coverage, and 202 tests in the self-selected run. It did not run the typed self-map or the final checks: the change is one test file and adds no function to production source. The lint check passes on CI's paths (`packages/*/src packages/*/tests tests/`). Locally Python 3.12; the 3.13 leg runs after the merge.
+
+## Not asserted
+
+- That outside the tests a stale entry is never served. That needs one thread to pass the same source object again with a new parse at the old tree's address; the events come from the same bytes, but a different grammar on the same object was not checked. The open audit of module-level caches shared by analyzer threads covers it.
