@@ -242,16 +242,25 @@ def test_a_constant_s_method_is_bound_or_qualified_by_its_full_path(tmp_path: Pa
     )})
     make = _at(edges, 4)
     assert (names.get(make.dst), make.resolved_by) == ("Svc.make", "qualified")
-    new = _at(edges, 5)
-    assert (new.edge_type, names.get(new.dst), new.resolved_by) == (
-        "instantiates", "Svc#initialize", "qualified")
+    # ``Svc.new``: the class, and its ``initialize`` as a marked call.
+    new = sorted(
+        (e.edge_type, names.get(e.dst), e.resolved_by, e.meta.get("call_construct"))
+        for e in edges if e.line == 5
+    )
+    assert new == [
+        ("calls", "Svc#initialize", "qualified", "constructor"),
+        ("instantiates", "Svc", "qualified", "constructor"),
+    ]
     missing = _at(edges, 6)
     assert (missing.dst, missing.meta["qualifier"]) == ("ruby:Bare:0-0:make:unresolved", "A::Bare")
     assert "receiver_type_hint" not in missing.meta
+    # ``Bare`` declares no ``initialize`` and no ancestor: the class alone.
     init = _at(edges, 7)
-    assert (init.edge_type, init.dst) == ("calls", "ruby:Bare:0-0:initialize:unresolved")
-    assert init.meta["qualifier"] == "A::Bare"
-    (run,) = [e for e in edges if e.line == 8 and e.edge_type == "calls"]
+    assert (init.edge_type, names.get(init.dst)) == ("instantiates", "Bare")
+    (run,) = [
+        e for e in edges if e.line == 8 and e.edge_type == "calls"
+        and e.meta.get("call_construct") == "method"
+    ]
     assert (names.get(run.dst), run.resolved_by) == ("Svc#run", "receiver_type")
     (on_bare,) = [e for e in edges if e.line == 9 and e.meta.get("callee_name") == "run"]
     assert (on_bare.is_resolved, on_bare.meta["receiver_type_hint"]) == (False, "A::Bare")
@@ -276,8 +285,11 @@ def test_a_method_two_files_declare_on_one_class_is_not_bound(tmp_path: Path) ->
     })
     run = _at(edges, 2)
     assert (run.is_resolved, run.meta["qualifier"]) == (False, "Svc")
-    new = _at(edges, 3)
-    assert (new.edge_type, new.is_resolved, new.meta["qualifier"]) == ("calls", False, "Svc")
+    # ``Svc.new``: the class, and an ``initialize`` left to the pass.
+    (made,) = [e for e in edges if e.line == 3 and e.edge_type == "instantiates"]
+    assert made.is_resolved and made.dst.startswith("ruby:svc")
+    (new,) = [e for e in edges if e.line == 3 and e.edge_type == "calls"]
+    assert (new.is_resolved, new.meta["qualifier"]) == (False, "Svc")
     one = _at(edges, 4)
     assert one.is_resolved and one.dst.startswith("ruby:one.rb:4-5:")
 
@@ -422,7 +434,10 @@ def test_a_typed_receiver_reaches_its_class_s_ancestor_not_a_namesake(tmp_path: 
         "app.rb": "module Store\n  class App\n    def go\n      k = Kid.new\n      k.ping\n"
                   "    end\n  end\nend\n",
     })
-    assert calls == {("Store::App::go", 5, "Store::Base::ping", "receiver_type")}
+    assert calls == {
+        ("Store::App::go", 4, "Store::Kid", "qualified"),  # ``Kid.new`` constructs Kid
+        ("Store::App::go", 5, "Store::Base::ping", "receiver_type"),
+    }
 
 
 def test_a_send_to_self_reaches_the_class_reopened_elsewhere_and_its_parent(tmp_path: Path) -> None:

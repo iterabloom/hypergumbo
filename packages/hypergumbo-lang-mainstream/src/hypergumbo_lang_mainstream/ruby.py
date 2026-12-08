@@ -31,7 +31,9 @@ This analyzer uses tree-sitter to parse Ruby files and extract:
   method or class, when a shipped ``usage:`` row names the call at that
   position (``framework_patterns.usage_row_names_call``). There is no list
   of DSL names here: the rows are the list.
-- ``instantiates`` edges for ``.new`` (INV-kahig)
+- ``instantiates`` edges for ``.new``, to the class constructed, with the
+  ``initialize`` it runs as a ``calls`` edge marked
+  ``call_construct="constructor"`` (``_draw_construction``)
 - ``event_publishes`` edges for ActiveJob / Sidekiq enqueue calls
 - ``meta["parent_base_classes"]`` on a class's PUBLIC instance methods
   (``_public_member_bases``): the class's written superclass, for
@@ -3144,6 +3146,80 @@ def _declared_once(
     return None if key in shared_keys else global_symbols.get(key)
 
 
+def _draw_construction(
+    klass: Symbol,
+    current_method: Symbol,
+    line: int,
+    edges: list[Edge],
+    run_id: str,
+    global_symbols: dict[str, Symbol],
+    shared_keys: frozenset[str],
+    recorded_ancestry: frozenset[str],
+) -> None:
+    """``Klass.new(...)`` of a class the run declares: an ``instantiates``
+    edge to the CLASS, and the ``initialize`` it runs as a ``calls`` edge
+    from the same caller at the same line.
+
+    Every construction site has one ``instantiates`` edge, to the type it
+    creates, in every language (the construction ruling of 2026-12-08); no
+    ``instantiates`` edge lands on an initializer. ``.new`` is the class's
+    allocator, which runs ``#initialize``: that run is an invocation, so it
+    is ``calls``, marked ``call_construct="constructor"`` because the
+    endpoints alone do not say a construction selected it (an explicit
+    ``initialize`` call has the same kinds). A Rails controller's ``def
+    new`` action is an instance method, never what ``.new`` runs.
+
+    Which ``initialize`` runs:
+
+    * ``Klass#initialize`` declared in one file (:func:`_declared_once`):
+      it, resolved here;
+    * not declared on ``Klass`` but its declarations record an ancestor
+      (``base_classes`` / ``included_modules``, ``recorded_ancestry``), or
+      two files declare it: an unresolved ``initialize`` call qualified by
+      the class's full path, which the inherited-calls pass answers through
+      the ancestor chain (extends and includes, Ruby's insertion-order MRO;
+      WI-hatip, INV-nilud). The pass draws its answer without the stub's
+      meta, so that ``calls`` edge carries no ``call_construct``;
+    * neither: ``Object#initialize`` runs, which no declaration of the
+      repository is, so only the type edge is drawn.
+
+    A construction inside the ``initialize`` it would run draws no call of
+    itself.
+    """
+    owner_key = _registry_key(klass)
+    edges.append(Edge.create(
+        src=current_method.id,
+        dst=klass.id,
+        edge_type="instantiates",
+        line=line,
+        evidence_type="ast_new",
+        origin=PASS_ID,
+        origin_run_id=run_id,
+        meta={"call_construct": "constructor"},
+        resolved_by=resolved_by.QUALIFIED,
+    ))
+    key = f"{owner_key}#initialize"
+    callee = _declared_once(key, global_symbols, shared_keys)
+    if callee is not None:
+        if callee.id != current_method.id:
+            edges.append(Edge.create(
+                src=current_method.id,
+                dst=callee.id,
+                edge_type="calls",
+                line=line,
+                evidence_type="ast_call",
+                origin=PASS_ID,
+                origin_run_id=run_id,
+                meta={"call_construct": "constructor"},
+                resolved_by=resolved_by.QUALIFIED,
+            ))
+    elif key in shared_keys or owner_key in recorded_ancestry:
+        edges.append(_ruby_stub(
+            current_method, "initialize", line, run_id,
+            module_hint=klass.name, qualifier=owner_key,
+        ))
+
+
 def _try_receiver_call(
     receiver_node: "tree_sitter.Node",
     method_name: str,
@@ -3155,6 +3231,7 @@ def _try_receiver_call(
     run_id: str,
     constant_ancestors: Optional[dict[str, list[str]]] = None,
     shared_keys: frozenset[str] = frozenset(),
+    recorded_ancestry: frozenset[str] = frozenset(),
 ) -> bool:
     """Try to resolve a receiver-qualified method call.
 
@@ -3167,10 +3244,12 @@ def _try_receiver_call(
     by full path), and the method is then looked up on that class alone, in
     the declarations of ONE file (:func:`_declared_once`). A class that does
     not declare it leaves an unresolved edge naming the class by its full
-    path (ADR-0064): ``qualifier`` for ``Const.m`` (and ``Const.new``, whose
-    callee is ``#initialize``), ``receiver_type_hint`` for a call on
-    ``Const.new(...)``, and the inherited-calls linker walks its ancestors.
-    Never a bind to a same-named class elsewhere.
+    path (ADR-0064): ``qualifier`` for ``Const.m``, ``receiver_type_hint``
+    for a call on ``Const.new(...)``, and the inherited-calls linker walks
+    its ancestors. Never a bind to a same-named class elsewhere.
+    ``Const.new`` of a class is a construction (:func:`_draw_construction`);
+    of a module, which has no allocator, it is a call of the module's own
+    ``new``.
 
     A call chained on any other method of a constant (``Model.where(..).first``)
     is a call on whatever that method returns, which the source does not say:
@@ -3246,48 +3325,14 @@ def _try_receiver_call(
                 call_construct="method",
             ))
             return True
-        # Ruby constructor: SomeClass.new → SomeClass#initialize
-        # In Ruby, .new is the class-level allocator that delegates to #initialize.
-        # A Rails controller ``def new`` is an instance method (action), not the
-        # constructor.  Matching ``SomeClass.new`` to ``SomeClass#new`` would bind
-        # object construction to controller ``new`` actions, a large source of
-        # false-positive edges.  Redirect to #initialize instead.
-        if method_name == "new":
-            callee = _declared_once(f"{owner_key}#initialize", global_symbols, shared_keys)
-            if callee is not None and callee.id != current_method.id:
-                edges.append(Edge.create(
-                    src=current_method.id,
-                    dst=callee.id,
-                    # Object creation is ``instantiates``, as in every other
-                    # analyzer that emits it (dart/csharp/java/py/js_ts/php/
-                    # cpp/verilog), so a consumer asking for object creation
-                    # by edge_type sees ruby too. The DST is the initializer
-                    # symbol (``Klass.new`` -> ``Klass#initialize``), as in
-                    # csharp: anchoring on the class would conflate
-                    # "referenced as a type" with "instantiated" and break
-                    # reverse-slice (INV-kahig, WI-fagit).
-                    edge_type="instantiates",
-                    line=line,
-                    evidence_type="ast_call",
-                    origin=PASS_ID,
-                    origin_run_id=run_id,
-                    meta={"call_construct": "constructor"},
-                    resolved_by=resolved_by.QUALIFIED,
-                ))
-                return True
-            # ``Klass#initialize`` is absent on the named class (or two files
-            # declare it): an unresolved call of ``initialize`` qualified by
-            # the class's full path. The ``inherited_calls`` linker
-            # (priority=18) finds the class through the file's table and
-            # walks its ancestor chain (extends + includes, the Ruby
-            # insertion-order MRO), so mixin contributions (Sidekiq::Worker,
-            # ActiveModel::Validations, ...) are reached through
-            # ``included_modules`` metadata + ``includes`` edges (WI-hatip;
-            # see INV-nilud).
-            edges.append(_ruby_stub(
-                current_method, "initialize", line, run_id,
-                module_hint=owner.name, qualifier=owner_key,
-            ))
+        # ``Klass.new``: the type edge, and the ``initialize`` it runs as a
+        # marked ``calls`` (the construction ruling; never ``Klass#new``, a
+        # Rails controller's action).
+        if method_name == "new" and owner.kind == "class":
+            _draw_construction(
+                owner, current_method, line, edges, run_id,
+                global_symbols, shared_keys, recorded_ancestry,
+            )
             return True
 
         # Class#method (instance method convention), then Class.method
@@ -3566,6 +3611,7 @@ def _extract_edges_from_file(
     constant_ancestors: Optional[dict[str, list[str]]] = None,
     abs_path: Optional[Path] = None,
     shared_keys: frozenset[str] = frozenset(),
+    recorded_ancestry: frozenset[str] = frozenset(),
 ) -> list[Edge]:
     """Extract call and import edges from a file.
 
@@ -3590,6 +3636,8 @@ def _extract_edges_from_file(
             (:func:`_constant_ancestors`), for a constant receiver a class
             reaches through its superclass or an included module.
         shared_keys: The method keys two files declare (:func:`_declared_once`).
+        recorded_ancestry: The paths of the classes a declaration of which
+            writes a superclass or a mixin (:func:`_draw_construction`).
     """
     # Every declaration of this file, by position (INV-midag): ``local_symbols``
     # keeps ONE symbol per name.
@@ -3759,6 +3807,7 @@ def _extract_edges_from_file(
                             line, edges, run_id,
                             constant_ancestors=constant_ancestors,
                             shared_keys=shared_keys,
+                            recorded_ancestry=recorded_ancestry,
                         ):
                             pass  # A constant receiver, or a construction on one
                         else:
@@ -4169,6 +4218,19 @@ class RubyAnalyzer(TreeSitterAnalyzer):
             global_symbols,
         )
 
+        # The classes a declaration of which writes a superclass or a mixin:
+        # an ancestor that may declare the ``initialize`` a ``.new`` runs
+        # (:func:`_draw_construction`). Read off every declaration, the
+        # ancestors the project does not declare included.
+        recorded_ancestry = frozenset(
+            _registry_key(sym)
+            for analysis in file_analyses.values() for sym in analysis.symbols
+            if sym.kind == "class" and (
+                (sym.meta or {}).get("base_classes")
+                or (sym.meta or {}).get("included_modules")
+            )
+        )
+
         # Pass 2: Extract edges from every parsed file
         resolver = NameResolver(global_symbols)
         all_symbols: list[Symbol] = []
@@ -4191,6 +4253,7 @@ class RubyAnalyzer(TreeSitterAnalyzer):
                 constant_ancestors=constant_ancestors,
                 abs_path=rb_file,
                 shared_keys=shared_keys,
+                recorded_ancestry=recorded_ancestry,
             )
             # ADR-0015 Tier 1: annotate edges with dataflow access modes
             _ruby_df = _get_dataflow_config("ruby")
