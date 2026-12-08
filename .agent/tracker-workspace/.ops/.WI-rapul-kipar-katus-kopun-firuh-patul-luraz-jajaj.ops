@@ -1,0 +1,22 @@
+- op: create  # d02a
+  at: '2026-12-08T21:11:39Z'  # d02a
+  by: agent  # d02a
+  actor: jgstern_agent  # d02a
+  clock: 1  # d02a
+  nonce: d02a  # d02a
+  data:  # d02a
+    kind: work_item  # d02a
+    title: "construction: initializer_hops pools (class, initializer) pairs run-wide, so dead-code and slice keep an initializer alive that only a dead site chose (C++, Swift)"  # d02a
+    status: todo_hard  # d02a
+    priority: 2  # d02a
+    parent:  # d02a
+    tags:  # d02a
+    - concept_audit_20261208  # d02a
+    - dead_code  # d02a
+    - shared_call_resolution  # d02a
+    isbefore: []  # d02a
+    duplicate_of: []  # d02a
+    not_duplicate_of: []  # d02a
+    pr_ref:  # d02a
+    description: "REPRO (concept audit 2026-12-08, fixture scratch/B/fx4/cpp, re-run by the orchestrator at dev c5df3da67): `class Svc { Svc(int,int,int){v=helperA();} Svc(int,int){v=helperB();} }; int main(){ Svc s(1,2,3); } void other(){ Svc t(1,2); }`. `dead-code-maybe --seeds entrypoints` lists `other` only; `helperB` and `Svc::Svc(int,int)` are not listed, although the only construction that selects the 2-argument constructor is in the dead `other()`. Same in Swift (fixture fx4/swift: `other` only). C# lists `Other` and `HelperB` (its construction edge lands on the constructor alone).\n\nMECHANISM: `construction.initializer_hops` (construction.py:1050-1056) returns (class, initializer) pairs pooled over every construction of the run. A walk that reaches the class (every C++, Kotlin and Swift construction draws the class edge) then reaches every initializer any site chose, or every initializer of the class when any site chose none. The per-site choice that `construction_calls` honours (per caller and line) is lost. The docstrings (construction.py:76-81, 156-158, 1019-1027) say a chosen construction \"reaches it alone\"; that holds for `construction_calls` only.\n\nEXTENT: readers of `initializer_hops`: dead-code reachability and slice (reader B, §4 F1; a Swift forward slice from `main` reaches `init(x:y:)` and `helperB`). Languages with chosen-initializer edges: C++, Kotlin, Swift (Kotlin not run on the fixture). Not checked: corpus counts of initializers kept alive only by pooling; reverse slice; taint.\n\nCLOSE WHEN: on fixture fx4 (C++ and Swift, and a Kotlin twin), dead-code-maybe lists `helperB` and the 2-argument initializer, and a forward slice from `main` does not reach them; the change is measured with scripts/measure-arms on the C++/Kotlin/Swift trees of the audit's tree list (dead-code answers that move, read). Depends on the owner's ruling on the construction edge shape (see the audit write-up, docs/audits/0033) only in that the hop may become unnecessary where a per-site initializer edge exists."  # d02a
+    fields: {}  # d02a

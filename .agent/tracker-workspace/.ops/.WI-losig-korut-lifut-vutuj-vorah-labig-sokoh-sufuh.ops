@@ -1,0 +1,21 @@
+- op: create  # 1ee5
+  at: '2026-12-08T21:12:15Z'  # 1ee5
+  by: agent  # 1ee5
+  actor: jgstern_agent  # 1ee5
+  clock: 1  # 1ee5
+  nonce: 1ee5  # 1ee5
+  data:  # 1ee5
+    kind: work_item  # 1ee5
+    title: "csharp and dart: constructor delegation (base(..), this(..), super(..)) draws no edge"  # 1ee5
+    status: todo_hard  # 1ee5
+    priority: 3  # 1ee5
+    parent:  # 1ee5
+    tags:  # 1ee5
+    - concept_audit_20261208  # 1ee5
+    - analysis_quality  # 1ee5
+    isbefore: []  # 1ee5
+    duplicate_of: []  # 1ee5
+    not_duplicate_of: []  # 1ee5
+    pr_ref:  # 1ee5
+    description: "REPRO (concept audit 2026-12-08, reader C fixture scratch/C/deleg): constructor delegation draws no edge in C# (`: base(..)`, `: this(..)`) and Dart (`super(..)`, `this(..)`), so a slice or dead-code walk does not reach the delegated-to constructor's body from the delegating one.\n\nMECHANISM: neither analyzer reads the constructor initializer / redirecting constructor syntax as a call site (C#: `constructor_initializer`; Dart: `redirecting_factory_constructor` / initializer list `super(..)`; node names UNCHECKED).\n\nEXTENT: C# and Dart (Java: WI-pijad; Kotlin: WI-fuzih; Swift delegations are drawn as `calls`; C++ as `instantiates`; Python `super().__init__` and Ruby `super` as `calls`). The label of a delegation edge differs across the languages that draw one (C++ `instantiates`, cpp.py:94-99; Swift `calls`, ADR-0064:665): that is part of the owner's construction-edge question, not of this item.\n\nCLOSE WHEN: in C# and Dart a delegating constructor has an edge to the constructor it delegates to (label per the owner's ruling on construction edges, or `calls` as Swift until then), shown on a fixture of each."  # 1ee5
+    fields: {}  # 1ee5

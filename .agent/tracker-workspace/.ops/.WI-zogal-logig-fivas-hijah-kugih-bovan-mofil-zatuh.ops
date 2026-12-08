@@ -1,0 +1,22 @@
+- op: create  # cdaf
+  at: '2026-12-08T10:14:52Z'  # cdaf
+  by: agent  # cdaf
+  actor: jgstern_agent  # cdaf
+  clock: 1  # cdaf
+  nonce: cdaf  # cdaf
+  data:  # cdaf
+    kind: work_item  # cdaf
+    title: "bash: a file write under &>, &>> or >& emits no redirect edge"  # cdaf
+    status: todo_hard  # cdaf
+    priority: 3  # cdaf
+    parent:  # cdaf
+    tags:  # cdaf
+    - bash  # cdaf
+    - io_boundary  # cdaf
+    - archaeology_round4  # cdaf
+    isbefore: []  # cdaf
+    duplicate_of: []  # cdaf
+    not_duplicate_of: []  # cdaf
+    pr_ref:  # cdaf
+    description: "Found by archaeology round 4 (group G05, bash.py), confirmed by the orchestrator on dev fe67d28eb.\n\nREPRO. A script (~/hypergumbo_lab_notebook/archaeology_round4_12082026/repros/bashredir/run.sh):\n\n    write_all() {\n      echo \"$X\" &> both.txt\n      echo \"$X\" &>> both_append.txt\n      echo \"$X\" >& dup.txt\n      echo \"$X\" > plain.txt\n      echo \"$X\" >> plain_append.txt\n    }\n\nanalyze_bash on it emits 2 redirect edges (`>` and `>>`), none for the first three lines. Each of the three writes stdout and stderr to the named file; the shell performs the write, as for `>`. tree-sitter-bash parses all five as `file_redirect` with the operator as a child (`&>`, `&>>`, `>&`) and a `word` target.\n\nMECHANISM. bash.py `BashAnalyzer._REDIRECT_OPS` (about line 1532: `>`, `>|`, `>>`, `<`) and module-level `_WRITE_REDIRECT_OPS` (line 434: `>`, `>|`, `>>`) are the POSIX set. `_redirect_edge` returns None for an operator outside the map, so a file write under a bash-only operator yields no edge: no io-boundary row, no taint sink, and a `{boundary: fs_write, must_not_exist: true}` claim passes on a script that writes (fail-open). io_primitives/bash.yaml states its scope as the conserved POSIX set and lists what it leaves out (pipes, here-doc bodies, builtins that write without redirection), but not these operators, so the gap is undisclosed.\n\nEXTENT. Members found: `&>`, `&>>`, `>&` followed by a file word (bash; `&>`/`&>>` also zsh). Two consumers of the operator set: `_REDIRECT_OPS` (the edge) and `_WRITE_REDIRECT_OPS` (what the shell put there). Checked and not members: `2>` / `2>>` (fd prefix, operator `>`/`>>`, emit), `>|` (emits). Not a member, grammar limit: `3<> file` parses with an ERROR node (and is read as `<`). Not checked: zsh-only forms (`>!`, `&|`), `>&` whose word is a digit (fd duplication, must stay edgeless), the catalogue rows (io_primitives/bash.yaml) a new operator needs.\n\nCLOSE WHEN: the repro's three bash-only redirects each emit a redirect edge with write mode (`&>>` append), a `>&` whose target is a digit or `-` still emits none, and the bash catalogue either classifies the new operators or names what it leaves out."  # cdaf
+    fields: {}  # cdaf

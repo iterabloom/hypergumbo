@@ -27,3 +27,10 @@
   clock: 2  # c865
   nonce: c865  # c865
   message: "One clause of this item is built: `_COVERAGE_CALL_EDGE_TYPES without instantiates`. PR #2593 (2026-12-07, dev f6034c5e4): the test-reach walk has one definition, `reach_by_tests.walked_by_tests`, which follows the call family (`axis_meta_keys.call_family_edge_types()`: `calls` and `instantiates`) and the anchor edges, read by `test-coverage`, jank's untested column and the sketch's coverage line. Measured on 18 stored maps: 78 more tested functions on 7 trees, none fewer; 29 of a seeded 30 read are run by a test. What it does NOT do is filed apart: WI-nuham (a Java or Python constructor's body is not reached, no edge leading from the class to it) and WI-vutor (anchors that count too much). The item's other clauses are untouched."  # c865
+- op: discuss  # 02a0
+  at: '2026-12-08T21:12:51Z'  # 02a0
+  by: agent  # 02a0
+  actor: jgstern_agent  # 02a0
+  clock: 3  # 02a0
+  nonce: 02a0  # 02a0
+  message: "Correction (concept audit 2026-12-08, reader B, checked at dev c5df3da67): the 2026-12-07 entry above says the `_COVERAGE_CALL_EDGE_TYPES without instantiates` clause is built. It is not: verify_claims.py:3554-3559 still omits `instantiates`, and `git log -S'_COVERAGE_CALL_EDGE_TYPES'` shows the set unchanged since f70cf62fa. PR #2593 changed the test-reach walk (`reach_by_tests`), a different set. The clause stays open: a language whose only call-family edges are `instantiates` is counted as producing no calls (verify_claims.py:5487-5503); corpus effect not measured."  # 02a0

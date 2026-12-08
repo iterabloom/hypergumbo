@@ -1,0 +1,21 @@
+- op: create  # 5700
+  at: '2026-12-08T21:12:00Z'  # 5700
+  by: agent  # 5700
+  actor: jgstern_agent  # 5700
+  clock: 1  # 5700
+  nonce: '5700'  # 5700
+  data:  # 5700
+    kind: work_item  # 5700
+    title: "csharp: a construction with no matching constructor binds by name to any symbol of that name, so 152 Polly constructions land on a property"  # 5700
+    status: todo_hard  # 5700
+    priority: 2  # 5700
+    parent:  # 5700
+    tags:  # 5700
+    - concept_audit_20261208  # 5700
+    - analysis_quality  # 5700
+    isbefore: []  # 5700
+    duplicate_of: []  # 5700
+    not_duplicate_of: []  # 5700
+    pr_ref:  # 5700
+    description: "REPRO (concept audit 2026-12-08, dev c5df3da67, survey of Polly with --backend tree-sitter): 152 live `instantiates` edges land on a `property` node. Polly src/Polly/PolicyBuilder.cs:12 `ExceptionPredicates = new ExceptionPredicates();` -> dst `PolicyBuilder.ExceptionPredicates:property` (resolved_by same_file); test/Polly.Extensions.Tests/DependencyInjection/PollyServiceCollectionExtensionTests.cs:408 `new EventId(0, \"ResilienceEvent\")` (Microsoft.Extensions.Logging.EventId) -> dst `LogRecord.EventId:property` (resolved_by name). By target: `BulkheadSpecsBase.Scenario` 136, `LogRecord.EventId` 13, `PolicyBuilder.ExceptionPredicates` 2, `PolicyBuilder.ResultPredicates` 1.\n\nMECHANISM: when no declared constructor matches, the C# analyzer's two name-lookup arms take the first symbol of the written type's name whatever its kind: `local_symbols[type_name]` (csharp.py:3979-3990) and `resolver.lookup(type_name, ...)` (csharp.py:3991-4004). A property, field or method named like a type answers a construction. No constructible-kind check.\n\nEXTENT: C# (Polly: 152 of 3,630 live `instantiates`). Not checked: other C# trees; other analyzers' own construction lookups by bare name (the shared pass restricts to constructed kinds in construction.py:135-139, UNCHECKED for every analyzer-side arm).\n\nCLOSE WHEN: on Polly no `instantiates` edge lands on a property, field or method that is not an initializer (the two repros land on the class `ExceptionPredicates` and on an external `EventId`), and the same check is run on the other analyzers that bind a construction by name in the analyzer (each found one fixed or filed)."  # 5700
+    fields: {}  # 5700

@@ -1,0 +1,21 @@
+- op: create  # e5ee
+  at: '2026-12-08T21:11:46Z'  # e5ee
+  by: agent  # e5ee
+  actor: jgstern_agent  # e5ee
+  clock: 1  # e5ee
+  nonce: e5ee  # e5ee
+  data:  # e5ee
+    kind: work_item  # e5ee
+    title: "method_starved_modules reads the calls label, so one library construction is starved in Kotlin and not in Java"  # e5ee
+    status: todo_hard  # e5ee
+    priority: 3  # e5ee
+    parent:  # e5ee
+    tags:  # e5ee
+    - concept_audit_20261208  # e5ee
+    - io_boundary  # e5ee
+    isbefore: []  # e5ee
+    duplicate_of: []  # e5ee
+    not_duplicate_of: []  # e5ee
+    pr_ref:  # e5ee
+    description: "REPRO (concept audit 2026-12-08, fixtures scratch/B/fx2, re-run by the orchestrator at dev c5df3da67): Kotlin `import java.io.File; fun run(p: String) { val f = File(p) }` -> `method_starved_modules` returns `['java.io.File']`; Java `import java.io.File; ... File f = new File(p);` -> `[]`. Same source construct, two verdicts.\n\nMECHANISM: `_STARVATION_CALL_EDGE_TYPES = {\"calls\"}` (verify_claims.py:5099) reads the edge LABEL, not whether the edge is a call-family edge. Kotlin draws a library construction as `calls` (WI-jubag's gap), Java as `instantiates`. Reader B's counterfactual (scratch/B/starve2.py): relabelling the Kotlin edge `instantiates` gives `[]`; the Java edge with its module slot set and relabelled `calls` gives `['java.io.File']`. Second, producer-side cause: the Java `instantiates` stub writes its module slot as `external`, not `java.io.File`. The comment at verify_claims.py:5095-5098 says the Kotlin case \"is caught anyway, because its evidence is a CALL edge (the constructor)\": that rests on WI-jubag's gap, so the signal goes silent when Kotlin library constructions become `instantiates`.\n\nEXTENT: every language whose library constructions are `instantiates` (Java, Python, C#, JS/TS, Dart, PHP, C++, Scala `new`) against those whose are `calls` (Kotlin, Swift library types, Ruby inherited/absent initialize). Not checked: corpus verdicts that differ for this reason.\n\nCLOSE WHEN: the Java and Kotlin fixtures give the same starvation verdict for the same construct, decided by the call family (`axis_meta_keys.call_family_edge_types()`) or a stated rule that names constructions, and the Java stub's module slot names the constructed type's module (or that half is filed apart with a reason)."  # e5ee
+    fields: {}  # e5ee

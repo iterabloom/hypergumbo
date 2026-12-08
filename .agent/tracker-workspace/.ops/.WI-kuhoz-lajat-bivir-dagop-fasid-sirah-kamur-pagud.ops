@@ -1,0 +1,21 @@
+- op: create  # 1575
+  at: '2026-12-08T21:12:08Z'  # 1575
+  by: agent  # 1575
+  actor: jgstern_agent  # 1575
+  clock: 1  # 1575
+  nonce: '1575'  # 1575
+  data:  # 1575
+    kind: work_item  # 1575
+    title: "sketch centrality and symbols Out count superseded stubs as edges, so one construction is 1 to 3 out-edges by language"  # 1575
+    status: todo_hard  # 1575
+    priority: 3  # 1575
+    parent:  # 1575
+    tags:  # 1575
+    - concept_audit_20261208  # 1575
+    - ranking  # 1575
+    isbefore: []  # 1575
+    duplicate_of: []  # 1575
+    not_duplicate_of: []  # 1575
+    pr_ref:  # 1575
+    description: "REPRO (concept audit 2026-12-08, reader B fixtures scratch/B/fx*, maps in scratch/B/maps; rank.py, sk.py): `symbols` Out and the sketch's centrality input count superseded stubs. Out-edges of `main` for one construction plus one call: Python, C#, Ruby 2; JS 3; Java and Swift 4; C++ and Kotlin 5. The construction alone contributes 1 (Python, C#, Ruby), 2 (JS: `instantiates` + SCIP `calls`; Java: resolved edge + superseded stub; Swift: class + init), 3 (C++, Kotlin: class + ctor + stub). With `rank_symbols(min_edge_confidence=0.5)` the stubs drop and the count is still 3 vs 2.\n\nMECHANISM: `selection.filters.production_edges` (filters.py) drops only edges whose src is test code; a stub marked `superseded_by` (left in the map beside the edge that resolved it) is counted as an edge. The sketch applies no confidence filter, and `symbols` lists it.\n\nEXTENT: every language that keeps superseded stubs (measured on the 21-tree inventory of the audit: Java jedis 4,225 superseded `instantiates` stubs, C++ binaryen 4,200, Scala cats 1,368; `calls` stubs not counted there). Readers: sketch centrality, `symbols` Out; other readers that count out-edges UNCHECKED. Related: WI-tidot (no `instantiates` weight), the two-edge shape (owner's call), WI-lihis (done: same-site supersession demotes by rank_score).\n\nCLOSE WHEN: a superseded stub is not counted as an out-edge in the sketch's centrality input or `symbols` Out (or each count says it includes them), shown on the fixture maps; the top-30 change is reported on one tree per language with superseded stubs."  # 1575
+    fields: {}  # 1575
