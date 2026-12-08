@@ -1,0 +1,22 @@
+- op: create  # cfd7
+  at: '2026-12-08T02:07:49Z'  # cfd7
+  by: agent  # cfd7
+  actor: jgstern_agent  # cfd7
+  clock: 1  # cfd7
+  nonce: cfd7  # cfd7
+  data:  # cfd7
+    kind: work_item  # cfd7
+    title: "swift: a throwing extension member is paired as the default of a non-throwing requirement (no analyzer records throws)"  # cfd7
+    status: todo_hard  # cfd7
+    priority: 3  # cfd7
+    parent:  # cfd7
+    tags:  # cfd7
+    - swift  # cfd7
+    - shared_call_resolution  # cfd7
+    - step11_followup  # cfd7
+    isbefore: []  # cfd7
+    duplicate_of: []  # cfd7
+    not_duplicate_of: []  # cfd7
+    pr_ref:  # cfd7
+    description: "REPRO (re-check fixture ~/hg_wt_scratch/step11/check3/fx/p_rt, case t1, 2026-12-07): `protocol P { func f() }` and `extension P { func f() throws {} }`: a `dispatches_to` edge is drawn from the requirement to the throwing member, and a call `p.f()` binds the requirement. A throwing function cannot satisfy a non-throwing requirement: the member is another function.\nMECHANISM: the pairing in hypergumbo_core/protocol_defaults.py compares name, labels, static-ness, parameter types, return type and `async`; `throws` is recorded by no analyzer (probed 2026-12-07: Java's `throws` clause, C++ `noexcept`, Kotlin `@Throws` only as a decorator), so it cannot be compared.\nEXTENT: Swift protocol/extension pairs differing in `throws` only; none among the 112 pairs on Alamofire, swift-composable-architecture and swift-nio (one pair differs in the allowed direction).\nCLOSE WHEN: a fact states that a Swift callable throws, the pairing refuses a throwing member for a non-throwing requirement (the other direction still pairs), and t1 draws no edge."  # cfd7
+    fields: {}  # cfd7

@@ -19,3 +19,17 @@
     pr_ref:  # a004
     description: "REPRO (read in the code, not run): scripts/check-package-coverage writes /tmp/pkg-cov-<package>.coverage and /tmp/pkg-cov-<package>.log (lines 72 to 140), whatever checkout it runs in. Two checkouts of the repository running it at the same time (the main checkout's pre-PR run and a worker's worktree) write the same files: each run's coverage data and failure report can be the other's.\nMECHANISM: fixed file names in a shared directory, not named by checkout or process.\nEXTENT: check-package-coverage only (read). Also seen: the script takes the short names (core, mainstream, ...) and exits 1 with \"Unknown argument\" on a full package name (hypergumbo-lang-mainstream), which a worker brief of 2026-12-06 told workers to pass; whether those runs were read as coverage failures was not checked.\nCLOSE WHEN: two concurrent runs in two checkouts cannot read or write each other's files (a test starts both with a stubbed pytest), and an unknown package name names the accepted ones."  # a004
     fields: {}  # a004
+- op: discuss  # 2598
+  at: '2026-12-07T20:53:25Z'  # 2598
+  by: agent  # 2598
+  actor: jgstern_agent  # 2598
+  clock: 2  # 2598
+  nonce: '2598'  # 2598
+  message: "INSTANCE (2026-12-07): two worktrees ran `check-package-coverage core --serial` at once (~/hg_wt/s10_root and ~/hg_wt/s11_swift). The second worktree's log listed the first one's source paths and reported 98.90%; that run was invalid and was repeated. The pre-PR gate (PR #2599) does not cover this: it makes worktrees wait for a pre-PR run and a pre-PR run for them, not one worktree for another. Later the same day I ran the script by hand in the main checkout and had to tell a worker by message to hold its coverage runs."  # 2598
+- op: discuss  # 3213
+  at: '2026-12-07T20:55:49Z'  # 3213
+  by: agent  # 3213
+  actor: jgstern_agent  # 3213
+  clock: 3  # 3213
+  nonce: '3213'  # 3213
+  message: "QUEUED (owner 2026-12-07, in session: \"please add WI-muman and WI-jufat to the end of the queue\"). Place: after step 11 (WI-volul + the delegation part of WI-bajik); WI-muman first, then WI-jufat."  # 3213

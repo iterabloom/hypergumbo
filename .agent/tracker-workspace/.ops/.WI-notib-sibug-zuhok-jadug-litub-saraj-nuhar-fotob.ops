@@ -44,3 +44,32 @@
   set: {}  # faf6
   remove:  # faf6
     isbefore: [WI-volul-tosip-nibop-livam-kamak-tiron-kanaz-noful]  # faf6
+- op: update  # 24fd
+  at: '2026-12-07T20:53:24Z'  # 24fd
+  by: agent  # 24fd
+  actor: jgstern_agent  # 24fd
+  clock: 5  # 24fd
+  nonce: 24fd  # 24fd
+  set:  # 24fd
+    status: done  # 24fd
+- op: discuss  # 73ca
+  at: '2026-12-07T20:53:24Z'  # 73ca
+  by: agent  # 73ca
+  actor: jgstern_agent  # 73ca
+  clock: 6  # 73ca
+  nonce: 73ca  # 73ca
+  message: "CLOSED (2026-12-07). Merged in PR #2601 (dev 86b8385dc). The item's close condition, clause by clause:\n\n(1) THE RULE IS BUILT AT THE ONE PLACE A RUN DECLARES ITS ROOT. tool_path.enclosing_repository: the nearest of the named directory and its ancestors (symlinks resolved) that holds an entry named `.git`, else the named directory; the home directory and anything above it is never taken from below. set_analysis_root applies it; cli._main declares the root straight after argument parsing, before anything can start a program, and restores exactly what was stored.\n\n(2) THE REVIEW'S TRAP WRITES NO MARKER. Re-run by me on merged dev 86b8385dc with a copy of ~/hg_wt_scratch/sec9/review2/traps/itrap (marker path rewritten; the interpreter named by absolute path, the trap directory first on PATH): `survey <itrap>/sub` exit 0, 0 marker lines. Control, the same command on the commit before the fix (8b20e37d1): 2 lines (itrap-git, itrap-rust-analyzer --version), the item's own figure.\n\n(3) A LAUNCH THE FIRST BUILD MISSED, found by an independent security check and fixed before merge: `--backend <tool>` checked for its program before the root was declared. On merged dev, with trap programs at R/bin first on PATH: `--backend {rust-analyzer, scip-python, scip-typescript, scip-java} survey R/sub` and `... survey R/nope`: 0 marker lines in all eight; `survey R/sub` and `sketch R/sub`: 0. On the first build's commit the eight backend cases wrote 1 line each.\n\n(4) THE HOME EXCEPTION IS PINNED BY TESTS (test_tool_path.py, class TestTheDeclaredRootIsTheEnclosingRepository: home is a repository and the tree has no `.git` -> the root is the named tree; the tree has its own `.git` -> that; the named directory is home -> home), each red under its mutation; the independent check ran it end to end (a trap under home stays usable; a trap in the named tree is kept out).\n\n(5) SECURITY.md SAYS WHAT THE ROOT IS and what is not closed.\n\nNOT ASSERTED: a real `git submodule` or `git worktree` layout end to end (tests use a `.git` file); what a backend does once started, and index runs; Python 3.13 (a symlink-loop path is found by ELOOP for that reason; no 3.13 interpreter here); that nothing above the declaration can start a program through one of the listed calls or at import time (the order pin lists calls, it does not follow them); the typed self-map on the last commit (it passed on the commit before the catalogue entry).\n\nRESIDUAL (stated in SECURITY.md; the first two are the limits the owner accepted with the design): the nearest `.git` wins, so analysing a submodule or a linked work tree leaves the superproject's programs outside; a repository at or above the home directory. Added by the security check, same two mechanisms plus one: an entry named `.git` planted in a subdirectory of an unpacked archive narrows the root to that subdirectory; HOME set inside the analysed checkout puts the whole checkout at or above home; a directory inside a bare repository is not recognised as part of it. No item is filed for these: whether any of them is to be built is the owner's call."  # 73ca
+- op: discuss  # 98da
+  at: '2026-12-07T21:13:18Z'  # 98da
+  by: agent  # 98da
+  actor: jgstern_agent  # 98da
+  clock: 7  # 98da
+  nonce: 98da  # 98da
+  message: "CORRECTION (2026-12-07) to PR #2601's description, which cannot be edited after the merge: it says the typed self-map \"reads no catalogue file\" and was therefore not repeated on the last commit (the io_primitives/python.yaml entry). That is false: the map is built by `hypergumbo_core run .`, and that run loads io_primitives/<language>.yaml (cli.py, _make_ecosystem_classifier), as a design review of the pre-PR script found (~/hg_wt_scratch/step13_14/review/DESIGN_REVIEW.md, section 1a). The fact stands as the closing note states it: the typed self-map passed on the commit BEFORE the catalogue entry and was not run on the final commit. Whether the entry can change the map's two gates is not known. The scheduled full suite of 21:00Z runs both gates on dev with the change in; its verdict is the check."  # 98da
+- op: discuss  # dae1
+  at: '2026-12-07T21:52:28Z'  # dae1
+  by: agent  # dae1
+  actor: jgstern_agent  # dae1
+  clock: 8  # dae1
+  nonce: dae1  # dae1
+  message: "CHECKED (2026-12-07 21:52Z): `scripts/scheduled-gate check` reads \"the full suite passed at 86b8385d (under an hour ago)\". 86b8385dc is dev with PR #2601 merged, so the scheduled suite, which runs the typed self-map gates, passed on the final content including the catalogue entry. The gap the correction above names is closed by that run."  # dae1

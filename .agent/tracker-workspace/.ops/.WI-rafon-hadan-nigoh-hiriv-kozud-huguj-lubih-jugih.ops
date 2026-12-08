@@ -1,0 +1,21 @@
+- op: create  # 985c
+  at: '2026-12-08T02:07:28Z'  # 985c
+  by: agent  # 985c
+  actor: jgstern_agent  # 985c
+  clock: 1  # 985c
+  nonce: 985c  # 985c
+  data:  # 985c
+    kind: work_item  # 985c
+    title: "entrypoint connectivity fallback takes a bodiless interface requirement as a root because it has dispatches_to edges, hiding an uncalled default from dead-code-maybe"  # 985c
+    status: todo_hard  # 985c
+    priority: 3  # 985c
+    parent:  # 985c
+    tags:  # 985c
+    - entrypoints  # 985c
+    - step11_followup  # 985c
+    isbefore: []  # 985c
+    duplicate_of: []  # 985c
+    not_duplicate_of: []  # 985c
+    pr_ref:  # 985c
+    description: "REPRO (review fixture ~/hg_wt_scratch/step11/review/fx/r2, 2026-12-07): a Swift directory in which no entry-point pattern matches, holding `protocol P { func f() }` with a default `extension P { func f() {} }` that nothing calls. The run falls back to connectivity, the requirement (a declaration with no body) becomes an entry point because it has an outgoing `dispatches_to` edge, and the never-called default leaves the `dead-code-maybe` list.\nMECHANISM: the connectivity fallback in entrypoints.py (near line 1721) counts `dispatches_to` among the edges that make a node a root candidate. Since PR #2602 a requirement has such an edge to each default.\nEXTENT: any run that takes the connectivity fallback, for any language whose interface methods carry `dispatches_to` edges (Java, Kotlin, Swift); seen on the fixture and on the builder's fixture a3 (seed count 1 to 2); on none of Alamofire, swift-composable-architecture, swift-nio.\nCLOSE WHEN: on the fixture the requirement is no entry point and the default is listed by `dead-code-maybe`; a requirement that IS called keeps its default off the list."  # 985c
+    fields: {}  # 985c

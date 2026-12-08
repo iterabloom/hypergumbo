@@ -19,3 +19,10 @@
     pr_ref:  # d779
     description: "OBSERVED: a Swift macro attached to a type may add initializers, and the run does not know which macros do, so step 8's rule for choosing a construction's initializer refuses EVERY type that carries a macro attribute: 21 of 804 single-initializer construction sites on swift-composable-architecture (`@Reducer` 15, `@ViewAction` 4, `@CasePathable`, `@ObservableState`), all of which had a right initializer edge within one file before.\nWHAT WOULD DECIDE IT, not built: a macro DECLARED in the repository says what names it introduces (`@attached(member, names: named(init), ...)`, `arbitrary`); a macro that names no `init` and is not `arbitrary` cannot add one. The Swift analyzer does not read macro declarations today. A macro of a library stays unknown.\nEXTENT: swift-composable-architecture (macro-heavy); Alamofire and swift-nio not counted.\nCLOSE WHEN: the analyzer records what a repository macro declaration introduces, the rule refuses only for a macro that can add an initializer or is not declared in the repository, and the 21 sites are re-read.\nEvidence: step 8's Swift build and its review, 2026-12-07: maps ~/hg_wt_scratch/step8/swift/arms/{base,c1a,c1b,c1c}, lists under ~/hg_wt_scratch/step8/swift/cmp/, fixtures ~/hg_wt_scratch/step8/swift_review/fx/."  # d779
     fields: {}  # d779
+- op: discuss  # 6bfd
+  at: '2026-12-08T02:09:04Z'  # 6bfd
+  by: agent  # 6bfd
+  actor: jgstern_agent  # 6bfd
+  clock: 2  # 6bfd
+  nonce: 6bfd  # 6bfd
+  message: "NOTE (2026-12-08, after PR #2602): the same attribute rule (`construction.attribute_may_add_initializers`, one function now) also ends a `super.init(..)` walk: a delegation to the initializer of a superclass that carries a non-language attribute (`@Observable`, `@Model`, a repository macro) is left unresolved (re-check fixture ~/hg_wt_scratch/step11/check4/fx/q_attr, L4 and L7). A lost edge where the macro adds no initializer; what a repository macro adds is still not read."  # 6bfd

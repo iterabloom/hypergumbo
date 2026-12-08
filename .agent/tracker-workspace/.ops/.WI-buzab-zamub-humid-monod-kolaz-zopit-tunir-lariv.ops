@@ -1,0 +1,22 @@
+- op: create  # 90df
+  at: '2026-12-08T02:07:20Z'  # 90df
+  by: agent  # 90df
+  actor: jgstern_agent  # 90df
+  clock: 1  # 90df
+  nonce: 90df  # 90df
+  data:  # 90df
+    kind: work_item  # 90df
+    title: "swift: a protocol-extension member that is no requirement has a dispatches_to edge to a conforming type's method of that name"  # 90df
+    status: todo_hard  # 90df
+    priority: 3  # 90df
+    parent:  # 90df
+    tags:  # 90df
+    - swift  # 90df
+    - infrastructure_linkers  # 90df
+    - step11_followup  # 90df
+    isbefore: []  # 90df
+    duplicate_of: []  # 90df
+    not_duplicate_of: []  # 90df
+    pr_ref:  # 90df
+    description: "REPRO (builder's fixture ~/hg_wt_scratch/step11/fx/d1, run 2026-12-07 on both arms; not re-run by the orchestrator): `protocol P {}`, `extension P { func helper() {} }`, `struct S: P { func helper() {} }` draws `dispatches_to P.helper -> S.helper`. `helper` is no requirement, so Swift dispatches a call on a `P`-typed value statically to the extension's member: S's method never runs through it.\nMECHANISM: linkers/type_hierarchy.py treats every member under a protocol's name as overridable; it does not ask whether the member is written in the protocol's body (a requirement) or in an extension.\nEXTENT: every protocol-extension member that is no requirement and shares a name with a conforming type's method; also a default implementation to a conformer's method (the requirement already has that edge). Pre-existing, unchanged by PR #2602 (the review counted the same extension-sourced edges on swift-nio in both arms: ~/hg_wt_scratch/step11/review/REVIEW.md). Not counted per tree.\nCLOSE WHEN: no `dispatches_to` edge has as its source a protocol member written outside the protocol's body, on the fixture and on the three Swift trees; the requirement's own edges are unchanged."  # 90df
+    fields: {}  # 90df
