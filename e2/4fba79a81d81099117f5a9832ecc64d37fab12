@@ -1,0 +1,25 @@
+Original commit body from cc03cec9e1d52620cecfadb506b21eb9d7351434:
+
+Docstring staleness audit of 2026-12-08. This changes comments and docstrings only; no code changes. There are two commits: wrong claims and minor drift (A, B, D), then omissions (C).
+
+**Pool**: 71 files.
+- 11 flagged by `check-docstring-drift`.
+- 30 from `--rolling 30`, none of them reviewed before.
+- The 30 with the most code churn since the last audit.
+
+25 reviewers read them. Verifiers that reject a finding unless the code confirms it re-read the code for every finding. A blind re-review read five files the first pass had cleared, and found drift in three.
+
+**What changed**: 34 module docstrings corrected and 17 extended, plus function docstrings, comments and registry description strings in other files. The main families:
+- The shared call resolution's rules moved on: block-scoped Rust `use`, Python imports scoped per function, Swift and Scala binding, C# overload choice, the shared lookup's ties, and receiver facts.
+- The new backends: scip-typescript is on by default; scip-java's launcher gate, shard aggregation and heritage.
+- Constructor pairs for Java and Dart.
+- Counts that moved.
+
+**Left as statements of intent**, because the code is wrong and is filed: C++ pure virtual destructors, Make variable-name case, jank binary files.
+
+**Also**:
+- `docs/schema.json` and `docs/ARCHITECTURE.md` regenerated. QML's first line changed on purpose.
+- The spec's script-module sentence corrected.
+- 71 files recorded in the review ledger.
+- Line-pinned citations re-pinned (11, then 10), and `repin-line-citations --check` is clean.
+- Every other module docstring's first line is unchanged, and ruff is clean.
