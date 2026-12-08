@@ -10,7 +10,8 @@ command line matches ``FAIL_ON``; the stand-in check-package-coverage says
 PASSED or FAILED for each package it is given, as the real one does, FAILED
 for a package matching ``PKG_RED`` (and writes the file ``TOUCH`` when it matches
 ``TOUCH_ON``: a file that appears in the tree while the run goes; and commits,
-moving HEAD, when it matches ``COMMIT_ON``). So a case reads which steps ran, with what,
+moving HEAD, when it matches ``COMMIT_ON``; and edits the tracked file ``EDIT``
+and restores it with git checkout when it matches ``EDIT_ON``). So a case reads which steps ran, with what,
 and what the summary's last line (the verdict) says. The repository holds
 ``run_state.py`` (the pass cache's environment id, which the record line
 carries), two packages' tests and a package conftest, so a rerun
@@ -59,6 +60,9 @@ fi
 if [ "$name" = generate-architecture ]; then echo "generated 3 commit(s) ago"; fi
 if [ -n "${TOUCH_ON:-}" ] && echo "$line" | grep -qE -e "$TOUCH_ON"; then
   mkdir -p "$(dirname "$TOUCH")"; echo "appeared" > "$TOUCH"
+fi
+if [ -n "${EDIT_ON:-}" ] && echo "$line" | grep -qE -e "$EDIT_ON"; then
+  echo "# edited" >> "$EDIT"; git checkout -q -- "$EDIT"
 fi
 if [ -n "${COMMIT_ON:-}" ] && echo "$line" | grep -qE -e "$COMMIT_ON"; then
   git commit -q --allow-empty -m "made while a step ran"
@@ -155,7 +159,8 @@ def _run(repo: Path, tmp_path: Path, *args: str, **env: str) -> tuple[int, list[
     calls.write_text("")
     full_env = {k: v for k, v in os.environ.items()
                 if not k.startswith("PREPR_") and k not in ("FAIL_ON", "REFUSE_ON", "PYTHONPATH", "TOUCH_ON", "TOUCH",
-                              "MANIFEST_EXTRA", "PKG_RED", "COMMIT_ON")}
+                              "MANIFEST_EXTRA", "PKG_RED", "COMMIT_ON", "EDIT_ON",
+                              "EDIT")}
     full_env.update(CALLS=str(calls), **env)
     proc = subprocess.run(["bash", str(repo / "scripts" / "prepr"), *args], cwd=tmp_path,
                           env=full_env, capture_output=True, text=True, timeout=120)
@@ -1094,6 +1099,37 @@ def test_a_commit_made_while_a_step_runs_leaves_it_unvouched(
     assert others, first  # the steps before and after it are vouched for
     for line in others:  # each names the commit its step started on, which is in history
         _git(repo, "merge-base", "--is-ancestor", line.split("\t")[3], "HEAD")
+
+
+def test_a_change_made_and_undone_while_a_step_runs_leaves_it_unvouched(tmp_path: Path) -> None:
+    """The tree is clean at both looks, at the start and when the step passes; a source file
+    edited and restored in between was vouched for, and a rerun leaned on it (the re-check's M2).
+    A tracked file modified after the step started means no vouch."""
+    repo = _repo(tmp_path)
+    rc, first, _calls = _run(repo, tmp_path, "logs1", "w", EDIT_ON="^smart-test $",
+                             EDIT="packages/hypergumbo-core/src/a.py")
+    assert rc == 0, first
+    assert _record(first)["dirty"] == "" and not _git(repo, "status", "--porcelain"), first  # reach
+    assert not _vouches(first), first
+    assert any(line.startswith("no vouch for selected: packages/hypergumbo-core/src/a.py changed "
+                               "while it ran") for line in first), first
+    _commit(repo, {"tests/test_b.py": "def test_fixed(): pass\n"})
+    rc, summary, calls = _rerun(repo, tmp_path, "logs1", "logs2")
+    assert rc == 2 and not calls, summary
+    assert "the self-selected run did not pass in" in summary[-1], summary
+
+
+def test_an_ordinary_run_vouches_for_every_step_it_passes(tmp_path: Path) -> None:
+    """Control for the looks above: in a clean run of the stand-ins, nothing they do (the
+    manifest, its commit, the stand-ins of step 11 in the log directory) stops a vouch."""
+    repo = _repo(tmp_path, change={"packages/hypergumbo-core/src/a.py": "import numpy\n"})
+    rc, summary, _calls = _run(repo, tmp_path, "logs1", "w", PREPR_FINAL="1", PREPR_SELF_CLAIMS="1")
+    assert rc == 0, summary
+    assert not [line for line in summary if line.startswith("no vouch")], summary
+    assert sorted(tuple(line.split("\t")[1:3]) for line in _vouches(summary)) == [
+        ("alone", "packages/hypergumbo-core/tests"), ("alone", "tests"),
+        ("pkgcov", "packages/hypergumbo-core/tests"),
+        ("pkgcov", "packages/hypergumbo-lang-mainstream/tests"), ("selected", "-")], summary
 
 
 def test_a_rerun_after_a_commit_made_during_package_coverage_runs_that_package_again(
