@@ -23,8 +23,9 @@ pipeline stages below add little to that.
 NOT A SECOND RULE. This module runs the registered ``python`` analyzer over the
 packaging-declared source roots (``shipped_artifact_roots`` -- the denominator
 ``analysis_scope: shipped_artifact`` gives the cron), loads the catalogue the
-cron loads (``python.yaml``, the shipped community overlays beneath it, the
-claims file's overlays on top) and asks the cron's own decision function. There
+cron loads (through the CLI's own resolver, ``claim_catalogs``: ``python.yaml``,
+the shipped community overlays, the user's overlays and the claims file's on
+top) and asks the cron's own decision function. There
 is no AST walk of its own and no second spelling of "module slot": the symbol
 ids are the analyzer's, relativised by the pipeline's own ``_relativize_ir_paths``,
 and the adjudication is ``verify_claims``'. A hand-rolled walk would be one more
@@ -80,7 +81,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from .discovery import FileIndex, find_files, get_file_index, set_file_index
-from .io_boundary import IoBoundaryCatalog, load_catalog
+from .io_boundary import IoBoundaryCatalog
 from .limits import Limits
 from .supply_chain import collect_first_party_package_names
 from .verify_claims import (
@@ -212,17 +213,30 @@ def analyzer_edges(repo_root: Path, files: list[Path]) -> list[dict[str, Any]]:
     return [edge.to_dict() for edge in edges]
 
 
-def claim_catalogs(claims_path: Path) -> dict[str, IoBoundaryCatalog]:
-    """The catalogue the cron adjudicates with, assembled the way the CLI does.
+def claim_catalogs(
+    claims_path: Path, repo_root: Path,
+) -> dict[str, IoBoundaryCatalog]:
+    """The catalogue the cron adjudicates with, assembled BY the CLI's resolver.
 
-    Shipped ``python.yaml`` with the shipped community overlays beneath
-    (``include_defaults``), and the ``extra_catalogs: io_primitives:`` overlays
-    the claims file names on top -- for this repository, the self overlay that
-    carries its third-party grants.
+    ``cli._resolve_io_catalogs``, the function verify-claims calls, with what
+    the cron's ``check-self-claims`` passes it: no ``--io-primitives``, the
+    shipped community overlays on, and the claims file's ``extra_catalogs:
+    io_primitives:`` overlays -- for this repository, the self overlay that
+    carries its third-party grants. So the user's ``io_primitives.d`` and
+    ``config.toml`` overlays reach this guard exactly as they reach
+    verify-claims (WI-tobit): a grant there that makes verify-claims confirm
+    makes the guard pass, and the two cannot disagree about one module.
+    Quiet (``disclose=False``): the guard prints its own verdict.
     """
+    import argparse
+
+    from .cli import _resolve_io_catalogs
+
     _sources, _sinks, _sanitizers, overlays = load_extra_catalog_paths(claims_path)
-    catalog = load_catalog(LANGUAGE, overlay_paths=overlays, include_defaults=True)
-    return {LANGUAGE: catalog}
+    return _resolve_io_catalogs(
+        argparse.Namespace(), [LANGUAGE], repo_root=repo_root,
+        claims_paths=overlays, disclose=False,
+    ).catalogs
 
 
 def coverage_of(
@@ -253,7 +267,7 @@ def run_guard(repo_root: Path, claims_path: Path) -> GuardReport:
         if edge_in_artifact(edge, roots)
     ]
     coverage = coverage_of(
-        edges, claim_catalogs(claims_path),
+        edges, claim_catalogs(claims_path, repo_root),
         collect_first_party_package_names(repo_root),
     )
     return GuardReport(
