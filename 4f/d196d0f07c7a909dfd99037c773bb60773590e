@@ -1,0 +1,3 @@
+Original commit body from e1d4b695500d14ede6d359ba9319faf23912c6c3:
+
+Reader pass over the Unreleased section of CHANGELOG.md, plus the entries missing since the last audit (audits 0031-0033, ADR-0064's construction ruling, the auto-pr helper test directory). The construction and I/O catalogue entries say what a user sees; the summary splits an unrelated bullet; the schema 0.24.4/0.26.1 and 0.29.0 lines state the change first. Only [Unreleased] changes. Tracker changelog: no tracker-package commits since the last audit.
