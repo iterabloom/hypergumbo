@@ -870,6 +870,8 @@ class TestTheRepositorysOwnModuleIsNamedAsSuch:
         assert ("the repository's own module, reached by a call the analysis "
                 "did not resolve") in out
         assert "github.com/acme/app/pkg/util" in out
+        # Control: an untraced dependency call is there to list.
+        assert "Pass --show-external-potential to list the call sites" in out
 
     def test_only_first_party_calls_print_no_unknown_headline(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
@@ -888,6 +890,8 @@ class TestTheRepositorysOwnModuleIsNamedAsSuch:
         out = capsys.readouterr().out
         assert "I/O unknown" not in out
         assert "the repository's own module" in out
+        # No untraced call to list, so no pointer to the listing (C).
+        assert "--show-external-potential" not in out
 
 
 # ---------------------------------------------------------------------------
