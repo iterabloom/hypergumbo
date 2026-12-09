@@ -7848,7 +7848,17 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
         ep.get("symbol_id", ep.get("node_id", ""))
         for ep in behavior_map.get("entrypoints", [])
     }
-    bmap = compute_boundary_map(edges, catalogs, entrypoint_ids=vc_entrypoint_ids or None)
+    # ``nodes_by_id`` is what lets ``compute_boundary_map`` build the
+    # ``external_potential`` chains (a call into a named module no row
+    # classifies), the bucket io-boundaries lists; without it a claim on
+    # that bucket counted nothing and read inconclusive (WI-tobit). Every
+    # node, not the census: the chains come from the EDGES, which are
+    # already scoped to the artifact above, and the external stubs they
+    # end on have no file of the artifact, so the census drops them all.
+    bmap = compute_boundary_map(
+        edges, catalogs, entrypoint_ids=vc_entrypoint_ids or None,
+        nodes_by_id={n["id"]: n for n in behavior_map.get("nodes", [])},
+    )
 
     # A zero-chain "confirmed" boundary verdict is only trustworthy if the
     # I/O analysis could actually see the I/O (WI-kajil, INV-bitig). Derive a
