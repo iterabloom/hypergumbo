@@ -1,0 +1,3 @@
+Original commit body from 6ebb94343e555e954d03b27e3791b8bacf711539:
+
+The three tests of auto-pr's post-merge tracker helper sourced the script from the checkout the suite runs in, so they read that checkout's .env and failed in any linked worktree (where a pre-PR run then stopped after its longest steps). The helper now takes a required working directory and each test passes tmp_path. Swept: the 30 test files naming scripts/auto-pr, run from a linked worktree, fail on these three only.
