@@ -8,7 +8,7 @@
     "schema_version": {
       "type": "string",
       "description": "Schema version (semver)",
-      "const": "0.29.0"
+      "const": "0.29.1"
     },
     "confidence_model": {
       "type": "string",
@@ -229,6 +229,13 @@
             }
           },
           "additionalProperties": false
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "view"
+          ],
+          "description": "In a compact or tiered view only: 'view', the block counts the view's own nodes and edges (figures about the whole repository are under 'repository'). Absent in the full map, whose block counts the repository"
         },
         "debug": {
           "type": "object",

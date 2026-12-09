@@ -258,9 +258,13 @@ _TIERED_STRIP_KEYS = _COMPACT_STRIP_KEYS | frozenset({
 # containment monotonicity) and holding a tiny fraction of total centrality.
 # This projection keeps only the fields a consumer needs to *understand and
 # navigate* a symbol; the identity, provenance, and supply-chain details remain
-# in the full survey. (WI-pohuf; see also WI-kolal, WI-zulij)
+# in the full survey. ``discovery_language`` is kept beside ``language``: a
+# route or stand-in node has no ``language`` and names its host language only
+# there, so without it a reader of the view cannot tell the node's language
+# (WI-kojof). Like every optional field it is omitted when null.
+# (WI-pohuf; see also WI-kolal, WI-zulij)
 _COMPACT_NODE_FIELDS: tuple[str, ...] = (
-    "id", "name", "qualified_name", "kind", "language",
+    "id", "name", "qualified_name", "kind", "language", "discovery_language",
     "path", "span", "signature", "docstring",
 )
 

@@ -1124,7 +1124,7 @@ Single file: `survey.json`
 ### Top-level structure
 ```json
 {
-  "schema_version": "0.29.0",
+  "schema_version": "0.29.1",
   "confidence_model": "hypergumbo-evidence-v2.3",
   "stable_id_scheme": "hypergumbo-stableid-v21",
   "shape_id_scheme": "hypergumbo-shapeid-v4",
@@ -1603,7 +1603,7 @@ Aggregate statistics: `total_nodes`, `total_edges`, `total_files`, `avg_confiden
 - `analyzed_file_symbols` — count of `nodes[*]` with `kind == "file"`. Only analyzers that emit file pseudo-nodes contribute, so this can lag the true file count if some language analyzers don't yet stamp them. A path contributes at most one file pseudo-symbol (see "One file node per path"), plus any manifest entries of kind `file` it holds.
 - `profile_files_sum` — the sum of `profile.languages[*].files`. Counts a file once per language that claims it, so a file two analyzers both enumerate is counted twice, and counts files that produced no symbol, so it can exceed `total_files`.
 
-**A view's metrics describe the view (WI-lokuj).** In a compact or tiered view, `total_nodes`, `total_edges`, `total_files`, `avg_confidence`, `edge_confidence`, `languages.<lang>.{nodes, edges}` and `by_supply_chain_tier` are computed from the view's own selection: `total_nodes == len(nodes)`, `total_edges == len(edges)`, and each node is counted in the supply-chain tier of its full record (the slim node a view writes does not carry it). Two things a selection cannot support are absent, never zero: `languages.<lang>.files`, which counts file nodes and a selection holds none, and `debug`. The one figure about the whole repository sits under its own key, `metrics.repository.framework_patterns`, copied from the full map; a view of a map without that count has no `repository` key.
+**A view's metrics describe the view (WI-lokuj).** In a compact or tiered view, `total_nodes`, `total_edges`, `total_files`, `avg_confidence`, `edge_confidence`, `languages.<lang>.{nodes, edges}` and `by_supply_chain_tier` are computed from the view's own selection: `total_nodes == len(nodes)`, `total_edges == len(edges)`, and each node is counted in the supply-chain tier of its full record (the slim node a view writes does not carry it). Two things a selection cannot support are absent, never zero: `languages.<lang>.files`, which counts file nodes and a selection holds none, and `debug`. The one figure about the whole repository sits under its own key, `metrics.repository.framework_patterns`, copied from the full map; a view of a map without that count has no `repository` key. A view's block also carries `scope: "view"`, so a reader of the view alone can tell its counts from the survey's, which has no `scope` and counts the repository (WI-kojof). A compact node keeps `discovery_language`: a route or stand-in node has no `language` and names its host language only there.
 
 ### supply_chain_summary — classification overview
 
@@ -2287,6 +2287,8 @@ packages/*/src/          # JS monorepo source dirs
 
 #### Sketch Key Symbols ranking
 
+**The population is named in the section** (WI-kojof). Key Symbols ranks only key declarations (`selection.filters.is_key_symbol`: a kind in `KEY_SYMBOL_KINDS`, not test code, not named like a test, not a derived artifact), where `hypergumbo symbols` ranks every node a kind does not hide, external stand-ins included, and `compact` projects any kind. So the section opens with "Ranked among N of the map's M symbols: declarations of a key kind, outside test code and generated files", and `symbols` closes its table (or its "No symbols found.") with a line counting the nodes it ranked, the external stand-ins among them, those a kind hid and those its options left out. Both are counts taken in the run, never a fixed description, so they cannot drift from the filters.
+
 Without supply chain awareness, centrality-based ranking can be dominated by utility functions from bundled dependencies.
 
 **Tier-weighted ranking:**
@@ -2733,7 +2735,7 @@ This appendix defines the **technical contract** for output consumers: which fie
 
 Output carries version numbers along **three deliberately independent axes** (WI-bobog / WI-romup). Consumers must not conflate them, and producers must not consolidate them onto one number or rename the wire fields (each has consumers, so a rename is a breaking change):
 
-1. **Top-level format version** — `schema_version` (currently `0.29.0`, the `SCHEMA_VERSION` constant). The version of the survey (`view: "behavior_map"`) JSON format. Breaking output changes bump minor.
+1. **Top-level format version** — `schema_version` (currently `0.29.1`, the `SCHEMA_VERSION` constant). The version of the survey (`view: "behavior_map"`) JSON format. Breaking output changes bump minor.
 2. **Tool/package version** — `__version__`, surfaced under **three** names that are **not** schema versions: `reproducibility_context.hypergumbo_version` (bare, e.g. `7.0.0`), `analysis_runs[].version` (bare, e.g. `7.0.0`), and `limits.analyzer_version` (prefixed, `hypergumbo-<__version__>`). Increments every release; says nothing about output format. **Only `limits.analyzer_version` carries the `hypergumbo-` prefix**, and that is deliberate — it is the one surface that names the *producing tool* rather than reporting the version of a record the tool is already the author of. Consumers joining these for an equality check must strip the prefix from `analyzer_version`; they are the same underlying `__version__` (WI-tinul, which recorded the three-way disagreement and the failed join).
 3. **Per-view / per-sub-schema versions** — several JSON surfaces version their own wire shape independently of axes 1–2:
    - The CLI **read-view** envelopes (`routes`, `test-coverage`, `config`, `catalog`, `cache-status`, `repeat-finder`) share `READ_VIEW_SCHEMA_VERSION` (currently `0.1.0`), a single placeholder for the views that have not needed to evolve independently. A view that does need to promotes to its own named constant, and `dead-code-maybe` already has: it carries `DEAD_CODE_MAYBE_SCHEMA_VERSION` (currently `0.7.0`), not the shared placeholder.

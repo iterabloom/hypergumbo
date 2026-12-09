@@ -104,7 +104,9 @@ def _check(view: dict[str, Any], source: dict[str, Any], symbols: list[Symbol]) 
     assert set(metrics) == {
         "total_nodes", "total_edges", "total_files", "avg_confidence",
         "edge_confidence", "languages", "by_supply_chain_tier", "repository",
+        "scope",
     }
+    assert metrics["scope"] == "view"
 
     # The view's own arrays.
     assert metrics["total_nodes"] == len(nodes)

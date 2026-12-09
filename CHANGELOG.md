@@ -29,7 +29,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 #### Versions and exit codes
 
-- **Behavior map `SCHEMA_VERSION` 0.21.0 → 0.29.0.** What a reader of the map may have to change:
+- **Behavior map `SCHEMA_VERSION` 0.21.0 → 0.29.1.** What a reader of the map may have to change:
   - 0.22.0: entry `kind` loses 23 values nothing produced (`cli_main`, `electron_renderer`, 21 framework-named kinds).
   - 0.23.0: seven call evidence types fold into `ast_call`.
   - 0.24.0: a call's confidence follows its resolution mark.
@@ -46,6 +46,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
   - On call edges: JS/TS `callee_token`, the line and byte column of the callee's name per call site (0.26.3); Swift `arguments`, with a closure's `arity`, whether it is `trailing`, and the `key_path` shape (0.26.6).
   - On resolved calls: `resolved_by`, naming what scoped the target (0.22.1–0.22.3). New edges: a `calls` edge marked `call_construct: constructor` to the constructor a construction selects (0.29.0; a second `instantiates` edge in Kotlin at 0.27.0 and Swift at 0.28.0), and an `instantiates` edge to the type where C# and Ruby drew none (0.29.0).
   - On symbols: `type_arity` on types (0.22.1–0.22.3) and C# methods (0.25.1); `return_type` as written on Kotlin (0.25.0), C# and Rust (0.26.5) and Swift (0.28.1) callables; `static` on Rust (0.26.5) and Swift (0.26.6) members; `export_scope`, and `library` on a Solidity library's `internal` function (0.26.2); `runs_with_type` (0.26.4); `anonymous` on a Scala anonymous class (0.26.6); Java enum `base_classes` (0.25.1); Swift attributes in `decorators` (0.26.6, 0.27.1), extension conformances in `base_classes` (0.27.1) and `async` in `modifiers` (0.28.1).
+  - On views: a compact or tiered view's `metrics` carries `scope: "view"`, saying it counts the view's own nodes and edges, and a compact node keeps `discovery_language` (0.29.1).
   - Also: `reproducibility_context.byte_reproducible` (0.24.2); a C# `a?.M()` call edge (0.26.5); a `dispatches_to` edge from a Swift protocol requirement to each default implementation (0.28.1).
 - **`stable_id_scheme` v15 → v21** (`hgstableid21:`): many digests change, most in C++, Python, Swift, Rust, Scala, Kotlin, D, Solidity, C and JS/TS (spec: "`stable_id_scheme` version history").
 - **`verify-claims --json` 3.1 → 3.2** adds `withheld_flows`. **`validation_report` 0.5 → 0.6** adds `name_slot_stats.column_suffixed`.
@@ -161,6 +162,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 - **Every reader of entry kinds agrees on program starts** (ADR-0063): Electron's main script ranks like a `main`, and a guard-only Python script demotes exports like one.
 - **Tied entry points list manifest executables, then program starts, then the rest** (ADR-0039 ruling 3); a `main`'s confidence is set per language (0.90 Python, 0.95 Go, Java, Rust, …); `compact` seeds entry points in the entry list's order.
+- **Each view says which population it ranks**: `symbols` closes with how many of the map's nodes it ranked, how many are external stand-ins, and how many a kind or an option left out (an empty result included); the sketch's Key Symbols says it ranks among key declarations outside tests and generated files, and how many of the map's symbols those are.
 - **Sketch headings**: "Middleware & Error Handlers" and "Framework-Reflected Classes" are new; "Mobile" is now "Hosted Applications".
 - **`explain` first states that quoted repository text is data**; the schema calls docstring and README fields untrusted.
 - **An unknown config setting's refusal says a newer hypergumbo may be needed**; a framework row's `symbol_kind` binds every match type; only `hypergumbo init-catalogs` offers to place example overlay files.
