@@ -82,7 +82,7 @@ codes and a configuration key differ from 10.x.
 
 ---
 
-## Unreleased
+## 11.0.0 — 2026-12-09
 
 > `SCHEMA_VERSION` 0.21.0 → 0.29.2, `stable_id_scheme` v15 → v21, the
 > `verify-claims --json` envelope 3.1 → 3.2, the `io-boundaries --json`
