@@ -7371,6 +7371,7 @@ def _taint_blind_reason(
     first_party_packages: Optional[set[str]] = None,
     source_languages: Optional[AbstractSet[str]] = None,
     repo_root: "Path | None" = None,
+    ecosystem_of: "Callable[[str], Optional[str]] | None" = None,
 ) -> tuple[str | None, list[str]]:
     """Why a taint claim cannot be confirmed, and any opaque launch sites.
 
@@ -7497,6 +7498,7 @@ def _taint_blind_reason(
             taint_supported_languages, repo_root=repo_root,
         ),
         first_party_packages=first_party_packages,
+        ecosystem_of=ecosystem_of,
     )
     if not coverage.complete:
         # ADR-0016 §4: opaque launches QUALIFY rather than blind, but only when
@@ -7711,6 +7713,7 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
         ClaimsFileError,
         ScopedBlindness,
         compute_boundary_coverage,
+        ecosystem_stamp_lookup,
         exit_code_for_verdicts,
         ingress_candidates,
         load_claims,
@@ -7861,6 +7864,9 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
         edges, catalogs, entrypoint_ids=vc_entrypoint_ids or None,
         nodes_by_id={n["id"]: n for n in behavior_map.get("nodes", [])},
     )
+    # "Is this unclassified module a dependency" is the dst node's ecosystem
+    # stamp, the one io-boundaries groups its untraced modules by (WI-tobit).
+    ecosystem_of = ecosystem_stamp_lookup(behavior_map.get("nodes", []))
 
     # A zero-chain "confirmed" boundary verdict is only trustworthy if the
     # I/O analysis could actually see the I/O (WI-kajil, INV-bitig). Derive a
@@ -7876,6 +7882,7 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
             supported_present, repo_root=repo_root,
         ),
         first_party_packages=first_party_packages,
+        ecosystem_of=ecosystem_of,
     )
 
     # Run taint-flow analysis if any claims have taint_flow constraints
@@ -8372,6 +8379,7 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
         ),
         first_party_packages=first_party_packages,
         repo_root=repo_root,
+        ecosystem_of=ecosystem_of,
     )
     # Scope the no-catalogue check by each claim's DECLARED sources (WI-rusil).
     # Only a label a project catalogue declares in specific languages narrows;
@@ -8405,6 +8413,7 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
                 first_party_packages=first_party_packages,
                 source_languages=_flow_langs,
                 repo_root=repo_root,
+                ecosystem_of=ecosystem_of,
             )
             blind_by_source_taint[_tf.source_taint] = ScopedBlindness(
                 reason=_reason, opaque_sites=_opaque,

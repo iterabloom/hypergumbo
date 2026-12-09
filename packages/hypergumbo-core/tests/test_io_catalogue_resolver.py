@@ -674,3 +674,52 @@ class TestAnIncludeSetIsNamedPerHeader:
         bmap, unknown = self._run(["math.h", "ctype.h"])
         assert "external_potential" not in bmap.entries
         assert unknown == set()
+
+
+# ---------------------------------------------------------------------------
+# 7. one question: is M a dependency (claim 5a)
+# ---------------------------------------------------------------------------
+
+class TestADependencyIsNamedByItsStamp:
+    _CALLER = "typescript:src/app.ts:1-5:run:function"
+    _DEP = "typescript:leftpad-io:0-0:frob:external_symbol"
+
+    def test_a_manifest_declared_dependency_is_untraced_in_both_views(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """No stdlib list for typescript, so only the node stamp (which
+        carries the package.json fallback) can say leftpad-io is a
+        dependency."""
+        from hypergumbo_core.io_boundary import load_catalog, module_ecosystem
+
+        _isolate(monkeypatch, tmp_path)
+        assert module_ecosystem(load_catalog("typescript"), "leftpad-io") is None
+        hg = _write_map(
+            tmp_path,
+            [_node(self._CALLER, path="src/app.ts"),
+             _node(self._DEP, external=True, ecosystem="third_party")],
+            [_calls(self._CALLER, self._DEP)],
+        )
+        assert cli.cmd_io_boundaries(_io_args(tmp_path, hg)) == 0
+        io = json.loads(capsys.readouterr().out)
+        assert io["untraced_modules"]["third_party"] == ["leftpad-io"]
+        claims = _claims(tmp_path, {"boundary": "net_send", "must_not_exist": True})
+        rc = cli.cmd_verify_claims(_vc_args(tmp_path, hg, claims))
+        (verdict,) = _verdicts(capsys, rc)
+        assert verdict["verdict"] == "inconclusive"
+        assert "untraced dependency source (leftpad-io)" in verdict["details"]
+
+    def test_with_no_nodes_the_catalogue_answers(self) -> None:
+        from hypergumbo_core.io_boundary import load_catalog
+        from hypergumbo_core.verify_claims import (
+            _adjudicate_external_modules,
+            ecosystem_stamp_lookup,
+        )
+
+        raw = [_calls(_PY_CALLER, _PY_DEP)]
+        catalogs = {"python": load_catalog("python")}
+        assert _adjudicate_external_modules(raw, catalogs).untraced == {"zorblib"}
+        stdlib = ecosystem_stamp_lookup([{"id": _PY_DEP, "meta": {"ecosystem": "stdlib"}}])
+        assert _adjudicate_external_modules(
+            raw, catalogs, ecosystem_of=stdlib).untraced == set()
