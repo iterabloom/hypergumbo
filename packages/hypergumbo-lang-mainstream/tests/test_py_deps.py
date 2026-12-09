@@ -158,28 +158,31 @@ class TestParsePythonDependencies:
         manifest = parse_python_dependencies(tmp_path)
         assert "pytest" in manifest.entries
 
-    def test_stdlib_carve_out(self, tmp_path: Path) -> None:
-        # A user who erroneously declares a stdlib name as a dependency
-        # should NOT see it promoted to tier 2.
+    def test_a_stdlib_named_declaration_stays_declared(self, tmp_path: Path) -> None:
+        # WI-tobit: a declared ``dataclasses`` (the backport) makes its import
+        # direct, as its declaration node is; the standard-library half is the
+        # ecosystem axis and the declaration's ``shadows_stdlib_module``.
+        from hypergumbo_lang_mainstream.py_deps import stdlib_shadowing_distributions
+
         (tmp_path / "pyproject.toml").write_text(
             "[project]\n"
             'name = "demo"\n'
-            'dependencies = ["os", "sys", "click"]\n'
+            'dependencies = ["dataclasses", "os", "click"]\n'
         )
         manifest = parse_python_dependencies(tmp_path)
+        assert manifest.entries["dataclasses"] == {"direct": True}
+        assert manifest.entries["os"] == {"direct": True}
         assert "click" in manifest.entries
-        assert "os" not in manifest.entries
-        assert "sys" not in manifest.entries
+        assert stdlib_shadowing_distributions(
+            ["dataclasses", "os", "click"]) == {"dataclasses", "os"}
+        assert stdlib_shadowing_distributions([]) == frozenset()
 
-    def test_stdlib_carve_out_follows_catalog_not_sys(
-        self, tmp_path: Path, monkeypatch
-    ) -> None:
-        # ADR-0041 §3 single-source (WI-bifih): the stdlib carve-out must follow
+    def test_stdlib_shadowing_follows_catalog_not_sys(self, monkeypatch) -> None:
+        # ADR-0041 §3 single-source (WI-bifih): "is this a stdlib name" follows
         # the python.yaml ``stdlib_modules`` catalog, NOT the live interpreter's
         # ``sys.stdlib_module_names`` (the second source §3 forbids). Prove it by
         # making the catalog declare a name that is NOT in sys.stdlib_module_names
-        # ("clicklib") as stdlib: it must be carved out (only possible via the
-        # catalog), while a name the catalog omits is kept.
+        # ("clicklib") as stdlib, while a name the catalog omits is not.
         import sys
 
         from hypergumbo_core.io_boundary import IoBoundaryCatalog
@@ -190,14 +193,8 @@ class TestParsePythonDependencies:
             language="python", stdlib_modules=frozenset({"clicklib"})
         )
         monkeypatch.setattr(_py_deps, "load_catalog", lambda lang: fake)
-        (tmp_path / "pyproject.toml").write_text(
-            "[project]\n"
-            'name = "demo"\n'
-            'dependencies = ["clicklib", "keepme"]\n'
-        )
-        manifest = parse_python_dependencies(tmp_path)
-        assert "clicklib" not in manifest.entries  # carved by the catalog
-        assert "keepme" in manifest.entries  # absent from catalog -> kept
+        assert _py_deps.stdlib_shadowing_distributions(
+            ["clicklib", "keepme"]) == {"clicklib"}
 
     def test_unknown_dist_falls_through_to_dist_name(self, tmp_path: Path) -> None:
         # An unknown PyPI dist name (not installed in dev env) falls
@@ -276,6 +273,45 @@ class TestPyprojectClassifiesDirectness:
         assert directness == {"direct"}, (
             f"Expected directness 'direct' on declared click dep; saw {directness}"
         )
+
+    def test_a_stdlib_named_declaration_and_its_import_agree(
+        self, tmp_path: Path,
+    ) -> None:
+        """WI-tobit: ``dependencies = ["dataclasses"]`` and ``import
+        dataclasses`` are one module: both direct, the import's ecosystem
+        stdlib, and the declaration says it shadows a stdlib module."""
+        (tmp_path / "pyproject.toml").write_text(
+            "[project]\n"
+            'name = "demo"\n'
+            'dependencies = ["dataclasses", "click"]\n'
+        )
+        (tmp_path / "main.py").write_text(
+            "import dataclasses\n\n"
+            "def fields_of(x):\n"
+            "    return dataclasses.fields(x)\n"
+        )
+        out_path = tmp_path / "out.json"
+        run_behavior_map(
+            repo_root=tmp_path, out_path=out_path,
+            include_sketch_precomputed=False,
+        )
+        nodes = json.loads(out_path.read_text())["nodes"]
+        imports = [
+            n.get("meta") or {} for n in nodes
+            if n.get("language") == "python"
+            and (n.get("meta") or {}).get("external_boundary") is True
+            and n["id"].startswith("python:dataclasses:")
+        ]
+        assert imports
+        assert {m.get("directness") for m in imports} == {"direct"}
+        assert {m.get("ecosystem") for m in imports} == {"stdlib"}
+        declared = {
+            n["name"]: n.get("meta") or {} for n in nodes
+            if n.get("kind") == "dependency"
+        }
+        assert declared["dataclasses"].get("shadows_stdlib_module") is True
+        assert declared["dataclasses"].get("directness") == "direct"
+        assert "shadows_stdlib_module" not in declared["click"]
 
     def test_unknown_import_stays_tier3(self, tmp_path: Path) -> None:
         # No pyproject → no manifest → all externals stay tier 3.

@@ -1120,6 +1120,14 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 "Dependency scope on dependency Symbols "
                 "(e.g. 'dev'). Fold residue for the "
                 "``devDependency`` → ``dependency`` migration."),
+    MetaKeySpec("shadows_stdlib_module", AXIS_SYMBOL_META,
+                "``True`` on a pyproject dependency declaration whose "
+                "distribution installs a top-level name the Python standard "
+                "library also has (the ``dataclasses`` / ``enum34`` "
+                "backports): the import resolves to the standard library on "
+                "an interpreter that ships it, so the declaration and the "
+                "import node it makes direct name one module two ways "
+                "(WI-tobit). Written by ``toml_config``; absent otherwise."),
     MetaKeySpec("install_mode", AXIS_SYMBOL_META,
                 "Install mode on requirement Symbols "
                 "(e.g. 'editable'). Fold residue per audit-findings "

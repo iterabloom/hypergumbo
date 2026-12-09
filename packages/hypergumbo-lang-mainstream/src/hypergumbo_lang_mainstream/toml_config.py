@@ -118,6 +118,7 @@ from hypergumbo_lang_mainstream.py_deps import (
     SHAPE_REQUIREMENTS,
     is_interpreter_constraint,
     pep508_name,
+    stdlib_shadowing_distributions,
 )
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -748,8 +749,16 @@ def _extract_pyproject_dependencies(
             ):
                 entry.scope = "optional"
 
+    # A distribution that installs a standard-library name (the
+    # ``dataclasses`` backport) says so on its declaration (WI-tobit).
+    shadowing = stdlib_shadowing_distributions(dep.name for dep in declared)
     for dep in declared:
         name, node, table_path, scope = dep.name, dep.node, dep.table_path, dep.scope
+        meta: dict[str, object] = {}
+        if scope:
+            meta["dependency_scope"] = scope
+        if name in shadowing:
+            meta["shadows_stdlib_module"] = True
         start_line = node.start_point[0] + 1
         end_line = node.end_point[0] + 1
         symbols.append(
@@ -776,7 +785,7 @@ def _extract_pyproject_dependencies(
                     end_col=node.end_point[1],
                 ),
                 origin=PASS_ID,
-                meta={"dependency_scope": scope} if scope else None,
+                meta=meta or None,
             )
         )
 
