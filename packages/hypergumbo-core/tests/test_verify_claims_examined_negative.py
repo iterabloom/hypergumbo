@@ -466,11 +466,16 @@ class TestOnePredicateWithNoSecondHome:
                 verify_claims._adjudicate_external_modules,
             ),
         }
-        assert "module_io_is_enumerated" in bodies["Filter 2"], (
+        # Both consult it through ``unenumerated_disjuncts``, the one home of
+        # the ALL rule over a multi-module slot (WI-tobit), which must itself
+        # name the predicate.
+        shared = inspect.getsource(io_boundary.unenumerated_disjuncts)
+        assert "module_io_is_enumerated" in shared
+        assert "unenumerated_disjuncts" in bodies["Filter 2"], (
             "the external_potential closed-world skip no longer consults the "
             "shared enumeration predicate"
         )
-        assert "module_io_is_enumerated" in bodies["coverage gate"], (
+        assert "unenumerated_disjuncts" in bodies["coverage gate"], (
             "the coverage gate no longer consults the shared enumeration "
             "predicate"
         )
