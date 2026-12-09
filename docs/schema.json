@@ -1265,6 +1265,9 @@
             "scope": {
               "description": "Lexical scope qualifier (e.g. 'workgroup' in WGSL, 'thread_local' in C++). Distinct from ``visibility`` (which is access control) and ``static`` (which is binding-time)."
             },
+            "shadows_stdlib_module": {
+              "description": "``True`` on a pyproject dependency declaration whose distribution installs a top-level name the Python standard library also has (the ``dataclasses`` / ``enum34`` backports): the import resolves to the standard library on an interpreter that ships it, so the declaration and the import node it makes direct name one module two ways (WI-tobit). Written by ``toml_config``; absent otherwise."
+            },
             "static": {
               "description": "True on static method, field and property Symbols. Affects method-call resolution (no implicit ``self`` receiver). Written by Apex, Hack (``False`` too), Rust (a function in an impl or trait that takes no ``self``: an associated function, called by its path) and Swift (a ``static`` / ``class`` member: a method, a computed type property such as ``class var v`` (kind ``property``), a stored ``static let`` / ``var`` (kind ``field``), a closure held in one called as ``K.make()``; an enum case carries none). Read only by ``symbol_kinds.takes_no_receiver``; what a call on a value and a call on the type may run is each language's statement (``symbol_kinds.runs_on_a_value`` / ``runs_on_the_type``), asked for Rust by the analyzer, the inherited-calls linker and the single-holder name step, for Swift by ``overload_arity.reaches``."
             },

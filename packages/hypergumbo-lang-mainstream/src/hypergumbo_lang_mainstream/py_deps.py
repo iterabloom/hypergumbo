@@ -103,15 +103,17 @@ through to the dist name verbatim with hyphens swapped for underscores
 ``directness='undeclared'`` (a declared dependency reads as phantom)
 whenever some pyproject produced entries; tier is unaffected.
 
-Stdlib carve-out
-----------------
-The single-source ``python.yaml`` ``stdlib_modules`` catalog (ADR-0041 §3,
-via ``io_boundary.load_catalog("python").is_stdlib_module``) filters the
-resolved import-name set. A user who declares ``os`` (or any other stdlib
-name) in ``pyproject.toml`` won't accidentally have it stamped direct. This is
-the SAME stdlib recognizer the supply-chain ecosystem classifier uses — one
-source, not the live interpreter's ``sys.stdlib_module_names`` (which would
-be a second, version-drifting source the §3 single-source constraint forbids).
+A stdlib-named declaration
+--------------------------
+A declared distribution whose import name the standard library also has
+(``dataclasses``, the 3.6 backport) stays in the manifest, so its import is
+stamped ``direct``, as its declaration node is (WI-tobit). Dropping it, as
+an earlier stdlib carve-out did, gave one module two answers: the declaration
+``direct``, the import ``undeclared``. That the import resolves to the
+standard library is the ``ecosystem`` axis (ADR-0041 §3), answered by the
+single-source ``python.yaml`` ``stdlib_modules`` catalogue, and the
+declaration node carries ``shadows_stdlib_module``
+(:func:`stdlib_shadowing_distributions`).
 """
 from __future__ import annotations
 
@@ -119,7 +121,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Iterator, Mapping, Optional, Sequence
+from typing import Any, Iterable, Iterator, Mapping, Optional, Sequence
 
 from hypergumbo_core.installed_env import kept_per_environment
 from hypergumbo_core.io_boundary import load_catalog
@@ -368,6 +370,27 @@ def _resolve_import_names(dist_names: set[str]) -> set[str]:
     return out
 
 
+def stdlib_shadowing_distributions(dist_names: Iterable[str]) -> frozenset[str]:
+    """The declared distributions that install a standard-library name.
+
+    ``dataclasses`` (the 3.6 backport) installs ``dataclasses``, which the
+    standard library also has; an interpreter that ships the module imports
+    its own. The declaration node is stamped ``shadows_stdlib_module`` so it
+    says what the import node's ``ecosystem: stdlib`` says (WI-tobit). The
+    standard library is the single-source ``python.yaml`` ``stdlib_modules``
+    catalogue (ADR-0041 §3 / WI-bifih), the recognizer the ecosystem
+    classifier uses, never the live interpreter's ``sys.stdlib_module_names``.
+    """
+    names = set(dist_names)
+    if not names:
+        return frozenset()
+    stdlib = load_catalog("python")
+    return frozenset(
+        name for name in names
+        if any(stdlib.is_stdlib_module(i) for i in _resolve_import_names({name}))
+    )
+
+
 def _find_pyproject_files(repo_root: Path) -> list[Path]:
     """Walk ``repo_root`` and return every ``pyproject.toml`` path.
 
@@ -447,13 +470,14 @@ def parse_python_dependencies(repo_root: Path) -> DependencyManifest:
 
     import_names = _resolve_import_names(dist_names)
 
-    # Single-source stdlib carve-out (ADR-0041 §3 / WI-bifih): the python.yaml
-    # ``stdlib_modules`` catalog is the ONE authoritative stdlib recognizer for
-    # both the supply-chain/ecosystem classifier and this manifest filter,
-    # replacing the prior second source (the live interpreter's
-    # ``sys.stdlib_module_names``) so the two cannot drift.
-    stdlib_catalog = load_catalog("python")
-    import_names = {n for n in import_names if not stdlib_catalog.is_stdlib_module(n)}
+    # A STDLIB-NAMED DECLARATION STAYS (WI-tobit). ``dependencies =
+    # ["dataclasses"]`` declares the PyPI backport; dropping it here stamped
+    # the ``import dataclasses`` node ``undeclared`` beside a declaration node
+    # stamped ``direct``: one module, two answers. The import is direct (it is
+    # declared); that it resolves to the standard library is the separate
+    # ``ecosystem`` axis (ADR-0041 §3), which the catalogue still answers
+    # ``stdlib``, and the declaration says so itself
+    # (``shadows_stdlib_module``, :func:`stdlib_shadowing_distributions`).
 
     # Workspace-member subtraction (supply-verdict F3 / INV-nuzas, ADR-0041
     # §1). A monorepo sibling that another package declares as a dependency is
