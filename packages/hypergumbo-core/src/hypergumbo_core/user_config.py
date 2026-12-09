@@ -283,7 +283,7 @@ class LayeredConfig:
     """Merged settings, with list-valued settings in ASCENDING precedence.
 
     Ascending rather than descending because the one consumer today,
-    :func:`hypergumbo_core.cli._resolve_io_overlays`, documents that a later
+    :func:`hypergumbo_core.cli._resolve_io_overlay_layers`, documents that a later
     path wins on qualified-name collision — so concatenation order *is*
     precedence order, and reversing here would invert it silently.
     """
@@ -293,7 +293,7 @@ class LayeredConfig:
     #: The PROJECT tier's ``io_primitives`` paths (``<repo>/.hypergumbo.toml``).
     #: Catalogue data inside the analysed repository, so it is kept apart and
     #: loads only when the operator opts in (ADR-0061 ruling 4, INV-hamin);
-    #: ``cli._resolve_io_overlays`` places it above the user tier when it does.
+    #: ``cli._resolve_io_overlay_layers`` places it above the user tier when it does.
     in_repo_io_primitives: "list[Path]" = field(default_factory=list)
     #: ``[merge]`` (ADR-0057 §5, WI-hukuf). Scalar-valued: the project tier
     #: REPLACES the user tier key by key — an order cannot be concatenated.

@@ -237,7 +237,7 @@ class TestTheConfigTierActuallyReachesTheOverlayResolver:
     ) -> "list[Path]":
         import argparse
 
-        from hypergumbo_core.cli import _resolve_io_overlays
+        from hypergumbo_core.cli import _resolve_io_overlay_layers
 
         repo = tmp_path / "repo"
         _write(repo / ".hypergumbo.toml", 'io_primitives = ["from_project.yaml"]\n')
@@ -248,12 +248,13 @@ class TestTheConfigTierActuallyReachesTheOverlayResolver:
         )
         monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg))
         monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-        return _resolve_io_overlays(
+        loaded, _omitted = _resolve_io_overlay_layers(
             argparse.Namespace(io_primitives=["from_flag.yaml"],
                                in_repo_catalogues=opt_in),
             [Path("from_claims.yaml")],
             repo_root=repo,
         )
+        return [p for p, _ in loaded]
 
     def test_the_project_tier_is_not_loaded_without_an_opt_in(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
@@ -282,10 +283,10 @@ class TestTheConfigTierActuallyReachesTheOverlayResolver:
     ) -> None:
         import argparse
 
-        from hypergumbo_core.cli import _resolve_io_overlays
+        from hypergumbo_core.cli import _resolve_io_overlay_layers
 
-        got = _resolve_io_overlays(argparse.Namespace(io_primitives=[]))
-        assert got == []
+        got = _resolve_io_overlay_layers(argparse.Namespace(io_primitives=[]))
+        assert got == ([], [])
 
 
 class TestARejectedSettingExitsCleanly:

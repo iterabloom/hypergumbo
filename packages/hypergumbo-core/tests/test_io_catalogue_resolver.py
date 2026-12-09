@@ -1,0 +1,296 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# covers: packages/hypergumbo-core/src/hypergumbo_core/cli.py
+"""One I/O catalogue resolver, and each output names its question (WI-tobit).
+
+THE GAP. Each view that classifies I/O assembled its catalogues in a loop of
+its own -- io-boundaries, verify-claims, ``slice --io-boundary`` and the
+self-claims coverage guard -- and the copies drifted: slice read no overlay
+at all, the guard read only the claims file's, and the two commands that
+did read them applied different include rules. So one configuration gave one
+user two answers about the same call.
+
+THE INVARIANT. Every consumer calls ``cli._resolve_io_catalogs`` (overlays,
+shipped defaults, the include rule, language keying, the disclosures), and
+for one configuration every consumer loads the same rows. Where two outputs
+answer different questions about a module, each output says which.
+
+Every test asserts reach first (the overlay row is present, the command did
+call the resolver) and then the property, so a test that stops exercising
+its case fails rather than passing on an empty set.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+import hypergumbo_core.cli as cli
+from hypergumbo_core.cli import build_parser
+from hypergumbo_core.schema import SCHEMA_VERSION
+
+# ---------------------------------------------------------------------------
+# fixtures
+# ---------------------------------------------------------------------------
+
+_PY_CALLER = "python:src/app.py:1-5:run:function"
+_PY_DEP = "python:zorblib:0-0:frob:external_symbol"
+
+#: A python overlay the operator vouches for (no provenance line).
+_YOURS = """\
+language: python
+status: overlay
+net_send:
+  - module: zorblib
+    functions: [frob]
+    notes: Constructed row (WI-tobit).
+"""
+
+
+def _node(sym_id: str, *, external: bool = False, ecosystem: str | None = None,
+          path: str = "src/app.py") -> dict[str, Any]:
+    lang = sym_id.split(":", 1)[0]
+    name = sym_id.split(":")[-2]
+    node: dict[str, Any] = {
+        "id": sym_id, "name": name, "language": lang,
+        "kind": "external_symbol" if external else "function",
+        "path": "<external>" if external else path,
+        "span": {"start_line": 1, "end_line": 5},
+    }
+    if external:
+        meta: dict[str, Any] = {"external_boundary": True}
+        if ecosystem is not None:
+            meta["ecosystem"] = ecosystem
+        node["meta"] = meta
+        node["supply_chain"] = {"tier": 3, "tier_name": "external_dep"}
+    else:
+        node["supply_chain"] = {"tier": 1, "tier_name": "first_party"}
+    return node
+
+
+def _write_map(tmp_path: Path, nodes: list[dict[str, Any]],
+               edges: list[dict[str, Any]]) -> Path:
+    path = tmp_path / "hg.json"
+    path.write_text(json.dumps({
+        "schema_version": SCHEMA_VERSION, "nodes": nodes, "edges": edges,
+    }))
+    return path
+
+
+def _calls(src: str, dst: str, **extra: Any) -> dict[str, Any]:
+    edge: dict[str, Any] = {
+        "id": f"edge:{src}->{dst}", "src": src, "dst": dst, "type": "calls",
+        "confidence": 0.9,
+    }
+    edge.update(extra)
+    return edge
+
+
+def _py_map(tmp_path: Path) -> Path:
+    return _write_map(
+        tmp_path,
+        [_node(_PY_CALLER), _node(_PY_DEP, external=True, ecosystem="third_party")],
+        [_calls(_PY_CALLER, _PY_DEP)],
+    )
+
+
+def _claims(tmp_path: Path, constraint: dict[str, Any], *,
+            io_overlays: list[str] | None = None) -> Path:
+    doc: dict[str, Any] = {"claims": [{
+        "id": "C-1", "text": "a claim", "constraint": constraint,
+    }]}
+    if io_overlays:
+        doc["extra_catalogs"] = {"io_primitives": io_overlays}
+    path = tmp_path / "claims.yaml"
+    path.write_text(yaml.dump(doc))
+    return path
+
+
+def _io_args(repo: Path, hg: Path, *extra: str) -> argparse.Namespace:
+    return build_parser().parse_args(
+        ["io-boundaries", str(repo), "--input", str(hg), "--json", *extra],
+    )
+
+
+def _vc_args(repo: Path, hg: Path, claims: Path, *extra: str) -> argparse.Namespace:
+    return build_parser().parse_args(
+        ["verify-claims", str(repo), "--input", str(hg), "--claims",
+         str(claims), "--json", *extra],
+    )
+
+
+def _isolate(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """An XDG config home of the test's own, empty; returned for seeding."""
+    xdg = tmp_path / "xdg"
+    (xdg / "hypergumbo").mkdir(parents=True)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    return xdg
+
+
+def _record(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    """Wrap the resolver so a test sees what each command assembled."""
+    seen: list[Any] = []
+    real = cli._resolve_io_catalogs
+
+    def spy(*a: Any, **kw: Any) -> Any:
+        out = real(*a, **kw)
+        seen.append(out)
+        return out
+
+    monkeypatch.setattr(cli, "_resolve_io_catalogs", spy)
+    return seen
+
+
+def _rows(resolved: Any) -> dict[str, list[tuple[str, str, str, bool]]]:
+    return {
+        lang: sorted(
+            (p.boundary, p.module, p.name, bool(getattr(p, "unvouched", False)))
+            for p in cat.primitives
+        )
+        for lang, cat in resolved.catalogs.items()
+    }
+
+
+def _has_row(resolved: Any, module: str, name: str) -> bool:
+    return any(
+        p.module == module and p.name == name
+        for cat in resolved.catalogs.values() for p in cat.primitives
+    )
+
+
+def _has_community_row(resolved: Any) -> bool:
+    return any(
+        getattr(p, "unvouched", False)
+        for cat in resolved.catalogs.values() for p in cat.primitives
+    )
+
+
+# ---------------------------------------------------------------------------
+# 1. the one resolver
+# ---------------------------------------------------------------------------
+
+class TestOneResolver:
+    """io-boundaries and verify-claims assemble their catalogues in one place."""
+
+    def _both(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+              capsys: pytest.CaptureFixture[str], *extra: str,
+              claims_overlays: list[str] | None = None) -> tuple[Any, Any]:
+        hg = _py_map(tmp_path)
+        claims = _claims(tmp_path, {"boundary": "net_send", "must_not_exist": True},
+                         io_overlays=claims_overlays)
+        seen = _record(monkeypatch)
+        assert cli.cmd_io_boundaries(_io_args(tmp_path, hg, *extra)) == 0
+        cli.cmd_verify_claims(_vc_args(tmp_path, hg, claims, *extra))
+        capsys.readouterr()
+        assert len(seen) == 2, "each command calls the resolver once"
+        return seen[0], seen[1]
+
+    def test_the_user_channel(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                              capsys: pytest.CaptureFixture[str]) -> None:
+        xdg = _isolate(monkeypatch, tmp_path)
+        channel = xdg / "hypergumbo" / "io_primitives.d"
+        channel.mkdir()
+        (channel / "mine.yaml").write_text(_YOURS)
+        io, vc = self._both(tmp_path, monkeypatch, capsys)
+        assert _has_row(io, "zorblib", "frob")
+        assert [o for _, o in io.loaded] == ["user_channel"] == [o for _, o in vc.loaded]
+        assert _rows(io) == _rows(vc)
+
+    def test_config_toml(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                         capsys: pytest.CaptureFixture[str]) -> None:
+        xdg = _isolate(monkeypatch, tmp_path)
+        overlay = tmp_path / "mine.yaml"
+        overlay.write_text(_YOURS)
+        (xdg / "hypergumbo" / "config.toml").write_text(
+            f'io_primitives = ["{overlay}"]\n')
+        io, vc = self._both(tmp_path, monkeypatch, capsys)
+        assert _has_row(io, "zorblib", "frob")
+        assert [o for _, o in io.loaded] == ["config"] == [o for _, o in vc.loaded]
+        assert _rows(io) == _rows(vc)
+
+    def test_the_flag(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                      capsys: pytest.CaptureFixture[str]) -> None:
+        _isolate(monkeypatch, tmp_path)
+        overlay = tmp_path / "mine.yaml"
+        overlay.write_text(_YOURS)
+        io, vc = self._both(tmp_path, monkeypatch, capsys,
+                            "--io-primitives", str(overlay))
+        assert _has_row(io, "zorblib", "frob")
+        assert [o for _, o in io.loaded] == ["cli"] == [o for _, o in vc.loaded]
+        assert _rows(io) == _rows(vc)
+
+    def test_the_claims_file_loads_what_the_flag_loads(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """io-boundaries has no claims file; the same overlay named by the
+        flag there and by the claims file here gives the same rows."""
+        _isolate(monkeypatch, tmp_path)
+        overlay = tmp_path / "mine.yaml"
+        overlay.write_text(_YOURS)
+        hg = _py_map(tmp_path)
+        claims = _claims(tmp_path, {"boundary": "net_send", "must_not_exist": True},
+                         io_overlays=[str(overlay)])
+        seen = _record(monkeypatch)
+        assert cli.cmd_io_boundaries(
+            _io_args(tmp_path, hg, "--io-primitives", str(overlay))) == 0
+        cli.cmd_verify_claims(_vc_args(tmp_path, hg, claims))
+        capsys.readouterr()
+        io, vc = seen
+        assert _has_row(vc, "zorblib", "frob")
+        assert [o for _, o in vc.loaded] == ["claims_file"]
+        assert _rows(io) == _rows(vc)
+
+    def test_no_default_overlays(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                 capsys: pytest.CaptureFixture[str]) -> None:
+        _isolate(monkeypatch, tmp_path)
+        io_on, vc_on = self._both(tmp_path, monkeypatch, capsys)
+        assert _has_community_row(io_on) and _has_community_row(vc_on)
+        io, vc = self._both(tmp_path, monkeypatch, capsys, "--no-default-overlays")
+        assert not _has_community_row(io)
+        assert _rows(io) == _rows(vc)
+
+    def test_a_bad_overlay_keeps_each_commands_exit_code(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _isolate(monkeypatch, tmp_path)
+        hg = _py_map(tmp_path)
+        claims = _claims(tmp_path, {"boundary": "net_send", "must_not_exist": True})
+        missing = str(tmp_path / "missing.yaml")
+        assert cli.cmd_io_boundaries(
+            _io_args(tmp_path, hg, "--io-primitives", missing)) == 2
+        assert cli.cmd_verify_claims(
+            _vc_args(tmp_path, hg, claims, "--io-primitives", missing)) == 2
+        assert "missing.yaml" in capsys.readouterr().err
+
+    def test_keyed_by_the_requested_and_the_catalogue_language(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _isolate(monkeypatch, tmp_path)
+        out = cli._resolve_io_catalogs(
+            argparse.Namespace(), ["typescript", "nosuchlang", ""],
+            repo_root=None, disclose=False,
+        )
+        assert out.catalogs["typescript"] is out.catalogs["javascript"]
+        assert out.unsupported == ["nosuchlang"]
+        assert capsys.readouterr().err == ""
+
+    def test_disclose_prints_the_same_banners(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _isolate(monkeypatch, tmp_path)
+        overlay = tmp_path / "mine.yaml"
+        overlay.write_text(_YOURS)
+        args = argparse.Namespace(io_primitives=[str(overlay)])
+        cli._resolve_io_catalogs(args, ["python", "go"], repo_root=None)
+        err = capsys.readouterr().err
+        assert "loaded community I/O rows" in err
+        assert "Loaded 1 I/O primitive overlay(s)" in err
+        assert "'go' is in_progress" in err
