@@ -254,6 +254,7 @@ from .yaml_catalogs import CatalogueError, read_catalogue_yaml, reject_unknown_k
 if TYPE_CHECKING:
     from .cfg import DdgEdge, DefinitionExposure
     from .function_summaries import FunctionSummary
+    from .io_boundary import IoBoundaryCatalog
 
 
 # ---------------------------------------------------------------------------
@@ -4626,21 +4627,37 @@ def _adjacency_past_the_returning_call(
     )
 
 
-def _io_primitive_names(language: str, include_community: bool) -> frozenset[str]:
-    """Every catalogued I/O primitive of *language*, as ``module.name``.
+def io_primitive_names(catalog: "IoBoundaryCatalog") -> frozenset[str]:
+    """Every I/O primitive of one resolved catalogue, as ``module.name``.
 
     The set INV-fumod's inheritance rule and the return lift both test a
     callee against: one derivation, so the two cannot disagree about what is
-    an I/O boundary.
+    an I/O boundary. verify-claims hands each walk the names of the catalogue
+    the run resolved (``cli._resolve_io_catalogs``: user channel, config,
+    claims file, ``--io-primitives``, the community rows unless
+    ``--no-default-overlays``), so a user-overlay primitive is a boundary here
+    as it is to io-boundaries (WI-tobit).
     """
+    return frozenset(
+        f"{p.module}.{p.name}" if p.module else p.name
+        for p in catalog.primitives
+    )
+
+
+def _io_primitive_names(
+    language: str, include_community: bool,
+    io_names: frozenset[str] | None = None,
+) -> frozenset[str]:
+    """``io_names`` when the caller resolved them, else *language*'s shipped
+    catalogue's (:func:`io_primitive_names`; no user overlay can reach this
+    fallback, which serves a direct caller that resolved no catalogue)."""
+    if io_names is not None:
+        return io_names
     if not language:
         return frozenset()
     from .io_boundary import load_catalog
-    return frozenset(
-        f"{p.module}.{p.name}" if p.module else p.name
-        for p in load_catalog(
-            language, include_defaults=include_community,
-        ).primitives
+    return io_primitive_names(
+        load_catalog(language, include_defaults=include_community),
     )
 
 
@@ -4920,6 +4937,7 @@ def propagate_taint_structural(
     language: str = "",
     return_spans: Mapping[str, Sequence[ReturnSpan]] | None = None,
     include_community: bool = True,
+    io_names: frozenset[str] | None = None,
 ) -> list[TaintFlowFinding]:
     """Structural taint-flow propagation via call-graph BFS.
 
@@ -4946,7 +4964,11 @@ def propagate_taint_structural(
             (:func:`_lift_returned_sources`); without reaching-def data this
             arm cannot see a value returned through a local.
         include_community: Whether community I/O rows count as I/O primitives
-            for the lift's INV-fumod test, as on the DDG arm.
+            for the lift's INV-fumod test, as on the DDG arm, when
+            ``io_names`` is not given.
+        io_names: The I/O primitive names of the catalogue the run resolved
+            (:func:`io_primitive_names`), the set the lift tests a callee
+            against; ``None`` loads the shipped catalogue (WI-tobit).
 
     Returns:
         List of TaintFlowFinding for each source→sink violation.
@@ -5032,7 +5054,7 @@ def propagate_taint_structural(
     source_entries = _lift_returned_sources(
         source_callers, edges, return_spans or {},
         io_names=(
-            _io_primitive_names(language, include_community)
+            _io_primitive_names(language, include_community, io_names)
             if return_spans else frozenset()
         ),
         sanitizer_lines=sanitizer_lines, reaches_return=None,
@@ -5185,6 +5207,7 @@ def find_unfollowed_escapes(
     function_summaries: dict[str, "FunctionSummary"] | None = None,
     store_lines: Mapping[str, Sequence[int]] | None = None,
     exposure: "Mapping[str, DefinitionExposure] | None" = None,
+    io_names: frozenset[str] | None = None,
 ) -> list[UnfollowedEscape]:
     """Every source value the §3a walk sees reach a call site an analyzer
     stamped ``unfollowed_construct`` (INV-nohob).
@@ -5234,7 +5257,7 @@ def find_unfollowed_escapes(
         return []
     ix = _walk_indexes(
         ddg_edges, call_edges, stmt_defuse, language, include_community,
-        function_summaries,
+        function_summaries, io_names,
     )
     escapes: list[UnfollowedEscape] = []
     for caller, callee, src in find_source_callers(
@@ -6360,6 +6383,7 @@ def _walk_indexes(
     language: str,
     include_community: bool,
     function_summaries: dict[str, "FunctionSummary"] | None,
+    io_names: frozenset[str] | None = None,
 ) -> _WalkIndexes:
     """Build the walk's indexes (shared by :func:`propagate_taint_ddg` and
     :func:`find_unfollowed_escapes`, so the two cannot read the DDG differently)."""
@@ -6457,7 +6481,7 @@ def _walk_indexes(
     # `resp = requests.get(url)` does not inherit `url`'s label; it carries
     # `untrusted_input` from the net_recv row, which is the more
     # accurate statement of what `resp` holds.
-    _io_names = _io_primitive_names(language, include_community)
+    _io_names = _io_primitive_names(language, include_community, io_names)
 
     # (symbol, line, consumed variable) -> variables that inherit from it.
     #
@@ -6524,6 +6548,7 @@ def propagate_taint_ddg(
     parameter_seeds: Sequence[ParameterSeed] = (),
     exposure: "Mapping[str, DefinitionExposure] | None" = None,
     withheld_flows: list[WithheldFlow] | None = None,
+    io_names: frozenset[str] | None = None,
 ) -> list[TaintFlowFinding]:
     """DDG-backed taint-flow propagation with mixed-coverage analysis.
 
@@ -6571,6 +6596,10 @@ def propagate_taint_ddg(
             earn ``sanitized`` (ADR-0017 §7b).
         withheld_flows: Optional out-param. A flow whose §3a walk was
             WITHHELD is appended here instead of being reported or removed.
+        io_names: The I/O primitive names of the catalogue the run resolved
+            (:func:`io_primitive_names`), which INV-fumod's inheritance rule
+            and the return lift test a callee against; ``None`` loads the
+            shipped catalogue (WI-tobit).
 
     Returns:
         List of TaintFlowFinding objects.
@@ -6583,7 +6612,7 @@ def propagate_taint_ddg(
     (ddg_uses, defs_at, call_lines, callee_names, inherits, summaries,
      _io_names, edge_keys, calls_at) = _walk_indexes(
         ddg_edges, call_edges, stmt_defuse, language, include_community,
-        function_summaries,
+        function_summaries, io_names,
     )
     late_spans = _late_capture_spans(ddg_edges)
 

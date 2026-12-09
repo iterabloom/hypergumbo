@@ -8165,7 +8165,11 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
             # and dst differ in language) are handled by language-pair
             # linkers separately; this taint pass focuses on
             # within-language flow.
-            from .taint import find_unfollowed_escapes, propagate_taint_ddg
+            from .taint import (
+                find_unfollowed_escapes,
+                io_primitive_names,
+                propagate_taint_ddg,
+            )
             from .taint_refine import refine_external_edges
             # Only languages the taint catalog actually covers for this
             # repo are worth walking; the adapter intersects that with the
@@ -8198,6 +8202,14 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
             taint_findings = []
             for lang in sorted(per_lang_sinks):
                 lang_prefix = f"{lang}:"
+                # The I/O primitives of the catalogue this run resolved, the
+                # set INV-fumod's inheritance rule and the return lift test a
+                # callee against, so a user overlay's primitive is a boundary
+                # to them as it is to the boundary arm (WI-tobit).
+                lang_io_names = (
+                    io_primitive_names(catalogs[lang]) if lang in catalogs
+                    else frozenset()
+                )
                 lang_edges = [
                     e for e in raw_edges
                     if e.get("src", "").startswith(lang_prefix)
@@ -8296,6 +8308,7 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
                         return_spans=ddg_returns,
                         stmt_targets=ddg_targets,
                         parameter_seeds=lang_param_seeds,
+                        io_names=lang_io_names,
                     ))
                 else:
                     taint_findings.extend(propagate_taint_structural(
@@ -8308,6 +8321,7 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
                         return_spans=ddg_returns,
                         include_community=not getattr(
                             args, "no_default_overlays", False),
+                        io_names=lang_io_names,
                     ))
                 # Where a source value leaves through a construct taint does
                 # not follow (INV-nohob) -- run on BOTH arms, because a construct
@@ -8342,6 +8356,7 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
                     # WI-zaboh: a value stored through one name may reach a
                     # construct through another.
                     exposure=ddg_exposure,
+                    io_names=lang_io_names,
                 ))
             from .function_summaries import load_function_summaries
             from .taint import withheld_community_summaries

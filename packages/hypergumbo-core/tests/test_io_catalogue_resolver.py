@@ -962,3 +962,69 @@ class TestTheBlindnessCaveatCountsTheRunsCatalogue:
         overlay.write_text(_KT_USER_ROW)
         after = self._scale(tmp_path, capsys, "--io-primitives", str(overlay))
         assert after == (before[0] + 1, before[1] + 1)
+
+
+# ---------------------------------------------------------------------------
+# B. the taint walk's I/O primitives are the run's catalogue's (row 7)
+# ---------------------------------------------------------------------------
+
+_HANDLE_APP = """\
+import os
+import subprocess
+
+import zorbfs
+
+
+def main():
+    name = os.environ["TARGET"]
+    handle = zorbfs.grab(name)
+    subprocess.run(handle)
+"""
+
+_GRAB_ROW = """\
+language: python
+retrieved: 2026-10-30
+fs_read:
+  - module: zorbfs
+    functions: [grab]
+    notes: Constructed row (WI-tobit).
+"""
+
+
+class TestTheTaintWalkKnowsTheUsersPrimitives:
+    def test_a_user_overlay_primitive_returns_no_inherited_taint(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """INV-fumod: an I/O primitive's return is not a computation on its
+        argument. ``zorbfs.grab`` is a primitive only by the user's overlay;
+        with it, ``handle`` no longer inherits ``name``'s label, so the
+        subprocess flow is reported but not confirmed precise."""
+        from hypergumbo_core.cli import run_behavior_map
+
+        _isolate(monkeypatch, tmp_path)
+        (tmp_path / "app.py").write_text(_HANDLE_APP)
+        hg = tmp_path / "hg.json"
+        run_behavior_map(repo_root=tmp_path, out_path=hg,
+                         include_sketch_precomputed=False)
+        capsys.readouterr()
+        claims = tmp_path / "claims.yaml"
+        claims.write_text(yaml.dump({"claims": [{
+            "id": "T-1", "text": "secrets never reach a subprocess",
+            "constraint": {"taint_flow": {
+                "source_taint": "host_secret",
+                "prohibited_sink_zone": "subprocess"}},
+        }]}))
+        overlay = tmp_path / "grab.yaml"
+        overlay.write_text(_GRAB_ROW)
+
+        def flows(*extra: str) -> list[tuple[str, str]]:
+            rc = cli.cmd_verify_claims(_vc_args(tmp_path, hg, claims, *extra))
+            (verdict,) = _verdicts(capsys, rc)
+            assert verdict["verdict"] == "violated", verdict
+            return [(e["sink_primitive"], e["analysis_method"])
+                    for e in verdict["evidence"]]
+
+        # Control: no row names grab, so handle is computed from name.
+        assert flows() == [("run", "ddg")]
+        assert flows("--io-primitives", str(overlay)) == [("run", "ddg_mixed")]
