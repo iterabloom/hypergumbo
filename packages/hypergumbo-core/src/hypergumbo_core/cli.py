@@ -6149,8 +6149,10 @@ def _resolve_io_catalogs(
             # Also key by the catalog's base language so edge-prefix lookups
             # work when the catalog's base differs from the Symbol's language
             # (catalog aliases like typescript->javascript or groovy->java in
-            # io_boundary._CATALOG_ALIASES).
-            if catalog.language != lang:
+            # io_boundary._CATALOG_ALIASES) -- unless that language was asked
+            # for itself, whose own load (which a typescript-only overlay
+            # does not reach) keeps the key.
+            if catalog.language != lang and catalog.language not in wanted:
                 catalogs[catalog.language] = catalog
     if disclose:
         _warn_overlay_only_catalogs(catalogs)

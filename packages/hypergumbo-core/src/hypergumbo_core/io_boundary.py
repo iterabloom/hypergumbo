@@ -2595,8 +2595,17 @@ def load_catalog(
         # above (Kotlin / Scala call the Java servlet API through the same
         # slots), so it applies; an exact comparison would drop Java defaults
         # for both children.
-        if overlay.language and (
-            overlay.language not in overlay_languages_for(catalog.language)
+        #
+        # AND THE LANGUAGE ASKED FOR (WI-tobit). An alias has no catalogue of
+        # its own, so ``catalog.language`` is the target's (``typescript``
+        # loads ``javascript.yaml``); asked only of that, an overlay declaring
+        # ``language: typescript`` -- a language the analyzers emit and the
+        # refusal above accepts -- matched nothing and was dropped without a
+        # word. It applies to the language it names, and to that language
+        # only: a ``javascript`` load still does not take it.
+        if overlay.language and overlay.language not in (
+            overlay_languages_for(language)
+            | overlay_languages_for(catalog.language)
         ):
             continue
         # ``merge`` is self-over-argument, so the overlay is the receiver: a
@@ -4310,6 +4319,18 @@ def _reachable_entry_points(
     return reachable_eps
 
 
+def _qualify(module_hint: Optional[str], name: str) -> str:
+    """``module.name``, without doubling a qualifier ``name`` already carries.
+
+    F3 Filter 3: when the dst's ``name`` already spells the module-qualified
+    form (``re.MULTILINE`` under module ``re``), the naive prepend would give
+    ``re.re.MULTILINE``. No module, no prefix.
+    """
+    if not module_hint or name.startswith(f"{module_hint}."):
+        return name
+    return f"{module_hint}.{name}"
+
+
 def _compute_external_potential(
     edges: list[Edge],
     catalogs: dict[str, IoBoundaryCatalog],
@@ -4332,12 +4353,13 @@ def _compute_external_potential(
       placeholder (``external``) is skipped (F3 Filter 1, INV-toguh).
     - The dst MUST be in ``nodes_by_id`` AND be marked
       ``meta.external_boundary``.
-    - The source language MUST have a loaded catalog
-      (``catalog.is_supported``); we don't speculate about languages
-      we can't classify at all.
-    - The composed primitive name (``module.name`` from the dst ID) MUST
-      NOT be in the catalog's ``stdlib_other`` set — those are stdlib
-      symbols we know are not IO, so they aren't catalog gaps.
+    - The CALLEE's catalogue (:func:`catalog_for_call`, the one the tagger
+      asked) MUST be loaded (``catalog.is_supported``); we don't speculate
+      about languages we can't classify at all.
+    - The composed primitive name (``module.name`` from the dst ID, in that
+      catalogue's terms) MUST NOT be in the catalog's ``stdlib_other`` set —
+      those are stdlib symbols we know are not IO, so they aren't catalog
+      gaps.
     - The edge MUST NOT be a call its analyzer left tied among the overloads
       of ONE callable of the repository (``candidates.every_site_tied``: a
       ``candidates`` list of one qualified name, at EVERY call site the stub
@@ -4348,7 +4370,7 @@ def _compute_external_potential(
       leave: both are still reported.
 
     Annotation:
-    - When the source language's catalog is ``status: in_progress``,
+    - When the answering catalogue is ``status: in_progress``,
       ``dst_classification_unreliable=True`` is set on each chain.
       (Suppressing the chain entirely would silently hide data; the
       annotation lets users see them while knowing the absence-of-
@@ -4372,9 +4394,14 @@ def _compute_external_potential(
         ):
             continue
 
-        src_parts = edge.src.split(":")
-        src_lang = src_parts[0] if src_parts else ""
-        catalog = catalogs.get(src_lang)
+        # THE CALLEE'S CATALOGUE, the one the tagger just asked
+        # (:func:`catalog_for_call`), not the caller's (WI-tobit): a python
+        # caller's call into a C library is judged by the C catalogue, and a
+        # cgo ``go:C:`` call too. ``target_hint`` is the module in that
+        # catalogue's terms (None for a cgo call); the hint the EDGE states
+        # stays the chain's module below.
+        edge_dst_ref = getattr(edge, "dst_ref", None)
+        catalog, target_hint = catalog_for_call(catalogs, edge.dst, edge_dst_ref)
         if catalog is None or not catalog.is_supported:
             continue
 
@@ -4386,7 +4413,6 @@ def _compute_external_potential(
         # the colon-split fallback heuristic (WI-tihup). Use getattr so
         # MockEdge-style test doubles without the dst_ref attribute fall
         # through cleanly.
-        edge_dst_ref = getattr(edge, "dst_ref", None)
         if edge_dst_ref is not None:
             module_hint = edge_dst_ref.module_path
             dst_name = dst_node.get("name") or edge_dst_ref.name
@@ -4407,21 +4433,13 @@ def _compute_external_potential(
         # admits and leave the bucket empty.
         if not module_hint or module_hint == "external":
             continue
-        # F3 Filter 3: no doubled qualifier. When the dst node's ``name``
-        # field already carries the module-qualified form (e.g.
-        # ``re.MULTILINE``) and the extracted module_hint is the same
-        # module (``re``), the naive prepend produces ``re.re.MULTILINE``.
-        # ``ast.ast.Name``, ``os.os.path``, ``datetime.datetime.now`` are
-        # the most reader-visible cases. Skip the prepend when the
-        # qualified form is already present. (Filter 1 has already
-        # guaranteed a named module.)
-        if dst_name.startswith(f"{module_hint}."):
-            primitive = dst_name
-        else:
-            primitive = f"{module_hint}.{dst_name}"
+        # F3 Filter 3 (no doubled qualifier) lives in ``_qualify``.
+        primitive = _qualify(module_hint, dst_name)
 
-        # Filter out stdlib non-IO symbols — those aren't catalog gaps.
-        if primitive in catalog.stdlib_other:
+        # Filter out stdlib non-IO symbols — those aren't catalog gaps. Asked
+        # in the answering catalogue's terms (a cgo ``C.fopen`` is C's
+        # ``fopen``).
+        if _qualify(target_hint, dst_name) in catalog.stdlib_other:
             continue
 
         # F3 Filter 2: closed-world skip, per-module gated.
@@ -4431,10 +4449,10 @@ def _compute_external_potential(
         # the module is provably NOT I/O — so suppress the
         # external_potential chain. Modules not enumerated fall
         # through: chain emitted, user can
-        # still see catalog gaps. ``module_hint`` is the structured
-        # source (``edge.dst_ref.module_path`` when available, else the
-        # colon-split fallback) computed earlier in this function.
-        if catalog.module_io_is_enumerated(module_hint):
+        # still see catalog gaps. Asked of ``target_hint``, the module in the
+        # answering catalogue's terms; a cgo call (no C module) is never
+        # suppressed by it.
+        if target_hint and catalog.module_io_is_enumerated(target_hint):
             continue
 
         sc = dst_node.get("supply_chain") or {}
@@ -5702,7 +5720,7 @@ def _extract_callee_name(edge_dst: str) -> str:
 def _resolve_ffi_catalog(
     lang: str,
     module_hint: str | None,
-    catalogs: dict[str, "IoBoundaryCatalog"],
+    catalogs: Mapping[str, "IoBoundaryCatalog"],
 ) -> tuple["IoBoundaryCatalog | None", str | None]:
     """Redirect FFI pseudo-namespace lookups to the actual target catalog.
 
@@ -5736,6 +5754,36 @@ def _resolve_ffi_catalog(
         return catalogs.get("c"), None
 
     return catalogs.get(lang), module_hint
+
+
+def catalog_for_call(
+    catalogs: Mapping[str, "IoBoundaryCatalog"],
+    dst: str,
+    dst_ref: Optional[ExternalRef] = None,
+) -> tuple["IoBoundaryCatalog | None", Optional[str]]:
+    """``(catalog, module_hint)``: THE ONE ANSWER to "which catalogue speaks for this call".
+
+    The CALLEE's language -- the language slot of the call's dst -- redirected
+    through :func:`_resolve_ffi_catalog`, so a cgo call into ``go:C:...`` is
+    answered by the C catalogue with no module hint (``C`` is Go's import
+    alias, not a C header). The module hint is the structured ``dst_ref``'s
+    when the edge carries one (WI-tihup), else the dst id's path slot.
+
+    Every consumer that asks a catalogue about a call asks this first: the
+    tagger (:func:`classify_call_in_catalog`), the ``external_potential``
+    bucket (:func:`_compute_external_potential`) and verify-claims'
+    starvation proxy (``method_starved_modules``). Keyed on the CALLER's
+    language instead, a python function calling into a C library would be
+    judged by the python catalogue -- which enumerates ``os`` -- and the
+    call would vanish from io-boundaries while verify-claims, keyed on the
+    callee, still reported it (WI-tobit).
+    """
+    lang = dst.split(":", 1)[0]
+    module_hint = (
+        dst_ref.module_path if dst_ref is not None
+        else _extract_module_hint(dst)
+    )
+    return _resolve_ffi_catalog(lang, module_hint, catalogs)
 
 
 def classify_call(
@@ -5861,16 +5909,8 @@ def classify_call_in_catalog(
     :func:`classify_call` is a thin wrapper over this, so the two cannot
     disagree about what was matched.
     """
-    lang = dst.split(":")[0]
-    callee: Optional[str]
-    module_hint: Optional[str]
-    if dst_ref is not None:
-        callee = dst_ref.name
-        module_hint = dst_ref.module_path
-    else:
-        callee = _extract_callee_name(dst)
-        module_hint = _extract_module_hint(dst)
-    catalog, adjusted_hint = _resolve_ffi_catalog(lang, module_hint, catalogs)
+    callee = dst_ref.name if dst_ref is not None else _extract_callee_name(dst)
+    catalog, adjusted_hint = catalog_for_call(catalogs, dst, dst_ref)
     if catalog is None:
         return None, None
     edge_meta = meta or {}
