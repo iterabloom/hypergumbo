@@ -1,0 +1,3 @@
+Original commit body from 0de307200b8fc6bf1f4ca792f8d9da50b2a9005d:
+
+symbols closes with the nodes it ranked (stand-ins counted), those a kind hid and those its options left out, an empty result included; the sketch's Key Symbols says how many of the map's symbols it ranked among and what they are; a compact or tiered view's metrics carry scope: view; a compact node keeps discovery_language. SCHEMA_VERSION 0.29.0 -> 0.29.1 (an added key). Addresses WI-kojof.
