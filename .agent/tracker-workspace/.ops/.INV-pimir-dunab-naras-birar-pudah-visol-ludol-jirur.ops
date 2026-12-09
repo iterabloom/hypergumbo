@@ -69,3 +69,12 @@
   clock: 7  # c3a5
   nonce: c3a5  # c3a5
   message: "SATISFIED 2026-10-25 by PR #1387 (WI-dapap, c8754df23d). method_starved_modules route 1 (verify_claims.py:4901) no longer tests call_construct for membership in the IoPrimitive.kind set; it translates through the declared crosswalk call_constructs.reached_row_kind (CALL_CONSTRUCT_VALUES, 10 values, each declaring its ADR-0059 row kind); undeclared values raise in make_unresolved_edge (probe: macro_body -> ValueError). BEHAVIORAL EVIDENCE, production CLI on the WI-zohuk fixture (new WebSocket; ws.onmessage = fn; sink.write), claim subprocess must_not_exist: current code -> confirmed_with_caveats (only unknown_receiver_scope); the same cli.main with reached_row_kind patched to identity (the old join) -> inconclusive, 'WebSocket ... structurally invisible'. In-process, into mixed std::fs::File with an uncatalogued name: remote/application/pipe/local/monadic_action/assignment now give [], where the old join starved the module; constructor/attribute/macro_body still starve. THE FILED DirBuilder REPRO, re-run, gives the same output as filed, which is now CORRECT by declaration (DirBuilder is method-only; remote/application reach function rows; macro_body is undeclared and no longer emitted) -- so it is NOT cited as evidence of change. Second join J2 (io_boundary.py:4686) was narrowed by PR #1159 and filters via called_on_a_named_owner; J3 (gate_named_entry :738) compares to the literal 'method' only; no other call_construct x kind membership test exists in packages/*/src. Correction: the 'incidence zero' analysis was overstated -- WI-dapap found assignment/protocol/macro_body did reach route 1 and assignment changed a verdict."  # c3a5
+- op: update  # 277f
+  at: '2026-12-08T21:56:13Z'  # 277f
+  by: agent  # 277f
+  actor: jgstern_agent  # 277f
+  clock: 8  # 277f
+  nonce: 277f  # 277f
+  set: {}  # 277f
+  add:  # 277f
+    tags: [concept_audit, concept_audit_20260827]  # 277f

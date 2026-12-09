@@ -73,3 +73,12 @@
   clock: 8  # 810b
   nonce: 810b  # 810b
   message: "Shipped in the PR merged as 7a8eb26f21. Arm 2's case-VALUE inference is gone: _module_matches decides type-vs-sibling by case DISAGREEMENT with the parent (_extra_component_names_a_type), the benign haskell firings re-enter through their own catalogue rows (arm 1), and a pre-existing unvouched-row hijack in gate_named_entry was fixed with it. Old-tree/new-tree A/B (scripts/measure-module-matches-arm2-ab.py, 8 repos): 2 confirmed FPs removed, 0 true boundaries lost, 8 recovered; go/python/swift controls unchanged. removed=0 on true boundaries -- which the item's own analysis said no single route could reach; routes 2+3 combined got there."  # 810b
+- op: update  # 0e76
+  at: '2026-12-08T21:56:19Z'  # 0e76
+  by: agent  # 0e76
+  actor: jgstern_agent  # 0e76
+  clock: 9  # 0e76
+  nonce: '0e76'  # 0e76
+  set: {}  # 0e76
+  add:  # 0e76
+    tags: [concept_audit, concept_audit_20260901]  # 0e76

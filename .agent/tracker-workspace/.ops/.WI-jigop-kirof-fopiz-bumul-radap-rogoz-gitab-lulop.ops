@@ -1,0 +1,21 @@
+- op: create  # f085
+  at: '2026-12-08T23:04:01Z'  # f085
+  by: agent  # f085
+  actor: jgstern_agent  # f085
+  clock: 1  # f085
+  nonce: f085  # f085
+  data:  # f085
+    kind: work_item  # f085
+    title: "inheritance linker binds a qualified external superclass to a project class of the same last name, seen on Ruby class Lib < ActiveRecord::Base beside class Base"  # f085
+    status: todo_hard  # f085
+    priority: 3  # f085
+    parent:  # f085
+    tags:  # f085
+    - cshape_followup  # f085
+    - analysis_quality  # f085
+    isbefore: []  # f085
+    duplicate_of: []  # f085
+    not_duplicate_of: []  # f085
+    pr_ref:  # f085
+    description: "REPRO: fixture /home/jgstern_agent/hg_wt_scratch/cshape/analyzers/R/fx_rb: `class Lib < ActiveRecord::Base` beside a project top-level `class Base` gives `extends Lib -> Base` (origin inheritance linker), and `Lib.new` reaches `Base#initialize`.\nMECHANISM: the inheritance linker resolves a qualified superclass by its last segment against project classes, ignoring the namespace the source wrote.\nEXTENT: the Ruby fixture; postal has no top-level `Base`. Other languages' qualified superclasses not checked.\nCLOSE WHEN: the fixture draws no `extends` edge to the project `Base`, and an unqualified `< Base` still does."  # f085
+    fields: {}  # f085

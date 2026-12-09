@@ -20,3 +20,12 @@
     pr_ref:  # d800
     description: "WHAT. Edge.meta[\"binding\"] ('explicit_import' from elixir.py, 'dot_import' from go.py, on unresolved call edges)\nhas no reader in packages/*/src or scripts/ (grep 2026-11-25 for \"binding\" as a key: zero hits outside its two\nproducers and its axis_meta_keys entry). It says how a bare call's outside module was identified, which is the\nquestion the resolution mark answers for in-repository targets.\n\nDECIDE: delete it, or fold it into the mark when the mark is extended to edges whose target is an identified\noutside module (audit docs/audits/0030, pair 10, keep-with-trigger). Not checked: a reader outside the repository."  # d800
     fields: {}  # d800
+- op: update  # 4f8c
+  at: '2026-12-08T21:56:33Z'  # 4f8c
+  by: agent  # 4f8c
+  actor: jgstern_agent  # 4f8c
+  clock: 2  # 4f8c
+  nonce: 4f8c  # 4f8c
+  set: {}  # 4f8c
+  add:  # 4f8c
+    tags: [concept_audit, concept_audit_20261125]  # 4f8c

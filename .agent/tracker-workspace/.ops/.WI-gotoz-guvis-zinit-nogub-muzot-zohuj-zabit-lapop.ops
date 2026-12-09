@@ -28,3 +28,25 @@
   set: {}  # 62f8
   add:  # 62f8
     not_duplicate_of: [WI-soliv-butad-suzum-morot-basil-tosup-bizir-zipir]  # 62f8
+- op: discuss  # be95
+  at: '2026-12-08T21:37:58Z'  # be95
+  by: agent  # be95
+  actor: jgstern_agent  # be95
+  clock: 3  # be95
+  nonce: be95  # be95
+  message: "The owner ruled the shape 2026-12-08 (option 1; WI-fital). The record is rewritten in WI-fital's pull request. Residual stated there and kept here: the label of constructor delegation across languages (C++ base and delegating initializers keep their type edge, an agent decision)."  # be95
+- op: update  # 1c1a
+  at: '2026-12-09T02:40:27Z'  # 1c1a
+  by: agent  # 1c1a
+  actor: jgstern_agent  # 1c1a
+  clock: 4  # 1c1a
+  nonce: 1c1a  # 1c1a
+  set:  # 1c1a
+    title: "instantiates: the label of a constructor delegation is unruled (C++ base and delegating initializers draw instantiates to the type plus a marked calls; Swift, Python and Ruby delegation is a plain calls)"  # 1c1a
+- op: discuss  # dd19
+  at: '2026-12-09T02:40:27Z'  # dd19
+  by: agent  # dd19
+  actor: jgstern_agent  # dd19
+  clock: 5  # dd19
+  nonce: dd19  # dd19
+  message: "Re-scoped after PR #2614. Done there: the registry text of instantiates and call_construct=constructor, the spec paragraph, ADR-0064 (a section for the 2026-12-08 ruling), construction.py's module docstring and the analyzers' comments state one rule (dst is the type, never a callable; the chosen initializer is a marked calls). Not done, and now this item's whole scope: whether a delegation (C++ base-class and delegating constructor initializers, Swift self.init/super.init, Python super().__init__, Ruby super) is a construction or a call. CLOSE WHEN: the owner rules the delegation label, and the record states it."  # dd19

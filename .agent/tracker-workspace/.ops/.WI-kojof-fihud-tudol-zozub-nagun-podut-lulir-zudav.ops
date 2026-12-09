@@ -20,3 +20,18 @@
     pr_ref:  # a7d3
     description: "From WI-borib (docs/audits/0026). Verdict RENAME (different questions, unnamed in the output) plus one projection defect.\n\n1. \"The important symbols\" is answered by three populations: symbols ranks every node (externals and stand-ins included, 5 of 14 rows on agent B's fixture); sketch Key Symbols ranks the KEY_SYMBOL_KINDS allowlist; compact's default ranks any kind as a bridge with key-only seeds (by design, fa7ae4e388). WI-zulij aligned the population and test-edge filter (5e4fbcf7a4) and recorded 55% top-10 agreement; nothing pins agreement end to end. None of the outputs says which population it ranks.\n2. A compact output's metrics.languages counts the COMPACTED subset under the field name the survey uses for the whole repo (ripgrep: survey rust 5,163 nodes / 97 files, compact 100 / 2).\n3. DEFECT: compact's node projection drops discovery_language, so a route/stand-in node whose language lives only there counts as language unknown -- reproduced on real output, mitmproxy compact metrics.languages carries unknown: {nodes: 1} (~/hypergumbo_lab_notebook/borib_consumer_agreement_10302026/M/b/).\n\nACCEPTANCE: each view's output names the population it ranks or counts; compact's projection keeps discovery_language."  # a7d3
     fields: {}  # a7d3
+- op: update  # 023f
+  at: '2026-12-09T04:20:59Z'  # 023f
+  by: agent  # 023f
+  actor: jgstern_agent  # 023f
+  clock: 2  # 023f
+  nonce: 023f  # 023f
+  set:  # 023f
+    status: done  # 023f
+- op: discuss  # bd78
+  at: '2026-12-09T04:20:59Z'  # bd78
+  by: agent  # bd78
+  actor: jgstern_agent  # bd78
+  clock: 3  # bd78
+  nonce: bd78  # bd78
+  message: "Fixed in PR #2616 (7b72db397). Acceptance, part by part:\n\n1. \"each view's output names the population it ranks or counts\":\n   - symbols closes its table, and its \"No symbols found.\", with counts taken in the run. Live on the audit's mitmproxy map (`hypergumbo symbols . --input mitm.json --limit 3`): \"Ranked 15817 of the map's 17726 nodes, 6448 of them external stand-ins; 1909 hidden by kind (--kind <kind> lists one), 0 left out by the options given.\"\n   - sketch Key Symbols opens with \"*Ranked among N of the map's M symbols: declarations of a key kind, outside test code and generated files. ★ = ...*\". Test: test_key_symbols_says_what_it_ranked_among.\n   - compact (and tiered) metrics carry scope: \"view\". Live: `compact --input mitm.json` gives metrics.scope == \"view\". The full map's block has no scope key. SCHEMA_VERSION 0.29.0 -> 0.29.1.\n2. \"compact's projection keeps discovery_language\": it is in _COMPACT_NODE_FIELDS. Live on mitmproxy, 3 of the 100 compact nodes carry it (the nodes with no language). Tests: test_a_compact_node_keeps_discovery_language, plus the null control.\nThe metrics \"unknown: 1\" half of audit row 58 was already gone at dev: the metrics are computed from the full node dicts (WI-pizat, WI-lokuj).\n\nNOT ASSERTED: the counts are not checked against another reader's population definition (dead-code-maybe, explain, search). The sketch caption names the kind filter in words, not its list of kinds. No bakeoff.\nRESIDUAL: none filed. Audit row 55 also names WI-zuroj (renaming the populations), which this does not close."  # bd78

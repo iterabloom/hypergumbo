@@ -18,3 +18,12 @@
     pr_ref:  # 367c
     description: "Entry kind go_handler is language-named, has a live producer, and has no fold target.\n\nThe entry-point-kinds audit (docs/audits/0027) left go_handler unruled: it is named for a language (ADR-0027: a kind names what a thing is, not its language or framework), it has a live producer (a Go ServeHTTP method), and taint.py (~4630, ~4651) reads the value. The other framework-named kinds FOLD into http_route / controller, but a ServeHTTP method has no route path, so http_route does not fit as it stands. Options: a language-neutral request-handler kind (go_handler becomes one producer of it), or fold into http_route with an absent path. Needs an owner decision. Repro: survey caddy and list entries of kind go_handler; grep go_handler packages/hypergumbo-core/src/hypergumbo_core/taint.py."  # 367c
     fields: {}  # 367c
+- op: update  # 81de
+  at: '2026-12-08T21:56:30Z'  # 81de
+  by: agent  # 81de
+  actor: jgstern_agent  # 81de
+  clock: 2  # 81de
+  nonce: 81de  # 81de
+  set: {}  # 81de
+  add:  # 81de
+    tags: [concept_audit, concept_audit_20261121]  # 81de

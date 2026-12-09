@@ -87,3 +87,12 @@
   clock: 10  # a7ad
   nonce: a7ad  # a7ad
   message: "Closed on the owner's word, 2026-11-29 (\"sounds like time to close it\"). This item asked three decisions of the owner and all three are ruled (2026-11-29, \"please follow your recommendation for all of these\"): (1) a bind by name alone: the single-holder name step is off for Swift and Lua (built, PR #2452, WI-luzog done) and stays on for C (ruled after a blind sample: 28 of 30 right); (2) resolved_by becomes a field of Edge: tracked and built under WI-bimij (not built yet); (3) the receiver-flavoured evidence_type values fold into ast_call plus the mark: tracked and built under WI-gilip (not built yet; its four choices go to the owner first). Closing this item does NOT say (2) or (3) are built. The awaits_bakeoff_validation tag is left on: no bakeoff session has run; the downstream measurement in the note above is not one."  # a7ad
+- op: update  # 1005
+  at: '2026-12-08T21:59:54Z'  # 1005
+  by: agent  # 1005
+  actor: jgstern_agent  # 1005
+  clock: 11  # 1005
+  nonce: '1005'  # 1005
+  set: {}  # 1005
+  add:  # 1005
+    tags: [concept_audit, concept_audit_20261125]  # 1005

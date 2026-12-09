@@ -72,3 +72,12 @@
   clock: 8  # a217
   nonce: a217  # a217
   message: "PARTLY DONE in PR #2518; open. Fixed same-file shapes: JS/TS const at module or function scope (and chains of consts), Python function-local name bound once to a function. EVIDENCE: Re-run on merged dev 4f00dca1a (PR #2518), table: ~/hypergumbo_lab_notebook/demo_prep_12022026/CLOSURE_PR2.md. survey ~/hg_wt_scratch/jsfn/riloj_js -> 'calls viaModule -> a.js:1-1:jsTarget:function', 'calls viaLocal -> a.js:1-1:jsTarget:function'; riloj_py -> 'calls via_local -> a.py:1-2:real_target:function'. express/httpx/meson: 0 change (the shape is absent outside tests; meson's 9 sites bind in two branches, refused on purpose). LEFT: Python class-body alias (still 'via_class -> K.alias:field'), JS let/var, a function passed as a value (xs.map(jf)), the whole imported-variable part (WI-mohog part 2: Clojure def, promisify, TS imported consts), the io/taint acceptance clause."  # a217
+- op: update  # 61c1
+  at: '2026-12-08T21:59:53Z'  # 61c1
+  by: agent  # 61c1
+  actor: jgstern_agent  # 61c1
+  clock: 9  # 61c1
+  nonce: 61c1  # 61c1
+  set: {}  # 61c1
+  add:  # 61c1
+    tags: [concept_audit, concept_audit_20261030]  # 61c1

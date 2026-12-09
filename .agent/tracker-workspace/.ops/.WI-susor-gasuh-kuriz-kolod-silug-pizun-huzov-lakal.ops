@@ -1,0 +1,21 @@
+- op: create  # f09d
+  at: '2026-12-08T23:04:19Z'  # f09d
+  by: agent  # f09d
+  actor: jgstern_agent  # f09d
+  clock: 1  # f09d
+  nonce: f09d  # f09d
+  data:  # f09d
+    kind: work_item  # f09d
+    title: "construction step: an F# site the primary constructor takes reaches every additional new, seen on Box(1)"  # f09d
+    status: todo_hard  # f09d
+    priority: 3  # f09d
+    parent:  # f09d
+    tags:  # f09d
+    - cshape_followup  # f09d
+    - dead_code  # f09d
+    isbefore: []  # f09d
+    duplicate_of: []  # f09d
+    not_duplicate_of: []  # f09d
+    pr_ref:  # f09d
+    description: "REPRO: `construction_calls` on /home/jgstern_agent/hg_wt_scratch/cshape/analyzers/R/fx_fs_after.json.gz gives `(make, Box.new, line 14)` for `Box(1)`, a site the primary constructor takes.\nMECHANISM: an F# primary constructor has no symbol, so a site that selects it looks like one that chose none, and \"chose none\" reaches every additional `new`. Predates WI-fital. Delegating `new`s also reach themselves.\nEXTENT: F# only, fixture only (no F# corpus tree available).\nCLOSE WHEN: a primary-constructor site on the fixture reaches no additional constructor."  # f09d
+    fields: {}  # f09d

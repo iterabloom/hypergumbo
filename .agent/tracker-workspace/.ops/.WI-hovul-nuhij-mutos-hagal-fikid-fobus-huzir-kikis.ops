@@ -19,3 +19,25 @@
     pr_ref:  # 5700
     description: "REPRO (concept audit 2026-12-08, dev c5df3da67, survey of Polly with --backend tree-sitter): 152 live `instantiates` edges land on a `property` node. Polly src/Polly/PolicyBuilder.cs:12 `ExceptionPredicates = new ExceptionPredicates();` -> dst `PolicyBuilder.ExceptionPredicates:property` (resolved_by same_file); test/Polly.Extensions.Tests/DependencyInjection/PollyServiceCollectionExtensionTests.cs:408 `new EventId(0, \"ResilienceEvent\")` (Microsoft.Extensions.Logging.EventId) -> dst `LogRecord.EventId:property` (resolved_by name). By target: `BulkheadSpecsBase.Scenario` 136, `LogRecord.EventId` 13, `PolicyBuilder.ExceptionPredicates` 2, `PolicyBuilder.ResultPredicates` 1.\n\nMECHANISM: when no declared constructor matches, the C# analyzer's two name-lookup arms take the first symbol of the written type's name whatever its kind: `local_symbols[type_name]` (csharp.py:3979-3990) and `resolver.lookup(type_name, ...)` (csharp.py:3991-4004). A property, field or method named like a type answers a construction. No constructible-kind check.\n\nEXTENT: C# (Polly: 152 of 3,630 live `instantiates`). Not checked: other C# trees; other analyzers' own construction lookups by bare name (the shared pass restricts to constructed kinds in construction.py:135-139, UNCHECKED for every analyzer-side arm).\n\nCLOSE WHEN: on Polly no `instantiates` edge lands on a property, field or method that is not an initializer (the two repros land on the class `ExceptionPredicates` and on an external `EventId`), and the same check is run on the other analyzers that bind a construction by name in the analyzer (each found one fixed or filed)."  # 5700
     fields: {}  # 5700
+- op: discuss  # ab46
+  at: '2026-12-08T21:37:57Z'  # ab46
+  by: agent  # ab46
+  actor: jgstern_agent  # ab46
+  clock: 2  # ab46
+  nonce: ab46  # ab46
+  message: "The C# half is built with WI-fital (same pull request, its own commit), since the construction arms it names are rewritten there. The extent sweep over the other analyzers' name-bound constructions is not part of it."  # ab46
+- op: update  # 91b3
+  at: '2026-12-09T02:40:21Z'  # 91b3
+  by: agent  # 91b3
+  actor: jgstern_agent  # 91b3
+  clock: 3  # 91b3
+  nonce: 91b3  # 91b3
+  set:  # 91b3
+    status: done  # 91b3
+- op: discuss  # 20d5
+  at: '2026-12-09T02:40:21Z'  # 20d5
+  by: agent  # 20d5
+  actor: jgstern_agent  # 20d5
+  clock: 4  # 20d5
+  nonce: 20d5  # 20d5
+  message: "Done in PR #2614 (commit 'csharp: a construction lands on its type...'): the C# construction arm admits only a constructible kind (class, struct, record, enum, delegate) of the arity written. Polly re-surveyed (~/hg_wt_scratch/cshape/analyzers/S/after2/csharp_polly.json.gz): 0 instantiates edges on a property (152 before; 136 Scenario now bound through the using alias, 13 EventId an external stub, 3 on the classes); test_csharp_construction_shape.py holds the property fixture, red before. Sweep of the other mainstream analyzers: JS/TS, Python, Rust, Swift check the kind; cpp, java, kotlin, groovy, scala, php hand constructions to the shared pass as stubs. NOT ASSERTED: that the shared pass checks the kind when it binds those stubs. RESIDUAL: that check, unfiled."  # 20d5

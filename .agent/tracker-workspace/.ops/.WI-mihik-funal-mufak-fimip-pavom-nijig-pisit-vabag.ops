@@ -1,0 +1,20 @@
+- op: create  # 5131
+  at: '2026-12-09T04:22:10Z'  # 5131
+  by: agent  # 5131
+  actor: jgstern_agent  # 5131
+  clock: 1  # 5131
+  nonce: '5131'  # 5131
+  data:  # 5131
+    kind: work_item  # 5131
+    title: "io-boundaries counts a call stub that a resolved edge superseded as external_potential (fx_cpp: main's run() lists as a header primitive)"  # 5131
+    status: todo_hard  # 5131
+    priority: 3  # 5131
+    parent:  # 5131
+    tags:  # 5131
+    - consumer_agreement  # 5131
+    isbefore: []  # 5131
+    duplicate_of: []  # 5131
+    not_duplicate_of: []  # 5131
+    pr_ref:  # 5131
+    description: "REPRO: ~/hg_wt_scratch/tobit/fx_cpp/main.cpp defines `int run(int fd)` and `main` calls `run(3)`. The map (map_cpp.json) has two calls edges at main.cpp:12: the resolved `main -> cpp:main.cpp:5-9:run:function` (0.85) and the stub `main -> cpp:external:0-0:run:external_symbol` (0.5, meta.superseded_by = the resolved edge). `hypergumbo io-boundaries fx_cpp --input map_cpp.json --json` lists the stub as an external_potential primitive (`stdio.h,sys/socket.h,string.h.run` on the WI-tobit branch; `module-set-5a8d2d633d58fa17.run` at dev c6972c620), so an in-file function call reads as possible I/O into a header.\n\nMECHANISM: io_boundary.is_bound_call (around line 5990) withholds a superseded stub from classification (ADR-0057 §14, WI-vidof), but _compute_external_potential does not ask it, and so neither does untraced_modules, which is built from the same bucket. The stub stays in the graph by design (demoted, never deleted); the consumer has to skip it.\n\nEXTENT: seen in io-boundaries' external_potential on one C++ fixture. Not checked: verify-claims' _external_call_sites and method_starved_modules (they read the same edges); other languages' superseded stubs; real repositories (how many external_potential entries are superseded stubs). Sibling: WI-kuhoz (sketch centrality and symbols' Out count superseded stubs), a different consumer of the same stamp.\n\nCLOSE WHEN: no edge carrying meta.superseded_by contributes to io-boundaries' external_potential or untraced_modules, or to verify-claims' coverage modules; and the fx_cpp repro lists no `.run` primitive."  # 5131
+    fields: {}  # 5131

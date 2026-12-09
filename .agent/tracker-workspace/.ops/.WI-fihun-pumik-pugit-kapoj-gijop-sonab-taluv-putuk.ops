@@ -154,3 +154,10 @@
   clock: 19  # 4b40
   nonce: 4b40  # 4b40
   message: "PARTLY DONE in PR #2519 (merged, dev f8685555e); open. The Python builtin-receiver shapes are gone through WI-sisam's receiver facts: tracker cli.py:3855 handler_map.get and stop_hook.py:294 set().add no longer bind. test_py_class_hint_line_proximity.py runs analyzer + both linkers on real source for the dict and set shapes (with controls) and pins the loop-target shape as still bound, so its fix shows as a change. LEFT: loop and comprehension targets (9 Python binds on the self tree, e.g. compact.py:1750 sym.to_dict() -> CompactResult.to_dict; needs element types from the iterable), Swift .store(in:) (17 binds), _hint_agrees_with_declared short-name equality with no subclass carve-out; jenkins and Java measurements not re-run."  # 4b40
+- op: discuss  # 71b9
+  at: '2026-12-08T23:43:15Z'  # 71b9
+  by: agent  # 71b9
+  actor: jgstern_agent  # 71b9
+  clock: 20  # 71b9
+  nonce: 71b9  # 71b9
+  message: "Another instance (2026-12-08, construction-edge-shape branch WI-fital): Polly RetrySpecs.cs:22 and RetryAsyncSpecs.cs:24 `instance.GetType()`, where `instance` comes from `Activator.CreateInstance`, bind to `PolicyBuilder.GetType` by class_hint once C# constructions land on the class (they landed on the constructor, which gave no hint)."  # 71b9

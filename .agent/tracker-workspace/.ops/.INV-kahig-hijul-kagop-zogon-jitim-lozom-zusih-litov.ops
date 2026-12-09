@@ -65,3 +65,17 @@
   clock: 7  # a9e0
   nonce: a9e0  # a9e0
   message: "Concept audit 2026-12-08 (`instantiates`, dev c5df3da67; write-up docs/audits/0033-instantiates.md). This item's filed repro (ruby + python, one `instantiates` query returns both) still passes. Its STATEMENT (\"one source-language construct (object creation) must produce one relationship label\") does not hold at the pinned tree for these shapes, each run as a fixture: Ruby `.new` of a class whose `initialize` is inherited (`calls -> Base#initialize`) or absent (unresolved `calls`); Scala case-class `Bar(2)` (`calls -> class`); Kotlin and Swift library types (`calls`, WI-jubag); Python lowercase library classes (`calls`); JS/TS with scip-typescript (on by default): `calls -> X.constructor` beside `instantiates -> X` at one site, the option (C) shape this item's ruling rejected (nest, default backends: 210 such sites). Also: C++, Kotlin and Swift draw two `instantiates` per construction (type + chosen initializer; 21-80% of sites on the audit's trees), a shape the 2026-08-20 ruling did not consider. NOT reopened: the filed repro passes, so reopening or re-scoping is the owner's; the audit puts the construction-edge question to the owner."  # a9e0
+- op: discuss  # 89f5
+  at: '2026-12-08T21:37:57Z'  # 89f5
+  by: agent  # 89f5
+  actor: jgstern_agent  # 89f5
+  clock: 8  # 89f5
+  nonce: 89f5  # 89f5
+  message: "OWNER RULING 2026-12-08 (in session, after concept audit 0033 and an independent review): option 1, which reopens this item's 2026-08-20 rejection of option C and its Ruby-dst clause. Every construction site has one instantiates edge to the constructed TYPE in every language (Ruby included: no longer #initialize; C# no longer the constructor); the initializer the chooser selects is a calls edge from the same caller and line, marked call_construct=constructor. The statement of this item (one label enumerates every object creation) is kept and now holds edge for edge. Build: WI-fital-lugak-tokod-nadub-ridol-totoj-huloh-titan."  # 89f5
+- op: discuss  # fa02
+  at: '2026-12-09T02:40:21Z'  # fa02
+  by: agent  # fa02
+  actor: jgstern_agent  # fa02
+  clock: 9  # fa02
+  nonce: fa02  # fa02
+  message: "PR #2614 builds the owner's ruling of 2026-12-08: on the audit's 21 trees every construction is one instantiates edge to the type (0 of 41,826 live instantiates edges land on an initializer) and the chosen initializer is a marked calls edge, so the statement 'one label enumerates every object creation' holds edge for edge on those trees. Not checked: the scip backends' maps, F# on a corpus."  # fa02

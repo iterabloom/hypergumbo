@@ -34,3 +34,12 @@
   clock: 3  # f6f8
   nonce: f6f8  # f6f8
   message: "Done in PR #2318. Live on dev: 'hypergumbo run' on audit/probe3 (copy in /tmp) rc=0 lists hosted_application for the Tornado Application and the Flask app in BOTH server.py (which has def main()) and other.py: the dedup no longer drops them. mitmproxy surveyed on dev (rc=0, 143 entries): top 3 are package_executable (mitmdump, mitmproxy, mitmweb), the Tornado application is hosted_application at position 50 (was 3), the Flask onboarding app at 59. Ship condition: 'hypergumbo slice --entry auto' on a Flask service with no main picks 'HTTP route /users' (rc=0); the 12-tree A/B is in pr7/fasij/RESULTS.md (same pick and node count in both arms). The 33 rows split 15/7/6/2/3 as ruled; the Verilog top module is hosted_application. Leftovers filed: WI-dupis, WI-tofab, WI-rilur. Not checked: Verilog, IOApp/ZIOApp and SwiftUI on real repositories. Evidence file: ~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/pr7/live_repro/dev_after_merge.txt (dev 9d1ebb229, 2026-11-22)."  # f6f8
+- op: update  # df67
+  at: '2026-12-08T21:56:29Z'  # df67
+  by: agent  # df67
+  actor: jgstern_agent  # df67
+  clock: 4  # df67
+  nonce: df67  # df67
+  set: {}  # df67
+  add:  # df67
+    tags: [concept_audit, concept_audit_20261121]  # df67

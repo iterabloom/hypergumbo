@@ -102,3 +102,12 @@
   clock: 12  # 9279
   nonce: '9279'  # 9279
   message: "Done in PR #2198. Re-measured on the 22-repository cohort (module_key_audit_09012026/cohort*.txt), one repository at a time, with this branch's code and again with the 2026-09-01 code. The audit's 7.8% reproduces at 7.80% with the old code when only edges carrying a dst_ref are counted (65,022 edges against the published 65,187; the 165 gap is not explained). Today: 9.7% of the 73,547 edges with a dst_ref hold a disjunction; over all 138,506 edges to a 0-0 stand-in, 52.0% are not a module identity (external 46.5%, disjunction 5.2%, <unknown> 0.3%). ADR-0051 and the registry docstring now match the registry: bash redirect is a namespace; the v9/v10 gate sentence is gone; the disjunction row describes the module-set handle. ADR-0051's status stays Accepted. NOT decided here, as the item says: whether `external` and the module-set handle stay legal slot values. New violator class filed separately: Java writes a comma-joined set into the module slot (1,160 edges). Data: pr1/marok/."  # 9279
+- op: update  # 3ee5
+  at: '2026-12-08T21:56:20Z'  # 3ee5
+  by: agent  # 3ee5
+  actor: jgstern_agent  # 3ee5
+  clock: 13  # 3ee5
+  nonce: 3ee5  # 3ee5
+  set: {}  # 3ee5
+  add:  # 3ee5
+    tags: [concept_audit, concept_audit_20260901]  # 3ee5

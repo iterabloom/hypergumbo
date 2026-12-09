@@ -55,3 +55,12 @@
   clock: 6  # accf
   nonce: accf  # accf
   message: "Pilot re-run 2026-12-02 (WI-sagiv; owner: re-scope the partly-fixed items); title kept. Run at dev 4e6dfd869 by a blind verifier: .venv/bin/python -c 'from hypergumbo_core.resolved_by_sites import scan_tree; scan_tree(Path(repo))' (read-only scan; output verify/b7/gilip_scan.txt); cat .ci/resolved-by-old-spellings.json; own Lua fixture verify/b7/gilip/lua/a.lua (Conn.new + c:execute()) surveyed with .venv/bin/hypergumbo survey lua --out lua.json Observed: scan_tree: 13 files, 26 old-spelling writes (e.g. py.py resolution_quality=type_inferred 10, swift.py ambiguous 2, rust.py receiver=qualified/typed_field/typed_var, ruby.py receiver=self + typed_receiver, lua.py typed 1, method_call_recovery.py recovery 1); pin file .ci/resolved-by-old-spellings.json non-empty with the same counts. Lua run: via_ctor -> Conn.execute is_resolved True, resolved_by receiver_type, resolution_quality 'typed'. Parts: No longer holds: the evidence_type folds (no ast_call_type_inferred etc. in the scan; Python fixture calls carry evidence_type ast_call + resolved_by receiver_type). Still holds: resolution_quality old spellings (typed, typed_receiver, type_inferred, recovery, ambiguous) and receiver outcome values (typed_var, typed_field, qualified, self) are still emitted; DONE criterion (pinned table empty) not met. Verifier's note: Item's own DONE line requires the pinned table be empty; it lists 13 files (discussion said 14 on 2026-11-29). Some Python type_inferred sites are on external/unresolved stubs, which the item excludes; not separated here. Evidence: ~/hypergumbo_lab_notebook/done_never_closed_pilot_12022026/verify/b7/ (this item's row and work files)."  # accf
+- op: update  # 601c
+  at: '2026-12-08T21:56:31Z'  # 601c
+  by: agent  # 601c
+  actor: jgstern_agent  # 601c
+  clock: 7  # 601c
+  nonce: 601c  # 601c
+  set: {}  # 601c
+  add:  # 601c
+    tags: [concept_audit, concept_audit_20261125]  # 601c

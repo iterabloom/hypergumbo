@@ -25,3 +25,12 @@
   clock: 2  # b2fb
   nonce: b2fb  # b2fb
   message: "2026-11-21, from the entry-kind PR build: the liveview concept is read by the entry detector (it feeds kind controller) and nothing emits it since the phoenix 'use Phoenix.LiveView' rows, which never fired, were removed; docs/CONCEPTS.md lists it as a ghost. The arm is dead code until a producer exists. Evidence: pr7/giron/RESULTS.md, section Producers."  # b2fb
+- op: update  # 79a5
+  at: '2026-12-08T21:56:30Z'  # 79a5
+  by: agent  # 79a5
+  actor: jgstern_agent  # 79a5
+  clock: 3  # 79a5
+  nonce: 79a5  # 79a5
+  set: {}  # 79a5
+  add:  # 79a5
+    tags: [concept_audit, concept_audit_20261121]  # 79a5
