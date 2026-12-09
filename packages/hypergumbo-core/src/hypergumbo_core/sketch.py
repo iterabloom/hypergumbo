@@ -6775,7 +6775,14 @@ def _format_symbols(
     star_threshold = max_centrality * 0.5
 
     lines = [_section_header("Key Symbols", exclude_tests), ""]
-    lines.append("*★ = centrality ≥ 50% of max*")
+    # The population this section ranks, as counts (WI-kojof): ``symbols``
+    # ranks every node a kind does not hide and compact projects any kind,
+    # so the section says which symbols it chose among.
+    lines.append(
+        f"*Ranked among {len(key_symbols)} of the map's {len(symbols)} symbols: "
+        "declarations of a key kind, outside test code and generated files. "
+        "★ = centrality ≥ 50% of max*"
+    )
     lines.append("")
 
     # Track function names already rendered for deduplication

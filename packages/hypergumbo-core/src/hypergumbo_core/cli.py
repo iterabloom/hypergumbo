@@ -5612,6 +5612,34 @@ def _symbols_column_config(
     return symbol_w, file_w, overflow, no_wrap
 
 
+def _symbols_population_line(
+    nodes: list[dict[str, Any]],
+    ranked_rows: list[tuple[str, str, int, int, int, str, str]],
+    hidden_by_kind: int,
+) -> str:
+    """The population ``symbols`` ranks, said under its table (WI-kojof).
+
+    ``sketch`` ranks only key declarations outside tests and ``compact``
+    seeds from the same set, while this table ranks every node of the map a
+    kind does not hide, external stand-ins included; the three answer
+    "which symbols matter" over three populations, so each says which. The
+    line is counts, read off the run, so it cannot drift from the filter:
+    the nodes ranked (before ``--limit``), how many of them are external
+    stand-ins (:func:`ir.is_external_boundary`), the nodes a kind hides by
+    default, and the ones the options given (``--kind``, ``--language``,
+    ``--exclude-tests``, ``--max-per-file``) left out."""
+    ranked_ids = {row[6] for row in ranked_rows}
+    external = sum(
+        1 for node in nodes if node["id"] in ranked_ids and is_external_boundary(node)
+    )
+    by_options = len(nodes) - hidden_by_kind - len(ranked_rows)
+    return (
+        f"Ranked {len(ranked_rows)} of the map's {len(nodes)} nodes, "
+        f"{external} of them external stand-ins; {hidden_by_kind} hidden by "
+        f"kind (--kind <kind> lists one), {by_options} left out by the options given."
+    )
+
+
 @_restores_declaration
 def cmd_symbols(args: argparse.Namespace) -> int:
     """Display symbol catalog with connectivity information.
@@ -5705,6 +5733,7 @@ def cmd_symbols(args: argparse.Namespace) -> int:
     # Build list of symbols with their degrees
     # Tuple: (name, kind, in_degree, out_degree, total_degree, path, node_id)
     symbol_rows: list[tuple[str, str, int, int, int, str, str]] = []
+    hidden_by_kind = 0
 
     for node in nodes:
         node_id = node["id"]
@@ -5729,6 +5758,7 @@ def cmd_symbols(args: argparse.Namespace) -> int:
         if is_excluded_kind(kind, node.get("meta"), language=lang or None) and not (
             args.kind and kind == args.kind
         ):
+            hidden_by_kind += 1
             continue
         if args.kind and kind != args.kind:
             continue
@@ -5768,6 +5798,7 @@ def cmd_symbols(args: argparse.Namespace) -> int:
 
     if not display_rows:
         print("No symbols found.")
+        print(_symbols_population_line(nodes, symbol_rows, hidden_by_kind))
         cached_set = {input_path} if was_cached else set()
         artifacts = (generated_files + [input_path]) if not was_cached else [input_path]
         _print_output_summary(
@@ -5837,6 +5868,7 @@ def cmd_symbols(args: argparse.Namespace) -> int:
             f"\n[dim]{omitted} additional symbols omitted for brevity; "
             "run with --all to show them[/dim]"
         )
+    console.print(f"[dim]{_symbols_population_line(nodes, symbol_rows, hidden_by_kind)}[/dim]")
 
     # Output summary
     cached_set = {input_path} if was_cached else set()

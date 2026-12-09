@@ -462,6 +462,19 @@ def generate_behavior_map_schema() -> Dict[str, Any]:
                         },
                         "additionalProperties": False,
                     },
+                    # WI-kojof: a view's block counts the view under the
+                    # survey's names, so it says so.
+                    "scope": {
+                        "type": "string",
+                        "enum": ["view"],
+                        "description": (
+                            "In a compact or tiered view only: 'view', the "
+                            "block counts the view's own nodes and edges "
+                            "(figures about the whole repository are under "
+                            "'repository'). Absent in the full map, whose "
+                            "block counts the repository"
+                        ),
+                    },
                     "debug": {
                         "type": "object",
                         "description": (

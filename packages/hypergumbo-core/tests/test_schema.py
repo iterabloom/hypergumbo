@@ -855,8 +855,9 @@ class TestTopLevelBlockTyping:
             [{"src": "n1", "dst": "n2", "confidence": 0.9}],
             profile={"languages": {"python": {"files": 1}}},
         )
-        # ``repository`` is a view's key (WI-lokuj): the full map has none.
-        assert set(metrics) == set(metrics_props) - {"repository"}
+        # ``repository`` and ``scope`` are a view's keys (WI-lokuj, WI-kojof):
+        # the full map has neither.
+        assert set(metrics) == set(metrics_props) - {"repository", "scope"}
         # debug sub-block keys declared too
         debug_props = metrics_props["debug"]["properties"]
         assert set(metrics["debug"]) <= set(debug_props)
@@ -865,6 +866,7 @@ class TestTopLevelBlockTyping:
         view = view_metrics([], [], metrics)
         assert set(view) <= set(metrics_props)
         assert "repository" in view
+        assert view["scope"] == "view"
         assert set(view["repository"]) == set(
             metrics_props["repository"]["properties"])
 
