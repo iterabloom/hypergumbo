@@ -23,7 +23,7 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 import yaml
@@ -455,3 +455,58 @@ class TestTheGuardAsksTheResolver:
         assert [o for _, o in resolved.loaded] == ["claims_file"]
         assert _has_row(resolved, "zorblib", "frob")
         assert _has_community_row(resolved)
+
+
+# ---------------------------------------------------------------------------
+# 4. verify-claims builds the external_potential chains (claim 2)
+# ---------------------------------------------------------------------------
+
+class TestVerifyClaimsSeesExternalPotential:
+    _NO_EP: ClassVar[dict[str, Any]] = {
+        "boundary": "external_potential", "must_not_exist": True,
+    }
+
+    def test_a_must_not_exist_claim_sees_the_chain_io_boundaries_lists(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _isolate(monkeypatch, tmp_path)
+        hg = _go_map(tmp_path)
+        assert cli.cmd_io_boundaries(_io_args(tmp_path, hg)) == 0
+        io = json.loads(capsys.readouterr().out)
+        assert io["external_potential_edges"] == 1  # reach: gin's GET
+        claims = _claims(tmp_path, self._NO_EP)
+        rc = cli.cmd_verify_claims(_vc_args(tmp_path, hg, claims))
+        (verdict,) = _verdicts(capsys, rc)
+        assert verdict["verdict"] == "violated"
+        assert verdict["evidence_count"] == 1
+
+    def test_artifact_scope_still_holds(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """The chains come from the scoped edges: a caller outside the shipped
+        tree contributes none, one inside it does."""
+        _isolate(monkeypatch, tmp_path)
+        (tmp_path / "pyproject.toml").write_text('[project]\nname = "app"\n')
+        (tmp_path / "src").mkdir()
+        outside = "python:tools/gen.py:1-5:gen:function"
+        other_dep = "python:blorblib:0-0:frob:external_symbol"
+        hg = _write_map(
+            tmp_path,
+            [_node(_PY_CALLER), _node(outside, path="tools/gen.py"),
+             _node(_PY_DEP, external=True, ecosystem="third_party"),
+             _node(other_dep, external=True, ecosystem="third_party")],
+            [_calls(_PY_CALLER, _PY_DEP), _calls(outside, other_dep)],
+        )
+        claims = _claims(tmp_path, {"boundary": "external_potential",
+                                    "max_chains": 0})
+        doc = yaml.safe_load(claims.read_text())
+        doc["analysis_scope"] = "shipped_artifact"
+        claims.write_text(yaml.dump(doc))
+        rc = cli.cmd_verify_claims(_vc_args(tmp_path, hg, claims))
+        (verdict,) = _verdicts(capsys, rc)
+        assert verdict["verdict"] == "violated"
+        assert verdict["evidence_count"] == 1
+        assert "zorblib" in json.dumps(verdict["evidence"])
+        assert "blorblib" not in json.dumps(verdict["evidence"])
