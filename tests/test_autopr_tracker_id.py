@@ -204,9 +204,17 @@ def _invoke_helper(
     pr_num: str,
     merged_sha: str,
     tracker_cmd: str,
+    cwd: Path,
     extra_env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    """Source auto-pr with AUTOPR_SOURCE_ONLY=1, then invoke the helper."""
+    """Source auto-pr with AUTOPR_SOURCE_ONLY=1, then invoke the helper.
+
+    ``cwd`` is required, and is a directory of the test's own (``tmp_path``),
+    never the checkout the tests run from: sourcing auto-pr resolves
+    ``REPO_ROOT`` from the working directory, reads that root's ``.env``,
+    and refuses a linked worktree before the source-only return, so a helper
+    run from the checkout would read its secrets file and fail whenever the
+    suite runs in a worktree."""
     env = dict(os.environ)
     for k in (
         "FORGEJO_USER", "FORGEJO_TOKEN",
@@ -227,6 +235,7 @@ def _invoke_helper(
         capture_output=True,
         text=True,
         env=env,
+        cwd=str(cwd),
     )
 
 
@@ -240,6 +249,7 @@ class TestHelperBehavior:
             pr_num="2789",
             merged_sha="abcdef1234567890",
             tracker_cmd=str(stub),
+            cwd=tmp_path,
         )
         assert result.returncode == 0, result.stdout + result.stderr
         assert log.exists(), "tracker stub was not called"
@@ -258,6 +268,7 @@ class TestHelperBehavior:
             pr_num="2789",
             merged_sha="abcdef1234567890",
             tracker_cmd=str(stub),
+            cwd=tmp_path,
         )
         assert result.returncode == 0
         assert not log.exists() or log.read_text() == "", (
@@ -272,6 +283,7 @@ class TestHelperBehavior:
             pr_num="2789",
             merged_sha="abcdef1234567890",
             tracker_cmd=str(stub),
+            cwd=tmp_path,
         )
         # Helper returns 0 even when the underlying tracker call fails.
         assert result.returncode == 0, result.stdout + result.stderr
