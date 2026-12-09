@@ -339,12 +339,24 @@ def test_main_maps_a_catalogue_error_from_any_command_to_exit_2(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """The chokepoint itself: a command that does not catch its own catalogue
-    error (here io-boundaries meeting an unparseable overlay in its provenance
-    pre-read) is exit 2 with the message, not an internal error."""
-    repo, argv, bad = _setup(tmp_path, monkeypatch, "flag:--io-primitives",
-                             SYNTAX)
-    rc = main(["io-boundaries", str(repo), "--io-primitives", str(bad),
-               "--input", str(tmp_path / "hg.json")])
+    error is exit 2 with the message, not an internal error. ``sketch`` on a
+    cold cache runs the analysis and lets its catalogue error through (the
+    test below), so it reaches ``main``. io-boundaries no longer does: its
+    overlays are read through the one catalogue resolver, inside the command's
+    own refusal, so it cannot stand in for "a command that does not catch"."""
+    import hypergumbo_core.cli as cli_mod
+
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "app.py").write_text("def f():\n    return 1\n")
+    bad = tmp_path / "frameworks.d" / "flask.yaml"
+
+    def _broken(*_args: object, **_kwargs: object) -> None:
+        raise CatalogueError(f"framework pattern file {bad}: bad")
+
+    monkeypatch.setattr(cli_mod, "run_behavior_map", _broken)
+    rc = main(["sketch", str(repo)])
     _assert_clean_refusal(rc, capsys.readouterr().err, bad)
 
 
