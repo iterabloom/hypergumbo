@@ -1,0 +1,11 @@
+Original commit body from 017a93f4c9fc995adb4dfe6e1768fb8e8fc3ee39:
+
+A construction is one `instantiates` edge to the type it makes, in every language; the constructor it selects is a `calls` edge from the same caller and line marked `call_construct: constructor` (owner ruling after audit 0033). Schema 0.29.0.
+
+- Core: the shared pass draws the chosen constructor (C++, Kotlin, Swift across files) as the marked `calls`; a site's choice is read from any call-family edge at its caller and line, in every language; what a producing call made excludes a marked initializer call; an answer carries its stub's constructor mark.
+- Swift in-file constructions, C# (`new X()` lands on the class; one constructor picked out is a marked `calls`), Ruby (`X.new` lands on `X`; its own or inherited `initialize` is a marked `calls`; none for a class with neither), F# (an additional `new(...)`).
+- C# fixes the change exposed: a construction lands only on a constructible kind of the arity written (152 Polly constructions had landed on a property; 161 ran a generic type's constructor).
+- Measured on the audit's 21 trees: `instantiates` on an initializer 14,639 -> 0; resolved call sites change destination on Polly and postal only; `dead-code-maybe` changes one Polly answer (live code no longer listed).
+- Docs: spec, ADR-0064 section, changelog, registry texts, construction.py docstring.
+
+Not in this PR: per-site initializer steps for the walks (built and withdrawn; they listed live code as dead where the graph has other gaps); the label of constructor delegation across languages.
