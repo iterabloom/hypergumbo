@@ -29,7 +29,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 #### Versions and exit codes
 
-- **Behavior map `SCHEMA_VERSION` 0.21.0 → 0.29.1.** What a reader of the map may have to change:
+- **Behavior map `SCHEMA_VERSION` 0.21.0 → 0.29.2.** What a reader of the map may have to change:
   - 0.22.0: entry `kind` loses 23 values nothing produced (`cli_main`, `electron_renderer`, 21 framework-named kinds).
   - 0.23.0: seven call evidence types fold into `ast_call`.
   - 0.24.0: a call's confidence follows its resolution mark.
@@ -46,6 +46,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
   - On call edges: JS/TS `callee_token`, the line and byte column of the callee's name per call site (0.26.3); Swift `arguments`, with a closure's `arity`, whether it is `trailing`, and the `key_path` shape (0.26.6).
   - On resolved calls: `resolved_by`, naming what scoped the target (0.22.1–0.22.3). New edges: a `calls` edge marked `call_construct: constructor` to the constructor a construction selects (0.29.0; a second `instantiates` edge in Kotlin at 0.27.0 and Swift at 0.28.0), and an `instantiates` edge to the type where C# and Ruby drew none (0.29.0).
   - On symbols: `type_arity` on types (0.22.1–0.22.3) and C# methods (0.25.1); `return_type` as written on Kotlin (0.25.0), C# and Rust (0.26.5) and Swift (0.28.1) callables; `static` on Rust (0.26.5) and Swift (0.26.6) members; `export_scope`, and `library` on a Solidity library's `internal` function (0.26.2); `runs_with_type` (0.26.4); `anonymous` on a Scala anonymous class (0.26.6); Java enum `base_classes` (0.25.1); Swift attributes in `decorators` (0.26.6, 0.27.1), extension conformances in `base_classes` (0.27.1) and `async` in `modifiers` (0.28.1).
+  - On dependency declarations: `shadows_stdlib_module` (0.29.2).
   - On views: a compact or tiered view's `metrics` carries `scope: "view"`, saying it counts the view's own nodes and edges, and a compact node keeps `discovery_language` (0.29.1).
   - Also: `reproducibility_context.byte_reproducible` (0.24.2); a C# `a?.M()` call edge (0.26.5); a `dispatches_to` edge from a Swift protocol requirement to each default implementation (0.28.1).
 - **`stable_id_scheme` v15 → v21** (`hgstableid21:`): many digests change, most in C++, Python, Swift, Rust, Scala, Kotlin, D, Solidity, C and JS/TS (spec: "`stable_id_scheme` version history").
@@ -118,6 +119,9 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **Request data is followed in Flask views, Django function views and `http.server` handlers**: a request value that reaches a subprocess or a file write reads `violated` instead of `inconclusive`. Not seeded: Django class-based views, Flask URL variables, FastAPI, aiohttp, Tornado, Starlette.
 - **Database calls are I/O**: Spring Data repository methods (`save`, `findAll`, …) in Java and Kotlin, and Rails ActiveRecord model calls (`User.find`, `User.where`; lazy relation builders are `db_compose`), through community overlays loaded by default (`--no-default-overlays` turns them off). A query method the application declares on its own interface (`findByLastName`) is not covered.
 - **Go `io.ReadAll`, `io.ReadFull` and `io.Copy` take their boundary from the reader they drain**: an HTTP response body is network input, a child's stdout pipe is process input, and a file or in-memory reader is not untrusted input; Rust `Command::new(..).spawn()?` types its result as `std::process::Child`, so its output is a taint source.
+- **Every view reads the same I/O catalogues**: `slice --io-boundary`, `io-boundaries`, `verify-claims` and the self-claims coverage guard load the user channel, `config.toml`, an opted-in `.hypergumbo.toml`, a claims file's overlays and `--io-primitives` through one resolver; `slice` takes `--io-primitives`, `--no-default-overlays` and `--in-repo-catalogues`. The callee's catalogue judges a call in every view (a Python call into a C library is judged by the C catalogue), and an overlay may declare `language: typescript`. The taint walk treats a user overlay's primitive as an I/O boundary, as the boundary arm does, and the method-call-blindness caveat counts the catalogue the run loaded.
+- **`io-boundaries` and `verify-claims` give one answer where they ask one question, and name it where they ask two**: `verify-claims` evaluates `external_potential` claims against the chains `io-boundaries` lists; a C/C++ call whose file includes several headers is listed under each header the catalogue has not enumerated, not under an opaque `module-set-…` handle; a Go or JavaScript dependency a manifest declares is named untraced dependency source. `io-boundaries` chains carry `unvouched` when only a community row classified the call, `verify-claims` tells "no catalogue row classifies" from "classified only by community rows", and the repository's own unresolved modules are listed under `untraced_modules.first_party`, outside the I/O unknown count (envelope schema 2.6).
+- **A pyproject dependency that installs a standard-library name** (the `dataclasses` backport) makes its import `direct`, and its declaration node carries `shadows_stdlib_module`.
 
 #### History (`hypergumbo jank`, ADR-0065)
 
