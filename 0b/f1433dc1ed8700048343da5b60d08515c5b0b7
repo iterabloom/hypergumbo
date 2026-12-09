@@ -1,0 +1,16 @@
+Original commit body from 8ee8fcdf5ebca1a20a6338d10417de670913ad7b:
+
+Addresses WI-tobit-fivig-tinil-gukik-nudig-kuvov-tujab-tokov.
+
+Every view that reads an I/O catalogue now resolves it through one function, `cli._resolve_io_catalogs`, with one flag set (`_add_io_catalogue_flags`). Before this, slice, io-boundaries, verify-claims and the claims guard each assembled their catalogue their own way, so the same repo could be described with different I/O primitives depending on the command.
+
+- slice gains `--io-primitives`, `--no-default-overlays` and `--in-repo-catalogues`; the claims guard uses the same resolver.
+- `io_boundary.catalog_for_call` keys the catalogue by the callee (with the FFI redirect); C/C++ include sets are expanded in `unenumerated_disjuncts`; the ecosystem comes from the node's `meta.ecosystem` stamp.
+- verify-claims computes the boundary map over all nodes, not the census nodes (empty under artifact scope).
+- Chains carry `unvouched`; `untraced_modules` gains a `first_party` group, and the listing hint is suppressed when every untraced call is first-party.
+- A declared distribution named like a stdlib module keeps its declaration; its symbol carries `shadows_stdlib_module`, and the import counts as direct.
+- Coverage counts method kinds from the catalogue in use (`method_kind_counts`), and taint's I/O names come from the resolved catalogue (`io_primitive_names`).
+
+Schema 0.29.1 -> 0.29.2; io-boundaries envelope 2.5 -> 2.6. CHANGELOG, spec, schema.json, CATALOGUES.md and the CLI flag matrix updated.
+
+Checks: final pre-PR run DONE (every package alone at 100% coverage, typed self-map, tests/ 3576 passed). Not run: a real-repo measurement.
