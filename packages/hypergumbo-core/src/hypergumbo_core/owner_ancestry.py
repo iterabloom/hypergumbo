@@ -74,6 +74,14 @@ PRECEDENCE, decided here and pinned by tests:
   ``java.io.FileInputStream``) decides; the ancestor retry never uses the
   bare-short-name fallback.
 
+SITES ON DIFFERENT RECEIVERS. An edge stands for every call of one name from
+one caller, and its sites can be written on different types (``sink.buffer()``
+beside ``source.buffer()``). The stamp is then the ancestors of every typed
+site's owner, in the order of the edge's ``receiver_type_id_values`` and
+``receiver_type_hint_values``: true of at least one site, as the boundary a
+consumer derives from it is. A site that states no type adds nothing, and the
+enclosing class is not read for it.
+
 FALSE POSITIVES THIS DOES NOT MAKE. An in-repo class merely NAMED like a library
 class (``class Session``) is an in-repo ancestor: its ``extends`` edge resolved
 to the in-repo symbol, so the walk continues through it and never treats it as
@@ -93,9 +101,10 @@ from collections import deque
 from typing import TYPE_CHECKING, Any, Iterable, Mapping, Optional
 
 from .edge_types import INHERITANCE_EDGE_TYPES
-from .ir import symbol_name_slot, symbol_path_slot
+from .ir import receiver_varies_by_site, symbol_name_slot, symbol_path_slot
 from .member_names import MEMBER_NAME_SEPARATORS
 from .symbol_kinds import type_like_kind_names
+from .type_visibility import without_type_arguments
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from .ir import Edge, Symbol
@@ -227,8 +236,14 @@ def _call_owner(edge: "Edge", index: _Index, language: str) -> Optional["Symbol"
     """The in-repo type a call is made on, by the module docstring's order."""
     meta = edge.meta or {}
     if "receiver_type_id" in meta or "receiver_type_hint" in meta:
+        hint = meta.get("receiver_type_hint")
+        # A hint keeps the type arguments the source wrote; an owner is named
+        # without them.
         return (index.owner_by_id(meta.get("receiver_type_id"), language)
-                or index.owner_by_name(meta.get("receiver_type_hint"), language))
+                or index.owner_by_name(
+                    without_type_arguments(hint) if isinstance(hint, str) else None,
+                    language,
+                ))
     module = symbol_path_slot(edge.dst)
     if module not in _NO_MODULE:
         by_module = index.owner_by_name(module, language)
@@ -238,6 +253,38 @@ def _call_owner(edge: "Edge", index: _Index, language: str) -> Optional["Symbol"
         return None
     return (index.owner_by_id(meta.get("enclosing_class_id"), language)
             or index.owner_by_name(meta.get("enclosing_class"), language))
+
+
+def _site_values(meta: Mapping[str, Any], key: str) -> list[Any]:
+    """What the edge's call sites state for ``key``: the list, or the one value."""
+    values = meta.get(f"{key}_values")
+    return list(values) if isinstance(values, list) else [meta.get(key)]
+
+
+def _call_owners(edge: "Edge", index: _Index, language: str) -> list["Symbol"]:
+    """The in-repo types the edge's calls are made on: one, or one per typed site.
+
+    An edge whose sites differ about their receiver (``ir.receiver_varies_by_site``)
+    has no one owner. Each site that states a type contributes that type; a
+    site that states none contributes nothing, because the folded lists do
+    not say which site was the bare one the enclosing class would answer for.
+    """
+    meta = edge.meta or {}
+    if not receiver_varies_by_site(meta):
+        owner = _call_owner(edge, index, language)
+        return [] if owner is None else [owner]
+    owners: dict[str, "Symbol"] = {}
+    for sym_id in _site_values(meta, "receiver_type_id"):
+        by_id = index.owner_by_id(sym_id, language)
+        if by_id is not None:
+            owners.setdefault(by_id.id, by_id)
+    for hint in _site_values(meta, "receiver_type_hint"):
+        by_name = index.owner_by_name(
+            without_type_arguments(hint) if isinstance(hint, str) else None, language,
+        )
+        if by_name is not None:
+            owners.setdefault(by_name.id, by_name)
+    return list(owners.values())
 
 
 def _declares(index: _Index, owner: "Symbol", member: str) -> bool:
@@ -256,7 +303,7 @@ def _ancestors_for(index: _Index, owner: "Symbol", member: str) -> list[str]:
     near the library parent is.
     """
     found: list[str] = []
-    visited = {owner.id}
+    visited: set[str] = {owner.id}
     queue: deque[tuple["Symbol", int]] = deque([(owner, 0)])
     while queue:
         current, depth = queue.popleft()
@@ -293,10 +340,12 @@ def stamp_external_owner_ancestors(
             continue
         member = symbol_name_slot(edge.dst).rsplit(".", 1)[-1]
         language = edge.dst.split(":", 1)[0]
-        owner = _call_owner(edge, index, language) if member else None
-        if owner is None:
-            continue
-        ancestors = _ancestors_for(index, owner, member)
+        owners = _call_owners(edge, index, language) if member else []
+        ancestors: list[str] = []
+        for owner in owners:
+            ancestors.extend(
+                name for name in _ancestors_for(index, owner, member) if name not in ancestors
+            )
         if not ancestors:
             continue
         if edge.meta is None:

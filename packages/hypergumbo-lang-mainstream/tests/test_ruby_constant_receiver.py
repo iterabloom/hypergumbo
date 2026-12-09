@@ -227,7 +227,10 @@ def owner_slots(tmp_path_factory: pytest.TempPathFactory) -> dict[str, set[tuple
     (root / "client.rb").write_text(_OWNER_SRC)
     out: dict[str, set[tuple[str, str]]] = {}
     for e in analyze_ruby(root).edges:
-        if e.edge_type != "calls" or (e.meta or {}).get("receiver") != "constant_external":
+        # ``Set.new`` is a construction (``instantiates``); the slot rule is one.
+        if e.edge_type not in ("calls", "instantiates") or (
+            (e.meta or {}).get("receiver") != "constant_external"
+        ):
             continue
         caller = e.src.split(":")[-2].rsplit("#", 1)[-1]
         ref = e.dst_ref.module_path if e.dst_ref is not None else None

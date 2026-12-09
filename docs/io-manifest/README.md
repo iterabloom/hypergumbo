@@ -36,7 +36,12 @@ write	<out>/...
 | anything else | The literal path. |
 
 `exec` lines show the program's basename and up to eight arguments with paths
-tokenised and long hex strings replaced by `<sha>`. `connect` lines show the
+tokenised and long hex strings replaced by `<sha>`. For `git`, the `-c
+key=value` pairs and `--no-pager` that hypergumbo puts before every git
+subcommand (its hardening, the same on every launch) are left out, so the
+line shows the command that ran. The `-C <dir>` it is given is kept: git
+runs from the filesystem root, and `-C` names the directory it was asked
+about. `connect` lines show the
 address family and, for IP, `<ip>:<port>`. **Any `AF_INET` or `AF_INET6`
 connect fails the gate**, whatever this file says.
 
@@ -52,8 +57,8 @@ default package set, installed from the release checkout exactly as
 has `rust-analyzer` on `PATH` (a rustup proxy), so the manifest also records
 hypergumbo's version probe of it and the proxy's creation of `$HOME/.rustup`.
 
-Not covered, and not claimed: the `install-*` commands, the rust-analyzer
-and scip-python backends, embeddings, the tracker, an interactive terminal
+Not covered, and not claimed: the `install-*` commands, the rust-analyzer,
+scip-python, scip-typescript and scip-java backends, embeddings, the tracker, an interactive terminal
 (the `~/hypergumbo` examples offer only fires on a TTY), and any repository
 outside the corpus. Reads are not recorded at all: the CLI reads the whole
 analysed repository by design.

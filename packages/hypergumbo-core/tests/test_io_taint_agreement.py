@@ -19,10 +19,10 @@ Two differences are DIFFERENT QUESTIONS, not disagreements, and are named:
 * a taint source with no I/O boundary behind it (``os.urandom`` ->
   ``key_material``): a taint label is not a crossing.
 
-WI-borib's first measurement counted 18 disagreements on five corpus
-repositories because its instrument stopped at the row match; with the site
-gates, the one left is knex's ``const writeFile = promisify(fs.writeFile)``,
-held below as WI-riloj's strict xfail.
+A comparison that stops at the row match reports every site-gate refusal as
+a disagreement, so this one asks the site gates too. A promisified alias
+(``const writeFile = promisify(fs.writeFile)``) is answered alike by both:
+neither follows the alias to ``fs.writeFile`` (history: WI-borib, WI-riloj).
 """
 from __future__ import annotations
 
@@ -127,9 +127,9 @@ def test_the_schema_coverage_corpus_has_no_disagreement(tmp_path: Path) -> None:
 
 
 def test_the_site_gates_are_a_different_question_not_a_disagreement(tmp_path: Path) -> None:
-    """The first measurement's false shapes: a redirect to /dev/null, a Go
-    write into a buffer, a JS lifecycle handler -- each refused by taint's site
-    gate after the row matched."""
+    """The shapes a row-match-only comparison miscounts: a redirect to
+    /dev/null, a Go write into a buffer, a JS lifecycle handler -- each refused
+    by taint's site gate after the row matched."""
     behavior_map = _map(tmp_path, {
         "run.sh": '#!/bin/bash\necho "$TOKEN" > /dev/null\n',
         "go.mod": "module x\n",
@@ -149,11 +149,15 @@ def test_the_check_reports_a_disagreement(tmp_path: Path) -> None:
     assert any(dst.endswith(":run:external_symbol") for dst in found.get("io_only_sink", [])), found
 
 
-@pytest.mark.xfail(strict=True, reason="WI-riloj: io follows no in-tree alias of a catalogued function; taint matches it by name")
 def test_a_promisified_alias_is_answered_alike(tmp_path: Path) -> None:
-    """knex's shape: the alias lives in a file NAMED ``fs.js``, and taint's match
-    of the in-tree ``.../fs.js:...:writeFile`` to ``fs.writeFile`` rides on that
-    file name; io classifies nothing."""
+    """The alias lives in a file NAMED ``fs.js``. A call bound by name to the
+    in-tree VARIABLE ``writeFile`` would let taint match
+    ``.../fs.js:...:writeFile`` to ``fs.writeFile`` on that file name while io
+    classifies nothing. The shared pass binds an imported name to a function
+    of the file the import names, and the alias is a variable, so the call is
+    unresolved and the two answer alike: neither follows the alias to the
+    catalogued ``fs.writeFile``, which remains a gap (history: ADR-0064,
+    WI-riloj)."""
     behavior_map = _map(tmp_path, {
         "util/fs.js": "const fs = require('fs');\nconst { promisify } = require('util');\n"
                       "const writeFile = promisify(fs.writeFile);\nmodule.exports = { writeFile };\n",

@@ -1,0 +1,21 @@
+- op: create  # a667
+  at: '2026-12-06T12:26:53Z'  # a667
+  by: agent  # a667
+  actor: jgstern_agent  # a667
+  clock: 1  # a667
+  nonce: a667  # a667
+  data:  # a667
+    kind: work_item  # a667
+    title: "Index runs start from a scratch directory under the shared temp directory, where a version-manager shim reads version files another local user can write"  # a667
+    status: todo_hard  # a667
+    priority: 3  # a667
+    parent:  # a667
+    tags:  # a667
+    - security  # a667
+    - sec9_followup  # a667
+    isbefore: []  # a667
+    duplicate_of: []  # a667
+    not_duplicate_of: []  # a667
+    pr_ref:  # a667
+    description: "REPRO: not run. The mechanism is the one closed for the availability probes on 2026-12-06 (they now start in the filesystem root): a shim on the user's PATH (asdf, mise, volta, fnm) looks for `.tool-versions` / `.node-version` from the working directory upward, and /tmp is writable by every local user.\n\nMECHANISM: scip-typescript runs node from a scratch directory made under the temp directory; the other index runs (rust-analyzer, scip-python, scip-java) use the project or a scratch directory as working directory.\n\nEXTENT: scip-typescript known; the others not swept. Needs another local user, so a multi-user machine only.\n\nCLOSE WHEN: each index run starts from a directory no other user can write at or above (or resolves its interpreter without a shim), and a trap test with a version file in the scratch parent shows no launch of the trap."  # a667
+    fields: {}  # a667

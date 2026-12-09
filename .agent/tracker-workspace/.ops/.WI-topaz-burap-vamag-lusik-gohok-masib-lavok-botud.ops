@@ -1,0 +1,29 @@
+- op: create  # 92f1
+  at: '2026-12-04T09:57:02Z'  # 92f1
+  by: agent  # 92f1
+  actor: jgstern_agent  # 92f1
+  clock: 1  # 92f1
+  nonce: 92f1  # 92f1
+  data:  # 92f1
+    kind: work_item  # 92f1
+    title: "smart-test knows which tests read a non-Python repository file only through per-directory rules: a change that breaks a test of the live file selects 0 tests, seen on CHANGELOG.md"  # 92f1
+    status: todo_hard  # 92f1
+    priority: 2  # 92f1
+    parent:  # 92f1
+    tags:  # 92f1
+    - smart_test  # 92f1
+    - test_infrastructure  # 92f1
+    - test_selection  # 92f1
+    isbefore: []  # 92f1
+    duplicate_of: []  # 92f1
+    not_duplicate_of: []  # 92f1
+    pr_ref:  # 92f1
+    description: "REPRO (2026-12-04, dev ec38d305e)\nIn CHANGELOG.md change the line \"- Released **tool** is at: v<version>\" to \"- Released **tool** is at: vNEXT\", then `scripts/smart-test --manifest`. The manifest says \"# Selected tests: 0\".\ntests/test_prepare_release_version_history.py::test_the_live_changelog_states_real_versions reads the live CHANGELOG.md and fails on that line. So does the scheduled full suite after the merge; PR CI runs no test.\n\nMECHANISM\nWhat smart-test knows about a test reading a repository file that is not Python comes from rules keyed on the changed path's directory or family, each added after its own incident: docs/ (the root tests naming `docs/`), tests/fixtures/**, a conftest, the playbook directory, the catalogue YAML, cited file:line paths, a script's own tests. A file outside those rules selects nothing. The evidence that would answer for any file is not collected: the read recorder (scripts/pytest_plugins/pytest_source_reads.py) records an `open` only of a `.py` file under the root, and the read union is asked only about changed `.py` paths.\n`coverage-select readers --changed-files CHANGELOG.md` prints nothing.\n\nEXTENT\n- Found: CHANGELOG.md (0 tests selected; at least tests/test_prepare_release_version_history.py reads the live file; 10 test files name \"CHANGELOG\" and were not each checked).\n- Same mechanism, second consumer: `statement_narrow` lets Markdown outside src/ and tests/ and everything under .ci/ through as inert, so a run narrowed by statement can leave out a test that reads such a file.\n- Not checked: README.md and the other root documents; AGENTS.md; .ci/*.json baselines that tests read; pyproject.toml and the package pyproject files; CI workflow YAML; package data other than the YAML catalogues; any non-Python file read through a child process (the recorder sees no child's reads at all).\n- The pass cache as merged refuses on any such path, so it is not affected. A wider cache rule was built and not merged for this reason (WI-safah).\n\nCLOSE WHEN\n- the repro selects the test that reads the live CHANGELOG.md;\n- one file this item does not name, read by a test and covered by no per-directory rule, selects its reader, on recorded evidence and not on a new per-path rule;\n- a path the evidence cannot answer for (no record, or read only by a child) is said to be unanswered, and is not read as \"no test reads it\";\n- a test goes red when the rule is removed."  # 92f1
+    fields: {}  # 92f1
+- op: discuss  # 98c3
+  at: '2026-12-05T02:11:45Z'  # 98c3
+  by: agent  # 98c3
+  actor: jgstern_agent  # 98c3
+  clock: 2  # 98c3
+  nonce: 98c3  # 98c3
+  message: "A STATIC ROUTE TO THIS ITEM'S EVIDENCE, filed 2026-12-05 (not queued): WI-lokit-bados-fozom-kokor-dolun-bogij-movij-zuzal measures what share of the files tests read a static resolver would resolve, mark unresolved or miss, against an audit-hook ground truth; WI-suzib-mahim-nufur-jifuf-dipug-paroh-dohuf-sujil makes the map carry an edge from a reading function to the file it reads (or the read marked unresolved), composing ddg_build, value_flow and the fs_read catalogue rows; WI-safos-godub-tanin-gazar-kagub-zugof-pohib-damup does the same for process launches. Static edges would be one kind of the recorded evidence this item's CLOSE WHEN asks for; an unresolved read is a path the evidence cannot answer for and must be said so. A runtime read recorder remains the other route."  # 98c3

@@ -6,7 +6,7 @@ WHY THIS EXISTS (WI-vumum). Hypergumbo's published safety claims are
 hypergumbo grading itself: ``scripts/check-self-claims`` runs
 ``verify-claims`` over this repository, and every verdict it reaches carries
 ``opaque_boundary`` / ``unknown_receiver_scope`` caveats because the analysis
-cannot type 70% of method receivers and cannot see inside a launched process.
+cannot type many method receivers and cannot see inside a launched process.
 ADR-0016 is explicit that the ``opaque_boundary`` qualification "rests
 entirely on the launch list being complete" -- and the launch list is produced
 by the same analysis whose blind spots it is meant to bound. A check that
@@ -19,7 +19,7 @@ shares those blind spots cannot vouch for them. This one does not share them:
   second, independent statement of "what counts as risky";
 * it is syntactic and per-file, so it has no receiver-typing gap to disclose:
   where it cannot know a receiver's type it matches the method NAME instead
-  (see "Receiver-agnostic method names" below) and the allowlist absorbs the
+  (HOW IT WORKS, step 6, and :data:`METHOD_NAMES`) and the allowlist absorbs the
   false positives, which is the conservative direction.
 
 WHY AST, NOT GREP. ``io_boundary``, ``axis_meta_keys`` and the YAML catalogues
@@ -82,12 +82,12 @@ WHAT IT CANNOT SEE (stated, not implied)
   ``importlib.import_module("os").remove(p)``, string-built names, a
   primitive stored in a container under a computed key, and star imports
   (``from os import *`` is not expanded). Any of these is a deliberate
-  evasion rather than an accident; a grep of ``packages/*/src`` on
-  2026-10-10 found no star import and no ``getattr`` on a risky module.
+  evasion rather than an accident.
   One level of aliasing IS seen: ``run = subprocess.run`` counts at the
   assignment (a reference), so the later ``run(...)`` needs no type
-  inference -- that is exactly how the analyser-backend launches
-  (``run = runner or subprocess.run``) are caught.
+  inference -- that is how an injectable launcher such as
+  ``rust_analyzer_install``'s (``run = runner if runner is not None else
+  subprocess.run``) is caught.
 * **Attribute re-export.** ``from hypergumbo_core.safety_zones import
   subprocess`` (a module re-exported through a first-party module) resolves
   to ``hypergumbo_core.safety_zones.subprocess.run``, not ``subprocess.run``.
@@ -146,7 +146,9 @@ from __future__ import annotations
 
 import argparse
 import ast
+import re
 import sys
+import textwrap
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable
@@ -905,9 +907,60 @@ class _NoAliasDumper(yaml.SafeDumper):
         return True
 
 
+_MODULE_KEY = re.compile(r"^  [^\s#-][^:]*:")
+
+
+def _module_blocks(text: str) -> tuple[str, dict[str, str]]:
+    """Split a written allowlist into the text up to ``modules:`` and one text
+    block per module (its key line through the line before the next key).
+    A module key is the only line at two spaces' indent that is not a list
+    item or a comment; a comment there stays with the block above it."""
+    head, sep, rest = text.partition("\nmodules:\n")
+    blocks: dict[str, str] = {}
+    name: str | None = None
+    for line in rest.splitlines(keepends=True):
+        if _MODULE_KEY.match(line):
+            name = line.strip().split(":", 1)[0]
+            blocks[name] = ""
+        if name is not None:
+            blocks[name] += line
+    return head + sep, blocks
+
+
+def _same_data(a: str, b: str) -> bool:
+    """Whether two module blocks hold the same data. The order of a block's
+    sites is not data (the dump sorts them; a hand insert need not), so the
+    sites compare as a sorted list."""
+    def norm(text: str) -> Any:
+        doc = yaml.safe_load(textwrap.dedent(text))
+        for block in doc.values():
+            if isinstance(block, dict) and isinstance(block.get("sites"), list):
+                block["sites"] = sorted(block["sites"], key=lambda s: (
+                    str(s.get("function")), str(s.get("primitive"))))
+        return doc
+    try:
+        return bool(norm(a) == norm(b))
+    except yaml.YAMLError:  # pragma: no cover - a hand edit that no longer parses
+        return False
+
+
 def write_allowlist(path: Path, doc: dict[str, Any]) -> None:
+    """Write ``doc``, keeping the text of every module block whose data did not
+    change. A whole-file dump rewraps every long string at the dumper's width
+    and drops comments, so dumping the whole file would turn even a no-op
+    update into a diff of hundreds of lines; keeping unchanged blocks makes
+    the diff exactly the blocks that changed. A changed or new block is the
+    dumper's text."""
     body = yaml.dump(doc, Dumper=_NoAliasDumper, sort_keys=False, width=88,
                      allow_unicode=True)
+    if path.exists():
+        old_head, old_blocks = _module_blocks(path.read_text(encoding="utf-8"))
+        new_head, new_blocks = _module_blocks(body)
+        if new_blocks:
+            body = new_head + "".join(
+                old_blocks[name] if name in old_blocks
+                and _same_data(old_blocks[name], block) else block
+                for name, block in new_blocks.items())
     path.write_text(HEADER + body, encoding="utf-8")
 
 

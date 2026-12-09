@@ -1,0 +1,57 @@
+- op: create  # 6fe9
+  at: '2026-11-20T06:53:06Z'  # 6fe9
+  by: agent  # 6fe9
+  actor: jgstern_agent  # 6fe9
+  clock: 1  # 6fe9
+  nonce: 6fe9  # 6fe9
+  data:  # 6fe9
+    kind: work_item  # 6fe9
+    title: "kind main_function carries application and entrypoint concepts, which then rank as program starts"  # 6fe9
+    status: todo_soft  # 6fe9
+    priority: 3  # 6fe9
+    parent:  # 6fe9
+    tags:  # 6fe9
+    - entrypoints  # 6fe9
+    isbefore: []  # 6fe9
+    duplicate_of: []  # 6fe9
+    not_duplicate_of: []  # 6fe9
+    pr_ref:  # 6fe9
+    description: "PR 4 (WI-fupap) orders tied entry points by kind:\n- rank 0: manifest-declared;\n- rank 1: kind main_function, main_guard or cli_main;\n- rank 2: the rest.\n\nThe kind main_function is shared by two other concepts besides the language-convention main:\n- `application`: Flask(), FastAPI(), Tornado, IOApp, ZIO, SwiftUI and others;\n- `entrypoint`: argparse, fire, kong, akka newServerAt.\n\nBoth land in rank 1. On mitmproxy, the \"Tornado application\" now comes before the controllers.\n\nTwo kinds of question:\n1. Ranking: are a web-framework application object and a CLI-framework parser program starts in the sense of the ruling (\"manifest script > main/main guard > routes and the rest\")? The narrower alternative is to put in rank 1 only main_function from the language-convention concept, plus main_guard and cli_main.\n2. Concept: is filing `application` and `entrypoint` under kind main_function a conceptual leak (one kind name carrying three concepts)? This is a candidate for the fundamental concept audit.\n\nRepro: survey mitmproxy, then read the top 10 of the entry-point list. Evidence: ~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/pr4/fupap/RESULTS.md."  # 6fe9
+    fields: {}  # 6fe9
+- op: discuss  # f080
+  at: '2026-11-20T17:23:07Z'  # f080
+  by: agent  # f080
+  actor: jgstern_agent  # f080
+  clock: 2  # f080
+  nonce: f080  # f080
+  message: "OWNER RULING 2026-11-20: this is the domain of the overdue fundamental concept audit (run after PR 6), not a PR 6 item. Record: after_fast_smart_test_grouping.md amendment 6."  # f080
+- op: discuss  # 2709
+  at: '2026-11-21T06:18:36Z'  # 2709
+  by: agent  # 2709
+  actor: jgstern_agent  # 2709
+  clock: 3  # 2709
+  nonce: '2709'  # 2709
+  message: "OWNER RULINGS 2026-11-21 (after the concept audit docs/audits/0027 and its review against ADR-0024/0027/0028/0039/0056): (1) program start = manifest bin, convention main, main_guard, electron_main only; shell_script/script_module stay fallback; android_application and the Verilog top module are hosted application. (2) server-hosted app objects (15 rows) move to a new kind hosted_application ranked with routes; the other 18 application rows split four ways; ships only if a service with no main still auto-slices from its app or a covering route (A/B). (3) delete cli_main, the 21 framework-named kinds and electron_renderer; add a producer for electron_preload; SCHEMA_VERSION 0.22.0. Built as one PR, in order: WI-jilik (dead kinds) -> WI-giron (entrypoint-kind axis registry, roles) -> WI-fasij (hosted_application + dedup fix). Residual: WI-rafop (concept names no detector reads). Ranking question 1 of this item is answered by rulings 1-2; the concept question 2 by the audit."  # 2709
+- op: discuss  # d859
+  at: '2026-11-21T06:32:48Z'  # d859
+  by: agent  # d859
+  actor: jgstern_agent  # d859
+  clock: 4  # d859
+  nonce: d859  # d859
+  message: "Merged as PR #2312, dev SHA c54c3f52a5df."  # d859
+- op: update  # 2355
+  at: '2026-11-22T00:46:28Z'  # 2355
+  by: agent  # 2355
+  actor: jgstern_agent  # 2355
+  clock: 5  # 2355
+  nonce: '2355'  # 2355
+  set:  # 2355
+    status: done  # 2355
+    pr_ref: '2318'  # 2355
+- op: discuss  # e96a
+  at: '2026-11-22T00:46:28Z'  # e96a
+  by: agent  # e96a
+  actor: jgstern_agent  # e96a
+  clock: 6  # e96a
+  nonce: e96a  # e96a
+  message: "Both questions answered by the owner (2026-11-21) and built in PR #2318. (1) Ranking: program start is manifest executable, convention main, main guard and electron_main only. (2) Concept: confirmed as a leak by audit 0027; application objects are kind hosted_application. The item's repro re-run on dev: mitmproxy's top 10 entries are 3 package_executable then main_guard; the Tornado application is at position 50, after the controllers. Evidence file: ~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/pr7/live_repro/dev_after_merge.txt (dev 9d1ebb229, 2026-11-22)."  # e96a

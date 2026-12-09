@@ -222,10 +222,12 @@ my_func <- function(data) {
         result = analyze_r_files(tmp_path)
 
         calls = [e for e in result.edges if e.edge_type == "calls"]
-        # Should have call to dplyr::filter
+        # Should have call to dplyr::filter: reported with its package as the
+        # qualifier (ADR-0064), for the shared pass to read the file's table.
         qualified_call = next((c for c in calls if "dplyr" in c.dst and "filter" in c.dst), None)
         assert qualified_call is not None
-        assert qualified_call.evidence_type == "qualified_call"
+        assert qualified_call.meta["qualifier"] == "dplyr"
+        assert qualified_call.is_resolved is False
 
     def test_extracts_loaded_packages(self, tmp_path):
         """Tracks packages loaded via library() for path hints."""
@@ -263,8 +265,8 @@ require("tibble")
         assert "stringr" in packages
         assert "tibble" in packages
 
-    def test_qualified_call_higher_confidence(self, tmp_path):
-        """Namespace-qualified calls get higher confidence scores."""
+    def test_qualified_call_names_its_package(self, tmp_path):
+        """A namespace-qualified call carries its package as a fact."""
         r_file = tmp_path / "script.R"
         r_file.write_text("""
 my_func <- function(data) {
@@ -283,15 +285,16 @@ my_func <- function(data) {
 
         assert qualified is not None
         assert unqualified is not None
-        # Qualified should have higher confidence: an external ``pkg::f()``
-        # names its package, while an unqualified builtin is an unresolved
-        # ast_call_direct edge and derives that pathway's unresolved base
-        # (ADR-0039; ADR-0037).
-        assert qualified.confidence == 0.75
-        assert unqualified.is_resolved is False
-        assert unqualified.evidence_type == "ast_call_direct"
-        assert unqualified.confidence == 0.50
-        assert qualified.confidence > unqualified.confidence
+        # Both are unresolved stubs of the shared helper (ADR-0064): the
+        # qualified one names its package in its facts and its dst, not in a
+        # higher confidence (it was 0.75, ``qualified_call``), and both derive
+        # the ast_call_direct pathway's unresolved base (ADR-0039; ADR-0037).
+        assert qualified.meta["qualifier"] == "stats"
+        assert qualified.dst_ref is not None and qualified.dst_ref.module_path == "stats"
+        for stub in (qualified, unqualified):
+            assert stub.is_resolved is False
+            assert stub.evidence_type == "ast_call_direct"
+            assert stub.confidence == 0.50
 
 class TestRSignatureExtraction:
     """Tests for R function signature extraction."""

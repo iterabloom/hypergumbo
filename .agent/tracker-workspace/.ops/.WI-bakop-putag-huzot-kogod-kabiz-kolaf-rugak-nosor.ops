@@ -1,0 +1,21 @@
+- op: create  # 5963
+  at: '2026-12-08T23:42:52Z'  # 5963
+  by: agent  # 5963
+  actor: jgstern_agent  # 5963
+  clock: 1  # 5963
+  nonce: '5963'  # 5963
+  data:  # 5963
+    kind: work_item  # 5963
+    title: "access_mode is stamped on a call an analyzer draws and not on one the pass draws, so marked constructor calls disagree by producer, seen on Alamofire (84 against 755)"  # 5963
+    status: todo_hard  # 5963
+    priority: 3  # 5963
+    parent:  # 5963
+    tags:  # 5963
+    - cshape_followup  # 5963
+    - analysis_quality  # 5963
+    isbefore: []  # 5963
+    duplicate_of: []  # 5963
+    not_duplicate_of: []  # 5963
+    pr_ref:  # 5963
+    description: "REPRO: on the construction-edge-shape branch (WI-fital), surveys under /home/jgstern_agent/hg_wt_scratch/cshape/analyzers/S/after/: Alamofire has 84 marked constructor `calls` drawn by the Swift analyzer that carry `access_mode` and 755 drawn by the inherited-calls pass that carry none; swift-composable-architecture 14 against 626; Polly 35 C#-drawn; postal 33 of 58 Ruby-drawn.\nMECHANISM: `annotate_dataflow` stamps ADR-0038 `access_mode` on the analyzers' call edges before the linkers run, so an edge of one meaning carries the key or not by which producer drew it. `instantiates` was exempt; the marked constructor `calls` is not. The same split applies to every call the pass draws against one an analyzer draws, not only constructions (not counted).\nEXTENT: counted on the four trees above for marked constructor calls only.\nCLOSE WHEN: on Alamofire, the marked constructor `calls` edges either all carry `access_mode` or none do, whichever producer drew them, and the rule is stated where `access_mode`'s applicability is."  # 5963
+    fields: {}  # 5963

@@ -155,7 +155,7 @@ end
         assert len(call_edges) >= 2
         # Resolved calls should have higher confidence
         greet_call = next(e for e in call_edges if "greet" in e.dst)
-        assert greet_call.confidence > 0.70
+        assert greet_call.confidence == 0.70
 
     def test_cross_file_call_resolution(self, temp_repo: Path) -> None:
         """Resolves calls across files."""
@@ -178,7 +178,7 @@ end
         helper_call = next(e for e in call_edges if "helper" in e.dst)
         # Should resolve to actual symbol, not external
         assert "external" not in helper_call.dst
-        assert helper_call.confidence > 0.70
+        assert helper_call.confidence == 0.70
 
     def test_external_call_confidence(self, temp_repo: Path) -> None:
         """External calls have lower confidence."""
@@ -276,3 +276,23 @@ class TestSourceEdgeEndpoints:
             (here, "fish:gone.fish:0-0:module:module", False),
             (here, "fish:$HOME/y.fish:0-0:module:module", False),
         ]
+
+
+class TestFishResolvedBy:
+    """``meta["resolved_by"]`` takes the resolver's own value (audit 0030)."""
+
+    def test_function_found_by_name_is_name(self, temp_repo: Path) -> None:
+        (temp_repo / "init.fish").write_text('''
+function setup
+    greet
+end
+
+function greet
+    echo "Hello"
+end
+''')
+        result = analyze_fish(temp_repo)
+        calls = [e for e in result.edges if e.edge_type == "calls" and e.is_resolved]
+        assert len(calls) == 1
+        assert "greet" in calls[0].dst
+        assert calls[0].resolved_by == "name"

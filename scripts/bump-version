@@ -62,6 +62,8 @@ PYPROJECT_FILES=(
     "packages/hypergumbo-lang-extended1/pyproject.toml"
     "packages/hypergumbo-lang-rust-analyzer/pyproject.toml"
     "packages/hypergumbo-lang-scip-python/pyproject.toml"
+    "packages/hypergumbo-lang-scip-typescript/pyproject.toml"
+    "packages/hypergumbo-lang-scip-java/pyproject.toml"
     "packages/hypergumbo/pyproject.toml"
 )
 
@@ -78,6 +80,8 @@ INTERNAL_PACKAGES=(
     "hypergumbo-lang-extended1"
     "hypergumbo-lang-rust-analyzer"
     "hypergumbo-lang-scip-python"
+    "hypergumbo-lang-scip-typescript"
+    "hypergumbo-lang-scip-java"
 )
 
 # All main __init__.py locations with __version__
@@ -89,6 +93,8 @@ INIT_FILES=(
     "packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/__init__.py"
     "packages/hypergumbo-lang-rust-analyzer/src/hypergumbo_lang_rust_analyzer/__init__.py"
     "packages/hypergumbo-lang-scip-python/src/hypergumbo_lang_scip_python/__init__.py"
+    "packages/hypergumbo-lang-scip-typescript/src/hypergumbo_lang_scip_typescript/__init__.py"
+    "packages/hypergumbo-lang-scip-java/src/hypergumbo_lang_scip_java/__init__.py"
 )
 
 # Extract current version from core package (source of truth)

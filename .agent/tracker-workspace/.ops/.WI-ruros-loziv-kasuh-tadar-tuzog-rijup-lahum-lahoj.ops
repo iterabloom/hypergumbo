@@ -1,0 +1,37 @@
+- op: create  # acac
+  at: '2026-11-24T07:59:57Z'  # acac
+  by: agent  # acac
+  actor: jgstern_agent  # acac
+  clock: 1  # acac
+  nonce: acac  # acac
+  data:  # acac
+    kind: work_item  # acac
+    title: "csharp: an accessor event's stable id hashes its delegate type as written, not through the file's using aliases or the keyword-type table"  # acac
+    status: todo_hard  # acac
+    priority: 3  # acac
+    parent:  # acac
+    tags:  # acac
+    - docstring_audit  # acac
+    - analysis_quality  # acac
+    - stable_id  # acac
+    isbefore: []  # acac
+    duplicate_of: []  # acac
+    not_duplicate_of: []  # acac
+    pr_ref:  # acac
+    description: "Found by the 2026-11-24 docstring staleness audit (dev 7e204b35b): a reviewer flagged it and a default-REJECT verifier re-reproduced it on a fixture of its own (reports under ~/hypergumbo_lab_notebook/staleness_audit_11242026/review and verify). Corpus impact not measured. csharp.py:1563-1566 uses the raw m_signature for kind event; fields and properties go through canonical_type_names (:1669, :1531). Under `using H = System.EventHandler;`, `event H E1 {add{} remove{}}` and `event System.EventHandler E1 {...}` get different stable ids (93aadaa1d5465f3b, 563b76f6d3626048) while the same pair as fields gets one. System.Action<string> vs System.Action<System.String> also differ for events only. The module docstring (L104-114) states the intent. r25, v07."  # acac
+    fields: {}  # acac
+- op: discuss  # 3f5e
+  at: '2026-11-30T14:38:57Z'  # 3f5e
+  by: agent  # 3f5e
+  actor: jgstern_agent  # 3f5e
+  clock: 2  # 3f5e
+  nonce: 3f5e  # 3f5e
+  message: "Fixed in PR #2473 (the v21 pull request) by dd02b0110 (v21): an event's delegate type now goes through the same hashed-type path as fields and properties (the file's using aliases and the keyword-type table), for accessor events and for the field-like events b17052652 made into symbols. Re-run at 576d876dd on fixture WI-ruros_b3 (the filed pair, two trees at one path): `event H E1 {add{} remove{}}` under `using H = System.EventHandler;` and `event System.EventHandler E1 {...}` both give A.E1 c9d065847572e2e1; `System.Action<string>` and `System.Action<System.String>` both give A.E2 2a9698fab31e256a; the field control A.F1 stays 142d1481a2b557ce. A probe of the field-like form (`event H E1;` against `event System.EventHandler E1;`) also gives one id, c9d065847572e2e1. The builder pinned that a bare `EventHandler` under `using System;` is not rewritten (digest 1b49ad11bb9a395c); I did not re-run that pin. Corpus: none of the four C# trees declares an event, so 0 ids moved there (from the builder's arm, not re-run). Not checked: events declared in interfaces. Residuals: none. Evidence commit 576d876dd is the pull request's branch one test-only commit before its tip; dev after the merge is eb63adae8."  # 3f5e
+- op: update  # 7c6b
+  at: '2026-11-30T14:38:57Z'  # 7c6b
+  by: agent  # 7c6b
+  actor: jgstern_agent  # 7c6b
+  clock: 3  # 7c6b
+  nonce: 7c6b  # 7c6b
+  set:  # 7c6b
+    status: done  # 7c6b

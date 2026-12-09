@@ -1,0 +1,119 @@
+{
+  "counts": {
+    "packages/hypergumbo-core/src/hypergumbo_core/linkers/grpc.py": {
+      "name_mark": 1
+    },
+    "packages/hypergumbo-core/src/hypergumbo_core/linkers/lua_ffi.py": {
+      "name_mark": 1
+    },
+    "packages/hypergumbo-core/src/hypergumbo_core/linkers/single_holder_name.py": {
+      "name_mark": 1
+    },
+    "packages/hypergumbo-core/src/hypergumbo_core/symbol_resolution.py": {
+      "name_mark": 1
+    },
+    "packages/hypergumbo-core/src/hypergumbo_core/type_visibility.py": {
+      "name_mark": 1
+    },
+    "packages/hypergumbo-lang-common/src/hypergumbo_lang_common/commonlisp.py": {
+      "plain_lookup": 1
+    },
+    "packages/hypergumbo-lang-common/src/hypergumbo_lang_common/cuda.py": {
+      "name_mark": 1
+    },
+    "packages/hypergumbo-lang-common/src/hypergumbo_lang_common/dart.py": {
+      "plain_lookup": 1
+    },
+    "packages/hypergumbo-lang-common/src/hypergumbo_lang_common/fortran.py": {
+      "plain_lookup": 1
+    },
+    "packages/hypergumbo-lang-common/src/hypergumbo_lang_common/fsharp.py": {
+      "plain_lookup": 1
+    },
+    "packages/hypergumbo-lang-common/src/hypergumbo_lang_common/glsl.py": {
+      "name_mark": 1
+    },
+    "packages/hypergumbo-lang-common/src/hypergumbo_lang_common/hcl.py": {
+      "plain_lookup": 1
+    },
+    "packages/hypergumbo-lang-common/src/hypergumbo_lang_common/hlsl.py": {
+      "plain_lookup": 1
+    },
+    "packages/hypergumbo-lang-common/src/hypergumbo_lang_common/nix.py": {
+      "plain_lookup": 1
+    },
+    "packages/hypergumbo-lang-common/src/hypergumbo_lang_common/purescript.py": {
+      "name_mark": 1
+    },
+    "packages/hypergumbo-lang-common/src/hypergumbo_lang_common/wgsl.py": {
+      "plain_lookup": 1
+    },
+    "packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/agda.py": {
+      "plain_lookup": 1
+    },
+    "packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/apex.py": {
+      "name_mark": 3
+    },
+    "packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/asm.py": {
+      "name_mark": 1
+    },
+    "packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/circom.py": {
+      "name_mark": 1
+    },
+    "packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/cobol.py": {
+      "plain_lookup": 1
+    },
+    "packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/fish.py": {
+      "plain_lookup": 1
+    },
+    "packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/gdscript.py": {
+      "plain_lookup": 1
+    },
+    "packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/hack.py": {
+      "name_mark": 1
+    },
+    "packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/haxe.py": {
+      "name_mark": 1
+    },
+    "packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/jsonnet.py": {
+      "name_mark": 1
+    },
+    "packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/lean.py": {
+      "plain_lookup": 1
+    },
+    "packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/llvm_ir.py": {
+      "plain_lookup": 1
+    },
+    "packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/pascal.py": {
+      "name_mark": 1
+    },
+    "packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/pony.py": {
+      "name_mark": 1
+    },
+    "packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/tlaplus.py": {
+      "plain_lookup": 1
+    },
+    "packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/verilog.py": {
+      "name_mark": 1
+    },
+    "packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/wolfram.py": {
+      "plain_lookup": 1
+    },
+    "packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/c.py": {
+      "name_mark": 1
+    },
+    "packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/csharp.py": {
+      "name_mark": 2
+    },
+    "packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/go.py": {
+      "plain_lookup": 3
+    },
+    "packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/js_ts.py": {
+      "plain_lookup": 1
+    },
+    "packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/rust.py": {
+      "name_mark": 1
+    }
+  },
+  "description": "Shrink-only pins for scripts/check-resolved-by-sites (ADR-0064): how many places each source file binds a call by run-wide name, with no file, import or type evidence. A count may only go down."
+}

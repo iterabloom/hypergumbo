@@ -29,11 +29,18 @@ languages), and the edge gets confidence 0.5 and
 ``meta.disambiguation_fallback=True``. This applies to both the source-scan
 edges and the unresolved-edge edges described below.
 
-After scanning, the linker also checks every existing edge whose destination
-is ``:unresolved`` (no language or edge-type filter is applied) and, when the
-trailing name matches a C/C++ function symbol, emits a ``calls`` edge with
-``evidence_type="luajit_ffi_lookup"`` and ``is_resolved=False`` (for cases
-where an analyzer produced an unresolved edge for an FFI call).
+After scanning, the linker also checks every existing edge of a LUA caller
+whose destination is ``:unresolved`` (no edge-type filter is applied) and,
+when the trailing name matches a C/C++ function symbol, emits a ``calls``
+edge with ``evidence_type="luajit_ffi_lookup"`` (for cases where the Lua
+analyzer produced an unresolved edge for an FFI call). Its target is a
+symbol of the repository, so the edge is resolved, and it is marked
+``resolved_by="name"``: the bind rests on the name alone. A call that
+another language's analyzer left unresolved is not read (WI-patin, ADR-0064:
+it used to be, and bound C, C++, Python and shell calls to a same-named C
+function on a tree with no Lua at all). NOT DONE: the Lua call it does read
+needs no ``ffi.cdef`` or ``ffi.load`` to be bound, and a name several
+functions hold is still given to the lowest id.
 
 Why This Design
 ---------------
@@ -53,6 +60,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .. import resolved_by
 from ..ir import AnalysisRun, Edge, PASS_VERSION, Symbol, make_pass_id
 from ..pass_silence import silence_reason_for_candidates
 from .registry import (
@@ -189,7 +197,10 @@ def link_lua_ffi(
         if sym.language == "lua":
             lua_files.add(sym.path)
 
-    for lua_path_str in lua_files:
+    # Sorted: the order of the files is the order of the edges, which the
+    # behavior map keeps; a set's order follows the per-process hash salt
+    # (three seeds gave three edge orders, WI-supar).
+    for lua_path_str in sorted(lua_files):
         lua_path = Path(lua_path_str)
         if not lua_path.is_absolute():
             lua_path = repo_root / lua_path
@@ -228,7 +239,7 @@ def link_lua_ffi(
             if src_sym is None:  # pragma: no cover - defensive (path in set implies symbol exists)
                 continue
 
-            dedup_key = (src_sym.id, func_name)
+            dedup_key: tuple[str, str] = (src_sym.id, func_name)
             if dedup_key in seen_edges:
                 continue
             seen_edges.add(dedup_key)
@@ -253,11 +264,17 @@ def link_lua_ffi(
                 meta=edge_meta,
                 # derived-from endpoints: the enclosing Lua symbol plus an FFI function-name match
                 derived_from=[src_sym.id, c_sym.id],
+                resolved_by=resolved_by.KEY_MATCH,
             ))
 
     # --- Phase 2: Match unresolved Lua call edges against C symbols ---
     for edge in edges:
         if not edge.dst.endswith(":unresolved"):
+            continue
+        # A Lua caller only: the language slot of the caller's id, which a
+        # file-level call's anchor carries too. A call another language's
+        # analyzer left unresolved is that language's to decide (WI-patin).
+        if edge.src.split(":", 1)[0] != "lua":
             continue
 
         parts = edge.dst.split(":")
@@ -291,10 +308,13 @@ def link_lua_ffi(
             origin=PASS_ID,
             origin_run_id=run.execution_id,
             evidence_type="luajit_ffi_lookup",
-            is_resolved=False,
             data_direction="src_to_dst",
             meta=edge_meta,
             derived_from=[edge.src, c_sym.id, edge.id],
+            # The unresolved edge's name slot, looked up among every C/C++
+            # function of the repository: nothing scoped it. (No cdef or
+            # load declares this name, unlike phase 1's key_match.)
+            resolved_by=resolved_by.NAME,
         ))
 
     # Phase 2 emits whenever a name resolves, so a silent run is one whose

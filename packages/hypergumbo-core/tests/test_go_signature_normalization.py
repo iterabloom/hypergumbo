@@ -42,14 +42,15 @@ FILLED = {
     "(xs ...int)": "(...int)",  # (int)
     "(xs ...*pkg.T)": "(...T)",  # (T)
     "(...pkg.List[int, string])": "(...List[int, string])",
-    "(cb func(\n\ta int,\n) error)": "(func( a int, ) error)",  # (error)
+    # A function type's parameter names are not hashed (stable-id v17).
+    "(cb func(\n\ta int,\n) error)": "(func( int, ) error)",  # (error)
     "() chan pkg.T": "()chan pkg.T",  # ()T
-    "() func(x pkg.A) error": "()func(x pkg.A) error",  # ()A) error
+    "() func(x pkg.A) error": "()func(pkg.A) error",  # ()A) error
     "() interface{ M() pkg.T }": "()interface{ M() pkg.T }",  # ()T }
     "() **pkg.T": "()*pkg.T",  # ()T
     "() (chan pkg.T, error)": "()(chan pkg.T,error)",  # ()(T,error)
-    "() (ch chan pkg.T, err error)": "()(ch chan pkg.T,err error)",  # ()(T,err error)
-    "() (fn func(a.B), err error)": "()(fn func(a.B),err error)",  # ()(B),err error)
+    "() (ch chan pkg.T, err error)": "()(chan pkg.T,error)",  # ()(T,err error)
+    "() (fn func(a.B), err error)": "()(func(a.B),error)",  # ()(B),err error)
 }
 
 # Signatures whose old text lost nothing: the hashed text is unchanged,
@@ -65,7 +66,6 @@ UNCHANGED = {
     "(m map[string]*S)": "(map[string]*S)",
     "(x [4]byte, f func(int))": "([4]byte,func(int))",
     "(x interface{}, y struct{})": "(interface{},struct{})",
-    "(a, b int)": "(a,int)",  # grouped: the first name is hashed
     "(int, string)": "(int,string)",
     "(x int,,y string) error": "(int,string)error",
     "() *Response": "()Response",
@@ -76,10 +76,7 @@ UNCHANGED = {
     "() []pkg.T": "()[]pkg.T",
     "() pkg.List[int]": "()List[int]",
     "() (int, error)": "()(int,error)",
-    "() (n int, err error)": "()(n int,err error)",  # tuple names kept
-    "() (r *http.Response, err error)": "()(Response,err error)",
     "() (**T, error)": "()(T,error)",  # every leading * of an element
-    "() (x, y int)": "()(x,y int)",
     "() (struct{ a, b int }, error)": "()(struct{ a,b int },error)",
     "() (<-chan int, error)": "()(<-chan int, error)",
 }
@@ -111,5 +108,64 @@ def test_two_signatures_that_differ_inside_a_hole_hash_apart(left: str, right: s
 def test_type_params_still_rename_by_position() -> None:
     assert normalize_signature_go("(x T, c chan T) T", ["T"]) == "($0,chan $0)$0"
     assert normalize_signature_go("(xs ...T) (T, error)", ["T"]) == "(...$0)($0,error)"
-    assert normalize_signature_go("() (c chan T, err error)", ["T"]) == "()(c chan $0,err error)"
-    assert normalize_signature_go("() (fn func(a.T), err error)", ["T"]) == "()(fn func(a.$0),err error)"
+    assert normalize_signature_go("() (c chan T, err error)", ["T"]) == "()(chan $0,error)"
+    # ``a.T`` is package a's type T, not the type parameter: not renamed.
+    assert normalize_signature_go("() (fn func(a.T), err error)", ["T"]) == "()(func(a.T),error)"
+
+
+# Names that were hashed through scheme v20 and are not since v21 (WI-ruduh):
+# the first name of a grouped ``a, b int`` and every name of a named result
+# list. Go has no overloading, so a name separated nothing, and renaming one
+# moved the id. Signature -> its hashed text now (through v20 in the comment).
+NAMES_LEFT_OUT = {
+    "(a, b int)": "(int,int)",  # (a,int)
+    "(a, b int, s string)": "(int,int,string)",  # (a,int,string)
+    "(a, b *http.Request)": "(Request,Request)",  # (a,Request)
+    "(a, b chan int) error": "(chan int,chan int)error",  # (a,chan int)error
+    "() (n int, err error)": "()(int,error)",  # ()(n int,err error)
+    "() (r *http.Response, err error)": "()(Response,error)",  # ()(Response,err error)
+    "() (x, y int)": "()(int,int)",  # ()(x,y int)
+    "() (n int)": "()(int)",  # ()(n int)
+    "() (c <-chan int, err error)": "()(<-chan int,error)",  # ()(c <-chan int,err error)
+    "() (s struct{ a, b int }, err error)": "()(struct{ a, b int },error)",
+}
+
+
+@pytest.mark.parametrize(("signature", "hashed"), NAMES_LEFT_OUT.items())
+def test_grouped_and_result_names_are_not_hashed(signature: str, hashed: str) -> None:
+    assert normalize_signature_go(signature) == hashed
+
+
+@pytest.mark.parametrize(("left", "right"), [
+    ("(a, b int) int", "(c, d int) int"),
+    ("() (x int, err error)", "() (y int, e error)"),
+    ("() (x int, err error)", "() (int, error)"),
+    ("(a, b int)", "(a int, b int)"),
+])
+def test_a_rename_moves_no_hashed_text(left: str, right: str) -> None:
+    assert normalize_signature_go(left) == normalize_signature_go(right)
+
+
+@pytest.mark.parametrize(("left", "right"), [
+    ("(a, b int)", "(a int, b string)"),
+    ("() (x int, err error)", "() (x string, err error)"),
+])
+def test_a_type_still_moves_it(left: str, right: str) -> None:
+    assert normalize_signature_go(left) != normalize_signature_go(right)
+
+
+# An UNNAMED result list keeps the scheme-v20 split (``_go_split_tuple_result``):
+# at its top-level commas only. A comma inside an element's brackets stays in
+# that element, and the comma after the bracket closes splits again. Only
+# unnamed lists reach this split since names left the hash, so it is pinned
+# here directly: a named list is split elsewhere (``_go_split_top_level``).
+@pytest.mark.parametrize(("signature", "type_params", "hashed"), [
+    ("() (pkg.List[int, string], error)", None, "()(List[int, string],error)"),
+    ("() (func(int, string) error, error)", None, "()(func(int, string) error,error)"),
+    ("() (Pair[K, V], error)", ["K", "V"], "()(Pair[$0, $1],error)"),
+    ("() (int, string, error)", None, "()(int,string,error)"),  # control: no bracket
+])
+def test_an_unnamed_result_list_splits_at_its_top_level_commas(
+    signature: str, type_params: list[str] | None, hashed: str,
+) -> None:
+    assert normalize_signature_go(signature, type_params) == hashed

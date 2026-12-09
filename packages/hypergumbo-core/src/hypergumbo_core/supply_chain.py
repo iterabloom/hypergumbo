@@ -1717,7 +1717,7 @@ def _own_npm_package_name(content: str) -> Optional[str]:
 #: name. Python is absent deliberately: a pyproject DISTRIBUTION name
 #: (``hypergumbo-core``) is not the module spelling (``hypergumbo_core``), and
 #: Python's self-reference is already covered by the path-derived test in
-#: ``verify_claims._analyzed_modules``.
+#: ``io_boundary.analyzed_modules``.
 _FIRST_PARTY_MANIFESTS: dict[str, Callable[[str], Optional[str]]] = {
     "Cargo.toml": _own_cargo_package_name,
     "go.mod": _own_go_module_path,
@@ -1750,7 +1750,7 @@ def collect_first_party_package_names(repo_root: Path) -> set[str]:
 
     THE THIRD FIRST-PARTY MECHANISM (INV-vivok).
     ``verify_claims._adjudicate_external_modules`` already excludes a module
-    whose FILE this analysis read (``_analyzed_modules``, path-derived) and one
+    whose FILE this analysis read (``io_boundary.analyzed_modules``, path-derived) and one
     the language marks as internal (``is_definitionally_first_party`` —
     ``crate::``, ``./``). Neither can see a repo that refers to itself by the
     name it publishes, because that name lives in a manifest and not in the

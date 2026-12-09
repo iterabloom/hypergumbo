@@ -24,6 +24,7 @@ analysed path and the developer checkout overlap, so the promise holds.
 """
 from __future__ import annotations
 
+import argparse
 import ast
 import inspect
 import os
@@ -242,7 +243,7 @@ def test_an_unrelated_analysed_path_is_still_offered(tmp_path: Path, home: Path)
         interactive=True, ask=lambda _: "n", analysed=other) is False
 
 
-def test_main_hands_the_analysed_path_to_the_offer(
+def test_the_offer_wrapper_hands_the_analysed_path_over(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from hypergumbo_core import cli
 
@@ -253,5 +254,9 @@ def test_main_hands_the_analysed_path_to_the_offer(
     repo = tmp_path / "repo"
     repo.mkdir()
     (repo / "a.py").write_text("x = 1\n")
+    # The wrapper hands a command's path over, so the overlap guard holds.
+    cli._maybe_offer_repo_tier_examples(argparse.Namespace(path=str(repo)))
+    assert seen == [repo]
+    # WI-kipid: an analysis no longer makes the offer at all.
     cli.main(["symbols", str(repo)])
     assert seen == [repo]

@@ -40,6 +40,7 @@ from hypergumbo_core.analyze.registry import (
     register_analyzer,
 )
 from hypergumbo_core.ir import Edge, Span, Symbol, UsageContext, deduplicate_edges
+from hypergumbo_core.identity_schemes import SCIP_STABLE_ID_PREFIX, STABLE_ID_PREFIX
 
 RUN_PY, RUN_SCIP, RUN_LINKER = "run-python", "run-pyscip", "run-linker"
 RUNS: list[dict[str, Any]] = [
@@ -94,13 +95,13 @@ def _edge(src: str, dst: str, edge_type: str = "calls", origin: str = "python") 
 
 def _incumbent_method() -> Symbol:
     return _sym("Counter.increment", "method", 14, 17, run=RUN_PY, origin="python",
-                stable_id="hgstableid15:incumbent", meta={"visibility": "public"},
+                stable_id=f"{STABLE_ID_PREFIX}incumbent", meta={"visibility": "public"},
                 signature="def increment(self, by)")
 
 
 def _scip_method() -> Symbol:
     return _sym("increment", "method", 14, 14, run=RUN_SCIP, origin="scip",
-                stable_id="hgscipid1:moniker", meta={"scip_symbol": "pkg/Counter#increment().", "visibility": "pub"},
+                stable_id=f"{SCIP_STABLE_ID_PREFIX}moniker", meta={"scip_symbol": "pkg/Counter#increment().", "visibility": "pub"},
                 start_col=11, end_col=20)
 
 
@@ -127,6 +128,28 @@ class TestPairing:
         symbols = [_incumbent_method(), _sym("reset", "method", 14, 14, run=RUN_SCIP, origin="scip")]
         report = merge_producer_records(symbols, [], [dict(r) for r in RUNS])
         assert report.merged == [] and len(symbols) == 2
+
+    def test_a_file_node_is_not_a_declaration_to_pair_with(self) -> None:
+        """A file node's name is its path, whose last dotted segment is the
+        extension, and its span is the whole file: a declaration NAMED like
+        the extension (``py`` here; ``ts``, ``js`` in the JavaScript family)
+        would pair with the file it is in."""
+        file_node = _sym("pkg/mod.py", "file", 1, 60, run=RUN_PY, origin="python")
+        named_like_the_extension = _sym("py", "variable", 14, 14, run=RUN_SCIP, origin="scip")
+        symbols = [file_node, named_like_the_extension]
+        report = merge_producer_records(symbols, [], [dict(r) for r in RUNS])
+        assert report.merged == [] and report.ambiguous == [] and len(symbols) == 2
+
+    def test_a_declaration_named_like_the_extension_still_pairs_with_its_own(self) -> None:
+        """With the file node among the candidates the pair was refused as
+        ambiguous: two items held the token."""
+        file_node = _sym("pkg/mod.py", "file", 1, 60, run=RUN_PY, origin="python")
+        incumbent = _sym("py", "variable", 14, 14, run=RUN_PY, origin="python")
+        other = _sym("py", "variable", 14, 14, run=RUN_SCIP, origin="scip", start_col=4, end_col=6)
+        symbols = [file_node, incumbent, other]
+        report = merge_producer_records(symbols, [], [dict(r) for r in RUNS])
+        assert len(report.merged) == 1 and report.ambiguous == []
+        assert sorted(s.kind for s in symbols) == ["file", "variable"]
 
     def test_a_token_outside_the_item_does_not_merge(self) -> None:
         symbols = [_incumbent_method(), _sym("increment", "method", 30, 30, run=RUN_SCIP, origin="scip")]
@@ -188,11 +211,11 @@ class TestArbitrationAndProvenance:
     def test_stable_id_is_the_incumbents_and_a_missing_one_is_filled(self) -> None:
         symbols = [_incumbent_method(), _scip_method()]
         merge_producer_records(symbols, [], [dict(r) for r in RUNS])
-        assert symbols[0].stable_id == "hgstableid15:incumbent"
+        assert symbols[0].stable_id == f"{STABLE_ID_PREFIX}incumbent"
         bare = _sym("Counter.increment", "method", 14, 17, run=RUN_PY, origin="python")
         symbols = [bare, _scip_method()]
         merge_producer_records(symbols, [], [dict(r) for r in RUNS])
-        assert symbols[0].stable_id == "hgscipid1:moniker"
+        assert symbols[0].stable_id == f"{SCIP_STABLE_ID_PREFIX}moniker"
         assert symbols[0].signature is None  # neither observed it: stays unset
 
     def test_an_attribute_only_the_other_producer_observed_is_taken(self) -> None:
@@ -239,14 +262,14 @@ class TestThePolicyIsTheOnlyKnob:
         from hypergumbo_core.arbitration import ArbitrationPolicy
 
         incumbent = _sym("parse_configs", "function", 23, 40, run=RUN_PY, origin="python",
-                         stable_id="hgstableid15:incumbent")
-        other = _sym("parse_configs", "method", 23, 23, run=RUN_SCIP, origin="scip", stable_id="hgscipid1:moniker")
+                         stable_id=f"{STABLE_ID_PREFIX}incumbent")
+        other = _sym("parse_configs", "method", 23, 23, run=RUN_SCIP, origin="scip", stable_id=f"{SCIP_STABLE_ID_PREFIX}moniker")
         symbols = [incumbent, other]
         merge_producer_records(symbols, [], [dict(r) for r in RUNS],
                                policy=ArbitrationPolicy(prefer_by_attribute={"kind": ("scip",)}))
         [merged] = symbols
         assert merged.kind == "method" and merged.attribution["kind"] == ["pyscip"]
-        assert merged.stable_id == "hgstableid15:incumbent" and merged.attribution["stable_id"] == ["python"]
+        assert merged.stable_id == f"{STABLE_ID_PREFIX}incumbent" and merged.attribution["stable_id"] == ["python"]
         assert merged.origin == ["python", "scip"]
 
     def test_the_corroboration_level_is_the_policys(self) -> None:
@@ -569,6 +592,98 @@ class TestTheEdgeFold:
         back = Edge.from_dict(as_dict)
         assert back.attribution == edge.attribution and back.confidence_source == "corroborated"
         assert "attribution" not in _ast_edge("x", "y").to_dict()
+
+
+class TestTwoAccountsOfOneCallSite:
+    """Two producers' edges on one call line are ONE site described twice, not
+    two sites (ADR-0057 section 1: a producer that did not observe an attribute
+    contributes no entry). A per-call-site key one of them states is that
+    site's value. Two different lines stay two sites, and so do two calls one
+    producer holds on one line, which nothing here can pair with the other
+    producer's."""
+
+    def _ends(self) -> tuple[list[Symbol], Symbol, Symbol, Symbol, Symbol]:
+        caller_inc = _sym("main", "function", 1, 9, run=RUN_PY, origin="python")
+        caller_scip = _sym("main", "function", 1, 1, run=RUN_SCIP, origin="scip")
+        callee_inc, callee_scip = _incumbent_method(), _scip_method()
+        return ([caller_inc, callee_inc, caller_scip, callee_scip],
+                caller_inc, caller_scip, callee_inc, callee_scip)
+
+    def _folded(self, incumbent: list[tuple[int, dict]], other: list[tuple[int, dict]],
+                *, marks: tuple[Optional[str], Optional[str]] = (None, None)) -> Edge:
+        symbols, ci, cs, ki, ks = self._ends()
+        edges = []
+        for line, meta in incumbent:
+            edge = _ast_edge(ci.id, ki.id, line=line)
+            edge.meta, edge.resolved_by = dict(meta), marks[0]
+            edges.append(edge)
+        for line, meta in other:
+            edge = _scip_edge(cs.id, ks.id, line=line)
+            edge.meta, edge.resolved_by = dict(meta), marks[1]
+            edges.append(edge)
+        merge_producer_records(symbols, edges, [dict(r) for r in RUNS])
+        [edge] = edges
+        return edge
+
+    def test_a_key_only_the_incumbent_states_is_the_sites_value(self) -> None:
+        edge = self._folded([(3, {"io_mode": "w"})], [(3, {})])
+        assert edge.meta.get("io_mode") == "w" and "io_mode_values" not in edge.meta
+        assert "call_lines" not in edge.meta, "one site: its line is edge.line"
+        assert edge.origin == ["python", "scip"]
+
+    def test_a_key_only_the_other_producer_states_is_the_sites_value(self) -> None:
+        edge = self._folded([(3, {})], [(3, {"io_mode": "w"})])
+        assert edge.meta.get("io_mode") == "w" and "io_mode_values" not in edge.meta
+
+    def test_two_values_on_one_site_are_both_kept(self) -> None:
+        edge = self._folded([(3, {"io_mode": "r"})], [(3, {"io_mode": "w"})])
+        assert "io_mode" not in edge.meta and edge.meta["io_mode_values"] == ["r", "w"]
+
+    def test_the_same_value_twice_is_one_value(self) -> None:
+        edge = self._folded([(3, {"io_mode": "w"})], [(3, {"io_mode": "w"})])
+        assert edge.meta.get("io_mode") == "w" and "io_mode_values" not in edge.meta
+
+    def test_two_lines_stay_two_sites(self) -> None:
+        """A site that omits the key is a disagreement between SITES (INV-rajak)."""
+        edge = self._folded([(3, {"io_mode": "w"})], [(4, {})])
+        assert "io_mode" not in edge.meta and edge.meta["io_mode_values"] == [None, "w"]
+        assert edge.meta["call_lines"] == [3, 4]
+
+    def test_each_line_is_paired_before_the_lines_are_folded(self) -> None:
+        edge = self._folded([(3, {"io_mode": "w"}), (5, {"io_mode": "w"})], [(5, {}), (3, {})])
+        assert edge.meta.get("io_mode") == "w" and "io_mode_values" not in edge.meta
+        assert edge.meta["call_lines"] == [3, 5]
+
+    def test_a_paired_line_and_an_unpaired_one(self) -> None:
+        edge = self._folded([(3, {"io_mode": "w"})], [(3, {}), (7, {})])
+        assert edge.meta["io_mode_values"] == [None, "w"], "line 7 states nothing"
+        assert edge.meta["call_lines"] == [3, 7]
+
+    def test_two_calls_of_one_producer_on_a_line_are_not_paired(self) -> None:
+        """Nothing says which of the incumbent's two calls the other producer's
+        one edge describes: every edge stays a site of its own."""
+        edge = self._folded([(3, {"io_mode": "r"}), (3, {"io_mode": "w"})], [(3, {})])
+        assert edge.meta["io_mode_values"] == [None, "r", "w"]
+
+    def test_an_edge_that_already_stands_for_several_lines_is_not_paired(self) -> None:
+        edge = self._folded([(3, {"io_mode": "w", "call_lines": [3, 4]})], [(3, {})])
+        assert edge.meta["io_mode_values"] == [None, "w"]
+
+    def test_the_mark_one_account_carries_is_the_sites_mark(self) -> None:
+        edge = self._folded([(3, {})], [(3, {})], marks=("receiver_type", None))
+        assert edge.resolved_by == "receiver_type" and "resolved_by_values" not in edge.meta
+        edge = self._folded([(3, {})], [(3, {})], marks=(None, "receiver_type"))
+        assert edge.resolved_by == "receiver_type" and "resolved_by_values" not in edge.meta
+
+    def test_two_marks_on_one_site_are_both_kept(self) -> None:
+        edge = self._folded([(3, {})], [(3, {})], marks=("receiver_type", "argument_types"))
+        assert edge.resolved_by is None
+        assert edge.meta["resolved_by_values"] == ["argument_types", "receiver_type"]
+
+    def test_a_list_one_account_carries_is_taken_whole(self) -> None:
+        """An account that is itself a collapse answers with its values."""
+        edge = self._folded([(3, {})], [(3, {"io_mode_values": [None, "w"]})])
+        assert edge.meta["io_mode_values"] == [None, "w"] and "io_mode" not in edge.meta
 
 
 class TestUntrackedFillAndForeignEdges:

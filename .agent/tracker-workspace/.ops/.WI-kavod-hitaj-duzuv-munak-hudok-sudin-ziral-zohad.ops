@@ -1,0 +1,37 @@
+- op: create  # 668e
+  at: '2026-12-02T01:53:15Z'  # 668e
+  by: agent  # 668e
+  actor: jgstern_agent  # 668e
+  clock: 1  # 668e
+  nonce: 668e  # 668e
+  data:  # 668e
+    kind: work_item  # 668e
+    title: "find_files: without the file index, files come in filesystem order, so a result that keeps the first of two can differ between machines"  # 668e
+    status: todo_hard  # 668e
+    priority: 2  # 668e
+    parent:  # 668e
+    tags:  # 668e
+    - determinism  # 668e
+    - analysis_quality  # 668e
+    isbefore: []  # 668e
+    duplicate_of: []  # 668e
+    not_duplicate_of: []  # 668e
+    pr_ref:  # 668e
+    description: "WHAT. hypergumbo_core/discovery.py::find_files has two paths. With the global file index installed (the CLI) it yields from index.match_pattern. Without it (an analyzer called directly, as most tests do) it falls back to repo_root.rglob(pattern) and yields in the order the filesystem lists entries: nothing sorts. That order differs between this machine and CI. A test whose answer depends on which of two files is read first passes here and fails there; the notebook keeps a pytest plugin that forces rglob ascending or descending to find such tests (resolution_mark_11252026/hg_order_plugin.py, HG_RGLOB_ORDER=asc|desc), and LIVE.md tells every new multi-file test to be run both ways.\n\nDO. Sort the fallback's output (by path). Check the index path's order too (not checked: whether match_pattern's order is deterministic and the same as sorted). Then a direct analyzer call reads files in one order everywhere and the plugin and the both-ways rule can go. Measure first whether any analyzer's output changes on the corpus with the order (a tie that keeps the first is a bug of its own: file it).\n\nOWNER-APPROVED 2026-12-01/02 (\"apply all that once this current PR gets merged\"); plan: ~/hypergumbo_lab_notebook/after_prb_12012026/PLAN.md."  # 668e
+    fields: {}  # 668e
+- op: update  # 251a
+  at: '2026-12-02T03:17:22Z'  # 251a
+  by: agent  # 251a
+  actor: jgstern_agent  # 251a
+  clock: 2  # 251a
+  nonce: 251a  # 251a
+  set:  # 251a
+    status: done  # 251a
+    pr_ref: '2505'  # 251a
+- op: discuss  # 8591
+  at: '2026-12-02T03:17:22Z'  # 8591
+  by: agent  # 8591
+  actor: jgstern_agent  # 8591
+  clock: 3  # 8591
+  nonce: '8591'  # 8591
+  message: "FIXED in PR #2505 (merged 2026-12-02): find_files' rglob fallback sorts each pattern's candidates, as FileIndex already did (its buckets are sorted at build). Repro on dev 24e02f365: nine .py files in zeta/alpha/beta created in reverse sorted order; find_files(root, ['*.py']) with no index yields alpha/a.py ... zeta/z.py, equal to the indexed sequence and sorted. Test test_file_index_path_patterns.py::test_files_come_in_the_same_order_with_and_without_an_index failed for all five pattern shapes before the change. Whole suite (47,051) passed with the sorted fallback: no test relied on the old order. CLI output unchanged (index path already sorted). NOT DONE: finding analyzer results that depend on read order (a tie that keeps the first) -- now deterministic, not gone; the notebook's hg_order_plugin.py is no longer needed for direct calls."  # 8591

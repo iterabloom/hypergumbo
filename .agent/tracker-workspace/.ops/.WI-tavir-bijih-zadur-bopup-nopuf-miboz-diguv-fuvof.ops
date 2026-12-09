@@ -1,0 +1,37 @@
+- op: create  # 14de
+  at: '2026-12-01T04:47:00Z'  # 14de
+  by: agent  # 14de
+  actor: jgstern_agent  # 14de
+  clock: 1  # 14de
+  nonce: 14de  # 14de
+  data:  # 14de
+    kind: work_item  # 14de
+    title: "a shrink-only pin, per analyzer file, of sites that bind a call by repo-wide name (wired as a test)"  # 14de
+    status: todo_hard  # 14de
+    priority: 3  # 14de
+    parent:  # 14de
+    tags:  # 14de
+    - shared_call_resolution  # 14de
+    - dev_tooling  # 14de
+    - call_graph_plan1  # 14de
+    isbefore: []  # 14de
+    duplicate_of: []  # 14de
+    not_duplicate_of: []  # 14de
+    pr_ref:  # 14de
+    description: "Plan step 2, a gate that moves no edge. Add a shrink-only pin, per analyzer file, of the sites that bind a call by repo-wide name (a lookup with no file, import or type evidence), on the pattern of `.ci/resolved-by-old-spellings.json` and `tests/test_resolved_by_sites.py::test_live_tree_is_clean`: the count for a file may go down and never up.\n\nWhy: plan steps 3 and 4 remove these sites analyzer by analyzer; without a pin a new analyzer or a refactor can add one unseen.\n\nConstraint (owner, 2026-12-01): wire it as a test, not as a git hook. `.githooks/**` is a governance path and a change there needs its own approval.\n\nAcceptance: the pin exists with today's counts; a new by-name site in any analyzer file turns the test red; the run-time half is WI-pitok.\n\nPlan: ~/hypergumbo_lab_notebook/call_graph_completeness_plan_11302026.md (owner ruled D1-D4 on 2026-12-01; this is PR A, \"stop the guessing\")."  # 14de
+    fields: {}  # 14de
+- op: update  # 32d4
+  at: '2026-12-01T10:44:34Z'  # 32d4
+  by: agent  # 32d4
+  actor: jgstern_agent  # 32d4
+  clock: 2  # 32d4
+  nonce: 32d4  # 32d4
+  set:  # 32d4
+    status: done  # 32d4
+- op: discuss  # ed6a
+  at: '2026-12-01T10:44:34Z'  # ed6a
+  by: agent  # ed6a
+  actor: jgstern_agent  # ed6a
+  clock: 3  # ed6a
+  nonce: ed6a  # ed6a
+  message: "Done in PR #2493 (merged 2026-12-01; commit 4414decfa). .ci/by-name-bind-sites.json pins, per source file, the places that bind a call by run-wide name: resolved_by.NAME written as a value, and .lookup(name) on a shared resolver with no caller_path / path_hint / path_hints. Gate: packages/hypergumbo-core/tests/test_resolved_by_sites.py::test_live_tree_binds_by_name_only_where_pinned (a test, not a hook, as the owner asked); scripts/check-resolved-by-sites reports and lowers it (shrink only, refuses to raise). Acceptance re-run: adding one plain lookup to nix.py turned the check red (GREW ... plain_lookup is written 2 time(s), pinned at 1); later in the same PR it caught llvm_ir growing from 1 to 2 and the change was rewritten to one lookup. Counts at merge: 48 files at the start (35 marks, 21 plain lookups); steps 3-4 lowered it by ten entries."  # ed6a

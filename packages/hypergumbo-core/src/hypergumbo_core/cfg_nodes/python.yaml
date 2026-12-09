@@ -104,9 +104,16 @@ atomic_statement:
 # is called, not where it is written. Its body is built as its own CFG region
 # that MAY run, hung off the def statement, rather than inlined in sequence,
 # where its assignments killed the enclosing function's variables of the same
-# name. A `lambda` holds one expression and no statement, so it needs no entry.
+# name.
 nested_function:
   - node_type: function_definition
+    body_child: "field:body"
+  # A `lambda` holds one expression and no statement, but it reads what it
+  # captures when it RUNS: `get = lambda: x` then `x = secret` returns the
+  # secret. As a region its body is a statement that late_capture_edges can
+  # link a later `x` to (WI-pubat); as a capture_scope entry nothing read it
+  # late, so the walk saw the secret die at a print and could only withhold.
+  - node_type: lambda
     body_child: "field:body"
   # A class body runs once, where it is written, but its bindings are CLASS
   # attributes, not this scope's names: inlined, `u = "x"` in a class killed the
@@ -114,3 +121,32 @@ nested_function:
   # nothing it binds kill an outer definition.
   - node_type: class_definition
     body_child: "field:body"
+
+# In-place stores and address-of (WI-buzup). Read ONLY by
+# cfg.exposed_definitions, for the ADR-0017 §7b withhold rule: a §3a walk that
+# relied on a definition written INTO a referent (an element, field or
+# dereference target of one of these assignment forms), or on a variable whose
+# address is taken, may not refute a flow, because another name may reach the
+# value. The def/use records are not affected. Every entry has its own test in
+# test_definition_exposure.py, and the wiring gate requires both keys.
+store_target:
+  assignment:
+    - node_type: assignment
+      target_field: left
+    - node_type: augmented_assignment
+      target_field: left
+  target:
+    - node_type: subscript
+    - node_type: attribute
+address_of: []
+
+# Late-evaluation capture forms (WI-buzup), read ONLY by
+# cfg.exposed_definitions and unioned there with nested_function: a form that
+# reads enclosing names when it RUNS, later than where it is written, but
+# that the CFG builder must not treat as a nested function. A name mentioned
+# inside one is "captured". Required by the wiring gate in every language with
+# a def/use extractor; an empty list is the declared answer. Forms checked and
+# not added are listed, with the observed verdict, in
+# test_definition_exposure.py (_CAPTURE_FORMS_NOT_ADDED).
+capture_scope:
+  - node_type: generator_expression

@@ -1,0 +1,46 @@
+- op: create  # 11b2
+  at: '2026-12-02T01:53:01Z'  # 11b2
+  by: agent  # 11b2
+  actor: jgstern_agent  # 11b2
+  clock: 1  # 11b2
+  nonce: 11b2  # 11b2
+  data:  # 11b2
+    kind: work_item  # 11b2
+    title: "prepr: the pre-PR run lives in the lab notebook, not in scripts/"  # 11b2
+    status: todo_hard  # 11b2
+    priority: 3  # 11b2
+    parent:  # 11b2
+    tags:  # 11b2
+    - ci_infrastructure  # 11b2
+    - developer_experience  # 11b2
+    - smart_test  # 11b2
+    isbefore: []  # 11b2
+    duplicate_of: []  # 11b2
+    not_duplicate_of: []  # 11b2
+    pr_ref:  # 11b2
+    description: "WHAT. The pre-PR run every PR is expected to pass before auto-pr (line citations, quick tests, a self-selected smart-test run, architecture doc, claims coverage, optional self-claims, I/O allowlist, manifest commit, optional per-package stage) is ~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/prepr.sh, and its CI stand-ins are in another notebook directory (post_release_11162026/tools/ci_stubs). The repo does not contain the procedure its PRs depend on.\n\nDO. Move it into scripts/ (name it; keep the verdict line DONE / STOP / FAILED in a summary file), with the stubs, and tests. Carry over the rules it has gathered, each with its reason (its comments): stop at the first red step; the per-package and self-claims stages off by default (owner 11-19, 11-24); since 2026-12-02 the quick stage adds every packages/*/tests/test_call_anchor_gate*.py and tests/test_check_allowlist_commands.py::test_live_tree_passes when a packages/*/src file changed since the merge-base with origin/dev (83 tests, ~8 s; plan 1 B lost three 5-13 min runs to them).\n\nALSO, the final checks before auto-pr for a large PR (owner question 2026-12-02): check-package-coverage --serial runs every package's tests, each package alone; with `smart-test tests/ packages/hypergumbo/tests` (the 182 files it does not run) that covers everything smart-test --full runs except cross-package interference in one process. So: --full only when the change touches shared state (registries, shared fixtures, conftest). Write the rule into the script's help or a playbook.\n\nOWNER-APPROVED 2026-12-01/02 (\"apply all that once this current PR gets merged\"); plan: ~/hypergumbo_lab_notebook/after_prb_12012026/PLAN.md."  # 11b2
+    fields: {}  # 11b2
+- op: update  # b0a2
+  at: '2026-12-02T01:55:28Z'  # b0a2
+  by: agent  # b0a2
+  actor: jgstern_agent  # b0a2
+  clock: 2  # b0a2
+  nonce: b0a2  # b0a2
+  set: {}  # b0a2
+  add:  # b0a2
+    not_duplicate_of: [WI-vopub-nopuh-hufub-fimif-mulim-paham-molub-ruzup]  # b0a2
+- op: update  # d937
+  at: '2026-12-02T06:18:23Z'  # d937
+  by: agent  # d937
+  actor: jgstern_agent  # d937
+  clock: 3  # d937
+  nonce: d937  # d937
+  set:  # d937
+    status: done  # d937
+- op: discuss  # 0897
+  at: '2026-12-02T06:18:24Z'  # 0897
+  by: agent  # 0897
+  actor: jgstern_agent  # 0897
+  clock: 4  # 0897
+  nonce: '0897'  # 0897
+  message: "Done in PR #2509 (merged to dev 4e6dfd869). The pre-PR run is scripts/prepr, with tests/test_prepr.py (12 cases). Repro on merged dev: `scripts/prepr --help` prints the verdict rule (DONE / STOP / FAILED as the last line of <log-dir>/prepr.txt) and the final-check rule; `scripts/prepr onlyone` prints the usage line and exits 2; `smart-test tests/test_prepr.py` 12 passed. Production run: scripts/prepr was PR #2509's own pre-PR check: every step rc=0, architecture and manifest committed, verdict DONE (log ~/hypergumbo_lab_notebook/after_prb_12012026/nosap/checks/prepr.txt). Carried over with reasons in comments: stop at the first red step that later steps depend on; self-claims and per-package off by default (owner 11-19, 11-24); the call-anchor and allowlist-commands gates in the quick step on a packages/*/src change (now also when there is no merge-base). The final-check rule (PLAN item 10) is in --help and PREPR_FINAL=1 runs it: check-package-coverage --serial, then smart-test tests/ packages/hypergumbo/tests; --full only for state shared across packages. Changed: the log dir resolves against the caller's cwd (the old one landed inside the repo for a relative path); the CI stand-ins are written per run into the log dir, not kept in the tree. AGENTS.md points to it. NOT exercised on a real run yet: PREPR_FINAL=1 and PREPR_PER_PACKAGE=1 (tested only with stand-ins)."  # 0897

@@ -1,0 +1,23 @@
+- op: create  # 4aa5
+  at: '2026-12-01T04:43:10Z'  # 4aa5
+  by: agent  # 4aa5
+  actor: jgstern_agent  # 4aa5
+  clock: 1  # 4aa5
+  nonce: 4aa5  # 4aa5
+  data:  # 4aa5
+    kind: invariant  # 4aa5
+    title: "test_compact: the victim-removal ordering test's 60 seeds are on test paths and are filtered out before victim removal"  # 4aa5
+    status: violated  # 4aa5
+    priority: 3  # 4aa5
+    parent:  # 4aa5
+    tags:  # 4aa5
+    - compact  # 4aa5
+    - archaeology_round3  # 4aa5
+    isbefore: []  # 4aa5
+    duplicate_of: []  # 4aa5
+    not_duplicate_of: []  # 4aa5
+    pr_ref:  # 4aa5
+    description: "Found by archaeology round 3 (reviewer group G16). Confirmed on dev 9f176cd29.\n\npackages/hypergumbo-core/tests/test_compact.py `test_shrink_loop_preserves_edges_with_disconnected_seeds` (~:3603-3690) builds 60 entrypoint seeds at `src/integration/Test{i}.java` to exercise victim removal's ordering (zero-local-degree first, then non-forced, then lowest centrality). `compact._is_test_node(\"src/integration/Test0.java\", {})` returns True, so `format_tiered_behavior_map` drops all 60 from `eligible_symbols` before selection. No seed reaches victim removal; the test passes on the production nodes alone and does not exercise the forced-versus-local-degree ordering its docstring describes.\n\nRepro: ~/hypergumbo_lab_notebook/archaeology_round3_12012026/repros/compact_tiered.py (line \"F4\").\n\nAcceptance: the fixture's seeds survive the eligibility filter (assert that first), and a mutation of the victim ordering turns the test red."  # 4aa5
+    fields:  # 4aa5
+      statement: "A test of victim removal's ordering has seeds that reach victim removal"  # 4aa5
+      root_cause: "The fixture paths src/integration/Test{i}.java are test paths to _is_test_node, and the tiered formatter drops test nodes before selection"  # 4aa5

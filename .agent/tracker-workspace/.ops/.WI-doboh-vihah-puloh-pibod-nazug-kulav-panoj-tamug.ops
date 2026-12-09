@@ -1,0 +1,42 @@
+- op: create  # ec5f
+  at: '2026-11-19T15:09:43Z'  # ec5f
+  by: agent  # ec5f
+  actor: jgstern_agent  # ec5f
+  clock: 1  # ec5f
+  nonce: ec5f  # ec5f
+  data:  # ec5f
+    kind: work_item  # ec5f
+    title: "dart: the signature renderer cuts a default value at its first comma; named parameters hash 'name ='"  # ec5f
+    status: todo_hard  # ec5f
+    priority: 3  # ec5f
+    parent:  # ec5f
+    tags:  # ec5f
+    - stable_id  # ec5f
+    isbefore: []  # ec5f
+    duplicate_of: []  # ec5f
+    not_duplicate_of: []  # ec5f
+    pr_ref:  # ec5f
+    description: "Dart's signature renderer cuts a default value at its first comma, and named parameters hash \"name =\".\n\nREPRO: void f({Size s = const Size(1, 2)}) renders the signature ({Size s = ..., 2)}). Cause: _extract_dart_signature's re.sub(r'\\s*=\\s*[^,}\\]]+', ...) stops at the first comma inside the default. Named parameters also keep \"name =\" in the hashed text. Found during WI-tojov (PR 3, commit 4e0163454): the item attributed Dart fragments to split_params_top_level, but they come from this regex. Evidence: /home/jgstern_agent/hypergumbo_lab_notebook/fast_smart_test_build_11172026/pr3/tojov/RESULTS.md residual 2. Changing it moves Dart typed ids, so it needs a scheme bump."  # ec5f
+    fields: {}  # ec5f
+- op: discuss  # 2b04
+  at: '2026-11-19T16:42:08Z'  # 2b04
+  by: agent  # 2b04
+  actor: jgstern_agent  # 2b04
+  clock: 2  # 2b04
+  nonce: 2b04  # 2b04
+  message: "OWNER RULING 2026-11-19 (in session): build in PR 3 (the stable-id v16 bump)."  # 2b04
+- op: update  # e974
+  at: '2026-11-20T01:48:52Z'  # e974
+  by: agent  # e974
+  actor: jgstern_agent  # e974
+  clock: 3  # e974
+  nonce: e974  # e974
+  set:  # e974
+    status: done  # e974
+- op: discuss  # ff89
+  at: '2026-11-20T01:48:52Z'  # ff89
+  by: agent  # ff89
+  actor: jgstern_agent  # ff89
+  clock: 4  # ff89
+  nonce: ff89  # ff89
+  message: "Done in PR #2291 (dev 703dce32b; commit 82e4bdff1, hashed text rebuilt from the tree in 0ba139f47). Live on dev 703dce32b: python ~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/closure_pr3/dart_hashed.py 'void f({Size s = const Size(1, 2)}) {}' -> displayed '({Size s = ...})' (item: '({Size s = ..., 2)}'), hashed '({Size})' (no 'name =', no default). hypergumbo survey on Dart variants: f({Size s = const Size(1, 2)}) in (a) and f({Size t = const Size(3, 4)}) in (b) share hgstableid16:7e4e0e9f0a7813ff (renaming the named parameter and changing its default do not move it); w({required String text, int sid = 0}) hashes the same in a and b (2ab1a830c7ce5930); control (c) with the parameter TYPE changed (f({int s = 1})) moves to 4326501be7b9ef5e. Evidence: ~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/closure_pr3/doboh.txt"  # ff89

@@ -1,0 +1,21 @@
+- op: create  # f491
+  at: '2026-11-29T15:08:26Z'  # f491
+  by: agent  # f491
+  actor: jgstern_agent  # f491
+  clock: 1  # f491
+  nonce: f491  # f491
+  data:  # f491
+    kind: work_item  # f491
+    title: "robot: a resource file's own keyword is taken first, embedded arguments and translated BDD prefixes are not read, BuiltIn list is of 3.x"  # f491
+    status: todo_hard  # f491
+    priority: 3  # f491
+    parent:  # f491
+    tags:  # f491
+    - shared_call_resolution  # f491
+    - analysis_quality  # f491
+    isbefore: []  # f491
+    duplicate_of: []  # f491
+    not_duplicate_of: []  # f491
+    pr_ref:  # f491
+    description: "WHAT (documentation check of 2026-11-29, WI-dolut; Robot Framework User Guide on robotframework.org)\n1. Keyword search order: for a call inside a resource file the analyzer takes that file's own keyword first (run: res.resource:Helper). The User Guide's \"Keyword scopes\" puts the suite file being executed first and states own-file precedence only for embedded-argument matches.\n2. Embedded arguments are not handled: such calls are unresolved stubs (never a wrong edge).\n3. BDD prefixes: the five English ones match; translated prefixes (Robot Framework 6.0 and later) are missing.\n4. Resource files ending in .txt, .tsv, .rst, .rest, .md and .json are not read.\n5. BUILTIN_KEYWORDS (robot.py:143-212, 182 names): 2 entries are not in BuiltIn 7.x (Run Keyword If All Critical Tests Passed, Run Keyword If Any Critical Tests Failed; they exist in 3.2.2); 4 are missing (Reset Log Level, Set Task Metadata, Set Test Metadata, Convert To List). A listed name makes no edge and no stub; a missing one makes a stub. Neither allows or stops a bind to a user keyword.\n\nMATCHES: suite file before resource files; ties left unresolved; user keywords over library keywords; name normalisation (case, spaces, underscores); resource lookup order.\nNOT CHECKED: the Translations appendix.\n\nWHERE: robot.py. Report: ~/hypergumbo_lab_notebook/rulings_11292026/dolut/ocaml_r_robot_erlang.md section 3; fixtures ~/hypergumbo_lab_notebook/rulings_11292026/dolut/fixtures/orre/fx.\nDONE WHEN: 1 is decided (bind as the Guide orders, or state the own-file-first rule as a deliberate approximation), the list is corrected, and 2 to 4 are built or stated as limits."  # f491
+    fields: {}  # f491

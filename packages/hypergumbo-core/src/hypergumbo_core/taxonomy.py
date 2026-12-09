@@ -524,6 +524,49 @@ LANGUAGES: dict[str, LanguageSpec] = {
         extensions=["*.slim"],
         roles=FileRole.CONFIG,
     ),
+    # The other view-template linkers' labels, registered as the Rails ones
+    # above were and for the same reason: each template node carries its
+    # file's template language (ADR-0031 Class A), and these seven were off
+    # the language axis (an axis_conformance error per template). The label is
+    # the word the linker already writes, so no template's id moves: Phoenix
+    # (eex, heex, leex), Spring (ftl for FreeMarker, vm for Velocity, jsp),
+    # Django (jinja). Not folded to elixir, java, python or html: each is a
+    # template language embedding another one, as erb is.
+    "eex": LanguageSpec(
+        name="eex",
+        extensions=["*.eex"],
+        roles=FileRole.CONFIG,
+    ),
+    "heex": LanguageSpec(
+        name="heex",
+        extensions=["*.heex"],
+        roles=FileRole.CONFIG,
+    ),
+    "leex": LanguageSpec(
+        name="leex",
+        extensions=["*.leex"],
+        roles=FileRole.CONFIG,
+    ),
+    "ftl": LanguageSpec(
+        name="ftl",
+        extensions=["*.ftl", "*.ftlh"],
+        roles=FileRole.CONFIG,
+    ),
+    "vm": LanguageSpec(
+        name="vm",
+        extensions=["*.vm"],
+        roles=FileRole.CONFIG,
+    ),
+    "jsp": LanguageSpec(
+        name="jsp",
+        extensions=["*.jsp"],
+        roles=FileRole.CONFIG,
+    ),
+    "jinja": LanguageSpec(
+        name="jinja",
+        extensions=["*.jinja", "*.jinja2", "*.j2"],
+        roles=FileRole.CONFIG,
+    ),
     "css": LanguageSpec(
         name="css",
         extensions=["*.css", "*.scss", "*.sass", "*.less"],
@@ -625,6 +668,16 @@ for _lang_name, _spec in LANGUAGES.items():
             _EXTENSION_MAP[_ext.lower()] = _lang_name  # "Dockerfile" -> "dockerfile"
 
 
+#: The extensions of more than one suffix that ``get_language`` reads whole.
+#: The last suffix alone read ``x.blade.php`` as ``php``, so the ``blade``
+#: spec was unreachable: a template's file node kept the ``php:`` slot and the
+#: file stable id ``file:php:<path>`` (WI-luroj). The other compound
+#: extensions LANGUAGES declares still read by their last suffix: ``.d.ts``
+#: is TypeScript either way, and ``.lagda.md`` (Agda) would also change its
+#: role from DOCUMENTATION to ANALYZABLE, which is not decided.
+_COMPOUND_EXTENSIONS = (".blade.php",)
+
+
 def get_language(path: Path) -> Optional[str]:
     """Get the language name for a file based on its extension.
 
@@ -637,6 +690,12 @@ def get_language(path: Path) -> Optional[str]:
     # Try exact filename match first (for Dockerfile, Makefile, etc.)
     if path.name.lower() in _EXTENSION_MAP:
         return _EXTENSION_MAP[path.name.lower()]
+
+    # A compound extension before the last suffix (``.blade.php``)
+    name = path.name.lower()
+    for compound in _COMPOUND_EXTENSIONS:
+        if name.endswith(compound):
+            return _EXTENSION_MAP[compound]
 
     # Try extension match
     suffix = path.suffix.lower()

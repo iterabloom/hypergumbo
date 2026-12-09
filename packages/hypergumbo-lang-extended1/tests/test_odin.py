@@ -161,11 +161,14 @@ class TestAnalyzeOdin:
         """Should extract struct declarations."""
         result = analyze_odin(odin_repo)
 
-        structs = [s for s in result.symbols if s.kind == "class" and (s.meta is None or "is_union" not in s.meta)]
+        # A struct is kind ``struct`` (WI-lilab: it was ``class``).
+        structs = [s for s in result.symbols if s.kind == "struct"]
         struct_names = {s.name for s in structs}
 
         assert "Point" in struct_names
         assert "Vector" in struct_names
+        assert "Result" not in struct_names
+        assert not [s for s in result.symbols if s.kind == "class"]
 
     def test_extracts_enums(self, odin_repo: Path) -> None:
         """Should extract enum declarations."""
@@ -180,10 +183,13 @@ class TestAnalyzeOdin:
         """Should extract union declarations."""
         result = analyze_odin(odin_repo)
 
-        unions = [s for s in result.symbols if s.meta and s.meta.get("is_union")]
+        # A union is kind ``union`` (WI-lilab: it was ``class``).
+        unions = [s for s in result.symbols if s.kind == "union"]
         union_names = {s.name for s in unions}
 
         assert "Result" in union_names
+        assert "Point" not in union_names
+        assert all((s.meta or {}).get("is_union") for s in unions)
 
     def test_extracts_imports(self, odin_repo: Path) -> None:
         """Should extract import edges."""
@@ -421,7 +427,7 @@ def _kind_slot_result(tmp_path: Path):
 def test_the_odin_id_fixture_reaches_every_kind(tmp_path: Path) -> None:
     result = _kind_slot_result(tmp_path)
     got = sorted((s.kind, s.name) for s in result.symbols)
-    assert got == [('class', 'Point'), ('class', 'Value'), ('enum', 'Color'), ('function', 'helper'), ('function', 'main')], got
+    assert got == [('enum', 'Color'), ('function', 'helper'), ('function', 'main'), ('struct', 'Point'), ('union', 'Value')], got
 
 
 def test_every_odin_node_id_names_its_symbols_own_kind(tmp_path: Path) -> None:
@@ -443,3 +449,51 @@ def test_a_odin_calls_edge_starts_and_ends_on_a_symbol(tmp_path: Path) -> None:
     assert edges
     assert [e.src for e in edges if e.src not in ids] == []
     assert any(e.dst in ids for e in edges)
+
+
+class TestOdinResolvedBy:
+    """``meta["resolved_by"]`` on a resolved call (audit 0030)."""
+
+    def test_call_found_in_run_registry_is_name(self, tmp_path: Path) -> None:
+        (tmp_path / "main.odin").write_text("""package main
+
+helper :: proc() {
+}
+
+main :: proc() {
+    helper()
+}
+""")
+        result = analyze_odin(tmp_path)
+        calls = [e for e in result.edges if e.edge_type == "calls" and e.is_resolved]
+        assert len(calls) == 1
+        assert "helper" in calls[0].dst
+        assert calls[0].resolved_by == "name"
+
+    def test_a_name_two_files_declare_is_unresolved(self, tmp_path: Path) -> None:
+        """Nothing chooses between two declarations: the call is a refused
+        tie, an unresolved edge, never the one registered last (ADR-0064)."""
+        for pkg, n in (("a", 1), ("b", 2)):
+            (tmp_path / pkg).mkdir()
+            (tmp_path / pkg / f"{pkg}.odin").write_text(
+                f"package {pkg}\n\nhelper :: proc() -> int {{\n\treturn {n}\n}}\n",
+            )
+        (tmp_path / "main.odin").write_text("package main\n\nmain :: proc() {\n\thelper()\n}\n")
+        result = analyze_odin(tmp_path)
+        calls = [e for e in result.edges if e.edge_type == "calls"]
+        assert len(calls) == 1
+        assert not calls[0].is_resolved
+        assert ":unresolved" in calls[0].dst
+
+    def test_the_callers_own_declaration_binds_as_same_file(self, tmp_path: Path) -> None:
+        (tmp_path / "a").mkdir()
+        (tmp_path / "a" / "a.odin").write_text("package a\n\nhelper :: proc() -> int {\n\treturn 1\n}\n")
+        (tmp_path / "main.odin").write_text(
+            "package main\n\nhelper :: proc() -> int {\n\treturn 2\n}\n\nmain :: proc() {\n\thelper()\n}\n",
+        )
+        result = analyze_odin(tmp_path)
+        calls = [e for e in result.edges if e.edge_type == "calls"]
+        assert len(calls) == 1
+        own = next(s for s in result.symbols if s.name == "helper" and s.path == "main.odin")
+        assert calls[0].dst == own.id
+        assert calls[0].resolved_by == "same_file"

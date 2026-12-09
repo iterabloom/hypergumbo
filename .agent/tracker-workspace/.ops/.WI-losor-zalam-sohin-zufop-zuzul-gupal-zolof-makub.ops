@@ -1,0 +1,21 @@
+- op: create  # c945
+  at: '2026-12-04T10:39:50Z'  # c945
+  by: agent  # c945
+  actor: jgstern_agent  # c945
+  clock: 1  # c945
+  nonce: c945  # c945
+  data:  # c945
+    kind: work_item  # c945
+    title: "smart-test relies on setpriv to end its pytest with the shell and says nothing where it cannot: without setpriv a kill of the pid still orphans pytest, and SIGINT to the pid alone does nothing, seen on scripts/smart-test"  # c945
+    status: todo_soft  # c945
+    priority: 4  # c945
+    parent:  # c945
+    tags:  # c945
+    - smart_test  # c945
+    - test_infrastructure  # c945
+    isbefore: []  # c945
+    duplicate_of: []  # c945
+    not_duplicate_of: []  # c945
+    pr_ref:  # c945
+    description: "WHAT REMAINS after the fix for WI-manos-hifid-butok-pinij-fazug-paful-ranij-higuj (pytest is started with `setpriv --pdeathsig TERM`, so it is signalled when the smart-test shell dies).\n\nREPRO\n- On a machine without util-linux's setpriv: `kill <smart-test pid>` during a run. Expected from the code, not observed here (this machine and CI have setpriv): pytest runs to its end and holds .ci/.smart-test.lock, as before the fix. smart-test prints nothing to say the run is unprotected.\n- On any machine: `kill -INT <smart-test pid>` (the pid alone, not the group). Observed 2026-12-04 before the fix and not changed by it: nothing happens; the run goes on to its normal end.\n\nMECHANISM\nsmart-test does not itself tell its child that the shell is going. bash runs no trap while it waits for a foreground child, so the script relies on the kernel (PR_SET_PDEATHSIG, set through setpriv). Where setpriv is missing, WITH_PARENT is empty and the child is started as before. SIGINT to the shell alone is left to bash, which waits for the child.\n\nEXTENT\n- Found: no setpriv (read in the code); SIGINT to the pid alone (observed).\n- Same mechanism, not started with the protection at all: `--background` (the full suite in a background subshell), and the helper commands that are not pytest (the reverse slice, coverage-select): a shell killed during the selection leaves the helper running with the lock's descriptor until it ends.\n- Not checked: SIGHUP; a process a test starts in a session of its own; macOS.\n\nCLOSE WHEN\n- a run on a machine without setpriv either ends its pytest when the shell is killed or says at its start that it cannot;\n- SIGINT to the shell's pid alone either stops the run or is documented as not doing so (it is, in the smart-test playbook: then this bullet is met by the text and needs no code);\n- the helpers and `--background` are either started with the same protection or listed as not having it;\n- a test goes red when the protection is removed from one of the cases this item adds."  # c945
+    fields: {}  # c945

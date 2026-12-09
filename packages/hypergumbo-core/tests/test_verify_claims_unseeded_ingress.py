@@ -135,8 +135,10 @@ def _verdicts(
 
 
 @pytest.mark.parametrize("app,language,module,handler,parameter_seeded", [
-    # Flask's request is a framework GLOBAL: no parameter to seed (WI-gabak gave
-    # its chains a slot; the rows are WI-ritog's remaining Flask step).
+    # Flask's request is a framework GLOBAL: no parameter to seed. The shipped
+    # community flask.request rows (WI-ritog) are turned off for this case, so
+    # it stays the unseeded-global case; with them the write is found
+    # (test_python_web_request_seeds).
     (("app.py", _FLASK_APP), "python", "flask", "save", False),
     # Express and Go hand the request as a PARAMETER, which WI-sosov seeds.
     (("server.js", _EXPRESS_APP), "javascript", "express", "_GET_save_handler", True),
@@ -150,7 +152,9 @@ def test_a_request_handler_withholds_the_untrusted_input_verdict(
     parameter_seeded: bool, classified: bool,
 ) -> None:
     extra = (["--io-primitives", str(_overlay(tmp_path, language, module))]
-             if classified else None)
+             if classified else [])
+    if not parameter_seeded:
+        extra.append("--no-default-overlays")
     verdicts = _verdicts(tmp_path, monkeypatch, dict([app]), extra)
     taint = verdicts["untrusted-input-no-host-fs"]
     if parameter_seeded:
@@ -182,9 +186,9 @@ def test_the_handlers_are_the_request_ingress_entrypoints_only() -> None:
     entrypoints = [
         {"kind": "http_route", "symbol_id": "python:app.py:7-11:save:function",
          "label": "HTTP route /save"},
-        {"kind": "express_route", "symbol_id": "javascript:s.js:6-9:h:function",
+        {"kind": "http_route", "symbol_id": "javascript:s.js:6-9:h:function",
          "label": "HTTP GET /h"},
-        {"kind": "main_function", "symbol_id": "python:app.py:3-3:app:variable",
+        {"kind": "hosted_application", "symbol_id": "python:app.py:3-3:app:variable",
          "label": "Flask application"},
         {"kind": "cli_command", "symbol_id": "python:cli.py:1-5:run:function",
          "label": "CLI run"},

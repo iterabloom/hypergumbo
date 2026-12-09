@@ -1,0 +1,21 @@
+- op: create  # 43ec
+  at: '2026-12-06T12:26:30Z'  # 43ec
+  by: agent  # 43ec
+  actor: jgstern_agent  # 43ec
+  clock: 1  # 43ec
+  nonce: 43ec  # 43ec
+  data:  # 43ec
+    kind: work_item  # 43ec
+    title: "survey or sketch of a bare repository reads a refused git query as no value, seen as no remote"  # 43ec
+    status: todo_hard  # 43ec
+    priority: 4  # 43ec
+    parent:  # 43ec
+    tags:  # 43ec
+    - robustness  # 43ec
+    - sec9_followup  # 43ec
+    isbefore: []  # 43ec
+    duplicate_of: []  # 43ec
+    not_duplicate_of: []  # 43ec
+    pr_ref:  # 43ec
+    description: "REPRO (not run end to end; from the first review's traps/bare.git): through the wrapper, `config --get remote.origin.url` in a bare repository exits 1 with empty stderr, and repo_fingerprint reads that as no remote.\n\nMECHANISM: the wrapper sets safe.bareRepository=explicit, which refuses the repository; callers read any failure as an absent value. Only jank passes named_by_user.\n\nEXTENT: the repo_fingerprint and config callers. The review found the fingerprint unchanged for the layouts it tried. A bare repository holds no work tree to analyse, so the practical reach is small.\n\nCLOSE WHEN: a refused repository is reported as refused where the value is shown, or a bare repository the user names is read as for jank; a test pins which."  # 43ec
+    fields: {}  # 43ec

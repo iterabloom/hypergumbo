@@ -28,7 +28,7 @@ class _Completed:
     stdout: bytes = b""
 
 
-def _found(name: str) -> Optional[str]:
+def _found(name: str, **_: object) -> Optional[str]:
     return f"/fake/bin/{name}"
 
 
@@ -40,7 +40,7 @@ class TestTheBinaryProbe:
 
     def test_missing_binary_is_unavailable_without_running_anything(self) -> None:
         calls: list[list[str]] = []
-        assert is_scip_python_available(which=lambda n: None, runner=lambda argv, **kw: calls.append(argv)) is False
+        assert is_scip_python_available(which=lambda n, **_: None, runner=lambda argv, **kw: calls.append(argv)) is False
         assert calls == []
 
     def test_a_working_binary_is_available(self) -> None:

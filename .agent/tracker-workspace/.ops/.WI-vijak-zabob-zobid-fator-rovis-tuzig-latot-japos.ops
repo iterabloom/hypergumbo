@@ -1,0 +1,48 @@
+- op: create  # 718c
+  at: '2026-12-03T10:11:22Z'  # 718c
+  by: agent  # 718c
+  actor: jgstern_agent  # 718c
+  clock: 1  # 718c
+  nonce: 718c  # 718c
+  data:  # 718c
+    kind: work_item  # 718c
+    title: "A node's meta.concepts list changes order from one survey of the same tree to the next (nest: up to 25 nodes)"  # 718c
+    status: todo_hard  # 718c
+    priority: 3  # 718c
+    parent:  # 718c
+    tags: []  # 718c
+    isbefore: []  # 718c
+    duplicate_of: []  # 718c
+    not_duplicate_of: []  # 718c
+    pr_ref:  # 718c
+    description: "WHAT\nA node's meta.concepts list holds the same entries in a different ORDER from one survey of the same tree to the next. The entries from different framework pattern files change places.\n\nMEASURED (2026-12-03, three surveys of ~/whole_bunch_of_repos/nest at the same commit, same code apart from call-edge meta: ~/hg_wt_scratch/rfacts/nest.before.json, nest.probe.json, nest.after.json): 25 nodes whose concepts list differs in order across the three maps; the members are the same in every map. Between the first two maps and an earlier third one, 2 nodes differed (two benchmarks handlers, fastify before express in one and after it in the other). Example: RecipesResolver (integration/graphql-code-first/src/recipes/recipes.resolver.ts) reads [nestjs interceptor, graphql graphql_resolver] in two maps and [graphql graphql_resolver, nestjs interceptor] in the third. CatsController: graphql auth last-but-one in two maps, first in the third.\n\nWHY IT MATTERS\nTwo surveys of one tree are not byte-identical, and a map diff reports node records that did not change. okhttp, jedis and ripgrep showed no such node in the same three-way comparison (they match fewer framework pattern files).\n\nNOT CHECKED\nThe cause (the order in which pattern files or their matches are visited; a set iterated without sorting is the usual shape). Whether --reproducible sorts the list. Whether any reader takes the first concept as the node's main one.\n\nREPRO\nhypergumbo survey ~/whole_bunch_of_repos/nest --no-sketch-fan-out --no-handler-slices --out a.json, twice with separate XDG_CACHE_HOME, then compare each node's meta.concepts as an ordered list."  # 718c
+    fields: {}  # 718c
+- op: discuss  # 2c6d
+  at: '2026-12-03T11:11:56Z'  # 2c6d
+  by: agent  # 2c6d
+  actor: jgstern_agent  # 2c6d
+  clock: 2  # 2c6d
+  nonce: 2c6d  # 2c6d
+  message: "QUEUED (owner 2026-12-03, in session: 'please add ... to the queue'). Place, chosen by the agent and reported to the owner: step 6 of 9, with WI-rahir. The queue as a whole: LIVE.md section 4 of the lab notebook."  # 2c6d
+- op: discuss  # 9db7
+  at: '2026-12-03T11:40:11Z'  # 9db7
+  by: agent  # 9db7
+  actor: jgstern_agent  # 9db7
+  clock: 3  # 9db7
+  nonce: 9db7  # 9db7
+  message: "QUEUE REORDERED (owner 2026-12-03, in session: 'yes to extent still relevant' to moving the type-checker backends ahead of the batch). step 4 of 9 (was 6), with WI-rahir. The queue as a whole: LIVE.md section 4 of the lab notebook."  # 9db7
+- op: update  # f313
+  at: '2026-12-04T13:15:12Z'  # f313
+  by: agent  # f313
+  actor: jgstern_agent  # f313
+  clock: 4  # f313
+  nonce: f313  # f313
+  set:  # f313
+    status: done  # f313
+- op: discuss  # af24
+  at: '2026-12-04T13:15:12Z'  # af24
+  by: agent  # af24
+  actor: jgstern_agent  # af24
+  clock: 5  # af24
+  nonce: af24  # af24
+  message: "Fixed in PR #2557 (commit b0f81420b). CAUSE (the item left it unchecked): enrich_symbols loaded the pattern files of the detected frameworks in the order a set of their names iterates, which is the hash seed's; that order is the order of every symbol's concepts.\n\nREPRO RE-RUN on dev 03aade1ed (the filed command, two surveys of nest with a cache each; the hash seed fixed per survey so that the two orders are known to differ): seeds 1 and 3: 0 of 23,522 nodes differ in the order of meta.concepts, and none in its members (241 nodes hold concepts from two or more pattern files).\nBEFORE, same procedure on the unfixed code: seeds 1 and 3 differ in the order of meta.concepts on 23 nodes (RecipesResolver: [nestjs interceptor, graphql graphql_resolver] against [graphql graphql_resolver, nestjs interceptor]) and in no other node or edge field. Seeds 1 and 2 show nothing either way: they happen to order nestjs/graphql and express/fastify alike, so that pair is not a control.\nA CASE THE ITEM DOES NOT NAME: a symbol matched by two pattern files, enriched with the set iterated in either order (test_framework_patterns.py::TestConceptOrderDoesNotFollowTheFrameworkSet): one list, and the per-file report in one order. Both tests go red without the sort.\nEXTENT SWEPT: the other loops over the detected frameworks (the report's counter; sketch's config list) do not write an order. With the fix, the two nest maps differ in nothing but run ids across all 23,522 nodes and 77,290 edges.\n\nThe item's other unchecked points: no reader takes a node's first concept as its main one by index (none found by search; several loop over the list, and on nest no node or edge field depended on the order). --reproducible was not run.\n\nNOT ASSERTED: trees other than nest (okhttp, jedis and ripgrep showed no such node before the fix; no other tree was run under two seeds); that no other set reaches a map in iteration order elsewhere in the pipeline.\nRESIDUAL: none filed. No second instance was found."  # af24

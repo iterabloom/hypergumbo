@@ -9,6 +9,7 @@ from hypergumbo_lang_extended1.solidity import (
     find_solidity_files,
     is_solidity_tree_sitter_available,
 )
+from hypergumbo_core.identity_schemes import STABLE_ID_PREFIX
 
 
 # INV-lapas: these tests select the callable they care about; they do not
@@ -323,7 +324,7 @@ class TestSolidityEdgeCases:
 
     def test_empty_file_symbols(self, temp_repo: Path) -> None:
         """Extracting symbols from an empty file produces no symbols."""
-        from hypergumbo_lang_extended1.solidity import _extract_symbols_from_tree
+        from hypergumbo_lang_extended1.solidity import _extract_symbols_from_tree, _solidity_type_names
         from hypergumbo_core.analyze.base import FileAnalysis
         import tree_sitter
         import tree_sitter_solidity
@@ -341,7 +342,10 @@ class TestSolidityEdgeCases:
         tree = parser.parse(source)
         analysis = FileAnalysis()
 
-        _extract_symbols_from_tree(tree, source, str(temp_repo / "Empty.sol"), "test-run-id", analysis)
+        _extract_symbols_from_tree(
+            tree, source, str(temp_repo / "Empty.sol"), "test-run-id", analysis,
+            _solidity_type_names(tree, source),
+        )
 
         assert analysis.symbols == []
         assert analysis.symbol_by_name == {}
@@ -368,7 +372,7 @@ class TestSolidityEdgeCases:
 
         edges, aliases = _extract_edges_from_tree(
             tree, source, str(temp_repo / "Empty.sol"),
-            {}, {}, "test-run-id", resolver,
+            {}, "test-run-id", resolver,
         )
 
         assert edges == []
@@ -1682,7 +1686,7 @@ def test_callable_kinds_carry_stable_id(tmp_path: Path) -> None:
         assert syms, f"no {kind} symbols emitted"
         for s in syms:
             assert (
-                s.stable_id is not None and s.stable_id.startswith("hgstableid15:")
+                s.stable_id is not None and s.stable_id.startswith(STABLE_ID_PREFIX)
             ), f"{kind} {s.name} has stable_id={s.stable_id!r}"
 
 

@@ -1,0 +1,22 @@
+- op: create  # fb41
+  at: '2026-12-06T19:14:12Z'  # fb41
+  by: agent  # fb41
+  actor: jgstern_agent  # fb41
+  clock: 1  # fb41
+  nonce: fb41  # fb41
+  data:  # fb41
+    kind: work_item  # fb41
+    title: "swift: a call on a static property or field of the type is not screened as the other type members are, seen on TCA Self.off(showSkippedAssertions:) bound to the field Exhaustivity.off"  # fb41
+    status: todo_hard  # fb41
+    priority: 3  # fb41
+    parent:  # fb41
+    tags:  # fb41
+    - swift  # fb41
+    - call_graph  # fb41
+    - batch7_followup  # fb41
+    isbefore: []  # fb41
+    duplicate_of: []  # fb41
+    not_duplicate_of: []  # fb41
+    pr_ref:  # fb41
+    description: "REPRO (Swift and Scala branch, final tip; worker reading): swift-composable-architecture Sources/ComposableArchitecture/TestStore.swift:2497 `Self.off(showSkippedAssertions:)` binds the field Exhaustivity.off; the enum case `off(showSkippedAssertions:)` is what the call constructs.\n\nMECHANISM: inherited_calls' field step (site 2, step 2b) does not ask overload_arity.reaches, and a call written like a function on a static field name reaches enum cases with associated values, which the step does not consider.\n\nEXTENT: TCA only, this site (one of 5 wrong among 30 gained calls read at an earlier round). An enum case with associated values against a static func of the same name: code review 2 lists the shape as attacked without a finding.\n\nCLOSE WHEN: that site binds the enum case or stays unresolved, and a fixture with a static property and an enum case of one name pins it."  # fb41
+    fields: {}  # fb41

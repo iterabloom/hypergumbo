@@ -1,0 +1,21 @@
+- op: create  # a24b
+  at: '2026-12-05T23:28:16Z'  # a24b
+  by: agent  # a24b
+  actor: jgstern_agent  # a24b
+  clock: 1  # a24b
+  nonce: a24b  # a24b
+  data:  # a24b
+    kind: work_item  # a24b
+    title: "cpp analyzer: a function defined through a namespace qualifier is kind method, seen on `void ns::f() {}`"  # a24b
+    status: todo_hard  # a24b
+    priority: 3  # a24b
+    parent:  # a24b
+    tags:  # a24b
+    - cpp  # a24b
+    - jatob_followup  # a24b
+    isbefore: []  # a24b
+    duplicate_of: []  # a24b
+    not_duplicate_of: []  # a24b
+    pr_ref:  # a24b
+    description: "REPRO: `namespace ns { struct E {}; void f(); bool operator==(const E&, const E&); } void ns::f() {} bool ns::operator==(const ns::E&, const ns::E&) { return true; }` gives `method 'ns::f'` and `method 'ns::operator=='`; since PR #2576 the latter also carries runs_with_type=\"operator\".\nMECHANISM: cpp.py `_extract_function_name`: a `qualified_identifier` leaf always yields kind \"method\", whether the qualifier names a class or a namespace.\nEXTENT: every out-of-namespace definition with a namespace-qualified name. No class contains these symbols, so the runs_with_type hop does not fire on them. Trees not counted.\nCLOSE WHEN: a qualified definition whose scope is a namespace is kind function and carries no runs_with_type.\n\nFound while building WI-jatob's type-used hop (2026-12-05). Not queued."  # a24b
+    fields: {}  # a24b

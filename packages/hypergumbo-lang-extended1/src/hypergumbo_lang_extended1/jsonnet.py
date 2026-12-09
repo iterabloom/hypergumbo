@@ -52,6 +52,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Optional
 
+from hypergumbo_core import resolved_by
 from hypergumbo_core.ir import Edge, Span, Symbol, make_pass_id
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
@@ -207,8 +208,7 @@ def _extract_symbols_recursive(
                     if kind == "function" else None
                 ),
             )
-            analysis.symbols.append(sym)
-            analysis.node_for_symbol[sym.id] = node
+            analysis.add_symbol(sym, node)
             analysis.symbol_by_name[sym.name] = sym
 
     elif node.type == "field":
@@ -263,8 +263,7 @@ def _extract_symbols_recursive(
                     if kind == "method" else None
                 ),
             )
-            analysis.symbols.append(sym)
-            analysis.node_for_symbol[sym.id] = node
+            analysis.add_symbol(sym, node)
             analysis.symbol_by_name[sym.name] = sym
 
     elif node.type == "import":
@@ -323,6 +322,8 @@ def _extract_edges_recursive(
                 evidence_type="tree_sitter",
                 confidence=confidence,
                 evidence_lang="jsonnet",
+                # The run-wide table, by the last segment of the name.
+                resolved_by=resolved_by.NAME if callee_id else None,
             )
             edges.append(edge)
 

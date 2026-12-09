@@ -73,7 +73,9 @@ def _read_edges(edges, name: str, module: str = "bufio"):
     return [
         e for e in edges
         if e.edge_type == "calls"
-        and e.dst.startswith(f"go:{module}:")
+        # The slot names the package, or (ADR-0064: with or without a
+        # go.mod) the receiver's library type in it: ``go:bufio.Reader:``.
+        and (e.dst.startswith(f"go:{module}:") or e.dst.startswith(f"go:{module}."))
         and e.dst.split(":")[3] == name
     ]
 
@@ -150,10 +152,11 @@ func wrap(f *os.File) {
 """)
         assert _stamps(edges, "ReadString") == []
 
-    def test_a_wrapper_over_an_unprovable_argument_stamps_nothing(
+    def test_a_wrapper_over_an_http_client_body_reads_the_network(
         self, tmp_path, go_available,
     ) -> None:
-        """``resp.Body`` is a field access, not a bare identifier: no hop, no claim."""
+        """``resp.Body`` is a field access; its OWNER is proven by its binding
+        to ``http.Get`` (WI-mamar), so the read selects the network twin."""
         edges = _edges(tmp_path, """
 func fromHTTP(u string) {
 \tresp, _ := http.Get(u)
@@ -162,6 +165,22 @@ func fromHTTP(u string) {
 \t_ = line
 }
 """)
+        assert _stamps(edges, "ReadString") == ["net_stream"]
+
+    def test_a_wrapper_over_an_unprovable_argument_stamps_nothing(
+        self, tmp_path, go_available,
+    ) -> None:
+        """A field of a parameter of an in-repo type: no binding, no claim."""
+        edges = _edges(tmp_path, """
+type src struct{ R *os.File }
+
+func fromField(s src) {
+\tr := bufio.NewReader(s.R)
+\tline, _ := r.ReadString('\\n')
+\t_ = line
+}
+""")
+        assert _read_edges(edges, "ReadString")
         assert _stamps(edges, "ReadString") == []
 
     def test_a_receiver_bound_to_a_non_wrapper_is_not_claimed(
@@ -170,8 +189,10 @@ func fromHTTP(u string) {
         """``net.Dial`` is not a handle wrapper; its ``Read`` keeps its own row.
 
         The receiver is DECLARED so the edge takes the typed-receiver path
-        (``go:net:``) and the binding is consulted; a ``:=`` from ``net.Dial``
-        would leave ``c`` untyped and never reach that path at all."""
+        and the binding is consulted. The slot names the type
+        (``go:net.Conn:``, with or without a go.mod since ADR-0064), so the
+        connection's socket family is read (WI-potog: ``"tcp"`` is a
+        ``net_stream``); the handle-wrapper reader claims nothing."""
         edges = _edges(tmp_path, """
 func fromConn(a string) {
 \tvar c net.Conn
@@ -180,7 +201,7 @@ func fromConn(a string) {
 \tc.Read(buf)
 }
 """)
-        assert _stamps(edges, "Read", module="net") == []
+        assert _stamps(edges, "Read", module="net") == ["net_stream"]
         assert len(_read_edges(edges, "Read", module="net")) == 1
 
 

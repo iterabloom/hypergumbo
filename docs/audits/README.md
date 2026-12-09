@@ -88,6 +88,13 @@ write an ADR vs an audit-findings document."
 | [0024](0024-build-target-supersession-precision.md) | May the build-target linker demote the console-script / bin placeholder it consumed (ADR-0057 §14.1)? | linker supersession grant (sibling format, `kind: linker_supersession_precision`) | GRANTED: 16 of 16 correct across 12 repositories |
 | [0025](0025-js-module-supersession-precision.md) | May the JS module linker demote the import stub it consumed (ADR-0057 §14.1)? | linker supersession grant (sibling format, `kind: linker_supersession_precision`) | GRANTED, after three wrong routes were fixed: 6,792 resolutions over 7 repositories |
 | [0026](0026-consumer-agreement.md) | Consumer agreement — facts two consumers derive separately, and where they disagree (WI-borib) | consumer agreement (sibling format, `kind: consumer_agreement`) | Confirmed: 17 facts, 12 derived separately and 5 through one helper (3 with side paths that disagree); 14 items filed, WI-vosop decided |
+| [0027](0027-entry-point-kinds.md) | Entry-point kinds — `main_function` carries three concepts, and the five kind sets that read it (WI-holud) | concept leak pairs (sibling format, `kind: concept_leak_pairs`) | Confirmed: 9 pairs (4 DEPRECATE, 2 DOCUMENT, 2 KEEP WITH A TRIGGER, 1 already filed as WI-duzif); per kind (ADR-0024) 25 CANONICAL, 22 FOLD, 1 DEPRECATE-NO-FOLD, 1 not ruled, plus new `hosted_application`; owner ruled 2026-11-21; filed WI-jilik → WI-giron → WI-fasij (one PR, schema 0.22.0) and WI-rafop |
+| [0028](0028-deleted-route-rows-triage.md) | The 28 deleted `route` rows — which constructs are detected elsewhere (WI-movur, first tranche) | deleted-row triage (sibling format, `kind: deleted_row_triage`) | Measured: 61 forms, 20 DETECTED, 10 PARTLY, 21 NOT DETECTED, 10 NOT A ROUTE; no rows moved |
+| [0029](0029-deleted-rows-triage-remaining.md) | The other 136 deleted rows — what registers user code, and what detects it (WI-movur, second tranche) | deleted-row triage (sibling format, `kind: deleted_row_triage`) | Measured: 348 forms, 13 DETECTED, 66 PARTLY, 185 NOT DETECTED, 83 NO USER CODE, 1 not measured; 158 of the 251 open forms served by the same change |
+| [0030](0030-call-target-resolution.md) | How a call's target was chosen — seven spellings of one question, none total (owner ruling 2026-11-24) | concept leak pairs (sibling format, `kind: concept_leak_pairs`) | Confirmed: 11 pairs (5 DEPRECATE, 3 DOCUMENT, 3 KEEP, one of them with a trigger); 39,223 of 95,105 resolved call edges on 28 repositories say nothing about how their target was chosen; one mark proposed and built (`resolved_by`, WI-hirol), folds per language (WI-gilip), filed WI-topit, WI-dolib, WI-marig |
+| [0031](0031-receiver-facts.md) | What a stub says about its receiver — origin, type and position in nine keys; the origin has five partial homes (owner ruling 2026-12-02) | concept leak pairs (sibling format, `kind: concept_leak_pairs`) | Confirmed: 9 pairs (3 FOLD, 4 KEEP, 2 DOCUMENT) and 3 silent defects; a stub standing for several call sites states one site's receiver facts |
+| [0032](0032-scip-typescript-site-resolution.md) | May the site-resolution linker demote the call stub it answered at its callee token (ADR-0057 §14.1)? | linker supersession grant (sibling format, `kind: linker_supersession_precision`) | GRANTED: 200 of 200 read correct over hocuspocus and nest; 5,648 of 5,649 tokens name their target, the other an aliased import |
+| [0033](0033-instantiates.md) | What an object-creation edge points at — a type, an initializer, or both, chosen per language | concept leak pairs (sibling format, `kind: concept_leak_pairs`) | Confirmed: 4 pairs (2 DEPRECATE pending the owner's ruling on the edge shape, 1 KEEP WITH A TRIGGER, 1 DOCUMENT); 14,639 of 55,175 live `instantiates` edges on 21 trees point at an initializer; 6 silent defects filed (WI-rapul, WI-dogim, WI-dohoz, WI-hovul, WI-kuhoz, WI-losig) and the written record (WI-gotoz) |
 
 ## Sibling formats
 
@@ -136,6 +143,26 @@ Siblings:
   CAN FIRE / OK). It is the layer above spec_validator's cross-field checks:
   two consumers of one IR, not two fields of one record. First instance:
   `0026`.
+- **`kind: concept_leak_pairs`** — the Fundamental Concept Audit's own
+  Step 6 output for a vocabulary that is not one of the three registries
+  `audit_verdicts` is bound to: one row per suspect PAIR of values (or of
+  concepts sharing one value), the result of each of the four leakage tests,
+  and one verdict (DEPRECATE / DOCUMENT / KEEP WITH A TRIGGER THAT CAN FIRE,
+  the scheme the playbook's Step 6 defines), with the trigger and its
+  watcher written out for every KEEP; then the ADR-0024 verdict (CANONICAL /
+  FOLD / DEPRECATE-NO-FOLD) per value of the vocabulary, and the item filed
+  per action. Inventory and measurements precede the tables; scripts live in
+  the lab notebook. First instance: `0027`, whose per-value rows convert to
+  `audit_verdicts` when WI-giron lands an entrypoint-kind registry.
+- **`kind: deleted_row_triage`** — for framework rows that were deleted
+  because they could never fire, whether the construct each row meant is
+  detected by something else: one row per FORM of the construct, a fixture
+  per framework, and one verdict per form (DETECTED / PARTLY / NOT DETECTED /
+  NOT A ROUTE, or the tranche's equivalent for its concept), naming the
+  detector or what a detector would need, with a real-repository check of
+  each DETECTED verdict where one exists locally. Nothing moves in the
+  document. First instance: `0028`; `0029` is the second tranche (its fourth
+  verdict is NO USER CODE) and also lists what the change that added it built.
 
 ## File format
 

@@ -15,23 +15,24 @@ for focused LLM context.
 
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
-- **378** Python modules: 143 in the language packages, of which 119 register an analyzer; 63 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 9); 121 other core modules (10 of them analyzer infrastructure under `analyze/`), 4 CLI, 37 tracker
-- **61538** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 13842, of which 7936 are functions, methods or classes
-- **247282** edges, test code included, by type:
-  - calls: 139691
-  - contains: 57398
-  - imports: 21143
-  - instantiates: 13286
-  - references: 11550
-  - module_attr_ref: 2343
-  - other: 1871
+- **440** Python modules: 153 in the language packages, of which 121 register an analyzer; 65 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 11); 170 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 37 tracker
+- **76681** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 18014, of which 10303 are functions, methods or classes
+- **310790** edges, test code included, by type:
+  - calls: 173373
+  - contains: 71431
+  - imports: 27987
+  - references: 17704
+  - instantiates: 14973
+  - module_attr_ref: 3109
+  - other: 2213
 
 ## Package Architecture
 
-The codebase is a Python monorepo with eight packages. Every language
-package depends on `hypergumbo-core`; the two SCIP backends also depend
+The codebase is a Python monorepo with ten packages. Every language
+package depends on `hypergumbo-core`; the four SCIP backends also depend
 on `hypergumbo-lang-mainstream` (rust-analyzer imports its `rust_scip`
-module). `hypergumbo-tracker` depends on no other hypergumbo package.
+module, scip-java its JVM merge key). `hypergumbo-tracker` depends on no
+other hypergumbo package.
 
 ```
 hypergumbo (meta-package: `pip install hypergumbo`)
@@ -40,9 +41,11 @@ hypergumbo (meta-package: `pip install hypergumbo`)
  ├── hypergumbo-lang-common        38 analyzers   -> core
  └── hypergumbo-lang-extended1     41 analyzers   -> core
 
-extras: `pip install 'hypergumbo[rust-analyzer]'` / `'hypergumbo[scip-python]'`
+extras: `pip install 'hypergumbo[rust-analyzer]'` / `'hypergumbo[scip-python]'` / `'hypergumbo[scip-typescript]'` / `'hypergumbo[scip-java]'`
  hypergumbo-lang-rust-analyzer     1 SCIP backend  -> core, lang-mainstream
  hypergumbo-lang-scip-python       1 SCIP backend  -> core, lang-mainstream
+ hypergumbo-lang-scip-typescript   1 SCIP backend  -> core, lang-mainstream
+ hypergumbo-lang-scip-java         1 SCIP backend  -> core, lang-mainstream
 
 separate install:
  hypergumbo-tracker                governance tool, no hypergumbo dependency
@@ -50,13 +53,15 @@ separate install:
 
 | Package | Role |
 |---------|------|
-| **hypergumbo-core** | IR types (`Symbol`, `Edge`, `Span`), CLI, analysis base classes, 63 linkers (Protocol / Bridge / Framework / Infrastructure — ADR-3bbb), 110 YAML pattern files, sketch/slice output, supply chain classification, symbol resolution, ranking |
+| **hypergumbo-core** | IR types (`Symbol`, `Edge`, `Span`), CLI, analysis base classes, 65 linkers (Protocol / Bridge / Framework / Infrastructure — ADR-3bbb), 117 YAML pattern files, sketch/slice output, supply chain classification, symbol resolution, ranking |
 | **hypergumbo-lang-mainstream** | 38 analyzers for widely-used languages (Python, JS/TS, Java, Go, Rust, C/C++, Ruby, PHP, C#, Kotlin, Swift, Scala, etc.) |
 | **hypergumbo-lang-common** | 38 analyzers for domain-specific and functional languages (Haskell, Elixir, OCaml, Dart, Julia, CUDA, GraphQL, HCL, etc.) |
 | **hypergumbo-lang-extended1** | 41 analyzers for specialized languages (Zig, Odin, Solidity, Verilog, VHDL, Agda, Lean, Wolfram, etc.) |
 | **hypergumbo-lang-rust-analyzer** | SCIP-backed Rust analyzer (alternative to the tree-sitter Rust analyzer in `lang-mainstream`; activates with `--backend rust-analyzer`) |
 | **hypergumbo-lang-scip-python** | SCIP-backed Python analyzer (pyright via scip-python, beside the ast Python analyzer in `lang-mainstream`; executes nothing; activates with `--backend scip-python` or `[backends] scip_python = true`) |
-| **hypergumbo** | Meta-package: installs core and the mainstream, common and extended1 language packages; the two SCIP backends are extras |
+| **hypergumbo-lang-scip-typescript** | SCIP-backed TypeScript and JavaScript analyzer (the TypeScript compiler via scip-typescript, beside the tree-sitter JS/TS analyzer in `lang-mainstream`; executes nothing; on by default when its binary is installed, off with `HYPERGUMBO_SCIP_TYPESCRIPT=0`, `[backends] scip_typescript = false` or `--backend tree-sitter`) |
+| **hypergumbo-lang-scip-java** | SCIP-backed Java and Kotlin analyzer (javac and kotlinc via scip-java, beside the tree-sitter Java and Kotlin analyzers in `lang-mainstream`; EXECUTES the repository's Maven or Gradle build; activates with `--backend scip-java`, `HYPERGUMBO_SCIP_JAVA=1` or `hypergumbo trust-backend scip-java`) |
+| **hypergumbo** | Meta-package: installs core and the mainstream, common and extended1 language packages; the four SCIP backends are extras |
 | **hypergumbo-tracker** | Standalone governance tool with TUI, YAML-backed op-log store, Lamport-clock ordering, and optional embedding-based dedup |
 
 ## Analysis Pipeline
@@ -76,9 +81,9 @@ Source files
   │            deferred symbol references resolved; records two producers
   │            emitted for one declaration merged (ADR-0057)
   4. ENRICH    YAML patterns add meta.concepts (ADR-3aaa):
-  │            11 files always loaded, 99 more when their framework
+  │            12 files always loaded, 105 more when their framework
   │            is detected; route symbols materialized
-  5. LINK      63 linkers (P11 / B11 / F32 / I9) recover cross-file and
+  5. LINK      65 linkers (P11 / B11 / F32 / I11) recover cross-file and
   │            cross-language edges; synthetic identities reconciled;
   │            edges deduplicated
   6. CLASSIFY  fingerprints stamped; supply chain tier assigned per file;
@@ -129,7 +134,7 @@ provides a two-pass architecture:
 
 Some do not: the Python analyzer uses the standard-library `ast`; a few
 (handlebars, just, qml, blade, gnuplot, mermaid, …) use regular expressions;
-and the two SCIP backends translate an index that an external indexer wrote.
+and the four SCIP backends translate an index that an external indexer wrote.
 
 Tree-sitter grammars come from three sources:
 - **Per-language PyPI packages**: `tree-sitter-<lang>` dependencies
@@ -184,6 +189,7 @@ Provenance tracking for an analysis pass execution.
 - `nodes_emitted`
 - `edges_emitted`
 - `silence_reason`
+- `non_id_edge_endpoints`
 
 ### Symbol (`ir.py`)
 A code symbol (function, class, etc.) detected by analysis.
@@ -195,9 +201,9 @@ A code symbol (function, class, etc.) detected by analysis.
 - `span`: Source location with lines and columns
 - `origin`: Provenance list (INV-jidat). Each element is a pass ID that contributed to this Symbol's existence, ordered chronologically (originating pass first). Single-element lists are the common case. Auto-normalized from scalar str for backward compat. The declared type is ``str | List[str]`` so this accepted-input contract holds at the type level; do NOT narrow it to ``List[str]`` — most producers pass a single scalar pass ID, and narrowing would produce arg-type errors at those call sites under mypy strict (INV-zogud). The stored value is always a list after ``__post_init__``.
 - `origin_run_id`: Unique execution ID of the analysis run
-- `stable_id`: Structural-identity hash within a (qualified_name, module_path) scope (ADR-0035 §1; INV-bazij). Survives BODY edits; does NOT survive rename or move — those are identity-changing operations, because name + qualified_name are hash inputs. Without them, same-shaped symbols in one scope collide (e.g. the zero-param bash functions of one file would share one ID). Serialized as ``<label><16hex>``. The label names the value and the scheme that produced it: ``hgstableid<N>:`` for the tree-sitter / ``ast`` factories (``stable_id_scheme``, ``hypergumbo-stableid-v<N>``), ``hgscipid<N>:`` for an id the rust-analyzer (SCIP) arm minted (``scip_stable_id_scheme``). Like ``fingerprint``'s ``hgfp2:``, the label is readable without the field, so a stable id, a shape id (``hgshapeid<N>:``) and a repo fingerprint (``hgrepofp<N>:``) cannot be mistaken for one another, and two ids from different algorithms never compare equal (ADR-0035 §"Value labels"). Each label is derived from its scheme constant (``schema.value_label``). The labels are labels only: stableid-v15 wrote the digest stableid-v14 wrote after ``sha256:``.
+- `stable_id`: Structural-identity hash within a (qualified_name, module_path) scope (ADR-0035 §1; INV-bazij). Survives BODY edits; does NOT survive rename or move — those are identity-changing operations, because name + qualified_name are hash inputs. Without them, same-shaped symbols in one scope collide (e.g. the zero-param bash functions of one file would share one ID). Serialized as ``<label><16hex>``. The label names the value and the scheme that produced it: ``hgstableid<N>:`` for the tree-sitter / ``ast`` factories (``stable_id_scheme``, ``hypergumbo-stableid-v<N>``), ``hgscipid<N>:`` for an id the rust-analyzer (SCIP) arm minted (``scip_stable_id_scheme``). Like ``fingerprint``'s ``hgfp2:``, the label is readable without the field, so a stable id, a shape id (``hgshapeid<N>:``) and a repo fingerprint (``hgrepofp<N>:``) cannot be mistaken for one another, and two ids from different algorithms never compare equal (ADR-0035 §"Value labels"). Each label is derived from its scheme constant (``identity_schemes.value_label``). The label and the digest are versioned together: a scheme bump relabels every value and moves the digests its change touches (which digests each scheme bump moved is in the spec's ``stable_id_scheme`` version history).
 - `shape_id`: Structural *skeleton* hash — the parse subtree with identifiers, literals, comments, and punctuation STRIPPED (spec §6 ``shape_id``; compute_shape_id), so two symbols with the same code shape but different names/values collide. Compared within-language only (Python uses an ast-based variant). Contrast ``fingerprint``, which KEEPS identifiers/literals — ``shape_id`` is a strict coarsening of it. Serialized as ``hgshapeid<N>:<16hex>`` (``shape_id_scheme``; see ``stable_id`` on the labels).
-- `fingerprint`: Structural *content* hash of the symbol's parse subtree — shape PLUS identifiers and literals, whitespace/ comment-invariant, tagged with the scheme in ``symbol_fingerprint_scheme`` (``hgfp2:``). NOT a raw source-byte hash (ADR-0032). ``None`` for grammarless languages / parse errors / synthetic spans. Producer: fingerprint.py.
+- `fingerprint`: Structural *content* hash of the symbol's parse subtree — shape PLUS identifiers and literals, whitespace/ comment-invariant, tagged with the scheme in ``symbol_fingerprint_scheme`` (``hgfp2:``). NOT a raw source-byte hash (ADR-0032). ``None`` for grammarless languages / parse errors / synthetic spans. Producer: fingerprint.py. A ``language=None`` stand-in has no source to hash: its value is a digest of its id, labelled by ``stand_in_fingerprint_scheme`` (``hgstandinfp1:``; ``analyze.base.mint_stand_in_fingerprint``).
 - `quality`: Score and reason dict for quality assessment
 - `meta`: Optional metadata dict for language-specific information
 - `supply_chain_tier`: Supply-chain distance, from the project, of the code this node stands for (1=first_party, 2=internal_dep, 3=external_dep, 4=derived); a dependency declaration stands for the package it names, a boundary stub for the code it replaces. ADR-0041 §1, spec §14.
@@ -210,7 +216,7 @@ A code symbol (function, class, etc.) detected by analysis.
 - `cyclomatic_complexity`: McCabe cyclomatic complexity (decision points + 1). Counts if/elif/else, for, while, except, with, and/or, match/case.
 - `line_span`: Physical line span of the symbol body — ``end_line - start_line + 1``, INCLUDING blank and comment lines. This is NOT source-lines-of-code (SLOC); the spec's "lines of code" / file-level SLOC convention lives in ``profile.languages[*].loc``. It is not called ``lines_of_code`` so that one term does not name two different counting conventions; ``from_dict`` still accepts that older key (WI-bozid).
 - `signature`: Function/method signature string, e.g., "(x: int, y: str) -> bool". Only populated for callable symbols (functions, methods). None for classes, etc.
-- `docstring`: First-line summary of doc comment (truncated to 80 chars).
+- `docstring`: First-line summary of doc comment (truncated to 80 chars). Untrusted repository text, quoted as written: data, not instructions (the schema description says the same).
 - `modifiers`: List of semantic modifiers (e.g., ["native", "public", "static"]). Used by linkers for cross-language matching (e.g., JNI needs 'native').
 - `discovery_language`: ADR-0031 typed sibling field. Names the host source language where the linker discovered the pattern that produced this Symbol. Populated by Class-B linker emits (synthetic stand-ins discovered in real source files). ``None`` for real-source declarations emitted by analyzers (``language`` already names that information). Shares the ``language`` axis catalog with ``Symbol.language``; the cross-language-detection consumer sites in ``event_sourcing.py`` / ``database_query.py`` / ``message_queue.py`` / ``graphql_resolver.py`` read this rather than ``language``.
 - `protocol_origin`: ADR-0031 typed sibling field. Names the protocol or framework family (kafka, websocket, ipc, wasm, openapi, grpc, graphql, etc.) for synthetic stand-ins emitted by linkers fabricating protocol identity from source patterns. Catalog at :mod:`hypergumbo_core.protocol_origins`. ``None`` for real-source declarations and for synthetic stand-ins that don't belong to a recognized protocol family.
@@ -236,12 +242,13 @@ A relationship between two symbols (e.g., function calls).
 - `evidence_lang`: Language for confidence scoring
 - `is_resolved`: Whether `dst` is a real, in-repo (first-party) symbol node present in the graph (ADR-0037 ruling 1 — resolution names in-repo-ness, NOT target-identification). External/stdlib targets are materialized as `external_symbol` placeholder nodes and are always `is_resolved=False` even though the dst node exists (present-but-synthetic, not absent). The producer-time value (Edge.create default True) is ADVISORY; the finalize edge-resolution sub-step's verdict is what serializes.
 - `dst_ref`: Structured identity for the dst endpoint. Populated on every `is_resolved=False` edge after the finalize edge-resolution sub-step (`None` only for an unidentified dangling reference whose id cannot be parsed); `None` for in-repo (`is_resolved=True`) dsts. Canonical source of truth for external-target identity — the legacy `dst` string is built from the same `ExternalRef`. The fourth cell (`is_resolved=True` + populated `dst_ref`) is never produced (ADR-0037 ruling 1 table).
-- `derived_from`: Symbol (or Edge) IDs of the INPUT records the producer consumed to construct this Edge (INV-rukor) — the records whose presence decided it, e.g. the unresolved edge a linker resolved or the inheritance edges a dispatch walked. Ids the producer MINTED in the same run are not consumed and are left out, so a pass that builds both ends from a file scan records ``[]`` — a positive "consumed nothing", distinct from ``None``. A value naming only the endpoints is legal where the endpoints ARE the whole derivation, and every such linker site declares why in its source (``test_edge_derived_from.py``). Populated by linkers; None for analyzer-originated edges. Axis note: this is PROVENANCE (PROV wasDerivedFrom, ADR-0030), not identity-*of-this-edge*; it carries ``# axis: identity`` because it holds identity *references* to other records (the same rationale as ``src``/``dst``), and it does NOT participate in ``edge_key``/dedup.
+- `derived_from`: Symbol (or Edge) IDs of the INPUT records the producer consumed to construct this Edge (INV-rukor) — the records whose presence decided it, e.g. the unresolved edge a linker resolved or the inheritance edges a dispatch walked. Ids the producer MINTED in the same run are not consumed and are left out, so a pass that builds both ends from a file scan records ``[]`` — a positive "consumed nothing", distinct from ``None``. A value naming only the endpoints is legal where the endpoints ARE the whole derivation, and every such linker site declares why in its source (``test_edge_derived_from.py``). Populated by linkers; None for analyzer-originated edges. A linker that resolves a stub to a target already reached by a resolved edge mints no edge to carry this, and states the consumption on the stub instead (``meta["consumed_by"]``, ADR-0057 §14.1). Axis note: this is PROVENANCE (PROV wasDerivedFrom, ADR-0030), not identity-*of-this-edge*; it carries ``# axis: identity`` because it holds identity *references* to other records (the same rationale as ``src``/``dst``), and it does NOT participate in ``edge_key``/dedup.
 - `confidence_source`: Provenance of the ``confidence`` value (ADR-0039 ruling 2), one of ``VALID_CONFIDENCE_SOURCES`` — ``evidence_derived`` / ``emitter_constant`` / ``corroborated``. See ``VALID_CONFIDENCE_SOURCES`` for the enumeration and re-evaluation trigger.
 - `attribution`: ADR-0057 §6 provenance slot, set only by the merge pass when two producers' edges for one ``(src, dst, edge_type)`` are folded: ``{field: [pass_id, ...]}`` for ``confidence`` / ``evidence_type`` — who holds the value the scalar carries. ``None`` (and omitted from the dict form) on every other edge.
 - `alternatives`: ADR-0057 §6 candidate set on a folded edge: ``{field: [{"value", "origin": [pass_id, ...]}]}`` for the values the scalar does not carry; under ``confidence_source="corroborated"`` both producers' original confidences are here.
 - `rank_score`: Ranking prominence (0.0-1.0). Initializes from ``confidence`` and accumulates the ranking adjustments ADR-0039 ruling 3 relocates off ``confidence`` (e.g. the type-hierarchy fan-out dampener). Equal to ``confidence`` until a producer relocates its adjustment. Ranking consumers key on this; reliability consumers key on ``confidence``.
 - `meta`: Optional metadata dict. Dataflow edges store access_mode (ADR-0015) and channel here; cross-boundary edges store data_direction (ADR-0038 ruling 3). An edge that survived a collapse of two or more call sites stores the union of their lines in ``call_lines`` (see :func:`deduplicate_edges`); its absence means the one call site is ``line``.
+- `resolved_by`: What scoped the choice of a call-family edge's in-repository target (``receiver_type``, ``import``, ``same_file``, ``name``, ...), a value declared in :mod:`hypergumbo_core.resolved_by`; ``Edge.create`` refuses any other. Set on a ``calls`` / ``instantiates`` edge if and only if ``is_resolved`` is true and every call site that collapsed into the edge agreed; when sites disagreed it is ``None`` and ``meta["resolved_by_values"]`` lists the values. Finalize's edge-resolution verdict clears it on an edge that leaves the repository. Serialized inside the JSON form's ``meta`` (as ``evidence_type`` is); an in-memory ``meta`` dict that carries the key is refused.
 - `resolution_score`: The resolver's match grade ``Edge.create`` interpolated ``confidence`` from (ADR-0039 ruling 6), kept so finalize re-derives WITH it (WI-sakum); ``None`` on an ungraded edge, and cleared when finalize's verdict makes the edge unresolved (a grade on an unresolved edge is meaningless, ruling 6). Internal: not serialized, the published contract carries the graded ``confidence``.
 
 
@@ -275,28 +282,28 @@ The project's own symbols with the highest `score = in_degree * (1 + ln(1 + out_
 
 | Symbol | Kind | Score | Location |
 |--------|------|-------|----------|
-| `Symbol` | class | 2190.2 | hypergumbo_core/ir.py |
-| `node_text` | function | 1401.9 | hypergumbo_core/analyze/base.py |
-| `Span` | class | 1259.5 | hypergumbo_core/ir.py |
+| `Symbol` | class | 2325.1 | hypergumbo_core/ir.py |
+| `node_text` | function | 1811.7 | hypergumbo_core/analyze/base.py |
+| `Span` | class | 1330.3 | hypergumbo_core/ir.py |
+| `Edge.create` | method | 1139.9 | hypergumbo_core/ir.py |
 | `TreeSitterAnalyzer` | class | 1037.6 | hypergumbo_core/analyze/base.py |
-| `Edge.create` | method | 973.3 | hypergumbo_core/ir.py |
-| `Edge` | class | 854.9 | hypergumbo_core/ir.py |
-| `AnalysisRun` | class | 821.8 | hypergumbo_core/ir.py |
-| `iter_tree` | function | 789.9 | hypergumbo_core/analyze/base.py |
-| `register_analyzer` | function | 570.3 | hypergumbo_core/analyze/registry.py |
-| `AnalysisResult` | class | 568.0 | hypergumbo_core/analyze/base.py |
-| `find_files` | function | 558.1 | hypergumbo_core/discovery.py |
-| `FileAnalysis` | class | 530.1 | hypergumbo_core/analyze/base.py |
-| `make_symbol_id` | function | 494.4 | hypergumbo_core/analyze/base.py |
-| `compute_cyclomatic_complexity` | function | 485.9 | hypergumbo_core/analyze/cyclomatic.py |
-| `find_child_by_type` | function | 452.0 | hypergumbo_core/analyze/base.py |
+| `iter_tree` | function | 923.5 | hypergumbo_core/analyze/base.py |
+| `Edge` | class | 908.4 | hypergumbo_core/ir.py |
+| `AnalysisRun` | class | 859.2 | hypergumbo_core/ir.py |
+| `make_symbol_id` | function | 717.7 | hypergumbo_core/analyze/base.py |
+| `AnalysisResult` | class | 613.3 | hypergumbo_core/analyze/base.py |
+| `find_files` | function | 597.3 | hypergumbo_core/discovery.py |
+| `FileAnalysis` | class | 591.8 | hypergumbo_core/analyze/base.py |
+| `register_analyzer` | function | 579.9 | hypergumbo_core/analyze/registry.py |
+| `find_child_by_type` | function | 539.0 | hypergumbo_core/analyze/base.py |
+| `compute_cyclomatic_complexity` | function | 499.5 | hypergumbo_core/analyze/cyclomatic.py |
 
 ## Pattern System
 
 ### Key Components
 
 - **`framework_patterns.py`**: Loads and applies YAML pattern files
-- **`frameworks/*.yaml`**: 110 pattern files (11 always loaded, 99 loaded when their framework is detected)
+- **`frameworks/*.yaml`**: 117 pattern files (12 always loaded, 105 loaded when their framework is detected)
 - **`meta.concepts`**: List of matched concepts (single source of truth)
 - **`meta.decorators`/`meta.annotations`**: Raw metadata for pattern matching
 
@@ -358,21 +365,22 @@ patterns:
 
 ## YAML Catalogs (auto)
 
-The `hypergumbo-core` package ships 186 YAML catalog files across 11 directories. Each directory holds a category of analysis data consumed by a specific loader; the registry at `hypergumbo_core.yaml_catalogs` is the canonical index. Run `scripts/yaml-catalog-index` for the same view at the CLI, or `scripts/yaml-catalog-index --check` to verify the registry matches the filesystem.
+The `hypergumbo-core` package ships 197 YAML catalog files across 12 directories. Each directory holds a category of analysis data consumed by a specific loader; the registry at `hypergumbo_core.yaml_catalogs` is the canonical index. Run `scripts/yaml-catalog-index` for the same view at the CLI, or `scripts/yaml-catalog-index --check` to verify the registry matches the filesystem.
 
 | Directory | Files | User channel | ADR | Loader | Purpose |
 |---|---:|---|---|---|---|
-| `frameworks/` | 110 | `frameworks.d` | ADR-3aaa | `hypergumbo_core.framework_patterns` | Framework + convention patterns for symbol enrichment (decorators, annotations, naming conventions). |
+| `frameworks/` | 117 | `frameworks.d` | ADR-3aaa | `hypergumbo_core.framework_patterns` | Framework + convention patterns for symbol enrichment (decorators, annotations, naming conventions). |
 | `dataflow_patterns/` | 21 | `dataflow_patterns.d` (`library_patterns` only) | ADR-0015 | `hypergumbo_core.dataflow` | Per-language dataflow access-mode classification rules. |
 | `io_primitives/` | 15 | `io_primitives.d` | ADR-0016 | `hypergumbo_core.io_boundary` | Per-language I/O primitive catalog (filesystem, network, subprocess, env, IPC, browser storage). |
-| `io_primitives_overlays/` | 9 | internal | ADR-0047 | `hypergumbo_core.io_boundary` | Community I/O primitive overlays that ship in the wheel and load by default, disclosed as unvouched (ADR-0047). |
+| `io_primitives_overlays/` | 11 | internal | ADR-0047 | `hypergumbo_core.io_boundary` | Community I/O primitive overlays that ship in the wheel and load by default, disclosed as unvouched (ADR-0047). |
 | `cfg_nodes/` | 6 | internal | ADR-0017 | `hypergumbo_core.cfg` | Per-language tree-sitter node mappings for the CFG builder. |
 | `taint_sources/` | 4 | `taint_sources.d` | ADR-0017 | `hypergumbo_core.taint` | Trust-zone source declarations for taint-flow analysis. |
 | `taint_sanitizers/` | 2 | `taint_sanitizers.d` | ADR-0017 | `hypergumbo_core.taint` | Sanitizer declarations for taint-flow analysis. |
 | `taint_sinks/` | 2 | `taint_sinks.d` | ADR-0060 | `hypergumbo_core.taint` | Built-in taint sinks with NO I/O-boundary counterpart (code_execution, dom_injection); every I/O sink is derived from io_primitives instead. |
 | `function_summaries/` | 7 | `function_summaries.d` (gated) | ADR-0017 | `hypergumbo_core.function_summaries` | Per-language function summaries (return-type and side-effect annotations consumed by language-config). |
 | `url_folding/` | 2 | internal | — | `hypergumbo_core.url_folding` | Per-idiom URL-folding declarations (string interpolation, array join, ...) wiring active route-detector languages to engine functions in hypergumbo_core.url_folding. |
-| `library_signatures/` | 8 | `library_signatures.d` | ADR-0006 | `hypergumbo_core.library_signatures` | Per-language library signatures: the type a producing function returns, so a receiver bound to a LIBRARY call can be typed at all. |
+| `library_signatures/` | 9 | `library_signatures.d` | ADR-0006 | `hypergumbo_core.library_signatures` | Per-language library signatures: the type a producing function returns, so a receiver bound to a LIBRARY call can be typed at all. |
+| `agent_instructions/` | 1 | internal | — | `hypergumbo_core.agent_instructions` | Files coding-agent tools load as instructions, keyed by the tool that reads each; the sketch lists them and quotes none. |
 
 **User channel** (ADR-0047 ruling 7) names where a user's own rows for that family live, under `$XDG_CONFIG_HOME/hypergumbo/` — or `internal` when the family describes the *language's* world rather than the *user's* and takes no user input. The fields are required on `CatalogSpec`, so a new family cannot land without answering.
 
@@ -488,6 +496,7 @@ The `scripts/` directory contains operational tooling. Descriptions are extracte
 | `check-id-construction` | Pre-commit / CI lint: a node or edge id is minted, never hand-spelled |
 | `check-io-allowlist` | CI gate: every risky I/O call site in ``packages/*/src`` is on a reviewed allowlist. |
 | `check-io-boundary-drift` | Pre-commit lint: ``*BOUNDAR*`` sets in the tree must be subsets of the |
+| `check-kept-work` | Fail on a function that writes module state or a lazy attribute and is |
 | `check-measurement-frame` | Every measurement record must declare the frame it was produced under. |
 | `check-meta-write-discipline` | Pre-commit / CI lint: a multi-writer meta slot must declare its write |
 | `check-multi-value-field-axis-declaration` | Pre-commit / CI lint: every str-typed field on a core dataclass |
@@ -495,7 +504,9 @@ The `scripts/` directory contains operational tooling. Descriptions are extracte
 | `check-pass-id-agreement` | Pre-commit / CI lint: catalog pass IDs agree with runtime pass IDs. |
 | `check-producer-axis-coherence` | Pre-commit lint: literal-string keyword arguments to ``Edge.create``, |
 | `check-recorded-producer-input` | CI / on-demand lint: a cross-backend test runs on RECORDED producer input, |
+| `check-resolved-by-sites` | Static check of the resolution mark (audit-findings 0030, WI-hirol). |
 | `check-schema-coverage` | Corpus-driven schema-coverage gate (WI-luzuh). |
+| `check-scip-java-recording` | Re-index the scip-java samples with the REAL tool and hold the result to the recording. |
 | `check-self-claims` | Run hypergumbo against its OWN security claims and fail if the result drifts |
 | `check-self-claims-drift` | Compare a verify-claims JSON run against the checked-in self-claim snapshot. |
 | `check-self-tree-validation` | Full-suite self-tree validation ratchet gate (WI-jigup). |
@@ -504,8 +515,9 @@ The `scripts/` directory contains operational tooling. Descriptions are extracte
 | `citation_gate_tests.py` | Tests reachable from a changed file by a STRING literal, for smart-test. |
 | `compare-survey-fingerprints.py` | Diff ``Symbol.fingerprint`` across two surveys of the same tree. |
 | `concept-audit-record` | Record the completion of a Fundamental Concept Audit. |
-| `coverage-select` | CLI for coverage-directed test selection (shadow phase). |
+| `coverage-select` | CLI for coverage-directed test selection. |
 | `coverage_only_deps.py` | Coverage-only test-dependency augmentation for ``scripts/smart-test`` (WI-zaziz). |
+| `cycle-log` | cycle-log: collect and report the cycle log. |
 | `dead-code-prospector-run.py` | Lightweight one-shot dead-code-maybe prospecting run. |
 | `deleak-ledger` | Delete-only de-leaker for the dogfood issue ledger (agent_notes). |
 | `finetune-transcript-model` | G-Vendi-guided data selection and finetuning for the local transcript model. |
@@ -518,6 +530,7 @@ The `scripts/` directory contains operational tooling. Descriptions are extracte
 | `highsev_root_review.py` | High-severity net-new root-review collator (Layer 1 of the root-review helper). |
 | `io-manifest` | Release gate: the I/O the installed CLI was OBSERVED to perform. |
 | `measure-analyzer-scaling.py` | Split the analyzer phase into FIXED cost and PER-FILE cost. |
+| `measure-arms` | Before/after measurement of an analyzer change: survey arms, compare their call sites, list measured commits. |
 | `measure-blind-language-signal.py` | Measure candidate signals for "this language's I/O is structurally invisible". |
 | `measure-call-construct-census.py` | Per-language census of ``meta.call_construct`` on the call edges of a behavior map. |
 | `measure-call-escape-cause.py` | Why does a §3a escape site whose CFG node is a CALL still escape? |
@@ -548,15 +561,20 @@ The `scripts/` directory contains operational tooling. Descriptions are extracte
 | `measure-taint-precision.py` | Of the taint flows hypergumbo reports as violations, how many are real? |
 | `measure_code_tree.py` | Which tree's hypergumbo does a measurement script measure? Chosen, never inherited. |
 | `per_package_fallback.py` | Per-package fallback for ``scripts/smart-test``'s test selection. |
+| `prepr` | the pre-PR run. Every PR is expected to pass it before auto-pr. |
 | `prose-only-files` | Print the ``.py`` files that differ from a commit in comments or docstrings only. |
+| `publish-scheduled-verdict` | Publish a scheduled CI run's verdict to the ``badges`` branch. |
 | `refresh-stdlib-modules` | Refresh the ``stdlib_modules`` section of an IO-primitive YAML catalog. |
 | `regenerate-backend-agreement-table` | Regenerate ``docs/audits/0019-backend-agreement-rust-aardvark-dns.md``. |
 | `repin-line-citations` | Re-pin ``path=`` / ``line=`` / ``anchor=`` citations whose line moved. |
+| `scheduled-gate` | May a change be merged while the last scheduled full run stands as it does? |
+| `scheduled-trace` | Name the commits to look at for a red scheduled run (``ci-debug trace``). |
 | `score-readability` | Score the reader load of Python source files, one function at a time. |
 | `scrub-transcript-corpus` | Backfill: redact known secrets across the whole retained transcript corpus. |
 | `show-site` | Print the code around one I/O allowlist site, for a human reviewing the sheet. |
 | `smart-test-bed` | Score smart-test's selectors on a small repo, in seconds (WI-damom). |
 | `tracker-path-linter` | Scan tracker items for stale file-path references. |
+| `typed-self-map` | the scheduled suite's self-map gates, run locally before a pull request. |
 | `verify-tracker-pr` | Check if a tracker sync PR's ops data is already |
 | `yaml-catalog-index` | Index hypergumbo's YAML catalogs (canonical-registry view). |
 
@@ -609,10 +627,13 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 ### Core
 
+- **`hypergumbo_core.agent_instructions`**: Files a coding-agent tool loads as instructions: found, listed, nev...
 - **`hypergumbo_core.analyzer_disclosure`**: Dated per-language declarations of whether an analyzer emits the ex...
 - **`hypergumbo_core.analyzer_identity`**: Compute a hash representing the analyzer's identity (WI-panih).
 - **`hypergumbo_core.anchor_execution`**: When anchored code runs: the one contract reachability consumers sh...
 - **`hypergumbo_core.arbitration`**: The arbitration policy: precedence among a language's producers (AD...
+- **`hypergumbo_core.argument_fit`**: Does an argument fit a parameter? The judgment the overload choice ...
+- **`hypergumbo_core.arguments`**: What a call's own code states about each argument: ``meta["argument...
 - **`hypergumbo_core.audit_findings`**: Parser and validator for the audit-findings document format.
 - **`hypergumbo_core.axis_drift`**: Field-agnostic AST drift detector for axis-bearing canonical regist...
 - **`hypergumbo_core.axis_meta_keys`**: Canonical registry of ``Symbol.meta`` and ``Edge.meta`` key names.
@@ -622,8 +643,10 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.behavior_map_io`**: Deprecation shim: ``behavior_map_io`` was renamed to ``survey_io`` ...
 - **`hypergumbo_core.behaviours`**: A BEAM behaviour's shared shape: callback identity and the two edge...
 - **`hypergumbo_core.block_hash`**: AST-block hashing: the change unit for coverage-directed test selec...
+- **`hypergumbo_core.budget_report`**: The test budget, as a REPORT: what a cut could save and what it wou...
 - **`hypergumbo_core.build_grammars`**: Build tree-sitter grammars from source for languages not available ...
 - **`hypergumbo_core.call_constructs`**: The declared vocabulary of ``Edge.meta["call_construct"]``, and wha...
+- **`hypergumbo_core.candidates`**: What an unresolved call was not decided among: ``meta["candidates"]``.
 - **`hypergumbo_core.catalog`**: Catalog of available analysis passes (registry-derived).
 - **`hypergumbo_core.catalogue_home`**: ADR-0047 rulings 3 and 4: a findable home for the user's catalogue ...
 - **`hypergumbo_core.catalogue_inventory`**: WI-vafit — the inventory a USER needs of what this installation knows.
@@ -635,14 +658,19 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.compact`**: Compact output mode: budget-aware symbol selection + residual summa...
 - **`hypergumbo_core.confidence`**: Evidence -> confidence derivation (the ADR-0039 detection-reliabili...
 - **`hypergumbo_core.confidence_sites`**: Static audit of explicit ``Edge.create(confidence=...)`` sites (WI-...
-- **`hypergumbo_core.construction`**: A construction reaches the code that runs on construction (INV-rolo...
+- **`hypergumbo_core.construction`**: What a construction runs: its initializer, and the members the lang...
 - **`hypergumbo_core.coverage_census`**: Per-test coverage census and test-trajectory search.
+- **`hypergumbo_core.cycle_log`**: The cycle log: how long a change takes to reach dev, kept append-only.
+- **`hypergumbo_core.cycle_mentions`**: Item rows of the cycle log: when a tracker item was mentioned after...
 - **`hypergumbo_core.dataflow`**: YAML-driven dataflow classification for edges (ADR-0015).
 - **`hypergumbo_core.dataflow_scope`**: Published data-flow coverage scope for taint output — INV-karud cla...
 - **`hypergumbo_core.datamodels`**: Data model detection for code analysis.
 - **`hypergumbo_core.ddg_build`**: Repo-level DDG construction: walk a repo, build a CFG per function,...
+- **`hypergumbo_core.dead_code_structure`**: The structure of ``dead-code-maybe``'s candidate list: roots, name ...
+- **`hypergumbo_core.declared_test_inputs`**: Test-input directories a repository declares in ``.hypergumbo.toml`...
 - **`hypergumbo_core.discovery`**: File discovery: excludes, installed-dependency detection, locales, ...
 - **`hypergumbo_core.edge_types`**: Canonical registry of edge types in hypergumbo's behavior map.
+- **`hypergumbo_core.entrypoint_kinds`**: Canonical registry of entrypoint kinds: the entrypoint-kind axis (A...
 - **`hypergumbo_core.entrypoints`**: Entrypoint detection for code analysis using YAML-driven pattern ma...
 - **`hypergumbo_core.evidence_types`**: Canonical registry of Edge.evidence_type values in hypergumbo's beh...
 - **`hypergumbo_core.fallback_coherence`**: INV-zuhub fallback-coherence linter.
@@ -650,6 +678,9 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.fingerprint`**: Symbol-level structural content fingerprinting (WI-fanun).
 - **`hypergumbo_core.framework_patterns`**: Framework pattern matching for symbol enrichment (ADR-3aaa).
 - **`hypergumbo_core.gitleaks`**: Gitleaks integration for secret scanning.
+- **`hypergumbo_core.graph_rows`**: The reverse file walk, and the analysis graph kept as rows to answe...
+- **`hypergumbo_core.graph_select`**: Selecting the files a change affects from a graph of an OLDER tree.
+- **`hypergumbo_core.identity_schemes`**: The identity schemes and the label each one puts on its values.
 - **`hypergumbo_core.import_closure`**: File-level import closure: which files load a given file.
 - **`hypergumbo_core.import_scope`**: Per-file import-binding bookkeeping for language analyzers (WI-tihu...
 - **`hypergumbo_core.in_repo_catalogues`**: In-repo catalogue data: the operator's opt-in, and what git says ab...
@@ -659,7 +690,16 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.io_boundary_types`**: Canonical registry of I/O-boundary values — the io-boundary axis (A...
 - **`hypergumbo_core.io_primitive_kinds`**: Canonical registry of I/O-primitive kinds — the io-primitive-kind a...
 - **`hypergumbo_core.ir`**: Internal Representation (IR) for code analysis.
+- **`hypergumbo_core.jank.history`**: Read a repository's history along the first parent, one record per ...
+- **`hypergumbo_core.jank.joins`**: Join a survey's columns to the ``jank`` file rows, beside churn and...
+- **`hypergumbo_core.jank.mechanical`**: Flag mechanical commits and exclude generated or vendored paths (AD...
+- **`hypergumbo_core.jank.periods`**: Cut a history's time into periods: quarters, months or releases (AD...
+- **`hypergumbo_core.jank.report`**: Build the ``jank`` report: cells per package row and period, file t...
+- **`hypergumbo_core.jank.space`**: Replay the history to know every file's size and package at every c...
 - **`hypergumbo_core.js_package_entry`**: The file a bare npm specifier names inside an in-tree package: Node...
+- **`hypergumbo_core.kept_work`**: Work a function keeps for later calls, shown to the test recorder.
+- **`hypergumbo_core.kept_work_guard`**: The guard over work kept by hand: every function of the repository ...
+- **`hypergumbo_core.language_attributes`**: The attributes a language defines for itself, apart from those a pr...
 - **`hypergumbo_core.library_signatures`**: The library-signature catalogue: what a library producer RETURNS.
 - **`hypergumbo_core.limits`**: Limits tracking for behavior map output.
 - **`hypergumbo_core.linkers.registry`**: Linker registry for dynamic dispatch.
@@ -671,27 +711,42 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.module_sets`**: A disjunctive module slot is stored once and named by a short handl...
 - **`hypergumbo_core.multi_value_field_axis`**: Multi-value field axis declaration linter (WI-busij).
 - **`hypergumbo_core.name_matcher`**: Name-form normalization at matcher boundaries (Level 2 of WI-zigah).
+- **`hypergumbo_core.new_def_reach`**: How unchanged code reaches a NEW def: the method it overrides, the ...
 - **`hypergumbo_core.noise_filter`**: Default-view noise predicate for the survey pipeline (Phase D).
 - **`hypergumbo_core.overload_arity`**: Choose among same-named callables by the call's argument count.
 - **`hypergumbo_core.overview_rank`**: Order non-source files by how likely they are to explain the project.
+- **`hypergumbo_core.own_file_first`**: A name that several files declare: the caller's own file's, or nobo...
+- **`hypergumbo_core.own_member`**: The members a type declares, as a call in the type's body sees them...
 - **`hypergumbo_core.owner_ancestry`**: A call on an in-repo type it does not define reaches the type's LIB...
 - **`hypergumbo_core.partial_install_warnings`**: Runtime warnings for partial installations (ADR-0010 Item 8).
+- **`hypergumbo_core.pass_cache`**: When a recorded pass may stand in for running a test file again.
 - **`hypergumbo_core.pass_clock`**: Per-pass cost clock: a pass's wall time AND its own-thread CPU time.
 - **`hypergumbo_core.pass_metadata`**: Per-pass metadata lookup for the finalize stage (run-lifecycle:F1 /...
 - **`hypergumbo_core.pass_silence`**: Canonical pass-silence-reason axis (INV-bikaj / INV-hujog).
 - **`hypergumbo_core.paths`**: Centralized path handling utilities for hypergumbo.
+- **`hypergumbo_core.pipe_console`**: A rich ``Console`` whose broken pipe is a ``BrokenPipeError``, not ...
 - **`hypergumbo_core.producer_coherence`**: Producer-side axis-coherence linter for Edge / Symbol constructors.
 - **`hypergumbo_core.profile`**: Repo profile detection - language and framework heuristics.
 - **`hypergumbo_core.prose_only`**: Prose-only changes: which tests a comment or docstring edit can aff...
+- **`hypergumbo_core.protocol_defaults`**: A protocol requirement and the default implementations its extensio...
 - **`hypergumbo_core.protocol_origins`**: Canonical registry of ``Symbol.protocol_origin`` values (ADR-0031).
 - **`hypergumbo_core.python_stdlib_versions`**: Top-level modules that are stdlib on some supported Python but not ...
 - **`hypergumbo_core.qualified_name_axis`**: Per-language separator policy for ``Symbol.qualified_name`` (ADR-00...
 - **`hypergumbo_core.ranking`**: Symbol and file ranking utilities for hypergumbo output.
+- **`hypergumbo_core.reach_by_tests`**: Which tests reach which functions, by the static call graph.
+- **`hypergumbo_core.readability`**: The reader-load panel: score Python functions one at a time.
 - **`hypergumbo_core.readme_prose`**: Which README text can be a project's description, stated once.
 - **`hypergumbo_core.receiver_blind_magnets`**: INV-fahub receiver-blind method-magnet detector (language-agnostic).
+- **`hypergumbo_core.receiver_origin`**: Where a receiver nobody could type came from: ``meta["receiver_orig...
+- **`hypergumbo_core.reference_candidates`**: Which declarations a name written in a file can refer to.
 - **`hypergumbo_core.repo_fingerprint`**: Repository fingerprint: spec-defined hash of analyzed code state.
 - **`hypergumbo_core.repo_tier_offer`**: ADR-0047 ruling 9 — the developer-audience offer, and the decision ...
+- **`hypergumbo_core.reproducible`**: ``survey --reproducible``: the fixed values a byte-reproducible sur...
+- **`hypergumbo_core.resolved_by`**: The declared vocabulary of ``Edge.resolved_by``: what scoped the ch...
+- **`hypergumbo_core.resolved_by_sites`**: Static check of the resolution mark's two promises (audit-findings ...
 - **`hypergumbo_core.routes`**: Canonical route accessor: decides route-ness and extracts path, met...
+- **`hypergumbo_core.run_order`**: The order a self-selected test run hands its files to pytest in.
+- **`hypergumbo_core.run_state`**: What a test run ran against: the tree by content, and the environment.
 - **`hypergumbo_core.run_status`**: Run status for humans watching a long run: a phase line, a heartbea...
 - **`hypergumbo_core.runtime_coherence`**: Runtime corpus-based coherence check for the ADR-0023 edge-type axis.
 - **`hypergumbo_core.rust_analyzer_install`**: Installer + availability helpers for the ``rust-analyzer`` binary (...
@@ -701,7 +756,10 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.scip.edges`**: SCIP ``Index`` → hypergumbo ``Edge`` translation shim (WI-mafut Pha...
 - **`hypergumbo_core.scip.index`**: SCIP ``Index`` → hypergumbo ``Symbol`` translation shim.
 - **`hypergumbo_core.scip.resolve`**: Resolve a SCIP symbol to the record it names, in the Document that ...
+- **`hypergumbo_core.scip.sites`**: Every occurrence of a SCIP index, by the token it sits on: the site...
+- **`hypergumbo_core.scip_java_install`**: Availability probes for the scip-java backend.
 - **`hypergumbo_core.scip_python_install`**: Availability probes for the scip-python backend (WI-nanom).
+- **`hypergumbo_core.scip_typescript_install`**: Availability probes for the scip-typescript backend.
 - **`hypergumbo_core.selection.filters`**: Path classification and symbol kind filtering for selection.
 - **`hypergumbo_core.selection.language_proportional`**: Language-proportional symbol selection utilities.
 - **`hypergumbo_core.selection.token_budget`**: Token estimation and budget management for LLM-aware output.
@@ -712,6 +770,10 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.sketch_embeddings`**: Embedding-based utilities for sketch generation.
 - **`hypergumbo_core.slice`**: Graph slicing for LLM context extraction.
 - **`hypergumbo_core.spec_validator`**: Spec-vs-data validator stage (ADR-0033, INV-sugat).
+- **`hypergumbo_core.started_programs`**: What a program a test started could have done that the test's own p...
+- **`hypergumbo_core.statement_diff`**: Which tests a change to a function needs, from records made BEFORE ...
+- **`hypergumbo_core.statement_narrow`**: Which tests of a local run the by-statement selector leaves out.
+- **`hypergumbo_core.statement_select`**: The by-statement test selector: the tests that ran a changed statem...
 - **`hypergumbo_core.supply_chain`**: Supply chain classification for code analysis.
 - **`hypergumbo_core.survey_io`**: Consumer-side helper for reading hypergumbo survey maps (WI-mokim).
 - **`hypergumbo_core.symbol_indexes`**: Multi-value Symbol-name indexes for analyzers and linkers (WI-sofaf).
@@ -720,15 +782,20 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.taint`**: Taint catalog loading and taint-flow propagation (ADR-0017).
 - **`hypergumbo_core.taint_refine`**: Post-DDG IR refinement pass: resolve unresolved-external method-cal...
 - **`hypergumbo_core.taxonomy`**: File taxonomy classification (ADR-0004).
+- **`hypergumbo_core.terminal_text`**: Text the analysed repository wrote, made visible before it reaches ...
 - **`hypergumbo_core.test_masking`**: Slow test masking for smart-test.
 - **`hypergumbo_core.test_only_reachability`**: Find production functions whose only callers live in test modules.
 - **`hypergumbo_core.tier_filter`**: The supply-chain tier filter: ONE function for ``run_survey`` and t...
 - **`hypergumbo_core.tier_projection`**: What a budget tier carries of each part of a survey (WI-lavum).
+- **`hypergumbo_core.tool_path`**: Find an external tool on ``PATH`` without finding one the analysed ...
+- **`hypergumbo_core.tool_probe`**: Availability probes: ask a backend's tool ``--version`` where the a...
+- **`hypergumbo_core.type_visibility`**: Which type a name means, as seen from one place in one file (ADR-00...
 - **`hypergumbo_core.user_config`**: User and project configuration files (ADR-0045 rulings 1, 2, 3, 5; ...
 - **`hypergumbo_core.validation_ratchet`**: Shrink-only ratchet comparison for validation-report violation matr...
 - **`hypergumbo_core.value_flow`**: Static string-value flow inside one module, for the registry gates.
 - **`hypergumbo_core.verify_claims`**: Security claim verification against I/O boundary and taint-flow ana...
 - **`hypergumbo_core.visibility`**: Canonical visibility axis (INV-jusot).
+- **`hypergumbo_core.wall_time`**: A local test run's wall time, said against its target.
 - **`hypergumbo_core.yaml_catalogs`**: Canonical registry of YAML catalog directories shipped under hyperg...
 
 ### Analyzers
@@ -743,6 +810,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.analyze.file_records`**: One file pseudo-symbol per path, whoever names the file.
 - **`hypergumbo_core.analyze.merge_producers`**: The merge pass: two producers' records for one declaration become o...
 - **`hypergumbo_core.analyze.registry`**: Analyzer registry for decorator-based dynamic dispatch.
+- **`hypergumbo_core.analyze.var_scope`**: Variable types that close with the function that binds them (INV-za...
 - **`hypergumbo_lang_mainstream.bash`**: Bash/shell script analyzer using tree-sitter.
 - **`hypergumbo_lang_mainstream.c`**: C analysis pass using tree-sitter-c.
 - **`hypergumbo_lang_mainstream.c_def_use`**: C def/use extractor for intraprocedural dataflow (ADR-0017 §1c, WI-...
@@ -767,6 +835,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_lang_mainstream.jupyter`**: Jupyter notebook (.ipynb) analyzer.
 - **`hypergumbo_lang_mainstream.jvm_deps`**: JVM dependency manifest parsing for Gradle and Maven projects.
 - **`hypergumbo_lang_mainstream.jvm_implicit_imports`**: The owner a JVM static call names, when the source wrote only a sim...
+- **`hypergumbo_lang_mainstream.jvm_merge_key`**: The merge key the JVM languages' producers share (ADR-0057 §10).
 - **`hypergumbo_lang_mainstream.kotlin`**: Kotlin analysis pass using tree-sitter-kotlin.
 - **`hypergumbo_lang_mainstream.lua`**: Lua analysis pass using tree-sitter-lua.
 - **`hypergumbo_lang_mainstream.make`**: Makefile analysis pass using tree-sitter-make.
@@ -823,7 +892,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_lang_common.proto`**: Protocol Buffers (Proto) analysis pass using tree-sitter.
 - **`hypergumbo_lang_common.puppet`**: Puppet manifest analyzer using tree-sitter.
 - **`hypergumbo_lang_common.purescript`**: PureScript language analyzer using tree-sitter.
-- **`hypergumbo_lang_common.qml`**: QML (Qt Modeling Language) analyzer using regex patterns.
+- **`hypergumbo_lang_common.qml`**: QML (Qt Modeling Language) analyzer: symbols by regex patterns, cal...
 - **`hypergumbo_lang_common.r_lang`**: R language analysis pass using tree-sitter.
 - **`hypergumbo_lang_common.racket`**: Racket language analyzer using tree-sitter.
 - **`hypergumbo_lang_common.robot`**: Robot Framework analyzer using tree-sitter.
@@ -869,6 +938,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_lang_extended1.solidity`**: Solidity analysis pass using tree-sitter-solidity.
 - **`hypergumbo_lang_extended1.sparql`**: SPARQL query analyzer using tree-sitter.
 - **`hypergumbo_lang_extended1.tcl`**: Tcl language analyzer using tree-sitter.
+- **`hypergumbo_lang_extended1.template_scopes`**: The open-block stack the Blade and Twig analyzers keep for scope ch...
 - **`hypergumbo_lang_extended1.tlaplus`**: TLA+ analysis pass using tree-sitter-tlaplus.
 - **`hypergumbo_lang_extended1.twig`**: Twig template analyzer using tree-sitter.
 - **`hypergumbo_lang_extended1.v_lang`**: V language analyzer using tree-sitter.
@@ -886,6 +956,14 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_lang_scip_python.gate`**: Opt-in gate for the scip-python backend (WI-nanom).
 - **`hypergumbo_lang_scip_python.invoke`**: Shell-out wrapper for ``scip-python index`` (WI-nanom).
 - **`hypergumbo_lang_scip_python.translate`**: SCIP → hypergumbo IR for scip-python output (WI-nanom).
+- **`hypergumbo_lang_scip_typescript.analyzer`**: Registered analyzer entry point for the scip-typescript backend.
+- **`hypergumbo_lang_scip_typescript.gate`**: Gate for the scip-typescript backend: on by default, when installed.
+- **`hypergumbo_lang_scip_typescript.invoke`**: Shell-out wrapper for ``scip-typescript index``, and what it is ask...
+- **`hypergumbo_lang_scip_typescript.translate`**: SCIP → hypergumbo IR for scip-typescript output.
+- **`hypergumbo_lang_scip_java.analyzer`**: Registered analyzer entry point for the scip-java backend.
+- **`hypergumbo_lang_scip_java.gate`**: Opt-in gate for the scip-java backend.
+- **`hypergumbo_lang_scip_java.invoke`**: Shell-out wrapper for ``scip-java index``: which build, which goals...
+- **`hypergumbo_lang_scip_java.translate`**: SCIP → hypergumbo IR for scip-java output.
 
 ### Linkers
 
@@ -923,7 +1001,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.linkers.lua_ffi`**: Bridge linker: Lua FFI for connecting LuaJIT FFI calls to C functio...
 - **`hypergumbo_core.linkers.message_dispatch`**: Protocol linker: message dispatch for typed wire protocol message p...
 - **`hypergumbo_core.linkers.message_queue`**: Protocol linker: message queue for detecting pub/sub communication ...
-- **`hypergumbo_core.linkers.method_call_recovery`**: Protocol linker: method-call recovery (WI-gigoz / Path B').
+- **`hypergumbo_core.linkers.method_call_recovery`**: Protocol linker: method-call recovery (history: WI-gigoz).
 - **`hypergumbo_core.linkers.middleware_chain`**: Framework linker: middleware chain for connecting consecutive middl...
 - **`hypergumbo_core.linkers.napi`**: Bridge linker: Node.js N-API for connecting JavaScript/TypeScript c...
 - **`hypergumbo_core.linkers.openapi`**: Framework linker: OpenAPI/Swagger for detecting API schema to handl...
@@ -937,6 +1015,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.linkers.router_routes`**: Framework linker: router → route registrations containment.
 - **`hypergumbo_core.linkers.ruby_ffi`**: Bridge linker: Ruby FFI gem calls and C-extension registrations to ...
 - **`hypergumbo_core.linkers.rust_trait_dispatch`**: Framework linker: Rust trait-impl method dispatch (WI-kivut).
+- **`hypergumbo_core.linkers.single_holder_name`**: Infrastructure linker: the last resort, a call bound by its name al...
+- **`hypergumbo_core.linkers.site_resolution`**: Infrastructure linker: a call stub answered by a semantic index at ...
 - **`hypergumbo_core.linkers.solidity_abi`**: Bridge linker: Solidity ABI bridge for connecting TS/JS contract ca...
 - **`hypergumbo_core.linkers.subprocess_cli`**: Protocol linker: subprocess-to-CLI for detecting cross-process CLI ...
 - **`hypergumbo_core.linkers.swift_objc`**: Bridge linker: Swift/Objective-C bridging.
@@ -1004,8 +1084,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: 8c1a76f22893
-  commit_count: 9322
-  hypergumbo: 9.2.0
+  commit: bf8ae2e396de
+  commit_count: 11201
+  hypergumbo: 10.0.0
   python: 3.12.3
 -->

@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Tests for entrypoint detection heuristics."""
+import math
+
 import pytest
 
 from hypergumbo_core.ir import Symbol, Edge, Span
@@ -8,6 +10,7 @@ from hypergumbo_core.entrypoints import (
     _is_frontend_file,
     all_known_entrypoint_kinds,
     compute_entrypoint_cap,
+    detect_entrypoint_candidates,
     detect_entrypoints,
     Entrypoint,
     EntrypointKind,
@@ -15,6 +18,7 @@ from hypergumbo_core.entrypoints import (
     ENTRYPOINT_SOURCES,
     BASE_ENTRYPOINT_CAP,
     MAX_ENTRYPOINT_CAP,
+    main_function_confidence,
 )
 from hypergumbo_core.paths import is_test_file
 from hypergumbo_core.supply_chain import classify_file
@@ -334,11 +338,7 @@ class TestSemanticEntryDetection:
         # (The .tsx exclusion prevents Express/Hapi detection)
         route_like_eps = [
             e for e in entrypoints
-            if e.kind in (
-                EntrypointKind.HTTP_ROUTE,
-                EntrypointKind.EXPRESS_ROUTE,
-                EntrypointKind.HAPI_ROUTE,
-            )
+            if e.kind == EntrypointKind.HTTP_ROUTE
         ]
         assert len(route_like_eps) == 0
 
@@ -1281,7 +1281,7 @@ class TestSemanticEntryDetection:
 
         assert len(entrypoints) == 1
         assert entrypoints[0].kind == EntrypointKind.MAIN_FUNCTION
-        assert entrypoints[0].confidence == 0.80  # Lower than framework patterns
+        assert entrypoints[0].confidence == main_function_confidence("go")
         assert "Go main()" in entrypoints[0].label
 
     def test_main_function_without_language_uses_unknown(self) -> None:
@@ -1518,7 +1518,7 @@ class TestSemanticEntryDetection:
         assert lib_eps[0].confidence == 0.75
 
     def test_npm_bin_entrypoint_detection(self) -> None:
-        """npm bin entries (package.json "bin") are detected as CLI entrypoints."""
+        """npm bin entries (package.json "bin") are the package's executables."""
         # npm_bin concept comes from config-conventions.yaml matching kind="bin"
         sym = Symbol(
             id="json:package.json:5-5:my-cli:bin",
@@ -1533,14 +1533,15 @@ class TestSemanticEntryDetection:
 
         entrypoints = detect_entrypoints(nodes, [])
 
-        cli_eps = [e for e in entrypoints if e.kind == EntrypointKind.CLI_COMMAND]
+        cli_eps = [e for e in entrypoints if e.kind == EntrypointKind.PACKAGE_EXECUTABLE]
         assert len(cli_eps) == 1
+        assert not [e for e in entrypoints if e.kind == EntrypointKind.CLI_COMMAND]
         assert cli_eps[0].confidence == 0.99  # Declared in manifest - highest confidence
         assert "npm CLI" in cli_eps[0].label
         assert "my-cli" in cli_eps[0].label
 
     def test_cargo_binary_entrypoint_detection(self) -> None:
-        """Cargo binary targets ([[bin]]) are detected as CLI entrypoints."""
+        """Cargo binary targets ([[bin]]) are the package's executables."""
         # cargo_binary concept comes from config-conventions.yaml matching kind="binary"
         sym = Symbol(
             id="toml:Cargo.toml:20-25:my-tool:binary",
@@ -1555,14 +1556,14 @@ class TestSemanticEntryDetection:
 
         entrypoints = detect_entrypoints(nodes, [])
 
-        cli_eps = [e for e in entrypoints if e.kind == EntrypointKind.CLI_COMMAND]
+        cli_eps = [e for e in entrypoints if e.kind == EntrypointKind.PACKAGE_EXECUTABLE]
         assert len(cli_eps) == 1
         assert cli_eps[0].confidence == 0.99  # Declared in manifest
         assert "Cargo binary" in cli_eps[0].label
 
     def test_pyproject_script_entrypoint_detection(self) -> None:
-        """pyproject.toml [project.scripts] entries are detected as CLI entrypoints."""
-        # pyproject_script concept will come from config-conventions.yaml
+        """pyproject.toml [project.scripts] entries are the package's executables."""
+        # pyproject_script concept comes from config-conventions.yaml
         sym = Symbol(
             id="toml:pyproject.toml:10-10:my-app:script",
             name="my-app",
@@ -1576,7 +1577,7 @@ class TestSemanticEntryDetection:
 
         entrypoints = detect_entrypoints(nodes, [])
 
-        cli_eps = [e for e in entrypoints if e.kind == EntrypointKind.CLI_COMMAND]
+        cli_eps = [e for e in entrypoints if e.kind == EntrypointKind.PACKAGE_EXECUTABLE]
         assert len(cli_eps) == 1
         assert cli_eps[0].confidence == 0.99  # Declared in manifest
         assert "Python CLI" in cli_eps[0].label
@@ -1608,6 +1609,17 @@ class TestSemanticEntryDetection:
         assert "if __name__" in guard_eps[0].label
         # It is NOT the function-target MAIN_FUNCTION kind.
         assert not [e for e in entrypoints if e.kind == EntrypointKind.MAIN_FUNCTION]
+
+    def test_a_babashka_main_guard_is_labelled_as_babashka(self) -> None:
+        """The same kind for Babashka's ``(when (= *file* ...))`` guard, with
+        the guard's own language in the label (the concept's framework)."""
+        sym = Symbol(
+            id="clojure:bin/run.bb:1-1:file:file", name="bin/run.bb", kind="file",
+            path="bin/run.bb", language="clojure", span=Span(1, 9, 0, 0),
+            meta={"concepts": [{"concept": "main_guard", "framework": "babashka"}]},
+        )
+        (ep,) = [e for e in detect_entrypoints([sym], []) if e.kind == EntrypointKind.MAIN_GUARD]
+        assert ep.label.startswith("Babashka script") and "babashka.file" in ep.label
 
     def test_main_guard_superseded_by_function_main_cross_symbol(self) -> None:
         """WI-tuvun/INV-hosuh: a def main() supersedes the same-file MAIN_GUARD.
@@ -1663,8 +1675,8 @@ class TestSemanticEntryDetection:
         # its main_guard concept is skipped (a named main() supersedes the guard)
         main_eps = [e for e in entrypoints if e.kind == EntrypointKind.MAIN_FUNCTION]
         assert len(main_eps) == 1
-        # So main_function's 0.80 is kept, even though main_guard scores 0.85
-        assert main_eps[0].confidence == 0.80
+        # The main_function entry is kept, at Python's main confidence, whatever
+        assert main_eps[0].confidence == main_function_confidence("python")
 
     def test_controller_by_name_entrypoint_detection(self) -> None:
         """Classes named *Controller are detected as entrypoints (naming heuristic)."""
@@ -2007,16 +2019,17 @@ class TestSemanticEntryDetection:
 
         entrypoints = detect_entrypoints(nodes, [])
 
-        # Should only create one CLI_COMMAND entry despite duplicate concepts
-        cli_eps = [e for e in entrypoints if e.kind == EntrypointKind.CLI_COMMAND]
+        # Should only create one PACKAGE_EXECUTABLE entry despite duplicate concepts
+        cli_eps = [e for e in entrypoints if e.kind == EntrypointKind.PACKAGE_EXECUTABLE]
         assert len(cli_eps) == 1
 
     def test_command_and_manifest_concept_deduplicated(self) -> None:
-        """Symbol with both command and npm_bin concepts gets one CLI_COMMAND entry.
+        """Symbol with both command and npm_bin concepts gets one entry.
 
-        This tests the deduplication path when a command concept (0.95 confidence)
-        is processed before a manifest concept (0.99 confidence). The manifest concept
-        should be skipped since CLI_COMMAND is already added by command.
+        The two concepts build two kinds (CLI_COMMAND, PACKAGE_EXECUTABLE), so
+        the one-entry-per-symbol dedup (INV-liraj) chooses: the most confident,
+        the manifest's 0.99 over the command's 0.95, whichever concept comes
+        first.
         """
         sym = Symbol(
             id="json:package.json:5-5:my-cli:bin",
@@ -2028,7 +2041,7 @@ class TestSemanticEntryDetection:
             meta={"concepts": [
                 # command processed first (0.95) - e.g., Click/Typer command
                 {"concept": "command", "framework": "click"},
-                # npm_bin processed second, should be skipped (0.99)
+                # npm_bin processed second (0.99), and kept: more confident
                 {"concept": "npm_bin", "framework": "config-conventions"},
             ]},
         )
@@ -2036,12 +2049,9 @@ class TestSemanticEntryDetection:
 
         entrypoints = detect_entrypoints(nodes, [])
 
-        # Should only create one CLI_COMMAND entry (from command, not npm_bin)
-        cli_eps = [e for e in entrypoints if e.kind == EntrypointKind.CLI_COMMAND]
-        assert len(cli_eps) == 1
-        # The one that was created should be the command one (0.95)
-        assert cli_eps[0].confidence == 0.95
-        assert "Click command" in cli_eps[0].label
+        assert [(e.kind, e.confidence) for e in entrypoints] == [
+            (EntrypointKind.PACKAGE_EXECUTABLE, 0.99)]
+        assert "npm CLI" in entrypoints[0].label
 
 
 class TestConnectivityBasedRanking:
@@ -2236,9 +2246,12 @@ class TestConnectivityBasedRanking:
         ]
         assert len(main_eps) >= 2
 
-        # Entrypoints are sorted by rank_score desc, then language weight,
-        # then effective out-degree desc.  The compiler main (1 direct + 0.5 * 50 transitive
-        # = 26 effective) should outrank the utility main (10 effective).
+        # Entrypoints are sorted by rank_score desc, then kind tie rank,
+        # detection confidence, language weight and effective out-degree
+        # (``_rank_order``). Both are D mains, so once both reach the 1.0
+        # cap they tie on everything before out-degree, and the compiler main
+        # (1 direct + 0.5 * 50 transitive = 26 effective) should outrank the
+        # utility main (10 effective).
         compiler_idx = next(
             i for i, ep in enumerate(main_eps) if ep.symbol_id == compiler_main.id
         )
@@ -2633,7 +2646,7 @@ class TestEntrypointProvenance:
         eps = detect_entrypoints(nodes, edges)
         by_kind = {ep.kind: ep for ep in eps}
         assert by_kind[EntrypointKind.HTTP_ROUTE].meta["evidence_type"] == "framework_pattern"
-        assert by_kind[EntrypointKind.CLI_COMMAND].meta["evidence_type"] == "manifest_declared"
+        assert by_kind[EntrypointKind.PACKAGE_EXECUTABLE].meta["evidence_type"] == "manifest_declared"
         assert by_kind[EntrypointKind.MAIN_FUNCTION].meta["evidence_type"] == "language_convention"
         assert by_kind[EntrypointKind.CONTROLLER].meta["evidence_type"] == "naming_heuristic"
         assert by_kind[EntrypointKind.SHELL_SCRIPT].meta["evidence_type"] == "structural"
@@ -2733,7 +2746,7 @@ class TestEntrypointRankingPenalties:
         # All surviving entries should be production
         for ep in entrypoints:
             assert "src/" in ep.symbol_id
-            assert ep.confidence == pytest.approx(0.80, rel=0.01)
+            assert ep.confidence == pytest.approx(main_function_confidence("python"), rel=0.01)
 
     def test_test_file_penalty(self) -> None:
         """Entrypoints in test files are filtered out by confidence threshold.
@@ -2762,13 +2775,13 @@ class TestEntrypointRankingPenalties:
         # Test entry filtered (0.80 * 0.1 = 0.08 < 0.10 threshold)
         assert len(entrypoints) == 1
         assert entrypoints[0].symbol_id == prod_main.id
-        assert entrypoints[0].confidence == pytest.approx(0.80, rel=0.01)
+        assert entrypoints[0].confidence == pytest.approx(main_function_confidence("python"), rel=0.01)
 
     def test_support_dir_entrypoint_penalized_via_broad_path_heuristic(
         self, tmp_path
     ) -> None:
-        """The ranker penalizes on the BROAD ``paths.is_test_file``
-        ("test-or-support" code), NOT the narrow supply-chain
+        """The ranker penalizes on ``paths.is_test_node``, built on the BROAD
+        ``paths.is_test_file`` ("test-or-support" code), NOT the narrow supply-chain
         ``Symbol.is_test_file`` role flag (concept-audit KEEP verdict, WI-popok).
 
         A ``main()`` in a ``mocks/`` dir must stay deprioritized even though the
@@ -2846,12 +2859,12 @@ class TestEntrypointRankingPenalties:
         fp_ep = next(e for e in entrypoints if "src/main.go" in e.symbol_id)
         vendor_ep = next(e for e in entrypoints if "vendor/" in e.symbol_id)
 
-        # Base confidence is 0.80 for main_function (both); the 70% vendor
-        # penalty (0.80 * 0.3 = 0.24) is a ranking signal -> rank_score.
-        assert fp_ep.confidence == pytest.approx(0.80, rel=0.01)
-        assert vendor_ep.confidence == pytest.approx(0.80, rel=0.01)
-        assert fp_ep.rank_score == pytest.approx(0.80, rel=0.01)
-        assert vendor_ep.rank_score == pytest.approx(0.24, rel=0.01)
+        # Base confidence is Go's main confidence (both); the 70% vendor
+        # penalty (x 0.3) is a ranking signal -> rank_score.
+        assert fp_ep.confidence == pytest.approx(main_function_confidence("go"), rel=0.01)
+        assert vendor_ep.confidence == pytest.approx(main_function_confidence("go"), rel=0.01)
+        assert fp_ep.rank_score == pytest.approx(main_function_confidence("go"), rel=0.01)
+        assert vendor_ep.rank_score == pytest.approx(main_function_confidence("go") * 0.3, rel=0.01)
 
         # First-party should rank first
         assert entrypoints[0].symbol_id == first_party.id
@@ -3052,15 +3065,15 @@ class TestEntrypointRankingPenalties:
         entrypoints = detect_entrypoints([prod, vendor, test_main], [])
 
         by_id = {e.symbol_id: e for e in entrypoints}
-        # The test main (base 0.80 * 0.1 = rank 0.08 < MIN 0.10) is filtered out
-        # BY rank_score, even though its detection confidence (0.80) is high.
+        # The test main (base x 0.1 = rank under MIN 0.10) is filtered out
+        # BY rank_score, even though its detection confidence is high.
         assert test_main.id not in by_id
         # Surviving entrypoints: confidence is the in-band base for BOTH...
         for ep in entrypoints:
             assert 0.70 <= ep.confidence <= 0.99, ep.symbol_id
         # ...and the vendor penalty shows up only on rank_score.
-        assert by_id[prod.id].confidence == pytest.approx(0.80, rel=0.01)
-        assert by_id[vendor.id].confidence == pytest.approx(0.80, rel=0.01)
+        assert by_id[prod.id].confidence == pytest.approx(main_function_confidence("go"), rel=0.01)
+        assert by_id[vendor.id].confidence == pytest.approx(main_function_confidence("go"), rel=0.01)
         assert by_id[prod.id].rank_score > by_id[vendor.id].rank_score
 
     def test_test_and_vendor_penalties_stack(self) -> None:
@@ -3091,7 +3104,7 @@ class TestEntrypointRankingPenalties:
         # Vendor test entry filtered (0.024 < 0.10 threshold)
         assert len(entrypoints) == 1
         assert entrypoints[0].symbol_id == prod.id
-        assert entrypoints[0].confidence == pytest.approx(0.80, rel=0.01)
+        assert entrypoints[0].confidence == pytest.approx(main_function_confidence("python"), rel=0.01)
 
     def test_http_route_test_penalty(self) -> None:
         """HTTP routes in test files are filtered by confidence threshold.
@@ -3301,7 +3314,7 @@ class TestGoUtilityMainDemotion:
 
         assert len(entrypoints) == 1
         # pkg/cmd/ is at depth 1 — should NOT be penalized
-        assert entrypoints[0].confidence == pytest.approx(0.80, rel=0.01)
+        assert entrypoints[0].confidence == pytest.approx(main_function_confidence("go"), rel=0.01)
 
     def test_top_level_cmd_not_demoted(self) -> None:
         """Main in cmd/prometheus/ is NOT demoted."""
@@ -3314,7 +3327,7 @@ class TestGoUtilityMainDemotion:
         entrypoints = detect_entrypoints([prom_main], [])
 
         assert len(entrypoints) == 1
-        assert entrypoints[0].confidence == pytest.approx(0.80, rel=0.01)
+        assert entrypoints[0].confidence == pytest.approx(main_function_confidence("go"), rel=0.01)
 
     def test_codegen_filename_demoted_via_utility(self) -> None:
         """Main in gen.go files is demoted via utility file penalty."""
@@ -3339,9 +3352,9 @@ class TestGoUtilityMainDemotion:
         # Codegen should be demoted below server
         # ADR-0039 ruling 3: the utility/codegen demotion lives on rank_score.
         assert server_ep.rank_score > codegen_ep.rank_score
-        # Utility penalty: 0.80 * 0.5 = 0.40
-        assert codegen_ep.confidence == pytest.approx(0.80, rel=0.01)
-        assert codegen_ep.rank_score == pytest.approx(0.40, rel=0.01)
+        # Utility penalty: x 0.5
+        assert codegen_ep.confidence == pytest.approx(main_function_confidence("go"), rel=0.01)
+        assert codegen_ep.rank_score == pytest.approx(main_function_confidence("go") * 0.5, rel=0.01)
 
     def test_non_go_main_not_affected_by_nested_cmd(self) -> None:
         """The nested-cmd penalty only applies to Go main_function entries."""
@@ -3355,7 +3368,7 @@ class TestGoUtilityMainDemotion:
 
         assert len(entrypoints) == 1
         # Java main should NOT get the nested-cmd penalty
-        assert entrypoints[0].confidence == pytest.approx(0.80, rel=0.01)
+        assert entrypoints[0].confidence == pytest.approx(main_function_confidence("java"), rel=0.01)
 
 
 class TestConnectivityFallback:
@@ -3410,6 +3423,80 @@ class TestConnectivityFallback:
         kinds = {ep.kind for ep in entrypoints}
         assert EntrypointKind.MAIN_FUNCTION in kinds
         assert EntrypointKind.CONNECTIVITY_BASED not in kinds
+
+    def test_fallback_activates_when_the_floor_would_leave_no_entry(self) -> None:
+        """A list the rank floor empties is the same failure as an empty one.
+
+        A library whose only detected entries are its test methods: each is a
+        ``test_function`` candidate at 0.80 x 0.1 (test file) = 0.08, under
+        the 0.10 floor. The fallback asks whether any candidate would be
+        kept, not whether any was detected: asked of detection, it stays off
+        and the list comes out empty.
+        """
+        work = make_symbol("transcribe", kind="function", path="ext/whisper.c",
+                           language="c", start_line=1, end_line=10)
+        helper = make_symbol("decode", kind="function", path="ext/whisper.c",
+                             language="c", start_line=20, end_line=30)
+        test = make_symbol(
+            "TestWhisper#test_transcribe", kind="method", path="test/test_whisper.rb",
+            language="ruby", start_line=5, end_line=9,
+            meta={"concepts": [{"concept": "test_function", "framework": "test-frameworks"}]},
+        )
+        edges = [
+            Edge.create(src=work.id, dst=helper.id, edge_type="calls", line=2,
+                        origin="test", origin_run_id="test"),
+        ]
+
+        entrypoints = detect_entrypoints([work, helper, test], edges)
+
+        assert [(ep.symbol_id, ep.kind) for ep in entrypoints] == [
+            (work.id, EntrypointKind.CONNECTIVITY_BASED),
+        ]
+        # Chosen by out-degree, so not boosted for it as well.
+        assert entrypoints[0].rank_score == pytest.approx(0.50)
+
+    def test_fallback_stays_off_when_a_test_entry_is_kept(self) -> None:
+        """A test function outside test paths (EUnit tests live in ``src/``)
+        ranks 0.80 and is kept: nothing to fall back from."""
+        work = make_symbol("add/2", kind="function", path="src/calc.erl",
+                           language="erlang", start_line=1, end_line=2)
+        test = make_symbol(
+            "add_test/0", kind="function", path="src/calc.erl", language="erlang",
+            start_line=4, end_line=5,
+            meta={"concepts": [{"concept": "test_function", "framework": "test-frameworks"}]},
+        )
+        edges = [
+            Edge.create(src=test.id, dst=work.id, edge_type="calls", line=4,
+                        origin="test", origin_run_id="test"),
+        ]
+
+        entrypoints = detect_entrypoints([work, test], edges)
+
+        assert [(ep.symbol_id, ep.kind) for ep in entrypoints] == [
+            (test.id, EntrypointKind.TEST_FUNCTION),
+        ]
+
+    def test_fallback_entries_in_test_code_are_penalised_like_any_other(self) -> None:
+        """The fallback's own picks take the path penalties: a test method that
+        is the most connected callable still falls under the floor."""
+        test = make_symbol(
+            "TestWhisper#test_transcribe", kind="method", path="test/test_whisper.rb",
+            language="ruby", start_line=5, end_line=9,
+        )
+        helper = make_symbol("TestWhisper#audio", kind="method", path="test/test_whisper.rb",
+                             language="ruby", start_line=11, end_line=13)
+        edges = [
+            Edge.create(src=test.id, dst=helper.id, edge_type="calls", line=6,
+                        origin="test", origin_run_id="test"),
+        ]
+
+        candidates = detect_entrypoint_candidates([test, helper], edges)
+
+        assert [(c.symbol_id, c.kind) for c in candidates] == [
+            (test.id, EntrypointKind.CONNECTIVITY_BASED),
+        ]
+        assert candidates[0].rank_score == pytest.approx(0.05)
+        assert detect_entrypoints([test, helper], edges) == []
 
     def test_fallback_confidence_lower_than_concepts(self) -> None:
         """Connectivity-based entrypoints have lower confidence than concept-based.
@@ -3988,11 +4075,13 @@ class TestLanguageDominanceRanking:
         assert go_ep is not None
         assert py_ep is not None
 
-        # Both should have the same confidence (language weights are equal)
-        assert go_ep.confidence == pytest.approx(py_ep.confidence, rel=0.01), (
-            f"Equal-language entrypoints should have same confidence: "
-            f"Go={go_ep.confidence:.3f}, Python={py_ep.confidence:.3f}"
-        )
+        # Equal language weights: both take the same, full boost on top of
+        # their own detection confidence (which differs by language).
+        boost = math.log(1 + 10) / 10
+        for ep in (go_ep, py_ep):
+            assert ep.rank_score == pytest.approx(min(1.0, ep.confidence + boost)), (
+                f"{ep.symbol_id}: rank {ep.rank_score:.3f}, confidence {ep.confidence:.3f}"
+            )
 
 
 class TestApplicationLibraryExportDemotion:
@@ -4038,6 +4127,49 @@ class TestApplicationLibraryExportDemotion:
         assert len(route_eps) == 1
         # Exports filtered out (0.75 * 0.1 = 0.075 < 0.10 threshold)
         assert len(export_eps) == 0
+
+    @staticmethod
+    def _library_with(trigger_path: str, tier: int = 1) -> tuple[list, str]:
+        """A Java library (two public exports) and one ``main`` at
+        ``trigger_path``; returns the nodes and one export's id."""
+        main = make_symbol(
+            "Bench.main", path=trigger_path, kind="method", language="java",
+            meta={"concepts": [{"concept": "main_function"}]},
+            supply_chain_tier=tier,
+        )
+        exports = [
+            make_symbol(
+                name, path=f"src/main/java/lib/{name}.java", kind="class",
+                language="java", start_line=1,
+                meta={"concepts": [{"concept": "library_export"}]},
+            )
+            for name in ("Jedis", "Pipeline")
+        ]
+        return [main, *exports], exports[0].id
+
+    @pytest.mark.parametrize(("trigger_path", "tier"), [
+        ("src/test/java/lib/codegen/Bench.java", 1),  # jedis: test-tree mains only
+        ("test/typing/plain_files/orm/Bench.java", 1),  # sqlalchemy's shape
+        ("examples/Bench.java", 1),                  # already excluded before
+        ("vendor/other/Bench.java", 3),              # vendored code
+    ])
+    def test_a_main_outside_production_code_does_not_demote_exports(
+        self, trigger_path: str, tier: int,
+    ) -> None:
+        """Only production code says the language hosts an application: a
+        main in a test, example or vendored file does not demote the
+        library's exports."""
+        nodes, export_id = self._library_with(trigger_path, tier)
+        kept = {e.symbol_id: e for e in detect_entrypoints(nodes, [])}
+        assert export_id in kept
+        assert kept[export_id].rank_score == pytest.approx(0.75)
+
+    def test_one_production_main_still_demotes_exports(self) -> None:
+        """An application with a single production program start (one
+        binary main beside hundreds of exports) keeps the demotion: no count
+        threshold."""
+        nodes, export_id = self._library_with("src/main/java/app/Main.java")
+        assert export_id not in {e.symbol_id for e in detect_entrypoints(nodes, [])}
 
     def test_library_export_demoted_when_commands_exist(self) -> None:
         """library_export filtered when same-language CLI commands exist.
@@ -5126,8 +5258,8 @@ class TestFrontendRouteSupression:
 class TestEntrypointConceptDetection:
     """Tests for generic 'entrypoint' concept -> entrypoint mapping.
 
-    The 'entrypoint' concept is used by electron.yaml, cli.yaml, cli-go.yaml,
-    cli-ruby.yaml, and akka-http.yaml. These tests verify that
+    The 'entrypoint' concept is emitted by electron.yaml, http4s.yaml,
+    zio.yaml and swiftui.yaml. These tests verify that
     _detect_from_concepts() maps it to an entrypoint.
     """
 
@@ -5485,9 +5617,9 @@ class TestDiversityCap:
         """When kinds are diverse, all fit within cap."""
         eps = [
             self._make_ep(EntrypointKind.HTTP_ROUTE, 0),
-            self._make_ep(EntrypointKind.CLI_MAIN, 1),
+            self._make_ep(EntrypointKind.MAIN_FUNCTION, 1),
             self._make_ep(EntrypointKind.GRAPHQL_SERVER, 2),
-            self._make_ep(EntrypointKind.DJANGO_VIEW, 3),
+            self._make_ep(EntrypointKind.CONTROLLER, 3),
         ]
         result = _diversity_cap(eps, 10)
         assert len(result) == 4
@@ -5524,21 +5656,24 @@ class TestDiversityCap:
 
 
 class TestApplicationConceptDetection:
-    """Tests for 'application' concept -> MAIN_FUNCTION mapping.
+    """The two framework-object concepts (audit 0027).
 
-    Covers cats-effect IOApp, ZIO ZIOAppDefault, and generic application
-    patterns for Scala functional apps.
+    ``application`` is an application object a server or runtime hosts
+    (Flask / FastAPI ``app``, a Tornado ``Application`` subclass):
+    HOSTED_APPLICATION. ``entrypoint`` (outside Electron) is a framework type
+    the runtime starts as the program (cats-effect IOApp, ZIO
+    ZIOAppDefault): MAIN_FUNCTION.
     """
 
-    def test_application_concept_ioapp(self) -> None:
-        """application concept with http4s framework -> MAIN_FUNCTION."""
+    def test_entrypoint_concept_ioapp(self) -> None:
+        """entrypoint concept with http4s framework -> MAIN_FUNCTION."""
         sym = make_symbol(
             "Main",
             path="src/Main.scala",
             kind="object",
             language="scala",
             meta={"concepts": [
-                {"concept": "application", "framework": "http4s"},
+                {"concept": "entrypoint", "framework": "http4s"},
             ]},
         )
         entrypoints = detect_entrypoints([sym], [])
@@ -5547,15 +5682,15 @@ class TestApplicationConceptDetection:
         assert ep[0].confidence >= 0.90
         assert "http4s" in ep[0].label.lower()
 
-    def test_application_concept_zio(self) -> None:
-        """application concept with zio framework -> MAIN_FUNCTION."""
+    def test_entrypoint_concept_zio(self) -> None:
+        """entrypoint concept with zio framework -> MAIN_FUNCTION."""
         sym = make_symbol(
             "MyApp",
             path="src/MyApp.scala",
             kind="object",
             language="scala",
             meta={"concepts": [
-                {"concept": "application", "framework": "zio"},
+                {"concept": "entrypoint", "framework": "zio"},
             ]},
         )
         entrypoints = detect_entrypoints([sym], [])
@@ -5564,36 +5699,43 @@ class TestApplicationConceptDetection:
         assert "zio" in ep[0].label.lower()
 
     def test_application_concept_generic(self) -> None:
-        """application concept without framework -> MAIN_FUNCTION."""
+        """application concept without framework -> HOSTED_APPLICATION."""
         sym = make_symbol(
-            "App",
-            path="src/App.scala",
-            kind="object",
-            language="scala",
+            "app",
+            path="src/app.py",
+            kind="variable",
+            language="python",
             meta={"concepts": [
                 {"concept": "application"},
             ]},
         )
         entrypoints = detect_entrypoints([sym], [])
-        ep = [e for e in entrypoints if e.kind == EntrypointKind.MAIN_FUNCTION]
-        assert len(ep) == 1
-        assert "application" in ep[0].label.lower()
+        assert [(e.kind, e.label) for e in entrypoints] == [
+            (EntrypointKind.HOSTED_APPLICATION, "Hosted application")]
 
+    def test_top_module_concept_without_framework(self) -> None:
+        sym = make_symbol("top", path="rtl/top.v", kind="module", language="verilog",
+                          meta={"concepts": [{"concept": "top_module"}]})
+        entrypoints = detect_entrypoints([sym], [])
+        assert [(e.kind, e.label) for e in entrypoints] == [
+            (EntrypointKind.HOSTED_APPLICATION, "HDL top module")]
 
     def test_application_concept_dedup(self) -> None:
-        """Only one MAIN_FUNCTION entrypoint per symbol even with multiple application concepts."""
+        """Only one HOSTED_APPLICATION entrypoint per symbol even with several
+        frameworks claiming it (tornado.yaml and aiohttp.yaml both match a
+        class whose base is ``Application``)."""
         sym = make_symbol(
-            "Main",
-            path="src/Main.scala",
-            kind="object",
-            language="scala",
+            "App",
+            path="src/app.py",
+            kind="class",
+            language="python",
             meta={"concepts": [
-                {"concept": "application", "framework": "http4s"},
-                {"concept": "application", "framework": "cats-effect"},
+                {"concept": "application", "framework": "tornado"},
+                {"concept": "application", "framework": "aiohttp"},
             ]},
         )
         entrypoints = detect_entrypoints([sym], [])
-        ep = [e for e in entrypoints if e.kind == EntrypointKind.MAIN_FUNCTION]
+        ep = [e for e in entrypoints if e.kind == EntrypointKind.HOSTED_APPLICATION]
         assert len(ep) == 1  # dedup
 
 
@@ -5661,7 +5803,7 @@ class TestSwiftApplicationConcept:
             kind="struct",
             language="swift",
             meta={"concepts": [
-                {"concept": "application", "framework": "swiftui"},
+                {"concept": "entrypoint", "framework": "swiftui"},
             ]},
         )
         entrypoints = detect_entrypoints([sym], [])
@@ -5677,7 +5819,7 @@ class TestSwiftApplicationConcept:
             kind="class",
             language="swift",
             meta={"concepts": [
-                {"concept": "application", "framework": "swiftui"},
+                {"concept": "entrypoint", "framework": "swiftui"},
             ]},
         )
         entrypoints = detect_entrypoints([sym], [])
@@ -5700,19 +5842,19 @@ class TestSwiftApplicationConcept:
         assert len(ep) == 1
 
     def test_parsable_command_concept(self) -> None:
-        """ParsableCommand conformance -> MAIN_FUNCTION entrypoint."""
+        """ParsableCommand conformance -> CLI_COMMAND (audit 0027: every
+        subcommand conforms, so it is a command, not a program start)."""
         sym = make_symbol(
             "MyCLI",
             path="Sources/CLI/MyCLI.swift",
             kind="struct",
             language="swift",
             meta={"concepts": [
-                {"concept": "application", "framework": "swiftui"},
+                {"concept": "command", "framework": "swiftui"},
             ]},
         )
         entrypoints = detect_entrypoints([sym], [])
-        ep = [e for e in entrypoints if e.kind == EntrypointKind.MAIN_FUNCTION]
-        assert len(ep) == 1
+        assert [e.kind for e in entrypoints] == [EntrypointKind.CLI_COMMAND]
 
 
 class TestPerSymbolDedupKeepsMostConfidentKind:
@@ -5772,3 +5914,54 @@ class TestPerSymbolDedupKeepsMostConfidentKind:
         )
         eps = detect_entrypoints([sym], [])
         assert [e.kind for e in eps] == [EntrypointKind.HTTP_ROUTE]
+
+
+class TestGoOwnBinary:
+    """The pure halves of ``slice --entry auto``'s own-program rule."""
+
+    @pytest.mark.parametrize(("constraint", "ignored"), [
+        ("ignore", True),
+        ("ignore && linux", True),
+        ("(ignore)", True),
+        ("linux && (ignore)", True),
+        ("ignore || linux", False),   # built on linux
+        ("ignore && linux || darwin", False),  # built on darwin
+        ("!ignore", False),
+        ("linux", False),
+        ("ignored_tag", False),
+        (None, False),
+        (7, False),                   # not a string: no constraint read
+    ])
+    def test_go_build_ignored(self, constraint, ignored):
+        from hypergumbo_core.entrypoints import go_build_ignored
+
+        meta = {} if constraint is None else {"build_constraint": constraint}
+        sym = make_symbol("main", path="gen.go", language="go", meta=meta)
+        assert go_build_ignored(sym) is ignored
+
+    @pytest.mark.parametrize(("module", "name"), [
+        ("github.com/caddyserver/caddy/v2", "caddy"),
+        ("github.com/containers/podman/v6", "podman"),
+        ("github.com/jesseduffield/lazygit", "lazygit"),
+        ("forgejo.org", "forgejo.org"),
+        ("v2", "v2"),                          # a one-element path keeps it
+        ("example.com/tool/v2beta", "v2beta"),  # not a major-version suffix
+    ])
+    def test_go_module_binary_name(self, module, name):
+        from hypergumbo_core.entrypoints import go_module_binary_name
+
+        assert go_module_binary_name(module) == name
+
+    @pytest.mark.parametrize(("package_dir", "builds"), [
+        ("", True),
+        ("cmd/caddy", True),
+        ("caddy", True),
+        ("cmd/caddy-helper", False),
+        ("cmd/amtool", False),
+        ("tools/caddy/gen", False),
+    ])
+    def test_builds_go_module_binary(self, package_dir, builds):
+        from hypergumbo_core.entrypoints import builds_go_module_binary
+
+        assert builds_go_module_binary(
+            package_dir, "github.com/caddyserver/caddy/v2") is builds

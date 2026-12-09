@@ -36,6 +36,11 @@ authoritative for *visibility*.
 ``is_exported`` is constrained by visibility rather than derived from it:
 finalize forces it False for any non-public level, but public visibility is
 necessary, not sufficient, so it is never set True from visibility alone.
+The constraint has one exception, a positive claim by the producer: a symbol
+carrying ``meta['export_scope']`` keeps the flag its producer set, whatever
+its level. A Solidity library's ``internal`` function is the library's API
+(the compiler copies it into each calling contract): its visibility stays
+``internal`` and it is exported with ``export_scope == 'library'``.
 ``modifiers`` keeps only its non-visibility terms (``static`` / ``native`` /
 ``abstract`` / …) — see the finalize visibility pass.
 """

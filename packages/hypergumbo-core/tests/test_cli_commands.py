@@ -831,19 +831,21 @@ def test_cmd_slice_omitted_out_auto_generates_from_entry(
     assert "slice.hello" in capsys.readouterr().out
 
 
-def test_main_unexpected_exception_exits_1_with_clean_message(
+def test_main_unexpected_exception_exits_70_with_clean_message(
     monkeypatch, capsys,
 ) -> None:
     """An unexpected exception in a command surfaces through main()'s
-    top-level handler as a clean 'internal error' message + rc=1, not a raw
-    Python traceback dumped at the user (WI-himas)."""
+    top-level handler as a clean 'internal error' message + rc=70, not a raw
+    Python traceback dumped at the user (WI-himas). 70, not 1: 1 is a
+    command's own answer (``violated`` for verify-claims), so a crash must
+    not share it (WI-nidun, ruling of 2026-11-19)."""
     def _boom(_args):
         raise RuntimeError("kaboom")
     monkeypatch.setattr("hypergumbo_core.cli.cmd_catalog", _boom)
 
     rc = main(["catalog"])
 
-    assert rc == 1
+    assert rc == 70
     err = capsys.readouterr().err
     assert "internal error" in err
     assert "RuntimeError" in err
@@ -918,9 +920,11 @@ def test_cmd_slice_input_not_found(tmp_path: Path) -> None:
     args.reverse = False
     args.language = None
 
-    result = cmd_slice(args)
+    from hypergumbo_core.survey_io import SubstrateError
 
-    assert result == 1  # Error exit code
+    # main() maps SubstrateError to exit 2, bad input (WI-nidun).
+    with pytest.raises(SubstrateError, match="Input file not found"):
+        cmd_slice(args)
 
 
 def test_cmd_slice_auto_runs_analysis(tmp_path: Path, capsys) -> None:
@@ -3236,11 +3240,11 @@ def test_cmd_sketch_input_file_not_found(tmp_path: Path, capsys) -> None:
     args.readme_debug = False
     args.input = str(tmp_path / "nonexistent.json")
 
-    result = cmd_sketch(args)
-    assert result == 1
+    from hypergumbo_core.survey_io import SubstrateError
 
-    _, err = capsys.readouterr()
-    assert "Error: Input file not found" in err
+    # main() maps SubstrateError to exit 2 (WI-nidun).
+    with pytest.raises(SubstrateError, match="Input file not found"):
+        cmd_sketch(args)
 
 
 def test_cmd_sketch_input_uses_cached_results(tmp_path: Path, capsys) -> None:
@@ -4170,9 +4174,11 @@ def test_cmd_compact_file_not_found(tmp_path: Path) -> None:
     args.coverage = 0.8
     args.connectivity = False
 
-    result = cmd_compact(args)
+    from hypergumbo_core.survey_io import SubstrateError
 
-    assert result == 1
+    # main() maps SubstrateError to exit 2, bad input (WI-nidun).
+    with pytest.raises(SubstrateError, match="Input file not found"):
+        cmd_compact(args)
 
 
 def test_wi_vusaf_compact_arg_validators() -> None:
@@ -4848,3 +4854,204 @@ def test_io_boundaries_accepts_positional_path(
     result = main(["io-boundaries", str(tmp_path)])
     assert result == 0
     assert captured["path"] == str(tmp_path)
+
+
+def _go_fn(name: str, path: str, line: int = 1) -> dict:
+    return {
+        "id": f"go:{path}:{line}-{line + 2}:{name}:function", "name": name,
+        "kind": "function", "language": "go", "path": path,
+        "span": {"start_line": line, "end_line": line + 2, "start_col": 0, "end_col": 1},
+        "supply_chain": {"tier": 1},
+        "meta": {"concepts": [{"concept": "main_function"}]} if name == "main" else {},
+    }
+
+
+def _call(i: int, src: dict, dst: dict) -> dict:
+    return {"id": f"edge:{i}", "src": src["id"], "dst": dst["id"], "type": "calls",
+            "line": i, "confidence": 0.9, "meta": {"evidence_type": "ast_call_direct"}}
+
+
+@pytest.mark.parametrize("example_dir", ["examples/webhook", "testdata/tool", "vendor/x/tool"])
+def test_slice_auto_prefers_the_programs_main_over_an_example_main(
+    tmp_path: Path, capsys, example_dir: str,
+) -> None:
+    """alertmanager's shape: cmd/app/main.go is a thin wrapper (main ->
+    run, run calls the program), clamped at rank 1.0; an example main calls
+    eight functions directly. The example main's rank keeps the x0.5
+    example penalty only on its base (the connectivity boost is added
+    after it), so on the slice's own score it beat the program's main.
+    The slice score applies the entry list's path penalty to the whole
+    score: the program's main is picked."""
+    main = _go_fn("main", "cmd/app/main.go")
+    run = _go_fn("run", "cmd/app/run.go")
+    work = [_go_fn(f"w{i}", "internal/app/work.go", 10 * (i + 1)) for i in range(30)]
+    ex_main = _go_fn("main", f"{example_dir}/main.go")
+    ex_work = [_go_fn(f"e{i}", f"{example_dir}/lib.go", 10 * (i + 1)) for i in range(8)]
+    if example_dir.startswith("vendor/"):
+        for n in (ex_main, *ex_work):
+            n["supply_chain"] = {"tier": 3}
+    edges = [_call(1, main, run)]
+    edges += [_call(10 + i, run, w) for i, w in enumerate(work)]
+    edges += [_call(100 + i, ex_main, w) for i, w in enumerate(ex_work)]
+    behavior_map = {"schema_version": "0.1.0",
+                    "nodes": [main, run, *work, ex_main, *ex_work], "edges": edges}
+    input_file = tmp_path / "results.json"
+    input_file.write_text(json.dumps(behavior_map))
+
+    args = FakeArgs()
+    args.path = str(tmp_path)
+    args.entry = "auto"
+    args.out = str(tmp_path / "slice.json")
+    args.input = str(input_file)
+    args.max_hops = 3
+    args.max_files = 20
+    args.min_confidence = 0.0
+    args.exclude_tests = False
+    args.list_entries = False
+    args.reverse = False
+    args.language = None
+
+    assert cmd_slice(args) == 0
+    out, _ = capsys.readouterr()
+    picked = out.split("Auto-detected entry:", 1)[1].splitlines()[1].strip()
+    assert picked == main["id"], out
+
+
+def _auto_pick(tmp_path: Path, capsys, nodes: list, edges: list,
+               go_mods: dict[str, str]) -> str:
+    """Run ``slice --entry auto`` on a map of ``nodes`` and ``edges`` in a
+    repository whose go.mod files are ``{directory: module path}``; the
+    symbol id picked."""
+    for d, module in go_mods.items():
+        (tmp_path / d).mkdir(parents=True, exist_ok=True)
+        (tmp_path / d / "go.mod").write_text(f"module {module}\n\ngo 1.22\n")
+    input_file = tmp_path / "results.json"
+    input_file.write_text(json.dumps(
+        {"schema_version": "0.1.0", "nodes": nodes, "edges": edges}))
+    args = FakeArgs()
+    args.path = str(tmp_path)
+    args.entry = "auto"
+    args.out = str(tmp_path / "slice.json")
+    args.input = str(input_file)
+    args.max_hops = 3
+    args.max_files = 20
+    args.min_confidence = 0.0
+    args.exclude_tests = False
+    args.list_entries = False
+    args.reverse = False
+    args.language = None
+    assert cmd_slice(args) == 0
+    out, _ = capsys.readouterr()
+    return out.split("Auto-detected entry:", 1)[1].splitlines()[1].strip()
+
+
+def _tool_and_program(program_path: str, tool_path: str, ignored: bool = False):
+    """A thin-wrapper program main (main -> run -> 30 functions) and a tool
+    main that calls 20 functions directly, so the tool wins on out-degree."""
+    main = _go_fn("main", program_path)
+    run = _go_fn("run", program_path.rsplit("/", 1)[0] + "/run.go"
+                 if "/" in program_path else "run.go")
+    work = [_go_fn(f"w{i}", "internal/app/work.go", 10 * (i + 1)) for i in range(30)]
+    tool = _go_fn("main", tool_path)
+    if ignored:
+        tool["meta"]["build_constraint"] = "ignore"
+    tool_work = [_go_fn(f"t{i}", tool_path.rsplit("/", 1)[0] + "/lib.go"
+                        if "/" in tool_path else "genlib.go", 10 * (i + 1))
+                 for i in range(20)]
+    edges = [_call(1, main, run)]
+    edges += [_call(10 + i, run, w) for i, w in enumerate(work)]
+    edges += [_call(100 + i, tool, w) for i, w in enumerate(tool_work)]
+    return main, tool, [main, run, *work, tool, *tool_work], edges
+
+
+@pytest.mark.parametrize(("module", "program", "tool"), [
+    # cmd/<name>, the name being the module's last element after /vN
+    ("example.com/podman/v6", "cmd/podman/main.go", "pkg/bindings/generator/generator.go"),
+    # the module root's own package
+    ("example.com/lazygit", "main.go", "pkg/integration/injector/main.go"),
+    ("forgejo.org", "main.go", "build/lint/bin/lint.go"),
+])
+def test_slice_auto_prefers_the_main_that_builds_the_modules_binary(
+    tmp_path: Path, capsys, module: str, program: str, tool: str,
+) -> None:
+    """A tool main in a production path (a code generator, a test injector)
+    with more direct calls outscored the program's thin-wrapper main. Go
+    names a main package's binary after its directory, and the module
+    root's after the module path (without a /vN suffix), so the main whose
+    binary carries the root module's name is the repository's own program:
+    it is picked whatever its out-degree."""
+    main, tool, nodes, edges = _tool_and_program(program, tool)
+    assert _auto_pick(tmp_path, capsys, nodes, edges, {"": module}) == main["id"]
+
+
+def test_slice_auto_a_build_ignored_file_is_no_module_binary(
+    tmp_path: Path, capsys,
+) -> None:
+    """``//go:build ignore`` keeps a file out of every build (a ``go run``
+    generator): a ``main`` in such a file at the module root is not the
+    module's binary, even though its directory is the root."""
+    main, tool, nodes, edges = _tool_and_program(
+        "cmd/app/main.go", "mkversion.go", ignored=True)
+    assert _auto_pick(tmp_path, capsys, nodes, edges,
+                      {"": "example.com/app"}) == main["id"]
+
+
+@pytest.mark.parametrize("go_mods", [
+    {},                                              # no go.mod at all
+    {"": "example.com/other"},                       # no main named for it
+    {"": "example.com/app", "sub": "example.com/app/sub"},  # main in a nested module
+])
+def test_slice_auto_without_the_modules_binary_keeps_the_score(
+    tmp_path: Path, capsys, go_mods: dict[str, str],
+) -> None:
+    """Without a main that builds the root module's binary (no go.mod, a
+    module named for none of the mains, or the only match inside another
+    module), the pick is the score's, as before."""
+    program = "sub/cmd/app/main.go" if "sub" in go_mods else "cmd/app/main.go"
+    main, tool, nodes, edges = _tool_and_program(program, "pkg/injector/main.go")
+    assert _auto_pick(tmp_path, capsys, nodes, edges, go_mods) == tool["id"]
+
+def test_slice_auto_a_module_named_main_under_examples_is_not_the_program(
+    tmp_path: Path, capsys,
+) -> None:
+    """A main in a directory named for the module counts only in production
+    code: ``examples/app`` is example code (penalized), so the score picks."""
+    program = _go_fn("main", "cmd/other/main.go")
+    other = _go_fn("helper", "cmd/other/helper.go")
+    tool = _go_fn("main", "examples/app/main.go")
+    work = [_go_fn(f"t{i}", "pkg/t/lib.go", 10 * (i + 1)) for i in range(8)]
+    edges = [_call(1, program, other)]
+    edges += [_call(100 + i, tool, w) for i, w in enumerate(work)]
+    picked = _auto_pick(tmp_path, capsys, [program, other, tool, *work], edges,
+                        {"": "example.com/app"})
+    assert picked == program["id"]
+
+
+def test_slice_auto_a_python_main_builds_no_go_binary(
+    tmp_path: Path, capsys,
+) -> None:
+    """A Python ``main`` in ``app/`` is not the Go module ``example.com/app``'s
+    binary, so it is not preferred: the score picks the Go tool."""
+    py_main = _go_fn("main", "app/main.py")
+    py_main.update(id="python:app/main.py:1-3:main:function", language="python")
+    main, tool, nodes, edges = _tool_and_program("cmd/other/main.go",
+                                                 "pkg/injector/main.go")
+    picked = _auto_pick(tmp_path, capsys, [*nodes, py_main], edges,
+                        {"": "example.com/app"})
+    assert picked == tool["id"]
+
+
+def test_slice_auto_only_a_program_start_builds_the_binary(
+    tmp_path: Path, capsys,
+) -> None:
+    """An exported Go function in ``app/`` (a library export, not a program
+    start) is not the module's binary: the score picks the Go tool."""
+    export = _go_fn("Serve", "app/serve.go")
+    export["meta"] = {"concepts": [{"concept": "library_export"}]}
+    helpers = [_go_fn(f"s{i}", "app/helpers.go", 10 * (i + 1)) for i in range(5)]
+    main, tool, nodes, edges = _tool_and_program("cmd/other/main.go",
+                                                 "pkg/injector/main.go")
+    edges += [_call(300 + i, export, h) for i, h in enumerate(helpers)]
+    picked = _auto_pick(tmp_path, capsys, [*nodes, export, *helpers], edges,
+                        {"": "example.com/app"})
+    assert picked == tool["id"]

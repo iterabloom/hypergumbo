@@ -31,7 +31,9 @@ is dropped. The target type is looked up case-insensitively, preferring
 ``kind="module"`` (``"interface"`` when the source is an interface, which can
 instantiate nothing else): a unique match gets confidence 0.90, several
 candidates 0.50 with ``disambiguation_fallback``, and no match
-``verilog:external:<type>:module`` at 0.70.
+an ``edge_target.external_target`` stand-in at 0.70 (it was
+``verilog:external:<type>:module``, no id: every undeclared module of a
+repository folded into one node, whose stable id hashes that text, WI-tatop).
 
 Only modules and interfaces are registered for that lookup
 (``register_symbol``): a net or a task named like an undeclared module must
@@ -52,8 +54,9 @@ The last two are also what a real checker or UDP instance parses as, so the
 type name decides. A name the repository declares as a module or interface
 is an instantiation of it. Otherwise a name it declares as a checker, a
 program or a UDP (``primitive``) in any file is not a module instantiation
-and emits nothing (pass 1 records those names in ``_other_units``; they are
-not symbols). A name declared nowhere is an external module, exactly as for
+and emits nothing (pass 1 records those names in the run record's
+``other_units``; they are not symbols). A name declared nowhere is an
+external module, exactly as for
 ``module_instantiation``: the port list must not decide whether an edge
 exists. Three shapes of ``checker_instantiation`` are never a module
 (``_instantiated_type``): one with no instance name (how a task enable
@@ -123,8 +126,10 @@ interface, a class and the compilation unit the field stays ``None``.
 
 A module no ``instantiates`` edge reaches is a top-level module (IEEE 1800
 §23.3.1): it is elaborated without being instantiated, so its body runs.
-``post_process`` gives it the ``entrypoint`` concept, which makes it a seed of
-reachability walks; an instantiated module is reached through its
+``post_process`` gives it the ``top_module`` concept, which makes it an entry
+(kind ``hosted_application``: a simulator or synthesis tool elaborates and
+drives it, it starts no process of its own; audit 0027, ruled 2026-11-21) and
+so a seed of reachability walks; an instantiated module is reached through its
 ``instantiates`` edge. This over-approximates where an instantiation resolved
 to another same-named module or sits in a module the grammar lost.
 
@@ -164,6 +169,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Iterator, Optional
 
+from hypergumbo_core import resolved_by
 from hypergumbo_core.ir import Edge, Span, Symbol, UsageContext, make_pass_id
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
@@ -179,6 +185,7 @@ from hypergumbo_core.analyze.base import (
     symbol_declared_by,
     symbols_at,
 )
+from hypergumbo_core.analyze.edge_target import external_target
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.overload_arity import scoped_stable_id
 from hypergumbo_core.symbol_indexes import SymbolByName
@@ -293,7 +300,7 @@ _EXPORTED_BY_SCOPE = {
 }
 
 #: The concept a top-level module carries; ``entrypoints`` reads it.
-_TOP_MODULE_CONCEPT = {"concept": "entrypoint", "framework": "verilog"}
+_TOP_MODULE_CONCEPT = {"concept": "top_module", "framework": "verilog"}
 
 
 @dataclass
@@ -578,7 +585,7 @@ class VerilogAnalyzer(TreeSitterAnalyzer):
                 origin=PASS_ID,
                 is_exported=is_exported,
             )
-            analysis.symbols.append(sym)
+            analysis.add_symbol(sym)
             return sym
 
         def scope_of(node: "tree_sitter.Node") -> list[str]:
@@ -715,7 +722,7 @@ class VerilogAnalyzer(TreeSitterAnalyzer):
             edge_meta: Optional[dict[str, Any]] = None
             if resolved is not None:
                 dst_sym, is_fallback = resolved
-                dst_id = dst_sym.id
+                dst_id: str = dst_sym.id
                 # INV-zuhub fallback contract: when multiple
                 # candidates matched, mark the edge as a
                 # disambiguation fallback with confidence ≤ 0.5
@@ -728,7 +735,7 @@ class VerilogAnalyzer(TreeSitterAnalyzer):
             elif node.type in _AMBIGUOUS_INSTANTIATIONS and module_type.lower() in other_units:
                 continue  # a real checker, UDP or program instance
             else:
-                dst_id = f"verilog:external:{module_type}:module"
+                dst_id = external_target("verilog", module_type)[0]
                 confidence = 0.70
 
             edges.append(Edge.create(
@@ -741,6 +748,8 @@ class VerilogAnalyzer(TreeSitterAnalyzer):
                 evidence_type="verilog_instantiation",
                 meta=edge_meta,
                 origin_run_id=run.execution_id,
+                # The run's design units of that name (module preferred).
+                resolved_by=resolved_by.NAME if resolved is not None else None,
             ))
 
         edges.extend(self._call_edges(tree, source, rel_path, file_symbols, run))
@@ -777,7 +786,10 @@ class VerilogAnalyzer(TreeSitterAnalyzer):
         edges: list[Edge] = []
         for node in call_nodes:
             target = _call_target(node, source)
-            callee = self._resolve_call(target, _scope_path(node), declared, imports) if target else None
+            callee, _by = (
+                self._resolve_call(target, _scope_path(node), declared, imports)
+                if target else (None, None)
+            )
             if callee is None:
                 continue
             caller = enclosing_declared_symbol(node, index, _CALL_SOURCE_NODE_TYPES)
@@ -789,6 +801,7 @@ class VerilogAnalyzer(TreeSitterAnalyzer):
                 line=node.start_point[0] + 1,
                 origin=PASS_ID,
                 origin_run_id=run.execution_id,
+                resolved_by=_by,
             ))
         return edges
 
@@ -798,8 +811,11 @@ class VerilogAnalyzer(TreeSitterAnalyzer):
         path: list["tree_sitter.Node"],
         declared: dict[tuple[int, ...], dict[str, list[Symbol]]],
         imports: dict[tuple[int, ...], list[tuple[str, Optional[str]]]],
-    ) -> Optional[Symbol]:
-        """The task or function a call names, or ``None``.
+    ) -> tuple[Optional[Symbol], Optional[str]]:
+        """The task or function a call names, or ``None``, and what scoped the
+        choice (``resolved_by``: ``qualified``, ``own_type``, ``lexical_scope``
+        for an enclosing scope's own declaration, ``import`` for an imported
+        one).
 
         ``pkg::f`` / ``C::m``: the one ``f`` a package (else a class) of that
         name declares, in any file. ``this.m``: the ``m`` the innermost scope
@@ -814,12 +830,13 @@ class VerilogAnalyzer(TreeSitterAnalyzer):
         if qualifier is not None:
             return _only(
                 scoped.get(("package", qualifier, name)) or scoped.get(("class", qualifier, name))
-            )
+            ), resolved_by.QUALIFIED
         if on_this:
-            return _only(declared.get(_scope_key(path), {}).get(name))
+            return _only(declared.get(_scope_key(path), {}).get(name)), resolved_by.OWN_TYPE
         for depth in range(len(path), -1, -1):
             key = _scope_key(path[:depth])
             found = declared.get(key, {}).get(name)
+            _by = resolved_by.LEXICAL_SCOPE
             if not found:
                 items = imports.get(key, ())
                 found = [
@@ -829,11 +846,12 @@ class VerilogAnalyzer(TreeSitterAnalyzer):
                     sym for package, member in items if member is None
                     for sym in scoped.get(("package", package, name), ())
                 ]
+                _by = resolved_by.IMPORT
             if found:
-                return _only(found)
+                return _only(found), _by
             if depth and any(child.type == "extends" for child in path[depth - 1].children):
-                return None
-        return None
+                return None, None
+        return None, None
 
     def post_process(
         self,

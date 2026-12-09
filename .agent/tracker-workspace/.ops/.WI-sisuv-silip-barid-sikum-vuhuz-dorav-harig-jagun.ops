@@ -26,3 +26,10 @@
   clock: 2  # 7d41
   nonce: 7d41  # 7d41
   message: "P3 REVIEW 2026-11-01 (dev 100b6fbb6e; owner-requested re-check of open P3 items last modified before 2026-10-20; fixtures under ~/hypergumbo_lab_notebook/p3_review_11012026/langs1/). VERDICT: CURRENT. Reviewed 2026-11-01 at dev 100b6fbb6e: (1) field initialisers `= new R(1)` and `= Helper` (method group) emit no instantiates/references edge, while the same expressions in a method do; (2) Loc() resolves to csharp:external:0-0:Loc:unresolved; (3) a field-like event E1 emits no symbol and E1(this,null) resolves to csharp:external:0-0:E1:unresolved. All three parts reproduce. The item could be split per decision. MECHANISM: instantiates/references arms lack INV-bamij type-body fallback; local_function_statement and event_field_declaration have no symbol branch. SHARES MECHANISM WITH: WI-kajoh,WI-volus,WI-kokad."  # 7d41
+- op: discuss  # 1b41
+  at: '2026-11-30T14:39:05Z'  # 1b41
+  by: agent  # 1b41
+  actor: jgstern_agent  # 1b41
+  clock: 3  # 1b41
+  nonce: 1b41  # 1b41
+  message: "Parts 2 and 3 are fixed by PR #2473, commit b17052652 (C# local functions and field-like events are symbols; WI-lusof). Closure re-run at 576d876dd (lab notebook v21_11292026/closure/dg.md, probe sisuv): `void M() { int Loc() => 1; Loc(); }` gives calls C.M -> C.M.Loc, and a field-like event gives C.Raise -> C.E1 (kind event). Part 1 still reproduces: `static readonly object O = new R(1);` makes no instantiates edge. The item stays open for part 1."  # 1b41

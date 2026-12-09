@@ -1,0 +1,37 @@
+- op: create  # 92b1
+  at: '2026-12-02T01:53:35Z'  # 92b1
+  by: agent  # 92b1
+  actor: jgstern_agent  # 92b1
+  clock: 1  # 92b1
+  nonce: 92b1  # 92b1
+  data:  # 92b1
+    kind: work_item  # 92b1
+    title: "auto-pr runs from a linked worktree without refusing; only the main checkout is safe"  # 92b1
+    status: todo_hard  # 92b1
+    priority: 3  # 92b1
+    parent:  # 92b1
+    tags:  # 92b1
+    - governance  # 92b1
+    - ci_infrastructure  # 92b1
+    isbefore: []  # 92b1
+    duplicate_of: []  # 92b1
+    not_duplicate_of: []  # 92b1
+    pr_ref:  # 92b1
+    description: "WHAT. LIVE.md carries \"auto-pr ONLY FROM THE MAIN CHECKOUT\" as a rule to remember; scripts/auto-pr has no check (grep for worktree / git-common-dir / show-toplevel finds none, 2026-12-02). The tracker .ops, the PR_PENDING gate and the detached watcher state live in the main checkout's .git, and the editable install points at the main checkout.\n\nDO. Refuse at start, with a one-line reason, when `git rev-parse --git-dir` differs from `--git-common-dir` (a linked worktree), unless an explicit flag says otherwise. Test both. First read why the rule was earned (the notebook) and whether anything runs auto-pr from a worktree on purpose (contribute / fork mode). Governance: auto-pr under the standing approval.\n\nOWNER-APPROVED 2026-12-01/02 (\"apply all that once this current PR gets merged\"); plan: ~/hypergumbo_lab_notebook/after_prb_12012026/PLAN.md."  # 92b1
+    fields: {}  # 92b1
+- op: update  # c30d
+  at: '2026-12-02T03:39:55Z'  # c30d
+  by: agent  # c30d
+  actor: jgstern_agent  # c30d
+  clock: 2  # c30d
+  nonce: c30d  # c30d
+  set:  # c30d
+    status: done  # c30d
+    pr_ref: '2506'  # c30d
+- op: discuss  # d726
+  at: '2026-12-02T03:39:55Z'  # d726
+  by: agent  # d726
+  actor: jgstern_agent  # d726
+  clock: 3  # d726
+  nonce: d726  # d726
+  message: "FIXED in PR #2506. Repro on dev 3a2e36b58 (PR #2506 merged 2026-12-02): a detached linked worktree of HEAD, `bash scripts/auto-pr --detach` there -> rc 1, '❌ auto-pr: <wt> is a linked worktree; its state files live in the main checkout's .git. Run it from the main checkout: cd /home/jgstern_agent/hypergumbo'; no .git/PR_PENDING written in the main checkout; worktree removed after. tests/test_autopr_worktree_refusal.py (refusal with nothing written, `wait` refused, main-checkout control); 255 auto-pr tests pass. No override flag: nothing found that runs auto-pr from a worktree on purpose."  # d726

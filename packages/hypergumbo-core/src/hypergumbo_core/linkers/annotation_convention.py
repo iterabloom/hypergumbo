@@ -40,8 +40,14 @@ profile / discovery layer uses (ADR-0031: "derived from the file extension") --
 never the tree-sitter GRAMMAR name: ``.tsx``
 is ``typescript`` (a grammar-keyed lookup said ``tsx``, a language no analyzer
 emits) and ``.mts`` / ``.cts`` are ``typescript`` (it said nothing, so the slot
-read ``unknown``) -- WI-pokij. A file the taxonomy does not classify still
-reads ``unknown`` / ``None``. Where a taxonomy name differs from an analyzer's
+read ``unknown``) -- WI-pokij. A file the taxonomy does not classify (an
+extensionless shebang script the bash analyzer reads) takes the language of
+the analyzer that read it, the first non-None ``Symbol.language`` among the
+file's symbols; it read ``unknown``, no language, with ``discovery_language``
+None (WI-supar). ``unknown`` remains only for a file no symbol names a
+language for. A ``@hg:route`` marker keeps ``unknown`` / None there: the route
+widening folds ``discovery_language`` into its stable id, so changing it would
+move the id. Where a taxonomy name differs from an analyzer's
 tag (``yaml`` vs the ansible analyzer's ``yaml_ansible``) the taxonomy name is
 what the slot carries; no JS/TS extension is such a case.
 
@@ -60,16 +66,15 @@ lightweight annotation convention lets developers hint the analyzer directly.
 """
 from __future__ import annotations
 
-import hashlib
 import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ..ir import AnalysisRun, Edge, PASS_VERSION, Span, Symbol, make_pass_id
+from ..ir import AnalysisRun, Edge, NodeId, PASS_VERSION, Span, Symbol, make_pass_id
 from ..paths import is_test_file
-from ..analyze.base import make_route_symbol, make_symbol_id
+from ..analyze.base import make_route_symbol, make_symbol_id, mint_stand_in_fingerprint
 from ..taxonomy import get_language
 from ._text_filters import read_source_text
 from .registry import (
@@ -139,18 +144,38 @@ def scan_file_for_annotations(file_path: Path, rel_path: str) -> list[Annotation
     return sites
 
 
-def _stand_in_id(lang: str, site: AnnotationSite, name: str, role: str) -> str:
+def _host_language(path: str, analyzer_language: dict[str, str]) -> str:
+    """The language of the file a directive sits in: the taxonomy's, else the
+    analyzer's that read the file (an extensionless shebang script), else
+    ``unknown`` (no symbol names one). It is a stand-in's id language slot."""
+    return get_language(Path(path)) or analyzer_language.get(path) or "unknown"
+
+
+def _known_or_none(language: str) -> str | None:
+    """``discovery_language`` for a host language: None for ``unknown``."""
+    return None if language == "unknown" else language
+
+
+def _stand_in_name(name: str, role: str) -> str:
+    """A stand-in's ``Symbol.name``: ``<role>:<name>`` (``annotated_publisher:
+    jobs``); the bare channel or target is ``meta["channel"]``."""
+    return f"{role}:{name}"
+
+
+def _stand_in_id(lang: str, site: AnnotationSite, name: str, role: str) -> NodeId:
     """The node id of the stand-in this linker mints for one directive.
 
     ADR-0036 Ruling 2: the kind slot is the Symbol's kind, ``function``. The
     role (``annotated_publisher`` / ``annotated_subscriber`` /
     ``annotated_dispatcher``) used to sit there, a word no symbol kind has. It
-    rides as a name-segment suffix, as in the websocket and grpc linkers, so
-    two directives of different roles on one line, or a stand-in and a one-line
-    function the analyzer declared under the same name, keep distinct ids.
+    is in the NAME (:func:`_stand_in_name`), and the name is the name slot
+    (Ruling 1), so two directives of different roles on one line, or a
+    stand-in and a one-line function the analyzer declared under the same
+    name, keep distinct ids.
     """
     return make_symbol_id(
-        lang, site.file_path, site.line, site.line, f"{name}-{role}", "function",
+        lang, site.file_path, site.line, site.line, _stand_in_name(name, role),
+        "function",
     )
 
 
@@ -178,10 +203,14 @@ def link_annotations(
     result_edges: list[Edge] = []
     result_symbols: list[Symbol] = []
 
-    # Collect unique file paths from symbols
+    # Collect unique file paths from symbols, and the language the analyzer
+    # that read each file gave it (the first non-None one).
     seen_paths: set[str] = set()
     file_paths: list[tuple[Path, str]] = []  # (absolute, relative)
+    analyzer_language: dict[str, str] = {}
     for sym in symbols:
+        if sym.language is not None:
+            analyzer_language.setdefault(sym.path, sym.language)
         if sym.path in seen_paths:
             continue
         seen_paths.add(sym.path)
@@ -221,7 +250,7 @@ def link_annotations(
             continue
 
         for pub in pub_sites:
-            pub_lang = get_language(Path(pub.file_path)) or "unknown"
+            pub_lang = _host_language(pub.file_path, analyzer_language)
             pub_id = _stand_in_id(pub_lang, pub, channel, "annotated_publisher")
             if pub_id not in seen_sym_ids:
                 seen_sym_ids.add(pub_id)
@@ -230,18 +259,18 @@ def link_annotations(
                     stable_id=None,
                     shape_id=None,
                     display_label=f"@hg:publishes {channel}",  # ADR-0032
-                    fingerprint=hashlib.sha256(pub_id.encode()).hexdigest()[:16],
+                    fingerprint=mint_stand_in_fingerprint(pub_id),
                     # ADR-0027 Phase 3 / audit-findings 0013: framework-role
                     # leak.
                     kind="function",
-                    name=channel,
+                    name=_stand_in_name(channel, "annotated_publisher"),
                     path=pub.file_path,
                     # ADR-0031 Class B: synthetic stand-in for an annotated
                     # publisher; the language=None signals no source-language
                     # declaration. discovery_language records the host file's
                     # language; protocol_origin names the family ("annotation").
                     language=None,
-                    discovery_language=get_language(Path(pub.file_path)),
+                    discovery_language=_known_or_none(pub_lang),
                     protocol_origin="annotation",
                     span=Span(
                         start_line=pub.line, end_line=pub.line,
@@ -258,7 +287,7 @@ def link_annotations(
                 ))
 
             for sub in sub_sites:
-                sub_lang = get_language(Path(sub.file_path)) or "unknown"
+                sub_lang = _host_language(sub.file_path, analyzer_language)
                 sub_id = _stand_in_id(sub_lang, sub, channel, "annotated_subscriber")
                 if sub_id not in seen_sym_ids:
                     seen_sym_ids.add(sub_id)
@@ -267,16 +296,16 @@ def link_annotations(
                         stable_id=None,
                         shape_id=None,
                         display_label=f"@hg:subscribes {channel}",  # ADR-0032
-                        fingerprint=hashlib.sha256(sub_id.encode()).hexdigest()[:16],
+                        fingerprint=mint_stand_in_fingerprint(sub_id),
                         # ADR-0027 Phase 3 / audit-findings 0013: framework-role
                         # leak.
                         kind="function",
-                        name=channel,
+                        name=_stand_in_name(channel, "annotated_subscriber"),
                         path=sub.file_path,
                         # ADR-0031 Class B: synthetic stand-in for an annotated
                         # subscriber.
                         language=None,
-                        discovery_language=get_language(Path(sub.file_path)),
+                        discovery_language=_known_or_none(sub_lang),
                         protocol_origin="annotation",
                         span=Span(
                             start_line=sub.line, end_line=sub.line,
@@ -344,9 +373,7 @@ def link_annotations(
         if route_sym.id not in seen_sym_ids:
             seen_sym_ids.add(route_sym.id)
             route_sym.display_label = f"@hg:route {route.argument}"  # ADR-0032
-            route_sym.fingerprint = hashlib.sha256(
-                route_sym.id.encode()
-            ).hexdigest()[:16]
+            route_sym.fingerprint = mint_stand_in_fingerprint(route_sym.id)
             route_sym.supply_chain_tier = 1
             route_sym.supply_chain_reason = "@hg:route annotation"
             route_sym.supply_chain_classified = True  # WI-lidig
@@ -372,7 +399,7 @@ def link_annotations(
         # ``confidence <= 0.5`` with the ``disambiguation_fallback`` flag.
         is_fallback = len(target_syms) > 1
 
-        disp_lang = get_language(Path(disp.file_path)) or "unknown"
+        disp_lang = _host_language(disp.file_path, analyzer_language)
         disp_id = _stand_in_id(disp_lang, disp, target_name, "annotated_dispatcher")
         if disp_id not in seen_sym_ids:
             seen_sym_ids.add(disp_id)
@@ -381,15 +408,15 @@ def link_annotations(
                 stable_id=None,
                 shape_id=None,
                 display_label=f"@hg:dispatches {target_name}",  # ADR-0032
-                fingerprint=hashlib.sha256(disp_id.encode()).hexdigest()[:16],
+                fingerprint=mint_stand_in_fingerprint(disp_id),
                 # ADR-0027 Phase 3 / audit-findings 0013: framework-role leak.
                 kind="function",
-                name=target_name,
+                name=_stand_in_name(target_name, "annotated_dispatcher"),
                 path=disp.file_path,
                 # ADR-0031 Class B: synthetic stand-in for an annotated
                 # dispatcher.
                 language=None,
-                discovery_language=get_language(Path(disp.file_path)),
+                discovery_language=_known_or_none(disp_lang),
                 protocol_origin="annotation",
                 span=Span(
                     start_line=disp.line, end_line=disp.line,

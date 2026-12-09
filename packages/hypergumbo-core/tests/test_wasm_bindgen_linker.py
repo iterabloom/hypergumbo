@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from hypergumbo_core import resolved_by
 from hypergumbo_core.ir import AnalysisRun, Edge, Span, Symbol
 
 
@@ -318,6 +319,7 @@ class TestLinkWasmBindgen:
         assert edge.confidence == 0.85
         assert edge.evidence_type == "ast_import"
         assert (edge.meta or {}).get("framework_dispatch") == "wasm_bindgen_import"
+        assert edge.resolved_by == resolved_by.KEY_MATCH
 
     def test_no_rust_exports(self, tmp_path: Path) -> None:
         """Returns empty when no wasm_bindgen exports found."""
@@ -564,7 +566,8 @@ class TestWasmBindgenSyntheticSymbols:
 
         assert len(result.symbols) == 1
         sym = result.symbols[0]
-        assert sym.name == "greet"
+        assert sym.name == "wasm_import:greet"
+        assert sym.meta["wasm_export"] == "greet"
         assert sym.kind == "import"
         assert sym.meta.get("compilation_target") == "wasm"
         # ADR-0031: Class B synthetic stand-ins carry language=None;
@@ -988,3 +991,45 @@ class TestIdsMeetTheGraph:
         )
         assert {s.kind for s in result.symbols} == {"import", "module"}
         assert _check_id_roundtrip(result.symbols) == []
+        # WI-supar / ADR-0036 Ruling 1: every name slot is the sanitized name
+        # (the import is ``wasm_import:greet``).
+        from hypergumbo_core.spec_validator import compute_name_slot_stats
+        assert compute_name_slot_stats(result.symbols)["mismatched"] == 0
+
+
+def test_the_module_stand_in_names_its_slot(tmp_path: Path) -> None:
+    """WI-supar / ADR-0036 Ruling 1: the WASM module node's name slot held the
+    word ``module`` while its name is the module reference."""
+    from hypergumbo_core.analyze.base import sanitize_id_name_segment
+    from hypergumbo_core.ir import AnalysisRun, PASS_VERSION
+    from hypergumbo_core.linkers.wasm_bindgen import _create_wasm_load_edges
+
+    js_file = tmp_path / "worker.ts"
+    js_file.write_text(
+        "import a from 'url:codecs/rotate/rotate.wasm';\n"
+        "import b from 'url:codecs/resize/resize.wasm';\n"
+    )
+    run = AnalysisRun.create(pass_id="test", version=PASS_VERSION)
+    _edges, symbols = _create_wasm_load_edges(tmp_path, [_make_js_sym("w", str(js_file))], run)
+
+    assert sorted(s.name for s in symbols) == [
+        "codecs/resize/resize.wasm", "codecs/rotate/rotate.wasm",
+    ]
+    for sym in symbols:
+        assert sym.id.rsplit(":", 2)[1] == sanitize_id_name_segment(sym.name)
+
+
+def test_the_requirement_counter_skips_rust_functions_without_annotations() -> None:
+    """Control for the requirement count: a Rust function with no meta, or
+    with a non-list ``annotations``, is no ``#[wasm_bindgen]`` export."""
+    from hypergumbo_core.linkers.registry import LinkerContext
+    from hypergumbo_core.linkers.wasm_bindgen import _count_wasm_bindgen_functions
+
+    bare = _make_rust_sym("a")
+    bare.meta = None
+    odd = _make_rust_sym("b")
+    odd.meta = {"annotations": "wasm_bindgen"}
+    exported = _make_rust_sym("c", annotations=[{"name": "wasm_bindgen"}])
+    ctx = LinkerContext(repo_root=Path("."), symbols=[bare, odd, exported])
+
+    assert _count_wasm_bindgen_functions(ctx) == 1

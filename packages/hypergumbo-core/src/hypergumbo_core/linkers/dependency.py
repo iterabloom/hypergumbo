@@ -12,7 +12,10 @@ How It Works
 3. Extract the package/crate name from the import path
 4. Match imports to dependencies, handling naming conventions:
    - Rust: hyphens in Cargo.toml become underscores in code (my-crate -> my_crate)
-   - Python: match root package name for submodule imports (requests.adapters -> requests)
+   - Python: match root package name for submodule imports (requests.adapters -> requests);
+     a dotted distribution name (``ruamel.yaml``, ``zope.interface``) matches the
+     import of that dotted module, the longest declared prefix first
+     (``_dependency_candidates``)
 5. When ONE manifest declares the name more than once (a runtime dependency
    that is also in an extra, a dev group or the build requirements; Cargo's
    ``[dependencies]`` and ``[dev-dependencies]``), keep one declaration of
@@ -103,6 +106,29 @@ def _extract_root_package(import_path: str) -> str | None:
             root = rest
         return root
     return None
+
+
+def _dependency_candidates(
+    dep_lookup: dict[str, list[Symbol]], import_path: str,
+) -> list[Symbol] | None:
+    """The declarations an import edge's target names, or ``None``.
+
+    A Python import of a dotted module first tries its dotted prefixes,
+    longest first and down to two names: ``import ruamel.yaml.comments`` is
+    the distribution ``ruamel.yaml`` (a namespace package's distribution is
+    named by its dotted module; pyproject names it whole since WI-nitud).
+    Otherwise, and for Rust, the import's root package
+    (:func:`_extract_root_package`)."""
+    root_pkg = _extract_root_package(import_path)
+    if root_pkg is None:
+        return None
+    if import_path.startswith("python:"):
+        parts = import_path[len("python:"):].split(":", 1)[0].split(".")
+        for i in range(len(parts), 1, -1):
+            dotted = dep_lookup.get(".".join(parts[:i]))
+            if dotted:
+                return dotted
+    return dep_lookup.get(root_pkg)
 
 
 def _build_dependency_lookup(
@@ -245,20 +271,16 @@ def link_dependencies(
     # WI-timon: the importing file's path (from its code Symbol) drives the
     # nearest-enclosing-manifest disambiguation when a dependency name is
     # declared in more than one monorepo manifest.
-    file_path_by_id = {s.id: s.path for s in code_symbols}
+    file_path_by_id: dict[str, str] = {s.id: s.path for s in code_symbols}
 
     # Process import edges
     for edge in code_edges:
         if edge.edge_type != "imports":
             continue
 
-        # Extract the root package from the import target
-        root_pkg = _extract_root_package(edge.dst)
-        if root_pkg is None:
-            continue
-
-        # Look up in dependency table (may span several manifests)
-        candidates = dep_lookup.get(root_pkg)
+        # Look up the import's package in the dependency table (may span
+        # several manifests)
+        candidates = _dependency_candidates(dep_lookup, edge.dst)
         if not candidates:
             continue
 

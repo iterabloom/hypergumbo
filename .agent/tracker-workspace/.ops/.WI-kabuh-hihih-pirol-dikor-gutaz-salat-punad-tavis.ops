@@ -1,0 +1,57 @@
+- op: create  # b567
+  at: '2026-11-19T17:20:17Z'  # b567
+  by: agent  # b567
+  actor: jgstern_agent  # b567
+  clock: 1  # b567
+  nonce: b567  # b567
+  data:  # b567
+    kind: work_item  # b567
+    title: "owner decision: language=None stand-in fingerprints are emitted as bare 16-hex without a scheme label"  # b567
+    status: todo_hard  # b567
+    priority: 3  # b567
+    parent:  # b567
+    tags:  # b567
+    - stable_id  # b567
+    - identifier_factories  # b567
+    isbefore: []  # b567
+    duplicate_of: []  # b567
+    not_duplicate_of: []  # b567
+    pr_ref:  # b567
+    description: "OWNER DECISION: language=None stand-in fingerprints are emitted as bare 16-hex without a scheme label.\n\nSince PR 3 commit 497cbc3d5 (WI-tovog) they are minted by one factory, analyze/base.py mint_stand_in_fingerprint. They reach output: mitmproxy has 221 language=None nodes, all bare 16-hex (http 111, message_dispatch 47, js_module 29, subprocess_cli 23, message_queue 6, event_sourcing 5). ADR-0035 section 7 says every identity value carries a scheme-derived label but its table lists only hgfp2:; the spec's fingerprint bullet says this shape \"carries no hgfp2: prefix by design\"; SYMBOL_FINGERPRINT_SCHEME names a different algorithm. Options (/home/jgstern_agent/hypergumbo_lab_notebook/fast_smart_test_build_11172026/pr3/agent5/RESULTS.md): (a) keep bare hex and write the exemption into ADR-0035 section 7; (b) a new scheme constant and label (e.g. hgstandinfp1:); (c) label as hgfp2: (wrong algorithm); (d) drop the values."  # b567
+    fields: {}  # b567
+- op: discuss  # 0f50
+  at: '2026-11-19T18:17:53Z'  # 0f50
+  by: agent  # 0f50
+  actor: jgstern_agent  # 0f50
+  clock: 2  # 0f50
+  nonce: 0f50  # 0f50
+  message: "OWNER RULING 2026-11-19 (in session): option (b), in PR 3 (the stable-id v16 bump): a new scheme constant for the stand-in fingerprint in identity_schemes.py, its label derived via value_label (e.g. hgstandinfp1:), minted by mint_stand_in_fingerprint; ADR-0035 section 7's table and the spec's fingerprint bullet updated. Stable ids do not move; only language=None fingerprint values change."  # 0f50
+- op: discuss  # c135
+  at: '2026-11-19T23:21:29Z'  # c135
+  by: agent  # c135
+  actor: jgstern_agent  # c135
+  clock: 3  # c135
+  nonce: c135  # c135
+  message: "Built on the PR 3 branch (jgstern-agent/feat/stable-id-v16, commit 1ac3ecada): STAND_IN_FINGERPRINT_SCHEME = hypergumbo-standinfp-v1, label hgstandinfp1:, mint_stand_in_fingerprint returns label + the same 16 hex. Beyond the ruling: a top-level stand_in_fingerprint_scheme field was added to the map (ADR-0035 §7 precedent of scip_stable_id_scheme), which bumps SCHEMA_VERSION 0.21.2 -> 0.21.3 (PATCH, spec Appendix C item 1). Owner may revert the field. mitmproxy: 221 fingerprints changed, all language=None nodes, all bare hex -> labelled same hex; 14,310/14,310 stable ids and 44,777/44,777 edges equal. Close after PR 3 merges."  # c135
+- op: discuss  # fc5c
+  at: '2026-11-20T01:10:47Z'  # fc5c
+  by: agent  # fc5c
+  actor: jgstern_agent  # fc5c
+  clock: 4  # fc5c
+  nonce: fc5c  # fc5c
+  message: "OWNER RULING 2026-11-19 (in session): keep the top-level stand_in_fingerprint_scheme field and SCHEMA_VERSION 0.21.3. Grounds: ADR-0035 section 7 gives every label a scheme field (the SCIP arm is the direct analogue: own algorithm in a shared slot, own label, own field); spec Appendix C item 1 makes an added optional field a PATCH bump, as 0.21.0->0.21.1->0.21.2 did on 11-16. Caveats noted to the owner: the field restates the label, and no code reads any of the six scheme fields."  # fc5c
+- op: update  # 1093
+  at: '2026-11-20T01:50:19Z'  # 1093
+  by: agent  # 1093
+  actor: jgstern_agent  # 1093
+  clock: 5  # 1093
+  nonce: '1093'  # 1093
+  set:  # 1093
+    status: done  # 1093
+- op: discuss  # 29b7
+  at: '2026-11-20T01:50:19Z'  # 29b7
+  by: agent  # 29b7
+  actor: jgstern_agent  # 29b7
+  clock: 6  # 29b7
+  nonce: 29b7  # 29b7
+  message: "Done in PR #2291 (dev 703dce32b; commit 7ccd08a4b), option (b) per the 11-19 ruling, with the owner's later ruling to keep the top-level stand_in_fingerprint_scheme field and SCHEMA_VERSION 0.21.3. Live on dev 703dce32b: python -> STAND_IN_FINGERPRINT_SCHEME = 'hypergumbo-standinfp-v1', STAND_IN_FINGERPRINT_PREFIX = 'hgstandinfp1:', schema.SCHEMA_VERSION = '0.21.3', mint_stand_in_fingerprint('x:y:0-0:z:w') = 'hgstandinfp1:e907775064c57652'. hypergumbo survey on the stand-in fixture (copy of pr3/agent5/fixtures/tovog_fx2) -> rc=0; map schema_version 0.21.3, top-level stand_in_fingerprint_scheme 'hypergumbo-standinfp-v1'; 11 language=None nodes, 11 of 11 fingerprints match hgstandinfp1:<16hex> (e.g. javascript:web/recv.js:3-3:PING:function -> hgstandinfp1:3232ff27ef9d781c); source nodes keep hgfp2: (22); 0 fingerprint validation violations. Evidence: ~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/closure_pr3/kabuh.txt"  # 29b7

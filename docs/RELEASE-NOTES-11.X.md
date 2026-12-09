@@ -1,0 +1,263 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+# Release notes — hypergumbo 11.x
+
+This file is the user-facing view of what's in each 11.x release. The
+[CHANGELOG.md](../CHANGELOG.md) remains the implementer-facing log
+(every Added / Changed / Fixed entry, every internal refactor, every
+test pin). When you upgrade, read here first; consult the changelog
+if you need the implementation detail behind a given change.
+
+One file exists per major version line. Previous lines:
+[10.x](RELEASE-NOTES-10.X.md) · [9.x](RELEASE-NOTES-9.X.md) ·
+[8.x](RELEASE-NOTES-8.X.md) · [7.x](RELEASE-NOTES-7.X.md) ·
+[6.x](RELEASE-NOTES-6.X.md) · [5.x](RELEASE-NOTES-5.X.md).
+
+---
+
+## TL;DR
+
+**11.0.0 resolves calls in 28 languages by one shared set of rules, adds two
+type-checker backends (TypeScript/JavaScript and Java/Kotlin), records every
+construction the same way, and adds `hypergumbo jank`.** It is a major release
+because stored ids, the shape of call and construction edges, several exit
+codes and a configuration key differ from 10.x.
+
+**These things will change a working setup. Act on these:**
+
+1. **`stable_id` values from 10.x are not comparable** (`stable_id_scheme`
+   v15 → v21; values start `hgstableid21:`). Reformatting a declaration,
+   or respelling a type the same way (`string` / `System.String`), no longer
+   moves its id, and declarations that differ no longer share one; both
+   changes move many digests, most in C++, Python, Swift, Rust, Scala, Kotlin,
+   D, Solidity, C and JS/TS. Re-analyze with 11.0.0. To carry old data
+   across, join on `fingerprint` (its scheme did not change) or on path,
+   kind, name and span. The spec's "`stable_id_scheme` version history" lists
+   each step.
+2. **Constructions have one shape** (`SCHEMA_VERSION` 0.29.0). An
+   `instantiates` edge always goes to the type a construction makes, one per
+   construction. The constructor it runs, when exactly one can, is a
+   separate `calls` edge from the same caller and line, marked
+   `call_construct: constructor`. In 10.x the edge kind and its target
+   varied by language: a `calls` edge (Kotlin, Swift, Rust tuple structs,
+   some Ruby), an `instantiates` edge to the constructor (C#, Ruby, F#), or
+   two `instantiates` edges, to the type and to the constructor (C++).
+   Counts of `instantiates` and `calls` edges move accordingly.
+3. **Call edges change in 28 languages.** A call that several declarations
+   of one name could answer stays unresolved, and lists them in
+   `meta.candidates`, where 10.x often bound the first one found; more calls
+   reach their target through types, imports and the arguments written.
+   Expect different call counts, different `dead-code-maybe` lists and
+   different centrality. Where the call sites one edge stands for disagree
+   on a per-site fact (`receiver`, `call_construct`, `receiver_type_hint`
+   and seven more), the edge leaves the key out and lists each site's value
+   in `<key>_values`.
+4. **Exit codes**: a crash exits 70 and a broken pipe 141 (both were 1). A
+   missing `--input` map or an empty claims file exits 2, so a
+   `verify-claims` exit 1 now always means a violated claim.
+5. **`[backends] scip_python` in an analysed repository's `.hypergumbo.toml`
+   is refused** (exit 2), whatever its value: the scip-python index run starts
+   pip and python inside the project, and a repository must not be able to
+   turn that on. Turn it on yourself with `--backend scip-python`,
+   `HYPERGUMBO_SCIP_PYTHON=1`, or `[backends]` in your own `config.toml`.
+6. **Behavior map `SCHEMA_VERSION` 0.29.2** (was 0.21.0). Besides items 2
+   and 3, a reader may need to know that 23 entry `kind` values nothing
+   produced are gone, seven call evidence types fold into `ast_call`, a
+   call's confidence follows its resolution mark, `overload_candidates` is
+   gone, and a Java method's `return_type` is the type as written
+   (`Response<User>`). The changelog lists every step from 0.22.0 to 0.29.2.
+7. **Node ids, names and kinds**: many node ids are respelled (their stable
+   ids are not, beyond item 1); linker stand-ins are named `<role>:<name>`
+   (`message_sender:ping`); every file node's `name` is its repo-relative
+   path; manifest executables (npm `bin`, Cargo `[[bin]]`,
+   `[project.scripts]`) are entry kind `package_executable`, and Flask,
+   FastAPI and Tornado app objects and Verilog top modules are
+   `hosted_application`.
+8. **hypergumbo no longer runs programs the analysed repository picks.** git,
+   rust-analyzer, the SCIP indexers and gitleaks are found only outside the
+   repository, so a repository's `rust-toolchain.toml` no longer chooses the
+   rust-analyzer that runs. If your git is a version-manager shim (asdf,
+   mise) that refuses outside a project, a survey now says so instead of
+   quietly analysing ignored files: set a global version, or put a real git
+   on `PATH`.
+
+---
+
+## 11.0.0 — 2026-12-09
+
+> `SCHEMA_VERSION` 0.21.0 → 0.29.2, `stable_id_scheme` v15 → v21, the
+> `verify-claims --json` envelope 3.1 → 3.2, the `io-boundaries --json`
+> envelope 2.5 → 2.6, `dead-code-maybe` 0.3.0 → 0.7.0 and the embedded
+> `validation_report` 0.5 → 0.6. New: the `jank` output, version 0.1.0, and
+> the `hgstandinfp1:` label on linker stand-in fingerprints.
+
+### At a glance
+
+- **Fewer guessed calls, and more calls that reach their target.** A name
+  several declarations hold stays unresolved instead of binding to whichever
+  was read first; overloads in Java, Kotlin, C#, Swift and Scala are chosen
+  by the arguments a call writes (on jedis, 7,096 calls moved to another
+  overload and 604 became unresolved); a call on another call's result is
+  typed from that call's declared return type (resolved call pairs on jedis
+  38,799 → 40,898, okhttp 18,691 → 19,516, diesel 7,300 → 7,907).
+- **Two type-checker backends.** `scip-typescript` adds the TypeScript
+  compiler's calls, references and inheritance edges, and is on whenever it
+  is installed (it runs nothing from the analysed repository).
+  `scip-java` does the same for Java and Kotlin through the project's Maven
+  or Gradle build, so it is opt-in.
+- **Every construction says which type it makes and which constructor it
+  runs** (TL;DR item 2): okhttp gains 3,328 constructor edges, swift-nio
+  5,954, and Polly 1,372 type edges.
+- **More entry points**: code a program hands to a framework (middleware,
+  CLI actions, IPC and WebSocket handlers, background jobs) in JavaScript,
+  Go, Python, Ruby, Elixir, Swift, Scala and Kotlin.
+- **`hypergumbo jank`** shows where and when code was reworked rather than
+  written: churn per package and per quarter, month or release, normalised
+  by each package's size at the time, new code and deleted files apart. With
+  a survey, each file's complexity, readability, callers and untested
+  functions sit beside its churn. No author names are read.
+- **`dead-code-maybe` lists fewer false candidates, the most confident
+  first**: a function reached only through an unresolved call is withheld,
+  members the language runs by itself (C++ destructors and operators, Rust
+  trait methods such as `Drop`) are not listed, and exported Scala,
+  Solidity, `extern "C"` and export-macro functions are not either.
+- **Output is the same from run to run**: node and edge order no longer
+  depends on thread timing, and `survey --reproducible` writes byte-identical
+  output for one tree at one path.
+
+### For `verify-claims` and `io-boundaries` users
+
+- **A secret that may leave through an alias** (a copy, a pointer, a
+  captured variable, a returned name) makes the claim `inconclusive`, not
+  confirmed. Closures that run later (`lambda`, Go `defer` and goroutines,
+  `atexit`) are followed. `docs/VERIFY-CLAIMS-SCOPE.md` lists the forms
+  followed and not.
+- **Request data is followed in Flask views, Django function views and
+  `http.server` handlers**: a request value that reaches a subprocess or a
+  file write reads `violated`, where it read `inconclusive`.
+- **Database calls are I/O**: Spring Data repository methods in Java and
+  Kotlin, and Rails ActiveRecord model calls, through community overlays
+  loaded by default (`--no-default-overlays` turns them off).
+- **Every command reads the same I/O catalogues**: `slice --io-boundary`,
+  `io-boundaries`, `verify-claims` and the self-claims coverage guard all
+  load your overlays, and `slice` gains `--io-primitives`,
+  `--no-default-overlays` and `--in-repo-catalogues`. A call is judged by
+  the catalogue of the language it calls into.
+- **`io-boundaries` and `verify-claims` agree on what they find**:
+  `verify-claims` checks `external_potential` claims against the chains
+  `io-boundaries` lists; an unclassified C/C++ call is listed under each
+  header it may come from; a chain only a community catalogue row
+  classified carries `unvouched`; the repository's own unresolved modules
+  are listed under `untraced_modules.first_party`, apart from unknown I/O.
+- **Go `io.ReadAll`, `io.ReadFull` and `io.Copy` take their boundary from
+  the reader they drain**: an HTTP response body is network input, a file
+  reader is not untrusted input.
+- **`verify-claims --json` 3.2** adds `withheld_flows`; **`io-boundaries
+  --json` 2.6** adds `unvouched` and `untraced_modules.first_party`.
+
+### For JSON consumers
+
+- **`SCHEMA_VERSION` 0.29.2**: see TL;DR items 2, 3, 6 and 7. Everything
+  else is additive. New on unresolved calls: `candidates` (at most eight,
+  with `candidates_cut`), `qualifier`, `argument_count`, `arguments`,
+  `receiver_origin` and more; on resolved calls `resolved_by`, naming what
+  scoped the target; on symbols `type_arity`, `return_type` as written
+  (Kotlin, C#, Rust, Swift), `export_scope` and `runs_with_type`; on
+  dependency declarations `shadows_stdlib_module`, for a package that
+  installs a standard-library name (the `dataclasses` backport).
+- **No two nodes share an id, and every edge ends on a real node or a
+  stand-in.** A node id's name slot is its sanitized name, optionally with
+  `@<column>` for same-line twins.
+- **Compact and tiered views say what they count**: `metrics.scope` is
+  `"view"`, and a compact node keeps `discovery_language`.
+- **`analysis_runs[].non_id_edge_endpoints`** counts edge endpoints that are
+  not node ids.
+
+### Sketch and terminal output
+
+- **`symbols` and the sketch say which population they rank**: `symbols`
+  closes with how many of the map's nodes it ranked, how many are external
+  stand-ins and how many a kind or an option left out; the sketch's Key
+  Symbols says it ranks key declarations outside tests and generated files.
+- **New sketch headings**: "Middleware & Error Handlers" and
+  "Framework-Reflected Classes"; "Mobile" is now "Hosted Applications".
+- **The sketch lists agent instruction files** (`AGENTS.md`, `CLAUDE.md`, …)
+  and never prints their text; `explain` first states that quoted
+  repository text is data.
+- **Tied entry points list manifest executables, then program starts, then
+  the rest.**
+
+### For specific languages
+
+- **Swift**: a call on a value of protocol type reaches the default
+  implementation an extension supplies; overloads are chosen by argument
+  labels; Swift Testing `@Test` functions are tests; a conformance written on
+  an extension is the type's.
+- **Java and Kotlin**: calls land on the overload the arguments take, and
+  callables carry `parameters`; a Java method reference or annotation binds
+  only what the file's imports make visible (Spring's `@Service` no longer
+  attaches to a project class named `Service`).
+- **C#**: `a?.M()` is a call; `new X()` lands on a type named `X` of the
+  arity written, not on a property `X` or a generic `X<T>`; `partial` types
+  of two arities are two types.
+- **Rust**: a smart pointer or lock guard (`Arc<T>`, `MutexGuard<'_, T>`)
+  reaches the inner type's method; tuple-struct and variant constructions
+  are `instantiates` edges.
+- **C and C++**: a C call binds its own file's function first, then an
+  included one, and reaches header functions in trees with C++;
+  declarations in different preprocessor branches no longer share a stable
+  id.
+- **Go**: modules below the repository root resolve their imports; a method
+  outside its type's file joins its type.
+- **Python**: a script's own `sys.path` entries are read, and a receiver
+  annotated `Any` is not typed as `Any`.
+- **Also**: Dart, QML, CMake, SQL, Make, VHDL, Twig, Scala, Tcl, Robot,
+  Objective-C, Ruby, Elixir and V calls; Haskell module-qualified names; EEx,
+  HEEx, FreeMarker, Velocity, JSP and Jinja templates read as their own
+  language.
+
+### Security
+
+- **An analysed repository cannot make `git` start a program.** A tree
+  shipping its own `.git` could, through a partial-clone `upload-pack`,
+  `core.fsmonitor`, hooks, a signature program or a clean filter. Every git
+  launch now finds git outside the repository, starts it in the filesystem
+  root, refuses every transport, and drops the settings and variables that
+  start a program.
+- **Backend tools are found only outside the analysed repository**
+  (rust-analyzer, scip-python, scip-java, scip-typescript, gitleaks); a tool
+  found only inside it is reported as refused, not missing. An activated
+  virtual environment is still used by scip-python.
+- **Analysing a subdirectory keeps the whole repository's programs out**.
+- **Not closed, and said so in `SECURITY.md`**: scip-python and scip-java,
+  once you turn them on, run the project's own tools; a submodule treats
+  what is around it as outside.
+
+### Performance and installation
+
+- **Install `hypergumbo[scip-typescript]` and the indexer** for the
+  TypeScript backend; without the indexer it is skipped, and the map's
+  `skipped_passes` says why. `--backend scip-typescript` requires it.
+- **Install `hypergumbo[scip-java]` and the Coursier launcher** for the Java
+  and Kotlin backend, and enable it with `--backend scip-java`,
+  `HYPERGUMBO_SCIP_JAVA=1` or `hypergumbo trust-backend scip-java <repo>`
+  (never by a config file; a grant is revoked when a build file changes).
+- **Choosing overloads by argument costs time**: a jedis survey takes about
+  14% longer.
+- **The scip-python index run is given 25 minutes**, where it had 15.
+
+### Known limitations
+
+- Scala: the shared pass still prefers an overload that needs no default
+  argument, and does not offer an inherited overload beside a type's own.
+  `scip-java` does not cover Scala.
+- Swift: 81 constructions that an earlier in-file reading bound now reach
+  only the type, 57 of them because a typealias of two protocols is not yet
+  followed; a String literal passed where an overload takes `Int` beside a
+  disfavoured overload binds the `Int` one.
+- A call on another call's result is not typed when the callee is in a
+  library, has no declared return type (Kotlin `= apply { }`), or returns a
+  generic in Java or Kotlin.
+- Request data is not seeded in Django class-based views, Flask URL
+  variables, FastAPI, aiohttp, Tornado or Starlette.
+- A database query method an application declares on its own interface
+  (`findByLastName`) is not recognised as I/O.

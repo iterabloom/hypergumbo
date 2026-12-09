@@ -4,7 +4,7 @@
 | | |
 |---|---|
 | **Axis** | backend agreement (ADR-0057 §5, §10 — the only evidence that may change an arbitration default or license an `authoritative_for` declaration) |
-| **Date** | 2026-11-16 |
+| **Date** | 2026-12-05 |
 | **Artifact** | `aardvark-dns-4444d90fee-two-arm-recorded.json` |
 | **Instrument** | `hypergumbo backend-agreement` (`hypergumbo_core.backend_agreement`) |
 | **Outcome** | Measurement, not a verdict: agreement says a value is uncontested, not that it is right. |
@@ -12,14 +12,14 @@
 ```yaml
 kind: backend_agreement
 artifact: aardvark-dns-4444d90fee-two-arm-recorded.json
-date: 2026-11-16
+date: 2026-12-05
 languages:
   - language: rust
     producers: [rust, rust_analyzer]
     nodes: 169
     merged_nodes: 150
-    corroborated_edges: 94
-    superseded_edges: 3
+    corroborated_edges: 60
+    superseded_edges: 26
 ```
 
 ## rust: `rust` (incumbent) vs `rust_analyzer`
@@ -49,24 +49,25 @@ languages:
 | `is_exported` | 0 | 0 | 150 | 0 | — |
 | `kind` | 150 | 0 | 0 | 0 | — |
 | `modifiers` | 0 | 0 | 36 | 0 | — |
-| `name` | 85 | 65 | 0 | 0 | `AardvarkError::from` ← `from` x3; `Opts::config` ← `config` x1; `Opts::port` ← `port` x1; `Opts::filter_search_domain` ← `filter_search_domain` x1; `Opts::subcmd` ← `subcmd` x1; `SubCommand::Run` ← `Run` x1; `SubCommand::Version` ← `Version` x1; `AardvarkError::Message` ← `Message` x1 |
+| `name` | 85 | 65 | 0 | 0 | `AardvarkError::from` ← `from` x3; `DNSBackend::ip_mappings` ← `ip_mappings` x1; `DNSBackend::name_mappings` ← `name_mappings` x1; `DNSBackend::reverse_mappings` ← `reverse_mappings` x1; `DNSBackend::ctr_dns_server` ← `ctr_dns_server` x1; `DNSBackend::network_dns_server` ← `network_dns_server` x1; `DNSBackend::network_is_internal` ← `network_is_internal` x1; `DNSBackend::search_domain` ← `search_domain` x1 |
 | `qualified_name` | 0 | 0 | 150 | 0 | — |
 | `signature` | 0 | 0 | 127 | 0 | — |
-| `span` | 2 | 148 | 0 | 0 | `5:0-30:1` ← `5:3-5:7` x1; `12:0-25:1` ← `12:7-12:11` x1; `15:4-15:26` ← `15:4-15:10` x1; `18:4-18:21` ← `18:4-18:8` x1; `21:4-21:40` ← `21:4-21:24` x1; `24:4-24:22` ← `24:4-24:10` x1; `28:0-33:1` ← `28:5-28:15` x1; `30:4-30:17` ← `30:4-30:7` x1 |
+| `span` | 2 | 148 | 0 | 0 | `5:0-30:1` ← `5:3-5:7` x1; `11:0-30:1` ← `11:11-11:21` x1; `15:4-15:49` ← `15:8-15:19` x1; `17:4-17:68` ← `17:8-17:21` x1; `19:4-19:71` ← `19:8-19:24` x1; `22:4-22:60` ← `22:8-22:22` x1; `24:4-24:56` ← `24:8-24:26` x1; `26:4-26:50` ← `26:8-26:27` x1 |
 | `stable_id` | 0 | 150 | 0 | 0 | (hash derived from the attributes above) |
 
 ### Edge overlap
 
 | edge type | target | both | `rust` only | `rust_analyzer` only |
 |---|---|---|---|---|
-| `calls` | in-repo | 94 | 16 | 6 |
-| `calls` | external | 0 | 245 | 0 |
+| `calls` | in-repo | 55 | 2 | 45 |
+| `calls` | external | 0 | 310 | 0 |
 | `decorated_by` | external | 0 | 1 | 0 |
 | `implements` | external | 0 | 2 | 0 |
+| `instantiates` | in-repo | 0 | 12 | 0 |
 | `module_attr_ref` | external | 0 | 26 | 0 |
-| `references` | in-repo | 0 | 0 | 270 |
+| `references` | in-repo | 5 | 0 | 265 |
 
-Corroborated edges (two distinct pathways, ADR-0057 §13): 94. Superseded external stubs (§14): 3.
+Corroborated edges (two distinct pathways, ADR-0057 §13): 60. Superseded external stubs (§14): 26.
 
 ## Reading
 
@@ -88,6 +89,8 @@ Written by the agent on 2026-09-19 from the tables above; the numbers are the in
   - A live survey of this crate at the recorded rust-analyzer version reads 0 / 150 / 0 / 0 (WI-paluk).
 - **One-sided attributes.** `qualified_name` (150), `signature` (127), `docstring` (63) and `modifiers` (36) come from the syntax arm only: the SCIP translation fills none of them although `SymbolInformation` carries signature documentation. No agreement can be measured on them until it does.
 - **Edges.** The 94 in-repo `calls` both arms emit are exactly the corroborated edges (§13); 16 in-repo calls only tree-sitter sees, 6 only SCIP. (93 / 16 / 7 until WI-lirik, 2026-10-30: `src/test/test.rs:37`'s `config::parse_configs(..)` bound its own enclosing helper and was dropped as a self-loop; it now binds `src/config/mod.rs`, the edge SCIP emits.) The 270 `references` edges are SCIP-only (the syntax arm emits none), and every edge to an external stub — 245 `calls`, 26 `module_attr_ref`, 2 `implements`, 1 `decorated_by` — is tree-sitter-only, since the recorded index resolves nothing outside the crate. Three of the 245 stubs are superseded (§14). (244 before INV-duzom, 2026-09-26: `std::io::Error::new(..)` at `src/server/serve.rs:384`, written with its full path, is no longer suppressed by the generic-method guard.)
+- **Edges since ADR-0064's Rust adapter (2026-11-26): 55 / 7 / 45 in-repo `calls`, 310 external, 26 superseded.** The paragraph above describes 94 / 16 / 6 and 3. The tree-sitter arm no longer binds a call by looking its name up among everything: alone it binds on Rust's own evidence in hand (its own module, a declaration of the file, a rooted path it followed) and reports every other call as a stub with facts, which the shared linkers bind AFTER the merge. The harness stops before those linkers, as the instrument does, so the calls into another file that the arm used to bind (67 of the 68 SCIP calls that lost their twin: a qualifier 29, a receiver type 18, no fact 20) are SCIP's alone here, and SCIP's resolved edge supersedes 26 of the stubs left at those sites. This is not a loss of agreement between the two arms' final answers: measured through the whole pipeline on this crate, the analyzer plus the linkers reach SCIP's target on 118 of the 129 paired SCIP calls (it was 122 twins of the same edges before). It IS a loss of what the instrument and the merge pass can see: corroboration (§13) is granted at the merge, so an edge the linkers reach later is not corroborated. Whether the call linkers should run on the incumbent arm before the merge is an open question for ADR-0057 and ADR-0064 together, not decided here.
+- **Edges since Rust constructions are `instantiates` (2026-12-05): 55 / 2 / 45 in-repo `calls`, 5 / 0 / 265 `references`, 0 / 12 / 0 `instantiates`; 60 corroborated.** The tree-sitter arm draws a struct expression or a tuple-struct call as `instantiates` onto the struct, and a variant construction as `instantiates` onto the enum plus `references` onto the variant. The five variant references are the same edges the SCIP arm emits, so they fold and are corroborated (55 calls and 5 references). Five of the seven tree-sitter-only `calls` were those variant constructions; the two left are reads of a struct field inside a macro body (`CtrEntry::id`, `DNSBackend::ip_mappings`), which the arm's macro-body scan labels `calls`. The 12 `instantiates` are tree-sitter-only because the SCIP arm records a construction as `references` onto the struct (9 of the 12 have such a twin on the same endpoints) and has no edge onto the enum of a variant. So "the syntax arm emits none" above no longer holds for `references`.
 - **What the edge rows describe (2026-10-30, WI-vosop).** They describe the harness's stages, not a survey's, and a live survey of this crate at the recorded rust-analyzer version reads differently for three named reasons:
   - **Self-loops.** A survey dedups with self-loop removal; the harness now does too, which moved tree-sitter-only in-repo `calls` from 19 to 16. The three it removed were false self-bindings (`src/error.rs:105` and `:109`, `src/test/test.rs:37`), which WI-lirik then stopped at the source.
   - **File nodes.** A survey's orchestrator creates file nodes and the harness does not, so the harness has no `imports` edge and no module-level call: live adds `imports` 0 / 16 / 0 in-repo and 0 / 111 / 0 external, and 11 external `calls`.

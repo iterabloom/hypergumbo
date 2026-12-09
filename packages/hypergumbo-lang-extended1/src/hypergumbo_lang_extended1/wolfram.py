@@ -106,6 +106,7 @@ from hypergumbo_core.analyze.base import (
     node_text,
     symbol_declared_by,
     symbols_at,
+    distinguish_same_line_ids,
 )
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.analyze.cyclomatic import compute_cyclomatic_complexity
@@ -467,6 +468,7 @@ def _extract_edges_from_file(
                                 origin=PASS_ID,
                                 origin_run_id=run_id,
                                 evidence_type="ast_call",
+                                resolved_by=result.resolved_by if result.found else None,
                             )
                             edges.append(edge)
 
@@ -488,6 +490,10 @@ class WolframAnalyzer(TreeSitterAnalyzer):
         """Extract function and variable symbols from a Wolfram file."""
         analysis = FileAnalysis()
         symbols = _extract_symbols_from_file(tree, source, rel_path, run.execution_id)
+        # Two same-name declarations on one line are two symbols with one
+        # location id: the later takes its ``@<column>`` (ADR-0036 Ruling 1),
+        # before the edge pass reads an id off a symbol.
+        distinguish_same_line_ids(symbols)
         analysis.symbols = symbols
         for sym in symbols:
             analysis.symbol_by_name[sym.name] = sym

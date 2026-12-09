@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Library signatures for Rust: what a std producer RETURNS.
+#
+# WI-rupah. `let child = Command::new("cat").spawn().unwrap();` gave `child` no
+# type: the return-type registry is built from analysed declarations, and
+# `Command::spawn` has none in the repository. So the catalogued
+# `std::process::Child.wait_with_output` row (ipc_recv) minted a source only
+# when the binding was annotated (`let child: Child = ...`), and the everyday,
+# unannotated form was silent.
+#
+# KEY SHAPE, read from rust.py's consumer (`_rust_library_type`), not assumed:
+#   * a key is the receiver's FULL path + `::` + the method or associated
+#     function: `std::process::Command::spawn`. The full path is what the file's
+#     `use` makes the written type name mean (`use std::process::Command;`), or
+#     the path the source writes. A bare `Command` that no `use` binds to std --
+#     a repository's own `Command` -- matches no row.
+#   * every VALUE is the returned type's full path, because the io-boundary
+#     module slot needs it.
+#   * a fallible producer's value is the `Ok` type (`spawn` returns
+#     `io::Result<Child>`): the `?` / `.unwrap()` / `.expect()` that projects it
+#     is stepped through by the consumer, as it is for analysed declarations.
+#   * a builder method returning `&mut Command` has value `std::process::Command`.
+# The keys carry `::`, so they never collide with the analysed rows the base
+# class merges this file next to (keyed by bare type name).
+#
+# STDLIB ONLY (ADR-0047).
+provenance: builtin
+language: rust
+signatures:
+  std::process::Command::new: std::process::Command
+  std::process::Command::arg: std::process::Command
+  std::process::Command::args: std::process::Command
+  std::process::Command::env: std::process::Command
+  std::process::Command::envs: std::process::Command
+  std::process::Command::env_remove: std::process::Command
+  std::process::Command::env_clear: std::process::Command
+  std::process::Command::current_dir: std::process::Command
+  std::process::Command::stdin: std::process::Command
+  std::process::Command::stdout: std::process::Command
+  std::process::Command::stderr: std::process::Command
+  std::process::Command::spawn: std::process::Child
+  std::process::Command::output: std::process::Output
+  std::process::Command::status: std::process::ExitStatus
+  std::process::Child::wait_with_output: std::process::Output
+  std::process::Child::wait: std::process::ExitStatus

@@ -21,6 +21,8 @@ from hypergumbo_core.analyze.base import (
 from hypergumbo_core.behaviours import CALLBACK_MODIFIER, callback_stable_id
 from hypergumbo_core.ir import Span, Symbol
 from hypergumbo_core.overload_arity import (
+    best_by_arity,
+    declared_around,
     ARITY_KEY,
     PARAMETERS_KEY,
     ArityBounds,
@@ -40,6 +42,7 @@ from hypergumbo_core.overload_arity import (
     scoped_stable_id,
     scoped_table_stable_id,
 )
+from hypergumbo_core.identity_schemes import STABLE_ID_PREFIX
 
 
 def _sym(name: str, line: int, params, path: str = "a.x") -> Symbol:
@@ -186,6 +189,21 @@ def test_a_declared_type_spells_every_parameter() -> None:
     assert DeclaredArity(1, "").type_signature == ""
 
 
+def test_a_declarator_mark_is_spelled_after_the_type_and_written_only_when_present() -> None:
+    """The C family's ``declarator`` (WI-pohom-turot): ``int`` and ``int*``
+    hash apart; an entry with none is the triple it always was, and a mark
+    alone (no type read) still takes the typed tier."""
+    assert parameter_entry("a", "int", declarator="") == {
+        "name": "a", "type": "int", "default": False,
+    }
+    marked = declared_arity_of_entries([parameter_entry("a", "int", declarator="*")])
+    plain = declared_arity_of_entries([parameter_entry("a", "int")])
+    assert marked is not None and plain is not None
+    assert (marked.type_signature, plain.type_signature) == ("(int*)", "(int)")
+    bare = declared_arity_of_entries([parameter_entry("a", declarator="&")])
+    assert bare is not None and bare.type_signature == "(_ &)"
+
+
 def test_untyped_id_equals_the_compute_stable_id_formula() -> None:
     """Same parameters, same value as the tree-sitter untyped tier: no scheme bump."""
     arity = declared_arity({PARAMETERS_KEY: _p(2)})
@@ -234,17 +252,17 @@ def test_arities_and_scopes_hash_apart() -> None:
             containing_stable_id=containing,
         )
 
-    assert len({sid(0), sid(1), sid(2), sid(1, "hgstableid15:0000000000000000")}) == 4
+    assert len({sid(0), sid(1), sid(2), sid(1, f"{STABLE_ID_PREFIX}0000000000000000")}) == 4
 
 
 def test_callback_stable_id_is_byte_identical_through_the_shared_helper() -> None:
     """WI-hidit's values, pinned before the helper took them over: a changed
     producer value would be a scheme bump (ADR-0035 §6)."""
     assert callback_stable_id("elixir", "lib/shape.ex", "Shape.area", 1) == (
-        "hgstableid15:35261acfab20d1d1"
+        f"{STABLE_ID_PREFIX}35261acfab20d1d1"
     )
     assert callback_stable_id("erlang", "src/shape.erl", "area", 0, "macro") == (
-        "hgstableid15:e47ba7cc993e0988"
+        f"{STABLE_ID_PREFIX}e47ba7cc993e0988"
     )
     assert callback_stable_id("elixir", "lib/shape.ex", "Shape.area", 1) == (
         assemble_stable_id(
@@ -388,6 +406,36 @@ def test_node_helper_reads_arity_from_meta_and_decorators_from_the_node() -> Non
     )
 
 
+def test_node_helper_sorts_qualifiers_into_the_decorators() -> None:
+    """A C++ member's ``const`` / ``&&`` (WI-pohom-turot) join the node's
+    decorators, sorted; with none the value is the one it was. A callable
+    declaring no arity but a qualifier takes the zero-parameter formula
+    with it, not ``compute_stable_id``, which cannot hold one."""
+    analyzer, node = _Analyzer(), _decorated_function()
+    anchor = make_file_stable_id("python", "a.py")
+    meta = {PARAMETERS_KEY: [parameter_entry("x", "int")]}
+
+    def sid(meta, qualifiers=()):
+        return node_declared_arity_stable_id(
+            analyzer, node, kind="method", name="f", meta=meta, file_stable_id=anchor,
+            qualifiers=qualifiers,
+        )
+
+    assert sid(meta, ("const",)) == declared_arity_stable_id(
+        kind="method", lang="python", path="a.py", name="f", qualified_name="",
+        arity=declared_arity(meta), decorators="const,deco", containing_stable_id=anchor,
+    )
+    assert sid(meta, ("const",)) != sid(meta) != sid(meta, ("&&",))
+    assert sid(meta, ("volatile", "const")) == sid(meta, ("const", "volatile"))
+    assert sid(None, ("const",)) == declared_arity_stable_id(
+        kind="method", lang="python", path="a.py", name="f", qualified_name="",
+        arity=None, decorators="const,deco", containing_stable_id=anchor,
+    )
+    assert sid(None) == analyzer.compute_stable_id(
+        node, kind="method", name="f", qualified_name="", file_stable_id=anchor,
+    )
+
+
 def test_a_result_type_takes_the_typed_tier_with_the_result_spelled() -> None:
     """Ada overloads on the result type: ``function F return Integer`` and
     ``function F return Float`` take no parameter, so only the result tells
@@ -434,3 +482,65 @@ def test_node_helper_passes_the_result_type_through() -> None:
         arity=declared_arity(meta), decorators="deco", containing_stable_id=anchor,
         result_type="R",
     )
+
+
+def test_a_receiver_parameter_is_not_counted_for_a_call_on_a_receiver() -> None:
+    """A C# extension ``static void F(this T x, int a)``: ``x.F(1)`` writes one
+    argument, ``Ext.F(x, 1)`` two."""
+    entries = [parameter_entry("x", "T", receiver=True), parameter_entry("a", "int")]
+    assert entries[0]["receiver"] is True and "receiver" not in entries[1]
+    assert bounds_of_entries(entries) == ArityBounds(2, 2)
+    assert bounds_of_entries(entries, on_receiver=True) == ArityBounds(1, 1)
+    ext = _sym("F", 1, entries)
+    assert narrow_by_arity([ext], 1) == []
+    assert narrow_by_arity([ext], 1, on_receiver=True) == [ext]
+    assert narrow_by_arity([ext], 2) == [ext]
+
+
+def test_a_default_the_declaration_cannot_tell_is_not_required() -> None:
+    """A Kotlin ``override fun delete(path: Path, mustExist: Boolean)`` takes
+    ``mustExist``'s default from the declaration it overrides: ``default`` is
+    None, and a call may omit it. An entry with no ``default`` key at all is
+    read as before: required."""
+    entries = [parameter_entry("path"), parameter_entry("mustExist", default=None)]
+    assert entries[1]["default"] is None
+    assert bounds_of_entries(entries) == ArityBounds(1, 2)
+    assert bounds_of_entries([{"name": "a", "type": None}]) == ArityBounds(1, 1)
+
+
+def test_the_overload_that_needs_the_least_help_is_preferred() -> None:
+    """Of the overloads that can take the count: every parameter given an
+    argument, before one that substitutes a default, before a variadic one or
+    one of unknown arity. Several in the first tier that holds any differ by
+    their types and all come back."""
+    exact = _sym("send", 1, _p(1))
+    defaulted = _sym("send", 2, _p(2, defaults=1))
+    variadic = _sym("send", 3, _p(1, variadic=True))
+    unknown = _sym("send", 4, None)
+    too_many = _sym("send", 5, _p(3))
+    everyone = [variadic, unknown, defaulted, too_many, exact]
+    assert best_by_arity(everyone, 1) == [exact]
+    assert best_by_arity([variadic, unknown, defaulted, too_many], 1) == [defaulted]
+    assert best_by_arity([variadic, unknown, too_many], 1) == [variadic, unknown]
+    assert best_by_arity([too_many], 1) == []
+    assert best_by_arity(everyone, None) == everyone
+    twin = _sym("send", 6, _p(1))
+    assert best_by_arity([exact, defaulted, twin], 1) == [exact, twin]
+    assert best_by_arity([variadic, defaulted, exact], 2) == [defaulted]
+
+
+def test_among_equal_overloads_the_caller_itself_is_left_out() -> None:
+    """``f(String... xs)`` calling ``f(-1, -1, null, xs)``: both variadic
+    overloads take four arguments; the one the call is written in is the
+    caller, delegating to its sibling. Alone, or when it takes the call
+    better than any sibling, it stays."""
+    narrow = _sym("f", 10, _p(0, variadic=True))
+    wide = _sym("f", 20, _p(3, variadic=True))
+    assert best_by_arity([wide, narrow], 4) == [wide, narrow]
+    assert best_by_arity([wide, narrow], 4, caller_id=narrow.id) == [wide]
+    assert best_by_arity([narrow], 4, caller_id=narrow.id) == [narrow]
+    exact = _sym("f", 30, _p(1))
+    assert best_by_arity([exact, narrow], 1, caller_id=exact.id) == [exact]
+    assert declared_around([wide, narrow], "a.x", 10) == narrow.id
+    assert declared_around([wide, narrow], "a.x", 15) is None
+    assert declared_around([wide, narrow], "b.x", 10) is None

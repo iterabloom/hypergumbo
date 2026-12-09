@@ -3,8 +3,15 @@
 
 Detects entrypoints via semantic concepts from YAML framework patterns (ADR-3aaa):
 - HTTP routes (Django, Flask, FastAPI, Express, Rails, Spring, etc.)
-- CLI commands (Click, Typer, argparse, Commander, Cobra, etc.)
+- CLI commands (Click, Typer, Cobra, oclif, etc.; an argparse CLI is a
+  detection gap)
 - WebSocket handlers
+- Event and IPC handlers (an ``event_handler`` concept; Electron
+  ``ipcMain`` handlers and Tauri commands as ``ipc_handler``)
+- Go ``http.Handler`` implementations (their ``ServeHTTP`` method)
+- Hosted applications: an application object a server or runtime hosts
+  (a Flask / FastAPI ``app``, a Tornado / aiohttp application class) and a
+  Verilog top module
 - Background tasks (Celery, etc.)
 - Scheduled jobs
 - GraphQL resolvers
@@ -13,6 +20,15 @@ Detects entrypoints via semantic concepts from YAML framework patterns (ADR-3aaa
   ``__main__`` guards, library exports, test functions, controllers,
   middleware, error handlers, forms, serializers, SPA bootstrap calls,
   shell scripts and HTML entry pages
+- Electron: the main-process script and the preload script
+
+Every kind has one ROLE in the entrypoint-kind registry
+(``entrypoint_kinds``, ADR-0063); each set of kinds this module reads is a
+role query (``REQUEST_INGRESS_KINDS``, ``PROGRAM_START_KINDS``,
+``APPLICATION_KINDS``), with one exception: the two route kinds
+(``HTTP_ROUTE``, ``WEBSOCKET_HANDLER``) are named directly where the
+route-marker pass skips a symbol already filed as a route and where the
+route-label dedup collapses duplicates by label.
 
 Two detectors do not read YAML concepts: the route-marker pass (symbols an
 analyzer or ``materialize_route_symbols`` minted with ``framework_role ==
@@ -42,26 +58,33 @@ concepts to entrypoint types.
 Two public shapes come out of one detection (WI-vumig).
 ``detect_entrypoint_candidates`` is every candidate, deduplicated and ranked;
 ``apply_rank_floor_and_cap`` drops entries under ``MIN_ENTRYPOINT_CONFIDENCE``
-and caps the rest by repo size (``compute_entrypoint_cap``; each kind first
-gets up to 40% of the cap, and the overflow fills any slots left empty);
+(``apply_rank_floor``) and caps the rest by repo size
+(``compute_entrypoint_cap`` of ``entrypoint_cap_basis``, the nodes that are not
+external stand-ins; each kind first gets up to 40% of the cap, and the
+overflow fills any slots left empty);
 ``detect_entrypoints`` is the two composed, the ranked overview every
 reader uses. The survey writer calls the halves so it can also write
 ``request_ingress_entries(candidates)``: every request handler
 (``REQUEST_INGRESS_KINDS``) before the floor and the cap, the completeness
 list verify-claims' unseeded-ingress disclosure reads. It cannot come from
 the capped list, because the per-kind cap drops route handlers in large
-repos.
+repos. For the same reason ``dead-code-maybe`` seeds its reachability walk
+from ``apply_rank_floor(candidates)``, floored but never capped: the cap is a
+display cap, and seeding from the capped list would make an entry past the
+cap, and its whole call tree, a dead-code candidate (history: WI-mitoj).
 
 Confidence Scores
 -----------------
-Base confidence is tiered: 0.99 manifest-declared CLI; 0.95 most
+Base confidence is tiered: 0.99 a package's declared executable; 0.95 most
 framework-pattern concepts (route_handler, go_http_handler, form, serializer,
-servlet, ipc_handler and application take 0.90); 0.90 generic/route-marker
+servlet, ipc_handler, application and top_module take 0.90); 0.90 generic/route-marker
 pass; 0.85 structural (shell script, HTML entry, main guard); 0.80 language
-conventions (main, test functions, serialization callbacks, script modules)
-and C ``cmd_<name>`` commands; 0.75 library exports; 0.70 other naming
+conventions (test functions, serialization callbacks, script modules) and C
+``cmd_<name>`` commands; 0.75 library exports; 0.70 other naming
 heuristics; 0.50 connectivity fallback; 0.05 route-looking handlers in
-frontend files.
+frontend files. A convention ``main`` takes its language's measured value
+(``MAIN_FUNCTION_CONFIDENCE``: 0.95 or 0.90; 0.80 where the language
+was not measured).
 
 Connectivity Boost (concept-based only):
 - Entrypoints with outgoing edges get a RANK_SCORE boost of
@@ -75,15 +98,22 @@ Connectivity Boost (concept-based only):
   is pure detection reliability and carries only the base; the penalties and
   the boost live on `rank_score`, which is what ordering uses (ADR-0039).
 - `rank_score` clamps at 1.0, so connected entries tie there. Entries of
-  EQUAL rank_score order by detection `confidence` (a manifest-declared
-  script, 0.99, before a framework route, 0.95 / 0.90, before a convention
-  main, 0.80), then language weight, then effective out-degree, then path,
-  start line, name and symbol id: a total order, so neither detection order
-  nor the hash seed decides it. An entry without a numeric `confidence`
-  raises (``_detection_confidence``) instead of sorting as 0 or 1. Ruling 3
-  of ADR-0039 froze the score formula, not this order. Without the
-  confidence key a [project.scripts] command (language toml, weight near
-  zero) ranked under every saturated Python main.
+  EQUAL rank_score order by what the entry IS (``entry_kind_tie_rank``): a
+  package's declared executable (``package_executable``), then a program
+  start (``PROGRAM_START_KINDS``, the program-start role of the
+  entrypoint-kind registry: a ``main``, a ``__main__`` guard, Electron's main
+  script), then routes and every other kind; then
+  by detection `confidence`, then language weight, then effective
+  out-degree, then path, start line, name and symbol id: a total order, so
+  neither detection order nor the hash seed decides it (``_rank_order``).
+  An entry without a numeric `confidence` raises (``_detection_confidence``)
+  instead of sorting as 0 or 1. Ruling 3 of ADR-0039 fixes the score
+  formula, not this order. Confidence is not the first tie key: it
+  measures how sure detection is, and with it first every convention main
+  would sort after every framework route among the entries saturated at
+  1.0 (history: WI-fupap). The route-label dedup chooses by this same
+  order; the connectivity fallback has its own (out-degree, then the same
+  path, start line, name and symbol id).
 - CONNECTIVITY_BASED fallback entrypoints skip the boost to avoid
   double-counting; TEST_FUNCTION entries, symbols in test files and
   ``boost_suppressed_ids`` (build wrappers, and demoted library exports that
@@ -91,12 +121,21 @@ Connectivity Boost (concept-based only):
   undo their demotion
 
 Connectivity-Based Fallback:
-- When no concept-based entrypoints are found, the system falls back to
-  selecting the most-connected callable symbols (functions, methods, constructors)
-- Base confidence: 0.50 (below all concept-based entrypoints)
-- At most 5 fallback entrypoints are selected, ranked by out-degree
-- This ensures --entry auto never hard-fails, even for repos with no
-  matching YAML patterns (e.g., Rust libraries without pub tracking)
+- When no detected entry would stay at or above the rank floor
+  (``MIN_ENTRYPOINT_CONFIDENCE``) -- none was found, or, as in a library
+  whose only detected entries are its tests, every one was penalised under
+  it -- the system falls back to selecting the most-connected callable
+  symbols (functions, methods, constructors); the picks take the path
+  penalties and no boost
+- Base confidence: 0.50 (below every concept-based tier except the 0.05
+  given to route-looking handlers in frontend files)
+- At most 5 fallback entrypoints are selected, ranked by out-degree, equal
+  out-degrees by path, start line, name and symbol id
+- It gives --entry auto something to start from in a repo with no
+  matching YAML patterns. The list can still come out empty: a repo with
+  no callable that has an outgoing edge gets no pick, and a pick in test
+  code ranks 0.50 x 0.1 = 0.05, under the floor; with no entry left,
+  ``slice --entry auto`` exits with an error
 
 Ranking Penalties (``rank_score`` only, applied before the boost):
 - Test code (``paths.is_test_node``: the broad ``is_test_file`` path
@@ -108,9 +147,21 @@ Ranking Penalties (``rank_score`` only, applied before the boost):
 - Go ``main()`` under a ``cmd/`` directory preceded by 2+ path components:
   x 0.5, so plugin shims do not outrank the primary binary
 - Library-export demotion: x 0.1 for a LIBRARY_EXPORT whose OWN language has
-  a semantic entrypoint (route, command, main, controller, task, ...; ones in
-  utility/example files do not count), so a few Python helper scripts do not
-  bury a Lean library's exports. A vendored (tier >= 3) export is demoted in
+  an entry whose role says it hosts an application (``APPLICATION_KINDS``:
+  a program start, a command, a hosted application, a request handler, a
+  scheduled task) in PRODUCTION code: one in a test, utility / example or vendored file (any
+  ``path_rank_penalties`` names) does not count, so a few Python helper
+  scripts do not bury a Lean library's exports, and a library's test-tree
+  mains do not bury its API. One production entry is enough: no count.
+  The exception: the exports of a JavaScript / TypeScript package whose
+  nearest ``package.json`` declares a non-empty ``exports`` field (a string,
+  a subpath map, a conditions map) are not demoted. That field is the
+  package's own list of what consumers may import, so those symbols are its
+  API even when the package also runs a server (vite: the dev server and the
+  exported API are one package). ``main`` / ``module`` / ``types`` do not
+  count: applications declare them too. The manifest is read from
+  ``repo_root``; a list detected without one applies the plain demotion.
+  A vendored (tier >= 3) export is demoted in
   every language. A demoted export also skips the boost when it is vendored
   or sits on an infrastructure path (``paths.is_infrastructure_path``:
   telemetry/, metrics/, logging/, ...); an infrastructure-path export that
@@ -118,17 +169,23 @@ Ranking Penalties (``rank_score`` only, applied before the boost):
 
 One Entrypoint Per Symbol (INV-liraj):
 - When several detectors classify the same symbol (e.g. a function that is
-  both main() and a CLI command), the most CONFIDENT entry is kept, ties
-  going to the earlier detector, so the chosen kind does not depend on
-  detector or concept order. Separately, framework_patterns drops the
+  both main() and a CLI command), the most CONFIDENT entry is kept, so a
+  less confident detector cannot take a symbol by running first; between
+  entries of equal confidence the earlier one is kept (the earlier
+  detector, and within the concept pass the concept listed first), so
+  there the kind does follow that order. Separately, framework_patterns drops the
   library_export concept from route markers upstream, so a route marker is
   never filed as a library export (INV-liraj).
 - Three further dedups follow: when several entries share a symbol NAME,
   C-style forward declarations (``declaration`` modifier) are dropped in
   favour of the definition; a file's MAIN_GUARD entry is dropped when the
-  same file also has a MAIN_FUNCTION on a function (INV-hosuh, WI-tuvun);
+  same file also has a MAIN_FUNCTION on a function, the main the guard runs,
+  and no other entry is dropped by it (INV-hosuh, WI-tuvun, audit 0027 B);
   and route entries sharing one ``HTTP <METHOD> <path>`` or ``WS <path>``
-  label collapse to the highest-``rank_score`` one.
+  label collapse to the one the entry order puts first. That last dedup
+  runs after the ranking adjustments below, on the final ``rank_score`` and
+  then the tie-break above: detection order does not choose among equals,
+  and a duplicate in a test file does not displace the production route.
 
 Post-Processing Filters (INV-mahap):
 - Minimum confidence threshold (MIN_ENTRYPOINT_CONFIDENCE = 0.10): entries below
@@ -141,13 +198,13 @@ Post-Processing Filters (INV-mahap):
   ``_diversity_cap`` first gives each kind up to 40% of the cap, then fills
   any slots still empty from the overflow.
 - Where a cut (a kind's quota, the cap, the fill) falls inside a group of
-  EQUAL rank_score, ``_take_dealing_ties`` deals that group's slots
+  EQUAL rank_score, ``take_dealing_ties`` deals that group's slots
   round-robin across source files: every file with a tied entry gets one
-  before any file gets a second. A cut by rank order alone gave every tied
-  slot to the files whose entries sorted first, so a minority-language
-  service (an Express ``/scan`` beside eighty saturated Flask routes) lost
-  all of them: its routes reach 1.0 too, and language weight sorted them
-  last. Raising the ceiling would not help, because the connectivity boost
+  before any file gets a second. A cut by rank order alone would give every
+  tied slot to the files whose entries sort first, so a minority-language
+  service (an Express ``/scan`` beside eighty saturated Flask routes) would
+  lose all of them: its routes reach 1.0 too, and language weight sorts
+  them last. Raising the ceiling would not help, because the connectivity boost
   is halved for a minority language. An entry of a lower score than the
   group is still cut: a route that stops at 0.99 does not join a group at
   1.0.
@@ -158,14 +215,25 @@ import hashlib
 import math
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
-from enum import Enum
 from typing import Callable, List, Mapping, Optional, Sequence
 
 import re
+from pathlib import Path
 
-from .ir import Symbol, Edge
+from .entrypoint_kinds import (
+    APPLICATION_ROLES,
+    ROLE_PROGRAM_START,
+    ROLE_REQUEST_INGRESS,
+    EntrypointKind as EntrypointKind,
+    all_known_entrypoint_kinds as all_known_entrypoint_kinds,
+    kind_tie_rank,
+    kinds_with_role,
+)
+from .ir import Symbol, Edge, is_external_boundary
 from .routes import method_token, route_of
+from .js_package_entry import declares_exports_map, nearest_package_root
 from .paths import is_infrastructure_path, is_test_node, is_utility_file
+from .taxonomy import JS_TS_LANGUAGES
 
 
 # File path patterns that indicate frontend UI code (React, Vue, Angular, Svelte).
@@ -218,7 +286,8 @@ BASE_ENTRYPOINT_CAP: int = 50
 # Prevents pathological output for repos with 100K+ symbols.
 MAX_ENTRYPOINT_CAP: int = 500
 
-# Legacy alias for backwards compatibility with tests importing this name.
+# Alias of BASE_ENTRYPOINT_CAP for importers of the older name (nothing in
+# this repository imports it).
 MAX_ENTRYPOINT_COUNT: int = BASE_ENTRYPOINT_CAP
 
 
@@ -246,131 +315,78 @@ def compute_entrypoint_cap(node_count: int) -> int:
     return min(scaled, MAX_ENTRYPOINT_CAP)
 
 
-class EntrypointKind(Enum):
-    """Types of entrypoints that can be detected."""
+def entrypoint_cap_basis(nodes: Sequence[Symbol | Mapping[str, object]]) -> int:
+    """The node count :func:`compute_entrypoint_cap` sizes the cap by.
 
-    HTTP_ROUTE = "http_route"
-    CLI_MAIN = "cli_main"
-    CLI_COMMAND = "cli_command"
-    # Language-level main() entry points (detected via YAML patterns)
-    MAIN_FUNCTION = "main_function"
-    # Module-level script guard: `if __name__ == "__main__":` with no separate
-    # main() function. Targets the FILE node (not a callable), so it is a
-    # distinct kind from MAIN_FUNCTION — kind alone disambiguates the target
-    # type (function vs file) rather than the free-text label (WI-tuvun).
-    MAIN_GUARD = "main_guard"
-    ELECTRON_MAIN = "electron_main"
-    ELECTRON_PRELOAD = "electron_preload"
-    ELECTRON_RENDERER = "electron_renderer"
-    DJANGO_VIEW = "django_view"
-    EXPRESS_ROUTE = "express_route"
-    NESTJS_CONTROLLER = "nestjs_controller"
-    SPRING_CONTROLLER = "spring_controller"
-    RAILS_CONTROLLER = "rails_controller"
-    PHOENIX_CONTROLLER = "phoenix_controller"
-    GO_HANDLER = "go_handler"
-    LARAVEL_CONTROLLER = "laravel_controller"
-    RUST_HANDLER = "rust_handler"
-    ASPNET_CONTROLLER = "aspnet_controller"
-    SINATRA_ROUTE = "sinatra_route"
-    KTOR_ROUTE = "ktor_route"
-    VAPOR_ROUTE = "vapor_route"
-    PLUG_ROUTE = "plug_route"
-    HAPI_ROUTE = "hapi_route"
-    FASTIFY_ROUTE = "fastify_route"
-    KOA_ROUTE = "koa_route"
-    GRAPE_API = "grape_api"
-    TORNADO_HANDLER = "tornado_handler"
-    AIOHTTP_VIEW = "aiohttp_view"
-    SLIM_ROUTE = "slim_route"
-    MICRONAUT_CONTROLLER = "micronaut_controller"
-    GRAPHQL_SERVER = "graphql_server"
-    # Mobile app entry kinds
-    ANDROID_ACTIVITY = "android_activity"  # Android Activity.onCreate()
-    ANDROID_APPLICATION = "android_application"  # Android Application.onCreate()
-    # Semantic concept-based entry kinds (ADR-3aaa)
-    CONTROLLER = "controller"  # Generic controller from concept metadata
-    BACKGROUND_TASK = "background_task"  # Async/background task
-    WEBSOCKET_HANDLER = "websocket_handler"  # WebSocket event handler
-    MIDDLEWARE_HANDLER = "middleware_handler"  # HTTP middleware handler
-    EVENT_HANDLER = "event_handler"  # Event/message handler
-    ERROR_HANDLER = "error_handler"  # HTTP / middleware exception handler
-    FORM = "form"  # Framework-reflected form class (is_valid/save/authorize)
-    SERIALIZER = "serializer"  # Framework-reflected serializer/DTO class (to_representation / dump / toArray)
-    SCHEDULED_TASK = "scheduled_task"  # Cron/scheduled job
-    # Library entry points (exported API)
-    LIBRARY_EXPORT = "library_export"  # Exported function/class (library entry)
-    # Executable scripts in non-Python languages (INV-tajap)
-    SHELL_SCRIPT = "shell_script"  # Bash/sh script (shebang or .sh/.bash file)
-    HTML_ENTRY = "html_entry"  # SPA root / convention-named index.html
-    SCRIPT_MODULE = "script_module"  # TS/JS file with top-level code, no inbound imports
-    # Test/benchmark entry points (from test-frameworks.yaml patterns)
-    TEST_FUNCTION = "test_function"  # Test function/method (pytest, JUnit, etc.)
-    # SPA bootstrap (createRoot, ReactDOM.render, hydrateRoot)
-    SPA_BOOTSTRAP = "spa_bootstrap"  # SPA app bootstrap function
-    # Connectivity-based fallback (no patterns matched)
-    CONNECTIVITY_BASED = "connectivity_based"  # High-connectivity callable
-
-
-#: The entrypoint kinds whose handler RECEIVES AN EXTERNAL REQUEST: an HTTP
-#: route, a controller action, a WebSocket handler, middleware, a GraphQL
-#: server. A framework hands that request to the handler as a parameter or a
-#: framework global, not through a call the catalogue can match, so it is
-#: never a taint source by itself (WI-ritog); ``verify_claims`` withholds a
-#: clean ``untrusted_input`` / ``net_recv`` verdict while such a handler exists
-#: (WI-fuzik, ADR-0049 ruling 3). Kinds that run on a schedule, a CLI, an
-#: in-process event or a test receive no request and are left out.
-REQUEST_INGRESS_KINDS: frozenset[str] = frozenset(k.value for k in (
-    EntrypointKind.HTTP_ROUTE,
-    EntrypointKind.DJANGO_VIEW,
-    EntrypointKind.EXPRESS_ROUTE,
-    EntrypointKind.NESTJS_CONTROLLER,
-    EntrypointKind.SPRING_CONTROLLER,
-    EntrypointKind.RAILS_CONTROLLER,
-    EntrypointKind.PHOENIX_CONTROLLER,
-    EntrypointKind.GO_HANDLER,
-    EntrypointKind.LARAVEL_CONTROLLER,
-    EntrypointKind.RUST_HANDLER,
-    EntrypointKind.ASPNET_CONTROLLER,
-    EntrypointKind.SINATRA_ROUTE,
-    EntrypointKind.KTOR_ROUTE,
-    EntrypointKind.VAPOR_ROUTE,
-    EntrypointKind.PLUG_ROUTE,
-    EntrypointKind.HAPI_ROUTE,
-    EntrypointKind.FASTIFY_ROUTE,
-    EntrypointKind.KOA_ROUTE,
-    EntrypointKind.GRAPE_API,
-    EntrypointKind.TORNADO_HANDLER,
-    EntrypointKind.AIOHTTP_VIEW,
-    EntrypointKind.SLIM_ROUTE,
-    EntrypointKind.MICRONAUT_CONTROLLER,
-    EntrypointKind.GRAPHQL_SERVER,
-    EntrypointKind.CONTROLLER,
-    EntrypointKind.WEBSOCKET_HANDLER,
-    EntrypointKind.MIDDLEWARE_HANDLER,
-    EntrypointKind.ERROR_HANDLER,
-))
-
-
-def all_known_entrypoint_kinds() -> frozenset[str]:
-    """Single-source catalog of every entrypoint-kind value (WI-pupiz).
-
-    The canonical vocabulary IS the :class:`EntrypointKind` enum; this
-    resolver exposes it as a lightweight catalog-derived axis (ADR-0024
-    §4 "use judgment" carveout), mirroring ``edge_types.all_edge_type_names``
-    and ``catalog.all_known_languages``. Wired into
-    :func:`hypergumbo_core.multi_value_field_axis._known_axes` under the
-    ``entrypoint-kind`` axis name so any future ``str`` field carrying an
-    entrypoint-kind validates against the catalog, and used as the single
-    source for the schema ``Entrypoint.kind`` enumeration (``generate-schema``).
-
-    Distinct from the ``entrypoint_meta`` ``evidence_type`` axis (WI-rukam):
-    ``kind`` names WHAT the entrypoint is (an HTTP route, a CLI command),
-    while ``evidence_type`` names HOW it was detected. A kind that detection
-    does not yet reach in practice (e.g. ``cli_command`` for argparse CLIs,
-    a gap tracked under WI-lubap) is still a *known* kind and appears here.
+    Every node except the external-boundary stand-ins
+    (:func:`~hypergumbo_core.ir.is_external_boundary`): the cap scales with
+    the repository's code, and a stand-in is one node per external name the
+    code reaches, minted, merged or split by the boundary pass. Counting
+    them would let a change that only mints stand-ins move the cap, and
+    with it which entries the overview keeps (history: WI-mitoj). Accepts
+    live symbols or the dicts of a saved map.
     """
-    return frozenset(k.value for k in EntrypointKind)
+    return sum(1 for node in nodes if not is_external_boundary(node))
+
+
+#: The entrypoint kinds whose handler RECEIVES AN EXTERNAL REQUEST: the
+#: request-ingress role of the entrypoint-kind registry (an HTTP route, a
+#: controller action, a Go ``http.Handler``, a WebSocket handler, middleware,
+#: an error handler, a GraphQL server). A framework hands that request to the
+#: handler as a parameter or a framework global, not through a call the
+#: catalogue can match, so it is never a taint source by itself (WI-ritog);
+#: ``verify_claims`` withholds a clean ``untrusted_input`` / ``net_recv``
+#: verdict while such a handler exists (WI-fuzik, ADR-0049 ruling 3). Kinds
+#: that run on a schedule, a CLI, an in-process event or a test receive no
+#: request and have other roles.
+REQUEST_INGRESS_KINDS: frozenset[str] = frozenset(
+    k.value for k in kinds_with_role(ROLE_REQUEST_INGRESS))
+
+
+#: The entrypoint kinds that START A PROGRAM: the program-start role of the
+#: entrypoint-kind registry, a closed set (audit 0027): the
+#: package's declared executables (``package_executable``), the convention
+#: ``main`` (and a framework type the runtime starts as the program, such as
+#: an IOApp: the ``entrypoint`` concept), a module ``__main__`` guard and
+#: Electron's main-process script. A server's application object and the
+#: Verilog top module are NOT program starts: ``hosted_application``.
+#: Among entries of equal ``rank_score`` the declared executables come first,
+#: then the other program starts, then every other kind
+#: (:func:`entry_kind_tie_rank`); ``slice --entry auto`` gives them all its
+#: 2x boost and picks the repository's own Go binary among them; the
+#: INV-hosuh dedup groups them by file. A CLI framework's parse call
+#: (argparse, fire, kong, OptionParser) is not detected: it is a call, and
+#: a YAML ``decorator:`` row matches decorator syntax only.
+PROGRAM_START_KINDS: frozenset[EntrypointKind] = kinds_with_role(ROLE_PROGRAM_START)
+
+
+#: The entrypoint kinds whose production entries say a language HOSTS AN
+#: APPLICATION, so the library-export demotion demotes that language's
+#: exports: the roles in ``entrypoint_kinds.APPLICATION_ROLES`` (program
+#: start, command, hosted application, request ingress, scheduled). Read from
+#: the registry's roles, not listed by hand, so a new kind of one of those
+#: roles (as ``main_guard``, middleware and error handlers are) counts
+#: without an edit here.
+APPLICATION_KINDS: frozenset[EntrypointKind] = kinds_with_role(*APPLICATION_ROLES)
+
+
+def entry_kind_tie_rank(ep: "Entrypoint") -> int:
+    """The first key among entries of equal ``rank_score``: 0, 1 or 2.
+
+    0. the package's declared executable (``package_executable``: a
+       package.json ``bin``, a Cargo ``[[bin]]``, a pyproject
+       ``[project.scripts]`` entry);
+    1. any other program start (``kind`` in :data:`PROGRAM_START_KINDS`);
+    2. everything else: routes, handlers, commands a framework registers,
+       exports, scripts found by their shape.
+
+    Read from the entry's kind alone (``entrypoint_kinds.kind_tie_rank``),
+    never from its name, label or ``evidence_type``. Per ADR-0039 (ruling
+    3 as amended), the order among ties is by what the
+    entry IS; detection ``confidence`` measures how sure detection is and
+    orders only after this.
+    """
+    return kind_tie_rank(ep.kind)
 
 
 # --- Entrypoint provenance vocabularies (WI-rukam) -------------------
@@ -436,7 +452,7 @@ class Entrypoint:
     """
 
     symbol_id: str
-    kind: EntrypointKind
+    kind: EntrypointKind  # axis: entrypoint-kind (ADR-0063; role per entrypoint_kinds)
     confidence: float
     label: str
     meta: dict = field(default_factory=dict)
@@ -553,6 +569,65 @@ def _pick_best_bootstrap_framework(concepts: list[dict]) -> str:
     return bootstrap_fws[0]
 
 
+#: Detection confidence of a ``main_function`` match, per language: how
+#: often a match is really where a program starts. main-functions.yaml
+#: matches by name, symbol kind and language only (Go and Haskell also by
+#: package or module), so what it can get wrong is the rest of the
+#: language's rule. Each value comes from a census that read the source of
+#: every definition the pattern matches on the local corpora: the share of
+#: right matches, counting as wrong every match not shown to be right,
+#: mapped DOWN to the tier grid (0.95, 0.90, ..., 0.50) and capped at 0.95,
+#: since 0.99 is for a declaration (counts: WI-fupap). What a right match
+#: is, per language:
+#:
+#: - c, cpp: a file-scope ``main`` is the hosted program's start; the wrong
+#:   matches are code inside string literals or comments, or a ``main``
+#:   indented under ``#if``.
+#: - csharp: ``static Main``.
+#: - go: a ``main`` in ``package main``, which the pattern requires, so a
+#:   ``func main(cmd, args)`` cobra callback in a library package or a
+#:   vendored tool renamed into one does not match.
+#: - java: ``static main(String[])`` (and JEP 512 instance mains); wrong for
+#:   builder or CLI-framework methods named ``main``.
+#: - kotlin: a top-level ``fun main``.
+#: - scala: ``def main(args: Array[String])``.
+#: - rust: ``fn main`` at the root of a binary crate, a compile-test program,
+#:   a meson case or a cargo script; wrong in a library module.
+#: - python, 0.90: the language does not make the name special: right when
+#:   the module calls it under the ``__main__`` guard or a manifest names
+#:   it; wrong for helpers and FastAPI route handlers named ``main``.
+#: - haskell: a ``main`` in module ``Main``, which the pattern requires.
+#:
+#: A language not listed has no census value and keeps
+#: :data:`MAIN_FUNCTION_UNMEASURED_CONFIDENCE`: swift (the corpora hold no
+#: top-level ``func main``), dart and zig (too few files), and erlang, whose
+#: pattern is ``main/1`` (the analyzer names a function ``name/arity``) and
+#: matches too few definitions in the corpora to set a value.
+MAIN_FUNCTION_CONFIDENCE: Mapping[str, float] = {
+    "c": 0.95,
+    "cpp": 0.95,
+    "csharp": 0.95,
+    "go": 0.95,
+    "java": 0.95,
+    "kotlin": 0.95,
+    "scala": 0.95,
+    "rust": 0.95,
+    "python": 0.90,
+    "haskell": 0.95,
+}
+
+#: A ``main_function`` match in a language the census did not measure. Not a
+#: measured detection rate: 0.80 places a main below the framework patterns,
+#: a ranking reason, and stays only until a census of the language
+#: replaces it.
+MAIN_FUNCTION_UNMEASURED_CONFIDENCE: float = 0.80
+
+
+def main_function_confidence(language: Optional[str]) -> float:
+    """Detection confidence of a convention ``main`` in ``language``."""
+    return MAIN_FUNCTION_CONFIDENCE.get(language or "", MAIN_FUNCTION_UNMEASURED_CONFIDENCE)
+
+
 def _ws_route_label(path: str, framework: str = "") -> str:
     """Label for a WebSocket entrypoint (WI-kuvig/WI-lomoz).
 
@@ -570,10 +645,20 @@ def _ws_route_label(path: str, framework: str = "") -> str:
     return "WebSocket handler"
 
 
+#: The label of a ``main_guard`` entry by the guard's language (the concept's
+#: ``framework``): Python's ``if __name__ == "__main__":`` and Babashka's
+#: ``(when (= *file* (System/getProperty "babashka.file")) ...)`` are one
+#: construct, a module that runs its code only when run as the program.
+_MAIN_GUARD_LABELS: Mapping[str, str] = {
+    "python": "Python script (if __name__ == '__main__')",
+    "babashka": "Babashka script (when (= *file* (System/getProperty \"babashka.file\")))",
+}
+
+
 def _detect_from_concepts(symbols: List[Symbol]) -> List[Entrypoint]:
     """Detect entrypoints from semantic concept metadata.
 
-    ADR-3aaa introduces semantic entry detection: the FRAMEWORK_PATTERNS phase
+    Semantic entry detection (ADR-3aaa): the FRAMEWORK_PATTERNS phase
     enriches symbols with concept metadata (meta.concepts) based on YAML pattern
     matching. This function checks for entrypoint-worthy concepts and maps them
     to EntrypointKind values.
@@ -588,7 +673,7 @@ def _detect_from_concepts(symbols: List[Symbol]) -> List[Entrypoint]:
     - "route_handler" -> HTTP_ROUTE (a handler the framework reaches through a
       base class or a verb-named method: flask-restful, falcon, nex,
       http.server, servlets; WI-losij. A symbol also carrying "route" is one
-      entrypoint, labelled by the route.)
+      entrypoint, labelled by the route; confidence=0.90)
     - "controller" -> CONTROLLER (request handler class/method)
     - "task" -> BACKGROUND_TASK (async/background job)
     - "scheduled_task" -> SCHEDULED_TASK (cron/periodic job)
@@ -597,21 +682,35 @@ def _detect_from_concepts(symbols: List[Symbol]) -> List[Entrypoint]:
     - "middleware" -> MIDDLEWARE_HANDLER (HTTP middleware handler)
     - "event_handler" -> EVENT_HANDLER (event/message handler)
     - "error_handler" -> ERROR_HANDLER (HTTP / middleware exception handler)
-    - "form" -> FORM (framework-reflected form class)
-    - "serializer" -> SERIALIZER (framework-reflected serializer/DTO class)
+    - "form" -> FORM (framework-reflected form class; confidence=0.90)
+    - "serializer" -> SERIALIZER (framework-reflected serializer/DTO class;
+      confidence=0.90)
     - "command" -> CLI_COMMAND (CLI command handler)
     - "liveview" -> CONTROLLER (Phoenix LiveView - real-time UI)
     - "graphql_resolver" -> GRAPHQL_SERVER (GraphQL resolver)
     - "graphql_schema" -> GRAPHQL_SERVER (GraphQL schema definition)
     - "lifecycle_hook" -> ANDROID_ACTIVITY/ANDROID_APPLICATION/CONTROLLER (Android lifecycle)
     - "go_http_handler" -> GO_HANDLER (Go http.Handler ServeHTTP; confidence=0.90)
+    - "ipc_handler" -> EVENT_HANDLER (Electron ipcMain / Tauri command
+      handler; confidence=0.90)
+    - "servlet" -> CONTROLLER (Scalatra servlet or filter; confidence=0.90)
 
     Detected concepts (generic entrypoint, confidence=0.90):
-    - "entrypoint" -> ELECTRON_MAIN (electron) / MAIN_FUNCTION (others)
+    - "entrypoint" -> ELECTRON_MAIN (electron) / MAIN_FUNCTION (others: a
+      framework type the runtime starts as the program, IOApp, ZIOApp,
+      SwiftUI App, an app delegate)
+    - "application" -> HOSTED_APPLICATION (an application object a server or
+      runtime hosts: Flask / FastAPI app, Tornado / aiohttp / Roda app class)
+    - "top_module" -> HOSTED_APPLICATION (a Verilog module nothing
+      instantiates)
+    - "api_bridge" / "preload_script" -> ELECTRON_PRELOAD (the preload FILE:
+      a contextBridge exposure in it, or a window's literal
+      webPreferences.preload path naming it)
     - "app_bootstrap" -> SPA_BOOTSTRAP (createRoot, ReactDOM.render, hydrateRoot)
 
     Detected concepts (language conventions, confidence=0.80):
-    - "main_function" -> MAIN_FUNCTION (function target: Go, Java, Python, C, etc.)
+    - "main_function" -> MAIN_FUNCTION (function target: Go, Java, Python, C,
+      etc.; confidence per language, ``main_function_confidence``)
     - "main_guard" -> MAIN_GUARD (file target: Python `if __name__ == "__main__"`
       with no separate main(); WI-tuvun — kind disambiguates target from
       MAIN_FUNCTION)
@@ -950,12 +1049,16 @@ def _detect_from_concepts(symbols: List[Symbol]) -> List[Entrypoint]:
                 ))
                 added_kinds.add(EntrypointKind.CLI_COMMAND)
 
-            # Manifest-declared CLI entry points (highest confidence)
+            # A package's declared executables -> PACKAGE_EXECUTABLE (a
+            # program start; highest confidence).
             # npm_bin: package.json "bin" entries
             # cargo_binary: Cargo.toml [[bin]] entries
             # pyproject_script: pyproject.toml [project.scripts] entries
+            # Not CLI_COMMAND, which is a framework subcommand's kind: the
+            # kind itself says the manifest declared it (history: SCHEMA_VERSION
+            # 0.22.0).
             elif concept_type in ("npm_bin", "cargo_binary", "pyproject_script"):
-                if EntrypointKind.CLI_COMMAND in added_kinds:
+                if EntrypointKind.PACKAGE_EXECUTABLE in added_kinds:
                     continue
                 if concept_type == "npm_bin":
                     label = f"npm CLI: {sym.name}"
@@ -965,13 +1068,13 @@ def _detect_from_concepts(symbols: List[Symbol]) -> List[Entrypoint]:
                     label = f"Python CLI: {sym.name}"
                 entrypoints.append(Entrypoint.create(
                     symbol_id=sym.id,
-                    kind=EntrypointKind.CLI_COMMAND,
+                    kind=EntrypointKind.PACKAGE_EXECUTABLE,
                     confidence=0.99,  # Declared in manifest - highest confidence
                     label=label,
                     source="concept_detector",
                     evidence_type="manifest_declared",
                 ))
-                added_kinds.add(EntrypointKind.CLI_COMMAND)
+                added_kinds.add(EntrypointKind.PACKAGE_EXECUTABLE)
 
             # LiveView concept -> CONTROLLER (real-time UI is an entry point)
             elif concept_type == "liveview":
@@ -1073,7 +1176,7 @@ def _detect_from_concepts(symbols: List[Symbol]) -> List[Entrypoint]:
                 entrypoints.append(Entrypoint.create(
                     symbol_id=sym.id,
                     kind=EntrypointKind.MAIN_FUNCTION,
-                    confidence=0.80,  # Lower than framework patterns
+                    confidence=main_function_confidence(sym.language),
                     label=f"{lang} main()",
                     source="concept_detector",
                     evidence_type="language_convention",
@@ -1120,8 +1223,9 @@ def _detect_from_concepts(symbols: List[Symbol]) -> List[Entrypoint]:
                 ))
                 added_kinds.add(EntrypointKind.HTML_ENTRY)
 
-            # Python main guard concept -> MAIN_GUARD (WI-tuvun)
-            # Structural entrypoint: `if __name__ == "__main__":` pattern.
+            # Main guard concept -> MAIN_GUARD (WI-tuvun)
+            # Structural entrypoint: Python's `if __name__ == "__main__":`
+            # or Babashka's `babashka.file` check (_MAIN_GUARD_LABELS).
             # Distinct from MAIN_FUNCTION: the guard marks a FILE node
             # (module-as-script), not a callable. When this symbol already
             # emitted a MAIN_FUNCTION (a named main() on the same symbol), the
@@ -1135,7 +1239,9 @@ def _detect_from_concepts(symbols: List[Symbol]) -> List[Entrypoint]:
                     symbol_id=sym.id,
                     kind=EntrypointKind.MAIN_GUARD,
                     confidence=0.85,  # Structural pattern (higher than naming heuristic)
-                    label="Python script (if __name__ == '__main__')",
+                    label=_MAIN_GUARD_LABELS.get(
+                        concept.get("framework", ""), _MAIN_GUARD_LABELS["python"],
+                    ),
                     source="concept_detector",
                     evidence_type="structural",
                 ))
@@ -1310,9 +1416,16 @@ def _detect_from_concepts(symbols: List[Symbol]) -> List[Entrypoint]:
                 added_kinds.add(EntrypointKind.TEST_FUNCTION)
 
             # Generic entrypoint concept -> framework-specific or MAIN_FUNCTION
-            # Used by electron.yaml (app.whenReady), cli.yaml (fire.Fire,
-            # argparse.ArgumentParser), cli-go.yaml (kong.Parse),
-            # cli-ruby.yaml (OptionParser), akka-http.yaml (Http().newServerAt).
+            # Emitted by electron.yaml's usage rows (app.whenReady, app.on /
+            # app.once) and by the rows of a framework type the runtime
+            # starts as the program: http4s.yaml (IOApp, IOApp.Simple),
+            # zio.yaml (ZIOApp, ZIOAppDefault), swiftui.yaml (App and the two
+            # app delegates). A hosted application object is
+            # ``application`` and Verilog's top module is ``top_module``
+            # (both HOSTED_APPLICATION, below). A CLI parse call or a server
+            # start call (fire.Fire, argparse.ArgumentParser, kong.Parse,
+            # OptionParser, Http().newServerAt) emits no concept: a call
+            # cannot be matched by a ``decorator:`` row (history: audit 0027).
             elif concept_type == "entrypoint":
                 # Map to framework-specific kind when possible
                 fw_lower = framework.lower() if framework else ""
@@ -1384,26 +1497,57 @@ def _detect_from_concepts(symbols: List[Symbol]) -> List[Entrypoint]:
                 ))
                 added_kinds.add(EntrypointKind.EVENT_HANDLER)
 
-            # Application concept -> MAIN_FUNCTION
-            # Used by http4s.yaml (extends IOApp, extends IOApp.Simple),
-            # zio.yaml (extends ZIOAppDefault), and similar patterns where
-            # a class/object IS the application entry point.
-            elif concept_type == "application":
-                if EntrypointKind.MAIN_FUNCTION in added_kinds:
+            # Electron preload script -> ELECTRON_PRELOAD (audit 0027,
+            # WI-jilik). electron.yaml's usage rows stamp the preload FILE:
+            # ``api_bridge`` for a contextBridge exposure in it,
+            # ``preload_script`` for the file a window's literal
+            # webPreferences.preload names. 0.90 like the other usage-keyed
+            # Electron row; above the file's 0.80 script_module entry, which
+            # the per-symbol dedup below therefore replaces.
+            elif concept_type in ("api_bridge", "preload_script"):
+                if EntrypointKind.ELECTRON_PRELOAD in added_kinds:
                     continue
-                if framework:
-                    label = f"{framework.title()} application"
-                else:
-                    label = "Application entrypoint"
                 entrypoints.append(Entrypoint.create(
                     symbol_id=sym.id,
-                    kind=EntrypointKind.MAIN_FUNCTION,
+                    kind=EntrypointKind.ELECTRON_PRELOAD,
+                    confidence=0.90,
+                    label=f"Electron preload script ({sym.path or sym.name})",
+                    source="concept_detector",
+                    evidence_type="framework_pattern",
+                ))
+                added_kinds.add(EntrypointKind.ELECTRON_PRELOAD)
+
+            # A hosted application -> HOSTED_APPLICATION (audit 0027).
+            # ``application``: an application object a server
+            # or runtime hosts and drives (flask.yaml / fastapi.yaml
+            # ``app = Flask(...)`` variables, tornado.yaml / aiohttp.yaml /
+            # roda.yaml / padrino.yaml / hummingbird.yaml base classes, ...).
+            # ``top_module``: a Verilog module no instantiation names, which
+            # a simulator or synthesis tool elaborates (verilog.py). Neither
+            # starts a process, so neither is a program start: they rank
+            # with routes (tie rank 2) and get no ``slice --entry auto``
+            # boost. A framework type the runtime starts AS the program
+            # (IOApp, ZIOApp, SwiftUI ``App``) carries ``entrypoint``
+            # instead (MAIN_FUNCTION, above). The framework stays on the
+            # symbol's concept and in the label, not in the kind (ADR-0027).
+            elif concept_type in ("application", "top_module"):
+                if EntrypointKind.HOSTED_APPLICATION in added_kinds:
+                    continue
+                if concept_type == "top_module":
+                    label = f"{framework.title() if framework else 'HDL'} top module"
+                elif framework:
+                    label = f"{framework.title()} application"
+                else:
+                    label = "Hosted application"
+                entrypoints.append(Entrypoint.create(
+                    symbol_id=sym.id,
+                    kind=EntrypointKind.HOSTED_APPLICATION,
                     confidence=0.90,
                     label=label,
                     source="concept_detector",
                     evidence_type="framework_pattern",
                 ))
-                added_kinds.add(EntrypointKind.MAIN_FUNCTION)
+                added_kinds.add(EntrypointKind.HOSTED_APPLICATION)
 
             # Servlet concept -> CONTROLLER
             # Emitted by scalatra.yaml (extends ScalatraServlet/ScalatraFilter)
@@ -1483,6 +1627,87 @@ def _detect_from_concepts(symbols: List[Symbol]) -> List[Entrypoint]:
     return entrypoints
 
 
+def path_rank_penalties(sym: Symbol) -> list[float]:
+    """The ranking's factors for where a symbol's code lives, in order.
+
+    - x 0.1 test or test-support code: the BROAD ``paths.is_test_node``
+      heuristic (mocks/, fakes/, fixtures/, testdata/, benches/,
+      ``_test.<ext>``, ``spec_*``, test annotations), NOT the narrow
+      supply-chain role flag ``Symbol.is_test_file`` (spec §14: test *code*
+      only). The two are distinct-purpose predicates, not a coarse-vs-granular
+      pair (META-bifif): swapping onto ``sym.is_test_file`` would stop
+      deprioritizing mock / fixture / benchmark entrypoints. Re-evaluation
+      trigger: if ``supply_chain.is_test`` is broadened to that support-code
+      breadth, reconsider (guarded by
+      test_support_dir_entrypoint_penalized_via_broad_path_heuristic;
+      fundamental-concept audit KEEP verdict, WI-popok). x 0.1, not a
+      modest 0.5: at 0.5 test mains stay high enough to dominate
+      auto-slicing in repos where most mains are tests.
+    - x 0.5 utility / example / docs files (``is_utility_file``):
+      demonstration code.
+    - x 0.3 vendored or derived code (supply-chain tier >= 3).
+
+    Empty for production code. Three readers: the entry list's rank_score,
+    the library-export demotion (only an entry with no factor says its
+    language hosts an application) and ``slice --entry auto``'s score.
+    """
+    factors: list[float] = []
+    if sym.path and is_test_node(sym.path, sym.meta):
+        factors.append(0.1)
+    if sym.path and is_utility_file(sym.path):
+        factors.append(0.5)
+    if sym.supply_chain_tier >= 3:
+        factors.append(0.3)
+    return factors
+
+
+def go_build_ignored(sym: Symbol) -> bool:
+    """True when ``sym``'s Go file is kept out of every build by ``ignore``.
+
+    A file whose ``//go:build`` constraint (``meta.build_constraint``, set
+    by the Go analyzer) requires the tag ``ignore`` is in no package build:
+    it is a standalone program run with ``go run file.go``, by convention a
+    code generator (podman's ``pkg/bindings/generator/generator.go``,
+    forgejo's ``build/*.go``). Required means the tag stands alone or in a
+    conjunction with no ``||``; ``!ignore`` does not count. The legacy
+    ``// +build ignore`` line is not read (the analyzer records only
+    ``//go:build``).
+    """
+    constraint = (sym.meta or {}).get("build_constraint")
+    if not isinstance(constraint, str) or "||" in constraint:
+        return False
+    terms = constraint.replace("(", " ").replace(")", " ").split("&&")
+    return any(term.strip() == "ignore" for term in terms)
+
+
+def go_module_binary_name(module_path: str) -> str:
+    """The name ``go build`` gives the binary of a module's root package.
+
+    The last element of the module path, a major-version suffix (``/v2``)
+    dropped: ``github.com/caddyserver/caddy/v2`` builds ``caddy``.
+    """
+    elements = module_path.strip("/").split("/")
+    if len(elements) > 1 and re.fullmatch(r"v[0-9]+", elements[-1]):
+        elements.pop()
+    return elements[-1]
+
+
+def builds_go_module_binary(package_dir: str, module_path: str) -> bool:
+    """Whether the main package in ``package_dir`` builds the module's binary.
+
+    ``package_dir`` is relative to the go.mod's directory (``""`` for the
+    module root). Go names a main package's binary after the last element
+    of its import path, so the binary named for the module is built by the
+    module root's package or by a directory of that name (``cmd/caddy`` in
+    ``github.com/caddyserver/caddy/v2``). Read from the toolchain's naming
+    rule and the go.mod, never from a list of directory names.
+    """
+    package_dir = package_dir.strip("/")
+    if not package_dir:
+        return True
+    return package_dir.rsplit("/", 1)[-1] == go_module_binary_name(module_path)
+
+
 # All members are language-construct symbol kinds (ADR-0027, WI-jukav).
 # Intentionally wider than ``ranking._CALLABLE_KINDS`` — connectivity-fallback
 # entrypoints can legitimately be constructors (e.g., a service object's
@@ -1491,22 +1716,38 @@ _CALLABLE_KINDS = frozenset({"function", "method", "constructor"})
 _MAX_CONNECTIVITY_ENTRYPOINTS = 5
 
 
+def _symbol_total_order(
+    sym: Optional[Symbol], symbol_id: str,
+) -> tuple[str, int, str, str]:
+    """The last key of every entry order: path, start line, name, symbol id.
+
+    Unique per symbol, so an order that ends with it depends neither on the
+    order entries were detected in nor on the hash seed.
+    """
+    if sym is None:  # pragma: no cover - defensive: entrypoints are built from nodes
+        return ("", 0, "", symbol_id)
+    line = sym.span.start_line if sym.span is not None else 0
+    return (sym.path or "", line, sym.name, symbol_id)
+
+
 def _connectivity_fallback(
     nodes: List[Symbol],
     edges: List[Edge],
 ) -> List[Entrypoint]:
     """Select entrypoints based on outgoing edge count when no patterns match.
 
-    This is a last-resort fallback for repos where no YAML patterns produce
-    entrypoints (e.g., Rust libraries without visibility tracking, or repos
-    in languages without any framework/convention patterns).
+    This is a last-resort fallback for repos where no YAML pattern produces
+    an entry that stays above the rank floor (e.g., repos in languages
+    without any framework or convention patterns, a library whose only
+    detected entries are tests).
 
     Only callable symbols (functions, methods, constructors) are considered.
     Confidence is set to 0.50, lower than any concept-based entrypoint, so
     these never outrank pattern-detected entries in mixed scenarios.
 
     Returns at most _MAX_CONNECTIVITY_ENTRYPOINTS entries, sorted by
-    descending out-degree.
+    descending out-degree, equal out-degrees by the symbol's total order
+    (path, start line, name, id).
     """
     # Count outgoing edges per symbol
     outgoing: dict[str, int] = defaultdict(int)
@@ -1525,8 +1766,10 @@ def _connectivity_fallback(
     if not candidates:
         return []
 
-    # Sort by out-degree descending, take top N
-    candidates.sort(key=lambda x: x[1], reverse=True)
+    # Out-degree descending, then the total order on the symbol, so which
+    # callables of equal out-degree make the top N depends neither on node
+    # order nor on the hash seed.
+    candidates.sort(key=lambda x: (-x[1], *_symbol_total_order(x[0], x[0].id)))
     top = candidates[:_MAX_CONNECTIVITY_ENTRYPOINTS]
 
     entrypoints: List[Entrypoint] = []
@@ -1564,8 +1807,8 @@ def _detect_script_modules(
     Unlike SHELL_SCRIPT / HTML_ENTRY which derive from analyzer-stamped
     ``meta.concepts``, this rule needs the full edge set (inbound-imports
     can only be answered after every analyzer + linker has run), so the
-    detection lives in ``detect_entrypoints`` itself instead of in
-    ``_detect_from_concepts``.
+    detection is called from ``detect_entrypoint_candidates`` instead of
+    from ``_detect_from_concepts``.
 
     Confidence 0.80 (one tier below shell_script / html_entry / main_guard
     at 0.85, because the rule is a structural inference rather than a
@@ -1605,18 +1848,47 @@ def _detect_script_modules(
 # shell scripts that ARE executable entrypoints structurally, but are build
 # tooling — never the developer-facing API surface a forward slice should seed
 # from. Because they sit at the repo root at tier 1 (not a test/utility/vendor
-# path), none of the ranking penalties in ``detect_entrypoints`` fire, and their
-# large out-degree lets the connectivity boost climb their 0.85 base to ~0.98 —
-# outranking real routes/controllers in ``slice --entry auto``. They are demoted
+# path), none of the ranking penalties in ``detect_entrypoint_candidates`` fire,
+# and their large out-degree lets the connectivity boost lift their 0.85 base
+# above real routes/controllers in ``slice --entry auto``. They are demoted
 # explicitly (basename match, gated on SHELL_SCRIPT) so the real API surface wins.
 _BUILD_WRAPPER_BASENAMES: frozenset[str] = frozenset({
     "mvnw", "mvnw.cmd", "gradlew", "gradlew.bat",
 })
 
 
+class _ExportsMapPackages:
+    """Whether a JS/TS symbol's package declares an ``exports`` map.
+
+    The package is Node's package scope: the nearest directory above the
+    symbol's file holding a ``package.json``, not above ``repo_root``
+    (``js_package_entry.nearest_package_root``); the field is read by
+    ``js_package_entry.declares_exports_map``. One answer per directory, kept
+    for this one detection call: the manifest is read once per package, and a
+    later call reads the tree as it is then. Without ``repo_root`` there is no
+    manifest to read and every answer is False (the plain demotion).
+    """
+
+    def __init__(self, repo_root: Optional[Path]) -> None:
+        self._root = repo_root
+        self._by_dir: dict[Path, bool] = {}
+
+    def __call__(self, sym: Symbol) -> bool:
+        if self._root is None or sym.language not in JS_TS_LANGUAGES or not sym.path:
+            return False
+        directory = (self._root / sym.path).parent
+        answer = self._by_dir.get(directory)
+        if answer is None:
+            package = nearest_package_root(directory, stop=self._root)
+            answer = package is not None and declares_exports_map(package)
+            self._by_dir[directory] = answer
+        return answer
+
+
 def detect_entrypoint_candidates(
     nodes: List[Symbol],
     edges: List[Edge],
+    repo_root: Optional[Path] = None,
 ) -> List[Entrypoint]:
     """Every entrypoint candidate, ranked, BEFORE the rank floor and the cap.
 
@@ -1627,10 +1899,10 @@ def detect_entrypoint_candidates(
 
     Detection sources (ADR-3aaa):
     1. Framework patterns (HTTP routes, CLI commands, controllers, etc.)
-       - Highest confidence (0.95)
+       - Confidence 0.95 for most (0.99 for a manifest-declared executable)
        - Detected via YAML patterns matching decorators, base classes, etc.
     2. Language conventions (main() functions)
-       - Lower confidence (0.80) - may have many in a repo
+       - Confidence per language (``MAIN_FUNCTION_CONFIDENCE``)
        - Detected via YAML patterns matching symbol name + kind + language
 
     Concept detection is YAML-driven via framework_patterns.py. Symbols are
@@ -1643,11 +1915,16 @@ def detect_entrypoint_candidates(
     - Test files: 90% penalty (x 0.1, deprioritized not excluded)
     - Utility files: 50% penalty (x 0.5)
     - Vendor/external deps (tier >= 3): 70% penalty (x 0.3)
-    - Connectivity: Up to +25% boost for entrypoints with many outgoing edges
+    - Connectivity: an additive boost of up to +0.25 for entrypoints with
+      many outgoing edges (library exports up to +0.35 more by in-degree)
 
     Args:
         nodes: All symbols in the codebase (with concept metadata from enrichment).
         edges: All edges (used for connectivity boost).
+        repo_root: The analysed tree, where the library-export demotion reads
+            ``package.json`` files: a JS/TS package that declares ``exports``
+            keeps its exports. None reads nothing (the plain demotion), so
+            every caller with a tree passes it.
 
     Returns:
         List of detected entrypoints carrying both `confidence` (detection
@@ -1685,10 +1962,10 @@ def detect_entrypoint_candidates(
     # once from builtin/add.c (definition). They have different symbol_ids so the
     # above dedup doesn't catch them. When both exist for the same symbol name,
     # keep only the definition (non-declaration).
-    symbol_lookup_for_dedup: dict[str, Symbol] = {node.id: node for node in nodes}
+    symbol_lookup: dict[str, Symbol] = {node.id: node for node in nodes}
     name_groups: dict[str, list[Entrypoint]] = defaultdict(list)
     for ep in unique_entrypoints:
-        sym = symbol_lookup_for_dedup.get(ep.symbol_id)
+        sym = symbol_lookup.get(ep.symbol_id)
         if sym:
             name_groups[sym.name].append(ep)
     deduped_entrypoints: List[Entrypoint] = []
@@ -1699,7 +1976,7 @@ def detect_entrypoint_candidates(
                 ep for ep in eps
                 if "declaration" not in (
                     _sym.modifiers
-                    if (_sym := symbol_lookup_for_dedup.get(ep.symbol_id)) is not None
+                    if (_sym := symbol_lookup.get(ep.symbol_id)) is not None
                     else []
                 )
             ]
@@ -1708,94 +1985,112 @@ def detect_entrypoint_candidates(
             deduped_entrypoints.extend(eps)
     unique_entrypoints = deduped_entrypoints
 
-    # INV-hosuh + WI-tuvun: collapse module-level main-guard + function-level
-    # main() in the same script to a single entry. The main-guard
-    # (kind=MAIN_GUARD on the module/file symbol, from the ``main_guard``
-    # concept) and the main() function (kind=MAIN_FUNCTION on the function
-    # symbol, from the ``main_function`` concept) both fire for the same
-    # script when both are present. The function-level entry is the canonical
-    # "real" entrypoint; the main-guard marker is redundant once we have it
-    # (the ``fn_eps`` filter keeps only function-target entries per path).
-    # Scripts that have only one of the two (e.g., __main__.py with no
-    # separate main() -> lone MAIN_GUARD, or a bare main() with no __main__
-    # block -> lone MAIN_FUNCTION) keep their single entry.
-    main_by_path: dict[str, list[Entrypoint]] = defaultdict(list)
-    non_main_eps: list[Entrypoint] = []
-    for ep in unique_entrypoints:
-        if ep.kind not in (
-            EntrypointKind.MAIN_FUNCTION,
-            EntrypointKind.MAIN_GUARD,
-        ):
-            non_main_eps.append(ep)
-            continue
-        sym = symbol_lookup_for_dedup.get(ep.symbol_id)
-        if sym is None or not sym.path:  # pragma: no cover - defensive: entrypoints are built from nodes
-            non_main_eps.append(ep)
-            continue
-        main_by_path[sym.path].append(ep)
-    deduped_main_eps: list[Entrypoint] = []
-    for _path, eps in main_by_path.items():
-        if len(eps) <= 1:
-            deduped_main_eps.extend(eps)
-            continue
-        fn_eps = [
-            ep for ep in eps
-            if symbol_lookup_for_dedup[ep.symbol_id].kind == "function"
-        ]
-        deduped_main_eps.extend(fn_eps if fn_eps else eps)
-    unique_entrypoints = non_main_eps + deduped_main_eps
+    # INV-hosuh + WI-tuvun: a module-level ``__main__`` guard and the main()
+    # it runs are ONE program start. The guard (kind=MAIN_GUARD on the
+    # file symbol, from the ``main_guard`` concept) and the main() function
+    # (kind=MAIN_FUNCTION on a function symbol, from the ``main_function``
+    # concept) both fire for a script that has both; the function is the
+    # entry worth naming, so the guard is dropped when its file has a
+    # MAIN_FUNCTION entry on a function. A guard with no such main
+    # (__main__.py, or a guard beside an IOApp object) and every other
+    # entry are kept.
+    #
+    # Keyed on that pair, not on a group of kinds: grouping every
+    # program-start entry of a file and keeping only those on a function
+    # would drop a MAIN_FUNCTION on a non-function (an IOApp object), an
+    # electron_main or a package_executable from any file that also has a
+    # ``def main()`` (history: audit 0027 B, WI-fasij).
+    files_with_a_function_main = {
+        sym.path for ep in unique_entrypoints
+        if ep.kind is EntrypointKind.MAIN_FUNCTION
+        and (sym := symbol_lookup.get(ep.symbol_id)) is not None
+        and sym.kind == "function"
+    }
+    unique_entrypoints = [
+        ep for ep in unique_entrypoints
+        if not (ep.kind is EntrypointKind.MAIN_GUARD
+                and symbol_lookup[ep.symbol_id].path in files_with_a_function_main)
+    ]
 
-    # Route-label deduplication: multiple symbols (route symbol, handler
-    # method, different registration sites) can produce HTTP_ROUTE entrypoints
-    # with the same (method, path). Group by label and keep the
-    # highest-rank_score entry per unique label.
-    _ROUTE_KINDS = frozenset({
-        EntrypointKind.HTTP_ROUTE,
-        EntrypointKind.EXPRESS_ROUTE,
-        EntrypointKind.SINATRA_ROUTE,
-        EntrypointKind.KTOR_ROUTE,
-        EntrypointKind.VAPOR_ROUTE,
-        EntrypointKind.PLUG_ROUTE,
-        EntrypointKind.HAPI_ROUTE,
-        EntrypointKind.FASTIFY_ROUTE,
-        EntrypointKind.KOA_ROUTE,
-        EntrypointKind.SLIM_ROUTE,
-        EntrypointKind.RUST_HANDLER,
-    })
-    route_label_groups: dict[str, list[Entrypoint]] = defaultdict(list)
-    non_route_eps: list[Entrypoint] = []
-    for ep in unique_entrypoints:
-        if ep.kind in _ROUTE_KINDS and ep.label.startswith("HTTP "):
-            route_label_groups[ep.label].append(ep)
-        elif ep.kind == EntrypointKind.WEBSOCKET_HANDLER and ep.label.startswith("WS "):
-            # Path-bearing WS routes ("WS /ws") dedup like HTTP routes so the
-            # handler concept and the minted route symbol collapse to one;
-            # pathless WS handlers ("<Framework> WebSocket handler") fall
-            # through and stay distinct (WI-kuvig/WI-lomoz).
-            route_label_groups[ep.label].append(ep)
-        else:
-            non_route_eps.append(ep)
-    for _label, eps in route_label_groups.items():
-        # ADR-0039 ruling 3: dedup keeps the most PROMINENT entrypoint per route
-        # label — a ranking decision, so key on rank_score (still equal to
-        # confidence here; the ranking adjustments come below).
-        # rank_score is populated from confidence in __post_init__, so it is
-        # non-None for constructed entrypoints; `or 0.0` guards a
-        # post-construction reset (the dataclass is not frozen) and keeps the
-        # sort key a plain float (None is not orderable).
-        eps.sort(key=lambda e: e.rank_score or 0.0, reverse=True)
-        non_route_eps.append(eps[0])
-    unique_entrypoints = non_route_eps
+    # The order keys after rank_score read the graph only, so they are built
+    # once, here, for the route-label dedup and the final sort below.
 
-    # Connectivity-based fallback: when no concept-based entrypoints found,
-    # select the most-connected callable symbols as pseudo-entrypoints.
-    # This ensures --entry auto never hard-fails, even for repos with no
-    # matching YAML patterns (e.g., Rust libraries without pub tracking).
-    if not unique_entrypoints:
-        unique_entrypoints = _connectivity_fallback(nodes, edges)
+    # Language dominance: prefer entrypoints from the dominant language.
+    # In a repo that's 95% C and 5% Python, a C main() should rank above
+    # a Python script even when the script has higher connectivity.
+    # Weight = symbol_count / max_language_count, so the dominant language
+    # always gets 1.0 and minority languages get proportionally less.
+    lang_symbol_counts: dict[str, int] = defaultdict(int)
+    for node in nodes:
+        if node.language:
+            lang_symbol_counts[node.language] += 1
+    max_lang_count = max(lang_symbol_counts.values()) if lang_symbol_counts else 1
 
-    # Build lookup from symbol_id to Symbol for penalty calculations
-    symbol_lookup: dict[str, Symbol] = {node.id: node for node in nodes}
+    def _language_weight(symbol_id: str) -> float:
+        """Language dominance weight: 1.0 for dominant, less for minority."""
+        sym = symbol_lookup.get(symbol_id)
+        if not sym or not sym.host_language:
+            return 0.0
+        return lang_symbol_counts.get(sym.host_language, 0) / max_lang_count
+
+    # One-hop transitive reach: an entrypoint's effective out-degree
+    # includes the out-degree of its immediate callees (at 50% weight).
+    # This handles the "thin wrapper" pattern: main() → tryMain() (many edges)
+    # gets credit for tryMain's connectivity, outranking utility mains that
+    # call many small functions directly.
+    outgoing_counts: dict[str, int] = defaultdict(int)
+    incoming_counts: dict[str, int] = defaultdict(int)
+    direct_callees: dict[str, list[str]] = defaultdict(list)
+    for edge in edges:
+        outgoing_counts[edge.src] += 1
+        incoming_counts[edge.dst] += 1
+        direct_callees[edge.src].append(edge.dst)
+
+    def _effective_out_degree(symbol_id: str) -> float:
+        """Compute effective out-degree with one-hop transitive credit."""
+        direct = outgoing_counts.get(symbol_id, 0)
+        # Add callees' out-degree at 50% weight (one hop only, no recursion)
+        transitive = sum(
+            outgoing_counts.get(callee, 0) for callee in direct_callees[symbol_id]
+        )
+        return direct + 0.5 * transitive
+
+    def _rank_order(eps: list[Entrypoint]) -> None:
+        """Sort ``eps`` in place, best first, by the one entry order.
+
+        ``rank_score`` first (ADR-0039 ruling 3: the base confidence plus
+        the penalties, demotions and boosts). The score clamps at 1.0, so
+        connected entries tie there, and the order among EQUAL scores is
+        the tie-break (outside the fixed formula; ADR-0039 ruling 3 as
+        amended):
+
+        1. The entry's kind (:func:`entry_kind_tie_rank`): a
+           manifest-declared script, then a program start (a ``main``, a
+           ``__main__`` guard), then routes and the rest.
+        2. Detection confidence: within one kind rank, the more surely
+           detected first (a 0.95 route before a 0.90 handler).
+        3. Language dominance: in a C-heavy repo, C main() ranks above a
+           Python script even if the script has higher connectivity.
+        4. Effective out-degree: the higher transitive reach first.
+        5. A total order on the symbol (path, start line, name, symbol id),
+           so the order depends neither on detection order nor on the hash
+           seed.
+
+        Two stable sorts: the total order ascending first, then the ranking
+        keys descending, which keeps the first order among their ties.
+        """
+        eps.sort(key=lambda ep: _symbol_total_order(
+            symbol_lookup.get(ep.symbol_id), ep.symbol_id))
+        eps.sort(
+            key=lambda ep: (
+                ep.rank_score,
+                -entry_kind_tie_rank(ep),
+                _detection_confidence(ep),
+                _language_weight(ep.symbol_id),
+                _effective_out_degree(ep.symbol_id),
+            ),
+            reverse=True,
+        )
 
     # Apply penalties for test files and vendor code (ADR-0039 ruling 3: these
     # are RANKING adjustments — they deprioritize an entrypoint without making
@@ -1815,38 +2110,12 @@ def detect_entrypoint_candidates(
         if sym is None:
             continue  # pragma: no cover - symbol should always exist
 
-        # Penalty for test files (90% reduction).
-        # Must be aggressive: in repos where most main() functions are in
-        # test files, a modest penalty (0.5) leaves test entrypoints at 0.40
-        # — high enough to dominate auto-slicing selections. 0.1 pushes
-        # them to 0.08, well below any production entrypoint.
-        #
-        # This deliberately uses the BROAD ``paths.is_test_file`` heuristic (the
-        # ranking notion of "test-OR-support" code: also mocks/, fakes/,
-        # fixtures/, testdata/, benches/, ``_test.<any-ext>``, ``spec_*`` …),
-        # NOT the narrow supply-chain role flag ``Symbol.is_test_file`` (which
-        # per spec §14 means "test *code*" only — examples/benches/fuzz carry
-        # other roles). The two are distinct-purpose predicates, not a
-        # coarse-vs-granular pair, so this is not a re-derivation to fold
-        # (META-bifif): swapping onto ``sym.is_test_file`` would silently stop
-        # deprioritizing mock/fixture/benchmark entrypoints and flood the entry
-        # list. Re-evaluation trigger: if ``supply_chain.is_test`` is ever
-        # broadened to cover that support-code breadth, reconsider
-        # consolidating (guarded by
-        # test_support_dir_entrypoint_penalized_via_broad_path_heuristic;
-        # fundamental-concept audit KEEP verdict, WI-popok).
-        if sym.path and is_test_node(sym.path, sym.meta):
-            ep.rank_score *= 0.1
-
-        # Penalty for utility/example/docs files (50% reduction)
-        # These are demonstration code, not production entrypoints
-        if sym.path and is_utility_file(sym.path):
-            ep.rank_score *= 0.5
-
-        # Penalty for vendor/external dependencies (70% reduction)
-        # Tier 3 = external deps, Tier 4 = derived/build artifacts
-        if sym.supply_chain_tier >= 3:
-            ep.rank_score *= 0.3
+        # Where the code lives: test x 0.1, utility / example / docs x 0.5,
+        # vendored or derived x 0.3 (``path_rank_penalties``, which says why
+        # each predicate is the one it is). Applied one factor at a time, in
+        # that order.
+        for factor in path_rank_penalties(sym):
+            ep.rank_score *= factor
 
         # WI-batit: demote Maven/Gradle build-wrapper scripts (mvnw/gradlew).
         # A checked-in wrapper is a tier-1 repo-root shell script, so none of
@@ -1888,46 +2157,10 @@ def detect_entrypoint_candidates(
     # The demotion is language-agnostic — any app with routes+exports
     # benefits.
     #
-    # Only semantic entrypoints trigger demotion.  TEST_FUNCTION and
-    # LIBRARY_EXPORT themselves do not count (a library with tests but
-    # no routes should keep its exports at full confidence).
-    _SEMANTIC_KINDS = frozenset({
-        EntrypointKind.HTTP_ROUTE,
-        EntrypointKind.CLI_COMMAND,
-        EntrypointKind.CLI_MAIN,
-        EntrypointKind.MAIN_FUNCTION,
-        EntrypointKind.CONTROLLER,
-        EntrypointKind.DJANGO_VIEW,
-        EntrypointKind.EXPRESS_ROUTE,
-        EntrypointKind.NESTJS_CONTROLLER,
-        EntrypointKind.SPRING_CONTROLLER,
-        EntrypointKind.RAILS_CONTROLLER,
-        EntrypointKind.PHOENIX_CONTROLLER,
-        EntrypointKind.GO_HANDLER,
-        EntrypointKind.LARAVEL_CONTROLLER,
-        EntrypointKind.RUST_HANDLER,
-        EntrypointKind.ASPNET_CONTROLLER,
-        EntrypointKind.SINATRA_ROUTE,
-        EntrypointKind.KTOR_ROUTE,
-        EntrypointKind.VAPOR_ROUTE,
-        EntrypointKind.PLUG_ROUTE,
-        EntrypointKind.HAPI_ROUTE,
-        EntrypointKind.FASTIFY_ROUTE,
-        EntrypointKind.KOA_ROUTE,
-        EntrypointKind.GRAPE_API,
-        EntrypointKind.TORNADO_HANDLER,
-        EntrypointKind.AIOHTTP_VIEW,
-        EntrypointKind.SLIM_ROUTE,
-        EntrypointKind.MICRONAUT_CONTROLLER,
-        EntrypointKind.GRAPHQL_SERVER,
-        EntrypointKind.BACKGROUND_TASK,
-        EntrypointKind.WEBSOCKET_HANDLER,
-        EntrypointKind.EVENT_HANDLER,
-        EntrypointKind.SCHEDULED_TASK,
-        EntrypointKind.ELECTRON_MAIN,
-        EntrypointKind.ANDROID_ACTIVITY,
-        EntrypointKind.ANDROID_APPLICATION,
-    })
+    # Only entries whose role says the language HOSTS AN APPLICATION
+    # (:data:`APPLICATION_KINDS`) trigger demotion. Tests, library exports,
+    # framework-reflected classes and shape fallbacks do not count (a library
+    # with tests but no routes keeps its exports at full confidence).
     # Per-language demotion: only demote library_export entries when their
     # own language has semantic entrypoints, so a few Python helper scripts
     # (with main()) do not suppress a Lean library's exports. Lean exports
@@ -1946,20 +2179,24 @@ def detect_entrypoint_candidates(
     # axis doing the work rather than a second hand-curated basename set.
     langs_with_semantic: set[str] = set()
     for ep in unique_entrypoints:
-        if ep.kind in _SEMANTIC_KINDS:
+        if ep.kind in APPLICATION_KINDS:
             sym = symbol_lookup.get(ep.symbol_id)
             # host_language: a route entrypoint sits ON its marker for go and
             # rails, and a marker is a Class-B stand-in with language None
             # (WI-mupal); it still says the repo serves routes in that language.
             if sym and sym.host_language:
-                # Skip entrypoints from example/utility files — these are
-                # demonstration code, not real application entrypoints that
-                # should trigger library_export demotion. Otherwise example
-                # HTTP routes in a library's examples/ would demote its core
-                # library exports.
-                if sym.path and is_utility_file(sym.path):
+                # Only PRODUCTION code says the language hosts an
+                # application: an entry in a test, example / utility or
+                # vendored file (any the ranking penalizes,
+                # ``path_rank_penalties``) does not. Otherwise example
+                # routes in a library's examples/, the mains of its test
+                # tree or a vendored main would demote its core exports.
+                # No count threshold: an application with one production
+                # main beside hundreds of exports is an application.
+                if path_rank_penalties(sym):
                     continue
                 langs_with_semantic.add(sym.host_language)
+    declares_api = _ExportsMapPackages(repo_root)
     for ep in unique_entrypoints:
         if ep.kind == EntrypointKind.LIBRARY_EXPORT:
             sym = symbol_lookup.get(ep.symbol_id)
@@ -1970,7 +2207,14 @@ def detect_entrypoint_candidates(
             # a vendored one. Named for both so the predicate says what it
             # holds (WI-daruz).
             is_vendored_or_derived = sym is not None and sym.supply_chain_tier >= 3
-            if is_vendored_or_derived or (lang and lang in langs_with_semantic):
+            # A JS/TS package whose package.json declares ``exports`` has said
+            # what its API is, so its exports stay listed beside its server
+            # (vite: the dev server and the exported API are one package).
+            # Production entries elsewhere still demote every other export.
+            if is_vendored_or_derived or (
+                lang and lang in langs_with_semantic
+                and not (sym is not None and declares_api(sym))
+            ):
                 ep.rank_score *= 0.1  # 90% ranking reduction, same as test penalty
                 # A vendored or derived export is not the repo's own API in any
                 # repo, so the demotion must stick — suppress the boost
@@ -1984,58 +2228,16 @@ def detect_entrypoint_candidates(
                 ):
                     boost_suppressed_ids.add(ep.symbol_id)
 
-    # Language dominance: prefer entrypoints from the dominant language.
-    # In a repo that's 95% C and 5% Python, a C main() should rank above
-    # a Python script even when the script has higher connectivity.
-    # Weight = symbol_count / max_language_count, so the dominant language
-    # always gets 1.0 and minority languages get proportionally less.
-    lang_symbol_counts: dict[str, int] = defaultdict(int)
-    for node in nodes:
-        if node.language:
-            lang_symbol_counts[node.language] += 1
-    max_lang_count = max(lang_symbol_counts.values()) if lang_symbol_counts else 1
-
-    def _language_weight(symbol_id: str) -> float:
-        """Language dominance weight: 1.0 for dominant, less for minority."""
-        sym = symbol_lookup.get(symbol_id)
-        if not sym or not sym.host_language:
-            return 0.0
-        return lang_symbol_counts.get(sym.host_language, 0) / max_lang_count
-
-    # Boost rank_score (not confidence) based on connectivity (outgoing edges).
-    # Uses one-hop transitive reach: an entrypoint's effective out-degree
-    # includes the out-degree of its immediate callees (at 50% weight).
-    # This handles the "thin wrapper" pattern: main() → tryMain() (many edges)
-    # gets credit for tryMain's connectivity, outranking utility mains that
-    # call many small functions directly.
+    # Boost rank_score (not confidence) based on connectivity: the
+    # effective out-degree above (one-hop transitive reach).
     #
     # The boost is scaled by language dominance: entrypoints from the
     # dominant language get the full boost, while minority languages get
     # a reduced boost (minimum 50%). This prevents a Python script with
     # many outgoing edges from outranking a C main() in a 95% C codebase.
-    outgoing_counts: dict[str, int] = defaultdict(int)
-    incoming_counts: dict[str, int] = defaultdict(int)
-    direct_callees: dict[str, list[str]] = defaultdict(list)
-    for edge in edges:
-        outgoing_counts[edge.src] += 1
-        incoming_counts[edge.dst] += 1
-        direct_callees[edge.src].append(edge.dst)
-
-    def _effective_out_degree(symbol_id: str) -> float:
-        """Compute effective out-degree with one-hop transitive credit."""
-        direct = outgoing_counts.get(symbol_id, 0)
-        # Add callees' out-degree at 50% weight (one hop only, no recursion)
-        transitive = sum(
-            outgoing_counts.get(callee, 0) for callee in direct_callees[symbol_id]
-        )
-        return direct + 0.5 * transitive
-
+    # (The connectivity fallback's picks are not here yet: they are chosen
+    # by out-degree and added after this loop, so they are never boosted.)
     for ep in unique_entrypoints:
-        # Skip connectivity boost for CONNECTIVITY_BASED entrypoints:
-        # their selection already incorporates out-degree ranking, so
-        # boosting again would double-count connectivity.
-        if ep.kind == EntrypointKind.CONNECTIVITY_BASED:
-            continue
         # Skip connectivity boost for TEST_FUNCTION entrypoints and any
         # entrypoint in a test file.  Without this, a test function with
         # 0.80 * 0.1 (test penalty) = 0.08 gets boosted to 0.33 by
@@ -2082,37 +2284,55 @@ def detect_entrypoint_candidates(
             connectivity_boost = raw_boost * lang_scale
             ep.rank_score = min(1.0, ep.rank_score + connectivity_boost)
 
-    # Sort by rank_score (highest first) for better --entry auto behavior.
-    # ADR-0039 ruling 3: rank_score is the base confidence plus the
-    # penalties/demotions/boosts. The score clamps at 1.0, so connected
-    # entries tie there, and the order among EQUAL scores is the tie-break
-    # (outside the frozen formula):
-    # 1. Detection confidence: a manifest-declared script (0.99) before a
-    #    framework route (0.95 / 0.90) before a convention main (0.80).
-    # 2. Language dominance: in a C-heavy repo, C main() ranks above a
-    #    Python script even if the script has higher connectivity.
-    # 3. Effective out-degree: the higher transitive reach first.
-    # 4. A total order on the symbol (path, start line, name, symbol id), so
-    #    the order depends neither on detection order nor on the hash seed.
-    # Two stable sorts: the total order ascending first, then the ranking
-    # keys descending, which keeps the first order among their ties.
-    def _symbol_order(ep: Entrypoint) -> tuple[str, int, str, str]:
-        sym = symbol_lookup.get(ep.symbol_id)
-        if sym is None:  # pragma: no cover - defensive: entrypoints are built from nodes
-            return ("", 0, "", ep.symbol_id)
-        line = sym.span.start_line if sym.span is not None else 0
-        return (sym.path or "", line, sym.name, ep.symbol_id)
+    # Connectivity-based fallback: when no detected entry would stay above
+    # the rank floor, select the most-connected callable symbols as
+    # pseudo-entrypoints, so that --entry auto has something to start from
+    # in a repo no YAML pattern speaks for. Asked of the final scores, not of whether anything was
+    # detected: a library whose only detected entries are its tests has
+    # candidates (0.80 x 0.1 = 0.08 each) and, after the floor, no entry.
+    # The picks take the path penalties like any entry and no connectivity
+    # boost (out-degree is how they were chosen).
+    if not any(ep.rank_score >= MIN_ENTRYPOINT_CONFIDENCE for ep in unique_entrypoints):
+        fallback = _connectivity_fallback(nodes, edges)
+        for ep in fallback:
+            for factor in path_rank_penalties(symbol_lookup[ep.symbol_id]):
+                ep.rank_score *= factor
+        unique_entrypoints.extend(fallback)
 
-    unique_entrypoints.sort(key=_symbol_order)
-    unique_entrypoints.sort(
-        key=lambda ep: (
-            ep.rank_score,
-            _detection_confidence(ep),
-            _language_weight(ep.symbol_id),
-            _effective_out_degree(ep.symbol_id),
-        ),
-        reverse=True,
-    )
+    # Route-label deduplication: multiple symbols (route symbol, handler
+    # method, different registration sites) can produce HTTP_ROUTE entrypoints
+    # with the same (method, path). Group by label and keep, per unique
+    # label, the entry the entry order puts first. It runs after the
+    # ranking adjustments: a route's own score does not depend on the other
+    # entries, and the library-export demotion above counts every detected
+    # route, so which duplicate is kept changes no other entry's score.
+    route_label_groups: dict[str, list[Entrypoint]] = defaultdict(list)
+    non_route_eps: list[Entrypoint] = []
+    for ep in unique_entrypoints:
+        if ep.kind == EntrypointKind.HTTP_ROUTE and ep.label.startswith("HTTP "):
+            route_label_groups[ep.label].append(ep)
+        elif ep.kind == EntrypointKind.WEBSOCKET_HANDLER and ep.label.startswith("WS "):
+            # Path-bearing WS routes ("WS /ws") dedup like HTTP routes so the
+            # handler concept and the minted route symbol collapse to one;
+            # pathless WS handlers ("<Framework> WebSocket handler") fall
+            # through and stay distinct (WI-kuvig/WI-lomoz).
+            route_label_groups[ep.label].append(ep)
+        else:
+            non_route_eps.append(ep)
+    for _label, eps in route_label_groups.items():
+        # ADR-0039 ruling 3: dedup keeps the most PROMINENT entrypoint per
+        # route label, a ranking decision, so it is the entry order's first,
+        # read on the final rank_score. Ordered by rank_score alone,
+        # duplicates of equal score would keep whichever was detected first;
+        # read before the penalties, a test-file duplicate could be kept and
+        # then fall under the floor, taking the route out of the list.
+        _rank_order(eps)
+        non_route_eps.append(eps[0])
+    unique_entrypoints = non_route_eps
+
+    # Sort best first for better --entry auto behavior: rank_score, then the
+    # tie-break among equal scores (``_rank_order``).
+    _rank_order(unique_entrypoints)
 
     return unique_entrypoints
 
@@ -2137,6 +2357,23 @@ def _detection_confidence(ep: Entrypoint) -> float:
     return float(conf)
 
 
+def apply_rank_floor(candidates: List[Entrypoint]) -> List[Entrypoint]:
+    """``candidates`` without those under the ``MIN_ENTRYPOINT_CONFIDENCE`` floor.
+
+    A rank floor (ADR-0039 ruling 3: keyed on rank_score, not confidence).
+    After all adjustments (test penalty, vendor penalty, library demotion),
+    an entry this low is ranked as not really an entry -- e.g. a
+    library_export demoted from 0.75 to 0.075 when semantic entries exist,
+    or a test-code handler at x0.1. Order is kept. A reachability consumer
+    (dead-code-maybe's seeds) reads this list, not the capped overview: the
+    cap is for display, and an entry past it is no less an entry (WI-mitoj).
+    """
+    return [
+        ep for ep in candidates
+        if ep.rank_score >= MIN_ENTRYPOINT_CONFIDENCE
+    ]
+
+
 def apply_rank_floor_and_cap(
     candidates: List[Entrypoint],
     nodes: Sequence[Symbol],
@@ -2144,29 +2381,23 @@ def apply_rank_floor_and_cap(
     """The ranked overview: ``candidates`` floored, then capped.
 
     Takes :func:`detect_entrypoint_candidates`'s list (sorted best first) and
-    the nodes of the same graph: their number sizes the cap, and their paths
+    the nodes of the same graph: their number (stand-ins excluded,
+    :func:`entrypoint_cap_basis`) sizes the cap, and their paths
     are the source files the cap deals tied slots across
     (:func:`_diversity_cap`). Builds new lists and mutates nothing, so the
     caller can derive ``request_ingress`` from the same candidates afterwards.
     """
-    # Filter out entries below the minimum RANKING threshold (ADR-0039 ruling 3:
-    # keyed on rank_score, not confidence). After all adjustments (test
-    # penalty, vendor penalty, library demotion), entries with very low
-    # prominence are noise — e.g. library_export demoted from 0.75 to 0.075 when
-    # semantic entries exist. MIN_ENTRYPOINT_CONFIDENCE is a rank floor.
-    kept = [
-        ep for ep in candidates
-        if ep.rank_score >= MIN_ENTRYPOINT_CONFIDENCE
-    ]
+    kept = apply_rank_floor(candidates)
 
     # Cap the number of returned entrypoints.
     # The cap scales with repo size: small repos get 50, large repos up to 500.
     # This ensures large codebases with hundreds of controllers don't lose
-    # most of their entrypoints to a fixed cap.
-    cap = compute_entrypoint_cap(len(nodes))
+    # most of their entrypoints to a fixed cap. The size is the code's, not
+    # the stand-ins' (entrypoint_cap_basis, WI-mitoj).
+    cap = compute_entrypoint_cap(entrypoint_cap_basis(nodes))
     if len(kept) > cap:
         kept_ids = {ep.symbol_id for ep in kept}
-        files = {
+        files: dict[str, str] = {
             node.id: node.path for node in nodes
             if node.id in kept_ids and node.path
         }
@@ -2178,6 +2409,7 @@ def apply_rank_floor_and_cap(
 def detect_entrypoints(
     nodes: List[Symbol],
     edges: List[Edge],
+    repo_root: Optional[Path] = None,
 ) -> List[Entrypoint]:
     """Detect entrypoints: the ranked candidates, floored and capped.
 
@@ -2188,7 +2420,7 @@ def detect_entrypoints(
     ``request_ingress`` (:func:`request_ingress_entries`).
     """
     return apply_rank_floor_and_cap(
-        detect_entrypoint_candidates(nodes, edges), nodes,
+        detect_entrypoint_candidates(nodes, edges, repo_root=repo_root), nodes,
     )
 
 
@@ -2233,7 +2465,7 @@ def _diversity_cap(
 
     The cap cuts in three places: a kind's quota, the cap itself on the
     entries within quota, and the fill from the deferred ones. Each cut is
-    :func:`_take_dealing_ties`: entries of a higher score than the cut are
+    :func:`take_dealing_ties`: entries of a higher score than the cut are
     kept as they are, and when the cut falls inside a group of EQUAL
     rank_score, that group's slots are dealt round-robin across source files.
     At a quota cut the group is the kind's own tied entries, so a quota is
@@ -2264,45 +2496,52 @@ def _diversity_cap(
     within_quota: set[int] = set()
     for indexes in by_kind.values():
         kind_eps = [entrypoints[i] for i in indexes]
-        chosen = _take_dealing_ties(kind_eps, max_per_kind, file_of)
+        chosen = take_dealing_ties(kind_eps, max_per_kind, file_of)
         within_quota.update(indexes[j] for j in chosen)
 
     eligible = [ep for i, ep in enumerate(entrypoints) if i in within_quota]
     if len(eligible) >= cap:
-        return [eligible[j] for j in _take_dealing_ties(eligible, cap, file_of)]
+        return [eligible[j] for j in take_dealing_ties(eligible, cap, file_of)]
 
     # Fill remaining slots from overflow (kinds that exceeded their quota)
     overflow = [ep for i, ep in enumerate(entrypoints) if i not in within_quota]
     dealt: Counter[tuple[Optional[float], str]] = Counter(
         (ep.rank_score, file_of(ep)) for ep in eligible
     )
-    fill = _take_dealing_ties(overflow, cap - len(eligible), file_of, dealt)
+    fill = take_dealing_ties(overflow, cap - len(eligible), file_of, dealt)
     return eligible + [overflow[j] for j in fill]
 
 
-def _take_dealing_ties(
+def take_dealing_ties(
     entrypoints: Sequence[Entrypoint],
     n: int,
     file_of: Callable[[Entrypoint], str],
     dealt: Optional[Counter[tuple[Optional[float], str]]] = None,
+    score_of: Optional[Callable[[Entrypoint], Optional[float]]] = None,
 ) -> list[int]:
     """Indexes of the ``n`` entries a cut keeps from a best-first list.
 
-    Every entry of a higher ``rank_score`` than the ``n``-th is kept. The
-    entries of the ``n``-th entry's score compete for the slots left (all of
-    them fit unless the cut falls inside that group, so without a tie across
-    the cut this is the first ``n``): they are dealt one per source file in turn,
+    Every entry of a higher score than the ``n``-th is kept. The entries of
+    the ``n``-th entry's score compete for the slots left (all of them fit
+    unless the cut falls inside that group, so without a tie across the cut
+    this is the first ``n``): they are dealt one per source file in turn,
     files in the order of their best entry, then a second per file, and so
     on. ``dealt`` counts the slots each (score, file) already holds from an
     earlier cut; a file's k-th entry here is its ``dealt + k``-th slot.
     Returned in list order.
+
+    The score is ``rank_score`` unless ``score_of`` reads another one: the
+    sketch's Entry Points groups order by the rank a line takes (a route
+    marker takes the better of its own and its handler's) and cut by it
+    (``sketch._format_entrypoints``).
     """
     if n >= len(entrypoints):
         return list(range(len(entrypoints)))
     if n <= 0:
         return []
-    cut_score = entrypoints[n - 1].rank_score
-    group = [i for i, ep in enumerate(entrypoints) if ep.rank_score == cut_score]
+    score = score_of or (lambda ep: ep.rank_score)
+    cut_score = score(entrypoints[n - 1])
+    group = [i for i, ep in enumerate(entrypoints) if score(ep) == cut_score]
     above = list(range(group[0]))
     file_rank: dict[str, int] = {}
     seen: Counter[str] = Counter()

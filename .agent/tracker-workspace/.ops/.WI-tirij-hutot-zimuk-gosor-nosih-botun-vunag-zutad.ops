@@ -1,0 +1,21 @@
+- op: create  # 3cbc
+  at: '2026-12-06T00:28:36Z'  # 3cbc
+  by: agent  # 3cbc
+  actor: jgstern_agent  # 3cbc
+  clock: 1  # 3cbc
+  nonce: 3cbc  # 3cbc
+  data:  # 3cbc
+    kind: work_item  # 3cbc
+    title: "dead-code-maybe: a function held as a value (a callback, a handler table entry, a command binding, a registration through a macro) is a dead candidate, seen on whisper.cpp ruby bindings, git-gui, nest packages, Alamofire docs, flask-restful (27 of 119 live candidates judged)"  # 3cbc
+    status: todo_hard  # 3cbc
+    priority: 3  # 3cbc
+    parent:  # 3cbc
+    tags:  # 3cbc
+    - dead_code  # 3cbc
+    - jatob_followup  # 3cbc
+    isbefore: []  # 3cbc
+    duplicate_of: []  # 3cbc
+    not_duplicate_of: []  # 3cbc
+    pr_ref:  # 3cbc
+    description: "REPRO: listed as candidates: whisper.cpp bindings/ruby `ruby_whisper_params_get_*` / `_set_*` (registered by `rb_define_method` inside the `DEFINE_PARAM` macro, ext/ruby_whisper_params.c:22-26; see WI-judov) and `ruby_whisper_free` (called by the `dfree` hook of a TypedData type); git-gui `on_choosefont`, `start_push_anywhere_action`, `show_unmerged_diff` (Tk `-command`, key bindings, a continuation passed in a list and run by `eval`); nest/packages anonymous arrow callbacks passed to `.filter`, `.some`, `.map` (`_cb_filter`, `hasResponseOrNextDecorator`, `decodedMembers`) and an arrow function returned from a method (`handlerForNoVersioning`); alertmanager Elm values used in a list (`statusTab`, `silencesTab`); flask-restful `Api._deferred_blueprint_init` (a bound method passed to `app.record`) and a method installed with `MethodType`; modsecurity `Lua::applyTransformations`'s caller in a Lua function table; mastodon/streaming's lint-staged config function; vendored typeahead and dash.js closures; swift-nio `self.registrationFor` passed as an argument; http4s `.foreach(writeChunk)`.\nMECHANISM: the dead-code walk has a hop for a callable that reached code holds as a value (`value_reference_hops`: a `references` edge onto a callable), so in each case the analyzer emitted no such `references` edge: a name inside a macro argument (C), a Tk option string (Tcl), an anonymous function passed inline (TypeScript: the candidate is the callback itself), a bound method (Python `self.m`, Swift `self.m`, Scala eta-expansion), a value in an Elm list.\nEXTENT: 27 of 119, on 11 of 26 trees; weighted 22%. Related: WI-pofus (click callbacks, module-level shell functions), WI-judov, WI-ravav (Go emits `calls` for a function value).\nCLOSE WHEN: each language's cases are diagnosed, each has its own item or a stated limit (an anonymous inline callback of a reached function should not be a candidate at all), and none of the 27 is listed without one.\n\nSOURCE: the WI-jatob validation of 2026-12-05 (~/hg_wt_scratch/jatob_val/: 208 functions on 26 trees judged blind from source; judge/judgments_NN.jsonl holds the evidence per id, keyhold/key.json the tree and node of each id, causes.py the assignment of each live headline candidate to a cause, made by one reader from the judges' evidence, not blind and not double-read). Shares are of the 119 judged live headline candidates, weighted to the population of the 26 trees. Not queued."  # 3cbc
+    fields: {}  # 3cbc

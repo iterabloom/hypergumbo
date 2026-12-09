@@ -48,9 +48,18 @@ Call resolution
   node (``make_file_id``).
 - The callee is looked up by its full text (``Module.fn``), then by its
   short name (the last ``.`` / ``:`` segment), each time in THIS file's
-  symbols before the run-wide table (confidence 1.0 either way): a
-  ``local function`` is file-scoped, so another file's same-named one must
-  not win while this file has its own.
+  symbols before the run (confidence 1.0 either way): a ``local function``
+  is file-scoped, so another file's same-named one must not win while this
+  file has its own. The run is read through the shared lookup
+  (``NameResolver.lookup``, ADR-0064): one declaration of the key binds it;
+  several are a refused tie, which ends the search (the short name is not
+  tried after a tied ``Mod.fn``) and leaves the call unresolved. The
+  analyzer reads no ``require``, so a name two other files declare stays
+  unresolved. Such a stub says what it was refused among: the tied
+  declarations' ids under ``meta["candidates"]`` (``candidates.listed``:
+  sorted, at most eight, the cut under ``candidates_cut``), the fact the
+  analyzers that emit through ``make_unresolved_edge`` state (ADR-0064
+  ruling 5). A name nothing declares carries no list.
 - An unmatched call is still emitted, to
   ``luau:unresolved:0-0:<name>:unresolved`` with confidence 0.6; the ``:`` of
   a method call ``obj:fn`` is written ``obj.fn`` there, since the name slot
@@ -63,6 +72,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Optional
 
+from hypergumbo_core import candidates, resolved_by
 from hypergumbo_core.ir import Edge, Span, Symbol, make_pass_id
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
@@ -74,7 +84,9 @@ from hypergumbo_core.analyze.base import (
     iter_tree,
     make_file_id,
     make_symbol_id,
+    refused_tie,
     symbols_at,
+    tie_candidates,
 )
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.overload_arity import nested_qualified_name
@@ -240,8 +252,7 @@ def _extract_function(
             cyclomatic_complexity=compute_cyclomatic_complexity(node, "luau"),
             line_span=node.end_point[0] - node.start_point[0] + 1,
         )
-        analysis.symbols.append(sym)
-        analysis.node_for_symbol[sym.id] = node
+        analysis.add_symbol(sym, node)
         analysis.symbol_by_name[sym.name] = sym
 
 
@@ -284,8 +295,7 @@ def _extract_type(
             origin=PASS_ID,
             meta=meta if meta else {},
         )
-        analysis.symbols.append(sym)
-        analysis.node_for_symbol[sym.id] = node
+        analysis.add_symbol(sym, node)
         analysis.symbol_by_name[sym.name] = sym
 
 
@@ -326,8 +336,7 @@ def _extract_variable(
                                     origin=PASS_ID,
                                     meta={"local": True},
                                 )
-                                analysis.symbols.append(sym)
-                                analysis.node_for_symbol[sym.id] = node
+                                analysis.add_symbol(sym, node)
                                 analysis.symbol_by_name[sym.name] = sym
 
 
@@ -375,28 +384,43 @@ def _call_name(node: "tree_sitter.Node") -> Optional[str]:
 def _resolve_callee(
     call_name: str,
     local_symbols: dict[str, Symbol],
-    global_symbols: dict[str, Symbol],
-) -> Optional[Symbol]:
+    resolver: "NameResolver",
+    rel_path: str,
+) -> tuple[Optional[Symbol], Optional[str], list[str]]:
     """The symbol a call names, THIS file's first (WI-jusah).
 
     The full text (``Mod.fn``) is tried before the short name (``fn``), and at
-    each step this file's definition before the run-wide registry, which keeps
-    one symbol per name (the last file registered). A ``local function`` is
+    each step this file's definition before the run. A ``local function`` is
     file-scoped, so a same-named one elsewhere in the run is never the right
     answer while this file has its own; and a same-file short name must not
-    pre-empt another file's exact ``Mod.fn``.
+    pre-empt another file's exact ``Mod.fn``. The run is read through the
+    shared lookup, which binds a key only one declaration holds: a key
+    several hold is a refused tie (ADR-0064), and the search stops there
+    rather than guess by a shorter key.
+
+    Returned as ``(symbol, resolved_by, tied)``. A bind comes with what
+    scoped the choice: ``Mod.fn`` as written names its owner (``qualified``);
+    a short name is this file's (``same_file``) or what the shared lookup
+    reports (``name`` for the one declaration in the run). A refused tie
+    comes as no symbol and the ids it was among (``tie_candidates``); a name
+    nothing declares, as no symbol and no ids.
     """
     for key in dict.fromkeys((call_name, _last_segment(call_name))):
-        for table in (local_symbols, global_symbols):
-            sym = table.get(key)
-            if sym is not None:
-                return sym
-    return None
+        qualified = key == call_name and key != _last_segment(call_name)
+        sym = local_symbols.get(key)
+        if sym is not None:
+            return sym, resolved_by.QUALIFIED if qualified else resolved_by.SAME_FILE, []
+        lookup = resolver.lookup(key, allow_suffix=False, caller_path=rel_path)
+        if lookup.symbol is not None:
+            return lookup.symbol, resolved_by.QUALIFIED if qualified else lookup.resolved_by, []
+        if refused_tie(lookup):
+            return None, None, tie_candidates(lookup)
+    return None, None, []
 
 
 def _extract_call_edges(
     root: "tree_sitter.Node", rel_path: str, decl_index: SymbolsAt,
-    local_symbols: dict[str, Symbol], global_symbols: dict[str, Symbol],
+    local_symbols: dict[str, Symbol], resolver: "NameResolver",
     run_id: str,
 ) -> list[Edge]:
     """One ``calls`` edge per non-builtin ``function_call`` in the tree.
@@ -424,7 +448,8 @@ def _extract_call_edges(
         caller = enclosing_declared_symbol(node, decl_index, _CALLER_NODE_TYPES)
         src_id = caller.id if caller is not None else make_file_id("luau", rel_path)
 
-        callee = _resolve_callee(call_name, local_symbols, global_symbols)
+        callee, _by, tied = _resolve_callee(call_name, local_symbols, resolver, rel_path)
+        meta: Optional[dict[str, object]] = None
         if callee is not None:
             confidence = 1.0
             dst = callee.id
@@ -438,6 +463,12 @@ def _extract_call_edges(
             # carries language='luau'. A method call's ``a:b`` would put a
             # colon in the name slot, which make_symbol_id folds to ``a.b``.
             dst = make_symbol_id("luau", "unresolved", 0, 0, call_name, "unresolved")
+            # A refused tie says what it was among (ADR-0064 ruling 5).
+            listed, cut = candidates.listed(tied)
+            if listed:
+                meta = {"candidates": listed}
+                if cut:
+                    meta["candidates_cut"] = cut
 
         edges.append(Edge.create(
             src=src_id,
@@ -449,6 +480,8 @@ def _extract_call_edges(
             evidence_type="tree_sitter",
             confidence=confidence,
             evidence_lang="luau",
+            resolved_by=_by,
+            meta=meta,
         ))
     return edges
 
@@ -487,9 +520,9 @@ class LuauAnalyzer(TreeSitterAnalyzer):
     ) -> None:
         """Register symbol by qualified name only.
 
-        Last registration wins on a name clash. Pass 2 never consults the
-        ``NameResolver``: a short-name lookup (``fn`` for ``Mod:fn``) is
-        its own second probe of this table, after this file's symbols
+        The base class's registry keeps every holder of a name, so a clash
+        is a tie the shared lookup sees. A short-name lookup (``fn`` for
+        ``Mod:fn``) is its own second probe, after this file's symbols
         (``_resolve_callee``).
         """
         global_symbols[symbol.name] = symbol
@@ -509,7 +542,7 @@ class LuauAnalyzer(TreeSitterAnalyzer):
         return _extract_call_edges(
             tree.root_node, rel_path,
             symbols_at(self.file_symbols(local_symbols)),
-            local_symbols, global_symbols, run.execution_id,
+            local_symbols, resolver, run.execution_id,
         )
 
 

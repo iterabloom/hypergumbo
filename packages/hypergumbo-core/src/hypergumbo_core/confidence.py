@@ -74,20 +74,45 @@ from __future__ import annotations
 from collections import defaultdict
 from typing import Any, Iterable
 
-from hypergumbo_core.evidence_types import find_evidence_type
+from hypergumbo_core import resolved_by as marks
+from hypergumbo_core.evidence_types import BARE_CALL_PATHWAYS, find_evidence_type
 from hypergumbo_core.ir import (
     CONFIDENCE_SOURCE_EMITTER_CONSTANT,
     CONFIDENCE_SOURCE_EVIDENCE_DERIVED,
 )
 
+#: The resolved base of a bare call pathway, by what scoped the choice of its
+#: target (owner's ruling, 2026-11-29). The enclosing type and an established
+#: receiver type say which declaration is meant; a name looked up among the
+#: whole repository's declarations says only that one of that name exists. A
+#: mark that is not here keeps the pathway's own base.
+MARK_BASE: dict[str, float] = {
+    marks.OWN_TYPE: 0.95,
+    marks.RECEIVER_TYPE: 0.90,
+    marks.NAME: 0.70,
+}
 
-def derive_confidence(evidence_type: str, *, is_resolved: bool = True) -> float | None:
+
+def _resolved_base(spec: Any, resolved_by: str | None) -> float | None:
+    """The base of a resolved edge on ``spec``'s pathway: the mark's on a bare
+    call pathway that has one, else the pathway's."""
+    if spec.name in BARE_CALL_PATHWAYS and resolved_by in MARK_BASE:
+        return MARK_BASE[resolved_by]
+    base: float | None = spec.base_confidence
+    return base
+
+
+def derive_confidence(
+    evidence_type: str, *, is_resolved: bool = True, resolved_by: str | None = None,
+) -> float | None:
     """Return the ADR-0039 detection-reliability for an inference pathway.
 
     For pathways whose reliability is conditioned on resolution (the
     multimodal call types), an unresolved edge (``is_resolved=False``) gets
     the lower ``base_confidence_unresolved``; resolved edges and
-    non-conditioned pathways get ``base_confidence``.
+    non-conditioned pathways get ``base_confidence``. A resolved edge on a
+    bare call pathway (``BARE_CALL_PATHWAYS``) takes its base from
+    ``resolved_by``, the resolution mark (``MARK_BASE``).
 
     ``None`` when ``evidence_type`` is not in the registry, or is registered
     without a seeded ``base_confidence`` (the caller then keeps its literal).
@@ -96,8 +121,9 @@ def derive_confidence(evidence_type: str, *, is_resolved: bool = True) -> float 
     if spec is None:
         return None
     if not is_resolved and spec.base_confidence_unresolved is not None:
-        return spec.base_confidence_unresolved
-    return spec.base_confidence
+        unresolved: float = spec.base_confidence_unresolved
+        return unresolved
+    return _resolved_base(spec, resolved_by)
 
 
 # Analyzer/linker confidence floor (spec §12). 1.0 is a reserved ceiling — no
@@ -110,25 +136,37 @@ _BAND_FLOOR: float = 0.30
 LINKER_CONFIDENCE_RANGE: tuple[float, float] = (0.40, 0.95)
 
 
-def _band(spec: Any) -> tuple[float, float]:
-    """Return the ``(low, high)`` band of a seeded pathway spec.
+def pathway_band(
+    evidence_type: str, *, resolved_by: str | None = None,
+) -> tuple[float, float] | None:
+    """Return the ``(low, high)`` band of a seeded pathway, ``None`` when the
+    pathway is unregistered or not seeded.
 
     ``low`` is ``base_confidence_unresolved`` on the is_resolved-conditioned
-    pathways, else the analyzer floor; ``high`` is ``base_confidence``.
+    pathways, else the analyzer floor; ``high`` is the resolved base: the
+    mark's on a bare call pathway (``MARK_BASE``), else ``base_confidence``.
     """
-    low = (
+    spec = find_evidence_type(evidence_type)
+    if spec is None or spec.base_confidence is None:
+        return None
+    low: float = (
         spec.base_confidence_unresolved
         if spec.base_confidence_unresolved is not None
         else _BAND_FLOOR
     )
-    return low, spec.base_confidence
+    high = _resolved_base(spec, resolved_by)
+    assert high is not None  # the pathway is seeded
+    return low, high
 
 
-def derive_resolved_confidence(evidence_type: str, resolution_score: float) -> float:
+def derive_resolved_confidence(
+    evidence_type: str, resolution_score: float, *, resolved_by: str | None = None,
+) -> float:
     """ADR-0039 ruling 6: interpolate a resolver's match quality within the band.
 
     Returns ``low + (base - low) * resolution_score`` for the pathway's band
-    (see :func:`_band`). ``resolution_score`` is a match quality in [0, 1] —
+    (see :func:`pathway_band`; ``resolved_by`` chooses the base on a bare call
+    pathway). ``resolution_score`` is a match quality in [0, 1] —
     a ``LookupResult.confidence``, or a producer's product of such factors.
 
     Raises ``ValueError`` when the score is outside [0, 1] or the pathway has
@@ -138,14 +176,14 @@ def derive_resolved_confidence(evidence_type: str, resolution_score: float) -> f
         raise ValueError(
             f"resolution_score={resolution_score!r} is outside [0, 1]"
         )
-    spec = find_evidence_type(evidence_type)
-    if spec is None or spec.base_confidence is None:
+    band = pathway_band(evidence_type, resolved_by=resolved_by)
+    if band is None:
         raise ValueError(
             f"evidence_type={evidence_type!r} has no seeded base_confidence, "
             "so a resolution_score has no band to interpolate in (ADR-0039 "
             "ruling 6); pass confidence= or use a seeded pathway"
         )
-    low, high = _band(spec)
+    low, high = band
     # The endpoints are returned exactly: an exact match must equal the base a
     # producer passing nothing derives (0.40 + 0.45 * 1.0 is 0.8500000000000001).
     if resolution_score == 1.0:
@@ -157,6 +195,7 @@ def derive_resolved_confidence(evidence_type: str, resolution_score: float) -> f
 
 def confidence_within_band(
     evidence_type: str, confidence: float, *, linker: bool = False,
+    resolved_by: str | None = None,
 ) -> bool:
     """Return True if ``confidence`` is within the valid band for a pathway.
 
@@ -167,7 +206,8 @@ def confidence_within_band(
     For a *seeded* inference pathway the band is ``[low, base_confidence]``
     where ``low`` is ``base_confidence_unresolved`` when the pathway is
     is_resolved-conditioned (the multimodal call types), else the analyzer
-    floor :data:`_BAND_FLOOR`. A confidence outside this band is a per-emitter
+    floor :data:`_BAND_FLOOR`, and ``base_confidence`` is the mark's base
+    when ``resolved_by`` has one on a bare call pathway. A confidence outside this band is a per-emitter
     value that no longer tracks its inference pathway — a derivation regression
     or an over-claim (e.g. the reserved-ceiling 1.0). Unregistered or
     not-yet-seeded pathways have no band and are reported in-band (the caller's
@@ -176,10 +216,10 @@ def confidence_within_band(
     if linker:
         low, high = LINKER_CONFIDENCE_RANGE
         return low - 1e-9 <= confidence <= high + 1e-9
-    spec = find_evidence_type(evidence_type)
-    if spec is None or spec.base_confidence is None:
+    band = pathway_band(evidence_type, resolved_by=resolved_by)
+    if band is None:
         return True
-    low, high = _band(spec)
+    low, high = band
     return low - 1e-9 <= confidence <= high + 1e-9
 
 
@@ -189,11 +229,14 @@ def _is_derivable(edge: Any) -> bool:
     That is its pathway's derived base, or — for a resolver-graded edge
     (ADR-0039 ruling 6) — any value inside the seeded band.
     """
-    base = derive_confidence(edge.evidence_type, is_resolved=edge.is_resolved)
+    mark = getattr(edge, "resolved_by", None)
+    base = derive_confidence(
+        edge.evidence_type, is_resolved=edge.is_resolved, resolved_by=mark,
+    )
     if base is None:
         return False
     return base == edge.confidence or confidence_within_band(
-        edge.evidence_type, edge.confidence,
+        edge.evidence_type, edge.confidence, resolved_by=mark,
     )
 
 

@@ -1,0 +1,23 @@
+- op: create  # f9d5
+  at: '2026-12-05T02:11:18Z'  # f9d5
+  by: agent  # f9d5
+  actor: jgstern_agent  # f9d5
+  clock: 1  # f9d5
+  nonce: f9d5  # f9d5
+  data:  # f9d5
+    kind: work_item  # f9d5
+    title: "The map names the repository file a file read reads (an edge to the file, or the read marked unresolved), composing the DDG, value_flow and the fs_read catalogue rows"  # f9d5
+    status: todo_hard  # f9d5
+    priority: 3  # f9d5
+    parent:  # f9d5
+    tags:  # f9d5
+    - test_selection  # f9d5
+    - dataflow  # f9d5
+    - analysis_quality  # f9d5
+    isbefore:  # f9d5
+    - WI-safos-godub-tanin-gazar-kagub-zugof-pohib-damup  # f9d5
+    duplicate_of: []  # f9d5
+    not_duplicate_of: []  # f9d5
+    pr_ref:  # f9d5
+    description: "GOAL\nThe behavior map states which repository file a file read names: for each call the I/O catalogue rows as fs_read (io_primitives/<lang>.yaml), either an edge from the calling function to a node for the file read, or the read marked unresolved. Unresolved is a stated fact and never reads as \"reads nothing\" (the absent-is-not-empty rule).\n\nHOW (the pieces exist; this composes them)\n- Follow the read call's path argument back through ddg_build.py's reaching definitions.\n- Evaluate the definitions with value_flow.py's resolution (today used only by registry gates; lift it, do not copy it), extended with path arithmetic: `__file__`, `.parent`, `.parents[n]`, `.resolve()`, `/`, `os.path.join`, string literals, module constants.\n- A path outside the repository, a glob or directory scan, a parameter, or anything not folded: unresolved, with the reason.\n- Non-code files (CHANGELOG.md, YAML, JSON baselines) need nodes the edge can point at; the reverse file walk smart-test uses (graph_rows.py) answers in files.\n- A new edge type and meta keys need their axis declarations (edge-type registry, ADR-0023; axis_meta_keys.py) and a SCHEMA_VERSION bump (an addition: PATCH).\n- Python first: dataflow_scope.py publishes which languages have the CFG, def/use and DDG pieces at all; a language without them states that it has none.\n\nDESIGN WEIGHT\nNew edge type and file nodes for non-code files: commission an Opus review in light of the ADRs and the spec before building; the owner rules.\n\nCONSUMERS\nWI-topaz (smart-test selecting the readers of a changed non-Python file) and WI-safah point 1 (the pass cache judging a documents-only change) can use the edges; they are not part of this item. A useful product fact on any repository as well: \"which functions read config.yaml\".\n\nCLOSE WHEN\nOn this repository's map: tests/test_prepare_release_version_history.py's live-changelog tests have an edge to CHANGELOG.md; a read through a glob or a parameter is marked unresolved with its reason; a test fails when the edge is removed; the share resolved / unresolved over all fs_read calls under tests/ and packages/*/tests is reported against the measurement item's ground truth."  # f9d5
+    fields: {}  # f9d5

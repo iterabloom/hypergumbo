@@ -1,0 +1,22 @@
+- op: create  # 535a
+  at: '2026-11-30T18:22:57Z'  # 535a
+  by: agent  # 535a
+  actor: jgstern_agent  # 535a
+  clock: 1  # 535a
+  nonce: 535a  # 535a
+  data:  # 535a
+    kind: work_item  # 535a
+    title: "`edge.meta.referring_paths` holds an absolute path on alertmanager (2 edges)"  # 535a
+    status: todo_soft  # 535a
+    priority: 3  # 535a
+    parent:  # 535a
+    tags:  # 535a
+    - analysis_quality  # 535a
+    - determinism  # 535a
+    - v21_residual  # 535a
+    isbefore: []  # 535a
+    duplicate_of: []  # 535a
+    not_duplicate_of: []  # 535a
+    pr_ref:  # 535a
+    description: "A scan of every list-valued meta in the 60 saved maps of the v21 final arm (~/hypergumbo_lab_notebook/v21_11292026/arms/final2/, 809,148 list values) found 2 that hold an absolute path, both `referring_paths` on edges of go_openapi_alertmanager.json.gz: `['/home/<user>/whole_bunch_of_repos/alertmanager/ui/mantine-ui/src/App.tsx']`. `finalize._relativize_meta` documents `referring_paths` as minted after the relativize pass from already-relative `edge.src` slots, so one producer feeds it an absolute path. Expected: no absolute path of the analysing machine in a map (it names the user's home directory and makes the map differ between machines). Not traced: which edge and which producer; repro command: `python -m hypergumbo_core run ~/whole_bunch_of_repos/alertmanager` and search the edges for `referring_paths` values starting with `/`. Seen on the follow-up branch of PR #2476 (lab notebook v21_followup_11302026); dev after its merge is 9117dc1f8."  # 535a
+    fields: {}  # 535a

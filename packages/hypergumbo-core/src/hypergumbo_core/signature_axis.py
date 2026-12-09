@@ -18,9 +18,12 @@ a FALSE one, for long enough that nine consumers grew underneath it::
 
 Nine shipped consumers branched on the value itself when the axis was
 declared: six parsed a return type across five languages, two counted
-parameters for overload selection, one read a field's declared type. EIGHT
+parameters for overload selection, one read a field's declared type. FIVE
 remain (:data:`LEGACY_VALUE_PARSERS` enumerates them) -- ``py.py`` migrated
-to the declared home under WI-ribak. The
+to the declared home under WI-ribak, ``kotlin.py``'s two under ADR-0064
+step 1 (the shared pass reads ``Symbol.meta["return_type"]``), and
+``csharp.py``'s parameter count under WI-tosut (a constructor is chosen
+from ``Symbol.meta["parameters"]``). The
 static linter accepted the declaration because a ``free-text`` justification is
 required to be PRESENT, not TRUE (ADR-0051; ADR-0033 section 1) -- the same
 mechanism, one field over. ADR-0024 defines ``free-text`` as an open-ended
@@ -55,11 +58,12 @@ judgment" carveout permits, already used by :mod:`qualified_name_axis` and
 
 THE FACTS INSIDE HAVE HOMES, AND THIS IS THE ACTIONABLE HALF. A return type
 lives in ``FileAnalysis.method_return_types`` -- the language-neutral registry
-that go, rust, scala and swift populate in Pass 1 and that the base analyzer
+that go, rust, scala, swift and fsharp populate in Pass 1 and that the base analyzer
 aggregates across files into ``_method_return_type_registry`` (objc keeps a
 same-shaped registry on its own ``FileAnalysis``) -- or in the
 registered ``return_type`` / ``inferred_return_type`` meta keys, which java,
-luau, apex and (since WI-ribak) python populate. A field's declared type lives
+kotlin, luau, apex, rust, csharp, swift and (since WI-ribak) python populate.
+A field's declared type lives
 in ``FileAnalysis.class_field_types`` (csharp, cpp, go, rust, swift).
 Parameters live in the
 ``parameters`` / ``params`` meta keys. When this axis was declared Python read
@@ -81,8 +85,10 @@ ADR-0024's Fold-residue rule 1 verbatim -- "if a property is queryable from
 in ``py.py``: "Deriving beats enumerating".
 
 SCOPE: THIS DECLARES AND CLOSES; IT DOES NOT MIGRATE. Nothing any analyzer
-emits changes, and the eight remaining grandfathered parsers keep working
-(nine when the axis was declared; ``py.py``'s left under WI-ribak) --
+emits changes, and the five remaining grandfathered parsers keep working
+(nine when the axis was declared; ``py.py``'s left under WI-ribak,
+``kotlin.py``'s two under ADR-0064 step 1, ``csharp.py``'s parameter count
+under WI-tosut) --
 ADR-0051 left ``_module_matches`` branching on orthography for the same
 reason, filing the replacement as its own row. What this adds is the closure: the
 grandfathered parsers are enumerated, and
@@ -224,7 +230,7 @@ SIGNATURE_NOTIONS: Final[tuple[SignatureNotion, ...]] = (
                     "packages/hypergumbo-core/src/hypergumbo_core/"
                     "linkers/method_call_recovery.py"
                 ),
-                line=199,
+                line=306,
                 anchor="HOLDS BOTH A VALUE TYPE AND A CALL SIGNATURE",
                 note=(
                     "The consumer that found the conflation, and the reason "
@@ -250,7 +256,7 @@ SIGNATURE_NOTIONS: Final[tuple[SignatureNotion, ...]] = (
 FACT_HOMES: Final[dict[str, FactHome]] = {
     "return_type": FactHome(
         path="packages/hypergumbo-core/src/hypergumbo_core/analyze/base.py",
-        line=329,
+        line=394,
         anchor="method_return_types: dict[str, str]",
         home="FileAnalysis.method_return_types",
         populated_by=("go", "rust", "scala", "swift", "objc"),
@@ -261,13 +267,14 @@ FACT_HOMES: Final[dict[str, FactHome]] = {
             "repository always beats a catalogue guess (WI-lalot). The "
             "registered meta keys return_type / inferred_return_type "
             "(the axis_meta_keys.py specs of those two names) are the per-Symbol half, "
-            "populated by java, luau and apex; inferred_return_type's own "
+            "populated by java, kotlin, luau, apex, rust, csharp and swift; "
+            "inferred_return_type's own "
             "description names Python as an intended producer."
         ),
     ),
     "parameter_arity": FactHome(
         path="packages/hypergumbo-core/src/hypergumbo_core/axis_meta_keys.py",
-        line=1245,
+        line=1418,
         anchor='MetaKeySpec("parameters"',
         home='Symbol.meta["parameters"] / Symbol.meta["params"]',
         populated_by=("34 analyzers, including py.py, cpp, elixir, go and nim",),
@@ -292,7 +299,7 @@ FACT_HOMES: Final[dict[str, FactHome]] = {
     ),
     "value_type": FactHome(
         path="packages/hypergumbo-core/src/hypergumbo_core/analyze/base.py",
-        line=291,
+        line=356,
         anchor="class_field_types: dict[str, dict[str, str]]",
         home="FileAnalysis.class_field_types",
         populated_by=("csharp", "cpp", "go", "rust", "swift"),
@@ -313,63 +320,42 @@ FACT_HOMES: Final[dict[str, FactHome]] = {
 #: IT SHRINKS, AND THAT IS THE MEASURE OF THE MIGRATION. It held NINE when
 #: the axis was declared. ``py.py:5881`` left it (WI-ribak): Python now
 #: stamps ``Symbol.meta["return_type"]`` in Pass 1 and reads the home, which
-#: is ADR-0024 step 7 for this axis performed rather than promised. The
-#: remaining EIGHT are the migration backlog, and each one's ``fact`` names
-#: the home it is owed to.
+#: is ADR-0024 step 7 for this axis performed rather than promised.
+#: ``kotlin.py``'s two left it under ADR-0064 step 1: Kotlin writes the
+#: declared return type, as written, to ``Symbol.meta["return_type"]``, and
+#: the shared pass, not the analyzer, types a receiver from it.
+#: ``csharp.py``'s ``_count_signature_params`` left it under WI-tosut: a
+#: constructor is chosen by ``overload_arity.best_by_arity`` over
+#: ``Symbol.meta["parameters"]``. The remaining FIVE are the migration
+#: backlog, and each one's ``fact`` names the home it is owed to.
 LEGACY_VALUE_PARSERS: Final[tuple[LegacyValueParser, ...]] = (
     LegacyValueParser(
         path=(
             "packages/hypergumbo-lang-mainstream/src/"
             "hypergumbo_lang_mainstream/csharp.py"
         ),
-        line=663,
-        anchor="_extract_csharp_return_type_name(resolved_sym.signature)",
+        line=976,
+        anchor="_extract_csharp_return_type_name(method.signature)",
         fact="return_type",
-        note="Resolves a class from the parsed return type.",
-    ),
-    LegacyValueParser(
-        path=(
-            "packages/hypergumbo-lang-mainstream/src/"
-            "hypergumbo_lang_mainstream/csharp.py"
+        note=(
+            "Resolves a class from the parsed return type. One function, "
+            "_declared_return_type, read by the var tracker and by the "
+            "receiver of a chained call."
         ),
-        line=2174,
-        anchor="_count_signature_params(c.signature) == arg_count",
-        fact="parameter_arity",
-        note="Overload selection by counting rendered parameters.",
-    ),
-    LegacyValueParser(
-        path=(
-            "packages/hypergumbo-lang-mainstream/src/"
-            "hypergumbo_lang_mainstream/kotlin.py"
-        ),
-        line=2451,
-        anchor="resolved_nav_sym.signature",
-        fact="return_type",
-        note="Navigation-target return type.",
-    ),
-    LegacyValueParser(
-        path=(
-            "packages/hypergumbo-lang-mainstream/src/"
-            "hypergumbo_lang_mainstream/kotlin.py"
-        ),
-        line=2652,
-        anchor="resolved_simple_sym.signature",
-        fact="return_type",
-        note="Simple-name receiver return type.",
     ),
     LegacyValueParser(
         path=(
             "packages/hypergumbo-lang-mainstream/src/"
             "hypergumbo_lang_mainstream/js_ts.py"
         ),
-        line=6620,
+        line=8683,
         anchor="callee.signature",
         fact="return_type",
         note="Chained-call receiver typing.",
     ),
     LegacyValueParser(
         path="packages/hypergumbo-lang-common/src/hypergumbo_lang_common/dart.py",
-        line=1144,
+        line=1742,
         anchor="resolved_sym.signature",
         fact="return_type",
         note="Chained-call receiver typing.",
@@ -395,7 +381,7 @@ LEGACY_VALUE_PARSERS: Final[tuple[LegacyValueParser, ...]] = (
             "packages/hypergumbo-core/src/hypergumbo_core/"
             "linkers/method_call_recovery.py"
         ),
-        line=210,
+        line=315,
         anchor='signature = (member.signature or "").strip()',
         fact="value_type",
         note=(

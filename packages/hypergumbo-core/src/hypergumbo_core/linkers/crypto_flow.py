@@ -57,14 +57,13 @@ navigation data?" can trace the key derivation chain.
 """
 from __future__ import annotations
 
-import hashlib
 import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ..analyze.base import make_symbol_id
+from ..analyze.base import make_symbol_id, mint_stand_in_fingerprint
 from ..ir import AnalysisRun, Edge, PASS_VERSION, Span, Symbol, make_pass_id
 from ._text_filters import (
     js_ts_language_from_path,
@@ -334,17 +333,20 @@ def link_crypto_flow(
             pub_lang = js_ts_language_from_path(Path(write.file_path)) if write.api == "webcrypto" else "rust"
             sub_lang = js_ts_language_from_path(Path(read.file_path)) if read.api == "webcrypto" else "rust"
             # ADR-0036 Ruling 2: the kind slot is the Symbol's kind. The role
-            # used to sit there; it rides as a name-segment suffix (as in the
-            # websocket and grpc linkers), so a producer and a consumer on one
-            # line, or a stand-in and a one-line ``encrypt`` function the
-            # analyzer declared, keep distinct ids.
+            # used to sit there; it is in the NAME, ``crypto_producer:<op>``,
+            # and the name is the name slot (Ruling 1; the operation itself is
+            # ``meta["channel"]``), so a producer and a consumer on one line,
+            # or a stand-in and a one-line ``encrypt`` function the analyzer
+            # declared, keep distinct ids.
+            pub_name = f"crypto_producer:{write.channel}"
+            sub_name = f"crypto_consumer:{read.channel}"
             pub_id = make_symbol_id(
                 pub_lang, write.file_path, write.line, write.line,
-                f"{write.channel}-crypto_producer", "function",
+                pub_name, "function",
             )
             sub_id = make_symbol_id(
                 sub_lang, read.file_path, read.line, read.line,
-                f"{read.channel}-crypto_consumer", "function",
+                sub_name, "function",
             )
 
             if pub_id not in seen_sym_ids:
@@ -359,11 +361,11 @@ def link_crypto_flow(
                     stable_id=None,
                     shape_id=None,
                     display_label=f"crypto.{write.channel}",  # ADR-0032
-                    fingerprint=hashlib.sha256(pub_id.encode()).hexdigest()[:16],
+                    fingerprint=mint_stand_in_fingerprint(pub_id),
                     # ADR-0027 Phase 3 / audit-findings 0013: framework-role
                     # leak.
                     kind="function",
-                    name=write.channel,
+                    name=pub_name,
                     path=write.file_path,
                     language=None,
                     discovery_language=pub_lang,
@@ -392,11 +394,11 @@ def link_crypto_flow(
                     stable_id=None,
                     shape_id=None,
                     display_label=f"crypto.{read.channel}",  # ADR-0032
-                    fingerprint=hashlib.sha256(sub_id.encode()).hexdigest()[:16],
+                    fingerprint=mint_stand_in_fingerprint(sub_id),
                     # ADR-0027 Phase 3 / audit-findings 0013: framework-role
                     # leak.
                     kind="function",
-                    name=read.channel,
+                    name=sub_name,
                     path=read.file_path,
                     language=None,
                     discovery_language=sub_lang,
@@ -454,9 +456,9 @@ def link_crypto_flow(
     # CNF (WI-zujan): the linker has no glob of its own -- every file it scans
     # is the path of a ``ctx.symbols`` entry in ``_CRYPTO_LANGUAGES``, so the
     # passes emitting those languages are a structural requirement: without
-    # them the file list is empty. javascript covers typescript; rust has two
-    # producers. The ten-language clause this replaced described the world.
-    depends_on=[["javascript", "rust", "rust_analyzer"]],
+    # them the file list is empty. javascript covers typescript; javascript and
+    # rust have two producers each. The ten-language clause this replaced described the world.
+    depends_on=[["javascript", "rust", "rust_analyzer", "scip_typescript"]],
 )
 def crypto_flow_linker(ctx: LinkerContext) -> LinkerResult:
     """Run the crypto-flow linker."""

@@ -1,0 +1,36 @@
+- op: create  # e9ae
+  at: '2026-11-29T02:04:32Z'  # e9ae
+  by: agent  # e9ae
+  actor: jgstern_agent  # e9ae
+  clock: 1  # e9ae
+  nonce: e9ae  # e9ae
+  data:  # e9ae
+    kind: work_item  # e9ae
+    title: "resolved_by becomes a field of Edge (owner ruling, ADR-0064 O2)"  # e9ae
+    status: todo_hard  # e9ae
+    priority: 2  # e9ae
+    parent:  # e9ae
+    tags:  # e9ae
+    - shared_call_resolution  # e9ae
+    - schema  # e9ae
+    isbefore: []  # e9ae
+    duplicate_of: []  # e9ae
+    not_duplicate_of: []  # e9ae
+    pr_ref:  # e9ae
+    description: "STATEMENT (owner ruling 2026-11-29, ADR-0064 O2)\nWhat scoped the choice of a call edge's target (the resolution mark, today Edge.meta[\"resolved_by\"]) is a field of Edge, declared on its axis, in the schema.\n\nWHY\nADR-0024's fold-residue rule 3 promotes a meta key that two or more producer modules write to a field; about 90 write this one through the resolved_by keyword of Edge.create. A field is a schema addition (patch under the 0.x rule).\n\nCONSTRAINT\nNo stable id and no hash input may change with it: every bump is owner-ruled, and this ruling is not one. If the move turns out to change an edge id or a node's stable_id, stop and ask.\n\nACCEPTANCE\nEdge has the field; the output and docs/schema.json carry it; every reader in packages/*/src and scripts/ reads the field; a map of this repository before and after shows no id that differs."  # e9ae
+    fields: {}  # e9ae
+- op: update  # beca
+  at: '2026-11-29T08:02:22Z'  # beca
+  by: agent  # beca
+  actor: jgstern_agent  # beca
+  clock: 2  # beca
+  nonce: beca  # beca
+  set:  # beca
+    status: done  # beca
+- op: discuss  # e08a
+  at: '2026-11-29T08:02:23Z'  # e08a
+  by: agent  # e08a
+  actor: jgstern_agent  # e08a
+  clock: 3  # e08a
+  nonce: e08a  # e08a
+  message: "Built and merged: PR #2454 (dev abfb77315). Edge.resolved_by is a field on the resolved-by axis; Edge.to_dict writes it inside JSON meta (as evidence_type is), Edge.from_dict moves it back onto the field, so the JSON and docs/schema.json keep the same key and no schema version moved (0.22.3).\n\nRE-RUN AT dev abfb77315, 2026-11-29:\n1. This repository's tree at 5c5aee060 mapped twice, once with the code of 5c5aee060 and once with the code of abfb77315 (untyped, PYTHONHASHSEED=0, separate caches): 75,885 nodes and 307,121 edges in both; 0 node ids, 0 edge ids and 0 stable ids differ; 0 whole node or edge records differ; 93,996 edges carry meta.resolved_by in both. (o1_o4_11292026/bimij/compare.txt in the lab notebook.)\n2. python at dev's head: dataclasses.fields(Edge) has resolved_by; an edge dict from that map with meta.resolved_by \"same_file\" loads with the field \"same_file\" and without the key in its meta, and writes the key back; Edge.create(meta={\"resolved_by\": ...}) raises ValueError.\n3. docs/schema.json carries the key (description generated from resolved_by.FIELD_DESCRIPTION).\n4. A grep of packages/*/src and scripts for a read of the key through meta finds none outside ir.py's to_dict / from_dict, which use the constant.\nBefore the merge: 18 other trees, 0 of 248,835 nodes and 0 of 787,051 edges differ; the full suite, 45,855 passed; 13 mutations, 13 red.\n\nNOT CHECKED: the typed (scip) self-map before against after (the typed map was made after only, and passed self-tree validation and test-only reachability); a reader of the key outside this repository."  # e08a

@@ -52,6 +52,16 @@ usage() {
   echo "                    [job] is a gate context (full-suite) or a STEP name; a step"
   echo "                    is found on ANY gate reporting on the commit (WI-ratam)"
   echo "  analyze-deps      Check tree-sitter packages vs pyproject.toml"
+  echo "  trace [workflow]  For a red scheduled run, the commits (and PRs) to look at,"
+  echo "                    per failure: from the verdicts on origin/badges (default"
+  echo "                    full-suite; nightly-3.10 etc. name a leg). Or give the range"
+  echo "                    yourself: trace --green SHA --red SHA --log STEP=FILE ..."
+  echo "                    (scripts/scheduled-trace --help)"
+  echo "  pr-of <sha>       The number of the pull request that merged a commit"
+  echo "  pipelines <out.jsonl> [pages] [details]"
+  echo "                    Woodpecker's pipeline records, 50 a page, newest first, one"
+  echo "                    JSON object a line; [details] newest ones again in full (their"
+  echo "                    workflows and steps with times) to <out>.details.jsonl"
   echo ""
   echo "GitHub Actions (release.yml runs there; everything else is Woodpecker). Add --actions:"
   echo "  runs --actions [workflow.yml] [N]   Recent runs, newest first (default N=10)"
@@ -586,6 +596,102 @@ cmd_logs() {
   fi
 }
 
+# WI-finat: name what to look at for a red scheduled run. The work is in
+# scripts/scheduled-trace (tested by tests/test_scheduled_trace.py); it calls
+# back into this script for the two things that need the forge: `logs` and
+# `pr-of`. With no argument, or a workflow name, the range comes from the
+# verdicts on origin/badges; arguments starting with -- go to the helper as
+# they are (a run older than the published verdicts).
+cmd_trace() {
+  local root
+  root="$(dirname "$SCRIPT_DIR")"
+  local index="$HOME/hypergumbo_lab_notebook/selection_index.sqlite"
+  local index_args=()
+  [[ -f "$index" ]] && index_args=(--index "$index")
+  if [[ "${1:-}" == --* ]]; then
+    python3 "$SCRIPT_DIR/scheduled-trace" --repo-root "$root" \
+      --ci-debug "$SCRIPT_DIR/ci-debug" ${index_args[@]+"${index_args[@]}"} "$@"
+    return $?
+  fi
+  git -C "$root" fetch --quiet origin badges 2>/dev/null \
+    || echo "(could not fetch origin/badges; reading the copy already fetched)" >&2
+  python3 "$SCRIPT_DIR/scheduled-trace" --repo-root "$root" \
+    --from-badges "${1:-full-suite}" --ci-debug "$SCRIPT_DIR/ci-debug" \
+    ${index_args[@]+"${index_args[@]}"}
+}
+
+# The pull request that merged a commit (GitHub: /commits/<sha>/pulls), its
+# number alone on stdout; exit 1 when the forge does not say.
+cmd_pr_of() {
+  local sha root
+  root="$(dirname "$SCRIPT_DIR")"
+  sha=$(git -C "$root" rev-parse --verify --quiet "${1:-}^{commit}") || {
+    echo "not a commit: ${1:-<none>}" >&2; return 1; }
+  [[ "${FORGE_BACKEND:-forgejo}" == "github" ]] || {
+    echo "pr-of asks GitHub; the forge here is ${FORGE_BACKEND:-forgejo}" >&2; return 1; }
+  api_get "$API_BASE/commits/$sha/pulls" || { echo "the forge did not answer" >&2; return 1; }
+  printf '%s' "$API_RESPONSE" | python3 -c '
+import json, sys
+pulls = json.load(sys.stdin)
+merged = [p for p in pulls if p.get("merged_at")] or pulls
+sys.exit(1) if not merged else print(merged[0]["number"])'
+}
+
+# WI-rubak: Woodpecker's own records of every pipeline (event, created,
+# started, finished, status), for measuring how long scheduled and PR runs
+# take and how long the runner sits idle. Only GETs; the records land in a
+# local file and nothing is printed from them but counts. The repository's
+# Woodpecker id is WOODPECKER_REPO_ID (default 1, the id in every status URL
+# this repository's pipelines post).
+cmd_pipelines() {
+  local out="${1:-}" pages="${2:-10}" details="${3:-0}"
+  local repo="${WOODPECKER_REPO_ID:-1}" host="${WOODPECKER_SERVER:-}"
+  host="${host%/}"
+  [[ -n "$out" ]] || { echo "usage: $0 pipelines <out.jsonl> [pages] [details]" >&2; return 1; }
+  if ! _wp_have_credentials; then
+    echo "pipelines needs WOODPECKER_SERVER, WOODPECKER_TOKEN, CF_ACCESS_CLIENT_ID and" >&2
+    echo "CF_ACCESS_CLIENT_SECRET in .env" >&2
+    return 1
+  fi
+  local tmp page code n
+  tmp=$(mktemp)
+  : > "$out"
+  for ((page = 1; page <= pages; page++)); do
+    code=$(_wp_curl -o "$tmp" -w '%{http_code}' \
+      "$host/api/repos/$repo/pipelines?page=$page&perPage=50" 2>/dev/null) || code=000
+    if [[ "$code" != "200" ]]; then
+      echo "page $page: HTTP $code; stopped" >&2
+      rm -f "$tmp"
+      return 1
+    fi
+    n=$(python3 -c '
+import json, sys
+rows = json.load(open(sys.argv[1]))
+with open(sys.argv[2], "a") as out:
+    for row in rows:
+        out.write(json.dumps(row) + "\n")
+print(len(rows))' "$tmp" "$out")
+    [[ "$n" -gt 0 ]] || break
+  done
+  echo "$(wc -l < "$out") pipeline record(s) in $out"
+  if (( details > 0 )); then
+    local full="${out%.jsonl}.details.jsonl" number
+    : > "$full"
+    for number in $(head -n "$details" "$out" | python3 -c '
+import json, sys
+for line in sys.stdin:
+    print(json.loads(line)["number"])'); do
+      if _wp_pipeline_json "$repo" "$number" "$tmp"; then
+        python3 -c 'import json, sys; print(json.dumps(json.load(open(sys.argv[1]))))' "$tmp" >> "$full"
+      else
+        echo "pipeline $number: HTTP $WP_HTTP_CODE" >&2
+      fi
+    done
+    echo "$(wc -l < "$full") full record(s) in $full"
+  fi
+  rm -f "$tmp"
+}
+
 cmd_analyze_deps() {
   echo "Analyzing tree-sitter dependencies..."
   echo ""
@@ -672,10 +778,11 @@ _actions_host_allowlisted() {
 _actions_download() {
   local url="$1" out="$2" probe code loc host
   resolve_forge_token
-  local hdr=(-H "Authorization: token ${FORGE_TOKEN:-}"
-             -H "Accept: application/vnd.github+json"
+  # The token goes to curl on standard input (lib/secret-args.sh).
+  local auth="Authorization: token ${FORGE_TOKEN:-}"
+  local hdr=(-H "Accept: application/vnd.github+json"
              -H "X-GitHub-Api-Version: 2022-11-28")
-  probe=$(curl -s --max-time 60 -o "$out" -w '%{http_code} %{redirect_url}' "${hdr[@]}" "$url" 2>/dev/null) \
+  probe=$(curl_with_secret_headers "$auth" -- -s --max-time 60 -o "$out" -w '%{http_code} %{redirect_url}' "${hdr[@]}" "$url" 2>/dev/null) \
     || probe="000 "
   code="${probe%% *}"
   loc="${probe#* }"
@@ -690,7 +797,7 @@ _actions_download() {
         return 3
       fi
       # curl drops Authorization on a cross-host hop, and the signed URL needs none.
-      code=$(curl -sL --max-time 120 -o "$out" -w '%{http_code}' "${hdr[@]}" "$url" 2>/dev/null) || code="000"
+      code=$(curl_with_secret_headers "$auth" -- -sL --max-time 120 -o "$out" -w '%{http_code}' "${hdr[@]}" "$url" 2>/dev/null) || code="000"
       if [[ "$code" == "200" ]]; then
         return 0
       fi
@@ -955,6 +1062,16 @@ case "${1:-runs}" in
     ;;
   analyze-deps)
     cmd_analyze_deps
+    ;;
+  trace)
+    shift
+    cmd_trace "$@"
+    ;;
+  pr-of)
+    cmd_pr_of "${2:-}"
+    ;;
+  pipelines)
+    cmd_pipelines "${2:-}" "${3:-}" "${4:-}"
     ;;
   -h|--help|help)
     usage

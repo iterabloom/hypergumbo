@@ -29,11 +29,23 @@ Odin grammar key patterns:
 Identity: every stable_id hashes the procedures enclosing the symbol
 (``_odin_scope``; INV-fabih), empty at top level.
 
-Symbol kinds: a procedure is ``kind="function"``, a struct ``kind="class"``,
-an enum ``kind="enum"``, and a union ``kind="class"`` with ``meta["is_union"]``.
-A plain call resolves its callee by name through the registry, else it gets
-an unresolved edge; a qualified ``module.func(...)`` call always gets an
-unresolved edge named ``module.func``. Calls outside a procedure are dropped.
+Symbol kinds: a procedure is ``kind="function"``, a struct ``kind="struct"``,
+an enum ``kind="enum"``, and a union ``kind="union"`` (its ``meta["is_union"]``
+stays). Struct and union were ``kind="class"`` until stable-id scheme v19
+(WI-lilab): ``struct`` and ``union`` are the registered kinds (ADR-0027)
+for these constructs (the Go, Rust, C and Zig analyzers report ``struct``;
+Zig and F# report ``union``), and an Odin union is a tagged sum type, which
+the registry's ``union`` names. Every stable id
+hashes the Symbol's kind; a procedure hashed the role word ``proc`` before
+v19 (struct and union already hashed ``struct`` / ``union``, so only their
+node ids moved).
+A plain call resolves its callee through the shared lookup
+(``NameResolver.lookup``, ADR-0064): one declaration of the name in the run
+binds it (``resolved_by`` ``name``); several bind only the one in the
+caller's own file (``same_file``), else the call is a refused tie. A refused
+tie and a name nothing declares get an unresolved edge; a qualified
+``module.func(...)`` call always gets an unresolved edge named
+``module.func``. Calls outside a procedure are dropped.
 
 The grammar nests the ``call_expression`` of ``obj.method(args)`` inside the
 ``member_expression``; only the member branch emits an edge for it, so the
@@ -46,14 +58,19 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Iterator, Optional
 
-from hypergumbo_core.ir import Edge, Span, Symbol, make_pass_id
+from hypergumbo_core.ir import Edge, NodeId, Span, Symbol, make_pass_id
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
     FileAnalysis,
     TreeSitterAnalyzer,
     ancestor_labels,
+    make_file_id,
+    make_module_import_dst,
     make_symbol_id,
     make_unresolved_edge,
+    SymbolsAt,
+    symbol_declared_by,
+    symbols_at,
 )
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.overload_arity import nested_qualified_name
@@ -162,7 +179,7 @@ def _extract_symbols_recursive(
             sym = Symbol(
                 id=make_symbol_id("odin", rel_path, node.start_point[0] + 1, node.end_point[0] + 1, name, "function"),
                 stable_id=analyzer.compute_stable_id(
-                    node, kind="proc", name=name,
+                    node, kind="function", name=name,
                     qualified_name=nested_qualified_name(_odin_scope(node), name),
                     file_stable_id=file_stable_id,
                 ),
@@ -181,8 +198,7 @@ def _extract_symbols_recursive(
                 cyclomatic_complexity=compute_cyclomatic_complexity(node, "odin"),
                 line_span=node.end_point[0] - node.start_point[0] + 1,
             )
-            analysis.symbols.append(sym)
-            analysis.node_for_symbol[sym.id] = node
+            analysis.add_symbol(sym, node)
             analysis.symbol_by_name[sym.name] = sym
 
     elif node.type == "struct_declaration":
@@ -192,14 +208,14 @@ def _extract_symbols_recursive(
             field_count = sum(1 for c in node.children if c.type == "field")
 
             sym = Symbol(
-                id=make_symbol_id("odin", rel_path, node.start_point[0] + 1, node.end_point[0] + 1, name, "class"),
+                id=make_symbol_id("odin", rel_path, node.start_point[0] + 1, node.end_point[0] + 1, name, "struct"),
                 stable_id=analyzer.compute_stable_id(
                     node, kind="struct", name=name,
                     qualified_name=nested_qualified_name(_odin_scope(node), name),
                     file_stable_id=file_stable_id,
                 ),
                 name=name,
-                kind="class",
+                kind="struct",
                 language="odin",
                 path=rel_path,
                 span=Span(
@@ -211,8 +227,7 @@ def _extract_symbols_recursive(
                 origin=PASS_ID,
                 meta={"field_count": field_count},
             )
-            analysis.symbols.append(sym)
-            analysis.node_for_symbol[sym.id] = node
+            analysis.add_symbol(sym, node)
             analysis.symbol_by_name[sym.name] = sym
 
     elif node.type == "enum_declaration":
@@ -237,22 +252,21 @@ def _extract_symbols_recursive(
                 ),
                 origin=PASS_ID,
             )
-            analysis.symbols.append(sym)
-            analysis.node_for_symbol[sym.id] = node
+            analysis.add_symbol(sym, node)
             analysis.symbol_by_name[sym.name] = sym
 
     elif node.type == "union_declaration":
         name = _get_identifier(node)
         if name:
             sym = Symbol(
-                id=make_symbol_id("odin", rel_path, node.start_point[0] + 1, node.end_point[0] + 1, name, "class"),
+                id=make_symbol_id("odin", rel_path, node.start_point[0] + 1, node.end_point[0] + 1, name, "union"),
                 stable_id=analyzer.compute_stable_id(
                     node, kind="union", name=name,
                     qualified_name=nested_qualified_name(_odin_scope(node), name),
                     file_stable_id=file_stable_id,
                 ),
                 name=name,
-                kind="class",
+                kind="union",
                 language="odin",
                 path=rel_path,
                 span=Span(
@@ -264,8 +278,7 @@ def _extract_symbols_recursive(
                 origin=PASS_ID,
                 meta={"is_union": True},
             )
-            analysis.symbols.append(sym)
-            analysis.node_for_symbol[sym.id] = node
+            analysis.add_symbol(sym, node)
             analysis.symbol_by_name[sym.name] = sym
 
     # Recursively process children
@@ -276,22 +289,26 @@ def _extract_symbols_recursive(
 
 
 def _find_enclosing_function(
-    node: "tree_sitter.Node", rel_path: str,
-) -> Optional[str]:
-    """Find the enclosing function for a node. Returns its stable ID."""
+    node: "tree_sitter.Node", functions_at: SymbolsAt,
+) -> Optional[NodeId]:
+    """The id of the enclosing function: the symbol its declaration node
+    declares, found by POSITION (two functions of one name on one line are
+    two symbols, ``@<column>`` on the later)."""
     current = node.parent
     while current is not None:
         if current.type == "procedure_declaration":
             name = _get_identifier(current)
             if name:
-                return make_symbol_id("odin", rel_path, current.start_point[0] + 1, current.end_point[0] + 1, name, "function")
+                sym = symbol_declared_by(current, functions_at)
+                return sym.id if sym is not None else None
         current = current.parent
     return None  # pragma: no cover
 
 
 def _extract_edges_recursive(
     node: "tree_sitter.Node", rel_path: str,
-    symbol_registry: dict[str, str], run_id: str, edges: list[Edge],
+    resolver: "NameResolver", run_id: str, edges: list[Edge],
+    functions_at: SymbolsAt,
 ) -> None:
     """Extract edges from a syntax tree node."""
     if node.type == "import_declaration":
@@ -303,8 +320,11 @@ def _extract_edges_recursive(
                     # Create import edge
                     line = node.start_point[0] + 1
                     edge = Edge.create(
-                        src=f"file:{rel_path}",
-                        dst=f"odin:import:{import_path}",
+                        # The file's node -> the module's stand-in (it was
+                        # ``file:<path>`` -> ``odin:import:<module>``, no
+                        # id at either end, WI-tatop).
+                        src=make_file_id("odin", rel_path),
+                        dst=make_module_import_dst("odin", import_path),
                         edge_type="imports",
                         line=line,
                         origin=PASS_ID,
@@ -322,7 +342,7 @@ def _extract_edges_recursive(
         if parent is not None and parent.type == "member_expression":
             caller_id = None
         else:
-            caller_id = _find_enclosing_function(node, rel_path)
+            caller_id = _find_enclosing_function(node, functions_at)
         if caller_id:
             # Get the callee name
             callee_name = None
@@ -332,18 +352,22 @@ def _extract_edges_recursive(
                     break
 
             if callee_name:
-                # Try to resolve the callee
-                callee_id = symbol_registry.get(callee_name)
-                if callee_id is not None:
+                # The shared lookup: a name several files declare binds
+                # only the caller's own (ADR-0064).
+                lookup = resolver.lookup(
+                    callee_name, allow_suffix=False, caller_path=rel_path,
+                )
+                if lookup.symbol is not None:
                     edge = Edge.create(
                         src=caller_id,
-                        dst=callee_id,
+                        dst=lookup.symbol.id,
                         edge_type="calls",
                         line=node.start_point[0] + 1,
                         origin=PASS_ID,
                         origin_run_id=run_id,
                         evidence_type="ast_call_direct",
                         evidence_lang="odin",
+                        resolved_by=lookup.resolved_by,
                     )
                 else:
                     edge = make_unresolved_edge(
@@ -366,7 +390,7 @@ def _extract_edges_recursive(
                     break
 
             if call_child:
-                caller_id = _find_enclosing_function(node, rel_path)
+                caller_id = _find_enclosing_function(node, functions_at)
                 if caller_id:
                     # Get module and function name
                     module_name = None
@@ -392,7 +416,7 @@ def _extract_edges_recursive(
 
     # Recursively process children
     for child in node.children:
-        _extract_edges_recursive(child, rel_path, symbol_registry, run_id, edges)
+        _extract_edges_recursive(child, rel_path, resolver, run_id, edges, functions_at)
 
 
 # ---------------------------------------------------------------------------
@@ -432,13 +456,13 @@ class OdinAnalyzer(TreeSitterAnalyzer):
         """Extract import and call edges from a single Odin file."""
         edges: list[Edge] = []
 
-        # Build symbol registry (name -> id) from global symbols
-        symbol_registry: dict[str, str] = {}
-        for sym_name, sym in global_symbols.items():
-            symbol_registry[sym_name] = sym.id
-
+        # Callers by declaration POSITION (:func:`symbols_at`), not a rebuilt id.
+        functions_at = symbols_at([
+            s for s in self.file_symbols(local_symbols) if s.kind in ("function",)
+        ])
         _extract_edges_recursive(
-            tree.root_node, rel_path, symbol_registry, run.execution_id, edges,
+            tree.root_node, rel_path, resolver, run.execution_id, edges,
+            functions_at,
         )
         return edges
 

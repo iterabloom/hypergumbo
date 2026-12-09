@@ -5,7 +5,8 @@ Maps Textual cell coordinates to SVG pixel coordinates using Rich's export
 constants, generates SVG annotation elements, and injects them into existing
 SVG screenshots.
 
-Rich's ``Console.export_svg()`` uses these constants (Rich 13.x):
+Rich's ``Console.export_svg()`` uses these constants (as of the pinned
+``rich~=14.3``):
 - ``char_height = 20``
 - ``font_aspect_ratio = 0.61`` → ``char_width = 12.2``
 - ``line_height = char_height * 1.22 = 24.4``
@@ -26,7 +27,7 @@ from hypergumbo_tracker.annotations import (
     sanitize_label_text,
 )
 
-# Rich SVG export constants (Rich 13.x, Textual 0.x+)
+# Rich SVG export constants (pinned rich~=14.3)
 _CHAR_HEIGHT = 20.0
 _FONT_ASPECT_RATIO = 0.61
 _CHAR_WIDTH = _CHAR_HEIGHT * _FONT_ASPECT_RATIO  # 12.2

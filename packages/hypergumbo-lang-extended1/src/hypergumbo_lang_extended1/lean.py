@@ -94,6 +94,7 @@ from hypergumbo_core.analyze.base import (
     node_text,
     symbol_declared_by,
     symbols_at,
+    distinguish_same_line_ids,
 )
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.overload_arity import (
@@ -503,7 +504,7 @@ def _extract_edges_from_file(
                     # otherwise keep module ID for external deps.
                     expected_path = _module_name_to_file_path(module_name)
                     if expected_path in known_file_paths:
-                        target_id = make_file_id("lean", expected_path)
+                        target_id: str = make_file_id("lean", expected_path)
                         imported_file_paths.add(expected_path)
                     else:
                         target_id = _make_module_id(module_name)
@@ -611,6 +612,10 @@ class LeanAnalyzer(TreeSitterAnalyzer):
         """Extract definition, theorem, structure, and inductive symbols."""
         analysis = FileAnalysis()
         symbols = _extract_symbols_from_file(tree, source, rel_path, run.execution_id)
+        # Two same-name declarations on one line are two symbols with one
+        # location id: the later takes its ``@<column>`` (ADR-0036 Ruling 1),
+        # before the edge pass reads an id off a symbol.
+        distinguish_same_line_ids(symbols)
         analysis.symbols = symbols
         for sym in symbols:
             analysis.symbol_by_name[sym.name] = sym

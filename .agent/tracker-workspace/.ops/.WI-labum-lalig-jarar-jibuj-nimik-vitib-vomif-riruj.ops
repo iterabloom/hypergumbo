@@ -1,0 +1,22 @@
+- op: create  # 3a10
+  at: '2026-11-28T15:51:33Z'  # 3a10
+  by: agent  # 3a10
+  actor: jgstern_agent  # 3a10
+  clock: 1  # 3a10
+  nonce: 3a10  # 3a10
+  data:  # 3a10
+    kind: work_item  # 3a10
+    title: "Macros are not candidates of the declared-name lookup (Elixir), and a bind through a namespace binding is always marked import"  # 3a10
+    status: todo_hard  # 3a10
+    priority: 3  # 3a10
+    parent:  # 3a10
+    tags:  # 3a10
+    - shared_call_resolution  # 3a10
+    - infrastructure_linkers  # 3a10
+    - analysis_quality  # 3a10
+    isbefore: []  # 3a10
+    duplicate_of: []  # 3a10
+    not_duplicate_of: []  # 3a10
+    pr_ref:  # 3a10
+    description: "Two small gaps of the shared lookups left by ADR-0064 batch 5e (PR #2438):\n\n1. In a table of NAMESPACES a bare call is looked up among symbols of kind `function` only. An Elixir macro (`defmacro`) imported and called like a function stays an open stub; the count was not taken. The lookup for a table of FILES takes macros and multimethods since this batch (`_INVOKED_BY_NAME_KINDS`); the declared-name lookup does not.\n2. A bind made through a namespace binding of a table of files is marked `resolved_by=import` also where the call site itself writes the module: Erlang `m:f(X)` (1,830 binds on cowboy + rebar, marked `qualified` before the adapter handed them over), OCaml `M.f x`. The mark that says \"the call site named the owner\" is `qualified`.\n\nAlso noted: `qualified_name_axis` has no separator row for clojure (`ns/name`), and R and Erlang write no qualified_name at all (nothing reads it for a table of files).\n\nEXPECTED. (1) macros as candidates, with a count on an Elixir tree first. (2) `qualified` where the stub carries a qualifier that is a namespace binding the analyzer derived from the call site, `import` where an import statement made the binding: the table would have to say which."  # 3a10
+    fields: {}  # 3a10

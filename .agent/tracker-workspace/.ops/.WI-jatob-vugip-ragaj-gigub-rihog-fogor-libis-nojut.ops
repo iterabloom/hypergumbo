@@ -1,0 +1,163 @@
+- op: create  # fba1
+  at: '2026-12-01T05:10:15Z'  # fba1
+  by: agent  # fba1
+  actor: jgstern_agent  # fba1
+  clock: 1  # fba1
+  nonce: fba1  # fba1
+  data:  # fba1
+    kind: work_item  # fba1
+    title: "dead-code-maybe: about nine of ten headline candidates on the 50-tree corpus are live functions (7 of 80 judged are dead or test-only)"  # fba1
+    status: todo_hard  # fba1
+    priority: 2  # fba1
+    parent:  # fba1
+    tags:  # fba1
+    - dead_code  # fba1
+    - call_graph_plan1  # fba1
+    isbefore: []  # fba1
+    duplicate_of: []  # fba1
+    not_duplicate_of: []  # fba1
+    pr_ref:  # fba1
+    description: "Found while measuring WI-foliz (2026-12-01; ~/hypergumbo_lab_notebook/call_graph_plan1_12012026/README.md, foliz/score_output.txt, foliz/judge/, foliz/keyhold/key_dead.json).\n\n80 functions were drawn at random (seed 1201, at most 6 per tree) from the 63,287 functions that dead-code-maybe lists as dead candidates on BOTH the start and the end map of the 11-29 comparison (50 trees, default production seeds, consumer code dev f90f2b812), and judged blind from source by four judges with the 11-29 brief (downstream_11292026/judge/BRIEF_DEAD.md): is there anything in the tree, outside test code, that makes this function run. Result: 72 live, 1 used only outside the tree, 5 test-only, 2 dead. A candidate is right when the function is dead or test-only: 7 of 80 (9%); weighted by the two arms' share of the population (34% / 66%), about 10%.\n\nSo on this corpus about nine of ten headline candidates are live functions. The sample was stratified for another question (40 that the WI-foliz rule would move, 40 it would not), and is capped per tree, so the figure is an estimate for the pool, not a per-repository rate.\n\nWhat makes them live, from the judges' evidence (read, not counted): a method reached through a base type, interface, trait or type class; a public item of a library; a callback or handler passed as a value; a language rule that runs it with no call (a conversion, an operator, a Debug or Decodable implementation, an implicit); a macro that expands to a call; a behaviour callback invoked through a module variable; a call the analyzer left unresolved (WI-foliz's own case).\n\nNot done: a count per cause; whether the default seed set or the walk is the larger contributor; the same measurement on a tree with tests seeded. WI-foliz removes one cause (unresolved calls) and is being built; this item is the rest.\n\nAcceptance: a breakdown of the live candidates by cause on a judged sample, and for each cause either a fix item or a stated limit; the headline list's measured precision on the same sample design is reported before and after."  # fba1
+    fields: {}  # fba1
+- op: discuss  # 29bf
+  at: '2026-12-03T11:11:56Z'  # 29bf
+  by: agent  # 29bf
+  actor: jgstern_agent  # 29bf
+  clock: 2  # 29bf
+  nonce: 29bf  # 29bf
+  message: "QUEUED (owner 2026-12-03, in session: 'please add ... to the queue'). Place, chosen by the agent and reported to the owner: step 5 of 9: after the four call-resolution steps (receiver origins Kotlin and Java; argument types and ties; the batch; constructions), which change what dead-code-maybe sees, and before the backends. The queue as a whole: LIVE.md section 4 of the lab notebook."  # 29bf
+- op: discuss  # 9a35
+  at: '2026-12-03T11:40:11Z'  # 9a35
+  by: agent  # 9a35
+  actor: jgstern_agent  # 9a35
+  clock: 3  # 9a35
+  nonce: 9a35  # 9a35
+  message: "QUEUE REORDERED (owner 2026-12-03, in session: 'yes to extent still relevant' to moving the type-checker backends ahead of the batch). step 3 of 9 (was 5): after argument types and ties. Start with the two textbook rules (class-hierarchy analysis for calls through a base type, interface or trait; a library's exported items as roots), then measure on the judged sample; an open-ended cause-by-cause study comes only if those two leave the precision low. The queue as a whole: LIVE.md section 4 of the lab notebook."  # 9a35
+- op: discuss  # 11d4
+  at: '2026-12-04T10:59:47Z'  # 11d4
+  by: agent  # 11d4
+  actor: jgstern_agent  # 11d4
+  clock: 4  # 11d4
+  nonce: 11d4  # 11d4
+  message: "DESIGN REVIEW DONE, NOTHING BUILT, AWAITING THE OWNER'S RULINGS (2026-12-04). The build I proposed in the measurement note (a headline narrowed to \"no use found in this tree\", the rest in buckets) was put to an independent review in light of the ADRs, the spec and the code: ~/hypergumbo_lab_notebook/demo_prep_12022026/JATOB_DESIGN_REVIEW.md. Measurement: JATOB_MEASUREMENT_12042026.md beside it.\n\nTHE REVIEW'S RECOMMENDATION: do not narrow dead_candidates and do not rename the headline. Add structure as labels, and fix causes where the data is produced.\nIts reasons, each checked by it against the prototypes or the code:\n- The proposal raises precision by shrinking the list and does not measure what leaves it: the proposed headline holds 0 of the 2,150 candidates labelled test-only (which this item counts as right); 2,763 candidates fall in no named bucket and were never sampled.\n- The tier figures are per-item rates from a draw capped per tree. Weighted by each tree's population the refined headline's 42% becomes about 9.5%, which is today's level.\n- Each item had one judge; the rules were fitted on the sample they are scored on.\n- Existing mechanisms the proposal would duplicate: a lexical scan is already in the command (_compute_cross_language_hits demotes at 3 hits; config_name_hits is published and cannot demote); \"members the language runs\" has a home in initializer_hops and should come from analyzer facts, not a name list in the consumer.\n- The largest single cause by count is an export-flag gap: one C API file of rocksdb holds 1,049 of the 2,529 items of the refined headline.\n\nORDER IT PROPOSES: (1) an unresolved stub tied among one callable's overloads is a mention of that callable only (unresolved_call_hops does not read meta.candidates); (2) a label on each candidate, root or reached only from candidates, nothing removed, and the existing demoters passed on to code only a demoted function calls; (3) a re-measurement with a frozen rule set, fresh trees, a sample from every bucket, figures weighted per repository and pooled, and a double-judged subset; (4) cause fixes filed in order: export flags for C/C++ APIs, a \"runs with its type\" hop with the Rust std-trait facts, entry-detection gaps, missed direct calls and template bindings, naming bugs, test-file detection; stated limits for the rest.\n\nTHE OWNER'S QUESTIONS are the eight at the end of the review file. Put to the owner in session on 2026-12-04."  # 11d4
+- op: discuss  # 6a29
+  at: '2026-12-04T18:02:15Z'  # 6a29
+  by: agent  # 6a29
+  actor: jgstern_agent  # 6a29
+  clock: 5  # 6a29
+  nonce: 6a29  # 6a29
+  message: "OWNER RULING 2026-12-04 on question 1 of the design review (what the headline list is for): the list stays the list of everything the map could not reach (it is not narrowed), \"as long as we show the short list of safe things first, i.e. sort in descending order of confidence\". So: no candidate leaves dead_candidates for precision's sake; the output is ordered most-confident first. Questions 2 to 8 of the review are not ruled; nothing is built until they are."  # 6a29
+- op: discuss  # 71df
+  at: '2026-12-04T18:02:38Z'  # 71df
+  by: agent  # 71df
+  actor: jgstern_agent  # 71df
+  clock: 6  # 71df
+  nonce: 71df  # 71df
+  message: "OWNER RULING 2026-12-04 on question 2 of the design review (may a lexical name count reach the user): \"agreed\" to the recommendation as quoted back: the count is shown beside each candidate and never removes one. MY READING, stated to the owner just before the ruling and not objected to (not itself ruled): the count may also be a key of the confidence ordering from the question 1 ruling. Questions 3 to 8 are not ruled; nothing is built until they are."  # 71df
+- op: discuss  # 62a9
+  at: '2026-12-04T18:03:32Z'  # 62a9
+  by: agent  # 62a9
+  actor: jgstern_agent  # 62a9
+  clock: 7  # 62a9
+  nonce: 62a9  # 62a9
+  message: "OWNER RULING 2026-12-04 on question 3 of the design review (a candidate called only by other candidates): \"agreed\" to the recommendation as quoted back: it is labelled, naming the root it hangs off, and is not removed. NOT RULED: the review's sub-question under 3 (whether the existing cross-language and no-evidence demotions pass on to everything that hangs only off the demoted item); the owner's message quoted the label recommendation only. Questions 4 to 8 are not ruled; nothing is built until they are."  # 62a9
+- op: discuss  # 0281
+  at: '2026-12-04T18:03:53Z'  # 0281
+  by: agent  # 0281
+  actor: jgstern_agent  # 0281
+  clock: 8  # 0281
+  nonce: '0281'  # 0281
+  message: "OWNER RULING 2026-12-04 on the sub-question under question 3 of the design review: \"agreed\" that the existing cross-language and no-evidence demotions also pass down to everything that hangs only off the demoted item (the review's recommendation: yes, with the lists published). This supersedes the \"NOT RULED\" line of the previous note. Question 3 is now ruled in full. Questions 4 to 8 are not ruled; nothing is built until they are."  # 0281
+- op: discuss  # 83e4
+  at: '2026-12-04T18:04:26Z'  # 83e4
+  by: agent  # 83e4
+  actor: jgstern_agent  # 83e4
+  clock: 9  # 83e4
+  nonce: '83e4'  # 83e4
+  message: "OWNER RULING 2026-12-04 on question 4 of the design review (members the language itself runs): \"agreed\" to the recommendation as quoted back: a fact each analyzer records, plus a \"runs when its type is used\" hop (the review: extending initializer_hops), and no name list in the dead-code reader. Questions 5 to 8 are not ruled; nothing is built until they are."  # 83e4
+- op: discuss  # 9897
+  at: '2026-12-04T18:04:59Z'  # 9897
+  by: agent  # 9897
+  actor: jgstern_agent  # 9897
+  clock: 10  # 9897
+  nonce: '9897'  # 9897
+  message: "OWNER RULING 2026-12-04 on question 5 of the design review (the export flag): \"agreed\" to the recommendation as quoted back: yes, the export flag also covers C extern \"C\" blocks and API-macro headers, Solidity libraries and published Scala members, and it is the first of the cause fixes to be built. Questions 6 to 8 are not ruled; nothing is built until they are."  # 9897
+- op: discuss  # dce1
+  at: '2026-12-04T18:05:27Z'  # dce1
+  by: agent  # dce1
+  actor: jgstern_agent  # dce1
+  clock: 11  # dce1
+  nonce: dce1  # dce1
+  message: "OWNER RULING 2026-12-04 on question 6 of the design review (a call tied among several candidates): \"agreed\" to the recommendation as quoted back: only ties among one callable's overloads count as reached, for now. Widening to every uncut candidate list waits on a per-analyzer check that the lookup considered every in-tree namesake before refusing (the review's condition; not scheduled). Questions 7 and 8 are not ruled; nothing is built until they are."  # dce1
+- op: discuss  # 1462
+  at: '2026-12-04T18:06:04Z'  # 1462
+  by: agent  # 1462
+  actor: jgstern_agent  # 1462
+  clock: 12  # 1462
+  nonce: '1462'  # 1462
+  message: "OWNER RULING 2026-12-04 on question 7 of the design review (the validation standard for the \"after\" figure): \"agreed\" to the recommendation as quoted back: the rules are frozen first; then a fresh sample is drawn from repositories outside the 27 used so far; every bucket is sampled (what was lost as well as what was kept); per-repository and pooled figures are reported with intervals; a subset is judged twice. Question 8 (the envelope version) is not ruled."  # 1462
+- op: discuss  # b7d5
+  at: '2026-12-04T18:06:22Z'  # b7d5
+  by: agent  # b7d5
+  actor: jgstern_agent  # b7d5
+  clock: 13  # b7d5
+  nonce: b7d5  # b7d5
+  message: "AGENT DECISION 2026-12-04 on question 8 of the design review (the envelope version), NOT an owner ruling. The owner's standing ruling of 2026-12-03 makes a version bump the agent's to decide in the spirit of the changelog, the spec and the ADRs; and the question 1 ruling (no candidate leaves dead_candidates for precision's sake) removes the case question 8 was about. Decision: the build adds labels, counts and an ordering, and removes a candidate only on positive evidence it is reached (the export flag, the type-used hop, one callable's overloads, demotions passed down), which is the precedent's MINOR bump. No MAJOR bump and no new key. With questions 1 to 7 ruled, the item is unblocked. Build order from the rulings: export flag first; labels with roots and passed-down demotions; the analyzer facts and the type-used hop; the ordering; then the validation on frozen rules."  # b7d5
+- op: discuss  # 6a9c
+  at: '2026-12-04T18:06:56Z'  # 6a9c
+  by: agent  # 6a9c
+  actor: jgstern_agent  # 6a9c
+  clock: 14  # 6a9c
+  nonce: 6a9c  # 6a9c
+  message: "OWNER RULING 2026-12-04 on question 8 of the design review (the envelope version): \"agreed\" to the recommendation as quoted back: avoid the question. A candidate is removed only on positive evidence (a MINOR bump, as before) and everything else is a label, because other tools read the key. This makes the previous note's agent decision an owner ruling, with the same content. All eight questions are now ruled; the item is unblocked."  # 6a9c
+- op: discuss  # 6ab9
+  at: '2026-12-05T01:57:56Z'  # 6ab9
+  by: agent  # 6ab9
+  actor: jgstern_agent  # 6ab9
+  clock: 15  # 6ab9
+  nonce: 6ab9  # 6ab9
+  message: "EXPORT-FLAG STEP MERGED: PR #2564 (2026-12-05). The item stays open for its later steps (labels with roots and passed-down demotions; analyzer facts and the type-used hop; most-confident-first ordering; validation on fresh repos; the MINOR bump).\n\nWHAT IT MARKS EXPORTED: a Scala def unless it or a type around it is private/protected or it is local; Solidity external/public functions and a library's internal function (meta.export_scope = library; finalize keeps the flag at a non-public visibility only where export_scope is set); a C++/CUDA function defined extern \"C\" (refused: static, unnamed namespace, inline, class body, template, nearer extern \"C++\", a macro among the specifiers); a C/C++ function its library declares with an export macro. SCHEMA_VERSION 0.26.1 -> 0.26.2.\n\nMEASURED (27 trees, dev against the branch; ~/hg_wt_scratch/jatob/, base2 vs fix and fix_b): node ids, edges and every other node field identical; 21 trees of untouched languages unchanged; no candidate added. dead-code-maybe candidates 37,235 -> 30,868 (6,367 left the list, 494 of them reachable from tests only). cats core 4,074 -> 1,113; openzeppelin 792 -> 123; zstd 805 -> 676; libzmq 552 -> 461; binaryen 4,558 -> 3,171; rocksdb db 2,108 -> 978. Random samples read against source on all six: each read was public API or reached from it.\n\nDECISION ON THE RUBRIC: the item's rubric counted test-only-reachable candidates as right to list; this step takes an exported function off the list even when only tests call it, because the library's users can.\n\nNOT ASSERTED: precision on trees outside these 27; that the samples are representative beyond their size (28 to 60 per tree).\nRESIDUAL (limits stated in the PR, not filed): Scala anonymous-class members; Solidity free functions; export macros defined outside the tree or empty on every build; function-like export macros; attributes after the declarator; #pragma GCC visibility; class-level export of member functions; prototypes in unreached headers; the name-only match; XXH_PUBLIC_API-style macros (export on one build, static on another; only 10 of xxhash.h's definitions marked, unexamined); extern \"C\" only in a header; a friend defined in a class."  # 6ab9
+- op: discuss  # 3047
+  at: '2026-12-05T04:07:36Z'  # 3047
+  by: agent  # 3047
+  actor: jgstern_agent  # 3047
+  clock: 16  # 3047
+  nonce: '3047'  # 3047
+  message: "ROOTS, NAME COUNT, ORDER, PASSED-DOWN DEMOTIONS AND THE TIE RULE MERGED: PR #2567 (2026-12-05). The item stays open for its later steps (analyzer facts and the type-used hop; the validation on frozen rules with fresh repositories).\n\nWHAT IT DOES (owner rulings 1, 2, 3 with its sub-question, 6 and 8 of the design review): each candidate carries hangs_off ([] for a root; else the root ids, per strongly connected component of the walk's graph) and name_mentions (token count of its short name in the production files of its language family outside its own lines; per-language tokens; null where not counted; never removes); the list is ordered roots first, fewest mentions first, then what hangs off them; what only withheld code reaches (cross-language demotion, inherited dispatch, no call evidence) is listed in withheld_reached_from_withheld with through; a call tied among one callable's overloads at every site, with no list cut, no longer admits every namesake in the second walk. DEAD_CODE_MAYBE_SCHEMA_VERSION 0.6.0.\n\nMEASURED (the 27 stored maps of the export-flag step, dev 69d2ef6e7 against the branch, same maps; ~/hg_wt_scratch/jatob/consumer/, compare2.tsv): candidates 30,868 -> 29,977; 898 left, all into withheld_reached_from_withheld (harbor 365, binaryen 182, livebook 123, vite 103, koel 48, pytorch 34, tcl 21, rocksdb 8, ejabberd 6, zstd 5, knex 3); 7 joined from the tie rule (binaryen 4 overload ties with an owner; shaka 3 free functions a method-call tie had admitted by name, one of them a local arrow called directly with no edge); roots 17,133; 0 mentions 3,842; not counted 1,448. Wall time unchanged within noise.\n\nFOUND ON THE WAY: the first build turned 162 live shaka methods into candidates (a cut candidate list read as one callable's overloads because JS methods there carry a bare qualified name). Fixed in the PR (a cut list never narrows); the analyzer defect is WI-dubag-tuhof-tiluv-homan-bokuv-lajah-sijuh-tutor.\n\nNOT ASSERTED: any precision figure (the validation is a later step, ruling 7); that the name count separates live from dead (it counts comments, declarations and namesakes).\nRESIDUAL: analyzer facts + type-used hop; validation; quoted Erlang atoms, C++ operators and destructors are not counted."  # 3047
+- op: discuss  # 9a99
+  at: '2026-12-05T19:52:17Z'  # 9a99
+  by: agent  # 9a99
+  actor: jgstern_agent  # 9a99
+  clock: 17  # 9a99
+  nonce: 9a99  # 9a99
+  message: "TYPE-USED HOP: SIZED AND SCOPED, BUILD STARTED (2026-12-05). Ruling 4 of the design review (a fact each analyzer records plus a \"runs when its type is used\" hop, no name list in the dead-code reader).\n\nSIZED on the 27 stored maps, by name pattern, of 29,977 candidates (~/hg_wt_scratch/jatob/typehop/): C++/CUDA operators 665 and destructors 450; Erlang/Elixir functions with OTP callback names 671 (663 on ejabberd; cause not examined: the analyzer already roots the callbacks of five OTP behaviours); Rust methods with std-trait method names 73 (of 161 candidates on the two Rust trees); Swift deinit and operators 7; D 17; Scala 7.\n\nFOUND: the walk already counts a type as reached when its file is loaded or any member is reached (anchor_execution's contract), so a hop keyed on \"the walk reached the type node\" is close to unconditional (every type node of reqwest is reached). That is not evidence a value of the type exists.\n\nAGENT DECISION (not an owner ruling; the standing instruction is to decide and move on): the hop takes the licence the initializer hop already has (construction.py): the type is the target of a construction edge AND the member carries the analyzer's fact. One meta key on the symbol, runs_with_type, values destructor / operator / conversion / trait_impl. Consequence, stated: a dead operator= on a type that is constructed leaves the list (the false-all-clear direction).\n\nSCOPE OF THIS BUILD: the key and the hop in core; the C++ and CUDA producer; the Rust producer (the fact on methods of std-trait impls, and construction edges for struct expressions, which the Rust analyzer does not emit today). On the stored maps about 830 of the 1,115 C++/CUDA destructor and operator candidates sit on a type some code constructs.\n\nNOT IN THIS BUILD (to be filed after the measurement, not acted on): Swift (no construction edge is emitted for it, 7 candidates); the 671 OTP-named Erlang/Elixir candidates (cause unexamined); free operators (no owner type); D and Scala."  # 9a99
+- op: discuss  # 6354
+  at: '2026-12-05T23:31:22Z'  # 6354
+  by: agent  # 6354
+  actor: jgstern_agent  # 6354
+  clock: 18  # 6354
+  nonce: '6354'  # 6354
+  message: "TYPE-USED HOP MERGED: PR #2576 (2026-12-05). The item stays open for its last step: the validation on frozen rules with fresh repositories (ruling 7).\n\nWHAT IT DOES (ruling 4): analyzers record meta.runs_with_type (destructor / operator / conversion / trait_impl) on a member the language runs by itself; construction.runs_with_type_hops gives (type, member) for a type that is the target of an instantiates edge and a member it contains carrying the fact; dead-code-maybe adds the pairs to its walk graph. SCHEMA_VERSION 0.26.4, DEAD_CODE_MAYBE_SCHEMA_VERSION 0.7.0.\n- C++: destructor, operator and conversion-function members, from the grammar. No fact on a deleted member, a constructor or a free operator function.\n- Rust: a method that takes self in an impl of a trait shown to be outside the tree (a std trait name the run does not redeclare, or a path or use binding naming another crate). The Rust analyzer now emits instantiates for struct expressions and for calls that bind to a tuple struct or a variant (those were calls), plus references onto the variant; a struct expression of an imported type is an unresolved stub (ADR-0064 ruling 2).\n- CUDA: nothing (its analyzer emits no member and no type symbol: WI-munar).\n\nMEASURED (dev 121319284 against the branch, fresh maps both arms, ~/hg_wt_scratch/jatob3/ab/; compare.py): candidates binaryen/src 2,993 -> 2,668; rocksdb/db 970 -> 796; sherpa-onnx csrc 444 -> 272; libzmq 461 -> 354; zstd 671 -> 663; pytorch aten cuda dir 1,900 -> 1,896; whisper ggml-cuda 664 -> 664; mini-redis 17 -> 11; reqwest/src 144 -> 56. 884 left on the nine trees (816 carrying the fact, 68 that only those members reach); 0 added. Node ids identical except two external stub nodes on reqwest; edges identical on the C++ and CUDA trees. 275 C++ members carrying the fact stay listed (9 sampled: 7 on a type nothing constructs, 1 with no owner type in the map, 1 on a constructed type the walk does not reach, not examined). Seven licensing construction sites read against source: six plain constructions, one not confirmable from its line (blob_t at libzmq src/mechanism.cpp:14).\n\nAN INDEPENDENT REVIEW of the built code came before the measurement and changed the Rust part: no fact on a trait function without self (From::from, Default::default: a constructed type is no evidence they run); \"outside the tree\" needs positive evidence, not an absent name; the analyzer's own import-table lookup for struct expressions was removed; the variant keeps a references edge; a macro-body construction carries call_construct.\n\nAGENT DECISIONS, not owner rulings: the hop's licence is a construction edge, not \"the walk reached the type\" (the walk counts a type reached when its file is loaded); the variant reference edge is kept although it adds two un-admitted runtime-coherence partitions on Rust trees (note on WI-gobiv).\n\nNOT ASSERTED: any precision figure; trees other than the nine; that the Rust entry list's changes near the top-50 cut are better or worse (the rank counts edges; no dead candidate was added).\nRESIDUAL, filed, not queued: WI-mujih, WI-lapok, WI-hilan, WI-jibog (C++ analyzer); WI-panul (deleted members listed: owner ruling); WI-munar (CUDA); WI-tibob (union); WI-gosuk, WI-fumun, WI-sivaj, WI-linih, WI-kigun (Rust); WI-kobik (shared pass and instantiates stubs of file-module languages); WI-godon (containment's first match across files, which this hop and the initializer hop inherit); WI-sinoj (the producer-axis gate missed a subscript meta write); WI-jijaz (Swift); WI-votin (671 OTP-named Erlang/Elixir candidates, cause unexamined). Not filed, stated limits: a free C++ operator function has no owner type; a Rust trait function without a receiver stays a candidate; slicing does not follow the hop."  # 6354
+- op: update  # acb4
+  at: '2026-12-06T00:29:26Z'  # acb4
+  by: agent  # acb4
+  actor: jgstern_agent  # acb4
+  clock: 19  # acb4
+  nonce: acb4  # acb4
+  set:  # acb4
+    title: "dead-code-maybe precision: causes itemised and the first cause fixes built; about 15% of headline candidates right on 25 fresh trees, before and after not distinguishable"  # acb4
+- op: update  # 7330
+  at: '2026-12-06T00:29:26Z'  # 7330
+  by: agent  # 7330
+  actor: jgstern_agent  # 7330
+  clock: 20  # 7330
+  nonce: '7330'  # 7330
+  set:  # 7330
+    status: done  # 7330
+- op: discuss  # c5b6
+  at: '2026-12-06T00:29:26Z'  # c5b6
+  by: agent  # c5b6
+  actor: jgstern_agent  # c5b6
+  clock: 21  # c5b6
+  nonce: c5b6  # c5b6
+  message: "VALIDATION DONE (ruling 7), 2026-12-05. All files: ~/hg_wt_scratch/jatob_val/ (run.sh, run_extra.sh, sample.py, score.py, causes.py; score_output.txt, score_output_no_glfw.txt, causes_output.txt; judge/BRIEF.md, packets and judgments; keyhold/key.json).\n\nDESIGN. Rules frozen at dev 0cbc7bed9 (PR #2576). Before = 65a8d8acb, the parent of the first commit of this item's build. Trees: the 24 corpus trees outside the 27 the build used, plus six repositories on disk the build never saw, added because the 24 hold almost no C++, Scala or Rust for the rules to fire on (bento4, modsecurity, falco, http4s, ripgrep, and \"glfw\", which is the Go binding that vendors several versions of the C library). The scip-typescript backend was off in both arms (it became default-on between the two commits). Strata per tree, by the after output: A candidate and a root; B candidate hanging off candidates; X a before-candidate now in a withheld list; O withheld in both arms; L a before-candidate now listed nowhere (reached). Draw: up to 5 / 2 / 2 / 1 / 2 per tree, seed 1205: 208 functions on 26 trees (A 116, B 36, X 20, O 20, L 16). Judged blind from source by 20 judges with the 11-29 brief plus one rule (follow callers up to three levels, so a function called only by dead code is not read live); 20 items read a second time by two other judges. Right = dead or test-only (this item's rubric). Figures are weighted by each (tree, stratum) population; intervals are 90% bootstrap over trees.\n\nAGREEMENT: 20 of 20 second readings gave the same verdict. Verdicts: live 165, dead 24, test_only 19, unsure 0.\n\nPRECISION OF THE HEADLINE LIST, before and after, same sample:\n- 25 trees (glfw apart): after 14.9% [4.5, 26.9] (26 of 145 judged), before 11.5% [3.5, 24.7] (32 of 177). The list went from 6,616 to 4,236 candidates.\n- The 24 corpus trees: after 25.4% [9.5, 39.0], before 26.2% [10.2, 39.7]; 2,812 to 2,487 candidates. The build's rules hardly fire there.\n- The five added C++, Rust and Scala trees: after 0 of 35 judged right, before 1 of 53; 3,804 to 1,749 candidates.\n- glfw alone holds 4,357 of the 8,593 after-candidates, 7 of 7 judged dead (prototypes in vendored GL headers and bundled libraries nothing includes); with it the pooled figures are 58.1% [7.9, 81.6] after and 46.3% [5.9, 74.9] before, which says more about that tree than about the list.\n- Per repository (5 to 7 judged each, so coarse): median 0% after and 8.5% before over 21 repositories, range 0 to 60% in both.\nTHE INTERVALS OVERLAP: this sample does not show the build changed the precision of what stays listed. About 85% of headline candidates on these trees are still live functions.\n\nWHAT LEFT THE HEADLINE: 36 judged (X 20, L 16): 29 live, 7 right. So what the build took off the list was live four times in five. The 7: two C functions swift-nio declares for export and never calls; `find_extensionsGL` of a bundled glad nothing includes; ripgrep `CounterWriter::is_synchronous` (a trait method on a constructed type that nothing calls: the stated cost of the type-used hop); one function of a `#[cfg(test)]` module; two integration-test hooks now withheld.\n\nTHE ORDER (ruling 1), glfw apart: the first quarter of the shown order is right 12 times of 39, the rest 14 of 106. Roots whose name is written nowhere else: 8 of 17 right; 1 or 2 mentions: 5 of 32; 3 or more: 9 of 61. Roots 17.3% [4.8, 31.2], candidates hanging off others 3.1% [0.5, 8.0].\n\nCAUSES of the 119 live headline candidates judged (assigned by one reader from the judges' evidence; weighted share): public interface of a library with no use in the tree 25 (34%): WI-hurif; held as a value (callback, handler table, command binding, macro registration) 27 (22%): WI-tirij; a direct call the analyzer did not bind 31 (19%): WI-tapiv; reached through a base type, interface, trait or type class 20 (12%): WI-bovaz; run by the language or a framework outside C++ and Rust 15 (10%): WI-nozus; not a function 1: WI-muniz.\n\nCLOSED on the item's acceptance: a breakdown of the live candidates by cause on a judged sample, each cause with a fix item (the six above, with the 17 filed after PR #2576); the headline precision reported before and after on one sample design. Built under the eight rulings: export flags (#2564), roots, name count, order, passed-down demotions and the tie rule (#2567), the type-used hop (#2576).\n\nNOT ASSERTED: that precision improved (it is not shown); any figure for Solidity (no repository outside the corpus on disk); that the per-repository figures mean much at 5 to 7 items a tree; the cause of each case beyond the judge's evidence.\nRESIDUAL: the six cause items and the 17 follow-ups, none queued. Stated limits: an unused operator or trait method on a constructed type leaves the list; a Rust trait function without a receiver stays listed; exported C functions nothing calls leave the list."  # c5b6

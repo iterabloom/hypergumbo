@@ -1,0 +1,22 @@
+- op: create  # ebc6
+  at: '2026-11-30T14:29:09Z'  # ebc6
+  by: agent  # ebc6
+  actor: jgstern_agent  # ebc6
+  clock: 1  # ebc6
+  nonce: ebc6  # ebc6
+  data:  # ebc6
+    kind: work_item  # ebc6
+    title: "C++: a class named only by elaborated specifiers (`void f(class X *p)`) has no node"  # ebc6
+    status: todo_soft  # ebc6
+    priority: 4  # ebc6
+    parent:  # ebc6
+    tags:  # ebc6
+    - cpp  # ebc6
+    - analysis_quality  # ebc6
+    - v21_residual  # ebc6
+    isbefore: []  # ebc6
+    duplicate_of: []  # ebc6
+    not_duplicate_of: []  # ebc6
+    pr_ref:  # ebc6
+    description: "Construct: a class that appears only in elaborated type specifiers (`class X *p` in a parameter or field), with no forward declaration and no definition in the tree. v20 minted one class node per mention (all tied); d5ed8d728 mints none, and 9b0ba05ec does not offer elaborated specifiers because their position's scope chain is not the class's scope (`class X *node;` inside `struct N` would read `N::X`). Repro (N/cfam1/fixtures/WI-rosog_nodes/elab.cpp): `void f(class X *p, class X *q) {}` / `void g(class X &r) {}`; `python -m hypergumbo_core run <dir> --out x.json` at 576d876dd (v21 pull request): functions f and g, no class X. Expected: one node for X at the first mention, scoped by C++'s rule for elaborated declarations (the innermost enclosing namespace), when nothing else declares X. Fixing it adds nodes. Not measured on the six C++ trees."  # ebc6
+    fields: {}  # ebc6

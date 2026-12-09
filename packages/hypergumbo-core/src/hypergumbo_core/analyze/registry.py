@@ -53,6 +53,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, Mapping
 
+from .. import kept_work
 from .base import AnalysisResult
 from ..ir import compute_pass_version
 from ..yaml_catalogs import CatalogueError
@@ -88,7 +89,9 @@ AnalyzerFunc = Callable[..., AnalysisResult]
 # ADR-0045 §5's ``executes_analysed_code`` lands on the same surface: which
 # store a backend's opt-in belongs in (trust grant vs preference) follows
 # from a bit the backend declares, never from a list someone remembers to
-# update — so the next backend cannot omit either declaration.
+# update — so the next backend cannot omit either declaration. Its sibling
+# ``starts_programs_in_project`` (ADR-0045 ruling 3) decides whether the
+# analysed repository's own config file may turn the backend on.
 
 SPAN_ROLE_TOKEN = "token"
 """``Symbol.span`` is the identifier token (rust-analyzer's Definition
@@ -294,6 +297,13 @@ class RegisteredAnalyzer:
             ``build.rs`` and proc macros); its opt-in is then a per-repository
             trust grant, never a config preference. The trust store and the
             config deny-list are DERIVED from this bit.
+        starts_programs_in_project: ADR-0045 ruling 3. True when this
+            backend's index run starts programs with the analysed project as
+            their working directory (scip-python runs pip and python there),
+            so the project can choose which program runs: a version
+            manager's shim reads the project's own version file. Its opt-in
+            is then refused from the PROJECT config tier; the user's own
+            tiers still accept it.
         merge: ADR-0057 §10. ``None`` for the sole producer of its languages;
             a :class:`MergeAnchor` for a backend whose records pair with
             another producer's; a :class:`MergeDisjoint` for one that shares a
@@ -324,6 +334,7 @@ class RegisteredAnalyzer:
     depends_on: list[list[str]] = field(default_factory=list)
     # ADR-0045 §5 / ADR-0057 §10 (WI-hohuh): the producer contract.
     executes_analysed_code: bool = False
+    starts_programs_in_project: bool = False
     merge: MergeAnchor | MergeDisjoint | None = None
     emits_origin: str | None = None
 
@@ -488,6 +499,7 @@ def register_analyzer(  # nosec B107 — pass_label/backend defaults are tag str
     find_files: Callable[[Path], Iterable[Path]] | None = None,
     depends_on: list[list[str]] | None = None,
     executes_analysed_code: bool = False,
+    starts_programs_in_project: bool = False,
     merge: MergeAnchor | MergeDisjoint | None = None,
     emits_origin: str | None = None,
 ) -> Callable[[AnalyzerFunc], AnalyzerFunc]:
@@ -534,6 +546,10 @@ def register_analyzer(  # nosec B107 — pass_label/backend defaults are tag str
         executes_analysed_code: ADR-0045 §5 — True when activating this
             backend executes code from the analysed repository. Decides
             which store its opt-in lands in (trust grant vs preference).
+        starts_programs_in_project: ADR-0045 ruling 3 — True when this
+            backend's index run starts programs with the analysed project as
+            their working directory. Its ``[backends]`` key is then refused
+            from the project's own config file.
         merge: ADR-0057 §10 — how this backend's records relate to another
             producer's for the same language: a :class:`MergeAnchor`
             (``name_key``, ``span_role``, measured ``authoritative_for``)
@@ -585,6 +601,7 @@ def register_analyzer(  # nosec B107 — pass_label/backend defaults are tag str
             find_files=find_files,
             depends_on=[list(clause) for clause in depends_on] if depends_on else [],
             executes_analysed_code=executes_analysed_code,
+            starts_programs_in_project=starts_programs_in_project,
             merge=merge,
             emits_origin=emits_origin,
         )
@@ -606,12 +623,19 @@ def get_analyzer(name: str) -> RegisteredAnalyzer | None:
 
 
 def get_all_analyzers() -> Iterator[RegisteredAnalyzer]:
-    """Get all registered analyzers in priority order.
+    """Get all registered analyzers in priority order, then by name.
+
+    The name closes the order: registration order among equal priorities is
+    the order entry points were discovered in, which is the installation's,
+    not the source tree's. ``run_all_analyzers`` collects results in this
+    order, so it decides the order of the symbol and edge lists.
 
     Yields:
-        RegisteredAnalyzer objects, sorted by priority (ascending).
+        RegisteredAnalyzer objects, sorted by (priority, name) ascending.
     """
-    for analyzer in sorted(_ANALYZER_REGISTRY.values(), key=lambda a: a.priority):
+    for analyzer in sorted(
+        _ANALYZER_REGISTRY.values(), key=lambda a: (a.priority, a.name),
+    ):
         yield analyzer
 
 
@@ -633,8 +657,10 @@ def config_optin_backends() -> frozenset[str]:
     """Names of the opt-in backends a CONFIG tier may enable (ADR-0045 ruling 5).
 
     An alternative arm (:data:`ALTERNATIVE_BACKENDS`) that declares
-    ``executes_analysed_code=False`` — scip-python (WI-nanom) — is a
-    preference: ``[backends] <name> = true`` in either tier turns it on. The
+    ``executes_analysed_code=False`` — scip-python (WI-nanom), scip-typescript
+    — is a preference: ``[backends] <name> = true`` in a config tier turns it
+    on; the project tier may not carry the key of one that declares
+    ``starts_programs_in_project`` (:func:`backends_starting_programs_in_project`). The
     executing ones are :func:`backends_executing_analysed_code` and belong to
     the trust store instead. Derived from the declarations, like the
     deny-list, so the next backend lands in the right store by describing
@@ -644,6 +670,16 @@ def config_optin_backends() -> frozenset[str]:
         a.name for a in _ANALYZER_REGISTRY.values()
         if a.backend in ALTERNATIVE_BACKENDS and not a.executes_analysed_code
     )
+
+
+def backends_starting_programs_in_project() -> frozenset[str]:
+    """Names of the registered analyzers declaring ``starts_programs_in_project``.
+
+    ADR-0045 ruling 3: the project config tier refuses exactly these keys,
+    derived from the declaration like :func:`backends_executing_analysed_code`.
+    Does not trigger discovery; call :func:`ensure_discovered` first.
+    """
+    return frozenset(a.name for a in _ANALYZER_REGISTRY.values() if a.starts_programs_in_project)
 
 
 def backends_executing_analysed_code() -> frozenset[str]:
@@ -904,10 +940,12 @@ def ensure_discovered() -> None:
     Subsequent calls are no-ops until clear_registry() resets the flag.
     """
     global _discovered
+    kept_work.used(ensure_discovered)
     if _discovered:
         return
-    _discovered = True
-    _load_entry_point_modules()
+    with kept_work.filling(ensure_discovered):
+        _discovered = True
+        _load_entry_point_modules()
 
 
 def clear_registry() -> None:

@@ -1,0 +1,21 @@
+- op: create  # fa35
+  at: '2026-12-05T05:02:18Z'  # fa35
+  by: agent  # fa35
+  actor: jgstern_agent  # fa35
+  clock: 1  # fa35
+  nonce: fa35  # fa35
+  data:  # fa35
+    kind: work_item  # fa35
+    title: "hypergumbo-social (post-MVP): annotations attached to symbols in public dependencies, kept stable across refactors"  # fa35
+    status: todo_soft  # fa35
+    priority: 4  # fa35
+    parent:  # fa35
+    tags:  # fa35
+    - hypergumbo_social  # fa35
+    - someday  # fa35
+    isbefore: []  # fa35
+    duplicate_of: []  # fa35
+    not_duplicate_of: []  # fa35
+    pr_ref:  # fa35
+    description: "CONTEXT: hypergumbo-social is a proposed optional package (packages/hypergumbo-social, NOT core) for anonymously sharing hypergumbo catalogue overlays between users over Tor. Design rule: Tor carries only writes (clients upload signed envelopes over ordinary 3-hop circuits to one mailbox onion service); all reads come from a clearnet git mirror that readers fetch whole, so Tor load grows with writers, not readers. Full plan: ~/hypergumbo_lab_notebook/notebookjournal_12042026_2354.md (§11 item 2).\n\nAn annotation is a short signed note keyed to a symbol in a public package version (e.g. \"this function performs network I/O when X\"), addressed by stable symbol id so it survives line moves. Goes through the mandatory redaction pass. `explain`/`sketch` could surface followed authors' annotations.\n\nCLOSE WHEN: the envelope kind exists and an annotation on a public dependency symbol shows up for a follower after pull."  # fa35
+    fields: {}  # fa35

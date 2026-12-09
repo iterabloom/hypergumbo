@@ -45,6 +45,21 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/forgejo-api.sh"
 
 load_env
+
+# NOT FROM A LINKED WORKTREE (WI-lazak). Every file this script keeps is
+# "$REPO_ROOT/.git/<name>" (PR_PENDING, the watcher handle and log, the result
+# sentinel, the history ledger, the vPR queue), and REPO_ROOT is the worktree's
+# top level, where .git is a FILE: every one of those writes fails, and the
+# PR_PENDING gate other runs wait on is never set. Refused here, before the
+# mode gate and before any write -- the sentinel cannot be written either, so
+# the message and exit 1 are the whole record.
+if [[ -f "$REPO_ROOT/.git" ]]; then
+	_main_checkout="$(dirname "$(git -C "$REPO_ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)")"
+	echo "❌ auto-pr: $REPO_ROOT is a linked worktree; its state files live in the main checkout's .git." >&2
+	echo "   Run it from the main checkout: cd $_main_checkout (check the branch out there first)." >&2
+	exit 1
+fi
+
 QUEUE_FILE="$REPO_ROOT/.git/PR_QUEUE"
 
 # ------------------------------------------------------------------
@@ -225,6 +240,34 @@ _autopr_warn_orphan_tracker_sync_prs() {
 	if (( warned > 0 )); then
 		echo "   (This PR was open before this auto-pr started — it should have merged" >&2
 		echo "    on its own auto-sync cycle but appears stuck.)" >&2
+	fi
+	return 0
+}
+
+# --- The scheduled full run gates merging (WI-kidop; owner ruling 2026-11-17) ---
+# scripts/scheduled-gate reads the last full-suite verdict from origin/badges
+# and holds the rule (its docstring): a RED run stops the merge unless this
+# branch names a red step in a `Fixes-scheduled-run:` trailer, or commits on
+# the base since the red commit name every red step, or the change is tracker
+# data alone. GREEN and NOT KNOWN pass. Its one line is printed either way.
+# Returns 1 only on the helper's own "blocked" (exit 3): a missing or broken
+# helper must not stop every merge, and says so.
+# Called twice per run: before anything is pushed (no pull request, no CI,
+# spent on a merge that will be refused) and again just before the merge (the
+# verdict can turn red while CI is polled).
+_scheduled_run_gate() {
+	local base_branch="$1" out rc=0
+	if [[ ! -x "$SCRIPT_DIR/scheduled-gate" ]]; then
+		echo "scheduled gate: NOT KNOWN ($SCRIPT_DIR/scheduled-gate is missing); not blocking"
+		return 0
+	fi
+	out=$("$SCRIPT_DIR/scheduled-gate" check --base "origin/$base_branch" --head HEAD 2>&1) || rc=$?
+	[[ -n "$out" ]] && echo "$out"
+	if [[ $rc -eq 3 ]]; then
+		return 1
+	fi
+	if [[ $rc -ne 0 ]]; then
+		echo "scheduled gate: NOT KNOWN (scheduled-gate exited $rc); not blocking"
 	fi
 	return 0
 }
@@ -1026,7 +1069,7 @@ _autopr_branch_push_fallback() {
 		echo "   [test] simulated branch push FAILED"
 		;;
 	*)
-		if git -c credential.helper="!f() { echo username=$USER; echo password=$TOKEN; }; f" \
+		if git_with_token "$USER" "$TOKEN" \
 			push "$remote" "HEAD:refs/heads/$branch" 2>&1; then
 			pushed=true
 		fi
@@ -1119,7 +1162,7 @@ _autopr_github_push_create() {
 		;;
 	*)
 		local _push_out=""
-		if _push_out=$(git -c credential.helper="!f() { echo username=$USER; echo password=$FORGE_TOKEN; }; f" \
+		if _push_out=$(git_with_token "$USER" "$FORGE_TOKEN" \
 			push "$remote" "HEAD:refs/heads/$branch" 2>&1); then
 			echo "$_push_out"
 			pushed=true
@@ -1131,7 +1174,7 @@ _autopr_github_push_create() {
 			# genuinely diverged (surface it; never queue a duplicate vPR).
 			if grep -qE "\[rejected\]|non-fast-forward" <<<"$_push_out"; then
 				local _remote_tip=""
-				_remote_tip=$(git -c credential.helper="!f() { echo username=$USER; echo password=$FORGE_TOKEN; }; f" \
+				_remote_tip=$(git_with_token "$USER" "$FORGE_TOKEN" \
 					ls-remote "$remote" "refs/heads/$branch" 2>/dev/null | awk '{print $1}') || true
 				if [[ -n "$_remote_tip" && "$_remote_tip" == "$local_sha" ]]; then
 					echo "   ↩️  Remote branch already at ${local_sha:0:8} — push is already done"
@@ -1755,7 +1798,7 @@ Individual commits are preserved in the history."
 	else
 		while [[ $attempt -le $max_attempts ]]; do
 			# forge-egress: scrubbed
-			PUSH_OUTPUT=$(git -c credential.helper="!f() { echo username=$USER; echo password=$TOKEN; }; f" \
+			PUSH_OUTPUT=$(git_with_token "$USER" "$TOKEN" \
 				push "$push_remote" "HEAD:refs/for/$base_branch/$tip_branch" \
 				-o title="$pr_title" \
 				-o description="$push_desc" \
@@ -1874,6 +1917,15 @@ Individual commits are preserved in the history."
 		esac
 		_autopr_state_final="$CI_VERDICT_STATE"
 		exit "$poll_result"
+	fi
+
+	# WI-kidop: the verdict may have turned red while CI was polled.
+	if ! _scheduled_run_gate "$base_branch"; then
+		echo ""
+		echo "PR #$PR_NUM is open and its own CI passed; it is not merged."
+		echo "When the block lifts: ./scripts/merge-pr $PR_NUM"
+		_autopr_state_final="blocked_scheduled_red"
+		exit 1
 	fi
 
 	# Merge PR using fast-forward (default) or squash (if --squash flag)
@@ -2265,6 +2317,13 @@ do_pr() {
 
 	local push_remote="origin"
 
+	# WI-kidop: refuse before anything is pushed when the last scheduled
+	# full run is red and this branch does not name the red step.
+	if ! _scheduled_run_gate "$BASE_BRANCH"; then
+		_autopr_state_final="blocked_scheduled_red"
+		exit 1
+	fi
+
 	# --- INV-rahib fix: create gate BEFORE push ---
 	# Previously PR_PENDING was created after push + PR identification,
 	# leaving a window where tracker auto-sync could start and advance dev.
@@ -2334,7 +2393,7 @@ do_pr() {
 	else
 		while [[ $attempt -le $max_attempts ]]; do
 			# forge-egress: scrubbed
-			PUSH_OUTPUT=$(git -c credential.helper="!f() { echo username=$USER; echo password=$TOKEN; }; f" \
+			PUSH_OUTPUT=$(git_with_token "$USER" "$TOKEN" \
 				push "$push_remote" "HEAD:refs/for/$BASE_BRANCH/$BRANCH" \
 				-o title="$TITLE" \
 				-o description="$PUSH_DESC" \
@@ -2646,7 +2705,7 @@ do_pr() {
 					# GitHub: plain force-push the rebased head (new SHA → Woodpecker
 					# reruns on it). No AGit refs/for.
 					resolve_forge_token
-					git -c credential.helper="!f() { echo username=$USER; echo password=$FORGE_TOKEN; }; f" \
+					git_with_token "$USER" "$FORGE_TOKEN" \
 						push origin "HEAD:refs/heads/$BRANCH" --force-with-lease --quiet 2>/dev/null && _rebase_pushed=true
 				else
 					git push origin "HEAD:refs/for/$BASE_BRANCH/$BRANCH" -o force-push=true --quiet 2>/dev/null && _rebase_pushed=true
@@ -2676,6 +2735,15 @@ do_pr() {
 				git rebase --abort 2>/dev/null || true
 			fi
 		fi
+	fi
+
+	# WI-kidop: the verdict may have turned red while CI was polled.
+	if ! _scheduled_run_gate "$BASE_BRANCH"; then
+		echo ""
+		echo "PR #$PR_NUM is open and its own CI passed; it is not merged."
+		echo "When the block lifts: ./scripts/merge-pr $PR_NUM"
+		_autopr_state_final="blocked_scheduled_red"
+		exit 1
 	fi
 
 	# Merge PR using fast-forward (default) or squash (if --squash flag)

@@ -1,0 +1,21 @@
+- op: create  # 05be
+  at: '2026-11-30T20:48:03Z'  # 05be
+  by: agent  # 05be
+  actor: jgstern_agent  # 05be
+  clock: 1  # 05be
+  nonce: 05be  # 05be
+  data:  # 05be
+    kind: work_item  # 05be
+    title: "check-resolved-by-sites reads a bare positional Edge(...) one argument off (dst and edge_type), so such a call-family site is never judged"  # 05be
+    status: todo_hard  # 05be
+    priority: 4  # 05be
+    parent:  # 05be
+    tags:  # 05be
+    - docstring_audit  # 05be
+    - code_hygiene  # 05be
+    isbefore: []  # 05be
+    duplicate_of: []  # 05be
+    not_duplicate_of: []  # 05be
+    pr_ref:  # 05be
+    description: "Found by the 2026-11-30 docstring staleness audit (dev 050d43832): a reviewer flagged it and a default-REJECT verifier re-reproduced it on a fixture of its own (reports under ~/hypergumbo_lab_notebook/staleness_audit_11302026/review and verify; fixtures under the session scratchpad audit/). Corpus impact not measured. resolved_by_sites.py ~129-136 reads args[1]/args[2], right for Edge.create(src, dst, edge_type) but one off for the dataclass Edge(id, src, dst, edge_type). unmarked_sites('Edge(i, a, b, \"calls\", 1)') gives []; Edge(i, a, \"calls\", \"imports\", 1) gives a false site. Latent: the tree has 0 positional Edge constructions. Related, not the same: WI-pitok. r26, v26."  # 05be
+    fields: {}  # 05be

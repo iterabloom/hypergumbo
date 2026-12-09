@@ -4,9 +4,10 @@
 This analyzer uses tree-sitter to parse Julia files and extract:
 - Module declarations
 - Function declarations (both full and short-form)
-- Struct declarations (mutable and immutable)
+- Struct declarations (mutable and immutable, parametric ``Para{T}`` and
+  subtyped ``Sub <: Abs`` heads alike: ``_julia_type_head_name``)
 - Struct member fields (kind="field"; WI-jusus)
-- Abstract type declarations
+- Abstract type declarations (also parametric or subtyped)
 - Macro declarations
 - Constant declarations
 - Module-level variable bindings (kind="variable"; WI-jusus), kept out of call
@@ -59,6 +60,13 @@ two ``struct Inner`` in modules ``A`` and ``B`` shared one bare-name table key,
 so deleting the first moved the second's id and its fields'). Top-level ones
 keep their values.
 
+IMPORTED TYPE NAMES (stable-id scheme v19, WI-rafis). A parameter's and a
+field's hashed type is written through the file's ``import`` / ``using``
+statements (``_julia_type_names``, set per file with ``resolving_type_names``;
+the mechanism WI-palus built), so ``f(x::T)`` under ``import Foo: T`` and
+``f(x::Foo.T)`` are one method. A ``where`` type parameter, a name ``using
+Mod`` brings in unlisted, and ``Base.X`` are hashed as written.
+
 Why This Design
 ---------------
 - Optional dependency keeps base install lightweight
@@ -68,16 +76,25 @@ Why This Design
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, Iterator, Optional
+from typing import TYPE_CHECKING, Any, ClassVar, Collection, Iterator, Optional
 
 from hypergumbo_core.ir import Edge, Span, StableId, Symbol, make_pass_id
+from hypergumbo_core import resolved_by
 from hypergumbo_core.analyze.base import (
+    make_unresolved_edge,
+    refused_tie,
+    tie_candidates,
     AnalysisResult,
     FileAnalysis,
     SymbolsAt,
     TreeSitterAnalyzer,
+    FileTypeNames,
     ancestor_labels,
+    distinguish_same_line_ids,
+    canonical_type_names,
+    file_type_names,
     find_child_by_type,
     iter_tree,
     make_file_id,
@@ -85,6 +102,7 @@ from hypergumbo_core.analyze.base import (
     make_symbol_id,
     make_typed_stable_id,
     node_text,
+    resolving_type_names,
     symbol_declared_by,
     symbols_at,
     visibility_from_modifiers,
@@ -110,18 +128,6 @@ def find_julia_files(repo_root: Path) -> Iterator[Path]:
     The analyzer's own discovery (``_find_source_files``), so the two cannot drift.
     """
     yield from _analyzer._find_source_files(repo_root)
-
-
-def _get_enclosing_module(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
-    """Walk up the tree to find the enclosing module name."""
-    current = node.parent
-    while current is not None:
-        if current.type == "module_definition":
-            id_node = find_child_by_type(current, "identifier")
-            if id_node:
-                return node_text(id_node, source)
-        current = current.parent
-    return None  # pragma: no cover - defensive
 
 
 def _julia_module_chain(node: "tree_sitter.Node", source: bytes) -> list[str]:
@@ -223,16 +229,141 @@ def _julia_parameters(call_node: "tree_sitter.Node", source: bytes) -> list[dict
     return entries
 
 
+#: A ``<:`` followed by its bound with no space (``Vector{<:T}``).
+_SUBTYPE_BOUND_RE = re.compile(r"<:(?=\S)")
+
+
+def _julia_canonical_type(text: str, skip: Collection[str] = ()) -> str:
+    """A hashed type written through the file's imports (``canonical_type_names``),
+    the bound of ``<:`` included.
+
+    The shared name-chain rewrite reads no name right after ``:``, so
+    ``Vector{<:T}`` kept ``T`` as written while ``Vector{T}`` and ``Vector{<:
+    T}`` were rewritten. ``<:`` is one of the operators the typed stable id
+    spaces (``layout_free``: one space around it), so writing that space
+    first changes no layout the id hashes; it only lets the bound be read.
+    (WI-zagon part 3, stable-id scheme v21)
+    """
+    return canonical_type_names(_SUBTYPE_BOUND_RE.sub("<: ", text), skip=skip)
+
+
 def _julia_stable_id(
     kind: str, file_path: str, name: str, chain: list[str],
     meta: Optional[dict[str, Any]], decorators: str = "",
+    type_params: Collection[str] = (),
 ) -> StableId:
-    """The ADR-0035 producer stable_id: module chain plus declared parameters."""
+    """The ADR-0035 producer stable_id: module chain plus declared parameters.
+
+    Each parameter's type is hashed through the file's imports
+    (:func:`_julia_type_names`), its ``where`` type parameters (``type_params``)
+    left alone; ``meta`` keeps the types as written.
+    """
+    if meta is not None:
+        meta = {**meta, PARAMETERS_KEY: [
+            {**entry, "type": _julia_canonical_type(entry["type"], skip=type_params)}
+            if entry.get("type") else entry
+            for entry in meta[PARAMETERS_KEY]
+        ]}
     return declared_arity_stable_id(
         kind=kind, lang="julia", path=file_path, name=name,
         qualified_name=".".join([*chain, name]), arity=declared_arity(meta),
         decorators=decorators,
     )
+
+
+def _julia_where_parameters(call_node: Optional["tree_sitter.Node"], source: bytes) -> list[str]:
+    """The type parameters a method's ``where`` clauses declare
+    (``f(x::T) where T``, ``where {T, S<:Real}``, ``where T<:Number``): the
+    names the clause binds, read from the definition around ``call_node``
+    (the ``where`` / return-type wrappers :func:`_julia_call_of` unwraps)."""
+    names: list[str] = []
+    node = call_node.parent if call_node is not None else None
+    while node is not None and node.type in ("where_expression", "typed_expression"):
+        if node.type == "where_expression":
+            for clause in node.named_children[1:]:
+                items = clause.named_children if clause.type == "curly_expression" else [clause]
+                for item in items:
+                    if item.type == "binary_expression" and item.named_children:
+                        item = item.named_children[0]  # ``T <: Real``
+                    if item.type == "identifier":
+                        names.append(node_text(item, source))
+        node = node.parent
+    return names
+
+
+#: The nodes a Julia file declares a type name with.
+_JULIA_TYPE_DECLARATIONS = frozenset({"struct_definition", "abstract_definition", "primitive_definition"})
+
+
+def _julia_import_bindings(tree: "tree_sitter.Tree", source: bytes) -> Iterator[tuple[str, str]]:
+    """``(bound name, path)`` for each name an ``import`` / ``using`` binds.
+
+    ``import Foo: T`` and ``using Foo: T`` bind ``T`` to ``Foo.T``; ``import
+    Bar: S as Q`` binds ``Q`` to ``Bar.S``; ``import A.B`` (and ``using A.B``)
+    binds the module's own name ``B`` to ``A.B``, and ``import Pkg as P`` binds
+    ``P`` to ``Pkg``. A relative path keeps its dots (``import .Sub: X`` binds
+    ``X`` to ``.Sub.X``). ``using Foo`` binds every name ``Foo`` exports,
+    unlisted, so it binds none the file writes but ``Foo`` itself.
+    """
+    for node in iter_tree(tree.root_node):
+        if node.type not in ("import_statement", "using_statement"):
+            continue
+        for child in node.named_children:
+            if child.type == "selected_import":
+                module, *items = child.named_children
+                prefix = node_text(module, source)
+                for item in items:
+                    if item.type == "import_alias":
+                        original, alias = item.named_children[0], item.named_children[-1]
+                        yield node_text(alias, source), f"{prefix}.{node_text(original, source)}"
+                    else:
+                        name = node_text(item, source)
+                        yield name, f"{prefix}.{name}"
+            elif child.type == "import_alias":
+                original, alias = child.named_children[0], child.named_children[-1]
+                yield node_text(alias, source), node_text(original, source)
+            else:
+                path = node_text(child, source)
+                yield path.rsplit(".", 1)[-1], path
+
+
+def _julia_type_names(tree: "tree_sitter.Tree", source: bytes) -> FileTypeNames:
+    """What the file's imports make a type name mean (WI-rafis, scheme v19;
+    the mechanism WI-palus built, :class:`FileTypeNames`).
+
+    Bound: :func:`_julia_import_bindings`. Declared: every struct, abstract
+    type and primitive type the file declares, which keeps its name. No
+    defaults: ``Base.Int`` is not written ``Int`` (no list of the names
+    ``Base`` exports is on hand, and an unexported ``Base.X`` is not the bare
+    ``X``).
+    """
+    declared = set()
+    for node in iter_tree(tree.root_node):
+        if node.type in _JULIA_TYPE_DECLARATIONS:
+            name = _julia_type_head_name(node)
+            if name is not None:
+                declared.add(node_text(name, source))
+    return file_type_names(_julia_import_bindings(tree, source), declared=declared)
+
+
+def _julia_type_head_name(node: "tree_sitter.Node") -> Optional["tree_sitter.Node"]:
+    """The identifier naming a type declaration (struct, abstract, primitive).
+
+    ONE READER for the file's declared-type set and for the symbols: the head
+    is ``Name``, ``Name{T}`` (a ``parametrized_type_expression``), or either of
+    them ``<: Super`` (a ``binary_expression``), and the name is the first
+    named child down that chain. Reading only a bare identifier child of the
+    head emitted no symbol for a parametric struct (``struct Para{T}``), its
+    fields, or a parametric or subtyped abstract type (WI-rivin); and the
+    ``<:`` fallback the struct branch had took the first identifier of the
+    ``<:`` expression, naming ``struct A{T} <: B`` ``B`` (stable-id scheme
+    v21).
+    """
+    head = find_child_by_type(node, "type_head")
+    name = head.named_children[0] if head is not None and head.named_children else None
+    while name is not None and name.type != "identifier" and name.named_children:
+        name = name.named_children[0]  # ``R <: Abs``, ``P{T}``
+    return name if name is not None and name.type == "identifier" else None
 
 
 def _get_enclosing_function_julia(
@@ -550,7 +681,7 @@ def _extract_symbols_from_tree(
             # INV-fabih: the owner's module chain too (two ``struct Inner``
             # in modules ``A`` and ``B`` shared ``Inner.v``).
             stable_id=make_typed_stable_id(
-                "field", vtype or "", visibility_from_modifiers(modifiers),
+                "field", _julia_canonical_type(vtype or ""), visibility_from_modifiers(modifiers),
                 name=name, qualified_name=".".join((*owner_scope, full_name)),
                 file_stable_id=file_stable_id,
             ),
@@ -602,15 +733,16 @@ def _extract_symbols_from_tree(
                 # ``function f end``: a generic function with no method yet.
                 start_line = node.start_point[0] + 1
                 end_line = node.end_point[0] + 1
-                current_module = _get_enclosing_module(node, source)
-                full_name = f"{current_module}.{generic_name}" if current_module else generic_name
+                chain = _julia_scope_chain(node, source)
+                # ADR-0036 Ruling 1: the slot is the name; the scope is the
+                # qualified name, the chain the stable id hashes.
                 symbol = Symbol(
-                    id=make_symbol_id("julia", file_path, start_line, end_line, full_name, "function"),
+                    id=make_symbol_id("julia", file_path, start_line, end_line, generic_name, "function"),
                     stable_id=_julia_stable_id(
-                        "function", file_path, generic_name,
-                        _julia_scope_chain(node, source), None, "generic",
+                        "function", file_path, generic_name, chain, None, "generic",
                     ),
                     name=generic_name,
+                    qualified_name=".".join([*chain, generic_name]),
                     kind="function",
                     language="julia",
                     path=file_path,
@@ -630,22 +762,25 @@ def _extract_symbols_from_tree(
                 start_line = node.start_point[0] + 1
                 end_line = node.end_point[0] + 1
 
-                current_module = _get_enclosing_module(node, source)
-                full_name = f"{current_module}.{func_name}" if current_module else func_name
+                chain = _julia_scope_chain(node, source)
 
                 # Extract signature
                 signature = _extract_julia_signature(node, source, is_short_form=False)
                 call_node = _julia_signature_call(node)
                 fn_meta = {PARAMETERS_KEY: _julia_parameters(call_node, source)} if call_node else None
 
+                # ADR-0036 Ruling 1: the slot is the name (it held
+                # ``Module.name``); the scope is the qualified name, the
+                # chain the stable id already hashes.
                 symbol = Symbol(
-                    id=make_symbol_id("julia", file_path, start_line, end_line, full_name, "function"),
+                    id=make_symbol_id("julia", file_path, start_line, end_line, func_name, "function"),
                     stable_id=_julia_stable_id(
-                        "function", file_path, func_name,
-                        _julia_scope_chain(node, source), fn_meta,
+                        "function", file_path, func_name, chain, fn_meta,
+                        type_params=_julia_where_parameters(call_node, source),
                     ),
                     meta=fn_meta,
                     name=func_name,
+                    qualified_name=".".join([*chain, func_name]),
                     kind="function",
                     language="julia",
                     path=file_path,
@@ -687,6 +822,7 @@ def _extract_symbols_from_tree(
                         stable_id=_julia_stable_id(
                             "function", file_path, func_name,
                             _julia_scope_chain(node, source), fn_meta,
+                            type_params=_julia_where_parameters(call_node, source),
                         ),
                         meta=fn_meta,
                         name=func_name,
@@ -760,93 +896,83 @@ def _extract_symbols_from_tree(
 
         # Struct definition
         elif node.type == "struct_definition":
-            type_head = find_child_by_type(node, "type_head")
-            if type_head:
-                # Get name from type_head (handles both simple and subtype syntax)
-                id_node = find_child_by_type(type_head, "identifier")
-                if not id_node:  # pragma: no cover
-                    # Try binary_expression for subtype syntax (Circle <: Shape)
-                    bin_node = find_child_by_type(type_head, "binary_expression")
-                    if bin_node:
-                        id_node = find_child_by_type(bin_node, "identifier")
+            # The name through ``P{T}`` and ``Circle <: Shape`` alike.
+            id_node = _julia_type_head_name(node)
+            if id_node:
+                struct_name = node_text(id_node, source)
+                struct_scope = _julia_module_chain(node, source)
+                start_line = node.start_point[0] + 1
+                end_line = node.end_point[0] + 1
 
-                if id_node:
-                    struct_name = node_text(id_node, source)
-                    struct_scope = _julia_module_chain(node, source)
-                    start_line = node.start_point[0] + 1
-                    end_line = node.end_point[0] + 1
+                symbol = Symbol(
+                    id=make_symbol_id("julia", file_path, start_line, end_line, struct_name, "struct"),
+                    name=struct_name,
+                    kind="struct",
+                    language="julia",
+                    path=file_path,
+                    span=Span(
+                        start_line=start_line,
+                        end_line=end_line,
+                        start_col=node.start_point[1],
+                        end_col=node.end_point[1],
+                    ),
+                    origin=PASS_ID,
+                    origin_run_id=run_id,
+                    stable_id=scoped_table_stable_id(
+                        kind="struct", lang="julia", path=file_path,
+                        name=struct_name, scope=struct_scope,
+                    ),
+                )
+                analysis.symbols.append(symbol)
+                analysis.symbol_by_name[struct_name] = symbol
 
-                    symbol = Symbol(
-                        id=make_symbol_id("julia", file_path, start_line, end_line, struct_name, "struct"),
-                        name=struct_name,
-                        kind="struct",
-                        language="julia",
-                        path=file_path,
-                        span=Span(
-                            start_line=start_line,
-                            end_line=end_line,
-                            start_col=node.start_point[1],
-                            end_col=node.end_point[1],
-                        ),
-                        origin=PASS_ID,
-                        origin_run_id=run_id,
-                        stable_id=scoped_table_stable_id(
-                            kind="struct", lang="julia", path=file_path,
-                            name=struct_name, scope=struct_scope,
-                        ),
-                    )
-                    analysis.symbols.append(symbol)
-                    analysis.symbol_by_name[struct_name] = symbol
-
-                    # WI-jusus: emit member fields owned by this struct. Fields
-                    # are the struct body's typed_expression (``x::T``) and bare
-                    # identifier (untyped) members; inner constructors
-                    # (function_definition / short-form assignment) are skipped.
-                    # The bundled tree-sitter-julia grammar lists members as
-                    # DIRECT children of struct_definition; the language-pack
-                    # grammar wraps them in a `block` — handle both. Julia-1.8
-                    # `const x::T` fields parse as an ERROR under the bundled
-                    # grammar (predates the feature) and are deferred fails-safe
-                    # (miss, never emit a wrong symbol).
-                    block = find_child_by_type(node, "block")
-                    members = block.children if block is not None else node.children
-                    for member in members:
-                        if member.type in ("typed_expression", "identifier"):
-                            fname, ftype = _julia_struct_field(member, source)
-                            if fname is not None:
-                                add_struct_field(member, fname, ftype, struct_name, struct_scope)
+                # WI-jusus: emit member fields owned by this struct. Fields
+                # are the struct body's typed_expression (``x::T``) and bare
+                # identifier (untyped) members; inner constructors
+                # (function_definition / short-form assignment) are skipped.
+                # The bundled tree-sitter-julia grammar lists members as
+                # DIRECT children of struct_definition; the language-pack
+                # grammar wraps them in a `block` — handle both. Julia-1.8
+                # `const x::T` fields parse as an ERROR under the bundled
+                # grammar (predates the feature) and are deferred fails-safe
+                # (miss, never emit a wrong symbol).
+                block = find_child_by_type(node, "block")
+                members = block.children if block is not None else node.children
+                for member in members:
+                    if member.type in ("typed_expression", "identifier"):
+                        fname, ftype = _julia_struct_field(member, source)
+                        if fname is not None:
+                            add_struct_field(member, fname, ftype, struct_name, struct_scope)
 
         # Abstract type definition
         elif node.type == "abstract_definition":
-            type_head = find_child_by_type(node, "type_head")
-            if type_head:
-                id_node = find_child_by_type(type_head, "identifier")
-                if id_node:
-                    abstract_name = node_text(id_node, source)
-                    start_line = node.start_point[0] + 1
-                    end_line = node.end_point[0] + 1
+            id_node = _julia_type_head_name(node)
+            if id_node:
+                abstract_name = node_text(id_node, source)
+                start_line = node.start_point[0] + 1
+                end_line = node.end_point[0] + 1
 
-                    symbol = Symbol(
-                        id=make_symbol_id("julia", file_path, start_line, end_line, abstract_name, "abstract"),
-                        stable_id=_julia_stable_id(
-                            "abstract", file_path, abstract_name,
-                            _julia_module_chain(node, source), None,
-                        ),
-                        name=abstract_name,
-                        kind="abstract",
-                        language="julia",
-                        path=file_path,
-                        span=Span(
-                            start_line=start_line,
-                            end_line=end_line,
-                            start_col=node.start_point[1],
-                            end_col=node.end_point[1],
-                        ),
-                        origin=PASS_ID,
-                        origin_run_id=run_id,
-                    )
-                    analysis.symbols.append(symbol)
-                    analysis.symbol_by_name[abstract_name] = symbol
+                symbol = Symbol(
+                    id=make_symbol_id("julia", file_path, start_line, end_line, abstract_name, "abstract"),
+                    stable_id=_julia_stable_id(
+                        "abstract", file_path, abstract_name,
+                        _julia_module_chain(node, source), None,
+                    ),
+                    name=abstract_name,
+                    kind="abstract",
+                    language="julia",
+                    path=file_path,
+                    span=Span(
+                        start_line=start_line,
+                        end_line=end_line,
+                        start_col=node.start_point[1],
+                        end_col=node.end_point[1],
+                    ),
+                    origin=PASS_ID,
+                    origin_run_id=run_id,
+                )
+                analysis.symbols.append(symbol)
+                analysis.symbol_by_name[abstract_name] = symbol
 
         # Macro definition
         elif node.type == "macro_definition":
@@ -894,24 +1020,19 @@ def _extract_symbols_from_tree(
                 # (`const K::Int = 3`) LHS forms that the old single-`identifier`
                 # lookup dropped entirely — those consts emitted ZERO symbols.
                 lhs = assign_node.children[0]
-                current_module = _get_enclosing_module(node, source)
                 start_line = node.start_point[0] + 1
                 end_line = node.end_point[0] + 1
 
                 for const_name in _julia_assignment_target_names(lhs, source):
-                    # Qualify the id with the enclosing module (mirrors the
-                    # function branch) so two module-nested consts sharing a bare
-                    # name get distinct ids; the display name stays bare.
-                    full_name = (
-                        f"{current_module}.{const_name}" if current_module else const_name
-                    )
+                    # ADR-0036 Ruling 1: the slot is the name (it held
+                    # ``Module.name``); the span keeps two modules' consts
+                    # apart and the module chain is the qualified name.
+                    chain = _julia_module_chain(node, source)
                     symbol = Symbol(
-                        id=make_symbol_id("julia", file_path, start_line, end_line, full_name, "const"),
-                        stable_id=_julia_stable_id(
-                            "const", file_path, const_name,
-                            _julia_module_chain(node, source), None,
-                        ),
+                        id=make_symbol_id("julia", file_path, start_line, end_line, const_name, "const"),
+                        stable_id=_julia_stable_id("const", file_path, const_name, chain, None),
                         name=const_name,
+                        qualified_name=".".join([*chain, const_name]),
                         kind="const",
                         language="julia",
                         path=file_path,
@@ -933,6 +1054,10 @@ def _extract_symbols_from_tree(
                     if existing is None or existing.kind != "function":
                         analysis.symbol_by_name[const_name] = symbol
 
+    # Two methods of one function on one line (``f(x) = 1; f(x, y) = 2``) are
+    # two symbols with one location id: the later takes its ``@<column>``
+    # (ADR-0036 Ruling 1), before the edge pass reads an id off a symbol.
+    distinguish_same_line_ids(analysis.symbols)
     return analysis
 
 
@@ -1055,6 +1180,7 @@ def _extract_edges_from_tree(
                             origin=PASS_ID,
                             origin_run_id=run_id,
                             meta={"call_construct": "function"},
+                            resolved_by=resolved_by.SAME_FILE,
                         ))
                     # Check global symbols via resolver
                     else:
@@ -1070,6 +1196,13 @@ def _extract_edges_from_tree(
                                 origin=PASS_ID,
                                 origin_run_id=run_id,
                                 meta={"call_construct": "function"},
+                                resolved_by=lookup_result.resolved_by,
+                            ))
+                        elif refused_tie(lookup_result):
+                            edges.append(make_unresolved_edge(
+                                "julia", current_function.id, callee_name,
+                                node.start_point[0] + 1, PASS_ID, run_id,
+                                candidates=tie_candidates(lookup_result),
                             ))
 
     return edges
@@ -1103,8 +1236,10 @@ class JuliaAnalyzer(TreeSitterAnalyzer):
         self, tree: "tree_sitter.Tree", source: bytes,
         file_path: Path, rel_path: str, run: "AnalysisRun",
     ) -> FileAnalysis:
-        """Extract Julia symbols from a single file."""
-        return _extract_symbols_from_tree(tree, source, rel_path, run.execution_id)
+        """Extract Julia symbols from a single file, each type a stable id
+        hashes written through the file's imports (:func:`_julia_type_names`)."""
+        with resolving_type_names(_julia_type_names(tree, source)):
+            return _extract_symbols_from_tree(tree, source, rel_path, run.execution_id)
 
     def get_import_aliases(
         self, tree: "tree_sitter.Tree", source: bytes,

@@ -223,8 +223,7 @@ class FishAnalyzer(TreeSitterAnalyzer):
         if func_name:
             signature = f"({', '.join(arguments)})" if arguments else "()"
             sym = _make_symbol(self, rel_path, run_id, node, source, func_name, "function", signature=signature)
-            analysis.symbols.append(sym)
-            analysis.node_for_symbol[sym.id] = node
+            analysis.add_symbol(sym, node)
             analysis.symbol_by_name[func_name] = sym
 
     def _process_command_symbols(
@@ -241,8 +240,7 @@ class FishAnalyzer(TreeSitterAnalyzer):
         if cmd_name == "alias" and len(words) >= 2:
             alias_name = node_text(words[1], source)
             sym = _make_symbol(self, rel_path, run_id, node, source, alias_name, "alias")
-            analysis.symbols.append(sym)
-            analysis.node_for_symbol[sym.id] = node
+            analysis.add_symbol(sym, node)
 
         elif cmd_name == "set" and len(words) >= 2:
             var_name = None
@@ -258,8 +256,7 @@ class FishAnalyzer(TreeSitterAnalyzer):
 
             if var_name and is_global:
                 sym = _make_symbol(self, rel_path, run_id, node, source, var_name, "variable")
-                analysis.symbols.append(sym)
-                analysis.node_for_symbol[sym.id] = node
+                analysis.add_symbol(sym, node)
 
     def extract_edges_from_file(
         self, tree: "tree_sitter.Tree", source: bytes,
@@ -346,6 +343,7 @@ class FishAnalyzer(TreeSitterAnalyzer):
                             resolution_score=result.confidence,
                             origin=PASS_ID,
                             origin_run_id=run_id,
+                            resolved_by=result.resolved_by,
                         )
                     )
                 else:

@@ -1,0 +1,22 @@
+- op: create  # 6b10
+  at: '2026-11-28T12:10:24Z'  # 6b10
+  by: agent  # 6b10
+  actor: jgstern_agent  # 6b10
+  clock: 1  # 6b10
+  nonce: 6b10  # 6b10
+  data:  # 6b10
+    kind: work_item  # 6b10
+    title: "Swift: the hierarchy walk does not bind a property holding a closure, a member of an extension of a library type has no owner, and a module qualifier asks nobody"  # 6b10
+    status: todo_hard  # 6b10
+    priority: 2  # 6b10
+    parent:  # 6b10
+    tags:  # 6b10
+    - shared_call_resolution  # 6b10
+    - infrastructure_linkers  # 6b10
+    - analysis_quality  # 6b10
+    isbefore: []  # 6b10
+    duplicate_of: []  # 6b10
+    not_duplicate_of: []  # 6b10
+    pr_ref:  # 6b10
+    description: "Three gaps of the shared lookups reported by the Swift adapter (ADR-0064 batch 5d, PR #2431; counts on swift-composable-architecture + Alamofire, the adapter's author's):\n\n1. A PROPERTY HOLDING A CLOSURE. `content(store)` inside a View whose `let content: (Store) -> Content`: a bare call with enclosing_class. The walk over the enclosing type and its ancestors looks for methods; a field or property that holds something callable is found only for an imported member. 81 calls lost against the base (which bound them by name in the file).\n2. AN EXTENSION OF A LIBRARY TYPE. `extension Result { init(value:error:) }`: the members have no owner in the tree, so `Result(value:error:)` is open (2 sites); a call written in an extension's stored-property initialiser has the FILE for caller (an extension has no symbol), whose qualified name gives no scope (`Daily(` / `DailyUnits(` in `extension Forecast { static let mock = .. }`, 2 sites).\n3. A QUALIFIER NAMING A MODULE. `Module.function()`: the table knows the module as a namespace the file imports, and the qualifier lookup asks types only.\n\nEXPECTED. Each bound on a fixture and counted on the two trees. (1) is the largest and is language-neutral: Kotlin and Scala function-typed properties have the same shape."  # 6b10
+    fields: {}  # 6b10

@@ -1,0 +1,37 @@
+- op: create  # 2e96
+  at: '2026-12-05T04:42:42Z'  # 2e96
+  by: agent  # 2e96
+  actor: jgstern_agent  # 2e96
+  clock: 1  # 2e96
+  nonce: '2e96'  # 2e96
+  data:  # 2e96
+    kind: work_item  # 2e96
+    title: "hypergumbo jank: flag mechanical commits (formatter, header sweeps) and exclude generated/vendored paths"  # 2e96
+    status: todo_hard  # 2e96
+    priority: 2  # 2e96
+    parent:  # 2e96
+    tags:  # 2e96
+    - jank  # 2e96
+    - developer_experience  # 2e96
+    isbefore: []  # 2e96
+    duplicate_of: []  # 2e96
+    not_duplicate_of: []  # 2e96
+    pr_ref:  # 2e96
+    description: "Flag mechanical commits and exclude non-first-party paths in `hypergumbo jank`, so formatter runs, license-header sweeps, mass renames, generated and vendored code do not become the brightest heatmap cells. Plan: ~/hypergumbo_lab_notebook/notebookjournal_12042026_2310.md §5.1.\n\n- Honor .git-blame-ignore-revs when the repo has one.\n- Flag commits that are both very wide (many files) and symmetric (added ~= deleted per file), the formatter signature. Thresholds are chosen from data on more than one repo and recorded with their evidence.\n- Report flagged commits in the output; never drop them silently. --include-mechanical puts them back.\n- Exclude generated and vendored paths. First check whether the supply-chain tiers (docs/hypergumbo-spec.md §14) classify first-party versus vendored paths well enough to reuse; record the finding in this item.\n\nTests: fixtures with a black-style reformat commit, a license-header sweep, a vendored directory, and an ordinary wide feature commit that must NOT be flagged.\n\nCLOSE WHEN: fixtures pass, thresholds are recorded with the repos they came from, and flagged commits on this repo are listed in the item thread."  # 2e96
+    fields: {}  # 2e96
+- op: update  # dd39
+  at: '2026-12-05T04:45:37Z'  # dd39
+  by: agent  # dd39
+  actor: jgstern_agent  # dd39
+  clock: 2  # dd39
+  nonce: dd39  # dd39
+  set: {}  # dd39
+  add:  # dd39
+    isbefore: [WI-fuzad-burat-mizis-punap-saduf-nodih-nanid-sanah]  # dd39
+- op: discuss  # fb6f
+  at: '2026-12-05T11:58:20Z'  # fb6f
+  by: agent  # fb6f
+  actor: jgstern_agent  # fb6f
+  clock: 3  # fb6f
+  nonce: fb6f  # fb6f
+  message: "PROGRESS, NOT CLOSED. Merged in PR #2571 (jank/mechanical.py). Built: commits listed in .git-blame-ignore-revs are flagged first; a wide and symmetric commit is flagged (20 files, 90% and 80% thresholds); flagged commits are listed and left out unless --include-mechanical; generated and vendored paths are excluded by the supply-chain tiers' path rule and their lines counted apart.\nRun on this repository at dev after PR #2571 (9,182 first-parent commits; outputs in ~/hg_wt_scratch/jank_dogfood/; the survey read is the behavior map of the PR branch, one test-only commit before the merge).\nFLAGGED ON THIS REPOSITORY (13, all wide-symmetric; this repository has no .git-blame-ignore-revs):\n4f65e3c65 wide-symmetric files 424 lines 6111 included False\n31d8d6395 wide-symmetric files 36 lines 264 included False\n6d8e782f7 wide-symmetric files 21 lines 436 included False\n3f29f139b wide-symmetric files 51 lines 289 included False\n2d243fe2d wide-symmetric files 202 lines 3765 included False\n6e067b7e8 wide-symmetric files 82 lines 492 included False\n43a4ba3dd wide-symmetric files 148 lines 729 included False\n1e9c33965 wide-symmetric files 162 lines 1405 included False\n6a75ed786 wide-symmetric files 29 lines 448 included False\nf251ea5bb wide-symmetric files 59 lines 264 included False\n2209b48a4 wide-symmetric files 26 lines 140 included False\n54f775324 wide-symmetric files 32 lines 129 included False\n9606b416e wide-symmetric files 127 lines 912 included False\nExcluded lines: generated 88, vendored 362,914.\nFOUND BY THE RUN: the top package-periods are all `.ci` (121,358 churn per 1,000 lines in 2026-Q3) because `.ci/affected-tests.txt`, the generated test manifest, is not excluded: 520,056 churn lines over 4,244 commits. `docs/ARCHITECTURE.md` (generated, 18,639 recent churn lines) and CHANGELOG.md rank among the top files the same way. The tiers' path rule does not know a repository's own generated files; `--exclude` does take patterns.\nLEFT TO CLOSE: thresholds recorded with data from more than one repository (they are first settings from fixtures and this one); fixtures for a license-header sweep (I found none by test name); a ruling or a mechanism for a repository's own generated files."  # fb6f

@@ -1,0 +1,57 @@
+- op: create  # 74c2
+  at: '2026-12-04T21:35:42Z'  # 74c2
+  by: agent  # 74c2
+  actor: jgstern_agent  # 74c2
+  clock: 1  # 74c2
+  nonce: 74c2  # 74c2
+  data:  # 74c2
+    kind: work_item  # 74c2
+    title: "prepr has no way to start at a later step or to run one package's steps: after a late stop the choice is a 98-minute rerun or hand-copied step commands, seen on PR #2560"  # 74c2
+    status: todo_hard  # 74c2
+    priority: 2  # 74c2
+    parent:  # 74c2
+    tags:  # 74c2
+    - smart_test  # 74c2
+    - developer_experience  # 74c2
+    isbefore: []  # 74c2
+    duplicate_of: []  # 74c2
+    not_duplicate_of: []  # 74c2
+    pr_ref:  # 74c2
+    description: "WHAT. scripts/prepr runs its steps from the first one every time. It has no way to start at a later step, and none to run the package-scoped steps for one package. When a step late in the run stops on a defect whose fix cannot affect the earlier steps, the choices are a whole run again or copying prepr's step commands into a scratch script.\n\nMEASURED (2026-12-04, the scip-typescript backend branch, PR #2560; logs in ~/hg_wt_scratch/prepr_figag3, prepr_figag4, prepr_figag4b, prepr_figag5, prepr_figag5b). Step times on that branch: self-selected smart-test run 32 min (48,367 tests); check-claims-coverage 2 min; check-self-claims 16 min; check-package-coverage --serial 12.5 min; tests/ + packages/hypergumbo/tests 5.5 min; each package alone under CI's conditions 28.5 min; about 98 min in all. Three test defects surfaced one per run: in the per-package coverage step (run 3), and in the core package under CI's conditions (run 4b); run 4 stopped at the pass cache's coverage gate. After the fix to one package's conftest, the steps that fix can affect took 21 min (manifest and commit, check-package-coverage --serial core 8 min, core under CI's conditions 12 min) against 98 for the whole run. They were run from copies of prepr's commands (prepr_figag4b/rest.sh, prepr_figag5b/core_only.sh): prepr's logic duplicated by hand, and no single verdict line for the pull request.\n\nASK.\n(a) Start at step N (a flag or PREPR_FROM=N). The verdict names, for each step this invocation did not run, that it was not run here; it never prints a plain DONE for a partial run.\n(b) Restrict the package-scoped steps (per-package coverage; each package alone under CI's conditions) to one named package. scripts/check-package-coverage already takes a package argument.\n(c) `scripts/prepr --help` says what to run again after which kind of fix: a test file -> that file and its package's steps; a conftest -> every test under it, in every shape the package's tests are run in; a source file -> everything.\n\nDESIGN POINT (not decided). A skipped step's earlier pass was on another commit. Either the tool records per step the commit and the tree state it passed on and refuses to skip a step whose inputs changed since, or the skip is the caller's claim and the verdict line says so. The first is the cure for the class; the second is what was done by hand here.\n\nNOT CHECKED: whether the manifest step's output can change the selection of an earlier step that is being skipped (it was regenerated and committed in each partial run here).\n\nCLOSE WHEN: after a late STOP and a fix to one test file or one package's conftest, one prepr invocation runs only the steps the fix can affect, ends prepr.txt with one verdict that names what it did not run, and a test pins both options; --help carries (c)."  # 74c2
+    fields: {}  # 74c2
+- op: discuss  # d5c1
+  at: '2026-12-07T20:53:26Z'  # d5c1
+  by: agent  # d5c1
+  actor: jgstern_agent  # d5c1
+  clock: 2  # d5c1
+  nonce: d5c1  # d5c1
+  message: "INSTANCE (2026-12-07, PR #2601): a `PREPR_FINAL=1` run passed the typed self-map (18 min) and the self-selected tests (31 min), then stopped at check-claims-coverage, a 2-minute check, 61 minutes in. The fix was one catalogue entry. The second pass could not start at step 5: it ran prepr again without the switch (the self-selected tests a second time, 32 min) and then the two final-check commands by hand, which run outside the pre-PR run, so the gate of PR #2599 did not cover them. Two things this adds to the item: (1) the cheap stopping checks (claims coverage, the I/O allowlist) run after the long ones; (2) steps run by hand are outside the gate."  # d5c1
+- op: discuss  # 134a
+  at: '2026-12-07T20:55:49Z'  # 134a
+  by: agent  # 134a
+  actor: jgstern_agent  # 134a
+  clock: 3  # 134a
+  nonce: 134a  # 134a
+  message: "QUEUED (owner 2026-12-07, in session: \"please add WI-muman and WI-jufat to the end of the queue\"). Place: after step 11 (WI-volul + the delegation part of WI-bajik); WI-muman first, then WI-jufat."  # 134a
+- op: discuss  # 86c3
+  at: '2026-12-08T02:09:17Z'  # 86c3
+  by: agent  # 86c3
+  actor: jgstern_agent  # 86c3
+  clock: 4  # 86c3
+  nonce: 86c3  # 86c3
+  message: "INSTANCE (2026-12-08, PR #2602): a `PREPR_FINAL=1` run stopped 31 minutes in at the typed self-map (its scip-python index was cut at 900 s; the limit was then raised to 25 minutes by the owner). The fix was one source line, so the whole run was repeated: 96 minutes (typed self-map 20, self-selected tests 31 plus 8 of selection, architecture and manifest, the final checks 19). Under the design being built for this item a source fix also means the full run; the reordering does not help here, since the typed self-map is itself the long step that failed."  # 86c3
+- op: update  # d745
+  at: '2026-12-08T04:11:02Z'  # d745
+  by: agent  # d745
+  actor: jgstern_agent  # d745
+  clock: 5  # d745
+  nonce: d745  # d745
+  set:  # d745
+    status: done  # d745
+- op: discuss  # bbd2
+  at: '2026-12-08T04:11:02Z'  # bbd2
+  by: agent  # bbd2
+  actor: jgstern_agent  # bbd2
+  clock: 6  # bbd2
+  nonce: bbd2  # bbd2
+  message: "CLOSED (2026-12-08). Merged in PR #2604 (dev 872850e05). What was built differs from the item's ASK (a) and (b) by a decision recorded here, so read the last two paragraphs.\n\nTHE CLOSE CONDITION, with a LIVE run on real steps. The earlier run: the PR's own full `PREPR_FINAL=1` run (DONE, 49 minutes; ~/hg_wt_scratch/next_pr/s13_infra). Then one test file was changed and committed (the lint fix b7113696d). One invocation, `PREPR_FINAL=1 PREPR_RERUN=<that log directory> scripts/prepr ...` at b7113696d (~/hg_wt_scratch/step13_14/postmerge_2604/rerun2/prepr.txt, 2026-12-08 03:37Z to 04:09Z, exit 3):\n- ran: line citations, quick tests (417), the I/O allowlist, claims coverage, the typed self-map (PASS, 1,252 s), the changed test file in place of the self-selected run (29 passed in 9 s), the manifest, the tests no package owns (3,575);\n- did not run: the self-selected run and all nine packages' coverage, and made no check-package-coverage call;\n- its one verdict: \"PARTIAL: 04:09:50Z not run here: self-selected run, passed at b10516688d85 in <dir>, in its place 1 test file(s) ran (those changed since, their importers, a changed conftest's directory) by name, with no coverage gate; check-package-coverage of hypergumbo-core, passed at d9befb9ca36b in <dir>; ...\" (one clause per package).\n32 minutes against 49, of which 21 are the typed self-map.\nTests pin it (re-run on merged dev, 154 passed): `test_a_rerun_after_a_test_fix_runs_that_file_in_place_of_the_self_selected_run`, `test_a_rerun_after_a_package_conftest_fix_runs_that_package_in_every_shape`, `test_a_rerun_restricts_each_package_alone_to_the_directories_that_changed`, and one test per refusal. `scripts/prepr --help` carries \"AFTER A LATE STOP: WHAT TO RUN AGAIN\".\nAlso built from the two notes of 2026-12-07/08: the two-minute stopping checks run before the long steps; every verdict names the long steps that did not run; exit 0 means DONE only.\n\nWHERE IT DEPARTS FROM THE ITEM (AGENT DECISION after an independent design review, ~/hg_wt_scratch/step13_14/review/DESIGN_REVIEW.md; the owner was told in session and may reopen):\n- ASK (a), start at step N, and (b), a free one-package switch, were NOT built. A skip the caller claims is the mistake the item's design point warns of, and declared per-step inputs proved wrong for nearly every step. The rerun is one checked mode instead: the script accepts it only for a change in test files and derives the package restriction itself.\n- \"Runs only the steps the fix can affect\" holds except for about 3 minutes of cheap checks that always run; the typed self-map also runs when its switch is on, because a test file can change its verdict.\n- A fix outside test files (the 2026-12-07 catalogue entry, the 2026-12-08 one-line source fix) is refused a rerun: the full run is the way, and the reordering only shortens the time to a cheap check's stop.\n\nNOT ASSERTED: a rerun after a real late STOP (the earlier run here ended DONE); a package-conftest fix on real steps (stand-in commands only); Python 3.10, 3.11, 3.13 and root for the new tests.\n\nRESIDUAL: the first attempt of the live rerun stopped at the quick tests on a flaky gate test from PR #2599 (`tests/test_prepr_gate.py::test_without_setpriv_a_command_whose_shell_died_before_it_started_ends`: `/proc/<pid>/stat` read after the process was reaped); a fix is on its way as its own pull request. No local step lints the top-level `tests/` directory, which cost PR #2604 a CI round (filed separately). A change in a git-ignored input, and an untracked file created and removed during a step, are not seen by the dirty check (the script's header says so)."  # bbd2

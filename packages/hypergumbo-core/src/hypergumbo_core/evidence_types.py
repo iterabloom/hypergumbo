@@ -103,6 +103,16 @@ VALID_AXES: Final[frozenset[str]] = frozenset({
 })
 
 
+#: The pathways that say only that a call expression was read. Which target
+#: the call reaches was scoped by something the pathway does not name, and the
+#: resolution mark (``Edge.resolved_by``) says what: the confidence layer takes
+#: a resolved edge's base from the mark on these pathways
+#: (:mod:`hypergumbo_core.confidence`), and the magnet check asks the mark
+#: whether the target's type was established
+#: (:mod:`hypergumbo_core.receiver_blind_magnets`).
+BARE_CALL_PATHWAYS: Final[frozenset[str]] = frozenset({"ast_call", "ast_call_direct"})
+
+
 @dataclass(frozen=True)
 class EvidenceTypeSpec:
     """A single Edge.evidence_type value and its axis classification.
@@ -115,8 +125,8 @@ class EvidenceTypeSpec:
 
     ``base_confidence_unresolved`` is the variant for unresolved edges
     (``Edge.is_resolved=False``) on pathways whose reliability is
-    is_resolved-conditioned (the multimodal call types ``ast_call`` /
-    ``ast_call_direct``). ``None`` means the pathway is not
+    is_resolved-conditioned (``ast_call`` / ``ast_call_direct`` /
+    ``macro_expansion``). ``None`` means the pathway is not
     is_resolved-conditioned and ``base_confidence`` applies regardless.
     """
 
@@ -144,25 +154,6 @@ _RAW_EVIDENCE_TYPES: tuple[EvidenceTypeSpec, ...] = (
     EvidenceTypeSpec("ast_call_direct", AXIS_INFERENCE_PATHWAY,
                      "Edge inferred from a direct (non-method) call site.",
                      base_confidence=0.85, base_confidence_unresolved=0.50),
-    EvidenceTypeSpec("ast_call_extension", AXIS_INFERENCE_PATHWAY,
-                     "Edge inferred from an extension-method call (Kotlin / Swift / C#)."),
-    EvidenceTypeSpec("ast_call_inherited", AXIS_INFERENCE_PATHWAY,
-                     "Edge inferred from a call on an inherited member."),
-    EvidenceTypeSpec("ast_call_inherited_field", AXIS_INFERENCE_PATHWAY,
-                     "Edge inferred from access to an inherited field."),
-    EvidenceTypeSpec("ast_call_inherited_method", AXIS_INFERENCE_PATHWAY,
-                     "Edge inferred from a call on an inherited method."),
-    EvidenceTypeSpec("ast_call_static", AXIS_INFERENCE_PATHWAY,
-                     "Edge inferred from a static (class-level) method call."),
-    EvidenceTypeSpec("ast_call_this", AXIS_INFERENCE_PATHWAY,
-                     "Edge inferred from a `this`/`self` receiver call."),
-    EvidenceTypeSpec("ast_call_this_property", AXIS_INFERENCE_PATHWAY,
-                     "Edge inferred from a `this.property` / `self.attr` resolved access."),
-    EvidenceTypeSpec("ast_call_type_inferred", AXIS_INFERENCE_PATHWAY,
-                     "Edge inferred from a call site where the receiver type was inferred."),
-    EvidenceTypeSpec("ast_call_ufcs", AXIS_INFERENCE_PATHWAY,
-                     "Edge inferred from a UFCS free-function call written with "
-                     "method syntax (x.foo() resolving to foo(x); D / Nim)."),
     EvidenceTypeSpec("ast_cite", AXIS_INFERENCE_PATHWAY,
                      "Edge inferred from a citation/cross-reference link in source."),
     EvidenceTypeSpec("ast_decorator", AXIS_INFERENCE_PATHWAY,
@@ -179,14 +170,6 @@ _RAW_EVIDENCE_TYPES: tuple[EvidenceTypeSpec, ...] = (
     EvidenceTypeSpec("ast_includes", AXIS_INFERENCE_PATHWAY,
                      "Edge inferred from a runtime mixin declaration "
                      "(Ruby `include`/`extend`, etc.) — WI-hatip."),
-    EvidenceTypeSpec("ast_method_inferred", AXIS_INFERENCE_PATHWAY,
-                     "Edge inferred from a method call where dispatch was inferred."),
-    EvidenceTypeSpec("ast_method_this", AXIS_INFERENCE_PATHWAY,
-                     "Edge inferred from a `this`/`self` method call."),
-    EvidenceTypeSpec("ast_method_this_property", AXIS_INFERENCE_PATHWAY,
-                     "Edge inferred from a `this.prop` / `self.attr` reference."),
-    EvidenceTypeSpec("ast_method_type_inferred", AXIS_INFERENCE_PATHWAY,
-                     "Edge inferred from a method call with type-inferred receiver."),
     EvidenceTypeSpec("ast_name_read", AXIS_INFERENCE_PATHWAY,
                      "Edge inferred from a bare-name read of a module-level variable (WI-jagus).",
                      base_confidence=0.85),
@@ -199,8 +182,6 @@ _RAW_EVIDENCE_TYPES: tuple[EvidenceTypeSpec, ...] = (
                      "Edge inferred from a `perform`/effect-handler invocation (OCaml/Eff)."),
     EvidenceTypeSpec("ast_ref", AXIS_INFERENCE_PATHWAY,
                      "Edge inferred from a generic name reference in source AST."),
-    EvidenceTypeSpec("ast_static_call", AXIS_INFERENCE_PATHWAY,
-                     "Edge inferred from a static method call (qualifier-resolved)."),
     EvidenceTypeSpec("ast_type_ref", AXIS_INFERENCE_PATHWAY,
                      "Edge inferred from a type reference (annotation, generic, etc.)."),
 
@@ -493,16 +474,6 @@ _RAW_EVIDENCE_TYPES: tuple[EvidenceTypeSpec, ...] = (
                      "At-risk Cluster D call-construct: fold candidate "
                      "to `static` + `meta['call_construct']='qualified'`. "
                      "Pending cluster-D audit."),
-    EvidenceTypeSpec("ast_call_namespace", AXIS_PENDING,
-                     "JS/TS namespace-import call inference "
-                     "(hypergumbo-lang-mainstream/js_ts.py:3858; "
-                     "``import * as obj; obj.method()``). Sibling of "
-                     "the canonical `ast_call_direct` / `ast_new` peers; "
-                     "emitted from the inline ternary "
-                     "``'ast_new' if is_class else 'ast_call_namespace'``. "
-                     "At-risk Cluster D call-construct: fold candidate "
-                     "to `ast_call_direct` + `meta['call_construct']='namespace'`. "
-                     "Pending cluster-D audit."),
 
     # ----------------------------------------------------------------
     # Values carried through data
@@ -552,45 +523,27 @@ _RAW_EVIDENCE_TYPES: tuple[EvidenceTypeSpec, ...] = (
 
 # --- Detection-reliability seeds (ADR-0039 / WI-nurun confidence:F1) ---------
 # Single authoritative table of per-evidence-type base confidences for the
-# single-valued inference pathways. The two multimodal call-types
-# (``ast_call`` / ``ast_call_direct``), whose confidence is conditioned on
-# ``is_resolved``, carry their (resolved, unresolved) pair inline on the spec
-# above and are intentionally absent here. Each value is the edge-weighted
-# modal confidence of that pathway's producers (the corpus-dominant value,
-# with the AST-scan site modal as the fallback for pathways absent from the
-# self-corpus), so a producer that omits ``confidence=`` and lets
-# ``Edge.create`` derive publishes the dominant cohort's value, and
+# single-valued inference pathways. The pathways whose confidence is
+# conditioned on ``is_resolved`` (``ast_call`` / ``ast_call_direct`` /
+# ``macro_expansion``) carry their (resolved, unresolved) pair inline on the
+# spec above and are intentionally absent here. Each value is the dominant
+# confidence among that pathway's producers, so a producer that omits
+# ``confidence=`` and lets ``Edge.create`` derive publishes that value, and
 # per-emitter outliers collapse to one canonical value: confidence is derived
 # from evidence, not hardcoded per emitter (INV-suvil; WI-nurun). Keys are
 # disjoint from the inline-seeded specs above
-# (``test_confidence_seeds_disjoint_from_inline``). The entries marked
+# (``test_confidence_seeds_disjoint_from_inline_seeds``). The entries marked
 # "ADR-0039 ruling 6" are seeded at their producers' exact-match base: those
 # producers pass the resolver grade as ``Edge.create(resolution_score=...)``,
 # which scales within a band and so needs a seeded base.
 _CONFIDENCE_SEEDS: dict[str, float] = {
     "ast_annotation": 0.5,
     "ast_attribute": 0.95,
-    "ast_call_extension": 0.8,
-    # ADR-0039 ruling 6 (WI-himod): exact-match base, scaled by resolver grade.
-    "ast_call_static": 0.95,
-    # ADR-0039 ruling 6 (WI-himod): exact-match base, scaled by resolver grade.
-    "ast_call_this": 0.9,
-    # ADR-0039 ruling 6 (WI-himod): exact-match base, scaled by resolver grade.
-    "ast_call_this_property": 0.85,
-    "ast_call_type_inferred": 0.85,
-    "ast_call_ufcs": 0.8,
     "ast_decorator": 0.95,
     "ast_extends": 0.95,
     "ast_implements": 0.95,
-    "ast_method_inferred": 0.7,
-    # ADR-0039 ruling 6 (WI-himod): exact-match base, scaled by resolver grade.
-    "ast_method_this": 0.95,
-    "ast_method_this_property": 0.9,
-    "ast_method_type_inferred": 0.85,
     # ADR-0039 ruling 6 (WI-himod): exact-match base, scaled by resolver grade.
     "ast_perform": 0.85,
-    # ADR-0039 ruling 6 (WI-himod): exact-match base, scaled by resolver grade.
-    "ast_static_call": 0.95,
     "ast_type_ref": 0.85,
     "async_spawn": 0.85,
     "behaviour": 0.95,

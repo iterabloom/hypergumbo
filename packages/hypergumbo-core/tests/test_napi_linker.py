@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pytest
 
+from hypergumbo_core import resolved_by
 from hypergumbo_core.ir import AnalysisRun, Edge, Span, Symbol
 from hypergumbo_core.linkers.registry import LinkerContext
 from hypergumbo_core.evidence_types import find_evidence_type
@@ -141,6 +142,7 @@ class TestNAPILinkerCAPI:
         assert edge.meta is not None
         assert edge.meta.get("data_direction") == "src_to_dst"
         assert edge.meta.get("access_mode") is None
+        assert edge.resolved_by == resolved_by.KEY_MATCH
 
     def test_napi_set_named_property_export(self, tmp_path: Path) -> None:
         """Detects napi_set_named_property as an export registration."""
@@ -1146,6 +1148,37 @@ class TestInvZuhubNapiFallback:
         assert edge.confidence == 0.85
         assert (edge.meta or {}).get("disambiguation_fallback") is not True
 
+    def test_registering_files_own_function_wins_a_name_collision(
+        self, tmp_path: Path,
+    ) -> None:
+        """WI-supar (the ruby_ffi mechanism): a registration names the function
+        its own file defines; another file's same-named function is not it."""
+        from hypergumbo_core.linkers.napi import link_napi
+
+        (tmp_path / "addon.c").write_text(
+            "static napi_value Add(napi_env env, napi_callback_info info) {\n"
+            "    return NULL;\n"
+            "}\n"
+            "napi_value Init(napi_env env, napi_value exports) {\n"
+            "    napi_value fn;\n"
+            '    napi_create_function(env, "add", NAPI_AUTO_LENGTH, Add, NULL, &fn);\n'
+            "    return exports;\n"
+            "}\n"
+        )
+        own = _make_c_symbol("Add", path="addon.c", start_line=1, end_line=3)
+        other = _make_c_symbol("Add", path="aaa_other.c", start_line=1, end_line=3)
+        call_edge = Edge.create(
+            src="javascript:index.js:1-3:main:function",
+            dst="javascript:index.js:0-0:add:unresolved",
+            edge_type="calls", line=2, evidence_type="function_call",
+            confidence=0.50, origin="js", origin_run_id="test",
+        )
+
+        result = link_napi(tmp_path, [], [other, own], [call_edge])
+
+        assert [(e.dst, e.confidence) for e in result.edges] == [(own.id, 0.85)]
+        assert "disambiguation_fallback" not in result.edges[0].meta
+
     def test_export_with_no_matching_c_symbol_skipped(self, tmp_path: Path) -> None:
         """When a napi_export macro references a C function name that has no
         in-tree symbol, the export is silently skipped (no edge emitted).
@@ -1189,13 +1222,15 @@ class TestInvZuhubNapiFallback:
             '    return exports;\n'
             '}\n'
         )
-        # Two C functions both named ``Add`` across separate files.
+        # Two C functions both named ``Add`` in two OTHER files: the
+        # registering file defines none, so which one it reaches is unknown.
         c_func_a = _make_c_symbol(
-            "Add", path=str(c_file), start_line=2, end_line=4,
+            "Add", path="add_a.c", start_line=2, end_line=4,
         )
         c_func_b = _make_c_symbol(
             "Add", path="other.c", start_line=10, end_line=15,
         )
+        c_init = _make_c_symbol("Init", path=str(c_file), start_line=5, end_line=10)
         js_sym = _make_js_symbol("app", kind="module", path="index.js")
         call_edge = Edge.create(
             src=js_sym.id,
@@ -1208,13 +1243,96 @@ class TestInvZuhubNapiFallback:
         result = link_napi(
             repo_root=tmp_path,
             js_symbols=[js_sym],
-            c_cpp_symbols=[c_func_a, c_func_b],
+            c_cpp_symbols=[c_func_a, c_func_b, c_init],
             edges=[call_edge],
         )
         assert len(result.edges) == 1
         edge = result.edges[0]
-        assert edge.dst in {c_func_a.id, c_func_b.id}
+        assert edge.dst == c_func_a.id  # the lowest id of the two
         assert edge.confidence <= 0.5
         assert edge.meta is not None
         assert edge.meta.get("disambiguation_fallback") is True
         assert edge.meta.get("bridge_kind") == "napi"
+
+
+class TestNapiNameRegisteredTwice:
+    """WI-rumuv: a JS name registered in several C files keeps every binding.
+
+    The export map was keyed by JS name, last writer wins, over C files taken
+    from a ``set``: which C function the JS call reached followed the hash
+    salt, and the other registrations were never linked.
+    """
+
+    @staticmethod
+    def _registration(stem: str, js_name: str = "hello") -> str:
+        return (
+            f"static napi_value impl_{stem}(napi_env env, napi_callback_info i) {{\n"
+            "    return NULL;\n"
+            "}\n"
+            "napi_value Init(napi_env env, napi_value exports) {\n"
+            "    napi_value fn;\n"
+            f'    napi_create_function(env, "{js_name}", NAPI_AUTO_LENGTH, impl_{stem}, NULL, &fn);\n'
+            "    return exports;\n"
+            "}\n"
+        )
+
+    @staticmethod
+    def _call(name: str = "hello") -> Edge:
+        return Edge.create(
+            src="javascript:index.js:1-3:main:function",
+            dst=f"javascript:index.js:0-0:{name}:unresolved",
+            edge_type="calls", line=2, evidence_type="function_call",
+            confidence=0.50, origin="js", origin_run_id="test",
+        )
+
+    def test_two_files_two_functions_two_downgraded_edges(self, tmp_path: Path) -> None:
+        from hypergumbo_core.linkers.napi import link_napi
+
+        c_syms = []
+        for stem in ("b", "a"):
+            (tmp_path / f"{stem}.c").write_text(self._registration(stem))
+            c_syms.append(_make_c_symbol(f"impl_{stem}", path=f"{stem}.c", start_line=1, end_line=3))
+
+        result = link_napi(tmp_path, [], c_syms, [self._call()])
+
+        # Reach: both registered functions are linked, in file order.
+        assert [e.dst for e in result.edges] == [
+            "c:a.c:1-3:impl_a:function", "c:b.c:1-3:impl_b:function",
+        ]
+        for edge in result.edges:
+            assert edge.src == "javascript:index.js:1-3:main:function"
+            assert edge.confidence == 0.5
+            assert edge.meta["disambiguation_fallback"] is True
+
+    def test_one_function_registered_twice_is_one_edge_at_full_confidence(
+        self, tmp_path: Path,
+    ) -> None:
+        """Control: two registrations of ONE function decide nothing."""
+        from hypergumbo_core.linkers.napi import link_napi
+
+        (tmp_path / "a.c").write_text(self._registration("a") + self._registration("a"))
+        c_syms = [_make_c_symbol("impl_a", path="a.c", start_line=1, end_line=3)]
+
+        result = link_napi(tmp_path, [], c_syms, [self._call()])
+
+        assert [e.dst for e in result.edges] == ["c:a.c:1-3:impl_a:function"]
+        assert result.edges[0].confidence == 0.85
+        assert "disambiguation_fallback" not in result.edges[0].meta
+
+    def test_other_names_are_not_downgraded(self, tmp_path: Path) -> None:
+        """Control: ``hello`` registered twice leaves ``bye`` at full confidence."""
+        from hypergumbo_core.linkers.napi import link_napi
+
+        (tmp_path / "a.c").write_text(self._registration("a"))
+        (tmp_path / "b.c").write_text(self._registration("b"))
+        (tmp_path / "c.c").write_text(self._registration("c", js_name="bye"))
+        c_syms = [
+            _make_c_symbol(f"impl_{s}", path=f"{s}.c", start_line=1, end_line=3)
+            for s in ("a", "b", "c")
+        ]
+
+        result = link_napi(tmp_path, [], c_syms, [self._call("bye")])
+
+        assert [(e.dst, e.confidence) for e in result.edges] == [
+            ("c:c.c:1-3:impl_c:function", 0.85),
+        ]

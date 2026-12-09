@@ -10,10 +10,16 @@ How It Works
 1. ``load_cfg_mapping()`` reads a per-language YAML file that maps tree-sitter
    node types to control-flow categories: conditional, loop, break, continue,
    return, try/catch, switch/match, and semantic hooks. Besides ``language``
-   and ``grammar``, four further keys are not control-flow categories:
-   ``call_node_types``, ``atomic_statement``, ``nested_function`` and
-   ``block_tail_returns`` (a block's last expression without ``;`` is a
-   return, read by ``ddg_build``'s return-span lift).
+   and ``grammar``, nine further keys are not control-flow categories:
+   ``call_node_types``, ``atomic_statement``, ``nested_function``,
+   ``later_call``, ``block_tail_returns`` (a block's last expression without
+   ``;`` is a return, read by ``ddg_build``'s return-span lift), and
+   ``store_target`` /
+   ``address_of`` / ``capture_scope`` / ``receiver_address_of`` (the in-place
+   store, address-of, late-evaluation and pointer-receiver selector forms,
+   read by ``exposed_definitions`` and, for ``receiver_address_of``, also by
+   ``address_taking_members``, which ``ddg_build`` runs over every file
+   first; the CFG builder reads none of the four).
 
 2. ``build_function_cfg()`` walks the tree-sitter AST for a function body and
    produces a ``FunctionCfg`` using the fringe-based recursive algorithm (same
@@ -112,6 +118,13 @@ The rest of the dataflow pipeline over a built CFG also lives here:
   ``call_node_types``), and ``unaccounted_names`` reports variables a
   recorded statement mentions but the extractor did not account for. The
   taint walk withholds a refutation when either fires.
+- **Exposure** (WI-buzup, ADR-0017 §7b): ``exposed_definitions`` records the
+  definitions a name the walk does not follow may reach -- an in-place store
+  read from the assignment's target node, a definition that reads its own
+  target, an address taken (``&v``, or Go's ``v.M`` through a pointer
+  receiver, WI-bamuj), a nested-function capture -- as a
+  ``DefinitionExposure``. A §3a walk that relied on one is WITHHELD rather
+  than refuted. It reads the def/use records and never changes them.
 - **Reaching definitions** (ADR-0017 §1b): ``solve_reaching_defs`` runs the
   worklist fixpoint and emits ``DdgEdge`` def-to-use edges, bailing out above
   ``MAX_DEFINITIONS`` per function.
@@ -120,7 +133,12 @@ The rest of the dataflow pipeline over a built CFG also lives here:
   function, and outside every nested function, into that nested function's
   reads of the same name, which the solve cannot connect because the nested
   body hangs off its definition point. ``ddg_build`` calls it for every
-  function whose solve did not bail out.
+  function whose solve did not bail out. Each such edge names the nested
+  function's line span (``DdgEdge.late_region``, WI-tivok) unless the function
+  is invoked where it is written (``_invoked_in_place``); the taint walk reads
+  that span to let a sink inside a deferred, ``go``-started or registered
+  closure run after a source written below it. A Go ``defer`` holding a
+  closure gives the closure a region like any other statement does.
 - ``select_ddg_targets`` holds the §1c target-selection policy; it has no
   production caller (see its docstring).
 """
@@ -128,11 +146,14 @@ from __future__ import annotations
 
 import logging
 from collections import defaultdict
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Literal, Optional, Protocol, Sequence, runtime_checkable
 
 import yaml
+
+from . import kept_work
 
 logger = logging.getLogger(__name__)
 
@@ -498,6 +519,67 @@ class NestedFunctionMapping:
     body_child: str
 
 
+@dataclass(frozen=True)
+class StoreAssignmentMapping:
+    """An assignment form whose TARGET receives the value (WI-buzup).
+
+    ``target_field`` names the field holding the left-hand side. The target
+    is read, not the right-hand side: a store is a write INTO what the target
+    names. Compound forms (``+=``) are listed when the grammar gives them a
+    node type of their own.
+    """
+
+    node_type: str
+    target_field: str
+
+
+@dataclass(frozen=True)
+class StoreTargetMapping:
+    """A target form that writes INTO a referent: an element, a field, or a
+    dereference (``v[i]``, ``v.f``, ``*v``) (WI-buzup).
+
+    ``operator`` is set for a node type that is a dereference only with one
+    operator token (Go's ``unary_expression`` is ``*p`` and also ``-x``).
+    """
+
+    node_type: str
+    operator: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class AddressOfMapping:
+    """A node type that takes an address when its first token is ``operator``
+    (Go ``&v``, C ``&v``, Rust ``&v`` / ``&mut v``) (WI-buzup)."""
+
+    node_type: str
+    operator: str
+
+
+@dataclass(frozen=True)
+class ReceiverAddressMapping:
+    """A member selector that takes its operand's address when the member is a
+    method declared with a pointer receiver (Go) (WI-bamuj).
+
+    Go's ``t.Get``, where ``Get`` has receiver ``*Box`` and ``t`` is a ``Box``,
+    is ``(&t).Get``: the bound method value (or the call ``t.Get()``) holds
+    ``&t``, with no ``&`` written. The selector node is the same as a field
+    read's, so the method's DECLARATION decides: ``method`` declarations whose
+    ``receiver_field`` parameter has a ``receiver_type_field`` of type
+    ``pointer_type`` name the members (``name_field``) that take the address.
+    The selector's ``member_field`` is matched against those names and its
+    ``operand_field`` is the expression whose root name is taken.
+    """
+
+    selector: str
+    operand_field: str
+    member_field: str
+    method: str
+    name_field: str
+    receiver_field: str
+    receiver_type_field: str
+    pointer_type: str
+
+
 @dataclass
 class CfgNodeMapping:
     """Complete CFG node mapping for a language.
@@ -531,6 +613,11 @@ class CfgNodeMapping:
     #: "forfeit everything" rather than "nothing uncovered" — the permitting
     #: case is enumerated, so an unconfigured language fails CLOSED.
     call_node_types: list[str] = field(default_factory=list)
+    #: ``later_call`` (WI-tivok): statement types that run the call they hold
+    #: LATER than where they are written, other than a ``deferred`` construct
+    #: (Go ``go``). A nested function invoked by one is not invoked in place
+    #: (:func:`_invoked_in_place`). Empty when the key is absent.
+    later_calls: list[str] = field(default_factory=list)
     # Atomic statement node types — types that the CFG builder treats
     # as a single CfgStatement, NOT as a control-flow construct. Without
     # this hint, _process_sequential decomposes every unmapped node into
@@ -544,6 +631,29 @@ class CfgNodeMapping:
     #: built, and the atomic-statement rule must not decompose a statement
     #: just because a lambda inside it contains a branch.
     nested_functions: list[NestedFunctionMapping] = field(default_factory=list)
+    #: ``store_target`` (WI-buzup): the assignment forms and the target forms
+    #: that make a statement an IN-PLACE STORE -- a write into memory another
+    #: name may reach. Read only by :func:`exposed_definitions`, for the §3a
+    #: walk's withhold rule; the def/use records are untouched.
+    store_assignments: list[StoreAssignmentMapping] = field(default_factory=list)
+    store_targets: list[StoreTargetMapping] = field(default_factory=list)
+    #: ``address_of`` (WI-buzup). ``None`` when the key is ABSENT, which the
+    #: wiring gate refuses for a language with a def/use extractor; an empty
+    #: list is the declared answer "this grammar has no address-of operator".
+    address_of: Optional[list[AddressOfMapping]] = None
+    #: ``capture_scope`` (WI-buzup): node types that evaluate what they mention
+    #: LATER, or elsewhere, than where they are written but are not
+    #: ``nested_function`` entries (a Python generator expression, a class
+    #: field initialiser). Read only by
+    #: :func:`exposed_definitions`, unioned there with the nested-function
+    #: types; the CFG builder never reads it. ``None`` when the key is ABSENT,
+    #: which the wiring gate refuses; an empty list is the declared answer.
+    capture_scopes: Optional[list[str]] = None
+    #: ``receiver_address_of`` (WI-bamuj): see :class:`ReceiverAddressMapping`.
+    #: ``None`` when the key is absent: the language binds no method to a
+    #: variable's address (a Python, JavaScript or Java bound method holds the
+    #: OBJECT, so rebinding the variable does not reach it).
+    receiver_address_of: Optional[ReceiverAddressMapping] = None
 
     def get_nested_function(self, node_type: str) -> Optional[NestedFunctionMapping]:
         """Return the nested-function mapping for a node type, if any."""
@@ -685,19 +795,22 @@ def load_cfg_mapping(language: str, search_dir: Optional[Path] = None) -> Option
     # unpatched caller's key (history: INV-kazij).
     search = search_dir or get_cfg_nodes_dir()
     cache_key = f"{search}:{language}"
+    kept_work.used(load_cfg_mapping, cache_key)
     if cache_key in _MAPPING_CACHE:
         return _MAPPING_CACHE[cache_key]
-    yaml_path = search / f"{_CFG_MAPPING_ALIASES.get(language, language)}.yaml"
-    if not yaml_path.exists():
-        _MAPPING_CACHE[cache_key] = None  # type: ignore[assignment]
-        return None
+    with kept_work.filling(load_cfg_mapping, cache_key):
+        _MAPPING_CACHE[cache_key] = _read_cfg_mapping(
+            search / f"{_CFG_MAPPING_ALIASES.get(language, language)}.yaml")
+    return _MAPPING_CACHE[cache_key]
 
+
+def _read_cfg_mapping(yaml_path: Path) -> Optional[CfgNodeMapping]:
+    """The mapping in ``yaml_path``, None when there is no such file."""
+    if not yaml_path.exists():
+        return None
     with open(yaml_path, encoding="utf-8") as f:
         data = yaml.safe_load(f)
-
-    mapping = _parse_cfg_mapping(data)
-    _MAPPING_CACHE[cache_key] = mapping
-    return mapping
+    return _parse_cfg_mapping(data)
 
 
 def clear_cfg_mapping_cache() -> None:
@@ -789,6 +902,31 @@ def _parse_cfg_mapping(data: dict[str, Any]) -> CfgNodeMapping:
         for nf in data.get("nested_function", [])
     ]
 
+    store = data.get("store_target") or {}
+    store_assignments = [
+        StoreAssignmentMapping(node_type=a["node_type"], target_field=a["target_field"])
+        for a in store.get("assignment", [])
+    ]
+    store_targets = [
+        StoreTargetMapping(node_type=t["node_type"], operator=t.get("operator"))
+        for t in store.get("target", [])
+    ]
+    address_of = (
+        [
+            AddressOfMapping(node_type=a["node_type"], operator=a["operator"])
+            for a in data["address_of"]
+        ]
+        if "address_of" in data else None
+    )
+    capture_scopes = (
+        [c["node_type"] for c in data["capture_scope"]]
+        if "capture_scope" in data else None
+    )
+    receiver = data.get("receiver_address_of")
+    receiver_address_of = (
+        ReceiverAddressMapping(**receiver) if receiver is not None else None
+    )
+
     return CfgNodeMapping(
         language=data["language"],
         grammar=data.get("grammar", ""),
@@ -804,8 +942,14 @@ def _parse_cfg_mapping(data: dict[str, Any]) -> CfgNodeMapping:
         deferred=deferred,
         switch=switch,
         call_node_types=data.get("call_node_types", []),
+        later_calls=data.get("later_call", []),
         atomic_statements=data.get("atomic_statement", []),
         nested_functions=nested_functions,
+        store_assignments=store_assignments,
+        store_targets=store_targets,
+        address_of=address_of,
+        capture_scopes=capture_scopes,
+        receiver_address_of=receiver_address_of,
     )
 
 
@@ -1257,6 +1401,14 @@ class CfgBuilder:
         (Rust's ``|x| if x { .. } else { .. }``) -- is processed as that
         construct; any other expression body (Java's ``x -> f(x)``) as its
         parts, as the builder treats an unmapped compound node anywhere.
+
+        A body that is ONE TOKEN -- ``() => x``, ``|| x``, ``() -> x``,
+        ``lambda: x`` -- has no parts, so it is recorded as the statement
+        itself (WI-pubat). Without that statement the region is empty, nothing
+        records the read of ``x``, and :func:`late_capture_edges` has no read
+        to link a later ``x = secret`` to: the closure returns the secret and
+        the walk never sees it. A block always has its braces as children, so
+        an empty one still yields nothing.
         """
         if (
             body.type in self._mapping.atomic_statements
@@ -1264,6 +1416,8 @@ class CfgBuilder:
             or self._mapping.get_nested_function(body.type) is not None
         ):
             return self._process_node(body, source)
+        if body.child_count == 0:
+            return self._process_sequential(body, source)
         return self._process_children(body, source)
 
     def _attach_nested_function(
@@ -1904,20 +2058,15 @@ class CfgBuilder:
         if body_node:
             self._deferred_nodes.append(body_node)
 
-        # Create a marker block for the defer statement
-        block = self._new_block()
-        block.statements.append(CfgStatement(
-            line=node.start_point[0] + 1,
-            col=node.start_point[1],
-            node_type=node.type,
-            code_snippet=self._node_text(node, source),
-        ))
-
-        return _PartialCfg(
-            entry_block=block.id,
-            fringe=[_FringeEdge(source_block=block.id, edge_type="always")],
-            blocks={block.id: block},
-        )
+        # A marker statement for the defer statement, which reads the deferred
+        # call's ARGUMENTS where it stands (Go evaluates them there). A nested
+        # function inside it -- ``defer func() { .. }()``, ``defer run(func()
+        # { .. })`` -- gets a region like any other closure (WI-tivok): with
+        # none, the closure's statements were never recorded, so
+        # :func:`late_capture_edges` had no read to link a later definition to,
+        # and the closure, which runs at return, read only what preceded it.
+        _control_flow, functions = self._embedded_regions(node)
+        return self._statement_with_functions(node, functions, source)
 
     def _insert_deferred(self, exit_block: BasicBlock, source: bytes) -> None:
         """Insert deferred nodes at function exit (LIFO order, per Go spec)."""
@@ -2388,6 +2537,246 @@ def unaccounted_names(
     return frozenset(out)
 
 
+#: The four ways a definition the §3a walk relies on can be reached by a name
+#: the walk does not follow (WI-buzup). Named in the order
+#: :meth:`DefinitionExposure.kind_for` reports them.
+EXPOSURE_IN_PLACE_STORE = "in_place_store"
+EXPOSURE_SELF_REFERENCE = "self_reference"
+EXPOSURE_ADDRESS_TAKEN = "address_taken"
+EXPOSURE_CAPTURED = "captured"
+EXPOSURES = (
+    EXPOSURE_IN_PLACE_STORE,
+    EXPOSURE_SELF_REFERENCE,
+    EXPOSURE_ADDRESS_TAKEN,
+    EXPOSURE_CAPTURED,
+)
+
+
+@dataclass(frozen=True)
+class DefinitionExposure:
+    """Where a function's values may be reached by a name the walk does not follow.
+
+    WI-buzup. The §3a walk follows a value through the names reaching
+    definitions connect. It does not know which OTHER names refer to the same
+    object, so ``t := s; t[0] = secret; write(s[0])`` exhausts along ``t`` and
+    would read "no dependence". A value reaches an unfollowed name only if it
+    was written into memory another name may reach, and that happens in four
+    ways, recorded here per function:
+
+    * ``stores`` -- ``(name, statement line)`` for an IN-PLACE STORE: an
+      assignment whose target is an element, field or dereference expression
+      rooted at ``name`` (``v[i] = x``, ``v.f += x``, ``*v = x``). Read from
+      the assignment's target NODE (``store_target`` in ``cfg_nodes``), so it
+      does not depend on how an extractor recorded the statement: Python
+      records ``c[k] = x`` exactly as it records ``c = x``.
+    * ``self_references`` -- ``(name, statement line)`` where the statement's
+      def/use record lists ``name`` in both ``defines`` and ``uses``
+      (``s = append(s, x)``, ``s += x``).
+    * ``address_taken`` -- names whose address the function takes anywhere
+      (``&v``, ``&v.f``; ``address_of`` in ``cfg_nodes``), or takes with no
+      ``&`` written: Go's ``v.M`` / ``v.M()`` where ``M`` has a pointer
+      receiver (``receiver_address_of``, WI-bamuj). A plain rebinding of such
+      a name is seen through the pointer.
+    * ``captured`` -- names mentioned inside a nested function
+      (``nested_function`` in ``cfg_nodes``) or another form that evaluates
+      them later (``capture_scope``: a Python generator expression, a class
+      field initialiser). A rebinding is seen by the closure.
+
+    A plain rebinding of an unexposed local creates a new value no earlier
+    copy sees, which is why the walk may still refute through one.
+    """
+
+    stores: frozenset[tuple[str, int]] = frozenset()
+    self_references: frozenset[tuple[str, int]] = frozenset()
+    address_taken: frozenset[str] = frozenset()
+    captured: frozenset[str] = frozenset()
+
+    def kind_for(self, name: str, line: int) -> Optional[str]:
+        """The exposure of the definition of ``name`` at ``line``, or ``None``."""
+        if (name, line) in self.stores:
+            return EXPOSURE_IN_PLACE_STORE
+        if (name, line) in self.self_references:
+            return EXPOSURE_SELF_REFERENCE
+        if name in self.address_taken:
+            return EXPOSURE_ADDRESS_TAKEN
+        if name in self.captured:
+            return EXPOSURE_CAPTURED
+        return None
+
+    def merged(self, other: "DefinitionExposure") -> "DefinitionExposure":
+        """Union, for a binding whose bodies share one symbol id (WI-rovun)."""
+        return DefinitionExposure(
+            stores=self.stores | other.stores,
+            self_references=self.self_references | other.self_references,
+            address_taken=self.address_taken | other.address_taken,
+            captured=self.captured | other.captured,
+        )
+
+
+def _root_name(node: Any, source: bytes) -> Optional[str]:
+    """The leftmost name of an expression: ``v`` in ``v``, ``v.f``, ``v[i].g``.
+
+    Descends through first named children, which is where every mapped
+    grammar puts the object of an element, field or dereference expression.
+    """
+    while node.named_child_count:
+        node = node.named_children[0]
+    if not _is_semantic_leaf(node) and node.type != "this":
+        return None
+    return source[node.start_byte:node.end_byte].decode("utf-8", errors="replace")
+
+
+def _first_token_is(node: Any, source: bytes, operator: Optional[str]) -> bool:
+    """Whether ``node``'s first token is ``operator`` (``None`` matches any)."""
+    if operator is None:
+        return True
+    if not node.children:  # pragma: no cover - a mapped node always has tokens
+        return False
+    first = node.children[0]
+    return source[first.start_byte:first.end_byte].decode("utf-8", "replace") == operator
+
+
+def address_taking_members(
+    root: Any, source: bytes, mapping: CfgNodeMapping,
+) -> frozenset[str]:
+    """The method names in one file whose selector takes the operand's address.
+
+    WI-bamuj; see :class:`ReceiverAddressMapping`. Reads the root's own
+    children only: a Go method declaration is a top-level declaration. Empty
+    for a language without ``receiver_address_of``.
+
+    Matched later by NAME, without the operand's type, because the walk has
+    no types: a pointer-receiver method of ANY type in the repository makes
+    every selector of that name take its operand's address. That errs toward
+    withholding, the safe direction for a rule whose job is to stop a
+    refutation.
+    """
+    spec = mapping.receiver_address_of
+    if spec is None:
+        return frozenset()
+    names: set[str] = set()
+    for decl in root.children:
+        if decl.type != spec.method:
+            continue
+        name = decl.child_by_field_name(spec.name_field)
+        receiver = decl.child_by_field_name(spec.receiver_field)
+        if name is None or receiver is None:  # pragma: no cover - grammar gives both
+            continue
+        if any(
+            (rtype := param.child_by_field_name(spec.receiver_type_field)) is not None
+            and rtype.type == spec.pointer_type
+            for param in receiver.named_children
+        ):
+            names.add(source[name.start_byte:name.end_byte].decode("utf-8", "replace"))
+    return frozenset(names)
+
+
+def exposed_definitions(
+    cfg: FunctionCfg,
+    body_node: Any,
+    source: bytes,
+    mapping: CfgNodeMapping,
+    address_taking_members: AbstractSet[str] = frozenset(),
+) -> DefinitionExposure:
+    """The function's :class:`DefinitionExposure` (WI-buzup).
+
+    Computed from the syntax tree and the recorded statements, after
+    :func:`populate_def_use_for_cfg`; it reads the def/use records and never
+    changes them. A store is attributed to the line of the innermost RECORDED
+    statement that contains it, which is the line the walk keys that
+    statement's definitions on.
+
+    ``address_taking_members`` (WI-bamuj) are the method names
+    :func:`address_taking_members` collected over the language's files: a
+    ``receiver_address_of`` selector naming one takes its operand's address,
+    exactly as ``&t`` does. ``ddg_build`` collects them over every file first,
+    because a method is often declared in a file other than its caller's.
+
+    ITERATIVE, for the reason :func:`unaccounted_names` is (INV-gotir).
+    """
+    recorded: dict[tuple[int, int, str], CfgStatement] = {}
+    self_refs: set[tuple[str, int]] = set()
+    for block in cfg.blocks.values():
+        for stmt in block.statements:
+            recorded[(stmt.line, stmt.col, stmt.node_type)] = stmt
+            for name in stmt.defines:
+                if name in stmt.uses:
+                    self_refs.add((name, stmt.line))
+
+    assignments = {a.node_type: a.target_field for a in mapping.store_assignments}
+    targets: dict[str, list[Optional[str]]] = {}
+    for t in mapping.store_targets:
+        targets.setdefault(t.node_type, []).append(t.operator)
+    address = {a.node_type: a.operator for a in (mapping.address_of or [])}
+    nested = {nf.node_type for nf in mapping.nested_functions} | set(
+        mapping.capture_scopes or (),
+    )
+    receiver = mapping.receiver_address_of if address_taking_members else None
+
+    def _is_target(node: Any) -> bool:
+        return node.type in targets and any(
+            _first_token_is(node, source, op) for op in targets[node.type]
+        )
+
+    stores: set[tuple[str, int]] = set()
+    addressed: set[str] = set()
+    captured: set[str] = set()
+    stack: list[tuple[Any, Optional[int], bool]] = [(body_node, None, False)]
+    while stack:
+        node, line, inside_nested = stack.pop()
+        covering = recorded.get(
+            (node.start_point[0] + 1, node.start_point[1], node.type)
+        )
+        if covering is not None:
+            line = covering.line
+        if node.type in assignments:
+            target = node.child_by_field_name(assignments[node.type])
+            if target is not None:
+                candidates = (
+                    [target] if _is_target(target) else list(target.named_children)
+                )
+                for cand in candidates:
+                    if _is_target(cand):
+                        stored = _root_name(cand, source)
+                        if stored is not None:
+                            stores.add((stored, line if line is not None
+                                        else node.start_point[0] + 1))
+        if node.type in address and node.named_child_count and _first_token_is(
+            node, source, address[node.type],
+        ):
+            taken = _root_name(node.named_children[-1], source)
+            if taken is not None:
+                addressed.add(taken)
+        if receiver is not None and node.type == receiver.selector:
+            # WI-bamuj: ``t.Get`` through a ``*Box`` receiver is ``(&t).Get``.
+            member = node.child_by_field_name(receiver.member_field)
+            operand = node.child_by_field_name(receiver.operand_field)
+            if (
+                member is not None and operand is not None
+                and source[member.start_byte:member.end_byte].decode("utf-8", "replace")
+                in address_taking_members
+            ):
+                taken = _root_name(operand, source)
+                if taken is not None:
+                    addressed.add(taken)
+        if inside_nested and _is_semantic_leaf(node):
+            captured.add(
+                source[node.start_byte:node.end_byte].decode("utf-8", errors="replace")
+            )
+        child_nested = inside_nested or (
+            node is not body_node and node.type in nested
+        )
+        for child in node.children:
+            stack.append((child, line, child_nested))
+
+    return DefinitionExposure(
+        stores=frozenset(stores),
+        self_references=frozenset(self_refs),
+        address_taken=frozenset(addressed),
+        captured=frozenset(captured),
+    )
+
+
 # Per-function bail-out threshold (same as Joern's ReachingDefPass default).
 # Functions exceeding this fall back to structural analysis.
 MAX_DEFINITIONS = 4000
@@ -2408,6 +2797,14 @@ class DdgEdge:
     ask "does this function have DDG data" or index edges per function
     must key on ``symbol_id``; comparing a block id against a symbol id
     is a namespace error that silently never matches.
+
+    ``late_region`` is set on an edge :func:`late_capture_edges` added: the
+    first and last line of the nested function the use sits in. The edge says
+    a value defined AFTER that function was written may be read when it runs,
+    so a sink call inside those lines is not "before" a source the definition
+    follows (WI-tivok). ``None`` on every edge the solve produced, and on a
+    late edge into a function invoked where it is written, which has run by
+    then (:func:`_invoked_in_place`).
     """
 
     variable: str
@@ -2416,6 +2813,7 @@ class DdgEdge:
     use_block: str
     use_line: int
     symbol_id: str = ""
+    late_region: Optional[tuple[int, int]] = None
 
 
 @dataclass
@@ -2678,6 +3076,42 @@ def solve_reaching_defs(
     return result
 
 
+#: Tokens that make a nested function SUSPEND rather than run to completion
+#: when called: an ``async`` function stops at its first ``await``, a generator
+#: (``function*``) runs nothing until it is iterated. Both are the grammars'
+#: own anonymous-token spellings (tree-sitter JavaScript/TypeScript, Rust).
+_SUSPENDING_TOKENS: frozenset[str] = frozenset({"async", "*"})
+
+
+def _invoked_in_place(function: Any, mapping: CfgNodeMapping) -> bool:
+    """Is ``function`` called where it is written, and run to completion there?
+
+    True for the callee of a call (``func() { .. }()``, ``(() => ..)()``,
+    ``(lambda: ..)()``, ``(|| ..)()``) through any parentheses, when the call
+    is not the body of a ``deferred`` construct (Go ``defer``) or a
+    ``later_call`` statement (Go ``go``), both of which run the call later than
+    where it is written, and the function does not suspend
+    (:data:`_SUSPENDING_TOKENS`). A function passed as an argument, stored, or
+    returned may run at any later time: False. Grammar facts come from the
+    mapping (``call_node_types``, ``deferred``, ``later_call``); the field
+    name ``function`` and ``parenthesized_expression`` are spelled the same in
+    every grammar with a nested-function mapping.
+    """
+    if any(child.type in _SUSPENDING_TOKENS for child in function.children):
+        return False
+    callee = function
+    while callee.parent.type == "parenthesized_expression":
+        callee = callee.parent
+    call = callee.parent
+    if (
+        call.type not in mapping.call_node_types
+        or call.child_by_field_name("function") != callee
+    ):
+        return False
+    holder = call.parent.type
+    return mapping.get_deferred(holder) is None and holder not in mapping.later_calls
+
+
 def late_capture_edges(
     cfg: FunctionCfg,
     body_node: Any,
@@ -2710,6 +3144,12 @@ def late_capture_edges(
     adds paths, so a walk over the result can turn ``False`` into ``True`` or
     ``None`` and never the reverse.
 
+    Each edge carries the nested function's line span as ``late_region``
+    (WI-tivok) unless the function is invoked where it is written
+    (:func:`_invoked_in_place`): such a function has already run when the later
+    definition is made, so its edge is this function's over-approximation and
+    no evidence that a sink inside it runs after a source.
+
     Args:
         cfg: The function's CFG, after :func:`populate_def_use_for_cfg`.
         body_node: The tree-sitter node the CFG was built from.
@@ -2718,11 +3158,13 @@ def late_capture_edges(
         edges: The solve's edges, so an existing one is not duplicated.
     """
     regions: list[tuple[tuple[int, int], tuple[int, int]]] = []
+    in_place: list[bool] = []
     stack = list(reversed(body_node.named_children))
     while stack:
         node = stack.pop()
         if mapping.get_nested_function(node.type) is not None:
             regions.append((node.start_point, node.end_point))
+            in_place.append(_invoked_in_place(node, mapping))
         else:
             stack.extend(reversed(node.named_children))
     if not regions:
@@ -2769,9 +3211,13 @@ def late_capture_edges(
             if (var, stmt.line, use_line) in have:
                 continue
             have.add((var, stmt.line, use_line))
+            start, end = regions[region]
             out.append(DdgEdge(
                 variable=var, def_block=def_block, def_line=stmt.line,
                 use_block=use_block, use_line=use_line, symbol_id=cfg.symbol_id,
+                late_region=(
+                    None if in_place[region] else (start[0] + 1, end[0] + 1)
+                ),
             ))
     return out
 

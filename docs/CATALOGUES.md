@@ -48,17 +48,18 @@ line is how you vouch for it, and it is then yours.
 
 | family | built-in files | community files | your channel | what it is for |
 |---|---|---|---|---|
-| `frameworks` | 10 | 100 | `frameworks.d/` | Without these, a symbol is just a function: decorators, annotations and naming conventions stop being read as routes, handlers or entrypoints, so reachability starts from less than it should. |
+| `frameworks` | 11 | 106 | `frameworks.d/` | Without these, a symbol is just a function: decorators, annotations and naming conventions stop being read as routes, handlers or entrypoints, so reachability starts from less than it should. |
 | `dataflow_patterns` | 20 | 1 | `dataflow_patterns.d/`, `library_patterns` only | Decides whether a call READS or MUTATES its receiver. Without them the taint walk cannot tell `x.append(secret)` from `len(x)`. |
 | `io_primitives` | 15 | 0 | `io_primitives.d/` | The rows that make a call count as I/O at all. Without them no boundary is recognised, every boundary claim goes inconclusive, and a repository looks clean because nothing was examined. |
-| `io_primitives_overlays` | 0 | 9 | none | Third-party I/O that hypergumbo ships but does NOT vouch for. Without them a call to `requests.post` is invisible, because hypergumbo analyses your repository and not site-packages. |
+| `io_primitives_overlays` | 0 | 11 | none | Third-party I/O that hypergumbo ships but does NOT vouch for. Without them a call to `requests.post` is invisible, because hypergumbo analyses your repository and not site-packages. |
 | `cfg_nodes` | 6 | 0 | none | Maps tree-sitter node types to control flow. Without them the CFG for that language is empty, and an empty CFG silently means an empty taint walk. |
 | `taint_sources` | 2 | 2 | `taint_sources.d/` | Declares which values arrive untrusted. Without them a flow has no beginning and nothing is reported, however far the value travels. |
 | `taint_sanitizers` | 1 | 1 | `taint_sanitizers.d/` | Declares what makes a tainted value safe. Without them real flows stay reported after they have been made harmless — noise, not risk. |
 | `taint_sinks` | 2 | 0 | `taint_sinks.d/` | Declares the sinks no I/O boundary can derive — evaluating data as code, writing it into a page as HTML. Without them a claim cannot forbid code or DOM injection at all (ADR-0060). |
 | `function_summaries` | 4 | 3 | `function_summaries.d/`, rides the user-supplied caveat | Describes callees whose source is not analysed. A wrong 'terminates' verdict closes a branch that is really open and DELETES a real finding, which is why a user-supplied one rides a caveat. |
 | `url_folding` | 2 | 0 | none | Folds a built URL back to a route pattern. Without them an interpolated URL never matches the route it calls. |
-| `library_signatures` | 5 | 3 | `library_signatures.d/` | Says what a LIBRARY function returns, which is the only way a receiver bound to a library call can be typed at all — nothing in your repository declares it. Without them such a receiver stays on the `external` sentinel and every method-kind row keyed by its type is unreachable however correct that row is. |
+| `library_signatures` | 6 | 3 | `library_signatures.d/` | Says what a LIBRARY function returns, which is the only way a receiver bound to a library call can be typed at all — nothing in your repository declares it. Without them such a receiver stays on the `external` sentinel and every method-kind row keyed by its type is unreachable however correct that row is. |
+| `agent_instructions` | 1 | 0 | none | Names the files coding-agent tools load as instructions. Without them a sketch quotes AGENTS.md or CLAUDE.md like any other document, and hands their instructions to the model that reads it. |
 
 Families with no channel say why in the registry: their rows describe grammar node types or hypergumbo's own engines (`cfg_nodes`, `url_folding`), or they have a home already (`io_primitives_overlays` rows are overridden from `io_primitives.d/`).
 
@@ -155,7 +156,7 @@ A repository's `.hypergumbo.toml` may set preferences (`[merge]`, `[backends]`),
 and those load by default. Its **catalogue** keys (today `io_primitives`) load
 only when you opt in:
 
-- for one run: `--in-repo-catalogues` (`io-boundaries`, `verify-claims`);
+- for one run: `--in-repo-catalogues` (`io-boundaries`, `verify-claims`, `slice`);
 - for one repository: `hypergumbo trust-catalogues [PATH]`, recorded under
   `$XDG_STATE_HOME/hypergumbo/` and keyed by the resolved path
   (`--revoke` records a refusal, `--show` prints the decision).
@@ -172,7 +173,9 @@ shipped community I/O overlays, every overlay declaring
 the community taint and function-summary files -- a community taint file
 named by `--taint-*`, a claims file or a `taint_*.d/` channel, and a community
 file in `function_summaries.d/`, included. It does not reach the analysis that
-builds the graph.
+builds the graph. `io-boundaries`, `verify-claims` and `slice --io-boundary`
+take it, and read their I/O catalogues through one resolver, so the three
+rest on the same rows.
 
 ## Seeing what a run rested on
 

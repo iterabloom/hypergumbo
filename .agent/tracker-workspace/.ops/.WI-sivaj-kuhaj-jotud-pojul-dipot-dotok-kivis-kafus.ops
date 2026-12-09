@@ -1,0 +1,21 @@
+- op: create  # c68c
+  at: '2026-12-05T23:29:42Z'  # c68c
+  by: agent  # c68c
+  actor: jgstern_agent  # c68c
+  clock: 1  # c68c
+  nonce: c68c  # c68c
+  data:  # c68c
+    kind: work_item  # c68c
+    title: "rust_trait_dispatch: a trait dispatches_to methods of an implementing type that the trait does not declare, seen on a fixture"  # c68c
+    status: todo_hard  # c68c
+    priority: 3  # c68c
+    parent:  # c68c
+    tags:  # c68c
+    - rust  # c68c
+    - jatob_followup  # c68c
+    isbefore: []  # c68c
+    duplicate_of: []  # c68c
+    not_duplicate_of: []  # c68c
+    pr_ref:  # c68c
+    description: "REPRO: ~/hg_wt_scratch/jatob3/rust/fx1 (map fx1_base.json, dev 121319284): `Remote dispatches_to Point::new`, `Point::eq`, `Point::fmt`, `Point::drop`, `Point::add`, and `Local dispatches_to Unit::fmt`, `Unit::call`, while `trait Remote` declares only `remote`.\nMECHANISM: not read; the trait-level edge appears to go to every method of every implementing type.\nEXTENT: seen on this fixture only. Not checked: real trees; whether the dead-code walk traverses these edges (if it does, every method of a type that implements any reached in-tree trait reads live).\nCLOSE WHEN: a trait node dispatches only to implementations of methods it declares.\n\nFound while building WI-jatob's type-used hop (2026-12-05). Not queued."  # c68c
+    fields: {}  # c68c

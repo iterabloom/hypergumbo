@@ -1,0 +1,45 @@
+- op: create  # baef
+  at: '2026-11-26T00:07:50Z'  # baef
+  by: agent  # baef
+  actor: jgstern_agent  # baef
+  clock: 1  # baef
+  nonce: baef  # baef
+  data:  # baef
+    kind: work_item  # baef
+    title: "Overload adapters (java, kotlin, csharp): what was left as it was (C# new T() reads signature text, Kotlin constructors, Java T::new, ties of three)"  # baef
+    status: todo_hard  # baef
+    priority: 3  # baef
+    parent:  # baef
+    tags:  # baef
+    - analysis_quality  # baef
+    - shared_call_resolution  # baef
+    isbefore: []  # baef
+    duplicate_of: []  # baef
+    not_duplicate_of: []  # baef
+    pr_ref:  # baef
+    description: "STATEMENT: what the three overload adapters left as it was is each either built or decided against. OBSERVED (from the reports' NOT DONE): C#: new T(..) still chooses its constructor with _count_signature_params, a reader of Symbol.signature that core lists in signature_axis.LEGACY_VALUE_PARSERS; moving it onto meta[parameters] needs that entry removed. C# indexers (30 on six trees) and [Optional] parameters are not read; a parameter list holding #if or a parse error writes no key (52 callables on Serilog, 50 of them from one damaged file). Kotlin: a class symbol carries no constructor parameters (constructors have no symbols; a class with secondary constructors has several), so a construction is never narrowed; _member_of, which types val r = x.m() by m's return type, still keeps the first declaration of a name. Java: T::new method references carry no count (31 stubs). All three: when three or more overloads tie on count the pick is the last declared; no mark on the edge says that the pick was a tie. Evidence and method: ~/hypergumbo_lab_notebook/overloads_11252026/ (DESIGN.md; java_RESULTS.md, kotlin_RESULTS.md, csharp_RESULTS.md; maps mine_19de against base/; blind judgments judge/judgments_<lang>.jsonl scored by judge/score.py, samples seed 20261125). Found while building overload selection by argument count for Java, Kotlin and C#."  # baef
+    fields: {}  # baef
+- op: discuss  # 674c
+  at: '2026-11-30T14:39:06Z'  # 674c
+  by: agent  # 674c
+  actor: jgstern_agent  # 674c
+  clock: 2  # 674c
+  nonce: 674c  # 674c
+  message: "One clause of the statement is out of date since PR #2473 (commit f4a9ea991, WI-kafum): Kotlin secondary constructors are now symbols named `C.constructor`, each with meta parameters (closure re-run at 576d876dd: two C.constructor with distinct ids on the WI-kafum fixture). A Kotlin construction is still a calls edge to the class and is not narrowed to a constructor (see WI-bajik); primary constructors have no symbol of their own. The rest of this item is untouched."  # 674c
+- op: update  # c76f
+  at: '2026-12-02T09:33:25Z'  # c76f
+  by: agent  # c76f
+  actor: jgstern_agent  # c76f
+  clock: 3  # c76f
+  nonce: c76f  # c76f
+  set:  # c76f
+    status: wont_do  # c76f
+  add:  # c76f
+    duplicate_of: [WI-tosut-puvag-povov-virot-hazum-likag-tomag-rizug]  # c76f
+- op: discuss  # b63b
+  at: '2026-12-02T09:33:25Z'  # b63b
+  by: agent  # b63b
+  actor: jgstern_agent  # b63b
+  clock: 4  # b63b
+  nonce: b63b  # b63b
+  message: "Fold 2026-12-02, second pass (owner: fold same-issue items at any priority among the multi-language items). Folded into WI-tosut-puvag-povov-virot-hazum-likag-tomag-rizug: every entry of its list is overload selection; it is part (d) of tosut's header. NOT FIXED: closed as a duplicate, not on evidence that the defect is gone; this item's text and thread stay here as the record."  # b63b

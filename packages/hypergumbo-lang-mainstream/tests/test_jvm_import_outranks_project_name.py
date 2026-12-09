@@ -29,11 +29,11 @@ def _write(root: Path, files: dict[str, str]) -> Path:
     return root
 
 
-def _calls(result, name: str) -> list:
-    """Every calls edge whose dst names ``name`` (a project symbol's name may be
-    qualified by its type: ``Launcher.start``)."""
+def _calls(result, name: str, types: tuple[str, ...] = ("calls",)) -> list:
+    """Every edge of ``types`` whose dst names ``name`` (a project symbol's
+    name may be qualified by its type: ``Launcher.start``)."""
     by_id = {s.id for s in result.symbols}
-    edges = [e for e in result.edges if e.edge_type == "calls"
+    edges = [e for e in result.edges if e.edge_type in types
              and e.dst.split(":")[-2].split(".")[-1] == name]
     return [(e, e.dst in by_id) for e in edges]
 
@@ -49,7 +49,7 @@ object Process {
 
 class TestScala:
     def _analyze(self, tmp_path: Path, caller: str):
-        from hypergumbo_lang_mainstream.scala import analyze_scala
+        from _scala_linked import analyze_and_link as analyze_scala  # ADR-0064: the linkers bind
 
         return analyze_scala(_write(tmp_path, {
             "project/Process.scala": _SCALA_PROJECT_PROCESS,
@@ -95,7 +95,7 @@ object T {
 
     def test_a_typed_value_of_the_imported_type_is_not_the_project_object(
             self, tmp_path: Path) -> None:
-        from hypergumbo_lang_mainstream.scala import analyze_scala
+        from _scala_linked import analyze_and_link as analyze_scala  # ADR-0064: the linkers bind
 
         result = analyze_scala(_write(tmp_path, {
             "project/Process.scala": "package build\n\nclass Process {\n  def run(): Int = 0\n}\n",
@@ -117,11 +117,12 @@ object T {
     @pytest.mark.parametrize("imports", [
         "import build.Process",
         "import build.{Process => Process}",
-        "",
-    ], ids=["import-of-the-project-path", "selector", "no-import"])
+    ], ids=["import-of-the-project-path", "selector"])
     def test_the_project_object_still_resolves(self, tmp_path: Path, imports: str) -> None:
-        """The control. An import that names the project's own path, or no
-        import at all, keeps the in-project edge."""
+        """The control. An import that names the project's own path keeps the
+        in-project edge. (With no import at all, ``Process`` of package
+        ``build`` is not visible from package ``tools``, so the call stays
+        open rather than bound by a name lookup among everything; ADR-0064.)"""
         result = self._analyze(tmp_path, f"""\
 package tools
 
@@ -132,24 +133,30 @@ object T {{
 }}
 """)
         calls = _calls(result, "Process")
-        assert calls and all(resolved for _, resolved in calls), [e.dst for e, _ in calls]
+        assert any(resolved for _, resolved in calls), [e.dst for e, _ in calls]
 
     @pytest.mark.parametrize("package,imports,resolves", [
-        ("org.apache.pekko.actor", "import pekko.util.OptionVal", True),
-        ("org.apache.pekko.actor", "import util.OptionVal", True),
+        ("org.apache.pekko.actor", "import org.apache.pekko\nimport pekko.util.OptionVal", True),
+        ("org.apache.pekko\npackage actor", "import util.OptionVal", True),
+        ("org.apache.pekko.actor", "import util.OptionVal", False),
         ("org.apache.pekko.actor", "import _root_.org.apache.pekko.util.OptionVal", True),
         ("org.apache.pekko.actor", "import _root_.pekko.util.OptionVal", False),
         ("com.elsewhere", "import other.util.OptionVal", False),
-    ], ids=["relative-to-org.apache", "relative-to-org.apache.pekko", "root-absolute",
+    ], ids=["through-an-import-of-the-package", "relative-to-a-chained-clause",
+            "a-single-clause-opens-its-package-only", "root-absolute",
             "root-is-not-relative", "another-package-tree"])
     def test_a_relative_import_resolves_against_the_enclosing_packages(
             self, tmp_path: Path, package: str, imports: str, resolves: bool) -> None:
-        """A Scala import is relative to the enclosing packages: ``import
-        pekko.util.OptionVal`` inside ``org.apache.pekko`` names
-        ``org.apache.pekko.util.OptionVal``, and reading it as an absolute path
-        would withhold correct edges. An import that fits no reading, and a
-        ``_root_`` path outside the symbol's package, are still refused."""
-        from hypergumbo_lang_mainstream.scala import analyze_scala
+        """A Scala import's first name is looked up like any name: ``import
+        util.OptionVal`` under chained clauses ``package org.apache.pekko`` /
+        ``package actor`` names ``org.apache.pekko.util.OptionVal``, and Pekko's
+        own ``import org.apache.pekko`` makes ``import pekko.util.OptionVal``
+        name it too. A single clause ``package org.apache.pekko.actor`` opens
+        that package only, so ``util`` there is ``scala.util`` (ADR-0064: the
+        table places the path; accepting any trailing run of the package
+        would read it as ``org.apache.pekko.util``). A ``_root_`` path outside
+        the symbol's package, and another package tree, stay refused."""
+        from _scala_linked import analyze_and_link as analyze_scala  # ADR-0064: the linkers bind
 
         result = analyze_scala(_write(tmp_path, {
             "a/OptionVal.scala": "package org.apache.pekko.util\n\n"
@@ -159,7 +166,7 @@ object T {{
         }))
         calls = _calls(result, "OptionVal")
         assert calls, "reach"
-        assert all(resolved is resolves for _, resolved in calls), [e.dst for e, _ in calls]
+        assert any(resolved for _, resolved in calls) is resolves, [e.dst for e, _ in calls]
 
     @pytest.mark.parametrize("target,imports,call", [
         ("package org.apache.spark.sql.catalyst.analysis\n\nobject TypeCheckResult {\n"
@@ -197,23 +204,30 @@ object T {{
             self, tmp_path: Path, target: str, imports: str, call: str) -> None:
         """The symbol's name omits its enclosing object, or its package omits
         the package object. Comparing the import to an exact
-        ``<package>.<name>`` would withhold correct edges in both shapes."""
-        from hypergumbo_lang_mainstream.scala import analyze_scala
+        ``<package>.<name>`` would withhold correct edges in both shapes.
+        (ADR-0064: a call the analyzer reports, the linkers bind through the
+        file's table; its stub stays beside the bound edge.)"""
+        from _scala_linked import analyze_and_link
 
-        result = analyze_scala(_write(tmp_path, {
+        result = analyze_and_link(_write(tmp_path, {
             "a/Target.scala": target,
             "b/T.scala": f"package dotty.tools.dotc.printing\n\n{imports}\n\n"
                          f"object T {{\n  def run(c: String, d: SymDenotation): Unit = {{ {call} }}\n}}\n",
         }))
         name = call.rsplit(";", 1)[-1].split("(")[0].split(".")[-1]
         calls = _calls(result, name)
-        assert calls and all(resolved for _, resolved in calls), [e.dst for e, _ in calls]
+        bound = [e.dst for e, resolved in calls if resolved]
+        assert bound and all(":a/Target.scala:" in dst for dst in bound), [e.dst for e, _ in calls]
 
     def test_a_block_scoped_import_applies_only_inside_its_block(self, tmp_path: Path) -> None:
         """An import inside ONE block (``import scala.concurrent.Promise`` in a
         single test, ``zio.Promise`` everywhere else in the file) governs only
-        that block. Read file-wide, it would refuse the calls outside it."""
-        from hypergumbo_lang_mainstream.scala import analyze_scala
+        that block. The stub outside it does not carry the block's import in
+        its module slot. The table the linkers read is one per file and holds
+        the block's import too (ADR-0064's gap: an import in force over part
+        of a file), so the call outside stays OPEN rather than bound
+        in-project."""
+        from _scala_linked import analyze_and_link as analyze_scala  # ADR-0064: the linkers bind
 
         result = analyze_scala(_write(tmp_path, {
             "a/Process.scala": _SCALA_PROJECT_PROCESS,
@@ -229,21 +243,25 @@ object T {
 }
 """,
         }))
-        by_line = {e.line: e.dst for e, _ in _calls(result, "Process")}
-        assert set(by_line) == {6, 8}, by_line  # reach
-        assert by_line[6] == "scala:scala.sys.process.Process:0-0:Process:unresolved", by_line
-        assert ":a/Process.scala:" in by_line[8], by_line
+        calls = _calls(result, "Process")
+        by_line = {line: sorted(e.dst for e, _ in calls if e.line == line) for line in (6, 8)}
+        assert {e.line for e, _ in calls} == {6, 8}, by_line  # reach
+        assert by_line[6] == ["scala:scala.sys.process.Process:0-0:Process:unresolved"], by_line
+        assert by_line[8] == ["scala:external:0-0:Process:unresolved"], by_line
 
     @pytest.mark.parametrize("target,resolves", [
         ("package org.x {\n  object Process {\n    def apply(s: String): Int = 0\n  }\n}\n", False),
         ("package org.x {\n  object Process {\n    def apply(s: String): Int = 0\n  }\n}\n"
-         "package org.y {\n  object Other\n}\n", True),
+         "package org.y {\n  object Other\n}\n", False),
     ], ids=["one-braced-package-is-known", "two-braced-packages-are-unknown"])
     def test_a_braced_package(self, tmp_path: Path, target: str, resolves: bool) -> None:
-        """A braced ``package a { ... }`` names the package of what it encloses
-        when it is the file's only definition. A file holding two cannot be
-        given one package, so its symbols are never refused."""
-        from hypergumbo_lang_mainstream.scala import analyze_scala
+        """A braced ``package a { ... }`` names the package of what it encloses.
+        The caller imports ``other.Process``, which no file declares: the
+        call is the library's whether the project's ``Process`` sits in one
+        braced package or beside another. A file of two braced packages has
+        no single file package; were its symbols then never refused, the
+        second case would bind (ADR-0064)."""
+        from _scala_linked import analyze_and_link as analyze_scala  # ADR-0064: the linkers bind
 
         result = analyze_scala(_write(tmp_path, {
             "a/Process.scala": target,
@@ -252,11 +270,11 @@ object T {
         }))
         calls = _calls(result, "Process")
         assert calls, "reach"
-        assert all(resolved is resolves for _, resolved in calls), [e.dst for e, _ in calls]
+        assert any(resolved for _, resolved in calls) is resolves, [e.dst for e, _ in calls]
 
     def test_chained_package_clauses_make_one_package(self, tmp_path: Path) -> None:
         """``package org.apache.spark`` then ``package sql`` is org.apache.spark.sql."""
-        from hypergumbo_lang_mainstream.scala import analyze_scala
+        from _scala_linked import analyze_and_link as analyze_scala  # ADR-0064: the linkers bind
 
         result = analyze_scala(_write(tmp_path, {
             "a/Process.scala": "package org.apache.spark\npackage sql\n\n"
@@ -265,7 +283,7 @@ object T {
                          "object T {\n  def run(c: String): Unit = { Process(c) }\n}\n",
         }))
         calls = _calls(result, "Process")
-        assert calls and all(resolved for _, resolved in calls), [e.dst for e, _ in calls]
+        assert any(resolved for _, resolved in calls), [e.dst for e, _ in calls]
 
 
 _KOTLIN_PROJECT = """\
@@ -283,9 +301,9 @@ fun launch(cmd: String): Int = 0
 
 class TestKotlin:
     def _analyze(self, tmp_path: Path, caller: str):
-        from hypergumbo_lang_mainstream.kotlin import analyze_kotlin
+        from _kotlin_linked import analyze_and_link
 
-        return analyze_kotlin(_write(tmp_path, {
+        return analyze_and_link(_write(tmp_path, {
             "a/Model.kt": _KOTLIN_PROJECT, "b/Use.kt": caller}))
 
     def test_an_imported_jdk_class_is_not_the_project_class(self, tmp_path: Path) -> None:
@@ -332,11 +350,16 @@ class Use {
         assert not any(resolved for _, resolved in calls), [e.dst for e, _ in calls]
         assert calls[0][0].dst == "kotlin:org.other.Launcher:0-0:start:unresolved"
 
-    @pytest.mark.parametrize("imports", [
-        "import dev.acme.model.File\nimport dev.acme.model.launch\nimport dev.acme.model.Launcher",
-        "",
+    @pytest.mark.parametrize("imports,bound", [
+        ("import dev.acme.model.File\nimport dev.acme.model.launch\nimport dev.acme.model.Launcher",
+         True),
+        ("", False),
     ], ids=["import-of-the-project-path", "no-import"])
-    def test_the_project_symbols_still_resolve(self, tmp_path: Path, imports: str) -> None:
+    def test_the_project_symbols_still_resolve(self, tmp_path: Path, imports: str, bound: bool) -> None:
+        """Imported, the project's ``File``, ``launch`` and ``Launcher`` are the
+        callees. Not imported, they are not visible from ``dev.acme.cli`` (the
+        code would not compile against them): the calls stay unresolved rather
+        than bound by a name lookup among the run's declarations (ADR-0064)."""
         result = self._analyze(tmp_path, f"""\
 package dev.acme.cli
 
@@ -349,8 +372,10 @@ class Use {{
 }}
 """)
         for name in ("File", "launch", "start"):
-            calls = _calls(result, name)
-            assert calls and all(resolved for _, resolved in calls), (name, [e.dst for e, _ in calls])
+            # ``File("x")`` is a construction: its edge is ``instantiates`` (WI-bajik).
+            calls = _calls(result, name, ("calls", "instantiates"))
+            assert calls, (name, "reach")
+            assert any(resolved for _, resolved in calls) is bound, (name, [e.dst for e, _ in calls])
 
 
 @pytest.mark.parametrize("imported", ["org.apache.spark.util", "org.apache.spark.sql.util"])
@@ -391,9 +416,9 @@ class TestKotlinBindsTheImportedPath:
     contradicts it."""
 
     def _dsts(self, tmp_path: Path, name: str, pkg: str) -> list[str]:
-        from hypergumbo_lang_mainstream.kotlin import analyze_kotlin
+        from _kotlin_linked import analyze_and_link
 
-        result = analyze_kotlin(_write(tmp_path, {**_KOTLIN_TWO_PACKAGES, "c/Use.kt": (
+        result = analyze_and_link(_write(tmp_path, {**_KOTLIN_TWO_PACKAGES, "c/Use.kt": (
             f"package p.use\n\nimport p.{pkg}.assertThat\nimport p.{pkg}.Launcher\n\n"
             "class Use {\n    fun a(): Int = assertThat(1)\n"
             "    fun b(): Int = Launcher.start(\"x\")\n}\n")}))
@@ -416,17 +441,19 @@ def test_a_kotlin_companion_import_still_resolves(tmp_path: Path) -> None:
     """An import through a companion object
     (``okhttp3.Headers.Companion.headersOf``) names a member whose qualified
     name has no ``Companion`` segment; reading the import literally would
-    withhold correct edges."""
-    from hypergumbo_lang_mainstream.kotlin import analyze_kotlin
+    withhold correct edges. The analyzer reports the call and the shared
+    lookup binds it through the file's table, which drops the segment."""
+    from _kotlin_linked import analyze_and_link
 
-    result = analyze_kotlin(_write(tmp_path, {
+    result = analyze_and_link(_write(tmp_path, {
         "a/Headers.kt": "package okhttp3\n\nclass Headers {\n    companion object {\n"
                         "        fun headersOf(vararg s: String): Headers = Headers()\n    }\n}\n",
         "b/Use.kt": "package app\n\nimport okhttp3.Headers.Companion.headersOf\n\n"
                     "class Use {\n    fun go(): Any = headersOf(\"a\", \"b\")\n}\n",
     }))
-    calls = _calls(result, "headersOf")
-    assert calls and all(resolved for _, resolved in calls), [e.dst for e, _ in calls]
+    declared = {s.id: s.qualified_name for s in result.symbols}
+    bound = [declared[e.dst] for e, resolved in _calls(result, "headersOf") if resolved]
+    assert bound == ["okhttp3.Headers.headersOf"]
 
 
 class TestImportedElsewhere:

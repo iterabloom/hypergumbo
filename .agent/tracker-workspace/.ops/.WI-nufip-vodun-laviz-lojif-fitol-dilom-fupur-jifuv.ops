@@ -1,0 +1,22 @@
+- op: create  # c2cc
+  at: '2026-12-06T19:15:04Z'  # c2cc
+  by: agent  # c2cc
+  actor: jgstern_agent  # c2cc
+  clock: 1  # c2cc
+  nonce: c2cc  # c2cc
+  data:  # c2cc
+    kind: work_item  # c2cc
+    title: "scala: a case class's synthesised apply is not counted for a class with two parameter lists nor for Foo.apply(1) written out"  # c2cc
+    status: todo_hard  # c2cc
+    priority: 4  # c2cc
+    parent:  # c2cc
+    tags:  # c2cc
+    - scala  # c2cc
+    - call_graph  # c2cc
+    - batch7_followup  # c2cc
+    isbefore: []  # c2cc
+    duplicate_of: []  # c2cc
+    not_duplicate_of: []  # c2cc
+    pr_ref:  # c2cc
+    description: "REPRO (code review 2 fixture ~/hg_wt_scratch/batch7/review_b2/s8, wrong on dev ca1a9387b and on the branch): a case class with two parameter lists beside a companion's declared apply; and `Foo.apply(1)` written with the method name: the synthesised apply does not compete, and the declared one is bound.\n\nMECHANISM: the analyzer records the synthesised apply from the first class clause only and asks it only for the sugar form `Foo(..)`.\n\nEXTENT: the fixture; not counted on http4s or cats.\n\nCLOSE WHEN: both shapes tie or bind by count as the one-clause sugar form does."  # c2cc
+    fields: {}  # c2cc

@@ -1,0 +1,22 @@
+- op: create  # 89de
+  at: '2026-12-07T15:52:15Z'  # 89de
+  by: agent  # 89de
+  actor: jgstern_agent  # 89de
+  clock: 1  # 89de
+  nonce: 89de  # 89de
+  data:  # 89de
+    kind: work_item  # 89de
+    title: "swift: a repository type declared under #if os(..) answers a construction written in another branch (8 wrong initializer edges on swift-nio)"  # 89de
+    status: todo_hard  # 89de
+    priority: 3  # 89de
+    parent:  # 89de
+    tags:  # 89de
+    - swift  # 89de
+    - analysis_quality  # 89de
+    - step8_followup  # 89de
+    isbefore: []  # 89de
+    duplicate_of: []  # 89de
+    not_duplicate_of: []  # 89de
+    pr_ref:  # 89de
+    description: "REPRO (swift-nio): Tests/NIOFSTests/FileInfoTests.swift:62 `timespec(tv_sec:tv_nsec:)` sits under `canImport(Darwin)` / `canImport(Glibc)`; the repository's `timespec` (NIOFS) is declared under `#if os(Windows)`. The construction is drawn to the repository type and its init; it constructs the C struct. 8 such initializer edges since PR #2598 (7 under a platform condition, 1 at SyscallTests.swift:500 with none); the TYPE edge was drawn before as well.\nMECHANISM: every branch of `#if` is analysed and its declarations are unconditional symbols; a use in one branch can bind a declaration in an exclusive branch. Nothing records a declaration's or a call's compilation condition.\nEXTENT: the 8 edges above, read by the worker and confirmed by the independent re-check; the other gains of the same change (FileSystemError, FileType, Timespec) are declared with no condition and read right. The same mechanism can bind any call, not only constructions; not swept. Compare WI-zisam (Fortran and Haskell alternatives).\nCLOSE WHEN: a declaration under `#if os(X)` / `canImport` does not answer a use under a condition that excludes it (or the limit is stated in the spec and the owner accepts it), with a fixture of the shape above.\nEvidence: worker reports and maps under ~/hg_wt_scratch/step8/swift/ (p2/, r3/), the independent review ~/hg_wt_scratch/step8/swift_review2/REVIEW.md (fixtures fx/), the re-check ~/hg_wt_scratch/step8/swift_check3/CHECK.md. Found while building PR #2598 (Swift constructions, SCHEMA 0.28.0); not fixed there."  # 89de
+    fields: {}  # 89de

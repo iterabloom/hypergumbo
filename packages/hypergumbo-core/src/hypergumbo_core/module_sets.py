@@ -48,10 +48,13 @@ and the reason names the handle. Classification gets fewer matches, and the
 withheld coverage means the verdict is ``inconclusive``, never a confirmed
 all-clear. A warning is printed once per handle.
 
-STATED LIMIT. The handle bounds the SIZE of an id. It does not make the id
-independent of call-site context: the same ``fopen`` still gets one external
+THE HANDLE IS NOT AN IDENTITY (INV-mujov, ruling C4). The handle bounds the
+SIZE of a slot; it named the external node too, so the same ``fopen`` got one
 node per distinct include list (52,571 nodes for 12,160 names on envoy-half).
-That half of INV-jahuf's statement is a separate decision.
+Since ruling C4 ``ir.create_boundary_nodes`` keys a C / C++ call's external
+by (language, name) (``cpp:external:0-0:fopen``) and the handle stays only on
+each edge's ``dst_ref``, where every reader reads it
+(``ir.target_module_slot``).
 """
 
 from __future__ import annotations
@@ -59,6 +62,8 @@ from __future__ import annotations
 import hashlib
 import sys
 from typing import Iterable, Mapping, Sequence
+
+from . import kept_work
 
 #: Every handle starts with this. No catalogue module, header or package
 #: in any language is spelled this way.
@@ -106,13 +111,15 @@ def expand_module_slot(slot: str) -> str:
         return slot
     joined = _SETS.get(slot)
     if joined is None:
+        kept_work.used(expand_module_slot, slot)
         if slot not in _WARNED:
-            _WARNED.add(slot)
-            print(
-                f"Warning: module slot {slot} has no module_sets entry; it is "
-                f"read as one unenumerated module (INV-jahuf).",
-                file=sys.stderr,
-            )
+            with kept_work.filling(expand_module_slot, slot):
+                _WARNED.add(slot)
+                print(
+                    f"Warning: module slot {slot} has no module_sets entry; it is "
+                    f"read as one unenumerated module (INV-jahuf).",
+                    file=sys.stderr,
+                )
         return slot
     return joined
 

@@ -27,3 +27,20 @@
   clock: 2  # c792
   nonce: c792  # c792
   message: "P3 REVIEW 2026-11-01 (dev 100b6fbb6e; owner-requested re-check of open P3 items last modified before 2026-10-20; fixtures under ~/hypergumbo_lab_notebook/p3_review_11012026/graph1/). VERDICT: CURRENT. Reviewed 2026-11-01 at dev 100b6fbb6e: fixture with Kid (use parent -norequire, 'Base'), Kid2 (our @ISA = ('Base')) and Base::m; Kid->m() and Kid2->m() both emit unresolved perl:Kid:0-0:m / perl:Kid2:0-0:m stubs (serialized with external_symbol kind slot), no extends edges, no perl entry in inherited_calls._MRO_WALKERS. Premise holds unchanged. MECHANISM: perl analyzer emits no extends edges from use parent/base/@ISA and _MRO_WALKERS has no perl walker. SHARES MECHANISM WITH: WI-riroz."  # c792
+- op: update  # 4632
+  at: '2026-12-02T09:54:46Z'  # 4632
+  by: agent  # 4632
+  actor: jgstern_agent  # 4632
+  clock: 3  # 4632
+  nonce: '4632'  # 4632
+  set:  # 4632
+    status: wont_do  # 4632
+  add:  # 4632
+    duplicate_of: [WI-kosim-valop-ritav-rugor-zihid-tomuk-pizos-balat]  # 4632
+- op: discuss  # cecf
+  at: '2026-12-02T09:54:46Z'  # cecf
+  by: agent  # cecf
+  actor: jgstern_agent  # cecf
+  clock: 4  # cecf
+  nonce: cecf  # cecf
+  message: "Fold 2026-12-02, third pass (owner: fold same-issue items at any priority among the single-language items). Folded into WI-kosim-valop-ritav-rugor-zihid-tomuk-pizos-balat: no Perl inheritance is one of kosim's listed causes; its fix shape and counts are in the header. NOT FIXED: closed as a duplicate, not on evidence that the defect is gone; this item's text and thread stay here as the record."  # cecf

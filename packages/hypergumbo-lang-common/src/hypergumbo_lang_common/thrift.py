@@ -21,7 +21,11 @@ How It Works
 ------------
 Uses TreeSitterAnalyzer base class for grammar checking and parser creation.
 1. Parse all .thrift files and extract symbols
-2. Detect include statements and create import edges
+2. Detect include statements and create import edges: an include ends on
+   the included file's node when the tree holds it, looked up next to the
+   including file and then in each directory above it
+   (``search_path_candidates``, standing in for the compiler's ``-I``
+   directories), else on the ``make_module_import_dst`` stand-in
 3. Create contains edges from services to their functions
 
 Why This Design
@@ -53,11 +57,12 @@ table formula.
 """
 from __future__ import annotations
 
-import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Iterator, Optional
 
+from hypergumbo_core.analyze.edge_target import in_tree_file_id, search_path_candidates
 from hypergumbo_core.discovery import find_files
+from hypergumbo_core.ir import new_execution_id
 from hypergumbo_core.ir import AnalysisRun, Edge, PASS_VERSION, Span, Symbol, make_pass_id
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
@@ -65,9 +70,11 @@ from hypergumbo_core.analyze.base import (
     find_child_by_type,
     iter_tree,
     make_file_id,
+    make_module_import_dst,
     make_symbol_id,
     node_text,
     populate_docstrings_from_tree,
+    FileAnalysis,
 )
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.overload_arity import declared_arity_stable_id
@@ -139,9 +146,18 @@ def _extract_symbols_and_edges(
     source: bytes,
     file_path: str,
     run_id: str,
+    abs_path: Path,
 ) -> tuple[list[Symbol], list[Edge]]:
-    """Extract all symbols and edges from a parsed Thrift file."""
-    symbols: list[Symbol] = []
+    """Extract all symbols and edges from a parsed Thrift file.
+
+    ``file_path`` is the repository-relative path, ``abs_path`` the file on
+    disk (the include lookup derives the repository root from the two).
+    """
+    # Every symbol goes through ``add_symbol``: two same-name declarations on
+    # one line are two symbols with one location id, and the later takes its
+    # ``@<column>`` (ADR-0036 Ruling 1) before an edge below copies its id.
+    declared = FileAnalysis()
+    symbols = declared.symbols
     edges: list[Edge] = []
 
     root = tree.root_node
@@ -215,7 +231,7 @@ def _extract_symbols_and_edges(
                 service_sym = make_symbol(
                     node, service_name, "interface", framework_role="service",
                 )
-                symbols.append(service_sym)
+                declared.add_symbol(service_sym)
                 service_by_pos[(node.start_byte, node.end_byte)] = service_sym
 
         elif node.type == "function_definition":
@@ -231,7 +247,7 @@ def _extract_symbols_and_edges(
                         prefix=service_sym.name,
                         signature=func_sig
                     )
-                    symbols.append(func_sym)
+                    declared.add_symbol(func_sym)
 
                     # Create contains edge from service to function.
                     # make_symbol (above) always builds a real Span.
@@ -250,39 +266,47 @@ def _extract_symbols_and_edges(
             struct_name_node = find_child_by_type(node, "identifier")
             if struct_name_node:
                 struct_name = node_text(struct_name_node, source).strip()
-                symbols.append(make_symbol(node, struct_name, "struct"))
+                declared.add_symbol(make_symbol(node, struct_name, "struct"))
 
         elif node.type == "enum_definition":
             enum_name_node = find_child_by_type(node, "identifier")
             if enum_name_node:
                 enum_name = node_text(enum_name_node, source).strip()
-                symbols.append(make_symbol(node, enum_name, "enum"))
+                declared.add_symbol(make_symbol(node, enum_name, "enum"))
 
         elif node.type == "typedef_definition":
             # typedef: typedef Type typedef_identifier
             typedef_id_node = find_child_by_type(node, "typedef_identifier")
             if typedef_id_node:
                 typedef_name = node_text(typedef_id_node, source).strip()
-                symbols.append(make_symbol(node, typedef_name, "typedef"))
+                declared.add_symbol(make_symbol(node, typedef_name, "typedef"))
 
         elif node.type == "const_definition":
             # const: const Type Name = value
             const_name_node = find_child_by_type(node, "identifier")
             if const_name_node:
                 const_name = node_text(const_name_node, source).strip()
-                symbols.append(make_symbol(node, const_name, "const"))
+                declared.add_symbol(make_symbol(node, const_name, "const"))
 
         elif node.type == "include_statement":
             # Extract include path
             for subchild in node.children:
                 if subchild.type == "string":
                     include_path = node_text(subchild, source).strip().strip('"')
+                    # The thrift compiler reads the name next to this file,
+                    # then along its -I directories: the included file's
+                    # node when the tree holds it, else the stand-in.
+                    found = in_tree_file_id(
+                        abs_path, file_path,
+                        search_path_candidates(file_path, include_path),
+                    )
                     edges.append(Edge.create(
                         src=make_file_id("thrift", file_path),
-                        dst=f"thrift:{include_path}:1-1:file:file",
+                        dst=found or make_module_import_dst("thrift", include_path),
                         edge_type="imports",
                         evidence_type="include",
                         line=node.start_point[0] + 1,
+                        is_resolved=found is not None,
                         origin=PASS_ID,
                         origin_run_id=run_id,
                     ))
@@ -331,7 +355,7 @@ class ThriftAnalyzer(TreeSitterAnalyzer):
             )
 
         parser = self._create_parser()
-        run_id = f"uuid:{uuid.uuid4()}"
+        run_id = new_execution_id()
         files_analyzed = 0
 
         all_symbols: list[Symbol] = []
@@ -343,7 +367,9 @@ class ThriftAnalyzer(TreeSitterAnalyzer):
                 tree = parser.parse(source)
 
                 rel_path = str(file_path.relative_to(repo_root))
-                symbols, edges = _extract_symbols_and_edges(tree, source, rel_path, run_id)
+                symbols, edges = _extract_symbols_and_edges(
+                    tree, source, rel_path, run_id, file_path,
+                )
 
                 all_symbols.extend(symbols)
                 all_edges.extend(edges)

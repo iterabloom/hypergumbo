@@ -2,12 +2,16 @@
 # CLI entrypoint patterns - Ruby (ADR-3aaa)
 #
 # Patterns for detecting command-line interface entrypoints:
-# Thor, GLI, OptionParser.
+# Thor, GLI, Commander, dry-cli, OptionParser (DSL calls, which no
+# `decorator:` row detects).
+
+# Rows that keyed a call on `decorator:` were deleted (audit 0027): the matcher
+# reads decorator / annotation syntax only, so a call never matched them.
 
 # ADR-0061: shipped, not maintained by hypergumbo. `retrieved` is the date these
 # rows were last edited, the latest date they can have been checked upstream.
 provenance: community
-retrieved: 2026-06-18
+retrieved: 2026-11-22
 id: cli-ruby
 language: ruby
 
@@ -17,9 +21,29 @@ patterns:
   - concept: command
     base_class: "^Thor$"
 
-  # Thor desc (command description)
+  # Thor: a public instance method of a Thor subclass is a command Thor runs;
+  # a Thor::Group runs all of them, in order. The analyzer writes
+  # parent_base_classes on public instance methods only (not after private /
+  # protected, not inside no_commands do ... end).
   - concept: command
-    decorator: "^desc$"
+    parent_base_class: "^Thor(::Group)?$"
+    symbol_kind: "^method$"
+
+  # Thor: subcommand "name", SubcommandClass -- the Thor class that runs
+  # the subcommand, also when it inherits an app base class, not Thor
+  - concept: command
+    usage:
+      kind: "^call$"
+      name: "^subcommand$"
+      position: "^args\\[1\\]$"
+
+  # Thor: register(CommandClass, "name", "usage", "description") and
+  # dry-cli: register "name", CommandClass (also prefix.register in a block)
+  - concept: command
+    usage:
+      kind: "^call$"
+      name: "^register$"
+      position: "^args\\[[01]\\]$"
 
   # Thor method_option
   - concept: option
@@ -33,18 +57,10 @@ patterns:
   - concept: option
     decorator: "^option$"
 
-  # Thor subcommand
-  - concept: command
-    decorator: "^subcommand$"
-
-  # Thor namespace
-  - concept: command
-    decorator: "^namespace$"
-
   # ==================== GLI PATTERNS ====================
-  # GLI command
+  # The GLI app class: `extend GLI::App` (or `include GLI::App`)
   - concept: command
-    decorator: "^command$"
+    adopts: "^GLI::App$"
 
   # GLI flag
   - concept: option
@@ -58,32 +74,23 @@ patterns:
   - concept: argument
     decorator: "^arg$"
 
-  # GLI desc
-  - concept: command
-    decorator: "^desc$"
-
-  # GLI action
-  - concept: command
-    decorator: "^action$"
-
   # ==================== OPTIONPARSER PATTERNS ====================
-  # OptionParser.new
-  - concept: entrypoint
-    decorator: "^OptionParser\\.new$"
 
   # OptionParser on
   - concept: option
     decorator: "^on$"
 
-  # OptionParser parse
-  - concept: entrypoint
-    decorator: "^parse!?$"
+  # ==================== COMMANDER PATTERNS ====================
+  # A Commander program: `include Commander::Methods`
+  - concept: command
+    adopts: "^Commander::Methods$"
 
   # ==================== DRY-CLI PATTERNS ====================
   # Dry::CLI command
   - concept: command
     base_class: "^Dry::CLI::Command$"
 
-  # Dry::CLI register
+  # dry-cli: the command's #call is what dry-cli runs
   - concept: command
-    decorator: "^register$"
+    parent_base_class: "^Dry::CLI::Command$"
+    method_name: "^call$"

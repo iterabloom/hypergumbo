@@ -55,6 +55,27 @@ Offset and indexing conventions pinned here:
   a non-UTF-8 encoding, and adding a conversion pass without a real
   input to test against would be speculative.
 
+Several records under one moniker:
+
+* scip-python names a ``def`` nested in a method by the class and the
+  ``def`` alone (``...TestGate#fake().``), so two methods of one class that
+  each define a local ``fake`` give one Document two ``SymbolInformation``
+  records with ONE symbol string, and a Definition occurrence at each
+  ``def``. The nth record of a moniker is placed at the moniker's nth
+  Definition occurrence, both in document order (``placed_definitions``),
+  so each node has its own span and its own node id. (Every record used
+  to take the FIRST Definition's range: N nodes under one node id and one
+  span, 29 such ids on hypergumbo's own tree.) A single record with
+  several Definitions keeps the first, as before; a record beyond the
+  Definitions names none of its own and is skipped. The records still
+  share a moniker, so their ``stable_id`` is one value until the per-file
+  occurrence split (not decided here). An edge endpoint naming the moniker
+  is resolved by POSITION (WI-pukar): the edge builders pass the
+  Definition it names (``resolve.MonikerResolver``, rule 2), the source's
+  own and, for a call's destination, the one visible at the call by
+  lexical scope (``calls.visible_definition``); two visible in one scope
+  stay ambiguous and are dropped and counted.
+
 Edge cases intentionally handled by skip rather than raise:
 
 * ``SymbolInformation`` with no ``Definition``-role occurrence in the
@@ -79,9 +100,10 @@ Edge cases intentionally handled by skip rather than raise:
 
   Consequence, stated plainly: unlike the tree-sitter analyzers, which
   emit an ``:unresolved`` dst for such a call, a Rust call into a
-  dependency or the stdlib produces no edge at all under this backend
-  (open: WI-gojum, "external calls recorded accurately", pending ADR-0012
-  Steps 2-3).
+  dependency or the stdlib produces no edge at all under this backend,
+  because the rust-analyzer translate supplies no ``resolve_external_dst``
+  arm (scip-python's translate does, so its external calls survive as
+  unresolved dsts).
 * Malformed SCIP symbol strings (``parse_scip_symbol`` raises) — skipped
   with no warning. A buggy upstream emitter must not abort the whole
   translation pass; downstream analyses will simply see missing symbols
@@ -109,13 +131,14 @@ Edge cases intentionally handled by skip rather than raise:
   endpoints, so the rule holds for a library caller that supplies no
   resolver. Its parity-side consequence — the remaining SCIP Symbols
   carry a moniker-derived identity the tree-sitter arm never shares — is
-  WI-gojum's, not this module's. (history: WI-jikok, INV-kukiz)
+  not this module's to resolve: the merge pass gives a folded record the
+  incumbent's id (see "Identity" below). (history: WI-jikok, INV-kukiz)
 
 Identity (``stable_id``, INV-kutid):
 
 * ``stable_id = SCIP_STABLE_ID_PREFIX + sha256("scip:<Document.relative_path>:<moniker>")``,
   truncated like every other id (:func:`scip_stable_id`). The label
-  (``hgscipid<N>:``, ``schema.SCIP_STABLE_ID_PREFIX``) is the SCIP arm's own
+  (``hgscipid<N>:``, ``identity_schemes.SCIP_STABLE_ID_PREFIX``) is the SCIP arm's own
   scheme (``scip_stable_id_scheme``), not the tree-sitter arm's ``hgstableid``:
   the two arms hash different inputs, and a value says which (ADR-0035
   §"Value labels"). A moniker alone
@@ -239,6 +262,11 @@ _SCIP_KIND_MAP: Dict[int, str] = {
         ("ProtocolMethod", "method"),
         ("PureVirtualMethod", "method"),
         ("Constructor", "constructor"),
+        # Accessors: a kind of their own on the Symbol.kind axis, as the
+        # JavaScript syntax arm emits them. Neither is in the callable set
+        # of :mod:`.calls`: reading a property is not a call.
+        ("Getter", "getter"),
+        ("Setter", "setter"),
         ("Field", "field"),
         ("Property", "property"),
         ("EnumMember", "field"),
@@ -421,6 +449,41 @@ def _build_meta(sym_info: scip_pb2.SymbolInformation) -> Dict[str, Any]:
     return meta
 
 
+def placed_definitions(doc: Any) -> "List[Optional[Any]]":
+    """Each record's Definition occurrence, aligned with ``doc.symbols``.
+
+    The nth record of a moniker is placed at its nth Definition, both in
+    document order (module docstring, "Several records under one moniker");
+    ``None`` for a record with no Definition of its own. The one pairing
+    both the Symbol translation and the relationship edges read, so an
+    edge's source is the record the node was made from (WI-pukar).
+    ``doc`` is a ``scip_pb2.Document``, typed ``Any`` as elsewhere here (the
+    generated module has no stubs; naming it grows the mypy ratchet).
+    """
+    def_occs: Dict[str, List[Any]] = {}
+    for occ in doc.occurrences:
+        if occ.symbol_roles & _ROLE_DEFINITION:
+            def_occs.setdefault(occ.symbol, []).append(occ)
+    records_seen: Dict[str, int] = {}
+    placed: "List[Optional[Any]]" = []
+    for sym_info in doc.symbols:
+        definitions = def_occs.get(sym_info.symbol, [])
+        nth = records_seen.get(sym_info.symbol, 0)
+        if definitions:
+            records_seen[sym_info.symbol] = nth + 1
+        placed.append(definitions[nth] if nth < len(definitions) else None)
+    return placed
+
+
+def definition_count(doc: Any) -> "Dict[str, int]":
+    """How many Definition occurrences each symbol has in ``doc``."""
+    counts: Dict[str, int] = {}
+    for occ in doc.occurrences:
+        if occ.symbol_roles & _ROLE_DEFINITION:
+            counts[occ.symbol] = counts.get(occ.symbol, 0) + 1
+    return counts
+
+
 def scip_index_to_symbols(index: scip_pb2.Index) -> List[Symbol]:
     """Walk a parsed SCIP ``Index`` and emit hypergumbo ``Symbol`` objects.
 
@@ -433,12 +496,9 @@ def scip_index_to_symbols(index: scip_pb2.Index) -> List[Symbol]:
     out: List[Symbol] = []
     for doc in index.documents:
         lang = _resolve_language(doc)
-        def_occ: Dict[str, scip_pb2.Occurrence] = {}
-        for occ in doc.occurrences:
-            if occ.symbol_roles & _ROLE_DEFINITION and occ.symbol not in def_occ:
-                def_occ[occ.symbol] = occ
-        for sym_info in doc.symbols:
-            occ = def_occ.get(sym_info.symbol)
+        for sym_info, occ in zip(doc.symbols, placed_definitions(doc), strict=True):
+            # The nth record of a moniker is placed at its nth Definition
+            # (module docstring, "Several records under one moniker").
             if occ is None:
                 continue
             if is_local_symbol(sym_info.symbol):

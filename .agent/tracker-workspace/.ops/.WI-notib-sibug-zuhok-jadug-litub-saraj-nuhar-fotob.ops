@@ -1,0 +1,75 @@
+- op: create  # 867f
+  at: '2026-12-06T13:40:23Z'  # 867f
+  by: agent  # 867f
+  actor: jgstern_agent  # 867f
+  clock: 1  # 867f
+  nonce: 867f  # 867f
+  data:  # 867f
+    kind: work_item  # 867f
+    title: "Analysing a subdirectory treats the rest of the repository as outside it: a program on a PATH entry elsewhere in the repository still runs"  # 867f
+    status: todo_hard  # 867f
+    priority: 3  # 867f
+    parent:  # 867f
+    tags:  # 867f
+    - security  # 867f
+    - sec9_followup  # 867f
+    isbefore: []  # 867f
+    duplicate_of: []  # 867f
+    not_duplicate_of: []  # 867f
+    pr_ref:  # 867f
+    description: "REPRO (2026-12-06, second adversarial review trap ~/hg_wt_scratch/sec9/review2/traps/itrap, re-run on the hardening branch tip): with an absolute PATH entry <R>/bin holding trap programs, `hypergumbo survey <R>/sub` writes 2 marker lines (the repository's node and rust-analyzer answer the probes). `survey <R>` writes none.\n\nMECHANISM: the run declares the directory named on the command line as its analysis root (tool_path.set_analysis_root), and \"inside the repository\" is tested against that directory. The enclosing work tree's top level is not used.\n\nEXTENT: every resolve_outside / outside_path caller (git, the probes, the index runs, gitleaks). Needs a user whose PATH holds an absolute entry inside the repository they analyse part of.\n\nOPTION AND ITS COST: take as the root the nearest ancestor of the named directory that holds a `.git` entry. A user whose home directory is itself a repository (a dotfiles checkout) then loses every tool under it (~/.cargo/bin, ~/.local/bin) whenever they analyse a tree with no `.git` of its own: all probes refuse, and git may.\n\nCLOSE WHEN: the owner rules on the option (or another), it is built, and a trap test with a subdirectory shows no marker; or SECURITY.md keeps stating the limit and the owner accepts it."  # 867f
+    fields: {}  # 867f
+- op: discuss  # 89a3
+  at: '2026-12-06T19:59:48Z'  # 89a3
+  by: agent  # 89a3
+  actor: jgstern_agent  # 89a3
+  clock: 2  # 89a3
+  nonce: 89a3  # 89a3
+  message: "QUEUED (owner 2026-12-06, in session: \"queue them\", in answer to the agent's plain explanation and proposal). Place: after step 8 (constructions), with WI-volul. THE DESIGN THE OWNER AGREED TO: the analysis root is the nearest ancestor of the directory named on the command line that holds a `.git` entry (the named directory itself when it holds one or no ancestor does), EXCEPT that the home directory and anything above it is never taken as the root: a user whose home directory is a repository (a dotfiles checkout) keeps the tools under it when analysing a tree with no `.git` of its own. So `survey R/sub` in a cloned repository R treats all of R as inside, and a program on a PATH entry elsewhere in R is not run.\nCLOSE WHEN (replaces the item's \"the owner rules\" clause): the rule above is built at the one place a run declares its root (tool_path.set_analysis_root / cli._main), the review's trap (~/hg_wt_scratch/sec9/review2/traps/itrap, `survey R/sub` with PATH holding R/bin) writes no marker, a test pins the home-directory exception (a tree under a home directory that is a repository keeps an outside-looking PATH entry under home), and SECURITY.md says what the root is.\nTO CHECK WHEN BUILDING: a `.git` FILE (a worktree or submodule pointer) counts as an entry; a named directory that is itself above the home directory; symlinked paths (compare resolved)."  # 89a3
+- op: update  # 76aa
+  at: '2026-12-06T19:59:48Z'  # 76aa
+  by: agent  # 76aa
+  actor: jgstern_agent  # 76aa
+  clock: 3  # 76aa
+  nonce: 76aa  # 76aa
+  set: {}  # 76aa
+  add:  # 76aa
+    isbefore: [WI-volul-tosip-nibop-livam-kamak-tiron-kanaz-noful]  # 76aa
+- op: update  # faf6
+  at: '2026-12-06T19:59:53Z'  # faf6
+  by: agent  # faf6
+  actor: jgstern_agent  # faf6
+  clock: 4  # faf6
+  nonce: faf6  # faf6
+  set: {}  # faf6
+  remove:  # faf6
+    isbefore: [WI-volul-tosip-nibop-livam-kamak-tiron-kanaz-noful]  # faf6
+- op: update  # 24fd
+  at: '2026-12-07T20:53:24Z'  # 24fd
+  by: agent  # 24fd
+  actor: jgstern_agent  # 24fd
+  clock: 5  # 24fd
+  nonce: 24fd  # 24fd
+  set:  # 24fd
+    status: done  # 24fd
+- op: discuss  # 73ca
+  at: '2026-12-07T20:53:24Z'  # 73ca
+  by: agent  # 73ca
+  actor: jgstern_agent  # 73ca
+  clock: 6  # 73ca
+  nonce: 73ca  # 73ca
+  message: "CLOSED (2026-12-07). Merged in PR #2601 (dev 86b8385dc). The item's close condition, clause by clause:\n\n(1) THE RULE IS BUILT AT THE ONE PLACE A RUN DECLARES ITS ROOT. tool_path.enclosing_repository: the nearest of the named directory and its ancestors (symlinks resolved) that holds an entry named `.git`, else the named directory; the home directory and anything above it is never taken from below. set_analysis_root applies it; cli._main declares the root straight after argument parsing, before anything can start a program, and restores exactly what was stored.\n\n(2) THE REVIEW'S TRAP WRITES NO MARKER. Re-run by me on merged dev 86b8385dc with a copy of ~/hg_wt_scratch/sec9/review2/traps/itrap (marker path rewritten; the interpreter named by absolute path, the trap directory first on PATH): `survey <itrap>/sub` exit 0, 0 marker lines. Control, the same command on the commit before the fix (8b20e37d1): 2 lines (itrap-git, itrap-rust-analyzer --version), the item's own figure.\n\n(3) A LAUNCH THE FIRST BUILD MISSED, found by an independent security check and fixed before merge: `--backend <tool>` checked for its program before the root was declared. On merged dev, with trap programs at R/bin first on PATH: `--backend {rust-analyzer, scip-python, scip-typescript, scip-java} survey R/sub` and `... survey R/nope`: 0 marker lines in all eight; `survey R/sub` and `sketch R/sub`: 0. On the first build's commit the eight backend cases wrote 1 line each.\n\n(4) THE HOME EXCEPTION IS PINNED BY TESTS (test_tool_path.py, class TestTheDeclaredRootIsTheEnclosingRepository: home is a repository and the tree has no `.git` -> the root is the named tree; the tree has its own `.git` -> that; the named directory is home -> home), each red under its mutation; the independent check ran it end to end (a trap under home stays usable; a trap in the named tree is kept out).\n\n(5) SECURITY.md SAYS WHAT THE ROOT IS and what is not closed.\n\nNOT ASSERTED: a real `git submodule` or `git worktree` layout end to end (tests use a `.git` file); what a backend does once started, and index runs; Python 3.13 (a symlink-loop path is found by ELOOP for that reason; no 3.13 interpreter here); that nothing above the declaration can start a program through one of the listed calls or at import time (the order pin lists calls, it does not follow them); the typed self-map on the last commit (it passed on the commit before the catalogue entry).\n\nRESIDUAL (stated in SECURITY.md; the first two are the limits the owner accepted with the design): the nearest `.git` wins, so analysing a submodule or a linked work tree leaves the superproject's programs outside; a repository at or above the home directory. Added by the security check, same two mechanisms plus one: an entry named `.git` planted in a subdirectory of an unpacked archive narrows the root to that subdirectory; HOME set inside the analysed checkout puts the whole checkout at or above home; a directory inside a bare repository is not recognised as part of it. No item is filed for these: whether any of them is to be built is the owner's call."  # 73ca
+- op: discuss  # 98da
+  at: '2026-12-07T21:13:18Z'  # 98da
+  by: agent  # 98da
+  actor: jgstern_agent  # 98da
+  clock: 7  # 98da
+  nonce: 98da  # 98da
+  message: "CORRECTION (2026-12-07) to PR #2601's description, which cannot be edited after the merge: it says the typed self-map \"reads no catalogue file\" and was therefore not repeated on the last commit (the io_primitives/python.yaml entry). That is false: the map is built by `hypergumbo_core run .`, and that run loads io_primitives/<language>.yaml (cli.py, _make_ecosystem_classifier), as a design review of the pre-PR script found (~/hg_wt_scratch/step13_14/review/DESIGN_REVIEW.md, section 1a). The fact stands as the closing note states it: the typed self-map passed on the commit BEFORE the catalogue entry and was not run on the final commit. Whether the entry can change the map's two gates is not known. The scheduled full suite of 21:00Z runs both gates on dev with the change in; its verdict is the check."  # 98da
+- op: discuss  # dae1
+  at: '2026-12-07T21:52:28Z'  # dae1
+  by: agent  # dae1
+  actor: jgstern_agent  # dae1
+  clock: 8  # dae1
+  nonce: dae1  # dae1
+  message: "CHECKED (2026-12-07 21:52Z): `scripts/scheduled-gate check` reads \"the full suite passed at 86b8385d (under an hour ago)\". 86b8385dc is dev with PR #2601 merged, so the scheduled suite, which runs the typed self-map gates, passed on the final content including the catalogue entry. The gap the correction above names is closed by that run."  # dae1

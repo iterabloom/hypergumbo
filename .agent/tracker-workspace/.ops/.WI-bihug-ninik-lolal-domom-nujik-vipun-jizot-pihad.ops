@@ -1,0 +1,59 @@
+- op: create  # 6b22
+  at: '2026-11-24T22:08:34Z'  # 6b22
+  by: agent  # 6b22
+  actor: jgstern_agent  # 6b22
+  clock: 1  # 6b22
+  nonce: 6b22  # 6b22
+  data:  # 6b22
+    kind: work_item  # 6b22
+    title: "rust: a path call binds by short name against its own text: String::new() reaches a local type's new, <X as T>::m() does not reach T::m"  # 6b22
+    status: todo_hard  # 6b22
+    priority: 2  # 6b22
+    parent:  # 6b22
+    tags:  # 6b22
+    - rust  # 6b22
+    - call_graph  # 6b22
+    - analysis_quality  # 6b22
+    - call_matrix  # 6b22
+    isbefore: []  # 6b22
+    duplicate_of: []  # 6b22
+    not_duplicate_of: []  # 6b22
+    pr_ref:  # 6b22
+    description: "WHAT\nA Rust call written `Type::method(..)` names its owner. When `Type::method` is not a symbol of the tree, the analyzer falls back to the short name and binds the file's own method of that name, at 0.85:\n  use std::process::Command;\n  pub struct A;  impl A { pub fn new() -> Self { A } }\n  pub fn f() { let s = String::new(); let c = Command::new(\"ls\"); let p = std::path::Path::new(\"x\"); }\nAll three calls are edges f -> A::new (fixture ~/hypergumbo_lab_notebook/hupis_11242026/probe/scoped_new; run analyze_rust, print the calls edges). `String` is a prelude type, `Command` is imported from std by a `use` in the file, and the third call is written with its full std path.\nWith TWO methods named `new` in the file the INV-hupis fix leaves these calls unresolved (the tie is refused). With one, the short name still binds it: that case is this item.\n\nSEEN ON A REAL REPOSITORY (base arm, dev 81d89b52c, ripgrep): crates/cli/src/decompress.rs lines 137, 182, 501 (`Path::new(..)`, `Command::new(..)`) were edges to DecompressionReader::new; crates/globset/src/glob.rs line 338 (`String::new()`) to GlobBuilder::new; crates/printer/src/standard.rs line 130 (`RefCell::new(..)`) to PreludeWriter::new. Those files declare several `new`, so after the fix they are unresolved. No count was made of the single-`new` files.\n\nEXPECTED: `X::m(..)` binds a method only when its owner is X (or X is `Self`, an alias of the owner, a trait the owner implements, or a type parameter); otherwise it is unresolved. rust.py already has the evidence for a FIELD receiver (_rust_type_is_external: a prelude type, a path rooted outside the tree, a name a `use` brought in from outside) and does not apply it to a scoped call.\nNOT DONE: no count on the corpus; the other analyzers were not checked for the same fallback.\n\nTHE OTHER HALF, same call form: a path call that names its trait is not bound to that trait.\n  <Self as QueryFragment<DB, DB::EmptyFromClauseSyntax>>::walk_ast(self, pass)      (diesel/src/query_builder/from_clause.rs:24)\n  T::py_gc_traverse(self, visit)                                                    (pydantic-core/src/py_gc.rs:39)\nBefore the INV-hupis fix these were edges to whichever impl of the method the file declared last; after it they are unresolved when the file declares the method more than once (the fix binds the trait's declaration for `recv.m()` only, because a path call's own text may name ANOTHER trait: firecracker src/vmm/src/devices/virtio/vhost_user.rs:231, `<Frontend as VhostUserFrontend>::get_protocol_features(self)` inside this file's own trait of the same method name).\nEXPECTED: `<X as T>::m(..)` and `T::m(..)` reach T::m when T is a trait of the tree."  # 6b22
+    fields: {}  # 6b22
+- op: discuss  # 0ef9
+  at: '2026-11-25T07:33:08Z'  # 0ef9
+  by: agent  # 0ef9
+  actor: jgstern_agent  # 0ef9
+  clock: 2  # 0ef9
+  nonce: 0ef9  # 0ef9
+  message: "Seen while stamping resolved_by (PR #2389): rust.py ~4264 method_resolver for a scoped call bound SystemTime::now() to an in-repo free function now in clock.rs (owner ignored). Path-dependent: seen with the fixture under /tmp, unresolved with the same fixture under pytest's tmp path. Not investigated."  # 0ef9
+- op: discuss  # 6e10
+  at: '2026-11-25T09:25:04Z'  # 6e10
+  by: agent  # 6e10
+  actor: jgstern_agent  # 6e10
+  clock: 3  # 6e10
+  nonce: '6e10'  # 6e10
+  message: "Fixture, PR #2394: a new cell of this item, and Rust's only guess in the table. util::helper() (column qual) is order:decoy/right, mark name, in both layouts: the path's module is not used, the short name is. GUESSES maps (rust, qual) to this item."  # 6e10
+- op: discuss  # 52fc
+  at: '2026-11-25T09:34:21Z'  # 52fc
+  by: agent  # 52fc
+  actor: jgstern_agent  # 52fc
+  clock: 4  # 52fc
+  nonce: 52fc  # 52fc
+  message: "Sample 2026-11-25 (424 resolved call edges of the 51-tree baseline, drawn at random per mark, judged blind from source by eight judges; ~/hypergumbo_lab_notebook/sample_11252026/results.md): one more instance of this item's title case: diesel_cli/src/print_schema.rs:597 String::new() bound to PadAdapter::new of the same file (mark same_file, confidence 0.85). Also Some(..) bound to a private enum variant OptionalAggregator::Some, twice."  # 52fc
+- op: update  # e165
+  at: '2026-12-02T08:03:22Z'  # e165
+  by: agent  # e165
+  actor: jgstern_agent  # e165
+  clock: 5  # e165
+  nonce: e165  # e165
+  set:  # e165
+    title: "rust: <X as T>::m() and T::m() with T bounded by an in-tree trait do not reach the trait's T::m"  # e165
+- op: discuss  # 2597
+  at: '2026-12-02T08:03:22Z'  # 2597
+  by: agent  # 2597
+  actor: jgstern_agent  # 2597
+  clock: 6  # 2597
+  nonce: '2597'  # 2597
+  message: "Re-scoped 2026-12-02 (owner: re-scope the partly-fixed items of the fix-anchored sweep, WI-sagiv). Title was: rust: a path call binds by short name against its own text: String::new() reaches a local type's new, <X as T>::m() does not reach T::m. Swept as a nearest open item of INV-hupis-kodap-sitoh-vomon-tukiv-hikik-jufuv-datid (cosine 0.372). Run at dev 4e6dfd869 code by a blind verifier: hypergumbo run on copy of ~/hypergumbo_lab_notebook/hupis_11242026/probe/scoped_new (<W>/rust1); <W>/rust2 (trait Walk with impls for A and B, calls `<Self as Walk>::walk_ast(self)`, `T::walk_ast(t)` with T: Walk, `Walk::walk_ast(a)`); <W>/rust3 (SystemTime::now() with a local fn now, util::helper()); print calls edges Observed: rust1: f -> std::process::Command::new external 0.5, f -> std::path::Path::new external 0.5, no edge to A..new (String::new emits no edge). rust2: A..go -> 'rust:external:0-0:<Self as Walk>..walk_ast:external_symbol' 0.5; gen -> 'rust:external:0-0:T..walk_ast:external_symbol' 0.5; qual -> Walk..walk_ast 0.85 qualified. rust3: SystemTime::now -> std external, not local now Parts: No longer holds: Type::method binding a local type's same-named method by short name (String/Command/Path::new no longer reach A::new; SystemTime::now no longer reaches local now). Still holds: `<X as T>::m(..)` and `T::m(..)` (T a type param bounded by in-tree trait) do not reach the trait's T::m (unresolved stubs); only the bare `Trait::m(..)` form binds. Verifier's note: Ripgrep/diesel instances not re-run (real repos); judged on fixtures only. Evidence: ~/hypergumbo_lab_notebook/done_never_closed_pilot_12022026/sweep_verify/s4/ (this item's row and work files)."  # 2597

@@ -20,30 +20,55 @@ logic.
 Key constructs extracted:
 - function: Public and private function declarations
 - type_definition: Custom types with constructors (similar to enums/ADTs),
-  emitted as kind ``class``
-- type_alias: Type aliases, emitted as kind ``type``
+  emitted as kind ``type``
+- type_alias: Type aliases, emitted as kind ``type_alias``
 - import: Module imports
 - function_call: Direct and qualified function calls
 
 Every symbol carries meta ``is_public`` (``pub`` present); custom types add
 ``constructor_count`` and type aliases add ``is_alias=True``. A bare call
-``fn(x)`` is looked up by name among the cross-file symbols and becomes an
-unresolved edge when not found. A qualified call ``mod.fn(x)`` is always
-emitted unresolved (via ``make_unresolved_edge``, target ``mod.fn``): the
-module qualifier is not resolved against imports.
+``fn(x)`` goes through the shared lookup (``NameResolver.lookup``,
+ADR-0064). Gleam makes a name callable unqualified only by declaring it in
+the module or importing it by name (``import util.{helper}``), so a name the
+file imports that way carries its module's file (``util.gleam``) as the
+call site's ``path_hint``: among several declarations it binds the one in
+that file (``resolved_by`` ``import``) and never the caller's own namesake.
+Without one, a name one declaration in the run holds binds it (``name``);
+several bind only the one in the caller's own file (``same_file``); else
+the call is a refused tie. A refused tie and a name nothing declares both
+become an unresolved edge. An import renamed with ``as`` gives no hint. A
+qualified call ``mod.fn(x)`` is always emitted unresolved (via
+``make_unresolved_edge``, target ``mod.fn``): the module qualifier is not
+resolved against imports.
+
+Kinds and identity (WI-lilab, stable-id scheme v19): a custom type is kind
+``type`` and an alias ``type_alias``, the registered kinds (ADR-0027) the
+sibling analyzers of the same construct report (Elm, PureScript and OCaml
+emit ``type`` for a custom/data type; PureScript and Rust emit
+``type_alias``). They were ``class`` and ``type``: a custom type is an
+algebraic data type built by its constructors, with no methods and no
+inheritance, and ``class`` also put it among ``type_like_kind_names``, where
+Elm's equal construct is not. The stable id hashes the Symbol's kind; it hashed ``fn`` for a function
+before v19 (the two type words it hashed were already ``type`` and
+``type_alias``, so those stable ids did not move; their node ids did).
 """
 from __future__ import annotations
 
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Iterator, Optional
 
-from hypergumbo_core.ir import Edge, Span, Symbol, make_pass_id
+from hypergumbo_core.ir import Edge, NodeId, Span, Symbol, make_pass_id
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
     FileAnalysis,
     TreeSitterAnalyzer,
+    make_file_id,
+    make_module_import_dst,
     make_symbol_id,
     make_unresolved_edge,
+    SymbolsAt,
+    symbol_declared_by,
+    symbols_at,
 )
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.analyze.cyclomatic import compute_cyclomatic_complexity
@@ -131,17 +156,46 @@ def _count_constructors(node: "tree_sitter.Node") -> int:
 
 
 def _find_enclosing_function(
-    node: "tree_sitter.Node", rel_path: str,
-) -> Optional[str]:
-    """Find the enclosing function for a node."""
+    node: "tree_sitter.Node", functions_at: SymbolsAt,
+) -> Optional[NodeId]:
+    """The id of the enclosing function: the symbol its declaration node
+    declares, found by POSITION (two functions of one name on one line are
+    two symbols, ``@<column>`` on the later)."""
     current = node.parent
     while current is not None:
         if current.type == "function":
             name = _get_identifier(current)
             if name:
-                return make_symbol_id("gleam", rel_path, current.start_point[0]+1, current.end_point[0]+1, name, "function")
+                sym = symbol_declared_by(current, functions_at)
+                return sym.id if sym is not None else None
         current = current.parent
     return None  # pragma: no cover
+
+
+def _unqualified_import_hints(root: "tree_sitter.Node") -> dict[str, str]:
+    """Each name a file imports unqualified -> its module's file, as a path hint.
+
+    ``import util.{helper}`` makes ``helper`` callable bare and says it is
+    ``util``'s: the hint is ``util.gleam`` (``gleam/io`` -> ``gleam/io.gleam``),
+    matched as a substring of a declaration's path. A plain ``import util``
+    makes no name callable bare, a ``type`` import is no function, and a name
+    renamed with ``as`` is called by a name nothing declares, so none of
+    those gives a hint.
+    """
+    hints: dict[str, str] = {}
+    for node in root.children:
+        if node.type != "import":
+            continue
+        module = next((c for c in node.children if c.type == "module"), None)
+        lists = [c for c in node.children if c.type == "unqualified_imports"]
+        if module is None or not lists:
+            continue
+        hint = _get_node_text(module) + ".gleam"
+        for item in lists[0].children:
+            parts = [c.type for c in item.children]
+            if item.type == "unqualified_import" and parts == ["identifier"]:
+                hints[_get_node_text(item.children[0])] = hint
+    return hints
 
 
 # ---------------------------------------------------------------------------
@@ -190,7 +244,7 @@ class GleamAnalyzer(TreeSitterAnalyzer):
 
                 sym = Symbol(
                     id=make_symbol_id("gleam", rel_path, node.start_point[0]+1, node.end_point[0]+1, name, "function"),
-                    stable_id=self.compute_stable_id(node, kind="fn", name=name, file_stable_id=file_anchor),
+                    stable_id=self.compute_stable_id(node, kind="function", name=name, file_stable_id=file_anchor),
                     name=name,
                     kind="function",
                     language="gleam",
@@ -207,8 +261,7 @@ class GleamAnalyzer(TreeSitterAnalyzer):
                     cyclomatic_complexity=compute_cyclomatic_complexity(node, "gleam"),
                     line_span=node.end_point[0] - node.start_point[0] + 1,
                 )
-                analysis.symbols.append(sym)
-                analysis.node_for_symbol[sym.id] = node
+                analysis.add_symbol(sym, node)
                 analysis.symbol_by_name[name] = sym
 
         elif node.type == "type_definition":
@@ -217,31 +270,8 @@ class GleamAnalyzer(TreeSitterAnalyzer):
                 constructor_count = _count_constructors(node)
                 is_pub = _is_public(node)
                 sym = Symbol(
-                    id=make_symbol_id("gleam", rel_path, node.start_point[0]+1, node.end_point[0]+1, name, "class"),
-                    stable_id=self.compute_stable_id(node, kind="type", name=name, file_stable_id=file_anchor),
-                    name=name,
-                    kind="class",
-                    language="gleam",
-                    path=rel_path,
-                    span=Span(
-                        start_line=node.start_point[0] + 1,
-                        end_line=node.end_point[0] + 1,
-                        start_col=node.start_point[1],
-                        end_col=node.end_point[1],
-                    ),
-                    origin=PASS_ID,
-                    meta={"is_public": is_pub, "constructor_count": constructor_count},
-                )
-                analysis.symbols.append(sym)
-                analysis.node_for_symbol[sym.id] = node
-
-        elif node.type == "type_alias":
-            name = _get_type_name(node)
-            if name:
-                is_pub = _is_public(node)
-                sym = Symbol(
                     id=make_symbol_id("gleam", rel_path, node.start_point[0]+1, node.end_point[0]+1, name, "type"),
-                    stable_id=self.compute_stable_id(node, kind="type_alias", name=name, file_stable_id=file_anchor),
+                    stable_id=self.compute_stable_id(node, kind="type", name=name, file_stable_id=file_anchor),
                     name=name,
                     kind="type",
                     language="gleam",
@@ -253,10 +283,31 @@ class GleamAnalyzer(TreeSitterAnalyzer):
                         end_col=node.end_point[1],
                     ),
                     origin=PASS_ID,
+                    meta={"is_public": is_pub, "constructor_count": constructor_count},
+                )
+                analysis.add_symbol(sym, node)
+
+        elif node.type == "type_alias":
+            name = _get_type_name(node)
+            if name:
+                is_pub = _is_public(node)
+                sym = Symbol(
+                    id=make_symbol_id("gleam", rel_path, node.start_point[0]+1, node.end_point[0]+1, name, "type_alias"),
+                    stable_id=self.compute_stable_id(node, kind="type_alias", name=name, file_stable_id=file_anchor),
+                    name=name,
+                    kind="type_alias",
+                    language="gleam",
+                    path=rel_path,
+                    span=Span(
+                        start_line=node.start_point[0] + 1,
+                        end_line=node.end_point[0] + 1,
+                        start_col=node.start_point[1],
+                        end_col=node.end_point[1],
+                    ),
+                    origin=PASS_ID,
                     meta={"is_public": is_pub, "is_alias": True},
                 )
-                analysis.symbols.append(sym)
-                analysis.node_for_symbol[sym.id] = node
+                analysis.add_symbol(sym, node)
 
         # Recursively process children
         for child in node.children:
@@ -271,14 +322,20 @@ class GleamAnalyzer(TreeSitterAnalyzer):
     ) -> list[Edge]:
         """Extract import and call edges from Gleam."""
         edges: list[Edge] = []
+        # Callers by declaration POSITION (:func:`symbols_at`), not a rebuilt id.
+        functions_at = symbols_at([
+            s for s in self.file_symbols(local_symbols) if s.kind in ("function",)
+        ])
         self._extract_edges_recursive(
-            tree.root_node, rel_path, run.execution_id, global_symbols, edges,
+            tree.root_node, rel_path, run.execution_id, resolver, edges,
+            functions_at, _unqualified_import_hints(tree.root_node),
         )
         return edges
 
     def _extract_edges_recursive(
         self, node: "tree_sitter.Node", rel_path: str, run_id: str,
-        global_symbols: dict[str, Symbol], edges: list[Edge],
+        resolver: "NameResolver", edges: list[Edge],
+        functions_at: SymbolsAt, import_hints: dict[str, str],
     ) -> None:
         """Recursively extract edges from Gleam AST."""
         if node.type == "import":
@@ -287,8 +344,11 @@ class GleamAnalyzer(TreeSitterAnalyzer):
                     import_path = _get_node_text(child)
                     line = node.start_point[0] + 1
                     edge = Edge.create(
-                        src=f"file:{rel_path}",
-                        dst=f"gleam:import:{import_path}",
+                        # The file's node -> the module's stand-in (it was
+                        # ``file:<path>`` -> ``gleam:import:<module>``, no
+                        # id at either end, WI-tatop).
+                        src=make_file_id("gleam", rel_path),
+                        dst=make_module_import_dst("gleam", import_path),
                         edge_type="imports",
                         line=line,
                         origin=PASS_ID,
@@ -299,7 +359,7 @@ class GleamAnalyzer(TreeSitterAnalyzer):
                     edges.append(edge)
 
         elif node.type == "function_call":
-            caller_id = _find_enclosing_function(node, rel_path)
+            caller_id = _find_enclosing_function(node, functions_at)
             if caller_id:
                 callee_name = None
                 is_qualified = False
@@ -328,17 +388,24 @@ class GleamAnalyzer(TreeSitterAnalyzer):
                             PASS_ID, run_id,
                         )
                     else:
-                        callee_sym = global_symbols.get(callee_name)
-                        if isinstance(callee_sym, Symbol):
+                        # The shared lookup (ADR-0064); a name the file
+                        # imports unqualified names its module's file.
+                        lookup = resolver.lookup(
+                            callee_name, allow_suffix=False,
+                            path_hint=import_hints.get(callee_name),
+                            caller_path=rel_path,
+                        )
+                        if lookup.symbol is not None:
                             edge = Edge.create(
                                 src=caller_id,
-                                dst=callee_sym.id,
+                                dst=lookup.symbol.id,
                                 edge_type="calls",
                                 line=node.start_point[0] + 1,
                                 origin=PASS_ID,
                                 origin_run_id=run_id,
                                 evidence_type="ast_call_direct",
                                 evidence_lang="gleam",
+                                resolved_by=lookup.resolved_by,
                             )
                         else:
                             edge = make_unresolved_edge(
@@ -350,7 +417,9 @@ class GleamAnalyzer(TreeSitterAnalyzer):
 
         # Recursively process children
         for child in node.children:
-            self._extract_edges_recursive(child, rel_path, run_id, global_symbols, edges)
+            self._extract_edges_recursive(
+                child, rel_path, run_id, resolver, edges, functions_at, import_hints,
+            )
 
 
 _analyzer = GleamAnalyzer()

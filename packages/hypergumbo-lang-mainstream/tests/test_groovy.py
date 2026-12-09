@@ -7,6 +7,23 @@ import pytest
 from hypergumbo_core.analyze.base import find_child_by_type
 from hypergumbo_lang_mainstream import groovy as groovy_module
 from unittest.mock import patch
+from hypergumbo_core.identity_schemes import SHAPE_ID_PREFIX
+
+
+def _linked(analyzer_result):
+    """The analyzer's edges and the ``inherited_calls`` linker's on top: a
+    typed receiver, a qualified call and a bare call the type does not
+    declare are bound there, through the caller's file's import table
+    (ADR-0064), and the analyzer emits them unresolved."""
+    from hypergumbo_core.linkers.inherited_calls import link_inherited_calls
+    from hypergumbo_core.linkers.registry import LinkerContext
+
+    linked = link_inherited_calls(LinkerContext(
+        repo_root=Path("/"), symbols=analyzer_result.symbols, edges=analyzer_result.edges,
+        import_scopes=analyzer_result.import_scopes,
+    ))
+    return list(analyzer_result.edges) + list(linked.edges)
+
 
 class TestGroovyHelpers:
     """Tests for Groovy analyzer helper functions."""
@@ -314,15 +331,11 @@ interface Calculator {
         assert "Calculator" in interface_names
 
 class TestGroovyTraitExtraction:
-    """Tests for extracting Groovy traits.
+    """Groovy traits (WI-fanup). tree-sitter-groovy 0.1.2 has no trait rule
+    (``trait X {`` is the call ``trait X``); the analyzer parses ``trait``
+    spelled ``class`` and emits the declaration as ``kind="trait"``."""
 
-    Note: The tree-sitter-groovy grammar (v0.1.2) does not fully support
-    trait declarations - it parses 'trait X' as a function call. This test
-    documents the current behavior and will pass once the grammar is updated.
-    """
-
-    def test_trait_parsing_limitation(self, tmp_path: Path) -> None:
-        """Documents trait parsing limitation in tree-sitter-groovy grammar."""
+    def test_trait_and_its_method_are_symbols(self, tmp_path: Path) -> None:
         from hypergumbo_lang_mainstream.groovy import analyze_groovy
 
         groovy_file = tmp_path / "Traits.groovy"
@@ -336,12 +349,9 @@ trait Flyable {
 
         result = analyze_groovy(tmp_path)
 
-        # tree-sitter-groovy v0.1.2 parses 'trait X' as a function call
-        # not a trait declaration. This test documents this limitation.
-        # When the grammar is updated, this test should be updated.
         traits = [s for s in result.symbols if s.kind == "trait"]
-        # Currently 0 traits due to grammar limitation
-        assert len(traits) == 0
+        assert [s.name for s in traits] == ["Flyable"]
+        assert "Flyable.fly" in {s.name for s in result.symbols if s.kind == "method"}
 
 class TestGroovyEnumExtraction:
     """Tests for extracting Groovy enums."""
@@ -965,10 +975,13 @@ class Beta {
         assert edge.meta is not None
         assert edge.meta.get("enclosing_class") == "Beta"
 
-    def test_bare_call_to_free_function_still_resolves(
+    def test_bare_call_to_another_scripts_function_is_not_bound(
         self, tmp_path: Path,
     ) -> None:
-        """A bare call to a free (top-level) function still binds resolved."""
+        """A script's ``def`` is a method of the class the script compiles
+        to (ADR-0064): a class of another file cannot call it by its bare
+        name, and the call is reported with its enclosing class. (It was
+        bound by name before, as a "free function".)"""
         from hypergumbo_lang_mainstream.groovy import analyze_groovy
 
         (tmp_path / "Helpers.groovy").write_text("""
@@ -986,16 +999,12 @@ class Caller {
 
         result = analyze_groovy(tmp_path)
 
-        call_edges = [e for e in result.edges if e.edge_type == "calls"]
+        call_edges = [e for e in _linked(result) if e.edge_type == "calls"]
         helper = [e for e in call_edges if "sharedHelper" in e.dst]
         assert len(helper) == 1, f"expected one sharedHelper edge, got {helper}"
         edge = helper[0]
-        # kind=function → not a cross-class method magnet → still resolves.
-        assert edge.is_resolved is True, (
-            "bare call to a free function must still resolve "
-            f"(got dst={edge.dst}, resolved={edge.is_resolved})"
-        )
-        assert "sharedHelper" in edge.dst
+        assert edge.is_resolved is False, edge.dst
+        assert edge.meta is not None and edge.meta.get("enclosing_class") == "Caller"
 
 
 class TestGroovyVisibilityModifiers:
@@ -1252,7 +1261,9 @@ class TestGroovyParamTypeInference:
 
     When a method declares typed parameters (e.g. ``void process(Client client)``),
     calls like ``client.send()`` should resolve to ``Client.send`` even when
-    multiple classes define ``send``.
+    multiple classes define ``send``. The analyzer reports the type
+    (``receiver_type_hint``) and the ``inherited_calls`` linker binds it
+    (ADR-0064).
     """
 
     def test_param_type_disambiguates_method_call(self, tmp_path: Path) -> None:
@@ -1276,8 +1287,8 @@ class TestGroovyParamTypeInference:
         )
         result = analyze_groovy(tmp_path)
         call_edges = [
-            e for e in result.edges
-            if e.edge_type == "calls" and "process" in e.src and "send" in e.dst
+            e for e in _linked(result)
+            if e.edge_type == "calls" and e.is_resolved and "process" in e.src and "send" in e.dst
         ]
         assert len(call_edges) == 1
         # Should resolve to Client.send, not Server.send
@@ -1301,8 +1312,8 @@ class TestGroovyParamTypeInference:
         )
         result = analyze_groovy(tmp_path)
         call_edges = [
-            e for e in result.edges
-            if e.edge_type == "calls" and "process" in e.src and "send" in e.dst
+            e for e in _linked(result)
+            if e.edge_type == "calls" and e.is_resolved and "process" in e.src and "send" in e.dst
         ]
         assert len(call_edges) == 1
         assert "Client" in call_edges[0].dst
@@ -1329,8 +1340,8 @@ class TestGroovyParamTypeInference:
         )
         result = analyze_groovy(tmp_path)
         call_edges = [
-            e for e in result.edges
-            if e.edge_type == "calls" and "run" in e.src and "findAll" in e.dst
+            e for e in _linked(result)
+            if e.edge_type == "calls" and e.is_resolved and "run" in e.src and "findAll" in e.dst
         ]
         assert len(call_edges) == 1
         # Should resolve to UserRepository.findAll, not OrderRepository.findAll
@@ -1349,7 +1360,7 @@ class TestGroovyShapeId:
         result = analyze_groovy(tmp_path)
         method = next(s for s in result.symbols if s.kind == "method")
         assert method.shape_id is not None
-        assert method.shape_id.startswith("hgshapeid4:")
+        assert method.shape_id.startswith(SHAPE_ID_PREFIX)
 
     def test_class_has_shape_id(self, tmp_path: Path) -> None:
         from hypergumbo_lang_mainstream.groovy import analyze_groovy
@@ -1360,7 +1371,7 @@ class TestGroovyShapeId:
         result = analyze_groovy(tmp_path)
         cls = next(s for s in result.symbols if s.kind == "class")
         assert cls.shape_id is not None
-        assert cls.shape_id.startswith("hgshapeid4:")
+        assert cls.shape_id.startswith(SHAPE_ID_PREFIX)
 
 
 class TestGroovyCyclomaticComplexity:
@@ -1435,7 +1446,7 @@ class TestGroovyEnumMembersAndBareCalls:
         result = analyze_groovy(tmp_path)
         names = {s.id: s.name for s in result.symbols}
         calls = {(names.get(e.src), names.get(e.dst))
-                 for e in result.edges if e.edge_type == "calls"}
+                 for e in _linked(result) if e.edge_type == "calls"}
         return result, calls
 
     def test_enum_methods_are_qualified_and_call_their_own(self, tmp_path: Path) -> None:
@@ -1480,7 +1491,12 @@ class TestGroovyEnumMembersAndBareCalls:
         assert ("K.a", "Other.helper") in calls
         assert ("K.a", "K.helper") not in calls
 
-    def test_a_free_function_and_a_variable_receiver_still_bind(self, tmp_path: Path) -> None:
+    def test_a_script_function_is_not_a_class_member_and_a_variable_receiver_binds(
+        self, tmp_path: Path,
+    ) -> None:
+        """``util()`` in class ``K`` does not reach the script's ``def util``:
+        that is a method of the script class ``A`` (ADR-0064; it was bound by
+        name before). ``o.helper()`` on a typed parameter is the linker's."""
         _, calls = self._calls(tmp_path, (
             "def util() { return 1 }\n"
             "class Other {\n"
@@ -1491,7 +1507,7 @@ class TestGroovyEnumMembersAndBareCalls:
             "    String b(Other o) { return o.helper() }\n"
             "}\n"
         ))
-        assert ("K.a", "util") in calls
+        assert ("K.a", "util") not in calls
         assert ("K.b", "Other.helper") in calls
 
 

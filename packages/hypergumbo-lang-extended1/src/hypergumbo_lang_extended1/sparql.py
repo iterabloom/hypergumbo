@@ -341,7 +341,7 @@ class SPARQLAnalyzer(TreeSitterAnalyzer):
             if node.type == "prefix_declaration":
                 sym, prefix_name, iri = _extract_prefix(node, rel_path)
                 if sym:
-                    analysis.symbols.append(sym)
+                    analysis.add_symbol(sym)
                     # Index the prefix Symbol by name so Pass-2 edge extraction
                     # can point vocabulary ``references`` edges at its actual node id.
                     # (INV-dulah: node.id now carries a start_line, so the edge
@@ -354,10 +354,10 @@ class SPARQLAnalyzer(TreeSitterAnalyzer):
             elif node.type == "base_declaration":
                 sym = _extract_base(node, rel_path)
                 if sym:
-                    analysis.symbols.append(sym)
+                    analysis.add_symbol(sym)
             elif node.type in ("select_query", "construct_query", "ask_query", "describe_query"):
                 sym = _extract_query(node, rel_path)
-                analysis.symbols.append(sym)
+                analysis.add_symbol(sym)
                 # Keyed by node id: queries of one form share a name, and Pass 2
                 # finds each by its form and line among these values.
                 analysis.symbol_by_name[sym.id] = sym

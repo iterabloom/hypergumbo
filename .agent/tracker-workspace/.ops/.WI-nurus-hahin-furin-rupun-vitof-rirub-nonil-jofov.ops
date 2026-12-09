@@ -1,0 +1,39 @@
+- op: create  # 53b6
+  at: '2026-11-30T14:30:08Z'  # 53b6
+  by: agent  # 53b6
+  actor: jgstern_agent  # 53b6
+  clock: 1  # 53b6
+  nonce: 53b6  # 53b6
+  data:  # 53b6
+    kind: work_item  # 53b6
+    title: "C: a `_Z_OF` function's signature prints the macro argument as return type (`((void)) z_zlibVersion`)"  # 53b6
+    status: todo_soft  # 53b6
+    priority: 4  # 53b6
+    parent:  # 53b6
+    tags:  # 53b6
+    - c  # 53b6
+    - analysis_quality  # 53b6
+    - v21_residual  # 53b6
+    isbefore: []  # 53b6
+    duplicate_of: []  # 53b6
+    not_duplicate_of: []  # 53b6
+    pr_ref:  # 53b6
+    description: "Construct: the zlib `_Z_OF` definitions renamed by 8f87b9b0f (v21 pull request). Their `signature` reads `((void)) z_zlibVersion`, `((z_streamp strm)) z_inflateMark`: the macro's argument list is printed where the return type goes and the real return type is missing. Repro: N/cfam2/fixtures/WI-virir_forms12/z.c, or `python -m hypergumbo_core run ~/curriculum_repos/zstd/zlibWrapper --out x.json` at 576d876dd: z_zlibVersion (zstd_zlibwrapper.c:104) signature `((void)) z_zlibVersion`. Expected: `const char * z_zlibVersion(void)` or the parameter list after the name. The signature is display meta; whether any stable-id input reads it was not checked (the builder's note says meta only). Not checked: how many symbols carry it beyond the 4 on zlibWrapper."  # 53b6
+    fields: {}  # 53b6
+- op: update  # 449e
+  at: '2026-12-02T09:54:48Z'  # 449e
+  by: agent  # 449e
+  actor: jgstern_agent  # 449e
+  clock: 2  # 449e
+  nonce: 449e  # 449e
+  set:  # 449e
+    status: wont_do  # 449e
+  add:  # 449e
+    duplicate_of: [WI-hamuz-tobuk-suzik-kurud-rurob-luzas-nabiz-jonim]  # 449e
+- op: discuss  # 7e9f
+  at: '2026-12-02T09:54:48Z'  # 7e9f
+  by: agent  # 7e9f
+  actor: jgstern_agent  # 7e9f
+  clock: 3  # 7e9f
+  nonce: 7e9f  # 7e9f
+  message: "Fold 2026-12-02, third pass (owner: fold same-issue items at any priority among the single-language items). Folded into WI-hamuz-tobuk-suzik-kurud-rurob-luzas-nabiz-jonim: the same _Z_OF definitions; the signature half is in the header. NOT FIXED: closed as a duplicate, not on evidence that the defect is gone; this item's text and thread stay here as the record."  # 7e9f

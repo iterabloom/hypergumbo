@@ -76,6 +76,9 @@ from typing import TYPE_CHECKING, ClassVar, Iterator, Optional
 
 from hypergumbo_core.ir import Edge, Span, StableId, Symbol, make_pass_id
 from hypergumbo_core.analyze.base import (
+    make_unresolved_edge,
+    refused_tie,
+    tie_candidates,
     AnalysisResult,
     FileAnalysis,
     TreeSitterAnalyzer,
@@ -84,6 +87,10 @@ from hypergumbo_core.analyze.base import (
     make_file_id,
     make_symbol_id,
     node_text,
+    distinguish_same_line_ids,
+    SymbolsAt,
+    symbol_declared_by,
+    symbols_at,
 )
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.analyze.cyclomatic import compute_cyclomatic_complexity
@@ -461,19 +468,20 @@ def _extract_symbols_from_file(
 def _find_enclosing_defun(
     node: "tree_sitter.Node",
     source: bytes,
-    local_symbols: dict[str, Symbol],
+    defuns_at: SymbolsAt,
 ) -> Symbol | None:
     """Find the enclosing defun for a given node.
 
-    Uses local_symbols only - the caller is always in the same file.
+    By the defining form's POSITION among the file's symbols
+    (:func:`symbols_at`), not its name: two definitions of one name, on one
+    line or two, are two symbols and each anchors its own calls.
     """
     current = node.parent
     while current:
         if current.type == "defun":
             info = _extract_defun_info(current, source)
             if info:
-                name = info[0]
-                sym = local_symbols.get(name)
+                sym = symbol_declared_by(current, defuns_at)
                 if sym:
                     return sym
         # Also check for list_lit containing uppercase DEFUN
@@ -482,9 +490,9 @@ def _find_enclosing_defun(
             inner = [c for c in children if c.type not in ("(", ")")]
             def_info = _is_def_list(inner, source)
             if def_info:
-                kind, name, _ = def_info
+                kind, _name, _ = def_info
                 if kind in ("function", "macro", "method", "generic"):
-                    sym = local_symbols.get(name)
+                    sym = symbol_declared_by(current, defuns_at)
                     if sym:
                         return sym
         current = current.parent
@@ -508,8 +516,7 @@ def _extract_edges_from_file(
     edges: list[Edge] = []
     file_id = make_file_id("commonlisp", file_path)
 
-    # Build local symbol map for this file (name -> symbol)
-    local_symbols = {s.name: s for s in file_symbols}
+    defuns_at = symbols_at(file_symbols)
 
     # Set of defining forms to skip
     def_forms = {
@@ -551,7 +558,7 @@ def _extract_edges_from_file(
 
                 # Handle function calls (not special forms or def forms)
                 elif first_sym not in def_forms:
-                    caller = _find_enclosing_defun(node, source, local_symbols)
+                    caller = _find_enclosing_defun(node, source, defuns_at)
                     if caller:
                         callee_name = first_sym
                         lookup_result = resolver.lookup(callee_name)
@@ -567,8 +574,15 @@ def _extract_edges_from_file(
                                 evidence_type="ast_call",
                                 resolution_score=lookup_result.confidence,
                                 meta={"call_construct": "function"},
+                                resolved_by=lookup_result.resolved_by,
                             )
                             edges.append(edge)
+                        elif refused_tie(lookup_result):
+                            edges.append(make_unresolved_edge(
+                                "commonlisp", caller.id, callee_name,
+                                node.start_point[0] + 1, PASS_ID, run_id,
+                                candidates=tie_candidates(lookup_result),
+                            ))
 
     return edges
 
@@ -592,6 +606,10 @@ class CommonLispAnalyzer(TreeSitterAnalyzer):
         """Extract symbols from a Common Lisp file."""
         analysis = FileAnalysis()
         symbols = _extract_symbols_from_file(tree, source, rel_path, run.execution_id)
+        # Two same-name declarations on one line are two symbols with one
+        # location id: the later takes its ``@<column>`` (ADR-0036 Ruling 1),
+        # before the edge pass reads an id off a symbol.
+        distinguish_same_line_ids(symbols)
         analysis.symbols = symbols
         for sym in symbols:
             analysis.symbol_by_name[sym.name] = sym
@@ -605,7 +623,8 @@ class CommonLispAnalyzer(TreeSitterAnalyzer):
         resolver: "NameResolver",
     ) -> list[Edge]:
         """Extract call and import edges from a Common Lisp file."""
-        file_symbols = list(local_symbols.values())
+        # Every symbol of the file: ``local_symbols`` keeps one per name.
+        file_symbols = self.file_symbols(local_symbols)
         return _extract_edges_from_file(
             tree, source, rel_path, file_symbols,
             resolver, run.execution_id,

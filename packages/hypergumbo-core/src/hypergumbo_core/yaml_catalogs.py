@@ -14,8 +14,9 @@ of them.
 Why this exists. The catalog set grew organically — ``frameworks/`` landed in
 the initial pattern-system work, ``io_primitives/`` landed with ADR-0016, the
 ``dataflow_patterns/`` + ``cfg_nodes/`` + ``taint_*`` + ``function_summaries/``
-family landed across ADR-0015 / ADR-0017, and ADR-0047 added the user-channel
-and community-overlay families. With eleven registered directories holding
+family landed across ADR-0015 / ADR-0017, ADR-0047 added the user-channel
+and community-overlay families, and ``agent_instructions/`` came with the
+sketch's holdback of agent instruction files. With twelve registered directories holding
 well over a hundred YAML files (``enumerate_catalogs`` gives the live count)
 there is no longer a single place to enumerate them. Without a
 registry, new categories drift in and out of documentation, generate-architecture
@@ -62,6 +63,8 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 import yaml
+
+from . import kept_work
 
 
 @dataclass(frozen=True)
@@ -269,6 +272,18 @@ YAML_CATALOGS: tuple[CatalogSpec, ...] = (
         no_channel_reason=None,
         channel_stage=CHANNEL_STAGE_ANALYSIS,
     ),
+    CatalogSpec(
+        directory="agent_instructions",
+        purpose="Files coding-agent tools load as instructions, keyed by the "
+        "tool that reads each; the sketch lists them and quotes none.",
+        loader="hypergumbo_core.agent_instructions",
+        adr=None,
+        user_channel=None,
+        no_channel_reason="Rows name the files published coding-agent tools "
+        "load, a fact about those tools rather than about the user's code or "
+        "libraries, and a row only ever holds text back: a missing row is a "
+        "fix to ship to every user, not a local preference.",
+    ),
 )
 
 
@@ -387,16 +402,18 @@ def parse_yaml_once(parser: str, content: str, parse: Callable[[], Any]) -> Any:
       going first, so a process that loads many distinct files stays bounded.
     """
     key = (parser, content)
+    kept_work.used(parse_yaml_once, key)
     with _PARSED_YAML_LOCK:
         if key in _PARSED_YAML:
             _PARSED_YAML.move_to_end(key)
             return copy.deepcopy(_PARSED_YAML[key])
-    document = parse()
-    with _PARSED_YAML_LOCK:
-        _PARSED_YAML[key] = document
-        _PARSED_YAML.move_to_end(key)
-        while len(_PARSED_YAML) > _PARSED_YAML_MAX:
-            _PARSED_YAML.popitem(last=False)
+    with kept_work.filling(parse_yaml_once, key):
+        document = parse()
+        with _PARSED_YAML_LOCK:
+            _PARSED_YAML[key] = document
+            _PARSED_YAML.move_to_end(key)
+            while len(_PARSED_YAML) > _PARSED_YAML_MAX:
+                _PARSED_YAML.popitem(last=False)
     return copy.deepcopy(document)
 
 

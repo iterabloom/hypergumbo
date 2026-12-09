@@ -1,0 +1,21 @@
+- op: create  # 2d6a
+  at: '2026-12-06T12:26:20Z'  # 2d6a
+  by: agent  # 2d6a
+  actor: jgstern_agent  # 2d6a
+  clock: 1  # 2d6a
+  nonce: 2d6a  # 2d6a
+  data:  # 2d6a
+    kind: work_item  # 2d6a
+    title: "git_state differs from git status for a submodule, an end-of-line conversion, a mode-only change, assume-unchanged, a conflict and a staged file with no HEAD"  # 2d6a
+    status: todo_hard  # 2d6a
+    priority: 4  # 2d6a
+    parent:  # 2d6a
+    tags:  # 2d6a
+    - verify_claims  # 2d6a
+    - sec9_followup  # 2d6a
+    isbefore: []  # 2d6a
+    duplicate_of: []  # 2d6a
+    not_duplicate_of: []  # 2d6a
+    pr_ref:  # 2d6a
+    description: "REPRO: ~/hg_wt_scratch/sec9/review/gs/probe.py on the hardening branch. git_state says modified where git status says committed (a gitlink; a file under autocrlf) or clean (assume-unchanged), committed where git says modified (mode change only), modified where git says unmerged (conflict) or added (staged, no HEAD).\n\nMECHANISM: since the hardening the state is computed from `ls-files -s`, `ls-tree HEAD` and a blob hash of the file's bytes, because `git status` can run a clean filter the repository chooses; no conversion, stat or stage data is read.\n\nEXTENT: display only: git_state feeds the `[in-repo, ...]` text of verify-claims and no gate. The conversion and mode cases are stated in the changelog and the docstring; the others are not.\n\nCLOSE WHEN: each case either matches git or is listed in git_state's docstring as an accepted difference with its reason, and a test pins each."  # 2d6a
+    fields: {}  # 2d6a

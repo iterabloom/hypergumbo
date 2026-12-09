@@ -1,0 +1,22 @@
+- op: create  # 391d
+  at: '2026-12-08T02:07:13Z'  # 391d
+  by: agent  # 391d
+  actor: jgstern_agent  # 391d
+  clock: 1  # 391d
+  nonce: 391d  # 391d
+  data:  # 391d
+    kind: work_item  # 391d
+    title: "swift: a call on a concrete conforming type that declares no implementation of its own stays tied between the requirement and its default"  # 391d
+    status: todo_hard  # 391d
+    priority: 3  # 391d
+    parent:  # 391d
+    tags:  # 391d
+    - swift  # 391d
+    - shared_call_resolution  # 391d
+    - step11_followup  # 391d
+    isbefore: []  # 391d
+    duplicate_of: []  # 391d
+    not_duplicate_of: []  # 391d
+    pr_ref:  # 391d
+    description: "REPRO (2026-12-08, merged dev aed3456f4; the pinned control `test_control_a_concrete_receiver_keeps_the_tie` in packages/hypergumbo-core/tests/test_swift_protocol_defaults.py): `protocol P { func f() }`, `extension P { func f() {} }`, `struct S: P {}`, `func useS(s: S) { s.f() }`. The call is unresolved with candidates `P.f` (the requirement) and `P.f` (the default). Swift runs the default.\nMECHANISM: PR #2602 binds a call to the requirement only when the receiver's static type is a protocol. For a concrete receiver whose type declares no `f` of its own the answer is the default implementation, and no rule draws it: the shared pass still sees two same-signature candidates.\nEXTENT (inventory of 2026-12-07 on dev 8b20e37d1, ~/hg_wt_scratch/step11/INVENTORY.md): Alamofire 26 sites (all `DataResponseSerializer().serializeDownload(..)`, a conditional default), swift-composable-architecture 3, swift-nio 22; not re-counted after the merge. Not checked: a concrete receiver whose SUPERCLASS declares the method; a conditional default whose `where` clause the receiver does not meet.\nCLOSE WHEN: on the fixture the call binds the default (and the type's own `f` when it declares one, as today), the three counts are re-taken, and a seeded sample is read."  # 391d
+    fields: {}  # 391d

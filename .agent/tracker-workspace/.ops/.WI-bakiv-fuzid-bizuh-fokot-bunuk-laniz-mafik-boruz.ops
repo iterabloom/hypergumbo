@@ -1,0 +1,51 @@
+- op: create  # e756
+  at: '2026-11-29T07:49:16Z'  # e756
+  by: agent  # e756
+  actor: jgstern_agent  # e756
+  clock: 1  # e756
+  nonce: e756  # e756
+  data:  # e756
+    kind: work_item  # e756
+    title: "A resolved call edge's confidence follows what scoped its target (the resolution mark), not its evidence_type spelling"  # e756
+    status: todo_hard  # e756
+    priority: 3  # e756
+    parent:  # e756
+    tags:  # e756
+    - call_graph  # e756
+    - analysis_quality  # e756
+    - shared_call_resolution  # e756
+    isbefore: []  # e756
+    duplicate_of: []  # e756
+    not_duplicate_of: []  # e756
+    pr_ref:  # e756
+    description: "WHAT\nA resolved call edge's confidence is derived from its evidence_type's band (ADR-0039), not from what scoped the choice of\nits target (Edge.resolved_by). Two edges bound the same way can carry different confidences, and two bound differently\nthe same one. Decide a base per mark, and make the derivation read the mark.\n\nMEASURED 2026-11-29 on the 51 end maps of the shared-resolution work (fold_census.md in the lab notebook, o1_o4_11292026):\n- own_type binds: 7,270 at 0.95 (ast_method_this), 91 at 0.95 (ast_static_call), 6 at 0.90 (ast_call_this), 12,014 at 0.85\n  (ast_call), 7,209 at 0.85 (ast_call_direct), 19,720 at 0.90 (the inherited-call linker and Solidity).\n- receiver_type binds: 66,810 at 0.85 (ast_call_type_inferred), 10,581 at 0.80 (ast_call_inherited_field), 4,736 at 0.70\n  (ast_call_inherited_method), 580 at 0.85 (ast_call), 55 + 19 at 0.80 (ast_call_extension, ast_call_ufcs), 30 at 0.90\n  (ast_method_this_property).\n- name binds: 12,815 at 0.70, 3,053 at 0.85 and 3,162 at 0.85 (ast_call_direct): a name-only bind at the confidence of a\n  typed one.\n\nWHY IT IS ITS OWN ITEM\nThe owner ruled on 2026-11-29 (ADR-0064, open question 3, option \"X1\") that the fold of the receiver-flavoured\nevidence_type values moves no confidence. Eight of the fifteen values cannot be folded into ast_call under that rule,\nbecause ast_call's band tops at 0.85 or its unresolved base differs: ast_method_this, ast_static_call, ast_call_this,\nast_method_this_property (derived above 0.85), ast_call_extension, ast_call_ufcs (derived at 0.80), ast_method_inferred\n(unresolved, 0.70 against ast_call's 0.40), and Solidity's ast_call_inherited (an analyzer's explicit 0.90). They fold\nwhen this item gives the mark a base. WI-gilip stays open for them.\n\nWHAT IT NEEDS FROM THE OWNER\nThe base per mark. Reading recorded when the choice was put: own_type 0.95 and receiver_type 0.90 are the lowest that\ncost no edge anything; they raise about 12,600 edges that are ast_call today with those marks. Whether a name bind\nshould sit below 0.85 is the same decision. A base that moves an edge across a consumer threshold (CLI\nmin_edge_confidence 0.5, the magnet detector's 0.80) changes what consumers answer: measure dead-code-maybe and\nverify-claims on saved maps before and after (the method is in downstream_11292026/).\n\nWHERE (read 2026-11-29, verify on use)\nconfidence.py (derive_confidence, derive_resolved_confidence, _band, confidence_within_band), Edge.create,\nfinalize's re-derivation from the verdict, spec_validator's band check, confidence_sites.py (the literal_out_of_band\nrule), the evidence-type registry (base and unresolved base per value), scripts/generate-concept-axes.\n\nDONE WHEN\nEvery resolved call-family edge's confidence is a function of its mark (and its resolver score); the eight values above\nare folded; no source file under packages/*/src emits one."  # e756
+    fields: {}  # e756
+- op: discuss  # e141
+  at: '2026-11-29T12:03:52Z'  # e141
+  by: agent  # e141
+  actor: jgstern_agent  # e141
+  clock: 2  # e141
+  nonce: e141  # e141
+  message: "OWNER RULING 2026-11-29 (in the session; the choice as put, then the answer verbatim).\nPUT: \"1. The base per mark. I recommend own_type 0.95 and receiver_type 0.90, with every other mark staying at 0.85. [...] 2. Whether the mark's base replaces the constants the linkers state today [10,581 Java inherited-field calls, receiver_type, 0.80; 4,736 inherited-method calls, receiver_type, 0.70; 19,720 inherited calls incl. Solidity, own_type, 0.90]. I recommend keeping the stated constants [...] 3. Name-only binds. 6,215 edges bound by name alone sit at 0.85 [...] I recommend moving the 6,215 to 0.70. That takes them below the magnet check's default 0.80 threshold, so I would lower that threshold to 0.70 in the same change.\"\nANSWER: \"1. yes 2. keep the stated constants 3. as you suggest\"\n\nAlso put, unnumbered, and not answered by number: the 5,357 unresolved JS/TS edges labelled ast_method_inferred keep 0.70 as a stated value (ast_call's unresolved base is 0.40, under the CLI's 0.5 default cut-off). Built as recommended, because it moves no confidence; said to the owner in the report.\n\nSo: resolved call-family edge base by mark = own_type 0.95, receiver_type 0.90, name 0.70, every other mark 0.85; a confidence a linker or analyzer states stays as stated; the magnet check's default min_confidence goes to 0.70. Both consumers (dead-code-maybe, verify-claims) are measured before and after."  # e141
+- op: update  # 2c88
+  at: '2026-11-29T22:05:02Z'  # 2c88
+  by: agent  # 2c88
+  actor: jgstern_agent  # 2c88
+  clock: 3  # 2c88
+  nonce: 2c88  # 2c88
+  set:  # 2c88
+    status: done  # 2c88
+- op: discuss  # 5834
+  at: '2026-11-29T22:05:02Z'  # 5834
+  by: agent  # 5834
+  actor: jgstern_agent  # 5834
+  clock: 4  # 5834
+  nonce: '5834'  # 5834
+  message: "Built (owner rulings 2026-11-29: \"1. yes 2. keep the stated constants 3. as you suggest\"), PR #2464. On the two bare call pathways (ast_call, ast_call_direct) a resolved edge whose confidence is derived takes its base from its mark: own_type 0.95, receiver_type 0.90, name 0.70, every other mark 0.85 (confidence.MARK_BASE; ADR-0039 ruling 8). A stated confidence is kept, as ruled: so this item's DONE WHEN (\"every resolved call-family edge's confidence is a function of its mark\") holds for derived edges on those two pathways and NOT for the linkers' stated values (inherited-calls 0.90 / 0.85 / 0.80 / 0.70, name linker 0.70, Solidity 0.90) nor for other pathways (ast_new stays 0.95 whatever the mark). The eight values are folded and out of the registry; no source file under packages/*/src emits one (audit 0004's diagnostic greps are empty). Schema 0.24.0; confidence_model v2.3 (the spec's rule for a refinement that changes emitted values; said to the owner).\n\nTHE OWNER'S OPEN QUESTION, built as told: the inherited-calls linker's direct typed bind keeps its stated 0.85 (67,621 edges on 60 repositories); moving it to the receiver_type base 0.90 is one constant (_SITE_2_DIRECT_CONFIDENCE) if the owner chooses it.\n\nRE-RUN, 60 repositories mapped before and after (~/hypergumbo_lab_notebook/rulings_11292026/bakiv/compare.txt): 596,073 nodes and 1,910,330 edges on both sides, none added or removed. 13,714 edges changed label. Raised: 29,233 own_type binds 0.85 -> 0.95 (+630 graded), 5,482 receiver_type binds 0.85 -> 0.90 (+40 graded), 74 extension / UFCS binds 0.80 -> 0.90, 6 Kotlin this-calls 0.90 -> 0.95. Lowered: 6,549 name binds 0.85 -> 0.70 (+98 graded). None crosses 0.5. (This item's text said \"about 12,600\" would rise: that count was of the 51 end maps and of two rows only.)\nTHE MAGNET CHECK at its new default 0.70: 121 resolved edges became unresolved (87 of the Solidity ABI linker's at 0.75 on OpenZeppelin; 34 of the name linker's at 0.70). A blind Opus judge read 54 with 6 wrong-target controls: 42 wrong binds removed, 12 RIGHT binds lost, 6 of 6 controls called wrong (bakiv/judge/). 10 of the 12 come from the path rule paths.is_test_file (nest's e2e/ tests are production code to it, nest's packages/testing and shaka's fake_event.js are test code): noted on WI-gunaf-libon-sihun-sozim-rumig-bazol-kovif-pihun. The other 2 (vite, knex) reach a callback a test's configuration supplies.\nCONSUMERS on both maps of each repository (bakiv/downstream/): dead-code-maybe answers the same for 152,007 production functions; verify-claims has 1 flow more (a name match on a Command builder on diesel, not a real flow), none fewer, no verdict changed.\n24 mutations of the new code, 24 red. NOT CHECKED: a reader of the eight labels outside this repository; 67 of the 87 demoted Solidity edges.\n\nLIVE REPRO on dev 2145586e4 after the merge (/tmp/bakiv_repro: src/app.ts with `class Store { persist(){}; flush(){ this.persist(); } }` and `class Svc { private store: Store = new Store(); run(){ this.store.persist(); } }`; src/util.js with `class Cache { evict() {} }`, `function f(x) { x.evict(); }`, `fs.readFileSync(p)`), `python -m hypergumbo_core run .` exit 0, map schema_version 0.24.0, confidence_model hypergumbo-evidence-v2.3:\n- Store.flush -> Store.persist: ast_call, resolved_by own_type, 0.95, evidence_derived\n- Svc.run -> Store.persist: ast_call, resolved_by receiver_type, 0.90, evidence_derived\n- f -> Cache.evict: ast_call, resolved_by name, 0.70, emitter_constant (the name linker's stated value)\n- g -> readFileSync (unresolved): ast_call, 0.70, emitter_constant (was ast_method_inferred)\n`git grep` for the eight quoted labels under packages/*/src: no file."  # 5834
+- op: discuss  # 8b11
+  at: '2026-11-29T22:26:10Z'  # 8b11
+  by: agent  # 8b11
+  actor: jgstern_agent  # 8b11
+  clock: 5  # 8b11
+  nonce: 8b11  # 8b11
+  message: "2026-11-29, correction to the closure note's last line. The grep I recorded (git grep with the pathspec 'packages/*/src') matches no file at all, so it showed nothing. Re-run as grep -rlE over packages/*/src for the eight labels in double quotes: no file. Unquoted, one mention remains: linkers/inherited_calls.py:54, a docstring sentence that names ast_call_inherited among the labels the linker used to stamp; no code emits or reads it. The other closure evidence (the live repro, the 60-repository compare) does not depend on that grep."  # 8b11

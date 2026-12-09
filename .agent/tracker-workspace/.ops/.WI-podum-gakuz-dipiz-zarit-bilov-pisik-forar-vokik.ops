@@ -1,0 +1,20 @@
+- op: create  # 2912
+  at: '2026-12-05T04:29:53Z'  # 2912
+  by: agent  # 2912
+  actor: jgstern_agent  # 2912
+  clock: 1  # 2912
+  nonce: '2912'  # 2912
+  data:  # 2912
+    kind: work_item  # 2912
+    title: "inherited-calls-linker: receiver-type uses edges disappear when a second JVM producer is present, seen on jedis (11 edges)"  # 2912
+    status: todo_hard  # 2912
+    priority: 3  # 2912
+    parent:  # 2912
+    tags:  # 2912
+    - analysis_quality  # 2912
+    isbefore: []  # 2912
+    duplicate_of: []  # 2912
+    not_duplicate_of: []  # 2912
+    pr_ref:  # 2912
+    description: "REPRO (WI-sopab worker, 2026-12-05): survey jedis with and without --backend scip-java; 11 `uses` edges from inherited-calls-linker (to LagAwareStrategy.Config and Config.ConfigBuilder) are present without the backend and absent with it.\n\nMECHANISM: not investigated.\n\nEXTENT: jedis 11; okhttp not compared for this.\n\nCLOSE WHEN: the edges are present with the backend on, or their absence is shown intended (another producer's edge carries the same relationship)."  # 2912
+    fields: {}  # 2912

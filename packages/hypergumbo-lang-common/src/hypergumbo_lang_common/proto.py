@@ -17,7 +17,11 @@ How It Works
 1. Check if tree-sitter with Proto grammar is available
 2. If not available, return skipped result (not an error)
 3. Parse all .proto files and extract symbols
-4. Detect import statements and create import edges
+4. Detect import statements and create import edges: an import ends on the
+   imported file's node when the tree holds it, looked up along the
+   directories above the importing file (``search_path_candidates``: protoc's
+   ``-I`` roots are not known, but the importing file is under one of them),
+   else on the ``make_module_import_dst`` stand-in for the name as written
 5. Create contains edges from services to their RPC methods
 6. Populate doc comments onto extracted symbols by position lookup
 
@@ -53,7 +57,6 @@ keep the backstop's table formula.
 from __future__ import annotations
 
 import time
-import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Iterator, Optional
 
@@ -64,11 +67,15 @@ from hypergumbo_core.analyze.base import (
     find_child_by_type,
     iter_tree,
     make_file_id,
+    make_module_import_dst,
     make_symbol_id,
     node_text,
     populate_docstrings_from_tree,
+    FileAnalysis,
 )
+from hypergumbo_core.analyze.edge_target import in_tree_file_id, search_path_candidates
 from hypergumbo_core.discovery import find_files
+from hypergumbo_core.ir import new_execution_id
 from hypergumbo_core.ir import AnalysisRun, Edge, PASS_VERSION, Span, Symbol, make_pass_id
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.overload_arity import declared_arity_stable_id
@@ -229,9 +236,18 @@ def _extract_symbols_and_edges(
     source: bytes,
     file_path: str,
     run_id: str,
+    abs_path: Path,
 ) -> tuple[list[Symbol], list[Edge]]:
-    """Extract all symbols and edges from a parsed Proto file."""
-    symbols: list[Symbol] = []
+    """Extract all symbols and edges from a parsed Proto file.
+
+    ``file_path`` is the repository-relative path, ``abs_path`` the file on
+    disk (the import lookup derives the repository root from the two).
+    """
+    # Every symbol goes through ``add_symbol``: two same-name declarations on
+    # one line are two symbols with one location id, and the later takes its
+    # ``@<column>`` (ADR-0036 Ruling 1) before an edge below copies its id.
+    declared = FileAnalysis()
+    symbols = declared.symbols
     edges: list[Edge] = []
 
     root = tree.root_node
@@ -250,7 +266,7 @@ def _extract_symbols_and_edges(
                     file_path, run_id, package_name, node, source,
                     service_name, "interface", framework_role="service",
                 )
-                symbols.append(service_sym)
+                declared.add_symbol(service_sym)
                 service_symbols[service_name] = service_sym
 
         elif node.type == "rpc":
@@ -271,7 +287,7 @@ def _extract_symbols_and_edges(
                     signature=rpc_sig,
                     framework_role="rpc",
                 )
-                symbols.append(rpc_sym)
+                declared.add_symbol(rpc_sym)
 
                 # Create contains edge from service to rpc.
                 # _make_proto_symbol always builds a real Span.
@@ -296,7 +312,7 @@ def _extract_symbols_and_edges(
                     file_path, run_id, package_name, node, source,
                     message_name, "message", prefix=_scope_chain(node, source),
                 )
-                symbols.append(message_sym)
+                declared.add_symbol(message_sym)
 
         elif node.type == "enum":
             # Extract enum name
@@ -307,20 +323,26 @@ def _extract_symbols_and_edges(
                     file_path, run_id, package_name, node, source,
                     enum_name, "enum", prefix=_scope_chain(node, source),
                 )
-                symbols.append(enum_sym)
+                declared.add_symbol(enum_sym)
 
         elif node.type == "import":
             # Extract import path
             import_string = find_child_by_type(node, "string")
             if import_string:
                 import_path = node_text(import_string, source).strip().strip('"')
-                # Create import edge from this file to the imported file
+                # protoc reads the name along its -I roots, each a directory
+                # above this file: the imported file's node when the tree
+                # holds it, else the stand-in for the name as written.
+                found = in_tree_file_id(
+                    abs_path, file_path, search_path_candidates(file_path, import_path),
+                )
                 edges.append(Edge.create(
                     src=make_file_id("proto", file_path),
-                    dst=f"proto:{import_path}:1-1:file:file",
+                    dst=found or make_module_import_dst("proto", import_path),
                     edge_type="imports",
                     evidence_type="ast_import",
                     line=node.start_point[0] + 1,
+                    is_resolved=found is not None,
                     origin=PASS_ID,
                     origin_run_id=run_id,
                 ))
@@ -356,7 +378,7 @@ class ProtoAnalyzer(TreeSitterAnalyzer):
             )
 
         parser = self._create_parser()
-        run_id = f"uuid:{uuid.uuid4()}"
+        run_id = new_execution_id()
         start_time = time.time()
         files_analyzed = 0
 
@@ -369,7 +391,9 @@ class ProtoAnalyzer(TreeSitterAnalyzer):
                 tree = parser.parse(source)
 
                 rel_path = str(file_path.relative_to(repo_root))
-                symbols, edges = _extract_symbols_and_edges(tree, source, rel_path, run_id)
+                symbols, edges = _extract_symbols_and_edges(
+                    tree, source, rel_path, run_id, file_path,
+                )
 
                 all_symbols.extend(symbols)
                 all_edges.extend(edges)

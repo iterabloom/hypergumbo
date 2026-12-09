@@ -1,0 +1,22 @@
+- op: create  # 96cc
+  at: '2026-12-07T15:51:08Z'  # 96cc
+  by: agent  # 96cc
+  actor: jgstern_agent  # 96cc
+  clock: 1  # 96cc
+  nonce: 96cc  # 96cc
+  data:  # 96cc
+    kind: work_item  # 96cc
+    title: "swift: .init on a written type that is an alias, Self or an associated type makes an unresolved instantiates to a stand-in of that name"  # 96cc
+    status: todo_hard  # 96cc
+    priority: 4  # 96cc
+    parent:  # 96cc
+    tags:  # 96cc
+    - swift  # 96cc
+    - analysis_quality  # 96cc
+    - step8_followup  # 96cc
+    isbefore: []  # 96cc
+    duplicate_of: []  # 96cc
+    not_duplicate_of: []  # 96cc
+    pr_ref:  # 96cc
+    description: "REPRO (review fixtures fx/c4d, fx/c4b): `let a: Alias = .init(..)`, `let s: Self = .init()`, an associated-type alias, `Self.Element.init()`: each produces an unresolved instantiates record at 0.95 to a stand-in named `Alias`, `Self`, `Item`, `Self.Element`.\nMECHANISM: the syntactic construction shapes (swift.py, _construct_spelled / _init_owner) take the written name as a type name. A generic parameter in scope is refused since PR #2598; an alias, `Self` outside a concrete type, and an associated type are not.\nEXTENT: the review's fixtures only; not counted on the three trees. The records are unresolved (no wrong resolved edge), but they add external stand-in nodes named after things that are not library types, which the module-slot readers see (compare WI-jofin).\nCLOSE WHEN: none of the four shapes makes a stand-in (the alias is followed to what it names where the repository declares it, else no record), with a control that a real library type written the same way still makes its record.\nEvidence: worker reports and maps under ~/hg_wt_scratch/step8/swift/ (p2/, r3/), the independent review ~/hg_wt_scratch/step8/swift_review2/REVIEW.md (fixtures fx/), the re-check ~/hg_wt_scratch/step8/swift_check3/CHECK.md. Found while building PR #2598 (Swift constructions, SCHEMA 0.28.0); not fixed there."  # 96cc
+    fields: {}  # 96cc

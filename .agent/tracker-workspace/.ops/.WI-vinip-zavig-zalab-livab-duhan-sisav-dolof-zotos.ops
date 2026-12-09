@@ -1,0 +1,37 @@
+- op: create  # d8c2
+  at: '2026-12-05T04:41:56Z'  # d8c2
+  by: agent  # d8c2
+  actor: jgstern_agent  # d8c2
+  clock: 1  # d8c2
+  nonce: d8c2  # d8c2
+  data:  # d8c2
+    kind: work_item  # d8c2
+    title: "hypergumbo jank: extract per-commit, per-file numstat records with new-code/churn/move/delete split and running size per path"  # d8c2
+    status: todo_hard  # d8c2
+    priority: 2  # d8c2
+    parent:  # d8c2
+    tags:  # d8c2
+    - jank  # d8c2
+    - developer_experience  # d8c2
+    isbefore: []  # d8c2
+    duplicate_of: []  # d8c2
+    not_duplicate_of: []  # d8c2
+    pr_ref:  # d8c2
+    description: "Build the history extraction layer for `hypergumbo jank` in hypergumbo-core, using only the standard library and git. Plan: ~/hypergumbo_lab_notebook/notebookjournal_12042026_2310.md §5.1.\n\n- One pass of `git log --first-parent -M --numstat -z` (measured 2026-12-04: 8.7 s for 9,153 first-parent commits of this repo). Cache records per commit SHA under hypergumbo's cache directory so cache-status and cache-clear cover it; a commit never changes, so the cache only grows.\n- Per (commit, file) record: commit, timestamp, path, old path, added, deleted, status, binary flag. No author fields.\n- Split every commit file by file: new-code lines (file created by the commit), churn (lines added and deleted in a file that already existed), pure moves (100%-similarity rename = 0 churn), whole-file deletions (counted on their own).\n- Running size per path: cumulative added - deleted, carried across renames (both 'old => new' and 'pre/{a => b}/post' spellings), binary rows skipped.\n\nTests: synthetic git repos in temp dirs (add, modify, rename at 100% and with edits, delete, merge, binary). Property tests: reconstructed size at HEAD equals the line count of every tracked text file; new code + churn + deletions = numstat total for every commit; a 100%-similarity rename contributes 0 churn; a re-run from the cache gives identical records. 100% coverage.\n\nCLOSE WHEN: the property tests pass on the fixtures AND the size invariant holds for every tracked text file of this repo at HEAD (the 2026-12-04 check covered only .py under packages/)."  # d8c2
+    fields: {}  # d8c2
+- op: update  # 21fe
+  at: '2026-12-05T04:45:33Z'  # 21fe
+  by: agent  # 21fe
+  actor: jgstern_agent  # 21fe
+  clock: 2  # 21fe
+  nonce: 21fe  # 21fe
+  set: {}  # 21fe
+  add:  # 21fe
+    isbefore: [WI-nabid-rimob-kotul-golum-vuluv-tofal-hotab-zasif, WI-tobub-tojag-supoh-sapud-junin-pozon-vagor-tujid, WI-miput-halan-mobuk-bonah-pihip-nozah-diluz-fumib]  # 21fe
+- op: discuss  # f165
+  at: '2026-12-05T11:58:19Z'  # f165
+  by: agent  # f165
+  actor: jgstern_agent  # f165
+  clock: 3  # f165
+  nonce: f165  # f165
+  message: "PROGRESS, NOT CLOSED. Merged in PR #2571 (jank/history.py, jank/space.py): one `git log --first-parent -M --raw --numstat -z` pass; every file record split into new code, churn and whole-file deletion; sizes rebuilt by replay.\nSecond half of the close condition, re-run on dev after the merge: sizes at HEAD equal the line count of every tracked text file. 7,365 tracked, 5 binary, 7,360 text files checked, 0 without a size, 0 mismatches.\nNOT DONE: the per-commit cache (ADR-0065 section 10) and so the property \"a re-run from the cache gives identical records\". The git read takes about 10 s here without it.\nLEFT TO CLOSE: the cache, covered by cache-status and cache-clear, with that property test."  # f165

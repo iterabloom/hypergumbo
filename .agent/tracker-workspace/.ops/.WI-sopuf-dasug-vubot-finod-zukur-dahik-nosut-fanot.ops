@@ -1,0 +1,27 @@
+- op: create  # 6e3d
+  at: '2026-12-05T11:58:28Z'  # 6e3d
+  by: agent  # 6e3d
+  actor: jgstern_agent  # 6e3d
+  clock: 1  # 6e3d
+  nonce: 6e3d  # 6e3d
+  data:  # 6e3d
+    kind: work_item  # 6e3d
+    title: "jank.json lacks the per-commit records ADR-0065 section 6 specifies, and names a package's first_seen first_period, seen on this repository"  # 6e3d
+    status: todo_hard  # 6e3d
+    priority: 2  # 6e3d
+    parent:  # 6e3d
+    tags:  # 6e3d
+    - jank  # 6e3d
+    isbefore: []  # 6e3d
+    duplicate_of: []  # 6e3d
+    not_duplicate_of: []  # 6e3d
+    pr_ref:  # 6e3d
+    description: "REPRO: on dev after PR #2571, `hypergumbo jank . --format json --out jank.json`; list the top-level keys and one row of `packages`.\nOBSERVED: keys are schema_version, view, history, period, exclude_patterns, joins, size_floor, periods, packages, cells, files, mechanical, excluded. There is no `commits` key. A package row has key, names, lineage, first_period.\nEXPECTED (docs/adr/0065-jank-churn-over-history.md section 6, accepted): a top-level `commits` list (per commit: sha, time, mechanical, and its files with path, old_path, status, added, deleted, binary, new_code, churn, deleted_file, excluded), and `first_seen` on a package row. The ADR also says everything a terminal UI shows is in jank.json; the drill-down to files and commits needs the per-commit records.\nMECHANISM: jank/report.py::build returns the aggregates and a `mechanical` list of flagged commits only; the per-commit records it read are not written. The package field was named first_period in the code.\nEXTENT: checked: the top-level keys and the package row against section 6. Also present but not in section 6: exclude_patterns, size_floor, mechanical, excluded. NOT CHECKED: every field of cells, files, periods and history against section 6 and against the spec section; whether the spec section documents the shipped shape or the ADR's.\nCLOSE WHEN: jank.json and ADR-0065 section 6 name the same top-level keys and package fields (the code changed, or the ADR amended with the owner's agreement, since the owner accepted it), the spec section agrees with both, and a test pins the key set."  # 6e3d
+    fields: {}  # 6e3d
+- op: discuss  # dda1
+  at: '2026-12-08T07:34:35Z'  # dda1
+  by: agent  # dda1
+  actor: jgstern_agent  # dda1
+  clock: 2  # dda1
+  nonce: dda1  # dda1
+  message: "2026-12-08 docstring audit (dev 8632743a1), blind b2/v14: binary files leave no trace in jank.json. jank/report.py ~170-171 `if change.binary: continue` runs before the excluded tally; a repo whose two commits change x.py and blob.bin gives excluded == {} and no 'bin' anywhere in the JSON. The jank/report.py module docstring (L25-29, 'reported instead: binary files') and ADR-0065 section 4 ('Binary rows are recorded with binary: true') both say they are reported; the per-commit records of section 6 would carry them. If this item closes by amending the ADR instead of the code, binaries must still be reported somewhere (e.g. a binary count beside excluded) or that docstring sentence becomes false."  # dda1

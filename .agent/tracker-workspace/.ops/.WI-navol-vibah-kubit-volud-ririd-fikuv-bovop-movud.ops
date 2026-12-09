@@ -1,0 +1,30 @@
+- op: create  # d1c0
+  at: '2026-11-30T14:37:10Z'  # d1c0
+  by: agent  # d1c0
+  actor: jgstern_agent  # d1c0
+  clock: 1  # d1c0
+  nonce: d1c0  # d1c0
+  data:  # d1c0
+    kind: work_item  # d1c0
+    title: "Elixir `defguard` / `defguardp` get no symbol; `super/1` is not bound to the overridden function"  # d1c0
+    status: todo_soft  # d1c0
+    priority: 3  # d1c0
+    parent:  # d1c0
+    tags:  # d1c0
+    - elixir  # d1c0
+    - call_graph  # d1c0
+    - analysis_quality  # d1c0
+    - v21_residual  # d1c0
+    isbefore: []  # d1c0
+    duplicate_of: []  # d1c0
+    not_duplicate_of: []  # d1c0
+    pr_ref:  # d1c0
+    description: "Kernel's `defguard/1` and `defguardp/1` define guards that code calls like functions, and SpecialForms `super/1` calls the overridden function of a `defoverridable` definition. The Elixir analyzer emits no symbol for a defguard / defguardp definition, so a call to the guard stays an unresolved stub, and a `super(...)` call is not bound to the function it overrides. PR #2473 (the v21 pull request) (commit 4e807b799) states in `_ELIXIR_LANGUAGE_FORMS`' comment that super, defdelegate, defguard and defguardp do not fit the list's claim (\"call no function\") and kept emission unchanged on purpose. Repro on the v21 branch tip 576d876dd: lib/g.ex = `defmodule G do` / `defguard is_pos(x) when x > 0` / `def f(x) when is_pos(x), do: x` / `def g(x), do: is_pos(x)` / `end`, `analyze_elixir` called directly; observed symbols G, G.f, G.g only and calls from G, G.f and G.g to `elixir:external:0-0:is_pos:unresolved`; expected a symbol G.is_pos and calls bound to it. Adding symbols adds nodes, moves no existing id: no bump. defdelegate is WI-kokad. Not checked: counts on any tree."  # d1c0
+    fields: {}  # d1c0
+- op: discuss  # d0ca
+  at: '2026-12-01T04:44:15Z'  # d0ca
+  by: agent  # d0ca
+  actor: jgstern_agent  # d0ca
+  clock: 2  # d0ca
+  nonce: d0ca  # d0ca
+  message: "Still reproduces on dev 9f176cd29 (archaeology round 3, reviewer group G10): `defguard is_even(x) when ...` and `defguardp is_odd(x) when ...` get no symbol, and each head is emitted as a call from the module to an unresolved stub of its own name (lines 3 and 4 of the fixture in ~/hypergumbo_lab_notebook/archaeology_round3_12012026/repros/java_and_elixir.py). Priority left as it is."  # d0ca

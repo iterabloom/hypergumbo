@@ -822,3 +822,54 @@ class TestZigEnclosingByPosition:
             for e in result.edges if e.edge_type == "calls"
         }
         assert pairs == {("A.go", "helperA"), ("B.go", "helperB")}
+
+
+class TestZigResolvedBy:
+    """``meta["resolved_by"]`` on a bound call (audit 0030)."""
+
+    def test_own_struct_method_and_name(self, tmp_path: Path) -> None:
+        (tmp_path / "util.zig").write_text("pub fn helper() void {}\n")
+        (tmp_path / "main.zig").write_text("""const util = @import("util.zig");
+
+const S = struct {
+    fn run(self: S) void {
+        go();
+    }
+    fn go(self: S) void {}
+};
+
+pub fn main() void {
+    util.helper();
+}
+""")
+        result = analyze_zig(tmp_path)
+        marks = {
+            e.dst.split(":")[-2]: e.resolved_by
+            for e in result.edges if e.edge_type == "calls" and e.is_resolved
+        }
+        # A bare call to a method of the enclosing struct.
+        assert marks["S.go"] == "own_type"
+        # The registry's exact key: found by its name.
+        assert marks["helper"] == "name"
+
+
+class TestZigExplicitReceiverIsNotOwnType:
+    """``a.b()`` names a receiver, so only a bare call can be the container's own (audit 0030)."""
+
+    def test_field_call_keeps_the_lookups_value(self, tmp_path: Path) -> None:
+        from hypergumbo_lang_extended1.zig import analyze_zig
+
+        (tmp_path / "store.zig").write_text(
+            "const Store = struct {\n"
+            "    pub fn persist(self: *Store) void { _ = self; }\n"
+            "    pub fn viaBare(self: *Store) void { _ = self; persist(self); }\n"
+            "    pub fn viaOther(self: *Store, other: *Store) void { _ = self; other.persist(); }\n"
+            "};\n"
+        )
+        calls = {
+            e.src.split(":")[-2]: e.resolved_by
+            for e in analyze_zig(tmp_path).edges
+            if e.edge_type == "calls" and e.dst.split(":")[-2].endswith("persist")
+        }
+        assert calls, "the fixture must produce the two call edges"
+        assert calls == {"Store.viaBare": "own_type", "Store.viaOther": "name"}

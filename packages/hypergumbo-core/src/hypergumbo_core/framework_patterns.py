@@ -14,7 +14,7 @@ How It Works
 
 Also provides:
 
-- Eleven language-convention pattern files (``_CONVENTION_PATTERN_IDS``:
+- Twelve language-convention pattern files (``_CONVENTION_PATTERN_IDS``:
   main-functions, test-frameworks, library-exports, naming-conventions, ...)
   that ``enrich_symbols`` applies on every repo regardless of framework
   detection.
@@ -32,6 +32,12 @@ Also provides:
   concept path (``_combine_route_paths``), and JAX-RS subresource-locator paths
   are chained through the locator methods that return a resource class
   (``_apply_subresource_locator_paths``).
+- ``usage_row_names_call``: whether any ``usage:`` row, shipped or the
+  user's, its framework detected or not, names a call in a language. An
+  analyzer records a call-site UsageContext for a call handing over a local
+  callable only when some row could match it, so the rows are the only list
+  of call names worth recording and a new row needs no analyzer change
+  (INV-rolul).
 - Pipeline passes run outside ``enrich_symbols``:
   ``resolve_deferred_symbol_refs`` (resolves UsageContext handler references
   against the full symbol table once every analyzer has run),
@@ -49,9 +55,13 @@ Pattern Types
   method's parent class bases (parent_base_class + method_name)
 - Annotation patterns: Match Java annotations (e.g., @RequestMapping)
 - Parameter type patterns: Match function parameter types (e.g., Depends)
+- Adopts patterns: Match the modules a type adopts without inheriting from
+  them (``adopts``, against ``meta["adopted_modules"]`` /
+  ``meta["included_modules"]``: Elixir ``use``, Ruby ``include`` /
+  ``extend``), e.g. ``use Phoenix.LiveView``, ``include Sidekiq::Worker``
 - Further fields: symbol_name, symbol_kind, language, framework_role,
-  meta_match, modifiers/modifiers_exclude and symbol_path (plus an
-  is_test_file policy flag)
+  meta_match, modifiers/modifiers_exclude, symbol_path and qualified_name
+  (plus an is_test_file policy flag)
 
 **Usage-based (v1.1.x):** Match against UsageContext records for call-based
 frameworks where routing is done via function calls rather than decorators.
@@ -98,6 +108,7 @@ Usage
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 from dataclasses import dataclass, field
@@ -110,8 +121,17 @@ if TYPE_CHECKING:
     from .ir import Symbol
 
 # Import UsageContext at runtime since it's used by matches_usage and extract_usage_value
+from . import kept_work
 from .axis_meta_keys import filter_meta_key, write_meta_key
 from .ir import UsageContext
+from .member_names import member_short_name
+from .reference_candidates import (
+    CandidatePool,
+    NameTiers,
+    candidate_languages,
+    two_tier_name_table,
+)
+from .type_visibility import without_type_arguments
 from .yaml_catalogs import CatalogueError, read_catalogue_yaml, reject_unknown_keys
 
 # Note for YAML authors: if your framework's canonical usage is manifest-declared
@@ -171,6 +191,22 @@ class UsagePatternSpec:
         return True
 
 
+#: The meta keys ``adopts:`` reads, in order.
+_ADOPTED_META_KEYS = ("adopted_modules", "included_modules")
+
+
+def _adopted_names(symbol: "Symbol") -> list[str]:
+    """The modules ``symbol`` adopts (:data:`_ADOPTED_META_KEYS`), as its
+    analyzer wrote them. A value that is not a list of names gives nothing."""
+    meta = symbol.meta or {}
+    values = [meta.get(key) for key in _ADOPTED_META_KEYS]
+    return [
+        name
+        for value in values if isinstance(value, list)
+        for name in value if isinstance(name, str)
+    ]
+
+
 @dataclass
 class Pattern:
     """A single pattern to match against symbol metadata or usage contexts.
@@ -183,13 +219,27 @@ class Pattern:
 
     Definition-based patterns (v1.1.x):
     - parent_base_class: Match methods whose parent class extends a specific base
-    - method_name: Match methods by name (the last part of qualified name)
+    - method_name: Match a member by its OWN name, without its owner
 
     Language convention patterns (v1.2.x):
-    - symbol_name: Match symbol name directly (for main() detection, etc.)
+    - symbol_name: Match the whole ``Symbol.name`` (for main() detection, etc.)
     - language: Filter by symbol's language (AND'd with other conditions)
-    When symbol_name + symbol_kind are both specified, they're AND'd together;
-    so are symbol_name + parameter_type (WI-jonin).
+    symbol_name + parameter_type are AND'd together (WI-jonin), and so are
+    method_name + parent_base_class.
+
+    Conditions on the symbol itself, which hold whichever field a row
+    matches by: symbol_kind, framework_role, meta_match (and the filters
+    language, symbol_path, qualified_name, modifiers).
+
+    ``symbol_name`` or ``method_name``? Analyzers name a member with its
+    owner (``MathTest.test_adds``, Ruby ``MathTest#test_adds``, Rust
+    ``Suite::run``; a Python function nested in another is
+    ``outer.inner``). ``symbol_name`` is searched in that whole name, so
+    ``^test_`` there means "the OUTERMOST name starts with test_": it
+    misses every method and hits every helper nested in a test function.
+    ``method_name`` is matched from the start of the member's own name
+    (``member_names.split_member_name``), and an unqualified name is its
+    own. A row about what a member is called wants ``method_name``.
 
     Usage-based patterns (v1.1.x):
     - usage: UsagePatternSpec to match against UsageContext records
@@ -205,14 +255,25 @@ class Pattern:
         concept: The concept type this pattern identifies (route, model, task, etc.)
         decorator: Regex pattern to match against decorator names
         base_class: Regex pattern to match against base class names
+        adopts: Regex pattern (``match``, on the full name) against the
+            modules the type adopts without inheriting from them:
+            ``meta["adopted_modules"]`` (Elixir: the modules a ``use`` runs
+            and the behaviours they declare) and ``meta["included_modules"]``
+            (Ruby ``include`` / ``extend``). ``use Phoenix.LiveView`` and
+            ``include Sidekiq::Worker`` are how those frameworks are told
+            which module is theirs; ``base_class`` cannot say it, because
+            nothing is inherited and the inheritance linkers read
+            ``base_classes``.
         parent_base_class: Regex pattern to match parent class's base classes (for methods)
-        method_name: Regex pattern to match method name (last part of qualified name)
-        symbol_name: Regex pattern to match symbol name directly
+        method_name: Regex pattern matched (``re.match``) against the member's own
+            name: ``Symbol.name`` after its last owner separator (``.``, ``#``, ``::``)
+        symbol_name: Regex pattern searched (``re.search``) in the whole ``Symbol.name``
         language: Regex pattern to filter by symbol's language
         annotation: Regex pattern to match against Java annotations
         parameter_type: Regex pattern to match against parameter types, read
             from ``Symbol.meta["parameters"]`` (ADR-0058: never the signature)
-        symbol_kind: Regex pattern to match against symbol kind field
+        symbol_kind: Regex pattern to match against symbol kind field. Declared
+            beside any other field it is a condition, not an alternative
         framework_role: Regex pattern to match against ``Symbol.meta["framework_role"]``
             (ADR-0027 Phase 3 fold residue — see audit-findings 0013). Use this
             field for framework-participation patterns (route, event_publisher,
@@ -229,6 +290,13 @@ class Pattern:
         modifiers: Regex pattern requiring at least one modifier to match (positive filter)
         modifiers_exclude: Regex pattern to reject symbols with matching modifiers
         symbol_path: Regex pattern to match against symbol's file path (search, not match)
+        qualified_name: Regex pattern to match against ``Symbol.qualified_name``
+            (search, not match). A filter, like ``language`` and ``symbol_path``:
+            it must hold for the row to match by any of its other fields, and
+            a symbol with no qualified name never passes it. It is how a row
+            asks for what the language scopes a name by where the analyzer
+            records that in the qualified name: Go's package (``main.main``),
+            Haskell's module (``Main.main``).
         extract_path: JSONPath-like expression to extract route path from metadata
         extract_method: How to derive HTTP method (decorator_suffix, kwargs.methods, etc.)
         prefix_from_parent: Concept name to look up on parent class for path prefix
@@ -239,6 +307,7 @@ class Pattern:
     concept: str
     decorator: str | None = None
     base_class: str | None = None
+    adopts: str | None = None
     parent_base_class: str | None = None
     method_name: str | None = None
     symbol_name: str | None = None
@@ -254,6 +323,7 @@ class Pattern:
     modifiers: str | None = None
     modifiers_exclude: str | None = None
     symbol_path: str | None = None
+    qualified_name: str | None = None
     # WI-bosab: when set to False, the concept this pattern produces is stripped
     # from symbols the supply-chain classifier marks as test code (see
     # ``strip_test_file_only_concepts``). A plain tri-state bool (not a regex),
@@ -282,7 +352,7 @@ class Pattern:
         # against one decorator).
         #
         # Non-symbol-meta fields (method_name, symbol_name, language,
-        # modifiers, symbol_path, symbol_kind) compare against structural
+        # modifiers, symbol_path, qualified_name, symbol_kind) compare against structural
         # symbol attributes — not import-scoped spellings — so they stay
         # on raw re.compile.
         self._decorator_re = (
@@ -291,6 +361,10 @@ class Pattern:
         self._base_class_re = (
             NameMatcher(self.base_class) if self.base_class else None
         )
+        # ``adopts`` is a raw regex on the module's full name: a terminal
+        # segment fallback would let ``^Worker$`` match ``Oban.Worker``, and
+        # the analyzers write the adopted names in full.
+        self._adopts_re = re.compile(self.adopts) if self.adopts else None
         self._parent_base_class_re = (
             NameMatcher(self.parent_base_class) if self.parent_base_class else None
         )
@@ -321,6 +395,9 @@ class Pattern:
         )
         self._symbol_path_re = (
             re.compile(self.symbol_path) if self.symbol_path else None
+        )
+        self._qualified_name_re = (
+            re.compile(self.qualified_name) if self.qualified_name else None
         )
         # WI-limas: compile per-key meta_match regexes. Values that don't
         # appear on Symbol.meta (or whose values fail to match) yield no
@@ -375,8 +452,32 @@ class Pattern:
             matched["matched_framework_role"] = framework_role
         return matched
 
+    def _also_required(self, symbol: Symbol) -> dict[str, Any] | None:
+        """The row's conditions on the symbol itself, whatever it matches by.
+
+        ``symbol_kind``, ``framework_role`` and ``meta_match`` say what the
+        symbol IS, so they bind every match type: a row with ``method_name``
+        and ``symbol_kind: ^method$`` does not match a function, and a row
+        with ``base_class`` and ``symbol_kind: ^class$`` does not match an
+        interface. (Two match types checked them and the others ignored
+        them: a Lit ``render`` row declared for methods matched every
+        function named ``render``.) Returns the ``matched_*`` keys to record
+        on a result, empty when the row declares none of the three, or None
+        when one of them does not hold.
+        """
+        kind_role = self._kind_and_role(symbol)
+        if kind_role is None:
+            return None
+        meta_ok, matched_meta = self._meta_match_ok(symbol)
+        if not meta_ok:
+            return None
+        matched: dict[str, Any] = dict(kind_role)
+        if self._meta_match_re:
+            matched["matched_meta"] = matched_meta
+        return matched
+
     def _check_filters(self, symbol: Symbol) -> bool:
-        """Check language, path, and modifier filters.
+        """Check language, path, qualified-name and modifier filters.
 
         Returns True if the symbol passes all filters, False to reject.
         """
@@ -385,6 +486,12 @@ class Pattern:
                 return False
         if self._symbol_path_re:
             if not symbol.path or not self._symbol_path_re.search(symbol.path):
+                return False
+        if self._qualified_name_re:
+            # ADR-0032: read typed Symbol.qualified_name field
+            if not symbol.qualified_name or not self._qualified_name_re.search(
+                symbol.qualified_name
+            ):
                 return False
         if self._modifiers_re:
             if not symbol.modifiers:
@@ -426,6 +533,13 @@ class Pattern:
         """
         if not self._check_filters(symbol):
             return []
+        # symbol_kind, framework_role and meta_match are conditions on the
+        # symbol itself: they hold, or the row matches by none of its other
+        # fields (:meth:`_also_required`). What they matched is recorded on
+        # every result.
+        also_matched = self._also_required(symbol)
+        if also_matched is None:
+            return []
 
         # Get symbol metadata for matching
         decorators = symbol.meta.get("decorators", []) if symbol.meta else []
@@ -443,6 +557,7 @@ class Pattern:
                 if match:
                     result: dict[str, Any] = {"concept": self.concept}
                     result["matched_decorator"] = dec_name
+                    result.update(also_matched)
                     if self.extract_path and isinstance(dec, dict):
                         path = self._extract_value(dec, self.extract_path)
                         result["path"] = path if path else ""
@@ -458,7 +573,20 @@ class Pattern:
         if self._base_class_re:
             for base in base_classes:
                 if self._base_class_re.matches(base):
-                    return [{"concept": self.concept, "matched_base_class": base}]
+                    return [{
+                        "concept": self.concept, "matched_base_class": base,
+                        **also_matched,
+                    }]
+
+        # Try adopted-module match: what the type takes its behaviour from
+        # without inheriting (Elixir ``use``, Ruby ``include`` / ``extend``).
+        if self._adopts_re:
+            for adopted in _adopted_names(symbol):
+                if self._adopts_re.match(adopted):
+                    return [{
+                        "concept": self.concept, "matched_adopts": adopted,
+                        **also_matched,
+                    }]
 
         # Try annotation match (Java) — collect ALL matching annotations
         if self._annotation_re:
@@ -466,7 +594,10 @@ class Pattern:
                 ann_name = ann.get("name", "") if isinstance(ann, dict) else str(ann)
                 match = self._annotation_re.match(ann_name)
                 if match:
-                    result = {"concept": self.concept, "matched_annotation": ann_name}
+                    result = {
+                        "concept": self.concept, "matched_annotation": ann_name,
+                        **also_matched,
+                    }
                     if self.extract_path and isinstance(ann, dict):
                         path = self._extract_value(ann, self.extract_path)
                         result["path"] = path if path else ""
@@ -479,8 +610,8 @@ class Pattern:
                 return results
 
         # Single-result match types below: parameter_type, symbol_name,
-        # symbol_kind, parent_base_class, method_name. These produce at most
-        # one match per symbol, so wrap in a list.
+        # kind / role / meta alone, parent_base_class, method_name. These
+        # produce at most one match per symbol, so wrap in a list.
         result = {"concept": self.concept}
 
         # Try parameter type match. Declared beside symbol_name it is an AND
@@ -496,67 +627,37 @@ class Pattern:
             if self._symbol_name_re:
                 if matched_type is None or not self._symbol_name_re.search(symbol.name):
                     return []
-                kind_role = self._kind_and_role(symbol)
-                if kind_role is None:
-                    return []
                 result["matched_symbol_name"] = symbol.name
-                result.update(kind_role)
             if matched_type is not None:
+                result.update(also_matched)
                 result["matched_parameter_type"] = matched_type
                 return [result]
 
-        # Try symbol_name + symbol_kind combined match (for language conventions like main())
-        # When both are specified, both must match (AND semantics)
-        # When only symbol_name is specified, only it must match
+        # Try symbol_name (for language conventions like main()).
         # Note: We use search() instead of match() to support end-of-string patterns
         # like "\.mount$" for Elixir qualified names (e.g., "MyApp.Pages.Index.mount")
-        if self._symbol_name_re:
-            # Check symbol_name (required)
-            if not self._symbol_name_re.search(symbol.name):
-                # symbol_name specified but doesn't match - don't match this pattern
-                pass  # Fall through to other pattern types
-            else:
-                # symbol_name matches
-                result["matched_symbol_name"] = symbol.name
+        if self._symbol_name_re and self._symbol_name_re.search(symbol.name):
+            result["matched_symbol_name"] = symbol.name
+            result.update(also_matched)
+            return [result]
 
-                # Check symbol_kind / framework_role if specified (AND
-                # condition, :meth:`_kind_and_role`). When they do not match,
-                # fall through so other pattern types can still try.
-                kind_role = self._kind_and_role(symbol)
-                if kind_role is not None:
-                    result.update(kind_role)
-                    return [result]
-
-        # Try symbol_kind / framework_role / meta_match match (alone,
-        # without any other specific match field). If decorator / base_class
-        # / annotation / param_type were specified but didn't match above,
-        # we must NOT fall through to symbol_kind-only matching — those
-        # fields are AND conditions, not independent alternatives.
-        # symbol_kind / framework_role / meta_match can be specified
-        # together (AND). meta_match alone is also a valid match shape:
-        # yaml rules of the form "all symbols with meta key X whose value
-        # matches /regex/" don't need a symbol_kind clause (WI-limas).
-        if (
-            (
-                self._symbol_kind_re
-                or self._framework_role_re
-                or self._meta_match_re
-            )
-            and not self._symbol_name_re
-            and not self._parent_base_class_re
-            and not self._method_name_re
-            and not self._decorator_re
-            and not self._base_class_re
-            and not self._annotation_re
-            and not self._param_type_re
+        # A row that declares none of the fields above and below matches by
+        # its kind / role / meta conditions alone, which held (WI-limas:
+        # "every symbol whose meta key X matches /regex/" needs no kind).
+        # A row that declares one of them and did not match by it does not
+        # fall back to this.
+        if also_matched and not (
+            self._symbol_name_re
+            or self._parent_base_class_re
+            or self._method_name_re
+            or self._decorator_re
+            or self._base_class_re
+            or self._adopts_re
+            or self._annotation_re
+            or self._param_type_re
         ):
-            kind_role = self._kind_and_role(symbol)
-            meta_ok, matched_meta = self._meta_match_ok(symbol)
-            if kind_role is not None and meta_ok:
-                result.update(kind_role)
-                if self._meta_match_re:
-                    result["matched_meta"] = matched_meta
-                return [result]
+            result.update(also_matched)
+            return [result]
 
         # Try parent_base_class + method_name combined match (for lifecycle hooks)
         # Both conditions must match when both are specified
@@ -582,9 +683,10 @@ class Pattern:
             method_match = False
             matched_method = None
             if self._method_name_re:
-                # Extract method name from qualified name (e.g., "MainActivity.onCreate" -> "onCreate")
-                name_parts = symbol.name.rsplit(".", 1)
-                method_name = name_parts[-1] if name_parts else symbol.name
+                # The member's OWN name, whatever joins it to its owner
+                # ("MainActivity.onCreate", "MathTest#test_adds",
+                # "Suite::run"); an unqualified name is its own.
+                method_name = member_short_name(symbol.name)
                 if self._method_name_re.match(method_name):
                     method_match = True
                     matched_method = method_name
@@ -598,6 +700,7 @@ class Pattern:
                     result["matched_parent_base_class"] = matched_parent_base
                 if matched_method:
                     result["matched_method_name"] = matched_method
+                result.update(also_matched)
                 return [result]
 
         return []
@@ -871,10 +974,10 @@ _FILE_KEYS: frozenset[str] = frozenset({
     "id", "language", "patterns", "provenance", "retrieved",
 })
 _PATTERN_KEYS: frozenset[str] = frozenset({
-    "concept", "decorator", "base_class", "parent_base_class", "method_name",
+    "concept", "decorator", "base_class", "adopts", "parent_base_class", "method_name",
     "symbol_name", "language", "annotation", "parameter_type", "symbol_kind",
     "framework_role", "meta_match", "modifiers", "modifiers_exclude",
-    "symbol_path", "is_test_file", "extract_path", "extract_method",
+    "symbol_path", "qualified_name", "is_test_file", "extract_path", "extract_method",
     "prefix_from_parent", "usage", "extract",
 })
 _USAGE_KEYS: frozenset[str] = frozenset({"kind", "name", "position"})
@@ -941,6 +1044,7 @@ class FrameworkPatternDef:
                 concept=p.get("concept", "unknown"),
                 decorator=p.get("decorator"),
                 base_class=p.get("base_class"),
+                adopts=p.get("adopts"),
                 parent_base_class=p.get("parent_base_class"),
                 method_name=p.get("method_name"),
                 symbol_name=p.get("symbol_name"),
@@ -953,6 +1057,7 @@ class FrameworkPatternDef:
                 modifiers=p.get("modifiers"),
                 modifiers_exclude=p.get("modifiers_exclude"),
                 symbol_path=p.get("symbol_path"),
+                qualified_name=p.get("qualified_name"),
                 is_test_file=p.get("is_test_file"),
                 extract_path=p.get("extract_path"),
                 extract_method=p.get("extract_method"),
@@ -1004,6 +1109,11 @@ _FRAMEWORK_ALIASES: dict[str, str] = {
     "salvo": "rust-web",
     # Jenkins Stapler URL dispatch -> stapler.yaml
     "jenkins": "stapler",
+    # Saturn is built on Giraffe; its rows (``application { }``,
+    # ``router { }``, ``controller { }``) are in giraffe.yaml. A Saturn app
+    # references the Saturn package only (Giraffe comes with it), so without
+    # this it loaded no rows at all.
+    "saturn": "giraffe",
     # Java JAX-RS implementations -> jax-rs.yaml
     "dropwizard": "jax-rs",
     "jersey": "jax-rs",
@@ -1018,6 +1128,12 @@ _FRAMEWORK_ALIASES: dict[str, str] = {
     "next": "nextjs",
     "vert.x": "vertx",
     "zio-http": "zio",
+    # Lapis runs on OpenResty and its rows (app class and instance, routes,
+    # filters) are in openresty.yaml; a Lapis project is detected as
+    # ``lapis`` (its rockspec / ``require "lapis"``), and openresty itself
+    # is demoted to a dev framework when no production import names it, so
+    # without this a Lapis app loaded no YAML at all.
+    "lapis": "openresty",
 }
 
 
@@ -1044,9 +1160,18 @@ def load_framework_patterns(framework_id: str) -> FrameworkPatternDef | None:
     """
     frameworks_dir = get_frameworks_dir()
     cache_key = (str(frameworks_dir), framework_id)
+    kept_work.used(load_framework_patterns, cache_key)
     if cache_key in _PATTERN_CACHE:
         return _PATTERN_CACHE[cache_key]
+    with kept_work.filling(load_framework_patterns, cache_key):
+        _PATTERN_CACHE[cache_key] = _read_framework_patterns(framework_id, frameworks_dir)
+    return _PATTERN_CACHE[cache_key]
 
+
+def _read_framework_patterns(
+    framework_id: str, frameworks_dir: Path,
+) -> FrameworkPatternDef | None:
+    """What :func:`load_framework_patterns` keeps for ``framework_id``."""
     # Resolve alias if present (e.g., "chi" -> "go-web")
     resolved_id = _FRAMEWORK_ALIASES.get(framework_id, framework_id)
 
@@ -1071,7 +1196,6 @@ def load_framework_patterns(framework_id: str) -> FrameworkPatternDef | None:
     )
     yaml_path = user_path or frameworks_dir / f"{resolved_id}.yaml"
     if not yaml_path.exists():
-        _PATTERN_CACHE[cache_key] = None
         return None
 
     # A broken file -- the user's or shipped -- is refused naming it
@@ -1085,7 +1209,6 @@ def load_framework_patterns(framework_id: str) -> FrameworkPatternDef | None:
             f"framework pattern file {yaml_path} could not be read "
             f"({type(exc).__name__}: {exc})."
         ) from exc
-    _PATTERN_CACHE[cache_key] = pattern_def
     return pattern_def
 
 
@@ -1112,21 +1235,119 @@ def match_patterns(
     return results
 
 
+#: ``language:`` values of a framework file that name no language.
+_NO_LANGUAGE: frozenset[str] = frozenset({"multi", "unknown"})
+
+
+def _usage_languages(pattern_def: FrameworkPatternDef) -> frozenset[str] | None:
+    """The languages a framework file's usage rows are about, or ``None`` for any.
+
+    The file's ``language:`` (one name or a list), widened as a reference's
+    candidate languages are (JavaScript and TypeScript are one set). ``multi``
+    and a missing value name no language.
+    """
+    raw: Any = pattern_def.language
+    names = [raw] if isinstance(raw, str) else list(raw or [])
+    return candidate_languages(n for n in names if n not in _NO_LANGUAGE)
+
+
+@functools.lru_cache(maxsize=None)
+def _call_usage_rows(
+    frameworks_dir: str,
+) -> tuple[tuple[frozenset[str] | None, re.Pattern[str], re.Pattern[str] | None], ...]:
+    """Every ``usage:`` row that names a CALL: its file's languages (``None``:
+    any), its compiled name pattern and its position pattern (``None``: any).
+    Shipped files and the user's own."""
+    from .catalogue_home import user_channel_files
+
+    stems = {path.stem for path in Path(frameworks_dir).glob("*.yaml")}
+    stems |= {path.stem for path in user_channel_files("frameworks")}
+    loaded = [d for d in map(load_framework_patterns, sorted(stems)) if d is not None]
+    return tuple(
+        (_usage_languages(pattern_def), spec._name_re, spec._position_re)
+        for pattern_def in loaded
+        for spec in (pattern.usage for pattern in pattern_def.patterns)
+        if spec is not None and spec._name_re is not None
+        and (spec._kind_re is None or spec._kind_re.search("call"))
+    )
+
+
+@functools.lru_cache(maxsize=None)
+def _names_call(
+    frameworks_dir: str, name: str, language: str, position: str | None = None,
+) -> bool:
+    return any(
+        (languages is None or language in languages) and name_re.search(name)
+        and (position is None or position_re is None or bool(position_re.search(position)))
+        for languages, name_re, position_re in _call_usage_rows(frameworks_dir)
+    )
+
+
+def usage_row_names_call(name: str, language: str, position: str | None = None) -> bool:
+    """Whether a ``usage:`` row could match a call named ``name`` in ``language``.
+
+    WHAT IT IS FOR. A usage row can only fire on a ``UsageContext`` the
+    analyzer recorded, and an analyzer cannot record one for every call that
+    passes a callable: that is every ``xs.map(f)`` of a repository. Before
+    this function each analyzer kept its own table of the call names worth
+    recording, and a row written for a name outside the table matched nothing
+    while its unit test, fed a context built by hand, passed (INV-rolul; the
+    164 rows of WI-movur). An analyzer that has found a call handing over a
+    LOCAL callable asks here whether any row is written against that name,
+    and records the context when one is. The rows are then the only list:
+    a new row needs no analyzer change.
+
+    WHAT IT READS. Every framework file, shipped and the user's own, whether
+    or not its framework was detected in the repository being analysed (an
+    analyzer does not know which were): rows of ``kind`` call (or no kind)
+    that give a ``name``. A row without a name names no call. ``language``
+    is the analyzer's language; a file whose ``language:`` names other
+    languages is not asked, a ``multi`` file or one without a language is
+    (:func:`_usage_languages`, as :func:`match_usage_patterns` reads it).
+
+    The answer is the union over files, so it only says a context is worth
+    recording. Whether a row then fires is still decided by the detected
+    frameworks, the position and the context's language.
+
+    ``position`` (``args[1]``, ``kwargs[with]``), when given, must also
+    satisfy the row's ``position`` pattern (a row without one takes any): an
+    analyzer that records one context per argument asks per argument.
+
+    Memoised per name; :func:`clear_pattern_cache` forgets it.
+    """
+    return _names_call(str(get_frameworks_dir()), name, language, position)
+
+
 def match_usage_patterns(
     ctx: UsageContext,
     pattern_defs: list[FrameworkPatternDef],
+    host_languages: frozenset[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Match a usage context against framework patterns (v1.1.x).
+
+    A usage row matches by the name called, and a name means something only
+    in its language: R's ``createServer()`` is not Node's. So a file whose
+    ``language:`` names languages is skipped for a context written in none
+    of them. Neither side is restricted when it says nothing: a ``multi``
+    file, or a context whose file's language is not known.
 
     Args:
         ctx: UsageContext to match
         pattern_defs: List of framework pattern definitions to try
+        host_languages: The languages of the file the context is written in
+            (``CandidatePool.host_languages``), or ``None`` when not known
+            (or not asked: a direct caller that does not pass it gets no
+            language check).
 
     Returns:
         List of match results (concept dicts). Empty if no matches.
     """
     results = []
     for pattern_def in pattern_defs:
+        if host_languages is not None:
+            row_languages = _usage_languages(pattern_def)
+            if row_languages is not None and not row_languages & host_languages:
+                continue
         for pattern in pattern_def.patterns:
             match = pattern.matches_usage(ctx)
             if match:
@@ -1246,6 +1467,15 @@ def _get_concept_path_from_symbol(symbol: "Symbol", concept_name: str) -> str | 
     return None  # pragma: no cover - concept not found on parent
 
 
+def _class_named_by(return_type: object) -> str | None:
+    """The class name a ``Symbol.meta["return_type"]`` names, for a lookup by
+    class name: the type as written without its type arguments
+    (``SubResource<User>`` is ``SubResource``); ``None`` for no value."""
+    if not isinstance(return_type, str) or not return_type:
+        return None
+    return without_type_arguments(return_type)
+
+
 def _apply_subresource_locator_paths(
     symbols: list["Symbol"],
     class_lookup: dict[tuple[str, str], "Symbol"],
@@ -1306,6 +1536,9 @@ def _apply_subresource_locator_paths(
             # body constructs TokenEndpoint).
             if return_type == "Object":
                 return_type = sym.meta.get("inferred_return_type", return_type)
+            # The type as written keeps its type arguments
+            # (``SubResource<User>``); the class is looked up by its name.
+            return_type = _class_named_by(return_type)
             if return_type and return_type != "Object":
                 # Get parent class's resource_path
                 parent_name = _get_parent_class_name(sym)
@@ -1350,7 +1583,7 @@ def _apply_subresource_locator_paths(
                     if c.get("concept") == "resource_path" and not any(
                         isinstance(cc, dict) and cc.get("concept") == "route" for cc in concepts
                     ):
-                        ret = method.meta.get("return_type")
+                        ret = _class_named_by(method.meta.get("return_type"))
                         if ret and ret not in propagated_prefixes:
                             method_path = c.get("path", "")
                             new_accumulated = _combine_route_paths(prefix, method_path)
@@ -1441,6 +1674,7 @@ _CONVENTION_PATTERN_IDS: tuple[str, ...] = (
     "go-net-http",
     "node-http",
     "python-http-server",
+    "otp",
 )
 
 
@@ -1599,6 +1833,60 @@ def _report_new_concepts(
             report[fw] += 1
 
 
+class _FallbackNames:
+    """Phase 3's name fallback: the symbol a ``view_name`` names when the
+    context's ``symbol_ref`` is unset.
+
+    The candidates are ``reference_candidates``': the symbols of the
+    context's host languages, in source order. Among them a symbol whose
+    ``qualified_name`` equals the reference is that symbol; otherwise the
+    reference's last dotted component is matched against the last component
+    of each ``name``, a function or method before anything else, and the
+    first in source order among equals. (It was one table over every symbol
+    of every language, last callable wins, in ``symbols`` order.)
+    """
+
+    def __init__(self, symbols: list[Symbol]) -> None:
+        self._pool = CandidatePool(symbols)
+        self._tables: dict[
+            frozenset[str] | None, tuple[dict[str, Symbol], dict[str, Symbol]],
+        ] = {}
+
+    def _table(
+        self, languages: frozenset[str] | None,
+    ) -> tuple[dict[str, Symbol], dict[str, Symbol]]:
+        table = self._tables.get(languages)
+        if table is None:
+            by_qualified: dict[str, Symbol] = {}
+            by_simple: dict[str, Symbol] = {}
+            callable_simple: set[str] = set()
+            for s in self._pool.candidates(languages):
+                # ADR-0032: read typed Symbol.qualified_name field
+                if s.qualified_name:
+                    by_qualified.setdefault(s.qualified_name, s)
+                simple = s.name.rsplit(".", 1)[-1]
+                if s.kind in ("function", "method"):
+                    if simple not in callable_simple:
+                        callable_simple.add(simple)
+                        by_simple[simple] = s
+                else:
+                    by_simple.setdefault(simple, s)
+            table = self._tables[languages] = (by_qualified, by_simple)
+        return table
+
+    def host_languages(self, path: str) -> frozenset[str] | None:
+        """The languages of the file ``path`` (``CandidatePool.host_languages``)."""
+        return self._pool.host_languages(path)
+
+    def lookup(self, view_name: str, path: str) -> Symbol | None:
+        """The symbol ``view_name``, written in the file ``path``, names."""
+        by_qualified, by_simple = self._table(self._pool.host_languages(path))
+        found = by_qualified.get(view_name)
+        if found is None:
+            found = by_simple.get(view_name.rsplit(".", 1)[-1])
+        return found
+
+
 def enrich_symbols(
     symbols: list[Symbol],
     detected_frameworks: set[str],
@@ -1629,9 +1917,11 @@ def enrich_symbols(
         Same symbols, possibly with updated metadata.
         Note: Modifies symbols in place and returns same list.
     """
-    # Load patterns for detected frameworks
+    # Load patterns for detected frameworks. SORTED: the set's own order is the
+    # hash seed's, and the order of the pattern files is the order of every
+    # symbol's concepts and of the report's keys, both of which reach the map.
     pattern_defs = []
-    for fw_id in detected_frameworks:
+    for fw_id in sorted(detected_frameworks):
         pattern_def = load_framework_patterns(fw_id)
         if pattern_def:
             pattern_defs.append(pattern_def)
@@ -1667,16 +1957,9 @@ def enrich_symbols(
 
     # Build lookups for parent resolution and name-based fallback
     symbol_by_id: dict[str, Symbol] = {s.id: s for s in symbols}
-    # Build name-based lookup for fallback resolution (INV-002)
-    # Uses simple name as key; for qualified names, use the last component
-    symbol_by_name: dict[str, Symbol] = {}
-    for s in symbols:
-        if s.name:
-            # Use simple name (last component after dots)
-            simple_name = s.name.rsplit(".", 1)[-1]
-            # Prefer callable symbols (functions/methods) over classes/variables
-            if simple_name not in symbol_by_name or s.kind in ("function", "method"):
-                symbol_by_name[simple_name] = s
+    # The name fallback of phase 3 (INV-002), built per candidate language
+    # set on first use.
+    fallback_names = _FallbackNames(symbols)
     class_lookup = _build_class_symbol_lookup(symbols)
 
     # Collect patterns that use prefix_from_parent (for phase 2)
@@ -1811,15 +2094,15 @@ def enrich_symbols(
             if resolved_symbol is None and ctx.metadata:
                 view_name = ctx.metadata.get("view_name")
                 if view_name:
-                    # Try simple name lookup
-                    simple_name = view_name.rsplit(".", 1)[-1]
-                    resolved_symbol = symbol_by_name.get(simple_name)
+                    resolved_symbol = fallback_names.lookup(view_name, ctx.path)
 
             if not resolved_symbol:
                 continue
 
-            # Match against usage patterns
-            matches = match_usage_patterns(ctx, pattern_defs)
+            # Match against usage patterns, of the context's own language.
+            matches = match_usage_patterns(
+                ctx, pattern_defs, fallback_names.host_languages(ctx.path),
+            )
             if matches:
                 if resolved_symbol.meta is None:
                     resolved_symbol.meta = {}
@@ -1842,10 +2125,14 @@ class DeferredResolutionStats:
     """Statistics from deferred symbol resolution phase.
 
     Tracks how many UsageContexts were resolved and by which strategy,
-    enabling observability into the resolution process. ``resolved_ambiguous``
-    counts a handler chosen among several same-named candidates because it is
-    defined in the usage context's own file (``caller_file``); a tie with no
-    such evidence is left unresolved by the resolver (WI-jomik) and counts in
+    enabling observability into the resolution process. Three counters are
+    picks among several same-named candidates: ``resolved_path_hint`` (the
+    module the reference names selects one), ``resolved_ambiguous`` (exactly
+    one is defined in the usage context's own file, ``caller_file``) and
+    ``resolved_by_position`` (several candidates hold the reference's exact
+    name and nothing the reference says tells them apart: the first in
+    source order is taken). A tie among SUFFIX matches with no evidence is
+    left unresolved by the resolver (WI-jomik) and counts in
     ``still_unresolved``.
     """
 
@@ -1854,6 +2141,7 @@ class DeferredResolutionStats:
     resolved_suffix: int = 0
     resolved_path_hint: int = 0
     resolved_ambiguous: int = 0
+    resolved_by_position: int = 0
     still_unresolved: int = 0
 
     @property
@@ -1864,7 +2152,77 @@ class DeferredResolutionStats:
             + self.resolved_suffix
             + self.resolved_path_hint
             + self.resolved_ambiguous
+            + self.resolved_by_position
         )
+
+
+_MODULE_SEPARATORS = re.compile(r"[./\\:]+")
+
+
+def _module_match_depth(path: str, module_parts: list[str]) -> int:
+    """How strongly the file ``path`` is the module a reference names.
+
+    The file's own module path (its path without the extension) and its
+    package's (its directory) are each compared with ``module_parts`` from
+    the end. They match when one is a whole suffix of the other: the
+    reference is shorter (``views`` or ``app.views`` for
+    ``backend/app/views.py``), or the file's path is, because the analysed
+    root sits below the import root (``pretix.control.views.organizer`` for
+    ``control/views/organizer.py``). The result is the number of components
+    matched, 0 for no match: ``django.contrib.auth.views`` is not
+    ``app/views.py``, whose ``app`` is not ``auth``.
+    """
+    components = [c for c in path.split("/") if c]
+    if not components or not module_parts:
+        return 0
+    package = components[:-1]
+    module = [*package, components[-1].rsplit(".", 1)[0]]
+    best = 0
+    for own in (module, package):
+        shared = min(len(own), len(module_parts))
+        if shared and own[-shared:] == module_parts[-shared:]:
+            best = max(best, shared)
+    return best
+
+
+def _pick_among_tied(
+    holders: tuple[Symbol, ...], module_hint: str | None, caller_path: str,
+) -> tuple[Symbol, str]:
+    """The one of several holders of a reference's exact name, and why.
+
+    ``holders`` are in source order. What the reference itself says is asked
+    first, in this order: a reference in production code does not name test
+    code while a production holder exists; the module it names (``views`` of
+    ``views.list_users``, or the ``module_name`` an analyzer recorded from
+    the reference's import) selects the one holder whose file matches it
+    most deeply (``_module_match_depth``); exactly one holder is declared in
+    the reference's own file. With none of that the first in source order is
+    taken and the pick is reported as ``position``, so it is the same in
+    every run and is counted as a pick rather than as a match.
+
+    A module that matches NO holder is not used as evidence against them:
+    the pick still falls to the reference's file, then to position.
+    """
+    from .paths import is_test_node
+    from .selection.filters import is_test_path
+
+    candidates = list(holders)
+    if not is_test_path(caller_path):
+        production = [c for c in candidates if not is_test_node(c.path, c.meta)]
+        if production:
+            candidates = production
+    if len(candidates) == 1:
+        return candidates[0], "exact"
+    if module_hint:
+        module_parts = [p for p in _MODULE_SEPARATORS.split(module_hint) if p]
+        depths = [_module_match_depth(c.path, module_parts) for c in candidates]
+        deepest = max(depths)
+        if deepest and depths.count(deepest) == 1:
+            return candidates[depths.index(deepest)], "path_hint"
+    own = [c for c in candidates if c.path == caller_path]
+    if len(own) == 1:
+        return own[0], "caller_file"
+    return candidates[0], "position"
 
 
 def resolve_deferred_symbol_refs(
@@ -1889,6 +2247,15 @@ def resolve_deferred_symbol_refs(
     2. Suffix match: view_name "list_users" matches "myapp.views.list_users"
     3. Path hint: When ambiguous, prefer symbols in paths matching module hints
 
+    Which symbols a reference can name, and which of two holders of one key
+    the table keeps, is ``reference_candidates``' rule: the symbols of the
+    context's host languages (a Python ``urls.py`` does not name a JavaScript
+    class), a ``qualified_name`` before a ``name``, source order among equals.
+    Several holders of the reference's exact name are told apart by
+    ``_pick_among_tied``. (It was one table over every symbol of every
+    language, last write wins, in ``symbols`` order, which named a different
+    symbol from run to run: WI-talug.)
+
     Args:
         symbols: All symbols from all analyzers (complete symbol table)
         usage_contexts: All UsageContexts, some with symbol_ref=None
@@ -1905,18 +2272,10 @@ def resolve_deferred_symbol_refs(
 
     # Build lookup indices
     symbol_by_id: dict[str, "Symbol"] = {s.id: s for s in symbols}
-    symbol_by_name: dict[str, "Symbol"] = {}
-
-    for s in symbols:
-        # Index by simple name
-        symbol_by_name[s.name] = s
-        # Also index by qualified name if available (e.g., "Class.method")
-        # ADR-0032: read typed Symbol.qualified_name field
-        if s.qualified_name:
-            symbol_by_name[s.qualified_name] = s
-
-    # Create NameResolver for suffix matching
-    resolver = NameResolver(symbol_by_name)
+    pool = CandidatePool(symbols)
+    # Per candidate language set: the two-tier name table, and a NameResolver
+    # over it for suffix matching.
+    tables: dict[frozenset[str] | None, tuple[NameTiers, NameResolver]] = {}
 
     # Process UsageContexts with unresolved symbol_ref
     for ctx in usage_contexts:
@@ -1937,6 +2296,28 @@ def resolve_deferred_symbol_refs(
 
         # Build path hint from module info if available
         path_hint = resolution_hints.get("module_path")
+
+        languages = pool.host_languages(ctx.path)
+        table = tables.get(languages)
+        if table is None:
+            tiers = two_tier_name_table(pool.candidates(languages))
+            table = tables[languages] = (tiers, NameResolver(tiers.symbol_by_name))
+        tiers, resolver = table
+
+        # Several holders of the exact name: ask the reference which.
+        tied = tiers.tied.get(resolution_hints["name"])
+        if tied is not None:
+            picked, how = _pick_among_tied(tied, path_hint, ctx.path)
+            ctx.symbol_ref = picked.id
+            if how == "exact":
+                stats.resolved_exact += 1
+            elif how == "path_hint":
+                stats.resolved_path_hint += 1
+            elif how == "caller_file":
+                stats.resolved_ambiguous += 1
+            else:
+                stats.resolved_by_position += 1
+            continue
 
         # Attempt resolution
         result = resolver.lookup(
@@ -2016,6 +2397,20 @@ def _extract_resolution_hints(ctx: UsageContext) -> dict[str, str | None]:
             hints["module_path"] = module_hint
 
     return hints
+
+
+def _materialized_route_meta(handler: Symbol) -> dict[str, Any]:
+    """The meta a route marker materialized from ``handler`` adds: the
+    handler it came from, and the route's transport when the handler
+    records one (``route_protocol``: a fastify ``{ websocket: true }``
+    route, WI-rikum part 1), so ``routes.route_of`` reads it off the
+    marker. The method, the marker's name and its stable id stay the
+    verb's."""
+    meta: dict[str, Any] = {"materialized_from": handler.id}
+    protocol = (handler.meta or {}).get("route_protocol")
+    if protocol:
+        meta["route_protocol"] = protocol
+    return meta
 
 
 def materialize_route_symbols(
@@ -2162,7 +2557,7 @@ def materialize_route_symbols(
                     origin=pass_id,
                     origin_run_id=origin_run_id,
                     handler_ref=sym.name,
-                    extra_meta={"materialized_from": sym.id},
+                    extra_meta=_materialized_route_meta(sym),
                 ))
 
     return new_route_symbols
@@ -2296,3 +2691,5 @@ def expand_class_based_view_routes(
 def clear_pattern_cache() -> None:
     """Clear the pattern cache. For testing only."""
     _PATTERN_CACHE.clear()
+    _call_usage_rows.cache_clear()
+    _names_call.cache_clear()

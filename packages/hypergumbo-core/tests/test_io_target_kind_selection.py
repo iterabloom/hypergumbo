@@ -494,10 +494,13 @@ class TestShippedWriteRows:
         assert {r.boundary for r in rows} == {"fs_read", "ipc_recv", "net_recv"}
         assert len({r.abstains_to for r in rows}) == 1
 
-    def test_io_copy_is_deferred_and_still_single_row(self) -> None:
-        """A mode-seam pair (fs_read + fs_write), deferred on the row's note."""
+    def test_io_copy_rows_its_read_side_only(self) -> None:
+        """WI-mamar rows the READ side (``src``) as the drains' read twins; the
+        write side stays deferred, a mode-seam pair (fs_read + fs_write) on the
+        row's note, so no write boundary may appear."""
         rows = [
             p for p in load_catalog("go").primitives
             if p.module == "io" and p.name == "Copy"
         ]
-        assert [r.boundary for r in rows] == ["fs_read"]
+        assert [r.boundary for r in rows] == ["fs_read", "net_recv", "ipc_recv"]
+        assert {r.abstains_to for r in rows} == {"fs_read"}

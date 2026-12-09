@@ -255,9 +255,7 @@ def _extract_wgsl_symbols(
     root: "tree_sitter.Node",
     source: bytes,
     rel_path: str,
-    symbols: list[Symbol],
-    symbol_by_name: dict[str, Symbol],
-    node_for_symbol: dict[str, "tree_sitter.Node"],
+    analysis: FileAnalysis,
 ) -> None:
     """Extract symbols from WGSL AST tree (pass 1).
 
@@ -266,10 +264,11 @@ def _extract_wgsl_symbols(
         root: Root tree-sitter node to process
         source: Source file bytes
         rel_path: Relative path to file
-        symbols: List to append symbols to
-        symbol_by_name: Dict to track symbols by lowercase name for caller lookup
-        node_for_symbol: Dict mapping symbol id -> its defining tree-sitter node.
-            Body-bearing symbols (function, struct) register here so the
+        analysis: The file's ``FileAnalysis``. Every symbol goes through
+            ``analysis.add_symbol`` (two same-name declarations on one line get
+            two ids, ADR-0036 Ruling 1); ``symbol_by_name`` is keyed by lowercase
+            name for caller lookup; body-bearing symbols (function, struct)
+            register their node in ``node_for_symbol`` so the
             base-class auto-stamp loop (``TreeSitterAnalyzer.analyze``) computes
             ``shape_id`` (and any doc comment) for them — WGSL is a plain
             ``TreeSitterAnalyzer`` subclass and does not override ``analyze``, so
@@ -325,11 +324,11 @@ def _extract_wgsl_symbols(
                     cyclomatic_complexity=compute_cyclomatic_complexity(node, "wgsl"),
                     line_span=end_line - start_line + 1,
                 )
-                symbols.append(sym)
-                symbol_by_name[func_name.lower()] = sym
+                analysis.add_symbol(sym)
+                analysis.symbol_by_name[func_name.lower()] = sym
                 # Register the defining node so the base auto-stamp loop
                 # computes shape_id/docstring for this function (WI-lutob).
-                node_for_symbol[sym.id] = node
+                analysis.node_for_symbol[sym.id] = node
 
         # Struct definitions (struct Name { ... })
         elif node.type == "struct_declaration":
@@ -360,10 +359,10 @@ def _extract_wgsl_symbols(
                     ),
                     origin=PASS_ID,
                 )
-                symbols.append(sym)
+                analysis.add_symbol(sym)
                 # Register the defining node so the base auto-stamp loop
                 # computes shape_id for this struct (WI-lutob).
-                node_for_symbol[sym.id] = node
+                analysis.node_for_symbol[sym.id] = node
 
         # Global variable declarations (var<...> name: Type)
         elif node.type == "global_variable_declaration":
@@ -427,7 +426,7 @@ def _extract_wgsl_symbols(
                         origin=PASS_ID,
                         meta=meta_dict,
                     )
-                    symbols.append(sym)
+                    analysis.add_symbol(sym)
 
 
 def _extract_wgsl_edges(
@@ -478,6 +477,7 @@ def _extract_wgsl_edges(
                         origin=PASS_ID,
                         evidence_type="ast_call_direct",
                         origin_run_id=run_id,
+                        resolved_by=result.resolved_by,
                     )
                 else:
                     edge = make_unresolved_edge(
@@ -502,9 +502,7 @@ class WgslAnalyzer(TreeSitterAnalyzer):
         analysis = FileAnalysis()
 
         _extract_wgsl_symbols(
-            self, tree.root_node, source, rel_path,
-            analysis.symbols, analysis.symbol_by_name,
-            analysis.node_for_symbol,
+            self, tree.root_node, source, rel_path, analysis,
         )
 
         return analysis

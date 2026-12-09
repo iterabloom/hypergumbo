@@ -1,0 +1,22 @@
+- op: create  # e871
+  at: '2026-11-30T18:23:04Z'  # e871
+  by: agent  # e871
+  actor: jgstern_agent  # e871
+  clock: 1  # e871
+  nonce: e871  # e871
+  data:  # e871
+    kind: work_item  # e871
+    title: "scip-python: an availability probe that fails is reported as `backend_disabled` (\"not enabled\")"  # e871
+    status: todo_soft  # e871
+    priority: 3  # e871
+    parent:  # e871
+    tags:  # e871
+    - scip  # e871
+    - analysis_quality  # e871
+    - v21_residual  # e871
+    isbefore: []  # e871
+    duplicate_of: []  # e871
+    not_duplicate_of: []  # e871
+    pr_ref:  # e871
+    description: "`should_use_scip_python_backend` returns False both when the backend is not opted in and when `is_scip_python_available()` fails (`scip-python --version` with a 5 s timeout); the analyzer then records `skip_reason: scip-python backend not enabled` (`backend_disabled`). Seen 2026-11-30T16:30Z on the tool's own tree with `HYPERGUMBO_SCIP_PYTHON=1` set: the map said not enabled; minutes later the same environment reported available and opted in, and the next run indexed. The run had started seconds after 4.8 GB was deleted from a RAM-backed /tmp; that the probe timed out is an inference, not observed. Consequence: `check-self-tree-validation` on that map printed `OK: within baselines` while judging no method (only `check-test-only-reachability --require-pass scip_python` said the pass was missing). Expected: an opted-in backend whose probe fails is reported as unavailable with the probe's error, and the self-tree gate has the same `--require-pass` refusal. Seen on the follow-up branch of PR #2476 (lab notebook v21_followup_11302026); dev after its merge is 9117dc1f8."  # e871
+    fields: {}  # e871

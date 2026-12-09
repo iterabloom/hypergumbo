@@ -1,0 +1,23 @@
+- op: create  # 640c
+  at: '2026-11-30T14:32:29Z'  # 640c
+  by: agent  # 640c
+  actor: jgstern_agent  # 640c
+  clock: 1  # 640c
+  nonce: 640c  # 640c
+  data:  # 640c
+    kind: work_item  # 640c
+    title: "Python: an assignment under if/try in a class body or at module level emits no field or variable symbol"  # 640c
+    status: todo_soft  # 640c
+    priority: 3  # 640c
+    parent:  # 640c
+    tags:  # 640c
+    - python  # 640c
+    - analyzer  # 640c
+    - analysis_quality  # 640c
+    - v21_residual  # 640c
+    isbefore: []  # 640c
+    duplicate_of: []  # 640c
+    not_duplicate_of: []  # 640c
+    pr_ref:  # 640c
+    description: "Construct: a class attribute or module variable assigned inside a compound statement: `class C:` / `if sys.platform:` / `b: int = 2` / `c = 3`, `try: d = 4` / `except ImportError: d = 5`, and module-level `if ...: Y = 1 else: Y = 2`. py.py's field loop reads ClassDef.body only, and module variables under a compound statement are not emitted either; PR #2473 (the v21 pull request) made DEFS under these statements methods (7bf66e30b) but not assignments. Repro on 576d876dd: `python probe.py python <dir>` on the class above prints only field C.a (the direct `a: int = 1`); a CLI run on the module form emits variables for a direct `X = 1` and nothing for Y. Expected: C.b, C.c, C.d fields and a Y variable, each arm labelled as C1 labels defs. Seen on fixtures; meson's TypedDict classes under `if T.TYPE_CHECKING` hold fields because their CLASS is under the arm, not the assignment. Emitting them adds symbols; their ids would carry the arm labels the defs carry (a stable-id input for new symbols only). Not checked: corpus count."  # 640c
+    fields: {}  # 640c

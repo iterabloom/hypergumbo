@@ -1,0 +1,45 @@
+- op: create  # 6104
+  at: '2026-12-05T04:41:33Z'  # 6104
+  by: agent  # 6104
+  actor: jgstern_agent  # 6104
+  clock: 1  # 6104
+  nonce: '6104'  # 6104
+  data:  # 6104
+    kind: work_item  # 6104
+    title: "ADR for hypergumbo jank: jank.json schema, package-lineage rule, first-parent default, quarter default period, core/UI package split"  # 6104
+    status: todo_hard  # 6104
+    priority: 2  # 6104
+    parent:  # 6104
+    tags:  # 6104
+    - jank  # 6104
+    - developer_experience  # 6104
+    isbefore: []  # 6104
+    duplicate_of: []  # 6104
+    not_duplicate_of: []  # 6104
+    pr_ref:  # 6104
+    description: "Write the ADR for `hypergumbo jank` (\"jank across space and time\"): a core subcommand that measures where a repo has been reworked over its git history (churn per package and period, new code kept apart from edits to existing files, normalized by package size at the time) and joins it to complexity, callers and test reachability from a survey. Full plan: ~/hypergumbo_lab_notebook/notebookjournal_12042026_2310.md (owner decisions in §9).\n\nThe ADR must decide, with rationale:\n1. The `jank.json` schema: per-commit, per-file records (commit, timestamp, path, old path, added, deleted, status A/M/D/R, binary flag; no author fields by default) and the per-package, per-period aggregates.\n2. The package-lineage rule: how a row keeps its identity when a package is moved, split, merged or re-rooted (plan §5.1, risk §7.1).\n3. History follows --first-parent by default. ASSUMED by the agent, not yet confirmed by the owner: the size reconstruction (running size per path = cumulative added - deleted, carried across renames) is exact only along first parent. Measured 2026-12-04 on this repo: exact for 2,275 of 2,275 .py files under packages/.\n4. Calendar quarter is the default period (owner decision); month and release (tag to tag along first parent) are the other views; week and 4-4-5 fiscal calendars are deferred.\n5. Placement (owner decision): data layer and joins in hypergumbo-core (stdlib + git only); the Textual UI in a separate package.\n6. Naming (owner decision): output columns keep neutral names; run without a survey the command reports churn only and says so in one line, never presenting bare churn as jank.\n\nCLOSE WHEN: the ADR is merged under docs/adr/ with a Status line, and covers points 1-6."  # 6104
+    fields: {}  # 6104
+- op: update  # 6605
+  at: '2026-12-05T04:45:32Z'  # 6605
+  by: agent  # 6605
+  actor: jgstern_agent  # 6605
+  clock: 2  # 6605
+  nonce: '6605'  # 6605
+  set: {}  # 6605
+  add:  # 6605
+    isbefore: [WI-vinip-zavig-zalab-livab-duhan-sisav-dolof-zotos, WI-nabid-rimob-kotul-golum-vuluv-tofal-hotab-zasif, WI-lofup-totas-jujof-kavos-guzog-posaf-guruf-dihiv]  # 6605
+- op: update  # 76ab
+  at: '2026-12-05T11:58:19Z'  # 76ab
+  by: agent  # 76ab
+  actor: jgstern_agent  # 76ab
+  clock: 3  # 76ab
+  nonce: 76ab  # 76ab
+  set:  # 76ab
+    status: done  # 76ab
+- op: discuss  # 7fce
+  at: '2026-12-05T11:58:19Z'  # 7fce
+  by: agent  # 7fce
+  actor: jgstern_agent  # 7fce
+  clock: 4  # 7fce
+  nonce: 7fce  # 7fce
+  message: "Merged in PR #2571: docs/adr/0065-jank-churn-over-history.md, \"Status: Accepted (2026-12-05, owner approval)\".\nThe six points, by section: (1) jank.json schema, section 6 (per-commit, per-file records; \"No author fields\", section 3); (2) lineage rule, section 5; (3) first-parent default, section 3; (4) calendar quarter default with month and release, section 8; (5) placement, core for data and joins and a separate hypergumbo-tui package for Textual, section 2; (6) plain column names and the one-line \"churn only\" notice, section 1.\nNOT ASSERTED: that the shipped jank.json matches section 6. It does not in two places (no top-level `commits` records; a package's `first_seen` is written `first_period`); filed separately. I read sections 1, 6 and 10 in full and the others by heading and keyword.\nRESIDUAL: the section-6 mismatch item."  # 7fce

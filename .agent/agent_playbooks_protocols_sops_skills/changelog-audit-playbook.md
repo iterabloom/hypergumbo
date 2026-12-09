@@ -120,6 +120,8 @@ This prevents context-window overload from holding a 200+ line section in workin
 ### Guard Rails
 
 - **Prefer conciseness over exhaustive detail.** Every piece of real work should be represented, but it's fine to condense multiple implementation-level bullets into a single higher-level entry. The goal is a useful birds'-eye summary, not an exhaustive log — that's what `git log` is for.
+- **Write for the reader.** A line says what changed for someone who uses the tool (what they see, run or get), not how it was built; the how belongs in the commit message and the ADR.
+- **Never edit a released section.** A `## [x.y.z]` section records what shipped. Before committing, `git diff v<last tag> -- CHANGELOG.md` must show hunks inside `[Unreleased]` only.
 - **Do not editorialize.** The changelog records what changed, not whether the change was important or impressive. A CI fix gets the same neutral tone as a new feature.
 - **Strip tracker identifiers; keep ADRs, code identifiers, and version transitions.** Tracker-item IDs (`WI-`/`INV-`/`META-`) and internal audit pointers (`audit-findings NNNN`) are inside-baseball and do not belong in the changelog — remove them when adding or consolidating entries. ADR references, code/API identifiers (field names, functions, flags), and every `SCHEMA_VERSION` / scheme / view-version transition *do* belong: they match the released sections and are meaningful to a reader. When consolidating, preserve every ADR reference and version transition; git history and the tracker hold the fine-grained item-level traceability.
 - **Do not fabricate.** Don't invent attribution, PR numbers, versions, or claims that weren't in the source material.

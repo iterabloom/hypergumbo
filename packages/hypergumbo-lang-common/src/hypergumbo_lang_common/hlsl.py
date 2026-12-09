@@ -28,8 +28,9 @@ and result assembly. This module provides only the HLSL-specific extraction logi
 7. Extract call edges (pass 2): for each call_expression, resolve the callee
    via the NameResolver and emit a 'calls' edge — to the resolved symbol
    (interpolated in the ast_call_direct band: 0.50 + 0.35 * resolver
-   confidence) or to an 'hlsl:external:<name>:function' target at the
-   unresolved base, 0.50.
+   confidence) or to an ``edge_target.external_target`` stand-in at the
+   unresolved base, 0.50 (it was 'hlsl:external:<name>:function', no id,
+   WI-tatop).
 
 A function records its parameters, types included, in ``meta["parameters"]``
 (``c_family_parameters``) and its stable_id hashes them
@@ -40,7 +41,12 @@ also hashes the namespaces, structs and functions it is declared in
 (``c_family_scope_chain(functions=True)`` through
 ``overload_arity.nested_qualified_name``, empty at top level; INV-punig): ``f``
 in ``namespace a`` and in ``namespace b``, or a local ``x`` in two functions,
-are two identities.
+are two identities. Since scheme v19 the preprocessor branches open at the
+declaration are in that chain too (``guards=True``, WI-sifar), so ``f`` under
+``#ifdef FAST`` and under its ``#else`` no longer tie; a whole-file include
+guard is not a branch. An enclosing function is labelled by its name and the
+parameter types its own id hashes (``signatures=True``, WI-finam): the
+locals of the overloads ``f(float)`` and ``f(float2)`` tied until v19.
 
 Why This Design
 ---------------
@@ -72,6 +78,7 @@ from hypergumbo_core.ir import Edge, Span, Symbol, make_pass_id
 from hypergumbo_core.overload_arity import (
     PARAMETERS_KEY, nested_qualified_name, node_declared_arity_stable_id,
 )
+from hypergumbo_core.analyze.edge_target import external_target
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.analyze.cyclomatic import compute_cyclomatic_complexity
 
@@ -170,7 +177,9 @@ def _make_symbol(analyzer: "TreeSitterAnalyzer", rel_path: str, run_id: str,
             analyzer, node, kind=kind, name=name, meta=meta,
             file_stable_id=analyzer._file_anchor(rel_path),
             qualified_name=nested_qualified_name(
-                c_family_scope_chain(node, source, functions=True), name,
+                c_family_scope_chain(
+                    node, source, functions=True, guards=True, signatures=True,
+                ), name,
             ),
         ),
         signature=signature,
@@ -195,8 +204,7 @@ def _extract_function_signature(node: "tree_sitter.Node", source: bytes) -> str:
 def _extract_hlsl_symbols(
     analyzer: "TreeSitterAnalyzer",
     rel_path: str, run_id: str, source: bytes, tree: "tree_sitter.Tree",
-    symbols: list[Symbol], local_symbols: dict[str, Symbol],
-    node_for_symbol: dict[str, "tree_sitter.Node"],
+    analysis: FileAnalysis, local_symbols: dict[str, Symbol],
 ) -> None:
     """Extract symbols from a tree-sitter tree (pass 1)."""
     for node in iter_tree(tree.root_node):
@@ -216,9 +224,9 @@ def _extract_hlsl_symbols(
             )
             sym = _make_symbol(analyzer, rel_path, run_id, source, node, func_name, "function",
                                signature=signature, meta=meta)
-            symbols.append(sym)
+            analysis.add_symbol(sym)
             local_symbols[func_name] = sym
-            node_for_symbol[sym.id] = node
+            analysis.node_for_symbol[sym.id] = node
 
         elif node.type == "struct_specifier":
             name_node = find_child_by_type(node, "type_identifier")
@@ -226,8 +234,8 @@ def _extract_hlsl_symbols(
                 continue  # pragma: no cover
             struct_name = node_text(name_node, source)
             sym = _make_symbol(analyzer, rel_path, run_id, source, node, struct_name, "struct")
-            symbols.append(sym)
-            node_for_symbol[sym.id] = node
+            analysis.add_symbol(sym)
+            analysis.node_for_symbol[sym.id] = node
 
         elif node.type == "declaration":
             name_node = find_child_by_type(node, "identifier")
@@ -235,8 +243,8 @@ def _extract_hlsl_symbols(
                 continue  # pragma: no cover - defensive
             var_name = node_text(name_node, source)
             sym = _make_symbol(analyzer, rel_path, run_id, source, node, var_name, "variable")
-            symbols.append(sym)
-            node_for_symbol[sym.id] = node
+            analysis.add_symbol(sym)
+            analysis.node_for_symbol[sym.id] = node
 
 
 def _extract_hlsl_edges(
@@ -266,10 +274,10 @@ def _extract_hlsl_edges(
             # unresolved base (ADR-0037).
             resolution_score: float | None = None
             if result.symbol is not None:
-                dst_id = result.symbol.id
+                dst_id: str = result.symbol.id
                 resolution_score = result.confidence
             else:
-                dst_id = f"hlsl:external:{target_name}:function"
+                dst_id = external_target("hlsl", target_name)[0]
 
             edge = Edge.create(
                 src=caller.id,
@@ -281,6 +289,7 @@ def _extract_hlsl_edges(
                 origin=PASS_ID,
                 evidence_type="ast_call_direct",
                 origin_run_id=run_id,
+                resolved_by=result.resolved_by if resolution_score is not None else None,
             )
             edges.append(edge)
 
@@ -307,7 +316,7 @@ class HlslAnalyzer(TreeSitterAnalyzer):
 
         _extract_hlsl_symbols(
             self, rel_path, run.execution_id, source, tree,
-            analysis.symbols, local_symbols, analysis.node_for_symbol,
+            analysis, local_symbols,
         )
 
         # Populate symbol_by_name for callable symbols (functions only)

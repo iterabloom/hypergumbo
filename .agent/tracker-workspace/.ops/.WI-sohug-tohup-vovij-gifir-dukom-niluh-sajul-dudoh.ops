@@ -1,0 +1,21 @@
+- op: create  # fc01
+  at: '2026-11-29T15:07:30Z'  # fc01
+  by: agent  # fc01
+  actor: jgstern_agent  # fc01
+  clock: 1  # fc01
+  nonce: fc01  # fc01
+  data:  # fc01
+    kind: work_item  # fc01
+    title: "lua: a local of a repeat body is not seen in its until condition, a reassigned local keeps its first value, self:f() is bound to the table's own f"  # fc01
+    status: todo_hard  # fc01
+    priority: 3  # fc01
+    parent:  # fc01
+    tags:  # fc01
+    - shared_call_resolution  # fc01
+    - analysis_quality  # fc01
+    isbefore: []  # fc01
+    duplicate_of: []  # fc01
+    not_duplicate_of: []  # fc01
+    pr_ref:  # fc01
+    description: "WHAT (documentation check of 2026-11-29, WI-dolut; Lua 5.4 reference manual read at www.lua.org)\nThe Lua analyzer's scoping differs from the manual in three places. The first two give a wrong bind today; both were reproduced by running the analyzer on toy files.\n\n1. A local declared in a repeat body is not visible in the until condition. Manual 3.3.4: the until condition \"can refer to local variables declared inside the loop block\". `repeat local f = g() until f()` binds f() to an outer function named f.\n2. A local that is reassigned keeps its first value: `local f = a; f = b; f()` is bound to a.\n3. self:f() is bound to the table's own f. self is an ordinary parameter; an object that overrides f through __index runs its own. A judgement call: say in the docstring that it is an approximation, or stop binding it.\n\nNo edge changes from 3 alone are counted. How many calls on real trees hit 1 and 2: not counted.\n\nALSO (no bind effect): lua.py:895 cites \"the manual's section 16 examples\"; the 5.4 reference manual has sections 1 to 9. Under a `local _ENV`, a free `print` is still flagged as a library name.\n\nWHERE: lua.py _Scopes (325-422), _LuaCalls.denote (945-958), _bind (1262-1293). Report with the manual's sentences and the toy files: ~/hypergumbo_lab_notebook/rulings_11292026/dolut/lua.md sections 7 and 9; toys in ~/hypergumbo_lab_notebook/rulings_11292026/dolut/fixtures/lua/toys.\n\nDONE WHEN: the two toy programs bind as Lua runs them (red first), and the count of affected calls on the Lua trees is stated."  # fc01
+    fields: {}  # fc01

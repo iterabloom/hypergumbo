@@ -1,0 +1,98 @@
+- op: create  # 071b
+  at: '2026-11-25T09:41:08Z'  # 071b
+  by: agent  # 071b
+  actor: jgstern_agent  # 071b
+  clock: 1  # 071b
+  nonce: 071b  # 071b
+  data:  # 071b
+    kind: work_item  # 071b
+    title: "ADR-0064 asks three decisions: what a name-only bind becomes, resolved_by as a field, folding the receiver-flavoured evidence types"  # 071b
+    status: needs_human_review  # 071b
+    priority: 1  # 071b
+    parent:  # 071b
+    tags:  # 071b
+    - call_graph  # 071b
+    - analysis_quality  # 071b
+    - call_matrix  # 071b
+    - adr  # 071b
+    isbefore: []  # 071b
+    duplicate_of: []  # 071b
+    not_duplicate_of: []  # 071b
+    pr_ref:  # 071b
+    description: "THREE DECISIONS ADR-0064 ASKS OF THE OWNER (docs/adr/0064-shared-call-resolution.md, section \"Open for the owner\"; merged as Proposed in PR #2398)\n\nThe owner's ruling 4 of 2026-11-24 was: \"A name-only match keeps its number for now; first MARK how every edge was resolved, count, sample, then decide.\" The mark (PR #2389, #2393), the count (51 repositories) and the sample (424 edges judged blind from source) are done. This item is the \"then decide\".\n\nEVIDENCE (the ADR's Context has the tables)\n- Census: 250,319 resolved calls; 73,243 (29%) found by a name looked up among every declaration of the repository.\n- Sample, wrong of judged: name with more than one holder 57 of 120; name with one holder 10 of 96 (9 of the 10 are calls that leave the repository); receiver's type known but another type shares its name 17 of 36; same-file table 14 of 41; own type, import, lexical scope, own package: 0 of 59.\n- Limits: 1 to 15 edges per (language, mark) cell; one judge per language; eight languages.\n\nDECISION 1: what a name-only bind becomes.\n  (a) several holders of the name: unresolved, candidates kept; one holder: stays bound, marked name. RECOMMENDED.\n  (b) as (a), and a single-holder bind is also refused when the call's own text points outside the repository (needs the import table, so it arrives with each language's batch).\n  (c) keep binding, lower the confidence.\n  And: apply (a) in one PR across all analyzers (about 20,000 edges move at once in the eight sampled languages, before any language has the shared pass to win the right ones back), or per language in its batch. RECOMMENDED: per batch.\n\nDECISION 2: resolved_by as a field of Edge, or the meta key it is today. ADR-0024's fold-residue rule 3 argues for a field (about 90 producer modules write it); call_construct (25 modules) was left in meta. No producer changes either way; the schema gains a field (a patch under the 0.x rule). RECOMMENDED: a field, in the pilot PR, when the first reader (the magnet detector, WI-topit) depends on it.\n\nDECISION 3: fold the fifteen receiver-flavoured evidence_type values into ast_call plus the mark (ADR-0028's direction; per-value table in docs/audits/0030). It moves published confidences, because the band comes from the evidence type. RECOMMENDED: per language in its batch, with the band chosen so that a receiver_type or own_type bind does not lose confidence and a name bind does not gain any.\n\nALSO FOR ACCEPTANCE: the ADR as a whole is Proposed. Its rulings 1 to 8 are the owner's own, quoted; the four pieces and the rollout section restate the agreed design.\n\nWHAT PROCEEDS WITHOUT THESE: step 4 (the pilot: Rust, C#, JavaScript/TypeScript on one branch) was agreed on 2026-11-24 and is built under ruling 3 (refuse ties). Decision 1 fixes what the pass publishes for a name-only bind; decision 2 and 3 are needed before the pilot PR merges, not before it starts."  # 071b
+    fields: {}  # 071b
+- op: discuss  # 92df
+  at: '2026-11-25T14:49:41Z'  # 92df
+  by: agent  # 92df
+  actor: jgstern_agent  # 92df
+  clock: 2  # 92df
+  nonce: 92df  # 92df
+  message: "Measurement for decision 1 (what a name-only bind becomes), from the step 4 pilot (branch jgstern-agent/feat/shared-call-resolution-pilot; scoreboard ~/hypergumbo_lab_notebook/pilot_11252026/final/SCOREBOARD.md; ADR-0064 section \"What the pilot built and measured\").\nWHAT THE PILOT BRANCH DOES, pending this decision: option (a) with the part of (b) the call facts support, as ONE linker (linkers/single_holder_name.py) for JavaScript/TypeScript and Rust; C# has no name bind. It is one linker to remove or widen.\nWHY IT WAS BUILT BEFORE THE DECISION: the first JS/TS and Rust adapters deleted every by-name bind (my brief; stricter than the ADR's recommendation). Resolved calls fell 22,688 -> 11,092 and 11,561 -> 4,768; of 15 lost edges read in each, 13 and 10 were right. In 10,652 of the 11,805 lost JS/TS calls the name had exactly one holder.\nMEASURED WITH THE STEP (14 repositories, edges read in the source, seed 20261125): JS/TS 7,757 binds restored to their earlier target, 14 right of 15; 78 with no earlier bind of that name, 14 of 15. Rust 1,549 restored, 13 of 15; 14 with no earlier bind, 5 right of 14 (std names: WI-natir). C#, were it on: 314 new binds, 10 right and 5 wrong of 15 (string.Join, task.AsTask(), stopwatch.Start()), which is why the step runs only where the analyzer screens library names (WI-sahaz).\nWHAT THE DECISION NOW TURNS ON: (1) keep the step as built (one holder binds, marked name, 0.7); (2) remove it (JS/TS loses about 7,800 resolved calls at 14-of-15 right, Rust about 1,600 at 13-of-15); (3) add the missing half of (b), a fact for \"the receiver's first name is not declared in the file\" (the one JS/TS wrong in the restored sample was Promise.all bound to the repository's one `all`). Decisions 2 and 3 (resolved_by as a field; folding the evidence types) were not touched by the pilot."  # 92df
+- op: update  # 9beb
+  at: '2026-11-25T17:00:46Z'  # 9beb
+  by: agent  # 9beb
+  actor: jgstern_agent  # 9beb
+  clock: 3  # 9beb
+  nonce: 9beb  # 9beb
+  set: {}  # 9beb
+  add:  # 9beb
+    tags: [awaits_bakeoff_validation]  # 9beb
+- op: discuss  # 57ba
+  at: '2026-11-25T17:00:47Z'  # 57ba
+  by: agent  # 57ba
+  actor: jgstern_agent  # 57ba
+  clock: 4  # 57ba
+  nonce: 57ba  # 57ba
+  message: "The pilot merged as PR #2411 (dev 619ebe7ac, 2026-11-26). Its description states resolved-call counts before and after on 14 repositories (C# 5,572 to 7,621; JS/TS 23,102 to 23,401; Rust 11,561 to 9,533), measured by the agent's own runs and hand samples, not by a bakeoff cycle: tagged awaits_bakeoff_validation for that reason. Decision 1 is still open and the name step (linkers/single_holder_name.py) is what dev now does for JavaScript/TypeScript and Rust pending it; decisions 2 and 3 untouched."  # 57ba
+- op: discuss  # 2079
+  at: '2026-11-25T19:14:30Z'  # 2079
+  by: agent  # 2079
+  actor: jgstern_agent  # 2079
+  clock: 5  # 2079
+  nonce: '2079'  # 2079
+  message: "Batch 5a measurement for decision 1 (the name step, option a). Kotlin: ON, with a screen of 353 standard-library names; 1,301 binds on okhttp and detekt-core; a blind judge read 15 of the binds on calls nothing resolved before: 14 right, 1 wrong (okio's BufferedSink.writeUtf8, a dependency's name, bound to the repository's DerWriter.writeUtf8); the Kotlin worker's own 15: 12 right. PHP: OFF. Measured on: 2 of 15 new binds right, 9 of 15 kept binds right (calls on values a framework call returned); 294 single-holder calls are unresolved for it. Java: OFF, no screen (typed language; the name bound nothing before). Evidence: ~/hypergumbo_lab_notebook/batch5a_11262026/ (DESIGN.md, judge/)."  # 2079
+- op: discuss  # 1c9d
+  at: '2026-11-26T03:33:38Z'  # 1c9d
+  by: agent  # 1c9d
+  actor: jgstern_agent  # 1c9d
+  clock: 6  # 1c9d
+  nonce: 1c9d  # 1c9d
+  message: "Measured by batch 5b (perl, ruby, lua, go; ADR-0064 section \"What batch 5b built and measured\"): the name step is ON for Lua (411 binds on kong and pandoc's Lua, all calls on a receiver; a blind judge read 15: 12 right, 2 wrong, 1 not decidable; the wrong ones are methods of third-party library objects) and OFF for Ruby (measured on: 513 binds, 7 right of 15: a Rails model's columns and associations), Go (measured on: 457 binds, 12 right of 15; no screen of the standard library's concrete methods) and Perl (it binds nothing there: subs are functions). Standing after 5b: on for JavaScript / TypeScript, Rust, Kotlin, Lua; off for C#, Java, PHP, Ruby, Go, Perl. Lua's 12 of 15 is the lowest rate among the languages it is on for; keeping it on was the orchestrator's call, stated in the pull request."  # 1c9d
+- op: discuss  # b013
+  at: '2026-11-28T12:06:53Z'  # b013
+  by: agent  # b013
+  actor: jgstern_agent  # b013
+  clock: 7  # b013
+  nonce: b013  # b013
+  message: "ADR-0064 batch 5d (PR #2431), name-only binds measured: Swift 2,496 of 5,540 resolved calls were bound by name alone; with a screen and the single-holder step ON 425 remain: 12 right, 3 wrong of 15 read by a blind judge (13 of 15 by the adapter's author); 278 of the 425 are implicit member calls. C++ 4,338 name + 1,607 same-file-name of 6,471: step measured ON (311 binds, 11 right of 15), shipped OFF. Scala 471 + 560, Groovy 25 + 3, Objective-C 1 + 1,125: all gone, step off. Swift and Lua stand at 12 of 15 with the step on, Go at 12 of 15 with it off: put to the owner in ADR-0064 O1."  # b013
+- op: discuss  # 8d24
+  at: '2026-11-29T04:57:38Z'  # 8d24
+  by: agent  # 8d24
+  actor: jgstern_agent  # 8d24
+  clock: 8  # 8d24
+  nonce: 8d24  # 8d24
+  message: "STATE 2026-11-29. The owner ruled the three decisions of this item (and a fourth) as recommended: (1) the single-holder name step is OFF for Swift and Lua (12 of 15 right is a guess), built in PR #2452, WI-luzog done; ON for C, ruled after a blind sample of 30 of C's 17,798 such binds (28 right, 1 plausible, 1 wrong; 10 of 10 controls right); (2) resolved_by becomes a field of Edge (WI-bimij, designed, not built); (3) the receiver-flavoured evidence_type values fold into ast_call plus the mark (WI-gilip, not built; four choices go to the owner first). This item can close when (2) and (3) are built, or now if it is read as \"the decisions were asked\": the owner's call.\nDOWNSTREAM MEASUREMENT 2026-11-29 (the owner's question: are downstream answers better, worse or neutral; only worse cancels). Today's consumer code (dev c2585a3f0) on the START maps of the programme (51 repositories, dev after #2393) and on the END maps; only answers that differ were judged, blind, by Opus subagents; thresholds written before any sample was drawn (~/hypergumbo_lab_notebook/o1_o4_11292026/NOTES.md; data and briefs in ~/hypergumbo_lab_notebook/downstream_11292026/).\ndead-code-maybe: 3,697 of 124,454 answers differ (864 candidates only at the end, 2,833 only at the start). Sample 60, at most 6 per repository: the END map right 40, the START map right 20, none undecided. BETTER (bar 39). Of 44 candidates the end dropped, 40 are live. Of 16 candidates the end added, ALL 16 are live: filed apart.\nverify-claims flows (docs/example-claims/generic-taint-claims.yaml): 225 flows differ (76 only at the end, 149 only at the start) on 14 repositories; all 53 there are under the cap were judged: END right 37, START right 8, undecided 8. BETTER (bar 35). Of 30 flows the end dropped, 26 are broken chains, 4 plausible, none real. Of 23 flows the end added, 11 real, 8 broken, 4 plausible; for two of the 8 the broken hop was checked and is the same edge in both maps (a caddy framework-dispatch edge; a Java same-arity overload).\nNOT MEASURED: slices as such, sketch ranking, test-coverage; any repository outside the 51. The start maps load with a schema-version warning (0.22.1 against 0.22.3). This is not a bakeoff session: the awaits_bakeoff_validation tag is left as it is."  # 8d24
+- op: update  # 1864
+  at: '2026-11-29T05:05:09Z'  # 1864
+  by: agent  # 1864
+  actor: jgstern_agent  # 1864
+  clock: 9  # 1864
+  nonce: '1864'  # 1864
+  set:  # 1864
+    status: done  # 1864
+- op: discuss  # a7ad
+  at: '2026-11-29T05:05:09Z'  # a7ad
+  by: agent  # a7ad
+  actor: jgstern_agent  # a7ad
+  clock: 10  # a7ad
+  nonce: a7ad  # a7ad
+  message: "Closed on the owner's word, 2026-11-29 (\"sounds like time to close it\"). This item asked three decisions of the owner and all three are ruled (2026-11-29, \"please follow your recommendation for all of these\"): (1) a bind by name alone: the single-holder name step is off for Swift and Lua (built, PR #2452, WI-luzog done) and stays on for C (ruled after a blind sample: 28 of 30 right); (2) resolved_by becomes a field of Edge: tracked and built under WI-bimij (not built yet); (3) the receiver-flavoured evidence_type values fold into ast_call plus the mark: tracked and built under WI-gilip (not built yet; its four choices go to the owner first). Closing this item does NOT say (2) or (3) are built. The awaits_bakeoff_validation tag is left on: no bakeoff session has run; the downstream measurement in the note above is not one."  # a7ad
+- op: update  # 1005
+  at: '2026-12-08T21:59:54Z'  # 1005
+  by: agent  # 1005
+  actor: jgstern_agent  # 1005
+  clock: 11  # 1005
+  nonce: '1005'  # 1005
+  set: {}  # 1005
+  add:  # 1005
+    tags: [concept_audit, concept_audit_20261125]  # 1005

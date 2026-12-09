@@ -1,0 +1,22 @@
+- op: create  # b6c9
+  at: '2026-11-30T14:34:34Z'  # b6c9
+  by: agent  # b6c9
+  actor: jgstern_agent  # b6c9
+  clock: 1  # b6c9
+  nonce: b6c9  # b6c9
+  data:  # b6c9
+    kind: work_item  # b6c9
+    title: "dart: enum constants (`enum Color { red, green; }`) emit no symbol"  # b6c9
+    status: todo_soft  # b6c9
+    priority: 3  # b6c9
+    parent:  # b6c9
+    tags:  # b6c9
+    - dart  # b6c9
+    - analysis_quality  # b6c9
+    - v21_residual  # b6c9
+    isbefore: []  # b6c9
+    duplicate_of: []  # b6c9
+    not_duplicate_of: []  # b6c9
+    pr_ref:  # b6c9
+    description: "A Dart enum's constants produce no node, while the enum's fields, methods and getters do (since 15cb70c10, owner-qualified). A reference to `Color.red` therefore has no target, and an enum reads as having no values. Repro (closure/dg/probes/dart_rest/a/a.dart): `enum Color { red, green; final int x = 1; String describe() { return 'c'; } int get code => 1; }`; `python -m hypergumbo_core run <dir>` lists Color, Color.x, Color.describe, Color.code and no red or green. Expected: Color.red and Color.green, kind field (the kind PHP enum cases got in a7e4eb464). Source: the gpdr builder's B4 residual, confirmed here; no count on the two Dart trees on disk. New nodes only: no existing hash input changes. Not checked: enhanced-enum constants with constructor arguments (`red(1)`)."  # b6c9
+    fields: {}  # b6c9

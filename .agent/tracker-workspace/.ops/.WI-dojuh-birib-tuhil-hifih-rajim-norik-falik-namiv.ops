@@ -1,0 +1,43 @@
+- op: create  # f0c5
+  at: '2026-12-06T20:42:48Z'  # f0c5
+  by: agent  # f0c5
+  actor: jgstern_agent  # f0c5
+  clock: 1  # f0c5
+  nonce: f0c5  # f0c5
+  data:  # f0c5
+    kind: work_item  # f0c5
+    title: "prepr's large-PR mode does not run the typed self-map: it is run by hand after the pre-PR run, or not at all"  # f0c5
+    status: todo_hard  # f0c5
+    priority: 1  # f0c5
+    parent:  # f0c5
+    tags:  # f0c5
+    - developer_experience  # f0c5
+    - process_guards_12062026  # f0c5
+    isbefore: []  # f0c5
+    duplicate_of: []  # f0c5
+    not_duplicate_of: []  # f0c5
+    pr_ref:  # f0c5
+    description: "REPRO (2026-12-06, three pull requests): the typed self-map gates (the local twin of the scheduled suite's self-tree-validation step: a map built with HYPERGUMBO_SCIP_PYTHON=1, then check-test-only-reachability --require-pass scip_python and check-self-tree-validation) are no step of scripts/prepr. They were run by a hand-made script AFTER the pre-PR run. PR #2580: killed for memory after a 1h49 run, the PR sent without it. PR #2582: failed after a 2h13 run on a real regression (typed share of Python method calls 54.5% against 98.6%), forcing a partial rerun. The script was re-made by sed three times and once came out empty.\nMECHANISM: the order of the one check that found a product regression that day, and whether it runs at all, rests on the orchestrator's memory; the multi-package playbook lists it last.\nEXTENT: every pull request built with PREPR_FINAL=1 (the playbook asks for the gates on an integrated tip). Not covered by this item: a pull request sent without PREPR_FINAL that adds a function with no production caller; the scheduled suite finds it up to 12 h later and the scheduled gate stops merges (the same shape the owner ruled on for check-self-claims, 2026-11-19: off by default, the cron is the backstop).\nDESIGN (reviewed adversarially before the build: ~/hg_wt_scratch/infra_mech/DESIGN.md, REVIEW.md): scripts/typed-self-map, committed. It refuses unless every hypergumbo_* module resolves inside its checkout; takes the checkout's smart-test lock and stops a running graph rebuild (a rebuild starting beside the 10 GB map is one way to the kill); waits a bounded time for 13 GB; builds with the scheduled step's environment into a map named by checkout and pid on real disk; runs both gates; an exit 2 of the reachability gate is a failure locally; one verdict line; a kill says \"do not restart unasked\". prepr runs it when PREPR_FINAL=1, after the quick tests and before the self-selected run, and stops on non-zero. No cache, no new switch.\nCLOSE WHEN: a PREPR_FINAL=1 run on this repository runs the typed self-map before its self-selected run and its summary carries the verdict line; a test pins that the script's environment and gate commands are those of .woodpecker/full-suite.yml; a stubbed red map stops prepr before the self-selected run."  # f0c5
+    fields: {}  # f0c5
+- op: discuss  # a7c8
+  at: '2026-12-06T22:09:07Z'  # a7c8
+  by: agent  # a7c8
+  actor: jgstern_agent  # a7c8
+  clock: 2  # a7c8
+  nonce: a7c8  # a7c8
+  message: "BUILT AND MERGED, NOT YET CLOSED: PR #2586 (dev 24feaf4f8). scripts/typed-self-map exists; scripts/prepr runs it after the quick tests and before the self-selected run when PREPR_FINAL=1, and also when the change adds a function whose name the production source holds nowhere else (added on review: the item's own EXTENT said a pull request without PREPR_FINAL was not covered; over the last 80 commits that touch source the rule fires on none).\nSHOWN: the script run for real on this repository by hand (2026-12-06, the branch before merge): PASS, map built in 1,017 s, 98.6% of Python method calls typed, a running graph rebuild stopped at the start; that run found the map's sketches left on disk, fixed and tested. Tests: the parity pair against .woodpecker/full-suite.yml (the step's whole environment block, its build command to the end of the line, both gate commands); a stubbed red map stops prepr before the self-selected run; a stopped script ends the build and what it started; an untyped map and a kill each carry \"do NOT start it again unasked\".\nOPEN, the first clause of CLOSE WHEN: no PREPR_FINAL=1 pre-PR run on this repository has run the step yet (the merged pull request changed no product source and did not need one). It closes on the next such run's summary line.\nNOT RUN FOR REAL: the script in a linked worktree; a memory refusal; a kill."  # a7c8
+- op: update  # 090f
+  at: '2026-12-07T06:53:01Z'  # 090f
+  by: agent  # 090f
+  actor: jgstern_agent  # 090f
+  clock: 3  # 090f
+  nonce: 090f  # 090f
+  set:  # 090f
+    status: done  # 090f
+- op: discuss  # b853
+  at: '2026-12-07T06:53:01Z'  # b853
+  by: agent  # b853
+  actor: jgstern_agent  # b853
+  clock: 4  # b853
+  nonce: b853  # b853
+  message: "DONE. The clause left open (\"no PREPR_FINAL=1 pre-PR run on this repository has run the step yet\") is met by the pre-PR run of the Kotlin constructions pull request (#2593), on branch jgstern-agent/feat/kotlin-constructions at 398ee8c31, started 2026-12-07 05:16:15Z. Its summary (~/hg_wt_scratch/next_pr/s8_kotlin/prepr.txt), in order: \"quick tests rc=0 ... 539 passed\"; \"typed self-map runs: PREPR_FINAL=1\"; \"typed self-map rc=0 05:34:36Z typed self-map: PASS: self-tree-validation rc=0, test-only-reachability rc=0 (no new test-only-reachable callables; Python method calls typed: 12455 of 12633 (98.6%)); map built in 1050 s\"; then \"self-selected run starting 05:34:36Z\". So the step ran BEFORE the self-selected run and its verdict line is in the summary. The other two clauses were shown when the step merged (#2586): `tests/test_typed_self_map.py` pins the environment block, the build command and both gate commands against `.woodpecker/full-suite.yml`, and `tests/test_prepr.py` stops the run before the self-selected step on a stubbed red map.\nWHAT THAT RUN ALSO SHOWED: the self-selected step after it went red on one test (a real defect of the branch, fixed in its own commit), and the re-run was made WITHOUT the switch, because the switch cannot be given for step 9 alone: with PREPR_FINAL=1 the 17-minute map is rebuilt whatever the fix touches. The final checks were then run by hand with step 9's two commands. That is a cost of the design as built, noted here and not filed as a defect.\nNOT ASSERTED: that the step catches every test-only callable (it judges what the typed map can type: 98.6% of method calls on that run); that the map on the last commit of #2593 passes (the step ran one commit earlier; the scheduled suite judges the merged tree).\nRESIDUAL: none filed. A switch for \"step 9 without step 2b\" after a late failure is an idea, not an item."  # b853

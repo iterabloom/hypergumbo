@@ -3,26 +3,28 @@
 
 The signature text of a ``def`` (and the declared type of a ``val`` / ``var``
 member) is the input hashed into the symbol's typed ``stable_id`` (spec §6).
-The renderer used to have a branch for five type node kinds only
-(``type_identifier``, ``generic_type``, ``tuple_type``, ``function_type``,
-``infix_type``): a parameter of any other kind was dropped whole, a return type
-of any other kind was dropped, and so was the return type of a ``def`` with no
-parameter clause. Parameter clauses were flattened into one, losing the
-``implicit`` / ``using`` keyword, and an extension method's receiver was not
-written at all. A member ``val``'s type was read only when it was a bare
-``type_identifier``. Two declarations that differed only there shared a hashed
-text.
+A renderer that branches on a few type node kinds (say ``type_identifier``,
+``generic_type``, ``tuple_type``, ``function_type``, ``infix_type``) drops a
+parameter of any other kind whole and a return type of any other kind; the
+return type of a ``def`` with no parameter clause must be written too.
+Flattening parameter clauses into one loses the ``implicit`` / ``using``
+keyword, an extension method's receiver must be written, and a member
+``val``'s type must be read whatever its kind, not only as a bare
+``type_identifier``. Two declarations that differ only in what is left out
+share a hashed text.
 
 Each test below writes the two declarations at the SAME path in two trees, so
 the file anchor is equal and the ids differ only if the hashed text does (in
 one file the occurrence ordinal would separate them whatever the text). The
-last tests pin hole-free texts and ids from before the fix, which must not move.
+last test pins the texts and ids of hole-free declarations, which must not
+move.
 """
 from pathlib import Path
 
 import pytest
 
 from hypergumbo_lang_mainstream.scala import analyze_scala, normalize_scala_signature
+from hypergumbo_core.identity_schemes import STABLE_ID_PREFIX
 
 
 def _symbol(root: Path, source: str, name: str):
@@ -86,7 +88,7 @@ def test_return_type_kind_is_hashed(tmp_path: Path, kind: str, decl: str, shown:
 
 
 def test_parameterless_def_return_type_is_hashed(tmp_path: Path) -> None:
-    """``def f: Int`` has no parameter clause; its return type was dropped."""
+    """``def f: Int`` has no parameter clause; its return type is still hashed."""
     a, b = _pair(tmp_path, _obj("def f: Int = 1"), _obj("def f: String = \"\""))
     assert a.signature == "(): Int"
     assert b.signature == "(): String"
@@ -118,7 +120,7 @@ def test_implicit_and_using_clauses_keep_their_keyword(tmp_path: Path, keyword: 
 
 
 def test_anonymous_using_parameters_are_written(tmp_path: Path) -> None:
-    """``(using Ord[Int], Show)`` has no ``parameter`` node; it was dropped whole."""
+    """``(using Ord[Int], Show)`` has no ``parameter`` node; it is written as its types."""
     a, b = _pair(
         tmp_path, _obj("def f(a: Int)(using Ord[Int], /* c */ Show): Int = a"),
         _obj("def f(a: Int)(using Ord[Long], /* c */ Show): Int = a"))
@@ -190,8 +192,8 @@ def test_normalizer_unclosed_clause_falls_back_to_shared() -> None:
     assert normalize_scala_signature("(a: Int") is None
 
 
-# Hole-free declarations: texts and ids recorded on the base arm (dev
-# 3da1f85b37) for this exact file at path A.scala. They must not move.
+# Hole-free declarations: texts and ids pinned for this exact file at path
+# A.scala. They must not move.
 HOLE_FREE = (
     "object O {\n"
     "  def p(a: Int, b: List[String]): Map[Int, String] = ???\n"
@@ -207,14 +209,14 @@ HOLE_FREE = (
     "}\n"
 )
 HOLE_FREE_PINS = {
-    "O.p": ("(a: Int, b: List[String]): Map[Int, String]", "hgstableid15:bb4038a1b0306639"),
-    "O.q": ("(f: (Int, String) => Boolean, t: (Int, Int))", "hgstableid15:14d159e9ddc767c5"),
-    "O.r": ("(a: A | B, b: F[_]): Int", "hgstableid15:a67407c0019ffdd7"),
-    "O.s": ("(): Int", "hgstableid15:e5f6ef73b995c21d"),
-    "O.u": ("()", "hgstableid15:cb227b6fa4999140"),
-    "O.v": ("Int", "hgstableid15:efbf633667397858"),
-    "O.w": (None, "hgstableid15:b056729bff274ba9"),
-    "K.this": ("(s: String)", "hgstableid15:7e8221197b502170"),
+    "O.p": ("(a: Int, b: List[String]): Map[Int, String]", f"{STABLE_ID_PREFIX}bb4038a1b0306639"),
+    "O.q": ("(f: (Int, String) => Boolean, t: (Int, Int))", f"{STABLE_ID_PREFIX}14d159e9ddc767c5"),
+    "O.r": ("(a: A | B, b: F[_]): Int", f"{STABLE_ID_PREFIX}a67407c0019ffdd7"),
+    "O.s": ("(): Int", f"{STABLE_ID_PREFIX}e5f6ef73b995c21d"),
+    "O.u": ("()", f"{STABLE_ID_PREFIX}cb227b6fa4999140"),
+    "O.v": ("Int", f"{STABLE_ID_PREFIX}efbf633667397858"),
+    "O.w": (None, f"{STABLE_ID_PREFIX}b056729bff274ba9"),
+    "K.this": ("(s: String)", f"{STABLE_ID_PREFIX}7e8221197b502170"),
 }
 
 

@@ -1,0 +1,70 @@
+- op: create  # 11c4
+  at: '2026-11-20T18:33:23Z'  # 11c4
+  by: agent  # 11c4
+  actor: jgstern_agent  # 11c4
+  clock: 1  # 11c4
+  nonce: 11c4  # 11c4
+  data:  # 11c4
+    kind: work_item  # 11c4
+    title: "ts/js: callbacks in getter+setter, field initializers and static blocks tie; computed-name methods emit nothing"  # 11c4
+    status: todo_soft  # 11c4
+    priority: 4  # 11c4
+    parent:  # 11c4
+    tags:  # 11c4
+    - stable_id  # 11c4
+    isbefore: []  # 11c4
+    duplicate_of: []  # 11c4
+    not_duplicate_of: []  # 11c4
+    pr_ref:  # 11c4
+    description: "After PR 5 (WI-fupus), TS/JS static and instance members get distinct ids, and a static method labels its scope `static <name>`. Four callback-scope forms still tie, verified on fixtures only, split only by occurrence order:\n\n1. Callbacks in a getter and the setter of the same name.\n2. Callbacks in two class field initializers.\n3. Callbacks in two `static {}` blocks.\n4. Computed-name methods (`[Symbol.iterator]()`) label nothing and emit no symbol.\n\nNot checked on a real repository. Repros: ~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/pr5/fupus/residual_fixtures/."  # 11c4
+    fields: {}  # 11c4
+- op: discuss  # a1e8
+  at: '2026-11-24T05:40:48Z'  # a1e8
+  by: agent  # a1e8
+  actor: jgstern_agent  # a1e8
+  clock: 2  # a1e8
+  nonce: a1e8  # a1e8
+  message: "PR #2354 (stable-id v19, 2026-11-23/24), jsts agent commit 4a0b62b8f (on the PR branch as 0fc3c7f6e): a JS/TS callable now labels its locals' scope chain by name plus its own hashed signature. Effect on this item:\n- Point 1 (callbacks in a getter and its setter): fixed by that commit per its message (\"A getter and its setter need no word: the setter takes one parameter\"). Drafting-agent probe on the PR tip 3269081cf, locals sweep fixture ~/hypergumbo_lab_notebook/v19_11232026/residuals/probes/mixed/js_sweep.js: the two `function h` locals of `get p()` and `set p(v)` now have distinct stable ids (hgstableid19:6a4a6c9cf21b8c5b, :7f61055c10097543). Callbacks (not named locals) in the getter/setter pair were not re-run by the drafting agent.\n- Point 4 (computed-name methods) stands: locals of computed- or string-keyed methods are still tied (\"no name is read for them\").\n- New still-tied forms the commit lists: locals of two anonymous callbacks (two it(...) bodies), of two callables with one name and one signature (function s(a) declared twice), of objects assigned to member expressions (x.a = { m() {} }).\n- Measured, named-local pre-split tie groups (not _cb_*): knex 39 -> 34, hocuspocus 85 -> 85, nest/packages 103 -> 103; all groups incl. _cb_*: knex 684 -> 677, hocuspocus 213 -> 212, nest 685 -> 685. 36 remaining groups were sampled and sit in anonymous callbacks; the rest were not read.\n- Occurrence renumbering: an anonymous `_cb_*` callback's id moves when a same-named sibling with the same hashed text joins or leaves its group (knex 24 ids moved this way in 0f5db7682, hocuspocus 4).\nDetail: ~/hypergumbo_lab_notebook/v19_11232026/jsts/RESULTS.md, jsts/commit_msgs/c5.txt, jsts/finam/.\nPoints 2 and 3 (field initializers, static blocks) were not re-checked."  # a1e8
+- op: discuss  # 10f2
+  at: '2026-11-29T22:42:57Z'  # 10f2
+  by: agent  # 10f2
+  actor: jgstern_agent  # 10f2
+  clock: 3  # 10f2
+  nonce: 10f2  # 10f2
+  message: "Owner ruling 2026-11-29 on the stable-id packet's section F (\"for F please close and rescope as you suggest\"). Re-run 2026-11-29 on dev c11796ace (scheme hypergumbo-stableid-v20), fixture copies under /tmp/packet_f_rerun (sources kept in ~/hypergumbo_lab_notebook/bump_packet_11292026/fixtures/).\nPOINT 1 CLOSED (callbacks in a getter and the setter of the same name tie): no longer reproduces, as this item's own 11-24 note found. Fixture a.js, class A with `get p() { return [1].map(x => x) }` and `set p(v) { [1].map(x => x) }`: the two _cb_map callbacks are hgstableid20 861b93099ec31019 (line 2) and 8f7d2044c84555ff (line 3); the getter 45621e37c7fc91bf, the setter ba556a2bbc601c77. Fixed in v19. STILL OPEN: points 2 and 4 (packet table A), point 3 (the packet recommends declining it; no ruling yet)."  # 10f2
+- op: discuss  # b6e9
+  at: '2026-11-29T22:53:00Z'  # b6e9
+  by: agent  # b6e9
+  actor: jgstern_agent  # b6e9
+  clock: 4  # b6e9
+  nonce: b6e9  # b6e9
+  message: "OWNER RULING 2026-11-29 (in session) on the stable-id packet (~/hypergumbo_lab_notebook/bump_packet_11292026/PACKET.md). Owner: \"suppose we include all of A and B, and include C while following your recommendation for each item, and also address everything in E, plus everything remaining in WI-rosog, WI-juzit, WI-zopan, WI-tadam, WI-dokos, WI-fanup, WI-nugod, and WI-gikif. what is the minimum number of PRs ...\", then: \"go ahead with the one PR, as you suggest\". So ONE pull request carries scheme v21 and the no-bump parts. FOR THIS ITEM: everything remaining is in scope: points 2 and 4, and point 3 (static blocks). Said to the owner before the ruling: a label can separate static-block locals from other locals; two identical static blocks still tie, because the contract forbids ordinals."  # b6e9
+- op: discuss  # 7103
+  at: '2026-11-30T14:38:53Z'  # 7103
+  by: agent  # 7103
+  actor: jgstern_agent  # 7103
+  clock: 5  # 7103
+  nonce: '7103'  # 7103
+  message: "Points 1 to 4 are done; the item stays open for forms its own 2026-11-24 note lists, which no commit of PR #2473 (the v21 pull request) addresses. Built: commit 451d2a70e labels the scope of a class field's initializer and of a method with any key (computed, string, numeric, private), and emits computed-name methods as symbols (A.[Symbol.iterator], A.str); 2fcf8beeb labels a `static {}` block; da21daa56 restates the spec. Re-run on the branch tip 576d876dd with analyze_javascript on the fixtures: the f1 and f2 initializer callbacks have two ids (one before), the h locals of g1, g2, [Symbol.iterator]() and ['str']() four ids (one before), and decorator, extends, static-block and computed-field callbacks are apart. Two identical static blocks still tie: no declared fact tells them apart and the contract forbids ordinals (said to the owner before the ruling). The getter and setter callbacks stay apart. Still tied on the tip, as on the base code: objects assigned to member expressions (`x.a = { m() {} }` and `x.b`: the methods m and their locals), locals of two anonymous it(...) callbacks, and locals of string- or computed-keyed object-literal functions. Residuals filed: computed-key methods read as dead code; the object-literal label sentence below. The owner's ruling of 2026-11-29 put everything remaining in this item in scope; the forms of the 2026-11-24 note were left out of the work package by the orchestrator's reading of the item, not by a ruling. Evidence commit 576d876dd is the pull request's branch one test-only commit before its tip; dev after the merge is eb63adae8.\n\nAlso recorded here: Re-run 2026-11-30 on the v21 branch tip 576d876dd (fixture closure/pjs/rs/dokos_x, ties.py js): besides `x.a = { m() {} }` / `x.b = { m() {} }` (methods m and their locals tie), the object-literal functions PR #2473 (the v21 pull request) made symbols (commit 7799d3777) label their locals only when the key is an identifier: `{ 'p-1': function () { function r() {} }, 'p-2': ... }` gives two key functions and one id for both r, and a computed key (`['k1']: () => {...}`) emits no key function and its locals tie; the jsts builder also measured tie groups among the new key functions themselves where an object with one key and one signature is passed twice to calls (hocuspocus 5 groups / 14 symbols, nest/packages 27 / 81, vite 3 / 8, builder's arm, not re-run). These are the same unlabelled-holder family as this item's remaining forms.\n\nResidual items filed: WI-zopap-jibak-bodaj-pojok-mutik-sumif-kahuz-viras (JS/TS: computed-key methods (`[Symbol.iterator]`) are new symbols nothing reaches; dead-code lists them)."  # 7103
+- op: discuss  # 3690
+  at: '2026-11-30T14:55:39Z'  # 3690
+  by: agent  # 3690
+  actor: jgstern_agent  # 3690
+  clock: 6  # 3690
+  nonce: '3690'  # 3690
+  message: "OWNER RULING 2026-11-30 (in session, after PR #2473 merged), verbatim: \"re WI-dokos labels -- yes queue them for the next bump\". CONDITIONAL ON THE NEXT STABLE-ID BUMP (build with it, do not bump for it alone): (a) a scope label for an object literal assigned to a member expression (`x.a = { m() {} }` and `x.b = { m() {} }`: the methods m and their locals tie today); (b) scope labels for string-keyed and computed-keyed object-literal functions (`{ 'p-1': function () { function r() {} } }`: the locals r tie; a computed key emits no key function). What I asked the owner: whether to queue these labels, which were ruled into v21 on 2026-11-29 (\"everything remaining\") and left out of the work package by my reading of the item. Measure on hocuspocus, nest and vite when built. NOT queued, and why: the locals of two anonymous `it(...)` callbacks (closures stay unlabelled, decision C1), and one name with one signature declared twice in one scope (no declared fact tells them apart)."  # 3690
+- op: update  # 73db
+  at: '2026-12-02T07:44:03Z'  # 73db
+  by: agent  # 73db
+  actor: jgstern_agent  # 73db
+  clock: 7  # 73db
+  nonce: 73db  # 73db
+  set:  # 73db
+    title: "ts/js: two identical static blocks tie; member-assigned and string- or computed-keyed object-literal function locals tie"  # 73db
+- op: discuss  # 39bc
+  at: '2026-12-02T07:44:03Z'  # 39bc
+  by: agent  # 39bc
+  actor: jgstern_agent  # 39bc
+  clock: 8  # 39bc
+  nonce: 39bc  # 39bc
+  message: "Re-scoped 2026-12-02 (owner: re-scope the partly-fixed items of the WI-sagiv pilot). Title was: ts/js: callbacks in getter+setter, field initializers and static blocks tie; computed-name methods emit nothing. Run at dev 4e6dfd869 by a blind verifier: python ties.py js dokos/src (analyze_javascript direct, pre-split stable ids; ties.py copied from v21_11292026/closure/pjs) on the item's residual_fixtures r1-r3.ts plus r4.ts (computed/string-key methods), r6.ts (two different static blocks), r5.js/r7.js (dokos_x residual forms); also hypergumbo run dokos/src Observed: r1.ts getter/setter _cb_f 63c3ee39.. vs 478f0451..; r2.ts field-init _cb_map e8802993.. vs 712bd144..; r4.ts 'method D.[Symbol.iterator]' and 'D.str' emitted, h locals 047ad257.. vs 9bb257e2..; tie group still: [('r3.ts', 2, 'function', '_cb_f'), ('r3.ts', 3, 'function', '_cb_f')]; also tied: x.a/x.b methods m and locals, 'p-1'/'p-2' locals r, computed-key locals s, two it(...) callback locals Parts: No longer hold: point 1 (getter/setter callbacks), point 2 (field-initializer callbacks), point 4 (computed-name methods now emitted, locals apart). Still holds: point 3 for the filed repro r3.ts (two identical static blocks tie pre-split; two different static blocks are apart). Also still tied: the queued residual forms (member-assigned object literals x.a/x.b, string- and computed-keyed object-literal function locals). Verifier's note: The remaining point-3 tie is declared unfixable by the item (no ordinals allowed); the member-assigned and string/computed-key object literal labels are queued for the next stable-id bump per the 2026-11-30 owner ruling. Evidence: ~/hypergumbo_lab_notebook/done_never_closed_pilot_12022026/verify/b6/ (this item's row and work files)."  # 39bc

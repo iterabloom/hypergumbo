@@ -1,0 +1,42 @@
+- op: create  # d48a
+  at: '2026-11-19T21:23:57Z'  # d48a
+  by: agent  # d48a
+  actor: jgstern_agent  # d48a
+  clock: 1  # d48a
+  nonce: d48a  # d48a
+  data:  # d48a
+    kind: work_item  # d48a
+    title: "dart: hashed signature text keeps some parameter names and loses a group's closing bracket"  # d48a
+    status: todo_hard  # d48a
+    priority: 3  # d48a
+    parent:  # d48a
+    tags:  # d48a
+    - stable_id  # d48a
+    isbefore: []  # d48a
+    duplicate_of: []  # d48a
+    not_duplicate_of: []  # d48a
+    pr_ref:  # d48a
+    description: "Dart: the hashed signature text keeps some parameter names, keeps inner names of function-typed parameters, and loses a group's closing bracket.\n\nREPRO: normalize_dart_signature(\"(int a, [int c = ..., String? d])\") gives \"(int,[int c, String?)\" - the name c survives (renaming it moves the id) and the ] is lost. Existing before PR 3's layout fix; found by PR 3 agent 7 (~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/pr3/agent7/RESULTS.md R7). Agent 7 also notes the Dart text leaves a named group's { open, so its commas read as commas inside a type. Fixing it moves Dart typed ids, so it needs a stable-id bump."  # d48a
+    fields: {}  # d48a
+- op: discuss  # 346a
+  at: '2026-11-19T21:24:43Z'  # 346a
+  by: agent  # 346a
+  actor: jgstern_agent  # 346a
+  clock: 2  # 346a
+  nonce: 346a  # 346a
+  message: "OWNER RULING 2026-11-19 (in session): build in PR 3 (the stable-id v16 bump), one agent before the bump agent."  # 346a
+- op: update  # 4def
+  at: '2026-11-20T01:48:52Z'  # 4def
+  by: agent  # 4def
+  actor: jgstern_agent  # 4def
+  clock: 3  # 4def
+  nonce: 4def  # 4def
+  set:  # 4def
+    status: done  # 4def
+- op: discuss  # a753
+  at: '2026-11-20T01:48:53Z'  # a753
+  by: agent  # a753
+  actor: jgstern_agent  # a753
+  clock: 4  # a753
+  nonce: a753  # a753
+  message: "Done in PR #2291 (dev 703dce32b; commit 0ba139f47). Live on dev 703dce32b: python ~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/closure_pr3/dart_hashed.py 'void f(int a, [int c = 1, String? d]) {}' -> hashed '(int,[int,String?])' (item: '(int,[int c, String?)': name c kept, ] lost). hypergumbo survey: k(int a, [int c = 1, String? d]) in variant a and k(int a, [int cc = 2, String? dd]) in variant b share hgstableid16:eb0cc91411f9962d (renaming c/d does not move it); control c, k(int a, [int c = 1, int? d]) (type changed) -> e5a4560eba2a5187. Named group closes too: w({\\n required String text,\\n int sid,\\n}) and the one-line form both hash '({required String,int})'. Evidence: ~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/closure_pr3/kovok.txt"  # a753

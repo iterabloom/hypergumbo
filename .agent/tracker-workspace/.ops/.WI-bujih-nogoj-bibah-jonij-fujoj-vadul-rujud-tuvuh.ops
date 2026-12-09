@@ -1,0 +1,64 @@
+- op: create  # 91fc
+  at: '2026-11-25T07:14:32Z'  # 91fc
+  by: agent  # 91fc
+  actor: jgstern_agent  # 91fc
+  clock: 1  # 91fc
+  nonce: 91fc  # 91fc
+  data:  # 91fc
+    kind: work_item  # 91fc
+    title: "lang-common: what each analyzer does when a name has several declarations (the probe list for batch 5e)"  # 91fc
+    status: todo_hard  # 91fc
+    priority: 3  # 91fc
+    parent:  # 91fc
+    tags:  # 91fc
+    - call_graph  # 91fc
+    - analysis_quality  # 91fc
+    - call_matrix  # 91fc
+    isbefore: []  # 91fc
+    duplicate_of: []  # 91fc
+    not_duplicate_of: []  # 91fc
+    pr_ref:  # 91fc
+    description: "PURPOSE\nThe probe result for batch 5e (lang-common): what each analyzer was seen to do when a name has more than one declaration, read in the code while stamping resolved_by (2026-11-25; lines at the mark PR's head). The design says 5e moves \"only the analyzers a probe shows guessing or leaking\". This is that list. Fixtures only for most; no real-code count per route.\n\nSTATEMENT\nAfter batch 5e, each route below binds by the language's own visibility rule or leaves the call unresolved with its candidates.\n\nBY MECHANISM\nA. Run-wide one-declaration-per-name table, last writer wins (core `register_symbol`, see the core lookup item): commonlisp, cuda, elm, haskell (977: even a call to a function of the caller's own module), julia, nix (551: ignores let / with / import scope), glsl, hlsl, wgsl, starlark, fortran, clojure, dart, erlang bare calls; own tables in matlab.py:360, racket.py:246, scheme.py:439 (both ignore `require` and local scope), robot.py:289 / 364, purescript.py:255.\nB. The qualifier or receiver the call writes is dropped:\n   - clojure.py:564-566: an alias-qualified call whose alias is not in the require map is looked up by bare name.\n   - julia.py:1137: `Other.add(x)` is first looked up in the caller's file table by `add` alone.\n   - ocaml.py:511: `M.f` whose exact key misses falls back to bare `f`.\n   - fsharp.py:1871-1880: a dotted `x.F` whose member resolution fails falls back to bare `F` run-wide.\nC. The language's own rule is contradicted:\n   - erlang.py:875-881: a bare `f()` not defined in the module binds by run-wide name with no `-import` (Erlang allows local, imported, or auto-imported): 108 such edges on rebar3/apps.\n   - erlang.py:1113-1115: `mod:f(a, b)` binds whichever arity registered last; the call's arity is not used.\n   - purescript.py:543-549: the bare-name lookup runs BEFORE the caller's-module lookup.\n   - robot.py:364 registers TEST CASES in the keyword table; `Resource` imports are not consulted.\n   - starlark.py:535: an aliased load `cr = \"custom_rule\"` looks up the alias, never the original name.\n   - r_lang.py:669: R names may contain dots; the suffix match splits `a.helper` at the dot, so `pkga::helper` binds a function literally named `a.helper`.\nD. A pick among several:\n   - fsharp.py:1016 `_fsharp_pick`: several overloads that take the argument count, first by position (flagged ambiguous, an edge is still emitted).\n   - dart.py:1835 `_pick_supertype`: several same-named supertypes outside the file, first by id (flagged fallback, 0.5).\n   - elixir.py:3185-3196 and the pipe route 3337-3347: the local table is the FILE's, so a file with two modules defining f/1 emits an edge to BOTH.\nE. Variable types per file, not per function: dart.py:1324 `var_types` (the defect step 1 fixed in ten languages; dart was not probed there).\n\nSEEN, NOT INVESTIGATED\n- julia: a function's own signature `run(x)` is a call_expression, so every function emits a self `calls` edge at pass time; gone from the finalized map, why was not checked.\n- fsharp: `let c = Shape.Make 1.0` inside a function body after another let produced no edge; the same call at top level did.\n- erlang.py:788 / 849 and ocaml.py:542 create a `calls` edge with the default is_resolved=True to an id no node has; finalize makes it unresolved. Whether finalize re-derives confidence for these was not checked.\n\nSource: ~/hypergumbo_lab_notebook/resolution_mark_11252026/common/RESULTS.md."  # 91fc
+    fields: {}  # 91fc
+- op: discuss  # 5b68
+  at: '2026-11-28T12:19:26Z'  # 5b68
+  by: agent  # 5b68
+  actor: jgstern_agent  # 5b68
+  clock: 2  # 5b68
+  nonce: 5b68  # 5b68
+  message: "Batch 5e scope, decided 2026-11-28 (design: ~/hypergumbo_lab_notebook/batch5e_11262026/DESIGN.md, \"The design proper\"). The probe (11 trees) and eight read-only inventories are done; baseline at dev 95e13f62b: ocaml 3,872 of 4,098 resolved calls bound by name alone, robot 2,091 of 2,091, r 843 of 843, clojure 158 by name + 490 by a same-file table, erlang 112 of 5,459, elixir 0 by name and 3,081 by a table keyed by short name over EVERY module of a file.\nIN the batch (adapters in progress): ocaml, r, robot, clojure, erlang, elixir.\nNOT in the batch, and what their inventories say (each with file:line in dart.md / small.md there):\n- dart: a bare call is bound by name among everything, last writer wins (a file's call to its own helper bound to another file's); a typed-receiver call finds \"Class.m\" by name; the selector route and the `primary` route are dead under the bundled grammar; var_types is per FILE (WI-donoz); no edge and no stub for: a construction without `new`, a method call on a receiver not in var_types, an inherited method (WI-riroz), any call that is not the head of an expression statement (`var x = f()`, `return f()`, `await f()`, an argument), `this.m()` / `super.m()`, cascades, calls in a constructor / getter / setter / operator body (WI-sujon), any function whose `{` is on a later line than its signature. `hide`, `part`, `part of` not parsed. No tree of ours exercises bare calls (sherpa-onnx's examples have only receiver calls: 0 resolved, 0 unresolved). Its larger defect is recall, so it gets its own pass after 5e.\n- matlab, racket, scheme: one route by name among everything, one fact-less stub; racket and scheme screen builtins (73 and 54 names), matlab screens nothing and parses no import.\n- purescript: name, same_module, qualified and a stub; imports not parsed. julia: name and same_file, every miss dropped, `r.f()` binds a same-file f with the receiver ignored (and WI-gadag). fsharp: 8 routes, 1 by name (`Lib.libf` is bound by name, functions being registered bare), every miss of the name lookup dropped.\nNo local tree exists for those six (the .fs files found are Forth; purescript has 17 files): they keep the mark they have until a tree is at hand."  # 5b68
+- op: discuss  # 668c
+  at: '2026-11-28T15:49:35Z'  # 668c
+  by: agent  # 668c
+  actor: jgstern_agent  # 668c
+  clock: 3  # 668c
+  nonce: 668c  # 668c
+  message: "Batch 5e merged as PR #2438 (2026-11-28). Result per analyzer on 11 repositories (resolved calls before -> after; bound by name alone before -> after): ocaml 9,172 -> 4,255 (8,299 -> 0); clojure 6,108 -> 3,787 (4,218 -> 0, and 1,888 by a same-file name table -> 0); erlang 5,459 -> 5,407 (112 -> 0); elixir 5,272 -> 5,281 (its 3,081 same-file binds keep their targets and are now the enclosing module's); r 843 -> 1,288 (843 -> 0); robot 2,091 -> 2,128 (2,091 -> 0). No declared symbol's id or stable id moved (23,883). Blind judges: no sampled edge went right to wrong; detail in ADR-0064's section. STILL OPEN under this item: dart and the six fixture-only analyzers (matlab, racket, scheme, purescript, julia, fsharp), as the note of 2026-11-28 above says.\n"  # 668c
+- op: discuss  # 0ed8
+  at: '2026-11-28T20:09:42Z'  # 0ed8
+  by: agent  # 0ed8
+  actor: jgstern_agent  # 0ed8
+  clock: 4  # 0ed8
+  nonce: 0ed8  # 0ed8
+  message: "Batch 5g: this item's probe for batch 5e ran 11 repositories that held no CUDA, GLSL, Haskell or Elm file, so four analyzers of mechanism A were not measured then. Measured 2026-11-28 on the 51-set's trees: CUDA 2,317 of 2,317 resolved calls by name (503 on a name several functions hold), GLSL 403 of 403 (248), Haskell 621 of 625, Elm 393 of 400. CUDA and GLSL are moved by batch 5g (own file first; the name as written, where both had lowercased it). Haskell and Elm are filed apart with their counts. Still open here: dart and the six fixture-only analyzers, as before; nix (2 name binds), starlark (22, none on a shared name)."  # 0ed8
+- op: discuss  # bbc1
+  at: '2026-11-28T20:13:13Z'  # bbc1
+  by: agent  # bbc1
+  actor: jgstern_agent  # bbc1
+  clock: 5  # bbc1
+  nonce: bbc1  # bbc1
+  message: "Dart, probed 2026-11-28 at dev b2a160f7e on every local Dart tree (sherpa-onnx flutter/, dart-api-examples/, flutter-examples/: 116 files, 365 functions and methods): 9 instantiates edges marked name, 3 unresolved calls, 0 resolved calls. The rollout does not move Dart: its guessing routes produce 9 edges and nothing local would measure a refusal; the defect is recall, filed as its own item with the list of dropped shapes (batch5e_11262026/dart.md, sections 5 and 5b). Dart keeps the mark name, as the six fixture-only analyzers do. Maps: ~/hypergumbo_lab_notebook/dart_11282026/probe/."  # bbc1
+- op: discuss  # a1ef
+  at: '2026-12-01T05:36:08Z'  # a1ef
+  by: agent  # a1ef
+  actor: jgstern_agent  # a1ef
+  clock: 6  # a1ef
+  nonce: a1ef  # a1ef
+  message: "Name fixture (plan 1 step 2a, 2026-12-01, code of dev f90f2b812; packages/hypergumbo-lang-common/tests/_name_matrix_fixture_common.py): 23 analyzers of this package have a pinned row; 38 cells are guesses (the bind follows file order, or a bare name is bound with nothing visible) and each names this item. Right in every cell: clojure, elixir, erlang, ocaml, r_lang, robot.\nOne face of mechanism A the two-order arms cannot show: file order is by extension before name in hlsl and scheme. A file's own function loses to a namesake in a file of a later-read extension in BOTH name orders (hlsl: main.hlsl's local_fn loses to other.hlsli's; scheme: main.scm's loses to other.ss / .sld / .sls). Same cause as mechanism A (one declaration per name, last writer wins); no separate item. Repro: ~/hypergumbo_lab_notebook/call_graph_plan1_12012026/step2/repros/builder_findings.py hlsl scheme.\nPureScript: the import route is filed apart (a call to an imported function is never bound)."  # a1ef
+- op: discuss  # 023b
+  at: '2026-12-02T07:44:01Z'  # 023b
+  by: agent  # 023b
+  actor: jgstern_agent  # 023b
+  clock: 7  # 023b
+  nonce: 023b  # 023b
+  message: "Pilot re-run 2026-12-02 (WI-sagiv; owner: re-scope the partly-fixed items); title kept. Run at dev 4e6dfd869 by a blind verifier: hypergumbo survey <wd>/bujih/{scheme,hlsl,erl,erlar,racket,julia,matlab} --out <c>.json --no-sketch-fan-out --no-handler-slices; printed every calls edge with is_resolved / resolved_by Observed: julia (main.jl: add(x)=1; caller calls Other.add(x); other.jl module Other add(x)=2): 'caller -> julia:main.jl:1-1:add:function resolved=True by=same_file'. scheme main.scm caller -> 'scheme:main.scm:1-1:local-fn' by=same_file (not other.ss); hlsl main -> 'hlsl:main.hlsl:1-1:local_fn' by=same_file (not other.hlsli); erlang bare helper() with no -import -> external_symbol resolved=False; erlang b:f(1, 2) with f/1 and f/2 -> 'b.erl:3-3:f/2' by=i... Parts: Still holds: julia mechanism B (Other.add(x) bound to the caller's own-file add, qualifier dropped). No longer holds in these probes: scheme and hlsl last-writer-wins across extensions (12-01 note), erlang bare call with no -import (C), erlang mod:f arity (C), racket and matlab run-wide bare-name bind (A; now unresolved). Not probed: dart, purescript, fsharp, nix, starlark, glsl/wgsl, commonlisp, fortran, haskell/elm, clojure/ocaml/r/robot/elixir (reported fixed by PR #2438). Verifier's note: Racket now leaves a call to a required module's helper unresolved instead of binding a.rkt; that meets the statement's 'or leaves the call unresolved' but loses recall. Evidence: ~/hypergumbo_lab_notebook/done_never_closed_pilot_12022026/verify/b4/ (this item's row and work files)."  # 023b

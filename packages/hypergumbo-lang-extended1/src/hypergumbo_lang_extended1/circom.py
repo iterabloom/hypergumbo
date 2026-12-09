@@ -32,10 +32,12 @@ reaches another template's signal, and then only B's. tree-sitter-circom
 binds ``<==`` tighter than ``.`` and ``[...]`` (``y <== c.out`` parses as
 ``(y <== c).out``), so a constraint is read from the leaves of its whole
 expression. A template or function name resolves to the referring file's
-definition, then the nearest one its includes reach, then the only one in
-the repository; with several and none visible, the last registered, at the
-``NameResolver`` ambiguity confidence. An include resolves next to the
-including file, else by path suffix, and its edge targets that file's node.
+definition, then the one definition its includes reach, then the only one in
+the repository. Several the includes reach, or several in the repository
+and none visible, is a refused tie (ADR-0064: an unresolved call beats a
+guess): an unresolved call edge, never a pick among them. A name nothing
+declares emits no call edge. An include resolves next to the including
+file, else by path suffix, and its edge targets that file's node.
 
 Why This Design
 ---------------
@@ -46,7 +48,6 @@ Why This Design
 """
 from __future__ import annotations
 
-import math
 import posixpath
 import warnings
 from collections import deque
@@ -55,7 +56,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Iterator, Optional
 
 from hypergumbo_core.discovery import find_files
-from hypergumbo_core.ir import Edge, Span, StableId, Symbol, make_pass_id
+from hypergumbo_core import resolved_by
+from hypergumbo_core.ir import Edge, NodeId, Span, StableId, Symbol, make_pass_id
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
     FileAnalysis,
@@ -63,8 +65,11 @@ from hypergumbo_core.analyze.base import (
     find_child_by_type,
     iter_tree,
     make_file_id,
+    make_module_import_dst,
     make_symbol_id,
+    make_unresolved_edge,
     node_text,
+    distinguish_same_line_ids,
 )
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.overload_arity import declared_arity_stable_id
@@ -103,7 +108,7 @@ _CALLABLE_KINDS = frozenset({"class", "function"})
 
 def _definition_symbol_id(
     definition: "tree_sitter.Node", source: bytes, file_path: str,
-) -> Optional[str]:
+) -> Optional[NodeId]:
     """The symbol id pass 1 gave a template or function definition node."""
     name_node = find_child_by_type(definition, "identifier")
     if name_node is None:  # pragma: no cover - the grammar requires a name
@@ -343,13 +348,15 @@ class _CircomScope:
       signal goes through a component (``c.in``), whose template is resolved
       first.
     - A template or function name resolves to the definition in the
-      referring file, else to the nearest one its includes reach (breadth
-      first), else to the only definition in the repository. Several
-      definitions none of which is visible keep the old last-registered
-      pick, with the ``NameResolver`` ambiguity confidence: circom's
-      namespace is that of the whole compilation unit, so a file can use a
-      template its *includer* brought in, and dropping the edge would be the
-      silent direction.
+      referring file, else to the one definition its includes reach, else
+      to the only definition in the repository. Several the includes reach
+      (circom rejects a name defined twice in one compilation unit, so the
+      tree holds more than one program, a vendored copy say), or several in
+      the repository none of which is visible, is a refused tie: nothing
+      says which, so no definition is chosen (ADR-0064) and the call is an
+      unresolved edge. It is not dropped: circom's namespace is that of the
+      whole compilation unit, so a file can use a template its *includer*
+      brought in, and a dropped call reads as no call.
     - An include resolves as the C closure does (``include_closure.py`` in
       hypergumbo-lang-mainstream): next to the including file first, else
       every repository file whose path ends with the include text at a path
@@ -410,8 +417,14 @@ class _CircomScope:
 
     def resolve_callable(
         self, name: str, path: str, kinds: frozenset[str],
-    ) -> Optional[tuple[Symbol, float]]:
-        """The definition ``name`` names from ``path``, and the match quality."""
+    ) -> Optional[tuple[Optional[Symbol], float, str]]:
+        """The definition ``name`` names from ``path``, the match quality, and
+        what scoped the choice (a ``resolved_by`` value).
+
+        ``None`` when nothing of that name and kind is defined. A refused tie
+        (several definitions and nothing choosing one) is ``(None, 0.0, "")``:
+        the call is in the repository, only its target is undecided.
+        """
         candidates = [s for s in self.callables.get(name, ()) if s.kind in kinds]
         if not candidates:
             return None
@@ -419,15 +432,18 @@ class _CircomScope:
         for sym in candidates:
             first_by_path.setdefault(sym.path, sym)
         if path in first_by_path:
-            return first_by_path[path], NameResolver.CONFIDENCE_EXACT
-        for included in self.closure(path):
-            if included in first_by_path:
-                return first_by_path[included], NameResolver.CONFIDENCE_EXACT
-        if len(candidates) == 1:
-            return candidates[0], NameResolver.CONFIDENCE_EXACT
-        return candidates[-1], (
-            NameResolver.CONFIDENCE_AMBIGUOUS / math.sqrt(len(candidates))
-        )
+            return first_by_path[path], NameResolver.CONFIDENCE_EXACT, resolved_by.SAME_FILE
+        reached = [first_by_path[p] for p in self.closure(path) if p in first_by_path]
+        if len(reached) == 1:
+            return reached[0], NameResolver.CONFIDENCE_EXACT, resolved_by.IMPORT
+        if not reached and len(candidates) == 1:
+            return candidates[0], NameResolver.CONFIDENCE_EXACT, resolved_by.NAME
+        return _REFUSED_TIE
+
+
+#: ``_CircomScope.resolve_callable``'s answer when several definitions hold a
+#: name and nothing chooses one.
+_REFUSED_TIE: tuple[Optional[Symbol], float, str] = (None, 0.0, "")
 
 
 def _callee_name(call: "tree_sitter.Node", source: bytes) -> Optional[str]:
@@ -583,21 +599,30 @@ def _extract_edges_from_file(
     anchored: set[tuple[int, int]] = set()
 
     def callable_edge(
-        call: "tree_sitter.Node", src_id: str, line: int, kinds: frozenset[str],
+        call: "tree_sitter.Node", src_id: NodeId, line: int, kinds: frozenset[str],
     ) -> None:
         callee = _callee_name(call, source)
         resolved = scope.resolve_callable(callee, file_path, kinds) if callee else None
-        if resolved is not None:
-            edges.append(Edge.create(
-                src=src_id,
-                dst=resolved[0].id,
-                edge_type="calls",
-                evidence_type="ast_call",
-                line=line,
-                resolution_score=resolved[1],
-                origin=PASS_ID,
-                origin_run_id=run_id,
+        if resolved is None or callee is None:
+            return
+        target = resolved[0]
+        if target is None:
+            # A ``calls`` edge, as the resolved instantiation is.
+            edges.append(make_unresolved_edge(
+                "circom", src_id, callee, line, PASS_ID, run_id,
             ))
+            return
+        edges.append(Edge.create(
+            src=src_id,
+            dst=target.id,
+            edge_type="calls",
+            evidence_type="ast_call",
+            line=line,
+            resolution_score=resolved[1],
+            origin=PASS_ID,
+            origin_run_id=run_id,
+            resolved_by=resolved[2],
+        ))
 
     for node in iter_tree(tree.root_node):
         # Include directives → import edges
@@ -605,10 +630,10 @@ def _extract_edges_from_file(
             string_node = find_child_by_type(node, "string")
             if string_node and file_symbol:
                 raw = _include_text(string_node, source)
-                targets = [
+                targets: list[str] = [
                     make_file_id("circom", path)
                     for path in scope.resolve_include(file_path, raw)
-                ] or [f"circom:{raw}:0-0:file:file"]
+                ] or [make_module_import_dst("circom", raw)]
                 for target_id in targets:
                     edges.append(Edge.create(
                         src=file_symbol.id,
@@ -641,16 +666,23 @@ def _extract_edges_from_file(
                     _definition_symbol_id(definition, source, file_path)
                     if definition is not None else None
                 )
-                if src_id:
+                target = resolved[0]
+                if src_id and target is None:
+                    edges.append(make_unresolved_edge(
+                        "circom", src_id, callee_name, node.start_point[0] + 1,
+                        PASS_ID, run_id,
+                    ))
+                elif src_id and target is not None:
                     edge = Edge.create(
                         src=src_id,
-                        dst=resolved[0].id,
+                        dst=target.id,
                         edge_type="calls",
                         evidence_type="ast_call",
                         line=node.start_point[0] + 1,
                         confidence=0.85,
                         origin=PASS_ID,
                         origin_run_id=run_id,
+                        resolved_by=resolved[2],
                     )
                     edges.append(edge)
 
@@ -766,6 +798,10 @@ class CircomTreeSitterAnalyzer(TreeSitterAnalyzer):
         symbols = _extract_symbols_from_file(
             self, tree, source, rel_path, run.execution_id, record.signal_owners,
         )
+        # Two same-name declarations on one line are two symbols with one
+        # location id: the later takes its ``@<column>`` (ADR-0036 Ruling 1),
+        # before the edge pass reads an id off a symbol.
+        distinguish_same_line_ids(symbols)
         record.symbols_by_path[rel_path] = symbols
         record.includes[rel_path] = _include_texts(tree.root_node, source)
         return FileAnalysis(symbols=symbols)
@@ -815,14 +851,16 @@ def analyze_circom(repo_root: Path) -> AnalysisResult:
                 UserWarning,
                 stacklevel=2,
             )
-        from hypergumbo_core.ir import PASS_VERSION, AnalysisRun, _get_python_toolchain
+        from hypergumbo_core.ir import (
+            PASS_VERSION, AnalysisRun, _get_python_toolchain, new_execution_id,
+        )
 
         run = AnalysisRun(
             pass_id=PASS_ID,
             # WI-luliv: toolchain is Dict[str, str], not a bare str — a string
             # value crashes finalize's run_signature recompute (.get on a str).
             toolchain=_get_python_toolchain(),
-            execution_id=f"skip-{PASS_ID}",
+            execution_id=new_execution_id(),
             version=PASS_VERSION,
         )
         return AnalysisResult(

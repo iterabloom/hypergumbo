@@ -53,3 +53,25 @@
   clock: 5  # af7b
   nonce: af7b  # af7b
   message: "P2 REVIEW 2026-11-01 (dev 24d0b860ee; owner-requested re-check of the 51 open P2 violated/todo_hard/todo_soft items; fixtures and outputs under ~/hypergumbo_lab_notebook/p2_review_11012026/C2/). VERDICT: CURRENT. `hypergumbo survey --help` has no reproducible flag; grep reproducible|SOURCE_DATE_EPOCH in packages/*/src -> prose only. Two default runs on one fixture, diffed by key path: generated_at (1), analysis_runs[].execution_id (73, uuid: prefix), analysis_runs[].started_at (73), analysis_runs[].duration_ms (27), analysis_runs[].cpu_ms (11), nodes[].origin_run_id (16), edges[].origin_run_id (14), and the ORDER of limits.skipped_passes[].pass (3) - the skipped-pass list is not sorted between runs. Same byte size, different bytes. Scope addition: cpu_ms and the unsorted skipped_passes list belong on the omit/sort list. ROOT CAUSE: execution_id is uuid4 copied into every origin_run_id; timing fields are unconditional; skipped_passes emitted in iteration order (design item, singleton). Status unchanged."  # af7b
+- op: discuss  # 86e4
+  at: '2026-11-24T10:22:11Z'  # 86e4
+  by: agent  # 86e4
+  actor: jgstern_agent  # 86e4
+  clock: 6  # 86e4
+  nonce: '86e4'  # 86e4
+  message: "BEARING, 2026-11-24 (outside review of 10.0.0, re-run on dev fc8c8cb19 by the agent): two runs of one small fixture give the same node order and the same edge order, so the reviewer's 'order changes between runs' no longer reproduces; every node and every edge still differs in origin_run_id, so a plain diff of two runs still marks all of them changed. The spec's Deterministic ordering section says output is diffable across runs."  # 86e4
+- op: update  # 3a0e
+  at: '2026-12-02T16:08:54Z'  # 3a0e
+  by: agent  # 3a0e
+  actor: jgstern_agent  # 3a0e
+  clock: 7  # 3a0e
+  nonce: 3a0e  # 3a0e
+  set:  # 3a0e
+    status: done  # 3a0e
+- op: discuss  # 4f46
+  at: '2026-12-02T16:08:54Z'  # 4f46
+  by: agent  # 4f46
+  actor: jgstern_agent  # 4f46
+  clock: 8  # 4f46
+  nonce: 4f46  # 4f46
+  message: "Fixed in PR #2519 (merged, dev f8685555e). survey --reproducible: run ids = sha256 of (pass, final run_signature, repo_fingerprint) via finalize sub-step 7e, rewritten into every origin_run_id (collisions get -2/-3); started_at/generated_at = SOURCE_DATE_EPOCH else 1970-01-01T00:00:00Z (malformed exits 2); duration_ms 0, cpu_ms null; analysis_runs sorted by pass; gzip header with no mtime/name; marker reproducibility_context.byte_reproducible (SCHEMA_VERSION 0.24.2). uuid4 stays the default. BEHAVIORAL EVIDENCE re-run on merged dev: ~/hg_wt_scratch/repro/closure.sh (two --reproducible surveys of the 5-language fixture fx1, cmp) -> 'IDENTICAL'; control: two default surveys differ, no byte_reproducible key, run ids 'uuid:...'. express (worker): two --reproducible runs byte-identical incl. tier files and handler slices; also identical warm/cold cache and with --gzip. NOT DONE: the property test over the bakeoff corpus; other Python versions and machines; --compact. FOUND: edges[].id, derived_from and usage_contexts[].id change when the same tree is copied to another directory (41 on the fixture), so byte identity holds for one tree at one path; any edit to the tree changes every origin_run_id."  # 4f46

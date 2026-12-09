@@ -28,12 +28,13 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
 
 A call whose callee the resolver cannot find still gets an edge, built by
 ``make_unresolved_edge`` (e.g. ``Ada.Text_IO.Put_Line``). The caller is the
-enclosing ``subprogram_body``, looked up by name in the file's
-``symbol_by_name``; calls outside any subprogram body are dropped.
+enclosing ``subprogram_body``, looked up by its position among the file's
+symbols, so each overload anchors its own calls; calls outside any
+subprogram body are dropped.
 
 Known gap: ``symbol_by_name`` (and the repo-wide registry) is keyed by bare
 name, last writer wins, so overloaded subprograms collapse into one symbol
-for both caller attribution and callee resolution.
+for callee resolution.
 
 The base class handles grammar checking, parser creation, file discovery,
 and result assembly. This module provides only the Ada-specific extraction
@@ -46,11 +47,12 @@ typed by subtype mark (``_ada_parameters``), and their stable_id hashes them
 hashes its result subtype (``_ada_result_type``; the typed tier over
 ``(T1,...)->R``), which is part of Ada's overload profile: ``function F
 return Integer`` and ``function F return Float`` tied on everything else.
-Every stable_id hashes the packages and subprograms enclosing the symbol
-below the library-level unit (``_ada_scope``; INV-fabih): ``procedure Inner``
-nested in two procedures tied. A library-level declaration's chain is empty,
-so the scope moved only nested declarations' ids, and the result type only
-functions'.
+Every stable_id hashes the packages and subprograms enclosing the symbol,
+minus a library-level package (``_ada_scope``; INV-fabih): ``procedure Inner``
+nested in two procedures tied. A library-level subprogram is not dropped, so
+a declaration nested in library-level ``procedure Main`` hashes the chain
+``[Main]``. A library-level declaration's own chain is empty, so the scope
+moved only nested declarations' ids, and the result type only functions'.
 
 Why This Design
 ---------------
@@ -78,6 +80,9 @@ from hypergumbo_core.analyze.base import (
     make_symbol_id,
     make_unresolved_edge,
     node_text,
+    SymbolsAt,
+    enclosing_declared_symbol,
+    symbols_at,
 )
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.analyze.cyclomatic import compute_cyclomatic_complexity
@@ -398,28 +403,21 @@ def _get_call_target_name(node: "tree_sitter.Node", source: bytes) -> tuple[Opti
     return (None, None)  # pragma: no cover - defensive
 
 
+#: The declarations an Ada call is anchored on.
+_ADA_SUBPROGRAM_BODIES = frozenset({"subprogram_body"})
+
+
 def _find_enclosing_subprogram(
     node: "tree_sitter.Node",
-    source: bytes,
-    local_symbols: dict[str, Symbol],
+    subprograms_at: SymbolsAt,
 ) -> Optional[Symbol]:
-    """Find the enclosing function/procedure Symbol by walking up parents."""
-    current = node.parent
-    while current is not None:
-        if current.type == "subprogram_body":
-            # Find the function/procedure name
-            func_spec = find_child_by_type(current, "function_specification")
-            proc_spec = find_child_by_type(current, "procedure_specification")
-            spec = func_spec or proc_spec
-            if spec:
-                name_node = find_child_by_type(spec, "identifier")
-                if name_node:
-                    name = node_text(name_node, source)
-                    sym = local_symbols.get(name)
-                    if sym:
-                        return sym
-        current = current.parent
-    return None  # pragma: no cover - defensive
+    """The function / procedure whose body holds ``node``, by POSITION.
+
+    Looked up by the body's start (:func:`symbols_at`), not its name: two
+    overloads, on one line or two, are two symbols and each anchors its own
+    calls.
+    """
+    return enclosing_declared_symbol(node, subprograms_at, _ADA_SUBPROGRAM_BODIES)
 
 
 class AdaAnalyzer(TreeSitterAnalyzer):
@@ -456,8 +454,7 @@ class AdaAnalyzer(TreeSitterAnalyzer):
                 sym = _process_object_declaration(self, source, rel_path, run.execution_id, node)
 
             if sym:
-                analysis.symbols.append(sym)
-                analysis.node_for_symbol[sym.id] = node
+                analysis.add_symbol(sym, node)
                 if sym.kind in ("function", "procedure"):
                     analysis.symbol_by_name[sym.name] = sym
 
@@ -497,6 +494,7 @@ class AdaAnalyzer(TreeSitterAnalyzer):
     ) -> list[Edge]:
         """Extract import and call edges from an Ada file."""
         edges: list[Edge] = []
+        subprograms_at = symbols_at(self.file_symbols(local_symbols))
 
         for node in iter_tree(tree.root_node):
             # Process imports (with_clause)
@@ -529,7 +527,7 @@ class AdaAnalyzer(TreeSitterAnalyzer):
             elif node.type == "procedure_call_statement":
                 target_name, receiver = _get_call_target_name(node, source)
                 if target_name:
-                    caller = _find_enclosing_subprogram(node, source, local_symbols)
+                    caller = _find_enclosing_subprogram(node, subprograms_at)
                     if caller:
                         # Get path hint from package renames
                         path_hint = import_aliases.get(receiver) if receiver else None
@@ -545,6 +543,7 @@ class AdaAnalyzer(TreeSitterAnalyzer):
                                 resolution_score=lookup_result.confidence,
                                 origin=PASS_ID,
                                 origin_run_id=run.execution_id,
+                                resolved_by=lookup_result.resolved_by,
                             ))
                         else:
                             # External procedure (e.g., Ada.Text_IO.Put_Line)
@@ -558,7 +557,7 @@ class AdaAnalyzer(TreeSitterAnalyzer):
             elif node.type == "function_call":
                 target_name, receiver = _get_call_target_name(node, source)
                 if target_name:
-                    caller = _find_enclosing_subprogram(node, source, local_symbols)
+                    caller = _find_enclosing_subprogram(node, subprograms_at)
                     if caller:
                         # Get path hint from package renames
                         path_hint = import_aliases.get(receiver) if receiver else None
@@ -574,6 +573,7 @@ class AdaAnalyzer(TreeSitterAnalyzer):
                                 resolution_score=lookup_result.confidence,
                                 origin=PASS_ID,
                                 origin_run_id=run.execution_id,
+                                resolved_by=lookup_result.resolved_by,
                             ))
                         else:
                             # External function

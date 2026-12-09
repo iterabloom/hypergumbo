@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pytest
 
+from hypergumbo_core import resolved_by
 from hypergumbo_core.ir import AnalysisRun, Edge, Span, Symbol
 from hypergumbo_core.linkers.registry import LinkerContext
 
@@ -107,6 +108,7 @@ class TestTauriIPCLinkerBasic:
         assert edge.edge_type == "calls"
         assert edge.dst == rust_sym.id
         assert edge.confidence >= 0.85
+        assert edge.resolved_by == resolved_by.KEY_MATCH
 
     def test_links_multiple_commands(self, tmp_path: Path) -> None:
         """Multiple invoke calls in one file create separate edges."""
@@ -850,7 +852,8 @@ class TestTauriIPCSyntheticSymbols:
 
         assert len(result.symbols) == 1
         sym = result.symbols[0]
-        assert sym.name == "greet"
+        assert sym.name == "ipc_publisher:greet"
+        assert sym.meta["tauri_command"] == "greet"
         assert sym.kind == "function"
         assert (sym.meta or {}).get("framework_role") == "ipc_publisher"
         # ADR-0031: Class B synthetic stand-ins carry language=None;
@@ -863,8 +866,9 @@ class TestTauriIPCSyntheticSymbols:
         assert sym.qualified_name is None or sym.qualified_name == sym.name
         assert sym.meta == {"tauri_command": "greet", "framework_role": "ipc_publisher"}
         # tauri_ipc's fingerprint is the synthetic src_id hash (not source bytes); kept per ADR-0032.
-        assert sym.fingerprint is not None
-        assert len(sym.fingerprint) == 16  # sha256 hex truncated to 16
+        from hypergumbo_core.analyze.base import mint_stand_in_fingerprint
+
+        assert sym.fingerprint == mint_stand_in_fingerprint(sym.id)
         # INV-bonup / ADR-0041 §1: supply_chain_tier names distance ONLY. The
         # synthetic bridge is honest first-party (tier 1); _classify_symbols skips
         # it via its protocol_origin marker, not a borrowed tier-2 "lock".
@@ -1010,6 +1014,7 @@ class TestTauriSpectaWrapperResolution:
         assert len(caller_edges) == 1
         # caller_invokes dst should be the ipc_publisher symbol
         assert caller_edges[0].dst == ipc_edges[0].src
+        assert caller_edges[0].resolved_by == resolved_by.KEY_MATCH
 
     def test_multiple_wrapper_imports(self, tmp_path: Path) -> None:
         """Importing multiple wrappers creates multiple caller_invokes edges."""
@@ -2490,5 +2495,8 @@ class TestStandInIdsNameTheirOwnKind:
         ids = [s.id for s in result.symbols]
         assert len(ids) == len(set(ids)), sorted(ids)
         sync = sorted(s.id.rsplit(":", 2)[1] for s in result.symbols
-                      if s.name == "sync" and s.path.endswith("editor.ts"))
-        assert sync == ["sync-event_listener", "sync-ipc_publisher"], sync
+                      if s.name.endswith(":sync") and s.path.endswith("editor.ts"))
+        # WI-supar: the role is in the name, and the slot is the name sanitized.
+        assert sync == ["event_listener.sync", "ipc_publisher.sync"], sync
+        from hypergumbo_core.spec_validator import compute_name_slot_stats
+        assert compute_name_slot_stats(result.symbols)["mismatched"] == 0

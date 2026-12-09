@@ -62,6 +62,8 @@ def test_analyzer_counts_are_registered_analyzers(mod):
         ("extended1", "hypergumbo-lang-extended1"),
         ("rust_analyzer", "hypergumbo-lang-rust-analyzer"),
         ("scip_python", "hypergumbo-lang-scip-python"),
+        ("scip_typescript", "hypergumbo-lang-scip-typescript"),
+        ("scip_java", "hypergumbo-lang-scip-java"),
     ]:
         expected = _decorated_modules(REPO_ROOT / "packages" / pkg / "src", "register_analyzer")
         assert expected > 0, pkg  # reach: the package has analyzers to count
@@ -187,3 +189,47 @@ def test_missing_package_root_fails_loudly(mod, monkeypatch, tmp_path):
 
     with pytest.raises(FileNotFoundError):
         mod.categorize_modules()
+
+
+def test_the_self_analysis_skips_what_the_doc_never_reads(mod, monkeypatch, tmp_path):
+    """The self-analysis ``hypergumbo run`` is nearly the whole cost of a
+    regeneration, so it leaves out what reaches nothing the doc prints: the
+    vendored tree-sitter grammars, which the C analyzer reads at length and
+    ``--first-party-only`` then drops whole, and the side files (sketch
+    previews, handler slices). Leaving them out keeps the same nodes and
+    edges; the tests stay in, as the doc says. (history: WI-lutok)"""
+    seen: list[list[str]] = []
+
+    def fake_run(args: list[str], description: str) -> None:
+        seen.append(args)
+        Path(args[args.index("--out") + 1]).write_text('{"nodes": [], "edges": []}')
+
+    (tmp_path / "packages").mkdir()
+    monkeypatch.setattr(mod, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(mod, "run_command", fake_run)
+    assert mod.run_hypergumbo_analysis() == {"nodes": [], "edges": []}
+    (args,) = seen
+    assert args[args.index("run") + 1] == str(tmp_path / "packages")
+    assert "--first-party-only" in args  # the doc's stated scope
+    assert "--no-sketch-fan-out" in args and "--no-handler-slices" in args
+    assert args[args.index("-e") + 1] == "vendor"
+    assert "tests" not in args  # the doc says "test code included"
+
+
+def test_the_self_analysis_runs_the_tree_sitter_analyzers_alone(mod, monkeypatch, tmp_path):
+    """A backend that is on by default when its binary is installed
+    (scip-typescript) would make the doc's totals depend on the machine that
+    regenerates it. ``--backend tree-sitter`` turns every such backend off."""
+    seen: list[list[str]] = []
+
+    def fake_run(args: list[str], description: str) -> None:
+        seen.append(args)
+        Path(args[args.index("--out") + 1]).write_text('{"nodes": [], "edges": []}')
+
+    (tmp_path / "packages").mkdir()
+    monkeypatch.setattr(mod, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(mod, "run_command", fake_run)
+    mod.run_hypergumbo_analysis()
+    (args,) = seen
+    assert args[args.index("--backend") + 1] == "tree-sitter"
+

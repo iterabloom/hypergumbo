@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from hypergumbo_core import resolved_by
 from hypergumbo_core.ir import Edge, ExternalRef, Span, Symbol
 from hypergumbo_core.linkers.method_call_recovery import (
     _parse_unresolved_name,
@@ -96,6 +97,7 @@ class TestMethodCallRecovery:
         assert new_edge.evidence_type == "ast_call"
         assert new_edge.meta.get("call_construct") == "method"
         assert new_edge.meta.get("resolution_quality") == "recovery"
+        assert new_edge.resolved_by == resolved_by.CLASS_HINT
 
     def test_no_recovery_when_method_not_in_class(self) -> None:
         """If the unresolved name is not contained in the called class, skip."""
@@ -384,15 +386,17 @@ class TestInvZuhubMethodCallRecoveryFallback:
 
 
 # ---------------------------------------------------------------------------
-# _short_name and _parse_unresolved_name have public aliases so other linkers
-# can share the unresolved-dst parsing and qualified-name short-form helpers
-# without re-implementing them (inherited_calls imports
-# parse_unresolved_name). (history: WI-gifar)
+# short_name and parse_unresolved_name are public so other linkers can share
+# the qualified-name short-form and unresolved-dst parsing helpers without
+# re-implementing them (inherited_calls imports short_name;
+# receiver_type_dispatch and single_holder_name import both).
+# _short_name and _parse_unresolved_name are private aliases of the same
+# functions. (history: WI-gifar)
 # ---------------------------------------------------------------------------
 
 
 class TestShortNamePublic:
-    """Public alias short_name matches private implementation."""
+    """The public short_name and its private alias are one function."""
 
     def test_public_name_is_importable(self) -> None:
         from hypergumbo_core.linkers.method_call_recovery import short_name
@@ -423,7 +427,7 @@ class TestShortNamePublic:
 
 
 class TestParseUnresolvedNamePublic:
-    """Public alias parse_unresolved_name matches private implementation."""
+    """The public parse_unresolved_name and its private alias are one function."""
 
     def test_public_name_is_importable(self) -> None:
         from hypergumbo_core.linkers.method_call_recovery import parse_unresolved_name
@@ -536,6 +540,18 @@ class TestTheHintMustNotContradictTheDeclaredReceiver:
         result = link_method_call_recovery(_ctx(symbols, edges))
         assert [e.dst for e in result.edges] == ["k:Tts.kt:10-20:Tts.m:method"]
 
+    def test_the_declared_type_is_compared_without_its_type_arguments(self) -> None:
+        """A hint keeps the type arguments the source wrote (``Tts<Int>``,
+        ``a.b.Tts<c.Voice>``); the class symbol is named ``Tts``. Read whole,
+        the last dotted segment of the second is ``Voice>`` and every generic
+        receiver would contradict its own class."""
+        for declared in ("Tts<Int>", "a.b.Tts<c.Voice>"):
+            symbols, edges = self._fixture(declared)
+            result = link_method_call_recovery(_ctx(symbols, edges))
+            assert [e.dst for e in result.edges] == ["k:Tts.kt:10-20:Tts.m:method"], declared
+        symbols, edges = self._fixture("Audio<Tts>")
+        assert link_method_call_recovery(_ctx(symbols, edges)).edges == []
+
 
 class TestAProducerThatNamedTheModuleIsNotOverridden:
     """WI-rulik: a COMPLETE external identity key refuses the recovery.
@@ -623,13 +639,10 @@ class TestAProducerThatNamedTheModuleIsNotOverridden:
 # the declared type is PRESENT and every arm of it names a non-callable value
 # type, never when it is absent or when any arm is something we cannot vouch for.
 #
-# READING ``Symbol.signature`` IS DELIBERATE AND DECLARED. Its ``# axis:
-# free-text`` justification claims no consumer branches on the value; other
-# consumers (analyzers, jackson_dispatch's arity filter) already do, which
-# INV-lotoh tracks. ADR-0033 §1 gives ``free-text`` "no value check", and
-# ADR-0051 records that such a justification "is required to be present, not
-# true" — so this read follows an existing pattern rather than taking a new
-# liberty. It is also the ONLY place a Python field's declared type is
+# READING ``Symbol.signature``'S VALUE IS GRANDFATHERED. Its ``# axis:
+# callable-signature`` declaration (ADR-0058, ``hypergumbo_core.signature_axis``)
+# lists this gate among the consumers allowed to parse the value (history:
+# INV-lotoh). It is also the ONLY place a Python field's declared type is
 # recorded: field symbols carry no declared-type meta key.
 
 
@@ -801,3 +814,486 @@ class TestAMemberChainReceiverIsNotTheClassHint:
         symbols, edges = self._fixture("external")
         result = link_method_call_recovery(_ctx(symbols, edges))
         assert [e.dst for e in result.edges] == ["k:Router.kt:10-20:Router.add:method"]
+
+
+class TestACallOnTheParentIsNotTheClassHint:
+    """``super.viewDidLoad()`` in a controller that also constructs a sibling
+    controller: the receiver is the caller's own parent, which the inherited
+    walk answers or leaves open. A class the caller constructs is not it, and
+    binding there would reach the sibling controller's ``viewDidLoad``."""
+
+    @staticmethod
+    def _fixture(on_parent: bool) -> tuple[list[Symbol], list[Edge]]:
+        caller = _sym("s:A.swift:5-9:Home.viewDidLoad:method", "Home.viewDidLoad",
+                      "method", start=5, end=9)
+        sibling = _sym("s:B.swift:1-30:Detail:class", "Detail", "class",
+                       path="B.swift", start=1, end=30)
+        sibling_load = _sym("s:B.swift:10-20:Detail.viewDidLoad:method",
+                            "Detail.viewDidLoad", "method", path="B.swift",
+                            start=10, end=20)
+        meta: dict = {"call_construct": "method", "enclosing_class": "Home"}
+        if on_parent:
+            meta["super_receiver"] = True
+        call = Edge.create(
+            src=caller.id, dst="swift:external:0-0:viewDidLoad:unresolved",
+            edge_type="calls", line=6, origin="test",
+            evidence_type="ast_method_unresolved", origin_run_id="test", meta=meta,
+        )
+        edges = [
+            _edge(caller.id, sibling.id, "calls", line=8),
+            _edge(sibling.id, sibling_load.id, "contains", line=10),
+            call,
+        ]
+        return [caller, sibling, sibling_load], edges
+
+    def test_a_call_on_the_parent_recovers_nothing(self) -> None:
+        symbols, edges = self._fixture(on_parent=True)
+        assert link_method_call_recovery(_ctx(symbols, edges)).edges == []
+
+    def test_control_the_same_call_on_another_receiver_recovers(self) -> None:
+        symbols, edges = self._fixture(on_parent=False)
+        result = link_method_call_recovery(_ctx(symbols, edges))
+        assert [e.dst for e in result.edges] == [
+            "s:B.swift:10-20:Detail.viewDidLoad:method",
+        ]
+
+
+def test_a_stub_an_earlier_linker_resolved_gets_no_second_answer() -> None:
+    """``Protocol.read(new RedisInputStream(is))``: the stub ``read`` was bound
+    to ``Protocol.read`` by its qualifier. The class the caller constructs on
+    that line also declares ``read``; it is not a second callee."""
+    main = _sym("j:T.java:5-9:T.run:method", "T.run", "method", language="java", start=5, end=9)
+    stream = _sym("j:S.java:1-30:Stream:class", "Stream", "class", language="java", path="S.java", end=30)
+    stream_read = _sym("j:S.java:10-20:Stream.read:method", "Stream.read", "method",
+                       language="java", path="S.java", start=10, end=20)
+    protocol_read = _sym("j:P.java:10-20:Protocol.read:method", "Protocol.read", "method",
+                         language="java", path="P.java", start=10, end=20)
+    stub = _edge(main.id, "java:external:0-0:read:unresolved", "calls", line=7,
+                 evidence_type="ast_method_unresolved")
+    built = _edge(main.id, stream.id, "instantiates", line=7)
+    contains = _edge(stream.id, stream_read.id, "contains", line=10)
+    symbols = [main, stream, stream_read, protocol_read]
+    (recovered,) = link_method_call_recovery(_ctx(symbols, [stub, built, contains])).edges
+    assert recovered.dst == stream_read.id
+    answered = Edge.create(
+        src=main.id, dst=protocol_read.id, edge_type="calls", line=7, origin="earlier-linker",
+        origin_run_id="r", evidence_type="ast_call", is_resolved=True,
+        derived_from=[stub.id, protocol_read.id], resolved_by="qualified",
+    )
+    assert link_method_call_recovery(_ctx(symbols, [stub, built, contains, answered])).edges == []
+
+
+
+def test_a_stub_stated_as_consumed_gets_no_second_answer() -> None:
+    """An earlier linker found the stub answered by an edge another producer
+    already held, and said so on the stub (``consumed_by``): it is answered
+    as a stub named in a ``derived_from`` is."""
+    main = _sym("j:T.java:5-9:T.run:method", "T.run", "method", language="java", start=5, end=9)
+    stream = _sym("j:S.java:1-30:Stream:class", "Stream", "class", language="java", path="S.java", end=30)
+    stream_read = _sym("j:S.java:10-20:Stream.read:method", "Stream.read", "method",
+                       language="java", path="S.java", start=10, end=20)
+    stub = _edge(main.id, "java:external:0-0:read:unresolved", "calls", line=7,
+                 evidence_type="ast_method_unresolved")
+    built = _edge(main.id, stream.id, "instantiates", line=7)
+    contains = _edge(stream.id, stream_read.id, "contains", line=10)
+    stub.meta = {**(stub.meta or {}), "consumed_by": {"earlier-linker": "j:P.java:10-20:Protocol.read:method"}}
+    assert link_method_call_recovery(_ctx([main, stream, stream_read], [stub, built, contains])).edges == []
+
+def test_of_a_classs_overloads_the_one_that_takes_the_arguments_is_recovered() -> None:
+    """``Builder().addHeader("a: b")``: the class declares ``addHeader(line)``
+    and, after it, ``addHeader(name, value)``. The call writes one argument."""
+    from hypergumbo_core.analyze.base import make_unresolved_edge
+    from hypergumbo_core.overload_arity import parameter_entry
+
+    main = _sym("k:App.kt:5-9:main:function", "main", "function", start=5, end=9)
+    cls = _sym("k:B.kt:1-30:Builder:class", "Builder", "class", path="B.kt", end=30)
+    one = _sym("k:B.kt:3-4:Builder.addHeader:method", "Builder.addHeader", "method",
+               path="B.kt", start=3, end=4)
+    one.meta = {"parameters": [parameter_entry("line")]}
+    two = _sym("k:B.kt:6-7:Builder.addHeader:method", "Builder.addHeader", "method",
+               path="B.kt", start=6, end=7)
+    two.meta = {"parameters": [parameter_entry("name"), parameter_entry("value")]}
+    built = _edge(main.id, cls.id, "calls", line=7)
+    contains = [_edge(cls.id, one.id, "contains", line=3), _edge(cls.id, two.id, "contains", line=6)]
+
+    def recovered(argument_count: int | None) -> list[str]:
+        stub = make_unresolved_edge(
+            "kotlin", main.id, "addHeader", 7, "test-pass", "test-run",
+            call_construct="method", argument_count=argument_count,
+        )
+        ctx = _ctx([main, cls, one, two], [built, *contains, stub])
+        return [e.dst for e in link_method_call_recovery(ctx).edges]
+
+    assert recovered(1) == [one.id]
+    assert recovered(2) == [two.id]
+    assert recovered(None) == [two.id]
+    assert recovered(4) == []
+    # The caller already reaches an overload of the name on that class: the
+    # construction's call is answered, and this stub is another receiver's.
+    answered = _edge(main.id, two.id, "calls", line=7)
+    stub = make_unresolved_edge(
+        "kotlin", main.id, "addHeader", 9, "test-pass", "test-run",
+        call_construct="method", argument_count=1,
+    )
+    ctx = _ctx([main, cls, one, two], [built, *contains, answered, stub])
+    assert link_method_call_recovery(ctx).edges == []
+    # Nor is a class hinted further away tried in its place.
+    other = _sym("k:O.kt:1-30:Other:class", "Other", "class", path="O.kt", end=30)
+    other_add = _sym("k:O.kt:3-4:Other.addHeader:method", "Other.addHeader", "method",
+                     path="O.kt", start=3, end=4)
+    ctx = _ctx(
+        [main, cls, one, two, other, other_add],
+        [built, *contains, answered, stub, _edge(main.id, other.id, "calls", line=30),
+         _edge(other.id, other_add.id, "contains", line=3)],
+    )
+    assert link_method_call_recovery(ctx).edges == []
+
+
+# ── A PHP property is not what a call by its name reaches (WI-sikih) ──
+#
+# PHP's ``$o->m()`` calls the method ``m`` (or ``__call``); a property's value
+# is called as ``($o->m)()``. Without the refusal, ``$this->user()`` and the
+# global ``config()`` bind to the properties ``user`` / ``config`` (PHP
+# promoted constructor properties) of a class the caller constructs.
+
+
+def _php_ctx(*members: Symbol) -> tuple[Symbol, LinkerContext]:
+    caller = _sym("php:r.php:20-30:R.rules:method", "R.rules", "method",
+                  language="php", path="r.php", start=20, end=30)
+    holder = _sym("php:h.php:1-10:H:class", "H", "class", language="php",
+                  path="h.php", start=1, end=10)
+    edges = [
+        _edge(caller.id, holder.id, "instantiates", line=21),
+        *(_edge(holder.id, m.id, "contains", line=3) for m in members),
+        _edge(caller.id, "php:external:0-0:user:unresolved", "calls", line=22),
+    ]
+    return caller, _ctx([caller, holder, *members], edges)
+
+
+class TestPhpPropertyIsNoCallTarget:
+    def test_a_php_property_is_not_recovered(self) -> None:
+        prop = _sym("php:h.php:3-3:H.user:field", "H.user", "field",
+                    language="php", path="h.php", start=3, end=3)
+        _caller, ctx = _php_ctx(prop)
+        assert link_method_call_recovery(ctx).edges == []
+
+    def test_the_method_beside_a_same_named_php_property_is_recovered(self) -> None:
+        prop = _sym("php:h.php:3-3:H.user:field", "H.user", "field",
+                    language="php", path="h.php", start=3, end=3)
+        method = _sym("php:h.php:4-6:H.user:method", "H.user", "method",
+                      language="php", path="h.php", start=4, end=6)
+        _caller, ctx = _php_ctx(method, prop)
+        assert [e.dst for e in link_method_call_recovery(ctx).edges] == [method.id]
+
+    def test_a_field_of_another_language_is_still_recovered(self) -> None:
+        # Control: a Python field may hold a callable (WI-fihun's polarity).
+        member = _typed_sym("py:Holder.start", "start", "field", None)
+        recovered = link_method_call_recovery(_one_candidate_ctx(member)).edges
+        assert [e.dst for e in recovered] == [member.id]
+
+
+class TestLanguagesOutOfRecovery:
+    """A language whose analyzer reports every receiver it can type takes no class hint.
+
+    Dart's adapter (ADR-0064) stamps ``receiver_type_hint`` wherever Dart's
+    own evidence types a receiver; what it leaves unstamped is a value it
+    cannot type (a field, an untyped local, a call's result) or a bare call.
+    The class hint then names a class the caller merely constructs, and the
+    binds it makes are wrong far more often than right, so Dart opts out (an
+    owner ruling).
+    """
+
+    def _dart_case(self, language: str) -> list:
+        prefix = language
+        main = _sym(f"{prefix}:a.x:5-9:main:function", "main", "function",
+                    language=language, path="a.x", start=5, end=9)
+        cls = _sym(f"{prefix}:l.x:1-30:LockFile:class", "LockFile", "class",
+                   language=language, path="l.x", start=1, end=30)
+        parse = _sym(f"{prefix}:l.x:10-20:LockFile.parse:method", "LockFile.parse",
+                     "method", language=language, path="l.x", start=10, end=20)
+        edges = [
+            _edge(main.id, cls.id, "instantiates", line=6),
+            _edge(cls.id, parse.id, "contains", line=10),
+            _edge(main.id, f"{prefix}:external:0-0:parse:unresolved", "calls",
+                  line=7, evidence_type="ast_method_unresolved"),
+        ]
+        return [[main, cls, parse], edges]
+
+    def test_a_dart_caller_takes_no_class_hint(self) -> None:
+        symbols, edges = self._dart_case("dart")
+        assert link_method_call_recovery(_ctx(symbols, edges)).edges == []
+
+    def test_the_same_shape_in_another_language_still_recovers(self) -> None:
+        symbols, edges = self._dart_case("kotlin")
+        result = link_method_call_recovery(_ctx(symbols, edges))
+        assert [e.dst for e in result.edges] == [symbols[2].id]
+
+    def test_the_named_set(self) -> None:
+        from hypergumbo_core.linkers.method_call_recovery import (
+            _LANGUAGES_OUT_OF_RECOVERY,
+        )
+        assert _LANGUAGES_OUT_OF_RECOVERY == frozenset({"dart"})
+
+
+class TestAReceiverTheProducerDescribedIsNotGuessed:
+    """WI-sisam. The python analyzer states where an untyped receiver's value
+    comes from: ``receiver_builtin_value`` (a literal, or a local holding only
+    builtin values) and ``receiver_produced_by`` (the callable whose result it
+    is). The class hint is refused on the first and kept on the second only
+    when the named callable is the hinted class, one of its members, or a
+    callable whose declared return type names the class or a class it
+    extends. Without this, ``f"{int(v):,}".replace(..)`` and
+    ``F.col(c).max()`` in a method that constructs a ``Series`` bind to
+    ``Series.replace`` / ``Series.max``.
+    """
+
+    @staticmethod
+    def _fixture(**facts: object) -> tuple[list[Symbol], list[Edge]]:
+        main = _sym("py:app.py:5-9:describe:function", "describe", "function",
+                    language="python", path="app.py", start=5, end=9)
+        series = _sym("py:s.py:1-30:Series:class", "Series", "class",
+                      language="python", path="s.py", start=1, end=30)
+        series_max = _sym("py:s.py:10-12:Series.max:method", "Series.max",
+                          "method", language="python", path="s.py", start=10, end=12)
+        factory = _sym("py:s.py:14-16:Series.from_list:method", "Series.from_list",
+                       "method", language="python", path="s.py", start=14, end=16)
+        call = Edge.create(
+            src=main.id, dst="python:external:0-0:max:unresolved",
+            edge_type="calls", line=7, origin="test",
+            evidence_type="ast_call_direct", origin_run_id="test",
+            meta={"call_construct": "method", **facts},
+        )
+        edges = [
+            _edge(main.id, series.id, "instantiates", line=6),
+            _edge(series.id, series_max.id, "contains", line=10),
+            _edge(series.id, factory.id, "contains", line=14),
+            call,
+        ]
+        return [main, series, series_max, factory], edges
+
+    def _recovered(self, **facts: object) -> list[str]:
+        symbols, edges = self._fixture(**facts)
+        return [e.dst for e in link_method_call_recovery(_ctx(symbols, edges)).edges]
+
+    def test_control_an_undescribed_receiver_is_recovered(self) -> None:
+        assert self._recovered() == ["py:s.py:10-12:Series.max:method"]
+
+    def test_a_builtin_receiver_recovers_nothing(self) -> None:
+        assert self._recovered(receiver_builtin_value=True) == []
+
+    def test_only_a_true_builtin_flag_refuses(self) -> None:
+        assert self._recovered(receiver_builtin_value="yes") == [
+            "py:s.py:10-12:Series.max:method",
+        ]
+
+    def test_another_callables_result_recovers_nothing(self) -> None:
+        assert self._recovered(receiver_produced_by="col") == []
+
+    def test_the_hinted_classs_construction_is_recovered(self) -> None:
+        assert self._recovered(receiver_produced_by="Series") == [
+            "py:s.py:10-12:Series.max:method",
+        ]
+
+    def test_a_member_of_the_hinted_class_is_recovered(self) -> None:
+        assert self._recovered(receiver_produced_by="from_list") == [
+            "py:s.py:10-12:Series.max:method",
+        ]
+
+    def test_an_empty_producer_states_nothing(self) -> None:
+        assert self._recovered(receiver_produced_by="") == [
+            "py:s.py:10-12:Series.max:method",
+        ]
+
+    def test_refusing_one_hint_lets_one_that_can_produce_win(self) -> None:
+        """The refusal drops a candidate, not the site: ``e = Expr.col(..)``
+        beside a nearer ``Series`` keeps ``Expr.max``."""
+        symbols, edges = self._fixture(receiver_produced_by="col")
+        expr = _sym("py:e.py:1-30:Expr:class", "Expr", "class",
+                    language="python", path="e.py", start=1, end=30)
+        expr_max = _sym("py:e.py:10-12:Expr.max:method", "Expr.max", "method",
+                        language="python", path="e.py", start=10, end=12)
+        expr_col = _sym("py:e.py:14-16:Expr.col:method", "Expr.col", "method",
+                        language="python", path="e.py", start=14, end=16)
+        edges += [
+            _edge(symbols[0].id, expr.id, "instantiates", line=2),
+            _edge(expr.id, expr_max.id, "contains", line=10),
+            _edge(expr.id, expr_col.id, "contains", line=14),
+        ]
+        result = link_method_call_recovery(
+            _ctx([*symbols, expr, expr_max, expr_col], edges),
+        )
+        assert [e.dst for e in result.edges] == [expr_max.id]
+
+    def test_a_producer_declared_to_return_the_class_is_recovered(self) -> None:
+        """``d = declaration_from_map(m)`` with ``-> Optional[Declaration]``:
+        the declared return type names the hinted class, so the hint stands.
+        Control: the same producer declared to return another type refuses."""
+        def recovered(return_type: str) -> list[str]:
+            symbols, edges = self._fixture(receiver_produced_by="series_from_map")
+            producer = _sym("py:m.py:1-3:series_from_map:function",
+                            "series_from_map", "function", language="python",
+                            path="m.py", start=1, end=3)
+            producer.meta = {"return_type": return_type}
+            result = link_method_call_recovery(_ctx([*symbols, producer], edges))
+            return [e.dst for e in result.edges]
+
+        assert recovered("Optional['Series']") == ["py:s.py:10-12:Series.max:method"]
+        assert recovered("Frame") == []
+
+    def test_another_languages_declared_return_keeps_no_hint(self) -> None:
+        """The return types read are those of the stub's language: a Rust
+        ``fn series_from_map(..) -> Series`` or a C# ``Series
+        series_from_map()`` in the same repository (a PyO3 or pythonnet
+        binding) says nothing about the Python callable of that name."""
+        for language in ("rust", "csharp"):
+            symbols, edges = self._fixture(receiver_produced_by="series_from_map")
+            foreign = _sym(f"{language}:m.x:1-3:series_from_map:function",
+                           "series_from_map", "function", language=language,
+                           path="m.x", start=1, end=3)
+            foreign.meta = {"return_type": "Series"}
+            result = link_method_call_recovery(_ctx([*symbols, foreign], edges))
+            assert [e.dst for e in result.edges] == [], language
+
+    def test_a_producer_declared_to_return_a_base_of_the_class_is_recovered(
+        self,
+    ) -> None:
+        """``env = self.get()`` with ``-> Env`` in a caller that constructs
+        ``VirtualEnv(Env)``: the receiver may be that subclass, so the hint
+        stands. Control: a base the class does not extend refuses; a cycle of
+        ``extends`` edges ends the walk."""
+        def recovered(return_type: str, *, cycle: bool = False) -> list[str]:
+            symbols, edges = self._fixture(receiver_produced_by="get")
+            base = _sym("py:b.py:1-30:Frame:class", "Frame", "class",
+                        language="python", path="b.py", start=1, end=30)
+            root = _sym("py:r.py:1-30:Root:class", "Root", "class",
+                        language="python", path="r.py", start=1, end=30)
+            getter = _sym("py:m.py:1-3:Mgr.get:method", "Mgr.get", "method",
+                          language="python", path="m.py", start=1, end=3)
+            getter.meta = {"return_type": return_type}
+            edges += [
+                _edge(symbols[1].id, base.id, "extends", line=1),
+                _edge(base.id, root.id, "extends", line=1),
+            ]
+            if cycle:
+                edges.append(_edge(root.id, symbols[1].id, "extends", line=1))
+            result = link_method_call_recovery(
+                _ctx([*symbols, base, root, getter], edges),
+            )
+            return [e.dst for e in result.edges]
+
+        assert recovered("Frame") == ["py:s.py:10-12:Series.max:method"]
+        assert recovered("Root", cycle=True) == ["py:s.py:10-12:Series.max:method"]
+        assert recovered("Other", cycle=True) == []
+
+
+class TestASwiftCallIsBoundOnlyWhereItsLabelsBind:
+    """The Alamofire ``validate(statusCode:)`` shape:
+    ``Req().validate(status: 200)`` beside ``validate(_ range: Int)`` and
+    ``validate(_ s: String, z: Int = 0)``. The labels bind neither overload,
+    so the recovery binds none: it asks the inherited-calls pass's own screen
+    (``overload_arity.screened``) in a language that binds by label."""
+
+    def _recovered(self, arguments: list[dict[str, object]]) -> tuple[list[str], object]:
+        from hypergumbo_core.analyze.base import make_unresolved_edge
+        from hypergumbo_core.overload_arity import parameter_entry
+
+        caller = _sym("swift:b.swift:1-4:c1:function", "c1", "function",
+                      language="swift", path="b.swift", start=1, end=4)
+        cls = _sym("swift:a.swift:1-5:Req:class", "Req", "class",
+                   language="swift", path="a.swift", start=1, end=5)
+        by_int = _sym("swift:a.swift:3-3:Req.validate:method", "Req.validate", "method",
+                      language="swift", path="a.swift", start=3, end=3)
+        by_int.meta = {"arg_labels": [None], "parameters": [parameter_entry("range", "Int")]}
+        by_str = _sym("swift:a.swift:4-4:Req.validate:method", "Req.validate", "method",
+                      language="swift", path="a.swift", start=4, end=4)
+        by_str.meta = {
+            "arg_labels": [None, "z"],
+            "parameters": [parameter_entry("s", "String"),
+                           parameter_entry("z", "Int", default=True)],
+        }
+        stub = make_unresolved_edge(
+            "swift", caller.id, "validate", 3, "test-pass", "test-run",
+            call_construct="method", argument_count=len(arguments), arguments=arguments,
+        )
+        edges = [
+            _edge(caller.id, cls.id, "calls", line=3),
+            _edge(cls.id, by_int.id, "contains", line=3),
+            _edge(cls.id, by_str.id, "contains", line=4),
+            stub,
+        ]
+        result = link_method_call_recovery(_ctx([caller, cls, by_int, by_str], edges))
+        return [e.dst for e in result.edges], result.refused
+
+    def test_labels_no_overload_binds_bind_nothing(self) -> None:
+        assert self._recovered([{"label": "status"}]) == ([], [])
+
+    def test_labels_one_overload_binds_bind_it(self) -> None:
+        """Control: ``z:`` after an unlabelled argument binds only the second."""
+        assert self._recovered([{}, {"label": "z"}]) == (
+            ["swift:a.swift:4-4:Req.validate:method"], [],
+        )
+
+    def test_labels_several_overloads_bind_are_a_tie(self) -> None:
+        """``validate(x)``: both take one unlabelled argument and nothing is
+        known of it, so the stub keeps both and no edge is drawn."""
+        edges, refused = self._recovered([{}])
+        assert edges == []
+        assert [ids for _, ids in refused] == [[
+            "swift:a.swift:3-3:Req.validate:method", "swift:a.swift:4-4:Req.validate:method",
+        ]]
+
+
+class TestNoCallOnAnInstanceRunsAnInitializer:
+    """A class the caller constructs never answers a stub with its
+    initializer: a Swift ``.init(..)`` in argument position (Alamofire
+    ``Session(.., interceptor: .init(..))``) names the parameter's type, which
+    the enclosing construction's type is not."""
+
+    def test_an_initializer_is_no_recovered_member(self) -> None:
+        caller = _sym("swift:T.swift:1-9:t:function", "t", "function",
+                      language="swift", path="T.swift", start=1, end=9)
+        cls = _sym("swift:S.swift:1-30:Session:class", "Session", "class",
+                   language="swift", path="S.swift", start=1, end=30)
+        init = _sym("swift:S.swift:2-4:Session.init:constructor", "Session.init",
+                    "constructor", language="swift", path="S.swift", start=2, end=4)
+        request = _sym("swift:S.swift:10-12:Session.request:method", "Session.request",
+                       "method", language="swift", path="S.swift", start=10, end=12)
+        edges = [
+            _edge(caller.id, cls.id, "instantiates", line=3),
+            _edge(cls.id, init.id, "contains", line=2),
+            _edge(cls.id, request.id, "contains", line=10),
+            _edge(caller.id, "swift:external:0-0:init:unresolved", "calls", line=3),
+            # Control: a method of the class is still recovered.
+            _edge(caller.id, "swift:external:0-0:request:unresolved", "calls", line=4),
+        ]
+        result = link_method_call_recovery(_ctx([caller, cls, init, request], edges))
+        assert [e.dst for e in result.edges] == [request.id]
+
+    def test_no_language_initializer_is_a_recovered_member(self) -> None:
+        """The rule keys on the initializer, not on Swift: a Python
+        ``__init__`` and a Kotlin constructor never answer a stub of their
+        name either, while a method of the same class still does."""
+        for language, ext, init_name, init_kind in (
+            ("python", "py", "__init__", "method"),
+            ("kotlin", "kt", "Conn.init", "constructor"),
+        ):
+            path = f"conn.{ext}"
+            caller = _sym(f"{language}:main.{ext}:1-9:main:function", "main", "function",
+                          language=language, path=f"main.{ext}", start=1, end=9)
+            cls = _sym(f"{language}:{path}:1-30:Conn:class", "Conn", "class",
+                       language=language, path=path, start=1, end=30)
+            init = _sym(f"{language}:{path}:2-4:{init_name}:{init_kind}",
+                        f"Conn.{init_name}" if language == "python" else init_name,
+                        init_kind, language=language, path=path, start=2, end=4)
+            connect = _sym(f"{language}:{path}:10-12:Conn.connect:method", "Conn.connect",
+                           "method", language=language, path=path, start=10, end=12)
+            short = init_name.rsplit(".", 1)[-1]
+            edges = [
+                _edge(caller.id, cls.id, "instantiates", line=3),
+                _edge(cls.id, init.id, "contains", line=2),
+                _edge(cls.id, connect.id, "contains", line=10),
+                _edge(caller.id, f"{language}:external:0-0:{short}:unresolved", "calls", line=3),
+                _edge(caller.id, f"{language}:external:0-0:connect:unresolved", "calls", line=4),
+            ]
+            result = link_method_call_recovery(_ctx([caller, cls, init, connect], edges))
+            assert [e.dst for e in result.edges] == [connect.id], language

@@ -1,0 +1,23 @@
+- op: create  # a628
+  at: '2026-11-30T14:36:49Z'  # a628
+  by: agent  # a628
+  actor: jgstern_agent  # a628
+  clock: 1  # a628
+  nonce: a628  # a628
+  data:  # a628
+    kind: work_item  # a628
+    title: "SCIP emits `calls` for a function passed as a value (h5py `Group.visit -> visit.proxy`)"  # a628
+    status: todo_soft  # a628
+    priority: 3  # a628
+    parent:  # a628
+    tags:  # a628
+    - scip  # a628
+    - call_graph  # a628
+    - analysis_quality  # a628
+    - v21_residual  # a628
+    isbefore: []  # a628
+    duplicate_of: []  # a628
+    not_duplicate_of: []  # a628
+    pr_ref:  # a628
+    description: "The SCIP edge builder labels an occurrence of a callable referenced as a VALUE as a call (scip/calls.py docstring: \"a callable referenced as a VALUE ... is calls too\"). A function passed as an argument is not called at that site. Repro: h5py (`~/curriculum_repos/h5py`), `hypergumbo run <tree> --backend scip-python`; observed `Group.visit -> visit.proxy` calls for `h5o.visit(self.id, proxy)`; expected a references edge (the tree-sitter Python producer emits references / function_reference for the same shape). Seen on h5py by the v21 core builder (one instance read; count not taken); pre-existing, not introduced by PR #2473 (the v21 pull request). Relabelling an edge type moves no id: no bump. Not checked: how many SCIP calls edges are value references on any tree; whether dead-code or taint read these edges differently from a references edge (dead-code now hops a references edge from a reached holder, so the reachability result is the same; taint follows calls)."  # a628
+    fields: {}  # a628

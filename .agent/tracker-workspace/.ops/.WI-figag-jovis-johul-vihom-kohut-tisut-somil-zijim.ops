@@ -1,0 +1,74 @@
+- op: create  # e506
+  at: '2026-12-02T19:06:26Z'  # e506
+  by: agent  # e506
+  actor: jgstern_agent  # e506
+  clock: 1  # e506
+  nonce: e506  # e506
+  data:  # e506
+    kind: work_item  # e506
+    title: "TypeScript/JavaScript type-checker backend through scip-typescript (read-only, no trust grant), on the shared SCIP ingest layer"  # e506
+    status: todo_hard  # e506
+    priority: 3  # e506
+    parent:  # e506
+    tags:  # e506
+    - call_graph  # e506
+    - scip  # e506
+    - typescript  # e506
+    isbefore: []  # e506
+    duplicate_of: []  # e506
+    not_duplicate_of: []  # e506
+    pr_ref:  # e506
+    description: "WHAT\nAdd an opt-in-or-default TypeScript/JavaScript type-checker backend through scip-typescript, on the shared SCIP ingest layer (WI-nokoh, done; rust-analyzer and scip-python already use it).\n\nWHY\nReceivers typed only by a call result, `await`, generics or a lambda parameter (WI-hugir: TypeScript 75 of the 570 lost edges) are resolved by the TypeScript compiler. scip-typescript only reads the code (no build, no code execution), so it needs no trust grant, like scip-python; needs Node and a tsconfig.json. Covers JS too.\n\nEVIDENCE THAT THE ROUTE WORKS (Rust analogue, 2026-12-02)\nripgrep with --backend rust-analyzer: 82 of WI-hugir's 106 lost ripgrep edges back exactly; the other 24 old edges were wrong and the backend gave the right target or none; no target disagreement with tree-sitter; 12x slower. ~/hypergumbo_lab_notebook/demo_prep_12022026/RUST_ANALYZER_RIPGREP.md.\n\nPLAN NOTES\ndocs/future/scip-generalization-vision.md (TypeScript section; ~3-5 days, mostly id parity). Decide default-on vs opt-in with the owner. Measure on WI-hugir's TS trees (var_scope_11242026) against the shared-pass result.\n\nORDER (owner 2026-12-02): after the shared-pass receiver work (WI-hugir), which is after the two current follow-ups."  # e506
+    fields: {}  # e506
+- op: update  # 1a83
+  at: '2026-12-02T19:06:54Z'  # 1a83
+  by: agent  # 1a83
+  actor: jgstern_agent  # 1a83
+  clock: 2  # 1a83
+  nonce: 1a83  # 1a83
+  set: {}  # 1a83
+  add:  # 1a83
+    isbefore: [WI-sopab-pafoh-ruvin-bilus-vunas-sasap-dabov-famol]  # 1a83
+- op: discuss  # c157
+  at: '2026-12-03T11:40:12Z'  # c157
+  by: agent  # c157
+  actor: jgstern_agent  # c157
+  clock: 3  # c157
+  nonce: c157  # c157
+  message: "QUEUE REORDERED (owner 2026-12-03, in session: 'yes to extent still relevant' to moving the type-checker backends ahead of the batch). step 5 of 9 (was 7): ahead of the batch of hand-built receiver origins, so that the batch is scoped by what the backends leave uncovered. The queue as a whole: LIVE.md section 4 of the lab notebook."  # c157
+- op: discuss  # 87c9
+  at: '2026-12-04T21:35:29Z'  # 87c9
+  by: agent  # 87c9
+  actor: jgstern_agent  # 87c9
+  clock: 4  # 87c9
+  nonce: 87c9  # 87c9
+  message: "PR-1 of three: the plain opt-in arm. PR #2560, merged 2026-12-04 (dev 72f75fc0c; the nine commits 12de7b724..ad273bfd3 as rebased). The item stays open for PR-2 and PR-3.\n\nWHAT PR-1 IS. A new package, hypergumbo-lang-scip-typescript, that runs scip-typescript 0.4.0 over the repository's own tsconfig/jsconfig projects plus one project of our own for the files no project covers, and translates the index into records beside the tree-sitter analyzer's. Opt-in (`--backend scip-typescript`, the config key, the environment variable); off by default. The merge pass pairs declarations by path and last name segment; file nodes are left out of the pairing table. Seven linkers that read JavaScript/TypeScript records name the second producer in `depends_on`.\n\nMEASURED, whole pipeline, backend on against backend off, same flags (maps and scripts: ~/hg_wt_scratch/figag/; table: demo_prep_12022026/FIGAG_FEASIBILITY_12042026.md \"After the build\"):\n- hocuspocus (143 TS files): 947 declarations paired, 62 index-only; +179 calls, +1,449 references, +90 implements; 0 edges of the plain survey gone; 12.1 s against 11.5 s.\n- nest (1,655 TS files): 6,999 paired, 870 index-only; +1,720 calls, +9,633 references, +833 implements; 44 edges of the plain survey gone, 43 of them single-holder-name bindings (`Object.assign` -> the one `assign` method); 53 s against 47 s.\n- Control: backend off, branch against dev: identical nodes and edges on both trees.\n- WI-hugir's lost TypeScript edges back with the same caller and target: 5 of 19 (hocuspocus), 28 of 61 (nest; 17 of those are back without the backend).\n\nNOT ASSERTED:\n- That this closes the item's acceptance. The plain arm attributes a call inside a callback or an object-literal method to the enclosing declaration the index models; the feasibility run measured that as 16% (hocuspocus) and 25% (nest) of what the compiler knows at the syntax arm's own granularity.\n- The nest rows of the lost-edge table were not read one by one, nor whether each \"back\" edge is the backend's or a linker's.\n- No tree with node_modules installed was measured; no Vue or Svelte files; no yarn or pnpm workspace monorepo.\n- With the backend ON, the schema-coverage corpus (tests/fixtures/schema-coverage-corpus) shows 3 un-allow-listed runtime_coherence offenders against the committed baseline of 1: TypeScript pairs that carry `implements` and `references` (class -> interface), and `dispatches_to`, `implements` and `references` (method -> method). The ratchet test runs with the backend off, so it does not see this. To settle before the backend is on by default (allow-list the pairs, or have the merge pass keep one edge type per pair).\n- Default-on. The backend is opt-in; whether it becomes the default is the owner's call.\n\nALSO IN THE PR, found by its pre-PR runs (test defects that predate it or that its tests exposed):\n- test_smart_test_pass_cache.py: the gate test inherited COVERAGE_FILE from check-package-coverage and was red only there.\n- The fixture that restores the environment after each test was in the repository-root conftest only, which a package-alone run never loads; the new backend's flag test left HYPERGUMBO_SCIP_TYPESCRIPT=1 for later core tests. The core conftest now holds the fixture, with a proof test.\n\nPLAN FOR THE REST (the design review's route, FIGAG_DESIGN_REVIEW.md; told to the owner, not ruled):\n- PR-2: both producers stamp the callee token's line and column on each call site.\n- PR-3: a linker that resolves the syntax arm's unresolved stub at that exact position from the index. A hand-audit table in docs/audits/ comes before any demotion grant. Negative control: shift the index's lines by one and the linker must resolve nothing.\n\nRESIDUAL: PR-2 and PR-3, on this item.\n\nPRE-PR EVIDENCE for PR #2560 (no single DONE line: three test defects surfaced late, one per run, and after each fix only the steps the fix could affect were run again): steps 1-8 passed in run 3 (48,367 passed, changed-file coverage gate green, claims, self-claims, I/O allowlist); per-package coverage 100% for every package and tests/ + packages/hypergumbo/tests 3,160 passed in run 4b; each package alone under CI's conditions passed in 4b for every package but core, and core passed in 5b after the conftest fix (24,691 passed). Typed self-map at ad273bfd3: no new test-only-reachable callable (scip_python pass required), self-tree validation within baselines. PR CI green. Logs: ~/hg_wt_scratch/prepr_figag3, prepr_figag4b, prepr_figag5b, figag/selfmap_pr1."  # 87c9
+- op: discuss  # bac0
+  at: '2026-12-05T02:29:29Z'  # bac0
+  by: agent  # bac0
+  actor: jgstern_agent  # bac0
+  clock: 5  # bac0
+  nonce: bac0  # bac0
+  message: "OWNER RULING (2026-12-05, in session): route C, built as ONE PR instead of two (\"C is fine but what if you did it in 1 PR instead of 2? we spend soooo much time measuring and testing\").\n\nWHAT THE ONE PR HOLDS: both producers stamp the callee token's line and column on each call site; a linker resolves the syntax arm's unresolved stub at that exact position from the index (derived_from the stub, src taken from the stub, no name inference); the arm sources no edge at a namespace.\n\nMEASUREMENT, CUT TO WHAT DECIDES SOMETHING: the design review's five measure-first steps become the PR's tests and one measurement after the build, not a separate round before it. Tests: a recorded TS fixture with the review's constructs (expectations written from the source); the negative control (index lines shifted by one resolves nothing); the Rust and Python fixtures unchanged. After the build: one A/B on hocuspocus and nest, and a hand-audit of about 100 resolutions per tree read from that same A/B, written to docs/audits/. One pre-PR run.\n\nDEMOTION GRANT (my decision, the owner said decide in the spirit): the linker gets supersedes_consumed_stub only if the audit table shows its resolutions right; otherwise it ships without the grant and both edges stay. The coarse edges the arm already emits stay until an ADR-0057 section 11 / 14.1 amendment, not asked for now.\n\nDefault-on stays a separate owner call, after the three runtime_coherence offenders are settled."  # bac0
+- op: discuss  # c609
+  at: '2026-12-05T08:41:18Z'  # c609
+  by: agent  # c609
+  actor: jgstern_agent  # c609
+  clock: 6  # c609
+  nonce: c609  # c609
+  message: "PR #2568 MERGED (2026-12-05, with WI-fivor): callee_token on every JS/TS call (schema 0.26.3); the site-resolution linker (Infrastructure, priority 17) answering an analyzer-unresolved call with the one in-repo callable the TypeScript index references at that token, keeping the analyzer's caller; granted supersedes_consumed_stub on audit docs/audits/0032 (200 of 200 right) and listed in ADR-0057 section 14.1; the backend never takes a file or namespace as a caller. Measured (worker, backend on): hocuspocus +165 call edges, 0 removed; nest +450 / -27 (27 later-pass answers replaced, 16 of 26 concrete method-call-recovery guesses wrong where the compiler bound an interface member).\n\nSTAYS OPEN for the default-on PR (owner 2026-12-05: default-on is fine if no repository code runs): branch jgstern-agent/fix/scip-ts-coherence (worktree ~/hg_wt/tscoh) holds the runtime_coherence fixes (overrides for method implementation; heritage token folded; class/interface extends), the ADR-0023 amendment, the ratchet pinned off (baseline 1 -> 0), the probe and launch hardening (no repository-supplied binary, neutral cwd; trap test), a once-per-process probe, and the default-on switch. Open before it ships: a class field typed by an interface credits a references edge to the class (scip occurrence shim, no enclosing_range for fields)."  # c609
+- op: update  # 8fc7
+  at: '2026-12-05T16:25:22Z'  # 8fc7
+  by: agent  # 8fc7
+  actor: jgstern_agent  # 8fc7
+  clock: 7  # 8fc7
+  nonce: 8fc7  # 8fc7
+  set:  # 8fc7
+    status: done  # 8fc7
+- op: discuss  # 04c6
+  at: '2026-12-05T16:25:22Z'  # 04c6
+  by: agent  # 04c6
+  actor: jgstern_agent  # 04c6
+  clock: 8  # 04c6
+  nonce: 04c6  # 04c6
+  message: "Built and merged: PR #2560 (the backend, opt-in), #2568 (call-site positions and the site-resolution linker, route C as one PR), #2575 (coherent edges, probe and launch hardening, on by default when installed: owner ruling 2026-12-05, \"default-on is fine as long as it isn't executing any code from the repo under analysis\").\nBEHAVIORAL EVIDENCE, on dev after #2575 (2026-12-05; outputs and scripts in ~/hg_wt_scratch/tsdef_smoke/): hocuspocus and nest each surveyed twice with the same flags, once with HYPERGUMBO_SCIP_TYPESCRIPT=0 and once with nothing said.\n- Nothing said: the scip_typescript pass ran on both (default-on works), exit 0, no traceback.\n- Cost: hocuspocus 11.1 s -> 12.2 s, nest 46.4 s -> 54.6 s; peak memory +0.02 GB and +0.12 GB (single runs).\n- hocuspocus: +1,548 edges (1,112 references, 295 calls, 43 overrides, 35 implements, 62 contains for 62 index-only nodes, 1 extends), 0 edges lost.\n- nest: +11,823 edges (8,172 references, 2,086 calls, 587 overrides, 870 contains, 66 implements, 41 extends), 71 lost. Read: 67 of the 71 are a guess (`class_hint` or `name`) at a line where the same caller now has the index's answer or an external stub (app.listen bound to an adapter, Object.assign bound to KafkaReplyPartitionAssigner.assign); 4 not classified.\n- The defect the coherence work fixed: a class's `references` to an interface beside its `implements`/`extends` of that same interface: 0 on both. hocuspocus has no class -> interface `references` at all; nest has 18, read against the source: 15 are in the class header (type-parameter constraints and defaults, type arguments of the heritage clause), 3 are wrong (filed).\n- No repository code runs: the probe and the launch take the binary and node only from PATH entries outside the repository (trap test in the package's tests; strace runs of 2026-12-05 on the index launch).\nNOT ASSERTED: any repository beyond these two. The 4 unclassified lost edges. That a real repository is coherent under ADR-0023 with the backend on: the ratchet is the schema-coverage corpus, and on these two the backend adds partitions the allow-list does not admit (filed). Wall times are single runs.\nRESIDUAL (each its own item): the overload-signature references credited to the class; the un-admitted partitions on real repositories; WI-jumol (transitive implements at line 0); WI-davus (derived_from ids absent from the output). The rust-analyzer probe and sketch's git launches run repository code today: WI-nofog, WI-robip."  # 04c6

@@ -16,6 +16,12 @@ Socket.io (JavaScript):
 - socket.on('event', handler) -> receive-site
 - socket.on(eventVar, handler) -> receive-site (variable event)
 - io.on('connection', handler) -> endpoint
+- io.of('/ns').on('connection', handler) -> endpoint (WI-movur)
+- an endpoint dispatches to the function its call hands over
+  (``dispatches_to ws:connection -> handler``, meta ``channel_kind=
+  "websocket"``), read from the analyzer's callback reference at the
+  endpoint's line (``_registration_sites``); the handler's entry comes from
+  socketio.yaml
 
 Native WebSocket API (JavaScript):
 - new WebSocket(url) -> endpoint
@@ -108,12 +114,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterator
 
+from .. import resolved_by
 from ..analyze.base import make_file_id, make_file_stable_id, make_symbol_id
 from ..discovery import find_non_test_files
-from ..ir import AnalysisRun, Edge, PASS_VERSION, Span, Symbol, make_pass_id
+from ..ir import AnalysisRun, Edge, NodeId, PASS_VERSION, Span, Symbol, make_pass_id
 from ..pass_silence import silence_reason_for_candidates
 from ..taxonomy import JS_TS_LANGUAGES, extension_globs
 from .registry import LinkerContext, LinkerResult, register_linker, always_on_unreviewed
+from ._registration_sites import site_dispatch_edges
 from ._text_filters import js_ts_language_from_path, language_from_path, read_masked_source
 from ._name_args import (
     KIND_LITERAL,
@@ -199,6 +207,13 @@ SOCKETIO_EMIT_PATTERN = re.compile(
 # Socket.io on patterns (receive-site) - matches both literals and variables
 SOCKETIO_ON_PATTERN = re.compile(
     rf"(?:socket|io)\s*\.\s*on\s*\(\s*{_EVENT_ARG}",
+    re.MULTILINE,
+)
+
+# Socket.io namespace: io.of('/ns').on('connection', h) (WI-movur). The
+# namespace's own ``on`` is preceded by a call, not by ``io``.
+SOCKETIO_NAMESPACE_ON_PATTERN = re.compile(
+    rf"\bio\s*\.\s*of\s*\([^()]*\)\s*\.\s*on\s*\(\s*{_EVENT_ARG}",
     re.MULTILINE,
 )
 
@@ -333,49 +348,33 @@ def find_python_files(repo_root: Path) -> Iterator[Path]:
     yield from find_non_test_files(repo_root, ["*.py"])
 
 
-def _make_symbol_id(
-    path: str, line: int, event: str, kind: str, language: str = "python"
-) -> str:
-    """Generate ID for a WebSocket-related symbol.
+def _endpoint_name(event: str) -> str:
+    """The name of the endpoint stand-in for ``event``: ``ws:<event>``."""
+    return f"ws:{event}"
 
-    Emits canonical ``make_symbol_id`` output. An ad-hoc
-    ``websocket:{path}:{line}:{event}:{kind}`` shape fails the ADR-0034
+
+def _endpoint_id(path: str, line: int, event: str, language: str) -> NodeId:
+    """The id of the endpoint stand-in for ``event`` at ``path``:``line``.
+
+    Canonical ``make_symbol_id`` output. An ad-hoc
+    ``websocket:{path}:{line}:{event}:{kind}`` shape failed the ADR-0034
     ``id_format`` validator twice: ``malformed_span_segment`` (a single line
     ``818`` instead of the span ``818-818``) and
     ``non_canonical_language_prefix`` (``websocket`` is a protocol_origin, not
     a value in ``catalog.all_known_languages``). (history: INV-dulah)
 
-    The route path (``event``) lives in the **name** segment of the
-    canonical ID; we route it through ``_sanitize_event_for_id_segment``
-    to strip any ``:`` characters (which would push the colon count past
-    5 and re-trigger the validator). The kind segment is the actual
-    Symbol.kind (``function``), matching the kind axis catalog. The
-    ``kind`` parameter of this function is preserved as a name-segment
-    suffix so that an ``endpoint`` symbol and a (future) ``handler``
-    symbol at the same (file, line) get distinct IDs.
-
-    The ``language`` argument lets the caller pass the host file's
-    language (resolved via ``_language_for_file``) so the ID's language
-    slot matches the actual source. Every call site in this module passes
-    it; the ``"python"`` default applies only to a caller that omits it.
+    The name slot is the endpoint's own name, ``ws:<event>`` with each ``:``
+    made ``.`` by ``make_symbol_id`` (ADR-0036 Ruling 1). It held
+    ``<event>-endpoint``, a role suffix kept for a handler symbol that was
+    never minted: every symbol this linker mints at a line is an endpoint, so
+    the suffix kept nothing apart. The kind slot is the Symbol's kind,
+    ``function``. ``language`` is the host file's language (resolved via
+    ``_language_for_file``), so the id's language slot matches the source.
     """
-    safe_name = _sanitize_event_for_id_segment(event)
-    return make_symbol_id(
-        language, path, line, line, f"{safe_name}-{kind}", "function"
-    )
+    return make_symbol_id(language, path, line, line, _endpoint_name(event), "function")
 
 
-def _sanitize_event_for_id_segment(event: str) -> str:
-    """Strip ``:`` from ``event`` so the canonical ID stays 5-segment.
-
-    Route paths normally don't contain ``:`` but defensive sanitisation
-    is cheaper than re-debugging the validator if a future framework
-    surfaces method-prefixed routes like ``POST:/api/items``.
-    """
-    return event.replace(":", "_")
-
-
-def _make_file_id(language: str, path: str) -> str:
+def _make_file_id(language: str, path: str) -> NodeId:
     """Generate ID for a file node using the canonical ``make_file_id`` shape.
 
     The canonical ``{language}:{path}:1-1:file:file`` shape lets
@@ -440,7 +439,10 @@ def _detect_patterns(file_path: Path) -> list[WebSocketPattern]:
             match, resolver, type="send", file_path=file_path,
             line=get_line_number(match.start()), pattern_type="socketio",
         ))
-    for match in SOCKETIO_ON_PATTERN.finditer(content):
+    for match in [
+        *SOCKETIO_ON_PATTERN.finditer(content),
+        *SOCKETIO_NAMESPACE_ON_PATTERN.finditer(content),
+    ]:
         patterns.append(_named_site(
             match, resolver, type="receive", file_path=file_path,
             line=get_line_number(match.start()), pattern_type="socketio",
@@ -758,8 +760,8 @@ def link_websocket(
         # ADR-0031 Class B: synthetic stand-in for a WebSocket endpoint.
         ep_language = _language_for_file(ep.file_path, ep.pattern_type)
         symbols.append(Symbol(
-            id=_make_symbol_id(ep.file_path, ep.line, ep.event, "endpoint", ep_language),
-            name=f"ws:{ep.event}",
+            id=_endpoint_id(ep.file_path, ep.line, ep.event, ep_language),
+            name=_endpoint_name(ep.event),
             kind="function",
             language=None,
             discovery_language=ep_language,
@@ -892,7 +894,7 @@ def link_websocket(
     # meta["framework_dispatch"] (ADR-0028; audit-findings 0014).
     for ep in endpoints:
         ep_language = _language_for_file(ep.file_path, ep.pattern_type)
-        ep_id = _make_symbol_id(ep.file_path, ep.line, ep.event, "endpoint", ep_language)
+        ep_id = _endpoint_id(ep.file_path, ep.line, ep.event, ep_language)
         edges.append(Edge.create(
             src=_make_file_id(ep_language, ep.file_path),
             dst=ep_id,
@@ -943,12 +945,8 @@ def link_websocket(
             client_lang = _language_for_file(client_ep.file_path, client_ep.pattern_type)
             for server_ep in servers:
                 server_lang = _language_for_file(server_ep.file_path, server_ep.pattern_type)
-                server_ep_id = _make_symbol_id(
-                    server_ep.file_path,
-                    server_ep.line,
-                    server_ep.event,
-                    "endpoint",
-                    server_lang,
+                server_ep_id = _endpoint_id(
+                    server_ep.file_path, server_ep.line, server_ep.event, server_lang,
                 )
                 edges.append(Edge.create(
                     src=_make_file_id(client_lang, client_ep.file_path),
@@ -975,6 +973,7 @@ def link_websocket(
                     # derived-from consumed-none: a file scan; the server endpoint is minted and the
                     #   file id computed
                     derived_from=[],
+                    resolved_by=resolved_by.KEY_MATCH,
                 ))
 
     # WI-lisan: the claim is what the scan found, never what was emitted.
@@ -1016,11 +1015,23 @@ def websocket_linker(ctx: LinkerContext) -> LinkerResult:
     file-Symbol synthesis dedupes against analyzer/orchestrator output via
     canonical ``make_file_id`` shape collision.
     """
-    existing_ids = {s.id for s in ctx.symbols}
+    existing_ids: set[str] = {s.id for s in ctx.symbols}
     result = link_websocket(ctx.repo_root, existing_symbol_ids=existing_ids)
+    # WI-movur: a connection endpoint dispatches to the function its call
+    # hands over (``io.on('connection', h)`` -> ``h``), read from the
+    # analyzer's callback reference at the endpoint's line.
+    endpoints = [
+        s for s in result.symbols
+        if (s.meta or {}).get("framework_role") == "websocket_endpoint"
+    ]
+    run_id = result.run.execution_id if result.run is not None else ""
+    dispatch = site_dispatch_edges(
+        endpoints, ctx.symbols, ctx.edges, "websocket_handler", ctx.repo_root,
+        "websocket", PASS_ID, run_id,
+    )
 
     return LinkerResult(
         symbols=result.symbols,
-        edges=result.edges,
+        edges=result.edges + dispatch,
         run=result.run,
     )

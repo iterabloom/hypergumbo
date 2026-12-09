@@ -68,6 +68,10 @@ autonomous_intent.txt
 # one behind holding transcript content; never commit it.
 .agent/.scrub-*
 .agent/.rotation.lock
+# Sessions queued for rotation, and the detached rotation/sweep workers' log
+# (transcript_rotation_queue.sh).
+.agent/.rotation-queue/
+.agent/.transcript-rotation.log
 # Legacy paths from before the per-session amendment (ignored for one-time
 # upgrade-cleanup safety; may be removed once no repo still has these).
 .agent/.current_session_transcript.jsonl
@@ -104,6 +108,16 @@ package-lock.json
 .ci/smart-test-fallback.log
 # Rewritten by the coverage-directed selector on every run (shadow phase).
 .ci/selection-shadow.json
+.ci/statement-left-out.txt
+# Written by every recorded test run: what it started on, how it ended.
+.ci/run-begin.json
+.ci/run-outcome.json
+.ci/run-order.txt
+.ci/run-order-front.txt
+# The pass cache's working files (smart-test, SELECT_PASS_CACHE).
+.ci/pass-cache-gated.txt
+.ci/pass-cache-plan.json
+.ci/pass-cache.coverage
 
 # Tracker
 **/config.yaml

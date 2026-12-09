@@ -6,9 +6,10 @@ from unittest.mock import patch
 
 import pytest
 
-from hypergumbo_core.analyze.base import AnalysisResult
+from hypergumbo_core.analyze.base import AnalysisResult, make_module_import_dst
 from hypergumbo_lang_common import meson as meson_module
 from hypergumbo_lang_common.meson import analyze_meson, find_meson_files, is_meson_tree_sitter_available
+from hypergumbo_core.identity_schemes import STABLE_ID_PREFIX
 
 def make_meson_file(tmp_path: Path, name: str, content: str) -> Path:
     """Create a Meson file in the temp directory."""
@@ -149,8 +150,11 @@ myapp = executable('myapp', 'main.c', dependencies : [mylib])
 subdir('src')
 """)
         result = analyze_meson(tmp_path)
+        # No src/meson.build in this tree: the edge ends on the stand-in
+        # for the directory as written.
         edge = next(
-            (e for e in result.edges if "subdir:src" in e.dst),
+            (e for e in result.edges
+             if e.dst == make_module_import_dst("meson", "src")),
             None
         )
         assert edge is not None
@@ -192,7 +196,7 @@ executable('myapp', 'main.c')
         assert exe is not None
         assert exe.id != exe.stable_id
         assert exe.id.startswith("meson:meson.build:")
-        assert exe.stable_id.startswith("hgstableid15:")
+        assert exe.stable_id.startswith(STABLE_ID_PREFIX)
 
     def test_span_info(self, tmp_path: Path) -> None:
         make_meson_file(tmp_path, "meson.build", """project('test', 'c')

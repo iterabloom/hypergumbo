@@ -1,0 +1,35 @@
+- op: create  # 5c5b
+  at: '2026-12-03T14:32:42Z'  # 5c5b
+  by: agent  # 5c5b
+  actor: jgstern_agent  # 5c5b
+  clock: 1  # 5c5b
+  nonce: 5c5b  # 5c5b
+  data:  # 5c5b
+    kind: work_item  # 5c5b
+    title: "A return type that is the callee's type parameter is looked up as a type name; no generic substitution (mockito when/verify, KeyValue getters)"  # 5c5b
+    status: todo_hard  # 5c5b
+    priority: 3  # 5c5b
+    parent:  # 5c5b
+    tags:  # 5c5b
+    - analysis_quality  # 5c5b
+    - shared_call_resolution  # 5c5b
+    isbefore: []  # 5c5b
+    duplicate_of: []  # 5c5b
+    not_duplicate_of: []  # 5c5b
+    pr_ref:  # 5c5b
+    description: "STATEMENT: a return type that is a type parameter of the callee (`<T> T get()`, `fun <T> get(): T`) names no declaration, and where the call site fixes it (`when(x)` returning `T`, `KeyValue<K,V>.getValue()`) the receiver has the substituted type. OBSERVED: (1) the shared pass looks `T` up like any written type; a repository type named `T` visible from the callee would be taken. `Symbol.meta` records no type parameters to check against. Not observed on okhttp or jedis. (2) java.py's library return-type registry registers `pkg.T` for `<T> T` in a file with a wildcard import. (3) No substitution anywhere: on jedis the calls on mockito `when(x)` / `verify(x)` results and on `KeyValue` getters stay unresolved (8 of 15 unbound origin stubs read were mockito `thenReturn`). WANTED: type parameters recorded on the callable so (1) and (2) refuse; substitution is a larger piece and may belong to the type-checker backend instead. Evidence: ~/hypergumbo_lab_notebook/demo_prep_12022026/origins_pr2_results/ (RESULTS_core.md, RESULTS_kotlin.md, RESULTS_java.md; the blind judge's items.json, verdicts.json and key); maps ~/hg_wt_scratch/origins/okhttp.tip3.json and jedis.tip3.json against ~/hg_wt_scratch/rfacts/okhttp.after.json and jedis.after.json. Found while building receiver origins (PR #2538, ADR-0064 step 1)."  # 5c5b
+    fields: {}  # 5c5b
+- op: discuss  # e969
+  at: '2026-12-06T11:23:48Z'  # e969
+  by: agent  # e969
+  actor: jgstern_agent  # e969
+  clock: 2  # e969
+  nonce: e969  # e969
+  message: "SAME MECHANISM SEEN FOR RUST AND C# (PR #2580, 2026-12-06; code review ~/hg_wt_scratch/batch7/review/REVIEW_rust_csharp.md, each input run): Rust `struct Conn; impl<Conn> Pool<Conn> { fn get(&self) -> &Conn }`, caller `p.me().get().go()` binds Conn::go; `fn get<T: Default>(&self) -> T` with a struct T binds T::go; a blanket `impl<T> Tr for T` reads Self as T. C# `TResult Exec<TResult>()` with a class TResult: `s.Exec<Foo>().Go()` binds TResult.Go; `Repo<TEntity>.Find(): TEntity` likewise. Pinned by a strict xfail in packages/hypergumbo-core/tests/test_receiver_origin_rust_reading.py (reason: no registered meta key states the type parameters in scope; type_arity holds counts only). The Rust analyzer's own hints carry generic-parameter names too (diesel: 2 origins hinted `T`). CLOSE WHEN, added for these languages: a registered key states the type parameters in scope of a callable (its own and its impl's or class's), the Rust and C# analyzers write it, the reader refuses a head that names one, and the xfail becomes a plain passing test."  # e969
+- op: discuss  # a3f6
+  at: '2026-12-06T19:15:35Z'  # a3f6
+  by: agent  # a3f6
+  actor: jgstern_agent  # a3f6
+  clock: 3  # a3f6
+  nonce: a3f6  # a3f6
+  message: "THE SAME MISSING FACT, SWIFT (2026-12-06, code review 2 fixtures ~/hg_wt_scratch/batch7/review_b2/n1 and n7): no symbol carries the names of a callee's generic parameters, its type's generic parameters, or the typealiases its type declares (type_arity is a count). The shared pass therefore cannot tell `on<Value>(_: Value)` from a parameter of the repository `struct Value`, and since the Swift and Scala branch answers UNKNOWN for a closure against ANY repository type name (it had answered MISMATCH and bound the other overload: a regression the review caught). Cost of the safe answer, measured: Alamofire `upload(multipartFormData: { .. }, to:)`, 2 pairs, right before and now ties. Also from the review: a generic parameter named `Box` in `Box.Type` binds the repository Box's static method (wrong on dev too). Shape of the fact that would close all of these, proposed by the worker: on callables and types a list of generic parameter names (type_parameters), on types the typealiases their body declares (member_typealiases)."  # a3f6

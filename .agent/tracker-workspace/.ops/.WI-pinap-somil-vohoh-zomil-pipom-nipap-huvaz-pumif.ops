@@ -1,0 +1,35 @@
+- op: create  # e427
+  at: '2026-11-19T14:01:01Z'  # e427
+  by: agent  # e427
+  actor: jgstern_agent  # e427
+  clock: 1  # e427
+  nonce: e427  # e427
+  data:  # e427
+    kind: work_item  # e427
+    title: "Markdown link id name slot is text or url[:20] while its name is text or url; span is the paragraph's first line"  # e427
+    status: todo_hard  # e427
+    priority: 4  # e427
+    parent:  # e427
+    tags:  # e427
+    - identity  # e427
+    isbefore: []  # e427
+    duplicate_of: []  # e427
+    not_duplicate_of: []  # e427
+    pr_ref:  # e427
+    description: "Markdown links: the id's name slot is 'text or url[:20]' while Symbol.name is 'text or url', so an empty-text link with a long URL has a name slot that differs from its name (ADR-0036 Ruling 1 mismatch). Also a link's span line is its paragraph's first line, not the link's own line.\n\nCLOSE WHEN the name slot is derived from Symbol.name through the factory and the span is the link's own line (both move stable ids: next bump).\n\nFound by the PR 3 (stable-id v16) WI-rozod/WI-zolat build, 2026-11-19; evidence ~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/pr3/rozod/RESULTS.md (Residuals)."  # e427
+    fields: {}  # e427
+- op: discuss  # 31a0
+  at: '2026-11-30T14:39:02Z'  # 31a0
+  by: agent  # 31a0
+  actor: jgstern_agent  # 31a0
+  clock: 2  # 31a0
+  nonce: 31a0  # 31a0
+  message: "Done in PR #2473 (the v21 pull request). Span part (commit b05fab446): a link's span starts at its own `[` and ends after its `)`, on its own line with byte columns, so its node id names that line and not the first line of its paragraph. Name part (commit c07417a47): an empty-text link is named by its whole URL; the same value feeds the node id's name slot (through make_symbol_id), the stable id (make_doc_stable_id) and Symbol.name. Re-run on the branch tip 576d876dd with hypergumbo run --include-docs on the closure fixture (a paragraph from line 3 with links on lines 4, 5, 6): node ids markdown:a.md:4-4:https.//example.com/aaaaaaaaaa/one:link, 5-5:...two:link and 6-6:x:link; names https://example.com/aaaaaaaaaa/one and .../two; 0 node ids held by two nodes; 0 validation violations (the base had 2 id_format errors and one shared node id); 0 Markdown tie groups. Builder's figures, not re-run: fastapi docs/en --include-docs, 0 of 8,703 stable ids moved and 2 link node ids moved. Two residuals are filed: after an invalid UTF-8 byte earlier in a paragraph a link's columns shift and its end can spill onto the next line (reproduced on a fixture), and nested badge links are named by their image text. Not checked: real trees beyond fastapi. Evidence commit 576d876dd is the pull request's branch one test-only commit before its tip; dev after the merge is eb63adae8.\n\nResidual items filed: WI-kozog-nipop-lorim-fotok-zonir-bijab-fazog-nufam (Markdown nested badge `[![alt](img)](url)` is named `![alt`; empty-alt badges are all named `![` and tie); WI-fuvig-fuhak-bihat-rirog-zozuh-kogik-dodob-sapim (Markdown link spans shift after invalid UTF-8 in the paragraph; a link's end can spill onto the next line)."  # 31a0
+- op: update  # 7ad1
+  at: '2026-11-30T14:39:02Z'  # 7ad1
+  by: agent  # 7ad1
+  actor: jgstern_agent  # 7ad1
+  clock: 3  # 7ad1
+  nonce: 7ad1  # 7ad1
+  set:  # 7ad1
+    status: done  # 7ad1

@@ -1,0 +1,44 @@
+- op: create  # ae62
+  at: '2026-11-25T09:33:08Z'  # ae62
+  by: agent  # ae62
+  actor: jgstern_agent  # ae62
+  clock: 1  # ae62
+  nonce: ae62  # ae62
+  data:  # ae62
+    kind: work_item  # ae62
+    title: "solidity_abi linker binds a JavaScript call to a Solidity function by method name: 3 of 3 sampled wrong, 6,690 such edges on one repository"  # ae62
+    status: todo_hard  # ae62
+    priority: 2  # ae62
+    parent:  # ae62
+    tags:  # ae62
+    - call_graph  # ae62
+    - analysis_quality  # ae62
+    - call_matrix  # ae62
+    isbefore: []  # ae62
+    duplicate_of: []  # ae62
+    not_duplicate_of: []  # ae62
+    pr_ref:  # ae62
+    description: "STATEMENT\nThe Solidity ABI linker binds a JavaScript call to a Solidity function only when the receiver is known to be a contract instance of the contract that declares the function.\n\nOBSERVED (2026-11-25; blinded sample of resolved call edges judged from source, ~/hypergumbo_lab_notebook/sample_11252026/results.md)\nOn openzeppelin-contracts (`sol_openzeppelin` of the 51-tree set) 6,690 resolved JavaScript `calls` edges are marked key_match at confidence 0.75. Three were drawn at random; all three are wrong:\n- scripts/checks/compareGasReports.js:239 `Report.load(argv._[0])` -> Memory.load (contracts/utils/Memory.sol). Report is a JavaScript class of that file with a static load.\n- test/helpers/strings.js:4 `str.slice(1)` -> Arrays.slice (contracts/utils/Arrays.sol). str is a string; this is String.prototype.slice.\n- test/governance/extensions/GovernorTimelockCompound.test.js:87 `this.mock.quorum(0n)` -> GovernorVoteMocks.quorum. this.mock is deployed as $GovernorTimelockCompoundMock, which has its own quorum.\nThe first two bind a call that is not a contract call at all to a Solidity library function, by method name alone. The third picks one of several contracts that declare the method.\n\nALSO: the mark. `key_match` is declared as \"a linker matched a key both sides declare ... not a name in the caller's language\". A JavaScript method name is a name in the caller's language; nothing on the JavaScript side declares the Solidity function. By the mark's own rule these edges are `name` (the mark was stamped by me in PR #2389; the stamp follows the linker's intent, the sample shows the practice).\n\nSIZE: 3 judged of 6,690; no estimate is offered from three. Not checked: what fraction of the 6,690 has a receiver that is a deployed contract."  # ae62
+    fields: {}  # ae62
+- op: discuss  # 1c91
+  at: '2026-11-30T14:38:11Z'  # 1c91
+  by: agent  # 1c91
+  actor: jgstern_agent  # 1c91
+  clock: 2  # 1c91
+  nonce: 1c91  # 1c91
+  message: "On openzeppelin (orchestrator's final2 arm, map arms/final2/sol_openzeppelin.json, both arms of PR #2473 (the v21 pull request)) 87 of its 88 validation violations are solidity-abi-linker calls edges from JavaScript call sites (`abi_call.push`, `.length`, `.sort`, ...) whose dst `solidity:external:0-0:<name>:unresolved` has no node (cross_field errors on Edge.dst, 13 distinct dsts, push 25, length 16, sort 12). Detail from a second reader of the same maps: Statement violated: every Edge.dst references a node in the output (validator check, WI-mujor endpoint-integrity guard). On openzeppelin-contracts the validation report holds 87 errors, identical in the merge base and the v21 tip (so not from PR #2473 (the v21 pull request); the builder recorded them without investigating). Read from the builder's maps (`~/.cache/hg_v21_small/maps/tufih_oz.{base,fixed}.json.gz`, not re-run): all 87 are `calls` edges of origin solidity-abi-linker, src a JavaScript call site (`abi_call:<name>`, language None), dst `solidity:external:0-0:<name>:unresolved` (push 25, length 16, sort 12, tstore 10, ...), meta `resolution_quality: ambiguous`. That shape is what `receiver_blind_magnets.demote_harmful_magnets` (finalize step 6c) writes; since ADR-0036 ruling 2 synthesis mints no node for the `:unresolved` kind slot (the Go case is WI-rijiv). Expected: the demoted dst is an `external_symbol` stand-in that exists (e.g. built through `make_unresolved_edge`'s id), or the edge dropped. Not checked: a run trace confirming the demotion path; other trees; WI-kabin (the linker's name-only binds) is the upstream cause of these binds."  # 1c91
+- op: update  # f12b
+  at: '2026-12-02T14:15:59Z'  # f12b
+  by: agent  # f12b
+  actor: jgstern_agent  # f12b
+  clock: 3  # f12b
+  nonce: f12b  # f12b
+  set:  # f12b
+    status: done  # f12b
+- op: discuss  # c4a3
+  at: '2026-12-02T14:15:59Z'  # c4a3
+  by: agent  # c4a3
+  actor: jgstern_agent  # c4a3
+  clock: 4  # c4a3
+  nonce: c4a3  # c4a3
+  message: "Fixed in PR #2518: solidity_abi binds a JS/TS call only when its receiver is bound (same file) to a named contract (ethers deployContract/getContractAt/getContract, getContractFactory().deploy, TypeChain X__factory, new ethers.Contract with a contract-named ABI, viem abi:), to the contract's own function or nearest declaring base; anything but exactly one target gets no edge. BEHAVIORAL EVIDENCE: Re-run on merged dev 4f00dca1a (PR #2518), table: ~/hypergumbo_lab_notebook/demo_prep_12022026/CLOSURE_PR2.md. fixture ~/hg_wt_scratch/coresmall/kabin -> exactly 2 linker edges 'abi_call:transfer -> Token.transfer', 'abi_call:balanceOf -> Base.balanceOf'. openzeppelin-contracts v5.6 (worker): 6,690 -> 689; the item's 3 samples: 2 no edge, 1 GovernorTimelockCompoundMock.quorum (its own override, right); 10 random of 689 read: 10 right. LEFT: receivers bound in another file (shared fixture modules) get no edge; effect on dead-code/reachability not measured."  # c4a3

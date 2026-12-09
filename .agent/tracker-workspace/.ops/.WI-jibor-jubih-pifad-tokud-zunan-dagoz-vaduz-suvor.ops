@@ -1,0 +1,23 @@
+- op: create  # 6826
+  at: '2026-11-30T14:28:49Z'  # 6826
+  by: agent  # 6826
+  actor: jgstern_agent  # 6826
+  clock: 1  # 6826
+  nonce: '6826'  # 6826
+  data:  # 6826
+    kind: work_item  # 6826
+    title: "CUDA: a loop macro in a kernel body (`CUDA_KERNEL_LOOP(i, n) {..}`) is emitted as a function"  # 6826
+    status: todo_soft  # 6826
+    priority: 3  # 6826
+    parent:  # 6826
+    tags:  # 6826
+    - cuda  # 6826
+    - analysis_quality  # 6826
+    - dead_code  # 6826
+    - v21_residual  # 6826
+    isbefore: []  # 6826
+    duplicate_of: []  # 6826
+    not_duplicate_of: []  # 6826
+    pr_ref:  # 6826
+    description: "Construct: a function-like macro followed by a braced block inside a function body, the CUDA grid-stride loop idiom. Repro (probe/ckl/k.cu): `__global__ void k(int n, float *x) {` / `  CUDA_KERNEL_LOOP(i, n) {` / `    x[i] = 0;` / `  }` / `}`; `python -m hypergumbo_core run probe/ckl --out x.json` at 576d876dd (v21 pull request): two cuda functions, k and CUDA_KERNEL_LOOP (k.cu:2-4), the loop's body calls drawn from the phantom. Expected: no symbol for the macro; the body's calls belong to k. Seen: pytorch aten/src/ATen/native/cuda, 20 CUDA_KERNEL_LOOP + 16 CUDA_KERNEL_LOOP_TYPE + 2 FOR_KERNEL_LOOP function nodes. The v21 rule (a parameter list holding a literal) does not catch it: the arguments are identifiers. The builder rejected \"a definition directly inside a compound statement\" because real functions recovered from a broken parse also match it (DepthwiseConv3d.cu:527, Indexing.cu:1705). Fixing it removes nodes and changes no hash input of other symbols; it can renumber an occurrence group. Not checked: ggml-cuda, the C++ analyzer on .cpp files using the same idiom."  # 6826
+    fields: {}  # 6826

@@ -1200,6 +1200,157 @@ class TestSliceEdgeCases:
         assert file_import.id in result.edge_ids, (
             "A container/file-entry slice should include its file's imports"
         )
+        # WI-harav: the import edge comes with both its endpoints.
+        assert file_node.id in result.node_ids
+        assert module_node.id in result.node_ids
+        assert result.node_depths[file_node.id] == 0
+        assert result.node_depths[module_node.id] == 1
+        self._assert_closed(result, [file_import])
+
+    @staticmethod
+    def _assert_closed(result: SliceResult, edges: List[Edge]) -> None:
+        """Every edge in the slice has both endpoints in the slice."""
+        by_id = {e.id: e for e in edges}
+        for eid in result.edge_ids:
+            edge = by_id[eid]
+            assert edge.src in result.node_ids, f"open src: {edge.src}"
+            assert edge.dst in result.node_ids, f"open dst: {edge.dst}"
+
+    def test_reached_class_does_not_absorb_its_file_imports(self) -> None:
+        """WI-harav: a forward slice that REACHES a class (here through an
+        instantiates edge) must not pull in that class's file imports: their
+        source file node is not in the slice, so the edges would be open."""
+        func = make_symbol("service_b", path="lib/core.py", start_line=10)
+        engine = make_symbol("Engine", path="lib/core.py", kind="class", start_line=4)
+        file_node, module_node, file_import = self._make_file_and_os_import("lib/core.py")
+        inst = make_edge(func, engine, "instantiates")
+        edges = [inst, file_import]
+        result = slice_graph(
+            [func, engine, file_node, module_node], edges,
+            SliceQuery(entrypoint="service_b", max_hops=3),
+        )
+        # Reach: the class is in the slice through the instantiates edge.
+        assert engine.id in result.node_ids
+        assert inst.id in result.edge_ids
+        # The class's file imports are not.
+        assert file_import.id not in result.edge_ids
+        assert file_node.id not in result.node_ids
+        self._assert_closed(result, edges)
+
+    def test_member_in_other_file_does_not_absorb_its_file_imports(self) -> None:
+        """WI-harav (second site): class expansion of a Go type whose method
+        lives in another file must not add that file's imports; the entry's
+        own file imports stay, with their endpoints."""
+        foo = make_symbol("Foo", path="a.go", kind="struct", language="go")
+        bar = make_symbol("Bar", path="b.go", kind="method", language="go")
+        contains = make_edge(foo, bar, "contains")
+        b_file = Symbol(
+            id="go:b.go:1-1:file:file", name="file", kind="file",
+            language="go", path="b.go",
+            span=Span(start_line=1, end_line=1, start_col=0, end_col=0),
+            origin="go", origin_run_id="uuid:test",
+        )
+        os_pkg = make_symbol("os", path="os", kind="external_symbol", language="go")
+        b_import = make_edge(b_file, os_pkg, "imports")
+        edges = [contains, b_import]
+        result = slice_graph(
+            [foo, bar, b_file, os_pkg], edges,
+            SliceQuery(entrypoint="Foo", max_hops=3),
+        )
+        # Reach: the member in b.go was expanded into the slice.
+        assert bar.id in result.node_ids
+        # b.go's import is not (b.go's file node is not the entry's scope).
+        assert b_import.id not in result.edge_ids
+        self._assert_closed(result, edges)
+
+    def test_container_entry_file_imports_respect_max_hops_zero(self) -> None:
+        """At --max-hops 0 the import targets (one hop from the file) are
+        outside the slice, and so are the import edges."""
+        cls = make_symbol("Service", path="src/app.py", kind="class")
+        file_node, module_node, file_import = self._make_file_and_os_import("src/app.py")
+        result = slice_graph(
+            [cls, file_node, module_node], [file_import],
+            SliceQuery(entrypoint="Service", max_hops=0),
+        )
+        assert cls.id in result.node_ids
+        assert file_import.id not in result.edge_ids
+        assert module_node.id not in result.node_ids
+
+    def test_container_entry_imports_do_not_spend_file_budget(self) -> None:
+        """Import targets are terminal and exempt from --max-files: with a
+        budget of two files, the class's import of ``os`` must not keep the
+        call walk from the member out of ``src/db.py``."""
+        cls = make_symbol("Service", path="src/app.py", kind="class")
+        run = make_symbol("run", path="src/app.py", kind="method", start_line=2)
+        query_fn = make_symbol("query", path="src/db.py")
+        file_node, module_node, file_import = self._make_file_and_os_import("src/app.py")
+        contains = make_edge(cls, run, "contains")
+        call = make_edge(run, query_fn, "calls")
+        edges = [contains, call, file_import]
+        result = slice_graph(
+            [cls, run, query_fn, file_node, module_node], edges,
+            SliceQuery(entrypoint="Service", max_hops=3, max_files=2),
+        )
+        assert file_import.id in result.edge_ids
+        assert query_fn.id in result.node_ids
+        assert "file_limit" not in result.limits_hit
+        self._assert_closed(result, edges)
+
+    def test_import_target_reached_by_walk_is_still_expanded(self) -> None:
+        """A node the slice first meets as an import target of the entry's
+        file is terminal only until the call walk reaches it: then its own
+        callees join (control: without the call path it stays terminal)."""
+        cls = make_symbol("Service", path="src/app.py", kind="class")
+        run = make_symbol("run", path="src/app.py", kind="method", start_line=2)
+        mid = make_symbol("mid", path="src/mid.py")
+        norm = make_symbol("normalize", path="src/util.py")
+        leaf = make_symbol("leaf", path="src/leaf.py")
+        file_node = Symbol(
+            id="python:src/app.py:1-1:file:file", name="file", kind="file",
+            language="python", path="src/app.py",
+            span=Span(start_line=1, end_line=1, start_col=0, end_col=0),
+            origin="python", origin_run_id="uuid:test",
+        )
+        imp = make_edge(file_node, norm, "imports")
+        walk = [
+            make_edge(cls, run, "contains"),
+            make_edge(run, mid, "calls"),
+            make_edge(mid, norm, "calls"),
+        ]
+        norm_leaf = make_edge(norm, leaf, "calls")
+        nodes = [cls, run, mid, norm, leaf, file_node]
+        result = slice_graph(
+            nodes, walk + [imp, norm_leaf],
+            SliceQuery(entrypoint="Service", max_hops=5),
+        )
+        assert imp.id in result.edge_ids
+        assert norm.id in result.node_ids
+        assert leaf.id in result.node_ids
+        self._assert_closed(result, walk + [imp, norm_leaf])
+        # Control: the import alone leaves normalize terminal.
+        control = slice_graph(
+            nodes, [walk[0], imp, norm_leaf],
+            SliceQuery(entrypoint="Service", max_hops=5),
+        )
+        assert norm.id in control.node_ids
+        assert leaf.id not in control.node_ids
+
+    def test_container_entry_follows_only_imports_from_its_file(self) -> None:
+        """The entry container's file node is admitted for its imports only:
+        a call edge sourced at the file (module-level code) is not followed."""
+        cls = make_symbol("Service", path="src/app.py", kind="class")
+        file_node, module_node, file_import = self._make_file_and_os_import("src/app.py")
+        other = make_symbol("setup", path="src/other.py")
+        file_call = make_edge(file_node, other, "calls")
+        edges = [file_import, file_call]
+        result = slice_graph(
+            [cls, file_node, module_node, other], edges,
+            SliceQuery(entrypoint="Service", max_hops=3),
+        )
+        assert file_import.id in result.edge_ids
+        assert file_call.id not in result.edge_ids
+        assert other.id not in result.node_ids
+        self._assert_closed(result, edges)
 
     def test_function_slice_excludes_multifile_file_imports(self) -> None:
         """INV-tarol (multi-file): a function-entry slice traverses the

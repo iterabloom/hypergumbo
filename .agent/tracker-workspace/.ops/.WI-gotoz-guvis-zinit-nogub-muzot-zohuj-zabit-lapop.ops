@@ -1,0 +1,52 @@
+- op: create  # 82ef
+  at: '2026-12-08T21:12:22Z'  # 82ef
+  by: agent  # 82ef
+  actor: jgstern_agent  # 82ef
+  clock: 1  # 82ef
+  nonce: 82ef  # 82ef
+  data:  # 82ef
+    kind: work_item  # 82ef
+    title: "instantiates: no written statement of what the edge points at; the registry, spec, construction.py, call_construct and taint texts disagree with each other and the code"  # 82ef
+    status: todo_hard  # 82ef
+    priority: 3  # 82ef
+    parent:  # 82ef
+    tags:  # 82ef
+    - concept_audit_20261208  # 82ef
+    - docs_drift  # 82ef
+    isbefore: []  # 82ef
+    duplicate_of: []  # 82ef
+    not_duplicate_of: []  # 82ef
+    pr_ref:  # 82ef
+    description: "FOUND by the concept audit of 2026-12-08 (`instantiates`; reader C §4, reader B F10; write-up docs/audits/0033-instantiates.md).\n\nWHAT: no single written statement says what an `instantiates` edge points at, and the statements that exist disagree with each other and with the code:\n- edge_types.py:106-107 registry text \"Constructor or factory creates an instance.\": names no dst; \"or factory\" is true only of C++ make_unique/make_shared, Dart factory constructors and Python's PascalCase rule.\n- docs/hypergumbo-spec.md:1447 \"The edge lands on the TYPE\": false for Ruby (`#initialize`), C# (the constructor when declared), F#, and the second edge in C++/Kotlin/Swift; its coverage sentence omits Dart, Python, Rust struct expressions and the HDL instances. hypergumbo-spec.md:204-205 omits Swift's constructed kinds.\n- construction.py:5-12 (the most complete) says C# lands on the constructor; it lands on the class when none is declared or the pass binds a tie.\n- call_constructs.py:112-118 omits rust and fsharp from the `constructor` value's languages; axis_meta_keys.py:366-372 says `call_construct=constructor` is \"the only cross-language invariant for object creation\", false: Swift stamps `function`, many producers stamp nothing, verify-claims builds `calls` + `constructor` in memory (cli.py:8040-8050).\n- taint.py:3091-3095 TAINT_EDGE_VALUE says the edge lands on the TYPE (the code handles both by kind slot).\n- cpp.py:94-99 (a delegating constructor \"constructs its own class\") vs ADR-0064:665 (a Swift delegation \"construct[s] nothing\").\n- stale: symbol_kinds.py:869-873 (Dart KNOWN GAP), symbol_kinds.py:903 and cli.py:8036 (py/js_ts/dart list), jvm_merge_key.py:38.\n- VHDL instance edges carry evidence_type `ast_new`, whose registry text is \"a `new` expression\"; Circom component instances are `calls`.\n\nCLOSE WHEN: after the owner rules on the construction edge shape (the question in docs/audits/0033), the registry text, the spec (both places), construction.py's header, call_constructs.py, axis_meta_keys.py's `call_construct` text, taint.py's TAINT_EDGE_VALUE and the C++/Swift delegation texts state the ruled answer, and the stale lines above are corrected; the VHDL evidence value and the Circom label are either changed or stated as deliberate."  # 82ef
+    fields: {}  # 82ef
+- op: update  # 62f8
+  at: '2026-12-08T21:12:50Z'  # 62f8
+  by: agent  # 62f8
+  actor: jgstern_agent  # 62f8
+  clock: 2  # 62f8
+  nonce: 62f8  # 62f8
+  set: {}  # 62f8
+  add:  # 62f8
+    not_duplicate_of: [WI-soliv-butad-suzum-morot-basil-tosup-bizir-zipir]  # 62f8
+- op: discuss  # be95
+  at: '2026-12-08T21:37:58Z'  # be95
+  by: agent  # be95
+  actor: jgstern_agent  # be95
+  clock: 3  # be95
+  nonce: be95  # be95
+  message: "The owner ruled the shape 2026-12-08 (option 1; WI-fital). The record is rewritten in WI-fital's pull request. Residual stated there and kept here: the label of constructor delegation across languages (C++ base and delegating initializers keep their type edge, an agent decision)."  # be95
+- op: update  # 1c1a
+  at: '2026-12-09T02:40:27Z'  # 1c1a
+  by: agent  # 1c1a
+  actor: jgstern_agent  # 1c1a
+  clock: 4  # 1c1a
+  nonce: 1c1a  # 1c1a
+  set:  # 1c1a
+    title: "instantiates: the label of a constructor delegation is unruled (C++ base and delegating initializers draw instantiates to the type plus a marked calls; Swift, Python and Ruby delegation is a plain calls)"  # 1c1a
+- op: discuss  # dd19
+  at: '2026-12-09T02:40:27Z'  # dd19
+  by: agent  # dd19
+  actor: jgstern_agent  # dd19
+  clock: 5  # dd19
+  nonce: dd19  # dd19
+  message: "Re-scoped after PR #2614. Done there: the registry text of instantiates and call_construct=constructor, the spec paragraph, ADR-0064 (a section for the 2026-12-08 ruling), construction.py's module docstring and the analyzers' comments state one rule (dst is the type, never a callable; the chosen initializer is a marked calls). Not done, and now this item's whole scope: whether a delegation (C++ base-class and delegating constructor initializers, Swift self.init/super.init, Python super().__init__, Ruby super) is a construction or a call. CLOSE WHEN: the owner rules the delegation label, and the record states it."  # dd19

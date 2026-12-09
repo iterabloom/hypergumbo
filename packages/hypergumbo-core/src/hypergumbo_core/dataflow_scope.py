@@ -67,7 +67,10 @@ So a bare ``0`` could mean "the walk adjudicated every flow and refuted none" or
 "the walk never got to look at any of them" — opposite meanings on identical
 evidence. :func:`count_walk_verdicts` publishes the finer axis so the zero is
 readable; a run whose every finding reads ``unavailable`` is the case it
-exists to expose.
+exists to expose. ``flows_withheld_by_walk`` sits beside it: flows the walk
+would have removed but WITHHELD because it relied on a definition another name
+may reach (ADR-0017 §7b, WI-buzup). They are neither survivors nor removals,
+and ``walk_verdicts.withheld`` carries the same count.
 
 The walk's escape sites are a DECLARED limitation, not a work item: most of
 them are not calls at all, so no function summary can close them. §3a still
@@ -80,6 +83,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Iterable, Mapping, Sequence
 
+from . import kept_work
 from .cfg import get_def_use_extractor, load_cfg_mapping
 from .ddg_build import registered_ddg_languages
 from .taint import WALK_VERDICTS
@@ -100,12 +104,12 @@ INCLUSION_DECIDED_BY = "call_graph_reachability_minus_ddg_refutation"
 #: coarsened, update this value by hand — nothing will flag it (R16).
 COVERAGE_GRANULARITY = "function"
 
-#: Buckets in :func:`count_walk_verdicts` that are not one of taint's five
-#: verdicts. ``mixed`` is a COLLAPSED row whose members disagreed: the scalar
+#: Buckets in :func:`count_walk_verdicts` that are not one of taint's
+#: ``WALK_VERDICTS``. ``mixed`` is a COLLAPSED row whose members disagreed: the scalar
 #: ``walk_verdict`` is ``grp[0]``'s, and a collapsed group's members need not
 #: agree, so attributing such a row to its first member would publish a
 #: clean, plausible, entirely wrong breakdown — and in the flattering direction, since a row standing for
-#: one confirmed and three escaped members would read as fully adjudicated.
+#: one reached and three escaped members would read as fully adjudicated.
 #: ``unrecorded`` catches a finding whose verdict is ``""`` (deserialized from
 #: a map written before the field existed) or a value this module does not
 #: know; it is counted rather than dropped so the breakdown sums to the
@@ -316,6 +320,7 @@ def ensure_def_use_extractors_registered() -> bool:
     from .cfg import registered_def_use_languages
 
     global _EXPECTED_DEF_USE_LANGUAGES
+    kept_work.used(ensure_def_use_extractors_registered)
     try:
         modules = [
             importlib.import_module(name)
@@ -351,14 +356,16 @@ def ensure_def_use_extractors_registered() -> bool:
     # first call therefore reloads unconditionally and learns from the state
     # it produced itself.
     if not _EXPECTED_DEF_USE_LANGUAGES:
-        for module in modules:
-            importlib.reload(module)
-        _EXPECTED_DEF_USE_LANGUAGES = registered_def_use_languages()
+        with kept_work.filling(ensure_def_use_extractors_registered):
+            for module in modules:
+                importlib.reload(module)
+            _EXPECTED_DEF_USE_LANGUAGES = registered_def_use_languages()
         return True
     current = registered_def_use_languages()
     if not _EXPECTED_DEF_USE_LANGUAGES <= current:
-        for module in modules:
-            importlib.reload(module)
+        with kept_work.filling(ensure_def_use_extractors_registered):
+            for module in modules:
+                importlib.reload(module)
     return True
 
 
@@ -403,6 +410,7 @@ def dataflow_scope_dict(
     walk_verdicts: Mapping[str, int] | None = None,
     functions_walkable: int = 0,
     functions_forfeited: int = 0,
+    flows_withheld_by_walk: int = 0,
 ) -> dict[str, Any]:
     """The machine-readable scope block.
 
@@ -436,6 +444,11 @@ def dataflow_scope_dict(
         # produced, with no number a reader could check. ``findings_total``
         # counts what SURVIVED, so the two together say what the walk did.
         "flows_removed_by_walk": flows_removed_by_walk,
+        # How many flows the walk WITHHELD instead (ADR-0017 §7b, WI-buzup):
+        # it exhausted every route it could follow, but relied on a definition
+        # another name may reach. Neither removed nor in ``findings_total``; a
+        # confirming verdict on the flow's claim reads ``inconclusive``.
+        "flows_withheld_by_walk": flows_withheld_by_walk,
         # What makes the number ABOVE readable: only ``refuted``
         # can remove a flow, so a zero beside a large ``escaped`` /
         # ``not_attempted`` count means the walk never got to look. Always
@@ -462,6 +475,7 @@ def render_dataflow_scope_text(
     walk_verdicts: Mapping[str, int] | None = None,
     functions_walkable: int = 0,
     functions_forfeited: int = 0,
+    flows_withheld_by_walk: int = 0,
 ) -> list[str]:
     """The same scope, for the text view. Empty when nothing was analyzed.
 
@@ -506,6 +520,14 @@ def render_dataflow_scope_text(
         "Counted separately from the total above, which counts survivors — a "
         "removal a reader cannot see is the failure mode this number exists "
         "to prevent."
+    )
+    lines.append(
+        f"  Flows WITHHELD by the walk this run: {flows_withheld_by_walk}. The "
+        "walk exhausted every route it could follow, but the value was written "
+        "where another name may reach it (an in-place store, a definition that "
+        "reads its own target, an address taken, a closure capture), so the "
+        "flow was neither removed nor reported; a confirming verdict on its "
+        "claim reads inconclusive."
     )
     verdicts = dict(
         walk_verdicts if walk_verdicts is not None else count_walk_verdicts(())

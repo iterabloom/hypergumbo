@@ -14,6 +14,7 @@ from hypergumbo_lang_extended1.pascal import (
     find_pascal_files,
     is_pascal_tree_sitter_available,
 )
+from hypergumbo_core.identity_schemes import SHAPE_ID_PREFIX, STABLE_ID_PREFIX
 
 
 def make_pascal_file(tmp_path: Path, name: str, content: str) -> Path:
@@ -322,10 +323,10 @@ end.
         assert "test.pas" in func.id
         assert "MyFunc" in func.id
         assert func.stable_id is not None
-        assert func.stable_id.startswith("hgstableid15:")
+        assert func.stable_id.startswith(STABLE_ID_PREFIX)
         # shape_id is auto-computed via node_for_symbol
         assert func.shape_id is not None
-        assert func.shape_id.startswith("hgshapeid4:")
+        assert func.shape_id.startswith(SHAPE_ID_PREFIX)
 
     def test_span_info(self, tmp_path: Path) -> None:
         make_pascal_file(tmp_path, "test.pas", """program Test;
@@ -371,3 +372,44 @@ class TestPascalCyclomaticComplexity:
         for s in result.symbols:
             if s.kind not in ('function',):
                 assert s.cyclomatic_complexity is None, (s.kind, s.name)
+
+
+class TestPascalResolvedBy:
+    """``meta["resolved_by"]`` per step of ``_resolve_callee`` (audit 0030)."""
+
+    def test_nested_own_class_and_name(self, tmp_path: Path) -> None:
+        (tmp_path / "a.pas").write_text("""\
+program P;
+type
+  TA = class
+    procedure Run;
+    procedure Get;
+  end;
+
+procedure Helper; begin end;
+
+procedure TA.Get; begin end;
+
+procedure TA.Run;
+  procedure Inner; begin end;
+begin
+  Get;
+  Inner;
+  Helper;
+end;
+
+begin
+end.
+""")
+        result = analyze_pascal(tmp_path)
+        by_id = {s.id: s for s in result.symbols}
+        marks = {
+            by_id[e.dst].name: e.resolved_by
+            for e in result.edges if e.edge_type == "calls" and e.dst in by_id
+        }
+        # Inside TA.Run a bare Get is Self.Get.
+        assert marks["TA.Get"] == "own_type"
+        # A procedure nested in the caller, found by position.
+        assert marks["Inner"] == "lexical_scope"
+        # The program's own routine of that name (its own file's).
+        assert marks["Helper"] == "same_module"

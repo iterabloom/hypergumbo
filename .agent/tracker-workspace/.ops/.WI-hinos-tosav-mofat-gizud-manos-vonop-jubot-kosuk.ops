@@ -1,0 +1,73 @@
+- op: create  # bb7f
+  at: '2026-11-25T09:34:13Z'  # bb7f
+  by: agent  # bb7f
+  actor: jgstern_agent  # bb7f
+  clock: 1  # bb7f
+  nonce: bb7f  # bb7f
+  data:  # bb7f
+    kind: work_item  # bb7f
+    title: "swift: a call is bound to one overload by position; labels, arity and async context are not read"  # bb7f
+    status: todo_hard  # bb7f
+    priority: 3  # bb7f
+    parent:  # bb7f
+    tags:  # bb7f
+    - call_graph  # bb7f
+    - analysis_quality  # bb7f
+    - call_matrix  # bb7f
+    isbefore: []  # bb7f
+    duplicate_of: []  # bb7f
+    not_duplicate_of: []  # bb7f
+    pr_ref:  # bb7f
+    description: "STATEMENT\nA Swift call is bound to the overload its argument labels, arity and sync / async context select, or to the type with the candidates kept when the analyzer cannot tell; it is not bound to one overload by position.\n\nOBSERVED (2026-11-25; blinded sample judged from source, ~/hypergumbo_lab_notebook/sample_11252026/results.md; swift-nio, vapor, swift-composable-architecture; 22 wrong of 61 judged)\n13 of the 22 are the RIGHT OWNER AND THE WRONG OVERLOAD: the call's labels or argument types select another signature of the same type. Examples: `make(...)` without the required `logger:` label; `succeed(())` against `succeed(_:)`; a string literal selecting the variadic `PathComponent...` overload and not the `[PathComponent]` one; `retry` without `using:`; `send(_ action:)`; a synchronous test calling the sync `withTemporaryFile` and not the async one; `Reduce { }` in client code bound to the internal `init(internal:)` and not the public `init(_:)`.\nThe other 9: 5 another declaration (a closure parameter called by name, twice; a same-named helper of another test module, twice; a same-named extension method of another module), 4 outside the repository (SystemPackage.FileDescriptor, Result.init(catching:), XCTAssertThrowsError, XCTAssertNoThrow).\nAn edge to the wrong overload of the right type is the mildest wrong here (the type and file are right), and it is the one this language produces most. The census counts overloads of one scope as one candidate, so none of the 13 is in a \"several candidates\" population by construction."  # bb7f
+    fields: {}  # bb7f
+- op: discuss  # 0e9c
+  at: '2026-11-29T22:42:01Z'  # 0e9c
+  by: agent  # 0e9c
+  actor: jgstern_agent  # 0e9c
+  clock: 2  # 0e9c
+  nonce: 0e9c  # 0e9c
+  message: "2026-11-29, a residual handed over from WI-biduj-sonuv-loloh-foziv-sibom-jodok-nivoj-visav (closed today on the owner's ruling). A Swift method declared `func f(\\`default\\` x: Int)` has meta.arg_labels ['`default`']: the backquotes are kept (run today on dev c11796ace, fixture /tmp/packet_f_rerun/biduj). No resolver reads labels today, so the call `s.f(default: 1)` binds. When this item makes the resolver choose an overload by its labels, strip the backquotes from arg_labels first, or `default` will not match `\\`default\\``."  # 0e9c
+- op: discuss  # 84a5
+  at: '2026-11-30T14:33:28Z'  # 84a5
+  by: agent  # 84a5
+  actor: jgstern_agent  # 84a5
+  clock: 3  # 84a5
+  nonce: 84a5  # 84a5
+  message: "The arg_labels part handed over from WI-biduj on 2026-11-29 is done by PR #2473 (the v21 pull request), commit 97713bea0 (Swift names read through one unescaping reader): re-run 2026-11-30 on the branch tip 576d876dd, analyze_swift on `struct S { func f(\\`default\\` x: Int) {}; init(\\`default\\` y: Int) {}; subscript(\\`default\\` k: Int) -> Int { k } }`: S.f and S.init carry meta.arg_labels ['default'] (the base code 1f7bc8914 gave ['`default`'] for both), and the subscript is named S.subscript(default:) (was S.subscript(\\`default\\`:)). A resolver that picks an overload by labels can now compare them as written at call sites; the overload-binding statement of this item is untouched."  # 84a5
+- op: update  # 102f
+  at: '2026-12-02T08:03:22Z'  # 102f
+  by: agent  # 102f
+  actor: jgstern_agent  # 102f
+  clock: 4  # 102f
+  nonce: 102f  # 102f
+  set:  # 102f
+    title: "swift: a call is bound to one overload without reading argument labels or async context (the last-declared wins, no candidates kept)"  # 102f
+- op: discuss  # 0db4
+  at: '2026-12-02T08:03:22Z'  # 0db4
+  by: agent  # 0db4
+  actor: jgstern_agent  # 0db4
+  clock: 5  # 0db4
+  nonce: 0db4  # 0db4
+  message: "Re-scoped 2026-12-02 (owner: re-scope the partly-fixed items of the fix-anchored sweep, WI-sagiv). Title was: swift: a call is bound to one overload by position; labels, arity and async context are not read. Swept as a nearest open item of WI-biduj-sonuv-loloh-foziv-sibom-jodok-nivoj-visav (cosine 0.398). Run at dev 4e6dfd869 code by a blind verifier: python -m hypergumbo_core run hinos/fx and hinos/fx2 --no-sketch-fan-out --no-handler-slices; struct S with make(logger:)/make(name:), run(_:)/run(_:_:), load()/load() async, six callers s.make(name:), s.make(logger:), s.run(1,2), s.run(1), sync s.load(), async await s.load(); fx2 = same with each overload pair's declaration order reversed Observed: fx: make(name:) and make(logger:) both -> S.make L3 (make(name:)); run(1,2) -> L5 (2-arg), run(1) -> L4 (1-arg); sync and async load() both -> L7 (async). fx2: both make calls -> L3 (now make(logger:)); run(1,2) -> L4 (2-arg), run(1) -> L5 (1-arg); both load() -> L7 (now sync). Parts: NO LONGER HOLDS: arity -- the 1-arg and 2-arg run overloads are chosen correctly in both declaration orders. STILL HOLDS: argument labels (both make calls bind to the last-declared make, whichever it is) and sync/async context (both load calls bind to the last-declared load). Verifier's note: Wrong-overload edges are emitted at 0.85 with no candidate set kept, so the item's fallback (bind to the type with candidates kept) is also not in place for the label and async cases. Evidence: ~/hypergumbo_lab_notebook/done_never_closed_pilot_12022026/sweep_verify/s1/ (this item's row and work files)."  # 0db4
+- op: update  # d4c3
+  at: '2026-12-06T19:51:14Z'  # d4c3
+  by: agent  # d4c3
+  actor: jgstern_agent  # d4c3
+  clock: 6  # d4c3
+  nonce: d4c3  # d4c3
+  set:  # d4c3
+    title: "swift: a sync and an async overload of one name tie; no fact states that a declaration is async or a call awaited"  # d4c3
+- op: discuss  # fc1c
+  at: '2026-12-06T19:51:14Z'  # fc1c
+  by: agent  # fc1c
+  actor: jgstern_agent  # fc1c
+  clock: 7  # fc1c
+  nonce: fc1c  # fc1c
+  message: "RE-SCOPED 2026-12-06 after PR #2584 (merged, dev 6431fb5a7); the item stays open on its async half, retitled.\nDONE of the filed text: a Swift call stub states its argument labels and closures (meta arguments), the shared pass screens out an overload the labels cannot bind (and a type member for a call on a value, a private member of another file, a definite mismatch), the last-declared pick is gone in the pass, in the analyzer's initializer choice and in the recovery linker, and a call the facts leave open is unresolved with its candidates. EVIDENCE: measured on Alamofire, swift-composable-architecture and swift-nio (numbers on WI-hugir); fixtures of two code reviews re-run on merged dev by the orchestrator (f1, f5, f13); production-path tests packages/hypergumbo-core/tests/test_swift_label_choice.py and the Swift analyzer's overload tests.\nNOT DONE, this item's remaining scope: the async context. No fact says a declaration is async or that a call is awaited, so a sync and an async overload of one name and one label list tie (swift-nio `close()`: 2 of the 30 removed picks read; it is one reason that tree misses the bar's removed side). Building it needs two registered keys (a symbol-side async, an edge-side awaited): not added.\nCLOSE WHEN: a Swift declaration states that it is async, a call states that it is awaited, the pass prefers the overload the context selects (an awaited call the async one, as the language does) or leaves a tie where it cannot say, and the swift-nio `close()` sites bind.\nNOT ASSERTED: that label screening is complete (stubs whose sites state different argument lists are not screened: WI-dabav).\nRESIDUAL: WI-hisih (literal kinds), WI-volul (requirement against default implementation), WI-jisoz (static field against enum case)."  # fc1c
+- op: discuss  # 283e
+  at: '2026-12-08T02:09:03Z'  # 283e
+  by: agent  # 283e
+  actor: jgstern_agent  # 283e
+  clock: 8  # 283e
+  nonce: 283e  # 283e
+  message: "NOTE (2026-12-08, after PR #2602): the fact this item asked for now exists for Swift: an `async` declaration lists `async` in `modifiers` (SCHEMA_VERSION 0.28.1). The tie remains for lack of the OTHER fact: no call site states whether it is written with `await`. Instance: about 87 swift-nio calls on `Channel.writeAndFlush` / `setOption` / `getOption`, each a requirement with an async overload in an extension (NIOCore/AsyncAwaitSupport.swift:158/169/178), stay ties of two; the pairing of PR #2602 refuses the async member as a default of the synchronous requirement, which is right, and leaves the call unresolved."  # 283e

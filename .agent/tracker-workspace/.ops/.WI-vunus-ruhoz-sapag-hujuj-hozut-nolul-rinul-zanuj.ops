@@ -1,0 +1,20 @@
+- op: create  # 509e
+  at: '2026-12-05T04:07:53Z'  # 509e
+  by: agent  # 509e
+  actor: jgstern_agent  # 509e
+  clock: 1  # 509e
+  nonce: 509e  # 509e
+  data:  # 509e
+    kind: work_item  # 509e
+    title: "single-holder-name-linker: emits an edge whose dst is an :unresolved placeholder while its derived_from names an existing callable, seen on nest (createNestApplication)"  # 509e
+    status: todo_hard  # 509e
+    priority: 3  # 509e
+    parent:  # 509e
+    tags:  # 509e
+    - shared_call_resolution  # 509e
+    isbefore: []  # 509e
+    duplicate_of: []  # 509e
+    not_duplicate_of: []  # 509e
+    pr_ref:  # 509e
+    description: "REPRO (WI-figag worker, 2026-12-05): survey ~/whole_bunch_of_repos/nest on dev 69d2ef6e7 (backend off or on). Edges with origin single-holder-name-linker whose dst ends `:unresolved`: 8 (createNestApplication x6, overrideProvider x2), e.g. middleware-run-match-route.ts line 55, derived_from [stub, TestingModule.createNestApplication].\n\nMECHANISM: not investigated.\n\nEXTENT: 8 on nest; 0 on hocuspocus; other repositories not checked.\n\nCLOSE WHEN: no single-holder-name-linker edge has an `:unresolved` placeholder dst while its derived_from names an existing node, on nest re-surveyed."  # 509e
+    fields: {}  # 509e

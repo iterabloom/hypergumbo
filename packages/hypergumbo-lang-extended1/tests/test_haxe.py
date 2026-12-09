@@ -13,6 +13,7 @@ from hypergumbo_lang_extended1.haxe import (
     find_haxe_files,
     is_haxe_tree_sitter_available,
 )
+from hypergumbo_core.identity_schemes import STABLE_ID_PREFIX
 
 
 def make_haxe_file(tmp_path: Path, name: str, content: str) -> Path:
@@ -163,7 +164,7 @@ class TestAnalyzeHaxe:
         )
         assert edge is not None
         assert edge.edge_type == "calls"
-        assert edge.confidence == 0.85
+        assert edge.confidence == 0.95
 
     def test_recursive_calls(self, tmp_path: Path) -> None:
         make_haxe_file(tmp_path, "Factorial.hx", """class Factorial {
@@ -247,7 +248,7 @@ class TestAnalyzeHaxe:
         assert func is not None
         assert func.id != func.stable_id
         assert func.id.startswith("haxe:Test.hx:")
-        assert func.stable_id.startswith("hgstableid15:")
+        assert func.stable_id.startswith(STABLE_ID_PREFIX)
 
     def test_span_info(self, tmp_path: Path) -> None:
         make_haxe_file(tmp_path, "Test.hx", """class Test {
@@ -375,3 +376,29 @@ def test_a_haxe_calls_edge_starts_and_ends_on_a_symbol(tmp_path: Path) -> None:
     assert edges
     assert [e.src for e in edges if e.src not in ids] == []
     assert any(e.dst in ids for e in edges)
+
+
+class TestHaxeResolvedBy:
+    """``meta["resolved_by"]`` per route of the call lookup (audit 0030)."""
+
+    def test_enclosing_class_and_name(self, tmp_path: Path) -> None:
+        make_haxe_file(tmp_path, "Main.hx", """
+class Main {
+    static function main() {
+        helper();
+        free();
+    }
+    static function helper() {
+    }
+}
+""")
+        make_haxe_file(tmp_path, "Free.hx", "function free() {}\n")
+        result = analyze_haxe(tmp_path)
+        marks = {
+            e.dst.split(":")[-2]: e.resolved_by
+            for e in result.edges if e.edge_type == "calls" and e.is_resolved
+        }
+        # The key ``Main.helper`` is built from the enclosing class.
+        assert marks["Main.helper"] == "own_type"
+        # ``free`` is no member of Main: found by its name in the run.
+        assert marks["free"] == "name"

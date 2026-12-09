@@ -1,0 +1,65 @@
+- op: create  # 4409
+  at: '2026-11-25T19:08:42Z'  # 4409
+  by: agent  # 4409
+  actor: jgstern_agent  # 4409
+  clock: 1  # 4409
+  nonce: '4409'  # 4409
+  data:  # 4409
+    kind: work_item  # 4409
+    title: "Stubs of one name from one caller collapse before the linkers run: the second call's receiver type or qualifier is lost (432 Kotlin stubs)"  # 4409
+    status: todo_hard  # 4409
+    priority: 2  # 4409
+    parent:  # 4409
+    tags:  # 4409
+    - analysis_quality  # 4409
+    - shared_call_resolution  # 4409
+    isbefore: []  # 4409
+    duplicate_of: []  # 4409
+    not_duplicate_of: []  # 4409
+    pr_ref:  # 4409
+    description: "STATEMENT: two calls of one name from one caller that carry different facts (a receiver type, a qualifier) are both seen by the linkers. OBSERVED: unresolved stubs of one name from one caller share an edge id, and all_analyzers keeps the first by id before any linker runs; the second call's facts are dropped. Every call of a multi-line chain starts on the chain's line, so EmptyTags.plus(..).plus(..) keeps one stub and loses the qualifier EmptyTags. Measured by the Kotlin adapter on okhttp and detekt-core: 432 stubs lose their facts (103 a receiver_type_hint, 11 a qualifier). Of 9 Kotlin edges a blind judge found right before the batch and unresolved after it, 5 are this (handshakeCertificates.sslSocketFactory() twice, EmptyTags.plus twice, compositeConfig.subConfig). It is the largest single cause of right edges lost by the Kotlin adapter. Not the same as the dedup that leaves a stub open beside its answer (a separate item): here the facts never reach a linker.\n\nEvidence and method: ~/hypergumbo_lab_notebook/batch5a_11262026/ (DESIGN.md; php_RESULTS.md, java_RESULTS.md, kotlin_RESULTS.md; maps mine_e566 on the batch branch against before/ at dev 619ebe7ac; blind judgments judge/judgments_<lang>.jsonl scored by judge/score.py, samples seed 20261125). Found during batch 5a of ADR-0064 (java, kotlin, php)."  # 4409
+    fields: {}  # 4409
+- op: discuss  # 0e95
+  at: '2026-11-26T00:07:36Z'  # 0e95
+  by: agent  # 0e95
+  actor: jgstern_agent  # 0e95
+  clock: 2  # 0e95
+  nonce: '0e95'  # 0e95
+  message: "Overload step: a stub merged from several call sites keeps the argument_count of its first site (Java worker: argument_count 2 with call_lines [341, 343], where line 343 writes one argument). For Java the linkers run before that merge and the binds are right; for Kotlin the stubs of one name from one caller collapse BEFORE the linkers (this item), so the second call is narrowed by the first call's count as well as losing its receiver type. Evidence: ~/hypergumbo_lab_notebook/overloads_11252026/java_RESULTS.md (what the shared layer lacks, 4)."  # 0e95
+- op: discuss  # 6905
+  at: '2026-11-26T03:33:39Z'  # 6905
+  by: agent  # 6905
+  actor: jgstern_agent  # 6905
+  clock: 3  # 6905
+  nonce: '6905'  # 6905
+  message: "Batch 5b, Perl: one more instance. Git.pm:902 writes $self->ident(..) and ident(..) on one line in one sub; the two stubs share name, caller and line and become one, and the bare call, which the caller's own package would bind, stays unresolved (1 of the 8 lost edges a blind judge found right before)."  # 6905
+- op: update  # 49a6
+  at: '2026-12-02T09:07:21Z'  # 49a6
+  by: agent  # 49a6
+  actor: jgstern_agent  # 49a6
+  clock: 4  # 49a6
+  nonce: 49a6  # 49a6
+  set:  # 49a6
+    title: "Per-call-site facts do not survive when call sites collapse into one stub or edge: receiver type, qualifier, argument count, call construct, resolution_quality"  # 49a6
+    description: "Fold 2026-12-02 (owner: fold the cross-priority duplicates found from the WI-sagiv cleanup). Folded in: WI-muzug-zatam-fukir-nidoj-nimur-bunun-hipod-vuruv, and the stub-side instances of WI-sodor (batches 5d and 5e). STATEMENT (widened from this item's): when several call sites collapse into one stub or one edge, each site's facts stay per site. INSTANCES: (1) this item's: stubs of one name from one caller share an edge id and all_analyzers keeps the first before any linker runs (432 Kotlin stubs; Perl Git.pm:902). (2) From WI-sodor: an analyzer's merged stub carries the first site's facts: Swift `.send(.finished)` and `store.send(..)` (10 of 10 judged wrong on the edge's line); C++ `new T(1); T a; T b(1);` one instantiates stub with argument_count of the first site; Elixir 74 merged stubs with differing counts; R 1; Clojure 19 groups differing in qualifier, and two stubs on one line sharing an edge id (test_clojure_call_facts.py pins it). The comments citing WI-sodor in clojure.py and dart.py (a group whose counts differ states none) are about this. (3) From WI-muzug: resolution_quality is not a per-call-site key (`<key>_values`): on sherpa-onnx csrc the edge AsJsonString -> VecToString (lines 72-78) holds a decided call and ambiguous records and carries no mark (29 marked edges, 30 with candidates); a new _values key is a schema addition (PATCH). Separate, not folded: WI-vopud (owner ruling 11-30: fold C/C++ records sharing an edge_key, dst_ref per site), WI-jigov (line, not column), WI-madom (a linker's (caller, target) dedup).\n\n---\nTHIS ITEM'S OWN TEXT, AS FILED (the header above supersedes any part it says is done or moved):\n\nSTATEMENT: two calls of one name from one caller that carry different facts (a receiver type, a qualifier) are both seen by the linkers. OBSERVED: unresolved stubs of one name from one caller share an edge id, and all_analyzers keeps the first by id before any linker runs; the second call's facts are dropped. Every call of a multi-line chain starts on the chain's line, so EmptyTags.plus(..).plus(..) keeps one stub and loses the qualifier EmptyTags. Measured by the Kotlin adapter on okhttp and detekt-core: 432 stubs lose their facts (103 a receiver_type_hint, 11 a qualifier). Of 9 Kotlin edges a blind judge found right before the batch and unresolved after it, 5 are this (handshakeCertificates.sslSocketFactory() twice, EmptyTags.plus twice, compositeConfig.subConfig). It is the largest single cause of right edges lost by the Kotlin adapter. Not the same as the dedup that leaves a stub open beside its answer (a separate item): here the facts never reach a linker.\n\nEvidence and method: ~/hypergumbo_lab_notebook/batch5a_11262026/ (DESIGN.md; php_RESULTS.md, java_RESULTS.md, kotlin_RESULTS.md; maps mine_e566 on the batch branch against before/ at dev 619ebe7ac; blind judgments judge/judgments_<lang>.jsonl scored by judge/score.py, samples seed 20261125). Found during batch 5a of ADR-0064 (java, kotlin, php)."  # 49a6
+- op: discuss  # c7e6
+  at: '2026-12-02T09:07:22Z'  # c7e6
+  by: agent  # c7e6
+  actor: jgstern_agent  # c7e6
+  clock: 5  # c7e6
+  nonce: c7e6  # c7e6
+  message: "Fold 2026-12-02 (owner: fold the cross-priority duplicates found from the WI-sagiv cleanup). Survivor of its group; folded in: WI-muzug-zatam-fukir-nidoj-nimur-bunun-hipod-vuruv. The description now opens with a CONSOLIDATED header saying what is open and where each part came from; this item's own text follows it unchanged. Title was: Stubs of one name from one caller collapse before the linkers run: the second call's receiver type or qualifier is lost (432 Kotlin stubs)"  # c7e6
+- op: discuss  # 9991
+  at: '2026-12-06T19:15:39Z'  # 9991
+  by: agent  # 9991
+  actor: jgstern_agent  # 9991
+  clock: 6  # 9991
+  nonce: '9991'  # 9991
+  message: "THREE MORE INSTANCES, SWIFT (2026-12-06, Swift and Scala branch): (1) two stubs of one name on one line fold into one edge and the inner typed call is lost: Alamofire URLEncodedFormEncoder.swift:859 `encode(value, as: String(boolEncoding.encode(value)))` (fixture ~/hg_wt_scratch/batch7/swift/fx/be), since both stubs share the dst swift:external:0-0:encode. (2) pair-level dedup drops a site's line (review fixture f2 `t.build()`). (3) a stub whose sites state different argument lists keeps arguments_values and no arguments key, so the pass's label screen never runs for it: swift-nio FileSystemTests.swift:2057 `temporaryFilePath(inDirectory:)` and :679 `temporaryFilePath()` are ties though one overload binds each label list (3 of 30 in the swift-nio removed sample; it is one reason that tree misses the bar's removed side). Scala saw the fold too: cats Cofree.scala:198 `foldLeft(cof, b)(f)` shares its line with `F.foldLeft` and the two stubs became one edge with only the qualifier F facts. CLOSE WHEN, added: each site of a stub is screened by its own argument list."  # 9991
+- op: discuss  # fc63
+  at: '2026-12-06T21:28:41Z'  # fc63
+  by: agent  # fc63
+  actor: jgstern_agent  # fc63
+  clock: 7  # fc63
+  nonce: fc63  # fc63
+  message: "ANOTHER FACE OF THIS MECHANISM, found 2026-12-06 while building the shared before/after comparer (scripts/measure-arms): a merged stub whose sites DIFFER about the receiver is superseded by the edge that answers one of them. REPRO: the branch map of diesel made for PR #2580 (~/hg_wt_scratch/batch7/integ/): the stub `default` in StatementCache::set_cache_size has call_lines [180, 181] and qualifier_values [WithCacheStrategy, WithoutCacheStrategy], and carries superseded_by naming the edge to WithCacheStrategy::default at line 180; line 181 calls WithoutCacheStrategy::default(). Whoever sets superseded_by does not ask ir.receiver_varies_by_site. EXTENT counted on stored maps (superseded multi-site stubs with a varying receiver key): diesel 109, Polly 20, swift-composable-architecture 21, cats 66; other trees not counted. Consequence for a reader of the map: the second site looks answered and is not. The comparer does not expand such a stub (its site counts are a lower bound there)."  # fc63

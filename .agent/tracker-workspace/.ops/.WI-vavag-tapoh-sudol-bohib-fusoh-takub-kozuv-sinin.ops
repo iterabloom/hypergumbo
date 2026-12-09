@@ -21,3 +21,32 @@
     pr_ref:  # 5ac0
     description: "WHAT. PR #2198 left every path with one file pseudo-symbol. Where two producers had minted one, the survivor is the file's own language. Where ONLY the JavaScript analyzer minted one (a component with a script and no template edges), the node stays typescript:X.vue / javascript:X.svelte: re-slotting it changes make_file_stable_id's input, a stable-id move.\n\nMEASURED. koel 62 of 297 components, workadventure play/src/front 187 of 440. If members are re-anchored on the new file id too, up to 1,925 (koel) and 3,844 (workadventure) member ids move.\n\nFOR THE BUMP, to check first: whether the containment linker roots typescript members under a svelte: file node; that the placeholder demotion (ADR-0057 section 14.1) survives once both producers mint one id. Blade paths keep php: because taxonomy.get_language reads the last suffix only (.blade.php -> blade is unreachable in _EXTENSION_MAP). Found during PR 1 of the stable-id plan, 2026-11-15 (PR #2198). Detail: ~/hypergumbo_lab_notebook/stable_id_items_review_11152026/pr1/STATUS.md."  # 5ac0
     fields: {}  # 5ac0
+- op: discuss  # 42b0
+  at: '2026-11-20T01:47:27Z'  # 42b0
+  by: agent  # 42b0
+  actor: jgstern_agent  # 42b0
+  clock: 2  # 42b0
+  nonce: 42b0  # 42b0
+  message: "Checked 2026-11-20 on dev 703dce32b (after PR #2291): PR #2291 does not address this item (its pipe_console commit 6a9092e8f is WI-vavag-kuduh-sagad-hovih-pafof-gukud-dipok-dadug, which shares only the prefix). Live: hypergumbo survey on a fixture with Only.svelte (<script> only) and Only.vue (<script setup lang=ts> only) -> file nodes javascript:Only.svelte:1-1:file:file and typescript:Only.vue:1-1:file:file: a script-only component's file node is still in the javascript:/typescript: slot. Status unchanged. Evidence: ~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/closure_pr3/vavag_tapoh.txt"  # 42b0
+- op: discuss  # 6d95
+  at: '2026-11-24T00:07:10Z'  # 6d95
+  by: agent  # 6d95
+  actor: jgstern_agent  # 6d95
+  clock: 3  # 6d95
+  nonce: 6d95  # 6d95
+  message: "OWNER RULING 2026-11-23 (in session), verbatim: \"re-anchor.\" As put to the owner: a script-only Vue, Svelte or Astro component's file node moves to its own language slot (its stable id changes), and every member declared in the file follows the corrected file id (up to 1,925 member ids in koel and 3,844 in the workadventure front), instead of members keeping a file id no node carries. The v19 bump is approved (\"yes I approve the v19 bump\")."  # 6d95
+- op: update  # d3b5
+  at: '2026-11-24T05:40:47Z'  # d3b5
+  by: agent  # d3b5
+  actor: jgstern_agent  # d3b5
+  clock: 4  # d3b5
+  nonce: d3b5  # d3b5
+  set:  # d3b5
+    status: done  # d3b5
+- op: discuss  # e037
+  at: '2026-11-24T05:40:47Z'  # e037
+  by: agent  # e037
+  actor: jgstern_agent  # e037
+  clock: 5  # e037
+  nonce: e037  # e037
+  message: "Ruled by the owner 2026-11-23 (\"re-anchor.\") and built in PR #2354 (dev 39bef1108): a Vue or Svelte component's file node is in its own language slot whether or not a template edge names it, and the script's functions, methods and fields fold that node's stable id.\nFILED REPRO RE-RUN on dev 39bef1108 (the fixture of the 2026-11-20 note: Only.svelte with a script only, Only.vue with script setup lang=ts only): file nodes svelte:Only.svelte:1-1:file:file and vue:Only.vue:1-1:file:file; on dev 05ed6f5fe javascript:Only.svelte and typescript:Only.vue. The members greet and hi moved. koel on 39bef1108: 297 component file nodes, 297 in the vue: slot.\nMEASURED by the builder: koel 62 file nodes and 1,283 member ids moved, workadventure play/src/front 187 and 1,660. The item's two \"to check first\" points: the containment linker roots the members under the component's file node (the fixture's map on 39bef1108 has contains edges svelte:Only.svelte file to greet and to name, vue:Only.vue file to hi and to n); the ADR-0057 14.1 placeholder demotion survives (file_records.py carries the provenance).\nNOT MOVED: script variables, interfaces, types and enums never folded a file id and keep theirs: WI-siror-bupaz-zofiz-jomam-jimim-komoh-vavad-sirar. NOT FIXED, filed: taxonomy has no .astro, Blade paths keep php:, a dead variable in the Vue linker: WI-luroj-moviz-matob-makur-fidup-gafud-savoj-jikas (Blade, the dead variable); a note on WI-futin (.astro).\nEvidence: ~/hypergumbo_lab_notebook/v19_11232026/closure/ (out_dev.txt = dev 39bef1108 after the merge, out_base.txt = dev 05ed6f5fe before it; repro trees t/, run.sh, q.py, presplit.py)."  # e037

@@ -3,9 +3,13 @@
 
 The hypergumbo results cache is keyed by:
 
-    ~/.cache/hypergumbo/<fingerprint>/results/<state_hash>/<analyzer_identity>/
+    ~/.cache/hypergumbo/<fingerprint>/results/<state_hash>[-<run-config suffixes>]/<analyzer_identity>/
 
-This module computes the ``<analyzer_identity>`` segment. Without it,
+This module computes the ``<analyzer_identity>`` segment (the state
+segment's optional suffixes, for the resolved backend set, traced
+dependencies, catalogue channels, config files and ``--exclude``
+patterns, are added by ``sketch_embeddings._get_results_cache_dir``).
+Without it,
 two hypergumbo installs analyzing the same source tree share a cache
 entry — which is wrong because:
 
@@ -48,8 +52,9 @@ each one to read its ``__path__``. This is robust to pipx, pip,
 editable installs, and virtualenv layouts.
 
 Performance: the walk runs once per process; the result is memoized.
-On a typical install (~7 packages, hundreds of ``.py`` files) it's
-single-digit milliseconds.
+On a development install (9 ``hypergumbo*`` distributions, about 430
+``.py`` files) the first call costs on the order of a hundred
+milliseconds, more than a quarter of it the tree-sitter version probe.
 """
 
 from __future__ import annotations
@@ -58,6 +63,8 @@ import hashlib
 from importlib.metadata import distributions
 from pathlib import Path
 from types import ModuleType
+
+from . import kept_work
 
 
 _CACHED_HASH: str | None = None
@@ -71,9 +78,16 @@ def compute_analyzer_identity_hash() -> str:
     the recompute path.
     """
     global _CACHED_HASH
+    kept_work.used(compute_analyzer_identity_hash)
     if _CACHED_HASH is not None:
         return _CACHED_HASH
+    with kept_work.filling(compute_analyzer_identity_hash):
+        _CACHED_HASH = _identity_hash()
+    return _CACHED_HASH
 
+
+def _identity_hash() -> str:
+    """The hash :func:`compute_analyzer_identity_hash` keeps."""
     package_hashes: dict[str, str] = {}
     seen_paths: set[Path] = set()
 
@@ -133,8 +147,7 @@ def compute_analyzer_identity_hash() -> str:
     for gname in sorted(grammars):
         parts.append(f"grammar:{gname}={grammars[gname]}")
     combined = "\n".join(parts)
-    _CACHED_HASH = hashlib.sha256(combined.encode("utf-8")).hexdigest()[:16]
-    return _CACHED_HASH
+    return hashlib.sha256(combined.encode("utf-8")).hexdigest()[:16]
 
 
 def _try_import(module_name: str) -> ModuleType | None:

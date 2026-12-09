@@ -53,7 +53,8 @@ grammar has no parameter-list child where ``compute_stable_id`` looks, so it
 would give the overloads ``run(x: int)`` / ``run(x: string)`` the same
 ``param_count 0``. Every stable_id also hashes the routines enclosing the
 symbol (``_nim_scope``; history: INV-fabih), so same-named procs nested in
-different procs get distinct ids.
+different procs get distinct ids, and the ``when`` branch it sits in
+(WI-zisam), so two compile-time alternatives of one proc do too.
 
 Why This Design
 ---------------
@@ -71,6 +72,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TYPE_CHECKING, ClassVar, Iterator, Optional
 
+from hypergumbo_core import resolved_by
 from hypergumbo_core.ir import Edge, Span, Symbol, make_pass_id
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
@@ -80,6 +82,7 @@ from hypergumbo_core.analyze.base import (
     ancestor_labels,
     find_child_by_type,
     iter_tree,
+    layout_free,
     make_file_id,
     make_module_import_dst,
     make_symbol_id,
@@ -155,13 +158,49 @@ def _nim_scope(node: "tree_sitter.Node", source: bytes) -> list[str]:
     This is the stable_id's qualified name: without it ``proc inner`` nested
     in procs ``a`` and ``b`` would tie, and deleting the first would move the
     second's id (history: INV-fabih). ``overload_arity.nested_qualified_name``
-    over it is ``""`` for a top-level symbol, which keeps its value."""
+    over it is ``""`` for a top-level symbol, which keeps its value.
+
+    Conditional compilation (WI-zisam, owner decision C2, scheme v21): a
+    ``when`` enclosing ``node`` (a statement, or an object's field variants)
+    labels the chain by the branch ``node`` is in, named as the C family's
+    ``#if`` branches are: ``when A``, ``when A elif B``, ``when A else``, each
+    condition as written in one spacing (:func:`_nim_branch_label`). So two
+    alternatives of one declaration no longer tie; a declaration in no
+    ``when`` has the chain it had."""
     def label(n: "tree_sitter.Node") -> Optional[str]:
+        if n.type in _NIM_WHEN_NODES:
+            return _nim_branch_label(n, node, source)
         if n.type not in _NIM_ROUTINES:
             return None
         name_node, _ = _declared_name_node(n)
         return node_text(name_node, source) if name_node is not None else None
     return ancestor_labels(node, label)
+
+
+#: A ``when`` statement, and an object's ``when`` field variants.
+_NIM_WHEN_NODES = frozenset({"when", "conditional_declaration"})
+
+
+def _nim_branch_label(
+    when: "tree_sitter.Node", node: "tree_sitter.Node", source: bytes,
+) -> Optional[str]:
+    """The branch of ``when`` that ``node`` sits in (:func:`_nim_scope`):
+    ``when A`` for its first part, ``when A elif B`` for an ``elif`` part,
+    ``when A else`` for its ``else`` part."""
+    condition = when.child_by_field_name("condition")
+    if condition is None:
+        return None  # pragma: no cover - the grammar gives every ``when`` one
+    head = f"when {layout_free(node_text(condition, source))}"
+    for part in when.children:
+        if not (part.start_byte <= node.start_byte < part.end_byte):
+            continue
+        if part.type == "else_branch":
+            return f"{head} else"
+        if part.type == "elif_branch":
+            other = part.child_by_field_name("condition")
+            text = layout_free(node_text(other, source)) if other is not None else ""
+            return f"{head} elif {text}"
+    return head
 
 
 def _make_symbol(
@@ -1117,8 +1156,9 @@ class _NimScope:
         self, name: str, caller: str, receiver: Optional[str],
         args: Optional[int] = None, dotted: bool = False,
         first_type: Optional[str] = None,
-    ) -> LookupResult:
-        """The declaration a call binds, among those ``caller`` can see.
+    ) -> tuple[LookupResult, Optional[str]]:
+        """The declaration a call binds, among those ``caller`` can see, and
+        what scoped the choice (``resolved_by``, None when nothing bound).
 
         ``args`` is the call's argument count and ``dotted`` its ``x.f(..)``
         form (``_nim_call_arity``); None leaves arity out of it. A qualified
@@ -1135,16 +1175,22 @@ class _NimScope:
         (:meth:`_NimTypes.incompatible`) is no candidate: ``result.add
         photo`` in a proc returning ``seq[GalleryPhoto]`` is system's ``add``,
         not a project's ``add*(timeline: var seq[Tweets]; ..)``.
+
+        The value: ``import`` for a qualified call (an import binds the
+        qualifier) and for the imported-modules tier; ``same_module`` for the
+        caller's file and the files ``include`` joins to it. A graded pick
+        among several in one tier keeps its tier's value: the number of
+        candidates is not part of the mark.
         """
         candidates = self.by_name.get(name, [])
         grants = self.module_named(receiver, caller) if receiver else None
         if grants == []:
-            return LookupResult(symbol=None)  # a library module's qualified call
+            return LookupResult(symbol=None), None  # a library module's qualified call
         if grants:
             visible = [c for c in candidates if any(g.admits(c) for g in grants)]
             qualified = self._choose([visible], args)
             if qualified.found:
-                return qualified
+                return qualified, resolved_by.IMPORT
             # The module declares no such name -- or none that takes this many
             # arguments -- so the receiver is a value that shadows the module's
             # name (``query.getTabClass`` with a ``query`` parameter and a
@@ -1165,7 +1211,12 @@ class _NimScope:
                 [c for c in tier if not self._refuses(first_type, c)]
                 for tier in tiers
             ]
-        return self._choose(tiers, args)
+        chosen = self._choose(tiers, args)
+        if not chosen.found:
+            return chosen, None
+        # tiers[1], the module, holds tiers[0], the caller's file.
+        own = any(c is chosen.symbol for c in tiers[1])
+        return chosen, resolved_by.SAME_MODULE if own else resolved_by.IMPORT
 
     def _refuses(self, first_type: str, candidate: Symbol) -> bool:
         """The candidate's first parameter cannot take a ``first_type`` value."""
@@ -1331,7 +1382,7 @@ class NimAnalyzer(TreeSitterAnalyzer):
                     if caller:
                         args, dotted = _nim_call_arity(node)
                         first = receiver if dotted else _first_argument_name(node, source)
-                        lookup_result = scope.lookup(
+                        lookup_result, _by = scope.lookup(
                             target_name, rel_path, receiver, args, dotted,
                             first_type=(
                                 proc_types.type_of(first, node) if first else None
@@ -1352,6 +1403,7 @@ class NimAnalyzer(TreeSitterAnalyzer):
                                     if lookup_result.match_type == "ambiguous"
                                     else None
                                 ),
+                                resolved_by=_by,
                             ))
                         else:
                             edges.append(make_unresolved_edge(

@@ -320,7 +320,7 @@ class TestLinkerChokepointStamping:
     def test_blocked_prerequisite_replaces_the_DERIVED_reason(self):
         """The headline case: no_candidate_files here is a FALSE claim (WI-dabup).
 
-        tauri-ipc-linker declares [["javascript"], ["rust", "rust_analyzer"]]
+        tauri-ipc-linker declares [["javascript", "scip_typescript"], ["rust", "rust_analyzer"]]
         (rust has two producers). On a JS+Rust repo whose Rust
         grammar is missing AND whose SCIP backend is off, BOTH producers are
         absent for a toolchain reason — the linker reads zero files and the
@@ -462,7 +462,7 @@ class TestFormatSilenceSummary:
         assert "unreported=5" in line
         # Routine reasons are counted, not named (WI-vadom).
         assert "no_candidate_files" not in line
-        assert "52 more routine" in line
+        assert "52 more routine (nothing to find, or a backend off or not installed)" in line
         assert "silence_reason" in line    # tells the reader where to look
         assert "\n" not in line            # one line, like the [warn] convention
 

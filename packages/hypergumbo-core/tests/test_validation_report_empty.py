@@ -12,8 +12,10 @@ and, as a separate co-ratcheted dimension, the ADR-0023 §3
 ``runtime_coherence`` offender count may **shrink** below its committed
 baseline — ratchet the baseline down when it does — but may never **grow**: a
 regression that adds a violation trips CI rather than accumulating silently.
-The violation baselines are all 0, so for them the ratchet is assert-empty;
-the runtime_coherence baseline is not (see ``RUNTIME_COHERENCE_BASELINES``).
+Every baseline is 0, so the ratchet is assert-empty in each dimension (see
+``RUNTIME_COHERENCE_BASELINES`` for what the coherence one guards). The opt-in
+backends are pinned off (``_backends_off``), so no count depends on a binary
+being on ``PATH`` or on a user's config.
 (history: WI-kafar, WI-himoj)
 
 Every check in ``spec_validator._WIRED_CHECKS`` runs here on every substrate,
@@ -52,6 +54,12 @@ from typing import Any
 
 import pytest
 
+from hypergumbo_core.backend_selection import (
+    RUST_ANALYZER_ENV_VAR,
+    SCIP_JAVA_ENV_VAR,
+    SCIP_PYTHON_ENV_VAR,
+    SCIP_TYPESCRIPT_ENV_VAR,
+)
 from hypergumbo_core.cli import run_behavior_map
 from hypergumbo_core.spec_validator import _WIRED_CHECKS
 from hypergumbo_core.runtime_coherence import (
@@ -91,23 +99,24 @@ VALIDATION_BASELINES: dict[str, int] = {
 }
 
 # Shrink-only runtime_coherence (ADR-0023 §3 edge-type partition coherence)
-# baselines, co-ratcheted as a separate dimension. One un-allow-listed
-# offender on every substrate: the (file/rust -> external_symbol/rust)
-# partition carries both ``imports`` and ``module_attr_ref``. It is pinned
-# in-test rather than allow-listed because nobody has ruled on whether that
-# variance is legitimate — NOT because amending the allow-list is expensive:
-# neither ``docs/adr/**`` nor ``docs/edge-type-runtime-allowlist.yaml`` is on
-# the AGENTS.md governance list, so a ruling can amend both in-band. Ratchet to
-# 0 when this partition is ruled on.
+# baselines, co-ratcheted as a separate dimension. Every substrate is at 0:
+# each partition of the corpus that carries more than one edge type is
+# admitted by docs/edge-type-runtime-allowlist.yaml with an ADR-0023 §3
+# amendment, the last of them (2026-12-05) admitting Java's (class ->
+# interface) decorated_by + implements, which an annotation type puts there.
+# So this now guards against ANY new un-admitted partition variance a
+# producer introduces on the corpus, with the opt-in backends off (the
+# ``_backends_off`` fixture): with them on, the corpus's TypeScript is
+# checked in the scip-typescript package's own survey test, on a recording.
 #
 # A producer change can add an offender (a new edge type in an existing
 # partition) without the per-PR smart test selecting this file, so a breach
 # here may first show in the full suite. (history: INV-fimon, WI-duguk)
 RUNTIME_COHERENCE_BASELINES: dict[str, int] = {
-    "default": 1,
-    "frameworks_all": 1,
-    "include_docs": 1,
-    "max_tier_4": 1,
+    "default": 0,
+    "frameworks_all": 0,
+    "include_docs": 0,
+    "max_tier_4": 0,
 }
 
 # Shrink-only per-(validator_class, severity) baselines — a finer dimension than
@@ -161,13 +170,16 @@ _REACH: dict[str, Any] = {
     "edge_id_format": lambda bm: sum(1 for e in bm["edges"] if e.get("id")),
     "stable_id_format": lambda bm: sum(1 for n in bm["nodes"] if n.get("stable_id")),
     "id_roundtrip": lambda bm: sum(1 for n in bm["nodes"] if n.get("id")),
+    # every node id but the file pseudo-symbols, which the round-trip exempts
+    "name_slot_roundtrip": lambda bm: sum(
+        1 for n in bm["nodes"]
+        if n.get("id") and not str(n.get("id")).endswith(":1-1:file:file")
+    ) if bm.get("analysis_runs") else 0,
     "origin_run_id_fk": lambda bm: sum(
         1 for r in bm["nodes"] + bm["edges"] if r.get("origin_run_id")
     ) if bm.get("analysis_runs") else 0,
     "dangling_endpoint": lambda bm: len(bm["edges"]) if bm.get("analysis_runs") else 0,
-    "fingerprint_format": lambda bm: sum(
-        1 for n in bm["nodes"] if n.get("fingerprint") and n.get("language")
-    ),
+    "fingerprint_format": lambda bm: sum(1 for n in bm["nodes"] if n.get("fingerprint")),
     "confidence_range": lambda bm: sum(
         1 for e in bm["edges"]
         if _meta(e).get("evidence_type") and e.get("confidence") is not None
@@ -178,6 +190,12 @@ _REACH: dict[str, Any] = {
     "one_file_node_per_path": lambda bm: sum(
         1 for n in bm["nodes"]
         if n.get("kind") == "file" and str(n.get("id")).endswith(":1-1:file:file")
+    ),
+    "node_id_uniqueness": lambda bm: sum(1 for n in bm["nodes"] if n.get("id")),
+    # resolved call-family edges: what the mark check reads
+    "resolved_call_carries_mark": lambda bm: sum(
+        1 for e in bm["edges"]
+        if e.get("type") in ("calls", "instantiates") and e.get("is_resolved") is not False
     ),
     "no_harmful_receiver_blind_magnets": _method_call_pool,
 }
@@ -194,6 +212,22 @@ _CORPUS_INDEPENDENT: frozenset[str] = frozenset({"verdict_enum_completeness"})
 _LIVENESS_MIN_NODES = 10
 
 
+@pytest.fixture(autouse=True)
+def _backends_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pin the opt-in backends OFF for every survey here.
+
+    The counts are the corpus's under the tree-sitter analyzers, and must not
+    depend on whether ``scip-typescript`` or ``scip-python`` is on ``PATH``,
+    a user's ``config.toml`` turns one on, or a trust grant enables
+    rust-analyzer or scip-java. An environment variable set to anything not truthy is a
+    decision, and the environment tier outranks the config tiers and the
+    trust store (``backend_selection._resolve_env_tier``).
+    """
+    for variable in (SCIP_TYPESCRIPT_ENV_VAR, SCIP_PYTHON_ENV_VAR, RUST_ANALYZER_ENV_VAR,
+                     SCIP_JAVA_ENV_VAR):
+        monkeypatch.setenv(variable, "0")
+
+
 def _run_substrate(substrate: str, out_path: Path) -> dict[str, Any]:
     """Run the corpus through ``run_behavior_map`` in-process for *substrate*
     and return the parsed behavior-map dict."""
@@ -205,6 +239,20 @@ def _run_substrate(substrate: str, out_path: Path) -> dict[str, Any]:
         **SUBSTRATES[substrate],
     )
     return json.loads(out_path.read_text())
+
+
+def test_every_backend_environment_variable_reads_off_here() -> None:
+    """``_backends_off`` covers every opt-in backend ``backend_selection``
+    names, so a backend added there cannot run in this ratchet unasked."""
+    import os
+
+    from hypergumbo_core import backend_selection
+
+    variables = {value for name, value in vars(backend_selection).items()
+                 if name.endswith("_ENV_VAR")}
+    assert len(variables) >= 4, "reach: the backends' variables are found"
+    assert {variable: os.environ.get(variable) for variable in variables} == dict.fromkeys(
+        variables, "0")
 
 
 def test_every_wired_check_declares_its_reach() -> None:
@@ -244,6 +292,13 @@ def test_substrate_within_ratchet_baseline(
     assert CORPUS.is_dir() and any(CORPUS.iterdir()), (
         f"corpus fixture missing or empty at {CORPUS}"
     )
+    skipped = {entry["pass"]: entry for entry in bm["limits"]["skipped_passes"]}
+    # The corpus holds TypeScript and Rust, so these two would have run
+    # (it holds no Python: scip_python finds no files before its gate).
+    for backend in ("scip_typescript", "rust_analyzer"):
+        assert skipped[backend]["silence_reason"] == "backend_disabled", (
+            f"[{substrate}] the {backend} backend was not pinned off"
+        )
     n_nodes = len(bm.get("nodes", []))
     assert n_nodes >= _LIVENESS_MIN_NODES, (
         f"[{substrate}] only {n_nodes} nodes (< {_LIVENESS_MIN_NODES}); the "

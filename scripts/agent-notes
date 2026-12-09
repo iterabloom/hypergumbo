@@ -15,6 +15,9 @@ Usage:
   agent-notes --append "Second note on same session."
   agent-notes --show
   agent-notes --clear
+
+Empty or whitespace-only text for --set or --append is refused (exit 2) and
+the notes are left as they were; --clear is the way to remove them.
 """
 from __future__ import annotations
 
@@ -156,6 +159,15 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     path = _notes_path()
+
+    # Empty text never reaches the file: ``--set "$(cat F)"`` with F missing
+    # passes "" and would blank the notes a fresh session recovers from.
+    # Removing them on purpose is ``--clear``.
+    for flag, text in (("--set", args.set_text), ("--append", args.append_text)):
+        if text is not None and not text.strip():
+            print(f"agent-notes: {flag} got empty text; the notes are unchanged "
+                  f"(use --clear to remove them)", file=sys.stderr)
+            return 2
 
     if args.set_text is not None:
         return _cmd_set(path, args.set_text)

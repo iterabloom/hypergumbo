@@ -142,8 +142,12 @@ class TestAnalyzeGleam:
         """Should extract type definitions."""
         result = analyze_gleam(gleam_repo)
 
-        types = [s for s in result.symbols if s.kind == "class"]
+        # A custom type is kind ``type`` (WI-lilab: it was ``class``); no
+        # custom type is reported as an alias.
+        types = [s for s in result.symbols if s.kind == "type"]
         type_names = {s.name for s in types}
+        assert not [s for s in result.symbols if s.kind == "class"]
+        assert all(not (s.meta or {}).get("is_alias") for s in types)
 
         assert "User" in type_names
         assert "Status" in type_names
@@ -282,8 +286,10 @@ type Internal = Bool
 
         result = analyze_gleam(tmp_path)
 
-        aliases = [s for s in result.symbols if s.kind == "type"]
+        # An alias is kind ``type_alias`` (WI-lilab: it was ``type``).
+        aliases = [s for s in result.symbols if s.kind == "type_alias"]
         alias_names = {s.name for s in aliases}
+        assert all((s.meta or {}).get("is_alias") for s in aliases)
 
         assert "UserId" in alias_names
         assert "Name" in alias_names
@@ -427,13 +433,14 @@ def _kind_slot_result(tmp_path: Path):
 def test_the_gleam_id_fixture_reaches_every_kind(tmp_path: Path) -> None:
     result = _kind_slot_result(tmp_path)
     got = sorted((s.kind, s.name) for s in result.symbols)
-    assert got == [('class', 'Shape'), ('function', 'area'), ('function', 'main'), ('type', 'Name')], got
+    assert got == [('function', 'area'), ('function', 'main'), ('type', 'Shape'), ('type_alias', 'Name')], got
 
 
 def test_every_gleam_node_id_names_its_symbols_own_kind(tmp_path: Path) -> None:
     """ADR-0036 Ruling 2: the last slot of a node id IS ``Symbol.kind``.
     The ids said ``fn`` on a function, ``type`` on the ``class`` a custom
-    type is emitted as, and ``type_alias`` on the ``type`` an alias is."""
+    type was emitted as, and ``type_alias`` on the ``type`` an alias was
+    (the Symbols' kinds are ``type`` and ``type_alias`` since WI-lilab)."""
     result = _kind_slot_result(tmp_path)
     wrong = [(s.id, s.kind) for s in result.symbols if s.id.rsplit(":", 1)[1] != s.kind]
     assert wrong == []
@@ -449,3 +456,68 @@ def test_a_gleam_calls_edge_starts_and_ends_on_a_symbol(tmp_path: Path) -> None:
     assert edges
     assert [e.src for e in edges if e.src not in ids] == []
     assert any(e.dst in ids for e in edges)
+
+
+class TestGleamResolvedBy:
+    """``meta["resolved_by"]`` on a resolved call (audit 0030)."""
+
+    def test_bare_call_found_in_run_registry_is_name(self, tmp_path: Path) -> None:
+        src = tmp_path / "src"
+        src.mkdir()
+        (src / "main.gleam").write_text('''pub fn main() {
+  helper()
+}
+
+fn helper() {
+  1
+}
+''')
+        result = analyze_gleam(tmp_path)
+        calls = [e for e in result.edges if e.edge_type == "calls" and e.is_resolved]
+        assert len(calls) == 1
+        assert "helper" in calls[0].dst
+        assert calls[0].resolved_by == "name"
+
+
+class TestGleamNameTie:
+    """A name two modules declare: an unqualified import chooses, else the
+    caller's own module, else nothing does (ADR-0064)."""
+
+    @staticmethod
+    def _run(tmp_path: Path, main: str):
+        src = tmp_path / "src"
+        src.mkdir()
+        (src / "util.gleam").write_text("pub fn helper() -> Int {\n  1\n}\n")
+        (src / "other.gleam").write_text("pub fn helper() -> Int {\n  2\n}\n")
+        (src / "main.gleam").write_text(main)
+        result = analyze_gleam(tmp_path)
+        calls = [e for e in result.edges if e.edge_type == "calls"]
+        assert len(calls) == 1
+        return result, calls[0]
+
+    def test_an_unqualified_import_names_the_module(self, tmp_path: Path) -> None:
+        result, call = self._run(
+            tmp_path, "import other.{helper}\n\npub fn main() -> Int {\n  helper()\n}\n",
+        )
+        target = next(s for s in result.symbols if s.id == call.dst)
+        assert target.path == "src/other.gleam"
+        assert call.resolved_by == "import"
+
+    def test_with_no_import_of_the_name_the_tie_is_unresolved(self, tmp_path: Path) -> None:
+        """``import util`` makes no name callable bare; a ``type`` import and a
+        renamed one give no hint either."""
+        _, call = self._run(
+            tmp_path,
+            "import util\nimport other.{type T, helper as h}\n\n"
+            "pub fn main() -> Int {\n  helper()\n}\n",
+        )
+        assert not call.is_resolved
+        assert ":unresolved" in call.dst
+
+    def test_the_callers_own_declaration_binds_as_same_file(self, tmp_path: Path) -> None:
+        result, call = self._run(
+            tmp_path, "fn helper() -> Int {\n  3\n}\n\npub fn main() -> Int {\n  helper()\n}\n",
+        )
+        target = next(s for s in result.symbols if s.id == call.dst)
+        assert target.path == "src/main.gleam"
+        assert call.resolved_by == "same_file"

@@ -7,10 +7,13 @@
 # Definition-based patterns (v1.0.x): Match base_class for GORM, gRPC, etc.
 # Usage-based patterns (v1.1.x): Match call-based routing via UsageContext
 
+# Rows that keyed a call on `decorator:` were deleted (audit 0027): the matcher
+# reads decorator / annotation syntax only, so a call never matched them.
+
 # ADR-0061: shipped, not maintained by hypergumbo. `retrieved` is the date these
 # rows were last edited, the latest date they can have been checked upstream.
 provenance: community
-retrieved: 2026-06-18
+retrieved: 2026-11-22
 id: go-web
 language: go
 
@@ -39,35 +42,51 @@ patterns:
       method: "metadata.http_method"
 
   # go-restful framework - ws.Route(ws.GET("/path").To(handler))
-  # The handler is specified in the .To() call, not as a direct argument
+  # The handler is specified in the .To() call, not as a direct argument.
+  # NOT FIRING, ON PURPOSE (WI-movur): go.py's registration context for
+  # ``x.To(handler)`` (position args[0]) carries no method and no path --
+  # they sit in the builder chain before ``.To`` -- so this row would stamp
+  # a route with neither. The position below is one no context has, until
+  # an extractor reads the chain (``ws.GET("/path")``) into
+  # metadata.http_method / metadata.route_path and this row extracts them.
   - concept: route
     usage:
       kind: "^call$"
       name: "\\.To$"
+      position: "^route_builder_chain$"
+
+  # Middleware - r.Use(auth), api.Use(a, b), e.Use(timing), router.Use(log):
+  # a LOCAL function or method passed to a library ``Use``. go.py records the
+  # callee as written (the receiver as written, ``r.Use``), one context per
+  # argument that names a local function, and only when the callee is not
+  # repository code. Library middleware (``gin.Logger()``) and a factory call
+  # (``r.Use(auth())``) are calls, not local function values: not recorded.
+  - concept: middleware
+    usage:
+      kind: "^call$"
+      name: "\\.Use$"
+      position: "^args\\[\\d+\\]$"
+
+  # gin.CustomRecovery(onPanic): a LOCAL function gin calls with the panic
+  # value when a handler panics (a library recovery middleware around it).
+  - concept: error_handler
+    usage:
+      kind: "^call$"
+      name: "^gin\\.CustomRecovery$"
+      position: "^args\\[0\\]$"
+
+  # echo's middleware.BasicAuth(validator): a LOCAL validator the library
+  # middleware calls on every request (echo/v4/middleware, imported as
+  # ``middleware``). chi's middleware.BasicAuth takes a map, no function.
+  - concept: middleware
+    usage:
+      kind: "^call$"
+      name: "^middleware\\.BasicAuth$"
       position: "^args\\[0\\]$"
 
   # ==================== DEFINITION-BASED PATTERNS (v1.0.x) ====================
   # Note: These decorator patterns are kept for backwards compatibility but
   # the primary route detection now uses UsageContext patterns above.
-
-  # net/http - HandleFunc
-  - concept: route
-    decorator: "^http\\.HandleFunc$"
-
-  - concept: route
-    decorator: "^(mux|router)\\.(Handle|HandleFunc)$"
-
-  # Middleware patterns
-  - concept: middleware
-    decorator: "^(c|ctx|r|router|e|echo|app)\\.(Use|Middleware)$"
-
-  # Gin middleware
-  - concept: middleware
-    decorator: "^gin\\.(Logger|Recovery|BasicAuth)$"
-
-  # Echo middleware
-  - concept: middleware
-    decorator: "^echo\\.middleware\\."
 
   # go-restful WebService (Kubernetes-style API frameworks)
   - concept: web_service
@@ -85,10 +104,6 @@ patterns:
   - concept: repository
     decorator: "^(e|x|engine|sess|session)\\.(Get|Find|Insert|Update|Delete|Exec|Query|Where|ID|Count|Exist|Iterate|Cols|Incr|Decr|SetExpr|AllCols)$"
 
-  # Go context handling
-  - concept: middleware
-    decorator: "^context\\.(WithValue|WithCancel|WithDeadline|WithTimeout)$"
-
   # gRPC service definitions
   - concept: grpc_service
     base_class: "^.*Server$"
@@ -96,11 +111,3 @@ patterns:
   # gRPC client definitions
   - concept: grpc_client
     base_class: "^.*Client$"
-
-  # Worker/background task patterns (using goroutines with common names)
-  - concept: task
-    decorator: "^go\\s+"
-
-  # Cron jobs (robfig/cron)
-  - concept: scheduled_task
-    decorator: "^c\\.(AddFunc|Schedule)$"

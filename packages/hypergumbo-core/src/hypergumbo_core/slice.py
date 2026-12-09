@@ -68,6 +68,15 @@ the slicer automatically expands the starting set to include all member methods
 "contains" edges are excluded from BFS traversal, so without expansion a class
 entry would not reach its own methods.
 
+A forward slice from a container entry also shows what the container's file
+imports: the file node joins at depth 0 and is expanded through its
+``imports`` edges only, each import target joining as a terminal node (the
+walk still expands it if a call reaches it) that does not spend the
+``max_files`` budget. Nothing else brings file imports in: not a function
+entry, not a class the walk reaches, not a member that lives in another file.
+The invariant is subgraph closure: every edge in a slice has both endpoints
+in the slice (WI-harav).
+
 The result is a "feature" - a subgraph with a stable ID derived from
 the query parameters (sha256 of JSON-serialized query). Same query
 always produces same feature ID, enabling caching and reproducibility.
@@ -587,27 +596,35 @@ def slice_graph(
     visited_nodes: Set[str] = set()
     visited_edges: Set[str] = set()
     files_seen: Set[str] = set()
-    files_with_imports_added: Set[str] = set()  # Track files whose imports we've added
     limits_hit: List[str] = []
     entry_node_ids: Set[str] = {n.id for n in entry_nodes}
     node_depths: Dict[str, int] = {}
     node_tiers: Dict[str, int] = {}
+    # WI-harav: file nodes admitted for their ``imports`` edges only (the
+    # file of a container ENTRY). The BFS expands them through imports
+    # edges alone and treats every import target as terminal.
+    imports_only: Set[str] = set()
+    # Nodes so far in the slice only as such an import target.
+    import_terminals: Set[str] = set()
 
-    def add_file_imports(file_path: str) -> None:
-        """Add import edges from the file node(s) for the given path."""
-        if file_path in files_with_imports_added:
-            return
-        files_with_imports_added.add(file_path)
+    def seed_file_imports(file_path: str) -> None:
+        """Admit the file node(s) of ``file_path`` so their imports enter.
 
-        # Find file node IDs (may have multiple for different languages)
-        file_ids = file_node_ids.get(file_path, [])
-
-        # Add all import edges from these file nodes
-        for file_node_id in file_ids:
-            for edge in edges_from.get(file_node_id, []):
-                if edge.edge_type == "imports":
-                    if edge.confidence >= query.min_confidence:
-                        visited_edges.add(edge.id)
+        The file node joins the slice at depth 0 (it is the entry
+        container's own scope) and is queued; the BFS then follows its
+        ``imports`` edges through the same filters as every other edge, so
+        each import edge enters together with both its endpoints. A file
+        id with no node behind it is skipped: its edges could not close.
+        """
+        for file_node_id in file_node_ids.get(file_path, []):
+            file_node = node_by_id.get(file_node_id)
+            if file_node is None or file_node_id in visited_nodes:
+                continue
+            visited_nodes.add(file_node_id)
+            imports_only.add(file_node_id)
+            node_depths[file_node_id] = 0
+            node_tiers[file_node_id] = getattr(file_node, 'supply_chain_tier', 1)
+            queue.append((file_node_id, 0))
 
     # BFS state: (node_id, current_hop)
     queue: deque[tuple[str, int]] = deque()
@@ -623,6 +640,9 @@ def slice_graph(
     # pony's ``actor``, and a slice entering one returned only itself.
     _CONTAINER_KINDS = container_kind_names()
 
+    # Paths of container entries whose file imports join the slice.
+    import_scopes: List[str] = []
+
     # Initialize with entry nodes
     for entry in entry_nodes:
         if query.exclude_tests and is_test_node(entry.path, entry.meta):
@@ -634,15 +654,14 @@ def slice_graph(
         node_depths[entry.id] = 0
         node_tiers[entry.id] = getattr(entry, 'supply_chain_tier', 1)
         files_seen.add(entry.path)
-        # Add import edges from this file (forward only, unless imports
+        # The file's imports belong to a forward slice (unless imports are
         # excluded) -- INV-tarol: ONLY when the entry is a container/file
         # kind. A function-entry slice must not absorb its containing file's
         # imports: those edges (src=file-node) are not reachable from the
-        # function, pollute the slice with above-scope content, and break
-        # subgraph closure (the file-node is not in the slice's node set).
+        # function and pollute the slice with above-scope content.
         if (not query.reverse and not query.exclude_imports
                 and entry.kind in _CONTAINER_KINDS):
-            add_file_imports(entry.path)
+            import_scopes.append(entry.path)
 
     # Class expansion: when entry nodes include container types (class,
     # interface, etc.), auto-expand to include member methods as additional
@@ -671,8 +690,14 @@ def slice_graph(
                 node_tiers[member.id] = getattr(member, 'supply_chain_tier', 1)
                 files_seen.add(member.path)
                 queue.append((member.id, 0))
-                if not query.reverse and not query.exclude_imports:
-                    add_file_imports(member.path)
+                # WI-harav: a member in another file (a Go method beside
+                # its type) does not bring that file's imports: the file is
+                # not the entry's scope, and its node is not in the slice.
+
+    # WI-harav: the entry containers' file nodes join after every entry is
+    # in, so an entry that IS a file node keeps its full expansion.
+    for scope_path in import_scopes:
+        seed_file_imports(scope_path)
 
     # WI-mibuj: what each limit STOPPED, so a truncated slice can say how
     # much is missing instead of only that something is. limit -> ids of
@@ -832,6 +857,10 @@ def slice_graph(
         else:
             # Forward: follow edges FROM this node (find callees)
             relevant_edges = edges_from.get(current_id, [])
+            if current_id in imports_only:
+                relevant_edges = [
+                    e for e in relevant_edges if e.edge_type == "imports"
+                ]
 
         # Check hop limit for next level (None means unlimited)
         if query.max_hops is not None and hop >= query.max_hops:
@@ -874,8 +903,12 @@ def slice_graph(
                 continue
             next_node, terminal = followed
 
-            # Check file limit
-            if next_node.path not in files_seen:
+            # Check file limit. Import targets of an entry container's file
+            # are exempt: they are terminal, and a file of thirty imports
+            # must not spend the budget the call walk needs.
+            if current_id in imports_only:
+                pass
+            elif next_node.path not in files_seen:
                 if len(files_seen) >= query.max_files:
                     hit("file_limit")
                     record_stopped("file_limit", edge, next_node)
@@ -894,15 +927,21 @@ def slice_graph(
                 # Terminal edges (one-hop downstream reads from writers)
                 # admit the destination but do NOT enqueue it for further
                 # BFS expansion. See WI-saful option (1).
-                if not terminal:
+                # An import target of an entry container's file is
+                # terminal too: the slice shows what the scope imports, not
+                # what the imported modules do. A class REACHED by the walk
+                # brings no file imports (WI-harav): its file node is not in
+                # the slice, so those edges would have an endpoint outside.
+                if current_id in imports_only:
+                    import_terminals.add(next_node.id)
+                elif not terminal:
                     queue.append((next_node.id, hop + 1))
-                    # Add import edges from the visited file (forward only,
-                    # unless imports excluded) -- INV-tarol: only when the
-                    # reached node is a container/file kind, not a function
-                    # (same scope-closure rationale as the entry-init seed).
-                    if (not query.reverse and not query.exclude_imports
-                            and next_node.kind in _CONTAINER_KINDS):
-                        add_file_imports(next_node.path)
+            elif (next_node.id in import_terminals and not terminal
+                    and current_id not in imports_only):
+                # The walk itself reaches a node it first met as an import
+                # target: it is expanded like any node the walk reaches.
+                import_terminals.discard(next_node.id)
+                queue.append((next_node.id, hop + 1))
 
     # Filter pass-through synthetic nodes: they were traversed during BFS
     # but should not appear in the output (they represent IPC channels,
@@ -1043,7 +1082,7 @@ def rank_slice_nodes(
         List of node IDs ordered by importance (highest first).
     """
     # Filter to only nodes in the slice
-    node_by_id = {n.id: n for n in nodes}
+    node_by_id: Dict[str, Symbol] = {n.id: n for n in nodes}
     slice_nodes = [node_by_id[nid] for nid in result.node_ids if nid in node_by_id]
 
     if not slice_nodes:

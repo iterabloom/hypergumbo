@@ -1,0 +1,23 @@
+- op: create  # e5a6
+  at: '2026-11-30T14:32:36Z'  # e5a6
+  by: agent  # e5a6
+  actor: jgstern_agent  # e5a6
+  clock: 1  # e5a6
+  nonce: e5a6  # e5a6
+  data:  # e5a6
+    kind: work_item  # e5a6
+    title: "Python: a class nested under if/try in a class body is not found by self.D(), so its calls stay unresolved"  # e5a6
+    status: todo_soft  # e5a6
+    priority: 3  # e5a6
+    parent:  # e5a6
+    tags:  # e5a6
+    - python  # e5a6
+    - analyzer  # e5a6
+    - call_graph  # e5a6
+    - v21_residual  # e5a6
+    isbefore: []  # e5a6
+    duplicate_of: []  # e5a6
+    not_duplicate_of: []  # e5a6
+    pr_ref:  # e5a6
+    description: "Construct: `class C:` / `if sys.platform:` / `class D:` / `def go(self): pass`, with `def m(self): return self.D().go()` in C. `_put_class_body_def` keys a nested class by its direct parent, so a class under a compound statement is not entered for C. Repro on 576d876dd, CLI run: C.m -> D and C.m -> go are stand-in edges at 0.5; the same code with `class D` directly in C binds C.m -> D (0.95, own_type) and D.go (0.5, class_hint). Expected: the conditional class binds as the direct one does. The python builder found it while building the class-body method rule (7bf66e30b, which fixed the def case only). Call edges only: no stable id moves. Seen on a fixture; not counted on a corpus. Not checked: classes nested under with / for / match, and the same shape in notebooks (jupyter.py imports py.py's class-body reader)."  # e5a6
+    fields: {}  # e5a6

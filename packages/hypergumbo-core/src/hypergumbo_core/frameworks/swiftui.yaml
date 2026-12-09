@@ -6,7 +6,11 @@
 # - UIKit apps: class conforming to UIApplicationDelegate
 # - AppKit apps: class conforming to NSApplicationDelegate
 # - View controllers: common UI entry points
-# - ParsableCommand: Swift Argument Parser CLI entry points
+#
+# These frameworks ship with the platform SDK: no manifest declares them.
+# The file loads where production Swift code imports SwiftUI, UIKit or AppKit
+# (profile.py, _IMPORT_IS_THE_EVIDENCE_FRAMEWORKS). Swift Argument Parser's
+# rows are in swift-argument-parser.yaml, XCTestCase's in test-frameworks.yaml.
 
 # ADR-0061: shipped, not maintained by hypergumbo. `retrieved` is the date these
 # rows were last edited, the latest date they can have been checked upstream.
@@ -16,16 +20,19 @@ id: swiftui
 language: swift
 
 patterns:
+  # The app's program start (`entrypoint` -> main_function): the type
+  # `@main` or the platform launches as the program (audit 0027, ruled
+  # 2026-11-21: program starts by construction).
   # SwiftUI App protocol conformance (iOS 14+, macOS 11+)
-  - concept: application
+  - concept: entrypoint
     base_class: "^App$"
 
   # UIKit application delegate
-  - concept: application
+  - concept: entrypoint
     base_class: "^UIApplicationDelegate$"
 
   # AppKit application delegate (macOS)
-  - concept: application
+  - concept: entrypoint
     base_class: "^NSApplicationDelegate$"
 
   # UIKit view controllers (common UI entry points)
@@ -47,13 +54,3 @@ patterns:
     base_class: "^NSWindowController$"
 
   # SwiftUI views are not entrypoints (too numerous), but the App struct is.
-
-  # Swift Argument Parser CLI entry points
-  - concept: application
-    base_class: "^ParsableCommand$"
-  - concept: application
-    base_class: "^AsyncParsableCommand$"
-
-  # XCTestCase — test lifecycle (lower confidence)
-  - concept: test_class
-    base_class: "^XCTestCase$"

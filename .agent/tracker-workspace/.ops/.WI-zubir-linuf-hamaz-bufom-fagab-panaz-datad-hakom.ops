@@ -1,0 +1,22 @@
+- op: create  # 2fe4
+  at: '2026-12-07T15:51:45Z'  # 2fe4
+  by: agent  # 2fe4
+  actor: jgstern_agent  # 2fe4
+  clock: 1  # 2fe4
+  nonce: 2fe4  # 2fe4
+  data:  # 2fe4
+    kind: work_item  # 2fe4
+    title: "swift: calls and constructions in an unread top-level statement are drawn from the file anchor; only T<X>(..) is guarded"  # 2fe4
+    status: todo_hard  # 2fe4
+    priority: 3  # 2fe4
+    parent:  # 2fe4
+    tags:  # 2fe4
+    - swift  # 2fe4
+    - analysis_quality  # 2fe4
+    - step8_followup  # 2fe4
+    isbefore: []  # 2fe4
+    duplicate_of: []  # 2fe4
+    not_duplicate_of: []  # 2fe4
+    pr_ref:  # 2fe4
+    description: "REPRO (review fixture fx/d8, lines 18-20): in a statement the analyzer does not read as a declaration body (a top-level expression statement in a non-main file, a `#Preview { .. }` body), `T(..)`, `T.init(..)` and `let x: T = .init(..)` are drawn with the FILE as their source; `T<X>(..)` is not drawn.\nMECHANISM: the file anchor receives every call the walker meets outside a function. PR #2598 guarded one construction shape there and not the others; calls were never guarded.\nEXTENT: every Swift file with top-level statements or macro bodies (`#Preview`: common in SwiftUI trees; swift-composable-architecture's examples). The edges are right about WHAT is constructed; the question is whether the file is a caller.\nCLOSE WHEN: it is decided (a note on this item is enough) whether a statement outside any declaration is attributed to the file, and every call and construction shape follows the one rule.\nEvidence: worker reports and maps under ~/hg_wt_scratch/step8/swift/ (p2/, r3/), the independent review ~/hg_wt_scratch/step8/swift_review2/REVIEW.md (fixtures fx/), the re-check ~/hg_wt_scratch/step8/swift_check3/CHECK.md. Found while building PR #2598 (Swift constructions, SCHEMA 0.28.0); not fixed there."  # 2fe4
+    fields: {}  # 2fe4

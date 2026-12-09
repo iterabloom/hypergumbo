@@ -316,34 +316,22 @@ class TestOCamlSignatureExtraction:
 class TestOCamlModuleAliases:
     """Tests for module alias extraction and qualified call resolution."""
 
-    def test_extracts_module_alias(self, tmp_path: Path) -> None:
-        """Extracts module alias from 'module L = List' statement."""
-        from hypergumbo_lang_common.ocaml import _extract_module_aliases
+    def test_a_module_alias_is_an_entry_of_the_import_table(self, tmp_path: Path) -> None:
+        """``module U = Utils`` names the file ``utils.ml`` in the file's
+        import table (ADR-0064); ``module L = List`` names a library, which
+        the table does not hold."""
+        from hypergumbo_lang_common.ocaml import analyze_ocaml
 
-        import tree_sitter
-        import tree_sitter_ocaml
-
-        lang = tree_sitter.Language(tree_sitter_ocaml.language_ocaml())
-        parser = tree_sitter.Parser(lang)
-
-        ml_file = tmp_path / "Main.ml"
-        ml_file.write_text("""
+        make_ocaml_file(tmp_path, "utils.ml", "let helper x = x\n")
+        make_ocaml_file(tmp_path, "Main.ml", """
 module L = List
-module S = String
+module U = Utils
 
-let main () = L.length []
+let main () = L.length []; U.helper 1
 """)
-
-        source = ml_file.read_bytes()
-        tree = parser.parse(source)
-
-        aliases = _extract_module_aliases(tree, source)
-
-        # Both aliases should be extracted
-        assert "L" in aliases
-        assert aliases["L"] == "List"
-        assert "S" in aliases
-        assert aliases["S"] == "String"
+        scope = analyze_ocaml(tmp_path).import_scopes["Main.ml"]
+        assert scope.namespace("U") == "utils.ml"
+        assert scope.namespace("L") is None
 
     def test_qualified_call_uses_alias(self, tmp_path: Path) -> None:
         """Qualified call resolution uses module alias for path hint."""

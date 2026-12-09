@@ -1,0 +1,23 @@
+- op: create  # 09fb
+  at: '2026-12-08T07:34:21Z'  # 09fb
+  by: agent  # 09fb
+  actor: jgstern_agent  # 09fb
+  clock: 1  # 09fb
+  nonce: 09fb  # 09fb
+  data:  # 09fb
+    kind: work_item  # 09fb
+    title: "vhdl: a use clause with no library clause, written after another design unit in one file, is read as the previous unit's, so calls in the next unit through it get no edge"  # 09fb
+    status: todo_hard  # 09fb
+    priority: 3  # 09fb
+    parent:  # 09fb
+    tags:  # 09fb
+    - docstring_audit  # 09fb
+    - vhdl  # 09fb
+    - call_graph  # 09fb
+    - analysis_quality  # 09fb
+    isbefore: []  # 09fb
+    duplicate_of: []  # 09fb
+    not_duplicate_of: []  # 09fb
+    pr_ref:  # 09fb
+    description: "Found by the 2026-12-08 docstring staleness audit (dev 8632743a1): a reviewer flagged it and a default-REJECT verifier re-reproduced it on a fixture of its own (reports under ~/hypergumbo_lab_notebook/staleness_audit_12082026/review, blind and verify). Corpus impact not measured. REPRO: one file: `package p`, `package body p` (function pf), then `use work.p.all; entity g is end; architecture rtl of g is signal s: integer; begin s <= pf(2); end;`. Edges: implements rtl -> g only. With `library ieee;` before the use, calls rtl -> pf appears, resolved_by=import. MECHANISM: tree-sitter-vhdl attaches a use-only context clause to the previous design_unit; _declared_uses (vhdl.py ~420-443) walks back only over preceding design_units made of context items alone, and the use clause is recorded as package p's own unit_uses (~602-607). EXTENT: any use-only context clause after another unit in one file. CLOSE WHEN: the REPRO gives calls rtl -> pf with resolved_by=import and p's unit_uses no longer holds that clause. r23, v10."  # 09fb
+    fields: {}  # 09fb

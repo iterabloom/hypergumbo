@@ -28,7 +28,6 @@ from hypergumbo_core.compact import (
     # Tiered output functions
     parse_tier_spec,
     estimate_node_tokens,
-    estimate_behavior_map_tokens,
     select_by_tokens,
     format_tiered_behavior_map,
     recompute_view_summary,
@@ -40,6 +39,7 @@ from hypergumbo_core.compact import (
     _is_example_path,
     EXAMPLE_PATH_PATTERNS,
 )
+from hypergumbo_core.selection.token_budget import estimate_json_tokens
 
 
 def make_symbol(
@@ -327,7 +327,7 @@ class TestSelectByCoverage:
             assert len(result.omitted.top_words) >= 0  # May have words
 
     def test_language_proportional_disabled(self):
-        """language_proportional=False uses original sorting."""
+        """language_proportional=False uses one global centrality order."""
         symbols = [make_symbol(f"sym_{i}") for i in range(20)]
         config = CompactConfig(
             language_proportional=False,
@@ -1215,28 +1215,6 @@ class TestEstimateNodeTokens:
         assert estimate_node_tokens(large_node) > estimate_node_tokens(small_node)
 
 
-class TestEstimateBehaviorMapTokens:
-    """Tests for estimate_behavior_map_tokens function."""
-
-    def test_basic_behavior_map(self):
-        """Basic behavior map token estimation."""
-        behavior_map = {
-            "schema_version": SCHEMA_VERSION,
-            "nodes": [{"id": "a", "name": "foo"}],
-            "edges": [],
-        }
-        tokens = estimate_behavior_map_tokens(behavior_map)
-        assert tokens > 0
-        assert isinstance(tokens, int)
-
-    def test_empty_behavior_map(self):
-        """Empty behavior map has minimal tokens."""
-        behavior_map = {}
-        tokens = estimate_behavior_map_tokens(behavior_map)
-        # Should be very small (just "{}")
-        assert tokens < 5
-
-
 class TestSelectByTokens:
     """Tests for select_by_tokens function."""
 
@@ -1320,7 +1298,7 @@ class TestSelectByTokens:
         assert "external_dep" in included_names
 
     def test_language_proportional_disabled(self):
-        """language_proportional=False uses original sorting."""
+        """language_proportional=False uses one global centrality order."""
         symbols = [make_symbol(f"sym_{i}") for i in range(20)]
         result = select_by_tokens(
             symbols, [],
@@ -1391,14 +1369,14 @@ class TestFormatTieredBehaviorMap:
             assert edge["src"] in included_ids and edge["dst"] in included_ids
 
     def test_nodes_summary_reconciled_after_shrink(self):
-        """After the post-selection shrink loop prunes nodes/edges to fit the budget,
+        """After post-selection victim removal prunes nodes/edges to fit the budget,
         nodes_summary must report the POST-shrink reality — included.count ==
         len(nodes) and included_edges_count == len(edges) — not the pre-shrink selection
         (INV-pazur).
 
         Two oversized signatures make each node cost ~3000 tokens, far above the
         selection's ~80-token/node estimate, so the assembled tier blows the 4k budget and
-        the shrink loop fires, evicting a node. A summary carried over from selection
+        victim removal evicts a node. A summary carried over from selection
         would still say 2 nodes / 1 edge while the on-disk arrays hold 1 node / 0 edges.
         """
         big = "x" * 12000  # ~3000 tokens once serialized -> forces the shrink loop
@@ -1418,8 +1396,9 @@ class TestFormatTieredBehaviorMap:
             force_include_entrypoints=False,
         )
 
-        # Precondition: the shrink loop actually fired (two oversized nodes cannot both
-        # fit in 4k). If this ever fails the test is no longer exercising the bug.
+        # Precondition: victim removal actually evicted a node (two oversized nodes
+        # cannot both fit in 4k). If this fails, the test no longer exercises the
+        # summary reconciliation.
         assert len(result["nodes"]) < 2, "shrink loop must prune at least one node"
 
         summary = result["nodes_summary"]
@@ -2275,7 +2254,8 @@ class TestForceIncludeEntrypoints:
         entrypoint_syms = [make_symbol(f"main_{i}") for i in range(20)]
         helper_syms = [make_symbol(f"helper_{i}") for i in range(30)]
 
-        # Set confidence so main_0 through main_2 have highest confidence
+        # The list order is also descending confidence: main_0 through
+        # main_2 are listed first and are the most confident
         behavior_map = {
             "nodes": [s.to_dict() for s in entrypoint_syms + helper_syms],
             "edges": [],
@@ -2286,7 +2266,7 @@ class TestForceIncludeEntrypoints:
         }
 
         # With max_symbols=10, the seed quota is max_symbols // 2 = 5 forced
-        # entrypoints, taken in confidence order.
+        # entrypoints, taken in the entry list's order.
         config = CompactConfig(min_symbols=10, max_symbols=10)
         result = format_compact_behavior_map(
             behavior_map,
@@ -2304,7 +2284,7 @@ class TestForceIncludeEntrypoints:
             f"Expected at most 5 entrypoints, got {len(entrypoints_included)}"
         )
 
-        # The highest-confidence entrypoints should be included (main_0 through main_2)
+        # The first-listed entrypoints should be included (main_0 through main_2)
         for i in range(3):
             assert entrypoint_syms[i].id in included_ids, (
                 f"Entrypoint main_{i} (high confidence) should be included"
@@ -3154,7 +3134,8 @@ class TestTieredTokenBudget:
 
     def test_tiered_entrypoints_capped(self):
         """When many entrypoints exist, tiered mode caps them to fit budget."""
-        # Simulate a repo with many entrypoints (like FastAPI with ~1400 routes)
+        # Simulate a repo with many entrypoints (like a FastAPI app with
+        # over a thousand routes)
         entrypoint_syms = [make_symbol(f"route_{i}") for i in range(50)]
         other_syms = [make_symbol(f"util_{i}") for i in range(50)]
         all_symbols = entrypoint_syms + other_syms
@@ -3178,8 +3159,7 @@ class TestTieredTokenBudget:
         )
 
         # The total token count of the output should be under budget
-        from hypergumbo_core.compact import estimate_behavior_map_tokens
-        actual_tokens = estimate_behavior_map_tokens(result)
+        actual_tokens = estimate_json_tokens(result)
         assert actual_tokens <= 4000, (
             f"Tiered output is {actual_tokens} tokens, exceeds 4000 budget. "
             f"Nodes: {len(result['nodes'])}"
@@ -3219,7 +3199,7 @@ class TestTieredTokenBudget:
         )
 
         # Budget compliance
-        actual_tokens = estimate_behavior_map_tokens(result)
+        actual_tokens = estimate_json_tokens(result)
         assert actual_tokens <= 4000, (
             f"Tiered output is {actual_tokens} tokens, exceeds 4000 budget"
         )
@@ -3316,19 +3296,18 @@ class TestTieredTokenBudget:
     def test_tiered_low_confidence_entrypoints_dont_crowd_bridge_nodes(self):
         """Low-confidence entrypoints should not crowd out bridge nodes.
 
-        A repo with many test main() functions would otherwise force-include
-        all of them, filling the budget before the bridge nodes that provide
-        edges can be selected, and leaving a view with many nodes but 0 edges.
-        Test mains have confidence ~0.65 (0.9 base * 0.5 test penalty + 0.2
-        connectivity boost), so the threshold must be >= 0.7 to filter them.
+        Force-including every entrypoint of a repo with many low-confidence
+        mains would fill the budget before the bridge nodes that provide
+        edges can be selected, leaving a view with many nodes but 0 edges.
 
         format_tiered_behavior_map therefore force-includes only entrypoints
-        with confidence >= 0.7, capped in count. Low-confidence entrypoints
-        compete on centrality with bridge nodes in the regular fill phase.
+        with confidence >= 0.7, capped in count. Entrypoints below the
+        threshold compete with bridge nodes as ordinary picks.
         """
         # Real entrypoints (high confidence, like actual main functions)
         real_eps = [make_symbol(f"real_ep_{i}") for i in range(3)]
-        # Test main() entrypoints (confidence 0.65: 0.9 * 0.5 + connectivity)
+        # Low-confidence main() entrypoints (confidence 0.65, below the 0.7
+        # force-include threshold)
         test_eps = [make_symbol(f"test_main_{i}") for i in range(80)]
         # Bridge nodes that connect real entrypoints (high centrality)
         bridges = [make_symbol(f"bridge_{i}") for i in range(10)]
@@ -3346,7 +3325,7 @@ class TestTieredTokenBudget:
             {"symbol_id": ep.id, "kind": "main_function", "confidence": 0.9}
             for ep in real_eps
         ] + [
-            # 0.65 models a test main: test penalty (0.5x) + connectivity
+            # 0.65 is below the 0.7 force-include threshold
             {"symbol_id": ep.id, "kind": "main_function", "confidence": 0.65}
             for ep in test_eps
         ]
@@ -3511,7 +3490,7 @@ class TestTieredTokenBudget:
             target_tokens=4000,
             force_include_entrypoints=True,
         )
-        actual_4k = estimate_behavior_map_tokens(result_4k)
+        actual_4k = estimate_json_tokens(result_4k)
         assert actual_4k <= 4000, (
             f"4k tiered output is {actual_4k} tokens, exceeds 4000 budget. "
             f"{len(result_4k['nodes'])} nodes, {len(result_4k['edges'])} edges."
@@ -3523,7 +3502,7 @@ class TestTieredTokenBudget:
             target_tokens=16000,
             force_include_entrypoints=True,
         )
-        actual_16k = estimate_behavior_map_tokens(result_16k)
+        actual_16k = estimate_json_tokens(result_16k)
         assert actual_16k <= 16000, (
             f"16k tiered output is {actual_16k} tokens, exceeds 16000 budget. "
             f"{len(result_16k['nodes'])} nodes, {len(result_16k['edges'])} edges."
@@ -3556,7 +3535,7 @@ class TestTieredTokenBudget:
             behavior_map, syms, edges,
             target_tokens=16000,
         )
-        actual = estimate_behavior_map_tokens(result)
+        actual = estimate_json_tokens(result)
         assert actual <= 16000, (
             f"16k tiered output is {actual} tokens, exceeds 16000 budget. "
             f"{len(result['nodes'])} nodes, {len(result['edges'])} edges."
@@ -3622,7 +3601,7 @@ class TestTieredTokenBudget:
         )
 
     def test_shrink_loop_preserves_edges_with_disconnected_seeds(self):
-        """Shrink loop must preserve edges when seeds don't share edges.
+        """Victim removal must preserve edges when seeds don't share edges.
 
         Ranking removal candidates by (force_include, global_centrality) alone
         protects force-included seeds (e.g. test entrypoints) while removing
@@ -3630,7 +3609,7 @@ class TestTieredTokenBudget:
         global centrality even though they provide all the edges. The shrunk
         view is then only disconnected seeds with 0 edges.
 
-        So the shrink loop considers local edge degree when choosing victims:
+        So victim removal considers local edge degree when choosing victims:
         nodes with zero local edges are removed first (they add no
         connectivity value), then non-forced nodes, then the lowest
         centrality.
@@ -3695,7 +3674,7 @@ class TestTieredTokenBudget:
         }
 
         # 4k budget: forces aggressive shrinking.
-        # A shrink loop ranking by global centrality alone would remove all
+        # Victim removal ranking by global centrality alone would remove all
         # prod nodes (low global centrality, not force-included), leaving only
         # disconnected seeds with 0 edges.
         result = format_tiered_behavior_map(
@@ -4249,7 +4228,7 @@ class TestCompactSeedBudget:
         # is exactly what breaks containment.
         #
         # The bound still catches seed stranding: at a 1:1 seed:bridge ratio
-        # this fixture strands 14 of 100 (a seed's neighbours get out-scored
+        # this fixture strands many seeds (a seed's neighbours get out-scored
         # globally right after it is admitted), which is why the ratio is 1:2.
         assert singletons <= 1, (
             f"Singletons: {singletons}/{len(nodes)} = "
@@ -4415,7 +4394,7 @@ class TestCompactNodeSlimProjection:
         assert "features_summary" in tiered
 
     def test_tiered_does_not_collapse_under_feature_overhead(self):
-        # A large feature + full nodes would make the shrink loop trim the
+        # A large feature + full nodes would make victim removal trim the
         # tier to a single node. With slim nodes + feature re-projection,
         # many nodes survive a modest budget (WI-pohuf).
         symbols = [make_symbol(f"s{i}") for i in range(40)]
@@ -4464,7 +4443,8 @@ class TestSeededContainment:
        EARLIER.
 
     The seed policy under test avoids all three: one fixed-order seed list
-    (entrypoints by confidence, then cross-cutting endpoints by edge count)
+    (entrypoints in the entry list's order, then cross-cutting endpoints by
+    edge count)
     under one quota that only grows with the budget, and a coverage stop
     computed from the fixed global order alone.
     """
@@ -5060,9 +5040,9 @@ class TestConnectivityDefaultFlip:
     Compact's output is consumed as a graph — it emits induced-subgraph edges,
     and its one in-tree diagnostic (`hypergumbo_diag.analyze_compact`) scores it
     on connected components — and a centrality-ranked prefix of a graph is
-    frequently not connected. On bakeoff maps, centrality selection leaves a
-    large share of nodes isolated and fragments further as the budget grows,
-    while connectivity selection stays at a few components.
+    frequently not connected: centrality selection leaves a large share of
+    nodes isolated and fragments further as the budget grows, while
+    connectivity selection stays at a few components.
 
     `sketch` keeps centrality-ranked. The two surfaces therefore disagree on
     their top symbols BY DESIGN — different jobs, not a defect.
@@ -5085,7 +5065,7 @@ class TestConnectivityDefaultFlip:
         assert args.connectivity is False
 
     def test_connectivity_flag_still_accepted_as_explicit_noop(self):
-        """`--connectivity` shipped in v7.0.0, so it stays accepted.
+        """`--connectivity` is a released flag, so it stays accepted.
 
         Removing it would break every caller that passed it to opt IN to the
         behavior that is now the default — a silent argparse error for a request
@@ -5100,3 +5080,88 @@ class TestConnectivityDefaultFlip:
         p = self._parser()
         assert p.parse_args(["run", "."]).connectivity is True
         assert p.parse_args(["run", ".", "--no-connectivity"]).connectivity is False
+
+
+class TestSeedsInEntryOrder:
+    """compact seeds entry points in the entry list's own order.
+
+    The map's ``entrypoints`` list is written in the one entry order
+    (``entrypoints.detect_entrypoint_candidates``: rank_score, then the
+    entry's kind, then the tie keys). Detection ``confidence`` is how sure
+    detection is that a symbol IS an entry point, not how central it is, so
+    a recalibration that leaves that order alone must not change which
+    nodes compact selects. Seeding by ``(-confidence, id)`` would break
+    that: raising one kind's confidence would reorder the seeds and move
+    many of the selected nodes.
+    """
+
+    _N = 6
+    #: The list order, deliberately not the symbol-id order, so an order
+    #: by id cannot pass for the list's.
+    _LISTED = (3, 0, 5, 1, 4, 2)
+
+    def _graph(self):
+        eps = [
+            make_symbol(f"entry{i}", path=f"src/e{i}.py") for i in range(self._N)
+        ]
+        symbols = list(eps)
+        edges = []
+        core = make_symbol("core", path="src/core.py")
+        symbols.append(core)
+        for i, ep in enumerate(eps):
+            prev = ep
+            for j in range(3):
+                helper = make_symbol(f"helper{i}_{j}", path=f"src/h{i}.py")
+                symbols.append(helper)
+                edges.append(make_edge(prev.id, helper.id))
+                prev = helper
+            edges.append(make_edge(prev.id, core.id))
+        return eps, symbols, edges
+
+    def _nodes(self, confidences, connectivity_aware):
+        """Selected node ids for one confidence per entry, list order fixed."""
+        eps, symbols, edges = self._graph()
+        behavior_map = {
+            "nodes": [s.to_dict() for s in symbols],
+            "edges": [e.to_dict() for e in edges],
+            "entrypoints": [
+                {"symbol_id": ep.id, "kind": "main_function", "confidence": c,
+                 "rank_score": 1.0}
+                for ep, c in zip((eps[i] for i in self._LISTED), confidences, strict=True)
+            ],
+        }
+        result = format_compact_behavior_map(
+            behavior_map, symbols, edges,
+            CompactConfig(min_symbols=1, max_symbols=6),
+            force_include_entrypoints=True,
+            connectivity_aware=connectivity_aware,
+        )
+        return [n["id"] for n in result["nodes"]]
+
+    @pytest.mark.parametrize("connectivity_aware", [True, False])
+    def test_output_invariant_under_confidence_change(self, connectivity_aware):
+        """Every assignment of the same confidences to the entries, list
+        order unchanged, selects the same nodes in the same order."""
+        import itertools
+
+        values = [0.5, 0.6, 0.7, 0.8, 0.9, 0.95]
+        reference = self._nodes(values, connectivity_aware)
+        for perm in itertools.permutations(values):
+            assert self._nodes(list(perm), connectivity_aware) == reference, perm
+
+    @pytest.mark.parametrize("connectivity_aware", [True, False])
+    def test_first_listed_entries_are_seeded(self, connectivity_aware):
+        """Confidence rising down the list: the entries listed first are the
+        seeds, the most confident (listed last) is not."""
+        eps, _symbols, _edges = self._graph()
+        nodes = self._nodes([0.5, 0.6, 0.7, 0.8, 0.9, 0.95], connectivity_aware)
+        assert eps[self._LISTED[0]].id in nodes
+        assert eps[self._LISTED[-1]].id not in nodes
+
+    def test_centrality_seeds_are_the_listed_prefix(self):
+        """The centrality path seeds half its budget (3 of 6): exactly the
+        three entries listed first, whatever their confidence."""
+        eps, _symbols, _edges = self._graph()
+        nodes = self._nodes([0.5, 0.6, 0.7, 0.8, 0.9, 0.95], False)
+        chosen = [i for i in self._LISTED if eps[i].id in nodes]
+        assert chosen == list(self._LISTED[:3])

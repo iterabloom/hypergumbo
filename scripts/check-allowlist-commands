@@ -21,7 +21,7 @@ condition (a flag value, ``dry_run=True``), so where the graph over-reaches a
 JUDGED cut (:data:`CUTS`) removes one edge for named commands, with its reason.
 A cut that removes nothing is reported, so a judgement cannot outlive its code.
 
-``--trace`` (twice-daily cron, ~10 min; Python 3.12+): every subcommand runs
+``--trace`` (scheduled full-suite cron, ~10 min; Python 3.12+): every subcommand runs
 in a scratch fixture under a ``sys.monitoring`` line tracer (``scripts/
 allowlist_trace``), carried into child processes by ``sitecustomize``, in the
 variants that change a path: cold and warm results cache, an evicting cache,
@@ -151,7 +151,7 @@ CUTS: tuple[Cut, ...] = (
     *(Cut(("add-extras",), "hypergumbo_core.cli:_extras_components", dst,
           "add-extras calls each table row's INSTALL column, never its uninstall")
       for dst in _EXTRAS_UNINSTALL),
-    Cut(("<main>",), "hypergumbo_core.backend_selection:resolve_scip_python_optin",
+    Cut(("<main>",), "hypergumbo_core.backend_selection:_resolve_preference_optin",
         "hypergumbo_core.backend_selection:_config_tier",
         "the config tiers are read only with a repo_root, and main's --backend pre-scan passes none"),
     Cut(("cache-status",), "hypergumbo_core.cli:_maybe_evict_cache", "hypergumbo_core.cli:_archive_entry",
@@ -758,12 +758,29 @@ __version__ = "5.7.0"
 #: that variant and add-extras to exit 1 and reported both NOT CHECKED.
 #: ``npm``: install_steps looks it up only to choose which install steps to
 #: print and never runs it; the stand-in keeps that text the same on runners
-#: with and without npm.
+#: with and without npm. ``java``, ``coursier`` and ``cs`` are the same for the
+#: scip-java install steps. ``scip-java``: the runner has no JDK, and the
+#: question is whether hypergumbo's launch line runs, not what a build
+#: compiles, so the stand-in answers ``--version`` and writes an empty index
+#: where ``--output`` says.
+_STAND_IN_SCIP_JAVA = """#!/bin/sh
+if [ "$1" = "--version" ]; then echo "0.0.0-SNAPSHOT (stand-in)"; exit 0; fi
+out=""
+while [ $# -gt 0 ]; do
+  if [ "$1" = "--output" ]; then out="$2"; fi
+  shift
+done
+if [ -n "$out" ]; then : > "$out"; fi
+"""
 _STAND_IN_SCRIPTS = {
     "rust-analyzer": '#!/bin/sh\necho "rust-analyzer 0.0.0 (stand-in)"\n',
     "gitleaks": '#!/bin/sh\ncat > /dev/null\necho "[]"\n',
     "rustup": '#!/bin/sh\nexit 0\n',
     "npm": '#!/bin/sh\nexit 0\n',
+    "java": '#!/bin/sh\nexit 0\n',
+    "coursier": '#!/bin/sh\nexit 0\n',
+    "cs": '#!/bin/sh\nexit 0\n',
+    "scip-java": _STAND_IN_SCIP_JAVA,
 }
 #: Every tool a stand-in exists for, the Python module included.
 STAND_IN_TOOLS = (*_STAND_IN_SCRIPTS, "sentence_transformers")
@@ -820,11 +837,13 @@ def _sites_map(root: Path) -> tuple[dict, dict]:
 #: (label, argv, group, extra env, predicate patches). Groups: cold (fresh XDG),
 #: warm (results cache prepared), evict (a second, two-hour-old entry and tiny
 #: caps), mutate (HOME in scratch, subprocess + urlopen stubbed).
-#: verify-claims exits 4 when a claim is inconclusive, and ``--check`` exits 1
-#: for "not installed": answers, not failures to run. verify-claims' 2 is BAD
-#: INPUT -- a run that stopped before any claim was checked -- so it is not one
-#: of them.
-EXPECTED_RC = {"verify-claims": ("0", "4")}
+#: verify-claims exits 1 when a claim is violated and 4 when one is
+#: inconclusive, and ``--check`` exits 1 for "not installed": answers, not
+#: failures to run. The trace's own fixture is a Flask view that passes a
+#: request argument to a shell, which the taint arm reads as violated.
+#: verify-claims' 2 is BAD INPUT -- a run that stopped before any claim was
+#: checked -- so it is not one of them.
+EXPECTED_RC = {"verify-claims": ("0", "1", "4")}
 CHECK_RC = ("0", "1")
 
 
@@ -847,6 +866,8 @@ def _variants(scratch: str) -> list[tuple]:
         ("survey-compact", ["survey", ".", "--compact", "--out", f"{S}/o/c.json"], "cold", {}, ""),
         ("survey-ra", ["survey", ".", "--backend", "rust-analyzer", "--out", f"{S}/o/ra.json"], "cold", {}, ""),
         ("survey-scip", ["survey", ".", "--backend", "scip-python", "--out", f"{S}/o/sp.json"], "cold", {}, ""),
+        ("survey-scip-ts", ["survey", ".", "--backend", "scip-typescript", "--out", f"{S}/o/st.json"], "cold", {}, ""),
+        ("survey-scip-java", ["survey", ".", "--backend", "scip-java", "--out", f"{S}/o/sj.json"], "cold", {}, ""),
         ("survey-evict", ["survey", "."], "evict", tiny, ""),
         ("search-evict", ["search", "foo", "."], "evict", tiny, ""),
         ("slice-files", ["slice", "--files", f"{S}/changed.txt", "--output", f"{S}/o/files.txt", "."], "cold", {}, ""),
@@ -867,6 +888,7 @@ def _variants(scratch: str) -> list[tuple]:
         ("cache-clear-repo", ["cache-clear", "--repo", "{FP}", "--keep-latest", "0"], "warm", {}, ""),
         ("trust-backend", ["trust-backend", "rust_analyzer", "."], "cold", {}, ""),
         ("trust-backend-show", ["trust-backend", "--show", "rust_analyzer", "."], "cold", {}, ""),
+        ("trust-backend-scip-java", ["trust-backend", "scip_java", "."], "cold", {}, ""),
         ("trust-catalogues", ["trust-catalogues", "."], "cold", {}, ""),
         ("any-backend-scip", ["cache-status", "--backend", "scip-python"], "cold", {}, ""),
         ("any-backend-ra", ["config", "python", "--backend", "rust-analyzer"], "cold", {}, ""),
@@ -906,6 +928,13 @@ _FIXTURE = {
     "src/lib.rs": "pub fn add(a: i32, b: i32) -> i32 { helper(a) + b }\nfn helper(a: i32) -> i32 { a }\n",
     "pyproject.toml": '[project]\nname = "fx"\nversion = "0.1"\ndependencies = ["flask"]\n',
     "README.md": "# fx\n\nA tiny fixture service that runs commands over HTTP and adds numbers in Rust.\n",
+    # No tsconfig.json: the scip-typescript variant indexes it through its scratch project.
+    "web/util.js": "function double(x) {\n  return x * 2;\n}\n\nmodule.exports = { quad: (x) => double(double(x)) };\n",
+    # A Maven build, so the scip-java variant reaches its launch line (the
+    # stand-in builds nothing).
+    "pom.xml": ("<project><modelVersion>4.0.0</modelVersion><groupId>fx</groupId>"
+                "<artifactId>fx</artifactId><version>0.1</version></project>\n"),
+    "src/main/java/fx/Fx.java": "package fx;\n\npublic class Fx {\n  int twice(int x) { return x * 2; }\n}\n",
 }
 _GIT = ["git", "-c", "user.name=fx", "-c", "user.email=fx@example.invalid", "-c", "protocol.file.allow=always"]
 
@@ -949,7 +978,8 @@ def run_trace(root: Path, jobs: int = 4, *, force_stand_ins: bool = False,
         base = dict(os.environ)
         base["PATH"] = f"{stand['bin']}{os.pathsep}{base.get('PATH', '')}"
         base["PYTHONPATH"] = os.pathsep.join(filter(None, [str(stand["py"]), base.get("PYTHONPATH")]))
-        for k in ("HYPERGUMBO_RUST_ANALYZER", "HYPERGUMBO_SCIP_PYTHON"):
+        for k in ("HYPERGUMBO_RUST_ANALYZER", "HYPERGUMBO_SCIP_PYTHON", "HYPERGUMBO_SCIP_TYPESCRIPT",
+                  "HYPERGUMBO_SCIP_JAVA"):
             base.pop(k, None)
 
         def xdg(dirpath: Path) -> dict:

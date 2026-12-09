@@ -33,3 +33,20 @@
   clock: 3  # 6904
   nonce: '6904'  # 6904
   message: "Third instance of the same mechanism filed 2026-11-01 as WI-favig: Apex and LaTeX both claim *.cls. See WI-fovop for the shared registry-time check."  # 6904
+- op: update  # cdf1
+  at: '2026-12-02T09:33:24Z'  # cdf1
+  by: agent  # cdf1
+  actor: jgstern_agent  # cdf1
+  clock: 4  # cdf1
+  nonce: cdf1  # cdf1
+  set:  # cdf1
+    status: wont_do  # cdf1
+  add:  # cdf1
+    duplicate_of: [WI-fovop-jiroj-zatum-nibuj-pokoz-kagog-rurud-fugus]  # cdf1
+- op: discuss  # 3bd9
+  at: '2026-12-02T09:33:24Z'  # 3bd9
+  by: agent  # 3bd9
+  actor: jgstern_agent  # 3bd9
+  clock: 5  # 3bd9
+  nonce: 3bd9  # 3bd9
+  message: "Fold 2026-12-02, second pass (owner: fold same-issue items at any priority among the multi-language items). Folded into WI-fovop-jiroj-zatum-nibuj-pokoz-kagog-rurud-fugus: .pp (Pascal, Puppet) is one of the shared extensions of the same mechanism. NOT FIXED: closed as a duplicate, not on evidence that the defect is gone; this item's text and thread stay here as the record."  # 3bd9

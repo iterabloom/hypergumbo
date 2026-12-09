@@ -16,9 +16,13 @@ from pathlib import Path
 import pytest
 
 from hypergumbo_core.check_id_construction import (
+    KNOWN_UNJUDGED_ENDPOINTS,
+    UNJUDGED_REASONS,
+    UnjudgedEndpoint,
     edge_template_problem,
     find_id_construction_drift,
     id_template_problem,
+    undeclared_unjudged_endpoints,
 )
 
 
@@ -237,10 +241,10 @@ class TestOneClassifier:
 class TestTheKindSlotAgainstTheSymbolsKind:
     """A grammatical id can still name the wrong kind (ADR-0036 Ruling 2).
 
-    Two producers called the factory correctly and handed it a ROLE word
-    (``export_entry``, ``test_case``) as ``kind``, then built the Symbol with
-    its real kind; two more wrote the word into a helper. The grammar check
-    passed all four. So where the id's kind word and ``Symbol(kind=...)`` are
+    A producer can call the factory correctly and hand it a ROLE word
+    (``export_entry``, ``test_case``) as ``kind``, then build the Symbol with
+    its real kind, or write such a word into a helper; the grammar check
+    passes both. So where the id's kind word and ``Symbol(kind=...)`` are
     both readable in one function, they are compared."""
 
     def test_a_role_word_handed_to_the_factory_is_a_mismatch(self, tmp_path: Path) -> None:
@@ -295,9 +299,10 @@ class TestTheKindSlotAgainstTheSymbolsKind:
     def test_a_helper_is_read_at_its_return_not_by_its_parameter_names(
         self, tmp_path: Path,
     ) -> None:
-        """The websocket linker's shape, which the first form of this rule
-        reported: the helper takes a ``kind`` it appends to the NAME slot, and
-        writes the Symbol's kind in the kind slot itself."""
+        """The websocket linker's shape, which a rule reading the helper's
+        parameter names would misreport: the helper takes a ``kind`` it
+        appends to the NAME slot, and writes the Symbol's kind in the kind
+        slot itself."""
         root = _write(tmp_path, '''
             def _make_symbol_id(path, line, event, kind, language="python"):
                 return make_symbol_id(language, path, line, line, f"{event}-{kind}", "function")
@@ -494,6 +499,780 @@ class TestTheKindSlotAgainstTheSymbolsKind:
         assert "stale_kind_slot_hole" in drift and "mod.py" in drift
 
 
+class TestTheNodeIdWrapping:
+    """``NodeId(...)`` and ``read_node_id(...)`` hand their argument through
+    unchanged, so the template inside is judged at every hop. Without this,
+    wrapping a hand-built id to satisfy the type checker would also take it
+    out of this check."""
+
+    @pytest.mark.parametrize("wrapper", ["NodeId", "read_node_id", "ir.NodeId"])
+    def test_hop_one_sees_through_the_wrapper(self, tmp_path: Path, wrapper: str) -> None:
+        root = _write(tmp_path, f'''
+            def f(path, line, name):
+                return Symbol(id={wrapper}(f"lang:{{path}}:{{line}}:{{name}}:function"))
+        ''')
+        (drift,) = find_id_construction_drift(root)
+        assert "malformed_span_segment" in drift
+
+    def test_hop_two_sees_through_the_wrapper(self, tmp_path: Path) -> None:
+        root = _write(tmp_path, '''
+            def f(path, line, name):
+                sym_id = NodeId(f"lang:{path}:{line}:{name}:function")
+                return Symbol(id=sym_id)
+        ''')
+        (drift,) = find_id_construction_drift(root)
+        assert "malformed_span_segment" in drift
+
+    def test_hop_three_sees_through_the_wrapper(self, tmp_path: Path) -> None:
+        root = _write(tmp_path, '''
+            def _make_symbol_id(path, line, name):
+                return NodeId(f"lang:{path}:{line}:{name}:function")
+
+            def f(path, line, name):
+                return Symbol(id=_make_symbol_id(path, line, name))
+        ''')
+        (drift,) = find_id_construction_drift(root)
+        assert "malformed_span_segment" in drift
+
+    def test_the_kind_slot_is_read_through_the_wrapper(self, tmp_path: Path) -> None:
+        root = _write(tmp_path, '''
+            def _make_symbol_id(path, line, name):
+                return NodeId(f"lang:{path}:{line}-{line}:{name}:task")
+
+            def f(path, line, name):
+                return Symbol(id=_make_symbol_id(path, line, name), kind="function")
+        ''')
+        (drift,) = find_id_construction_drift(root)
+        assert "kind_slot_mismatch" in drift
+
+    def test_a_wrapped_conformant_template_passes(self, tmp_path: Path) -> None:
+        root = _write(tmp_path, '''
+            def f(path, line, name):
+                return Symbol(id=NodeId(f"lang:{path}:{line}-{line}:{name}:function"))
+        ''')
+        assert find_id_construction_drift(root) == []
+
+    def test_any_other_call_is_not_seen_through(self, tmp_path: Path) -> None:
+        """Only the two wrappers: an unknown function may change the text."""
+        root = _write(tmp_path, '''
+            def f(path, line, name):
+                return Symbol(id=str(f"lang:{path}:{line}:{name}:function"))
+        ''')
+        assert find_id_construction_drift(root) == []
+
+
+class TestTheEdgeEndpoints:
+    """``src=`` / ``dst=`` of an edge answer to the NODE grammar (WI-tatop).
+
+    An endpoint is a node's id, so a hand-built one is judged by ADR-0036's
+    five-slot grammar through the same three hops as ``Symbol(id=...)``. A
+    hand-built endpoint such as ``f"{rel_path}:file"``, ``f"meson:subdir:{d}"``
+    or ``f"r:external:{pkg}::{f}"`` does not parse, and finalize folds every
+    edge of one such spelling into one ``<unknown>`` node.
+    """
+
+    @pytest.mark.parametrize("call", [
+        'Edge.create(src=f"{path}:file", dst=d, edge_type="imports", line=1)',
+        'Edge.create(src=s, dst=f"meson:subdir:{name}", edge_type="includes", line=1)',
+        'Edge(id=i, src=s, dst=f"r:external:{pkg}::{name}", edge_type="calls")',
+        'Edge.create(f"file:{path}", d, "imports", 1)',
+        'Edge.create(s, f"twig:template:{name}", "includes", 1)',
+    ])
+    def test_a_hand_built_endpoint_is_judged(self, tmp_path: Path, call: str) -> None:
+        root = _write(tmp_path, f'''
+            def f(path, name, pkg, s, d, i):
+                return {call}
+        ''')
+        drift = find_id_construction_drift(root)
+        assert len(drift) == 1
+        assert "edge_endpoint" in drift[0]
+
+    def test_through_a_local(self, tmp_path: Path) -> None:
+        root = _write(tmp_path, '''
+            def f(s, name, found):
+                dst_id = found
+                if dst_id is None:
+                    dst_id = f"racket:unresolved:{name}"
+                return Edge.create(src=s, dst=dst_id, edge_type="calls", line=1)
+        ''')
+        drift = find_id_construction_drift(root)
+        assert len(drift) == 1
+        assert "wrong_field_count" in drift[0]
+
+    def test_through_a_same_module_helper(self, tmp_path: Path) -> None:
+        root = _write(tmp_path, '''
+            def _dst(name):
+                return f"verilog:external:{name}:module"
+
+            def f(s, name):
+                return Edge.create(src=s, dst=_dst(name), edge_type="calls", line=1)
+        ''')
+        assert len(find_id_construction_drift(root)) == 1
+
+    @pytest.mark.parametrize("expr", [
+        'sym.id if sym is not None else f"pony:{path}"',
+        'found or f"robot:{path}"',
+        'found or (a and f"x:{path}")',
+    ])
+    def test_each_branch_of_a_choice_is_judged(self, tmp_path: Path, expr: str) -> None:
+        root = _write(tmp_path, f'''
+            def f(sym, found, a, path):
+                src = {expr}
+                return Edge.create(src=src, dst=found, edge_type="calls", line=1)
+        ''')
+        drift = find_id_construction_drift(root)
+        assert len(drift) == 1
+        assert "edge_endpoint (src)" in drift[0]
+
+    def test_a_bare_literal_endpoint_is_judged(self, tmp_path: Path) -> None:
+        root = _write(tmp_path, '''
+            def f(s):
+                return Edge.create(src=s, dst="amsmath", edge_type="imports", line=1)
+        ''')
+        assert len(find_id_construction_drift(root)) == 1
+
+    def test_a_concatenated_endpoint_is_refused(self, tmp_path: Path) -> None:
+        root = _write(tmp_path, '''
+            def f(s, name):
+                return Edge.create(src=s, dst="x:" + name, edge_type="calls", line=1)
+        ''')
+        drift = find_id_construction_drift(root)
+        assert len(drift) == 1
+        assert "concatenated" in drift[0]
+
+    @pytest.mark.parametrize("endpoint", [
+        'make_file_id("latex", path)',
+        'external_target("nix", name)[0]',
+        'f"{lang}:{path}:0-0:{name}:unresolved"',
+        'NodeId(f"go:{path}:0-0:{name}:unresolved")',
+        'sym.id',
+    ])
+    def test_a_minted_or_conformant_endpoint_passes(
+        self, tmp_path: Path, endpoint: str,
+    ) -> None:
+        root = _write(tmp_path, f'''
+            def f(lang, path, name, sym):
+                return Edge.create(src={endpoint}, dst={endpoint}, edge_type="calls", line=1)
+        ''')
+        assert find_id_construction_drift(root) == []
+
+    def test_an_empty_initializer_is_not_an_endpoint(self, tmp_path: Path) -> None:
+        """``ref = ""`` before a loop that sets it is a sentinel the producer
+        tests before building the edge, not a value the edge can carry."""
+        root = _write(tmp_path, '''
+            def f(path, nodes):
+                ref = ""
+                for n in nodes:
+                    ref = make_file_id("latex", n)
+                if ref:
+                    return Edge.create(src=ref, dst=ref, edge_type="imports", line=1)
+        ''')
+        assert find_id_construction_drift(root) == []
+
+    def test_positions_after_a_starred_argument_are_not_guessed(
+        self, tmp_path: Path,
+    ) -> None:
+        root = _write(tmp_path, '''
+            def f(parts, name):
+                return Edge.create(*parts, dst=f"nix:external:{name}", line=1)
+        ''')
+        drift = find_id_construction_drift(root)
+        assert len(drift) == 1
+        assert "edge_endpoint (dst)" in drift[0]
+
+    def test_another_classes_create_is_not_an_edge(self, tmp_path: Path) -> None:
+        root = _write(tmp_path, '''
+            def f(path):
+                return AnalysisRun.create(src=f"{path}:file", dst="x")
+        ''')
+        assert find_id_construction_drift(root) == []
+
+
+def _write_modules(tmp_path: Path, modules: dict[str, str]) -> Path:
+    """Several modules of one package ``m``, by file name."""
+    pkg = tmp_path / "packages" / "p" / "src" / "m"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    for name, body in modules.items():  # an "__init__.py" entry replaces the empty one
+        (pkg / name).write_text(textwrap.dedent(body), encoding="utf-8")
+    return tmp_path
+
+
+def survey_id_construction(root: Path) -> tuple[list[str], list[str]]:
+    """``(violations, unjudged)`` of :func:`find_id_construction_drift`."""
+    unjudged: list[UnjudgedEndpoint] = []
+    violations = find_id_construction_drift(root, unjudged=unjudged)
+    return violations, [str(u) for u in unjudged]
+
+
+def _reasons(unjudged: list[str]) -> list[str]:
+    return [u.split("not judged: ", 1)[1].split(" ", 1)[0] for u in unjudged]
+
+
+class TestAnEndpointThroughAParameter:
+    """An endpoint that arrives through a parameter is followed to the call
+    sites of its function, one call level, in its module and through an
+    import in another (WI-jozih). A hop that stopped at the parameter's
+    name would never read ``make_unresolved_edge``'s ``src_id``."""
+
+    def test_a_hand_built_argument_in_the_same_module_is_judged(
+        self, tmp_path: Path,
+    ) -> None:
+        root = _write(tmp_path, '''
+            def edge_to(src_id, name):
+                return Edge.create(src=src_id, dst=make_file_id("c", name), line=1)
+
+            def caller(path, name):
+                return edge_to(f"{path}:file", name)
+        ''')
+        violations, unjudged = survey_id_construction(root)
+        assert len(violations) == 1
+        assert "mod.py:6 — edge_endpoint (src)" in violations[0]
+        assert "reaches the edge at" in violations[0]
+        assert unjudged == []
+
+    def test_a_hand_built_argument_in_another_module_is_judged(
+        self, tmp_path: Path,
+    ) -> None:
+        root = _write_modules(tmp_path, {
+            "edges.py": '''
+                def edge_to(src_id, name, *, line=1):
+                    return Edge.create(src=src_id, dst=make_file_id("c", name), line=line)
+            ''',
+            "a.py": '''
+                from .edges import edge_to
+
+                def caller(path, name):
+                    return edge_to(f"meson:subdir:{path}", name)
+            ''',
+            "b.py": '''
+                from m import edges
+
+                def caller(sym, name):
+                    return edges.edge_to(sym.id, name)
+            ''',
+        })
+        violations, unjudged = survey_id_construction(root)
+        assert [v.split(" — ")[0] for v in violations] == ["packages/p/src/m/a.py:5"]
+        assert unjudged == []
+
+    def test_a_minted_argument_passes(self, tmp_path: Path) -> None:
+        """Control: the same function called with a symbol's id and a factory."""
+        root = _write(tmp_path, '''
+            def edge_to(src_id, name):
+                return Edge.create(src=src_id, dst=make_file_id("c", name), line=1)
+
+            def caller(sym, path, name):
+                edge_to(sym.id, name)
+                return edge_to(make_file_id("c", path), name)
+        ''')
+        assert survey_id_construction(root) == ([], [])
+
+    def test_a_method_binds_past_self(self, tmp_path: Path) -> None:
+        root = _write(tmp_path, '''
+            class A:
+                def edge_to(self, src_id):
+                    return Edge.create(src=src_id, dst=make_file_id("c", "x"), line=1)
+
+                def caller(self, path):
+                    return self.edge_to(f"{path}:file")
+        ''')
+        violations, _ = survey_id_construction(root)
+        assert [v.split(" — ")[0] for v in violations] == ["packages/p/src/m/mod.py:7"]
+
+    def test_a_default_is_read_when_the_call_omits_it(self, tmp_path: Path) -> None:
+        root = _write(tmp_path, '''
+            def edge_to(name, src_id="file:x"):
+                return Edge.create(src=src_id, dst=make_file_id("c", name), line=1)
+
+            def caller(name):
+                return edge_to(name)
+        ''')
+        violations, _ = survey_id_construction(root)
+        assert len(violations) == 1
+        assert "mod.py:2" in violations[0]
+
+    def test_a_parameter_passed_on_is_reported_unjudged(self, tmp_path: Path) -> None:
+        """One call level: a call site that passes its own parameter is not
+        followed further, and is REPORTED, never passed silently."""
+        root = _write(tmp_path, '''
+            def edge_to(src_id):
+                return Edge.create(src=src_id, dst=make_file_id("c", "x"), line=1)
+
+            def middle(given):
+                return edge_to(given)
+        ''')
+        violations, unjudged = survey_id_construction(root)
+        assert violations == []
+        assert _reasons(unjudged) == ["parameter_beyond_one_call"]
+        assert unjudged[0].startswith("packages/p/src/m/mod.py:3 — edge_endpoint (src)")
+
+    def test_a_parameter_nothing_calls_is_reported_unjudged(self, tmp_path: Path) -> None:
+        root = _write(tmp_path, '''
+            def edge_to(src_id):
+                return Edge.create(src=src_id, dst=make_file_id("c", "x"), line=1)
+        ''')
+        assert _reasons(survey_id_construction(root)[1]) == ["parameter_without_call_site"]
+
+    def test_an_argument_in_star_args_is_reported_unjudged(self, tmp_path: Path) -> None:
+        root = _write(tmp_path, '''
+            def edge_to(src_id):
+                return Edge.create(src=src_id, dst=make_file_id("c", "x"), line=1)
+
+            def caller(parts, options):
+                edge_to(*parts)
+                return edge_to(**options)
+        ''')
+        assert _reasons(survey_id_construction(root)[1]) == ["argument_not_bound"]
+
+
+class TestAnEndpointBuiltByAHelper:
+    """An endpoint returned by a helper of another module is read at that
+    helper's ``return``, one module away (WI-jozih)."""
+
+    def test_a_helper_of_another_module_is_read(self, tmp_path: Path) -> None:
+        root = _write_modules(tmp_path, {
+            "ids.py": '''
+                def stand_in(name):
+                    dst = f"verilog:external:{name}:module"
+                    return dst
+            ''',
+            "a.py": '''
+                from .ids import stand_in
+
+                def f(sym, name):
+                    return Edge.create(src=sym.id, dst=stand_in(name), line=1)
+            ''',
+        })
+        violations, unjudged = survey_id_construction(root)
+        assert [v.split(" — ")[0] for v in violations] == ["packages/p/src/m/ids.py:3"]
+        assert unjudged == []
+
+    def test_a_helper_argument_comes_back_from_the_caller(self, tmp_path: Path) -> None:
+        """A helper returning its own parameter returns what its caller passed."""
+        root = _write_modules(tmp_path, {
+            "ids.py": '''
+                def same(value):
+                    return value
+            ''',
+            "a.py": '''
+                from .ids import same
+
+                def f(sym, path):
+                    return Edge.create(src=sym.id, dst=same(f"{path}:file"), line=1)
+            ''',
+        })
+        violations, _ = survey_id_construction(root)
+        assert [v.split(" — ")[0] for v in violations] == ["packages/p/src/m/a.py:5"]
+
+    def test_a_tuple_part_is_followed(self, tmp_path: Path) -> None:
+        root = _write_modules(tmp_path, {
+            "ids.py": '''
+                def pair(name):
+                    return f"x:{name}", None
+            ''',
+            "a.py": '''
+                from .ids import pair
+
+                def f(sym, name):
+                    dst, _ref = pair(name)
+                    return Edge.create(src=sym.id, dst=dst, line=1)
+            ''',
+        })
+        violations, _ = survey_id_construction(root)
+        assert [v.split(" — ")[0] for v in violations] == ["packages/p/src/m/ids.py:3"]
+
+    def test_a_helper_two_modules_away_is_reported_unjudged(self, tmp_path: Path) -> None:
+        root = _write_modules(tmp_path, {
+            "ids.py": '''
+                def inner(name):
+                    return f"x:{name}"
+            ''',
+            "mid.py": '''
+                from .ids import inner
+
+                def outer(name):
+                    return inner(name)
+            ''',
+            "a.py": '''
+                from .mid import outer
+
+                def f(sym, name):
+                    return Edge.create(src=sym.id, dst=outer(name), line=1)
+            ''',
+        })
+        violations, unjudged = survey_id_construction(root)
+        assert violations == []
+        assert _reasons(unjudged) == ["helper_beyond_one_level"]
+
+    @pytest.mark.parametrize(("endpoint", "reason"), [
+        ("lookup(name)", "helper_not_located"),
+        ("registry.get(name)", "computed"),
+        ("registry[name]", "computed"),
+        ("emission.action_id", "computed"),
+    ])
+    def test_a_value_it_cannot_read_is_reported_unjudged(
+        self, tmp_path: Path, endpoint: str, reason: str,
+    ) -> None:
+        root = _write(tmp_path, f'''
+            REGISTRY = {{}}
+
+            def f(sym, name, emission):
+                registry = REGISTRY
+                return Edge.create(src=sym.id, dst={endpoint}, line=1)
+
+            def g(sym, name, emission):
+                return f(sym.id, name, emission)
+        ''')
+        violations, unjudged = survey_id_construction(root)
+        assert violations == []
+        assert reason in _reasons(unjudged)
+
+    def test_a_loop_variable_is_reported_unjudged(self, tmp_path: Path) -> None:
+        root = _write(tmp_path, '''
+            def f(sym, ids):
+                for dst in ids:
+                    yield Edge.create(src=sym.id, dst=dst, line=1)
+
+            def g(sym):
+                return f(sym, [])
+        ''')
+        assert _reasons(survey_id_construction(root)[1]) == ["computed"]
+
+    def test_a_module_constant_is_judged(self, tmp_path: Path) -> None:
+        root = _write(tmp_path, '''
+            ROOT = "root:file"
+
+            def f(sym):
+                return Edge.create(src=sym.id, dst=ROOT, line=1)
+        ''')
+        violations, _ = survey_id_construction(root)
+        assert [v.split(" — ")[0] for v in violations] == ["packages/p/src/m/mod.py:2"]
+
+    def test_a_re_exported_helper_is_read(self, tmp_path: Path) -> None:
+        root = _write_modules(tmp_path, {
+            "ids.py": '''
+                def stand_in(name):
+                    return f"x:{name}"
+            ''',
+            "__init__.py": "from .ids import stand_in\n",
+            "a.py": '''
+                from m import stand_in
+
+                def f(sym, name):
+                    return Edge.create(src=sym.id, dst=stand_in(name), line=1)
+            ''',
+        })
+        violations, _ = survey_id_construction(root)
+        assert [v.split(" — ")[0] for v in violations] == ["packages/p/src/m/ids.py:3"]
+
+    def test_a_re_export_of_no_function_is_not_located(self, tmp_path: Path) -> None:
+        root = _write_modules(tmp_path, {
+            "ids.py": "STAND_IN = None\n",
+            "__init__.py": "from .ids import STAND_IN\n",
+            "a.py": '''
+                from m import STAND_IN
+
+                def f(sym, name):
+                    return Edge.create(src=sym.id, dst=STAND_IN(name), line=1)
+            ''',
+        })
+        assert _reasons(survey_id_construction(root)[1]) == ["helper_not_located"]
+
+    @pytest.mark.parametrize(("body", "reason"), [
+        # A helper imported from outside the tree.
+        ('''
+            from os.path import join
+
+            def f(sym, name):
+                return Edge.create(src=sym.id, dst=join(name), line=1)
+        ''', "helper_not_located"),
+        # A helper that returns no value.
+        ('''
+            def nothing(name):
+                print(name)
+
+            def f(sym, name):
+                return Edge.create(src=sym.id, dst=nothing(name), line=1)
+        ''', "computed"),
+        # A helper returning a parameter its call does not pass.
+        ('''
+            def pick(value, other, *rest):
+                return other
+
+            def f(sym, name, parts):
+                return Edge.create(src=sym.id, dst=pick(*parts), line=1)
+        ''', "argument_not_bound"),
+        # A tuple part the return does not spell element by element.
+        ('''
+            def pair(parts):
+                return (*parts, None)
+
+            def f(sym, parts):
+                dst, _ref = pair(parts)
+                return Edge.create(src=sym.id, dst=dst, line=1)
+        ''', "computed"),
+        # A tuple part of a tuple part.
+        ('''
+            def nested():
+                return (("a:b", None), None)
+
+            def f(sym):
+                pair, _ = nested()
+                dst, _ref = pair
+                return Edge.create(src=sym.id, dst=dst, line=1)
+        ''', "computed"),
+        # A name nothing in the module binds.
+        ('''
+            def f(sym):
+                return Edge.create(src=sym.id, dst=UNDEFINED, line=1)
+        ''', "computed"),
+        # A ``with`` target.
+        ('''
+            def f(sym, opener):
+                with opener() as dst:
+                    return Edge.create(src=sym.id, dst=dst, line=1)
+
+            def g(sym):
+                return f(sym, None)
+        ''', "computed"),
+        # A keyword-only parameter with no default, omitted by its call.
+        ('''
+            def edge_to(*, src_id):
+                return Edge.create(src=src_id, dst=make_file_id("c", "x"), line=1)
+
+            def caller():
+                return edge_to()
+        ''', "argument_not_bound"),
+    ])
+    def test_what_it_cannot_follow_is_reported(
+        self, tmp_path: Path, body: str, reason: str,
+    ) -> None:
+        violations, unjudged = survey_id_construction(_write(tmp_path, body))
+        assert violations == []
+        assert reason in _reasons(unjudged)
+
+    def test_a_keyword_only_default_is_read(self, tmp_path: Path) -> None:
+        root = _write(tmp_path, '''
+            def edge_to(name, *, src_id="file:x"):
+                return Edge.create(src=src_id, dst=make_file_id("c", name), line=1)
+
+            def caller(name):
+                return edge_to(name)
+        ''')
+        violations, _ = survey_id_construction(root)
+        assert [v.split(" — ")[0] for v in violations] == ["packages/p/src/m/mod.py:2"]
+
+    def test_a_recursive_helper_is_read_once(self, tmp_path: Path) -> None:
+        root = _write(tmp_path, '''
+            def dst_of(name, depth):
+                if depth:
+                    return dst_of(name, depth - 1)
+                return make_file_id("c", name)
+
+            def f(sym, name):
+                return Edge.create(src=sym.id, dst=dst_of(name, 3), line=1)
+        ''')
+        assert survey_id_construction(root) == ([], [])
+
+
+class TestAnEndpointReadFromARegistry:
+    """A registry an analyzer fills with ``sym.id`` and reads back as an
+    endpoint is read at its writes, matched by name in the module."""
+
+    @pytest.mark.parametrize("fill", [
+        "REG[name] = {value}",
+        "REG.setdefault(name, {value})",
+        "REG.append({value})",
+    ])
+    def test_a_write_is_judged(self, tmp_path: Path, fill: str) -> None:
+        root = _write(tmp_path, f'''
+            REG = {{}}
+
+            def fill(name, sym, path):
+                {fill.format(value='f"{path}:file"')}
+
+            def f(sym, name):
+                return Edge.create(src=sym.id, dst=REG.get(name), line=1)
+
+            def g(sym, name):
+                return Edge.create(src=sym.id, dst=REG[name], line=1)
+        ''')
+        violations, unjudged = survey_id_construction(root)
+        assert [v.split(" — ")[0] for v in violations] == ["packages/p/src/m/mod.py:5"]
+        assert unjudged == []
+
+    def test_a_registry_of_ids_passes(self, tmp_path: Path) -> None:
+        """Control: the registry holds symbols' ids (a comprehension, a
+        literal, an assignment), and ``.get``'s default is read too."""
+        root = _write(tmp_path, '''
+            def f(symbols, sym, name, other):
+                by_name = {s.name: s.id for s in symbols}
+                pairs = {"x": other.id}
+                pairs["y"] = sym.id
+                Edge.create(src=sym.id, dst=pairs[name], line=1)
+                return Edge.create(
+                    src=sym.id, dst=by_name.get(name, make_file_id("c", name)), line=1,
+                )
+        ''')
+        assert survey_id_construction(root) == ([], [])
+
+    def test_a_get_default_is_judged(self, tmp_path: Path) -> None:
+        root = _write(tmp_path, '''
+            def f(symbols, sym, name):
+                by_name = {s.name: s.id for s in symbols}
+                return Edge.create(src=sym.id, dst=by_name.get(name, f"x:{name}"), line=1)
+        ''')
+        violations, _ = survey_id_construction(root)
+        assert len(violations) == 1
+
+    def test_a_registry_passed_to_a_helper_is_the_one_read(
+        self, tmp_path: Path,
+    ) -> None:
+        """``helper(local_ids)`` reads ``registry[...]`` from what was passed,
+        not from another registry of the module that shares the name."""
+        root = _write(tmp_path, '''
+            def build(symbols, registry):
+                for s in symbols:
+                    registry[s.name] = s
+
+            def enclosing(name, registry):
+                return registry[name]
+
+            def f(symbols, sym, name):
+                local_ids = {s.name: s.id for s in symbols}
+                return Edge.create(src=enclosing(name, local_ids), dst=sym.id, line=1)
+        ''')
+        assert survey_id_construction(root) == ([], [])
+
+    def test_a_tuple_part_of_a_registry_value(self, tmp_path: Path) -> None:
+        root = _write(tmp_path, '''
+            def f(sym, items, path):
+                table = {}
+                for name in items:
+                    table[name] = ("channel", f"{path}:file")
+                channel, dst = table[items[0]]
+                return Edge.create(src=sym.id, dst=dst, line=1)
+        ''')
+        violations, _ = survey_id_construction(root)
+        assert [v.split(" — ")[0] for v in violations] == ["packages/p/src/m/mod.py:5"]
+
+    def test_a_loop_over_a_registry(self, tmp_path: Path) -> None:
+        root = _write(tmp_path, '''
+            def f(sym, path, names):
+                pending = []
+                for n in names:
+                    pending.append((sym.id, f"{path}:{n}"))
+                by = {n: f"y:{n}" for n in names}
+                for src_id, dst in pending:
+                    Edge.create(src=src_id, dst=dst, line=1)
+                for _n, value in by.items():
+                    Edge.create(src=sym.id, dst=value, line=1)
+        ''')
+        violations, unjudged = survey_id_construction(root)
+        assert [v.split(" — ")[0] for v in violations] == [
+            "packages/p/src/m/mod.py:5", "packages/p/src/m/mod.py:6",
+        ]
+        assert unjudged == []
+
+    def test_a_loop_over_anything_else_stays_computed(self, tmp_path: Path) -> None:
+        root = _write(tmp_path, '''
+            def f(sym, nodes, by):
+                for key, value in by.items():
+                    Edge.create(src=sym.id, dst=key, line=1)
+                for a, (b, c) in nodes:
+                    Edge.create(src=sym.id, dst=a, line=1)
+                for pair in by.items():
+                    Edge.create(src=sym.id, dst=pair, line=1)
+                dst, _ref = sym.pair
+                Edge.create(src=sym.id, dst=dst, line=1)
+
+            def g(sym):
+                return f(sym, [], {})
+        ''')
+        assert _reasons(survey_id_construction(root)[1]) == ["computed"] * 4
+
+
+class TestAnEndpointReadFromAnAttribute:
+    @pytest.mark.parametrize("write", [
+        "self.current = f\"{path}:file\"",
+        "return Emission(current=f\"{path}:file\")",
+    ])
+    def test_its_writes_are_judged(self, tmp_path: Path, write: str) -> None:
+        root = _write(tmp_path, f'''
+            class A:
+                def enter(self, path):
+                    {write}
+
+                def edge(self, sym):
+                    return Edge.create(src=self.current, dst=sym.id, line=1)
+        ''')
+        violations, _ = survey_id_construction(root)
+        assert [v.split(" — ")[0] for v in violations] == ["packages/p/src/m/mod.py:4"]
+
+    def test_a_method_call_of_another_object_is_no_call_site(
+        self, tmp_path: Path,
+    ) -> None:
+        """``seen.add(path)`` does not call the module's function ``add``."""
+        root = _write(tmp_path, '''
+            def outer(sym, seen, path):
+                def add(dst):
+                    return Edge.create(src=sym.id, dst=dst, line=1)
+                seen.add(path)
+                return add(make_file_id("c", path))
+        ''')
+        assert survey_id_construction(root) == ([], [])
+
+
+class TestTheDeclaredUnjudgedEndpoints:
+    """An endpoint the walk cannot follow fails the check until a reader
+    declares what it holds; a declaration nothing matches is stale."""
+
+    BODY = '''
+        def f(sym, registry, name):
+            return Edge.create(src=sym.id, dst=registry.lookup(name), line=1)
+
+        def g(sym):
+            return f(sym, None, "x")
+    '''
+    KEY = ("packages/p/src/m/mod.py", "f", "dst", "computed")
+
+    def test_an_undeclared_one_fails(self, tmp_path: Path) -> None:
+        root = _write(tmp_path, self.BODY)
+        unjudged: list[UnjudgedEndpoint] = []
+        find_id_construction_drift(root, unjudged=unjudged)
+        problems = undeclared_unjudged_endpoints(unjudged, root, {})
+        assert len(problems) == 1
+        assert "undeclared_unjudged_endpoint" in problems[0]
+
+    def test_a_declared_one_passes(self, tmp_path: Path) -> None:
+        root = _write(tmp_path, self.BODY)
+        unjudged: list[UnjudgedEndpoint] = []
+        find_id_construction_drift(root, unjudged=unjudged)
+        assert [u.key for u in unjudged] == [self.KEY]
+        assert undeclared_unjudged_endpoints(unjudged, root, {self.KEY: "ids"}) == []
+
+    def test_a_stale_declaration_is_reported(self, tmp_path: Path) -> None:
+        root = _write(tmp_path, '''
+            def f(sym):
+                return Edge.create(src=sym.id, dst=make_file_id("c", "x"), line=1)
+        ''')
+        problems = undeclared_unjudged_endpoints([], root, {self.KEY: "ids"})
+        assert len(problems) == 1
+        assert "stale_unjudged_declaration" in problems[0]
+
+    def test_a_declaration_of_another_tree_is_not_stale(self, tmp_path: Path) -> None:
+        root = _write(tmp_path, "X = 1\n")
+        absent = ("packages/q/src/n.py", "f", "dst", "computed")
+        assert undeclared_unjudged_endpoints([], root, {absent: "ids"}) == []
+
+    def test_the_default_table_is_this_trees(self, tmp_path: Path) -> None:
+        """Without a table argument the module's table is read; none of its
+        files is in a scratch tree, so none is stale there."""
+        root = _write(tmp_path, "X = 1\n")
+        assert undeclared_unjudged_endpoints([], root) == []
+
+
 class TestTheLiveTree:
     def test_live_tree_passes(self) -> None:
         repo_root = Path(__file__).resolve().parents[3]
@@ -502,3 +1281,21 @@ class TestTheLiveTree:
             f"{len(drift)} id-construction violation(s):\n  "
             + "\n  ".join(drift)
         )
+
+    def test_every_unjudged_endpoint_is_judged_by_hand(self) -> None:
+        """What the walk cannot follow is declared, site by site, with what a
+        reader found it holds; nothing undeclared, nothing stale (WI-jozih)."""
+        repo_root = Path(__file__).resolve().parents[3]
+        unjudged: list[UnjudgedEndpoint] = []
+        find_id_construction_drift(repo_root, unjudged=unjudged)
+        assert unjudged, "the tree has endpoints the walk cannot follow"
+        assert {u.reason for u in unjudged} <= set(UNJUDGED_REASONS)
+        assert undeclared_unjudged_endpoints(unjudged, repo_root) == []
+
+    def test_every_declaration_names_a_file_of_the_tree(self) -> None:
+        """A stale entry is reported only when its file is in the tree, so a
+        renamed file must not hide one."""
+        repo_root = Path(__file__).resolve().parents[3]
+        for rel, _function, _side, reason in KNOWN_UNJUDGED_ENDPOINTS:
+            assert (repo_root / rel).is_file(), rel
+            assert reason in UNJUDGED_REASONS

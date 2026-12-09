@@ -1,0 +1,36 @@
+- op: create  # 9f48
+  at: '2026-12-01T04:46:54Z'  # 9f48
+  by: agent  # 9f48
+  actor: jgstern_agent  # 9f48
+  clock: 1  # 9f48
+  nonce: 9f48  # 9f48
+  data:  # 9f48
+    kind: work_item  # 9f48
+    title: "call-resolution fixture: extend from 17 languages to every call-emitting analyzer, a decoy for every callee, both file orders"  # 9f48
+    status: todo_hard  # 9f48
+    priority: 3  # 9f48
+    parent:  # 9f48
+    tags:  # 9f48
+    - shared_call_resolution  # 9f48
+    - call_matrix  # 9f48
+    - call_graph_plan1  # 9f48
+    isbefore: []  # 9f48
+    duplicate_of: []  # 9f48
+    not_duplicate_of: []  # 9f48
+    pr_ref:  # 9f48
+    description: "Plan step 2, a gate that moves no edge. The call-resolution fixture covers 17 languages. Extend it to every analyzer that emits `calls` edges (72 modules carry a `calls` literal): for every callee a decoy of the same name in another file, in both file layouts (callee read first, decoy read first), each case run through the whole pipeline with reach asserted first (the call edge exists).\n\nWhy: it is the acceptance test for the registry change where no real repository exists (Apex, Circom, Fennel, Gleam, Hack, Haxe, Janet, Luau, Odin, Pony, Solidity, Verilog, V, Matlab, Racket, Scheme, PureScript, Julia, F# have none locally), and it is what catches a wrong bind that an analyzer-only negative cannot (INV-jamul: test_java.py's negatives run the analyzer alone).\n\nAcceptance: every call-emitting analyzer has a row; a row that binds the decoy, or whose bind depends on file order, is red or carries a named item.\n\nPlan: ~/hypergumbo_lab_notebook/call_graph_completeness_plan_11302026.md (owner ruled D1-D4 on 2026-12-01; this is PR A, \"stop the guessing\")."  # 9f48
+    fields: {}  # 9f48
+- op: discuss  # 0877
+  at: '2026-12-01T05:36:12Z'  # 0877
+  by: agent  # 0877
+  actor: jgstern_agent  # 0877
+  clock: 2  # 0877
+  nonce: '0877'  # 0877
+  message: "Progress 2026-12-01, on branch jgstern-agent/feat/call-graph-plan1-a (not merged yet): the name fixture exists in three packages (packages/hypergumbo-lang-{mainstream,common,extended1}/tests/_name_matrix_fixture_<pkg>.py with test_name_resolution_matrix_<pkg>.py; tests/test_name_matrix_runner_copies.py holds the three runner copies equal). 49 of the 56 call-emitting analyzers outside the 17-language class fixture have a pinned row, in both file orders and with a third holder. Not covered, each with its reason in the fixture: jupyter; agda, lean, tlaplus, jsonnet, cobol, wolfram. Every guess cell names an open item (the core registry item, or the per-package probe lists). Seven analyzer defects the fixture surfaced are filed apart (D, purescript, hack, haxe, gdscript, ada, odin / v). This item stays open until the PR merges."  # 0877
+- op: discuss  # 5834
+  at: '2026-12-01T10:44:35Z'  # 5834
+  by: agent  # 5834
+  actor: jgstern_agent  # 5834
+  clock: 3  # 5834
+  nonce: '5834'  # 5834
+  message: "Merged in PR #2493 (2026-12-01; commits 99007c81d, c9e91179f, 8aa6d9cc3, b377df527): name fixtures in lang-mainstream, lang-common and lang-extended1 with their pinned tables, the runner copies held equal by tests/test_name_matrix_runner_copies.py. 49 of the 56 call-emitting analyzers outside the 17-language class fixture have a row; at merge every cell is right, unresolved, n/a or no_edge (0 guess cells in all three packages). The close condition says EVERY call-emitting analyzer: 7 have no row, each with its reason in NOT_COVERED (jupyter; agda, lean, tlaplus emit references edges, not calls; jsonnet starts every call edge at the file node; cobol and wolfram cannot name a symbol with an underscore, which the runner needs). So this item stays open on those seven; covering them needs a runner that reads references edges / file-node callers and a program spelled without underscores."  # 5834

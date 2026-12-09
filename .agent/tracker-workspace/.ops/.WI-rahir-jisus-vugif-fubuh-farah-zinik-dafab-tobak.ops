@@ -1,0 +1,64 @@
+- op: create  # 1af7
+  at: '2026-12-03T10:11:16Z'  # 1af7
+  by: agent  # 1af7
+  actor: jgstern_agent  # 1af7
+  clock: 1  # 1af7
+  nonce: 1af7  # 1af7
+  data:  # 1af7
+    kind: work_item  # 1af7
+    title: "The producer merge reads a producer that states less as a call site that disagrees (blocks call_construct and receiver per call site)"  # 1af7
+    status: todo_hard  # 1af7
+    priority: 3  # 1af7
+    parent:  # 1af7
+    tags: []  # 1af7
+    isbefore: []  # 1af7
+    duplicate_of: []  # 1af7
+    not_duplicate_of: []  # 1af7
+    pr_ref:  # 1af7
+    description: "WHAT\nThe producer merge (analyze/merge_producers.py, _fold_edges and _absorb_partial_external_keys) folds the edges two producers hold on one (src, dst, type) with ir._absorb_call_site, the same routine deduplicate_edges uses for call SITES. A per-call-site key one producer states and the other does not is therefore read as two sites that disagree: the singular key is dropped and <key>_values gets [None, value], though both producers describe the SAME call line and one of them simply states less.\n\nMEASURED (2026-12-03, ripgrep with --backend rust-analyzer, a probe build of dev that declared call_construct and receiver per call site): 1,630 RESOLVED call edges lost call_construct and 1,176 lost receiver, every one of them \"a site omits it\" and none with two real values. The same tree with one backend: 8 and 6. That is why PR #2533 (receiver facts per call site, audit 0031 defect 1) left call_construct and receiver single-valued.\n\nCONSEQUENCES\n1. call_construct and receiver cannot be declared per call site until this is fixed, so on a folded stub they are still the first site's. Measured on the probe maps, unresolved edges where a site omits call_construct (a bare call folded with a call on a receiver): jedis 22, okhttp 18, ripgrep 11. Seen on a fixture: Java s.get(), c.get(\"k\") and a bare get() in one method fold into one stub that keeps call_construct=method. Its readers after the fold include the io-boundary gate (io_boundary.gate_named_entry: call_construct == \"method\" never matches a no-module row).\n2. The keys ALREADY per call site (io_mode, io_target_kind, call_arg_shape, env_var, receiver_produced_by, candidates and the rest of axis_meta_keys.per_call_site_keys) go through the same path in a two-producer run. NOT MEASURED: whether a real two-producer map (scip-python with the Python analyzer; rust-analyzer with tree-sitter) holds such an edge for one of them.\n3. The merge also folds, before the linkers run, every edge of the group, so different call lines of one producer are folded there too. A linker then reads a folded stub. PR #2533 makes the three linkers that read a missing receiver key as a bare call leave such a stub unbound (ir.receiver_varies_by_site). On ripgrep with two backends no stub was affected (173 stubs carry a list in both the one-backend and the two-backend map, and no resolved edge differs).\n\nWHAT A FIX HAS TO SAY\nTwo producers on one call line are one site described twice, not two sites: a key one of them states is that site's value. Two different lines stay two sites. The merge knows the lines (_edge_call_lines), so it can tell the two apart. Then declare call_construct and receiver per call site and re-run the comparison in ~/hg_wt_scratch/rfacts (compare.py; maps *.before.json / *.probe.json / *.after.json).\n\nNOT CHECKED\nLanguages other than Rust for the two-backend measurement. Whether any reader outside the repository keys on call_construct of an unresolved edge."  # 1af7
+    fields: {}  # 1af7
+- op: discuss  # f097
+  at: '2026-12-03T11:11:56Z'  # f097
+  by: agent  # f097
+  actor: jgstern_agent  # f097
+  clock: 2  # f097
+  nonce: f097  # f097
+  message: "QUEUED (owner 2026-12-03, in session: 'please add ... to the queue'). Place, chosen by the agent and reported to the owner: step 6 of 9, with WI-vijak, before the type-checker backends (a merge defect affects every backend's measurement). The queue as a whole: LIVE.md section 4 of the lab notebook."  # f097
+- op: discuss  # e806
+  at: '2026-12-03T11:40:11Z'  # e806
+  by: agent  # e806
+  actor: jgstern_agent  # e806
+  clock: 3  # e806
+  nonce: e806  # e806
+  message: "QUEUE REORDERED (owner 2026-12-03, in session: 'yes to extent still relevant' to moving the type-checker backends ahead of the batch). step 4 of 9 (was 6), with WI-vijak: before the type-checker backends, which now come before the batch. The queue as a whole: LIVE.md section 4 of the lab notebook."  # e806
+- op: update  # f9be
+  at: '2026-12-04T13:15:12Z'  # f9be
+  by: agent  # f9be
+  actor: jgstern_agent  # f9be
+  clock: 4  # f9be
+  nonce: f9be  # f9be
+  set:  # f9be
+    title: "call_construct and receiver are not yet declared per call site, and the producer merge still reads one call as two sites when two producers give it different lines (a call written over several lines: 110 edges on ripgrep)"  # f9be
+- op: discuss  # 7827
+  at: '2026-12-04T13:15:12Z'  # 7827
+  by: agent  # 7827
+  actor: jgstern_agent  # 7827
+  clock: 5  # 7827
+  nonce: '7827'  # 7827
+  message: "Re-scoped 2026-12-04. Title was: The producer merge reads a producer that states less as a call site that disagrees (blocks call_construct and receiver per call site).\n\nFIXED (PR #2557, commit 3f3e3513e): two producers' edges on one call line are folded as ONE site (ir._absorb_same_site, merge_producers._absorb_members; ADR-0057 section 11 says so now). A per-call-site key only one producer states is the site's value; agreement is one value; two different values are both kept; two lines stay two sites; two calls one producer holds on a line are paired with nothing. The fold of a partial external key takes the same path.\n\nEVIDENCE (ripgrep, --backend rust-analyzer, the merge before and after on one tree; ~/hg_wt_scratch/rahir/: run.sh, run_probe.sh, compare.py, compare_ripgrep_ra.txt, compare_probe_ra.txt):\n- The item's own measurement, re-run (call_construct and receiver declared per call site as an uncommitted probe): edges holding a list with null go from 1,641 to 121 for call_construct and from 1,176 to 107 for receiver; 1,520 and 1,069 edges get their single value back. One backend alone: 19 and 6.\n- With the keys as declared today: the same 7,079 nodes and 30,540 edges; 1,488 one-line call_lines are no longer written; no other field of any node or edge changes.\n- The item's point 2 (keys already per call site in a two-producer run), which was not measured: on ripgrep no such key held a [null, value] list before the fix either. resolved_by_values is on all 1,894 edges both producers hold, before and after, because each producer states a mark of its own (for example \"own_type\" and \"semantic_backend\"): two values, both kept.\n- Unit tests for each rule; seven mutations of the rule, each caught.\n\nWHAT REMAINS (the new title):\n1. TWO LINES FOR ONE CALL. On ripgrep 110 of the edges both producers hold still carry [null, \"method\"] (98 of them with two adjacent call_lines, e.g. [168, 169]): a call written over several lines gets the line where the expression starts from one producer and the line of the method name from the other. The merge does not pair them (it does not guess) and they stay two sites; call_lines then counts one call twice. A fix needs the call's extent from the producers, not a nearness rule.\n2. call_construct AND receiver ARE NOT YET DECLARED PER CALL SITE. The merge no longer blocks it. Every reader of the two keys has to read all the sites' values first: call_construct has 12 readers that test `== \"method\"` or pass the single value to a gate (verify_claims 6, taint 3, io_boundary 1, single_holder_name 1, inherited_calls 2, js_ts 1); io_boundary._call_site_values is the existing pattern (call_site_modes). Next change in the queue.\n\nNOT ASSERTED: any language or backend pair other than Rust with rust-analyzer (scip-python with the Python analyzer was not run); whether a reader outside the repository keys on call_construct of an unresolved edge.\n\nCLOSE WHEN (written at the re-scope): call_construct and receiver are declared per call site and the comparison above shows, on a two-backend map, no list holding null on an edge whose producers agree on its lines; the readers of the two keys are shown, each by a test, to read every site; and for a call the two producers put on different lines the item either pairs it on the producers' own extent facts or states it as a limit with its count."  # 7827
+- op: update  # 5db2
+  at: '2026-12-04T15:43:07Z'  # 5db2
+  by: agent  # 5db2
+  actor: jgstern_agent  # 5db2
+  clock: 6  # 5db2
+  nonce: 5db2  # 5db2
+  set:  # 5db2
+    status: done  # 5db2
+    title: "call_construct and receiver were single-valued on an edge that stands for several call sites, and the producer merge read two producers on one line as two sites"  # 5db2
+- op: discuss  # bfef
+  at: '2026-12-04T15:43:07Z'  # bfef
+  by: agent  # bfef
+  actor: jgstern_agent  # bfef
+  clock: 7  # bfef
+  nonce: bfef  # bfef
+  message: "CLOSED on the close condition written at the re-scope of 2026-12-04 (PR #2558, commit c5995fffd; part 1 was PR #2557).\nTitle at closing was: call_construct and receiver are not yet declared per call site, and the producer merge still reads one call as two sites when two producers give it different lines (a call written over several lines: 110 edges on ripgrep). First title: The producer merge reads a producer that states less as a call site that disagrees (blocks call_construct and receiver per call site).\n\nTHE THREE PARTS OF THE CLOSE CONDITION\n1. DECLARED PER CALL SITE, AND NO LIST HOLDING NULL WHERE THE PRODUCERS AGREE ON THE LINES. Both keys carry per_call_site=True (SCHEMA_VERSION 0.26.1). On ripgrep with --backend rust-analyzer (re-run on dev f470f6e07 after the merge, ~/hg_wt_scratch/rahir2/ripgrep_ra.dev.json; the same on the branch): of the 1,894 edges both producers hold, 1,488 stand for one call line, and 0 of those carry call_construct_values or receiver_values. The 110 (call_construct) and 107 (receiver) lists on edges both hold are all on edges that stand for two or more lines.\n2. EVERY READER READS EVERY SITE, EACH SHOWN BY A TEST (packages/hypergumbo-core/tests/test_call_construct_per_call_site.py, 28 tests): the io-boundary lookup, the taint matches (one helper now), the claim checker's four untyped-receiver readers and both halves of its starvation check, the magnet detector; the binding linkers through ir.receiver_varies_by_site, which now asks about both keys. Eleven mutations, each putting one reader back to the single key, each caught.\n3. A CALL THE TWO PRODUCERS PUT ON DIFFERENT LINES: stated as a limit with its count (98 edges on ripgrep with two adjacent lines, 12 more with three or more), in ADR-0057 section 11, the changelog and the residual item below. The merge does not pair them.\n\nTHE ITEM'S OWN MEASUREMENT, RE-RUN (dev against the change; ~/hg_wt_scratch/rahir2/compare_output.txt): the same nodes and edges on ripgrep (one backend and two), okhttp and jedis. The two keys move to lists on 121 and 107 edges (ripgrep, two backends), 19 and 6 (one backend), 22 (okhttp), 22 (jedis); the item's counts of unresolved edges where a site omits call_construct were jedis 22, okhttp 18, ripgrep 11, and are now 22, 22 and 11. No other field of any node or edge changes.\nA CASE THE ITEM DOES NOT NAME: an edge whose sites are a construction and a method call (javascript URL) no longer matches a row that neither site reaches; read as \"no construct stated\" it did.\n\nA CORRECT CHANGE WITH NO MEASURED EFFECT DOWNSTREAM: on these four trees no io-boundary tag, taint match or linker binding moved. The first site's value happened to give the same answer there.\n\nNOT ASSERTED: Python with scip-python (not run); any tree other than the four; a reader outside the repository that keys on call_construct of an unresolved edge; js_ts's own reader of call_construct, which runs inside the analyzer on its edges before any fold and was left as it is.\nRESIDUAL: WI-gimut-pasob-zagit-savis-jorut-pobin-kimaf-farah (two producers give one call different lines)."  # bfef

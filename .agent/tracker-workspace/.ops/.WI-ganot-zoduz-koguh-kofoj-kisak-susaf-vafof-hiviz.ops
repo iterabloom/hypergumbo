@@ -1,0 +1,36 @@
+- op: create  # 3276
+  at: '2026-12-09T02:15:42Z'  # 3276
+  by: agent  # 3276
+  actor: jgstern_agent  # 3276
+  clock: 1  # 3276
+  nonce: '3276'  # 3276
+  data:  # 3276
+    kind: work_item  # 3276
+    title: "tests that source scripts/auto-pr fail in a linked worktree, so a pre-PR run there stops late, seen on test_autopr_tracker_id.py"  # 3276
+    status: todo_hard  # 3276
+    priority: 3  # 3276
+    parent:  # 3276
+    tags:  # 3276
+    - cshape_followup  # 3276
+    - test_infra  # 3276
+    isbefore: []  # 3276
+    duplicate_of: []  # 3276
+    not_duplicate_of: []  # 3276
+    pr_ref:  # 3276
+    description: "REPRO: from a linked worktree with the branch checked out and PYTHONPATH pinned to it (here ~/hg_wt/cs_integ, 2026-12-09), `PREPR_FINAL=1 scripts/prepr <dir> ...` stops at the self-selected run with 3 failures in tests/test_autopr_tracker_id.py::TestHelperBehavior (test_calls_tracker_with_expected_message, test_empty_tracker_id_is_noop, test_tolerates_tracker_failure): \"auto-pr: <worktree> is a linked worktree; its state files live in the main checkout's .git\". The same commit passes them from the main checkout.\nMECHANISM: the tests `source scripts/auto-pr` to call one helper, and sourcing runs auto-pr's top-level guard that refuses a linked worktree, so the tests' outcome depends on where the checkout is, not on the code.\nEXTENT: these 3 tests seen. Other tests that source auto-pr or another script with a location guard not swept. Every pre-PR run made in a linked worktree (the multi-package playbook's integration on the integrated tip) stops late on them, after the self-map and the combined run, and a PREPR_RERUN cannot lean on a run whose combined run failed, so the whole run repeats.\nCLOSE WHEN: the 3 tests pass when run from a linked worktree of the repository, and still assert what they assert today."  # 3276
+    fields: {}  # 3276
+- op: update  # 16e2
+  at: '2026-12-09T02:58:13Z'  # 16e2
+  by: agent  # 16e2
+  actor: jgstern_agent  # 16e2
+  clock: 2  # 16e2
+  nonce: '16e2'  # 16e2
+  set:  # 16e2
+    status: done  # 16e2
+- op: discuss  # 76a9
+  at: '2026-12-09T02:58:13Z'  # 76a9
+  by: agent  # 76a9
+  actor: jgstern_agent  # 76a9
+  clock: 3  # 76a9
+  nonce: 76a9  # 76a9
+  message: "Done in PR #2615 (dev c6972c620). Filed repro re-run on merged dev from a linked worktree (git worktree add --detach ~/hg_wt/ganot_check dev; PYTHONPATH pinned; scripts/smart-test tests/test_autopr_tracker_id.py): 18 passed, where the same file failed 3 from a linked worktree before the fix. The helper that sources auto-pr takes a required working directory and each test passes its tmp_path, so the tests also no longer source the checkout's .env. Sweep before the fix: the 30 test files naming scripts/auto-pr (541 tests) from a linked worktree failed on these 3 only, and a whole-suite pre-PR run in a linked worktree failed on the same 3 only. NOT ASSERTED: tests sourcing other scripts that refuse a linked worktree were not swept by name (the whole-suite run would have shown one failing there). RESIDUAL: none filed."  # 76a9

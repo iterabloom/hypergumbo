@@ -67,9 +67,11 @@ When the Go analyzer creates unresolved edges to gRPC registration functions
    practice this is an analyzer symbol from ``ctx.symbols`` (the generated
    ``RegisterXxxServer`` function), because this linker's own symbols are
    named by the bare service name
-3. Creating replacement ``calls`` edges to that symbol. These stay
-   ``is_resolved=False`` — the linker supplies a destination, not a proof
-   that the callee was resolved by name binding.
+3. Creating replacement ``calls`` edges to that symbol. The destination is
+   a node of the repository, so the edge is resolved (ADR-0037:
+   ``is_resolved`` names in-repo-ness; finalize says so whatever a producer
+   passes). That the linker supplies a destination and not a proof is what
+   its mark says: ``resolved_by="name"``.
 
 Also emitted, beyond the numbered flow above:
 
@@ -97,9 +99,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterator
 
+from .. import resolved_by
 from ..discovery import find_files, find_non_test_files
 from ..analyze.base import make_route_symbol, make_symbol_id
-from ..ir import AnalysisRun, Edge, PASS_VERSION, Span, Symbol, make_pass_id
+from ..ir import AnalysisRun, Edge, NodeId, PASS_VERSION, Span, Symbol, make_pass_id
 from ..overload_arity import pass_minted_stable_id
 from ..paths import to_relative_path
 from ..taxonomy import JS_TS_LANGUAGES, extension_globs, extension_suffixes
@@ -476,22 +479,34 @@ _PATTERN_FOLDS: dict[str, tuple[str, str]] = {
 }
 
 
-def _make_symbol_id(pattern: "GrpcPattern") -> str:
+def _make_symbol_id(pattern: "GrpcPattern") -> NodeId:
     """The node id of the symbol this linker mints for *pattern*.
 
     ADR-0036 Ruling 2 puts ``node.kind`` in the kind slot and the node's own
     language in the language slot, never the framework role or the literal
-    ``grpc`` (history: WI-fotad). The role rides as a name-segment suffix, as
-    in the websocket linker (INV-dulah), so a
+    ``grpc`` (history: WI-fotad). The name slot is the Symbol's name,
+    ``<role>:<service>`` (:func:`_symbol_name`; ADR-0036 Ruling 1), so a
     servicer and a registration of one service at one line, or a node this
     linker mints and the analyzer's own node for the same declaration, keep
-    distinct ids.
+    distinct ids. It held ``<service>-<role>`` while the name was the bare
+    service.
     """
-    role, kind = _PATTERN_FOLDS[pattern.type]
+    _role, kind = _PATTERN_FOLDS[pattern.type]
     return make_symbol_id(
         pattern.language, pattern.file_path, pattern.line, pattern.line,
-        f"{pattern.service_name}-{role}", kind,
+        _symbol_name(pattern), kind,
     )
+
+
+def _symbol_name(pattern: "GrpcPattern") -> str:
+    """``Symbol.name`` of the node minted for *pattern*: ``<role>:<service>``
+    (``grpc_service:UserService``), and so, sanitized, its id's name slot
+    (ADR-0036 Ruling 1). The role keeps the node apart from the analyzer's own
+    node for the same declaration and from another role's node on the line;
+    the bare service name is ``meta["service_name"]``, which this linker's
+    joins read."""
+    role, _kind = _PATTERN_FOLDS[pattern.type]
+    return f"{role}:{pattern.service_name}"
 
 
 # Regex to find "type <Name> struct {" declarations.
@@ -618,7 +633,7 @@ def _link_go_methods_to_rpc_routes(
     # keeps them for the edge's ``derived_from``. The text-scan mapping above
     # read none, and has no entry.
     edge_index = build_inheritance_edge_index(existing_edges or [])
-    symbol_by_id = {s.id: s for s in existing_symbols}
+    symbol_by_id: dict[str, Symbol] = {s.id: s for s in existing_symbols}
     struct_evidence: dict[tuple[str, str], tuple[str, ...]] = {}
     for sym in existing_symbols:
         if sym.kind != "struct" or sym.language != "go":
@@ -712,6 +727,11 @@ def _link_go_methods_to_rpc_routes(
     return edges
 
 
+def _service_of(sym: Symbol) -> str:
+    """The service a node this linker minted stands for (``meta["service_name"]``)."""
+    return str((sym.meta or {})["service_name"])
+
+
 def _normalize_service_name(name: str) -> str:
     """Normalize service name for matching (remove common suffixes)."""
     # Remove common suffixes for matching
@@ -783,7 +803,10 @@ def link_grpc(
             stubs.append(pattern)
 
         symbol_id = _make_symbol_id(pattern)
-        sym_meta: dict[str, object] = {"framework_role": framework_role}
+        sym_meta: dict[str, object] = {
+            "framework_role": framework_role,
+            "service_name": pattern.service_name,
+        }
         # WI-patiz: grpc_service symbols carry proto_package so the
         # route->service lookup can disambiguate cross-package short-name
         # collisions at precision when each RPC's package picks out a
@@ -805,7 +828,7 @@ def link_grpc(
                 path=to_relative_path(pattern.file_path, root),
                 name=pattern.service_name, scope=scope,
             ),
-            name=pattern.service_name,
+            name=_symbol_name(pattern),
             kind=canonical_kind,
             language=pattern.language,
             path=pattern.file_path,
@@ -838,7 +861,7 @@ def link_grpc(
     for sym in symbols:
         if (sym.meta or {}).get("framework_role") == "grpc_service":
             proto_service_by_name.setdefault(
-                _normalize_service_name(sym.name), []
+                _normalize_service_name(_service_of(sym)), []
             ).append(sym)
 
     # Match stubs to servicers
@@ -870,6 +893,7 @@ def link_grpc(
                 },
                 # derived-from consumed-none: stub and servicer are both minted from a file scan
                 derived_from=[],
+                resolved_by=resolved_by.KEY_MATCH,
             ))
 
     # WI-ropoz: fallback — stubs/clients without an in-tree servicer
@@ -877,9 +901,10 @@ def link_grpc(
     # the analyzed tree (e.g., workadventure's TS clients call a Go
     # server in a separate repo; without this fallback the entire
     # client side of the graph is disconnected from the proto contract).
-    # Edge shape: canonical ``calls`` + meta[protocol]=grpc + the
-    # ADR-0028 ``is_resolved=False`` flag because the actual receiver
-    # is unknown.
+    # Edge shape: canonical ``calls`` + meta[protocol]=grpc. The proto
+    # service is a node of the repository, so the edge is resolved
+    # (ADR-0037); that the actual receiver is unknown is not something
+    # ``is_resolved`` can say.
     for stub in stubs:
         if id(stub) in stubs_with_servicer:
             continue
@@ -916,10 +941,11 @@ def link_grpc(
             origin=PASS_ID,
             origin_run_id=run.execution_id,
             evidence_type="ast_call_direct",
-            is_resolved=False,
             meta=edge_meta,
             # derived-from consumed-none: stub and proto service are both minted from a file scan
             derived_from=[],
+            # The service name the stub and the .proto both declare.
+            resolved_by=resolved_by.KEY_MATCH,
         ))
 
     # Create route symbols for proto RPC definitions.
@@ -932,7 +958,7 @@ def link_grpc(
     service_sym_by_name: dict[str, list[Symbol]] = {}
     for sym in symbols:
         if (sym.meta or {}).get("framework_role") == "grpc_service":
-            service_sym_by_name.setdefault(sym.name, []).append(sym)
+            service_sym_by_name.setdefault(_service_of(sym), []).append(sym)
 
     # Bridge servicer/server symbols to their proto service definition.
     # The client-side 'calls' edges (with meta['protocol']='grpc')
@@ -947,12 +973,12 @@ def link_grpc(
     for svc_list in service_sym_by_name.values():
         for svc in svc_list:
             service_by_normalized.setdefault(
-                _normalize_service_name(svc.name), [],
+                _normalize_service_name(_service_of(svc)), [],
             ).append(svc)
 
     for sym in symbols:
         if (sym.meta or {}).get("framework_role") in ("grpc_server", "grpc_servicer"):
-            normalized = _normalize_service_name(sym.name)
+            normalized = _normalize_service_name(_service_of(sym))
             candidates = [
                 c for c in service_by_normalized.get(normalized, [])
                 if c.id != sym.id
@@ -1224,8 +1250,10 @@ def _resolve_unresolved_grpc_edges(
                 origin=PASS_ID,
                 origin_run_id=run.execution_id,
                 evidence_type="grpc_stub_resolution",
-                is_resolved=False,
                 derived_from=[edge.src, edge.id, *consumed_target],
+                # The unresolved edge's callee name among the linker's
+                # symbols; the package hint only prefers one of them.
+                resolved_by=resolved_by.NAME,
             ))
 
     return resolved_edges

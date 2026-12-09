@@ -1,0 +1,23 @@
+- op: create  # fbae
+  at: '2026-12-08T07:33:54Z'  # fbae
+  by: agent  # fbae
+  actor: jgstern_agent  # fbae
+  clock: 1  # fbae
+  nonce: fbae  # fbae
+  data:  # fbae
+    kind: work_item  # fbae
+    title: "rust: a call through a `use` written inside a function or block reaches no in-tree item"  # fbae
+    status: todo_hard  # fbae
+    priority: 3  # fbae
+    parent:  # fbae
+    tags:  # fbae
+    - docstring_audit  # fbae
+    - rust  # fbae
+    - call_graph  # fbae
+    - analysis_quality  # fbae
+    isbefore: []  # fbae
+    duplicate_of: []  # fbae
+    not_duplicate_of: []  # fbae
+    pr_ref:  # fbae
+    description: "Found by the 2026-12-08 docstring staleness audit (dev 8632743a1): a reviewer flagged it and a default-REJECT verifier re-reproduced it on a fixture of its own (reports under ~/hypergumbo_lab_notebook/staleness_audit_12082026/review, blind and verify). Corpus impact not measured. REPRO: src/db.rs declares helper, helper2, helper3; in lib.rs top calls helper through a `use crate::db::helper;` in a nested block, top2 calls helper2 through a `use` in its function body, top3 calls helper3 through a module-scope `use`. hypergumbo run: top -> rust:crate::db:0-0:helper:external_symbol and top2 -> ...helper2:external_symbol (unresolved, 0.5); top3 -> src/db.rs helper3 (inherited-calls, 0.85). MECHANISM: since 42d526d96 _rust_import_scope reads only `use_declaration` nodes not in a block (rust.py ~3600, `not _rust_in_block(node)`); a block `use` is read only by _rust_scoped_use_aliases (~3534) for the analyzer's own alias expansion, so the stub reaches the shared pass with a table that does not bind the name. Before 42d526d96 a block `use` was in the per-file table and such calls resolved: a regression. EXTENT: calls through a block `use` of an item. Not checked: a block `use` of a module then `db::f()`; a wildcard in a block; a corpus. CLOSE WHEN: the REPRO's top and top2 bind to db.rs helper and helper2, with the block's scope kept (a call outside the block through the same name stays unresolved). r06, v03."  # fbae
+    fields: {}  # fbae

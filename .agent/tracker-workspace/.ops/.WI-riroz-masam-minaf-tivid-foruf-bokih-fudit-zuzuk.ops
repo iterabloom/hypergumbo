@@ -26,3 +26,19 @@
   clock: 2  # 3ea0
   nonce: 3ea0  # 3ea0
   message: "P3 REVIEW 2026-11-01 (dev 100b6fbb6e; owner-requested re-check of open P3 items last modified before 2026-10-20; fixtures under ~/hypergumbo_lab_notebook/p3_review_11012026/langs1/). VERDICT: CURRENT. Reviewed 2026-11-01 at dev 100b6fbb6e: _MRO_WALKERS in linkers/inherited_calls.py has no dart entry (its comment says so). Survey of a fixture `class Kid extends Base { run(){ helper(); } }` leaves the call as dart:external:0-0:helper:external_symbol, with no resolution to Base.helper. MECHANISM: no per-language MRO walker registered for dart although it now emits inheritance edges."  # 3ea0
+- op: update  # d10b
+  at: '2026-12-02T01:46:45Z'  # d10b
+  by: agent  # d10b
+  actor: jgstern_agent  # d10b
+  clock: 3  # d10b
+  nonce: d10b  # d10b
+  set:  # d10b
+    status: done  # d10b
+    pr_ref: '2500'  # d10b
+- op: discuss  # 06cd
+  at: '2026-12-02T01:46:45Z'  # 06cd
+  by: agent  # 06cd
+  actor: jgstern_agent  # 06cd
+  clock: 4  # 06cd
+  nonce: 06cd  # 06cd
+  message: "FIXED in PR #2500: inherited_calls.py `_walk_mixins_then_superclass` (mixins right to left, then the superclass chain, never implements). Repro re-run 2026-12-02 on dev 4b0af5b22 (PR #2500 merged) through the CLI: `hypergumbo run <fixture> --out m.json`, fixtures under the session scratchpad closure/ (copied to ~/hypergumbo_lab_notebook/call_graph_plan1_12012026/prb/closure/). Observed on `class Widget extends Base with M`: bare `inherited()` in Widget.go -> Base.inherited, `fromMixin()` -> M.fromMixin, both resolved. The mixin order (last mixin wins) is pinned by tests in test_dart_inheritance.py / the inherited-calls linker tests."  # 06cd

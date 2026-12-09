@@ -8,12 +8,11 @@ Symbol whose id is ``make_file_id(lang, path)`` (ADR-0036 Ruling 3's
 audit-findings 0005) has another id shape and is not one.
 
 WHY IT NEEDS A PASS. ``make_file_id`` takes a language, and every producer
-that names a file picks that language itself: the JavaScript analyzer reads
-the ``<script>`` block of a Svelte or Vue component and mints
-``typescript:src/App.vue`` for it; the Vue analyzer anchors the same file's
-template edges on ``vue:src/App.vue``, which the orchestrator then
-synthesizes; the PHP analyzer mints ``php:x.blade.php`` and the Blade
-analyzer anchors on ``blade:x.blade.php``. Id-equality dedup sees two
+that names a file picks that language itself. The JavaScript analyzer
+minted ``typescript:src/App.vue`` for a Vue component's ``<script>`` block
+beside the Vue analyzer's ``vue:src/App.vue``, and the PHP analyzer
+``php:x.blade.php`` beside the Blade analyzer's ``blade:x.blade.php``; both
+now mint the file's own slot (see the last paragraph). Id-equality dedup sees two
 different ids, so both nodes persist and the file's edges are split between
 them: a consumer walking from either node sees part of the file. No producer
 is wrong about the file existing, so the reconciliation is here, in one
@@ -40,6 +39,13 @@ The two are treated differently:
 relative import against the importing file's directory and, when the file is
 in the tree, returns its file id, so the edge ends on the file's node and not
 on an ``external_symbol`` stand-in for a file that sits in the repository.
+
+:func:`name_file_pseudo_symbols_by_path` runs right after the unification
+and names every file pseudo-symbol by its repo-relative path, as the
+orchestrator's anchors and most analyzers already do. Some analyzers and
+linkers named it by basename or stem, so two files sharing a basename shared
+a name. The name is not a stable-id input of a file node, so no identity
+moves.
 
 TWO RECORDS, ONE ID. Two producers can also mint the SAME id for a path and
 still leave two records: an analyzer builds its file id from the absolute
@@ -72,23 +78,27 @@ dropped here, and two edges that become identical are folded by the caller's
 ``deduplicate_edges``, which keeps every call site.
 
 WHAT A FOLD MUST NOT LOSE. ``deduplicate_edges`` keeps the first of two
-identical edges and the call sites of the second, nothing else. The rewiring
-here makes a component's two views of one import identical: the template
-analyzer's edge (``App.vue`` uses ``<Kid>``, with the tag's directives in its
-meta) and the js-module linker's (the script's ``import Kid``, whose
-``derived_from`` names the placeholder edge it resolved, which is how that
-placeholder comes to be demoted, ADR-0057 section 14.1). So before the fold
-the edge that will survive takes the other's ``origin``, and its
-``derived_from`` when it states none of its own. One edge then says both
-passes found the relation, and the placeholder is still demoted. It never
-adds a second pass's ``derived_from`` to an edge that has one: which pass
-consumed which placeholder stays readable.
+identical edges and the call sites of the second, nothing else. A component's
+two views of one import are identical: the template analyzer's edge
+(``App.vue`` uses ``<Kid>``, with the tag's directives in its meta) and the
+js-module linker's (the script's ``import Kid``, whose ``derived_from`` names
+the placeholder edge it resolved, which is how that placeholder comes to be
+demoted, ADR-0057 section 14.1), whether the rewiring here made them so or
+both producers named the file by one id. So before the fold, for every
+relation that starts or ends at a file pseudo-symbol, the edge that will
+survive takes the other's ``origin``, and its ``derived_from`` when it states
+none of its own. One edge then says both passes found the relation, and the
+placeholder is still demoted. It never adds a second pass's ``derived_from``
+to an edge that has one: which pass consumed which placeholder stays
+readable.
 
 WHAT IT DOES NOT DO. It never CREATES a file Symbol and never changes the
-language slot of a path's only one: a component whose single file node the
-JavaScript analyzer minted stays ``typescript:`` / ``javascript:``. Changing
-that slot changes the node's ``stable_id`` (``make_file_stable_id`` hashes
-the language), which is a stable-id scheme change and not a merge.
+language slot of a path's only one: that slot changes the node's
+``stable_id`` (``make_file_stable_id`` hashes the language). The producers
+pick it: the JavaScript analyzer mints a Vue or Svelte component's node in
+the component's own slot (WI-vavag), so a component no template edge names
+has its ``vue:`` / ``svelte:`` node too, and the PHP analyzer a Blade
+template's in ``blade:`` (WI-luroj).
 """
 from __future__ import annotations
 
@@ -97,7 +107,7 @@ import posixpath
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence
 
-from ..ir import Edge, Span, Symbol, UsageContext
+from ..ir import Edge, NodeId, Span, Symbol, UsageContext
 from ..discovery import is_excluded
 from ..paths import normalize_path
 from ..taxonomy import get_language
@@ -149,7 +159,7 @@ def _absorb(survivor: Symbol, member: Symbol) -> None:
 
 def rewire_endpoints(
     edges: List[Edge],
-    remap: Dict[str, str],
+    remap: Dict[str, NodeId],
     usage_contexts: Optional[List[UsageContext]] = None,
 ) -> List[Edge]:
     """Rewrite every reference to a remapped Symbol id; return the edges changed.
@@ -177,18 +187,17 @@ def rewire_endpoints(
     return changed_edges
 
 
-def _carry_provenance_across_folds(edges: List[Edge], rewired: List[Edge]) -> None:
+def _carry_provenance_across_folds(edges: List[Edge], file_ids: set[str]) -> None:
     """Give each soon-to-survive edge what the fold would drop (module docstring).
 
-    Only relations a rewired edge takes part in are looked at: every other
-    fold is ``deduplicate_edges``' as before.
+    Only relations that start or end at a file pseudo-symbol (``file_ids``)
+    are looked at: every other fold is ``deduplicate_edges``' as before.
     """
-    touched = {(e.src, e.dst, e.edge_type) for e in rewired}
     first: Dict[tuple[str, str, str], Edge] = {}
     for edge in edges:
-        key = (edge.src, edge.dst, edge.edge_type)
-        if key not in touched:
+        if edge.src not in file_ids and edge.dst not in file_ids:
             continue
+        key = (edge.src, edge.dst, edge.edge_type)
         survivor = first.setdefault(key, edge)
         if survivor is edge:
             continue
@@ -203,21 +212,22 @@ def unify_file_pseudo_symbols(
     symbols: List[Symbol],
     edges: List[Edge],
     usage_contexts: Optional[List[UsageContext]] = None,
-) -> Dict[str, str]:
+) -> Dict[str, NodeId]:
     """Leave each path exactly one file pseudo-symbol; return ``dropped id -> survivor id``.
 
     Mutates ``symbols`` (the dropped members removed, in place), the survivor
     (see the module docstring) and ``edges`` / ``usage_contexts`` (rewired).
     Paths must already be repo-relative, so it runs after the linkers' path
-    normalisation. A graph with one file pseudo-symbol per path is returned
-    untouched, with an empty map.
+    normalisation. A graph with one file pseudo-symbol per path keeps its
+    symbols and endpoints and gets an empty map; its relations at a file
+    node still have their provenance carried across the fold to come.
     """
     by_path: Dict[str, List[Symbol]] = {}
     for symbol in symbols:
         if is_file_pseudo_symbol(symbol) and symbol.path:
             by_path.setdefault(symbol.path, []).append(symbol)
 
-    remap: Dict[str, str] = {}
+    remap: Dict[str, NodeId] = {}
     dropped: set[int] = set()
     for path, members in by_path.items():
         if len(members) < 2:
@@ -232,22 +242,44 @@ def unify_file_pseudo_symbols(
             # second is dropped all the same, and there is nothing to rewire.
             if member.id != survivor.id:
                 remap[member.id] = survivor.id
-    if not dropped:
-        return remap
-
-    symbols[:] = [s for s in symbols if id(s) not in dropped]
-    if remap:
-        _carry_provenance_across_folds(
-            edges, rewire_endpoints(edges, remap, usage_contexts),
-        )
+    if dropped:
+        symbols[:] = [s for s in symbols if id(s) not in dropped]
+        if remap:
+            rewire_endpoints(edges, remap, usage_contexts)
+    _carry_provenance_across_folds(
+        edges, {s.id for s in symbols if is_file_pseudo_symbol(s)},
+    )
     return remap
+
+
+def name_file_pseudo_symbols_by_path(symbols: Sequence[Symbol]) -> int:
+    """Name every file pseudo-symbol by its path; return how many were renamed.
+
+    The file pseudo-symbol's ``name`` is its repo-relative path, the name the
+    orchestrator's anchors and the Python, JavaScript, PHP and Bash analyzers
+    give it (ADR-0036 Ruling 3 fixes the id's name slot to ``file``, so the
+    name is the one place a reader finds which file the node is). The html,
+    yaml and ansible analyzers and the websocket linker named it by the
+    basename, and the js-module and vue-component linkers by the stem
+    (``logo`` for ``app/logo.png``), so two files sharing a basename shared a
+    name. The rule is applied here, after the linkers, for every producer at
+    once, as the one-node-per-path rule is. The name is not a stable-id input
+    of a file node (``make_file_stable_id`` hashes language and path), so no
+    identity moves. Paths must already be repo-relative.
+    """
+    renamed = 0
+    for symbol in symbols:
+        if is_file_pseudo_symbol(symbol) and symbol.path and symbol.name != symbol.path:
+            symbol.name = symbol.path
+            renamed += 1
+    return renamed
 
 
 def repoint_file_references(
     symbols: Sequence[Symbol],
     edges: List[Edge],
     repo_root: Optional[Path] = None,
-) -> Dict[str, str]:
+) -> Dict[str, NodeId]:
     """Land a reference to a file on the file Symbol its path already has.
 
     For every edge ``dst`` of ``make_file_id`` shape that no Symbol carries
@@ -278,7 +310,7 @@ def repoint_file_references(
         return {}
 
     anchored = {edge.src for edge in edges}
-    remap: Dict[str, str] = {}
+    remap: Dict[str, NodeId] = {}
     for edge in edges:
         dst = edge.dst
         if dst in remap or not dst.endswith(_FILE_ID_SUFFIX):

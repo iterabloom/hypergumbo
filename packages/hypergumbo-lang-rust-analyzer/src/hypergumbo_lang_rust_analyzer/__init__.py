@@ -34,6 +34,7 @@ from hypergumbo_lang_rust_analyzer.invoke import (
     RustAnalyzerInvocationFailed,
     RustAnalyzerNoOutput,
     RustAnalyzerNotInstalled,
+    RustAnalyzerRefused,
     run_rust_analyzer_scip,
 )
 from hypergumbo_lang_rust_analyzer.translate import (
@@ -41,7 +42,7 @@ from hypergumbo_lang_rust_analyzer.translate import (
     translate_scip_to_hg,
 )
 
-__version__ = "10.0.0"
+__version__ = "11.0.0"
 
 # Module paths for analyzer discovery via entry-points (ADR-0012 Step 1).
 # Importing the listed module triggers the @register_analyzer decorator.
@@ -56,6 +57,7 @@ __all__ = [
     "RustAnalyzerInvocationFailed",
     "RustAnalyzerNoOutput",
     "RustAnalyzerNotInstalled",
+    "RustAnalyzerRefused",
     "__version__",
     "reassign_rust_stable_ids",
     "run_rust_analyzer_scip",

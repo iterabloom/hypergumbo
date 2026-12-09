@@ -450,7 +450,7 @@ def apply_tier_weights(
     if tier_weights is None:
         tier_weights = TIER_WEIGHTS
 
-    symbol_tiers = {s.id: s.supply_chain_tier for s in symbols}
+    symbol_tiers: Dict[str, int] = {s.id: s.supply_chain_tier for s in symbols}
     weighted = {}
     for sid, score in centrality.items():
         tier = symbol_tiers.get(sid, 1)
@@ -481,7 +481,7 @@ def apply_test_weights(
     Returns:
         Dictionary mapping symbol ID to test-weighted centrality score.
     """
-    symbol_by_id = {s.id: s for s in symbols}
+    symbol_by_id: Dict[str, Symbol] = {s.id: s for s in symbols}
     weighted = {}
     for sid, score in centrality.items():
         sym = symbol_by_id.get(sid)
@@ -539,7 +539,7 @@ def apply_noise_weights(
     Returns:
         Dictionary mapping symbol ID to noise-weighted centrality score.
     """
-    symbol_paths = {s.id: s.path for s in symbols}
+    symbol_paths: Dict[str, str] = {s.id: s.path for s in symbols}
     weighted = {}
     for sid, score in centrality.items():
         path = symbol_paths.get(sid, "")
@@ -713,7 +713,7 @@ def apply_utility_symbol_weights(
     Returns:
         Dictionary mapping symbol ID to utility-weighted centrality score.
     """
-    symbol_lookup = {s.id: s for s in symbols}
+    symbol_lookup: Dict[str, Symbol] = {s.id: s for s in symbols}
     weighted = {}
     for sid, score in centrality.items():
         sym = symbol_lookup.get(sid)
@@ -1048,7 +1048,7 @@ def filter_edges_for_ranking(
     _STRUCTURAL_EDGE_TYPES = INHERITANCE_EDGE_TYPES
 
     if exclude_test_edges:
-        symbol_by_id = {s.id: s for s in symbols}
+        symbol_by_id: Dict[str, Symbol] = {s.id: s for s in symbols}
 
         def _src_path(edge_src: str) -> str:
             """Get source path from symbol lookup, falling back to ID parsing.
@@ -1243,7 +1243,7 @@ def rank_symbols(
         min_edge_confidence: Minimum edge confidence to include in
             centrality computation. Edges below this threshold are
             excluded. Default 0.0 (include all). Set to 0.5 to exclude
-            low-confidence inferred edges (ast_method_inferred) that
+            low-confidence edges (unresolved bare calls, 0.40) that
             inflate in-degree for common method names like .Lock(),
             .get(), .setValue().
 
@@ -1422,9 +1422,10 @@ def get_importance_threshold(
 
 #: What a static call graph cannot see between a test and the code it
 #: exercises. ONE wording for every surface that prints a test-reach figure
-#: (the sketch's Tests line and ``test-coverage``'s disclaimer, WI-tigos):
-#: before, the sketch printed the figure as "estimated coverage" with no
-#: direction of error, and a repository held to 100% line coverage read 63%.
+#: (the sketch's Tests line and ``test-coverage``'s disclaimer, WI-tigos).
+#: Do not call the figure "coverage" or omit which way it errs: the static
+#: count misses tests that reach code indirectly, so a repository held to
+#: 100% line coverage can read far lower.
 STATIC_TEST_REACH_BLIND_SPOT = (
     "tests that reach code through dynamic dispatch, reflection, a macro or "
     "another process are not seen"
@@ -1768,7 +1769,7 @@ def _compute_centrality_with_python(
     Each file is read once and matched with :class:`_NameMatcher`, whose cost
     is linear in the file's bytes rather than names x bytes (WI-rukaz).
     """
-    from concurrent.futures import ThreadPoolExecutor, as_completed
+    from concurrent.futures import ThreadPoolExecutor
 
     matcher = _NameMatcher(name_to_in_degree.keys())
 
@@ -1806,8 +1807,12 @@ def _compute_centrality_with_python(
 
     max_workers = min(8, len(files)) if files else 1
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
-        futures = {executor.submit(_compute_one, f): f for f in files}
-        for i, future in enumerate(as_completed(futures)):
+        # Read in submission order: the dicts' key order is ``files``' order
+        # whichever scan finishes first. ``normalized_scores`` is written into
+        # the behavior map (``additional_file_centrality_scores``), so its key
+        # order is output (WI-sadod).
+        futures = [executor.submit(_compute_one, f) for f in files]
+        for i, future in enumerate(futures):
             path, score, matched = future.result()
             normalized_scores[path] = score
             symbols_per_file[path] = matched

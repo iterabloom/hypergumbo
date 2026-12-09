@@ -1,21 +1,20 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Kotlin: every type a declaration writes reaches the text its stable_id hashes.
 
-The function renderer (``_extract_kotlin_signature``) read three type node
-kinds (``user_type``, ``nullable_type``, ``function_type``) and dropped any
-other WITH its parameter: ``x: (Int)``, ``x: dynamic`` and ``x: T & Any``
-vanished, so ``fun f(x: (Int))`` hashed like ``fun f()``. A return type of
-those kinds vanished too. ``vararg`` was not written, so ``f(vararg x: Int)``
-hashed like ``f(x: Int)``, and an extension function's RECEIVER was not
-written at all, so ``fun String.f()`` and ``fun Int.f()`` in one file shared an
-id and were told apart only by occurrence order. A class property hashed only
-a ``user_type`` (``val x: Int?`` hashed like ``val x = 1``) and never its
-extension receiver.
+A function renderer (``_extract_kotlin_signature``) that reads only some
+type node kinds drops any other WITH its parameter: if ``x: (Int)``,
+``x: dynamic`` or ``x: T & Any`` is dropped, ``fun f(x: (Int))`` hashes like
+``fun f()``, and a return type of those kinds is lost the same way. Without
+``vararg`` in the text, ``f(vararg x: Int)`` hashes like ``f(x: Int)``; without
+an extension function's RECEIVER, ``fun String.f()`` and ``fun Int.f()`` in
+one file share an id and are told apart only by occurrence order. A class
+property must hash its declared type of any kind (else ``val x: Int?``
+hashes like ``val x = 1``) and its extension receiver.
 
 Each test below names one node kind or shape: two declarations that differ only
 there get two ids, and the text a user reads carries the type. The pinned ids
-at the end were taken from the code before the fix: a declaration whose types
-use only the kinds that already had a branch keeps its id.
+at the end guard the other direction: declarations with no such hole keep
+their ids.
 """
 from __future__ import annotations
 
@@ -24,6 +23,7 @@ from pathlib import Path
 import pytest
 
 from hypergumbo_lang_mainstream.kotlin import analyze_kotlin, normalize_kotlin_signature
+from hypergumbo_core.identity_schemes import STABLE_ID_PREFIX
 
 
 def _symbols(tmp_path: Path, text: str, rel: str = "M.kt") -> list:
@@ -70,7 +70,7 @@ _RECEIVER_HOLES = [
     ("member_extension", "class C {\n  fun String.f() {}\n  fun Int.f() {}\n}\n", "C.f"),
 ]
 
-# A class property's declared type, one row per kind the field renderer dropped.
+# A class property's declared type, one row per kind other than ``user_type``.
 _FIELD_HOLES = [
     ("nullable_type", "class C {\n  val x: Int? = null\n}\n",
      "class C {\n  val x = 1\n}\n", "Int?"),
@@ -165,9 +165,8 @@ def test_normalizer_writes_vararg_and_receiver() -> None:
     assert normalize_kotlin_signature(None, receiver="String") is None
 
 
-# Hole-free declarations: ids pinned from the code before the fix (dev
-# 3da1f85b37), file ``Clean.kt`` at the analysed root. Each uses only type
-# node kinds the renderer already read, so none may move.
+# Hole-free declarations, file ``Clean.kt`` at the analysed root: their ids
+# are pinned, so a change that moves one (a stable-id scheme change) is seen.
 _CLEAN_SOURCE = """package fx
 
 fun cPlain(x: Int, y: String): Int = x
@@ -199,32 +198,42 @@ class Plain(val a: Int, var b: String?) {
 }
 """
 
+# Layout is not hashed: a text is hashed in one canonical spacing, so
+# cSuspendType hashes ``suspend()`` and cBound / cWhere hash ``$0: Any``
+# (history: WI-kumoh).
 _CLEAN_PINS = {
-    "cPlain": "hgstableid15:b7b34c46e09dc869",
-    "cNullable": "hgstableid15:af36abebae2237c5",
-    "cFun": "hgstableid15:60420bdcb1a07587",
-    "cSuspendType": "hgstableid15:9c15b6c19b92f167",
-    "cFunReceiverType": "hgstableid15:7687ff26be87c825",
-    "cNamedLambda": "hgstableid15:bb51e3923da5dc74",
-    "cGeneric": "hgstableid15:d578ca9b48ce2f56",
-    "cBound": "hgstableid15:56cc8cccaca74124",
-    "cWhere": "hgstableid15:eb662138077f8f03",
-    "cReified": "hgstableid15:47917587af406244",
-    "cDefault": "hgstableid15:572450cc72dfa7d8",
-    "cSuspend": "hgstableid15:d6f66cb0c812e82a",
-    "cCross": "hgstableid15:8eb951c54c90d384",
-    "cDotted": "hgstableid15:517f144df997b496",
-    "cAnnotated": "hgstableid15:fd17c8c849403923",
-    "cRetFun": "hgstableid15:035de721da22c002",
-    "cUnit": "hgstableid15:733e8a396b5344ec",
-    "Plain.fUser": "hgstableid15:95ea475d1f874dd6",
-    "Plain.fInferred": "hgstableid15:47b982cf142034b2",
-    "Plain.method": "hgstableid15:f8579ec21a8b4fc4",
+    "cPlain": f"{STABLE_ID_PREFIX}b7b34c46e09dc869",
+    "cNullable": f"{STABLE_ID_PREFIX}af36abebae2237c5",
+    "cFun": f"{STABLE_ID_PREFIX}60420bdcb1a07587",
+    "cSuspendType": f"{STABLE_ID_PREFIX}abbc218e3cdd2e40",
+    # The receiver function type ``StringBuilder.() -> Unit`` is hashed whole,
+    # not cut at its dot to ``() -> Unit`` by the shared FQN strip.
+    "cFunReceiverType": f"{STABLE_ID_PREFIX}c51f667b38f5f0bc",
+    # A function type's parameter names are not hashed: ``((Int) -> Unit)``,
+    # the same signature text ``cFun`` hashes.
+    "cNamedLambda": f"{STABLE_ID_PREFIX}e4f54d579ee39f8d",
+    "cGeneric": f"{STABLE_ID_PREFIX}d578ca9b48ce2f56",
+    # A declaration's own type-parameter clause is hashed, its names by
+    # position (history: WI-bubak).
+    "cBound": f"{STABLE_ID_PREFIX}793a000de8b3845a",
+    "cWhere": f"{STABLE_ID_PREFIX}b77b121541a37d9c",
+    "cReified": f"{STABLE_ID_PREFIX}7bc4eaa5c559c104",
+    "cDefault": f"{STABLE_ID_PREFIX}572450cc72dfa7d8",
+    "cSuspend": f"{STABLE_ID_PREFIX}d6f66cb0c812e82a",
+    "cCross": f"{STABLE_ID_PREFIX}8eb951c54c90d384",
+    "cDotted": f"{STABLE_ID_PREFIX}517f144df997b496",
+    "cAnnotated": f"{STABLE_ID_PREFIX}fd17c8c849403923",
+    "cRetFun": f"{STABLE_ID_PREFIX}035de721da22c002",
+    "cUnit": f"{STABLE_ID_PREFIX}733e8a396b5344ec",
+    "Plain.fUser": f"{STABLE_ID_PREFIX}95ea475d1f874dd6",
+    "Plain.fInferred": f"{STABLE_ID_PREFIX}47b982cf142034b2",
+    "Plain.method": f"{STABLE_ID_PREFIX}f8579ec21a8b4fc4",
 }
 
 
 def test_hole_free_declarations_keep_their_ids(tmp_path: Path) -> None:
     by_name = {s.name: s for s in _symbols(tmp_path, _CLEAN_SOURCE, rel="Clean.kt")}
     assert {n: by_name[n].stable_id for n in _CLEAN_PINS} == _CLEAN_PINS
-    # The one extension function in the file is the receiver hole, so it moves.
-    assert by_name["plus"].stable_id != "hgstableid15:367a0f601cc571ed"
+    # ``plus`` is an extension function, whose receiver is hashed: the literal
+    # is the id it had when receivers were not hashed.
+    assert by_name["plus"].stable_id != f"{STABLE_ID_PREFIX}367a0f601cc571ed"

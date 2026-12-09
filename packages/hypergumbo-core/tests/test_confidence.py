@@ -23,9 +23,11 @@ from hypergumbo_core.confidence import (
     derive_confidence,
     derive_resolved_confidence,
     find_constant_confidence_violations,
+    pathway_band,
 )
 from hypergumbo_core.ir import Edge
 from hypergumbo_core.evidence_types import (
+    BARE_CALL_PATHWAYS,
     EVIDENCE_TYPES,
     _CONFIDENCE_SEEDS,
     _RAW_EVIDENCE_TYPES,
@@ -353,7 +355,7 @@ def test_resolved_rejects_grade_outside_unit_interval():
 
 def test_resolved_rejects_unseeded_and_unregistered_pathways():
     with pytest.raises(ValueError, match="no seeded base_confidence"):
-        derive_resolved_confidence("ast_call_namespace", 1.0)
+        derive_resolved_confidence("ast_cite", 1.0)
     with pytest.raises(ValueError, match="no seeded base_confidence"):
         derive_resolved_confidence("not_a_registered_pathway", 1.0)
 
@@ -405,7 +407,7 @@ def test_guard_resolver_graded_group_is_clean():
 
 def test_guard_evidence_derived_on_unseeded_pathway_is_flagged():
     edges = _edges(150, src="emit", confidence=0.6,
-                   evidence_type="ast_call_namespace", confidence_source="evidence_derived")
+                   evidence_type="ast_cite", confidence_source="evidence_derived")
     assert len(find_constant_confidence_violations(edges)) == 1
 
 
@@ -427,3 +429,100 @@ def test_all_linker_pass_ids_holds_emitted_ids_not_analyzers():
     assert "graphql-linker" in ids  # emitted PASS_ID
     assert "view-template-linker" in ids  # divergent emitted PASS_ID (WI-gobip)
     assert "python" not in ids
+
+
+# --- The resolution mark conditions a bare call pathway's resolved base (owner, 2026-11-29) ---
+
+
+@pytest.mark.parametrize("pathway", sorted(BARE_CALL_PATHWAYS))
+def test_a_bare_call_pathways_resolved_base_follows_the_mark(pathway):
+    """What scoped the target says how sure the bind is: the enclosing type
+    0.95, an established receiver type 0.90, a name alone 0.70; every other
+    mark, and no mark, keeps the pathway's 0.85."""
+    assert derive_confidence(pathway, resolved_by="own_type") == 0.95
+    assert derive_confidence(pathway, resolved_by="receiver_type") == 0.90
+    assert derive_confidence(pathway, resolved_by="name") == 0.70
+    for mark in ("import", "same_file", "same_module", "lexical_scope", "qualified",
+                 "class_hint", "key_match", "semantic_backend", None):
+        assert derive_confidence(pathway, resolved_by=mark) == 0.85, mark
+
+
+def test_the_mark_conditions_no_other_pathway_and_no_unresolved_edge():
+    # ``ast_new`` says a constructor was named: its base is its own.
+    assert derive_confidence("ast_new", resolved_by="name") == 0.95
+    assert derive_confidence("function_pointer_arg", resolved_by="own_type") == (
+        derive_confidence("function_pointer_arg")
+    )
+    assert derive_confidence("not_registered", resolved_by="own_type") is None
+    # An unresolved edge chose no target: the unresolved base, whatever is passed.
+    assert derive_confidence("ast_call", is_resolved=False, resolved_by="own_type") == 0.40
+
+
+def test_a_graded_bind_interpolates_up_to_the_marks_base():
+    # The band's floor is the pathway's unresolved base; its top is the mark's.
+    assert derive_resolved_confidence("ast_call", 1.0, resolved_by="own_type") == 0.95
+    assert derive_resolved_confidence("ast_call", 0.0, resolved_by="own_type") == 0.40
+    assert derive_resolved_confidence("ast_call", 0.5, resolved_by="name") == pytest.approx(
+        0.40 + 0.30 * 0.5
+    )
+    assert derive_resolved_confidence("ast_call_direct", 0.5, resolved_by="receiver_type") == (
+        pytest.approx(0.50 + 0.40 * 0.5)
+    )
+    assert derive_resolved_confidence("ast_call", 0.5, resolved_by="import") == (
+        derive_resolved_confidence("ast_call", 0.5)
+    )
+
+
+def test_the_band_check_reads_the_mark():
+    assert confidence_within_band("ast_call", 0.95, resolved_by="own_type")
+    assert not confidence_within_band("ast_call", 0.95, resolved_by="receiver_type")
+    assert not confidence_within_band("ast_call", 0.95)
+    assert not confidence_within_band("ast_call", 0.85, resolved_by="name")
+    assert confidence_within_band("ast_call", 0.70, resolved_by="name")
+    # A linker edge is judged against the linker range, whatever its mark.
+    assert confidence_within_band("ast_call", 0.95, linker=True, resolved_by="name")
+
+
+def test_pathway_band_is_the_band_the_check_uses():
+    assert pathway_band("ast_call") == (0.40, 0.85)
+    assert pathway_band("ast_call", resolved_by="own_type") == (0.40, 0.95)
+    assert pathway_band("ast_call_direct", resolved_by="name") == (0.50, 0.70)
+    assert pathway_band("ast_new", resolved_by="name") == (0.30, 0.95)
+    unseeded = next(s for s in EVIDENCE_TYPES if s.base_confidence is None)
+    assert pathway_band(unseeded.name) is None
+    assert pathway_band("not_registered") is None
+
+
+def _marked(mark, **kwargs):
+    return Edge.create(
+        src="python:a.py:1-2:f:function", dst="python:b.py:1-2:g:function",
+        edge_type="calls", line=1, origin="t", origin_run_id="u",
+        evidence_type="ast_call", resolved_by=mark, **kwargs,
+    )
+
+
+def test_edge_create_derives_from_the_mark():
+    assert _marked("own_type").confidence == 0.95
+    assert _marked("receiver_type").confidence == 0.90
+    assert _marked("name").confidence == 0.70
+    assert _marked("import").confidence == 0.85
+    assert _marked("own_type").confidence_source == "evidence_derived"
+    graded = _marked("name", resolution_score=0.5)
+    assert graded.confidence == pytest.approx(0.55)
+    assert graded.confidence_source == "evidence_derived"
+
+
+def test_edge_create_keeps_a_stated_confidence_whatever_the_mark():
+    stated = _marked("own_type", confidence=0.6)
+    assert stated.confidence == 0.6
+    assert stated.confidence_source == "emitter_constant"
+
+
+def test_guard_accepts_a_group_at_its_marks_base():
+    # >100 own-type binds at 0.95 are a derivation, not a hidden constant.
+    assert find_constant_confidence_violations([_marked("own_type") for _ in range(150)]) == []
+    masquerade = [
+        _marked("name", confidence=0.85, confidence_source="evidence_derived")
+        for _ in range(150)
+    ]
+    assert len(find_constant_confidence_violations(masquerade)) == 1

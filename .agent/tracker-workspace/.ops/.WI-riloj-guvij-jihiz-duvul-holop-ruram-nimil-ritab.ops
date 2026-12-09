@@ -27,3 +27,57 @@
   clock: 2  # 3936
   nonce: '3936'  # 3936
   message: "Measured while writing WI-zavot's PIN: taint's match rides on the in-tree FILE being named fs.js -- javascript:lib/migrations/util/fs.js:10-10:writeFile:variable is matched to fs.writeFile; the same alias in util/fs_util.js matches nothing (both consumers then agree, by both missing the write). test_io_taint_agreement.py::test_a_promisified_alias_is_answered_alike holds the fs.js shape as a strict xfail."  # 3936
+- op: discuss  # 73cb
+  at: '2026-11-25T14:48:52Z'  # 73cb
+  by: agent  # 73cb
+  actor: jgstern_agent  # 73cb
+  clock: 3  # 73cb
+  nonce: 73cb  # 73cb
+  message: "The disagreement this item pins is gone on the ADR-0064 pilot branch (jgstern-agent/feat/shared-call-resolution-pilot), for a reason other than a fix of io. Repro re-run 2026-11-26 (the test's two files, util/fs.js with `const writeFile = promisify(fs.writeFile)` and cli.js calling the destructured `writeFile`): `disagreements(map)` == {}; the call is now `save -> javascript:util/fs:0-0:writeFile:external_symbol`, unresolved, where before it was bound by name to the in-tree VARIABLE writeFile and taint matched that id to fs.writeFile by the file's name. `test_a_promisified_alias_is_answered_alike` was a strict xfail and is a plain test on the branch. STILL TRUE: neither io nor taint follows an in-tree alias to the catalogued function, so the write is now reported by neither. Status left as it is: the gap the title names remains; only its symptom (the disagreement) changed. Also seen: the unresolved call's stand-in is named after the in-repo module util/fs (an external_symbol for a file of the repository), a leftover of the JS adapter's module hint."  # 73cb
+- op: discuss  # d890
+  at: '2026-11-28T15:50:30Z'  # d890
+  by: agent  # d890
+  actor: jgstern_agent  # d890
+  clock: 4  # d890
+  nonce: d890  # d890
+  message: "Tried and withdrawn in batch 5e (PR #2438): the shared import step was widened to bind a call to an imported VARIABLE where the file declares no function of the name (`const writeFile = promisify(fs.writeFile)`; Clojure `(def pred (complement nil?))`). On knex it bound exactly this item's shape (12 calls), and test_io_taint_agreement::test_a_promisified_alias_is_answered_alike failed in the pre-PR run: the taint pass matched the bound `util/fs.js:writeFile` variable to the catalogued fs.writeFile by its FILE NAME (a taint-only sink) while io classified nothing. The rule now takes a macro and a multimethod and NOT a variable (the comment at inherited_calls._INVOKED_BY_NAME_KINDS). So this item's gap stands, and two things are owed before such a call can be bound: (1) the taint pass must not match a first-party symbol to a catalogue row by path text; (2) the passes that read call targets must follow a variable to the call that initialises it (`promisify(fs.writeFile)` -> fs.writeFile).\n"  # d890
+- op: discuss  # bfdb
+  at: '2026-11-29T01:29:34Z'  # bfdb
+  by: agent  # bfdb
+  actor: jgstern_agent  # bfdb
+  clock: 5  # bfdb
+  nonce: bfdb  # bfdb
+  message: "Counted at the end of the ADR-0064 rollout (51 repositories, PR #2448; blind judges on trees no pared pass had measured): of 15 lost TypeScript binds read, 8 had been right, and 7 of those 8 are this item's shape from the resolver's side, a call through an imported CONST that holds a function (nest: export const Get = createMappingDecorator(..), used as a decorator). On nest that is 164 calls that were marked import at the start plus about 230 that were marked name, on nest and vite together. The shared import step refuses a variable because of this item (the taint pass matches a bound variable to a catalogued function by its file name): fixing the alias question here is what lets the import step bind a const that holds a function."  # bfdb
+- op: update  # 84b8
+  at: '2026-12-02T09:07:21Z'  # 84b8
+  by: agent  # 84b8
+  actor: jgstern_agent  # 84b8
+  clock: 6  # 84b8
+  nonce: 84b8  # 84b8
+  set:  # 84b8
+    priority: 2  # 84b8
+    title: "A call through a variable bound to a function does not reach the function (same-file h = g, JS module const, Python class-body alias, an imported const such as promisify(fs.writeFile), Clojure def); io and taint must then classify through the alias alike"  # 84b8
+    description: "Fold 2026-12-02 (owner: fold the cross-priority duplicates found from the WI-sagiv cleanup). Folded in: WI-dazit-nakaz-muzih-nufoh-gahaz-nijuz-gunoh-zamaj, and part 2 of WI-mohog-buroz-bubig-vojij-pumaz-nolaz-motug-gudas (an imported variable holding a function); WI-mohog keeps its part 1 (a local value shadowing a function name). Priority raised to 2, WI-mohog's. OPEN, same-file (WI-dazit, 11-01 review): JS `const jf = jsTarget; jf()` gives calls to jf:variable only; Python class-body `alias = meth` gives calls to K.alias:field; a local `h = real_target; h()` (Python) and `const loc = jsTarget; loc()` (JS) give references only. Fixed: Python module scope (WI-gulot), Go package level (WI-labik). OPEN, imported (WI-mohog part 2): Clojure `(def pred (complement nil?))` required and called, 67 calls on metabase; knex `const writeFile = promisify(fs.writeFile)`, 12; TypeScript consts holding a function on nest and vite, about 394 calls (11-29 entry below). Binding the call to the variable was built in batch 5e (PR #2438) and withdrawn: the taint pass matched the bound variable to fs.writeFile by its FILE name while io classified nothing. ACCEPTANCE (this item's): io-boundaries and taint classify a call through such a binding by the catalogued function alike, or both not; test_io_taint_agreement.py pins the shape.\n\n---\nTHIS ITEM'S OWN TEXT, AS FILED (the header above supersedes any part it says is done or moved):\n\nFrom WI-zavot's gated re-measurement (WI-borib, docs/audits/0026). io-boundaries misses a crossing reached through an in-tree alias of a catalogued function: knex lib/migrations/util/fs.js:10 `const writeFile = promisify(fs.writeFile)` (and :12 mkdir); calls `writeFile(stubPath, code)` (bin/cli.js:214, lib/migrations/util/template.js:43, ...) resolve to the in-tree variable, so io classifies nothing, while taint matches the resolved local BY NAME to fs.writeFile and calls it a host_fs sink -- right here only because the local name equals the catalogued one. Neither consumer follows the alias: io under-reports the write, taint's answer is a coincidence of names.\nACCEPTANCE: a call through a binding whose value is a catalogued function (promisify(fs.X), a bare re-export `const write = fs.writeFile`) is classified by the catalogued function in both consumers, or by neither; the name coincidence is not the route. WI-zavot's agreement test holds this as a strict xfail."  # 84b8
+- op: discuss  # 2317
+  at: '2026-12-02T09:07:21Z'  # 2317
+  by: agent  # 2317
+  actor: jgstern_agent  # 2317
+  clock: 7  # 2317
+  nonce: '2317'  # 2317
+  message: "Fold 2026-12-02 (owner: fold the cross-priority duplicates found from the WI-sagiv cleanup). Survivor of its group; folded in: WI-dazit-nakaz-muzih-nufoh-gahaz-nijuz-gunoh-zamaj. The description now opens with a CONSOLIDATED header saying what is open and where each part came from; this item's own text follows it unchanged. Title was: io-boundaries misses a write through an in-tree alias of a catalogued function (const writeFile = promisify(fs.writeFile)); taint finds it only by name coincidence"  # 2317
+- op: discuss  # a217
+  at: '2026-12-02T14:16:03Z'  # a217
+  by: agent  # a217
+  actor: jgstern_agent  # a217
+  clock: 8  # a217
+  nonce: a217  # a217
+  message: "PARTLY DONE in PR #2518; open. Fixed same-file shapes: JS/TS const at module or function scope (and chains of consts), Python function-local name bound once to a function. EVIDENCE: Re-run on merged dev 4f00dca1a (PR #2518), table: ~/hypergumbo_lab_notebook/demo_prep_12022026/CLOSURE_PR2.md. survey ~/hg_wt_scratch/jsfn/riloj_js -> 'calls viaModule -> a.js:1-1:jsTarget:function', 'calls viaLocal -> a.js:1-1:jsTarget:function'; riloj_py -> 'calls via_local -> a.py:1-2:real_target:function'. express/httpx/meson: 0 change (the shape is absent outside tests; meson's 9 sites bind in two branches, refused on purpose). LEFT: Python class-body alias (still 'via_class -> K.alias:field'), JS let/var, a function passed as a value (xs.map(jf)), the whole imported-variable part (WI-mohog part 2: Clojure def, promisify, TS imported consts), the io/taint acceptance clause."  # a217
+- op: update  # 61c1
+  at: '2026-12-08T21:59:53Z'  # 61c1
+  by: agent  # 61c1
+  actor: jgstern_agent  # 61c1
+  clock: 9  # 61c1
+  nonce: 61c1  # 61c1
+  set: {}  # 61c1
+  add:  # 61c1
+    tags: [concept_audit, concept_audit_20261030]  # 61c1

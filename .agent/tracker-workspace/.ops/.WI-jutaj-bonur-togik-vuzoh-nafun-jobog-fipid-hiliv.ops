@@ -1,0 +1,23 @@
+- op: create  # c77e
+  at: '2026-11-30T20:47:17Z'  # c77e
+  by: agent  # c77e
+  actor: jgstern_agent  # c77e
+  clock: 1  # c77e
+  nonce: c77e  # c77e
+  data:  # c77e
+    kind: work_item  # c77e
+    title: "elixir: a bare stdlib-named call takes the imported module even when that import's except:/only: list excludes the function"  # c77e
+    status: todo_hard  # c77e
+    priority: 3  # c77e
+    parent:  # c77e
+    tags:  # c77e
+    - docstring_audit  # c77e
+    - elixir  # c77e
+    - call_graph  # c77e
+    - analysis_quality  # c77e
+    isbefore: []  # c77e
+    duplicate_of: []  # c77e
+    not_duplicate_of: []  # c77e
+    pr_ref:  # c77e
+    description: "Found by the 2026-11-30 docstring staleness audit (dev 050d43832): a reviewer flagged it and a default-REJECT verifier re-reproduced it on a fixture of its own (reports under ~/hypergumbo_lab_notebook/staleness_audit_11302026/review and verify; fixtures under the session scratchpad audit/). Corpus impact not measured. _bare_call_source_module rule 3 (elixir.py ~747-749) checks only that the owner module is imported somewhere in the file (imported_modules at ~682 ignores only:/except:). `import Enum, except: [filter: 2]` plus `import Helpers` (with in-repo Helpers.filter/2): the survey has BOTH A.run -> Helpers.filter (right, from the shared linker) AND A.run -> elixir:Enum:0-0:filter:external_symbol (false), so the I/O catalogue sees an Enum.filter call that does not exist. Related, not the same: WI-jozap, WI-rakul. r11, v11."  # c77e
+    fields: {}  # c77e

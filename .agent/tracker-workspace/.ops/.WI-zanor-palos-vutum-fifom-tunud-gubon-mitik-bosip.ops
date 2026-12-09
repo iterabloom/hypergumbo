@@ -1,0 +1,21 @@
+- op: create  # 1972
+  at: '2026-12-05T04:44:17Z'  # 1972
+  by: agent  # 1972
+  actor: jgstern_agent  # 1972
+  clock: 1  # 1972
+  nonce: '1972'  # 1972
+  data:  # 1972
+    kind: work_item  # 1972
+    title: "hypergumbo jank: per-function churn, following functions across moves via shape_id/fingerprint"  # 1972
+    status: todo_soft  # 1972
+    priority: 3  # 1972
+    parent:  # 1972
+    tags:  # 1972
+    - jank  # 1972
+    - developer_experience  # 1972
+    isbefore: []  # 1972
+    duplicate_of: []  # 1972
+    not_duplicate_of: []  # 1972
+    pr_ref:  # 1972
+    description: "Per-function churn for `hypergumbo jank`, using the approach the cost trial recommends. Plan: ~/hypergumbo_lab_notebook/notebookjournal_12042026_2310.md §5.3.\n\nThe file-level split counts a new function added to an old file as churn; per-function attribution fixes that. Identity: stable_id survives line shifts and body edits but changes on file move or rename; use shape_id / fingerprint (ir.py) to follow functions across moves. Join each function's churn to its complexity, band, callers and untested columns.\n\nProperty tests: per-function churn within a file sums to at most the file's churn; a function moved unchanged contributes 0.\n\nCLOSE WHEN: the per-function list for this repo is posted in the item thread with its run time."  # 1972
+    fields: {}  # 1972

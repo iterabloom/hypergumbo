@@ -1,0 +1,21 @@
+- op: create  # efb1
+  at: '2026-12-05T05:02:34Z'  # efb1
+  by: agent  # efb1
+  actor: jgstern_agent  # efb1
+  clock: 1  # efb1
+  nonce: efb1  # efb1
+  data:  # efb1
+    kind: work_item  # efb1
+    title: "hypergumbo-social (post-MVP): discovery by gossiped follow lists and invite codes"  # efb1
+    status: todo_soft  # efb1
+    priority: 4  # efb1
+    parent:  # efb1
+    tags:  # efb1
+    - hypergumbo_social  # efb1
+    - someday  # efb1
+    isbefore: []  # efb1
+    duplicate_of: []  # efb1
+    not_duplicate_of: []  # efb1
+    pr_ref:  # efb1
+    description: "CONTEXT: hypergumbo-social is a proposed optional package (packages/hypergumbo-social, NOT core) for anonymously sharing hypergumbo catalogue overlays between users over Tor. Design rule: Tor carries only writes (clients upload signed envelopes over ordinary 3-hop circuits to one mailbox onion service); all reads come from a clearnet git mirror that readers fetch whole, so Tor load grows with writers, not readers. Full plan: ~/hypergumbo_lab_notebook/notebookjournal_12042026_2354.md (§11 item 3).\n\nAn identity may publish its follow list as a signed envelope; clients can browse outward from people they follow. Invite codes bundle a public key and a mailbox/mirror address for onboarding. No central search.\n\nCLOSE WHEN: a user can find and follow a second-degree author without pasting a key, and an invite code sets up a new client."  # efb1
+    fields: {}  # efb1

@@ -1,0 +1,22 @@
+- op: create  # c791
+  at: '2026-12-01T05:35:04Z'  # c791
+  by: agent  # c791
+  actor: jgstern_agent  # c791
+  clock: 1  # c791
+  nonce: c791  # c791
+  data:  # c791
+    kind: work_item  # c791
+    title: "purescript: a call to an imported function is never bound; import declarations are not read"  # c791
+    status: todo_hard  # c791
+    priority: 3  # c791
+    parent:  # c791
+    tags:  # c791
+    - call_resolution  # c791
+    - call_graph  # c791
+    - call_matrix  # c791
+    isbefore: []  # c791
+    duplicate_of: []  # c791
+    not_duplicate_of: []  # c791
+    pr_ref:  # c791
+    description: "WHAT\nA PureScript call to a function of another module is never bound, even when one declaration of the name exists in the run:\n\n  module Main where\n  import Util (helper)          -- also with the open form: import Util\n  via_import x = helper x       -- -> stand-in, is_resolved false\n\nUtil.purs declares helper once. The Haskell analyzer binds the same program (resolved_by name).\n\nEXPECTED: a name brought in by an import binds the declaration of the imported module.\n\nCAUSE (read in the code)\npurescript.py registers every symbol under Module.name (line 256). A call looks up the name as written, then <current module>.<name> (lines 542-549). Import declarations are not consulted, so only a call written with the full module name, or to the caller's own module, can hit.\n\nNOT MEASURED on real code: no PureScript tree is on this machine.\n\nCLOSE WHEN a call to a name imported with import M (name), with an open import M, and through import M as A binds M's declaration, pinned by tests, and the name fixture's purescript import cell reads right.\n\nFOUND BY the name fixture of plan 1 step 2a (packages/*/tests/_name_matrix_fixture_*.py), 2026-12-01, code of dev f90f2b812.\nREPRO: source .venv/bin/activate && python ~/hypergumbo_lab_notebook/call_graph_plan1_12012026/step2/repros/builder_findings.py purescript"  # c791
+    fields: {}  # c791

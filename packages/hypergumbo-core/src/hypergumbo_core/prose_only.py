@@ -28,7 +28,7 @@ one of them, per test, and :func:`fold_run` stores the record:
    names the file; a read that could not be tied to one counts for every file.
 4. **It starts a process** whose reads the plugin cannot see. Such a test is
    OPAQUE and always runs, unless every program it starts is in
-   :data:`INERT_PROGRAMS`.
+   :data:`hypergumbo_core.started_programs.INERT_PROGRAMS`.
 5. **It is the changed file.** A test file always runs when it changed.
 
 LEAVING A TEST OUT NEEDS POSITIVE EVIDENCE. A test file is left out only when
@@ -64,12 +64,22 @@ the tree and checks every producer is the usual case. smart-test adds the test
 files recorded reading a changed file to the manifest. That step only adds, so
 it uses whatever the record holds, current or not.
 
+THE SAME FILES SAY WHICH SHARED WORK EACH TEST USED
+(:func:`shared_work_used`, read before :func:`fold_run` removes them): the
+module, class and session fixtures and the cached functions a test used,
+followed through the shared work built inside them, since pytest lists only
+the outer one once it is built. :func:`unwrapped_caches` names the cached
+functions the recorder could not wrap. ``scripts/coverage-select`` passes
+both to :func:`hypergumbo_core.selection_index.update_from_run`, which gives
+a shared context's coverage rows to the tests that used it and marks the
+rest, and every unwrapped cache, as code run under no test.
+
 LIMITS, stated because they are where this would bite:
 
 * The evidence is as old as the last run that recorded each test. A code
   change elsewhere that makes an already-recorded test start reading a file is
   invisible until that test runs again. Every local run records, and the
-  twice-daily full suite in CI runs every test regardless of this rule.
+  scheduled full suite in CI runs every test regardless of this rule.
 * A value computed from a file's text by one test and kept in a module global
   for another (outside a fixture, outside import time, outside ``linecache``)
   is not seen.
@@ -90,17 +100,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Mapping, Optional
 
-#: The record format this module reads; ``pytest_source_reads.VERSION``.
-RECORDER_VERSION = 2
-
-#: Programs that cannot read a repository ``.py`` file whatever they are
-#: given, so a test that starts only these is not opaque. ``rust-analyzer``
-#: is here because the pipeline probes for it in most tests, and it reads
-#: Rust projects only.
-INERT_PROGRAMS = frozenset({
-    "rust-analyzer", "rustup", "ldconfig", "sleep", "true", "false", "echo",
-    "pwd", "mktemp",
-})
+from hypergumbo_core.selection_index import shared_context, without_xdist_group
+from hypergumbo_core.started_programs import RECORDER_VERSION, may_read_repository
 
 #: Above this share of test files with no usable record, the rule gives way
 #: to the import graph. Both selections are safe; this is about cost. A test
@@ -438,7 +439,14 @@ def fold_run(
     another version of the plugin is skipped. Per test the stored events are
     its own, those of every fixture it used (unioned across processes by
     fixture key, because one worker may build what another reuses) and those
-    made while its module was imported.
+    made while its module was imported. (What a cached function's body read
+    or started is already in the record of every test that was handed the
+    stored value: the plugin copies it per cache entry as the call is made.)
+
+    ONE SPELLING PER TEST: a worker of a pytest-xdist group names a test
+    ``<id>@<group>`` everywhere but in its list of expected tests. Every id
+    read here is stored as pytest collects it
+    (:func:`hypergumbo_core.selection_index.without_xdist_group`).
 
     REPLACE PER TEST, like the coverage index: a test in this run replaces its
     earlier record, others are untouched. A test file whose code digest
@@ -453,7 +461,7 @@ def fold_run(
     modules: dict[str, _Events] = {}
     expected: dict[str, set[str]] = {}
     loose = _events()
-    untrusted = set(skip)
+    untrusted = {without_xdist_group(test_id) for test_id in skip}
     edited: set[str] = set()
 
     for part in sorted(reads_dir.glob("*.json")):
@@ -463,11 +471,12 @@ def fold_run(
             continue
         if data.get("version") != RECORDER_VERSION:
             continue
-        untrusted.update(data.get("failed", ()))
+        untrusted.update(without_xdist_group(test_id) for test_id in data.get("failed", ()))
         for test_file, digest in data.get("sources", {}).items():
             if digest != _raw_digest(repo_root / test_file):
                 edited.add(test_file)
-        for test_id, bucket in data.get("tests", {}).items():
+        for recorded_id, bucket in data.get("tests", {}).items():
+            test_id = without_xdist_group(recorded_id)
             _merge(tests.setdefault(test_id, _events()), bucket)
             used.setdefault(test_id, set()).update(bucket.get("fixtures", ()))
             observed[test_id] = bool(data.get("observed")) and observed.get(test_id, True)
@@ -476,7 +485,8 @@ def fold_run(
         for key, bucket in data.get("modules", {}).items():
             _merge(modules.setdefault(key, _events()), bucket)
         for test_file, ids in data.get("expected", {}).items():
-            expected.setdefault(test_file, set()).update(ids)
+            expected.setdefault(test_file, set()).update(
+                without_xdist_group(test_id) for test_id in ids)
         _merge(loose, data.get("unattributed", {}))
     for test_id in list(tests):
         if test_id in untrusted or test_id.split("::", 1)[0] in edited:
@@ -542,14 +552,71 @@ def fold_run(
     return len(tests)
 
 
+def shared_work_used(reads_dir: Path) -> dict[str, frozenset[str]]:
+    """The shared-work coverage contexts each test of a run used.
+
+    Read from the same record files as :func:`fold_run`, before it removes
+    them. Per test the plugin lists the keys of the module, class and session
+    fixtures it used and of the cached functions it called (hit or miss);
+    ``nested`` lists, per piece of shared work, the shared
+    work done INSIDE it, each named ``<kind>|<key>`` (the context name
+    without its prefix). A test that uses the outer one
+    depends on the inner one's code, and when the outer one was already built
+    pytest does not put the inner one in that test's own list, so the answer
+    follows ``nested`` to its end. Lists are unioned across processes: one
+    worker builds what a test on another names.
+
+    A test is in the answer only if a readable record of this plugin version
+    names it. ABSENT is not "used nothing":
+    :func:`hypergumbo_core.selection_index.update_from_run` stores the rows
+    of a context nobody is recorded using as code run under no test.
+    """
+    used: dict[str, set[str]] = {}
+    nested: dict[str, set[str]] = {}
+    for part in sorted(reads_dir.glob("*.json")):
+        try:
+            data = json.loads(part.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if data.get("version") != RECORDER_VERSION:
+            continue
+        for test_id, bucket in data.get("tests", {}).items():
+            names = used.setdefault(test_id, set())
+            names.update(f"fixture|{key}" for key in bucket.get("fixtures", ()))
+            names.update(f"cache|{key}" for key in bucket.get("caches", ()))
+        for key, inner in data.get("nested", {}).items():
+            nested.setdefault(key, set()).update(inner)
+    out: dict[str, frozenset[str]] = {}
+    for test_id, names in used.items():
+        reached: set[str] = set()
+        pending = list(names)
+        while pending:
+            name = pending.pop()
+            if name not in reached:
+                reached.add(name)
+                pending.extend(nested.get(name, ()))
+        out[test_id] = frozenset(shared_context(*name.split("|", 1)) for name in reached)
+    return out
+
+
+def unwrapped_caches(reads_dir: Path) -> frozenset[str]:
+    """Cached functions of the repository the recorder could NOT wrap in a
+    run (``<file>::<qualified name>``, the file relative to the repository):
+    made before the plugin was imported. Their bodies ran under whichever
+    test called first, and no record says who else used the value. Read from
+    the same files as :func:`shared_work_used`, with the same skips."""
+    found: set[str] = set()
+    for part in sorted(reads_dir.glob("*.json")):
+        try:
+            data = json.loads(part.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if data.get("version") == RECORDER_VERSION:
+            found.update(data.get("unwrapped_caches", ()))
+    return frozenset(found)
+
+
 # ── Deciding ────────────────────────────────────────────────────────────────
-
-
-def _not_inert(spawns: str) -> list[str]:
-    """The recorded spawns (``event:program``, comma-joined) that could read
-    a repository file."""
-    return [s for s in spawns.split(",")
-            if s and s.rpartition(":")[2] not in INERT_PROGRAMS]
 
 
 def global_refusal(conn: sqlite3.Connection) -> Optional[str]:
@@ -557,7 +624,7 @@ def global_refusal(conn: sqlite3.Connection) -> Optional[str]:
     ensure_schema(conn)
     row = conn.execute(
         "SELECT value FROM read_meta WHERE key = 'global_opaque'").fetchone()
-    spawned = _not_inert(row[0]) if row and row[0] else []
+    spawned = may_read_repository(row[0]) if row and row[0] else []
     if spawned:
         return f"a process was started outside any test ({','.join(spawned)})"
     if conn.execute("SELECT 1 FROM read_test LIMIT 1").fetchone() is None:
@@ -664,7 +731,7 @@ def tests_for_prose(
     for test_id, test_file, opaque, observed in conn.execute(
             "SELECT test_id, test_file, opaque, observed FROM read_test"):
         recorded.setdefault(test_file, set()).add(test_id)
-        spawns.setdefault(test_file, set()).update(_not_inert(opaque))
+        spawns.setdefault(test_file, set()).update(may_read_repository(opaque))
         if not observed:
             unobserved.add(test_file)
     expected: dict[str, set[str]] = {}
@@ -719,18 +786,39 @@ def tests_reading(
     marks it opaque and cannot see the child), and a read made at import by a
     module that is not a test (stored unattributed, tied to no test file).
     """
+    found: dict[str, str] = {}
+    for _test_id, test_file, target in _reads_of(conn, paths):
+        found.setdefault(test_file, target)
+    return found
+
+
+def test_ids_reading(
+    conn: sqlite3.Connection, paths: Iterable[str],
+) -> dict[str, str]:
+    """:func:`tests_reading` per TEST: each test recorded reading any of
+    ``paths`` as data (the read record's spelling, relative to the
+    repository) -> one of the paths it reads. For a selector that answers
+    test by test (:mod:`hypergumbo_core.statement_select`); the same limits."""
+    found: dict[str, str] = {}
+    for test_id, _test_file, target in _reads_of(conn, paths):
+        found.setdefault(test_id, target)
+    return found
+
+
+def _reads_of(conn: sqlite3.Connection,
+              paths: Iterable[str]) -> list[tuple[str, str, str]]:
+    """``(test id, test file, target)`` of every recorded read of one of
+    ``paths``, ordered by test file, test id and target."""
     ensure_schema(conn)
     wanted = set(paths)
-    found: dict[str, str] = {}
     if not wanted:
-        return found
-    for test_file, target in conn.execute(
-            "SELECT t.test_file, e.target FROM read_edge e "
-            "JOIN read_test t ON t.test_id = e.test_id "
-            "WHERE e.kind = ? ORDER BY t.test_file, e.target", (READ,)):
-        if target in wanted:
-            found.setdefault(test_file, target)
-    return found
+        return []
+    return [(str(test_id), str(test_file), str(target))
+            for test_id, test_file, target in conn.execute(
+                "SELECT t.test_id, t.test_file, e.target FROM read_edge e "
+                "JOIN read_test t ON t.test_id = e.test_id "
+                "WHERE e.kind = ? ORDER BY t.test_file, t.test_id, e.target", (READ,))
+            if target in wanted]
 
 
 @dataclass(frozen=True)

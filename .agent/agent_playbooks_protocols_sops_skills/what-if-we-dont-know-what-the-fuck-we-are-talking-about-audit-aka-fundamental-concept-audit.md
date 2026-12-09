@@ -187,6 +187,12 @@ papering over it. Symptoms:
   and the set didn't follow. Both fail silently because the membership
   test never fires the way the author expected. This is the mirror
   image of the "missing values" shape above.
+- **Readers by exclusion.** A reader that takes every value of the field
+  but an excluded set (a walk over every edge type except `contains`, a
+  count of every out-edge) reads each value without naming it, so a grep for
+  the value, and every shape of Step 4.5, misses it. List them by grepping
+  for the exclusion (`not in`, `!=`, `- {`) on the field, and count what
+  each one does with the suspect values.
 
 Each silent bug becomes a concrete file:line reference for the audit
 write-up. Without these, the audit is just opinion.
@@ -1236,6 +1242,143 @@ runs can find prior work:
   Full write-up:
   `~/hypergumbo_lab_notebook/concept_audit_10212026/concept-audit-vocabulary-since-0923_10222026.md`.
 
+- **2026-11-21 — entry-point kinds (`entry-point-kinds`).**
+  Trigger: cadence (766 commits against a threshold of 72), with the domain
+  chosen by the owner from a filed question (WI-holud): PR 4's tie order put
+  kind `main_function` in the program-start rank, and the kind carries three
+  concepts. **Confirmed.** `main_function` holds the language-convention
+  main, 33 `application` rows (Flask, FastAPI, Tornado, IOApp and others) and
+  8 `entrypoint` rows, of which six are decorator-keyed on a call and can
+  never fire. 24 of the 49 kinds have had no producer since #331. Five
+  hand-written kind sets (tie order, `slice --entry auto`'s boost, sketch
+  groups, request ingress, the main/guard dedup) disagree with each other.
+  Silent bug: the main/guard dedup drops a Tornado `Application` and a Flask
+  `app` from any file that also has a `def main()`.
+
+  The lesson worth carrying is from the review, not the audit. The first
+  proposals were checked against ADR-0024, ADR-0027, ADR-0028, ADR-0039 and
+  ADR-0056 before the owner ruled, and all four changed: "a registry of
+  roles" was ADR-0024's full-axis pattern, already owed because readers
+  branch on groups of values; the 24 producerless kinds were not one
+  omission (ADR-0056) but 1 delete, 22 folds and 1 keep that needs a
+  producer; and a claim made in that review (an Electron row "already
+  detects" the preload bridge) was false, found only because the revision
+  agent was told to verify it on a probe. A keep-with-trigger written as a
+  grep recipe has no watcher: the drift test of the full axis is the watcher.
+
+  Owner rulings (2026-11-21): program start is manifest bin, convention
+  main, main guard and `electron_main` only; server-hosted application
+  objects get their own kind, `hosted_application`, ranked with routes,
+  shipped only if a service with no main still auto-slices from its app or a
+  covering route; the producerless kinds are removed and `electron_preload`
+  gets a producer, at schema 0.22.0.
+
+  Built in one PR: the axis is declared in `docs/adr/0063-entrypoint-kind-axis.md`,
+  with its registry in `entrypoint_kinds.py` (one role per kind; every
+  reader asks for a role) and its drift check inside
+  `scripts/check-symbol-kind-drift`. Two later rulings the same day: the
+  sketch keeps its headings, declared per kind in the registry, and
+  `spa_bootstrap`, `electron_preload` and `android_activity` are hosted
+  applications.
+
+  Filed: WI-jilik, WI-giron, WI-fasij (the build, one PR), WI-rafop,
+  WI-hamiz, with WI-duzif standing. Full write-up:
+  `docs/audits/0027-entry-point-kinds.md`; evidence
+  `~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/audit/`.
+
+- **2026-11-25 — how a call's target was chosen (`call-target-resolution`).**
+  Trigger: an owner ruling (2026-11-24: mark how every edge was resolved,
+  count, then decide what a name-only match is worth) and the cadence hook
+  (255 commits against a threshold of 72). **Confirmed, with one leg
+  refuted.** "By what evidence was this call's target chosen" was written in
+  seven places: receiver-flavoured `evidence_type` values, `resolution_quality`,
+  the outcome half of `receiver`, `binding`, a grade inside `confidence`, the
+  shared resolvers' `match_type` (which never left the resolver), and one
+  analyzer's route constants. None was total. A method bound through a typed
+  receiver had six spellings across ten analyzers. On 28 repositories 39,223
+  of 95,105 resolved call edges said nothing, and 14,273 of those had another
+  in-repository symbol of the same name and kind.
+
+  Two lessons. **Read the producer before folding a flag.** The first draft
+  folded `disambiguation_fallback` into the new mark as "resolved by name
+  alone"; its producers set it from `len(candidates) > 1`, so it says a pick
+  was made, which is the one thing the mark was designed not to hold. The
+  fold would have pinned 36 sites of a flag another invariant wants more
+  of. **Keep the derivable out of the vocabulary.** The mark names what
+  scoped the search (`import`, `same_file`, `name`, ...); how many candidates
+  there were is counted from the nodes, so "picked by declaration order" is
+  `same_file` crossed with a count, not a value.
+
+  Silent bug: the magnet detector excludes every evidence type but two as
+  "receiver characterised", and `ast_method_inferred`, stamped on a method
+  found by name on an untyped receiver, is 7,668 edges it cannot see.
+
+  Built with the audit, no behaviour change: `Edge.meta["resolved_by"]`,
+  declared in `hypergumbo_core/resolved_by.py`, passed at every call-family
+  creation site (`scripts/check-resolved-by-sites`), with the older spellings
+  pinned per file to shrink only. Filed: WI-hirol (the mark), WI-gilip (the
+  folds, per language), WI-topit (the detector), WI-dolib, WI-marig. Full
+  write-up: `docs/audits/0030-call-target-resolution.md`; evidence
+  `~/hypergumbo_lab_notebook/resolution_mark_11252026/`.
+
+- **2026-12-03 — what a stub says about its receiver (`receiver-facts`).**
+  Trigger: an owner ruling (2026-12-02: audit the receiver keys before the
+  first design commit of the shared pass's step 1) and the cadence hook (584
+  commits against a threshold of 72). **Confirmed.** The keys a call stub
+  carries about its receiver answer three questions under one word: where
+  the receiver expression came from, what type the analyzer concluded for
+  it, and where the call site sits. The origin question had five partial
+  homes, the type question one, and four keys are the third thing, the call
+  site's lexical position. A new `receiver_origin` key would have been one
+  more home of the first question unless it took over the others. **Say
+  which question a new key answers before naming it**, and write it only
+  where no older key already answers: `receiver_origin` goes on a stub that
+  carries none of `receiver_type_hint`, `qualifier` and `super_receiver`.
+
+  Silent bugs: a stub that stands for several call sites states ONE site's
+  receiver facts. Six keys vary by call site and were not declared
+  `per_call_site`, so the fold kept the first site's value and marked
+  nothing (a C++ function that writes `A y;` and `A z("n");` had one stub
+  with `argument_count: 0`). The registry text of two keys was not what
+  their producers do. And `receiver` is also a boolean inside a
+  `parameters` entry, which a grep for the key finds beside the edge label.
+
+  Owner ruling 2026-12-02: one nested `receiver_origin` fact and one
+  per-argument list on a stub. Filed: none (the folds ride with each
+  language's step 1 commit). Full write-up:
+  `docs/audits/0031-receiver-facts.md`.
+
+- **2026-12-08 — what an object-creation edge points at (`instantiates`).**
+  Trigger: the cadence hook (529 commits against a threshold of 72); the
+  owner asked for the audit and left the domain to the agent, which took the
+  subject of most commits since the last one (ADR-0064 step 8's
+  constructions). **Confirmed.** One label holds two relationships: "creates
+  a value of type T" (dst a type) and "runs initializer I" (dst a callable).
+  Which one an edge states is chosen per language (Ruby the initializer;
+  Python, Java, JS/TS, Dart, PHP, Scala `new`, Rust the type), per resolution
+  path (C#: the constructor when the analyzer finds one, else the class) and
+  per producer (scip-typescript, on by default, adds `calls` to the
+  constructor beside the syntax `instantiates` to the class); C++, Kotlin and
+  Swift draw both as two `instantiates`. On 21 trees 14,639 of 55,175 live
+  `instantiates` edges point at an initializer. Some constructions are plain
+  `calls` (Ruby `.new` of an inherited `initialize`, Scala case classes).
+
+  The lesson worth carrying: **a reader can read a value without naming
+  it.** Slice, `symbols`, centrality and metrics take every edge type but an
+  excluded set, so `instantiates` never appears in them and the six-shape
+  grep finds none of them (Step 4, "Readers by exclusion"). They are the
+  readers that counted two edges for one construction.
+
+  Silent bugs: the chosen initializer is lost in the walks (a run-wide
+  (class, initializer) pool keeps alive an initializer only a dead site
+  chose); method starvation reads the `calls` label (Kotlin `File(p)` starved,
+  Java `new File(p)` not); C# binds a construction by name to any symbol of
+  the name (152 Polly constructions on a property). The question put to the
+  owner, with an independent review recommending the type as `instantiates`
+  and the chosen initializer as `calls`: what the edge points at and how many
+  edges a site gets. Filed: WI-rapul, WI-dogim, WI-dohoz, WI-hovul, WI-kuhoz,
+  WI-losig, WI-gotoz. Full write-up: `docs/audits/0033-instantiates.md`.
+
 ## Relationship to other playbooks
 
 - **Structural Fix and Scope Expansion Protocol** — used when fixing a
@@ -1317,6 +1460,13 @@ domain already existed. Pass `--force` when the write-up genuinely
 lives somewhere the script cannot see; it records and says so on
 stderr. This is the "a silent audit is no audit" anti-pattern made
 mechanical.
+
+The same hook carries a second, separate reminder: the archaeology
+detect-and-distill round, with its own record
+(`.agent/.last_archaeology_round.json`, written by
+`scripts/concept-audit-record --archaeology <round>`) and its own
+threshold (`archaeology.commit_threshold`, default 72). Recording one
+does not silence the other.
 
 The cadence mechanism is complementary to the static drift detection
 described in Step 4: the property test catches drift in *known*

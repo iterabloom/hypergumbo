@@ -8,8 +8,12 @@ Two conditions, both required: the user asked, and the binary is there.
 environment > CONFIG tiers. The config tiers are the tier the Rust backend
 cannot have: enabling rust-analyzer executes the analysed crate's
 ``build.rs``, so its durable opt-in is a per-repository trust grant;
-pyright executes nothing, so ``[backends] scip_python = true`` in
-``config.toml`` or ``.hypergumbo.toml`` is an ordinary preference (ruling 5).
+pyright executes nothing, so ``[backends] scip_python = true`` in the
+user's ``config.toml`` is an ordinary preference (ruling 5). The analysed
+project's ``.hypergumbo.toml`` may not carry it (ruling 3): scip-python
+starts pip and python with the project as working directory, where the
+project can choose them, so the loader refuses that file and this tier
+abstains.
 The vocabulary and the ordering live in core, shared with the CLI, so the
 two cannot disagree about what ``--backend tree-sitter`` means.
 
@@ -52,5 +56,5 @@ def should_use_scip_python_backend(
     if is_available is None:
         from hypergumbo_core.scip_python_install import is_scip_python_available
 
-        is_available = is_scip_python_available
+        return is_scip_python_available(repo_root=repo_root)
     return is_available()

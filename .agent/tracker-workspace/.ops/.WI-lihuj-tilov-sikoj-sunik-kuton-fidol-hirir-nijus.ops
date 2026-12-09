@@ -1,0 +1,21 @@
+- op: create  # efc2
+  at: '2026-11-28T12:12:32Z'  # efc2
+  by: agent  # efc2
+  actor: jgstern_agent  # efc2
+  clock: 1  # efc2
+  nonce: efc2  # efc2
+  data:  # efc2
+    kind: work_item  # efc2
+    title: "scala: the standard library's Right / Left / Map constructions are open, and a call through a type class is bound to the data type's own method"  # efc2
+    status: todo_hard  # efc2
+    priority: 3  # efc2
+    parent:  # efc2
+    tags:  # efc2
+    - shared_call_resolution  # efc2
+    - analysis_quality  # efc2
+    isbefore: []  # efc2
+    duplicate_of: []  # efc2
+    not_duplicate_of: []  # efc2
+    pr_ref:  # efc2
+    description: "What the Scala adapter of ADR-0064 batch 5d (PR #2431) leaves, on cats core + sbt main:\n\n1. `Right(..)`, `Left(..)`, `Map(..)` and other standard-library constructions are unresolved: 183 sites (Right 84, Left 74, Map 14). They were bound before to a project type of that name (cats.data.Ior.Right, sbt SessionVar.Map): 15 of 15 read wrong. Unresolved is the honest state; the residue is that nothing says \"this is scala.util.Right\" (the auto-imported scala package and Predef are not in the table).\n2. A blind judge found recovery-linker binds wrong on Scala for a reason of the language: `F.map(fa)(f)` on a type class instance `F: Functor[F]` and `fa.map(f)` on a value are different callees; `Option.fold`, `Function1.compose` / `andThen`, `List.map` are library methods (11 of 13 judged wrong; the counts are on WI-sudum).\n3. The companion rule built in the batch reads `apply` only: a companion's `unapply` (pattern matching) and an `object`'s other call forms are not modelled.\n4. sbt `KeyIndex`: a member of an anonymous class written inside `object KeyIndex` is named as the object's member (`KeyIndex.projects`); a typed receiver now reaches the trait's member first, the anonymous class's member is still filed under the object.\n\nEXPECTED. (1) the scala package and Predef members a file sees without an import are in its table as library names (so the stub carries a module and the name step's screen holds them); (4) an anonymous class's members get the anonymous class for owner.\n\nRELATED: WI-vafot (wildcard imports), WI-niriz, WI-nusol, WI-koraz."  # efc2
+    fields: {}  # efc2

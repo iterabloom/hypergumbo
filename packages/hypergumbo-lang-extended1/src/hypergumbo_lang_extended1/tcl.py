@@ -17,6 +17,27 @@ Implementation approach:
   Tcl's own name), where they kept the innermost only (WI-tusad scheme bump).
   The hashed name stays ``inner::go`` beside the chain, so stable_ids did
   not move.
+- Names (ADR-0036 Ruling 1, ADR-0032): ``Symbol.name`` is a proc's or
+  namespace's last word, ``qualified_name`` its absolute name without the
+  leading ``::`` (:func:`_declared_names`), and the id's name slot is the
+  name. The slot used to carry the enclosing namespaces (``util..helper``)
+  and, for ``proc ::top`` or ``namespace eval ::glob``, the ``::`` itself
+  (``..top``), while the name held the word as declared. The stable_id's
+  inputs (the word, the innermost namespace, the chain) are unchanged.
+- The stable id hashes the kind the Symbol reports: a proc hashes
+  ``function``, where it hashed the role word ``proc`` until stable-id scheme
+  v19 (WI-lilab); a namespace already hashed ``namespace``.
+- A call resolves the way Tcl resolves a command name
+  (:func:`_resolve_callee`): ``::a::b`` from the global namespace, any other
+  name first in the namespace the calling proc runs in (a command
+  ``namespace import`` brought there included) and then in the global one.
+  Each proc is registered under its absolute name for this
+  (``TclAnalyzer.register_symbol``). The lookup used to be the call word in
+  a registry keyed by each proc's word as declared, so ``util::helper``
+  missed the ``proc helper`` of ``namespace eval util`` and ended on a
+  stand-in, and a bare word reached whichever proc of that word was
+  registered last. A name these rules do not find in the tree still falls
+  back to that registry.
 
 Key constructs extracted:
 - procedure: proc name {args} {body}
@@ -29,17 +50,22 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Iterator, Optional
 
+from hypergumbo_core import resolved_by
 from hypergumbo_core.ir import Edge, ExternalRef, Span, Symbol, make_pass_id
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
     FileAnalysis,
+    SymbolsAt,
     TreeSitterAnalyzer,
     ancestor_labels,
     make_symbol_id,
     make_unresolved_edge,
+    symbol_declared_by,
+    symbols_at,
 )
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.overload_arity import nested_member_qualified_name
+from hypergumbo_core.own_file_first import declaration_meant, record_declaration
 from hypergumbo_core.analyze.cyclomatic import compute_cyclomatic_complexity
 from hypergumbo_core.analyze.base import node_own_text as _get_node_text
 
@@ -130,6 +156,155 @@ def _get_command_name(node: "tree_sitter.Node") -> Optional[str]:
     return None  # pragma: no cover
 
 
+def _callee_word(word: Optional[str]) -> Optional[str]:
+    """The command name a call names, or ``None`` when it names no proc.
+
+    A leading ``::`` is the global namespace, so ``::baz`` is the proc
+    ``baz`` and ``::foo::bar`` is ``foo::bar`` (both are written to reach
+    past a namespace's own command of that name); the name is resolved,
+    checked against the built-ins, and split for the stand-in without it. A
+    word whose namespace part or proc part is then empty names no proc --
+    ``::`` alone, or ``ns::`` -- and makes no edge: it would be an id with an
+    empty path or name slot (``tcl::0-0::unresolved``, git-gui's
+    ``regsub -all {::} ...``, whose braced literal the grammar parses as a
+    command; WI-zolat).
+    """
+    if word is None:
+        return None
+    if word.startswith("::"):
+        word = word[2:]
+    if not word or word.endswith("::") or word.startswith("::"):
+        return None
+    return word
+
+
+def _qualified(scope: str, word: str) -> str:
+    """The absolute name, without the leading ``::``, of ``word`` read in the
+    namespace ``scope`` (itself absolute, ``""`` for the global namespace).
+
+    A word that opens with ``::`` is absolute already; any other is a child
+    of ``scope``. ``scope`` may be a chain of ``namespace eval`` words joined
+    by ``::`` in which a word was itself absolute (``a::::x`` for
+    ``namespace eval ::x`` inside ``namespace eval a``): what follows the
+    last such word is the name.
+    """
+    name = word if word.startswith("::") or not scope else f"{scope}::{word}"
+    name = name.rsplit("::::", 1)[-1]
+    return name[2:] if name.startswith("::") else name
+
+
+def _declared_names(ns_path: tuple[str, ...], word: str) -> tuple[str, str]:
+    """``(name, qualified_name)`` of a proc or namespace declared as ``word``
+    inside the ``namespace eval`` words ``ns_path`` (outermost first).
+
+    ``qualified_name`` is the absolute name without the leading ``::``
+    (:func:`_qualified`: ``proc ::top`` is ``top``, ``proc helper`` in
+    ``namespace eval ::glob`` is ``glob::helper``, ``proc util::other`` at
+    the top level is ``util::other``); ``name`` is its last word. The id's
+    name slot is ``name`` (ADR-0036 Ruling 1), so the slot holds no ``::``
+    to sanitize; the scope lives in ``qualified_name`` (ADR-0032, Tcl's
+    separator ``::``).
+    """
+    qualified = _qualified(_qualified("", "::".join(ns_path)), word)
+    return qualified.rpartition("::")[2], qualified
+
+
+#: The registry key of a proc's absolute name (``::util::helper``). The
+#: ``::`` keeps these keys apart from the base class's keys, which are each
+#: proc's own word as declared (``helper``, ``util::other``).
+_ABSOLUTE = "::"
+
+
+def _namespace_imports(
+    root: "tree_sitter.Node",
+) -> tuple[dict[tuple[str, str], str], dict[str, list[str]]]:
+    """What ``namespace import`` brings into each namespace of one file.
+
+    ``({(namespace, command): absolute name}, {namespace: [namespaces whose
+    every exported command it imports]})`` -- the first for ``namespace
+    import ::util::helper``, the second for ``::util::*``. A pattern is read
+    in the namespace the import runs in; an option (``-force``) is skipped.
+    Only this file's imports are read: an import in another file that a
+    script sources is not seen.
+    """
+    named: dict[tuple[str, str], str] = {}
+    wildcard: dict[str, list[str]] = {}
+    for node in _iter_nodes(root):
+        if node.type != "namespace":
+            continue
+        words = [
+            _get_node_text(w) for c in node.children if c.type == "word_list"
+            for w in c.children if w.type == "simple_word"
+        ]
+        if not words or words[0] != "import":
+            continue
+        scope = _qualified("", "::".join(_namespace_path(node)))
+        for pattern in words[1:]:
+            if pattern.startswith("-"):
+                continue
+            target = _qualified(scope, pattern)
+            if target.endswith("::*"):
+                wildcard.setdefault(scope, []).append(target[:-3])
+            else:
+                named[(scope, target.rpartition("::")[2])] = target
+    return named, wildcard
+
+
+def _iter_nodes(root: "tree_sitter.Node") -> Iterator["tree_sitter.Node"]:
+    """Every node under ``root``, root first."""
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        yield node
+        stack.extend(reversed(node.children))
+
+
+def _resolve_callee(
+    word: str, scope: str, global_symbols: dict[str, Symbol],
+    imports: tuple[dict[tuple[str, str], str], dict[str, list[str]]],
+    caller_path: str,
+) -> tuple[Optional[Symbol], str]:
+    """The proc a call of ``word`` from a proc in namespace ``scope`` runs,
+    for a caller declared in the file ``caller_path``; ``None`` when Tcl's
+    lookup leads to no proc of the tree, or to a name it cannot settle.
+
+    Tcl's order: a name first in the caller's namespace (where an imported
+    command also sits), then in the global one. :func:`_qualified` reads an
+    absolute name (``::util::helper``) the same in both, so it needs no case
+    of its own. Nothing else is tried: a bare ``other`` is not
+    ``util::other`` (a registry key of the bare word used to make it so).
+
+    The first of those names that the tree declares is the answer, and when
+    SEVERAL files declare it the caller's own file's declaration is the one
+    meant (two test files that each define ``setup`` are not loaded into one
+    interpreter); declared by several files and not by the caller's, it is
+    unresolved (ADR-0064: unresolved beats a guess), where the last file
+    read used to win.
+
+    Returned with what scoped the choice (``resolved_by``): a name written
+    with ``::`` names its namespace (``qualified``); through a ``namespace
+    import`` ``import``; a bare word found in the caller's namespace or in
+    the global one, both of which Tcl makes visible without an import,
+    ``same_module``.
+    """
+    named, wildcard = imports
+    qualified = "::" in word
+    in_scope = resolved_by.QUALIFIED if qualified else resolved_by.SAME_MODULE
+    candidates = [(_qualified(scope, word), in_scope)]
+    if not qualified:
+        if (scope, word) in named:
+            candidates.append((named[(scope, word)], resolved_by.IMPORT))
+        candidates.extend(
+            (f"{ns}::{word}", resolved_by.IMPORT) for ns in wildcard.get(scope, ())
+        )
+    candidates.append((_qualified("", word), in_scope))
+    for name, by in candidates:
+        found, declared = declaration_meant(global_symbols, _ABSOLUTE + name, caller_path)
+        if declared:
+            return found, by
+    return None, in_scope
+
+
 # Tcl built-in commands that should not generate call edges
 _BUILTINS = frozenset({
     "puts", "set", "expr", "return", "if", "else", "while",
@@ -147,25 +322,26 @@ _BUILTINS = frozenset({
 
 
 def _find_enclosing_proc(
-    node: "tree_sitter.Node", path: Path, repo_root: Path,
-) -> Optional[str]:
-    """Find the enclosing procedure for a node."""
+    node: "tree_sitter.Node",
+) -> Optional[tuple["tree_sitter.Node", str]]:
+    """The innermost enclosing procedure that has a name: its node and the
+    word it is declared by."""
     current = node.parent
-    proc_name = None
-    proc_node = None
-
     while current is not None:
         if current.type == "procedure":
-            if proc_name is None:
-                proc_name = _get_proc_name(current)
-                proc_node = current
+            proc_name = _get_proc_name(current)
+            if proc_name:
+                return current, proc_name
         current = current.parent
+    return None
 
-    if proc_name and proc_node is not None:
-        qualified_name = "::".join((*_namespace_path(proc_node), proc_name))
-        rel_path = str(path.relative_to(repo_root))
-        return make_symbol_id("tcl", rel_path, proc_node.start_point[0] + 1, proc_node.end_point[0] + 1, qualified_name, "function")
-    return None  # pragma: no cover
+
+def _proc_scope(proc_node: "tree_sitter.Node", proc_name: str) -> str:
+    """The namespace a procedure's body runs in: its absolute name
+    (:func:`_qualified`) minus its last word. ``proc util::other`` declared
+    at the top level runs in ``util``."""
+    _name, qualified_name = _declared_names(_namespace_path(proc_node), proc_name)
+    return qualified_name.rpartition("::")[0]
 
 
 class TclAnalyzer(TreeSitterAnalyzer):
@@ -174,6 +350,19 @@ class TclAnalyzer(TreeSitterAnalyzer):
     lang = "tcl"
     file_patterns: ClassVar[list[str]] = ["*.tcl", "*.tk"]
     language_pack_name = "tcl"
+
+    def register_symbol(self, symbol: Symbol, global_symbols: dict[str, Symbol]) -> None:
+        """Register a proc under its name and under its absolute name.
+
+        The base class keys a symbol by its name, the proc's last word
+        (``helper`` for ``proc helper`` in ``namespace eval util``). A call
+        names it ``util::helper`` or ``::util::helper``, so each proc is also
+        keyed by its ``qualified_name`` (``::util::helper``, :data:`_ABSOLUTE`),
+        what :func:`_resolve_callee` looks up.
+        """
+        super().register_symbol(symbol, global_symbols)
+        if symbol.kind == "function" and symbol.qualified_name is not None:
+            record_declaration(global_symbols, _ABSOLUTE + symbol.qualified_name, symbol)
 
     def extract_symbols_from_file(
         self, tree: "tree_sitter.Tree", source: bytes,
@@ -219,16 +408,17 @@ class TclAnalyzer(TreeSitterAnalyzer):
                 signature = f"proc {name} {{{', '.join(params)}}}"
 
                 hashed_name = f"{namespace}::{name}" if namespace else name
-                full_name = "::".join((*ns_path, name))
+                short_name, qualified_name = _declared_names(ns_path, name)
 
                 sym = Symbol(
-                    id=make_symbol_id("tcl", rel_path, node.start_point[0] + 1, node.end_point[0] + 1, full_name, "function"),
+                    id=make_symbol_id("tcl", rel_path, node.start_point[0] + 1, node.end_point[0] + 1, short_name, "function"),
                     stable_id=self.compute_stable_id(
-                        node, kind="proc", name=hashed_name,
+                        node, kind="function", name=hashed_name,
                         qualified_name=nested_member_qualified_name(ns_path, hashed_name, "::"),
                         file_stable_id=file_anchor,
                     ),
-                    name=name,
+                    name=short_name,
+                    qualified_name=qualified_name,
                     kind="function",
                     language="tcl",
                     path=rel_path,
@@ -245,26 +435,27 @@ class TclAnalyzer(TreeSitterAnalyzer):
                     cyclomatic_complexity=compute_cyclomatic_complexity(node, "tcl"),
                     line_span=node.end_point[0] - node.start_point[0] + 1,
                 )
-                analysis.symbols.append(sym)
-                analysis.node_for_symbol[sym.id] = node
-                analysis.symbol_by_name[name] = sym
+                analysis.add_symbol(sym, node)
+                analysis.symbol_by_name[short_name] = sym
 
         elif node.type == "namespace":
             name = _get_namespace_name(node)
             if name:
                 proc_count = _count_namespace_procs(node)
+                short_name, qualified_name = _declared_names(ns_path, name)
 
                 sym = Symbol(
                     id=make_symbol_id(
                         "tcl", rel_path, node.start_point[0] + 1, node.end_point[0] + 1,
-                        "::".join((*ns_path, name)), "namespace",
+                        short_name, "namespace",
                     ),
                     stable_id=self.compute_stable_id(
                         node, kind="namespace", name=name,
                         qualified_name=nested_member_qualified_name(ns_path, name, "::"),
                         file_stable_id=file_anchor,
                     ),
-                    name=name,
+                    name=short_name,
+                    qualified_name=qualified_name,
                     kind="namespace",
                     language="tcl",
                     path=rel_path,
@@ -278,8 +469,7 @@ class TclAnalyzer(TreeSitterAnalyzer):
                     origin_run_id=run.execution_id,
                     meta={"proc_count": proc_count},
                 )
-                analysis.symbols.append(sym)
-                analysis.node_for_symbol[sym.id] = node
+                analysis.add_symbol(sym, node)
 
                 # Extract procedures within the namespace
                 for child in node.children:
@@ -316,23 +506,44 @@ class TclAnalyzer(TreeSitterAnalyzer):
         for _ in rel_parts:
             repo_root = repo_root.parent
 
+        # A call's caller is found by the procedure's POSITION (line and
+        # column, :func:`symbols_at`), so two procedures of one name on one
+        # line each anchor their own calls.
+        procs_at = symbols_at([
+            s for s in self.file_symbols(local_symbols) if s.kind == "function"
+        ])
         self._extract_edges_recursive(
             tree.root_node, file_path, repo_root, global_symbols, run, edges,
+            _namespace_imports(tree.root_node), procs_at,
         )
         return edges
 
     def _extract_edges_recursive(
         self, node: "tree_sitter.Node", path: Path, repo_root: Path,
         global_symbols: dict[str, Symbol], run: "AnalysisRun", edges: list[Edge],
+        imports: tuple[dict[tuple[str, str], str], dict[str, list[str]]],
+        procs_at: SymbolsAt,
     ) -> None:
-        """Extract edges from a syntax tree node recursively."""
-        if node.type in ("command_substitution", "command"):
-            caller_id = _find_enclosing_proc(node, path, repo_root)
-            if caller_id:
-                callee_name = _get_command_name(node)
+        """Extract edges from a syntax tree node recursively.
 
-                if callee_name and callee_name not in _BUILTINS:
-                    callee_sym = global_symbols.get(callee_name)
+        ``imports`` is the file's :func:`_namespace_imports`; ``procs_at`` its
+        procedures by declaration position.
+        """
+        if node.type in ("command_substitution", "command"):
+            caller = _find_enclosing_proc(node)
+            # Every named procedure is a symbol (``_extract_symbols_recursive``).
+            if caller and (caller_sym := symbol_declared_by(caller[0], procs_at)) is not None:
+                proc_node, proc_name = caller
+                caller_id = caller_sym.id
+                scope = _proc_scope(proc_node, proc_name)
+                word = _get_command_name(node)
+                callee_name = _callee_word(word)
+
+                if word and callee_name and callee_name not in _BUILTINS:
+                    callee_sym, _by = _resolve_callee(
+                        word, scope, global_symbols, imports,
+                        str(path.relative_to(repo_root)),
+                    )
                     if callee_sym is not None:
                         edge = Edge.create(
                             src=caller_id,
@@ -343,6 +554,7 @@ class TclAnalyzer(TreeSitterAnalyzer):
                             origin_run_id=run.execution_id,
                             evidence_type="ast_call_direct",
                             evidence_lang="tcl",
+                            resolved_by=_by,
                         )
                     else:
                         # WI-nigah Tier 2: split namespace-qualified callee at
@@ -372,7 +584,7 @@ class TclAnalyzer(TreeSitterAnalyzer):
         # Recursively process children
         for child in node.children:
             self._extract_edges_recursive(
-                child, path, repo_root, global_symbols, run, edges,
+                child, path, repo_root, global_symbols, run, edges, imports, procs_at,
             )
 
 

@@ -1,0 +1,38 @@
+- op: create  # cc50
+  at: '2026-12-01T04:46:40Z'  # cc50
+  by: agent  # cc50
+  actor: jgstern_agent  # cc50
+  clock: 1  # cc50
+  nonce: cc50  # cc50
+  data:  # cc50
+    kind: work_item  # cc50
+    title: "make: no calls edge for $(call name,...) to a define"  # cc50
+    status: todo_hard  # cc50
+    priority: 3  # cc50
+    parent:  # cc50
+    tags:  # cc50
+    - analyzer_call_edges  # cc50
+    - call_graph  # cc50
+    - call_graph_plan1  # cc50
+    isbefore: []  # cc50
+    duplicate_of: []  # cc50
+    not_duplicate_of: []  # cc50
+    pr_ref:  # cc50
+    description: "The Make analyzer emits a `function` symbol for a `define` and never a `calls` edge for `$(call name,...)`.\n\nRepro on dev 9f176cd29 (analyze_make_files called directly): `define greet` ... `endef`, and a recipe line `$(call greet,world)` under `all:`. Observed: symbols function 1, target 1; edges none.\n\nMeasured: 9 to 39 `$(call ...)` sites of a repo-defined function per large local repository (counted, none judged).\n\nExpected: a `calls` edge from the target (or the enclosing define) to the defined function. To be done with WI-dijof (a prerequisite naming a target defined later never resolves), which touches the same lookup. Size: small.\n\nEvidence: ~/hypergumbo_lab_notebook/call_graph_plan_11302026/nocall/ (step0_repro.py and its output at dev 9f176cd29; the measuring scripts and per-language fixtures). Plan: ~/hypergumbo_lab_notebook/call_graph_completeness_plan_11302026.md, section 3.7 and step 5 (PR B). Before adding an edge or a symbol, check whether an existing id moves: every stable-id bump is owner-ruled."  # cc50
+    fields: {}  # cc50
+- op: update  # c535
+  at: '2026-12-02T01:46:47Z'  # c535
+  by: agent  # c535
+  actor: jgstern_agent  # c535
+  clock: 2  # c535
+  nonce: c535  # c535
+  set:  # c535
+    status: done  # c535
+    pr_ref: '2500'  # c535
+- op: discuss  # 5f2a
+  at: '2026-12-02T01:46:47Z'  # 5f2a
+  by: agent  # 5f2a
+  actor: jgstern_agent  # 5f2a
+  clock: 3  # 5f2a
+  nonce: 5f2a  # 5f2a
+  message: "FIXED in PR #2500. Repro re-run 2026-12-02 on dev 4b0af5b22 (PR #2500 merged) through the CLI: `hypergumbo run <fixture> --out m.json`, fixtures under the session scratchpad closure/ (copied to ~/hypergumbo_lab_notebook/call_graph_plan1_12012026/prb/closure/). Observed on `define greet` + `$(call greet,world)` under `all:`: calls Makefile:all -> Makefile:greet:function line 6 (same_file). A built-in function name in $(call ...) makes no edge (MAKE_BUILTIN_FUNCTIONS). Corpus measure (55 trees, before plan1 after3 / after PR B tip df2f8ddac, blind judge 15/15 per language, ADR-0064 section 'The missing call edges'): Make resolved calls +23, 15/15 judged right."  # 5f2a

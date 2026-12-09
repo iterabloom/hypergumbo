@@ -131,7 +131,7 @@ type alias Point =
         result = analyze_elm(tmp_path)
         assert not result.skipped
 
-        types = [s for s in result.symbols if s.kind == "type"]
+        types = [s for s in result.symbols if s.kind == "type_alias"]  # decision C8
         names = [t.name for t in types]
         assert "User" in names
         assert "Point" in names

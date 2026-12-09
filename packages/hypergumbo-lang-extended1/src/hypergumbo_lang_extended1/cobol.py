@@ -57,6 +57,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Iterator
 
+from hypergumbo_core import resolved_by
 from hypergumbo_core.ir import Edge, Span, StableId, Symbol, make_pass_id
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
@@ -170,16 +171,36 @@ def _stable_id(kind: str, rel_path: str, name: str, chain: list[str]) -> StableI
 def _resolve_target(
     name: str, program_targets: dict[str, Symbol],
     local_symbols: dict[str, Symbol], resolver: "NameResolver",
-) -> tuple[Symbol | None, float]:
-    """The PERFORM / CALL target ``name`` and its match grade: a paragraph or
-    section of the performing program first, then one of this file, then the
-    repo-wide registry (a CALLed program usually lives in another file)."""
+) -> tuple[Symbol | None, float, str]:
+    """The PERFORM / CALL target ``name``, its match grade and what scoped
+    the choice (``resolved_by``): a paragraph or section of the performing
+    program first (the program's own names, ``same_module``), then one of this
+    file (``same_file``), then the repo-wide registry (a CALLed program
+    usually lives in another file)."""
     key = name.upper()
-    own = program_targets.get(key) or local_symbols.get(key)
+    own = program_targets.get(key)
     if own is not None:
-        return own, resolver.CONFIDENCE_EXACT
+        return own, resolver.CONFIDENCE_EXACT, resolved_by.SAME_MODULE
+    own = local_symbols.get(key)
+    if own is not None:
+        return own, resolver.CONFIDENCE_EXACT, resolved_by.SAME_FILE
     result = resolver.lookup(key)
-    return result.symbol, result.confidence
+    return result.symbol, result.confidence, result.resolved_by
+
+
+def _external_call(
+    src_id: str, name: str, line: int, run_id: str, rel_path: str, call_type: str,
+) -> Edge:
+    """An unresolved PERFORM / CALL edge that carries the two COBOL keys only.
+
+    The assignment replaces what ``make_unresolved_edge`` stamped (the
+    registry's note on the ``file`` key records that discard); it is kept as it
+    was. It lives here, apart from the resolved branch, so that no edge built
+    with ``resolved_by=`` or ``meta=`` is ever the one whose meta is replaced.
+    """
+    edge = make_unresolved_edge("cobol", src_id, name, line, PASS_ID, run_id)
+    edge.meta = {"file": rel_path, "call_type": call_type}
+    return edge
 
 
 class CobolAnalyzer(TreeSitterAnalyzer):
@@ -227,7 +248,7 @@ class CobolAnalyzer(TreeSitterAnalyzer):
                         origin=PASS_ID,
                         origin_run_id=run.execution_id,
                     )
-                    analysis.symbols.append(sym)
+                    analysis.add_symbol(sym)
                     analysis.symbol_by_name[name.upper()] = sym
 
         # Find paragraphs and sections in procedure division
@@ -256,7 +277,7 @@ class CobolAnalyzer(TreeSitterAnalyzer):
                             origin=PASS_ID,
                             origin_run_id=run.execution_id,
                         )
-                        analysis.symbols.append(sym)
+                        analysis.add_symbol(sym)
                         analysis.symbol_by_name[name.upper()] = sym
                 elif node.type == "section_header":
                     full_text = _extract_text(node, source).strip()
@@ -282,7 +303,7 @@ class CobolAnalyzer(TreeSitterAnalyzer):
                             origin=PASS_ID,
                             origin_run_id=run.execution_id,
                         )
-                        analysis.symbols.append(sym)
+                        analysis.add_symbol(sym)
                         analysis.symbol_by_name[name.upper()] = sym
 
         # Find data items in DATA DIVISION. Entries are siblings; the group
@@ -317,7 +338,7 @@ class CobolAnalyzer(TreeSitterAnalyzer):
                 if name:
                     start_line = data_desc.start_point[0] + 1
                     end_line = data_desc.end_point[0] + 1
-                    analysis.symbols.append(
+                    analysis.add_symbol(
                         Symbol(
                             id=make_symbol_id("cobol", rel_path, start_line, end_line, name, "data"),
                             stable_id=_stable_id(
@@ -385,7 +406,7 @@ class CobolAnalyzer(TreeSitterAnalyzer):
                         label_node = find_child_by_type(procedure_node, "label")
                         if label_node:
                             target_name = _extract_text(label_node, source).strip()
-                            target, confidence = _resolve_target(
+                            target, confidence, _by = _resolve_target(
                                 target_name, program_targets, local_symbols, resolver,
                             )
                             if target is not None:
@@ -398,17 +419,14 @@ class CobolAnalyzer(TreeSitterAnalyzer):
                                     origin_run_id=run.execution_id,
                                     evidence_type="ast_perform",
                                     resolution_score=confidence,
+                                    resolved_by=_by,
+                                    meta={"file": rel_path, "call_type": "perform"},
                                 )
                             else:  # pragma: no cover - unresolvable external paragraph
-                                edge = make_unresolved_edge(  # pragma: no cover
-                                    "cobol", src_id, target_name,
-                                    perform.start_point[0] + 1,
-                                    PASS_ID, run.execution_id,
+                                edge = _external_call(  # pragma: no cover
+                                    src_id, target_name, perform.start_point[0] + 1,
+                                    run.execution_id, rel_path, "perform",
                                 )
-                            edge.meta = {
-                                "file": rel_path,
-                                "call_type": "perform",
-                            }
                             edges.append(edge)
 
                 # Find CALL statements
@@ -416,7 +434,7 @@ class CobolAnalyzer(TreeSitterAnalyzer):
                     string_node = find_child_by_type(call, "string")
                     if string_node:
                         target_name = _extract_text(string_node, source).strip().strip('"\'')
-                        target, confidence = _resolve_target(
+                        target, confidence, _by = _resolve_target(
                             target_name, program_targets, local_symbols, resolver,
                         )
                         if target is not None:
@@ -429,17 +447,14 @@ class CobolAnalyzer(TreeSitterAnalyzer):
                                 origin_run_id=run.execution_id,
                                 evidence_type="ast_call",
                                 resolution_score=confidence,
+                                resolved_by=_by,
+                                meta={"file": rel_path, "call_type": "call"},
                             )
                         else:
-                            edge = make_unresolved_edge(
-                                "cobol", src_id, target_name,
-                                call.start_point[0] + 1,
-                                PASS_ID, run.execution_id,
+                            edge = _external_call(
+                                src_id, target_name, call.start_point[0] + 1,
+                                run.execution_id, rel_path, "call",
                             )
-                        edge.meta = {
-                            "file": rel_path,
-                            "call_type": "call",
-                        }
                         edges.append(edge)
 
         return edges

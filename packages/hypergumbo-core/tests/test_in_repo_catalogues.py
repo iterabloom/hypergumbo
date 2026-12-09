@@ -21,6 +21,7 @@ repository. The end-to-end verdicts live in the mainstream package's
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -130,9 +131,190 @@ class TestGitState:
         (tmp_path / "a.yaml").write_text("x: 1\n")
         assert git_state(tmp_path, tmp_path / "a.yaml") == GIT_UNTRACKED
 
+    def test_the_states_match_git_status_on_an_ordinary_repository(
+        self, tmp_path: Path,
+    ) -> None:
+        """Control for the replacement of ``git status --porcelain``: on a
+        repository with no filters, every state reads as status read it."""
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        _git(repo, "init", "-q")
+        for name in ("clean", "edited", "staged", "staged-back", "link-target"):
+            (repo / f"{name}.yaml").write_text("x: 1\n")
+        os.symlink("link-target.yaml", repo / "link.yaml")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-q", "-m", "c")
+        (repo / "edited.yaml").write_text("x: 2\n")
+        (repo / "staged.yaml").write_text("x: 2\n")
+        _git(repo, "add", "staged.yaml")
+        (repo / "staged-back.yaml").write_text("x: 2\n")
+        _git(repo, "add", "staged-back.yaml")
+        (repo / "staged-back.yaml").write_text("x: 1\n")
+        (repo / "new-staged.yaml").write_text("x: 1\n")
+        _git(repo, "add", "new-staged.yaml")
+        (repo / "loose.yaml").write_text("x: 1\n")
+        for name in sorted(p.name for p in repo.glob("*.yaml")):
+            status = subprocess.run(
+                [shutil.which("git") or "git", "status", "--porcelain", "--", name],
+                cwd=repo, capture_output=True, text=True, check=True).stdout
+            expected = (GIT_UNTRACKED if status.startswith("??")
+                        else GIT_MODIFIED if status.strip() else GIT_COMMITTED)
+            assert git_state(repo, repo / name) == expected, name
+
+    def _committed(self, tmp_path: Path, names: "list[str]") -> Path:
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        _git(repo, "init", "-q")
+        for name in names:
+            (repo / name).write_text("x: 1\n")
+        _git(repo, "--literal-pathspecs", "add", "-A")
+        _git(repo, "commit", "-q", "-m", "c")
+        return repo
+
+    def _status(self, repo: Path, name: str) -> str:
+        return subprocess.run(
+            [shutil.which("git") or "git", "--literal-pathspecs", "status", "--porcelain",
+             "--", name], cwd=repo, capture_output=True, text=True, check=True).stdout
+
+    def test_an_untracked_link_to_a_committed_file_is_untracked(self, tmp_path: Path) -> None:
+        """The link is the file asked about, not what it points at."""
+        repo = self._committed(tmp_path, ["real.yaml"])
+        os.symlink("real.yaml", repo / "cat.yaml")
+        assert self._status(repo, "cat.yaml").startswith("??")  # control
+        assert git_state(repo, repo / "cat.yaml") == GIT_UNTRACKED
+
+    def test_a_committed_file_replaced_by_a_link_to_the_same_bytes_is_modified(
+        self, tmp_path: Path,
+    ) -> None:
+        repo = self._committed(tmp_path, ["cat.yaml", "same.yaml"])
+        (repo / "cat.yaml").unlink()
+        os.symlink("same.yaml", repo / "cat.yaml")
+        assert self._status(repo, "cat.yaml").strip()  # control: a typechange
+        assert git_state(repo, repo / "cat.yaml") == GIT_MODIFIED
+
+    def test_a_name_that_reads_as_pathspec_magic_is_taken_literally(
+        self, tmp_path: Path,
+    ) -> None:
+        names = [":(exclude)c.yaml", ":!x.yaml", "*.yaml", "[ab].yaml", "a.yaml"]
+        repo = self._committed(tmp_path, names)
+        (repo / "a.yaml").write_text("x: 2\n")
+        for name in names[:-1]:
+            assert not self._status(repo, name).strip(), name  # control
+            assert git_state(repo, repo / name) == GIT_COMMITTED, name
+        assert git_state(repo, repo / "a.yaml") == GIT_MODIFIED
+
+    def test_a_name_that_is_not_utf8(self, tmp_path: Path) -> None:
+        name = os.fsdecode(b"cat\xff.yaml")
+        repo = self._committed(tmp_path, [name])
+        assert git_state(repo, repo / name) == GIT_COMMITTED
+        (repo / name).write_text("x: 2\n")
+        assert git_state(repo, repo / name) == GIT_MODIFIED
+
+    def test_a_sha256_repository(self, tmp_path: Path) -> None:
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        _git(repo, "init", "-q", "--object-format=sha256")
+        (repo / "a.yaml").write_text("x: 1\n")
+        _git(repo, "add", "a.yaml")
+        _git(repo, "commit", "-q", "-m", "c")
+        assert git_state(repo, repo / "a.yaml") == GIT_COMMITTED
+        (repo / "a.yaml").write_text("x: 2\n")
+        assert git_state(repo, repo / "a.yaml") == GIT_MODIFIED
+
+    def test_a_tracked_symlink_is_hashed_as_its_target_name(self, tmp_path: Path) -> None:
+        from hypergumbo_core.in_repo_catalogues import _blob_id
+
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        _git(repo, "init", "-q")
+        os.symlink("elsewhere.yaml", repo / "l.yaml")
+        _git(repo, "add", "l.yaml")
+        staged = subprocess.run([shutil.which("git") or "git", "ls-files", "-s", "l.yaml"],
+                                cwd=repo, capture_output=True, text=True, check=True).stdout
+        mode, oid = staged.split()[:2]
+        assert mode == "120000"
+        assert _blob_id(repo / "l.yaml", mode, len(oid)) == oid
+
     def test_is_inside(self, tmp_path: Path) -> None:
         assert is_inside(tmp_path, tmp_path / "x" / "y.yaml")
         assert not is_inside(tmp_path / "x", tmp_path / "y.yaml")
+
+
+class TestALinkIsJudgedByWhatItLoads:
+    """The second review's MEDIUM 4: the loader follows a link, so the label
+    is the weakest state of every entry on the way, not the link's alone."""
+
+    def _repo(self, tmp_path: Path) -> Path:
+        repo = tmp_path / "repo"
+        (repo / "dropped").mkdir(parents=True)
+        _git(repo, "init", "-q")
+        (repo / ".gitignore").write_text("dropped/\n")
+        (repo / "real.yaml").write_text("x: 1\n")
+        return repo
+
+    def _commit(self, repo: Path, *names: str) -> None:
+        _git(repo, "add", "-f", *names)
+        _git(repo, "commit", "-q", "-m", "c")
+
+    def _status(self, repo: Path, name: str) -> str:
+        return subprocess.run([shutil.which("git") or "git", "status", "--porcelain", "--", name],
+                              cwd=repo, capture_output=True, text=True, check=True).stdout
+
+    def test_a_committed_link_to_an_untracked_file(self, tmp_path: Path) -> None:
+        repo = self._repo(tmp_path)
+        os.symlink("dropped/real.yaml", repo / "cat.yaml")
+        self._commit(repo, ".gitignore", "cat.yaml")
+        (repo / "dropped" / "real.yaml").write_text("x: 2\n")
+        assert self._status(repo, "cat.yaml") == ""  # control: git calls the link clean
+        assert git_state(repo, repo / "cat.yaml") == GIT_UNTRACKED
+
+    def test_a_committed_link_to_a_modified_file(self, tmp_path: Path) -> None:
+        repo = self._repo(tmp_path)
+        os.symlink("real.yaml", repo / "cat.yaml")
+        self._commit(repo, ".gitignore", "cat.yaml", "real.yaml")
+        assert git_state(repo, repo / "cat.yaml") == GIT_COMMITTED
+        (repo / "real.yaml").write_text("x: 2\n")
+        assert git_state(repo, repo / "cat.yaml") == GIT_MODIFIED
+
+    def test_an_untracked_link_to_a_committed_file(self, tmp_path: Path) -> None:
+        repo = self._repo(tmp_path)
+        self._commit(repo, ".gitignore", "real.yaml")
+        os.symlink("real.yaml", repo / "cat.yaml")
+        assert git_state(repo, repo / "cat.yaml") == GIT_UNTRACKED
+
+    def test_a_target_outside_the_repository(self, tmp_path: Path) -> None:
+        repo = self._repo(tmp_path)
+        (tmp_path / "outside.yaml").write_text("x: 1\n")
+        os.symlink("../outside.yaml", repo / "cat.yaml")
+        self._commit(repo, ".gitignore", "cat.yaml")
+        assert git_state(repo, repo / "cat.yaml") == GIT_UNTRACKED
+
+    def test_a_chain_of_two_links(self, tmp_path: Path) -> None:
+        repo = self._repo(tmp_path)
+        (repo / "other.yaml").write_text("x: 1\n")
+        os.symlink("b.yaml", repo / "a.yaml")
+        os.symlink("real.yaml", repo / "b.yaml")
+        self._commit(repo, ".gitignore", "a.yaml", "b.yaml", "real.yaml", "other.yaml")
+        assert git_state(repo, repo / "a.yaml") == GIT_COMMITTED
+        (repo / "b.yaml").unlink()  # the middle link re-pointed, both files committed
+        os.symlink("other.yaml", repo / "b.yaml")
+        assert git_state(repo, repo / "a.yaml") == GIT_MODIFIED
+        (repo / "b.yaml").unlink()  # ...then pointed at a file git ignores
+        os.symlink("dropped/real.yaml", repo / "b.yaml")
+        (repo / "dropped" / "real.yaml").write_text("x: 1\n")
+        assert git_state(repo, repo / "a.yaml") == GIT_UNTRACKED
+        _git(repo, "rm", "-q", "--cached", "b.yaml")  # the middle link untracked
+        _git(repo, "commit", "-q", "-m", "drop b")
+        (repo / "b.yaml").unlink()
+        os.symlink("real.yaml", repo / "b.yaml")
+        assert git_state(repo, repo / "a.yaml") == GIT_UNTRACKED
+
+    def test_a_loop_reads_untracked(self, tmp_path: Path) -> None:
+        repo = self._repo(tmp_path)
+        os.symlink("b.yaml", repo / "a.yaml")
+        os.symlink("a.yaml", repo / "b.yaml")
+        self._commit(repo, ".gitignore", "a.yaml", "b.yaml")
+        assert git_state(repo, repo / "a.yaml") == GIT_UNTRACKED
 
 
 class TestTheOptIn:

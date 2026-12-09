@@ -127,6 +127,7 @@ from pathlib import Path
 from typing import Iterator
 from urllib.parse import urlparse
 
+from .. import resolved_by
 from ..analyze.base import (
     make_site_stable_id,
     make_symbol_id,
@@ -1577,8 +1578,13 @@ def link_http(root: Path, route_symbols: list[Symbol]) -> HttpLinkResult:
                 # derived-from endpoints: the client node is minted here; the route is joined by URL
                 #   path (meta url_path)
                 derived_from=[matched_route.id],
+                resolved_by=resolved_by.KEY_MATCH,
             )
+            # Not passed as ``meta=``: ``http_method`` is
+            # registered on symbol_meta, a key has one axis (WI-kuhoh), and
+            # the registration gate refuses it there.
             edge.meta = {
+                **(edge.meta or {}),
                 "protocol": "http",
                 "http_method": call.method,
                 "url_path": call_path,
@@ -1657,9 +1663,9 @@ HTTP_REQUIREMENTS = [
     # absent although .elm files are scanned for CLIENT calls: no elm pass
     # emits a route.
     depends_on=[[
-        "clojure", "csharp", "elixir", "go", "groovy", "java", "javascript",
-        "kotlin", "php", "play-routes", "python", "ruby", "rust", "scala",
-        "swift",
+        "clojure", "csharp", "elixir", "fsharp", "go", "groovy", "java",
+        "javascript", "kotlin", "php", "play-routes", "python", "r", "ruby",
+        "rust", "scala", "swift",
     ]],
     activation=always_on_unreviewed(),
 )

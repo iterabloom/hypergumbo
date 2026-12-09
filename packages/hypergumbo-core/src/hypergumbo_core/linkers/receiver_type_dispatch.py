@@ -19,9 +19,10 @@ on ``x``'s type hierarchy:
 Both are the **same search**: build an index keyed by the declared
 receiver/first-parameter type name, then look up by the call's inferred
 ``receiver_type_hint`` and match the callee short name. Only the *analyzer-side
-detection* (which meta key populates the index) and the emitted
-``evidence_type`` differ; ``edge_type`` is always ``calls`` (ADR-0023 forbids an
-``extension``/``ufcs`` edge_type — it is endpoint-derivable).
+detection* (which meta key populates the index) differs; the edge is a
+``calls`` edge on the ``ast_call`` pathway whose resolution mark is
+``receiver_type`` (ADR-0023 forbids an ``extension``/``ufcs`` edge_type, and
+the extension or UFCS form is read off the target's ``meta`` key).
 
 This is DISTINCT from ``inherited_calls.py`` (the hierarchy-walk family): that
 linker walks the receiver type's ancestor chain to find an *inherited method*;
@@ -39,21 +40,50 @@ Analyzers do NOT resolve these calls themselves. They:
 2. emit the call site as an unresolved ``calls`` edge carrying
    ``receiver_type_hint`` (via ``make_unresolved_edge``).
 
-Current producers: Kotlin stamps ``extension_receiver`` and D stamps
+Current producers: Kotlin and C# stamp ``extension_receiver`` and D stamps
 ``ufcs_receiver_type``. The other languages listed above are not yet
 stamped by their analyzers, so this linker resolves nothing for them.
+
+Both sides are matched on the type's NAME, with the type arguments the source
+wrote removed (``type_visibility.without_type_arguments``): ``fun
+List<Int>.foo()`` is invocable on any ``List`` receiver, and no generic
+type-checking is done.
+
+Of several overloads of one extension on one receiver type, the ones that
+take the call's argument count with the least help, and of those the ones
+the arguments the stub states leave (``overload_arity.best_by_arguments``,
+the receiver not among the arguments), are the candidates.
+
+What the match does not do, measured on the C# adapter of ADR-0064 (Dapper,
+Polly, Serilog): two overloads of one extension on one receiver type that
+the call's facts do not tell apart count as two candidates and withhold the
+bind (16 of 53 extension calls, before arguments were stated); a receiver
+that is a method type parameter (``this TBuilder builder``) is matched by the
+parameter's name; a nullable receiver (``T?``) is indexed under that spelling
+and no hint matches it; the receiver's ancestors are not walked (an extension
+on an interface is not reached from an implementing class); and the
+extension's namespace is not checked against the caller's imports.
 
 This linker owns the receiver-type-keyed search. Resolution is gated to the
 call site's own ``src_lang`` (INV-milud: never cross-resolve across languages),
 and an ambiguous hint (two distinct same-type/same-name candidates) withholds
-rather than misbinds (the INV-fahub spirit).
+rather than misbinds (the INV-fahub spirit), reporting the candidates it
+withheld among (``LinkerResult.refused``: the registry states them on the
+stub as ``candidates``; ADR-0064 ruling 4).
 """
 
 from __future__ import annotations
 
 import time
+from typing import TYPE_CHECKING
 
+from .. import resolved_by
 from ..ir import PASS_VERSION, AnalysisRun, Edge, Symbol, make_pass_id
+from ..arguments import stated as stated_arguments
+from ..overload_arity import (
+    best_by_arguments, best_by_arity, by_type_arguments, written_type_arguments,
+)
+from ..type_visibility import without_type_arguments
 from .method_call_recovery import parse_unresolved_name, short_name
 from .registry import (
     LinkerActivation,
@@ -62,49 +92,35 @@ from .registry import (
     register_linker,
 )
 
+if TYPE_CHECKING:
+    from .inherited_calls import ArgumentTypes
+
 PASS_ID = make_pass_id("receiver-type-dispatch-linker")
 
-# Callable-definition ``meta`` keys that declare a receiver type, paired with
-# the ``evidence_type`` a resolution through that key emits. Extension members
-# reuse the existing ``ast_call_extension`` seed (0.8); UFCS free functions use
-# the ``ast_call_ufcs`` seed added alongside this linker (also 0.8 — both are a
-# receiver-type-verified bind).
-_RECEIVER_META_EVIDENCE: tuple[tuple[str, str], ...] = (
-    ("extension_receiver", "ast_call_extension"),
-    ("ufcs_receiver_type", "ast_call_ufcs"),
-)
-
-
-def _base_type(type_name: str) -> str:
-    """Strip generic parameters: ``List<Int>`` → ``List``.
-
-    Extension / UFCS resolution matches on the base type, not the
-    instantiation — ``fun List<Int>.foo()`` is invocable on any ``List``
-    receiver. hypergumbo does not do full generic type-checking, so both
-    the declared receiver type and the call-site ``receiver_type_hint`` are
-    normalized to their base name before the index lookup (this reproduces
-    the base-name matching the Kotlin analyzer did in-line before WI-lodij).
-    """
-    return type_name.split("<", 1)[0]
+#: The ``meta`` keys by which a callable says it is called ON A RECEIVER of a
+#: type it names, although it is declared outside that type: an extension
+#: member, a UFCS free function. A bind through either is a bind on an
+#: established receiver type, and takes that mark's confidence.
+RECEIVER_META_KEYS: tuple[str, ...] = ("extension_receiver", "ufcs_receiver_type")
 
 
 def _build_receiver_type_index(
     symbols: list[Symbol],
-) -> dict[tuple[str, str, str], list[tuple[str, str]]]:
+) -> dict[tuple[str, str, str], list[str]]:
     """Index callable definitions by (language, base receiver type, short name).
 
-    Value is a list of ``(callable_symbol_id, evidence_type)`` — a list so the
-    resolver can detect an ambiguous (multiple distinct target) hint.
+    Value is a list of callable symbol ids — a list so the resolver can
+    detect an ambiguous (multiple distinct target) hint.
     """
-    index: dict[tuple[str, str, str], list[tuple[str, str]]] = {}
+    index: dict[tuple[str, str, str], list[str]] = {}
     for sym in symbols:
         meta = sym.meta or {}
-        for meta_key, evidence in _RECEIVER_META_EVIDENCE:
+        for meta_key in RECEIVER_META_KEYS:
             receiver_type = meta.get(meta_key)
             if not receiver_type:
                 continue
-            key = (sym.language, _base_type(receiver_type), short_name(sym.name))
-            index.setdefault(key, []).append((sym.id, evidence))
+            key = (sym.language, without_type_arguments(receiver_type), short_name(sym.name))
+            index.setdefault(key, []).append(sym.id)
     return index
 
 
@@ -132,7 +148,11 @@ def link_receiver_type_dispatch(ctx: LinkerContext) -> LinkerResult:
         if e.edge_type == "calls" and e.is_resolved
     }
 
+    # The world stated arguments are judged in, built at the first stub
+    # that states any (``inherited_calls.ArgumentTypes``).
+    argument_types: ArgumentTypes | None = None
     new_edges: list[Edge] = []
+    refused: list[tuple[str, list[str]]] = []
     for edge in ctx.edges:
         if edge.edge_type != "calls" or edge.is_resolved:
             continue
@@ -140,24 +160,58 @@ def link_receiver_type_dispatch(ctx: LinkerContext) -> LinkerResult:
         if not receiver_type_hint:
             continue
         src_sym = symbol_by_id.get(edge.src)
-        src_lang = src_sym.language if src_sym else None
-        if src_lang is None:
+        if src_sym is None or src_sym.language is None:
             continue
+        src_lang = src_sym.language
         callee_short = parse_unresolved_name(edge.dst)
         if not callee_short:
             continue
 
         candidates = index.get(
-            (src_lang, _base_type(receiver_type_hint), callee_short),
+            (src_lang, without_type_arguments(receiver_type_hint), callee_short),
         )
         if not candidates:
             continue
+        # Overloads of one extension: only the ones that take the arguments
+        # the call writes with the least help are candidates
+        # (``overload_arity.best_by_arity``; the receiver is not among the
+        # arguments). Without the fact every one stays.
+        argument_count = (edge.meta or {}).get("argument_count")
+        if isinstance(argument_count, int):
+            admitted = {s.id for s in best_by_arity(
+                [symbol_by_id[sym_id] for sym_id in candidates],
+                argument_count, on_receiver=True,
+            )}
+            candidates = [c for c in candidates if c in admitted]
+            if not candidates:
+                continue
+        # Of several still, the ones of the type arguments the call writes
+        # (``overload_arity.by_type_arguments``), then the ones its stated
+        # arguments leave (``overload_arity.best_by_arguments``; the
+        # receiver is not among the arguments).
+        if len(set(candidates)) > 1:
+            of_arity = {s.id for s in by_type_arguments(
+                [symbol_by_id[sym_id] for sym_id in dict.fromkeys(candidates)],
+                written_type_arguments(edge.meta),
+            )}
+            candidates = [c for c in candidates if c in of_arity]
+        arguments = stated_arguments(edge.meta)
+        if arguments is not None and len(set(candidates)) > 1:
+            if argument_types is None:
+                from .inherited_calls import ArgumentTypes
+
+                argument_types = ArgumentTypes.of(ctx)
+            left = {s.id for s in best_by_arguments(
+                [symbol_by_id[sym_id] for sym_id in dict.fromkeys(candidates)],
+                arguments, argument_types.judge_for(src_sym, on_receiver=True),
+            )}
+            candidates = [c for c in candidates if c in left]
         # Ambiguity gate: two distinct targets for the same (lang, type, name)
-        # → withhold rather than misbind (INV-fahub).
-        distinct_targets = {sym_id for sym_id, _ev in candidates}
-        if len(distinct_targets) > 1:
+        # → withhold rather than misbind (INV-fahub), and say among what.
+        if len(set(candidates)) > 1:
+            refused.append((edge.id, list(dict.fromkeys(candidates))))
             continue
-        target_id, evidence_type = candidates[0]
+        target_id = candidates[0]
         if (edge.src, target_id) in existing_call_pairs:
             continue
 
@@ -165,12 +219,13 @@ def link_receiver_type_dispatch(ctx: LinkerContext) -> LinkerResult:
             src=edge.src, dst=target_id, edge_type="calls",
             line=edge.line,
             origin=PASS_ID, origin_run_id=run.execution_id,
-            evidence_type=evidence_type,
+            evidence_type="ast_call",
             is_resolved=True,
             derived_from=[edge.src, target_id, edge.id],
+            resolved_by=resolved_by.RECEIVER_TYPE,
         )
         new_edges.append(resolved)
         existing_call_pairs.add((edge.src, target_id))
 
     run.duration_ms = int((time.time() - start_time) * 1000)
-    return LinkerResult(symbols=[], edges=new_edges, run=run)
+    return LinkerResult(symbols=[], edges=new_edges, run=run, refused=refused)

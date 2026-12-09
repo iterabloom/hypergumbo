@@ -3,7 +3,7 @@
 # Woodpecker full-suite workflow — whole-codebase 100%-coverage validation.
 # Port of .github/workflows/full-suite.yml. CRON-ONLY, via a Woodpecker cron
 # named "full-suite" (configured in the repo's Woodpecker settings, NOT here —
-# intended schedule 0 1,13 * * *). The GHA source deliberately REMOVED the
+# schedule 0 1,9,21 * * *, set by the owner 2026-11-19). The GHA source deliberately REMOVED the
 # post-merge push trigger ("with 20+ merges/day and singleton concurrency the
 # queue never clears") and serialized runs via `concurrency: full-suite-singleton`.
 # Woodpecker has no in-file concurrency guard — if you ever add a push trigger,
@@ -68,6 +68,7 @@ steps:
         fi
         echo "✅ clone carries no partial-clone filter (trees are local)"
       - '[ -f "$(git rev-parse --git-dir)/shallow" ] && git fetch --unshallow origin || echo "repo already complete"'
+      - scripts/publish-scheduled-verdict mark prepare-git
 
   - name: build-grammars
     image: python:3.11-bookworm
@@ -75,6 +76,7 @@ steps:
     commands:
       - python3 -m pip install --upgrade pip setuptools wheel
       - ./scripts/build-source-grammars --wheels-dir "$CI_WORKSPACE/.grammar-wheels"
+      - scripts/publish-scheduled-verdict mark build-grammars
 
   # ── whole-codebase 100% (WI-kalub full-suite teeth) ────────────────────────
   - name: test-all-packages
@@ -95,7 +97,7 @@ steps:
       # container/interpreter interaction and INV-libib's per-leg logs are
       # the next prerequisite. Independent of the experiment, the two
       # whole-suite pipelines should not silently differ in install set.
-      - pip install -e packages/hypergumbo-core -e packages/hypergumbo-lang-mainstream -e packages/hypergumbo-lang-common -e packages/hypergumbo-lang-extended1 -e packages/hypergumbo-lang-rust-analyzer -e packages/hypergumbo-lang-scip-python -e "packages/hypergumbo-tracker[dev,tui]" -e packages/hypergumbo
+      - pip install -e packages/hypergumbo-core -e packages/hypergumbo-lang-mainstream -e packages/hypergumbo-lang-common -e packages/hypergumbo-lang-extended1 -e packages/hypergumbo-lang-rust-analyzer -e packages/hypergumbo-lang-scip-python -e packages/hypergumbo-lang-scip-typescript -e packages/hypergumbo-lang-scip-java -e "packages/hypergumbo-tracker[dev,tui]" -e packages/hypergumbo
       - ./scripts/build-source-grammars --wheels-dir "$CI_WORKSPACE/.grammar-wheels"
       - |
         if [ -f /sys/fs/cgroup/cpu.max ]; then
@@ -111,14 +113,19 @@ steps:
           --cov=packages/hypergumbo-lang-extended1/src \
           --cov=packages/hypergumbo-lang-rust-analyzer/src \
           --cov=packages/hypergumbo-lang-scip-python/src \
+          --cov=packages/hypergumbo-lang-scip-typescript/src \
+          --cov=packages/hypergumbo-lang-scip-java/src \
           --cov=packages/hypergumbo-tracker/src \
-          --cov-report=term-missing --cov-fail-under=100 \
+          --cov-report=term-missing \
+          --cov-report=json:.git/scheduled-verdict/coverage.json \
+          --cov-fail-under=100 \
           --cov-config=.coveragerc.no-embeddings \
           packages/*/tests/
         # Top-level tests that need the installed packages, which
         # test-agent-infra ignores (see there). A separate run, so they add
         # no coverage to the package gate above.
-        pytest -o addopts="" --tb=short tests/test_score_readability.py tests/test_smart_test_bed.py
+        pytest -o addopts="" --tb=short tests/test_score_readability.py tests/test_smart_test_bed.py tests/test_measure_go_import_versioning.py tests/test_measure_arms_survey.py
+      - scripts/publish-scheduled-verdict mark test-all-packages
 
   # ── self-map ratchets: WI-jigup self-tree-validation + WI-ratuv ───────────
   # Builds ONE behaviour map of hypergumbo's OWN tree and runs both ratchets
@@ -171,7 +178,7 @@ steps:
       - apt-get update && apt-get install -y --no-install-recommends nodejs npm
       - npm install -g @sourcegraph/scip-python@0.6.6
       - pip install --upgrade pip && pip install jsonschema
-      - pip install -e packages/hypergumbo-core -e packages/hypergumbo-lang-mainstream -e packages/hypergumbo-lang-common -e packages/hypergumbo-lang-extended1 -e packages/hypergumbo-lang-scip-python -e "packages/hypergumbo-tracker[dev]"
+      - pip install -e packages/hypergumbo-core -e packages/hypergumbo-lang-mainstream -e packages/hypergumbo-lang-common -e packages/hypergumbo-lang-extended1 -e packages/hypergumbo-lang-scip-python -e packages/hypergumbo-lang-scip-typescript -e packages/hypergumbo-lang-scip-java -e "packages/hypergumbo-tracker[dev]"
       - ./scripts/build-source-grammars --wheels-dir "$CI_WORKSPACE/.grammar-wheels"
       - python -m hypergumbo_core run . --out /tmp/self-tree.json
       - |
@@ -185,6 +192,7 @@ steps:
         fi
         echo "self-tree-validation exit=$stv  test-only-reachability exit=$tor"
         if [ "$stv" != "0" ] || [ "$tor" != "0" ]; then exit 1; fi
+      - scripts/publish-scheduled-verdict mark self-tree-validation
 
   # ── WI-vanun / WI-ninoz self-claim drift gate — THE ONLY ARM ───────────────
   # Ported from .github/workflows/full-suite.yml, where it had been running on
@@ -202,7 +210,7 @@ steps:
   # tests/test_ci_self_claims_gate_scope.py pins that this arm survives, stays
   # unconditional, and actually invokes the script.
   #
-  # DETECTION IS NOW BOUNDED BY THE CRON CADENCE (~12h), not by one commit.
+  # DETECTION IS NOW BOUNDED BY THE CRON CADENCE (up to 12 h, 21:00 -> 09:00 UTC), not by one commit.
   # This workflow publishes ONE aggregate status for all six of its steps, so
   # on GitHub a drift verdict reads as "full-suite is red" — read it with
   # `ci-debug cron-status`, which finds the verdict on whatever commit carries
@@ -217,6 +225,7 @@ steps:
       - pip install -e packages/hypergumbo-core -e packages/hypergumbo-lang-mainstream -e packages/hypergumbo-lang-common -e packages/hypergumbo-lang-extended1 -e "packages/hypergumbo-tracker[dev]"
       - ./scripts/build-source-grammars --wheels-dir "$CI_WORKSPACE/.grammar-wheels"
       - PYTHON=python scripts/check-self-claims
+      - scripts/publish-scheduled-verdict mark self-claims-gate
 
   # ── WI-vumum independent I/O allowlist — cron arm ──────────────────────────
   # The per-PR arm (woodpecker.yml `io-allowlist`) is path-filtered; this arm is
@@ -228,6 +237,7 @@ steps:
     commands:
       - pip install --upgrade pip && pip install "pyyaml>=6"
       - scripts/check-io-allowlist
+      - scripts/publish-scheduled-verdict mark io-allowlist
 
   # ── allowlist COMMANDS, traced — cron arm (check-allowlist-commands) ───────
   # Every subcommand, in the variants that change a path (cold / warm /
@@ -238,7 +248,9 @@ steps:
   # gitleaks or sentence-transformers: the script supplies stand-ins (the
   # question is whether hypergumbo's own line runs, not what the tool says)
   # and names them; numpy is what hypergumbo's embedding code does with a
-  # loaded model. A variant that cannot run fails the step BY NAME. ~10 min.
+  # loaded model. The two npm indexers are the real ones: scip-typescript
+  # 0.4.0 is the version its recorded fixture was produced with, and its
+  # dependencies ask for node 18 at most, which is Bookworm's. A variant that cannot run fails the step BY NAME. ~10 min.
   - name: allowlist-commands-trace
     image: python:3.12-bookworm
     depends_on: []
@@ -247,9 +259,11 @@ steps:
     commands:
       - apt-get update && apt-get install -y --no-install-recommends nodejs npm
       - npm install -g @sourcegraph/scip-python@0.6.6
+      - npm install -g @sourcegraph/scip-typescript@0.4.0
       - pip install --upgrade pip && pip install "pyyaml>=6" numpy
-      - pip install -e packages/hypergumbo-core -e packages/hypergumbo-lang-mainstream -e packages/hypergumbo-lang-common -e packages/hypergumbo-lang-extended1 -e packages/hypergumbo-lang-rust-analyzer -e packages/hypergumbo-lang-scip-python
+      - pip install -e packages/hypergumbo-core -e packages/hypergumbo-lang-mainstream -e packages/hypergumbo-lang-common -e packages/hypergumbo-lang-extended1 -e packages/hypergumbo-lang-rust-analyzer -e packages/hypergumbo-lang-scip-python -e packages/hypergumbo-lang-scip-typescript -e packages/hypergumbo-lang-scip-java
       - scripts/check-allowlist-commands --trace
+      - scripts/publish-scheduled-verdict mark allowlist-commands-trace
 
   # ── top-level forge/governance + agent-infra suite (no package coverage) ───
   - name: test-agent-infra
@@ -290,7 +304,11 @@ steps:
       #           the plugin pytest rejects the arguments (exit 4) before
       #           collecting anything, so all five tests failed here while
       #           passing on every machine that has pytest-cov.
-      - pip install pytest pytest-xdist pytest-cov pyyaml 'hypothesis~=6.100' rich 'mypy~=2.1.0'
+      #   pytest is pinned to the dev extras' spec: nothing else in this step
+      #           constrains it, and pytest 9.2.0 with pytest-xdist 3.8.0
+      #           ignores --dist=loadgroup's grouping (a marked module ran
+      #           on three workers). tests/test_ci_pytest_pin.py pins it.
+      - pip install 'pytest~=9.0.2' pytest-xdist pytest-cov pyyaml 'hypothesis~=6.100' rich 'mypy~=2.1.0'
       - |
         if [ -f /sys/fs/cgroup/cpu.max ]; then
           read quota period < /sys/fs/cgroup/cpu.max
@@ -307,6 +325,42 @@ steps:
         #   test_smart_test_bed — scripts/smart-test-bed imports
         #           hypergumbo_core and drives smart-test, whose slice needs an
         #           installed hypergumbo.
+        #   test_measure_go_import_versioning — scripts/measure-go-import-
+        #           versioning.py imports hypergumbo_lang_mainstream.go.
+        #   test_measure_arms_survey — runs a real survey through
+        #           scripts/measure-arms, which imports hypergumbo_core.
         pytest tests/ -o addopts="" -n "$WORKERS" --dist=loadgroup --tb=short \
           --ignore=tests/test_score_readability.py \
-          --ignore=tests/test_smart_test_bed.py
+          --ignore=tests/test_smart_test_bed.py \
+          --ignore=tests/test_measure_go_import_versioning.py \
+          --ignore=tests/test_measure_arms_survey.py
+      - scripts/publish-scheduled-verdict mark test-agent-infra
+
+  # ── publish the verdict to the badges branch (scripts/publish-scheduled-verdict)
+  # Every step above ends with `publish-scheduled-verdict mark <its name>`,
+  # reached only when all its other commands passed (`set -e`); Woodpecker
+  # gives a step no other step's result, but the steps share .git. This step
+  # runs on success AND failure, after every other step, and pushes
+  # scheduled/full-suite.json (each step passed / not_passed, the commit, the
+  # coverage figure from test-all-packages' JSON report) plus the README's
+  # shields.io badges to the `badges` branch. Session start reads the verdict
+  # from origin/badges (.agent/hooks/_shared/cron_status_nudge.py).
+  #  • THE SECRET. The push uses the deploy key in the repository secret
+  #    `badges_deploy_key`, allowed for the cron event. A step naming a secret
+  #    that does not exist, or that this event may not use, is a COMPILE ERROR
+  #    for the whole workflow: without the secret, NO step of this file runs.
+  #  • ITS FAILURE IS DELIBERATE. A publish that did not happen exits 1 and
+  #    turns the run red. The GitHub Actions badge step this replaces ended in
+  #    `|| echo "Push failed"` and its badge stood frozen for five months
+  #    unnoticed. Never add `failure: ignore` or `|| true` here.
+  #    tests/test_scheduled_verdict_ci_wiring.py pins all of this.
+  - name: publish-verdict
+    image: python:3.11-bookworm
+    depends_on: [prepare-git, build-grammars, test-all-packages, self-tree-validation, self-claims-gate, io-allowlist, allowlist-commands-trace, test-agent-infra]
+    when:
+      - status: [success, failure]
+    environment:
+      BADGES_DEPLOY_KEY:
+        from_secret: badges_deploy_key
+    commands:
+      - scripts/publish-scheduled-verdict publish --workflow full-suite --coverage-json .git/scheduled-verdict/coverage.json --steps prepare-git build-grammars test-all-packages self-tree-validation self-claims-gate io-allowlist allowlist-commands-trace test-agent-infra

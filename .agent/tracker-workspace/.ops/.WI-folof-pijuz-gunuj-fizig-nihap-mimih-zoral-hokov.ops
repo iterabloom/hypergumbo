@@ -1,0 +1,23 @@
+- op: create  # 5dcd
+  at: '2026-11-30T14:36:22Z'  # 5dcd
+  by: agent  # 5dcd
+  actor: jgstern_agent  # 5dcd
+  clock: 1  # 5dcd
+  nonce: 5dcd  # 5dcd
+  data:  # 5dcd
+    kind: work_item  # 5dcd
+    title: "Handlebars `helper` and `partial` symbols get no file `contains` edge (CONTAINABLE_KINDS holds `block` only)"  # 5dcd
+    status: todo_soft  # 5dcd
+    priority: 3  # 5dcd
+    parent:  # 5dcd
+    tags:  # 5dcd
+    - containment  # 5dcd
+    - handlebars  # 5dcd
+    - analysis_quality  # 5dcd
+    - v21_residual  # 5dcd
+    isbefore: []  # 5dcd
+    duplicate_of: []  # 5dcd
+    not_duplicate_of: []  # 5dcd
+    pr_ref:  # 5dcd
+    description: "The containment linker roots a Handlebars symbol at its file only when its kind is `block`. `helper` and `partial` are neither containable nor container kinds, so every helper call and partial reference is an orphan in the containment tree. PR #2473 (the v21 pull request) made it visible: the 42 block names on vault ui that now read whole (`each-in`) became kind `helper` and lost their contains edge. Repro: `~/hypergumbo_lab_notebook/v21_11292026/tmpl/fixtures/WI-tadam_handlebars/a.hbs`, `hypergumbo run <copy> --out m.json`; observed the only contains edge is file -> `4-4:each:block`; expected one each to `1-1:each-in:helper`, the two `my.*` helpers and the four partials. Seen: vault ui, 97 helpers without contains on the base arm (builder), 42 more after the v21 change. Adding kinds adds edges and moves no id: no bump. Not checked: which other template kinds (Blade `yield`, `component`; Twig `call_site`) lack the edge; consumers (slice, sketch tree) not measured."  # 5dcd
+    fields: {}  # 5dcd

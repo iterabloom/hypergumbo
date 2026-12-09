@@ -20,3 +20,39 @@
     pr_ref:  # 60b6
     description: "WHAT, after PR #2200:\n- `func (s *Stack[T]) Push` is named `Push`, not `Stack.Push`.\n- Grouped parameters (`a, b int`) hash the first name; tuple-result elements hash their names (MOVES IDS if fixed).\n- The pointer strip on receivers is deliberate (commit 23708dff23) and was kept.\n- Symbol.signature does not show type parameters.\n\nFixing a part marked MOVES IDS changes hashed input, so it belongs to the next stable-id bump, with a measured churn figure in the spec's history row.\n\nFound during PR 2 of the stable-id plan (the v15 bump), 2026-11-16 (PR #2200). Detail: ~/hypergumbo_lab_notebook/stable_id_items_review_11152026/pr2/STATUS.md."  # 60b6
     fields: {}  # 60b6
+- op: discuss  # 35ec
+  at: '2026-11-24T05:40:50Z'  # 35ec
+  by: agent  # 35ec
+  actor: jgstern_agent  # 35ec
+  clock: 2  # 35ec
+  nonce: 35ec  # 35ec
+  message: "PR #2354 (stable-id v19, 2026-11-23/24), jsts agent (WI-hupad): Go interface methods are covered by the same rule. Named interface methods do not hash parameter names (already normalized), but their RESULT names are hashed by the Go rule this item names (tuple-result element names); WI-hupad did not touch it. Interface-literal methods with a named parameter were normalized by the PR (8b7c9284a), with 0 Go ids moved on caddy and alertmanager (no such literal there)."  # 35ec
+- op: discuss  # 235c
+  at: '2026-11-29T22:52:59Z'  # 235c
+  by: agent  # 235c
+  actor: jgstern_agent  # 235c
+  clock: 3  # 235c
+  nonce: 235c  # 235c
+  message: "OWNER RULING 2026-11-29 (in session) on the stable-id packet (~/hypergumbo_lab_notebook/bump_packet_11292026/PACKET.md). Owner: \"suppose we include all of A and B, and include C while following your recommendation for each item, and also address everything in E, plus everything remaining in WI-rosog, WI-juzit, WI-zopan, WI-tadam, WI-dokos, WI-fanup, WI-nugod, and WI-gikif. what is the minimum number of PRs ...\", then: \"go ahead with the one PR, as you suggest\". So ONE pull request carries scheme v21 and the no-bump parts. FOR THIS ITEM: both parts are in v21: a generic receiver keeps its type in the method name; grouped-parameter and tuple-result names leave the hash."  # 235c
+- op: discuss  # fd8b
+  at: '2026-11-30T14:38:59Z'  # fd8b
+  by: agent  # fd8b
+  actor: jgstern_agent  # fd8b
+  clock: 4  # fd8b
+  nonce: fd8b  # fd8b
+  message: "Two of the item's asks are fixed in PR #2473 (the v21 pull request) (owner ruling in this thread). d7b229aad (v21): a method on a generic receiver (`func (s *Stack[T]) Push`) is named Stack.Push, qualified p.Stack.Push, and the receiver's type parameters are not hashed. e6afbf88c (v21): grouped parameter names and named result names leave the hashed text, for functions, methods and interface methods. Re-run at 576d876dd: fixture WI-ruduh_B1 shows Stack.Push, Pair.Push and Queue.Push with distinct ids and calls Stack.Twice -> Stack.Push resolved by receiver_type; WI-ruduh_B2 shows g and r with one id across the renamed trees; an interface probe keeps I.R and I.G stable under result and parameter renames. From the builder's arm, not re-run: workqueue 48 of 241 moved (tie groups 8 -> 0), caddy 131 of 4,463, alertmanager 91. The pointer strip is kept, as the item says. Left open on this item: bullet 4, Symbol.signature still shows no type parameters (`func Map[T any, U any](x T, f func(T) U) U` has signature `(x T, f func(T) U) U`). Residual: a variable or parameter of an instantiated generic type is not typed, filed on WI-jojam. Evidence commit 576d876dd is the pull request's branch one test-only commit before its tip; dev after the merge is eb63adae8."  # fd8b
+- op: update  # 1438
+  at: '2026-12-02T07:44:03Z'  # 1438
+  by: agent  # 1438
+  actor: jgstern_agent  # 1438
+  clock: 5  # 1438
+  nonce: '1438'  # 1438
+  set:  # 1438
+    title: "go: Symbol.signature omits a generic function's type parameters"  # 1438
+- op: discuss  # 7ead
+  at: '2026-12-02T07:44:03Z'  # 7ead
+  by: agent  # 7ead
+  actor: jgstern_agent  # 7ead
+  clock: 6  # 7ead
+  nonce: 7ead  # 7ead
+  message: "Re-scoped 2026-12-02 (owner: re-scope the partly-fixed items of the WI-sagiv pilot). Title was: go: a generic receiver loses its type in the method name; grouped parameters and tuple results hash names. Run at dev 4e6dfd869 by a blind verifier: hypergumbo run ruduh/a --out a.json; hypergumbo run ruduh/b --out b.json (b renames grouped params a,b->c,d and result names q,err->z,e); read nodes name/stable_id/signature Observed: both trees: 'Stack.Push method hgstableid21:6264c69ad69fb360'; g bacfb0cf549f545c in both (sig '(a, b int) int' vs '(c, d int) int'); r 6756b3921338e253 in both; 'Map function ... signature (x T, f func(T) U) U' (no [T any, U any]) Parts: No longer hold: generic receiver now named Stack.Push; grouped param names and tuple-result names no longer hashed (same id across renames). Still holds: Symbol.signature omits type parameters (bullet 4). Bullet 3 (pointer strip) is a kept design note, not a defect. Verifier's note: Matches the item's own 2026-11-30 note that only bullet 4 is left. Evidence: ~/hypergumbo_lab_notebook/done_never_closed_pilot_12022026/verify/b6/ (this item's row and work files)."  # 7ead

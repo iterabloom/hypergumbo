@@ -1,15 +1,16 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Nested same-name scopes: ids fixed in the WI-tusad stable_id scheme bump
-(INV-fabih's sweep; ADR-0035 §1, §6), plus this package's F1 cousins and the
-Ada result-type overloads.
+"""Nested same-name scopes: a symbol's stable_id carries its scope chain
+(ADR-0035 §1, §6), plus this package's F1 cousins and the Ada result-type
+overloads.
 
-A symbol hashed only its nearest owner or no scope at all (D members, Zig and
-Cap'n Proto nested types, GDScript inner classes, Solidity struct members, Tcl
-nested namespaces, local functions in Ada, Nim, Odin, Luau, Wolfram and
-Jsonnet objects), or a Lean ``structure`` / Agda nested ``module`` kept a bare
-name: twins in two same-name outer scopes tied, the per-file split pass
-numbered them by emission order, and deleting the first outer scope moved the
-survivor's id. Each case runs the analyzer directly, with repo-relative paths
+A symbol that hashed only its nearest owner or no scope at all (D members,
+Zig and Cap'n Proto nested types, GDScript inner classes, Solidity struct
+members, Tcl nested namespaces, local functions in Ada, Nim, Odin, Luau,
+Wolfram and Jsonnet objects), or a Lean ``structure`` / Agda nested
+``module`` with a bare name, would tie with its twin in another same-name
+outer scope: the per-file split pass numbers such twins by emission order,
+so deleting the first outer scope would move the survivor's id (history:
+WI-tusad, INV-fabih). Each case runs the analyzer directly, with repo-relative paths
 and the backstop's table formula applied as the pipeline does; survivors are
 matched by their own position.
 """
@@ -43,6 +44,7 @@ from hypergumbo_lang_extended1.twig import analyze_twig
 from hypergumbo_lang_extended1.v_lang import analyze_v
 from hypergumbo_lang_extended1.wolfram import analyze_wolfram
 from hypergumbo_lang_extended1.zig import analyze_zig
+from hypergumbo_core.identity_schemes import STABLE_ID_PREFIX
 
 
 def _symbols(analyze: Callable, root: Path, rel: str, text: str) -> list:
@@ -181,15 +183,17 @@ def test_lean_and_agda_name_table_kinds_by_their_scope(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(("text", "expected"), [
-    ("module m\n\nstruct A {}\n", [("class", "A", {"is_public": False, "field_count": 0})]),
+    ("module m\n\nstruct A {}\n", [("struct", "A", {"is_public": False, "field_count": 0})]),
     ("module m\n\npub struct A {\n\tx int\n\ty string\n}\n",
-     [("class", "A", {"is_public": True, "field_count": 2})]),
+     [("struct", "A", {"is_public": True, "field_count": 2})]),
     ("module m\n\nenum E {\n\ta\n\tb\n}\n", [("enum", "E", {"is_public": False, "variant_count": 2})]),
     ("module m\n\ninterface I {\n}\n", [("interface", "I", {"is_public": False})]),
+    ("module m\n\nunion U {\n\ti int\n\tf f32\n}\n", [("union", "U", {"is_public": False, "field_count": 2})]),
+    ("module m\n\npub union U {}\n", [("union", "U", {"is_public": True, "field_count": 0})]),
 ])
 def test_v_one_letter_type_names_are_recovered(tmp_path: Path, text, expected) -> None:
     """tree-sitter-v lexes a lone capital as a generic placeholder, so the
-    declaration was an ERROR node and emitted nothing."""
+    declaration parses as an ERROR node; the analyzer recovers it."""
     syms = _symbols(analyze_v, tmp_path, "src/m.v", text)
     assert [(s.kind, s.name, s.meta) for s in syms] == expected
     assert all(s.stable_id for s in syms)
@@ -209,22 +213,24 @@ def test_v_method_signature_shows_the_receiver_type_not_its_name(tmp_path: Path)
     syms = _symbols(analyze_v, tmp_path / "a", "src/m.v",
                     "module m\n\nstruct Box {}\n\nfn (b Box) run(x int) int {\n\treturn x\n}\n"
                     "fn plain(y int) int {\n\treturn y\n}\n")
-    sigs = {s.name: s.signature for s in syms if s.kind == "function"}
-    assert sigs == {"run": "fn (Box) (x) int", "plain": "fn(y) int"}
+    callables = ("function", "method")  # a receiver makes it a method (WI-lilab)
+    sigs = {s.name: s.signature for s in syms if s.kind in callables}
+    assert sigs == {"Box.run": "fn (Box) (x) int", "plain": "fn(y) int"}
     renamed = _symbols(analyze_v, tmp_path / "b", "src/m.v",
                        "module m\n\nstruct Box {}\n\nfn (other Box) run(x int) int {\n\treturn x\n}\n"
                        "fn plain(y int) int {\n\treturn y\n}\n")
-    assert [s.signature for s in renamed if s.name == "run"] == ["fn (Box) (x) int"]
-    assert ({s.name: s.stable_id for s in syms if s.kind == "function"}
-            == {s.name: s.stable_id for s in renamed if s.kind == "function"})
+    assert [s.signature for s in renamed if s.name == "Box.run"] == ["fn (Box) (x) int"]
+    assert ({s.name: s.stable_id for s in syms if s.kind in callables}
+            == {s.name: s.stable_id for s in renamed if s.kind in callables})
 
 
 # -- Twig: else is no conditional of its own ----------------------------------
 
 
 def test_twig_else_emits_no_symbol_and_elseif_keeps_its_keyword(tmp_path: Path) -> None:
-    """``{% else %}`` was a ``conditional`` named ``"if "``, and ``{% elseif b
-    %}`` was named ``if b`` like an ``if``."""
+    """``{% else %}`` emits no ``conditional`` of its own, and ``{% elseif b
+    %}`` keeps its keyword: it is named ``elseif b``, not ``if b`` like an
+    ``if``."""
     syms = _symbols(analyze_twig, tmp_path, "templates/p.twig",
                     "{% if a %}x{% elseif b %}y{% else %}z{% endif %}\n")
     assert sorted(s.name for s in syms if s.kind == "conditional") == ["elseif b", "if a"]
@@ -243,23 +249,26 @@ def test_wolfram_scope_skips_binary_expressions_that_define_nothing(tmp_path: Pa
 
 
 def test_tcl_names_carry_every_enclosing_namespace_eval(tmp_path: Path) -> None:
-    """A proc's id name slot and ``meta.namespace`` carry every enclosing
-    ``namespace eval`` (``a::inner::go``, Tcl's own name for it), not the
-    innermost only (``inner::go``); a nested namespace's id slot is
-    ``a::inner``. The stable_ids are the values they had: they already hashed
-    the full path."""
+    """A proc's ``qualified_name`` and ``meta.namespace`` carry every
+    enclosing ``namespace eval`` (``a::inner::go``, Tcl's own name for it), not
+    the innermost only (``inner::go``); a nested namespace's is ``a::inner``.
+    The id's name slot is the symbol's name (ADR-0036 Ruling 1), the last
+    word. The pinned stable_ids hash the full path, and a proc's hashed kind
+    is ``function``, not the role word ``proc`` (WI-lilab)."""
     syms = {s.name: s for s in _symbols(
         analyze_tcl, tmp_path, "src/n.tcl",
         "namespace eval a {\n  namespace eval inner {\n    proc go {} { return 1 }\n"
         "  }\n}\nproc top {} { go }\n")}
-    assert syms["go"].id == "tcl:src/n.tcl:3-3:a..inner..go:function"  # ids spell : as .
+    assert syms["go"].id == "tcl:src/n.tcl:3-3:go:function"
+    assert syms["go"].qualified_name == "a::inner::go"
     assert syms["go"].meta == {"namespace": "a::inner"}
-    assert syms["inner"].id == "tcl:src/n.tcl:2-4:a..inner:namespace"
+    assert syms["inner"].id == "tcl:src/n.tcl:2-4:inner:namespace"
+    assert syms["inner"].qualified_name == "a::inner"
     assert syms["a"].id == "tcl:src/n.tcl:1-5:a:namespace"
     assert syms["top"].meta is None
     assert {n: s.stable_id for n, s in syms.items()} == {
-        "a": "hgstableid15:5f8ecf75437ae496", "inner": "hgstableid15:67a662494d8be518",
-        "go": "hgstableid15:5a06c54a2c6ba3bd", "top": "hgstableid15:94b7459b9a4080ad",
+        "a": f"{STABLE_ID_PREFIX}5f8ecf75437ae496", "inner": f"{STABLE_ID_PREFIX}67a662494d8be518",
+        "go": f"{STABLE_ID_PREFIX}ba15e0831859c946", "top": f"{STABLE_ID_PREFIX}5bed44f4601f21b0",
     }
 
 
@@ -314,7 +323,7 @@ def test_deleting_the_first_of_two_parents_moves_no_id(tmp_path: Path, lang: str
 
 def test_top_level_symbols_keep_their_chain_free_values(tmp_path: Path) -> None:
     """A top-level gnuplot function and variable, and a Blade directive in no
-    block, hash no chain: the values they had."""
+    block, hash no chain: each id is its formula with no scope."""
     from hypergumbo_core.analyze.base import make_declaration_stable_id
     from hypergumbo_core.overload_arity import (
         declared_arity, declared_arity_stable_id, scoped_stable_id,
@@ -332,9 +341,10 @@ def test_top_level_symbols_keep_their_chain_free_values(tmp_path: Path) -> None:
 
 
 def test_sparql_queries_are_named_by_form_not_ordinal(tmp_path: Path) -> None:
-    """A query was ``query_N``: deleting an earlier query renamed the later
-    ones. Named by its form, a later query keeps its name and id; two of one
-    form keep distinct node ids and both draw their prefix edges."""
+    """A query is named by its form, not by an ordinal (``query_N``, which
+    deleting an earlier query would renumber): a later query keeps its name
+    and id; two of one form keep distinct node ids and both draw their
+    prefix edges."""
     after = _check(analyze_sparql, tmp_path / "d", "q/two.rq",
                    "CONSTRUCT { ?s ex:p ?o } WHERE { ?s ex:p ?o . }\n",
                    "SELECT ?s WHERE { ?s ex:p ?o . }\n", "PREFIX ex: <http://example.org/>\n")

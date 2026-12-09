@@ -49,9 +49,10 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, Optional
+from typing import TYPE_CHECKING, Any, ClassVar, Iterator, Optional
 
-from hypergumbo_core.ir import Edge, Span, Symbol, make_pass_id
+from hypergumbo_core.discovery import classify_dot_bb_file, classify_dot_inc_file
+from hypergumbo_core.ir import Edge, NodeId, Span, Symbol, make_pass_id
 from hypergumbo_core.overload_arity import scoped_stable_id
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
@@ -82,7 +83,7 @@ def find_bitbake_files(repo_root: Path) -> list[Path]:
 
 
 
-def _make_symbol_id(path: Path, node: "tree_sitter.Node", name: str, kind: str) -> str:
+def _make_symbol_id(path: Path, node: "tree_sitter.Node", name: str, kind: str) -> NodeId:
     """The node id of the symbol declared by ``node``.
 
     ``kind`` is the Symbol's own kind and the span slot is the declaration's
@@ -130,6 +131,22 @@ class BitBakeAnalyzer(TreeSitterAnalyzer):
     lang = "bitbake"
     file_patterns: ClassVar[list[str]] = ["**/*.bb", "**/*.bbappend", "**/*.bbclass", "**/*.inc"]
     language_pack_name = "bitbake"
+
+    def _find_source_files(self, repo_root: Path) -> Iterator[Path]:
+        """The BitBake files, without a ``.bb`` Babashka script or a ``.inc``
+        that is not BitBake.
+
+        ``.bb`` is also Babashka's (Clojure) extension;
+        ``classify_dot_bb_file`` gives such a script to the Clojure analyzer.
+        ``.inc`` is also C's, PHP's and the assemblers';
+        ``classify_dot_inc_file`` keeps only a BitBake include.
+        """
+        for path in super()._find_source_files(repo_root):
+            if path.suffix == ".bb" and classify_dot_bb_file(path) != "bitbake":
+                continue
+            if path.suffix == ".inc" and classify_dot_inc_file(path) != "bitbake":
+                continue
+            yield path
 
     def analyze(
         self, repo_root: Path, max_files: Optional[int] = None,
@@ -428,6 +445,7 @@ class BitBakeAnalyzer(TreeSitterAnalyzer):
         edges: list[Edge] = []
         for edge_type, name, line in _pending_ref_store.get(rel_path, []):
             target = _run_file_named(edge_type, name)
+            dst: str
             if target is not None:
                 dst, dst_ref = make_file_id("bitbake", target), None
             else:

@@ -1,0 +1,59 @@
+- op: create  # b494
+  at: '2026-11-24T20:42:56Z'  # b494
+  by: agent  # b494
+  actor: jgstern_agent  # b494
+  clock: 1  # b494
+  nonce: b494  # b494
+  data:  # b494
+    kind: work_item  # b494
+    title: "groovy: calls on a returned value, an inherited method, an untyped receiver and an imported class bind the last-declared same-named method"  # b494
+    status: todo_hard  # b494
+    priority: 2  # b494
+    parent:  # b494
+    tags:  # b494
+    - call_graph  # b494
+    - analysis_quality  # b494
+    - call_matrix  # b494
+    - groovy  # b494
+    isbefore: []  # b494
+    duplicate_of: []  # b494
+    not_duplicate_of: []  # b494
+    pr_ref:  # b494
+    description: "WHAT\nWith two classes that both declare execute(), groovy binds these calls to whichever class is declared LAST, at 0.85:\n  def db = get_db(); db.execute()        (get_db() is declared `static Conn get_db()`)\n  def ch = new Child(); ch.ping()        (Child extends Base; an unrelated Stray also declares ping())\n  def x = Lib.make(); x.execute()        (Lib is not in the repository: nothing says what x is)\n  static void via_amb_param(x) { x.execute() }   (untyped parameter)\nand `import util.Util; Util.helper()` to the helper of whichever class named Util is in the later-sorting directory, at 0.78.\nThe constructor form (def c = new Conn(); c.execute()) is right in both orders; the chain get_db().execute() is unresolved in both.\nEXPECTED: the first, second and fifth name their declared target; the third and fourth stay unresolved.\n\nHOW IT WAS MEASURED (2026-11-24, dev 44a858dbb): the call-resolution fixture of WI-tazuk. One program per language: classes R and D both declare execute(); B declares ping(), Child inherits B, an unrelated S also declares ping(); get_db() returns an R; a second file declares helper() and a decoy file declares another helper(). Four arms per language: the decoy declared after / before the right one (dl1 / dl0), and the class names swapped (sw0 / sw1). Every right method returns 1 and every decoy returns 2, so a destination is judged by what its declaration returns, not by its name.\n  generate:  python3 ~/hypergumbo_lab_notebook/call_matrix_11242026/gen.py <dir>\n  survey:    hypergumbo survey <dir>/groovy__dl1_sw0 --out x.json --no-sketch-fan-out --no-handler-slices\n  read:      python3 ~/hypergumbo_lab_notebook/call_matrix_11242026/classify.py --raw groovy\nStored maps and the whole matrix: ~/hypergumbo_lab_notebook/call_matrix_11242026/{out,matrix_run2.md,matrix_run2_raw.txt}.\nIn all 17 languages the class-name swap changed nothing; only declaration order did.\nNOT DONE: the code path was not read; no real repository was measured, so the number of edges this affects outside the fixture is not known."  # b494
+    fields: {}  # b494
+- op: discuss  # a4f2
+  at: '2026-11-25T07:33:08Z'  # a4f2
+  by: agent  # a4f2
+  actor: jgstern_agent  # a4f2
+  clock: 2  # a4f2
+  nonce: a4f2  # a4f2
+  message: "Code sites, read while stamping resolved_by (PR #2389): groovy.py ~1082 local_symbols[name] last declaration wins, and with a receiver (obj.m()) that short-table route binds any m in the file regardless of the receiver; ~1144 the resolver route binds by bare name across the repository for an untyped receiver."  # a4f2
+- op: discuss  # 4590
+  at: '2026-11-25T09:25:05Z'  # 4590
+  by: agent  # 4590
+  actor: jgstern_agent  # 4590
+  clock: 3  # 4590
+  nonce: '4590'  # 4590
+  message: "Fixture, PR #2394, second layout (one class per file): the var, inherited, amb_ext, amb_param and scope_ext guesses of this item are unresolved across files; only the import guess remains in both layouts. With a third same-named candidate those cells have no call edge at all."  # 4590
+- op: update  # 6f74
+  at: '2026-11-28T12:07:48Z'  # 6f74
+  by: agent  # 6f74
+  actor: jgstern_agent  # 6f74
+  clock: 4  # 6f74
+  nonce: 6f74  # 6f74
+  set:  # 6f74
+    status: done  # 6f74
+- op: discuss  # a301
+  at: '2026-11-28T12:07:49Z'  # a301
+  by: agent  # a301
+  actor: jgstern_agent  # a301
+  clock: 5  # a301
+  nonce: a301  # a301
+  message: "The filed defect (five call shapes bound to the last-declared same-named method) is fixed in PR #2431 (ADR-0064 batch 5d, Groovy adapter): the run-wide name lookup is deleted; the analyzer binds a call on this / a bare call to its own class's method in the file and reports the rest with facts.\nEVIDENCE (the fixture, re-run 2026-11-28 on dev b36cfb7a8): Groovy row, both layouts: var unresolved, chain unresolved, ctor right, inherited right, amb_ext unresolved, amb_param unresolved, import right, scope_own right, scope_ext unresolved, qual right. No cell depends on declaration order; GUESSES holds no Groovy entry. On gradle's testing-jvm and clover's groovy: name binds 25 to 0; of 15 lost edges read by a blind judge 14 were wrong before.\nRESIDUAL, NOT CLOSED BY THIS: the item's EXPECTED asks that `def db = get_db(); db.execute()` (get_db declared `static Conn get_db()`) NAME its target. It is unresolved: a value typed by a method's declared return type is not typed. Filed with the Groovy analyzer residue of batch 5d."  # a301
+- op: discuss  # f962
+  at: '2026-11-28T12:13:02Z'  # f962
+  by: agent  # f962
+  actor: jgstern_agent  # f962
+  clock: 6  # f962
+  nonce: f962  # f962
+  message: "The residual named in the closing note (a value typed by a method's declared return type is unresolved; the fixture cell var for Groovy) is filed as WI-soliv."  # f962

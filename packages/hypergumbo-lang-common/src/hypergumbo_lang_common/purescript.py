@@ -28,7 +28,8 @@ and ``let`` bindings are not extracted. In pass 2 each ``exp_apply`` inside a
 function becomes a ``calls`` edge unless its head is on a small builtins
 skip-list (``pure``, ``map``, ``show``, ``liftEffect``, ...). The callee is
 looked up by the bare name, then qualified with the current module: a hit is
-confidence 1.0, a miss goes to ``purescript:unresolved:<name>`` at 0.6.
+confidence 1.0, a miss goes to an ``edge_target.external_target`` stand-in at
+0.6 (it was ``purescript:unresolved:<name>``, no id, WI-tatop).
 
 One function, one symbol (WI-tusad scheme bump). A function is written as a
 type signature and one ``function`` node per equation (``fact 0 = 1`` /
@@ -56,8 +57,11 @@ from pathlib import Path
 from typing import Iterator, Optional, ClassVar, TYPE_CHECKING
 
 from hypergumbo_core.discovery import find_files
-from hypergumbo_core.ir import AnalysisRun, Edge, PASS_VERSION, Span, Symbol, _get_python_toolchain, make_pass_id
+from hypergumbo_core.ir import new_execution_id
+from hypergumbo_core.ir import AnalysisRun, Edge, NodeId, PASS_VERSION, Span, Symbol, _get_python_toolchain, make_pass_id
+from hypergumbo_core import resolved_by
 from hypergumbo_core.analyze.base import AnalysisResult, TreeSitterAnalyzer, make_symbol_id, populate_docstrings_from_tree
+from hypergumbo_core.analyze.edge_target import external_target
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.analyze.cyclomatic import compute_cyclomatic_complexity
 from hypergumbo_core.analyze.base import node_own_text as _get_node_text
@@ -204,7 +208,7 @@ class _PureScriptExtractor:
         # extracted (the stable_id scope chain), and, per (path, start byte)
         # of every equation, the id of the function symbol it folded into.
         self._scope: list[str] = []
-        self._equation_owner: dict[tuple[str, int], str] = {}
+        self._equation_owner: dict[tuple[str, int], NodeId] = {}
 
     def analyze(self) -> AnalysisResult:
         """Analyze all PureScript files in the repository."""
@@ -224,11 +228,10 @@ class _PureScriptExtractor:
                 skip_reason_code=DEPENDENCY_UNAVAILABLE,
             )
 
-        import uuid as uuid_module
         from tree_sitter_language_pack import get_parser
 
         start_time = time.time()
-        self._run_id = f"uuid:{uuid_module.uuid4()}"
+        self._run_id = new_execution_id()
 
         parser = get_parser("purescript")
         ps_files = list(find_purescript_files(self.repo_root))
@@ -537,16 +540,20 @@ class _PureScriptExtractor:
                     if caller_id:
                         # Try qualified name first
                         callee_id = self._symbol_registry.get(call_name)
+                        # The run-wide table: ``Mod.f`` as written names its
+                        # module; a bare name scoped nothing.
+                        _by = resolved_by.QUALIFIED if "." in call_name else resolved_by.NAME
                         if callee_id is None and self._current_module:
                             qualified = f"{self._current_module}.{call_name}"
                             callee_id = self._symbol_registry.get(qualified)
+                            _by = resolved_by.SAME_MODULE
 
                         # ADR-0039: a registry hit derives the ast_call_direct base and a miss
                         # is unresolved (ADR-0037), deriving the unresolved base. The old
                         # ``1.0 if hit else 0.6`` put every hit over the 0.85 ceiling.
                         resolved = callee_id is not None
                         if callee_id is None:
-                            callee_id = f"purescript:unresolved:{call_name}"
+                            callee_id = external_target("purescript", call_name)[0]
 
                         line = node.start_point[0] + 1
                         edge = Edge.create(
@@ -559,6 +566,7 @@ class _PureScriptExtractor:
                             evidence_type="ast_call_direct",
                             is_resolved=resolved,
                             evidence_lang="purescript",
+                            resolved_by=_by if resolved else None,
                         )
                         self.edges.append(edge)
 
@@ -568,7 +576,7 @@ class _PureScriptExtractor:
 
     def _find_enclosing_function(
         self, node: "tree_sitter.Node", path: Path
-    ) -> Optional[str]:
+    ) -> Optional[NodeId]:
         """Find the enclosing function for a node."""
         current = node.parent
         while current is not None:

@@ -19,3 +19,32 @@
     pr_ref:  # 19e0
     description: "WHAT, after PR #2200:\n- A varargs record component (`record R(int... xs)`) emits no field.\n- Annotation-type elements and lambdas emit no symbols.\n- Declaration annotations are not hashed (MOVES IDS if added).\n- Type-parameter bounds: see the cross-language type-parameter item.\n\nNOTE for a reader of the v15 figures: jedis moved 1,579 of 21,512 (7.34%), of which 1,538 are `T...` now hashing as `T[]` (jedis has many `del(String key)` / `del(String... keys)` pairs that hashed one text).\n\nFound during PR 2 of the stable-id plan (the v15 bump), 2026-11-16 (PR #2200). Detail: ~/hypergumbo_lab_notebook/stable_id_items_review_11152026/pr2/STATUS.md."  # 19e0
     fields: {}  # 19e0
+- op: discuss  # bb90
+  at: '2026-11-30T14:38:49Z'  # bb90
+  by: agent  # bb90
+  actor: jgstern_agent  # bb90
+  clock: 2  # bb90
+  nonce: bb90  # bb90
+  message: "PR #2473 (the v21 pull request) built two of the four parts of this item (commit 7958ff3e9, no bump). A Java annotation type is now a symbol of kind interface and each element a method named on it (`Ann.v`, signature `() int`), so `@Ann` on a class resolves to the in-repo type; a varargs record component is a field of the array type (`record R(String... xs)` gives `R.xs`, `String[]`). Re-run on 576d876dd with the fixture: `R.xs` `String[]`, interfaces Ann, Other and Holder.Inner, elements Ann.v, Ann.s, Other.v and Holder.Inner.w, with Ann.v and Other.v on distinct ids, and `A decorated_by Ann` resolved. Builder's arms, not re-run: jedis 0 of 22,538 ids moved, 13 symbols added. LEFT OPEN on this item: (1) lambdas, ruled out of v21 by the owner on 2026-11-30 (\"ok thats fine\"), pending a naming rule; (2) declaration annotations are not hashed: `@Deprecated int f(int x)` and `int f(int x)` share hgstableid21:98cb715d76148b9d on 576d876dd; the owner's packet listed this part as not ruled. Not checked: annotation types on a tree other than the fixture. Residuals: members of an annotation type other than elements are misnamed (WI-lopuf); the `make_typed_stable_id` docstring names `@Override` as hashed although Java passes no annotation (this item). Evidence commit 576d876dd is the pull request's branch one test-only commit before its tip; dev after the merge is eb63adae8.\n\nAlso recorded here: The docstring of core `make_typed_stable_id` (analyze/base.py, around line 2956) says decorators and annotations are hashed and names `@Override` as an example, but the Java producer passes no annotation: `@Deprecated int f(int x)` and `int f(int x)` share one id on 576d876dd (fixtures closure/jvm/fx/jann/a and b). Whichever way the owner rules, the docstring is corrected with it."  # bb90
+- op: discuss  # 6839
+  at: '2026-11-30T14:55:38Z'  # 6839
+  by: agent  # 6839
+  actor: jgstern_agent  # 6839
+  clock: 3  # 6839
+  nonce: '6839'  # 6839
+  message: "OWNER RULING 2026-11-30 (in session, after PR #2473 merged), verbatim: \"re WI-fohuj, WI-zahub, WI-sikih, WI-tobuf, WI-zagon, WI-nivap and WI-sikab -- I accept the declines\". The declines are the rows of table D of the stable-id packet (~/hypergumbo_lab_notebook/bump_packet_11292026/PACKET.md). FOR THIS ITEM: the annotation part (Java declaration annotations are not hashed) is declined: no tie is possible, and hashing them would move an id whenever `@Override` is added. It is a stated limit (the spec's v21 entry says so). The docstring of core `make_typed_stable_id` that names `@Override` as hashed is corrected in the follow-up pull request to PR #2473. THE ITEM STAYS OPEN for Java lambdas as scope labels, which the owner kept out of v21 on 2026-11-30 pending a naming rule."  # 6839
+- op: update  # 2108
+  at: '2026-12-02T07:44:02Z'  # 2108
+  by: agent  # 2108
+  actor: jgstern_agent  # 2108
+  clock: 4  # 2108
+  nonce: '2108'  # 2108
+  set:  # 2108
+    title: "java: lambdas emit no symbol"  # 2108
+- op: discuss  # 6c08
+  at: '2026-12-02T07:44:02Z'  # 6c08
+  by: agent  # 6c08
+  actor: jgstern_agent  # 6c08
+  clock: 5  # 6c08
+  nonce: 6c08  # 6c08
+  message: "Re-scoped 2026-12-02 (owner: re-scope the partly-fixed items of the WI-sagiv pilot). Title was: java: annotation-type elements, lambdas and a varargs record component emit no symbol; declaration annotations are not hashed. Run at dev 4e6dfd869 by a blind verifier: hypergumbo survey <fixture> --out ... --no-sketch-fan-out --no-handler-slices on verify/b5/sikab/repo (@interface Ann {int v(); String s() default \"\";}, record R(String... xs), class A with two lambdas in run()) and on repoA/repoB (class B with '@Deprecated int f(int x)' vs 'int f(int x)'), listing nodes and B.f stable_id Observed: repo: Ann:interface, Ann.v:method '() int', Ann.s:method '() String', R.xs:field 'String[]'; nodes in A are only A:class and A.run:method, no node for the lambdas at lines 8-9. repoA B.f stable_id hgstableid21:28673289b7c5a19f == repoB B.f stable_id hgstableid21:28673289b7c5a19f Parts: FIXED: annotation-type elements emit symbols (Ann.v, Ann.s); varargs record component emits field R.xs String[]. STILL HOLDS: lambdas emit no symbols; declaration annotations are not hashed (identical stable ids with/without @Deprecated). Declaration annotations are still not hashed (same stable id with and without @Deprecated): a stated limit by the owner's ruling of 2026-11-30, so not in the title. The type-parameter bounds part belongs to another item and was not checked. Verifier's note: The annotation-hashing part was declined by owner ruling 2026-11-30 as a stated limit, but the condition itself still holds on the run. Type-parameter bounds part delegated to another item, not checked. Evidence: ~/hypergumbo_lab_notebook/done_never_closed_pilot_12022026/verify/b5/ (this item's row and work files)."  # 6c08

@@ -502,3 +502,36 @@ define void @foo() {
         result = analyze_llvm_ir(tmp_path)
 
         assert [e for e in result.edges if e.edge_type == "calls"] == []
+
+
+class TestLlvmIrResolvedBy:
+    """``meta["resolved_by"]`` per route of ``_resolve_calls`` (audit 0030)."""
+
+    def test_this_files_define_then_the_resolver(self, tmp_path: Path) -> None:
+        make_llvm_file(tmp_path, "lib.ll", """define void @far() {
+  ret void
+}
+""")
+        make_llvm_file(tmp_path, "main.ll", """declare void @far()
+
+define void @near() {
+  ret void
+}
+
+define void @main() {
+  call void @near()
+  call void @far()
+  ret void
+}
+""")
+        result = analyze_llvm_ir(tmp_path)
+        calls = {e.dst.split(":")[-2]: e for e in result.edges if e.edge_type == "calls"}
+        assert {"near", "far"} <= set(calls)
+        # This file's define of that name.
+        assert calls["near"].resolved_by == "same_file"
+        # A declare is not a define, so the repo-wide resolver is asked. Its
+        # table holds one symbol per name: lib.ll's define or main.ll's own
+        # declare, whichever file was read last. The destination is therefore
+        # not pinned here (it differed between two machines); the mark is the
+        # same either way, because the search was by name alone.
+        assert calls["far"].resolved_by == "name"

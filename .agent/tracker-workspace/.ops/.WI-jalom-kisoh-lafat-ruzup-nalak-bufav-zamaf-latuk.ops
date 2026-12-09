@@ -1,0 +1,49 @@
+- op: create  # 3086
+  at: '2026-11-20T06:52:54Z'  # 3086
+  by: agent  # 3086
+  actor: jgstern_agent  # 3086
+  clock: 1  # 3086
+  nonce: '3086'  # 3086
+  data:  # 3086
+    kind: work_item  # 3086
+    title: "compact default seeds by confidence, so a confidence recalibration reshuffles compact output"  # 3086
+    status: todo_soft  # 3086
+    priority: 3  # 3086
+    parent:  # 3086
+    tags:  # 3086
+    - entrypoints  # 3086
+    isbefore: []  # 3086
+    duplicate_of: []  # 3086
+    not_duplicate_of: []  # 3086
+    pr_ref:  # 3086
+    description: "compact's default output seeds connectivity selection by (-confidence, symbol_id) (compact.py near line 1407), so any change to an entry kind's confidence reorders the seeds and changes which nodes make the cut. PR 4 (WI-fupap) raised main to 0.95 in Go, Java, Rust, C, C#, Kotlin and Scala, and the 100-node compact output then differed on 9 of 12 repositories, by 7 to 38 nodes. On alertmanager, 22 of 100 nodes differ.\n\nUnchanged repositories: lazygit, mini-redis, ripgrep, sqlalchemy.\n\nQuestion: should compact seed in the same total entry order the entry-point list uses (kind rank, then the existing tie keys), so that a confidence recalibration cannot reshuffle compact on its own? Confidence is a probability that a symbol IS an entry; it is not a rank of how central it is.\n\nRepro: `hypergumbo compact --input <map>` on alertmanager in both arms. Evidence: ~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/pr4/fupap/out/*.compact.ids and RESULTS.md."  # 3086
+    fields: {}  # 3086
+- op: discuss  # b8b3
+  at: '2026-11-20T17:22:20Z'  # b8b3
+  by: agent  # b8b3
+  actor: jgstern_agent  # b8b3
+  clock: 2  # b8b3
+  nonce: b8b3  # b8b3
+  message: "OWNER RULING 2026-11-20: joins the fast-smart-test plan as part of PR 6 (after PR 5), with WI-dufuz, WI-jalom, WI-nihov (its export-list question), WI-lubig and WI-gigir, plus WI-havob. Record: ~/hypergumbo_lab_notebook/after_fast_smart_test_grouping.md amendment 6."  # b8b3
+- op: discuss  # 08fc
+  at: '2026-11-21T02:17:17Z'  # 08fc
+  by: agent  # 08fc
+  actor: jgstern_agent  # 08fc
+  clock: 3  # 08fc
+  nonce: 08fc  # 08fc
+  message: "OWNER RULING 2026-11-20: ship in PR 6 (d18dcceba). compact seeds in the entry list's order; the default 100-node output changes heavily (sqlalchemy 93, forgejo 81, lazygit 75 of 100 nodes; 23 repos: edges 6,078->7,035, components 86->86). Evidence: pr6/jalom/RESULTS.md."  # 08fc
+- op: update  # 1374
+  at: '2026-11-21T04:34:41Z'  # 1374
+  by: agent  # 1374
+  actor: jgstern_agent  # 1374
+  clock: 4  # 1374
+  nonce: '1374'  # 1374
+  set:  # 1374
+    status: done  # 1374
+- op: discuss  # dc66
+  at: '2026-11-21T04:34:42Z'  # dc66
+  by: agent  # dc66
+  actor: jgstern_agent  # dc66
+  clock: 5  # dc66
+  nonce: dc66  # dc66
+  message: "Fixed in PR #2309 (merged to dev, eaa18ee23). compact seeds in the entry list's order. Live repro on dev eaa18ee23, outputs in ~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/pr6/live_repro/: hypergumbo compact on lazygit (dev survey map) -> 100 nodes, identical to the branch arm, 75 nodes different from pre-PR dev. Recalibration property (pr6/jalom/RESULTS.md): Go main 0.95->0.90 with the entry list's order unchanged moved compact on 0 of 19 repos (pre-PR: 4). Property test TestSeedsInEntryOrder (720 permutations). Follow-ups: WI-duzif (list still starts from confidence), WI-buvaf note (tiered view)."  # dc66

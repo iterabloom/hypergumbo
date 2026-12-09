@@ -4,10 +4,13 @@
 # Vapor is a Swift web framework. Routes are defined using
 # app.get(), app.post(), etc. Controllers extend RouteCollection.
 
+# Rows that keyed a call on `decorator:` were deleted (audit 0027): the matcher
+# reads decorator / annotation syntax only, so a call never matched them.
+
 # ADR-0061: shipped, not maintained by hypergumbo. `retrieved` is the date these
 # rows were last edited, the latest date they can have been checked upstream.
 provenance: community
-retrieved: 2026-06-18
+retrieved: 2026-11-22
 id: vapor
 language: swift
 
@@ -23,16 +26,17 @@ patterns:
       path: "metadata.route_path"
       method: "metadata.http_method"
 
-  # ==================== DEFINITION-BASED PATTERNS (v1.0.x) ====================
-  # Vapor route methods
-  - concept: route
-    decorator: "^(app|routes|router)\\.(get|post|put|delete|patch|on)$"
-    extract_path: "args[0]"
-    extract_method: "decorator_suffix"
+  # WebSocket route with a named handler: app.webSocket("chat", onUpgrade:
+  # chatHandler), routes.webSocket("feed", onUpgrade: self.feed). Vapor calls
+  # the handler on each upgraded connection. (An inline closure has no symbol
+  # and is not recorded.)
+  - concept: websocket_handler
+    usage:
+      kind: "^call$"
+      name: "^[A-Za-z_]\\w*\\.webSocket$"
+      position: "^kwargs\\[onUpgrade\\]$"
 
-  # Vapor grouped routes
-  - concept: route
-    decorator: "^(app|routes|router)\\.grouped$"
+  # ==================== DEFINITION-BASED PATTERNS (v1.0.x) ====================
 
   # Vapor RouteCollection conformance (Controllers)
   - concept: controller
@@ -53,10 +57,6 @@ patterns:
   # Vapor Content (request/response types)
   - concept: dto
     base_class: "^Content$"
-
-  # Vapor WebSocket handlers
-  - concept: websocket_handler
-    decorator: "^webSocket$"
 
   # Vapor authentication
   - concept: auth

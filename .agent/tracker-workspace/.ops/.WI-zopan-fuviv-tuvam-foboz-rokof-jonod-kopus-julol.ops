@@ -1,0 +1,53 @@
+- op: create  # 6008
+  at: '2026-11-24T05:39:35Z'  # 6008
+  by: agent  # 6008
+  actor: jgstern_agent  # 6008
+  clock: 1  # 6008
+  nonce: '6008'  # 6008
+  data:  # 6008
+    kind: work_item  # 6008
+    title: "Companion objects share their class's qualified name: Kotlin/Scala member ties, Scala trait contains object's class"  # 6008
+    status: todo_hard  # 6008
+    priority: 3  # 6008
+    parent:  # 6008
+    tags:  # 6008
+    - stable_id  # 6008
+    - kotlin  # 6008
+    - scala  # 6008
+    - containment  # 6008
+    - needs_decision  # 6008
+    isbefore: []  # 6008
+    duplicate_of: []  # 6008
+    not_duplicate_of: []  # 6008
+    pr_ref:  # 6008
+    description: "WHAT\nA Kotlin companion object, and a Scala companion `object X` of a `class X` / `trait X`, share the class's qualified name and scope label. Three consequences, one cause:\n1. Kotlin: a companion member and a same-named member of the class (and their locals) tie in the stable id and are split by occurrence order. PR #2354's Kotlin scope labels add a `companion` prefix to locals' chains, but the members themselves still tie.\n2. Scala: members of `class A` and of `object A` with one name and signature tie the same way.\n3. Scala containment: trait X gets a `contains` edge to a class declared inside a val of its companion `object X`, because the trait and the object share a qualified name.\nOne decision (give the companion object its own label in the qualified name / scope chain, or not) covers 1 and 2; 3 can also be fixed in the containment linker alone without touching ids.\nOwner question for 1 (locals agent): a companion label on Kotlin members moves 611 okhttp ids and fixes 0 ties there (okhttp has no such tie); the remaining behaviour is a tie two different declarations share, so this is a defect whose fix needs a ruling.\n\nREPRO\n- Kotlin: ~/hypergumbo_lab_notebook/v19_11232026/locals/fixtures/kt2/B.kt: `companion object { fun f() { fun h() {} } }` beside `fun f() { fun h() {} }` in class K.\n- Scala containment, real tree: cats-core, kernel eq.scala: trait EqInstances lines 27-50 -> class Deferred lines 54-66 (declared in a val of companion object EqInstances): 8 such edges in cats-core, present on dev 05ed6f5fe and on the PR branch (coordinator's A/B).\n- Scala class/object tie: no fixture on disk (locals agent's final message); shape `class A { def m(x: Int) = 1 }; object A { def m(x: Int) = 2 }`.\n\nMEASURED\n- cats-core: 8 trait -> companion-object-member contains edges, present on dev (coordinator, 2026-11-24). The A/B lists scala_cats_core \"edges gone 8, new 0\" at 2d6fa7b70; after the Scala qualified-name fix 7772e8132 the coordinator re-measured 0 edges differing from dev. Those 8 gone edges were these 8 trait edges: they vanished while a Scala type's qualified name carried a hash label (a defect of the branch, fixed before the merge in c8816598b) and returned with that fix, so dev after PR #2354 has them as dev before it did.\n- okhttp: a companion label would move 611 Kotlin ids and fix 0 ties (locals agent).\n- Scala class/object member tie: not counted on a corpus.\n\nNOT CHECKED\n- How many cats-core / sbt Scala ties come from class/object pairs.\n- Kotlin `companion object Named` (a named companion).\n\nA fix to 1 or 2 moves stable ids of companion members (and, for Kotlin, the 611 okhttp ids): needs a scheme bump AND an owner ruling. A containment-only fix to 3 moves no id.\n\nFound 2026-11-23/24 while building PR #2354 (stable-id v19). Detail: ~/hypergumbo_lab_notebook/v19_11232026/STATUS.md lines 147, 150, 192-196; ~/hypergumbo_lab_notebook/v19_11232026/bump/totals_run1.txt"  # 6008
+    fields: {}  # 6008
+- op: discuss  # 86cc
+  at: '2026-11-29T22:42:02Z'  # 86cc
+  by: agent  # 86cc
+  actor: jgstern_agent  # 86cc
+  clock: 2  # 86cc
+  nonce: 86cc  # 86cc
+  message: "Owner ruling 2026-11-29 on the stable-id packet's section F (\"for F please close and rescope as you suggest\"). Re-run 2026-11-29 on dev c11796ace (scheme hypergumbo-stableid-v20), fixture copies under /tmp/packet_f_rerun (sources kept in ~/hypergumbo_lab_notebook/bump_packet_11292026/fixtures/).\nPART 3 CLOSED (Scala: trait X gets a contains edge to a class declared inside a val of its companion object X): no longer reproduces. cats-core mapped today (~/hypergumbo_lab_notebook/rulings_11292026/bakiv/after/scala_cats_core.json.gz, code of PR #2464): class Deferred of eq.scala lines 54-66 is contained by OBJECT EqInstances (lines 51-73), qualified_name cats.instances.EqInstances.Deferred; the same for the Deferred of equiv, hash, order, ordering, partialOrder, partialOrdering and show (8 object -> class edges). The map has 4 trait -> class contains edges and each is real nesting, read in the source: FunctionInstancesBinCompat0 (function.scala 33-87) holds the two case classes Deferred at lines 48 and 69; Function1Syntax (function1.scala 25-110) holds Function1Ops (33) and Function1FlatMapOps (58).\nSTILL OPEN: parts 1 and 2 (the companion label). The packet recommends declining them; no ruling yet.\nNOT CHECKED: which commit removed the 8 edges; a tree other than cats-core."  # 86cc
+- op: discuss  # abbc
+  at: '2026-11-29T22:53:00Z'  # abbc
+  by: agent  # abbc
+  actor: jgstern_agent  # abbc
+  clock: 3  # abbc
+  nonce: abbc  # abbc
+  message: "OWNER RULING 2026-11-29 (in session) on the stable-id packet (~/hypergumbo_lab_notebook/bump_packet_11292026/PACKET.md). Owner: \"suppose we include all of A and B, and include C while following your recommendation for each item, and also address everything in E, plus everything remaining in WI-rosog, WI-juzit, WI-zopan, WI-tadam, WI-dokos, WI-fanup, WI-nugod, and WI-gikif. what is the minimum number of PRs ...\", then: \"go ahead with the one PR, as you suggest\". So ONE pull request carries scheme v21 and the no-bump parts. FOR THIS ITEM: everything remaining is in scope, so parts 1 and 2 (the companion label, Kotlin and Scala) are built in v21. Recorded cost, said to the owner before the ruling: 611 ids on okhttp and up to 1,439 on cats core move, 0 ties fixed on the measured trees."  # abbc
+- op: discuss  # c399
+  at: '2026-11-30T14:38:49Z'  # c399
+  by: agent  # c399
+  actor: jgstern_agent  # c399
+  clock: 4  # c399
+  nonce: c399  # c399
+  message: "PR #2473 (the v21 pull request) built parts 1 and 2 of this item, as the owner ruled on 2026-11-29; part 3 was closed before. A Kotlin companion object, named or not, is now the label `companion` in its members' stable-id scope chain (commit caa052b8f), and a Scala object that has a same-named class, trait or enum is the label `companion A` (commit e6745ab26); emitted names and qualified names are unchanged (`K.f`, `p.A.m`). Re-run on 576d876dd: the Kotlin fixture and the item's own repro (v19 locals kt2/B.kt) give the companion `K.f` and `K.h` ids distinct from the class's, the named companion `N.f` likewise; the Scala fixture gives class A's `A.m` 26a649fcb4018757 and object A's `A.m` f9f0f3d54b714dec, and object T, not trait T, contains Deferred. Builder's arms, not re-run: okhttp 611 Kotlin ids moved, cats core 1,478 of 7,660 Scala ids, scala3 library 3,832, every moved symbol inside a companion; 0 ties fixed on these trees, the cost the owner accepted. Not checked: Kotlin or Scala ties on sbt or detekt. Residual: a Kotlin nested type literally named `companion` shares the label and ties with a companion member (new item). Evidence commit 576d876dd is the pull request's branch one test-only commit before its tip; dev after the merge is eb63adae8.\n\nResidual items filed: WI-sikan-bifom-sabah-gavut-nopij-zakan-lutab-sobok (kotlin: a nested type named `companion` gets the companion label, so its members tie with companion members)."  # c399
+- op: update  # 5e79
+  at: '2026-11-30T14:38:49Z'  # 5e79
+  by: agent  # 5e79
+  actor: jgstern_agent  # 5e79
+  clock: 5  # 5e79
+  nonce: '5e79'  # 5e79
+  set:  # 5e79
+    status: done  # 5e79

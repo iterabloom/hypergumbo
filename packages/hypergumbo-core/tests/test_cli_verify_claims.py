@@ -261,12 +261,18 @@ def test_verify_claims_missing_input(tmp_path: Path) -> None:
     args.claims = str(claims_file)
     args.json_output = False
 
-    rc = cmd_verify_claims(args)
-    assert rc == 2  # bad input, never the violated code (WI-tajup)
+    from hypergumbo_core.survey_io import SubstrateError
+
+    # main() maps SubstrateError to 2, bad input, never the violated code
+    # (WI-tajup); every --input command refuses a missing path this way
+    # (WI-nidun).
+    with pytest.raises(SubstrateError, match="Input file not found"):
+        cmd_verify_claims(args)
 
 
 def test_verify_claims_empty(tmp_path: Path, capsys) -> None:
-    """No claims in file → exit 0."""
+    """No claims in file → exit 2, bad input: a gate pointed at an empty
+    file must not pass (WI-nidun)."""
     claims_file = tmp_path / "claims.yaml"
     claims_file.write_text("claims: []\n")
 
@@ -277,7 +283,8 @@ def test_verify_claims_empty(tmp_path: Path, capsys) -> None:
     args.json_output = False
 
     rc = cmd_verify_claims(args)
-    assert rc == 0
+    assert rc == 2
+    assert "no claims to check" in capsys.readouterr().err
 
 
 def test_verify_claims_inconclusive_exits_4(tmp_path: Path, capsys) -> None:
@@ -1575,12 +1582,12 @@ def test_a_user_supplied_zone_is_still_accepted(tmp_path: Path, capsys) -> None:
             "      functions: [doStuff]\n"
         ),
     ))
-    # ASSERTED ON THE REASON, NOT THE EXIT CODE. rc 2 covers every
-    # inconclusive cause, and this fixture exits 2 for an unrelated one
-    # (``shellscript`` has no I/O catalogue, INV-dabov). An exit code that two
-    # different mechanisms can produce cannot discriminate between them, so
-    # the vocabulary check is verified by its own absence from the error
-    # stream instead.
+    # ASSERTED ON THE REASON, NOT THE EXIT CODE. rc 4 covers every
+    # inconclusive cause, and this fixture exits 4 for an unrelated one
+    # (``shellscript`` has no taint sources and no I/O catalogue, INV-dabov).
+    # An exit code that several mechanisms can produce cannot discriminate
+    # between them, so the vocabulary check is verified by its own absence
+    # from the error stream instead.
     err = capsys.readouterr().err
     assert "unknown prohibited_sink_zone" not in err, (
         "a zone the user declared was rejected as unknown vocabulary; the "

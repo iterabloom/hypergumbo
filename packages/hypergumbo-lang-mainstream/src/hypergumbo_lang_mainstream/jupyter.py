@@ -16,8 +16,10 @@ How It Works
    is followed by a blank line); spans are lines of the concatenated source
 6. Parse concatenated source with ast.parse
 7. Walk AST to extract symbols and call edges: functions (nested ones
-   included) and classes; a method is emitted once, by its class, as
-   ``Class.method``, and also answers to its bare name for ``obj.method()``
+   included) and classes; a method (a ``def`` of a class body, through any
+   ``if`` / ``try`` / ``with`` of it: ``py._class_body_defs``) is emitted
+   once, by its class, as ``Class.method``, and also answers to its bare
+   name for ``obj.method()``
 
 Identity (WI-tusad)
 -------------------
@@ -25,11 +27,18 @@ A function's ``stable_id`` is the Python producer's formula,
 ``py.python_callable_stable_id``: the normalized signature, decorators and
 name-convention visibility, anchored on the notebook file, with the enclosing
 classes and functions in the qualified name (``A.predict``,
-``outer.helper``). So ``run(x)`` and its redefinition ``run(x, y)`` in a later
-cell hold two ids, and deleting an earlier cell moves no other function's id.
+``outer.helper``), each enclosing ``def`` labelled by its signature and
+decorators (``py.python_scope_labels``, since scheme v19: ``outer(x).helper``), and since
+v21 each ``if`` / ``else`` / ``try`` / ``except`` / ``finally`` arm by its
+keyword, as a module's (``arms=True``). So ``run(x)`` and its redefinition ``run(x, y)`` in a later
+cell hold two ids, the two ``def f`` of a ``try`` / ``except`` hold two, and
+deleting an earlier cell moves no other function's id.
 A redefinition with the SAME signature in the same scope is a same-scope tie,
 which the run's split pass numbers (ADR-0035 §1). A class takes the Python
-class formula (``py._compute_stable_id``) over the same chain.
+class formula (``py._compute_stable_id``) over the same chain, and since v21 a
+method takes py.py's method formula (``py.python_method_stable_id``: kind
+``method``, its class's id as owner; owner ruling 2026-11-30), so a notebook
+cell and the same code in a module hash every def alike on their own anchors.
 
 Why This Design
 ---------------
@@ -62,21 +71,27 @@ import warnings
 from pathlib import Path
 from typing import Iterator
 
-from hypergumbo_core.analyze.base import AnalysisResult, make_file_stable_id
+from hypergumbo_core import resolved_by
+from hypergumbo_core.analyze.base import AnalysisResult, make_file_stable_id, make_symbol_id
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.discovery import find_files
-from hypergumbo_core.ir import AnalysisRun, Edge, PASS_VERSION, Span, Symbol, make_pass_id
+from hypergumbo_core.ir import AnalysisRun, Edge, NodeId, PASS_VERSION, Span, Symbol, make_pass_id
 from hypergumbo_core.paths import normalize_path
 # INV-loguk: notebook code cells are Python, so reuse py.py's language-agnostic
 # Python-AST complexity walkers (the tree-sitter `compute_cyclomatic_complexity`
 # dispatcher operates on tree-sitter nodes, not `ast.AST`). Same package.
 from hypergumbo_lang_mainstream.py import (
+    _class_body_defs,
     _compute_cyclomatic_complexity,
     _compute_line_span,
     _compute_stable_id,
     _python_visibility_modifiers,
     python_callable_stable_id,
+    python_method_stable_id,
+    python_scope_labels,
+    python_type_names,
 )
+from hypergumbo_core.analyze.base import resolving_type_names
 
 PASS_ID = make_pass_id("jupyter")
 
@@ -179,9 +194,9 @@ def _find_notebook_files(
     yield from find_files(repo_root, ["*.ipynb"], max_files=max_files)
 
 
-def _make_symbol_id(path: str, line: int, end_line: int, name: str, kind: str) -> str:
+def _make_symbol_id(path: str, line: int, end_line: int, name: str, kind: str) -> NodeId:
     """Generate location-based ID for notebook symbols."""
-    return f"jupyter:{path}:{line}-{end_line}:{name}:{kind}"
+    return make_symbol_id("jupyter", path, line, end_line, name, kind)
 
 
 def _analyze_notebook_file(
@@ -235,24 +250,44 @@ def _analyze_notebook_file(
     }
 
     def scope_chain(node: ast.AST) -> list[str]:
-        """Enclosing class and function names, outermost first (py.py's
-        ``_enclosing_scope_chain``)."""
-        chain: list[str] = []
-        current = parents.get(id(node))
-        while current is not None:
-            if isinstance(current, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                chain.append(current.name)
-            current = parents.get(id(current))
-        return chain[::-1]
+        """Enclosing classes and functions, outermost first, each ``def``
+        labelled by its signature and decorators (py.py's
+        ``python_scope_labels``, WI-finam), and each branch arm by its
+        keyword, as py.py's stable ids read it (``arms=True``, decision C1,
+        WI-vijov)."""
+        return python_scope_labels(node, parents, arms=True)
+
+    # WI-palus: each annotation a stable id hashes is written through the
+    # notebook's imports, as py.py writes a module's.
+    type_names = python_type_names(tree)
 
     def function_symbol(
         node: ast.FunctionDef | ast.AsyncFunctionDef, name: str,
+        owner: tuple[ast.ClassDef, Symbol] | None = None,
     ) -> Symbol:
+        """A ``def``'s symbol: a function, or with ``owner`` (the class whose
+        body holds it, and that class's symbol) a method, with py.py's
+        method formula (``python_method_stable_id``: kind ``method``, the
+        class's id as owner; owner ruling 2026-11-30, WI-sinoz-mafid)."""
         end_line = node.end_lineno or node.lineno
+        with resolving_type_names(type_names):
+            if owner is None:
+                kind = "function"
+                stable_id = python_callable_stable_id(
+                    node, "function", file_stable_id,
+                    _python_visibility_modifiers(node.name),
+                    name=node.name,
+                    qualified_name=".".join(scope_chain(node) + [node.name]),
+                )
+            else:
+                kind = "method"
+                stable_id = python_method_stable_id(
+                    node, owner[0], owner[1].stable_id or "", parents,
+                )
         return Symbol(
-            id=_make_symbol_id(nb_path_str, node.lineno, end_line, name, "function"),
+            id=_make_symbol_id(nb_path_str, node.lineno, end_line, name, kind),
             name=name,
-            kind="function",
+            kind=kind,
             language="jupyter",
             path=nb_path_str,
             span=Span(
@@ -264,12 +299,7 @@ def _analyze_notebook_file(
             origin=PASS_ID,
             origin_run_id="",
             # WI-tusad: the Python producer's formula, on the notebook file.
-            stable_id=python_callable_stable_id(
-                node, "function", file_stable_id,
-                _python_visibility_modifiers(node.name),
-                name=node.name,
-                qualified_name=".".join(scope_chain(node) + [node.name]),
-            ),
+            stable_id=stable_id,
             # INV-loguk: Python-AST CC/LOC over the function node.
             cyclomatic_complexity=_compute_cyclomatic_complexity(node),
             line_span=_compute_line_span(node),
@@ -318,14 +348,15 @@ def _analyze_notebook_file(
             symbols.append(class_symbol)
             symbol_by_name[class_name] = class_symbol
 
-            # Extract methods
-            for item in node.body:
-                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    method_name = f"{class_name}.{item.name}"
-                    method_symbol = function_symbol(item, method_name)
-                    symbols.append(method_symbol)
-                    symbol_by_name[method_name] = method_symbol
-                    methods[id(item)] = method_symbol
+            # Extract methods: every ``def`` of the class body's own scope,
+            # through any ``if`` / ``try`` / ``with`` / loop / ``match``, as
+            # py.py reads one (WI-sinoz-mafid).
+            for item in _class_body_defs(node):
+                method_name = f"{class_name}.{item.name}"
+                method_symbol = function_symbol(item, method_name, (node, class_symbol))
+                symbols.append(method_symbol)
+                symbol_by_name[method_name] = method_symbol
+                methods[id(item)] = method_symbol
 
     # Extract call edges
     edges: list[Edge] = []
@@ -359,6 +390,8 @@ def _analyze_notebook_file(
                         origin=PASS_ID,
                         evidence_type="ast_call_direct",
                         origin_run_id=run_id,
+                        # The notebook's own name table.
+                        resolved_by=resolved_by.SAME_FILE,
                     )
                     edges.append(edge)
 

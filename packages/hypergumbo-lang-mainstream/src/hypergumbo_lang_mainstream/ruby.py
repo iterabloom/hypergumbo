@@ -6,7 +6,9 @@ This analyzer uses tree-sitter to parse Ruby files and extract:
 - Class declarations (class)
 - Module declarations (module)
 - Method call relationships
-- Require/require_relative statements
+- Require/require_relative statements: a ``require_relative`` of a file the
+  tree holds ends on that file's node (``_require_relative_target``); any
+  other require ends on the ``ruby:<name>:0-0:file:file`` stand-in
 - Rails callback edges. The recognised set is ``RAILS_CALLBACK_METHODS``:
   the controller action callbacks and their ``_filter`` spellings, the
   model lifecycle callbacks, the transaction callbacks (``after_commit``,
@@ -21,8 +23,23 @@ This analyzer uses tree-sitter to parse Ruby files and extract:
   (``_is_test_directory``); outside ``routes.rb`` and ``routes/``
   (``_is_route_definition_file``) it keeps only block-style (Sinatra)
   routes, those with ``has_block``
-- ``instantiates`` edges for ``.new`` (INV-kahig)
+- Registration usage contexts (``_extract_registration_contexts``,
+  WI-movur): a call outside every method that hands a framework LOCAL code
+  by a symbol or a constant (``rescue_from E, with: :handler``,
+  ``field :name``, ``subcommand "x", Klass``)
+  gets a ``kind="call"`` context per such argument, ``symbol_ref`` the
+  method or class, when a shipped ``usage:`` row names the call at that
+  position (``framework_patterns.usage_row_names_call``). There is no list
+  of DSL names here: the rows are the list.
+- ``instantiates`` edges for ``.new``, to the class constructed, with the
+  ``initialize`` it runs as a ``calls`` edge marked
+  ``call_construct="constructor"`` (``_draw_construction``)
 - ``event_publishes`` edges for ActiveJob / Sidekiq enqueue calls
+- ``meta["parent_base_classes"]`` on a class's PUBLIC instance methods
+  (``_public_member_bases``): the class's written superclass, for
+  ``parent_base_class:`` rows (Thor commands, dry-cli ``#call``). Ruby's
+  ``private`` / ``protected`` decide; not written on a ``def self.x`` or on a
+  ``def`` inside a block of the class body
 - ``extends`` inheritance edges, and mixin declarations recorded as
   ``meta["included_modules"]`` for the linker to resolve (WI-hatip)
 - ``field`` / ``variable`` data anchors (``_emit_ruby_data_symbols``,
@@ -31,10 +48,10 @@ This analyzer uses tree-sitter to parse Ruby files and extract:
   references (``evidence_type="method_reference"``) and for hash-pair
   values naming a method, ``{on_success: cb}``
   (``evidence_type="hash_field_reference"``)
-- Receiver-type tracking for variable-receiver calls
-- AMB-METHOD guard: when 3 or more method symbols share a bare call's
-  short name (``method_candidates``), the call resolves only within the
-  caller's own class
+- Receiver-type tracking for a variable assigned a construction
+  (``c = Conn.new``)
+- One import table per file for the shared call resolution (ADR-0064,
+  :func:`_ruby_import_scope`): empty, of namespaces
 - Local-binding filtering (``_is_ruby_local``): a bare identifier bound
   earlier in its scope is a read, not a call
 
@@ -71,46 +88,64 @@ How It Works
      fallback to a last segment: ``A::X`` never reaches ``A::B::X``,
      ``Net::HTTP`` never reaches a project's ``Postal::HTTP``, and a
      top-level ``File`` never reaches ``A::File``. The method is then
-     looked up on that class alone. A constant
-     receiver the project declares
-     but whose class lacks the method yields an unresolved edge carrying
-     ``receiver_type_hint`` (``enclosing_class`` for ``.new`` ->
-     ``#initialize``) so the ``inherited_calls`` linker can walk its
-     ancestors. That hint is the class's ``Symbol.name``, the form the
-     linker indexes classes by, so the linker still cannot tell two
-     classes of one short name apart. A constant the project does not
-     declare (``JSON.parse``)
+     looked up on that class alone, in the declarations of ONE file (two
+     files defining ``A::X#go`` are Ruby's load order, which the source
+     does not hold: ``_declared_once``).
+
+     CALL RESOLUTION (ADR-0064). The analyzer binds a call only on the
+     evidence Ruby's own lookup starts from: the constant's class found as
+     above (``qualified``; ``receiver_type`` for a call on
+     ``Const.new(...)`` or on a variable assigned one), and, for a send to
+     ``self`` (``self.m``, a receiverless ``m(x)``, a bare ``m`` that is not
+     a local), the enclosing class's own method declared in this file
+     (``own_type``), or, from a top-level method or the file, whose
+     ``self`` is ``main``, the top-level ``def`` of this file when no other
+     file defines one of that name (``same_file``; ``_bare_send``). Every
+     other call is REPORTED with its
+     facts (``make_unresolved_edge``) and the shared linkers decide with
+     the file's table: a project constant whose class lacks the method, or
+     whose method two files declare, gives ``qualifier`` (``Const.m``,
+     ``Const.new`` -> ``initialize``) or ``receiver_type_hint`` (a call on
+     an instance) holding the class's FULL path, so the inherited-calls
+     linker identifies the class by it and walks its ancestors; a send to
+     ``self`` gives ``enclosing_class`` (the class's ``Symbol.name``, which
+     the linker matches against the caller's own qualified name), and
+     ``super`` adds ``super_receiver``. No call is looked up by its name
+     among the repository's methods: a same-named method of another class,
+     or a top-level ``def`` of another file, is not the callee by any rule
+     of Ruby's. A constant the
+     project does not declare (``JSON.parse``)
      yields an unresolved ``calls`` edge with
      ``meta["receiver"] = "constant_external"`` and an ``ExternalRef`` whose
      module is the constant as written, less a root ``::`` (``Net::HTTP``,
-     the owner path ADR-0051 asks for; WI-surar). A receiverless call
-     (``puts "x"``, ``has_many :posts``) to a name no project symbol
-     carries yields ``ruby:external:0-0:<name>:unresolved`` (WI-napaf,
-     python's INV-foluz residual shape). A bare ``identifier`` -- also a
+     the owner path ADR-0051 asks for; WI-surar). A send to ``self`` from
+     a top-level method or the file that binds no top-level ``def`` of this
+     file (``puts "x"``), or an unbound one of a name Kernel defines
+     (:data:`_RUBY_KERNEL_NAMES`), takes the ``external`` module slot,
+     ``ruby:external:0-0:<name>:unresolved`` (WI-napaf, python's
+     INV-foluz residual shape), which the I/O catalogue's Kernel rows
+     read; any other takes its class. A bare ``identifier`` -- also a
      call's receiver and a ``[]`` object (``current_user.name``,
      ``params[:id]``) -- is a send to ``self`` unless Ruby's lexical rule
      makes it a LOCAL (a parameter, block parameter, rescue / ``for``
-     variable or an earlier assignment in the scope; ``_is_ruby_local``),
-     and takes the same placeholder when unresolved (WI-misir). An untyped
-     variable receiver gets the ``external``
-     placeholder with ``call_construct: method``; ``self.m(...)`` binds the
-     enclosing class's method; a name 3+ method symbols share, and
-     ``super``, are recorded with an ``enclosing_class`` (the superclass
-     for ``super``) and that owner as the module, for the inherited-calls
-     linker -- ``external`` only when no owner is known (a top-level
-     caller, or ``super`` with no declared superclass); direct recursion
-     emits its self edge. ``super``'s superclass is read off the class whose
-     declaration contains it, by POSITION, and for a reopened ``class Foo``
-     that names none, off the declaration of the same QUALIFIED name
-     (``A::Foo``) that does (``_superclass_of``, WI-gikuk), never by the bare
-     name, which drops the module nesting and would make ``A::Foo`` and
-     ``B::Foo`` share one.
+     variable or an earlier assignment in the scope; ``_is_ruby_local``;
+     WI-misir). A receiver nobody can type gets the ``external``
+     placeholder with ``call_construct: method``. A stub whose name Ruby's
+     core defines carries ``stdlib_member_name``
+     (``_RUBY_CORE_METHOD_NAMES``). Direct recursion emits its self
+     edge. ``super``'s class is the one whose
+     declaration contains it, by POSITION; its module slot is the
+     superclass as written, read for a reopened ``class Foo`` that names
+     none off the declaration of the same QUALIFIED name (``A::Foo``) that
+     does (``_superclass_of``, WI-gikuk), never by the bare name, which
+     drops the module nesting and would make ``A::Foo`` and ``B::Foo``
+     share one.
      Each file's edges are then annotated with dataflow access modes
      (ADR-0015 Tier 1, ``_annotate_dataflow``).
    - Passes 2b / 2c / 2d and 3, plus a post-pass inheritance sweep
 4. Detect method calls and require statements
-5. Track variable types from constructor/factory calls (``var = Class.new``)
-   to resolve ``var.method`` → ``Class#method`` (``ast_call`` evidence
+5. Track variable types from constructions (``var = Class.new``) to
+   resolve ``var.method`` → ``Class#method`` (``ast_call`` evidence
    carrying ``meta["resolution_quality"] = "typed_receiver"``)
 6. Skip bare identifiers that Ruby's lexical rule makes LOCALS
    (parameters, block parameters, rescue / ``for`` variables, earlier
@@ -125,25 +160,32 @@ Why This Design
 
 Population of ``is_exported`` follows Ruby's default-public rule: top-level
 methods, classes, and modules are exported; methods defined inside another
-method (locally scoped) are not. Refined visibility scope (``private`` /
-``protected`` directives within a class) is not yet tracked here.
+method (locally scoped) are not. ``private`` / ``protected`` directives
+within a class are read for ``parent_base_classes`` only; they do not reach
+``modifiers``, ``is_exported`` or the computed visibility yet.
 """
 from __future__ import annotations
 
+import re
 import time
 from dataclasses import dataclass
+import posixpath
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Iterable, Iterator, Optional
 
 from hypergumbo_core.dataflow import annotate_dataflow as _annotate_dataflow, get_dataflow_config as _get_dataflow_config
 from hypergumbo_core.discovery import find_files
+from hypergumbo_core.framework_patterns import usage_row_names_call
 from hypergumbo_core.ir import (
     AnalysisRun, Edge, ExternalRef, PASS_VERSION, Span, Symbol, UsageContext,
     make_pass_id,
 )
 from hypergumbo_core.qualified_name_axis import separator_for_language
-from hypergumbo_core.symbol_resolution import ListNameResolver, NameResolver
+from hypergumbo_core import resolved_by
+from hypergumbo_core.import_scope import ImportScope
+from hypergumbo_core.symbol_resolution import NameResolver
 from hypergumbo_core.analyze.base import (
+    claim_declaration_silence,
     record_partial_parse,
     AnalysisResult,
     FileAnalysis,
@@ -162,7 +204,9 @@ from hypergumbo_core.analyze.base import (
     symbol_declared_by,
     symbols_at,
 )
+from hypergumbo_core.analyze.edge_target import in_tree_file_id
 from hypergumbo_core.analyze.registry import register_analyzer
+from hypergumbo_core.analyze.var_scope import ScopedVarTypes
 from hypergumbo_lang_mainstream.symbol_introspection import (
     compute_cyclomatic_complexity,
     extract_preceding_doc_comment,
@@ -174,17 +218,205 @@ if TYPE_CHECKING:
 
 PASS_ID = make_pass_id("ruby")
 
-#: ADR-0039 ruling 6 grades for the bare-call resolution cascade. A same-class
-#: match is exact; an unqualified match in this file is graded like a path
-#: hint; the global resolver fallback runs only after both failed, so its own
-#: grade is discounted to stay below them.
+#: ADR-0039 ruling 6 grade of a send to ``self`` bound to the enclosing
+#: class's own method: exact.
 _RUBY_SAME_CLASS_GRADE = 1.0
-_RUBY_LOCAL_GRADE = 0.90
-_RUBY_GLOBAL_GRADE = 0.85
 
 #: Scopes whose BODY anchors a call in no method (class-body ``include``, a
 #: Rails ``has_many``; INV-bamij).
 _SCOPE_BODY_NODES: frozenset[str] = frozenset({"class", "module", "singleton_class"})
+
+
+#: THE SCREEN OF LIBRARY NAMES (ADR-0064), part 1: the methods Ruby's ``Kernel``
+#: module defines, which every object reaches without a receiver (``puts``,
+#: ``raise``, ``require``, ``system``, ``format``), and the public methods every
+#: object has from ``Kernel``, ``Object`` and ``BasicObject`` (``send``,
+#: ``respond_to?``, ``tap``, ``to_s``). Taken from the Ruby 3.3 core
+#: reference, docs.ruby-lang.org/en/3.3/: the pages ``Kernel``, ``Object`` and
+#: ``BasicObject`` (public and private instance methods, module functions;
+#: checked against the three pages on 2026-11-29); NOT from any repository.
+#: ``initialize`` is on ``BasicObject``'s page under the name RDoc gives it,
+#: ``new``. Left out though the pages carry them: ``chomp``, ``chop``,
+#: ``gsub`` and ``sub`` without a receiver ("Available only when -p/-n
+#: command line option specified"), and the 15 entries a library adds to
+#: ``Kernel`` once required (``JSON``, ``URI``, ``Pathname``, ``BigDecimal``,
+#: ``CSV``, ``Digest``, ``DelegateClass``, ``gem``, ``j``, ``jj``, ``y``,
+#: ``xmp``, ``pretty_inspect``, ``to_yaml``, ``yaml_tag``); ``pp``,
+#: ``require`` and ``callcc`` are listed, and the pages document them from a
+#: library too. A send to ``self`` of one of these names that the
+#: enclosing class does not declare in its own file goes out with the
+#: ``external`` module (:func:`_bare_send`): its owner may be Kernel, and the
+#: I/O catalogue's Kernel rows (``system``, ``open``, ``spawn``) must still
+#: reach it.
+_RUBY_KERNEL_NAMES: frozenset[str] = frozenset({
+    # Kernel: module functions and private instance methods
+    "Array", "Complex", "Float", "Hash", "Integer", "Rational", "String",
+    "__callee__", "__dir__", "__method__", "abort", "at_exit", "autoload",
+    "autoload?", "binding", "block_given?", "callcc", "caller",
+    "caller_locations", "catch", "eval", "exec", "exit", "exit!", "fail",
+    "fork", "format", "gets", "global_variables", "iterator?", "lambda",
+    "load", "local_variables", "loop", "open", "p", "pp", "print", "printf",
+    "proc", "putc", "puts", "raise", "rand", "readline", "readlines",
+    "require", "require_relative", "select", "set_trace_func", "sleep",
+    "spawn", "sprintf", "srand", "syscall", "system", "test", "throw",
+    "trace_var", "trap", "untrace_var", "warn",
+    # Kernel / Object: public instance methods
+    "class", "clone", "define_singleton_method", "display", "dup",
+    "enum_for", "eql?", "extend", "freeze", "frozen?", "hash", "inspect",
+    "instance_of?", "instance_variable_defined?", "instance_variable_get",
+    "instance_variable_set", "instance_variables", "is_a?", "itself",
+    "kind_of?", "method", "methods", "nil?", "object_id", "private_methods",
+    "protected_methods", "public_method", "public_methods", "public_send",
+    "remove_instance_variable", "respond_to?", "respond_to_missing?", "send",
+    "singleton_class", "singleton_method", "singleton_methods", "tap", "then",
+    "to_enum", "to_s", "yield_self",
+    # BasicObject
+    "__id__", "__send__", "equal?", "initialize", "instance_eval",
+    "instance_exec", "method_missing", "singleton_method_added",
+    "singleton_method_removed", "singleton_method_undefined",
+})
+
+#: THE SCREEN OF LIBRARY NAMES (ADR-0064), part 2: the methods the core
+#: classes and modules define on their instances and on themselves. A call
+#: ``x.m`` on a receiver this analyzer cannot type whose ``m`` is here
+#: (``items.each``, ``s.strip``, ``h.merge``, ``f.read``) is the library's at
+#: least as likely as the repository's one declaration of ``m``: it goes out
+#: with ``stdlib_member_name``, and the single-holder name linker does not
+#: bind it. Taken from the Ruby 3.3 core reference,
+#: docs.ruby-lang.org/en/3.3/<Class>.html, one page per group below (public
+#: instance and class methods; operator methods left out, since no call
+#: written with an operator reaches a stub, and setters such as ``pos=``
+#: not listed either; checked against the 17 pages on 2026-11-29); NOT from
+#: any repository. Left out though those pages
+#: carry them: the 57 methods a library adds to a core class once required
+#: (io/console's ``raw`` / ``winsize``, json's ``to_json``, kconv, shellwords,
+#: bigdecimal's ``to_d``). Listed though a library defines them: ``to_set``
+#: (set) and ``wait`` / ``wait_priority`` / ``wait_readable`` /
+#: ``wait_writable`` (io/wait). The core classes outside these 17 (``Time``,
+#: ``Dir``, ``Regexp``, ``Thread``, ``Process``, ...) are NOT screened.
+_RUBY_CORE_METHOD_NAMES: frozenset[str] = _RUBY_KERNEL_NAMES | frozenset({
+    # Module (attr_*, include, define_method, const_get, ...; also private)
+    "alias_method", "ancestors", "append_features", "attr", "attr_accessor",
+    "attr_reader", "attr_writer", "class_eval", "class_exec",
+    "class_variable_defined?", "class_variable_get", "class_variable_set",
+    "class_variables", "const_added", "const_defined?", "const_get",
+    "const_missing", "const_set", "const_source_location", "constants",
+    "define_method", "deprecate_constant", "extend_object", "extended",
+    "include", "include?", "included", "included_modules", "instance_method",
+    "instance_methods", "method_added", "method_defined?", "method_removed",
+    "method_undefined", "module_eval", "module_exec", "module_function",
+    "name", "prepend", "prepend_features", "prepended", "private",
+    "private_class_method", "private_constant", "private_instance_methods",
+    "private_method_defined?", "protected", "protected_instance_methods",
+    "protected_method_defined?", "public", "public_class_method",
+    "public_constant", "refinements", "singleton_class?", "nesting",
+    "used_modules", "used_refinements",
+    "public_instance_method", "public_instance_methods",
+    "public_method_defined?", "refine", "remove_class_variable",
+    "remove_const", "remove_method", "ruby2_keywords", "set_temporary_name",
+    "undef_method", "undefined_instance_methods", "using",
+    # Class
+    "allocate", "attached_object", "inherited", "new", "subclasses",
+    "superclass",
+    # Comparable
+    "between?", "clamp",
+    # Enumerable
+    "all?", "any?", "chain", "chunk", "chunk_while", "collect",
+    "collect_concat", "compact", "count", "cycle", "detect", "drop",
+    "drop_while", "each_cons", "each_entry", "each_slice", "each_with_index",
+    "each_with_object", "entries", "filter", "filter_map", "find", "find_all",
+    "find_index", "first", "flat_map", "grep", "grep_v", "group_by",
+    "inject", "lazy", "map", "max", "max_by", "member?", "min", "min_by",
+    "minmax", "minmax_by", "none?", "one?", "partition", "reduce", "reject",
+    "reverse_each", "slice_after", "slice_before", "slice_when", "sort",
+    "sort_by", "sum", "take", "take_while", "tally", "to_a", "to_h",
+    "to_set", "uniq", "zip",
+    # Array
+    "append", "assoc", "at", "bsearch", "bsearch_index", "clear", "collect!",
+    "combination", "compact!", "concat", "delete", "initialize_copy",
+    "delete_at", "delete_if", "difference", "dig", "each", "each_index",
+    "empty?", "fetch", "fill", "filter!", "flatten", "flatten!", "index",
+    "insert", "intersect?", "intersection", "join", "keep_if", "last",
+    "length", "map!", "pack", "permutation", "pop", "product", "push",
+    "rassoc", "reject!", "repeated_combination", "repeated_permutation",
+    "replace", "reverse", "reverse!", "rindex", "rotate", "rotate!",
+    "sample", "select!", "shift", "shuffle", "shuffle!", "size", "slice",
+    "slice!", "sort!", "sort_by!", "to_ary", "transpose", "try_convert",
+    "union", "uniq!", "unshift", "values_at",
+    # Hash
+    "compare_by_identity", "compare_by_identity?",
+    "default", "default_proc", "each_key", "each_pair", "each_value",
+    "except", "fetch_values", "has_key?", "has_value?", "invert", "key",
+    "key?", "keys", "merge", "merge!", "rehash", "ruby2_keywords_hash",
+    "ruby2_keywords_hash?", "store", "to_hash",
+    "transform_keys", "transform_keys!", "transform_values",
+    "transform_values!", "update", "value?", "values",
+    # String
+    "ascii_only?", "b", "bytes", "bytesize", "byteindex", "byterindex",
+    "byteslice", "bytesplice", "capitalize", "capitalize!", "casecmp",
+    "casecmp?", "center", "chars", "chomp", "chomp!", "chop", "chop!", "chr",
+    "codepoints", "crypt", "dedup", "delete!", "delete_prefix", "delete_prefix!",
+    "delete_suffix", "delete_suffix!", "downcase", "downcase!", "dump",
+    "each_byte", "each_char", "each_codepoint", "each_grapheme_cluster",
+    "each_line", "encode", "encode!", "encoding", "end_with?",
+    "force_encoding", "getbyte", "grapheme_clusters", "gsub", "gsub!", "hex",
+    "intern", "lines", "ljust", "lstrip", "lstrip!", "match", "match?",
+    "next", "next!", "oct", "ord", "rjust", "rpartition", "rstrip",
+    "rstrip!", "scan", "scrub", "scrub!", "setbyte", "split", "squeeze",
+    "squeeze!", "start_with?", "strip", "strip!", "sub", "sub!", "succ",
+    "succ!", "swapcase", "swapcase!", "to_c", "to_f", "to_i", "to_r",
+    "to_str", "to_sym", "tr", "tr!", "tr_s", "tr_s!", "undump",
+    "unicode_normalize", "unicode_normalize!", "unicode_normalized?",
+    "unpack", "unpack1", "upcase", "upcase!", "upto", "valid_encoding?",
+    # Symbol
+    "all_symbols", "id2name", "to_proc",
+    # Integer and Numeric
+    "abs", "abs2", "allbits?", "angle", "anybits?", "arg", "bit_length",
+    "ceil", "ceildiv", "coerce", "conj", "conjugate", "denominator",
+    "digits", "div", "divmod", "downto", "even?", "fdiv", "finite?",
+    "floor", "gcd", "gcdlcm", "i", "imag", "imaginary", "infinite?",
+    "integer?", "lcm", "real",
+    "magnitude", "modulo", "negative?", "nobits?", "nonzero?", "numerator",
+    "odd?", "phase", "polar", "positive?", "pow", "pred", "quo",
+    "rationalize", "real?", "rect", "rectangular", "remainder", "round",
+    "sqrt", "step", "times", "to_int", "truncate", "zero?",
+    # Float
+    "nan?", "next_float", "prev_float",
+    # Range
+    "begin", "cover?", "end", "exclude_end?", "overlap?",
+    # Proc
+    "arity", "call", "curry", "lambda?", "parameters", "source_location",
+    "yield",
+    # IO (instance and class methods)
+    "advise", "autoclose?", "binmode", "binmode?", "binread", "binwrite",
+    "close", "close_on_exec?", "close_read", "close_write", "closed?",
+    "copy_stream", "eof", "eof?", "external_encoding", "fcntl", "fdatasync",
+    "fileno", "flush", "for_fd", "foreach", "fsync", "getc",
+    "internal_encoding", "ioctl", "isatty", "lineno", "pid", "pipe",
+    "popen", "pos", "pread", "pwrite", "read", "read_nonblock", "readbyte",
+    "readchar", "readpartial", "reopen", "rewind", "seek", "set_encoding",
+    "set_encoding_by_bom", "stat", "sync", "sysopen", "sysread", "sysseek",
+    "syswrite", "tell", "timeout", "to_io", "to_path", "tty?", "ungetbyte",
+    "ungetc",
+    "wait", "wait_priority", "wait_readable", "wait_writable", "write",
+    "write_nonblock",
+    # File (instance and class methods)
+    "absolute_path", "absolute_path?", "atime", "basename", "birthtime",
+    "blockdev?", "chardev?", "chmod", "chown", "ctime", "directory?",
+    "dirname", "executable?", "executable_real?", "exist?", "expand_path",
+    "extname", "file?", "flock", "fnmatch", "fnmatch?", "ftype",
+    "grpowned?", "identical?", "lchmod", "lchown", "link", "lstat",
+    "lutime", "mkfifo", "mtime", "owned?", "path", "pipe?", "readable?",
+    "readable_real?", "readlink", "realdirpath", "realpath", "rename",
+    "setgid?", "setuid?", "size?", "socket?", "sticky?", "symlink",
+    "symlink?", "umask", "unlink", "utime", "world_readable?",
+    "world_writable?", "writable?", "writable_real?",
+    # Struct
+    "deconstruct", "deconstruct_keys", "keyword_init?", "members",
+    # Exception
+    "backtrace", "backtrace_locations", "cause", "detailed_message",
+    "exception", "full_message", "message", "set_backtrace", "to_tty?",
+})
 
 # HTTP methods for Rails/Sinatra route detection (used by UsageContext extraction)
 HTTP_METHODS = {"get", "post", "put", "patch", "delete", "head", "options", "match"}
@@ -341,6 +573,32 @@ def _extract_require_hints(
     return hints
 
 
+#: ``:: Name`` written with a space after the ``::``, each one: the rest of a
+#: ``class Foo :: Bar`` path that tree-sitter-ruby leaves out of the name.
+_RUBY_SPACED_PATH_TAIL = re.compile(rb"(?:[ \t]*::[ \t]+[A-Z][A-Za-z0-9_]*)+")
+
+
+def _ruby_declared_name(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
+    """The name a ``class`` or ``module`` declares, as written without spaces
+    (``Foo::Bar``), or ``None`` when it has none (WI-zumob).
+
+    tree-sitter-ruby reads ``class Foo :: Bar`` (spaces around the ``::``,
+    which Ruby accepts in a class path) as the class ``Foo`` whose body
+    opens with the top-level constant ``::Bar``; ``module A :: B :: C`` the
+    same way, with an error between. The path's rest is read from the bytes
+    after the name, on its line: each ``::`` with a space after it and a
+    constant. (``::Bar`` with no space after is a top-level constant
+    reference to Ruby, and a line break ends the class path.)"""
+    name_node = node.child_by_field_name("name")
+    if name_node is None:
+        return None
+    tail = _RUBY_SPACED_PATH_TAIL.match(source, name_node.end_byte)
+    written = node_text(name_node, source)
+    if tail is None:
+        return written
+    return written + "".join(tail.group(0).decode().split())
+
+
 def _get_ruby_class_or_module_chain(
     node: "tree_sitter.Node", source: bytes
 ) -> list[str]:
@@ -353,9 +611,9 @@ def _get_ruby_class_or_module_chain(
     current = node.parent
     while current is not None:
         if current.type in ("class", "module"):
-            name_node = _find_child_by_field(current, "name")
-            if name_node:
-                chain.append(node_text(name_node, source))
+            declared = _ruby_declared_name(current, source)
+            if declared:
+                chain.append(declared)
         current = current.parent
     return list(reversed(chain))
 
@@ -383,14 +641,10 @@ def _get_enclosing_class_or_module(node: "tree_sitter.Node", source: bytes) -> t
     """
     current = node.parent
     while current is not None:
-        if current.type == "class":
-            name_node = _find_child_by_field(current, "name")
-            if name_node:
-                return node_text(name_node, source), "class"
-        elif current.type == "module":
-            name_node = _find_child_by_field(current, "name")
-            if name_node:
-                return node_text(name_node, source), "module"
+        if current.type in ("class", "module"):
+            declared = _ruby_declared_name(current, source)
+            if declared:
+                return declared, current.type
         current = current.parent
     return None, ""  # pragma: no cover - defensive
 
@@ -612,6 +866,60 @@ _RUBY_LHS_PARENTS = frozenset({
 })
 
 
+#: A class body's visibility calls: a bare one sets the visibility of the
+#: ``def``s after it, with symbol arguments it sets the methods named.
+_RUBY_VISIBILITY_CALLS = frozenset({"private", "protected", "public"})
+
+
+def _public_member_bases(method: "tree_sitter.Node", source: bytes) -> list[str]:
+    """The written bases of the class whose body declares ``method`` as a
+    PUBLIC instance method; ``[]`` for any other ``def`` (WI-movur).
+
+    Written as ``meta["parent_base_classes"]`` (the key Python, Java and
+    Objective-C write) so a ``parent_base_class:`` row can name the members a
+    framework dispatches by name: Thor runs a ``Thor`` subclass's public
+    instance methods as commands, dry-cli a command's ``#call``. Ruby's own
+    visibility decides: a bare ``private`` / ``protected`` covers the ``def``s
+    after it until ``public``, and ``private :name`` or ``private def name``
+    covers one. A ``def`` in a block of the class body (Thor's ``no_commands
+    do``, a concern's ``included do``) is not a member the class declares
+    there, and a ``def self.x`` is not an instance method. The base is the
+    superclass as written (as on the class symbol), not its ancestors.
+    """
+    body = method.parent
+    klass = body.parent if body is not None else None
+    if body is None or klass is None or body.type != "body_statement" or klass.type != "class":
+        return []
+    superclass = _find_child_by_field(klass, "superclass")
+    bases = [
+        node_text(child, source)
+        for child in (superclass.children if superclass is not None else ())
+        if child.is_named
+    ][:1]
+    name_node = _find_child_by_field(method, "name")
+    name = node_text(name_node, source) if name_node is not None else ""
+    visibility = "public"
+    for statement in body.named_children:
+        if statement.start_byte >= method.start_byte:
+            break
+        text = node_text(statement, source)
+        if statement.type == "identifier" and text in _RUBY_VISIBILITY_CALLS:
+            visibility = text
+    for statement in body.named_children:
+        callee = statement.child_by_field_name("method") if statement.type == "call" else None
+        args = statement.child_by_field_name("arguments") if callee is not None else None
+        if (
+            callee is not None and args is not None
+            and node_text(callee, source) in ("private", "protected")
+            and any(
+                node_text(arg, source).lstrip(":") == name
+                for arg in args.named_children if arg.type == "simple_symbol"
+            )
+        ):
+            visibility = node_text(callee, source)
+    return bases if visibility == "public" else []
+
+
 def _ruby_binds(ident: "tree_sitter.Node") -> bool:
     """Whether this ``identifier`` IS a binding site (it introduces a local)."""
     parent = ident.parent
@@ -727,6 +1035,25 @@ def superclasses_by_qualified_name(symbols: Iterable[Symbol]) -> dict[str, str]:
     return out
 
 
+def _ruby_stub(
+    caller: Symbol, callee_name: str, line: int, run_id: str, **facts: object,
+) -> Edge:
+    """An unresolved call of ``callee_name`` from ``caller`` with the call's
+    facts (ADR-0064), marked ``stdlib_member_name`` when Ruby's core defines
+    the name (:data:`_RUBY_CORE_METHOD_NAMES`): the single-holder name linker
+    would then not bind it to the repository's one ``m``."""
+    return make_unresolved_edge(
+        lang="ruby",
+        src_id=caller.id,
+        callee_name=callee_name,
+        line=line,
+        pass_id=PASS_ID,
+        run_id=run_id,
+        stdlib_member_name=callee_name in _RUBY_CORE_METHOD_NAMES,
+        **facts,  # type: ignore[arg-type]
+    )
+
+
 def _super_edge(
     current_method: Symbol,
     class_sym: Optional[Symbol],
@@ -735,49 +1062,89 @@ def _super_edge(
     run_id: str,
 ) -> Edge:
     """``super`` / ``super(...)``: a call to the enclosing method's name, from
-    the PARENT class (WI-misir). The superclass rides as ``enclosing_class``,
-    so the inherited-calls linker's walk starts there; with no declared
-    superclass the owner is unknown and the hint is omitted."""
+    the PARENT of the class whose declaration holds it (WI-misir), reported
+    with that class as ``enclosing_class`` and ``super_receiver`` (ADR-0064):
+    the inherited-calls linker starts its walk at the class's parents (its
+    superclass and the modules it includes), so the class's own method of
+    that name, the usual caller, is never the callee. A ``super`` in a
+    module's method reaches the next ancestor of whatever class includes the
+    module, which no declaration says: it carries no class. The module slot
+    keeps the superclass as written when one is, not ``external``: that
+    method is the project's (or its gem parent's), and ``external`` would
+    let a Kernel catalogue row of the same short name match it. With no
+    superclass to name (a class none of whose declarations writes one, or a
+    module's method), the slot is ``external``."""
     parent = _superclass_of(class_sym, superclass_by_qualified)
-    return make_unresolved_edge(
-        lang="ruby",
-        src_id=current_method.id,
-        callee_name=_method_short_name(current_method),
-        line=line,
-        pass_id=PASS_ID,
-        run_id=run_id,
-        # The owner is the parent, never "external": the method is the
-        # project's (or its gem parent's), and ``external`` would let a Kernel
-        # catalogue row of the same short name match it.
+    own = class_sym.name if class_sym is not None and class_sym.kind == "class" else None
+    return _ruby_stub(
+        current_method, _method_short_name(current_method), line, run_id,
         module_hint=parent or "external",
-        enclosing_class=parent,
+        enclosing_class=own,
+        super_receiver=own is not None,
         call_construct="method",
     )
 
 
-def _emit_self_send(
+def _caller_owner(caller: Symbol) -> tuple[Optional[str], Optional[str]]:
+    """The class or module a send to ``self`` from ``caller`` starts at, as
+    ``(lexical path, Symbol.name)``: the method's owner, or the class or
+    module itself for a call in its body (INV-bamij); ``(None, None)`` for a
+    top-level method and the file anchor. The path keys the file's table
+    (:func:`_registry_key`); the name is what the inherited-calls linker
+    matches ``enclosing_class`` against."""
+    if caller.kind in ("class", "module"):
+        return _registry_key(caller), caller.name
+    owner = _owner_path(caller)
+    if owner is None:
+        return None, None
+    # A method with an owner is named ``X#go`` (instance) or ``X.run`` (class
+    # or module method): the owner as written is what precedes the separator.
+    name = caller.name
+    return owner, name.split("#", 1)[0] if "#" in name else name.split(".", 1)[0]
+
+
+def _bare_send(
     callee_name: str,
-    current_method: Symbol,
-    enc_class: Optional[str],
+    caller: Symbol,
     local_symbols: dict[str, Symbol],
     line: int,
     edges: list[Edge],
     run_id: str,
+    bare: bool,
+    shared_keys: frozenset[str] = frozenset(),
 ) -> None:
-    """A send to ``self`` (``self.m(...)``, or a bare name 3+ classes define):
-    bind the enclosing class's own method, else record the call with that
-    class as ``enclosing_class`` for the inherited-calls linker (WI-misir).
-    Never binds another class's method of the same name. The lookup goes by
-    the owner's lexical path; ``enc_class`` is the owner's ``Symbol.name``,
-    which is what the linker matches a hint against."""
-    owner = _owner_path(current_method)
-    callee = _resolve_bare_call_class_aware(callee_name, owner, local_symbols)
-    if (
-        callee is not None and callee.kind == "method"
-        and owner is not None and _symbol_belongs_to_class(callee, owner)
-    ):
+    """A send to ``self``: ``self.m(...)``, a receiverless ``m(x)`` and a bare
+    ``m`` that is not a local (``bare``; ``meta["receiver"]`` is ``"bare"``
+    for it, ``"self"`` for the other two).
+
+    Bound only on the evidence Ruby's method lookup starts with, in THIS
+    file. From a method of a class or module (or its body): the class's own
+    method, found by the owner's full lexical path (``own_type``). From a
+    top-level method or the file, whose ``self`` is ``main``: the top-level
+    ``def`` of this file, a private method of ``Object`` (``same_file``),
+    unless another file defines one too (``shared_keys``: the one loaded
+    last is meant, which the source does not say). Anything else is reported
+    (ADR-0064): with the class as ``enclosing_class``, so the inherited-calls
+    linker walks the class's declarations in other files and its ancestors;
+    with nothing at all from the top level. No lookup of the name among the
+    repository's methods is made: the same name on another class is not
+    this call's callee, and a top-level ``def`` called from a class is one
+    only if nothing in the class's ancestors (which may be a gem's) defines
+    it. The module slot names the class, unless the name is one Kernel
+    defines (:data:`_RUBY_KERNEL_NAMES`), whose ``external`` slot lets the
+    I/O catalogue's Kernel rows (``system``, ``open``) reach it."""
+    owner, enclosing = _caller_owner(caller)
+    found = (
+        [local_symbols.get(f"{owner}{sep}{callee_name}") for sep in ("#", ".")]
+        if owner is not None
+        else [None if callee_name in shared_keys else local_symbols.get(callee_name)]
+    )
+    callee = next((c for c in found if c is not None and c.kind == "method"), None)
+    if callee is not None and (owner is not None or _owner_path(callee) is None):
+        # ``callee == caller`` is direct recursion, a real call (python and
+        # java emit it; WI-misir).
         edges.append(Edge.create(
-            src=current_method.id,
+            src=caller.id,
             dst=callee.id,
             edge_type="calls",
             line=line,
@@ -785,85 +1152,23 @@ def _emit_self_send(
             resolution_score=_RUBY_SAME_CLASS_GRADE,
             origin=PASS_ID,
             origin_run_id=run_id,
-            meta={"call_construct": "method", "receiver": "self"},
+            meta={"call_construct": "method", "receiver": "bare" if bare else "self"},
+            resolved_by=resolved_by.OWN_TYPE if owner is not None else resolved_by.SAME_FILE,
         ))
         return
-    edges.append(make_unresolved_edge(
-        lang="ruby",
-        src_id=current_method.id,
-        callee_name=callee_name,
-        line=line,
-        pass_id=PASS_ID,
-        run_id=run_id,
-        # The project's own name: its owner is the enclosing class, not
-        # "external" (which would short-name-match a Kernel row; WI-napaf).
-        module_hint=enc_class or "external",
-        enclosing_class=enc_class,
-        call_construct="method",
+    kernel = enclosing is None or callee_name in _RUBY_KERNEL_NAMES
+    edges.append(_ruby_stub(
+        caller, callee_name, line, run_id,
+        module_hint="external" if kernel else enclosing,
+        enclosing_class=enclosing,
+        call_construct=None if kernel else "method",
     ))
-
 
 
 def _receiver_is_self(call: "tree_sitter.Node", source: bytes) -> bool:
     """Whether ``call`` has no receiver or the receiver ``self``."""
     receiver = call.child_by_field_name("receiver")
     return receiver is None or node_text(receiver, source) == "self"
-
-
-def _enclosing_class_from_method(method: Symbol) -> Optional[str]:
-    """Extract the enclosing class/module name from a method's qualified name.
-
-    Ruby method names are qualified as 'ClassName#method' (instance) or
-    'ClassName.method' (class/module method). Returns None for top-level methods.
-    """
-    name = method.name
-    if "#" in name:
-        return name.split("#", 1)[0]
-    if "." in name:
-        return name.split(".", 1)[0]
-    return None
-
-
-def _symbol_belongs_to_class(symbol: Symbol, class_path: str) -> bool:
-    """Whether ``symbol`` is a method of the class/module at ``class_path``.
-
-    Compared by the owner's full lexical path, so ``A::X#go`` does not belong
-    to ``A::B::X``. Covers instance and class methods alike.
-    """
-    return _owner_path(symbol) == class_path
-
-
-def _resolve_bare_call_class_aware(
-    callee_name: str,
-    enclosing_class: Optional[str],
-    local_symbols: dict[str, Symbol],
-) -> Optional[Symbol]:
-    """Resolve a bare method call with class-aware priority.
-
-    ``enclosing_class`` is the caller's owner as a lexical path
-    (:func:`_owner_path`), the form ``local_symbols`` is keyed by.
-
-    Priority cascade:
-    1. Same-class qualified lookup: 'EnclosingClass#callee' or 'EnclosingClass.callee'
-    2. Unqualified lookup: 'callee' in local_symbols (may match any class)
-
-    Returns the resolved symbol, or None if not found in local_symbols.
-    """
-    if enclosing_class is not None:
-        # Try instance method in same class
-        qualified_instance = f"{enclosing_class}#{callee_name}"
-        if qualified_instance in local_symbols:
-            return local_symbols[qualified_instance]
-        # Try class/module method in same class
-        qualified_class = f"{enclosing_class}.{callee_name}"
-        if qualified_class in local_symbols:
-            return local_symbols[qualified_class]
-
-    # Fall back to unqualified lookup
-    if callee_name in local_symbols:
-        return local_symbols[callee_name]
-
-    return None
 
 
 def _extract_ruby_signature(
@@ -1879,6 +2184,168 @@ def _extract_rails_callbacks(
     return edges
 
 
+#: Calls ``_extract_rails_routes`` records itself (with the route's method and
+#: path); a registration context for them would be a second record of one call.
+_ROUTE_EXTRACTOR_CALLS = HTTP_METHODS | {"resource", "resources"}
+
+
+def _is_block_builder(receiver: "tree_sitter.Node", source: bytes) -> bool:
+    """Whether ``receiver`` is a parameter of a block enclosing it, in the same
+    class or method body: the builder a DSL yields (``register "g" do
+    |prefix| prefix.register ... end``)."""
+    if receiver.type != "identifier":
+        return False
+    name = node_text(receiver, source)
+    current = receiver.parent
+    while current is not None and current.type not in _RUBY_SCOPE_ROOTS:
+        if current.type in ("block", "do_block"):
+            params = find_child_by_type(current, "block_parameters")
+            if params is not None and any(
+                node_text(p, source) == name for p in params.named_children
+            ):
+                return True
+        current = current.parent
+    return False
+
+
+def _registered_target(
+    arg: "tree_sitter.Node",
+    source: bytes,
+    nesting: list[str],
+    scopes: list[str],
+    global_symbols: dict[str, Symbol],
+    constant_ancestors: dict[str, list[str]],
+) -> Optional[Symbol]:
+    """The repository method or class an argument names, or ``None``.
+
+    A symbol (``:handler``) names an instance method of the enclosing class or
+    of one of its project ancestors, ``A::B#handler``. A constant names a
+    class or module, looked up as Ruby looks it up (:func:`_resolve_constant`).
+    Anything else (a string, a lambda, a library constant) names no local code.
+    """
+    if arg.type == "simple_symbol":
+        method = node_text(arg, source).lstrip(":")
+        for scope in scopes:
+            found = global_symbols.get(f"{scope}#{method}")
+            if found is not None:
+                return found
+        return None
+    if arg.type in ("constant", "scope_resolution"):
+        return _resolve_constant(
+            node_text(arg, source), nesting, global_symbols, constant_ancestors,
+        )
+    return None
+
+
+def _extract_registration_contexts(
+    tree: "tree_sitter.Tree",
+    source: bytes,
+    rel_path: str,
+    global_symbols: dict[str, Symbol],
+    constant_ancestors: dict[str, list[str]],
+) -> list[UsageContext]:
+    """Usage contexts for calls that hand a framework LOCAL code (WI-movur).
+
+    ``rescue_from NotFound, with: :handle_not_found``, ``field :full_name``,
+    ``subcommand "remote", Remote``,
+    ``register "version", Version``: a call outside every method whose
+    argument names, by a symbol or a constant, a method or class of the
+    repository. The framework calls that code later; nothing in the
+    repository does. Each such argument gives one context: kind ``call``,
+    ``context_name`` the method name, ``position`` ``args[i]`` (counting
+    positional arguments) or ``kwargs[key]``, ``symbol_ref`` the local symbol.
+    The frameworks' ``usage:`` rows say which calls register what.
+
+    Recorded only when:
+
+    - a shipped ``usage:`` row names the call AT that argument's position
+      (:func:`usage_row_names_call`): the rows are the list of names and
+      positions, there is none here. ``field :name, Types::UserType`` gives a
+      context for ``:name`` (a row reads ``args[0]``), none for the type;
+    - the call has no receiver, or ``self``, or the builder a block yields
+      (``prefix.register``): one spelling, the method name, whichever it is
+      (``metadata["receiver"]`` keeps the builder's name);
+    - it is in no method (a class or module body, a block there, or the top
+      level);
+    - the class it is in, or a project ancestor, does not define the called
+      name as a class method: a DSL the repository writes itself is ordinary
+      code with its own call edge;
+    - the name is not a route call ``_extract_rails_routes`` records.
+
+    ``metadata`` carries what would make a row precise without a matcher
+    change: the enclosing class or module (``scope``) and its written
+    ``base_classes`` / ``included_modules`` (``scope_bases`` /
+    ``scope_modules``).
+    """
+    contexts: list[UsageContext] = []
+    for node in iter_tree(tree.root_node):
+        if node.type != "call":
+            continue
+        method_node = node.child_by_field_name("method")
+        args_node = node.child_by_field_name("arguments")
+        if method_node is None or args_node is None or method_node.type != "identifier":
+            continue
+        name = node_text(method_node, source)
+        if name in _ROUTE_EXTRACTOR_CALLS or not usage_row_names_call(name, "ruby"):
+            continue
+        receiver = node.child_by_field_name("receiver")
+        if receiver is not None and not (
+            receiver.type == "self" or _is_block_builder(receiver, source)
+        ):
+            continue
+        if _is_nested_in_method(node):
+            continue
+        nesting = _lexical_nesting(node, source)
+        scopes = [*nesting[:1], *constant_ancestors.get(nesting[0], ())] if nesting else []
+        if any(f"{scope}.{name}" in global_symbols for scope in scopes):
+            continue
+        scope_sym = global_symbols.get(nesting[0]) if nesting else None
+        scope_meta = (scope_sym.meta or {}) if scope_sym is not None else {}
+        positional = 0
+        for arg in args_node.named_children:
+            if arg.type == "pair":
+                key_node = arg.child_by_field_name("key")
+                value = arg.child_by_field_name("value")
+                if key_node is None or value is None:  # pragma: no cover - grammar gives both
+                    continue
+                position = f"kwargs[{node_text(key_node, source).strip(':')}]"
+                target_node = value
+            elif arg.type in ("block_argument", "splat_argument", "hash_splat_argument"):
+                continue
+            else:
+                position = f"args[{positional}]"
+                positional += 1
+                target_node = arg
+            if not usage_row_names_call(name, "ruby", position):
+                continue
+            target = _registered_target(
+                target_node, source, nesting, scopes, global_symbols, constant_ancestors,
+            )
+            if target is None:
+                continue
+            contexts.append(UsageContext.create(
+                kind="call",
+                context_name=name,
+                position=position,
+                path=rel_path,
+                span=Span(
+                    start_line=node.start_point[0] + 1,
+                    end_line=node.end_point[0] + 1,
+                    start_col=node.start_point[1],
+                    end_col=node.end_point[1],
+                ),
+                symbol_ref=target.id,
+                metadata={
+                    "receiver": node_text(receiver, source) if receiver is not None else None,
+                    "argument": node_text(target_node, source),
+                    "scope": nesting[0] if nesting else None,
+                    "scope_bases": list(scope_meta.get("base_classes", ())),
+                    "scope_modules": list(scope_meta.get("included_modules", ())),
+                },
+            ))
+    return contexts
+
+
 def _association_name_to_class(name: str) -> str:
     """Convert an ActiveRecord association name to a PascalCase class name.
 
@@ -2274,8 +2741,7 @@ def _emit_ruby_data_symbol(
         ),
         shape_id=_analyzer.compute_shape_id(node),
     )
-    analysis.symbols.append(symbol)
-    analysis.node_for_symbol[symbol.id] = node
+    analysis.add_symbol(symbol, node)
 
 
 def _emit_ruby_data_symbols(
@@ -2397,6 +2863,7 @@ def _extract_symbols_from_file(
                 end_line = node.end_point[0] + 1
 
                 ruby_chain = _get_ruby_class_or_module_chain(node, source)
+                member_bases = _public_member_bases(node, source)
                 symbol = Symbol(
                     id=make_symbol_id("ruby", str(file_path), start_line, end_line, full_name, "method"),
                     name=full_name,
@@ -2411,6 +2878,7 @@ def _extract_symbols_from_file(
                     ),
                     origin=PASS_ID,
                     origin_run_id=run_id,
+                    meta={"parent_base_classes": member_bases} if member_bases else None,
                     signature=_extract_ruby_signature(node, source),
                     docstring=extract_preceding_doc_comment(node, source, "ruby"),
                     stable_id=_analyzer.compute_stable_id(
@@ -2424,8 +2892,7 @@ def _extract_symbols_from_file(
                     qualified_name=_make_ruby_qualified_name(ruby_chain, method_name),
                     cyclomatic_complexity=compute_cyclomatic_complexity(node, "ruby"),
                 )
-                analysis.symbols.append(symbol)
-                analysis.node_for_symbol[symbol.id] = node
+                analysis.add_symbol(symbol, node)
                 analysis.symbol_by_name[method_name] = symbol
                 analysis.symbol_by_name[_registry_key(symbol)] = symbol
 
@@ -2472,16 +2939,14 @@ def _extract_symbols_from_file(
                     qualified_name=_make_ruby_qualified_name(ruby_chain, method_name),
                     cyclomatic_complexity=compute_cyclomatic_complexity(node, "ruby"),
                 )
-                analysis.symbols.append(symbol)
-                analysis.node_for_symbol[symbol.id] = node
+                analysis.add_symbol(symbol, node)
                 analysis.symbol_by_name[method_name] = symbol
                 analysis.symbol_by_name[_registry_key(symbol)] = symbol
 
         # Class definition
         elif node.type == "class":
-            name_node = _find_child_by_field(node, "name")
-            if name_node:
-                class_name = node_text(name_node, source)
+            class_name = _ruby_declared_name(node, source) or ""
+            if class_name:
                 start_line = node.start_point[0] + 1
                 end_line = node.end_point[0] + 1
 
@@ -2536,15 +3001,13 @@ def _extract_symbols_from_file(
                     is_exported=not _is_nested_in_method(node),
                     qualified_name=_make_ruby_qualified_name(ruby_chain, class_name),
                 )
-                analysis.symbols.append(symbol)
-                analysis.node_for_symbol[symbol.id] = node
+                analysis.add_symbol(symbol, node)
                 analysis.symbol_by_name[_registry_key(symbol)] = symbol
 
         # Module definition
         elif node.type == "module":
-            name_node = _find_child_by_field(node, "name")
-            if name_node:
-                module_name = node_text(name_node, source)
+            module_name = _ruby_declared_name(node, source) or ""
+            if module_name:
                 start_line = node.start_point[0] + 1
                 end_line = node.end_point[0] + 1
 
@@ -2583,8 +3046,7 @@ def _extract_symbols_from_file(
                     is_exported=not _is_nested_in_method(node),
                     qualified_name=_make_ruby_qualified_name(ruby_chain, module_name),
                 )
-                analysis.symbols.append(symbol)
-                analysis.node_for_symbol[symbol.id] = node
+                analysis.add_symbol(symbol, node)
                 analysis.symbol_by_name[_registry_key(symbol)] = symbol
 
     # Extract require hints for disambiguation (stored in import_aliases)
@@ -2672,50 +3134,152 @@ def _lexical_nesting(node: "tree_sitter.Node", source: bytes) -> list[str]:
     ]
 
 
+def _declared_once(
+    key: str, global_symbols: dict[str, Symbol], shared_keys: frozenset[str],
+) -> Optional[Symbol]:
+    """The method registered under the full lexical ``key``, unless two FILES
+    declare it (a class reopened in two files that each define the method):
+    Ruby keeps whichever file was loaded last, which is the build's order and
+    not in the source, so neither is the callee by the source's evidence. In
+    one file the later definition replaces the earlier one, Ruby's own rule,
+    and the registry holds the later."""
+    return None if key in shared_keys else global_symbols.get(key)
+
+
+def _draw_construction(
+    klass: Symbol,
+    current_method: Symbol,
+    line: int,
+    edges: list[Edge],
+    run_id: str,
+    global_symbols: dict[str, Symbol],
+    shared_keys: frozenset[str],
+    recorded_ancestry: frozenset[str],
+) -> None:
+    """``Klass.new(...)`` of a class the run declares: an ``instantiates``
+    edge to the CLASS, and the ``initialize`` it runs as a ``calls`` edge
+    from the same caller at the same line.
+
+    Every construction site has one ``instantiates`` edge, to the type it
+    creates, in every language (the construction ruling of 2026-12-08); no
+    ``instantiates`` edge lands on an initializer. ``.new`` is the class's
+    allocator, which runs ``#initialize``: that run is an invocation, so it
+    is ``calls``, marked ``call_construct="constructor"`` because the
+    endpoints alone do not say a construction selected it (an explicit
+    ``initialize`` call has the same kinds). A Rails controller's ``def
+    new`` action is an instance method, never what ``.new`` runs.
+
+    Which ``initialize`` runs:
+
+    * ``Klass#initialize`` declared in one file (:func:`_declared_once`):
+      it, resolved here;
+    * not declared on ``Klass`` but its declarations record an ancestor
+      (``base_classes`` / ``included_modules``, ``recorded_ancestry``), or
+      two files declare it: an unresolved ``initialize`` call qualified by
+      the class's full path, which the inherited-calls pass answers through
+      the ancestor chain (extends and includes, Ruby's insertion-order MRO;
+      WI-hatip, INV-nilud). The pass draws its answer without the stub's
+      meta, so that ``calls`` edge carries no ``call_construct``;
+    * neither: ``Object#initialize`` runs, which no declaration of the
+      repository is, so only the type edge is drawn.
+
+    A construction inside the ``initialize`` it would run draws no call of
+    itself.
+    """
+    owner_key = _registry_key(klass)
+    edges.append(Edge.create(
+        src=current_method.id,
+        dst=klass.id,
+        edge_type="instantiates",
+        line=line,
+        evidence_type="ast_new",
+        origin=PASS_ID,
+        origin_run_id=run_id,
+        meta={"call_construct": "constructor"},
+        resolved_by=resolved_by.QUALIFIED,
+    ))
+    key = f"{owner_key}#initialize"
+    callee = _declared_once(key, global_symbols, shared_keys)
+    if callee is not None:
+        if callee.id != current_method.id:
+            edges.append(Edge.create(
+                src=current_method.id,
+                dst=callee.id,
+                edge_type="calls",
+                line=line,
+                evidence_type="ast_call",
+                origin=PASS_ID,
+                origin_run_id=run_id,
+                meta={"call_construct": "constructor"},
+                resolved_by=resolved_by.QUALIFIED,
+            ))
+    elif key in shared_keys or owner_key in recorded_ancestry:
+        edges.append(_ruby_stub(
+            current_method, "initialize", line, run_id,
+            module_hint=klass.name, qualifier=owner_key,
+            call_construct="constructor",
+        ))
+
+
 def _try_receiver_call(
     receiver_node: "tree_sitter.Node",
     method_name: str,
     source: bytes,
     current_method: Symbol,
     global_symbols: dict[str, Symbol],
-    resolver: NameResolver,
     line: int,
     edges: list[Edge],
     run_id: str,
-    method_resolver: ListNameResolver | None = None,
     constant_ancestors: Optional[dict[str, list[str]]] = None,
+    shared_keys: frozenset[str] = frozenset(),
+    recorded_ancestry: frozenset[str] = frozenset(),
 ) -> bool:
     """Try to resolve a receiver-qualified method call.
 
     Handles constant receivers (User.find), scope_resolution receivers
-    (ActiveRecord::Base.connection) and a call chained on either
-    (``Voice::Builder.new(...).perform``). The receiver constant is resolved
-    FIRST, to the class or module Ruby's lookup gives it
-    (:func:`_resolve_constant`: the call site's lexical nesting innermost out,
-    the ancestors of the innermost scope, then the top level, by full path),
-    and the method is then looked up on that class alone. A class that does
-    not declare it leaves an unresolved edge naming the class, never a bind to
-    a same-named class elsewhere.
+    (ActiveRecord::Base.connection) and a construction chained on either
+    (``Voice::Builder.new(...).perform``, a call on the instance). The
+    receiver constant is resolved FIRST, to the class or module Ruby's lookup
+    gives it (:func:`_resolve_constant`: the call site's lexical nesting
+    innermost out, the ancestors of the innermost scope, then the top level,
+    by full path), and the method is then looked up on that class alone, in
+    the declarations of ONE file (:func:`_declared_once`). A class that does
+    not declare it leaves an unresolved edge naming the class by its full
+    path (ADR-0064): ``qualifier`` for ``Const.m``, ``receiver_type_hint``
+    for a call on ``Const.new(...)``, and the inherited-calls linker walks
+    its ancestors. Never a bind to a same-named class elsewhere.
+    ``Const.new`` of a class is a construction (:func:`_draw_construction`);
+    of a module, which has no allocator, it is a call of the module's own
+    ``new``.
+
+    A call chained on any other method of a constant (``Model.where(..).first``)
+    is a call on whatever that method returns, which the source does not say:
+    it is not this function's (False).
 
     Special case: ActiveJob/Sidekiq enqueue methods (perform_later, perform_async,
     perform_in, perform_at) are redirected to the job class's ``perform`` instance
     method and emit ``event_publishes`` edges instead of ``calls``.
 
-    Returns True if an edge was created, False to fall through to bare name lookup.
+    Returns True if an edge was created, False to fall through.
     """
     # The receiver constant as written: a constant, a scope_resolution
     # (``Voice::InboundCallBuilder``, ``::Redis::Alfred``), or the receiver of
     # a chained call -- ``ClassName.new(args).method()``,
     # ``ClassName.set(wait: 1.hour).perform_later(args)``.
     receiver_class: str | None = None
+    constructed = False
     if receiver_node.type in ("constant", "scope_resolution"):
         receiver_class = node_text(receiver_node, source)
     elif receiver_node.type == "call":
         inner_receiver = receiver_node.child_by_field_name("receiver")
+        inner_method = receiver_node.child_by_field_name("method")
         if inner_receiver is not None and inner_receiver.type in (
             "constant", "scope_resolution",
         ):
             receiver_class = node_text(inner_receiver, source)
+            constructed = (
+                inner_method is not None and node_text(inner_method, source) == "new"
+            )
 
     if receiver_class is None:
         return False
@@ -2734,64 +3298,15 @@ def _try_receiver_call(
             global_symbols, line, edges, run_id,
         )
 
+    if receiver_node.type == "call" and not constructed:
+        return False
+
     if owner is not None:
         owner_key = _registry_key(owner)
-        # Ruby constructor: SomeClass.new → SomeClass#initialize
-        # In Ruby, .new is the class-level allocator that delegates to #initialize.
-        # A Rails controller ``def new`` is an instance method (action), not the
-        # constructor.  Matching ``SomeClass.new`` to ``SomeClass#new`` would bind
-        # object construction to controller ``new`` actions, a large source of
-        # false-positive edges.  Redirect to #initialize instead.
-        if method_name == "new":
-            callee = global_symbols.get(f"{owner_key}#initialize")
-            if callee is not None and callee.id != current_method.id:
-                edges.append(Edge.create(
-                    src=current_method.id,
-                    dst=callee.id,
-                    # Object creation is ``instantiates``, as in every other
-                    # analyzer that emits it (dart/csharp/java/py/js_ts/php/
-                    # cpp/verilog), so a consumer asking for object creation
-                    # by edge_type sees ruby too. The DST is the initializer
-                    # symbol (``Klass.new`` -> ``Klass#initialize``), as in
-                    # csharp: anchoring on the class would conflate
-                    # "referenced as a type" with "instantiated" and break
-                    # reverse-slice (INV-kahig, WI-fagit).
-                    edge_type="instantiates",
-                    line=line,
-                    evidence_type="ast_call",
-                    origin=PASS_ID,
-                    origin_run_id=run_id,
-                    meta={"call_construct": "constructor"},
-                ))
-                return True
-            # ``Klass#initialize`` is absent on the named class: emit an
-            # unresolved-call edge carrying the ``enclosing_class`` hint. The
-            # ``inherited_calls`` linker (priority=18) walks the ancestor
-            # chain (extends + implements + includes) of the named class via
-            # the Ruby insertion-order MRO and emits the resolved
-            # ``ast_call_inherited`` edge if any ancestor defines
-            # ``#initialize``. Mixin contributions (Sidekiq::Worker,
-            # ActiveModel::Validations, ...) flow through
-            # ``included_modules`` metadata + ``includes`` edges, so the
-            # linker resolves through `include`'d modules too (WI-hatip;
-            # see INV-nilud). The hint is the class's ``Symbol.name``, the
-            # form the linker indexes classes by.
-            edges.append(make_unresolved_edge(
-                lang="ruby",
-                src_id=current_method.id,
-                callee_name="initialize",
-                line=line,
-                pass_id=PASS_ID,
-                run_id=run_id,
-                module_hint=owner.name,
-                enclosing_class=owner.name,
-            ))
-            return True
-
-        # Class#method (instance method convention), then Class.method
-        # (module method), on the resolved class.
-        for sep in ("#", "."):
-            callee = global_symbols.get(f"{owner_key}{sep}{method_name}")
+        if constructed:
+            # ``Const.new(...).m``: an instance of the class, whose instance
+            # method is the callee.
+            callee = _declared_once(f"{owner_key}#{method_name}", global_symbols, shared_keys)
             if callee is not None and callee.id != current_method.id:
                 edges.append(Edge.create(
                     src=current_method.id,
@@ -2802,6 +3317,40 @@ def _try_receiver_call(
                     origin=PASS_ID,
                     origin_run_id=run_id,
                     meta={"call_construct": "method", "receiver": "generic"},
+                    resolved_by=resolved_by.RECEIVER_TYPE,
+                ))
+                return True
+            edges.append(_ruby_stub(
+                current_method, method_name, line, run_id,
+                module_hint=owner.name, receiver_type_hint=owner_key,
+                call_construct="method",
+            ))
+            return True
+        # ``Klass.new``: the type edge, and the ``initialize`` it runs as a
+        # marked ``calls`` (the construction ruling; never ``Klass#new``, a
+        # Rails controller's action).
+        if method_name == "new" and owner.kind == "class":
+            _draw_construction(
+                owner, current_method, line, edges, run_id,
+                global_symbols, shared_keys, recorded_ancestry,
+            )
+            return True
+
+        # Class#method (instance method convention), then Class.method
+        # (module method), on the resolved class.
+        for sep in ("#", "."):
+            callee = _declared_once(f"{owner_key}{sep}{method_name}", global_symbols, shared_keys)
+            if callee is not None and callee.id != current_method.id:
+                edges.append(Edge.create(
+                    src=current_method.id,
+                    dst=callee.id,
+                    edge_type="calls",
+                    line=line,
+                    evidence_type="ast_call",
+                    origin=PASS_ID,
+                    origin_run_id=run_id,
+                    meta={"call_construct": "method", "receiver": "generic"},
+                    resolved_by=resolved_by.QUALIFIED,
                 ))
                 return True
 
@@ -2810,19 +3359,23 @@ def _try_receiver_call(
         # same short name. A receiver-blind lookup would bind ``Rails.root`` to
         # ``HealthServer#root`` and ``File.read(p)`` to a project's own ``#read``
         # (defeating a user's overlay row for it) (WI-johib). A project constant
-        # that does not declare the method keeps an unresolved edge whose
-        # receiver type names it, and the inherited-calls linker walks its
+        # that does not declare the method keeps an unresolved edge qualified
+        # by the class's full path, and the inherited-calls linker walks its
         # ancestors (``Kid.make`` -> ``Base.make``).
-        edges.append(make_unresolved_edge(
-            lang="ruby",
-            src_id=current_method.id,
-            callee_name=method_name,
-            line=line,
-            pass_id=PASS_ID,
-            run_id=run_id,
-            module_hint=owner.name,
-            receiver_type_hint=owner.name,
+        edges.append(_ruby_stub(
+            current_method, method_name, line, run_id,
+            module_hint=owner.name, qualifier=owner_key,
             call_construct="method",
+        ))
+        return True
+
+    if constructed:
+        # ``Set.new.add(x)``: an instance of a class the project does not
+        # declare. Its type, as written, is all the linkers need to leave it
+        # alone: no declaration of the repository is that type.
+        edges.append(_ruby_stub(
+            current_method, method_name, line, run_id,
+            receiver_type_hint=receiver_class.lstrip(":"), call_construct="method",
         ))
         return True
 
@@ -2850,25 +3403,81 @@ def _try_receiver_call(
     # matcher folds ``::`` and ``/`` alike and compares case-insensitively on
     # equal paths, so ``Net::HTTP`` still matches a ``net/http`` row, and
     # ``Set``/``JSON`` still match ``set``/``json``.
-    if receiver_node.type in ("constant", "scope_resolution"):
-        module_hint = receiver_class.lstrip(":")
-        edges.append(Edge.create(
-            src=current_method.id,
-            dst=f"ruby:{module_hint}:0-0:{method_name}:unresolved",
-            edge_type="calls",
-            line=line,
-            evidence_type="ast_call_direct",
-            is_resolved=False,
-            origin=PASS_ID,
-            origin_run_id=run_id,
-            meta={"call_construct": "method", "receiver": "constant_external"},
-            dst_ref=ExternalRef(
-                lang="ruby", module_path=module_hint, name=method_name,
-            ),
-        ))
-        return True
+    #
+    # ``Pathname.new(p)`` constructs: the edge is ``instantiates``, as the
+    # construction of a class the project declares is, and its target is
+    # still the constant's ``new`` (the rows are keyed by it).
+    module_hint = receiver_class.lstrip(":")
+    constructs = method_name == "new"
+    edges.append(Edge.create(
+        src=current_method.id,
+        dst=f"ruby:{module_hint}:0-0:{method_name}:unresolved",
+        edge_type="instantiates" if constructs else "calls",
+        line=line,
+        evidence_type="ast_new" if constructs else "ast_call_direct",
+        is_resolved=False,
+        origin=PASS_ID,
+        origin_run_id=run_id,
+        meta={
+            "call_construct": "constructor" if constructs else "method",
+            "receiver": "constant_external",
+        },
+        dst_ref=ExternalRef(
+            lang="ruby", module_path=module_hint, name=method_name,
+        ),
+    ))
+    return True
 
-    return False
+
+def _typed_send(
+    written: str,
+    method_name: str,
+    receiver_node: "tree_sitter.Node",
+    source: bytes,
+    current_method: Symbol,
+    global_symbols: dict[str, Symbol],
+    constant_ancestors: Optional[dict[str, list[str]]],
+    shared_keys: frozenset[str],
+    line: int,
+    edges: list[Edge],
+    run_id: str,
+) -> None:
+    """``v.m`` where ``v`` was assigned ``Const.new(...)`` in the same method
+    (:func:`_extract_ruby_var_types`). ``Const`` is resolved as a constant
+    written at the call is (:func:`_resolve_constant`), and the call bound to
+    that class's own instance method ``#m`` declared in one file
+    (``receiver_type``). Otherwise reported with the type (ADR-0064): the
+    class's full path when the project declares it (the inherited-calls
+    linker walks its ancestors: ``Child.new.ping`` reaches ``Base#ping``),
+    else the constant as written (a library's class, which no declaration of
+    the repository is). Before, both cases emitted no edge at all."""
+    typed = _resolve_constant(
+        written, _lexical_nesting(receiver_node, source),
+        global_symbols, constant_ancestors,
+    )
+    if typed is not None:
+        callee = _declared_once(
+            f"{_registry_key(typed)}#{method_name}", global_symbols, shared_keys,
+        )
+        if callee is not None and callee.id != current_method.id:
+            edges.append(Edge.create(
+                src=current_method.id,
+                dst=callee.id,
+                edge_type="calls",
+                line=line,
+                evidence_type="ast_call",
+                origin=PASS_ID,
+                origin_run_id=run_id,
+                meta={"call_construct": "method", "resolution_quality": "typed_receiver"},
+                resolved_by=resolved_by.RECEIVER_TYPE,
+            ))
+            return
+    type_name = _registry_key(typed) if typed is not None else written.lstrip(":")
+    edges.append(_ruby_stub(
+        current_method, method_name, line, run_id,
+        module_hint=typed.name if typed is not None else type_name,
+        receiver_type_hint=type_name, call_construct="method",
+    ))
 
 
 def _try_job_enqueue(
@@ -2932,26 +3541,27 @@ def _try_job_enqueue(
 def _extract_ruby_var_types(
     tree: "tree_sitter.Tree",
     source: bytes,
-) -> dict[str, str]:
-    """Extract variable-to-class-name mappings from assignment patterns.
+) -> ScopedVarTypes:
+    """Extract variable-to-class-name mappings from constructions.
 
-    Scans for single-assignment statements where a variable is assigned
-    from a class method call on a constant receiver.  Recognized patterns:
+    ``var = ClassName.new(...)`` and ``var = A::B.new(...)`` give *var* the
+    class as written. Only a construction: what any other method of a class
+    returns (``File.read(p)`` a String, ``Model.where(..)`` a relation,
+    ``Model.find(id)`` a record only by ActiveRecord's convention) the source
+    does not say, and a type read off the receiver of such a call bound
+    ``x.split`` to ``File#split`` (ADR-0064: unresolved beats a guess).
 
-        var = ClassName.new(...)       → var has type ClassName
-        var = ClassName.find(...)      → var has type ClassName
-        var = ClassName.create(...)    → var has type ClassName
-        var = ClassName.where(...)     → var has type ClassName (AR query)
-
-    More generally, ``var = Constant.method(...)`` where the receiver starts
-    with an uppercase letter maps *var* → *Constant*.  Only the first
-    assignment to a variable wins (single-assignment SSA assumption
-    within a method body).
-
-    Returns a dict mapping variable names to inferred class names.
+    SCOPE (INV-zabud). A binding belongs to the method (``def``, ``def
+    self.``) that makes it; the first assignment to a name IN THAT METHOD
+    wins. An assignment outside every method is seen by all of them. Ask the
+    result for the bindings a call sees: ``var_types.at(call_node)``.
     """
-    var_types: dict[str, str] = {}
+    var_types = ScopedVarTypes(remember=True)
     for node in iter_tree(tree.root_node):
+        var_types.close_scopes_before(node)
+        if node.type in ("method", "singleton_method"):
+            var_types.open_scope(node)
+            continue
         if node.type != "assignment":
             continue
         # LHS must be a simple identifier
@@ -2959,21 +3569,34 @@ def _extract_ruby_var_types(
         if lhs is None or lhs.type != "identifier":
             continue
         var_name = node_text(lhs, source)
-        if var_name in var_types:
-            continue  # first-assignment wins
+        if var_types.bound_here(var_name):
+            continue  # first assignment in this method wins
         # RHS must be a call node with a constant receiver
         rhs = node.child_by_field_name("right")
         if rhs is None or rhs.type != "call":
             continue
         receiver = rhs.child_by_field_name("receiver")
-        if receiver is None:
-            continue
-        if receiver.type == "constant":
-            var_types[var_name] = node_text(receiver, source)
-        elif receiver.type == "scope_resolution":
-            # Namespace::Class.new → use full qualified name
+        method = rhs.child_by_field_name("method")
+        if (
+            receiver is not None and receiver.type in ("constant", "scope_resolution")
+            and method is not None and node_text(method, source) == "new"
+        ):
             var_types[var_name] = node_text(receiver, source)
     return var_types
+
+
+def _require_relative_target(abs_path: Path, rel_path: str, written: str) -> Optional[str]:
+    """The file node a ``require_relative`` names, when the tree holds it.
+
+    Ruby reads the name next to the requiring file and adds ``.rb`` when it
+    has no extension (``edge_target.in_tree_file_id``, which also skips a
+    file outside the repository or one discovery leaves out). ``None``: the
+    caller keeps the stand-in for the name as written. ``require`` is read
+    along ``$LOAD_PATH``, the build's configuration, and is not looked up.
+    """
+    joined = posixpath.join(posixpath.dirname(rel_path), written)
+    candidates = [joined] if joined.endswith(".rb") else [joined + ".rb", joined]
+    return in_tree_file_id(abs_path, rel_path, candidates)
 
 
 def _extract_edges_from_file(
@@ -2984,14 +3607,18 @@ def _extract_edges_from_file(
     global_symbols: dict[str, Symbol],
     run_id: str,
     resolver: NameResolver,
-    require_hints: dict[str, str],
     superclass_by_qualified: dict[str, str],
-    method_candidates: dict[str, list[Symbol]] | None = None,
-    method_resolver: ListNameResolver | None = None,
     file_symbols: list[Symbol] | None = None,
     constant_ancestors: Optional[dict[str, list[str]]] = None,
+    abs_path: Optional[Path] = None,
+    shared_keys: frozenset[str] = frozenset(),
+    recorded_ancestry: frozenset[str] = frozenset(),
 ) -> list[Edge]:
     """Extract call and import edges from a file.
+
+    ``abs_path`` is the file on disk; with ``file_path`` it gives the
+    repository root a ``require_relative`` lookup needs
+    (:func:`_require_relative_target`). Without it the lookup is skipped.
 
     Args:
         tree: Parsed tree-sitter tree
@@ -3000,17 +3627,18 @@ def _extract_edges_from_file(
         local_symbols: File-local symbol lookup dict
         global_symbols: Global symbol lookup dict
         run_id: Execution ID for provenance
-        resolver: Name resolver for cross-file lookups
-        require_hints: Dict mapping class/module names to require paths for disambiguation.
-        method_resolver: Optional ListNameResolver with ambiguity_threshold for
-            method-specific lookups.  When provided, used instead of ``resolver``
-            for method name lookups (bare calls and receiver call fallbacks).
+        resolver: Name resolver for a first-class method reference
+            (``method(:name)``) and a hash value naming a method; no call
+            route reads it (ADR-0064).
         superclass_by_qualified: Run-wide ``{qualified class name:
             superclass}`` (:func:`superclasses_by_qualified_name`), for a
             ``super`` in a reopened class that names no superclass itself.
         constant_ancestors: Run-wide ``{class path: ancestor paths}``
             (:func:`_constant_ancestors`), for a constant receiver a class
             reaches through its superclass or an included module.
+        shared_keys: The method keys two files declare (:func:`_declared_once`).
+        recorded_ancestry: The paths of the classes a declaration of which
+            writes a superclass or a mixin (:func:`_draw_construction`).
     """
     # Every declaration of this file, by position (INV-midag): ``local_symbols``
     # keeps ONE symbol per name.
@@ -3026,7 +3654,6 @@ def _extract_edges_from_file(
     # The anchor of last resort for a call in no method, class or module.
     file_anchor = file_anchor_symbol("ruby", str(file_path), PASS_ID, run_id)
     var_types = _extract_ruby_var_types(tree, source)
-    _mc = method_candidates or {}
 
     for node in iter_tree(tree.root_node):
         # Detect call nodes (require statements and method calls)
@@ -3062,12 +3689,18 @@ def _extract_edges_from_file(
                                 content_node = find_child_by_type(arg, "string_content")
                                 if content_node:
                                     import_path = node_text(content_node, source)
+                                    found = (
+                                        _require_relative_target(abs_path, file_path, import_path)
+                                        if callee_name == "require_relative" and abs_path is not None
+                                        else None
+                                    )
                                     edges.append(Edge.create(
                                         src=file_id,
-                                        dst=f"ruby:{import_path}:0-0:file:file",
+                                        dst=found or f"ruby:{import_path}:0-0:file:file",
                                         edge_type="imports",
                                         line=node.start_point[0] + 1,
                                         evidence_type="require_statement",
+                                        is_resolved=found is not None,
                                         origin=PASS_ID,
                                         origin_run_id=run_id,
                                     ))
@@ -3144,176 +3777,61 @@ def _extract_edges_from_file(
                         or file_anchor
                     )
                     if current_method is not None:
-                        # Try receiver-qualified resolution first
                         receiver_node = node.child_by_field_name("receiver")
-                        enc_class = _enclosing_class_from_method(current_method)
+                        line = node.start_point[0] + 1
                         if method_node.type == "super":
                             # WI-misir: ``super(...)`` calls the PARENT's method
-                            # of the enclosing method's name. The superclass is
-                            # the ``enclosing_class`` hint, so the inherited-calls
-                            # linker walks from there.
+                            # of the enclosing method's name.
                             edges.append(_super_edge(
                                 current_method,
                                 enclosing_declared_symbol(
                                     node, decl_index, _SUPER_OWNER_NODES,
                                 ),
-                                superclass_by_qualified,
-                                node.start_point[0] + 1, run_id,
+                                superclass_by_qualified, line, run_id,
                             ))
-                        elif receiver_node is not None and receiver_node.type == "self":
-                            # WI-misir: ``self.helper(...)`` is a send to the
-                            # enclosing class, resolved as a bare call is.
-                            _emit_self_send(
-                                callee_name, current_method, enc_class,
-                                local_symbols, node.start_point[0] + 1,
-                                edges, run_id,
+                        elif receiver_node is None or receiver_node.type == "self":
+                            # A send to ``self``: ``self.helper(...)``, or a
+                            # receiverless ``helper(x)`` / ``helper { }``. That
+                            # form is a send even when a local of the name is
+                            # in scope (``x = 1; x(2)`` raises NoMethodError);
+                            # the ambiguous form, a bare ``identifier``, is the
+                            # identifier arm's. ``super(...)`` is excluded by
+                            # node type: it is the keyword, not a method.
+                            _bare_send(
+                                callee_name, current_method, local_symbols,
+                                line, edges, run_id, bare=False,
+                                shared_keys=shared_keys,
                             )
-                        elif receiver_node is not None and _try_receiver_call(
+                        elif _try_receiver_call(
                             receiver_node, callee_name, source,
-                            current_method, global_symbols, resolver,
-                            node.start_point[0] + 1, edges, run_id,
-                            method_resolver=method_resolver,
+                            current_method, global_symbols,
+                            line, edges, run_id,
                             constant_ancestors=constant_ancestors,
+                            shared_keys=shared_keys,
+                            recorded_ancestry=recorded_ancestry,
                         ):
-                            pass  # Resolved via receiver
-                        elif receiver_node is not None:
-                            # Variable receiver — _try_receiver_call only handles
-                            # constant receivers (User.find), so reaching here
-                            # means the receiver is a local variable or expression.
-                            # Try typed receiver resolution: if var was assigned
-                            # from ClassName.new / ClassName.find, resolve
-                            # var.method → ClassName#method.
+                            pass  # A constant receiver, or a construction on one
+                        else:
+                            # A variable or expression receiver. Typed only by
+                            # a construction it was assigned from in the same
+                            # method (``c = Conn.new``; ``c.open``).
                             receiver_text = node_text(receiver_node, source)
-                            inferred_class = var_types.get(receiver_text)
+                            inferred_class = var_types.at(receiver_node).get(receiver_text)
                             if inferred_class is not None:
-                                # The class the variable was assigned from,
-                                # resolved as a constant written here is.
-                                typed = _resolve_constant(
-                                    inferred_class,
-                                    _lexical_nesting(receiver_node, source),
-                                    global_symbols, constant_ancestors,
+                                _typed_send(
+                                    inferred_class, callee_name, receiver_node,
+                                    source, current_method, global_symbols,
+                                    constant_ancestors, shared_keys, line,
+                                    edges, run_id,
                                 )
-                                callee = (
-                                    global_symbols.get(
-                                        f"{_registry_key(typed)}#{callee_name}",
-                                    )
-                                    if typed is not None else None
-                                )
-                                if (
-                                    callee is not None
-                                    and callee.id != current_method.id
-                                ):
-                                    edges.append(Edge.create(
-                                        src=current_method.id,
-                                        dst=callee.id,
-                                        edge_type="calls",
-                                        line=node.start_point[0] + 1,
-                                        evidence_type="ast_call",
-                                        origin=PASS_ID,
-                                        origin_run_id=run_id,
-                                        meta={"call_construct": "method", "resolution_quality": "typed_receiver"},
-                                    ))
                             else:
-                                # WI-misir: a variable receiver of unknown type
-                                # still CALLS something; record the send with the
-                                # ``external`` placeholder and ``call_construct:
-                                # method``, as javascript (WI-nasuf), python,
-                                # java, go and the rest do. Not bound by name.
-                                edges.append(make_unresolved_edge(
-                                    lang="ruby",
-                                    src_id=current_method.id,
-                                    callee_name=callee_name,
-                                    line=node.start_point[0] + 1,
-                                    pass_id=PASS_ID,
-                                    run_id=run_id,
+                                # WI-misir: a receiver of unknown type still
+                                # CALLS something: reported with ``call_construct:
+                                # method`` and nothing else, as javascript
+                                # (WI-nasuf), python, java and go do.
+                                edges.append(_ruby_stub(
+                                    current_method, callee_name, line, run_id,
                                     call_construct="method",
-                                ))
-                        # AMB-METHOD guard: when 3+ classes define the name, only
-                        # the enclosing class's own method may bind; otherwise the
-                        # call is recorded with its enclosing class, which the
-                        # inherited-calls linker walks (WI-misir).
-                        elif len(_mc.get(callee_name, ())) >= 3:
-                            _emit_self_send(
-                                callee_name, current_method, enc_class,
-                                local_symbols, node.start_point[0] + 1,
-                                edges, run_id,
-                            )
-                        # Check local symbols (bare calls only, no receiver)
-                        elif callee_name in local_symbols:
-                            callee = local_symbols[callee_name]
-                            # A receiverless send naming the enclosing method is
-                            # direct recursion -- a real call, emitted as python
-                            # and java emit it (WI-misir). A receiver-qualified
-                            # send such as ``Postal.logger`` inside ``logger``
-                            # goes through _try_receiver_call instead.
-                            edges.append(Edge.create(
-                                src=current_method.id,
-                                dst=callee.id,
-                                edge_type="calls",
-                                line=node.start_point[0] + 1,
-                                evidence_type="ast_call",
-                                origin=PASS_ID,
-                                origin_run_id=run_id,
-                                meta={"call_construct": "method"},
-                            ))
-                        # Check global symbols via resolver (bare calls only)
-                        elif receiver_node is None:
-                            # Use require hints for disambiguation
-                            path_hint = require_hints.get(callee_name)
-                            lookup_result = resolver.lookup(callee_name, path_hint=path_hint, caller_path=_caller_path)
-                            if lookup_result.found and lookup_result.symbol is not None:
-                                edges.append(Edge.create(
-                                    src=current_method.id,
-                                    dst=lookup_result.symbol.id,
-                                    edge_type="calls",
-                                    line=node.start_point[0] + 1,
-                                    evidence_type="ast_call",
-                                    resolution_score=lookup_result.confidence,
-                                    origin=PASS_ID,
-                                    origin_run_id=run_id,
-                                    meta={"call_construct": "method"},
-                                ))
-                            elif method_node.type in ("identifier", "constant"):
-                                # A receiverless call to a name no project symbol
-                                # carries -- ``puts``, ``raise``, ``system``,
-                                # ``include``, every Rails class-body DSL
-                                # (``has_many``, ``validates``, ``before_action``)
-                                # -- still gets an edge; without one the method
-                                # would read as calling nothing and the ADR-0017
-                                # walk would see an escape where a call stands.
-                                # It takes the ``external`` placeholder python's
-                                # residual arm and javascript use for the same
-                                # shape: the owner is genuinely unknown (Kernel,
-                                # or an ancestor a gem supplies). (WI-napaf;
-                                # INV-foluz, WI-fahod.)
-                                #
-                                # NO LOCAL-BINDING REFUSAL, unlike python's LEGB
-                                # check: ruby's syntax already made the choice. A
-                                # receiverless ``call`` node has arguments,
-                                # parentheses or a block, and that form is a send
-                                # to ``self`` even when a local of the name is in
-                                # scope (``x = 1; x(2)`` raises NoMethodError).
-                                # The ambiguous form, a bare ``identifier``, is
-                                # handled by the identifier arm below.
-                                #
-                                # THE CATALOGUE REACH IS WANTED HERE (WI-javaf's
-                                # hazard does not transfer): ``external`` lets a
-                                # FUNCTION-kind row match by short name, and the
-                                # Kernel methods (``system``, ``exec``, ``open``)
-                                # are ambient in ruby, needing no require. A
-                                # project method SHADOWING one never gets here --
-                                # it resolved above, or the AMB-METHOD guard
-                                # withheld it as the project's own name.
-                                #
-                                # ``super(...)`` is excluded by node type: it is
-                                # the keyword, not a method named ``super``.
-                                edges.append(make_unresolved_edge(
-                                    lang="ruby",
-                                    src_id=current_method.id,
-                                    callee_name=callee_name,
-                                    line=node.start_point[0] + 1,
-                                    pass_id=PASS_ID,
-                                    run_id=run_id,
                                 ))
 
         # A bare ``super`` (no parentheses) is its own node; the
@@ -3351,123 +3869,17 @@ def _extract_edges_from_file(
             ):
                 continue
             current_method = _get_enclosing_method(node, source, decl_index)
-            if current_method is not None:
-                callee_name = node_text(node, source)
-
-                # A LOCAL (a parameter, block parameter, rescue variable or
-                # an earlier assignment in the scope) is a read, not a send,
-                # so it never binds a same-named method (WI-misir).
-                if _is_ruby_local(node, source, local_scope_cache):
-                    continue
-
-                # Class-aware resolution: the enclosing class/module of the
-                # current method, as the lexical path the registry is keyed
-                # by (``owner``: ``A::Worker``) and as the ``Symbol.name`` an
-                # unresolved edge's hint carries (``enclosing_class``:
-                # "Worker#run" → "Worker", "Utils.process" → "Utils").
-                enclosing_class = _enclosing_class_from_method(current_method)
-                owner = _owner_path(current_method)
-
-                # AMB-METHOD guard: when 3+ classes define the same
-                # method name, only allow same-class resolution.
-                ambiguous = len(_mc.get(callee_name, ())) >= 3
-
-                # Priority cascade, each route graded for ADR-0039 ruling 6
-                # (Edge.create interpolates the grade in the ast_call band):
-                # 1. Same-class qualified lookup (exact)
-                # 2. Unqualified local_symbols lookup (a same-file hint)
-                # 3. Global resolver fallback (discounted resolver grade)
-                callee = _resolve_bare_call_class_aware(
-                    callee_name, owner, local_symbols
+            # A LOCAL (a parameter, block parameter, rescue variable or an
+            # earlier assignment in the scope) is a read, not a send, so it
+            # never binds a same-named method (WI-misir).
+            if current_method is not None and not _is_ruby_local(
+                node, source, local_scope_cache,
+            ):
+                _bare_send(
+                    node_text(node, source), current_method, local_symbols,
+                    node.start_point[0] + 1, edges, run_id, bare=True,
+                    shared_keys=shared_keys,
                 )
-
-                if callee is not None:
-                    # ``callee == current_method`` is direct recursion, a
-                    # real call (python and java emit it; WI-misir).
-                    if callee.kind == "method":
-                        # Same-class match gets higher confidence
-                        same_class = (
-                            owner is not None
-                            and _symbol_belongs_to_class(callee, owner)
-                        )
-                        # AMB-METHOD: a cross-class match is not bound; the
-                        # call is recorded with its enclosing class (WI-misir).
-                        if ambiguous and not same_class:
-                            edges.append(make_unresolved_edge(
-                                lang="ruby",
-                                src_id=current_method.id,
-                                callee_name=callee_name,
-                                line=node.start_point[0] + 1,
-                                pass_id=PASS_ID,
-                                run_id=run_id,
-                                module_hint=enclosing_class or "external",
-                                enclosing_class=enclosing_class,
-                                call_construct="method",
-                            ))
-                        else:
-                            grade = (
-                                _RUBY_SAME_CLASS_GRADE if same_class
-                                else _RUBY_LOCAL_GRADE
-                            )
-                            edges.append(Edge.create(
-                                src=current_method.id,
-                                dst=callee.id,
-                                edge_type="calls",
-                                line=node.start_point[0] + 1,
-                                evidence_type="ast_call",
-                                resolution_score=grade,
-                                origin=PASS_ID,
-                                origin_run_id=run_id,
-                                meta={"call_construct": "method", "receiver": "bare"},
-                            ))
-                elif not ambiguous:
-                    # Use require hints for disambiguation
-                    path_hint = require_hints.get(callee_name)
-                    lookup_result = resolver.lookup(callee_name, path_hint=path_hint, caller_path=_caller_path)
-                    if lookup_result.found and lookup_result.symbol is not None:
-                        callee = lookup_result.symbol
-                        if callee.kind == "method":
-                            edges.append(Edge.create(
-                                src=current_method.id,
-                                dst=callee.id,
-                                edge_type="calls",
-                                line=node.start_point[0] + 1,
-                                evidence_type="ast_call",
-                                resolution_score=(
-                                    _RUBY_GLOBAL_GRADE * lookup_result.confidence
-                                ),
-                                origin=PASS_ID,
-                                origin_run_id=run_id,
-                                meta={"call_construct": "method", "receiver": "bare"},
-                            ))
-                    elif not lookup_result.found:
-                        # A non-local bare name no project symbol carries is
-                        # an implicit-self send to an unknown owner
-                        # (``params``, ``current_user``, ``puts``): it takes
-                        # the ``external`` placeholder, as for the call form
-                        # (WI-misir, WI-napaf).
-                        edges.append(make_unresolved_edge(
-                            lang="ruby",
-                            src_id=current_method.id,
-                            callee_name=callee_name,
-                            line=node.start_point[0] + 1,
-                            pass_id=PASS_ID,
-                            run_id=run_id,
-                        ))
-                else:
-                    # AMB-METHOD with no same-class candidate: recorded with
-                    # the enclosing class, not bound (WI-misir).
-                    edges.append(make_unresolved_edge(
-                        lang="ruby",
-                        src_id=current_method.id,
-                        callee_name=callee_name,
-                        line=node.start_point[0] + 1,
-                        pass_id=PASS_ID,
-                        run_id=run_id,
-                        module_hint=enclosing_class or "external",
-                        enclosing_class=enclosing_class,
-                        call_construct="method",
-                    ))
 
         # Hash literal function references: {on_success: my_callback}
         # AST: pair → hash_key_symbol : identifier
@@ -3644,6 +4056,37 @@ def _extract_inheritance_edges(
     return edges
 
 
+def _ruby_import_scope() -> ImportScope:
+    """The table of one Ruby file (ADR-0064): EMPTY, of namespaces.
+
+    Ruby finds a constant by its name from the place it is written, the
+    enclosing modules innermost out (``ImportScope.own_namespace`` stays
+    ``None``: every enclosing module is a scope, as in C#). ``require`` and
+    ``require_relative`` load a file and bind no name, so nothing is recorded
+    for them; ``include M`` / ``extend M`` make ``M``'s methods the class's
+    own, which ``included_modules`` and the ``includes`` edges carry, not a
+    binding of the file. The table's presence says that this analyzer has
+    adopted the shared pass.
+
+    ``library_names_screened`` stays False, so the single-holder name linker
+    binds no Ruby call, although every stub whose name Ruby's core defines
+    goes out with ``stdlib_member_name``
+    (:data:`_RUBY_CORE_METHOD_NAMES`). Measured with it on (batch 5b of
+    ADR-0064, three trees, postal and two of mastodon's): of 15 calls the
+    linker bound, read in the source, 7 were right. The wrong ones are calls
+    on a model's column or association (``follow.target_account``,
+    ``e.server.hostname``, ``domain_block.domain``), which a Rails model
+    answers from its database schema and ``belongs_to``, bound to the one
+    repository class that declares a method of that name, and a gem's method
+    (OpenSSL's ``public_key``). No list of a library's names holds an
+    application's columns, and no stub fact says what a receiver is. A list
+    of Rails' own method names was tried with it (76 fewer binds; 12 of 15 of
+    those read were wrong) and is not kept: a framework's names are not the
+    language's library, and with the step off nothing reads them.
+    """
+    return ImportScope(library_names_screened=False)
+
+
 class RubyAnalyzer(TreeSitterAnalyzer):
     """Ruby language analyzer using tree-sitter-ruby.
 
@@ -3748,21 +4191,23 @@ class RubyAnalyzer(TreeSitterAnalyzer):
                 tree, source, rel_path, run.execution_id,
             )
             populate_docstrings_from_tree(tree.root_node, source, analysis.symbols)
-            if analysis.symbols:
-                file_analyses[rb_file] = analysis
-            else:
-                files_skipped += 1
+            # Every parsed file reaches the edge pass, a file that declares
+            # nothing too: an RSpec spec or a script holds only top-level
+            # calls and requires, anchored on the file (INV-zopiz).
+            file_analyses[rb_file] = analysis
 
-        # Build global symbol registry and method candidate counts
+        # Build the global symbol registry, and the method keys two files
+        # declare (``_declared_once``).
         global_symbols: dict[str, Symbol] = {}
-        method_candidates: dict[str, list[Symbol]] = {}
+        files_declaring: dict[str, set[str]] = {}
         for analysis in file_analyses.values():
             for symbol in analysis.symbols:
                 self.register_symbol(symbol, global_symbols)
                 if symbol.kind == "method":
-                    short = symbol.name.split("#")[-1] if "#" in symbol.name else symbol.name
-                    short = short.split(".")[-1] if "." in short else short
-                    method_candidates.setdefault(short, []).append(symbol)
+                    files_declaring.setdefault(_registry_key(symbol), set()).add(symbol.path)
+        shared_keys = frozenset(
+            key for key, paths in files_declaring.items() if len(paths) > 1
+        )
 
         # A reopened class's superclass, by its QUALIFIED name (WI-gikuk).
         superclass_by_qualified = superclasses_by_qualified_name(
@@ -3774,11 +4219,21 @@ class RubyAnalyzer(TreeSitterAnalyzer):
             global_symbols,
         )
 
-        # Pass 2: Extract edges from files with symbols
-        resolver = NameResolver(global_symbols)
-        method_resolver = ListNameResolver(
-            method_candidates, ambiguity_threshold=3,
+        # The classes a declaration of which writes a superclass or a mixin:
+        # an ancestor that may declare the ``initialize`` a ``.new`` runs
+        # (:func:`_draw_construction`). Read off every declaration, the
+        # ancestors the project does not declare included.
+        recorded_ancestry = frozenset(
+            _registry_key(sym)
+            for analysis in file_analyses.values() for sym in analysis.symbols
+            if sym.kind == "class" and (
+                (sym.meta or {}).get("base_classes")
+                or (sym.meta or {}).get("included_modules")
+            )
         )
+
+        # Pass 2: Extract edges from every parsed file
+        resolver = NameResolver(global_symbols)
         all_symbols: list[Symbol] = []
         all_edges: list[Edge] = []
         all_usage_contexts: list[UsageContext] = []
@@ -3794,12 +4249,12 @@ class RubyAnalyzer(TreeSitterAnalyzer):
                 tree, source, rel_path,
                 analysis.symbol_by_name, global_symbols,
                 run.execution_id, resolver,
-                require_hints=analysis.import_aliases,
-                method_candidates=method_candidates,
-                method_resolver=method_resolver,
                 file_symbols=analysis.symbols,
                 superclass_by_qualified=superclass_by_qualified,
                 constant_ancestors=constant_ancestors,
+                abs_path=rb_file,
+                shared_keys=shared_keys,
+                recorded_ancestry=recorded_ancestry,
             )
             # ADR-0015 Tier 1: annotate edges with dataflow access modes
             _ruby_df = _get_dataflow_config("ruby")
@@ -3820,6 +4275,11 @@ class RubyAnalyzer(TreeSitterAnalyzer):
                 resolver, run.execution_id,
             )
             all_edges.extend(callback_edges)
+            # Calls that hand a framework a local method or class (WI-movur).
+            all_usage_contexts.extend(_extract_registration_contexts(
+                tree, source, str(rb_file.relative_to(repo_root)),
+                global_symbols, constant_ancestors,
+            ))
 
         # Pass 2c: Extract ActiveRecord association edges (has_many, belongs_to, etc.)
         # These create association edges from model class -> target model class.
@@ -3903,11 +4363,18 @@ class RubyAnalyzer(TreeSitterAnalyzer):
         )
         all_edges.extend(inheritance_edges)
 
+        # A file read with nothing declared or called is a stated silence,
+        # not ``unreported`` (WI-lisan; reachable since INV-zopiz).
+        claim_declaration_silence(run, all_symbols, all_symbols, all_edges)
         return AnalysisResult(
             symbols=all_symbols,
             edges=all_edges,
             usage_contexts=all_usage_contexts,
             run=run,
+            import_scopes={
+                str(rb_file.relative_to(repo_root)): _ruby_import_scope()
+                for rb_file in all_rb_files
+            },
         )
 
 

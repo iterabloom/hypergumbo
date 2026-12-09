@@ -1,0 +1,21 @@
+- op: create  # e3b2
+  at: '2026-12-01T03:23:30Z'  # e3b2
+  by: agent  # e3b2
+  actor: jgstern_agent  # e3b2
+  clock: 1  # e3b2
+  nonce: e3b2  # e3b2
+  data:  # e3b2
+    kind: work_item  # e3b2
+    title: "archaeology playbook: its four helper scripts exist only as listings in the playbook, untested"  # e3b2
+    status: todo_hard  # e3b2
+    priority: 3  # e3b2
+    parent:  # e3b2
+    tags:  # e3b2
+    - playbook  # e3b2
+    - dev_tooling  # e3b2
+    isbefore: []  # e3b2
+    duplicate_of: []  # e3b2
+    not_duplicate_of: []  # e3b2
+    pr_ref:  # e3b2
+    description: "PURPOSE\nThe archaeology detect-and-distill playbook (.agent/agent_playbooks_protocols_sops_skills/archaeology-detect-and-distill-playbook.md) needs four small helpers: a one-pass scan of every Python file, per-tier counts, a lister of a file's comment blocks and docstrings, and a comments-only check that also covers extensionless scripts. They exist only as listings in the playbook's appendix. A listing is not tested, is not type-checked, and drifts from scripts/archaeology_heuristic.py without any gate noticing: the scan calls the scorer's functions by name.\n\nSTATEMENT\nThe four helpers are shipped scripts (or flags of scripts/archaeology_heuristic.py and scripts/prose-only-files) with tests, and the playbook's appendix names them instead of listing their source.\n\nWHAT EXISTS\n- scripts/archaeology_heuristic.py scores one file or its blocks; it has no mode that walks the repository, no per-tier counts, and no listing of blocks without scores.\n- scripts/prose-only-files BASE [--code] answers for .py files only; the repository has 60-odd Python scripts without an extension, which the round of 2026-11-12 needed a throwaway checker for.\n- The listings were each run once on 2026-12-01 at dev ab5148c87 (2,468 files, 8,677 blocks of 50 or more words, 17 s; the scan of commit 4afaf6094 reproduces the figures recorded on 2026-11-12).\n\nACCEPTANCE\n- One command produces the scan for the working tree or for a named commit; one produces a tier's per-file counts with earlier tiers excluded; one lists a file's blocks; the comments-only check accepts an extensionless Python script.\n- Each has a test that fails when the behaviour is removed.\n- The playbook's appendix is replaced by the commands.\n\nNOT DECIDED\nWhether these are new scripts or flags of the two existing ones.\n\nSource copies: ~/hypergumbo_lab_notebook/archaeology_playbook_source_11302026/appendix/."  # e3b2
+    fields: {}  # e3b2

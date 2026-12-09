@@ -1,0 +1,39 @@
+- op: create  # 5c06
+  at: '2026-11-30T20:46:58Z'  # 5c06
+  by: agent  # 5c06
+  actor: jgstern_agent  # 5c06
+  clock: 1  # 5c06
+  nonce: 5c06  # 5c06
+  data:  # 5c06
+    kind: work_item  # 5c06
+    title: "java: method references (Type::m, this::m) and annotations still bind by a run-wide package-less name, outside the shared resolution"  # 5c06
+    status: todo_hard  # 5c06
+    priority: 2  # 5c06
+    parent:  # 5c06
+    tags:  # 5c06
+    - docstring_audit  # 5c06
+    - java  # 5c06
+    - kotlin  # 5c06
+    - call_graph  # 5c06
+    - analysis_quality  # 5c06
+    isbefore: []  # 5c06
+    duplicate_of: []  # 5c06
+    not_duplicate_of: []  # 5c06
+    pr_ref:  # 5c06
+    description: "Found by the 2026-11-30 docstring staleness audit (dev 050d43832): a reviewer flagged it and a default-REJECT verifier re-reproduced it on a fixture of its own (reports under ~/hypergumbo_lab_notebook/staleness_audit_11302026/review and verify; fixtures under the session scratchpad audit/). Corpus impact not measured. Type::m: resolver.lookup(f\"{class_name}.{method_name}\") (java.py ~4159-4162) ignores the class's package: with a.Foo.m and b.Foo.m and `import b.Foo`, Foo::m gets a references edge to a/Foo.java Foo.m at resolution_score 1.0 while Foo.m() on the next line is correctly left unresolved. this::m whose class does not declare m falls back to resolver.lookup(method_name) (~4153-4157) and binds an unrelated class's helper. Annotations: global_symbols.get(dec_name) (~4246) binds @Ann to p/Ann.java when the file imports q.Ann, and an imported org.springframework...Service to a project class named Service. Kotlin's callable references and annotation targets read the same global registry (kotlin.py ~3498-3500); not tested. ADR-0064 ruling 3 (unresolved beats a guess) covers these as much as calls. r12, v08."  # 5c06
+    fields: {}  # 5c06
+- op: update  # af96
+  at: '2026-12-02T14:15:55Z'  # af96
+  by: agent  # af96
+  actor: jgstern_agent  # af96
+  clock: 2  # af96
+  nonce: af96  # af96
+  set:  # af96
+    status: done  # af96
+- op: discuss  # 55ce
+  at: '2026-12-02T14:15:55Z'  # 55ce
+  by: agent  # 55ce
+  actor: jgstern_agent  # 55ce
+  clock: 3  # 55ce
+  nonce: 55ce  # 55ce
+  message: "Fixed for Java in PR #2518: Type::m / var::m bind only a method the one type visible through the file's imports (type_visibility.visible_declarations) declares; this::m only the class's own member; annotations by the same rule, else unresolved. BEHAVIORAL EVIDENCE: Re-run on merged dev 4f00dca1a (PR #2518), table: ~/hypergumbo_lab_notebook/demo_prep_12022026/CLOSURE_PR2.md. survey ~/hg_wt_scratch/java/sokuh -> 'Main2.run -> src/a/Foo.java:4-4:Foo.m' (imported package), 'Svc -> java:unresolved:0-0:Service', 'Svc2 -> src/p/Ann.java:3-3:Ann', no Main.self -> Util.helper. jedis: 0 lost, +30 var::m references (2 read, right). SAME MECHANISM, NOT FIXED: Kotlin callable references (kotlin.py ~3039-3140) and annotations (~3414 global_symbols.get), C# attributes (csharp.py ~3461-3463)."  # 55ce

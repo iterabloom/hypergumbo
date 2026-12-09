@@ -83,11 +83,15 @@ def test_a_single_hop_still_types_the_receiver(tmp_path: Path) -> None:
 
 
 def test_an_in_repo_value_chain_does_not_bind_the_head_type_method(tmp_path: Path) -> None:
+    # ADR-0064 (batch 5d): the single hop is reported with the head's type,
+    # the chain without it.
     calls = _calls(tmp_path)
-    store_save = {e.dst for e in calls["inRepoSingle"] if "save" in e.dst}
-    assert store_save and all("Store.save" in d for d in store_save), store_save
-    chained = [e.dst for e in calls["inRepo"] if "save" in e.dst]
-    assert chained and not any("Store.save" in d for d in chained), chained
+    single = [e for e in calls["inRepoSingle"] if "save" in e.dst]
+    assert single and all((e.meta or {}).get("receiver_type_hint") == "Store" for e in single)
+    chained = [e for e in calls["inRepo"] if "save" in e.dst]
+    assert chained and not any(
+        (e.meta or {}).get("receiver_type_hint") == "Store" or "Store.save" in e.dst for e in chained
+    ), [e.meta for e in chained]
 
 
 def test_the_chain_is_stamped_field_chain(tmp_path: Path) -> None:

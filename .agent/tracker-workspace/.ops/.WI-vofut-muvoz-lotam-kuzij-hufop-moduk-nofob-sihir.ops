@@ -1,0 +1,21 @@
+- op: create  # b2d8
+  at: '2026-12-01T04:43:36Z'  # b2d8
+  by: agent  # b2d8
+  actor: jgstern_agent  # b2d8
+  clock: 1  # b2d8
+  nonce: b2d8  # b2d8
+  data:  # b2d8
+    kind: work_item  # b2d8
+    title: "archaeology round 3 leftovers: history in four files the scan never flagged, in strings and names a prose pass may not edit, and LIVE.md references in shipped code"  # b2d8
+    status: todo_hard  # b2d8
+    priority: 4  # b2d8
+    parent:  # b2d8
+    tags:  # b2d8
+    - docs  # b2d8
+    - archaeology_round3  # b2d8
+    isbefore: []  # b2d8
+    duplicate_of: []  # b2d8
+    not_duplicate_of: []  # b2d8
+    pr_ref:  # b2d8
+    description: "Leftovers of archaeology round 3 (PR #2489), recorded so the next round starts from them. None is a defect in behaviour.\n\nA. History the scan never selected (highest block score under the 0.5 cut, or not a Python file). Reviewers met it while reading neighbours:\n- packages/hypergumbo-core/src/hypergumbo_core/linkers/type_hierarchy.py (max 0.37): \"Measured on caddy\", \"as before\" twice, \"historical behavior\", \"once object kinds were indexed\".\n- packages/hypergumbo-core/src/hypergumbo_core/statement_select.py (max 0.39), module docstring ~:78-90: \"campaign 5\", \"Owner ruling 2026-11-19 ... 562 ... 15,060 tests\".\n- packages/hypergumbo-core/tests/test_selection_index_own_phase.py (max 0.32), :13 and :164: \"fell from 6,916\".\n- scripts/smart-test ~:1353 (a shell script: outside what the scorer reads).\n\nB. History where a prose pass may not edit (playbook section 5):\n- entrypoint_kinds.py:210, the ROLE_PROGRAM_START description string: \"Ruled closed (2026-11-21)\". It renders into docs/concept-axes.md:657.\n- Assertion messages: test_autopr_rahib_convergence.py (\"41-of-481 shape\", \"Decision 2 explicitly rejected\"), test_smart_test_coverage_gate.py (\"WI-kalub Step 1x\", \"since WI-hajif retired the failover\").\n- Identifiers: test names ending `_as_before`, `_FORMERLY_DROPPED_KINDS`, `NO_LONGER_CUT`, `test_the_codes_are_the_ruled_ones`.\n\nC. \"LIVE.md rule N\" and Lnn / Rnn shorthands in shipped code point at a file outside the repository. Round 3 made no ruling: two reviewers removed one reference each (py.py, java.py), the others left theirs (taint.py, io_boundary.py, dataflow_scope.py, test_producer_coherence.py and more). Owner's call whether a sweep removes them.\n\nD. ir.py: the Edge docstring's \"Attributes\" block lists `confidence` twice (:1149 and :1161); scripts/generate-architecture reads that block.\n\nE. The 39 files skipped as already reviewed and unchanged still hold their flagged text (40 files at 0.5 or above after the round, with on_transcript_change.py).\n\nEvidence: ~/hypergumbo_lab_notebook/archaeology_round3_12012026/ (README.md, reports/, scan_after_f3e8c5f44.json)."  # b2d8
+    fields: {}  # b2d8

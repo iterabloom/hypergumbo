@@ -1,0 +1,22 @@
+- op: create  # f2ad
+  at: '2026-12-06T19:14:49Z'  # f2ad
+  by: agent  # f2ad
+  actor: jgstern_agent  # f2ad
+  clock: 1  # f2ad
+  nonce: f2ad  # f2ad
+  data:  # f2ad
+    kind: work_item  # f2ad
+    title: "shared pass: the count's preference for an overload needing no default argument decides with argument types unknown, so a Scala tie the analyzer hands over is re-bound, seen on k(1) with k(a: Int, b: Int = 0) and k(a: String)"  # f2ad
+    status: todo_hard  # f2ad
+    priority: 3  # f2ad
+    parent:  # f2ad
+    tags:  # f2ad
+    - scala  # f2ad
+    - shared_call_resolution  # f2ad
+    - batch7_followup  # f2ad
+    isbefore: []  # f2ad
+    duplicate_of: []  # f2ad
+    not_duplicate_of: []  # f2ad
+    pr_ref:  # f2ad
+    description: "REPRO (fixture ~/hg_wt_scratch/batch7/review_b/s1, site g3, on the Swift and Scala branch tip): the Scala analyzer emits an unresolved stub with candidates k@10 and k@11; inherited-calls-linker binds A.k@11 (the overload that needs no default).\n\nMECHANISM: inherited_calls._admitting and _declaration_named use overload_arity.best_by_arity, whose tiers prefer a candidate taking the count without defaults. That preference is the language's only among overloads applicable by TYPE; Scala states no argument types, so it decides between candidates that may not be applicable at all. For Scala it should be narrow_by_arity (every overload that takes the count), and a tie.\n\nEXTENT: Scala measured: the analyzer-side fix moved 3 http4s pairs and 0 cats pairs end to end because of this. Kotlin and C# state argument types but the preference also runs where every verdict is unknown: not measured.\n\nCLOSE WHEN: s1 g3 is unresolved end to end with both candidates, and for a language that judges, the no-default preference applies only among candidates the stated arguments do not leave unknown; jedis, okhttp and Polly re-measured."  # f2ad
+    fields: {}  # f2ad

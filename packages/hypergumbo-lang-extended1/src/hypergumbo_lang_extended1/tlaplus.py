@@ -54,7 +54,8 @@ Why This Design
 - TreeSitterAnalyzer eliminates ~150 lines of boilerplate
 - Optional dependency keeps base install lightweight
 - Uses tree-sitter-tlaplus package for grammar
-- Two-pass allows cross-file resolution (by bare name; see the known gap above)
+- Two-pass allows cross-file resolution (by bare name, after a LET-local and
+  this spec's own definitions; see above)
 - References model fits formal specification languages better than calls
 
 TLA+-Specific Considerations
@@ -87,6 +88,7 @@ from hypergumbo_core.analyze.base import (
     node_text,
     symbol_declared_by,
     symbols_at,
+    distinguish_same_line_ids,
 )
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.overload_arity import (
@@ -446,6 +448,10 @@ class TLAPlusAnalyzer(TreeSitterAnalyzer):
         """Extract module, operator, constant, variable, theorem, and assumption symbols."""
         analysis = FileAnalysis()
         symbols = _extract_symbols_from_file(tree, source, rel_path, run.execution_id)
+        # Two same-name declarations on one line are two symbols with one
+        # location id: the later takes its ``@<column>`` (ADR-0036 Ruling 1),
+        # before the edge pass reads an id off a symbol.
+        distinguish_same_line_ids(symbols)
         analysis.symbols = symbols
         for sym in symbols:
             analysis.symbol_by_name[sym.name] = sym

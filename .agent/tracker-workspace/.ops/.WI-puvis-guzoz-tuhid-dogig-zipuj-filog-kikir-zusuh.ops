@@ -1,0 +1,55 @@
+- op: create  # 988a
+  at: '2026-12-05T05:03:49Z'  # 988a
+  by: agent  # 988a
+  actor: jgstern_agent  # 988a
+  clock: 1  # 988a
+  nonce: 988a  # 988a
+  data:  # 988a
+    kind: work_item  # 988a
+    title: "hypergumbo-social: owner decides who runs the first mailbox onion service and the clearnet mirror, and on which git host"  # 988a
+    status: needs_human_review  # 988a
+    priority: 3  # 988a
+    parent:  # 988a
+    tags:  # 988a
+    - hypergumbo_social  # 988a
+    - someday  # 988a
+    - network  # 988a
+    - plan  # 988a
+    isbefore:  # 988a
+    - WI-nagot-tipig-rudid-bimam-tijud-marud-pobag-vugot  # 988a
+    duplicate_of: []  # 988a
+    not_duplicate_of: []  # 988a
+    pr_ref:  # 988a
+    description: "CONTEXT: hypergumbo-social is a proposed optional package (packages/hypergumbo-social, NOT core) for anonymously sharing hypergumbo catalogue overlays between users over Tor. Design rule: Tor carries only writes (clients upload signed envelopes over ordinary 3-hop circuits to one mailbox onion service); all reads come from a clearnet git mirror that readers fetch whole, so Tor load grows with writers, not readers. Full plan: ~/hypergumbo_lab_notebook/notebookjournal_12042026_2354.md (§4 rows 3-4, §12 decision 4).\n\nNeeded before anything goes live: a machine that runs `tor` plus the mailbox server as a persistent onion service (its private key must be backed up -- losing it changes the address), and a clearnet git host for the mirror the mailbox pushes to. The mirror must NOT be PyPI (PyPI forbids use as file hosting). Single mailbox = single point of failure/censorship, accepted for the MVP.\n\nCLOSE WHEN: the owner names the mailbox operator/host and the mirror's git host."  # 988a
+    fields: {}  # 988a
+- op: update  # 7c4f
+  at: '2026-12-05T05:24:20Z'  # 7c4f
+  by: agent  # 7c4f
+  actor: jgstern_agent  # 7c4f
+  clock: 2  # 7c4f
+  nonce: 7c4f  # 7c4f
+  set: {}  # 7c4f
+  remove:  # 7c4f
+    tags: [someday]  # 7c4f
+- op: update  # 7d5a
+  at: '2026-12-05T05:35:06Z'  # 7d5a
+  by: agent  # 7d5a
+  actor: jgstern_agent  # 7d5a
+  clock: 3  # 7d5a
+  nonce: 7d5a  # 7d5a
+  set:  # 7d5a
+    title: "hypergumbo-social: owner decides whether to run one reference relay (a peer among many, not an official server) and where"  # 7d5a
+- op: discuss  # e74a
+  at: '2026-12-05T05:35:07Z'  # e74a
+  by: agent  # e74a
+  actor: jgstern_agent  # e74a
+  clock: 4  # e74a
+  nonce: e74a  # e74a
+  message: "Reframed by the topology ruling: there is no official mailbox or mirror to host. The remaining question is whether the owner runs a relay of their own -- useful so the first users have somewhere to publish, but with no special status -- and if so on what machine and which git host for its mirror. Go-live needs at least two independently run relays, so a second operator is needed either way."  # e74a
+- op: discuss  # 921c
+  at: '2026-12-05T06:21:27Z'  # 921c
+  by: agent  # 921c
+  actor: jgstern_agent  # 921c
+  clock: 5  # 921c
+  nonce: 921c  # 921c
+  message: "Owner ruling (2026-12-05, planning conversation): DEFER. Stays open; nothing before go-live waits on it. Revisit when the Tor transport is built, by which time it should be clear whether a second independent relay operator exists (go-live needs at least two independently run relays either way). If the owner then runs one, the recommendation on record is a small dedicated VPS (not the agents' dev machine) with its mirror in a separate GitHub repo pushed by its own deploy key."  # 921c

@@ -1,0 +1,334 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Recorded producer-shaped output of scip-typescript 0.4.0 (ADR-0057 §12).
+
+scip-typescript is an npm package that is not installed in CI, so every
+cross-backend test for the TypeScript and JavaScript arms consumes RECORDED
+output of the real producer rather than anything derived from the syntax
+arm's own records (a control that cannot fail is not a control). This module
+is the one place that recording is exposed; it lives under the
+scip-typescript package's ``recorded/`` directory (owned by the producer's
+package, not shipped in its wheel) and is on pytest's ``pythonpath`` so
+tests import it by its bare name.
+
+SEVERAL RECORDINGS. The first is ``sample_project/``, beside the ``index.scip`` that
+``hypergumbo_lang_scip_typescript.analyzer.index_repository`` produced for it
+with scip-typescript 0.4.0 on node 20 (2026-12-04). That is the two runs the
+analyzer makes, concatenated: the repository's projects (``tsconfig.json``
+and ``tools/tsconfig.json``), then hypergumbo's own project for the one file
+neither includes (``scripts/build.js``). The index is committed as protobuf
+re-serialized once; the one edit is ``metadata.project_root``, rewritten
+from the recording machine's absolute path to ``file:///sample_project``.
+Re-record rather than edit: put ``scip-typescript`` on ``PATH``, call
+``index_repository(sample_project_root(), <scratch>, log=print)``, set the
+project root, write the bytes.
+
+What the sample holds, and why each is there:
+
+* ``src/shapes.ts``: an interface with a field and a method signature, a
+  type alias, an enum, a class with a field, a constructor, a getter and a
+  setter of one name, a method and a class-field arrow function; a function
+  with two overload signatures; a ``const`` bound to an arrow function that
+  starts on the NEXT line.
+* ``src/app.ts``: a class whose methods call through callbacks (one of them
+  in a fluent chain written over three lines), an object literal with a
+  method, a function, and a call in top-level code.
+* ``tools/report.ts`` with its own ``tsconfig.json`` that also includes
+  ``src/shapes.ts``: one file in two projects.
+* ``scripts/build.js``: plain JavaScript that no project includes.
+* ``package.json``: the indexer names every symbol by the npm package its
+  file belongs to and the path inside it. With no ``package.json`` above a
+  file it writes the file's ABSOLUTE path into the symbol string instead,
+  which would put the recording machine's directories into the recording.
+  The repository's ``.gitignore`` ignores the name ``package.json``; this
+  one is committed with ``git add -f``.
+
+The second, ``site_project/``, holds a call of each construct the
+site-resolution linker is checked on; it and each later recording are
+described where their expectations are, after the first's.
+
+What the first recording pins about the producer, read off the bytes:
+
+* ``src/shapes.ts`` has TWO Documents, one per project that includes it.
+* ``Document.language`` is empty and ``SymbolInformation.kind`` is 0 on
+  every symbol; the construct is the first word of ``documentation[0]``.
+* ``scale`` has three Definition occurrences under one symbol string.
+* An accessor's name is ``<get>size`` / ``<set>size``, a constructor's
+  ``<constructor>``; each parameter, each object-literal member and each
+  file is a global symbol.
+* A Definition's ``enclosing_range`` is set for classes, interfaces, enums,
+  type aliases, constructors, methods with a body, functions and a
+  ``const`` bound to a function; not for accessors, fields or signatures.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+_HERE = Path(__file__).resolve().parent
+
+PRODUCER_VERSION = "0.4.0"
+
+
+def sample_project_root() -> Path:
+    """The committed project the index was recorded on."""
+    return _HERE / "sample_project"
+
+
+def sample_project_index_bytes() -> bytes:
+    """The recorded ``index.scip``, exactly as ``translate_scip_typescript_to_hg`` reads it."""
+    return (_HERE / "sample_project" / "index.scip").read_bytes()
+
+
+#: What the recording holds, counted off the bytes.
+SAMPLE_PROJECT_COUNTS = {
+    "documents": 5,
+    "paths": 4,
+    "global_symbols": 68,
+}
+
+#: The source files of the sample, as the index names them.
+SAMPLE_PROJECT_PATHS = ("scripts/build.js", "src/app.ts", "src/shapes.ts", "tools/report.ts")
+
+#: Every record the translation emits: (path, line, kind, name), written from
+#: the SOURCE. Line 38 is ``scale``'s implementation, not its first
+#: signature; line 43 is where ``label``'s arrow function starts, the line
+#: after its name; the accessors keep their own kinds under one name.
+SAMPLE_PROJECT_SYMBOLS = [
+    ("scripts/build.js", 1, "function", "clean"),
+    ("src/app.ts", 3, "class", "Registry"),
+    ("src/app.ts", 4, "constructor", "constructor"),
+    ("src/app.ts", 6, "method", "total"),
+    ("src/app.ts", 14, "method", "names"),
+    ("src/app.ts", 21, "variable", "handlers"),
+    ("src/app.ts", 27, "function", "main"),
+    ("src/shapes.ts", 1, "interface", "Shape"),
+    ("src/shapes.ts", 2, "field", "name"),
+    ("src/shapes.ts", 3, "method", "area"),
+    ("src/shapes.ts", 6, "type", "Sides"),
+    ("src/shapes.ts", 8, "enum", "Colour"),
+    ("src/shapes.ts", 9, "field", "Red"),
+    ("src/shapes.ts", 10, "field", "Blue"),
+    ("src/shapes.ts", 13, "class", "Square"),
+    ("src/shapes.ts", 14, "field", "name"),
+    ("src/shapes.ts", 15, "field", "side"),
+    ("src/shapes.ts", 17, "constructor", "constructor"),
+    ("src/shapes.ts", 21, "getter", "size"),
+    ("src/shapes.ts", 25, "setter", "size"),
+    ("src/shapes.ts", 29, "method", "area"),
+    ("src/shapes.ts", 33, "field", "describe"),
+    ("src/shapes.ts", 38, "function", "scale"),
+    ("src/shapes.ts", 43, "function", "label"),
+    ("tools/report.ts", 3, "function", "report"),
+]
+
+#: Every ``calls`` edge: (caller's file, caller, callee's file, callee, line).
+#: Read against the source, each is a call the caller's own body makes,
+#: except the two the docstring of the analyzer warns of: ``total`` is
+#: credited with the call its ``forEach`` callback makes and ``names`` with
+#: its ``map`` callback's.
+SAMPLE_PROJECT_CALLS = [
+    ("src/app.ts", "main", "src/app.ts", "constructor", 28),
+    ("src/app.ts", "main", "src/app.ts", "names", 29),
+    ("src/app.ts", "main", "src/app.ts", "total", 30),
+    ("src/app.ts", "main", "src/shapes.ts", "constructor", 28),
+    ("src/app.ts", "names", "src/shapes.ts", "label", 16),
+    ("src/app.ts", "total", "src/shapes.ts", "area", 9),
+    ("src/shapes.ts", "area", "src/shapes.ts", "scale", 30),
+    ("src/shapes.ts", "label", "src/shapes.ts", "area", 44),
+    ("tools/report.ts", "report", "src/shapes.ts", "constructor", 4),
+]
+
+#: Calls the SOURCE makes that the arm does not emit, each for a reason the
+#: analyzer's docstring gives: (file, line, callee, why).
+SAMPLE_PROJECT_CALLS_NOT_EMITTED = [
+    ("src/app.ts", 23, "scale", "the caller is an object-literal method: no symbol with an extent"),
+    ("src/app.ts", 30, "double", "the callee is an object-literal method: a dropped symbol"),
+    ("src/app.ts", 33, "main", "top-level code: no enclosing declaration"),
+    ("scripts/build.js", 5, "clean", "the caller is an arrow function in an object literal"),
+    ("tools/report.ts", 4, "describe", "the callee is a field holding a function: a reference"),
+    ("src/shapes.ts", 33, "label", "the caller is a class-field arrow: a member with no extent"),
+]
+
+#: Edge counts by type. ``Square.area`` implementing ``Shape.area`` is the
+#: one ``overrides`` (two METHOD descriptors); its Relationship also carries
+#: ``is_reference``, a Find-references hint that is no edge of its own.
+#: ``Square`` -> ``Shape`` and the field ``name`` -> ``Shape.name`` stay
+#: ``implements``; the ``Shape`` token of ``class Square implements Shape`` is
+#: that ``implements`` edge, not a ``references`` of its own. The getter and
+#: the setter reading ``side`` (lines 22 and 26) are members with no extent:
+#: those references are credited to none, not to ``Square``.
+SAMPLE_PROJECT_EDGE_TYPES = {"calls": 9, "references": 10, "implements": 2, "overrides": 1}
+
+#: The syntax arm's records the index's records pair with, under the two
+#: declared anchors: every one of the 25, none ambiguous. The syntax arm
+#: alone holds 9 more: the 4 files, the 3 callbacks, the object-literal
+#: method ``double`` and the arrow function ``run``.
+SAMPLE_PROJECT_PAIRING = {"scip_symbols": 25, "paired": 25, "ambiguous": 0, "syntax_only": 9}
+
+#: Kinds on which the two arms differ among the paired records: the two
+#: constructors, which the syntax arm calls methods.
+SAMPLE_PROJECT_KIND_DIFFERENCES = [("constructor", "method"), ("constructor", "method")]
+
+
+# ---------------------------------------------------------------------------
+# SECOND RECORDING: ``site_project/`` (2026-12-05), the same producer and the
+# same procedure, with ``metadata.project_root`` rewritten to
+# ``file:///site_project``. It holds the constructs of the WI-figag design
+# review, each a call the syntax arm leaves as an unresolved stub, so the
+# site-resolution linker can be checked against the source:
+#
+# * ``src/app.ts`` line 3: a decorator call ``@Track()``, which the syntax arm
+#   credits to the file;
+# * line 8: ``this.foo.foo()`` through a parameter property;
+# * line 11: a call in a class-field arrow, credited to the file;
+# * lines 14-17: a fluent chain of library calls over several lines, a
+#   callback calling a ``const double = () =>`` function, and a call of a
+#   repository method inside a library call's argument;
+# * lines 21-22: ``store`` on one line, ``.load("key")`` on the next;
+# * line 26: ``side.run()`` on a ``Left | Right``: two references at one
+#   token; and ``callback()``, a parameter;
+# * lines 30-33: an object-literal method calling two functions;
+# * lines 37-39: a callback, a call after ``"é😀"`` (the indexer's column and
+#   the byte column differ), and a call of the object-literal method.
+# ---------------------------------------------------------------------------
+
+
+def site_project_root() -> Path:
+    """The second committed project (``site_project/``)."""
+    return _HERE / "site_project"
+
+
+def site_project_index_bytes() -> bytes:
+    """The recorded ``index.scip`` of ``site_project/``."""
+    return (_HERE / "site_project" / "index.scip").read_bytes()
+
+
+#: The site-resolution linker's edges on ``site_project``, written from the
+#: SOURCE: (caller's file, caller as the syntax arm names it, callee's file,
+#: callee, the stub's line). The caller is the syntax arm's: the file for the
+#: decorator and the class-field arrow, the callback, the object-literal method.
+SITE_PROJECT_RESOLVED = [
+    ("src/app.ts", "src/app.ts", "src/service.ts", "Track", 3),
+    ("src/app.ts", "src/app.ts", "src/service.ts", "helper", 11),
+    ("src/app.ts", "_cb_map", "src/service.ts", "double", 15),
+    ("src/app.ts", "twice", "src/service.ts", "double", 32),
+    ("src/app.ts", "twice", "src/service.ts", "helper", 32),
+    ("src/app.ts", "_cb_forEach", "src/service.ts", "helper", 37),
+]
+
+#: Stubs the linker answers to a target their caller already reaches by the
+#: backend's own edge (the caller is a declaration the index models), so it
+#: states them consumed and makes no edge: (stub's line, caller, callee).
+SITE_PROJECT_CONSUMED = [
+    (8, "Bar.run", "FooService.foo"),
+    (17, "Bar.chain", "Store.load"),
+    (21, "Bar.fetch", "Store.load"),
+    (38, "main", "Store.load"),
+]
+
+#: Stubs answered by nothing, and why: (stub's line, callee, why).
+SITE_PROJECT_UNANSWERED = [
+    (14, "map", "a library method"),
+    (14, "filter", "a library method"),
+    (14, "join", "a library method"),
+    (26, "run", "two references at the token: Left#run and Right#run"),
+    (37, "forEach", "a library method"),
+    (39, "twice", "an object-literal member: a local of the index"),
+]
+
+
+# ---------------------------------------------------------------------------
+# THIRD RECORDING: ``heritage_project/`` (2026-12-05), the same producer and
+# procedure, ``metadata.project_root`` rewritten to ``file:///heritage_project``.
+# It holds the type headers the relationship and occurrence shims both report,
+# in ``src/main.ts``:
+#
+# * line 9: ``interface IDerived extends IBase``: the indexer gives an
+#   interface's ``extends`` no Relationship, only the token;
+# * line 19: ``class Single implements IService {``, the header on one line
+#   (the schema-coverage corpus's shape);
+# * lines 25-27: ``class MyService`` / ``extends Base`` / ``implements
+#   IService, IDerived {``, a header over three lines; a field typed
+#   ``IService`` (line 28); ``run`` naming ``IService`` in its body (31),
+#   calling ``super.run()`` (32) and ``this.inner.run()`` (33);
+# * line 40: ``class Tiny implements IBase { other: IBase ...; ping() }``, a
+#   header and a member's type on one line.
+#
+# Read off the bytes: every class's base, interface or class, is a
+# Relationship with ``is_implementation`` alone (``MyService`` also to
+# ``IBase``, through ``IDerived``: no token names it); every method's is
+# ``is_implementation`` with ``is_reference``.
+# ---------------------------------------------------------------------------
+
+
+def heritage_project_root() -> Path:
+    """The third committed project (``heritage_project/``)."""
+    return _HERE / "heritage_project"
+
+
+def heritage_project_index_bytes() -> bytes:
+    """The recorded ``index.scip`` of ``heritage_project/``."""
+    return (_HERE / "heritage_project" / "index.scip").read_bytes()
+
+
+#: The heritage edges the translation emits, written from the SOURCE: (src,
+#: type, dst, line). A class's heritage is one ``implements`` edge on the
+#: line of the class's name, its token no ``references`` of its own; a
+#: relationship no token states (``MyService`` -> ``IBase``) keeps line 0.
+#: The class ``extends Base`` is ``implements`` too: the indexer does not
+#: tell a base class from an interface.
+HERITAGE_PROJECT_IMPLEMENTS = [
+    ("MyService", "implements", "IBase", 0),
+    ("MyService", "implements", "IDerived", 25),
+    ("MyService", "implements", "IService", 25),
+    ("Single", "implements", "IService", 19),
+    ("Tiny", "implements", "IBase", 40),
+]
+
+#: A class extending a class (an ``is_implementation`` Relationship the
+#: compiler also writes for ``extends``) and an interface extending an
+#: interface (no Relationship: the heritage token itself): ``extends``, on the
+#: type's name line, where the syntax arm puts it.
+HERITAGE_PROJECT_EXTENDS = [
+    ("IDerived", "extends", "IBase", 9),
+    ("MyService", "extends", "Base", 25),
+]
+
+#: Each method implementing a method: ``overrides``, child to parent, line 0.
+HERITAGE_PROJECT_OVERRIDES = [
+    ("MyService.ping", "IBase.ping"),
+    ("MyService.pong", "IDerived.pong"),
+    ("MyService.run", "Base.run"),
+    ("MyService.run", "IService.run"),
+    ("Single.run", "IService.run"),
+    ("Tiny.ping", "IBase.ping"),
+]
+
+#: References to a type that stay references: (src, dst, line). A method
+#: naming the interface in its body. A field's type, on its own line (28)
+#: and on the header's (40), is none: the field has no extent in the index,
+#: and its type is not the class's reference.
+HERITAGE_PROJECT_REFERENCES = [
+    ("MyService.run", "IService", 31),
+]
+
+
+# ---------------------------------------------------------------------------
+# FOURTH RECORDING: ``corpus_project/`` (2026-12-05), the same producer and
+# procedure, ``metadata.project_root`` rewritten to ``file:///corpus_project``.
+# ``src/main.ts`` is a copy of the schema-coverage corpus's
+# ``typescript/main.ts`` (``tests/fixtures/schema-coverage-corpus``): an
+# interface with a method, a class implementing both (line 23), and the
+# corpus's other TypeScript constructs. It lets a survey run with the backend
+# ON in CI, where scip-typescript is not installed, and be checked for edge-type
+# coherence (ADR-0023 section 3).
+# ---------------------------------------------------------------------------
+
+
+def corpus_project_root() -> Path:
+    """The fourth committed project (``corpus_project/``)."""
+    return _HERE / "corpus_project"
+
+
+def corpus_project_index_bytes() -> bytes:
+    """The recorded ``index.scip`` of ``corpus_project/``."""
+    return (_HERE / "corpus_project" / "index.scip").read_bytes()

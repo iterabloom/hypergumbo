@@ -455,7 +455,7 @@ class TestSwiftClosureCallAttribution:
 
         The call to helper() should be attributed to process, not lost.
         """
-        from hypergumbo_lang_mainstream.swift import analyze_swift
+        from _swift_linked import analyze_and_link as analyze_swift
 
         swift_file = tmp_path / "App.swift"
         swift_file.write_text("""
@@ -498,7 +498,7 @@ func process() {
 
     def test_call_inside_completion_handler_attributed(self, tmp_path: Path) -> None:
         """Calls inside completion handler closures are attributed to enclosing function."""
-        from hypergumbo_lang_mainstream.swift import analyze_swift
+        from _swift_linked import analyze_and_link as analyze_swift
 
         swift_file = tmp_path / "Async.swift"
         swift_file.write_text("""
@@ -922,7 +922,7 @@ class TestSwiftReceiverTypeTracking:
 
     def test_type_annotation_resolves_method(self, tmp_path: Path) -> None:
         """let store: Store = ...; store.send() → Store.send()."""
-        from hypergumbo_lang_mainstream.swift import analyze_swift
+        from _swift_linked import analyze_and_link as analyze_swift
 
         (tmp_path / "Store.swift").write_text(
             "class Store {\n"
@@ -950,7 +950,7 @@ class TestSwiftReceiverTypeTracking:
 
     def test_constructor_infers_type(self, tmp_path: Path) -> None:
         """let store = Store(); store.send() → Store.send()."""
-        from hypergumbo_lang_mainstream.swift import analyze_swift
+        from _swift_linked import analyze_and_link as analyze_swift
 
         (tmp_path / "Store.swift").write_text(
             "class Store {\n"
@@ -1015,7 +1015,7 @@ class TestSwiftReceiverTypeTracking:
 
     def test_same_file_type_qualified(self, tmp_path: Path) -> None:
         """Type-qualified resolution in same file → local_symbols path."""
-        from hypergumbo_lang_mainstream.swift import analyze_swift
+        from _swift_linked import analyze_and_link as analyze_swift
 
         (tmp_path / "All.swift").write_text(
             "class Store {\n"
@@ -1168,7 +1168,7 @@ class TestSwiftComputedProperties:
 
     def test_call_inside_computed_property_attributed(self, tmp_path: Path) -> None:
         """Calls inside computed property body are attributed to the property."""
-        from hypergumbo_lang_mainstream.swift import analyze_swift
+        from _swift_linked import analyze_and_link as analyze_swift
 
         (tmp_path / "App.swift").write_text(
             "func helper() -> Int { return 42 }\n"
@@ -1230,7 +1230,7 @@ class TestSwiftSubscriptDeclarations:
         result = analyze_swift(tmp_path)
         subs = [s for s in result.symbols if s.kind == "subscript"]
         assert len(subs) == 1
-        assert subs[0].name == "List.subscript(index:)"
+        assert subs[0].name == "List.subscript(_:)"
 
     def test_subscript_with_string_param(self, tmp_path: Path) -> None:
         """Subscript with String parameter is extracted."""
@@ -1247,7 +1247,7 @@ class TestSwiftSubscriptDeclarations:
         result = analyze_swift(tmp_path)
         subs = [s for s in result.symbols if s.kind == "subscript"]
         assert len(subs) == 1
-        assert subs[0].name == "Dict.subscript(key:)"
+        assert subs[0].name == "Dict.subscript(_:)"
 
     def test_subscript_has_signature(self, tmp_path: Path) -> None:
         """Subscript symbol includes parameter signature."""
@@ -1268,7 +1268,7 @@ class TestSwiftSubscriptDeclarations:
 
     def test_call_inside_subscript_attributed(self, tmp_path: Path) -> None:
         """Calls inside subscript body are attributed to the subscript."""
-        from hypergumbo_lang_mainstream.swift import analyze_swift
+        from _swift_linked import analyze_and_link as analyze_swift
 
         (tmp_path / "App.swift").write_text(
             "func validate(_ i: Int) -> Int { return i }\n"
@@ -1308,9 +1308,9 @@ class TestSwiftSubscriptDeclarations:
         result = analyze_swift(tmp_path)
         subs = [s for s in result.symbols if s.kind == "subscript"]
         assert len(subs) == 2
-        sub_names = {s.name for s in subs}
-        assert "Multi.subscript(index:)" in sub_names
-        assert "Multi.subscript(key:)" in sub_names
+        # Both are unlabelled (WI-sorir): one name, told apart by type.
+        assert [s.name for s in subs] == ["Multi.subscript(_:)"] * 2
+        assert len({s.stable_id for s in subs}) == 2
 
 
 class TestSwiftExtensionMemberAttribution:
@@ -1376,7 +1376,7 @@ class TestSwiftExtensionMemberAttribution:
         result = analyze_swift(tmp_path)
         subs = [s for s in result.symbols if s.kind == "subscript"]
         assert len(subs) == 1
-        assert subs[0].name == "JSON.subscript(index:)"
+        assert subs[0].name == "JSON.subscript(_:)"
 
     def test_struct_body_method_unchanged(self, tmp_path: Path) -> None:
         """Control: a method in the struct body stays attributed (no regression)."""
@@ -1456,7 +1456,7 @@ class TestSwiftShortNameCollision:
 
     def test_top_level_function_still_resolves_locally(self, tmp_path: Path) -> None:
         """Top-level functions (no enclosing type) should still resolve via local_symbols."""
-        from hypergumbo_lang_mainstream.swift import analyze_swift
+        from _swift_linked import analyze_and_link as analyze_swift
 
         (tmp_path / "App.swift").write_text(
             "func helper() -> Int { return 42 }\n"
@@ -1480,7 +1480,7 @@ class TestSwiftShortNameCollision:
 
     def test_method_resolves_via_resolver_not_local(self, tmp_path: Path) -> None:
         """Method calls should go through the resolver, not bare-name local match."""
-        from hypergumbo_lang_mainstream.swift import analyze_swift
+        from _swift_linked import analyze_and_link as analyze_swift
 
         (tmp_path / "Service.swift").write_text(
             "class Service {\n"
@@ -1982,9 +1982,11 @@ class TestSwiftInvFahubReceiverGating:
     def test_untyped_receiver_emits_canonical_unresolved_method_edge(
         self, tmp_path: Path
     ) -> None:
-        """The suppressed call emits the py.py-canonical shape: is_resolved=False,
-        dst ``swift:external:...:unresolved``, evidence_type=ast_call (→ 0.40),
-        meta ``call_construct=method``, and NO ``receiver_type_hint`` (untyped)."""
+        """The suppressed call emits the canonical shape: is_resolved=False,
+        dst ``swift:external:...:unresolved``, made by ``make_unresolved_edge``
+        since ADR-0064's batch 5d (evidence ``ast_call_direct``, 0.50; it was a
+        hand-built ``ast_call`` stub at 0.40), meta ``call_construct=method``,
+        and NO ``receiver_type_hint`` (untyped)."""
         from hypergumbo_lang_mainstream.swift import analyze_swift
 
         (tmp_path / "factory.swift").write_text("func create() {}\n")
@@ -2006,8 +2008,8 @@ class TestSwiftInvFahubReceiverGating:
         e = gated[0]
         assert e.is_resolved is False
         assert "external" in e.dst
-        assert e.evidence_type == "ast_call"
-        assert abs(e.confidence - 0.40) < 1e-9, e.confidence
+        assert e.evidence_type == "ast_call_direct"
+        assert abs(e.confidence - 0.50) < 1e-9, e.confidence
         assert (e.meta or {}).get("call_construct") == "method"
         assert "receiver_type_hint" not in (e.meta or {})
 
@@ -2087,7 +2089,7 @@ class TestSwiftInvFahubReceiverGating:
     ) -> None:
         """Recall guard: a bare implicit-``self`` call to a method of the SAME
         enclosing type still resolves directly (owner == enclosing)."""
-        from hypergumbo_lang_mainstream.swift import analyze_swift
+        from _swift_linked import analyze_and_link as analyze_swift
 
         (tmp_path / "calc.swift").write_text(
             "class Calc {\n"
@@ -2112,7 +2114,7 @@ class TestSwiftInvFahubReceiverGating:
     def test_param_typed_receiver_resolves(self, tmp_path: Path) -> None:
         """Recall recovery: a receiver typed by a function parameter
         (``func use(f: Foo)``) resolves — param types are now threaded."""
-        from hypergumbo_lang_mainstream.swift import analyze_swift
+        from _swift_linked import analyze_and_link as analyze_swift
 
         (tmp_path / "app.swift").write_text(
             "class Foo {\n  func bar() {}\n}\n"
@@ -2271,7 +2273,7 @@ class TestSwiftSubscriptsAreNotCalls:
         assert calls == [], [e.dst for e in calls]
 
     def test_call_nested_in_a_subscript_receiver_is_still_a_call(self, tmp_path: Path) -> None:
-        from hypergumbo_lang_mainstream.swift import analyze_swift
+        from _swift_linked import analyze_and_link as analyze_swift
 
         (tmp_path / "c.swift").write_text(
             "func make() -> [Int] { [1] }\n"
@@ -2281,5 +2283,8 @@ class TestSwiftSubscriptsAreNotCalls:
         result = analyze_swift(tmp_path)
 
         by_id = {s.id: s for s in result.symbols}
-        calls = [(by_id[e.src].name, by_id.get(e.dst, e.dst)) for e in result.edges if e.edge_type == "calls"]
+        calls = [
+            (by_id[e.src].name, by_id.get(e.dst, e.dst)) for e in result.edges
+            if e.edge_type == "calls" and e.is_resolved
+        ]
         assert [(src, getattr(dst, "name", dst)) for src, dst in calls] == [("f", "make")]

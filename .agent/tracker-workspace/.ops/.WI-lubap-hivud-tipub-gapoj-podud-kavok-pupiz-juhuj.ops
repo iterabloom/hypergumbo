@@ -1,0 +1,27 @@
+- op: create  # 0c5e
+  at: '2026-11-20T20:02:09Z'  # 0c5e
+  by: agent  # 0c5e
+  actor: jgstern_agent  # 0c5e
+  clock: 1  # 0c5e
+  nonce: 0c5e  # 0c5e
+  data:  # 0c5e
+    kind: work_item  # 0c5e
+    title: "PHP: a fully qualified class name and the same class imported with use hash to different ids."  # 0c5e
+    status: todo_soft  # 0c5e
+    priority: 4  # 0c5e
+    parent:  # 0c5e
+    tags:  # 0c5e
+    - stable_id  # 0c5e
+    isbefore: []  # 0c5e
+    duplicate_of: []  # 0c5e
+    not_duplicate_of: []  # 0c5e
+    pr_ref:  # 0c5e
+    description: "PHP: a fully qualified class name and the same class imported with use hash to different ids.\n\nREPRO: function f(\\App\\Models\\User $u) vs use App\\Models\\User; function f(User $u) - the two give different stable ids, plain parameter types included. Not fixed under WI-palus because PHP was outside its listed languages, and the fix moves every PHP signature that names an imported class. Found by PR 5 agent 4 (stable-id v17 branch, 2026-11-20) while building WI-palus (type names hashed through the file's imports): ~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/pr5/palus/RESULTS.md section 6; repros in pr5/palus/residual_probe/."  # 0c5e
+    fields: {}  # 0c5e
+- op: discuss  # 8c6c
+  at: '2026-11-30T19:05:54Z'  # 8c6c
+  by: agent  # 8c6c
+  actor: jgstern_agent  # 8c6c
+  clock: 2  # 8c6c
+  nonce: 8c6c  # 8c6c
+  message: "OWNER RULING 2026-11-30 (in session), verbatim: \"ok let's do that\". It answers my recommendation on the four things still unruled after the stable-id v21 pull request (PR #2473) and its follow-up (PR #2476): (1) fold the C++ edge pairs that share an edge_key into one edge; (2) WI-lubap, (3) WI-bonof and (4) WI-pukar part 2 are queued for the next relevant scheme bump and not declined. FOR THIS ITEM: NOT DECLINED. CONDITIONAL ON THE NEXT STABLE-ID BUMP (build with it, do not bump for it alone): PHP type names are hashed through the file's `use` imports, as the 2026-11-20 ruling made the rule for the 16 analyzers that use `resolving_type_names` (PHP was left off that list). What I told the owner: the packet of 2026-11-29 (table D) proposed declining on churn alone; I reversed that after reading the v17 rule; the cost is about 40% of koel's PHP callables moving once (the packet reader's figure), 0 ties today; the harm today is that respelling `\\App\\Models\\User` as an imported `User` moves that function's id. Measure the churn on koel again when built."  # 8c6c

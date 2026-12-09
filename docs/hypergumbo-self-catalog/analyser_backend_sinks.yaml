@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # hypergumbo's in-repo self-audit catalogue — analyser_backend zone sinks (INV-tusos).
 #
-# The opt-in SCIP indexers. Both are reachable from runtime cmd_* handlers
-# (any analysis subcommand), and both called subprocess.run through an
+# The opt-in SCIP indexers. Each is reachable from runtime cmd_* handlers
+# (any analysis subcommand), and the first two called subprocess.run through an
 # injectable local, so the self-proof saw no launch and
 # runtime-cli-no-subprocess said runtime subcommands shell out only through
 # repo_inspection — false for any run with a backend enabled.
@@ -22,6 +22,16 @@
 #                                     inference; runs none of the project's code, but
 #                                     launches pip and python from PATH, in the
 #                                     project directory, to list installed packages.
+#   scip-typescript index ...         --backend scip-typescript, HYPERGUMBO_SCIP_TYPESCRIPT,
+#                                     or [backends] scip_typescript in config.toml or in
+#                                     the analysed repo's own .hypergumbo.toml. Static
+#                                     inference by the TypeScript compiler; runs none of
+#                                     the project's code and launches no program.
+#   scip-java index ...               --backend scip-java, HYPERGUMBO_SCIP_JAVA=1, or a
+#                                     `trust-backend scip-java` grant for the repository.
+#                                     EXECUTES the project's Maven or Gradle build: its
+#                                     build scripts, the plugins it declares, the build
+#                                     tool its wrapper names.
 #
 # One sink per backend, as repo_inspection keeps one per activity, so a future
 # claim can permit the static indexer while prohibiting the one that executes code.
@@ -33,4 +43,6 @@ sinks:
     - module: hypergumbo_core.safety_zones
       functions:
         - backend_index_scip_python
+        - backend_index_scip_typescript
+        - backend_index_scip_java
         - backend_index_rust_analyzer

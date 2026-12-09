@@ -199,11 +199,26 @@ class TestMintedLanguage:
         assert got == ANALYZER_TAG
 
     def test_solidity_abi_scans_every_suffix(self, tmp_path: Path) -> None:
-        from hypergumbo_core.linkers.solidity_abi import _scan_contract_calls
+        from hypergumbo_core.linkers.solidity_abi import (
+            _scan_contract_calls,
+            _SolidityIndex,
+        )
 
-        _one_file_per_suffix(tmp_path, "await token.transfer(to, amount);\n")
-        found = _scan_contract_calls(tmp_path, {"transfer"})
-        assert {Path(rel).suffix for rel, _, _ in found} == set(SUFFIXES)
+        _one_file_per_suffix(
+            tmp_path,
+            "const token = await ethers.deployContract('Token');\n"
+            "await token.transfer(to, amount);\n",
+        )
+        span = Span(start_line=1, end_line=1, start_col=0, end_col=0)
+        index = _SolidityIndex([
+            Symbol(id="solidity:T.sol:1-1:Token:contract", name="Token",
+                   kind="contract", language="solidity", path="T.sol", span=span),
+            Symbol(id="solidity:T.sol:1-1:Token.transfer:method",
+                   name="Token.transfer", kind="method", language="solidity",
+                   path="T.sol", span=span),
+        ], [])
+        found = _scan_contract_calls(tmp_path, index)
+        assert {Path(rel).suffix for rel, _, _, _ in found} == set(SUFFIXES)
 
     @pytest.mark.parametrize("suffix", [".ts", ".tsx", ".mts", ".cts"])
     def test_di_reads_every_typescript_suffix(self, tmp_path: Path, suffix: str) -> None:
@@ -291,7 +306,7 @@ _ALLOWED_PRIVATE_LISTS = {
 #: three still use it as a LABEL for non-JS/TS files and are filed residuals --
 #: this set may only shrink.
 _ALLOWED_GRAMMAR_LOOKUP_CALLERS = {
-    "_text_filters.py", "websocket.py", "phoenix_ipc.py", "openapi.py", "subprocess_cli.py",
+    "_text_filters.py", "websocket.py", "subprocess_cli.py",
 }
 
 

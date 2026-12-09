@@ -8,8 +8,15 @@ This analyzer uses tree-sitter to parse OpenGL Shading Language files and extrac
 - Input/output variable declarations (in/out)
 - Function calls (an unresolved callee such as vec4 or texture is the
   ``make_unresolved_edge`` stand-in ``glsl:external:0-0:<name>:unresolved``
-  at the ast_call_direct unresolved base, 0.50; resolved callees interpolate
-  0.50-0.85 by resolver match quality, ADR-0039)
+  at the ast_call_direct unresolved base, 0.50; a callee bound to the
+  function its name means is the band's top, 0.85, ADR-0039). Which function
+  that is: the calling file's own definition, a shader file being a program
+  of its own; else the one other file that defines the name (marked
+  ``name``); a name several files define and the caller's does not is
+  unresolved (``hypergumbo_core.own_file_first``, ADR-0064). Names are
+  looked up as written. NOT READ: ``#include``, so a function of an included
+  file that another file also defines is unresolved, and a function the
+  INCLUDING file defines for an included chunk to call is never found.
 
 If tree-sitter-glsl is not installed, the analyzer
 gracefully degrades and returns an empty result.
@@ -18,7 +25,7 @@ How It Works
 ------------
 Uses TreeSitterAnalyzer base class for two-pass orchestration:
 1. Pass 1: Extract functions, structs, uniforms, in/out variables
-2. Pass 2: Extract call edges using NameResolver
+2. Pass 2: Extract call edges; ``own_file_first`` says which function a name means
 
 Identity (WI-tusad). GLSL overloads a function by parameter types
 (``float f(float)`` / ``vec2 f(vec2)``), so a function records its parameters,
@@ -28,7 +35,12 @@ extends tree-sitter-c) and mints the ADR-0035 producer stable_id over them with
 ``overload_arity.declared_arity_stable_id`` (typed tier). Uniforms, inputs,
 outputs, varyings and attributes take the same formula with no arity. Before,
 none of them computed a stable_id and two overloads nulled each other on the
-backstop floor key. Structs keep the table formula.
+backstop floor key. Structs keep the table formula (stamped here). Since scheme v19 the
+qualified name a function or a shader variable hashes, and a struct's name, is led by the
+preprocessor branches open at it (``_glsl_hashed_name``, WI-sifar), so ``f``
+under ``#ifdef FAST`` and under its ``#else`` no longer tie; an unguarded
+declaration hashes its bare name as before, and a whole-file include guard is
+not a branch.
 
 The base class handles grammar checking, parser creation, file discovery,
 and result assembly. This module provides only the GLSL-specific extraction
@@ -55,16 +67,20 @@ from hypergumbo_core.analyze.base import (
     TreeSitterAnalyzer,
     find_child_by_type,
     iter_tree,
+    make_declaration_stable_id,
     make_symbol_id,
     make_unresolved_edge,
     node_text,
     symbol_declared_by,
     symbols_at,
+    distinguish_same_line_ids,
 )
 from hypergumbo_core.analyze.c_family import (
-    c_family_parameter_list, c_family_parameters,
+    c_family_parameter_list, c_family_parameters, c_family_scope_chain,
 )
+from hypergumbo_core import resolved_by
 from hypergumbo_core.ir import Edge, Span, Symbol, make_pass_id
+from hypergumbo_core.own_file_first import declaration_meant, record_declaration
 from hypergumbo_core.overload_arity import (
     PARAMETERS_KEY, declared_arity, declared_arity_stable_id,
 )
@@ -77,6 +93,14 @@ if TYPE_CHECKING:
     from hypergumbo_core.symbol_resolution import NameResolver
 
 PASS_ID = make_pass_id("glsl")
+
+def _glsl_hashed_name(node: "tree_sitter.Node", source: bytes, name: str) -> str:
+    """The qualified name a GLSL stable id hashes: ``name``, led by the
+    preprocessor branches open at ``node`` (``#ifdef FAST/f``; GLSL has no
+    other scope a declaration could tie in), joined by ``/`` as
+    ``overload_arity.nested_qualified_name`` joins a chain."""
+    return "/".join([*c_family_scope_chain(node, source, types=False, guards=True), name])
+
 
 # GLSL file extensions
 GLSL_EXTENSIONS = ["*.vert", "*.frag", "*.glsl", "*.geom", "*.tesc", "*.tese", "*.comp"]
@@ -208,7 +232,7 @@ def _extract_glsl_symbols(
                     id=symbol_id,
                     stable_id=declared_arity_stable_id(
                         kind="function", lang="glsl", path=rel_path,
-                        name=func_name, qualified_name=func_name,
+                        name=func_name, qualified_name=_glsl_hashed_name(node, source, func_name),
                         arity=declared_arity(meta),
                     ),
                     shape_id=None,
@@ -243,7 +267,12 @@ def _extract_glsl_symbols(
 
                 sym = Symbol(
                     id=symbol_id,
-                    stable_id=None,
+                    # The backstop's table formula, its name led by the
+                    # preprocessor branches (WI-sifar): an unguarded struct
+                    # gets the value the backstop would give it.
+                    stable_id=make_declaration_stable_id(
+                        "struct", "glsl", rel_path, _glsl_hashed_name(node, source, struct_name),
+                    ),
                     shape_id=None,
                     fingerprint=None,  # WI-vudul: central stamp_symbol_fingerprints owns this (was dead bare-hex)
                     kind="struct",
@@ -291,7 +320,7 @@ def _extract_glsl_symbols(
                         id=symbol_id,
                         stable_id=declared_arity_stable_id(
                             kind=kind, lang="glsl", path=rel_path, name=var_name,
-                            qualified_name=var_name, arity=None,
+                            qualified_name=_glsl_hashed_name(node, source, var_name), arity=None,
                         ),
                         shape_id=None,
                         fingerprint=None,  # WI-vudul: central stamp_symbol_fingerprints owns this (was dead bare-hex)
@@ -316,18 +345,26 @@ def _extract_glsl_edges(
     source: bytes,
     decl_index: SymbolsAt,
     edges: list[Edge],
-    resolver: "NameResolver",
+    global_symbols: dict[str, Symbol],
     *,
+    rel_path: str,
     run_id: str,
 ) -> None:
     """Extract call edges from GLSL AST tree (pass 2).
+
+    The callee is the function the name means from this file
+    (``own_file_first``, ADR-0064): a shader file is a program of its own, so
+    its own definition is the one; a name several files define and this one
+    does not is unresolved; a name one other file defines is bound and marked
+    ``name``. No ``#include`` is read.
 
     Args:
         tree: Tree-sitter tree to process
         source: Source file bytes
         decl_index: The file's declarations by position, for caller lookup
         edges: List to append edges to
-        resolver: NameResolver for callee lookup
+        global_symbols: The run's functions and structs, as ``register_symbol`` records them
+        rel_path: This file's path, as its symbols carry it
     """
     for node in iter_tree(tree.root_node):
         if node.type == "call_expression":
@@ -336,22 +373,24 @@ def _extract_glsl_edges(
             if func_name and caller:
                 start_line = node.start_point[0] + 1
 
-                # Try to resolve the callee
-                result = resolver.lookup(func_name.lower())
-                # ADR-0039 ruling 6: a resolved callee's confidence is the
-                # resolver's match quality interpolated in the ast_call_direct
-                # band; a builtin is an unresolved target (ADR-0037) and
-                # derives the unresolved base.
-                if result.symbol is not None:
+                callee, _declared = declaration_meant(global_symbols, func_name, rel_path)
+                # ADR-0039 ruling 6: a bound callee is an exact match, the top
+                # of the ast_call_direct band; a builtin is an unresolved
+                # target (ADR-0037) and derives the unresolved base.
+                if callee is not None:
                     edge = Edge.create(
                         src=caller.id,
-                        dst=result.symbol.id,
+                        dst=callee.id,
                         edge_type="calls",
                         line=start_line,
-                        resolution_score=result.confidence,
+                        resolution_score=1.0,
                         origin=PASS_ID,
                         evidence_type="ast_call_direct",
                         origin_run_id=run_id,
+                        resolved_by=(
+                            resolved_by.SAME_FILE if callee.path == rel_path
+                            else resolved_by.NAME
+                        ),
                     )
                 else:
                     edge = make_unresolved_edge(
@@ -379,17 +418,20 @@ class GlslAnalyzer(TreeSitterAnalyzer):
             tree, source, rel_path, run.execution_id,
             analysis.symbols, analysis.symbol_by_name,
         )
+        # Two same-name declarations on one line are two symbols with one
+        # location id: the later takes its ``@<column>`` (ADR-0036 Ruling 1),
+        # before the edge pass reads an id off a symbol.
+        distinguish_same_line_ids(analysis.symbols)
 
         return analysis
 
     def register_symbol(
         self, symbol: Symbol, global_symbols: dict[str, Symbol],
     ) -> None:
-        """Register symbol globally; functions indexed by lowercase name."""
-        if symbol.kind == "function":
-            global_symbols[symbol.name.lower()] = symbol
-        else:
-            global_symbols[symbol.name] = symbol
+        """Record a function or struct under its name as written (GLSL is
+        case-sensitive, and the two share one namespace), for
+        ``own_file_first``'s question."""
+        record_declaration(global_symbols, symbol.name, symbol)
 
     def extract_edges_from_file(
         self, tree: "tree_sitter.Tree", source: bytes,
@@ -402,7 +444,7 @@ class GlslAnalyzer(TreeSitterAnalyzer):
         edges: list[Edge] = []
         _extract_glsl_edges(
             tree, source, symbols_at(self.file_symbols(local_symbols)), edges,
-            resolver, run_id=run.execution_id)
+            global_symbols, rel_path=rel_path, run_id=run.execution_id)
         return edges
 
 

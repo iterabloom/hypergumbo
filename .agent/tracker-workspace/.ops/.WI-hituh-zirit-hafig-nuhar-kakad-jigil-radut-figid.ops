@@ -1,0 +1,22 @@
+- op: create  # 5840
+  at: '2026-12-06T19:14:41Z'  # 5840
+  by: agent  # 5840
+  actor: jgstern_agent  # 5840
+  clock: 1  # 5840
+  nonce: '5840'  # 5840
+  data:  # 5840
+    kind: work_item  # 5840
+    title: "swift: an optional chain through a collection member binds the method to the collection's owner, seen on Foo.bars.first?.build() bound to Foo.build"  # 5840
+    status: todo_hard  # 5840
+    priority: 4  # 5840
+    parent:  # 5840
+    tags:  # 5840
+    - swift  # 5840
+    - call_graph  # 5840
+    - batch7_followup  # 5840
+    isbefore: []  # 5840
+    duplicate_of: []  # 5840
+    not_duplicate_of: []  # 5840
+    pr_ref:  # 5840
+    description: "REPRO (code review 2 fixture under ~/hg_wt_scratch/batch7/review_b2, wrong on dev ca1a9387b and on the branch): `Foo.bars.first?.build()` binds Foo.build; `first` is the collection's element, whose type is not Foo.\n\nMECHANISM: the receiver chain is shortened to its head type for the hint.\n\nEXTENT: the fixture; not counted on trees. Related: WI-fihod (member-chain call sites), WI-bodav (collection element types).\n\nCLOSE WHEN: the fixture's call states no receiver type or the element's type, and binds nothing wrong."  # 5840
+    fields: {}  # 5840

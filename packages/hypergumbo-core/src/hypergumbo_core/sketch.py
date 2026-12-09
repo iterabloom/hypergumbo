@@ -29,8 +29,14 @@ Sections in emission order:
 2.  Overview — language breakdown and LOC estimate, plus the
     installed-dependency-source disclosure line when deps were skipped,
     the generated-output disclosure line when generated output was pruned,
-    and the vendored-code disclosure line (``format_vendored_disclosure``)
-    when vendored code was analysed but left out of the language line
+    the VCS-ignored disclosure line (``format_vcs_ignored_disclosure``)
+    when files the VCS ignores and does not track were left out, the
+    declared test-input line (``format_declared_disclosure``) when the
+    map records test-input directories the repository's
+    ``.hypergumbo.toml`` declares (below),
+    the vendored-code disclosure line (``format_vendored_disclosure``)
+    when vendored code was analysed but left out of the language line, and
+    the agent instruction files line (below) when the repository has any
 3.  Structure — tree of paths to important files across up to 10 root
     dirs (top-level listing when there are none), with a fixed-width LOC
     column per line (``_TreeLoc``; all kept files, vendored included; the
@@ -52,7 +58,8 @@ Sections in emission order:
     embedding/hybrid (the CLI default) can surface ENV /
     ``environment:`` lines from Dockerfile and docker-compose files.
 7.  Entry Points — CLI commands, HTTP routes, IPC handlers,
-    cron / scheduler entries, grouped by kind; one entry budget is
+    cron / scheduler entries, grouped under the heading each kind
+    declares in ``entrypoint_kinds``; one entry budget is
     shared across the groups (``_share_entry_budget``) so a repo with
     hundreds of routes and exports cannot flood the sketch
 8.  Data Models — dataclasses, ORM entities, schema definitions,
@@ -73,6 +80,35 @@ Sections in emission order:
 12. Source Files Content — full source for the top-ranked files
     (only when ``with_source=True``)
 13. Additional Files Content — full source for additional files
+
+Agent instruction files
+-----------------------
+A file a coding-agent tool loads as instructions (``AGENTS.md``,
+``CLAUDE.md``, ``.cursor/rules/*.mdc``, ...), or one such a file imports with
+``@path``, is found once per sketch (``agent_instructions``, a catalogue
+keyed by tool) and its text is never printed: it is not an Additional Files
+candidate, Source Files Content skips it, the Configuration collectors do
+not read it
+(:func:`_held_back`), and the docstrings of symbols defined in it are dropped
+(:func:`_drop_held_back_docstrings`). The Overview names each one with the
+tools that read it (``format_instruction_files_disclosure``). Text written to
+be obeyed by a model is the one kind of quoted text the sketch withholds
+rather than only labels. One exception: a README such a file imports still
+gives the short description under the notice.
+
+Ignored files and declared test input
+-------------------------------------
+A file the VCS ignores and does not track is not part of the repository the
+sketch describes (ADR-0004 point 9). Discovery already leaves it out of the
+file index, and every section that finds a file by name or by glob past
+discovery (among them root manifests, config files, the README and what
+it links to, licence and build files, the Structure fallback tree and
+Additional Files) asks ``_described`` before it lists or reads one.
+``generate_sketch`` also installs, for the whole call (``declared``), the
+test-input directories the map records, or the project config declares
+when there is no map (ADR-0004 point 10).
+Their files count as test files, but the Tests section does not sample them
+for test frameworks: they belong to a project the tests read.
 
 Data source
 -----------
@@ -124,7 +160,7 @@ tier, noise, utility, common_method, trivial_sink, generated, file_kind
 are pre-filtered). The stack
 order is invariant — ``_CANONICAL_DAMPENERS`` is defined in
 ``ranking.py`` and pinned by
-``tests/test_ranking.py::test_canonical_dampener_order_pinned``.
+``tests/test_ranking.py::TestCanonicalDampenerStackPinned::test_canonical_dampener_order_pinned``.
 
 Why Progressive Expansion
 -------------------------
@@ -138,11 +174,14 @@ import os
 from collections import Counter
 from enum import Enum
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, Iterable, Iterator, List, Optional
+from typing import TYPE_CHECKING, AbstractSet, Any, Callable, Iterable, Iterator, List, Optional
 
 if TYPE_CHECKING:
+    from .declared_test_inputs import Declaration
     from .discovery import FileIndex
 
+from . import kept_work
+from .declared_test_inputs import declared_dir_of, format_declared_disclosure
 from .discovery import (
     DEFAULT_EXCLUDES, DEPENDENCY_DIR_NAMES, find_files,
     format_generated_output_disclosure, format_installed_deps_disclosure,
@@ -151,11 +190,19 @@ from .discovery import (
 )
 from .profile import detect_profile, RepoProfile, _load_toml
 from .supply_chain import format_vendored_disclosure
+from .agent_instructions import (
+    InstructionFile, find_instruction_files, format_instruction_files_disclosure,
+)
 from . import run_status
 from .ir import Symbol, Edge, is_external_boundary
 from .paths import is_test_node, names_no_source_file
 from .readme_prose import description_lines, plain_inline
-from .entrypoints import detect_entrypoints, Entrypoint, EntrypointKind
+from .entrypoints import (
+    detect_entrypoints, Entrypoint, EntrypointKind, take_dealing_ties,
+)
+from .entrypoint_kinds import (
+    ENTRY_POINT_HEADINGS, ENTRYPOINT_KINDS, H_HTTP_ROUTES, ROLE_TEST, role_of,
+)
 from .datamodels import detect_datamodels, DataModel
 from .ranking import (
     compute_dampened_centrality,
@@ -276,11 +323,12 @@ def display_representativeness_table(
         stats_16x: Stats from sketch at 16x the token budget.
         console: Optional Rich console to use. If None, creates one.
     """
-    from rich.console import Console
     from rich.table import Table
 
+    from .pipe_console import PipeConsole
+
     if console is None:
-        console = Console(stderr=True)
+        console = PipeConsole(stderr=True)
 
     # Create the table
     table = Table(
@@ -566,6 +614,49 @@ def _described(path: Path, repo_root: Path) -> bool:
     return not vcs_ignored(path, repo_root)
 
 
+def _held_back(path: Path, repo_root: Path, held_back: AbstractSet[str]) -> bool:
+    """Is ``path`` a file whose text the sketch must not print?
+
+    ``held_back`` is the set of repository-relative, ``/``-separated paths
+    of agent instruction files (:func:`.agent_instructions.find_instruction_files`):
+    files a coding-agent tool loads as instructions, and the files they
+    import. The sketch lists them in the Overview and quotes none of them.
+    """
+    if not held_back:
+        return False
+    try:
+        rel = Path(path).relative_to(repo_root).as_posix()
+    except ValueError:
+        return False
+    return rel in held_back
+
+
+def _instruction_files(repo_root: Path) -> "dict[str, InstructionFile]":
+    """The agent instruction files of ``repo_root`` (one walk)."""
+    return find_instruction_files(repo_root)
+
+
+def _drop_held_back_docstrings(
+    symbols: "list[Symbol]", repo_root: Path, held_back: AbstractSet[str],
+) -> None:
+    """Forget the docstrings of symbols defined in agent instruction files.
+
+    A docstring is the file's text: Source Files, Key Symbols, Entry Points
+    and Data Models would quote it. The symbol, its name and its signature
+    stay; they are structure, like the path. The symbols are this sketch's
+    own copies, built from the map, so the map is not changed.
+    """
+    if not held_back:
+        return
+    prefix = f"{repo_root}{os.sep}"
+    for symbol in symbols:
+        path = symbol.path
+        if path.startswith(prefix):
+            path = path[len(prefix):]
+        if symbol.docstring and Path(path).as_posix() in held_back:
+            symbol.docstring = None
+
+
 CONFIG_FILES_BY_LANG: dict[str, list[str]] = {
     # JavaScript/TypeScript ecosystem
     "javascript": ["package.json"],
@@ -785,7 +876,9 @@ def _toml_table(data: dict[str, Any] | None, *keys: str) -> dict[str, Any]:
     return table if isinstance(table, dict) else {}
 
 
-def _extract_config_heuristic(repo_root: Path) -> list[str]:
+def _extract_config_heuristic(
+    repo_root: Path, held_back: AbstractSet[str] = frozenset(),
+) -> list[str]:
     """Extract config metadata using heuristic pattern matching.
 
     This is the fast path that extracts known fields from common config files
@@ -793,6 +886,9 @@ def _extract_config_heuristic(repo_root: Path) -> list[str]:
 
     Args:
         repo_root: Path to repository root.
+        held_back: Agent instruction files (:func:`_held_back`), whose
+            fields are not quoted. The licence line names a licence TYPE
+            and quotes nothing, so it does not ask.
 
     Returns:
         List of extracted metadata lines.
@@ -1066,6 +1162,8 @@ def _extract_config_heuristic(repo_root: Path) -> list[str]:
             config_path = repo_root / subdir / config_name if subdir else repo_root / config_name
             if not (config_path.exists() and _described(config_path, repo_root)):
                 continue
+            if _held_back(config_path, repo_root, held_back):
+                continue
             prefix = f"{subdir}/" if subdir else ""
             lines.extend(extractor(config_path, prefix))
             seen_manifest_paths.add(config_path.resolve())
@@ -1093,6 +1191,8 @@ def _extract_config_heuristic(repo_root: Path) -> list[str]:
             if any(p.startswith(".") or p in _manifest_exclude for p in rel.parts[:-1]):
                 continue
             if under_content_rule_dir(repo_root, rel.parts[:-1]):
+                continue
+            if _held_back(match, repo_root, held_back):
                 continue
             prefix = f"{rel.parent.as_posix()}/"
             lines.extend(extractor(match, prefix))
@@ -1147,7 +1247,7 @@ def _extract_config_heuristic(repo_root: Path) -> list[str]:
 
 
 def _collect_config_content(
-    repo_root: Path,
+    repo_root: Path, held_back: AbstractSet[str] = frozenset(),
 ) -> tuple[list[tuple[str, str]], set[Path]]:
     """Collect all config file content as (filename, content) pairs.
 
@@ -1156,6 +1256,7 @@ def _collect_config_content(
 
     Args:
         repo_root: Path to repository root.
+        held_back: Agent instruction files (:func:`_held_back`), not read.
 
     Returns:
         Tuple of (config_content, seen_paths) where config_content is a list
@@ -1169,6 +1270,8 @@ def _collect_config_content(
         for subdir in CONFIG_SUBDIRS:
             config_path = repo_root / subdir / config_name if subdir else repo_root / config_name
             if not (config_path.exists() and _described(config_path, repo_root)):
+                continue
+            if _held_back(config_path, repo_root, held_back):
                 continue
 
             try:
@@ -1204,6 +1307,8 @@ def _collect_config_content(
             if any(p.startswith(".") or p in _exclude_dirs for p in parts):
                 continue
             if under_content_rule_dir(repo_root, parts):
+                continue
+            if _held_back(match, repo_root, held_back):
                 continue
             try:
                 content = match.read_text(encoding="utf-8", errors="replace")
@@ -1454,6 +1559,7 @@ def _discover_config_files_embedding(
 def _collect_config_content_with_discovery(
     repo_root: Path,
     use_discovery: bool = True,
+    held_back: AbstractSet[str] = frozenset(),
 ) -> list[tuple[str, str]]:
     """Collect config file content, optionally with embedding-based discovery.
 
@@ -1463,12 +1569,13 @@ def _collect_config_content_with_discovery(
     Args:
         repo_root: Path to repository root.
         use_discovery: If True, use embedding-based discovery for additional files.
+        held_back: Agent instruction files (:func:`_held_back`), not read.
 
     Returns:
         List of (prefixed_filename, content) tuples.
     """
     # Start with standard config collection (includes monorepo discovery)
-    config_content, seen_paths = _collect_config_content(repo_root)
+    config_content, seen_paths = _collect_config_content(repo_root, held_back)
 
     # Also handle glob patterns from CONFIG_FILES
     for config_name in CONFIG_FILES:
@@ -1479,7 +1586,8 @@ def _collect_config_content_with_discovery(
                     for match in sorted(search_dir.glob(config_name)):
                         resolved = match.resolve()
                         if (match.is_file() and resolved not in seen_paths
-                                and _described(match, repo_root)):
+                                and _described(match, repo_root)
+                                and not _held_back(match, repo_root, held_back)):
                             try:
                                 content = match.read_text(encoding="utf-8", errors="replace")
                                 rel_path = match.relative_to(repo_root)
@@ -1504,7 +1612,7 @@ def _collect_config_content_with_discovery(
             continue
         try:
             rel_path = path.relative_to(repo_root)
-            if _is_config_excluded_path(str(rel_path)):
+            if _is_config_excluded_path(str(rel_path)) or _held_back(path, repo_root, held_back):
                 continue
             content = path.read_text(encoding="utf-8", errors="replace")
             config_content.append((str(rel_path), content))
@@ -1693,6 +1801,7 @@ def _extract_config_embedding(
     fleximax_lines: int = 100,
     max_chunk_chars: int = 800,
     progress_callback: Callable[..., Any] | None = None,
+    held_back: AbstractSet[str] = frozenset(),
 ) -> list[str]:
     """Extract config metadata using dual-probe stratified embedding selection.
 
@@ -1716,6 +1825,7 @@ def _extract_config_embedding(
         max_config_files: Maximum number of config files to process.
         fleximax_lines: Base sample size for log-scaled line sampling.
         max_chunk_chars: Maximum characters per chunk for embedding.
+        held_back: Agent instruction files (:func:`_held_back`), not read.
 
     Returns:
         List of extracted metadata lines, ordered by file then relevance.
@@ -1730,10 +1840,11 @@ def _extract_config_embedding(
         import numpy as np
     except ImportError:  # pragma: no cover
         # Fall back to heuristic if sentence-transformers not available
-        return _extract_config_heuristic(repo_root)[:max_lines]
+        return _extract_config_heuristic(repo_root, held_back)[:max_lines]
 
     # Collect all config content (with embedding-based discovery)
-    config_content = _collect_config_content_with_discovery(repo_root, use_discovery=True)
+    config_content = _collect_config_content_with_discovery(
+        repo_root, use_discovery=True, held_back=held_back)
     if not config_content:
         return []  # pragma: no cover - defensive, caller checks for config files
 
@@ -1755,7 +1866,7 @@ def _extract_config_embedding(
         model = _load_embedding_model()
     except EmbeddingsUnavailable as exc:
         _warn_embeddings_unavailable(exc)
-        return _extract_config_heuristic(repo_root)[:max_lines]
+        return _extract_config_heuristic(repo_root, held_back)[:max_lines]
     _vlog(f"Model loaded in {_time.time() - _t_load:.1f}s")
 
     # === PASS 1a: Collect chunks from all files (no embedding yet) ===
@@ -2052,6 +2163,7 @@ def _extract_config_hybrid(
     fleximax_lines: int = 100,
     max_chunk_chars: int = 800,
     progress_callback: Callable[..., Any] | None = None,
+    held_back: AbstractSet[str] = frozenset(),
 ) -> list[str]:
     """Extract config using hybrid approach: heuristics first, then embeddings.
 
@@ -2067,12 +2179,13 @@ def _extract_config_hybrid(
         fleximax_lines: Base sample size for log-scaled line sampling.
         max_chunk_chars: Maximum characters per chunk for embedding.
         progress_callback: Optional callback for progress updates (current, total).
+        held_back: Agent instruction files (:func:`_held_back`), not read.
 
     Returns:
         List of extracted metadata lines.
     """
     # Step 1: Get heuristic extraction (fast, reliable for known fields)
-    heuristic_lines = _extract_config_heuristic(repo_root)
+    heuristic_lines = _extract_config_heuristic(repo_root, held_back)
     heuristic_text = "\n".join(heuristic_lines)
 
     # If heuristics already fill the budget, we're done
@@ -2096,6 +2209,7 @@ def _extract_config_hybrid(
             fleximax_lines=fleximax_lines,
             max_chunk_chars=max_chunk_chars,
             progress_callback=progress_callback,
+            held_back=held_back,
         )
     except Exception:  # pragma: no cover
         # If embedding fails, just return heuristic results
@@ -2140,10 +2254,10 @@ def _new_semantic_blocks(embedding_lines: list[str], known_terms: set[str]) -> l
     block is kept or dropped as a unit: a heading stays exactly when one of
     its quotes does, and one blank line stands between two kept blocks.
 
-    Testing every line on its own dropped the headings, which repeat the
-    package name and ``pyproject.toml`` and so always looked redundant, and
-    kept their quotes and separators: quotes that named no file, and blank
-    lines piling up where whole blocks had gone.
+    Testing every line on its own is wrong: it drops the headings, which
+    repeat the package name and ``pyproject.toml`` and so always look
+    redundant, and keeps their quotes and separators, leaving quotes that
+    name no file and blank lines piling up where whole blocks have gone.
     """
     kept: list[str] = []
     block: list[str] = []
@@ -2211,17 +2325,19 @@ def _warn_embedding_fallback_once(requested_mode: "ConfigExtractionMode") -> Non
     user the requested mode never ran (WI-fumap).
     """
     global _embedding_fallback_warned
+    kept_work.used(_warn_embedding_fallback_once)
     if _embedding_fallback_warned:
         return
     import sys as _sys
-    print(
-        f"hypergumbo: --config-extraction={requested_mode.value} requested but "
-        "sentence-transformers is not installed; falling back to heuristic mode. "
-        "Output will be identical to --config-extraction=heuristic. "
-        "Install with: pip install hypergumbo-core[embeddings] (WI-fumap)",
-        file=_sys.stderr,
-    )
-    _embedding_fallback_warned = True
+    with kept_work.filling(_warn_embedding_fallback_once):
+        print(
+            f"hypergumbo: --config-extraction={requested_mode.value} requested but "
+            "sentence-transformers is not installed; falling back to heuristic mode. "
+            "Output will be identical to --config-extraction=heuristic. "
+            "Install with: pip install hypergumbo-core[embeddings] (WI-fumap)",
+            file=_sys.stderr,
+        )
+        _embedding_fallback_warned = True
 
 
 def _extract_config_info(
@@ -2232,6 +2348,7 @@ def _extract_config_info(
     fleximax_lines: int = 100,
     max_chunk_chars: int = 800,
     progress_callback: Callable[..., Any] | None = None,
+    held_back: Optional[AbstractSet[str]] = None,
 ) -> str:
     """Extract key metadata from config files via extractive summarization.
 
@@ -2251,11 +2368,15 @@ def _extract_config_info(
         fleximax_lines: Base sample size for log-scaled line sampling.
         max_chunk_chars: Maximum characters per chunk for embedding.
         progress_callback: Optional callback for progress updates (current, total).
+        held_back: Agent instruction files (:func:`_held_back`), whose text
+            is not quoted; found here (one walk) when not given.
 
     Returns:
         Extracted config metadata as a formatted string, or empty string
         if no config files found.
     """
+    if held_back is None:
+        held_back = frozenset(_instruction_files(repo_root))
     # Select extraction strategy based on mode.  WI-fumap: when the
     # requested mode requires sentence-transformers but the package
     # isn't available, warn (once) and degrade to heuristic explicitly
@@ -2274,6 +2395,7 @@ def _extract_config_info(
             fleximax_lines=fleximax_lines,
             max_chunk_chars=max_chunk_chars,
             progress_callback=progress_callback,
+            held_back=held_back,
         )
     elif mode == ConfigExtractionMode.HYBRID:
         lines = _extract_config_hybrid(
@@ -2283,9 +2405,10 @@ def _extract_config_info(
             fleximax_lines=fleximax_lines,
             max_chunk_chars=max_chunk_chars,
             progress_callback=progress_callback,
+            held_back=held_back,
         )
     else:  # HEURISTIC (default)
-        lines = _extract_config_heuristic(repo_root)
+        lines = _extract_config_heuristic(repo_root, held_back)
 
     # Check if output uses [filename] headers (embedding/hybrid modes)
     # If not, just join and truncate (heuristic mode)
@@ -2301,7 +2424,8 @@ def _extract_config_info(
         return result
 
     # Fair character allocation: each file gets equal share
-    # First pass: group lines by file (lines starting with "[" are file headers)
+    # First pass: group lines by file (a line that is nothing but a bracketed
+    # path is a file header, :func:`_is_config_heading`)
     # Also preserve any "preamble" lines that come before the first header (hybrid mode)
     # NOTE: This block only executes when embedding mode produces [filename] headers.
     # When sentence-transformers is unavailable, this code path is never reached.
@@ -2352,8 +2476,9 @@ def _extract_config_info(
 
     for file_header, file_lines in file_sections:  # pragma: no cover - embedding output only
         # Build this file's content. The lines arrive with the blank line
-        # that separated this block from the next; this pass writes its own
-        # separator, and the two together were a doubled blank line.
+        # that separated this block from the next; strip it, because this
+        # pass writes its own separator and keeping both doubles the blank
+        # line.
         file_content = (file_header + "\n" + "\n".join(file_lines)).rstrip("\n")
 
         # Truncate to per-file budget
@@ -2740,9 +2865,16 @@ def _analyze_test_files(
             frameworks=set(),
         )
 
-    # Detect frameworks: root runner config, then a stratified sample.
+    # Detect frameworks: root runner config, then a stratified sample. A
+    # declared test-input directory (ADR-0004 point 10) is a project the
+    # tests READ, so a test framework its own files use is not this
+    # project's: its files count as test files above but are not sampled.
     frameworks_found = _detect_test_frameworks_from_markers(repo_root)
-    sample = _sample_test_files_for_frameworks(test_file_paths, repo_root)
+    sample = _sample_test_files_for_frameworks(
+        [f for f in test_file_paths
+         if declared_dir_of(f.relative_to(repo_root).as_posix()) is None],
+        repo_root,
+    )
     for test_file in sample:
         try:
             content = test_file.read_text(encoding="utf-8", errors="replace")[:5000]
@@ -3522,7 +3654,7 @@ def _collect_important_files(
         add_file(test_files[0])
 
     # 3. Entry point files (highest ranking prominence — ADR-0039 ruling 3)
-    symbol_by_id = {s.id: s for s in symbols}
+    symbol_by_id: dict[str, Symbol] = {s.id: s for s in symbols}
     if entrypoints:
         sorted_eps = sorted(entrypoints, key=lambda e: -(e.rank_score or 0.0))
         for ep in sorted_eps[:3]:  # Top 3 entry points
@@ -3568,7 +3700,7 @@ def _collect_important_files(
 
     # 5b. Root-level source files (even without symbols)
     # For flat repos (all files at root), collect source files directly.
-    # This ensures repos like qemu-sgabios show all root-level .c/.h/.S files,
+    # A flat C repository then shows all its root-level .c/.h/.S files,
     # not just those with symbols detected. INV-jumim: honor a map-scoped
     # FileIndex (the --input case) so a sketch does not pull in root files that
     # are absent from the map's universe.
@@ -3816,10 +3948,10 @@ def _extract_readme_description_heuristic(
     # markup after the punctuation ("fun to use!**") does not make a sentence
     # incomplete.
     if not result.rstrip().rstrip("*_`\"')").endswith((".", "!", "?", ":")):
-        # Continue from the line the loop stopped on. (Counting the lines
-        # kept from the start index pointed back INTO the paragraph whenever
-        # a badge or image line had been skipped on the way, and the
-        # paragraph's own last line was appended a second time.)
+        # Continue from the line the loop stopped on, not from the start
+        # index plus the number of lines kept: when a badge or image line
+        # was skipped on the way, that count points back INTO the paragraph
+        # and appends its last line a second time.
         next_line_idx = stopped_at
         while next_line_idx < len(lines) and not lines[next_line_idx].strip():
             next_line_idx += 1
@@ -3904,6 +4036,11 @@ def _extract_readme_description(
 
     Returns:
         Extracted description string, or None if no README found.
+
+    A README an agent instruction file imports (``@README.md`` in
+    ``CLAUDE.md``) is still described here: the short description is
+    printed under ``QUOTED_TEXT_NOTICE`` like any README's. Its whole text
+    stays held back everywhere else (Additional Files, ``explain``).
     """
     readme_path = _find_readme_path(repo_root)
     if readme_path is None:
@@ -4455,14 +4592,14 @@ def _listed_source_files(
     """Split ``files`` into the ones the listing shows and the ones it
     leaves out, both in rank order.
 
-    With ``max_tokens`` the listing is sized by what its entries cost
-    (WI-borap): entries are taken in rank order until the next one would
-    pass the share, and never fewer than ``_MIN_LISTED_FILES``. The count
-    used to be the share divided by a constant 12 tokens per entry, set when
-    an entry was a bare path. An entry with its docstring costs about 32, so
-    the section took 2.6 times its share on a repository whose files carry
-    docstrings, and a little under its share on one whose files do not. A
-    measured size is right for both, in any language.
+    With ``max_tokens`` the listing is sized by what its entries cost:
+    entries are taken in rank order until the next one would pass the
+    share, and never fewer than ``_MIN_LISTED_FILES``. A count from a
+    constant cost per entry is wrong both ways: an entry with its docstring
+    costs several times a bare path, so a constant sized for one overruns
+    the share on a repository whose files carry docstrings, or leaves it
+    unused on one whose files do not. A measured size is right for both, in
+    any language (history: WI-borap).
 
     ``max_files`` is a plain count, for callers that have one.
     """
@@ -4490,8 +4627,8 @@ def _left_out_line(repo_root: Path, left_out: list[Path]) -> str:
     """The line that ends a cut listing: how many files are not listed, how
     many of them are tests, and which top-level directories hold them.
 
-    "... and 588 more files" told a reader the list was cut and nothing
-    about what the cut removed (WI-borap).
+    A bare "... and N more files" would tell a reader the list was cut and
+    nothing about what the cut removed (history: WI-borap).
     """
     rel_paths = [str(f.relative_to(repo_root)) for f in left_out]
     tests = sum(1 for rel_path in rel_paths if _is_test_path(rel_path))
@@ -4554,8 +4691,7 @@ def _file_docstrings(symbols: list[Symbol], repo_root: Path) -> dict[str, str]:
     """Map relative file path → module docstring for ``kind="file"`` symbols.
 
     Threads the module summary captured on file-anchor Symbols into the
-    Source Files section (WI-kipod; the docstrings are populated by
-    WI-kazob). Keyed by the
+    Source Files section (history: WI-kipod, WI-kazob). Keyed by the
     same relative path :func:`_format_source_files` derives from its
     ``files`` list (``str(Path.relative_to(repo_root))``), so absolute
     file-node paths are relativized here to match. File nodes without a
@@ -4583,11 +4719,11 @@ def _group_identical_files(
     Returns the files to rank and, for each of them that stands for copies,
     the copies. A monorepo's per-package README copied from the root, a
     licence or a config repeated in every example directory: listing and
-    printing each copy spends the budget on bytes the reader already has
-    (two copies of one README were 17% of a 32k sketch). The copy that
-    stays is the shallowest path, then the first by name, so the root file
-    stands for its copies; the others are named beside it, never dropped
-    silently.
+    printing each copy spends the budget on bytes the reader already has,
+    and a long README printed twice takes a large share of a sketch. The
+    copy that stays is the shallowest path, then the first by name, so the
+    root file stands for its copies; the others are named beside it, never
+    dropped silently.
 
     WHERE THE RULE STOPS. Same bytes, nothing else: a file that differs by a
     header line or trailing whitespace is a different file. Empty files are
@@ -4661,8 +4797,12 @@ def _select_additional_files(
     centrality_progress_callback: Callable[..., Any] | None = None,
     cached_centrality_scores: dict[str, float] | None = None,
     copies_out: dict[Path, list[Path]] | None = None,
+    held_back: AbstractSet[str] = frozenset(),
 ) -> tuple[list[Path], list[Path], dict[Path, set[str]], dict[str, int]]:
     """Select additional files using README-first hybrid ordering.
+
+    An agent instruction file (``held_back``, :func:`_held_back`) is never a
+    candidate: the Overview lists it, and this section would print its text.
 
     Files with the same bytes are folded into one candidate first
     (:func:`_group_identical_files`); ``copies_out``, when given, receives
@@ -4677,13 +4817,9 @@ def _select_additional_files(
     none of the lists holds follow in discovery order, which happens only
     without the overview order.
 
-    README links keep the README's order (WI-papup). Measured on 444
-    repositories, ordering them by the overview order instead leaves the
-    first eight files the same set in 392, and puts a document named like
-    an architecture overview among them in 75 of 160 repositories against
-    73: not a difference to override the author's order for. (It does
-    change which linked file comes second: a process file in 76
-    repositories against 98.)
+    README links keep the README's order. Reordering them by the overview
+    order changes little about which linked files lead the list, and that
+    is not reason enough to override the author's order (history: WI-papup).
 
     Returns:
         (selected_files, candidate_files, symbols_per_file, name_to_in_degree)
@@ -4701,6 +4837,9 @@ def _select_additional_files(
         filename = filepath.name
 
         if any(p.startswith(".") for p in rel_path.parts):
+            return True
+
+        if _held_back(filepath, repo_root, held_back):
             return True
 
         if not is_additional_file_candidate(filepath):
@@ -4773,10 +4912,11 @@ def _select_additional_files(
             stands_for.get(f, f) for f in all_readme_links if _is_additional_candidate(f)
         ]
 
-    # The files most likely to explain the project. No model: this list was
-    # an embedding ranking until WI-patof measured that it cost a quarter of
-    # a second per candidate, did not reproduce itself, and found fewer of
-    # the files READMEs link to than role and depth do (overview_rank).
+    # The files most likely to explain the project, by role and depth
+    # (overview_rank). No model: an embedding ranking costs a fraction of a
+    # second per candidate, does not reproduce itself from run to run, and
+    # finds fewer of the files READMEs link to than role and depth do
+    # (history: WI-patof).
     overview_ranked: list[Path] = (
         rank_overview_files(candidate_files, repo_root) if rank_overviews else []
     )
@@ -4803,15 +4943,13 @@ def _select_additional_files(
     else:
         centrality_scores = centrality_result.normalized_scores
 
-    # The third list: DOCUMENTS that mention a central symbol, most first
-    # (WI-papup). It used to be every candidate sorted by the score, which is
-    # mentions per byte: a small data or configuration file that happens to
-    # hold a few symbol names (a tsconfig, a stylesheet, a catalogue of
-    # function names) outscored prose that discusses the code, and took
-    # every third place in the section. Measured on four repositories, 9, 1,
-    # 13 and 9 of the list's first 15 files were not documentation. A file
-    # that mentions no central symbol has no place in this list at all; it
-    # used to follow the others in discovery order.
+    # The third list: DOCUMENTS that mention a central symbol, most first.
+    # Documents only, because the score is mentions per byte: over every
+    # candidate, a small data or configuration file that happens to hold a
+    # few symbol names (a tsconfig, a stylesheet, a catalogue of function
+    # names) outscores prose that discusses the code and takes every third
+    # place in the section. A file that mentions no central symbol has no
+    # place in this list at all (history: WI-papup).
     centrality_ranked = sorted(
         (f for f in candidate_files
          if centrality_scores.get(f, 0.0) > 0
@@ -4884,7 +5022,7 @@ def _select_additional_files(
 
     # The overview order holds every candidate, so the lists above leave
     # nothing out. Without it (``rank_overviews=False``) the rest follow in
-    # discovery order, as they did when the centrality list held every file.
+    # discovery order.
     for f in candidate_files:
         if len(selected_files) >= max_files:
             break
@@ -4909,13 +5047,11 @@ def _listing_budget(share: int, remaining: int, with_source: bool,
     with source no more than the with-source percentage of what is left or
     the floor, whichever is larger.
 
-    The with-source limit used to be the floor alone (2,000 tokens for Entry
-    Points, 1,500 for Data Models), on the premise that the sections were
-    fully shown by the time it bound. Measured on 20 repositories it bound
-    at an 8k budget on 14, and a 128k sketch showed the same 57 entry points
-    as an 8k one (11-90% of what there was). A limit that grows with the
-    budget lets a larger sketch show more, and the floor keeps a small one
-    where it was.
+    The floor alone is not a sufficient limit: it binds already at small
+    budgets on many repositories, so a large sketch would show no more
+    entry points than a small one. A limit that grows with the budget lets
+    a larger sketch show more, and the floor keeps a small sketch from
+    losing its entries.
     """
     if not with_source:
         return share
@@ -4929,11 +5065,11 @@ def _largest_fitting(cost: Callable[[int], int], budget: int,
     ``budget``, and ``low`` when even that is over (a section is never
     emptied by its budget).
 
-    A section's size used to be a count: its budget over a constant cost per
-    entry (35 tokens an entry point, 15 a data model). Real entries cost
-    13-30, so the same 57 entry points took 730 to 1,740 tokens and a
-    section said "... and N more" with half its budget unused. Rendering is
-    cheap, so the count is found by bisection on what the section costs.
+    A count from the budget over a constant cost per entry is wrong: real
+    entries vary in cost by a factor of two or more, so such a count either
+    overruns the budget or says "... and N more" with half of it unused.
+    Rendering is cheap, so the count is found by bisection on what the
+    section costs.
     """
     high = max(low, high)
     if cost(high) <= budget:
@@ -4961,11 +5097,10 @@ def _content_plan(sizes: list[int], budget: int, floor: int) -> dict[int, int]:
 
     Everything is monotone in ``level``, and ``level`` in the budget, so a
     larger budget prints every file a smaller one printed, at no less
-    depth. The rule this replaces printed a file whole whenever it fit what
-    was LEFT of the budget: at a large budget the first files, however
-    long, were printed in full and used it up, and a 128k sketch printed
-    two files of 2,300 and 1,400 lines whole while dropping two files a 32k
-    sketch had excerpted.
+    depth. Printing a file whole whenever it fits what is LEFT of the
+    budget would break that: at a large budget the first files, however
+    long, are printed in full and use it up, dropping files a smaller
+    sketch excerpts.
     """
     def planned(level: int) -> dict[int, int]:
         plan = {}
@@ -5018,6 +5153,7 @@ def _format_additional_files(
     preselected_files: list[Path] | None = None,
     copies: dict[Path, list[Path]] | None = None,
     max_list_tokens: int | None = None,
+    held_back: AbstractSet[str] = frozenset(),
 ) -> tuple[str, list[Path], int]:
     """Format additional files (non-source) as a Markdown section.
 
@@ -5057,6 +5193,9 @@ def _format_additional_files(
             added in selection order until the next would pass it; the
             first is always listed. ``max_files`` still bounds how many
             files are selected.
+        held_back: Agent instruction files (:func:`_held_back`). Never
+            selected, and never printed even when ``preselected_files``
+            names one.
 
     Returns:
         Tuple of (Markdown section, the file paths listed or printed,
@@ -5068,9 +5207,9 @@ def _format_additional_files(
     def also_at(path: Path) -> str:
         """`` `a`, `b` `` for the copies ``path`` stands for, or nothing.
 
-        The first three are named and the rest counted: one corpus
-        repository holds 106 copies of one config file, and a line naming
-        105 paths would cost more than the copies it replaced.
+        The first three are named and the rest counted: a repository can
+        hold a hundred copies of one config file, and a line naming them
+        all would cost more than the copies it replaced.
         """
         others = copies.get(path, [])
         named = ", ".join(f"`{copy.relative_to(repo_root)}`" for copy in others[:3])
@@ -5093,6 +5232,7 @@ def _format_additional_files(
                 centrality_progress_callback=centrality_progress_callback,
                 cached_centrality_scores=cached_centrality_scores,
                 copies_out=copies,
+                held_back=held_back,
             )
         )
 
@@ -5136,8 +5276,8 @@ def _format_additional_files(
             lines.append(f"- ... and {remaining} more files")
 
         if len(listed) < len(selected_files):
-            # The statistic covers the files listed, as it did when the
-            # selection and the listing were the same files.
+            # The statistic covers the files listed, not every file
+            # selected.
             selected_in_degree = sum(
                 name_to_in_degree.get(sym, 0)
                 for sym in set().union(*(symbols_per_file.get(f, set()) for f in listed))
@@ -5155,16 +5295,18 @@ def _format_additional_files(
     MIN_TRUNCATION_TOKENS = 500
     # What a file that does not fit is cut to: its harmonic share of the
     # content budget by position, the rule Source Files Content uses
-    # (ADR-0005). The cut used to be the median size of the files already
-    # printed, with this floor, and the first file has no median: a README
-    # longer than the budget was cut to 500 tokens and the next, smaller
-    # file printed whole (WI-papup). The README is the one file known to be
-    # the project's own overview.
+    # (ADR-0005), so the first file, the README (the one file known to be
+    # the project's own overview), gets the largest cut. A cut taken from
+    # the median size of the files already printed fails on the first file,
+    # which has no median: a README longer than the budget would be cut to
+    # the floor while the next, smaller file prints whole (history: WI-papup).
     shares = _content_shares(remaining_budget, len(selected_files), MIN_TRUNCATION_TOKENS)
 
     for position, file_path in enumerate(selected_files):
         if remaining_budget <= 50:  # pragma: no cover - budget exhausted
             break
+        if _held_back(file_path, repo_root, held_back):
+            continue
 
         try:
             content = file_path.read_text(errors="replace")
@@ -5553,21 +5695,24 @@ def _estimate_test_coverage(
     """Estimate test coverage from call graph using transitive BFS.
 
     Counts how many non-test functions/methods are transitively reachable
-    from test code via *calls* edges only. If ``test_foo()`` calls
+    from test code over the call family (``calls``, ``instantiates``) and
+    the anchor edges, the edges ``reach_by_tests.walked_by_tests`` names.
+    If ``test_foo()`` calls
     ``helper()`` which calls ``core()``, both helper and core are counted
     as tested.
 
     This is a static approximation; actual coverage requires execution.
-    See INV-gifoh: the methodology (transitive BFS over ``calls`` edges,
-    test set = path-heuristic OR ``test_*`` concept) is the same one used
+    See INV-gifoh: the methodology (transitive BFS over the edges
+    ``reach_by_tests.walked_by_tests`` names, test set = path-heuristic OR ``test_*`` concept) is the same one used
     by ``cmd_test_coverage``, so the percentages reported by ``sketch``
     and ``test-coverage`` agree on identical input.
 
     Args:
         symbols: All symbols from analysis (including test symbols).
-        edges: All edges from analysis. Only ``edge_type == "calls"``
-            edges contribute to transitive reach; ``references`` /
-            ``inherits`` / ``imports`` / others are filtered out.
+        edges: All edges from analysis. The call family (``calls``,
+            ``instantiates``) and the anchor edges contribute to transitive
+            reach (``reach_by_tests.walked_by_tests``); ``references`` /
+            ``inherits`` / others do not.
 
     Returns:
         (tested_count, total_count, percentage) or None if no targets.
@@ -5587,21 +5732,12 @@ def _estimate_test_coverage(
     if not target_symbol_ids:
         return None
 
-    # Extract calls edges only. INV-gifoh: non-`calls` edges (references,
-    # inherits, imports) do NOT widen transitive reach — that's what made
-    # sketch's pre-fix number ~34 points higher than test-coverage's on
-    # hypergumbo self-analysis.
-    call_edges = [
-        (getattr(edge, "src", None), getattr(edge, "dst", None))
-        for edge in edges
-        if getattr(edge, "edge_type", None) == "calls"
-    ]
-    # WI-fakuh: the same anchor contract test-coverage and dead-code read --
-    # module-level code and class bodies run with their container, so a test
-    # reaches its own test module's and class's.
-    from .anchor_execution import anchor_execution_edges
+    # The one definition test-coverage reads (INV-gifoh): the call family
+    # and the anchor edges (WI-fakuh). ``references`` / ``inherits`` do not
+    # widen reach.
+    from .reach_by_tests import walked_by_tests
 
-    call_edges += anchor_execution_edges(symbols, edges)
+    call_edges = walked_by_tests(symbols, edges)
 
     # Use shared helper for transitive BFS
     tests_per_target = compute_transitive_test_coverage(
@@ -5834,69 +5970,67 @@ def _run_analysis(
     return all_symbols, all_edges, coverage_stats
 
 
-# Display groups for entry points, in presentation order.
-# Each group maps a heading to the EntrypointKind values it contains.
-# Groups with zero entries are omitted from output.
-_ENTRYPOINT_GROUPS: list[tuple[str, set[str]]] = [
-    ("CLI & Scripts", {
-        EntrypointKind.CLI_MAIN.value,
-        EntrypointKind.CLI_COMMAND.value,
-        EntrypointKind.MAIN_FUNCTION.value,
-        EntrypointKind.MAIN_GUARD.value,  # WI-tuvun: module-guard script entry
-        EntrypointKind.ELECTRON_MAIN.value,
-        EntrypointKind.ELECTRON_PRELOAD.value,
-        EntrypointKind.ELECTRON_RENDERER.value,
-    }),
-    ("HTTP Routes", {
-        EntrypointKind.HTTP_ROUTE.value,
-        EntrypointKind.DJANGO_VIEW.value,
-        EntrypointKind.EXPRESS_ROUTE.value,
-        EntrypointKind.SINATRA_ROUTE.value,
-        EntrypointKind.KTOR_ROUTE.value,
-        EntrypointKind.VAPOR_ROUTE.value,
-        EntrypointKind.PLUG_ROUTE.value,
-        EntrypointKind.HAPI_ROUTE.value,
-        EntrypointKind.FASTIFY_ROUTE.value,
-        EntrypointKind.KOA_ROUTE.value,
-        EntrypointKind.SLIM_ROUTE.value,
-        EntrypointKind.GO_HANDLER.value,
-        EntrypointKind.RUST_HANDLER.value,
-        EntrypointKind.AIOHTTP_VIEW.value,
-        EntrypointKind.TORNADO_HANDLER.value,
-    }),
-    ("Controllers", {
-        EntrypointKind.CONTROLLER.value,
-        EntrypointKind.NESTJS_CONTROLLER.value,
-        EntrypointKind.SPRING_CONTROLLER.value,
-        EntrypointKind.RAILS_CONTROLLER.value,
-        EntrypointKind.PHOENIX_CONTROLLER.value,
-        EntrypointKind.LARAVEL_CONTROLLER.value,
-        EntrypointKind.ASPNET_CONTROLLER.value,
-        EntrypointKind.MICRONAUT_CONTROLLER.value,
-        EntrypointKind.GRAPE_API.value,
-    }),
-    ("GraphQL", {
-        EntrypointKind.GRAPHQL_SERVER.value,
-    }),
-    ("WebSocket Handlers", {
-        EntrypointKind.WEBSOCKET_HANDLER.value,
-    }),
-    ("Event & Background Tasks", {
-        EntrypointKind.EVENT_HANDLER.value,
-        EntrypointKind.BACKGROUND_TASK.value,
-        EntrypointKind.SCHEDULED_TASK.value,
-    }),
-    ("Mobile", {
-        EntrypointKind.ANDROID_ACTIVITY.value,
-        EntrypointKind.ANDROID_APPLICATION.value,
-    }),
-    ("Library API", {
-        EntrypointKind.LIBRARY_EXPORT.value,
-    }),
-    ("Other", {
-        EntrypointKind.CONNECTIVITY_BASED.value,
-    }),
-]
+def _entrypoint_groups() -> list[tuple[str, set[str]]]:
+    """The Entry Points display groups, computed from the entrypoint-kind registry.
+
+    One group per heading of ``entrypoint_kinds.ENTRY_POINT_HEADINGS``, in
+    that order, holding the values of the kinds whose spec declares it. No
+    list of kinds is written here: a hand-written grouping drifts from the
+    registry, leaving kinds in "Other" and filing a kind under a heading its
+    spec does not declare (history: audit 0027). The headings themselves are
+    an owner ruling, among them "HTTP Routes", "Controllers", "GraphQL" and
+    "WebSocket Handlers", one for middleware and error handlers and one for
+    framework-reflected classes. The test role has no heading: the Tests
+    section covers it.
+    """
+    return [(heading, {s.name for s in ENTRYPOINT_KINDS if s.heading == heading})
+            for heading in ENTRY_POINT_HEADINGS]
+
+
+# Display groups for entry points, in presentation order. Groups with zero
+# entries are omitted from output.
+_ENTRYPOINT_GROUPS: list[tuple[str, set[str]]] = _entrypoint_groups()
+
+
+def _take_every_kind(
+    eps: list[Entrypoint], quota: int,
+    file_of: Callable[[Entrypoint], str],
+    score_of: Callable[[Entrypoint], Optional[float]],
+) -> list[Entrypoint]:
+    """The lines a group's share keeps: each kind's best entry first.
+
+    A heading may hold several kinds: "CLI & Scripts" holds the program
+    starts and the subcommands, "HTTP Routes" routes and Go handlers,
+    "Hosted Applications" five kinds, "Other" four. Cut by rank alone, a
+    kind whose entries all rank below the share's cut shows no line (a Go
+    ``ServeHTTP`` under a hundred routes, an Android activity under twenty
+    SPA bootstraps), and the section does not say the repository has one.
+    The plain cut (``take_dealing_ties``: by rank, ties dealt across files)
+    is kept whenever it shows every kind of the group, so a group of one
+    kind, and any group the cut does not starve, shows exactly the plain
+    cut's lines. Otherwise the best entry of each kind is kept first (when
+    the share is smaller than the number of kinds, the kinds whose best
+    entries rank first), and the rest of the share is cut the plain way,
+    its ties dealt counting the reserved lines as
+    their files' first slots (so the rule swaps the plain cut's last lines
+    for the starved kinds' best, and nothing else). Returned best first.
+    """
+    plain = take_dealing_ties(eps, quota, file_of, score_of=score_of)
+    best_of_kind: dict[EntrypointKind, int] = {}
+    for i, ep in enumerate(eps):
+        best_of_kind.setdefault(ep.kind, i)
+    if {eps[j].kind for j in plain} == best_of_kind.keys():
+        return [eps[j] for j in plain]
+    reserved = sorted(best_of_kind.values())[:max(quota, 0)]
+    taken = set(reserved)
+    rest = [i for i in range(len(eps)) if i not in taken]
+    # The reserved lines hold their files' first slots, so the rest is dealt
+    # as the plain cut would have dealt it around them.
+    dealt: Counter[tuple[Optional[float], str]] = Counter(
+        (score_of(eps[i]), file_of(eps[i])) for i in reserved)
+    more = take_dealing_ties([eps[i] for i in rest], quota - len(reserved), file_of,
+                             dealt=dealt, score_of=score_of)
+    return [eps[i] for i in sorted(reserved + [rest[j] for j in more])]
 
 
 def _share_entry_budget(sizes: list[int], total: int) -> list[int]:
@@ -6010,18 +6144,23 @@ def _format_entrypoints(
     exclude_tests: bool = False,
     edges: "list[Edge] | None" = None,
 ) -> str:
-    """Format detected entry points as a Markdown section grouped by kind.
+    """Format detected entry points as a Markdown section grouped by role.
 
-    Entry points are organized into display groups (CLI & Scripts, HTTP Routes,
-    Controllers, etc.). Groups with zero entries are omitted. Test functions
-    are excluded entirely — the Tests section already covers them.
+    Entry points are organized into display groups, one per heading of the
+    entrypoint-kind registry (CLI & Scripts, HTTP Routes, Controllers, ...;
+    :func:`_entrypoint_groups`), each kind under the heading it declares.
+    Groups with zero
+    entries are omitted. The test role is excluded entirely — the Tests
+    section already covers it.
 
-    Within each group, entries are sorted by rank_score (highest first).
-    ``max_entries`` is ONE budget shared by all groups (see
-    :func:`_share_entry_budget`), not a per-group cap: with a per-group cap,
-    a repo with hundreds of routes and hundreds of library exports would
-    print max_entries of each and the section would swallow most of the
-    sketch (INV-liraj).
+    Within each group, entries are sorted by rank_score (highest first),
+    equal ranks keeping the order of the entry list. ``max_entries`` is ONE
+    budget shared by all groups (see :func:`_share_entry_budget`), not a
+    per-group cap: with a per-group cap, a repo with hundreds of routes and
+    hundreds of library exports would print max_entries of each and the
+    section would swallow most of the sketch (INV-liraj). Where a group's
+    share cuts through entries of equal rank, their lines are dealt one per
+    source file in turn, as the entry cap deals its tied slots.
 
     A route marker (``meta.framework_role == "route"``) is named after its
     route, so its label would only repeat the name; its line names the
@@ -6058,12 +6197,12 @@ def _format_entrypoints(
         return ""
 
     # Build symbol lookup for path info
-    symbol_by_id = {s.id: s for s in symbols}
+    symbol_by_id: dict[str, Symbol] = {s.id: s for s in symbols}
 
-    # Exclude test functions — the Tests section covers them
+    # Exclude the test role -- the Tests section covers it
     non_test_eps = [
         ep for ep in entrypoints
-        if ep.kind != EntrypointKind.TEST_FUNCTION
+        if role_of(ep.kind) != ROLE_TEST
     ]
 
     if not non_test_eps:
@@ -6111,6 +6250,20 @@ def _format_entrypoints(
                if grouped.get(name)]
     quotas = _share_entry_budget([len(eps) for _n, eps in present], max_entries)
 
+    # A group's share is a cut like the entry cap's: where it falls inside
+    # entries of EQUAL rank, their lines are dealt one per source file in
+    # turn (``take_dealing_ties``), so a file whose entries sort last among
+    # the tied is not left out. Cut in list order, one file's eighty tied
+    # routes would take every line of a share and another file's route none.
+    def file_of(ep: Entrypoint) -> str:
+        sym = symbol_by_id.get(ep.symbol_id)
+        return sym.path if sym and sym.path else f"\0{ep.symbol_id}"
+
+    shown_per_group = [
+        _take_every_kind(eps, quota, file_of, lambda e: rank[e.symbol_id])
+        for (_name, eps), quota in zip(present, quotas, strict=True)
+    ]
+
     repo_root_str = str(repo_root)
 
     def rel(sym: Symbol) -> str:
@@ -6123,18 +6276,19 @@ def _format_entrypoints(
     # separate two entries of one file.
     shown_names: Counter[str] = Counter()
     shown_places: Counter[tuple[str, str]] = Counter()
-    for (_group_name, eps), quota in zip(present, quotas, strict=True):
-        for ep in eps[:quota]:
+    for shown_eps in shown_per_group:
+        for ep in shown_eps:
             shown = symbol_by_id.get(ep.symbol_id)
             if shown:
                 shown_names[shown.name] += 1
                 shown_places[(shown.name, rel(shown))] += 1
 
-    for (group_name, eps), quota in zip(present, quotas, strict=True):
+    for (group_name, eps), quota, shown_eps in zip(
+            present, quotas, shown_per_group, strict=True):
         lines.append(f"### {group_name}")
         lines.append("")
 
-        for ep in eps[:quota]:
+        for ep in shown_eps:
             sym = symbol_by_id.get(ep.symbol_id)
             if sym:
                 rel_path = rel(sym)
@@ -6172,7 +6326,7 @@ def _format_entrypoints(
 
         if len(eps) > quota:
             more = f"- ... and {len(eps) - quota} more"
-            if group_name == "HTTP Routes":
+            if group_name == H_HTTP_ROUTES:
                 more += " (`hypergumbo routes` lists all)"
             lines.append(more)
 
@@ -6226,7 +6380,7 @@ def _format_datamodels(
         return ""
 
     # Build symbol lookup for path info
-    symbol_by_id = {s.id: s for s in symbols}
+    symbol_by_id: dict[str, Symbol] = {s.id: s for s in symbols}
 
     # Sort by rank_score (highest first) - already sorted but ensure
     sorted_models = sorted(datamodels, key=lambda m: -m.rank_score)
@@ -6312,12 +6466,12 @@ _ENTRY_FILES_PER_RANKED = 4
 def key_symbol_file_limit(max_symbols: int) -> int:
     """How many files, best score first, Key Symbols may draw from.
 
-    The limit was a constant 20 (WI-toloj). The symbol budget grows with the
-    token budget and the file limit did not, so a larger sketch could spend
-    its extra symbols only inside the same twenty files or in files admitted
-    for holding an entry point: on a repository with many small scripts a
-    128k sketch showed 51 script files and never the eighteenth-ranked
-    module.
+    The limit grows with the symbol budget, which grows with the token
+    budget. A constant limit would let a larger sketch spend its extra
+    symbols only inside the same few files or in files admitted for holding
+    an entry point: on a repository with many small scripts, a large sketch
+    would show dozens of script files and never a well-ranked module just
+    past the limit (history: WI-toloj).
     """
     return max(_KEY_SYMBOL_MIN_FILES, -(-max_symbols // _KEY_SYMBOLS_PER_FILE))
 
@@ -6621,7 +6775,14 @@ def _format_symbols(
     star_threshold = max_centrality * 0.5
 
     lines = [_section_header("Key Symbols", exclude_tests), ""]
-    lines.append("*★ = centrality ≥ 50% of max*")
+    # The population this section ranks, as counts (WI-kojof): ``symbols``
+    # ranks every node a kind does not hide and compact projects any kind,
+    # so the section says which symbols it chose among.
+    lines.append(
+        f"*Ranked among {len(key_symbols)} of the map's {len(symbols)} symbols: "
+        "declarations of a key kind, outside test code and generated files. "
+        "★ = centrality ≥ 50% of max*"
+    )
     lines.append("")
 
     # Track function names already rendered for deduplication
@@ -6686,18 +6847,19 @@ def _format_symbols(
         if rendered_count == 0:  # pragma: no cover
             continue
 
-        # Every key symbol of THIS file that is not a bullet under it
-        # (WI-nurid): the ones selected but past the per-file cap, the
-        # same-name functions shown once under another file, and the ones
-        # the selection left out. The last group used to be folded into the
-        # section's last line as symbols "across N other files", which they
-        # are not: a heading with three bullets read as the file's whole
-        # list. So bullets plus this count is the file's key symbols.
+        # Every key symbol of THIS file that is not a bullet under it: the
+        # ones selected but past the per-file cap, the same-name functions
+        # shown once under another file, and the ones the selection left
+        # out. The last group is counted here, not in the section's last
+        # line as symbols "across N other files", which they are not;
+        # otherwise a heading with three bullets reads as the file's whole
+        # list. So bullets plus this count is the file's key symbols
+        # (history: WI-nurid).
         remaining_syms = [s for s in by_file[file_path] if s.id not in rendered_ids]
         if remaining_syms:
             # On the star's scale (a share of the highest centrality in the
             # repository), and said to be the best of the ones NOT shown: a
-            # bare "top score: 0.09" under a starred bullet read as a
+            # bare "top score: 0.09" under a starred bullet reads as a
             # contradiction, and a raw 1.03 or 2.00 has no scale a reader
             # can know.
             top_score = max(centrality.get(s.id, 0) for s in remaining_syms)
@@ -6809,10 +6971,10 @@ def _peek_cached_results(
     """Read an existing on-disk behavior map for ``repo_root`` WITHOUT running
     analysis.
 
-    Mirrors :func:`_generate_sketch_impl`'s read-only auto-discovery so the
-    read-path can be map-scoped even when ``--input`` was not passed but a warm
-    cache exists. Never triggers ``run_behavior_map`` (the impl owns the
-    cold-cache auto-run). Returns ``None`` on any miss/error.
+    The read-only half of :func:`_discover_or_survey`: it finds a warm cache
+    so the read-path can be map-scoped even when ``--input`` was not passed.
+    Never triggers ``run_behavior_map`` (:func:`_discover_or_survey` runs the
+    survey on a cold cache). Returns ``None`` on any miss/error.
     """
     from .survey_io import find_survey_in_dir
     from .sketch_embeddings import _get_results_cache_dir
@@ -6895,8 +7057,6 @@ def generate_sketch(
     a warm one. The prior global index is always restored. See :func:`_generate_sketch_impl` for the full
     section-by-section contract and argument docs.
     """
-    from .discovery import get_file_index, set_file_index
-
     def _log(msg: str) -> None:
         if verbose:  # pragma: no cover - verbose diagnostics
             import sys
@@ -6905,17 +7065,52 @@ def generate_sketch(
     repo_root = Path(repo_root).resolve()
     if cached_results is None:
         cached_results = _discover_or_survey(repo_root, progress, _log, extra_excludes)
+    # ADR-0004 point 10: classify test code by the test-input directories the
+    # summarised map records (absolute paths too: some sections re-read files
+    # from disk), and restore whatever was installed before on the way out.
+    from .declared_test_inputs import declaration_from_map, declared
+    declaration = (
+        declaration_from_map(cached_results, repo_root)
+        if cached_results is not None else _declaration_from_config(repo_root)
+    )
+    with declared(declaration):
+        return _generate_sketch_scoped(repo_root, cached_results, {
+            "max_tokens": max_tokens, "exclude_tests": exclude_tests,
+            "first_party_priority": first_party_priority, "extra_excludes": extra_excludes,
+            "config_extraction_mode": config_extraction_mode, "verbose": verbose,
+            "max_config_files": max_config_files, "fleximax_lines": fleximax_lines,
+            "max_chunk_chars": max_chunk_chars,
+            "language_proportional": language_proportional, "progress": progress,
+            "cached_results": cached_results, "with_source": with_source,
+            "stats_out": stats_out, "require_sections": require_sections,
+        })
+
+
+def _declaration_from_config(repo_root: Path) -> "Declaration":
+    """The project config's test-input directories, for the direct-analysis
+    fallback that has no map; an unreadable config declares nothing (the
+    survey that failed before this fallback has already reported it)."""
+    from .declared_test_inputs import declaration_for_repo
+    from .user_config import ConfigError, load_layered_config, project_config_path
+
+    try:
+        dirs = load_layered_config(repo_root=repo_root).test_input_dirs
+    except ConfigError:
+        dirs = ()
+    config = project_config_path(repo_root)
+    return declaration_for_repo(repo_root, dirs, config.name if config.is_file() else None)
+
+
+def _generate_sketch_scoped(
+    repo_root: Path,
+    cached_results: Optional[dict[str, Any]],
+    kwargs: dict[str, Any],
+) -> str:
+    """:func:`generate_sketch` once the declaration is installed: the map-scoped
+    file index around :func:`_generate_sketch_impl`."""
+    from .discovery import get_file_index, set_file_index
+
     map_index = _file_index_from_map(repo_root, cached_results)
-    kwargs = {
-        "max_tokens": max_tokens, "exclude_tests": exclude_tests,
-        "first_party_priority": first_party_priority, "extra_excludes": extra_excludes,
-        "config_extraction_mode": config_extraction_mode, "verbose": verbose,
-        "max_config_files": max_config_files, "fleximax_lines": fleximax_lines,
-        "max_chunk_chars": max_chunk_chars,
-        "language_proportional": language_proportional, "progress": progress,
-        "cached_results": cached_results, "with_source": with_source,
-        "stats_out": stats_out, "require_sections": require_sections,
-    }
     if map_index is None:
         return _generate_sketch_impl(repo_root, **kwargs)
     prev_index = get_file_index()
@@ -6959,9 +7154,10 @@ def _generate_sketch_impl(
     8. Data Models: ORM models, entities, core data structures
     9. Source Files: file listing by importance
     10. Key Symbols: functions, classes, types with centrality
-    11. Additional Files: semantic + centrality ranked
+    11. Additional Files: README links, the overview order and centrality
     12. Source Files Content: actual code (--with-source only)
-    13. Additional Files Content: code for semantic picks (--with-source only)
+    13. Additional Files Content: text of the Additional Files picks
+        (--with-source only)
 
     Args:
         repo_root: Path to the repository root.
@@ -6986,7 +7182,9 @@ def _generate_sketch_impl(
         cached_results: If provided, use this behavior map instead of running
             analysis. Should be the parsed JSON from the survey map (survey.json).
             Skips profile detection and analysis phases for faster generation.
-            If None, auto-discovers cached results from ~/.cache/hypergumbo/.
+            If None, falls back to profile detection and direct analysis;
+            the cached-survey discovery and the cold-cache survey happen in
+            :func:`generate_sketch` before this is called.
         with_source: If True, append full source file contents after the sketch.
             Files are ordered by symbol importance density. Uses remaining
             token budget after other sections are filled.
@@ -7076,7 +7274,15 @@ def _generate_sketch_impl(
         and "sketch_precomputed" in cached_results
         and cached_results["sketch_precomputed"].get("readme_description") is not None
     )
+    # Agent instruction files (WI-lufut (b)): files a coding-agent tool loads
+    # as instructions, and the files they import. Found once; every section
+    # below that prints a file's text leaves them out, and the Overview
+    # lists them with the reason.
+    instruction_files = _instruction_files(repo_root)
+    held_back = frozenset(instruction_files)
     prog.start_phase("readme", cached=using_cached_readme)
+    # An imported README keeps its short description; only its whole text
+    # is held back, below.
     if using_cached_readme:
         readme_desc = cached_results["sketch_precomputed"].get("readme_description")
     else:
@@ -7114,14 +7320,23 @@ def _generate_sketch_impl(
     ignored_line = format_vcs_ignored_disclosure(_scs.get("vcs_ignored_skipped"))
     if ignored_line:
         header = f"{header}\n\n{ignored_line}"
+    # ADR-0004 point 10: and what the repository's own .hypergumbo.toml
+    # declared as test input.
+    declared_line = format_declared_disclosure(_scs.get("declared_test_inputs"))
+    if declared_line:
+        header = f"{header}\n\n{declared_line}"
     # ADR-0004 point 3a (WI-pasan): and the vendored code analysed but left out
     # of the language line above.
     vendored_line = format_vendored_disclosure(_scs.get("vendored_analysed"))
     if vendored_line:
         header = f"{header}\n\n{vendored_line}"
+    # And the agent instruction files, named and not quoted.
+    instructions_line = format_instruction_files_disclosure(instruction_files)
+    if instructions_line:
+        header = f"{header}\n\n{instructions_line}"
     sections.append(header)
 
-    # Section 2: Structure (using tree format from the start)
+    # Section 3: Structure (using tree format from the start)
     prog.start_phase("structure")
     excludes = list(DEFAULT_EXCLUDES)
     if extra_excludes:  # pragma: no cover
@@ -7131,21 +7346,21 @@ def _generate_sketch_impl(
     if structure:
         sections.append(structure)
 
-    # Section 3: Frameworks
+    # Section 4: Frameworks
     prog.start_phase("frameworks")
     frameworks = _format_frameworks(profile, exclude_tests=exclude_tests)
     prog.complete_phase("frameworks")
     if frameworks:
         sections.append(frameworks)
 
-    # Section 3.25: Tests (static summary - count and frameworks)
+    # Section 5: Tests (static summary - count and frameworks)
     prog.start_phase("tests")
     test_summary_section = _format_test_summary(repo_root, exclude_tests=exclude_tests, test_analysis=test_analysis)
     prog.complete_phase("tests")
     if test_summary_section:
         sections.append(test_summary_section)
 
-    # Section 3.5: Configuration (extracted metadata from config files)
+    # Section 6: Configuration (extracted metadata from config files)
     # This section is high value for answering project metadata questions
     # (e.g., "what version of TypeScript?", "what license?", "what database?")
     t_config = time.time()
@@ -7175,6 +7390,7 @@ def _generate_sketch_impl(
             fleximax_lines=fleximax_lines,
             max_chunk_chars=max_chunk_chars,
             progress_callback=config_progress,
+            held_back=held_back,
         )
     _log(f"Config extracted in {time.time() - t_config:.1f}s")
     prog.complete_phase("config")
@@ -7221,7 +7437,7 @@ def _generate_sketch_impl(
 
     # Estimate tokens per entry point or symbol item with docstring/signature
     # Typical line: "- `func(x: int, y: List[str]) -> Dict[str, Any]` (method) — Does X."
-    # is ~100-150 chars = ~25-38 tokens. Use realistic estimate based on qwix data.
+    # is ~100-150 chars = ~25-38 tokens.
     tokens_per_symbol = 35
 
     # Run static analysis early to enable density-based source file ordering
@@ -7254,6 +7470,7 @@ def _generate_sketch_impl(
             _log("Using cached analysis results...")
             symbols = [Symbol.from_dict(n) for n in cached_results.get("nodes", [])]
             edges = [Edge.from_dict(e) for e in cached_results.get("edges", [])]
+            _drop_held_back_docstrings(symbols, repo_root, held_back)
 
             # Compute coverage stats from cached symbols/edges BEFORE filtering
             # (coverage needs test symbols to compute transitively tested functions)
@@ -7275,6 +7492,7 @@ def _generate_sketch_impl(
                 repo_root, profile, exclude_tests=exclude_tests,
                 progress_callback=analysis_progress_with_budget
             )
+            _drop_held_back_docstrings(symbols, repo_root, held_back)
 
         # Compute density scores for source file ordering using rank_files()
         # (canonical pipeline: edge filtering, hub saturation, full dampening).
@@ -7320,17 +7538,17 @@ def _generate_sketch_impl(
                 sections[i] = updated_test_summary
                 break
 
-    # Section 4: Entry points (if we have analysis results and budget)
+    # Section 7: Entry points (if we have analysis results and budget)
     # ADR-0005: Entry Points come before Source Files as high-signal section
     # Track entrypoint files to preserve in Key Symbols
     entrypoint_files: set[str] = set()
     entrypoints: list[Entrypoint] = []
 
     if _section_ok("Entry Points", remaining_tokens) and symbols:
-        entrypoints = detect_entrypoints(symbols, edges)
+        entrypoints = detect_entrypoints(symbols, edges, repo_root=repo_root)
         if entrypoints:  # pragma: no cover - requires framework patterns to detect entrypoints
             # Build symbol lookup for extracting file paths
-            symbol_by_id = {s.id: s for s in symbols}
+            symbol_by_id: dict[str, Symbol] = {s.id: s for s in symbols}
 
             # Extract file paths from entrypoints
             for ep in entrypoints:
@@ -7374,7 +7592,7 @@ def _generate_sketch_impl(
             current_tokens = estimate_tokens(current_sketch)
             remaining_tokens = max_tokens - current_tokens
 
-    # Section 5: Data Models (if we have analysis results and budget)
+    # Section 8: Data Models (if we have analysis results and budget)
     # ADR-0005: Data Models come after Entry Points, before Source Files
     datamodels: list[DataModel] = []  # Initialize for structure tree update
     if _section_ok("Data Models", remaining_tokens) and symbols:
@@ -7448,7 +7666,7 @@ def _generate_sketch_impl(
             sections[i] = updated_structure
             break
 
-    # Section 6: Source files (if we have budget >= 50 tokens remaining)
+    # Section 9: Source files (if more than 50 tokens of budget remain)
     # Files are ordered by symbol importance density when scores available
     if _section_ok("Source Files", remaining_tokens) and source_files:
         # ADR-0005: --with-source mode reduces file listing budget to prioritize code
@@ -7496,7 +7714,7 @@ def _generate_sketch_impl(
         current_tokens = estimate_tokens(current_sketch)
         remaining_tokens = max_tokens - current_tokens
 
-    # Section 7: Key symbols
+    # Section 10: Key symbols
     # IMPORTANT: Minimum Key Symbols guarantee
     # Always include at least MIN_KEY_SYMBOLS symbols when analysis produces results,
     # so a small budget exhausted by earlier sections cannot leave it empty.
@@ -7523,8 +7741,8 @@ def _generate_sketch_impl(
             max_symbols = MIN_KEY_SYMBOLS
 
         # Get docstrings and signatures from Symbol fields (all languages)
-        docstrings = {s.id: s.docstring for s in symbols if s.docstring}
-        signatures = {s.id: s.signature for s in symbols if s.signature}
+        docstrings: dict[str, str] = {s.id: s.docstring for s in symbols if s.docstring}
+        signatures: dict[str, str] = {s.id: s.signature for s in symbols if s.signature}
 
         # Track selected symbols for stats
         selected_key_symbols: list[Symbol] = [] if stats_out is not None else None  # type: ignore[assignment]
@@ -7562,7 +7780,7 @@ def _generate_sketch_impl(
 
     prog.complete_phase("symbols")
 
-    # Section 8: Additional files (if we still have budget after everything else)
+    # Section 11: Additional files (if we still have budget after everything else)
     # These are files NOT in source_files, ordered by README links, the
     # overview order and centrality
     prog.start_phase("additional")
@@ -7578,8 +7796,8 @@ def _generate_sketch_impl(
             budget_for_files = remaining_tokens - 10
         # No entry costs less than a token, so the budget in tokens bounds
         # the number of files selected; the listing is then cut by what its
-        # entries cost. (The count used to be the budget over 12 tokens an
-        # entry, which a long path exceeds twice over.)
+        # entries cost. A count from a constant cost per entry would not
+        # bound the listing: a long path costs several times a short one.
         max_additional_files = max(1, budget_for_files)
 
         # Create progress callback for centrality computation
@@ -7610,6 +7828,7 @@ def _generate_sketch_impl(
             exclude_tests=exclude_tests,
             copies=additional_copies,
             max_list_tokens=budget_for_files,
+            held_back=held_back,
         )
         if additional_files_section:
             sections.append(additional_files_section)
@@ -7625,7 +7844,7 @@ def _generate_sketch_impl(
     prog.complete_phase("centrality")  # Complete centrality if it ran
     prog.start_phase("format")
 
-    # Section 9: Source Files Content (if with_source is True and we have budget)
+    # Section 12: Source Files Content (if with_source is True and we have budget)
     # ADR-0005: Source Files Content gets 75% of remaining budget, harmonic
     # truncation gives top-ranked files proportionally more space.
     if with_source and source_files and max_tokens is not None:
@@ -7658,6 +7877,8 @@ def _generate_sketch_impl(
             # Pre-filter eligible files (>= 5 lines) and read content once
             eligible: list[tuple[Path, str]] = []
             for src_file in ordered_files:
+                if _held_back(src_file, repo_root, held_back):
+                    continue
                 try:
                     content = src_file.read_text(errors="replace")
                     if len(content.splitlines()) >= 5:
@@ -7702,10 +7923,10 @@ def _generate_sketch_impl(
                             for s in symbols if s.path and str(repo_root / s.path) in content_files
                         )
 
-    # Section 10: Additional Files Content (if with_source and we have additional files)
+    # Section 13: Additional Files Content (if with_source and we have additional files)
     # Uses README-first hybrid ordering with round-robin selection from
-    # README links, similarity-ranked, and centrality-ranked files.
-    # Dynamic truncation based on median token count of already-selected files.
+    # README links, the overview order, and centrality-ranked documents.
+    # A file that does not fit is cut to its harmonic share by position.
     if with_source and max_tokens is not None:
         # Recalculate remaining budget
         current_sketch = "\n\n".join(sections)
@@ -7738,6 +7959,7 @@ def _generate_sketch_impl(
                     section_title="Additional Files Content",
                     preselected_files=additional_files_selected,
                     copies=additional_copies,
+                    held_back=held_back,
                 )
             )
 

@@ -9,9 +9,11 @@ test to prevent state leakage between pytest sessions.
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import Iterator
 
 import pytest
 
@@ -97,6 +99,57 @@ def _repair_wrapper(repo_root: Path) -> bool:
 
 
 @pytest.fixture(autouse=True)
+def _hg_environment_restored_after_test() -> Iterator[None]:
+    """Hand the next test the environment this one was given.
+
+    ``hypergumbo_core.cli`` writes ``--backend`` into ``os.environ`` (one
+    variable per opt-in backend) for the rest of the process, and
+    ``monkeypatch.delenv(name, raising=False)`` records nothing to undo for a
+    variable that was absent. A test calling ``main`` in-process therefore
+    switches a backend on or off for every later test of its xdist worker.
+
+    The repository-root ``conftest.py`` holds the same fixture, and a run of
+    this package alone never loads that file: this package's
+    ``pyproject.toml`` has a ``[tool.pytest.ini_options]`` table, so pytest
+    looks for conftest files no higher than ``packages/hypergumbo-core``. The
+    per-package CI job, ``scripts/check-package-coverage`` and the
+    each-package-alone step of ``scripts/prepr`` are such runs. In a run from
+    the repository root this one takes the root one's place for this
+    package's tests (same name, nearer conftest).
+
+    Defined before the fixtures below so that it is set up first and torn
+    down last: it takes its copy before ``isolate_hypergumbo_cache`` pins the
+    cache variables, and ``monkeypatch`` has undone those by the time it
+    compares. ``test_environment_restored_in_a_package_run.py`` proves it is
+    needed and works.
+    """
+    before = dict(os.environ)
+    yield
+    if os.environ != before:
+        os.environ.clear()
+        os.environ.update(before)
+
+
+@pytest.fixture(autouse=True)
+def _hg_scip_typescript_backend_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the scip-typescript backend out of every test that does not ask for it.
+
+    The backend is on by default whenever its binary is installed, so a test
+    that surveys a TypeScript or JavaScript fixture would measure the merged
+    map of both arms on a machine that has the binary and the syntax arm
+    alone on one (CI) that does not: whether it passed would depend on what
+    is installed where it ran. Turned off here by its environment variable,
+    the backend's documented off-switch. A test about the backend sets the
+    variable itself (``monkeypatch.setenv(..., "1")``, or ``delenv`` to
+    test the default) or injects its gate; the recorded indexes stand in for
+    the binary. Set up after ``_hg_environment_restored_after_test`` (defined
+    above it), so that fixture's copy is taken before this one writes, and
+    ``monkeypatch`` has undone the write when it compares.
+    """
+    monkeypatch.setenv("HYPERGUMBO_SCIP_TYPESCRIPT", "0")
+
+
+@pytest.fixture(autouse=True)
 def isolate_hypergumbo_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Isolate ``~/.cache/hypergumbo/`` per test to prevent state leakage.
 
@@ -131,6 +184,40 @@ def isolate_hypergumbo_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setenv("HF_HUB_OFFLINE", "1")
 
 
+@pytest.fixture(autouse=True)
+def _hg_no_declared_test_inputs_after_test() -> Iterator[None]:
+    """Leave no declared test-input directories behind (ADR-0004 point 10).
+
+    ``declared_test_inputs`` holds ONE process-wide declaration that every
+    test predicate consults. A test that installs one -- by
+    ``install_declaration``, or by a code path that installs and does not
+    restore -- would otherwise reclassify files in every later test this
+    xdist worker runs, and the failure would surface as a random
+    misclassification in an unrelated test.
+    ``test_declared_test_inputs_isolation.py`` proves this fixture is needed
+    and works.
+    """
+    yield
+    from hypergumbo_core.declared_test_inputs import install_declaration
+
+    install_declaration(None)
+
+
+@pytest.fixture(autouse=True)
+def _hg_no_analysis_root_after_test() -> Iterator[None]:
+    """Leave no declared analysis root behind (``tool_path.set_analysis_root``).
+
+    ``cli._main`` declares the repository a command analyses and restores the
+    previous value on every exit path; a test that declares one itself and
+    fails before restoring would make every later test of its xdist worker
+    keep that directory's ``PATH`` entries out of every launch.
+    """
+    yield
+    from hypergumbo_core.tool_path import restore_analysis_root
+
+    restore_analysis_root(None)
+
+
 def pytest_configure(config):
     """Ensure pytest wrapper is intact; repair and re-exec if needed."""
     if os.environ.get("SMART_TEST_ACTIVE"):
@@ -161,6 +248,38 @@ def pytest_configure(config):
         )
 
 
+@pytest.fixture
+def record_reads():
+    """``record_reads(conn, test_ids, spawns={})``: give each test a read
+    record in the index ``conn``, as the recorder plugin's fold would after a
+    run in which the test passed, started the programs ``spawns`` names for
+    it (``{test_id: ["python"]}``) and read nothing.
+
+    No narrowing drops a test that has no read record, because the record is
+    what says whether the test started a child process coverage did not
+    measure. A test of narrowing that builds its index from coverage alone
+    therefore needs this before anything can be dropped. Ids are relative to
+    the repository, as the recorder writes them.
+    """
+    from hypergumbo_core import prose_only
+
+    def record(conn, test_ids, spawns=None):
+        prose_only.ensure_schema(conn)
+        for test_id in test_ids:
+            test_file = test_id.split("::")[0]
+            started = ",".join(f"subprocess.Popen:{program}"
+                               for program in (spawns or {}).get(test_id, ()))
+            conn.execute(
+                "INSERT OR REPLACE INTO read_test (test_id, test_file, opaque, observed) "
+                "VALUES (?, ?, ?, 1)", (test_id, test_file, started))
+            conn.execute(
+                "INSERT OR IGNORE INTO read_expected (test_file, test_id) VALUES (?, ?)",
+                (test_file, test_id))
+        conn.commit()
+
+    return record
+
+
 @pytest.fixture(scope="session")
 def build_once(tmp_path_factory):
     """``build_once(name, build)``: ``build()``'s JSON result, computed by one
@@ -187,3 +306,66 @@ def build_once(tmp_path_factory):
         return helper.build_once_in(shared, name, build)
 
     return _build_once
+
+
+class GitRepoBuilder:
+    """A throwaway git repository with known history, for ``hypergumbo jank`` tests.
+
+    Commit times are set explicitly (``GIT_COMMITTER_DATE``), so period
+    tests do not depend on when they run.
+    """
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        root.mkdir(parents=True, exist_ok=True)
+        self.clock = 1_767_225_600  # 2026-01-01T00:00:00Z
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.email", "jank@example.invalid")
+        self.git("config", "user.name", "jank")
+        self.git("config", "commit.gpgsign", "false")
+        self.git("config", "tag.gpgsign", "false")
+
+    def git(self, *args: str, time: int | None = None) -> str:
+        env = dict(os.environ)
+        if time is not None:
+            stamp = f"@{time} +0000"
+            env.update(GIT_COMMITTER_DATE=stamp, GIT_AUTHOR_DATE=stamp)
+        git = shutil.which("git") or "git"
+        return subprocess.run(  # nosec B603
+            [git, "-C", str(self.root), *args], check=True, capture_output=True,
+            text=True, env=env,
+        ).stdout
+
+    def write(self, path: str, text: str) -> None:
+        target = self.root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text)
+
+    def write_bytes(self, path: str, data: bytes) -> None:
+        target = self.root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+
+    def lines(self, path: str, count: int, tag: str = "x") -> None:
+        """Write ``count`` distinct lines to ``path``."""
+        self.write(path, "".join(f"{tag}{i}\n" for i in range(count)))
+
+    def move(self, src: str, dst: str) -> None:
+        (self.root / dst).parent.mkdir(parents=True, exist_ok=True)
+        self.git("mv", src, dst)
+
+    def remove(self, path: str) -> None:
+        self.git("rm", "-q", path)
+
+    def commit(self, message: str = "change", *, at: int | None = None) -> str:
+        """Commit everything; ``at`` is the commit time (default: one day after the last)."""
+        self.clock = at if at is not None else self.clock + 86_400
+        self.git("add", "-A")
+        self.git("commit", "-q", "--allow-empty", "-m", message, time=self.clock)
+        return self.git("rev-parse", "HEAD").strip()
+
+
+@pytest.fixture
+def git_repo(tmp_path: Path) -> GitRepoBuilder:
+    """A fresh :class:`GitRepoBuilder` in its own directory."""
+    return GitRepoBuilder(tmp_path / "repo")

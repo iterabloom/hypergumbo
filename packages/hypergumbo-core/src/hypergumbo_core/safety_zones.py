@@ -23,6 +23,20 @@ every archive member; non-regular tar members refused) and
 :class:`SafetyZoneViolation` if it escapes its zone root (symlinks
 included). That check is a real runtime guard, not a label.
 
+One launch wrapper is not transparent either. :func:`repo_inspect_git` is
+the one place hypergumbo starts git, and it hardens every run so the analysed
+repository's configuration can start no program (:func:`_git_launch`): it
+refuses a subcommand outside ``_GIT_SUBCOMMANDS``, passes the ``-c`` options
+of ``_GIT_CONFIG_OVERRIDES`` (fsmonitor, hooks, pager, credential helper,
+signature display and every transport off; a bare repository git only finds
+refused), drops the ``GIT_*`` variables that point git elsewhere, inject
+configuration, name a program to start or loosen the transport rules, sets
+``GIT_NO_LAZY_FETCH`` and its kin (``_GIT_ENV_SET``), resolves git outside
+the repository (``tool_path.resolve_outside``), and runs it from
+``neutral_directory()`` with stdin at ``DEVNULL`` unless the caller hands git
+``input``. Its docstring sweeps what each closes; the ``repo_inspection``
+section comment says why.
+
 Three wrappers PUBLISH rather than write in place: :func:`user_out_open_json_dump`,
 :func:`user_out_open_json_dump_gzip` and :func:`install_artifact_copy` write a
 hidden sibling and rename it over the target only once it is complete
@@ -54,8 +68,10 @@ How to use — the full wrapper inventory, by zone:
 
 - **repo_inspection** — not writes at all. This family wraps SUBPROCESS
   launches against the analysed repository so the taint pass can bin them
-  the same way, narrowing as it goes: :func:`repo_inspect_git` (git plumbing
-  for cache-key fingerprinting and repo identity), :func:`repo_inspect_scan`
+  the same way, narrowing as it goes: :func:`repo_inspect_git` (read-only git
+  plumbing: cache-key fingerprinting, repo identity, discovery's submodule,
+  committed-directory and ignored-and-untracked checks, in-repo catalogue
+  checks and ``jank`` history), :func:`repo_inspect_scan`
   (a read-only content scanner — today the ``gitleaks`` secret scan), and
   :func:`repo_inspect_probe`, the narrowest member, which reads nothing at
   all — not the repository, not the environment — and only asks an external
@@ -68,14 +84,18 @@ How to use — the full wrapper inventory, by zone:
   ``--home``).
 - **developer_checkout** — :func:`developer_checkout_write`, the example tree
   the repo-tier offer places in ``~/hypergumbo`` on a "y" (ADR-0047 ruling 9).
-- **analyser_backend** — the opt-in SCIP indexers, which READ the analysed
+- **analyser_backend** — the SCIP indexers (opt-in, except scip-typescript, which
+  is on by default whenever its binary is installed:
+  ``backend_selection.SCIP_TYPESCRIPT_DEFAULT``), which READ the analysed
   repository and act on it, so they sit outside ``repo_inspection`` (whose
   split trigger is exactly that): :func:`backend_index_scip_python` (static
   inference: runs none of the project's code, though it launches pip and
-  python from ``PATH``) and
+  python from ``PATH``), :func:`backend_index_scip_typescript` (static
+  inference: launches nothing),
   :func:`backend_index_rust_analyzer`, which EXECUTES the project's
-  ``build.rs`` and proc macros. One wrapper each, so a claim can permit one
-  and prohibit the other (INV-tusos).
+  ``build.rs`` and proc macros, and :func:`backend_index_scip_java`, which
+  EXECUTES the project's Maven or Gradle build. One wrapper each, so a claim
+  can permit one and prohibit another (INV-tusos).
 
 What this pattern does NOT do:
 - It does NOT prevent misuse for the NON-enforced wrappers — a
@@ -108,7 +128,9 @@ import subprocess  # nosec B404
 from contextlib import contextmanager
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
+
+from .tool_path import neutral_directory, outside_path, resolve_outside
 
 
 class SafetyZoneViolation(RuntimeError):
@@ -355,7 +377,7 @@ def user_out_write(path: Path, content: str) -> None:
     """Write content to a user-supplied ``--out`` / ``--output`` path.
 
     SAFETY ZONE: ``user_out``. Used by ``slice --files --output``,
-    ``backend-agreement --out`` and the handler-slice index that ``run``
+    ``backend-agreement --out``, ``jank --out`` and the handler-slice index that ``run``
     writes beside its ``--out``. The user typed the path; they own it.
     (``run_survey`` also reaches this wrapper when no ``--out`` was given and
     the path is the results cache: a mislabel, INV-supod.)
@@ -433,7 +455,9 @@ def user_out_open_json_dump(path: Path, obj: Any) -> None:
             json.dump(obj, f, indent=2, sort_keys=True)
 
 
-def user_out_open_json_dump_gzip(path: Path, obj: Any) -> None:
+def user_out_open_json_dump_gzip(
+    path: Path, obj: Any, *, reproducible: bool = False,
+) -> None:
     """``gzip.open + json.dump`` in one call. Same semantics as
     :func:`user_out_open_json_dump` but writes a gzipped JSON payload.
 
@@ -443,12 +467,24 @@ def user_out_open_json_dump_gzip(path: Path, obj: Any) -> None:
     (``indent=2, sort_keys=True``) so ``gunzip <out>.json.gz`` produces
     byte-identical content to the uncompressed path's output. Published whole,
     as :func:`user_out_open_json_dump` is.
+
+    The gzip header records a modification time and the name of the file
+    written, here a scratch sibling; ``reproducible`` (``survey
+    --reproducible``) writes a zero time and no name, so two runs give the
+    same compressed bytes and not only the same JSON.
     """
     _safety_zone_barrier()
     import gzip
+    import io
     with _publish_when_complete(path, keep_mode=True) as scratch:
-        with gzip.open(scratch, "xt") as f:
-            json.dump(obj, f, indent=2, sort_keys=True)
+        if reproducible:
+            with open(scratch, "xb") as raw, gzip.GzipFile(
+                filename="", mode="wb", fileobj=raw, mtime=0,
+            ) as packed, io.TextIOWrapper(packed, encoding="utf-8") as f:
+                json.dump(obj, f, indent=2, sort_keys=True)
+        else:
+            with gzip.open(scratch, "xt") as f:
+                json.dump(obj, f, indent=2, sort_keys=True)
 
 
 def user_out_mkdir(path: Path, *, parents: bool = False, exist_ok: bool = False) -> None:
@@ -625,7 +661,10 @@ def tmp_artifact_dir(*, prefix: str | None = None) -> Iterator[str]:
     extraction), ``gitleaks._scan`` (the scan's working directory),
     ``build_grammars.build_all_grammars`` (the default grammar build directory,
     which must be private: pip runs the ``setup.py`` written into it), the
-    rust-analyzer run in ``graceful_degrade`` and scip-python's index scratch.
+    rust-analyzer run in ``graceful_degrade``, scip-python's index scratch and
+    scip-typescript's (its index, and the scratch project that names the
+    files no ``tsconfig.json`` of the repository includes; its availability
+    probe runs from the filesystem root, not from here).
 
     WHY A WRAPPER. Every fs-write primitive on a claimed entry point must
     route through a wrapper, and ``tempfile.TemporaryDirectory`` creates a
@@ -743,8 +782,16 @@ def install_artifact_unlink(path: Path) -> None:
 # WHAT UNITES THESE THREE, since it is not what they read. It is what they
 # CANNOT do: none writes to the host filesystem, none takes a network action on
 # the user's behalf, and none executes code originating in the analysed
-# repository. That last one is the load-bearing property -- see
-# :func:`repo_inspect_probe`.
+# repository. That last one is the load-bearing property, and it is not a
+# property of the program alone: git starts programs its configuration names
+# (fsmonitor, hooks, filters, diff drivers, gpg, the transport for a lazy
+# fetch), and a version manager starts the program a version file names. So
+# :func:`repo_inspect_git` owns git's hardening (the subcommands it runs, the
+# ``-c`` overrides, the environment it scrubs), and the callers of
+# :func:`repo_inspect_probe` and :func:`repo_inspect_scan` resolve the
+# program outside the repository and run it from a directory outside it
+# (``tool_probe`` from the filesystem root, ``gitleaks`` from an empty
+# scratch directory). What each of them does not close is in its docstring.
 #
 # THREE WRAPPERS, NOT ONE, despite near-identical bodies. This mirrors the
 # existing cache_write / user_out_write / tmp_artifact_write split: the taint
@@ -758,19 +805,261 @@ def install_artifact_unlink(path: Path) -> None:
 # reporting on it -- split the zone before adding it.
 
 
-def repo_inspect_git(argv: list[str], **kwargs: Any) -> "subprocess.CompletedProcess[Any]":
-    """Run a local ``git`` command against the analysed repository.
+#: ``-c key=value`` given to every git process, before the subcommand.
+#: Command-line configuration is read last, so it beats the repository's own
+#: ``.git/config`` and every file that config pulls in with ``include.path`` /
+#: ``includeIf`` (both attacker text in an analysed tree that ships ``.git``).
+_GIT_CONFIG_OVERRIDES = (
+    "core.fsmonitor=false",
+    "core.hooksPath=/dev/null",
+    "core.pager=cat",
+    "credential.helper=",
+    "log.showSignature=false",
+    "protocol.allow=never",
+    "safe.bareRepository=explicit",
+)
 
-    SAFETY ZONE: ``repo_inspection``. Used for cache-key fingerprinting
-    (``rev-parse HEAD``, ``rev-list --max-parents=0 HEAD``), repo identity
-    (``config --get remote.origin.url``), discovery's submodule and HEAD-tree
-    checks (``ls-tree HEAD``), its ignored-and-untracked rule (``check-ignore
-    --no-index --stdin``, file names on stdin) and an in-repo catalogue's committed / modified
-    state (``ls-files --error-unmatch``, ``status --porcelain``). Read-only and
-    local: no fetch, no push, no network. Callers resolve the binary via ``shutil.which`` rather
-    than letting the shell search ``PATH`` (Bandit S607).
+#: ``GIT_*`` variables never passed on to git (:func:`repo_inspect_git` says
+#: why, group by group). ``GIT_CONFIG_KEY_<n>`` / ``GIT_CONFIG_VALUE_<n>``
+#: go with ``GIT_CONFIG_COUNT`` (:data:`_GIT_ENV_DROPPED_PREFIXES`).
+_GIT_ENV_DROPPED = frozenset({
+    # Point git at another repository, work tree, index, object store or attribute source.
+    "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+    "GIT_COMMON_DIR", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE",
+    "GIT_SHALLOW_FILE", "GIT_ATTR_SOURCE", "GIT_QUARANTINE_PATH",
+    # Inject configuration at command-line precedence.
+    "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT",
+    # Name a program for git to start.
+    "GIT_EXTERNAL_DIFF", "GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT",
+    "GIT_ASKPASS", "GIT_PROXY_COMMAND", "GIT_EDITOR", "GIT_SEQUENCE_EDITOR",
+    "GIT_PAGER", "GIT_EXEC_PATH", "GIT_TEMPLATE_DIR",
+    # Loosen the transport rule set below.
+    "GIT_PROTOCOL_FROM_USER", "GIT_PROTOCOL",
+})
+_GIT_ENV_DROPPED_PREFIXES = ("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_")
+
+#: Set on every git process, over any value the environment had.
+_GIT_ENV_SET = (
+    ("GIT_NO_LAZY_FETCH", "1"),
+    ("GIT_ALLOW_PROTOCOL", ""),
+    ("GIT_TERMINAL_PROMPT", "0"),
+    ("GIT_OPTIONAL_LOCKS", "0"),
+)
+
+#: Each git subcommand hypergumbo runs, and the options it is always given
+#: right after its name. A subcommand not listed is refused: one is added only
+#: after the sweep in :func:`repo_inspect_git`'s docstring is done for it.
+_GIT_SUBCOMMANDS: "Mapping[str, tuple[str, ...]]" = {
+    "check-ignore": (),
+    "config": (),
+    "for-each-ref": (),
+    "log": ("--no-ext-diff", "--no-textconv", "--no-show-signature"),
+    "ls-files": (),
+    "ls-tree": (),
+    "rev-list": (),
+    "rev-parse": (),
+    "show": ("--no-ext-diff", "--no-textconv", "--no-show-signature"),
+}
+
+
+def _git_launch(
+    argv: "list[str]", cwd: Any, env: "Mapping[str, str] | None", *, named: bool = False,
+) -> "tuple[list[str], dict[str, str]]":
+    """The argv and environment :func:`repo_inspect_git` starts git with.
+
+    ``argv`` is ``["git", ("-C", dir)*, subcommand, args...]``. Its first word
+    names the program and no more: git is resolved here by
+    :func:`hypergumbo_core.tool_path.resolve_outside`, over the ``PATH``
+    entries that are absolute and outside the directory git is asked about
+    (``cwd``, then each ``-C``), and refused when it resolves inside it. That
+    directory reaches git as ONE absolute ``-C``, so git means the same by
+    every relative path in the arguments while the process itself starts
+    elsewhere (:func:`repo_inspect_git`). ``env`` (the caller's, else the
+    process's) is scrubbed the same way either way.
+
+    ``named`` says the caller's directory is the one the user named on the
+    command line. When it is, and it is itself a bare repository (``HEAD``,
+    ``objects/`` and ``refs/`` and no ``.git``), ``--git-dir=.`` follows the
+    ``-C``, which ``safe.bareRepository=explicit`` counts as explicit. A bare
+    repository git only finds (one committed inside the analysed tree, a
+    directory no user named) stays refused. An explicit ``--git-dir`` also
+    skips git's ownership check (``safe.directory``): a bare repository the
+    user names is read even when another user owns it. That starts nothing:
+    the ownership check guards against a repository's configuration running
+    a program, and every such key the subcommands reach is overridden or
+    closed here (the second review's sweep of a bare all-keys trap, named
+    to ``jank``, wrote no marker).
+    """
+    if not argv or os.path.basename(str(argv[0])) != "git":
+        raise ValueError(f"repo_inspect_git runs git, not {argv[:1]!r}")
+    # The process's own working directory is read only when nothing names
+    # an absolute directory: it may have been deleted under a run that names
+    # the repository absolutely, and need not exist for that run.
+    where = None if cwd is None else Path(cwd)
+    i = 1
+    while i + 1 < len(argv) and argv[i] == "-C":
+        where = Path(argv[i + 1]) if where is None else where / argv[i + 1]
+        i += 2
+    if where is None or not where.is_absolute():
+        where = Path(os.getcwd()) / (where or "")
+    sub = argv[i] if i < len(argv) else ""
+    if sub not in _GIT_SUBCOMMANDS:
+        raise ValueError(
+            f"repo_inspect_git does not run 'git {sub}': a subcommand is added only "
+            "after the configuration that can make it start a program is swept")
+    base = os.environ if env is None else env
+    git, refused = resolve_outside("git", where, base)
+    if git is None:
+        raise FileNotFoundError(refused or "'git' is not on PATH")
+    child = {
+        k: v for k, v in base.items()
+        if k not in _GIT_ENV_DROPPED and not k.startswith(_GIT_ENV_DROPPED_PREFIXES)
+    }
+    child.update(_GIT_ENV_SET)
+    child["PATH"] = outside_path(where, base)
+    options = [word for pair in _GIT_CONFIG_OVERRIDES for word in ("-c", pair)]
+    explicit = ["--git-dir=."] if named and _is_bare_repository(where) else []
+    return ([git, *options, "--no-pager", "-C", str(where), *explicit, sub,
+             *_GIT_SUBCOMMANDS[sub], *argv[i + 1:]], child)
+
+
+def _is_bare_repository(path: Path) -> bool:
+    """``path`` has a bare repository's layout and is no work tree's top."""
+    return (not (path / ".git").exists() and (path / "HEAD").is_file()
+            and (path / "objects").is_dir() and (path / "refs").is_dir())
+
+
+def repo_inspect_git(argv: list[str], **kwargs: Any) -> "subprocess.CompletedProcess[Any]":
+    """Run a local, read-only ``git`` command against the analysed repository.
+
+    SAFETY ZONE: ``repo_inspection``. THE ONE PLACE hypergumbo starts git for
+    an analysed repository, and the place that makes it safe to: an analysed
+    tree may ship its own ``.git``, and its config is attacker text. So the
+    hardening lives here, not in the callers, and a caller cannot forget it.
+    A caller passes ``["git", ("-C", dir)*, subcommand, args...]`` and its
+    usual ``subprocess.run`` keywords; a caller's ``env=`` is scrubbed too.
+    ``named_by_user=True`` says that directory is the one the user named
+    (``jank``'s): a bare repository there is then named to git explicitly
+    (:func:`_git_launch`).
+
+    THE SUBCOMMANDS, and who runs them (``_GIT_SUBCOMMANDS``; any other is
+    refused with ``ValueError``):
+
+    * ``rev-parse HEAD`` (``repo_fingerprint``), ``rev-list --max-parents=0
+      HEAD`` and ``config --get remote.origin.url`` (``sketch_embeddings``,
+      repository identity), on every default run;
+    * ``ls-tree HEAD`` and ``check-ignore --no-index -z --stdin`` (discovery's
+      submodule, committed-directory and ignored-and-untracked checks), on
+      every default run;
+    * ``ls-files -s --error-unmatch`` and ``ls-tree HEAD`` (an in-repo
+      catalogue's committed / modified state, ``in_repo_catalogues``), with
+      in-repo catalogues opted in;
+    * ``log --first-parent --raw --numstat``, ``for-each-ref --merged HEAD``
+      and ``show HEAD:.git-blame-ignore-revs`` (``jank``).
+
+    ``status`` is NOT one of them and cannot be: it compares the work tree
+    with the index, which runs the clean filter ``.gitattributes`` names
+    (``filter.<name>.clean``), and the attacker picks the name, so no option
+    overrides it.
+
+    WHAT CAN MAKE THESE START A PROGRAM, AND HOW EACH IS CLOSED (each pinned
+    by a trap repository in ``test_repo_inspect_git_traps.py``, whose
+    control arm shows the trap fires on plain git):
+
+    * lazy fetch from a promisor remote (``extensions.partialClone``,
+      ``remote.<name>.uploadpack``; every command that reads an object HEAD
+      lacks: ``rev-list``, ``ls-tree``, ``log``, ``for-each-ref``, ``show``):
+      ``GIT_NO_LAZY_FETCH=1`` stops the fetch; ``GIT_ALLOW_PROTOCOL`` set
+      empty refuses every transport, over ``protocol.<name>.allow`` (which
+      the repository can set, and which beats ``protocol.allow``);
+      ``-c protocol.allow=never`` as well. That also closes every key read
+      only by a transport: ``core.sshCommand``, ``core.gitProxy``,
+      ``core.askPass``, ``credential.helper`` (also emptied),
+      ``core.alternateRefsCommand``, ``remote.<name>.vcs`` helpers;
+    * ``core.fsmonitor`` (``ls-files`` reads the index and runs it, also when
+      an ``include.path`` file sets it): ``-c core.fsmonitor=false``;
+    * hooks (``post-index-change`` on an index write, ``reference-transaction``):
+      ``-c core.hooksPath=/dev/null``, and ``GIT_OPTIONAL_LOCKS=0`` so no
+      read writes the index;
+    * ``log.showSignature`` with ``gpg.program`` (``log`` on a signed commit):
+      ``-c log.showSignature=false`` and ``--no-show-signature``;
+    * ``diff.<name>.textconv`` and ``diff.external`` (a patch from ``log`` or
+      ``show``; ``--raw --numstat`` reaches neither on git 2.43, and a blob
+      ``show`` does not convert): ``--no-textconv --no-ext-diff`` on ``log``
+      and ``show``, since the driver name is free;
+    * pagers (``core.pager``, ``pager.<cmd>``; only on a terminal, and every
+      caller captures output): ``--no-pager`` and ``-c core.pager=cat``;
+    * a bare repository inside the analysed tree, found by discovery from a
+      subdirectory, with config of its own: ``-c safe.bareRepository=explicit``;
+    * the git binary itself: resolved here over the absolute ``PATH``
+      entries outside the directory git is asked about (a relative entry
+      such as ``.`` or ``bin`` would find the repository's ``./git``), and
+      the child's ``PATH`` is the same;
+    * a version-manager shim for git (asdf and its kind pick the real
+      program from a ``.tool-versions`` they look for from their working
+      directory upward, and the repository can ship one naming
+      ``path:/proc/self/cwd/evil``): git is started in the filesystem root
+      (``tool_path.neutral_directory``) and pointed at the repository with
+      ``-C``, so a shim reads only ``/`` and the user's own global file.
+      COST, accepted: a git chosen per project by a version manager (a
+      version pinned only in the project's ``.tool-versions``, none set
+      globally) is not used, since that pin is the repository's text
+      choosing the program; the shim then refuses every call. That is said,
+      not read as "no repository": discovery prints that ignore rules were
+      not applied and git's reason (``discovery.vcs_unanswered``), and
+      ``jank`` prints git's error. Set a global version or put a real git on
+      ``PATH``;
+    * git's stdin (``include.path = /dev/stdin`` in the shipped config made
+      every git read hypergumbo's stdin to end of file): ``DEVNULL`` unless
+      the caller hands git ``input``.
+
+    THE ENVIRONMENT. Dropped: the variables that point git at another
+    repository, work tree, index or object store (``GIT_DIR``,
+    ``GIT_WORK_TREE``, ``GIT_INDEX_FILE``, ``GIT_OBJECT_DIRECTORY``,
+    ``GIT_COMMON_DIR``, ``GIT_ALTERNATE_OBJECT_DIRECTORIES``,
+    ``GIT_NAMESPACE``, ``GIT_SHALLOW_FILE``, ``GIT_ATTR_SOURCE``,
+    ``GIT_QUARANTINE_PATH``: an ambient hook environment must not aim the
+    query at another repository); the ones that inject configuration with
+    command-line precedence (``GIT_CONFIG``, ``GIT_CONFIG_PARAMETERS``,
+    ``GIT_CONFIG_COUNT`` / ``_KEY_<n>`` / ``_VALUE_<n>``); the ones that name a
+    program (``GIT_EXTERNAL_DIFF``, ``GIT_SSH``, ``GIT_SSH_COMMAND``,
+    ``GIT_SSH_VARIANT``, ``GIT_ASKPASS``, ``GIT_PROXY_COMMAND``,
+    ``GIT_EDITOR``, ``GIT_SEQUENCE_EDITOR``, ``GIT_PAGER``, ``GIT_EXEC_PATH``,
+    ``GIT_TEMPLATE_DIR``: none of these commands should start one, so a value
+    is unused or a hole); and ``GIT_PROTOCOL`` / ``GIT_PROTOCOL_FROM_USER``.
+    Set: ``GIT_NO_LAZY_FETCH=1``, ``GIT_ALLOW_PROTOCOL=`` (empty),
+    ``GIT_TERMINAL_PROMPT=0``, ``GIT_OPTIONAL_LOCKS=0``. Kept, as the user's
+    own: ``GIT_CONFIG_GLOBAL`` / ``GIT_CONFIG_SYSTEM`` / ``GIT_CONFIG_NOSYSTEM``
+    (their config files; the overrides above beat them too),
+    ``GIT_CEILING_DIRECTORIES``, ``GIT_DISCOVERY_ACROSS_FILESYSTEM``, the
+    ``GIT_TRACE*`` family, the pathspec switches, and everything not named
+    ``GIT_*``.
+
+    NOT CLOSED HERE. ``safe.directory`` is the user's (git refuses a tree
+    another user owns, and these commands then fail). ``core.worktree`` in
+    the shipped config can point the work tree elsewhere: it changes an
+    answer, it starts nothing. A ``PATH`` entry that is absolute and inside
+    the repository the run analyses is left out whatever directory git is
+    asked about (``tool_path.set_analysis_root``: discovery asks about
+    ``web`` when it checks ``web/dist``); that root is the repository holding
+    the directory the command names (``tool_path.enclosing_repository``), so
+    an entry elsewhere in the same work tree is left out too, except in the
+    limits ``tool_path``'s docstring states (a superproject above a named
+    submodule or a subdirectory holding any entry named ``.git``, a bare
+    repository, a repository at or above the home directory). Every
+    other key in the shipped config reaches none of the listed commands on
+    the sweep's reading of git's documentation; a new git that wires a new
+    program-starting key into one of them would need a new row.
     """
     _safety_zone_barrier()
+    named = bool(kwargs.pop("named_by_user", False))
+    argv, kwargs["env"] = _git_launch(argv, kwargs.get("cwd"), kwargs.get("env"), named=named)
+    kwargs["cwd"] = neutral_directory()
+    # ``input=None`` is no input (``discovery._repo_git`` always passes the
+    # keyword): git's stdin is then closed, never hypergumbo's.
+    if kwargs.get("input") is None and "stdin" not in kwargs:
+        kwargs.pop("input", None)
+        kwargs["stdin"] = subprocess.DEVNULL
     return subprocess.run(argv, **kwargs)  # noqa: S603  # nosec B603
 
 
@@ -781,7 +1070,11 @@ def repo_inspect_scan(argv: list[str], **kwargs: Any) -> "subprocess.CompletedPr
     scan, which reads source content on stdin and reports findings on stdout.
     It is the widest-reading member of the zone -- it sees every byte handed to
     it -- and the one whose disclosure matters most to a user deciding whether
-    to run hypergumbo on a private repository.
+    to run hypergumbo on a private repository. The caller picks the program:
+    ``gitleaks.get_gitleaks_path`` resolves it outside the analysed
+    repository (``tool_path.resolve_outside``) and the scan runs in an empty
+    scratch directory, so the repository supplies neither the scanner nor
+    its configuration.
     """
     _safety_zone_barrier()
     return subprocess.run(argv, **kwargs)  # noqa: S603  # nosec B603
@@ -792,6 +1085,32 @@ def repo_inspect_probe(argv: list[str], **kwargs: Any) -> "subprocess.CompletedP
 
     SAFETY ZONE: ``repo_inspection``. Reads nothing -- not the repository, not
     the environment. The narrowest member of the zone.
+
+    WHAT RUNS IS THE CALLER'S RESOLUTION. This wrapper launches ``argv[0]``
+    with whatever working directory and environment it is handed; from a
+    directory inside the analysed repository a relative ``PATH`` entry or a
+    version-manager shim (the rustup proxy reading ``rust-toolchain.toml``)
+    can make that a program of the repository's. Every probe a run makes
+    therefore comes through :mod:`hypergumbo_core.tool_probe`: the binary is
+    resolved over the ``PATH`` entries that are absolute and outside the
+    repository root (an answer inside it is refused), and ``--version`` runs
+    from the filesystem root with that ``PATH``. rust-analyzer,
+    scip-python and scip-java go through ``tool_probe.unavailable_reason``;
+    scip-typescript, which also checks ``node``, calls its
+    ``version_answer``. Every caller that analyses a repository passes its
+    root; the ones that name none (``install-* --check``, ``add-extras``'
+    status table) have no repository to keep out; the run's declared root
+    (``tool_path.set_analysis_root``) is kept out as well: the repository
+    holding the directory the command names
+    (``tool_path.enclosing_repository``), declared by ``cli._main`` before
+    anything of the run can start a program, so analysing a subdirectory
+    keeps out a ``PATH`` entry elsewhere in the same repository for every
+    probe, the ``--backend`` binary check included (it is handed the
+    declared root). NOT CLOSED: the limits ``tool_path``'s docstring states
+    (a superproject above a named submodule or a subdirectory holding any
+    entry named ``.git``, the rest of a bare repository, a repository at or
+    above the home directory) are outside; a shim still reads a version
+    file at ``/`` and the user's own global one.
 
     THE DISTINCTION THIS PRESERVES IS THE MOST IMPORTANT ONE IN THE ZONE.
     rust-analyzer executes the analysed project's ``build.rs`` and proc macros
@@ -808,20 +1127,31 @@ def repo_inspect_probe(argv: list[str], **kwargs: Any) -> "subprocess.CompletedP
 def backend_index_scip_python(argv: list[str], **kwargs: Any) -> "subprocess.CompletedProcess[Any]":
     """Run ``scip-python index`` over the analysed repository.
 
-    SAFETY ZONE: ``analyser_backend``. Reached only when the scip-python backend
-    is enabled -- ``--backend scip-python``, ``HYPERGUMBO_SCIP_PYTHON``, or
-    ``[backends] scip_python`` in the user's config.toml OR the analysed repo's
-    own ``.hypergumbo.toml``, so a repository can turn this launch on for
-    itself. Static inference: it reads every Python file and runs none of the
-    project's code, which is why a preference opt-in is ADR-0045-consistent.
+    SAFETY ZONE: ``analyser_backend``. Reached only when the user enables the
+    scip-python backend -- ``--backend scip-python``, ``HYPERGUMBO_SCIP_PYTHON``,
+    or ``[backends] scip_python`` in the user's config.toml. The analysed
+    repository's own ``.hypergumbo.toml`` may not carry the key (ADR-0045
+    ruling 3; the registration declares ``starts_programs_in_project``), so
+    a repository cannot turn this launch on for itself. Static inference: it
+    reads every Python file and runs none of the project's code, which is why
+    a preference opt-in is ADR-0045-consistent.
     It does launch programs of its own. Run without ``--environment``, which
     hypergumbo does not pass, scip-python 0.6.6 changes into the project
     directory and runs ``pip3`` (else ``pip``) ``list --format=json``, then
     ``python3`` (else ``python``) on a package-metadata script it writes under
     the system temp directory and removes, falling back to ``pip show -f``.
-    Each is resolved on ``PATH``, so a relative ``PATH`` entry would resolve
-    inside the analysed repository. It writes its index into a
-    ``tmp_artifact`` scratch directory.
+    scip-python itself is the caller's resolution outside the repository
+    (``tool_path``), and the child's ``PATH`` holds no relative entry and no
+    entry inside the repository, so pip and python are not found there
+    through ``PATH`` -- except the ``bin`` of a virtual environment the user
+    activated (``VIRTUAL_ENV`` set, its ``bin`` on the caller's ``PATH``),
+    which is kept in front even inside the repository: without the project's
+    installed packages the index types about half the calls, and activating
+    that environment is already the user's decision to run its programs
+    (``hypergumbo_lang_scip_python.invoke.index_environment``). NOT CLOSED: they run with the project as working
+    directory, so a version manager's shim for python or pip (asdf, mise
+    and the like) picks its program from the project's own version file.
+    It writes its index into a ``tmp_artifact`` scratch directory.
 
     The launch always carries ``PIP_DISABLE_PIP_VERSION_CHECK=1``, over any
     value the user set. pip without the exemption that spares ``list`` its
@@ -836,6 +1166,69 @@ def backend_index_scip_python(argv: list[str], **kwargs: Any) -> "subprocess.Com
     return subprocess.run(argv, env=env, **kwargs)  # noqa: S603  # nosec B603
 
 
+def backend_index_scip_typescript(argv: list[str], **kwargs: Any) -> "subprocess.CompletedProcess[Any]":
+    """Run ``scip-typescript index`` over the analysed repository.
+
+    SAFETY ZONE: ``analyser_backend``. Reached whenever the scip-typescript
+    binary is installed and the backend is not turned off: it is ON BY
+    DEFAULT (``backend_selection.SCIP_TYPESCRIPT_DEFAULT``), and
+    ``--backend tree-sitter``, ``HYPERGUMBO_SCIP_TYPESCRIPT=0`` or
+    ``[backends] scip_typescript = false`` in the user's config.toml OR the
+    analysed repo's own ``.hypergumbo.toml`` turns it off, so a repository
+    can turn this launch on or off for itself. Static inference: the
+    TypeScript compiler reads the project's ``tsconfig.json`` files and every
+    TypeScript and JavaScript file they or hypergumbo's own scratch project
+    name, and runs none of the project's code, which is why a preference
+    opt-in is ADR-0045-consistent.
+
+    As hypergumbo invokes it, scip-typescript 0.4.0 launches no program and
+    writes one file, its index, into a ``tmp_artifact`` scratch directory.
+    Four of its flags would change that and are never passed:
+    ``--yarn-workspaces`` (and its deprecated alias
+    ``--yarn-berry-workspaces``) and ``--pnpm-workspaces`` run ``yarn`` and
+    ``pnpm`` in the project, and ``--infer-tsconfig`` writes a
+    ``tsconfig.json`` into the project directory. The program launched, and
+    the ``node`` it runs, are the caller's resolution outside the repository
+    (``tool_path``), and the child's ``PATH`` holds no entry inside it.
+    """
+    _safety_zone_barrier()
+    return subprocess.run(argv, **kwargs)  # noqa: S603  # nosec B603
+
+
+def backend_index_scip_java(argv: list[str], **kwargs: Any) -> "subprocess.CompletedProcess[Any]":
+    """Run ``scip-java index`` over the analysed repository.
+
+    SAFETY ZONE: ``analyser_backend``. Like rust-analyzer's, THIS LAUNCH
+    EXECUTES THE ANALYSED REPOSITORY'S CODE: scip-java runs the project's own
+    Maven or Gradle build with a compiler plugin attached, and the build runs
+    the repository's build scripts (``build.gradle(.kts)``,
+    ``settings.gradle(.kts)``), the plugins its ``pom.xml`` binds, and the
+    build tool its wrapper names (``gradlew`` / ``mvnw`` download and run a
+    distribution). The build tool downloads the dependencies and plugins the
+    build declares: that network access is the build's, made by the build
+    tool's own process, not by hypergumbo. It is reached only when the
+    scip-java backend is selected -- ``--backend scip-java``,
+    ``HYPERGUMBO_SCIP_JAVA=1``, or a ``trust-backend scip-java`` grant for the
+    repository (ADR-0045); never by a config file.
+
+    The build writes where a build writes: ``target/`` or ``build/`` in the
+    repository (cleaned first: the default goals begin with ``clean``), and
+    the build tool's caches (``~/.m2``, ``~/.gradle``). scip-java's own
+    output, the index and its semanticdb directory, goes into a
+    ``tmp_artifact`` scratch directory.
+
+    The same wrapper runs ``scip-java aggregate`` over that scratch
+    directory when a failed build left per-file shards but no index; it
+    reads the shards and writes the index, and runs no build.
+
+    The launcher is the caller's resolution outside the repository
+    (``tool_path``), and the build's ``PATH`` holds no entry inside it; a
+    wrapper the build names (``gradlew``, ``mvnw``) is the grant's.
+    """
+    _safety_zone_barrier()
+    return subprocess.run(argv, **kwargs)  # noqa: S603  # nosec B603
+
+
 def backend_index_rust_analyzer(argv: list[str], **kwargs: Any) -> "subprocess.CompletedProcess[Any]":
     """Run ``rust-analyzer scip`` over the analysed workspace.
 
@@ -845,7 +1238,10 @@ def backend_index_rust_analyzer(argv: list[str], **kwargs: Any) -> "subprocess.C
     ``--backend rust-analyzer``, by ``HYPERGUMBO_RUST_ANALYZER=1``, or by a
     ``trust-backend`` grant for the repository (ADR-0045); those are
     ALTERNATIVES, so the flag or the variable alone launches it. A default run
-    only probes ``--version`` through :func:`repo_inspect_probe`.
+    only probes ``--version`` through :func:`repo_inspect_probe`. The program
+    launched is the caller's resolution outside the workspace (``tool_path``),
+    and the child's ``PATH`` holds no entry inside it; what cargo runs from
+    there is the grant's.
     """
     _safety_zone_barrier()
     return subprocess.run(argv, **kwargs)  # noqa: S603  # nosec B603

@@ -15,6 +15,10 @@ from pathlib import Path
 
 import pytest
 
+from helpers_package_src import put_core_src_on_path
+
+put_core_src_on_path()
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = REPO_ROOT / "scripts" / "yaml-catalog-index"
 
@@ -72,8 +76,11 @@ def test_json_mode_carries_the_channel_fields(capsys):
 def test_table_mode_names_the_scoped_and_gated_families(capsys):
     assert _load().main([]) == 0
     out = capsys.readouterr().out
-    assert "User channel: 8 of 11 families" in out
-    assert "internal: io_primitives_overlays, cfg_nodes, url_folding" in out
+    assert "User channel: 8 of 12 families" in out
+    assert (
+        "internal: io_primitives_overlays, cfg_nodes, url_folding, "
+        "agent_instructions" in out
+    )
     assert "limited to the 'library_patterns' section" in out
     assert "ride CAVEAT_USER_SUPPLIED_SANITIZER" in out
 

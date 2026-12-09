@@ -1,0 +1,21 @@
+- op: create  # af62
+  at: '2026-12-08T22:26:56Z'  # af62
+  by: agent  # af62
+  actor: jgstern_agent  # af62
+  clock: 1  # af62
+  nonce: af62  # af62
+  data:  # af62
+    kind: work_item  # af62
+    title: "commit-msg brand scrub: an Addresses line is deleted when the tracker id contains a listed word, seen on WI-fital-...-titan"  # af62
+    status: todo_hard  # af62
+    priority: 3  # af62
+    parent:  # af62
+    tags:  # af62
+    - cshape_followup  # af62
+    - governance  # af62
+    isbefore: []  # af62
+    duplicate_of: []  # af62
+    not_duplicate_of: []  # af62
+    pr_ref:  # af62
+    description: "REPRO: `git commit -s -F msg` where the body's last line is `Addresses WI-fital-lugak-tokod-nadub-ridol-totoj-huloh-titan`: the committed body lacks the line (seen 2026-12-08 on the construction-shape build, branch wt/cs_core).\nMECHANISM: `.githooks/commit-msg` deletes body lines within HOOK_BODY_SCAN_WINDOW=10 of either end that contain a word of `.githooks/brand-patterns.txt`; \"titan\" is listed and matches inside a generated tracker id, case-insensitively, with no word boundary that a hyphenated id respects.\nEXTENT: every tracker id containing a listed word as one of its syllable groups. The other listed words were not swept against the id corpus. The hook is a governance file.\nCLOSE WHEN: a body line `Addresses <tracker id>` survives the hook for an id ending in \"titan\", and a brand word written alone in the same position is still scrubbed."  # af62
+    fields: {}  # af62

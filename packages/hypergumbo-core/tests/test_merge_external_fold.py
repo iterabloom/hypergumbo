@@ -35,6 +35,7 @@ from hypergumbo_core.analyze.registry import (
     register_analyzer,
 )
 from hypergumbo_core.ir import Edge, ExternalRef, Span, Symbol
+from hypergumbo_core.identity_schemes import SCIP_STABLE_ID_PREFIX, STABLE_ID_PREFIX
 
 RUN_PY, RUN_SCIP = "run-python", "run-pyscip"
 RUNS: list[dict[str, Any]] = [
@@ -77,10 +78,10 @@ def _paired_symbols() -> list[Symbol]:
     return [
         Symbol(id=CALLER, name="Counter.increment", kind="method", language="python",
                path="pkg/mod.py", span=Span(14, 17, 0, 0), origin="python",
-               origin_run_id=RUN_PY, stable_id="hgstableid15:incumbent"),
+               origin_run_id=RUN_PY, stable_id=f"{STABLE_ID_PREFIX}incumbent"),
         Symbol(id="python:pkg/mod.py:14-14:increment:method", name="increment", kind="method",
                language="python", path="pkg/mod.py", span=Span(14, 14, 11, 20), origin="scip",
-               origin_run_id=RUN_SCIP, stable_id="hgscipid1:moniker"),
+               origin_run_id=RUN_SCIP, stable_id=f"{SCIP_STABLE_ID_PREFIX}moniker"),
     ]
 
 
@@ -157,6 +158,36 @@ class TestTheFold:
         assert len(edges) == 1
         assert edges[0].dst_ref == TYPED_REF
         assert edges[0].attribution["dst_ref"] == ["python"]
+
+
+class TestTheFoldIsOneCallSite:
+    """The partial and the complete edge are one call seen by two producers: a
+    per-call-site key only one of them states is that call's value."""
+
+    @pytest.mark.parametrize("stating", ["python", "scip"])
+    def test_a_key_one_producer_states_stays_singular(self, stating: str) -> None:
+        stub = _edge(STUB, run=RUN_PY, origin="python")
+        typed = _edge(TYPED, run=RUN_SCIP, origin="scip", ref=TYPED_REF)
+        (stub if stating == "python" else typed).meta["io_mode"] = "w"
+        _, edges = _merge([stub, typed])
+        [survivor] = edges
+        assert survivor.meta.get("io_mode") == "w" and "io_mode_values" not in survivor.meta
+        assert "call_lines" not in survivor.meta, "one site"
+
+    def test_an_account_that_adds_nothing_leaves_the_meta_as_it_was(self) -> None:
+        stub = _edge(STUB, run=RUN_PY, origin="python", callee=None)
+        typed = _edge(TYPED, run=RUN_SCIP, origin="scip", ref=TYPED_REF)
+        assert stub.meta is None
+        _, edges = _merge([stub, typed])
+        [survivor] = edges
+        assert survivor is stub and survivor.meta is None
+
+    def test_two_values_for_one_call_are_both_kept(self) -> None:
+        stub = _edge(STUB, run=RUN_PY, origin="python")
+        typed = _edge(TYPED, run=RUN_SCIP, origin="scip", ref=TYPED_REF)
+        stub.meta["io_mode"], typed.meta["io_mode"] = "r", "w"
+        _, edges = _merge([stub, typed])
+        assert edges[0].meta["io_mode_values"] == ["r", "w"] and "io_mode" not in edges[0].meta
 
 
 class TestWhatDoesNotFold:

@@ -216,12 +216,14 @@ type Hidden private (a: int, b: int) =
     def test_additional_constructor_when_the_argument_count_picks_it(
         self, tmp_path: Path,
     ) -> None:
+        """The construction is ``instantiates`` to the type, and the
+        constructor it runs a ``calls`` edge marked ``constructor``."""
         result = _one_file(tmp_path, SHAPE + "let empty () = Shape()\n")
         edge, target = _edge(result, "empty", "Shape.new")
-        assert (edge.edge_type, target.kind) == ("instantiates", "constructor")
-        assert not any(
-            src == "empty" and kind == "class" for src, _, kind, _ in _edges(result)
-        )
+        assert (edge.edge_type, target.kind) == ("calls", "constructor")
+        assert edge.meta["call_construct"] == "constructor"
+        made, shape = _edge(result, "empty", "Shape")
+        assert (made.edge_type, shape.kind, made.line) == ("instantiates", "class", edge.line)
 
     def test_type_without_a_primary_constructor(self, tmp_path: Path) -> None:
         result = _one_file(tmp_path, """module Demo
@@ -237,6 +239,8 @@ let three () = V(1, 2, 3)
         one, _ = _edge(result, "one", "V.new")
         two, _ = _edge(result, "two", "V.new")
         assert one.dst != two.dst
+        assert (one.edge_type, two.edge_type) == ("calls", "calls")
+        assert ("one", "instantiates", "struct", "V") in _edges(result)
         # No constructor takes three: the type stands for the construction.
         _, target = _edge(result, "three", "V")
         assert target.kind == "struct"

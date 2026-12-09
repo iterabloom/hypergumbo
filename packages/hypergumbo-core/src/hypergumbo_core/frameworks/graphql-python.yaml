@@ -3,10 +3,13 @@
 #
 # Patterns for Python GraphQL libraries: Strawberry, Ariadne, Graphene.
 
+# Rows that keyed a call on `decorator:` were deleted (audit 0027): the matcher
+# reads decorator / annotation syntax only, so a call never matched them.
+
 # ADR-0061: shipped, not maintained by hypergumbo. `retrieved` is the date these
 # rows were last edited, the latest date they can have been checked upstream.
 provenance: community
-retrieved: 2026-06-18
+retrieved: 2026-11-22
 id: graphql-python
 language: python
 
@@ -69,9 +72,19 @@ patterns:
   - concept: graphql_resolver
     decorator: "^(query_type|mutation_type|subscription_type)\\.field$"
 
-  # Ariadne schema creation
-  - concept: graphql_schema
-    decorator: "^make_executable_schema$"
+  # Ariadne resolver on a bindable of any name: @user_type.field("x") where
+  # user_type = ObjectType("User") (or QueryType(), MutationType(), ...).
+  - concept: graphql_resolver
+    meta_match:
+      decorator_receivers: '(.* )?ariadne\S*\.(Query|Mutation|Subscription|Object|Interface)Type\.(field|source)( |$)'
+
+  # Ariadne resolver set by a call: query.set_field("version", resolve_version)
+  # on a QueryType / MutationType / ObjectType bindable.
+  - concept: graphql_resolver
+    usage:
+      kind: "^call$"
+      name: "^([A-Za-z_]\\w*\\.)*set_field$"
+      position: "^args\\[1\\]$"
 
   # ==================== GRAPHENE PATTERNS ====================
   # Graphene resolver: a `resolve_<field>` method on an ObjectType. Reads the

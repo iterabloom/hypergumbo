@@ -7,10 +7,23 @@
 # Definition-based patterns (v1.0.x): Match use/import macros for behavior injection
 # Usage-based patterns (v1.1.x): Match router DSL calls via UsageContext
 
+# Rows that keyed a call on `decorator:` were deleted (audit 0027): the matcher
+# reads decorator / annotation syntax only, so a call never matched them.
+#
+# `adopts:` rows (WI-movur) read `meta["adopted_modules"]`, which the Elixir
+# analyzer writes on each module: the modules its `use` directives run and the
+# behaviours they declare, through in-repo `__using__` quotes and the generated
+# web module's dispatcher, so `use MyAppWeb, :live_view` adopts
+# Phoenix.LiveView. One row per construct covers both spellings. The OTP rows
+# (GenServer, Agent, Task, Supervisor) moved to otp.yaml, loaded for every
+# Elixir repository; Oban, Broadway and Absinthe have their own files.
+# The `decorator:` rows left below (component, view) feed concepts no entry
+# reads and still match nothing.
+
 # ADR-0061: shipped, not maintained by hypergumbo. `retrieved` is the date these
 # rows were last edited, the latest date they can have been checked upstream.
 provenance: community
-retrieved: 2026-06-18
+retrieved: 2026-11-22
 id: phoenix
 language: elixir
 
@@ -48,25 +61,72 @@ patterns:
       path: "metadata.route_path"
       method: "literal:LIVE"
 
+  # Registrations (WI-movur): a call that hands the framework code of the
+  # repository. The Elixir analyzer records one only when the argument is an
+  # alias naming a module of the repository or an atom naming a function of
+  # the enclosing module, and only for call names a row here names.
+
+  # `action_fallback MyAppWeb.FallbackController`: Phoenix calls its call/2
+  # with what an action returned
+  - concept: controller
+    usage:
+      kind: "^call$"
+      name: "^action_fallback$"
+      position: "^args\\[0\\]$"
+
+  # `socket "/socket", MyAppWeb.UserSocket` in the endpoint
+  - concept: websocket_handler
+    usage:
+      kind: "^call$"
+      name: "^socket$"
+      position: "^args\\[1\\]$"
+
+  # `channel "room:*", MyAppWeb.RoomChannel` in a socket module
+  - concept: websocket_handler
+    usage:
+      kind: "^call$"
+      name: "^channel$"
+      position: "^args\\[1\\]$"
+
+  # `live_render(conn, MyAppWeb.ClockLive, ...)`: a LiveView no `live` route
+  # names, rendered from a controller or another LiveView
+  - concept: liveview
+    usage:
+      kind: "^call$"
+      name: "^live_render$"
+      position: "^args\\[1\\]$"
+
   # ==================== DEFINITION-BASED PATTERNS (v1.0.x) ====================
   # Match route symbols emitted by the Elixir analyzer.
   # ADR-0027 Phase 3 fold (audit-findings 0013): kind="function" + meta.framework_role="route".
   - concept: route
     framework_role: "^route$"
 
-  # Controllers - use Phoenix.Controller or MyAppWeb :controller
-  - concept: controller
-    decorator: "^use Phoenix\\.Controller$"
+  # No row for `use Phoenix.Controller` / `use MyAppWeb, :controller`
+  # (deleted row phoenix.yaml:59/:62, concept controller). Phoenix calls an
+  # action only through a route, and the route marker already reaches it
+  # (`dispatches_to` from the route-handler linker). Measured on plausible:
+  # 0 of its 32 controller modules is named by no route, and a controller
+  # entry per module pushed 33 of its 49 http_route entries out of the capped
+  # entry list. A controller no route names then looks unreached, which is
+  # what it is. (`action_fallback M` below still marks a fallback controller:
+  # no route names it.)
 
-  - concept: controller
-    decorator: "^use .*Web, :controller$"
-
-  # LiveView - real-time server-rendered views
+  # LiveView - `use Phoenix.LiveView` / `use MyAppWeb, :live_view`: Phoenix
+  # calls mount / render / handle_event on it, from a `live` route or a
+  # `live_render`.
   - concept: liveview
-    decorator: "^use Phoenix\\.LiveView$"
+    adopts: "^Phoenix\\.LiveView$"
 
-  - concept: liveview
-    decorator: "^use .*Web, :live_view$"
+  # Channels - `use Phoenix.Channel` / `use MyAppWeb, :channel`: the socket
+  # calls join / handle_in on it.
+  - concept: websocket_handler
+    adopts: "^Phoenix\\.Channel$"
+
+  # Plugs - a `use Plug.Builder` / `use Plug.Router` module is a plug: its
+  # call/2 runs in a plug pipeline.
+  - concept: middleware
+    adopts: "^Plug\\.(Builder|Router)$"
 
   # LiveComponent - reusable LiveView components
   - concept: component
@@ -75,34 +135,17 @@ patterns:
   - concept: component
     decorator: "^use .*Web, :live_component$"
 
-  # Channels - WebSocket handlers
-  - concept: websocket_handler
-    decorator: "^use Phoenix\\.Channel$"
-
-  - concept: websocket_handler
-    decorator: "^use .*Web, :channel$"
-
   # Ecto Schemas - database models
   - concept: model
-    decorator: "^use Ecto\\.Schema$"
+    adopts: "^Ecto\\.Schema$"
 
   # Ecto Changesets (often in schema modules)
   - concept: model
     decorator: "^import Ecto\\.Changeset$"
 
-  # Plugs - middleware
-  - concept: middleware
-    decorator: "^use Plug\\.Builder$"
-
-  - concept: middleware
-    decorator: "^use Plug\\.Router$"
-
-  # Phoenix Router
+  # Phoenix Router - `use Phoenix.Router` / `use MyAppWeb, :router`
   - concept: router
-    decorator: "^use Phoenix\\.Router$"
-
-  - concept: router
-    decorator: "^use .*Web, :router$"
+    adopts: "^Phoenix\\.Router$"
 
   # Phoenix View (deprecated in favor of components)
   - concept: view
@@ -118,34 +161,3 @@ patterns:
   # Phoenix Component (new in 1.7+)
   - concept: component
     decorator: "^use Phoenix\\.Component$"
-
-  # GenServer - background processes
-  - concept: task
-    decorator: "^use GenServer$"
-
-  # Supervisor - process supervision
-  - concept: supervisor
-    decorator: "^use Supervisor$"
-
-  # Agent - simple state management
-  - concept: task
-    decorator: "^use Agent$"
-
-  # Task - async operations
-  - concept: task
-    decorator: "^use Task$"
-
-  # Oban workers (job processing)
-  - concept: task
-    decorator: "^use Oban\\.Worker$"
-
-  # Broadway (data ingestion)
-  - concept: task
-    decorator: "^use Broadway$"
-
-  # Absinthe GraphQL
-  - concept: graphql_schema
-    decorator: "^use Absinthe\\.Schema$"
-
-  - concept: graphql_resolver
-    decorator: "^use Absinthe\\.Schema\\.Notation$"

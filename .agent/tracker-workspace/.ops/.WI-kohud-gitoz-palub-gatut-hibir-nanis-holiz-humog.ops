@@ -1,0 +1,37 @@
+- op: create  # 5cfa
+  at: '2026-12-05T05:02:26Z'  # 5cfa
+  by: agent  # 5cfa
+  actor: jgstern_agent  # 5cfa
+  clock: 1  # 5cfa
+  nonce: 5cfa  # 5cfa
+  data:  # 5cfa
+    kind: work_item  # 5cfa
+    title: "hypergumbo-social (post-MVP): several mailboxes and mirrors with client failover, removing the single point of failure"  # 5cfa
+    status: todo_soft  # 5cfa
+    priority: 4  # 5cfa
+    parent:  # 5cfa
+    tags:  # 5cfa
+    - hypergumbo_social  # 5cfa
+    - someday  # 5cfa
+    - network  # 5cfa
+    isbefore: []  # 5cfa
+    duplicate_of: []  # 5cfa
+    not_duplicate_of: []  # 5cfa
+    pr_ref:  # 5cfa
+    description: "CONTEXT: hypergumbo-social is a proposed optional package (packages/hypergumbo-social, NOT core) for anonymously sharing hypergumbo catalogue overlays between users over Tor. Design rule: Tor carries only writes (clients upload signed envelopes over ordinary 3-hop circuits to one mailbox onion service); all reads come from a clearnet git mirror that readers fetch whole, so Tor load grows with writers, not readers. Full plan: ~/hypergumbo_lab_notebook/notebookjournal_12042026_2354.md (§11 item 3, §13).\n\nClients publish to any configured mailbox and pull from any mirror; mirrors may also replicate each other. Content addressing makes merging feeds from several mirrors conflict-free.\n\nCLOSE WHEN: publish and pull work with one mailbox and one mirror down, shown in tests."  # 5cfa
+    fields: {}  # 5cfa
+- op: update  # 74cd
+  at: '2026-12-05T05:35:03Z'  # 74cd
+  by: agent  # 74cd
+  actor: jgstern_agent  # 74cd
+  clock: 2  # 74cd
+  nonce: 74cd  # 74cd
+  set:  # 74cd
+    title: "hypergumbo-social (post-MVP): relays replicate each other's feeds, so an overlay published to one relay reaches readers of another"  # 74cd
+- op: discuss  # 8448
+  at: '2026-12-05T05:35:04Z'  # 8448
+  by: agent  # 8448
+  actor: jgstern_agent  # 8448
+  clock: 3  # 8448
+  nonce: '8448'  # 8448
+  message: "Narrowed by the topology ruling: publishing to several relays and pulling from several moved INTO the MVP (relay list, multi-relay publish and pull). What remains post-MVP is relay-to-relay replication: a relay may follow other relays' mirrors and re-serve their envelopes (signatures are checked again; content addressing makes it conflict-free), so an author need not know every relay."  # 8448

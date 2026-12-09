@@ -7,6 +7,7 @@ Tests verify that the analyzer correctly extracts:
 """
 
 from hypergumbo_core.analyze.base import AnalysisResult
+from hypergumbo_core.analyze.edge_target import external_target
 from hypergumbo_core.ir import PASS_VERSION
 from hypergumbo_core import __version__
 from hypergumbo_lang_mainstream.xml_config import (
@@ -141,9 +142,11 @@ def test_maven_main_class_defines_target(tmp_path):
     dt_edges = [e for e in result.edges if e.edge_type == "defines_target"]
     assert len(dt_edges) >= 1, f"Expected defines_target edge for mainClass, got {len(dt_edges)}"
 
-    # The target path should be the Java file path derived from the class name
+    # The target path is the Java file path derived from the class name; the
+    # class is not in this tree, so the dst is its stand-in.
     edge = dt_edges[0]
-    assert edge.dst == "com/example/Main.java", f"Expected com/example/Main.java, got {edge.dst}"
+    assert edge.meta["target_path"] == "com/example/Main.java"
+    assert edge.dst == external_target("java", "com.example.Main")[0]
 
 
 def test_maven_exec_main_class_defines_target(tmp_path):
@@ -172,7 +175,7 @@ def test_maven_exec_main_class_defines_target(tmp_path):
 
     dt_edges = [e for e in result.edges if e.edge_type == "defines_target"]
     assert len(dt_edges) >= 1
-    assert any(e.dst == "com/example/App.java" for e in dt_edges)
+    assert any(e.meta["target_path"] == "com/example/App.java" for e in dt_edges)
 
 
 def test_analyze_android_manifest_activities(tmp_path):
@@ -465,3 +468,47 @@ def test_a_manifest_component_id_names_the_component_kind(tmp_path):
     ]
     assert all(s.id.endswith(f":{s.name}:component") for s in comps)
     assert _check_id_roundtrip(comps) == []
+
+
+def test_maven_ids_name_their_symbols_name(tmp_path):
+    """ADR-0036 Ruling 1: the id's name slot is the sanitized ``Symbol.name``.
+    A Maven project and dependency are named by their artifactId; the slot held
+    ``groupId.artifactId``. The groupId stays on ``qualified_name`` and meta,
+    and two dependencies sharing an artifactId stay two ids (their spans
+    differ) with two stable ids (the groupId scopes the hash)."""
+    from hypergumbo_core.ir import sanitize_id_name_segment
+
+    (tmp_path / "pom.xml").write_text("""<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+    <groupId>com.example</groupId>
+    <artifactId>my-app</artifactId>
+    <dependencies>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>starter</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.other</groupId>
+            <artifactId>starter</artifactId>
+        </dependency>
+    </dependencies>
+</project>
+""")
+    result = analyze_xml_files(tmp_path)
+    maven = [s for s in result.symbols if s.kind in ("module", "dependency")]
+    assert sorted((s.kind, s.name) for s in maven) == [
+        ("dependency", "starter"), ("dependency", "starter"), ("module", "my-app"),
+    ]
+    assert [(s.id, s.name) for s in maven
+            if s.id.rsplit(":", 2)[1] != sanitize_id_name_segment(s.name)] == []
+    deps = [s for s in maven if s.kind == "dependency"]
+    assert sorted(s.qualified_name for s in deps) == [
+        "org.other:starter", "org.springframework.boot:starter",
+    ]
+    assert len({s.id for s in deps}) == 2
+    assert len({s.stable_id for s in deps}) == 2
+    # Control: the depends_on edges end on the dependency nodes.
+    (module,) = [s for s in maven if s.kind == "module"]
+    assert {(e.src, e.dst) for e in result.edges if e.edge_type == "depends_on"} == {
+        (module.id, d.id) for d in deps
+    }

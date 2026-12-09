@@ -46,6 +46,11 @@ from hypergumbo_core.scip.calls import scip_index_to_call_edges
 DEFINITION_ROLE = 0x01
 
 
+def _raw(symbol: str, _document: str) -> str:
+    """Identity resolver: the endpoint is the SCIP symbol string itself."""
+    return symbol
+
+
 def _sym(name: str) -> str:
     return f"scip-python pypi pkg 0.1.0 mod/{name}()."
 
@@ -69,7 +74,7 @@ def _idx(*docs):
 
 
 def test_empty_index_emits_no_edges() -> None:
-    assert scip_index_to_call_edges(scip_pb2.Index(), run_id="test") == []
+    assert scip_index_to_call_edges(scip_pb2.Index(), resolve_symbol=_raw, run_id="test") == []
 
 
 def test_ref_inside_definition_emits_edge() -> None:
@@ -89,7 +94,7 @@ def test_ref_inside_definition_emits_edge() -> None:
             scip_pb2.Occurrence(symbol=callee, symbol_roles=DEFINITION_ROLE, range=[30, 0, 35, 0]),
         ],
     )
-    [edge] = scip_index_to_call_edges(_idx(doc), run_id="test")
+    [edge] = scip_index_to_call_edges(_idx(doc), resolve_symbol=_raw, run_id="test")
     assert isinstance(edge, Edge)
     assert edge.src == caller
     assert edge.dst == callee
@@ -111,7 +116,7 @@ def test_ref_outside_any_definition_is_dropped() -> None:
             scip_pb2.Occurrence(symbol=callee, symbol_roles=0, range=[1, 0, 5]),
         ],
     )
-    assert scip_index_to_call_edges(_idx(doc), run_id="test") == []
+    assert scip_index_to_call_edges(_idx(doc), resolve_symbol=_raw, run_id="test") == []
 
 
 def test_innermost_definition_wins_when_nested() -> None:
@@ -133,7 +138,7 @@ def test_innermost_definition_wins_when_nested() -> None:
             scip_pb2.Occurrence(symbol=callee, symbol_roles=0, range=[15, 4, 8]),
         ],
     )
-    [edge] = scip_index_to_call_edges(_idx(doc), run_id="test")
+    [edge] = scip_index_to_call_edges(_idx(doc), resolve_symbol=_raw, run_id="test")
     assert edge.src == inner
 
 
@@ -152,7 +157,7 @@ def test_single_line_definition_and_ref() -> None:
             scip_pb2.Occurrence(symbol=callee, symbol_roles=0, range=[10, 5, 8]),
         ],
     )
-    [edge] = scip_index_to_call_edges(_idx(doc), run_id="test")
+    [edge] = scip_index_to_call_edges(_idx(doc), resolve_symbol=_raw, run_id="test")
     assert edge.src == caller
 
 
@@ -166,7 +171,7 @@ def test_definition_occurrence_itself_does_not_emit_edge() -> None:
             scip_pb2.Occurrence(symbol=caller, symbol_roles=DEFINITION_ROLE, range=[0, 0, 5, 0]),
         ],
     )
-    assert scip_index_to_call_edges(_idx(doc), run_id="test") == []
+    assert scip_index_to_call_edges(_idx(doc), resolve_symbol=_raw, run_id="test") == []
 
 
 def test_self_reference_is_dropped() -> None:
@@ -180,7 +185,7 @@ def test_self_reference_is_dropped() -> None:
             scip_pb2.Occurrence(symbol=foo, symbol_roles=0, range=[5, 4, 8]),
         ],
     )
-    assert scip_index_to_call_edges(_idx(doc), run_id="test") == []
+    assert scip_index_to_call_edges(_idx(doc), resolve_symbol=_raw, run_id="test") == []
 
 
 def test_tie_break_picks_first_definition_in_document_order() -> None:
@@ -200,7 +205,7 @@ def test_tie_break_picks_first_definition_in_document_order() -> None:
             scip_pb2.Occurrence(symbol=callee, symbol_roles=0, range=[5, 0, 4]),
         ],
     )
-    [edge] = scip_index_to_call_edges(_idx(doc), run_id="test")
+    [edge] = scip_index_to_call_edges(_idx(doc), resolve_symbol=_raw, run_id="test")
     assert edge.src == a
 
 
@@ -220,7 +225,7 @@ def test_multiple_refs_in_same_definition_emit_multiple_edges() -> None:
             scip_pb2.Occurrence(symbol=y, symbol_roles=0, range=[10, 0, 4]),
         ],
     )
-    result = scip_index_to_call_edges(_idx(doc), run_id="test")
+    result = scip_index_to_call_edges(_idx(doc), resolve_symbol=_raw, run_id="test")
     dsts = sorted(e.dst for e in result)
     assert dsts == [x, y]
 
@@ -244,7 +249,7 @@ def test_multiple_documents_scoped_independently() -> None:
             scip_pb2.Occurrence(symbol=callee, symbol_roles=0, range=[5, 0, 4]),
         ],
     )
-    result = scip_index_to_call_edges(_idx(doc_a, doc_b), run_id="test")
+    result = scip_index_to_call_edges(_idx(doc_a, doc_b), resolve_symbol=_raw, run_id="test")
     assert len(result) == 1
     assert result[0].src == caller
 
@@ -305,6 +310,47 @@ def test_resolve_symbol_none_for_either_endpoint_drops_edge() -> None:
     ) == []
 
 
+def test_the_external_arm_answers_for_a_destination_and_never_for_a_source() -> None:
+    """WI-gisun: an edge starts at a node. ``resolve_external_dst`` stands in
+    for a callee the node resolver did not answer for; a caller it did not
+    answer for starts no edge, whatever the external arm would say."""
+    caller = _sym("foo")
+    callee = _sym("bar")
+    doc = _doc_with(
+        occurrences=[
+            scip_pb2.Occurrence(symbol=caller, symbol_roles=DEFINITION_ROLE, range=[0, 0, 20, 0]),
+            scip_pb2.Occurrence(symbol=callee, symbol_roles=0, range=[5, 0, 4]),
+        ],
+    )
+    asked: list[str] = []
+
+    def external(symbol: str) -> str:
+        asked.append(symbol)
+        return f"stub:{symbol}"
+
+    [edge] = scip_index_to_call_edges(
+        _idx(doc),
+        resolve_symbol=lambda s, _doc: "caller-node" if s == caller else None,
+        resolve_external_dst=external,
+        run_id="test",
+    )
+    assert (edge.src, edge.dst) == ("caller-node", f"stub:{callee}")
+    assert asked == [callee]
+    asked.clear()
+    assert scip_index_to_call_edges(
+        _idx(doc),
+        resolve_symbol=lambda s, _doc: "callee-node" if s == callee else None,
+        resolve_external_dst=external,
+        run_id="test",
+    ) == []
+    assert caller not in asked
+    # A destination the node resolver answers for never reaches the external arm.
+    [edge] = scip_index_to_call_edges(
+        _idx(doc), resolve_symbol=_raw, resolve_external_dst=external, run_id="test",
+    )
+    assert edge.dst == callee and asked == []
+
+
 # ---------------------------------------------------------------------------
 # Evidence / provenance
 # ---------------------------------------------------------------------------
@@ -320,7 +366,7 @@ def test_edge_meta_carries_scip_provenance() -> None:
             scip_pb2.Occurrence(symbol=callee, symbol_roles=0x08, range=[5, 0, 4]),  # ReadAccess
         ],
     )
-    [edge] = scip_index_to_call_edges(_idx(doc), run_id="test")
+    [edge] = scip_index_to_call_edges(_idx(doc), resolve_symbol=_raw, run_id="test")
     assert edge.meta is not None
     assert edge.meta["scip_src_symbol"] == caller
     assert edge.meta["scip_dst_symbol"] == callee
@@ -344,7 +390,7 @@ def test_definition_with_malformed_range_is_ignored() -> None:
             scip_pb2.Occurrence(symbol=callee, symbol_roles=0, range=[5, 0, 4]),
         ],
     )
-    [edge] = scip_index_to_call_edges(_idx(doc), run_id="test")
+    [edge] = scip_index_to_call_edges(_idx(doc), resolve_symbol=_raw, run_id="test")
     assert edge.src == caller
     assert edge.dst == callee
 
@@ -360,7 +406,7 @@ def test_occurrence_with_unsupported_range_length_skipped() -> None:
             scip_pb2.Occurrence(symbol=callee, symbol_roles=0, range=[5, 0]),
         ],
     )
-    assert scip_index_to_call_edges(_idx(doc), run_id="test") == []
+    assert scip_index_to_call_edges(_idx(doc), resolve_symbol=_raw, run_id="test") == []
 
 
 # ---------------------------------------------------------------------------
@@ -383,7 +429,7 @@ def test_ref_to_a_local_binding_emits_no_edge_even_in_raw_mode() -> None:
         # control: a global reference in the same body is still emitted
         scip_pb2.Occurrence(symbol=callee, symbol_roles=0, range=[4, 4, 10]),
     ])
-    edges = scip_index_to_call_edges(_idx(doc), run_id="test")
+    edges = scip_index_to_call_edges(_idx(doc), resolve_symbol=_raw, run_id="test")
     assert [(e.src, e.dst) for e in edges] == [(outer, callee)]
 
 
@@ -396,7 +442,7 @@ def test_a_local_binding_never_encloses_a_reference() -> None:
         scip_pb2.Occurrence(symbol=local, symbol_roles=DEFINITION_ROLE, range=[0, 0, 20, 0]),
         scip_pb2.Occurrence(symbol=callee, symbol_roles=0, range=[5, 4, 10]),
     ])
-    assert scip_index_to_call_edges(_idx(doc), run_id="test") == []
+    assert scip_index_to_call_edges(_idx(doc), resolve_symbol=_raw, run_id="test") == []
 
 
 # ---------------------------------------------------------------------------
@@ -425,7 +471,7 @@ def test_enclosing_range_attributes_a_body_reference_to_its_function() -> None:
         # a reference inside increment's body: line 16 (0-based 15), past the token
         scip_pb2.Occurrence(symbol=callee, symbol_roles=0, range=[15, 8, 14]),
     ])
-    edges = scip_index_to_call_edges(_idx(doc), run_id="test")
+    edges = scip_index_to_call_edges(_idx(doc), resolve_symbol=_raw, run_id="test")
     assert [(e.src, e.dst) for e in edges] == [(fn, callee)]
 
 
@@ -439,7 +485,7 @@ def test_without_enclosing_range_a_token_definition_cannot_enclose() -> None:
         scip_pb2.Occurrence(symbol=fn, symbol_roles=DEFINITION_ROLE, range=[13, 11, 20]),
         scip_pb2.Occurrence(symbol=callee, symbol_roles=0, range=[15, 8, 14]),
     ])
-    edges = scip_index_to_call_edges(_idx(doc), run_id="test")
+    edges = scip_index_to_call_edges(_idx(doc), resolve_symbol=_raw, run_id="test")
     assert [(e.src, e.dst) for e in edges] == [(ns, callee)]
 
 
@@ -454,7 +500,7 @@ def test_malformed_enclosing_range_falls_back_to_range() -> None:
         ),
         scip_pb2.Occurrence(symbol=callee, symbol_roles=0, range=[15, 8, 14]),
     ])
-    edges = scip_index_to_call_edges(_idx(doc), run_id="test")
+    edges = scip_index_to_call_edges(_idx(doc), resolve_symbol=_raw, run_id="test")
     assert [(e.src, e.dst) for e in edges] == [(ns, callee)]
 
 
@@ -477,7 +523,7 @@ def test_innermost_is_chosen_by_enclosing_range_when_items_nest() -> None:
         ),
         scip_pb2.Occurrence(symbol=callee, symbol_roles=0, range=[15, 8, 14]),
     ])
-    edges = scip_index_to_call_edges(_idx(doc), run_id="test")
+    edges = scip_index_to_call_edges(_idx(doc), resolve_symbol=_raw, run_id="test")
     assert [(e.src, e.dst) for e in edges] == [(method, callee)]
 
 
@@ -521,7 +567,7 @@ def _one_ref(target_kind: int | None, *, callee_doc_path: str | None = None) -> 
                 path=callee_doc_path,
             ),
         ]
-    [edge] = scip_index_to_call_edges(_idx(*docs), run_id="test")
+    [edge] = scip_index_to_call_edges(_idx(*docs), resolve_symbol=_raw, run_id="test")
     return edge
 
 
@@ -566,7 +612,7 @@ class TestEdgeTypeFromTheTargetsDeclaredKind:
                 scip_pb2.Occurrence(symbol=callee, symbol_roles=DEFINITION_ROLE, range=[30, 0, 35, 0]),
             ],
         )
-        [edge] = scip_index_to_call_edges(_idx(doc), run_id="test")
+        [edge] = scip_index_to_call_edges(_idx(doc), resolve_symbol=_raw, run_id="test")
         assert edge.edge_type == "references"
         assert edge.meta["symbol_roles"] == int(scip_pb2.SymbolRole.WriteAccess)
 
@@ -602,12 +648,12 @@ def _call_site(callee: str, *, declared_kind: int = 0) -> scip_pb2.Index:
 
 
 def test_an_undeclared_kind_falls_back_to_the_method_descriptor_for_calls() -> None:
-    [edge] = scip_index_to_call_edges(_call_site(_sym("callee")), run_id="test")
+    [edge] = scip_index_to_call_edges(_call_site(_sym("callee")), resolve_symbol=_raw, run_id="test")
     assert edge.edge_type == "calls"
 
 
 def test_an_undeclared_kind_with_a_term_descriptor_is_a_reference() -> None:
-    [edge] = scip_index_to_call_edges(_call_site(_term("value")), run_id="test")
+    [edge] = scip_index_to_call_edges(_call_site(_term("value")), resolve_symbol=_raw, run_id="test")
     assert edge.edge_type == "references"
 
 
@@ -615,5 +661,201 @@ def test_a_declared_non_callable_kind_beats_the_method_descriptor() -> None:
     from hypergumbo_core.scip.index import symbol_information_kind_values
 
     variable = symbol_information_kind_values()["Variable"]
-    [edge] = scip_index_to_call_edges(_call_site(_sym("callee"), declared_kind=variable), run_id="test")
+    [edge] = scip_index_to_call_edges(_call_site(_sym("callee"), declared_kind=variable), resolve_symbol=_raw, run_id="test")
     assert edge.edge_type == "references"
+
+
+def test_the_resolver_is_required() -> None:
+    """No raw pass-through: omitting the resolver is a TypeError, not
+    edges whose src is a SCIP symbol string that names no node."""
+    with pytest.raises(TypeError):
+        scip_index_to_call_edges(scip_pb2.Index(), run_id="test")  # type: ignore[call-arg]
+
+
+# ---------------------------------------------------------------------------
+# ``meta["callee_token"]``: stamped only when the producer's translation
+# passes ``site_position``, the function that says what a column is in bytes.
+# ---------------------------------------------------------------------------
+
+
+def test_site_position_stamps_the_token_on_a_call() -> None:
+    asked: list[tuple[str, int, int]] = []
+
+    def position(document: str, line: int, column: int) -> tuple[int, int]:
+        asked.append((document, line, column))
+        return line + 1, column + 100
+
+    [edge] = scip_index_to_call_edges(
+        _call_site(_sym("callee")), resolve_symbol=_raw, run_id="test", site_position=position)
+    assert edge.edge_type == "calls"
+    assert asked == [("mod.py", 5, 4)]
+    assert edge.meta["callee_token"] == [6, 104]
+
+
+def test_site_position_leaves_a_reference_unstamped() -> None:
+    [edge] = scip_index_to_call_edges(
+        _call_site(_term("value")), resolve_symbol=_raw, run_id="test",
+        site_position=lambda document, line, column: (line + 1, column))
+    assert edge.edge_type == "references"
+    assert "callee_token" not in edge.meta
+
+
+def test_without_site_position_no_token_is_stamped() -> None:
+    """The control: the Rust and Python arms pass none, and their edges
+    keep exactly the meta they had."""
+    [edge] = scip_index_to_call_edges(_call_site(_sym("callee")), resolve_symbol=_raw, run_id="test")
+    assert set(edge.meta) == {"scip_src_symbol", "scip_dst_symbol", "symbol_roles"}
+
+
+# ---------------------------------------------------------------------------
+# ``namespaces_enclose=False``: a namespace Definition (``name/``) is no
+# caller. scip-typescript gives each file's namespace an extent over the file.
+# ---------------------------------------------------------------------------
+
+
+def _top_level_call() -> scip_pb2.Index:
+    namespace = "scip-typescript npm p 1.0.0 src/`a.ts`/"
+    function = "scip-typescript npm p 1.0.0 src/`a.ts`/f()."
+    return _idx(_doc_with(path="src/a.ts", occurrences=[
+        scip_pb2.Occurrence(symbol=namespace, symbol_roles=DEFINITION_ROLE,
+                            range=[0, 0, 0], enclosing_range=[0, 0, 40, 0]),
+        scip_pb2.Occurrence(symbol=function, symbol_roles=DEFINITION_ROLE,
+                            range=[1, 9, 10], enclosing_range=[1, 0, 3, 1]),
+        scip_pb2.Occurrence(symbol=function, symbol_roles=0, range=[10, 0, 1]),
+    ]))
+
+
+def test_by_default_a_namespace_encloses_top_level_code() -> None:
+    """The control: the Rust and Python arms keep what they had."""
+    [edge] = scip_index_to_call_edges(_top_level_call(), resolve_symbol=_raw, run_id="test")
+    assert edge.src.endswith("src/`a.ts`/")
+
+
+def test_a_namespace_that_may_not_enclose_sources_no_edge() -> None:
+    assert scip_index_to_call_edges(
+        _top_level_call(), resolve_symbol=_raw, run_id="test", namespaces_enclose=False) == []
+
+
+def test_inside_a_function_the_call_is_still_the_functions() -> None:
+    index = _top_level_call()
+    index.documents[0].occurrences[2].range[:] = [2, 4, 5]
+    target = "scip-typescript npm p 1.0.0 src/`a.ts`/g()."
+    index.documents[0].occurrences[2].symbol = target
+    [edge] = scip_index_to_call_edges(
+        index, resolve_symbol=_raw, run_id="test", namespaces_enclose=False)
+    assert (edge.src, edge.dst) == ("scip-typescript npm p 1.0.0 src/`a.ts`/f().", target)
+
+
+def test_a_malformed_symbol_is_no_namespace() -> None:
+    from hypergumbo_core.scip.calls import _is_namespace
+
+    assert _is_namespace("scip-typescript npm p 1.0.0 src/`a.ts`/") is True
+    assert _is_namespace("scip-typescript npm p 1.0.0 src/`a.ts`/f().") is False
+    assert _is_namespace("not a symbol") is False
+
+
+def test_a_declared_namespace_block_is_no_caller_either() -> None:
+    """A TypeScript ``namespace Inner { ... }`` block is a NAMESPACE descriptor
+    nested in the file's: a top-level call inside it sources no edge, while the
+    same index with namespaces allowed to enclose credits the inner block."""
+    index = _top_level_call()
+    inner = "scip-typescript npm p 1.0.0 src/`a.ts`/Inner/"
+    index.documents[0].occurrences.insert(1, scip_pb2.Occurrence(
+        symbol=inner, symbol_roles=DEFINITION_ROLE,
+        range=[8, 10, 15], enclosing_range=[8, 0, 12, 1]))
+    [edge] = scip_index_to_call_edges(index, resolve_symbol=_raw, run_id="test")
+    assert edge.src == inner
+    assert scip_index_to_call_edges(
+        index, resolve_symbol=_raw, run_id="test", namespaces_enclose=False) == []
+
+
+# ---------------------------------------------------------------------------
+# ``types_enclose_members=False``: a reference in a type's body that no
+# member's extent contains sits in a member the index gives no extent for (a
+# field's type, an accessor's body). It is credited to none, not to the type.
+# scip-typescript gives a field's Definition no ``enclosing_range``.
+# ---------------------------------------------------------------------------
+
+_TS = "scip-typescript npm p 1.0.0 src/`a.ts`/"
+
+
+def _class_with_a_typed_field() -> scip_pb2.Index:
+    """``class C<T> implements I {`` (line 0) / ``inner: I | null;`` (1) /
+    ``run() {`` (3) / ``const x: I = this;`` (4) / ``}`` / ``}`` (6)."""
+    cls, iface = _TS + "C#", _TS + "I#"
+    return _idx(_doc_with(path="src/a.ts", occurrences=[
+        scip_pb2.Occurrence(symbol=iface, symbol_roles=DEFINITION_ROLE,
+                            range=[10, 17, 18], enclosing_range=[10, 0, 12, 1]),
+        scip_pb2.Occurrence(symbol=cls, symbol_roles=DEFINITION_ROLE,
+                            range=[0, 6, 7], enclosing_range=[0, 0, 6, 1]),
+        # A type parameter is part of the header, not a member.
+        scip_pb2.Occurrence(symbol=cls + "[T]", symbol_roles=DEFINITION_ROLE, range=[0, 8, 9]),
+        scip_pb2.Occurrence(symbol=iface, symbol_roles=0, range=[0, 22, 23]),
+        # The field: a Definition with no extent, and its type after its name.
+        scip_pb2.Occurrence(symbol=cls + "inner.", symbol_roles=DEFINITION_ROLE, range=[1, 2, 7]),
+        scip_pb2.Occurrence(symbol=iface, symbol_roles=0, range=[1, 9, 10]),
+        scip_pb2.Occurrence(symbol=cls + "run().", symbol_roles=DEFINITION_ROLE,
+                            range=[3, 2, 5], enclosing_range=[3, 2, 5, 3]),
+        scip_pb2.Occurrence(symbol=iface, symbol_roles=0, range=[4, 13, 14]),
+    ]))
+
+
+def _shapes(edges: "list[Edge]") -> "set[tuple[str, str, int]]":
+    return {(e.src.removeprefix(_TS), e.dst.removeprefix(_TS), e.line) for e in edges}
+
+
+def test_reach_the_field_has_no_extent_and_its_type_is_inside_the_class() -> None:
+    occurrences = _class_with_a_typed_field().documents[0].occurrences
+    [field] = [o for o in occurrences if o.symbol == _TS + "C#inner."]
+    assert field.symbol_roles & DEFINITION_ROLE and not len(field.enclosing_range)
+    assert [list(o.range) for o in occurrences
+            if o.symbol == _TS + "I#" and not o.symbol_roles] == [[0, 22, 23], [1, 9, 10], [4, 13, 14]]
+
+
+def test_by_default_the_class_is_credited_with_its_fields_type() -> None:
+    """The control: the Rust and Python arms keep what they had."""
+    assert _shapes(scip_index_to_call_edges(
+        _class_with_a_typed_field(), resolve_symbol=_raw, run_id="test")) == {
+        ("C#", "I#", 1), ("C#", "I#", 2), ("C#run().", "I#", 5)}
+
+
+def test_a_fields_type_is_no_reference_of_its_class() -> None:
+    assert _shapes(scip_index_to_call_edges(
+        _class_with_a_typed_field(), resolve_symbol=_raw, run_id="test",
+        types_enclose_members=False)) == {("C#", "I#", 1), ("C#run().", "I#", 5)}
+
+
+def test_a_method_body_keeps_its_reference_and_the_header_its_own() -> None:
+    """The controls: a reference inside a member's extent is the member's,
+    and a header token (after a type parameter, before the first member) is
+    the type's, for the heritage absorption to read."""
+    edges = _shapes(scip_index_to_call_edges(
+        _class_with_a_typed_field(), resolve_symbol=_raw, run_id="test",
+        types_enclose_members=False))
+    assert ("C#run().", "I#", 5) in edges and ("C#", "I#", 1) in edges
+
+
+def test_a_type_with_no_member_keeps_every_reference_in_it() -> None:
+    """``type U = I | J``: no member, so no body; its references are its own."""
+    alias, iface = _TS + "U#", _TS + "I#"
+    index = _idx(_doc_with(path="src/a.ts", occurrences=[
+        scip_pb2.Occurrence(symbol=alias, symbol_roles=DEFINITION_ROLE,
+                            range=[0, 5, 6], enclosing_range=[0, 0, 20]),
+        scip_pb2.Occurrence(symbol=iface, symbol_roles=0, range=[0, 9, 10]),
+    ]))
+    assert _shapes(scip_index_to_call_edges(
+        index, resolve_symbol=_raw, run_id="test", types_enclose_members=False)) == {
+        ("U#", "I#", 1)}
+
+
+def test_a_type_defined_twice_in_a_document_has_a_body_of_each() -> None:
+    """Two Definitions of one type symbol (scip-python names a class nested in
+    two methods alike): each body starts at the member inside ITS extent."""
+    from hypergumbo_core.scip.calls import type_body_starts
+
+    cls = _TS + "Outer#Local#"
+    defs = [
+        (cls, (0, 6), (0, 0, 3, 1)), (cls + "x.", (1, 2), (1, 2, 1, 3)),
+        (cls, (10, 6), (10, 0, 13, 1)), (cls + "y.", (11, 2), (11, 2, 11, 3)),
+    ]
+    assert type_body_starts(defs) == {0: (1, 2), 2: (11, 2)}

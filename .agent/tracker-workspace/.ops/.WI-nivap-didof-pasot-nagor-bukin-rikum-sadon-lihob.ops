@@ -1,0 +1,49 @@
+- op: create  # 02a7
+  at: '2026-11-20T18:33:29Z'  # 02a7
+  by: agent  # 02a7
+  actor: jgstern_agent  # 02a7
+  clock: 1  # 02a7
+  nonce: 02a7  # 02a7
+  data:  # 02a7
+    kind: work_item  # 02a7
+    title: "java: unbound same-type anonymous classes, local classes in two blocks, static vs instance init blocks still tie"  # 02a7
+    status: todo_soft  # 02a7
+    priority: 4  # 02a7
+    parent:  # 02a7
+    tags:  # 02a7
+    - stable_id  # 02a7
+    isbefore: []  # 02a7
+    duplicate_of: []  # 02a7
+    not_duplicate_of: []  # 02a7
+    pr_ref:  # 02a7
+    description: "After PR 5 (WI-hamuk), Java scopes are labelled by:\n- method or constructor name plus hashed signature;\n- field or variable declarator name;\n- `new <Type>` for anonymous classes;\n- enum constant name.\n\nStill tied, split only by occurrence order:\n1. Two anonymous classes of one type that bind no name in one scope (`submit(new Runnable(){...})` twice). These are the 3 tie groups left in jedis.\n2. Same-named local classes in two blocks of one method.\n3. Anonymous classes in a `static {}` block and an instance `{}` block.\n\nAlso: Kotlin `object :` expressions share the anonymous-class defect (two `val`s of one type, two locals). Kotlin uses its own scope function; see WI-finam for the Kotlin locals sibling.\n\nRepros: ~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/pr5/hamuk/RESULTS.md and fixtures there."  # 02a7
+    fields: {}  # 02a7
+- op: discuss  # 0880
+  at: '2026-11-29T22:52:10Z'  # 0880
+  by: agent  # 0880
+  actor: jgstern_agent  # 0880
+  clock: 2  # 0880
+  nonce: '0880'  # 0880
+  message: "OWNER RULING 2026-11-29 (in session) on the stable-id packet (~/hypergumbo_lab_notebook/bump_packet_11292026/PACKET.md). Owner: \"suppose we include all of A and B, and include C while following your recommendation for each item, and also address everything in E, plus everything remaining in WI-rosog, WI-juzit, WI-zopan, WI-tadam, WI-dokos, WI-fanup, WI-nugod, and WI-gikif. what is the minimum number of PRs ...\", then: \"go ahead with the one PR, as you suggest\". So ONE pull request carries scheme v21 and the no-bump parts. FOR THIS ITEM: form 3 (static against instance initializer blocks) is in v21; form 2 falls under decision C1 = YES (a branch arm is a scope label, keyword only). Form 1 (two identical anonymous classes) is NOT ruled and stays a stated limit."  # 0880
+- op: discuss  # da0f
+  at: '2026-11-30T14:38:48Z'  # da0f
+  by: agent  # da0f
+  actor: jgstern_agent  # da0f
+  clock: 3  # da0f
+  nonce: da0f  # da0f
+  message: "PR #2473 (the v21 pull request) built forms 2 and 3 of this item in Java's stable-id scope chain. A `static {}` initializer is now a label, `static {}`, and an instance initializer stays unlabelled (commit a28f0a18e); an `if`/`else`, `try`/`catch`/`finally` arm and a plain block are labels by keyword only, never by condition or caught type (commit b2e0d9a8f). Re-run on 576d876dd: both fixtures and the item's own repro (hamuk/residual_fixtures/R.java) give distinct ids to the two `B.run` of the initializer blocks and to every same-named local class in two arms; no tie is left in either fixture file. Builder's arms, not re-run: jedis 20 of 22,538 ids moved, tie groups 3 to 2; jna test sources 32 moved, all inside static initializers. LEFT OPEN on this item: form 1, two identical anonymous classes that bind no name in one scope (`submit(new Runnable(){..})` twice), still ties (R.java line 5); the owner did not rule on it. Loops, `switch` arms, `synchronized` blocks and lambdas are not labels (decision C1 names none of them). The Kotlin `object :` clause lives on WI-vijov (two unbound object expressions in one call scope still tie; two bound to vals no longer do). Not checked: the base-arm id of the instance-block member. Evidence commit 576d876dd is the pull request's branch one test-only commit before its tip; dev after the merge is eb63adae8."  # da0f
+- op: discuss  # a3e3
+  at: '2026-11-30T14:55:37Z'  # a3e3
+  by: agent  # a3e3
+  actor: jgstern_agent  # a3e3
+  clock: 4  # a3e3
+  nonce: a3e3  # a3e3
+  message: "OWNER RULING 2026-11-30 (in session, after PR #2473 merged), verbatim: \"re WI-fohuj, WI-zahub, WI-sikih, WI-tobuf, WI-zagon, WI-nivap and WI-sikab -- I accept the declines\". The declines are the rows of table D of the stable-id packet (~/hypergumbo_lab_notebook/bump_packet_11292026/PACKET.md). FOR THIS ITEM: form 1 (two identical anonymous classes that bind no name in one scope) is declined: no declared fact tells them apart and the contract forbids ordinals. It is a stated limit (the spec's v21 entry says so). Forms 2 and 3 are built. The item is closed. The built parts were re-run on the merged code today (the note above this one has the commands and the observed values)."  # a3e3
+- op: update  # 973d
+  at: '2026-11-30T14:55:37Z'  # 973d
+  by: agent  # 973d
+  actor: jgstern_agent  # 973d
+  clock: 5  # 973d
+  nonce: 973d  # 973d
+  set:  # 973d
+    status: done  # 973d

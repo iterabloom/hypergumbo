@@ -1,0 +1,22 @@
+- op: create  # 1446
+  at: '2026-11-30T14:37:57Z'  # 1446
+  by: agent  # 1446
+  actor: jgstern_agent  # 1446
+  clock: 1  # 1446
+  nonce: '1446'  # 1446
+  data:  # 1446
+    kind: work_item  # 1446
+    title: "Nim: a second `proc` on the same line is not emitted; it is read as a call to the first"  # 1446
+    status: todo_soft  # 1446
+    priority: 4  # 1446
+    parent:  # 1446
+    tags:  # 1446
+    - emission_parity  # 1446
+    - analysis_quality  # 1446
+    - v21_residual  # 1446
+    isbefore: []  # 1446
+    duplicate_of: []  # 1446
+    not_duplicate_of: []  # 1446
+    pr_ref:  # 1446
+    description: "Repro on the v21 branch tip 576d876dd with `analyze_nim` called directly: `proc g() = discard; proc g(x: int) = discard` emits one symbol `1-1:g:function` and a calls edge from it to an unresolved stub `...:0-0:g:unresolved`; on two lines both procs are emitted and there is no call. Expected: two symbols, the later one `g@<column>` under the same-line twin rule, and no call. Cause not read: the tree-sitter Nim parse of `discard; proc ...` on one line (the second proc may parse as an expression). Seen on a fixture only; one-line overloads are rare in Nim code (not counted). Adds a node, moves no existing id: no bump. Not checked: `func` / `method` / `iterator` on one line (WI-losaf: iterators and templates are not extracted at all)."  # 1446
+    fields: {}  # 1446

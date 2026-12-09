@@ -32,9 +32,11 @@ CLASSIFIED: dict[str, tuple[str, str]] = {
     "elixir": ("verified", "test_elixir_enclosing_anchor::test_same_short_name_in_two_modules_of_one_file"),
     "erlang": ("verified", "test_erlang_enclosing_anchor::test_ifdef_alternatives_anchor_to_the_branch_that_contains_the_call"),
     "haskell": ("verified", "test_haskell_equation_span::test_every_call_is_inside_its_src"),
+    "clojure": ("verified", "test_clojure_call_facts::test_a_call_in_the_first_of_two_defn_of_one_name_is_the_first_s"),
     "cuda": ("verified", "test_cuda_declaration_symbols::test_same_named_definitions_are_told_apart_by_position"),
     "dart": ("verified", "test_call_anchor_gate_common::test_dart_same_named_callables"),
     "elm": ("verified", "test_call_anchor_gate_common::test_elm_same_named_callables"),
+    "qml": ("verified", "test_call_anchor_gate_common::test_qml_same_named_callables"),
     "fsharp": ("verified", "test_call_anchor_gate_common::test_fsharp_same_named_callables"),
     "glsl": ("verified", "test_call_anchor_gate_common::test_glsl_same_named_callables"),
     "hlsl": ("verified", "test_call_anchor_gate_common::test_hlsl_same_named_callables"),
@@ -45,7 +47,6 @@ CLASSIFIED: dict[str, tuple[str, str]] = {
     "scheme": ("verified", "test_call_anchor_gate_common::test_scheme_same_named_callables"),
     "starlark": ("verified", "test_call_anchor_gate_common::test_starlark_same_named_callables"),
     "wgsl": ("verified", "test_call_anchor_gate_common::test_wgsl_same_named_callables"),
-    "clojure": ("unverified", "WI-tosum"),
     "commonlisp": ("unverified", "WI-tosum"),
     "fortran": ("unverified", "WI-tosum"),
     "ocaml": ("unverified", "WI-tosum"),
@@ -119,6 +120,42 @@ class B {
 }
 """)
     _assert_contained(analyze_dart(tmp_path), [4, 10])
+
+
+def test_qml_same_named_callables(tmp_path: Path) -> None:
+    """Same-named shape: a function ``run`` in the root object and in a child object.
+
+    Not ``_assert_contained``: QML symbols still span their declaration line only
+    (they are read by line patterns, and widening a span would move the node id), so a
+    call on the next line is outside every span. The anchor is taken from the
+    ``qmljs`` tree instead; this pins that each call is credited to the ``run`` whose
+    body holds it, and that no edge source dangles."""
+    from hypergumbo_lang_common.qml import analyze_qml
+
+    (tmp_path / "Main.qml").write_text("""\
+import QtQuick 2.0
+Item {
+    function one() {}
+    function run() {
+        one()
+    }
+    Item {
+        function two() {}
+        function run() {
+            two()
+        }
+    }
+}
+""")
+    result = analyze_qml(tmp_path)
+    assert unemitted_edge_sources(result.symbols, result.edges) == []
+    by_id = {s.id: s for s in result.symbols}
+    anchors = sorted(
+        (e.line, by_id[e.src].name, by_id[e.src].span.start_line)
+        for e in result.edges
+        if e.edge_type == "calls" and e.src in by_id and by_id[e.src].kind == "function"
+    )
+    assert anchors == [(5, "run", 4), (10, "run", 9)], anchors
 
 
 def test_elm_same_named_callables(tmp_path: Path) -> None:

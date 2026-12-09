@@ -14,7 +14,9 @@ manifest — so it is not a pure facade. Each analyzer runs inside
 there (WI-nuvam: wall time under the pool overlaps and inflates with
 contention, see ``pass_clock``) and hands the cost to
 ``collect_analyzer_result``, the per-pass chokepoint that stamps it with the
-emitted-count counters and silence reason before serialization, backfills
+emitted-count counters, silence reason and count of edge endpoints that are
+not node ids (``edge_target.stamp_non_id_edge_endpoints``) before
+serialization, backfills
 ``Symbol.origin_run_id``, and accounts for every pass as an AnalysisRun or a
 skip (synthesizing a run, with a warning, for a producer that emitted output
 without one). An analyzer that raises is recorded as a crashed pass and the run continues
@@ -31,9 +33,9 @@ Import points:
 from __future__ import annotations
 
 import os
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ..discovery import (
     DEFAULT_EXCLUDES,
@@ -62,7 +64,12 @@ from .base import (
     synthesize_file_anchors_for_paths,
     synthesize_file_symbols_for_dangling_edges,
 )
+from .edge_target import stamp_non_id_edge_endpoints
 from .file_records import repoint_file_references
+if TYPE_CHECKING:
+    from ..import_scope import ImportScope
+    from ..scip.sites import SiteTable
+
 from .registry import (
     RegisteredAnalyzer,
     clear_registry,
@@ -118,6 +125,46 @@ def stamp_analyzer_config_fingerprint(result: Any, analyzer: Any) -> None:
         "backend": analyzer.backend,
         "languages": list(analyzer.languages),
     })
+
+
+def collect_import_scopes(
+    result: Any, into: dict[str, "ImportScope"], repo_root: Path,
+) -> None:
+    """Gather one analyzer's per-file import tables under repo-relative paths.
+
+    The tables are what a linker knows about a file beyond its symbols and
+    edges (ADR-0064, piece b); ``AnalysisResult.import_scopes`` says what they
+    hold. Keys are normalised the way symbol paths are below (an analyzer may
+    report an absolute path), so a linker finds a file's table under the path
+    its symbols carry. The first table for a path is kept: two producers of
+    one file do not overwrite each other by arrival order. A skipped result
+    hands over nothing.
+    """
+    if getattr(result, "skipped", False):
+        return
+    root_prefix = normalize_path(str(repo_root)).rstrip("/") + "/"
+    for path, scope in getattr(result, "import_scopes", {}).items():
+        normed = normalize_path(path)
+        if normed.startswith(root_prefix):
+            normed = normed[len(root_prefix):]
+        into.setdefault(normed, scope)
+
+
+def collect_site_references(
+    result: Any, into: "SiteTable", repo_root: Path,
+) -> None:
+    """Gather one analyzer's site table (``AnalysisResult.site_references``)
+    under repo-relative paths, normalised as :func:`collect_import_scopes`
+    normalises its keys; the first table for a path is kept, and a skipped
+    result hands over nothing."""
+    if getattr(result, "skipped", False):
+        return
+    root_prefix = normalize_path(str(repo_root)).rstrip("/") + "/"
+    for path, sites in getattr(result, "site_references", {}).items():
+        normed = normalize_path(path)
+        if normed.startswith(root_prefix):
+            normed = normed[len(root_prefix):]
+        into.setdefault(normed, sites)
 
 
 def collect_analyzer_result(
@@ -281,6 +328,11 @@ def collect_analyzer_result(
         # override (WI-finij).
         if _derived == "" or not result.run.silence_reason:
             result.run.silence_reason = _derived
+        # An endpoint written by hand that is not shaped like an id becomes a
+        # boundary node finalize cannot attribute to this pass (edge_target's
+        # docstring). This is the last place the pass and its edges are
+        # still together, so count them here, on the run that is serialized.
+        stamp_non_id_edge_endpoints(result.run, result.symbols, result.edges)
         analysis_runs.append(result.run.to_dict())
         # WI-mosil central origin_run_id backstop. Direct-constructor analyzers
         # (toml/json/wgsl/sql and any future ones that build Symbols by hand
@@ -378,7 +430,7 @@ def _run_costed(func: Any, *args: Any, **kwargs: Any) -> tuple[Any, PassCost]:
 
     This is what the pool submits, so the clock starts and stops inside the
     worker. ``thread_time`` is per-thread: read on the orchestrating thread,
-    which only waits in ``as_completed``, it would report ~0 for every pass.
+    which only waits on the futures, it would report ~0 for every pass.
     An analyzer that raises propagates unchanged; its crash is recorded by the
     caller and there is no run to cost.
     """
@@ -401,6 +453,8 @@ def run_all_analyzers(
     repo_root: Path,
     max_files: int | None = None,
     profile: dict | None = None,
+    import_scopes: dict[str, "ImportScope"] | None = None,
+    site_references: "SiteTable | None" = None,
 ) -> tuple[
     list[dict],  # analysis_runs
     list[Symbol],  # all_symbols
@@ -426,6 +480,12 @@ def run_all_analyzers(
             ``profile.languages``; otherwise it's recorded in
             ``limits.skipped_passes`` with reason ``"no files matched"`` and
             not invoked.
+        import_scopes: Optional dict the caller owns; filled with every
+            analyzer's per-file import tables (``collect_import_scopes``) for
+            the caller to hand to the linkers. An out-parameter, so the
+            returned tuple keeps its shape.
+        site_references: Optional dict the caller owns; filled the same way
+            with every analyzer's site table (``collect_site_references``).
 
     Returns:
         Tuple of (analysis_runs, all_symbols, all_edges, all_usage_contexts,
@@ -470,8 +530,14 @@ def run_all_analyzers(
             )
             futures[future] = analyzer
 
-        for future in as_completed(futures):
-            analyzer = futures[future]
+        # Collected in SUBMISSION order (the registry's: priority, then
+        # name), never in the order the threads finish. ``all_symbols``,
+        # ``all_edges`` and ``analysis_runs`` are output, and a consumer that
+        # keeps the first or the last holder of a name reads the list order:
+        # collected as-completed, two runs of one tree disagreed (WI-sadod).
+        # ``result()`` blocks until that analyzer is done; the pool is drained
+        # before the ``with`` block exits either way.
+        for future, analyzer in futures.items():
             try:
                 result, cost = future.result()
             except CatalogueError:
@@ -500,6 +566,11 @@ def run_all_analyzers(
                 result, analysis_runs, all_symbols, all_edges, all_usage_contexts,
                 limits, analyzer_name=analyzer.name, cost=cost,
             )
+
+            if import_scopes is not None:
+                collect_import_scopes(result, import_scopes, repo_root)
+            if site_references is not None:
+                collect_site_references(result, site_references, repo_root)
 
             # Capture symbols for linkers (e.g., JNI needs c_symbols and java_symbols)
             if analyzer.capture_symbols_as and not result.skipped:

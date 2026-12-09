@@ -10,8 +10,9 @@ import pytest
 from hypergumbo_core.analyze.base import AnalysisResult
 from hypergumbo_lang_common import vue as vue_module
 from hypergumbo_lang_common.vue import analyze_vue, find_vue_files, is_vue_tree_sitter_available
+from hypergumbo_core.identity_schemes import STABLE_ID_PREFIX
 
-_CANONICAL_STABLE_ID_RE = re.compile(r"^hgstableid15:[0-9a-f]{16}$")
+_CANONICAL_STABLE_ID_RE = re.compile(r"^" + STABLE_ID_PREFIX + r"[0-9a-f]{16}$")
 
 def make_vue_file(tmp_path: Path, name: str, content: str) -> Path:
     """Create a Vue file in the temp directory."""
@@ -122,7 +123,7 @@ class TestAnalyzeVue:
         result = analyze_vue(tmp_path)
         directive = next((s for s in result.symbols if s.kind == "directive"), None)
         assert directive is not None
-        assert directive.name == "v-if"
+        assert directive.signature == "v-if"
         assert directive.meta.get("element") == "div"
 
     def test_extracts_directive_v_for(self, tmp_path: Path) -> None:
@@ -132,7 +133,7 @@ class TestAnalyzeVue:
 """)
         result = analyze_vue(tmp_path)
         directives = [s for s in result.symbols if s.kind == "directive"]
-        directive_names = {d.name for d in directives}
+        directive_names = {d.signature for d in directives}
         assert "v-for" in directive_names
         assert "v-bind:key" in directive_names
 
@@ -144,7 +145,7 @@ class TestAnalyzeVue:
         result = analyze_vue(tmp_path)
         directive = next((s for s in result.symbols if s.kind == "directive"), None)
         assert directive is not None
-        assert directive.name == "v-on:click"
+        assert directive.signature == "v-on:click"
         assert directive.meta.get("directive_type") == "v-on"
 
     def test_extracts_directive_colon_bind(self, tmp_path: Path) -> None:
@@ -155,7 +156,7 @@ class TestAnalyzeVue:
         result = analyze_vue(tmp_path)
         directive = next((s for s in result.symbols if s.kind == "directive"), None)
         assert directive is not None
-        assert directive.name == "v-bind:src"
+        assert directive.signature == "v-bind:src"
         assert directive.meta.get("directive_type") == "v-bind"
 
     def test_extracts_slot_default(self, tmp_path: Path) -> None:
@@ -548,7 +549,7 @@ export default {
 
         # Check directives
         directives = [s for s in result.symbols if s.kind == "directive"]
-        directive_names = {d.name for d in directives}
+        directive_names = {d.signature for d in directives}
         assert "v-if" in directive_names
         assert "v-for" in directive_names
         assert "v-bind:key" in directive_names
@@ -589,7 +590,7 @@ export default {
 
     def test_all_symbols_have_canonical_stable_id(self, tmp_path: Path) -> None:
         """WI-rijup: every emitted Symbol.stable_id is the canonical sha256
-        form (``hgstableid15:<16hex>``), not the raw composite ``vue:...`` id.
+        form (``hgstableid<N>:<16hex>``), not the raw composite ``vue:...`` id.
 
         Reuses the complete-component fixture (directives, slots, props, and a
         style block) so the assertion is non-vacuous.
@@ -737,7 +738,7 @@ export default {
         result = analyze_vue(tmp_path)
         directive = next((s for s in result.symbols if s.kind == "directive"), None)
         assert directive is not None
-        assert directive.name == "v-on:click"
+        assert directive.signature == "v-on:click"
         assert directive.meta.get("handler_expression") == "toggleMenu"
 
     def test_directive_without_value_no_handler(self, tmp_path: Path) -> None:

@@ -1,0 +1,42 @@
+- op: create  # 50f5
+  at: '2026-11-25T14:33:21Z'  # 50f5
+  by: agent  # 50f5
+  actor: jgstern_agent  # 50f5
+  clock: 1  # 50f5
+  nonce: 50f5  # 50f5
+  data:  # 50f5
+    kind: work_item  # 50f5
+    title: "method-call-recovery binds more as analyzers stop guessing: class_hint edges 67 to 80 on five JS/TS trees"  # 50f5
+    status: todo_hard  # 50f5
+    priority: 3  # 50f5
+    parent:  # 50f5
+    tags:  # 50f5
+    - analysis_quality  # 50f5
+    - shared_call_resolution  # 50f5
+    isbefore: []  # 50f5
+    duplicate_of: []  # 50f5
+    not_duplicate_of: []  # 50f5
+    pr_ref:  # 50f5
+    description: "STATEMENT: a stub on any receiver is not bound to a method of a class merely because the caller instantiates that class somewhere. OBSERVED: the linker (priority 35) reads the stubs the adapters now leave; ADR-0064's sample put class_hint at 6 wrong of 15. JS/TS five trees 67 -> 80 (137 before the second round typed more receivers); C# 123 -> 47. Decide with the owner's O1 ruling whether class_hint stays a reason to bind.\n\nEvidence and method: ~/hypergumbo_lab_notebook/pilot_11252026/DESIGN.md and final/ (maps mine_e948 at e948d2ae3 against before/ at dev 0d3c12ff4; hand samples seed 20261125). Found during the ADR-0064 pilot (rust, csharp, javascript/typescript); not built there because fewer than two of the three pilot languages need it, or because it is the analyzer's own."  # 50f5
+    fields: {}  # 50f5
+- op: discuss  # 59b4
+  at: '2026-11-25T19:13:32Z'  # 59b4
+  by: agent  # 59b4
+  actor: jgstern_agent  # 59b4
+  clock: 2  # 59b4
+  nonce: 59b4  # 59b4
+  message: "Batch 5a: on okhttp and detekt-core the class_hint mark went from 530 to 2,318 resolved Kotlin calls once the Kotlin analyzer reports constructions and calls instead of binding by name (2,033 of them on calls nothing resolved before). A blind judge read 15 of the new ones: 14 right, 1 the right type with the wrong overload. The Kotlin worker read 10: 9 right, 1 wrong (chunkSizes.add(..), a library name: this linker does not read stdlib_member_name; not changed in the batch because one measured edge did not justify moving the pilot languages). The linker now skips a stub an earlier linker resolved (30 wrong second edges on jedis and commons-compress before that). Evidence: ~/hypergumbo_lab_notebook/batch5a_11262026/judge/."  # 59b4
+- op: discuss  # d481
+  at: '2026-11-26T00:07:36Z'  # d481
+  by: agent  # d481
+  actor: jgstern_agent  # d481
+  clock: 3  # d481
+  nonce: d481  # d481
+  message: "Overload step, Java / Kotlin / C#. The recovery linker kept one member per name on a class (the last) and now keeps all and takes the ones the stub's argument_count admits (102 class_hint binds on okhttp moved to another overload of the same method). Its first version of that change made SECOND edges: once the pick differed from the overload the caller already reached, the already-resolved check no longer fired and a stub that belongs to another receiver (response.trailers() beside MockResponse.Builder().trailers(h)) was bound: a blind judge read 19 such new binds, 18 wrong (9 of 9 Java: Map.get on Jedis.get, ByteBuffer.position on a private long FIELD named position; 9 of 10 Kotlin). The linker now skips a stub when the caller already reaches any overload of that name on the chosen class; 16 of the 18 are gone. Still true and not changed: a class member that is a field can be the bind (position), and the premise that a class the caller constructs is the receiver of a later call of that name is not checked by anything but the name. Final class_hint counts against dev after batch 5a: Java 237 to 218, Kotlin 2,318 to 2,307, C# 47 to 46. Evidence: ~/hypergumbo_lab_notebook/overloads_11252026/judge/."  # d481
+- op: discuss  # 61ce
+  at: '2026-11-30T14:34:34Z'  # 61ce
+  by: agent  # 61ce
+  actor: jgstern_agent  # 61ce
+  clock: 4  # 61ce
+  nonce: 61ce  # 61ce
+  message: "PHP instance, found in PR #2473 (the v21 pull request) (a7e4eb464 stopped the property case only): at 576d876dd a method `Ctl::run` that does `$s = new Svc(); config(); $this->user();` gets calls Ctl.run -> Svc.config and Ctl.run -> Svc.user at 0.5, resolved_by class_hint from method-call-recovery-linker (closure/dg/probes/php_mcr), although `config()` is a bare function call and `$this->user()` has `$this` (Ctl) as its receiver; neither is a call on the constructed Svc. On koel the property form of this produced 11 wrong calls edges before a7e4eb464 (gpdr builder's arm); the method form was not counted."  # 61ce

@@ -177,7 +177,9 @@ def test_committed_map_parses_and_targets_exist() -> None:
 
 
 def test_committed_map_covers_the_java_polyglot_case() -> None:
-    """The filed WI-zaziz case: java.py -> test_polyglot_call_site_coverage.py."""
+    """The map pairs java.py with test_polyglot_call_site_coverage.py, the
+    coverage-without-import case the module docstring describes. (history:
+    WI-zaziz)"""
     helper = _load_helper()
     dep_map = helper.parse_map(MAP_PATH.read_text())
     java = "packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/java.py"

@@ -15,11 +15,13 @@ from hypergumbo_core.analyze.base import make_file_id
 from hypergumbo_core.analyze.file_records import (
     file_reference_dst,
     is_file_pseudo_symbol,
+    name_file_pseudo_symbols_by_path,
     repoint_file_references,
     rewire_endpoints,
     unify_file_pseudo_symbols,
 )
 from hypergumbo_core.ir import Edge, Span, Symbol, UsageContext
+from hypergumbo_core.identity_schemes import STABLE_ID_PREFIX
 
 
 def _file(lang: str, path: str, origin: str = "javascript", end: int = 1,
@@ -167,7 +169,7 @@ class TestTwoRecordsOneId:
         analyzer = _file("typescript", "pkg/src/index.ts", end=30, meta={"module_system": "esm"})
         synthesized = _file("typescript", "pkg/src/index.ts",
                             origin="orchestrator_file_symbol_synthesis", end=31)
-        analyzer.stable_id = synthesized.stable_id = "hgstableid15:0123456789abcdef"
+        analyzer.stable_id = synthesized.stable_id = f"{STABLE_ID_PREFIX}0123456789abcdef"
         other = _file("typescript", "pkg/src/other.ts")
         symbols = [analyzer, other, synthesized]
         edge = _edge("json:pkg/package.json:5-5:main:file", analyzer.id, "defines_target")
@@ -176,7 +178,7 @@ class TestTwoRecordsOneId:
         assert symbols == [analyzer, other]
         assert symbols[0] is analyzer
         assert analyzer.origin == ["javascript", "orchestrator_file_symbol_synthesis"]
-        assert analyzer.span.end_line == 31 and analyzer.stable_id == "hgstableid15:0123456789abcdef"
+        assert analyzer.span.end_line == 31 and analyzer.stable_id == f"{STABLE_ID_PREFIX}0123456789abcdef"
         assert edge.dst == analyzer.id and edge.edge_key == key
 
     def test_a_same_id_pair_beside_another_language_slot(self) -> None:
@@ -285,6 +287,42 @@ class TestFoldKeepsProvenance:
         assert first.derived_from == [own.id, "edge:js-stub"]
 
 
+    def test_one_id_from_both_producers_folds_with_both_provenances(self) -> None:
+        """WI-vavag: the script analyzer mints the component's node in its own
+        ``vue:`` slot, so the template analyzer's edge and the linker's are
+        identical with no rewiring; the fold still keeps the linker's statement
+        of which placeholder it consumed."""
+        own = _file("vue", "src/App.vue")
+        kid = _file("vue", "src/Kid.vue")
+        a, b = _member("vue", "src/App.vue", "a"), _member("vue", "src/App.vue", "b")
+        template = Edge.create(
+            src=own.id, dst=kid.id, edge_type="imports", line=1, origin="vue",
+            origin_run_id="run", evidence_type="import", meta={"component_name": "Kid"},
+        )
+        resolved = Edge.create(
+            src=own.id, dst=kid.id, edge_type="imports", line=3,
+            origin="js-module-linker", origin_run_id="run",
+            evidence_type="import_resolution", derived_from=[own.id, "edge:stub"],
+        )
+        # Control: a relation between two members is deduplicate_edges' alone.
+        call, again = _edge(a.id, b.id, "calls"), _edge(a.id, b.id, "calls")
+        again.origin, again.derived_from = ["recovery"], [a.id, "edge:call-stub"]
+        # A relation with the file node at one end only, either end.
+        from_file, from_file_too = _edge(own.id, a.id, "calls"), _edge(own.id, a.id, "calls")
+        to_file, to_file_too = _edge(b.id, own.id), _edge(b.id, own.id)
+        for edge, origin in ((from_file_too, "x-linker"), (to_file_too, "y-linker")):
+            edge.origin, edge.derived_from = [origin], [origin, "edge:s"]
+        assert unify_file_pseudo_symbols(
+            [own, kid, a, b],
+            [template, resolved, call, again, from_file, from_file_too, to_file, to_file_too],
+        ) == {}
+        assert template.origin == ["vue", "js-module-linker"]
+        assert template.derived_from == [own.id, "edge:stub"]
+        assert (from_file.origin, from_file.derived_from) == (["test", "x-linker"], ["x-linker", "edge:s"])
+        assert (to_file.origin, to_file.derived_from) == (["test", "y-linker"], ["y-linker", "edge:s"])
+        assert call.origin == ["test"] and call.derived_from is None
+
+
 class TestFileReferenceDst:
     @staticmethod
     def _dst(root: Path, lang: str, importer: str, import_path: str) -> str | None:
@@ -328,3 +366,65 @@ class TestFileReferenceDst:
             "./",                     # a directory
         ):
             assert self._dst(root, "vue", "src/App.vue", import_path) is None
+
+
+class TestAFileNodeIsNamedByItsPath:
+    """The file pseudo-symbol's ``name`` is its repo-relative path (spec, "A
+    node id's name slot is its sanitized name"; py.py and the orchestrator's
+    anchors name it so). Six producers named it by the basename (html, yaml,
+    ansible, the websocket linker) or the stem (the js-module and
+    vue-component linkers): ``logo`` for ``app/logo.png``. The name is not a
+    stable-id input for this kind (``make_file_stable_id`` hashes language and
+    path), so renaming moves no identity."""
+
+    def test_basename_and_stem_names_become_the_path(self) -> None:
+        stem = _file("javascript", "app/logo.png", origin="js-module-linker")
+        stem.name = "logo"
+        base = _file("html", "docs/a.html", origin="html")
+        base.name = "a.html"
+        symbols = [stem, base]
+        assert name_file_pseudo_symbols_by_path(symbols) == 2
+        assert [(s.name, s.path) for s in symbols] == [
+            ("app/logo.png", "app/logo.png"), ("docs/a.html", "docs/a.html"),
+        ]
+        assert name_file_pseudo_symbols_by_path(symbols) == 0
+
+    def test_what_is_not_a_file_pseudo_symbol_keeps_its_name(self) -> None:
+        """Control: a manifest entry of kind ``file``, a member, a pathless one."""
+        manifest = Symbol(
+            id="toml:pyproject.toml:5-5:tool:file", name="tool", kind="file",
+            language="toml", path="pyproject.toml",
+            span=Span(start_line=5, end_line=5, start_col=0, end_col=0),
+            origin="toml", origin_run_id="run", meta={"entry_role": "script"},
+        )
+        member = _member("typescript", "src/a.ts", "go")
+        nopath = _file("typescript", "")
+        nopath.name = "x"
+        assert name_file_pseudo_symbols_by_path([manifest, member, nopath]) == 0
+        assert (manifest.name, member.name, nopath.name) == ("tool", "go", "x")
+
+
+def test_a_run_names_every_file_node_by_its_path(tmp_path: Path) -> None:
+    """The pass is wired into the run, after the linkers (the js-module linker
+    mints the asset's file node; the html and yaml analyzers name theirs by
+    the basename)."""
+    import json
+
+    from hypergumbo_core import cli
+
+    repo = tmp_path / "repo"
+    (repo / "app").mkdir(parents=True)
+    (repo / "docs").mkdir()
+    (repo / "app" / "index.js").write_text(
+        "import logo from './logo.png';\nexport function main() { return logo; }\n"
+    )
+    (repo / "app" / "logo.png").write_bytes(b"\x89PNG\r\n")
+    (repo / "docs" / "page.html").write_text("<html><body>x</body></html>\n")
+    (repo / "docs" / "conf.yaml").write_text("a: 1\n")
+    out = tmp_path / "map.json"
+    cli.run_behavior_map(repo_root=repo, out_path=out)
+    files = {n["path"]: n for n in json.loads(out.read_text())["nodes"]
+             if n["kind"] == "file" and n["id"].endswith(":1-1:file:file")}
+    assert {"app/logo.png", "docs/page.html", "docs/conf.yaml"} <= set(files)
+    assert files["app/logo.png"]["origin"][0] == "js-module-linker"
+    assert [(p, n["name"]) for p, n in files.items() if n["name"] != p] == []

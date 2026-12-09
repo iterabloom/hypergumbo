@@ -10,6 +10,7 @@ import pytest
 from hypergumbo_core.analyze.base import AnalysisResult
 from hypergumbo_lang_common import astro as astro_module
 from hypergumbo_lang_common.astro import analyze_astro, find_astro_files, is_astro_tree_sitter_available
+from hypergumbo_core.identity_schemes import STABLE_ID_PREFIX
 
 def make_astro_file(tmp_path: Path, name: str, content: str) -> Path:
     """Create an Astro file in the temp directory."""
@@ -198,7 +199,7 @@ import Counter from './Counter.astro';
         result = analyze_astro(tmp_path)
         directive = next((s for s in result.symbols if s.kind == "directive"), None)
         assert directive is not None
-        assert directive.name == "client:load"
+        assert directive.name == "Counter:client:load"
         assert directive.meta.get("element") == "Counter"
         assert directive.meta.get("directive_type") == "client"
 
@@ -212,7 +213,7 @@ import Heavy from './Heavy.astro';
         result = analyze_astro(tmp_path)
         directive = next((s for s in result.symbols if s.kind == "directive"), None)
         assert directive is not None
-        assert directive.name == "client:idle"
+        assert directive.name == "Heavy:client:idle"
 
     def test_extracts_client_directive_visible(self, tmp_path: Path) -> None:
         make_astro_file(tmp_path, "index.astro", """---
@@ -224,7 +225,7 @@ import Image from './Image.astro';
         result = analyze_astro(tmp_path)
         directive = next((s for s in result.symbols if s.kind == "directive"), None)
         assert directive is not None
-        assert directive.name == "client:visible"
+        assert directive.name == "Image:client:visible"
 
     def test_creates_import_edge(self, tmp_path: Path) -> None:
         make_astro_file(tmp_path, "index.astro", """---
@@ -475,7 +476,7 @@ const description = 'A test page';
         # Check directives
         directives = [s for s in result.symbols if s.kind == "directive"]
         assert len(directives) == 1
-        assert directives[0].name == "client:load"
+        assert directives[0].signature == "client:load"
 
         # Check edges: 3 frontmatter imports + 3 component-ref imports = 6 total.
         edges = [e for e in result.edges if e.edge_type == "imports"]
@@ -483,7 +484,7 @@ const description = 'A test page';
 
     def test_all_symbols_have_canonical_stable_id(self, tmp_path: Path) -> None:
         # WI-rijup: stable_id must be the canonical sha256 form
-        # (``hgstableid15:<16hex>``), produced by make_doc_stable_id — not the raw
+        # (``hgstableid<N>:<16hex>``), produced by make_doc_stable_id — not the raw
         # composite Symbol.id. Reuse the complete-component fixture so the
         # variable, slot, and directive sites are all exercised.
         make_astro_file(tmp_path, "Page.astro", """---
@@ -513,7 +514,7 @@ const description = 'A test page';
         result = analyze_astro(tmp_path)
         assert not result.skipped
         assert len(result.symbols) >= 1
-        canonical = re.compile(r"^hgstableid15:[0-9a-f]{16}$")
+        canonical = re.compile(r"^" + STABLE_ID_PREFIX + r"[0-9a-f]{16}$")
         for symbol in result.symbols:
             assert canonical.match(symbol.stable_id), symbol.stable_id
 

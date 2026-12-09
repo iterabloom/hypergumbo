@@ -49,3 +49,19 @@
   clock: 5  # 63d7
   nonce: 63d7  # 63d7
   message: "2026-11-07 docstring audit (dev 4f2feb451b): related item filed: the containment linker does not root constructor-kind symbols, so java and dart constructions reach no initializer (construction.py pairs empty). r26, v10."  # 63d7
+- op: update  # 019e
+  at: '2026-12-02T01:46:45Z'  # 019e
+  by: agent  # 019e
+  actor: jgstern_agent  # 019e
+  clock: 6  # 019e
+  nonce: 019e  # 019e
+  set:  # 019e
+    status: done  # 019e
+    pr_ref: '2500'  # 019e
+- op: discuss  # f2ca
+  at: '2026-12-02T01:46:45Z'  # f2ca
+  by: agent  # f2ca
+  actor: jgstern_agent  # f2ca
+  clock: 7  # f2ca
+  nonce: f2ca  # f2ca
+  message: "FIXED in PR #2500. Repro re-run 2026-12-02 on dev 4b0af5b22 (PR #2500 merged) through the CLI: `hypergumbo run <fixture> --out m.json`, fixtures under the session scratchpad closure/ (copied to ~/hypergumbo_lab_notebook/call_graph_plan1_12012026/prb/closure/). Observed: `Widget(int n) { setup(); }` gives calls Widget.Widget -> Widget.setup line 14 (own_type): a constructor body is a caller. `var w = Widget(1);` (no `new`) gives instantiates main -> Widget line 43 (same_module)."  # f2ca

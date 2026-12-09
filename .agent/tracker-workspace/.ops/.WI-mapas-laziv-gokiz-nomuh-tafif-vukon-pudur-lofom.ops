@@ -1,0 +1,52 @@
+- op: create  # bfb7
+  at: '2026-11-25T07:12:29Z'  # bfb7
+  by: agent  # bfb7
+  actor: jgstern_agent  # bfb7
+  clock: 1  # bfb7
+  nonce: bfb7  # bfb7
+  data:  # bfb7
+    kind: work_item  # bfb7
+    title: "java: super.m() takes the same path as this.m() and binds the calling class's own override"  # bfb7
+    status: todo_hard  # bfb7
+    priority: 2  # bfb7
+    parent:  # bfb7
+    tags:  # bfb7
+    - call_graph  # bfb7
+    - analysis_quality  # bfb7
+    - call_matrix  # bfb7
+    isbefore: []  # bfb7
+    duplicate_of: []  # bfb7
+    not_duplicate_of: []  # bfb7
+    pr_ref:  # bfb7
+    description: "STATEMENT\nA Java `super.m()` call binds the method an ancestor declares, never the calling class's own override of m.\n\nOBSERVED (read in the code 2026-11-25, mark PR head; not yet reproduced on a fixture)\njava.py ~3196 (Case 1): `super.m()` takes the same `own_members[current_class.m]` path as `this.m()`. When the class overrides m and calls `super.m()` inside it (the common shape), the edge is the method calling itself. The mark on that edge is own_type.\n\nBEFORE FIXING: write the fixture (class B { m() }, class C extends B { m() { super.m(); } }) and read the edge; count `super.` call edges whose source and destination are the same symbol on jedis and one more Java tree.\n\nANALOGUES NOT CHECKED: objc `[super m]` (objc.py:1089 keeps the lookup's value; whether it binds the own class's m was not checked), kotlin, scala, csharp `base.M()`, swift `super.m()`, php `parent::m()`, python `super().m()`, ruby `super`.\n\nSource: ~/hypergumbo_lab_notebook/resolution_mark_11252026/mainB/FINAL_REPORT.md, guess-prone 1; mainA/RESULTS.md 16."  # bfb7
+    fields: {}  # bfb7
+- op: update  # 5970
+  at: '2026-12-02T09:54:43Z'  # 5970
+  by: agent  # 5970
+  actor: jgstern_agent  # 5970
+  clock: 2  # 5970
+  nonce: '5970'  # 5970
+  set:  # 5970
+    description: "Fold 2026-12-02, third pass (owner: fold same-issue items at any priority among the single-language items). Folded in: WI-hatov-tijuj-vigup-tulul-hogin-hojon-jonak-bozif, the same defect with a fixture. From it (review 2026-11-01, dev 100b6fbb6e): analyze_java on `public class A extends B { void m() { super.m(); } } class B { void m() {} }` emits A.m -> A.m (ast_call_direct); in survey output that self-loop is removed by deduplicate_edges(remove_self_loops=True), so it is invisible there. A VISIBLE false edge exists too: super.go() inside a NON-override Kid.other binds Kid.other -> Kid.go instead of Base.go; super.write(b) on an external OutputStream also self-loops. Expected: A.m -> B.m, or an unresolved edge the inherited_calls linker walks from the PARENT. Not checked there: Kotlin, Scala and C# super calls.\n\n---\nTHE TEXT BELOW IS THIS ITEM'S OWN, KEPT AS IT WAS BEFORE THIS FOLD (the header above supersedes any part it says is moved or done):\n\nSTATEMENT\nA Java `super.m()` call binds the method an ancestor declares, never the calling class's own override of m.\n\nOBSERVED (read in the code 2026-11-25, mark PR head; not yet reproduced on a fixture)\njava.py ~3196 (Case 1): `super.m()` takes the same `own_members[current_class.m]` path as `this.m()`. When the class overrides m and calls `super.m()` inside it (the common shape), the edge is the method calling itself. The mark on that edge is own_type.\n\nBEFORE FIXING: write the fixture (class B { m() }, class C extends B { m() { super.m(); } }) and read the edge; count `super.` call edges whose source and destination are the same symbol on jedis and one more Java tree.\n\nANALOGUES NOT CHECKED: objc `[super m]` (objc.py:1089 keeps the lookup's value; whether it binds the own class's m was not checked), kotlin, scala, csharp `base.M()`, swift `super.m()`, php `parent::m()`, python `super().m()`, ruby `super`.\n\nSource: ~/hypergumbo_lab_notebook/resolution_mark_11252026/mainB/FINAL_REPORT.md, guess-prone 1; mainA/RESULTS.md 16."  # 5970
+- op: discuss  # 9f21
+  at: '2026-12-02T09:54:43Z'  # 9f21
+  by: agent  # 9f21
+  actor: jgstern_agent  # 9f21
+  clock: 3  # 9f21
+  nonce: 9f21  # 9f21
+  message: "Fold 2026-12-02, third pass (owner: fold same-issue items at any priority among the single-language items). Survivor; folded in: WI-hatov-tijuj-vigup-tulul-hogin-hojon-jonak-bozif. The description opens with a header saying what came from where; this item's own text follows unchanged."  # 9f21
+- op: update  # aadb
+  at: '2026-12-02T14:15:54Z'  # aadb
+  by: agent  # aadb
+  actor: jgstern_agent  # aadb
+  clock: 4  # aadb
+  nonce: aadb  # aadb
+  set:  # aadb
+    status: done  # aadb
+- op: discuss  # b62c
+  at: '2026-12-02T14:15:55Z'  # b62c
+  by: agent  # b62c
+  actor: jgstern_agent  # b62c
+  clock: 5  # b62c
+  nonce: b62c  # b62c
+  message: "Already fixed by 206ea2225 (2026-11-25); PR #2518 adds the non-override regression test (test_java_call_facts.py). BEHAVIORAL EVIDENCE: Re-run on merged dev 4f00dca1a (PR #2518), table: ~/hypergumbo_lab_notebook/demo_prep_12022026/CLOSURE_PR2.md. survey of ~/hg_wt_scratch/java/mapas -> 'calls Kid.other -> src/p/Kid.java:7-7:Base.go:method', no Kid.other -> Kid.go, A.m -> B.m. Kotlin (kotlin.py ~2908), Scala (~3639), C# base.M() (~3131) read: already report against the parent; not run."  # b62c

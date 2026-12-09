@@ -58,7 +58,7 @@ fold-target map (WI-butol).
 from __future__ import annotations
 
 import ast
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
@@ -919,6 +919,58 @@ def is_initializer(kind: str, name: str, language: str) -> bool:
     return member_short_name(name) in _INITIALIZER_NAMES_BY_LANGUAGE.get(
         language, frozenset(),
     )
+
+
+#: Languages whose call written on a value (``v.f()``) runs only a member
+#: that takes its receiver, and whose analyzer records one that does not as
+#: ``meta["static"]``: Rust (an associated function is called by its path) and
+#: Swift (a ``static`` / ``class`` member is called on the type).
+_A_VALUE_RUNS_ONLY_WHAT_TAKES_A_RECEIVER: Final[frozenset[str]] = frozenset({"rust", "swift"})
+
+#: Languages whose call written on the type (``T.f()``) runs only a member
+#: that takes no receiver: Swift (a type member; an initialiser is not a
+#: member this rule judges). Rust's path call (``Type::f(..)``) runs either.
+_THE_TYPE_RUNS_ONLY_WHAT_TAKES_NO_RECEIVER: Final[frozenset[str]] = frozenset({"swift"})
+
+
+def takes_no_receiver(meta: Mapping[str, object] | None) -> bool:
+    """Does a member with ``meta`` take no receiver: the registered
+    ``meta["static"]``, which the Apex analyzer writes for a ``static``
+    method or field, the Hack analyzer on every method (``False`` too), the
+    Rust analyzer for an associated function and the Swift analyzer for a
+    ``static`` / ``class`` member. The ONE reader of the fact; which calls may run such a member is each
+    language's statement (:func:`runs_on_a_value`, :func:`runs_on_the_type`).
+    """
+    return (meta or {}).get("static") is True
+
+
+def runs_on_a_value(language: str, meta: Mapping[str, object] | None) -> bool:
+    """Can a call written on a value (``v.f()``) run a member of ``language``
+    with ``meta``?
+
+    Not one that takes no receiver (:func:`takes_no_receiver`) in Rust, whose
+    method-call syntax looks only among functions that take their receiver
+    (diesel's ``fn execute(query: Self, conn)`` is called by its path,
+    ``Type::f(..)``), nor in Swift, where a type member is called on the type.
+    Every other language: yes, a static member included (Java runs one called
+    on an instance). Asked for Rust by the analyzer's in-file bind, the
+    inherited-calls pass and the single-holder name step, where a stub's
+    ``call_construct`` ``"method"`` says the call is on a value; asked for
+    Swift by ``overload_arity.reaches``, where the stub's typed receiver says
+    so (a Swift ``T.m()`` stub is a ``"method"`` construct too, so a caller
+    must not read ``call_construct`` as "on a value" for Swift).
+    """
+    return not (
+        language in _A_VALUE_RUNS_ONLY_WHAT_TAKES_A_RECEIVER and takes_no_receiver(meta)
+    )
+
+
+def runs_on_the_type(language: str, meta: Mapping[str, object] | None) -> bool:
+    """Can a call written on the type (``T.f()``) run a member of ``language``
+    with ``meta``? In Swift only one that takes no receiver
+    (:func:`takes_no_receiver`); in Rust (a path call runs a method or an
+    associated function) and every other language: yes."""
+    return language not in _THE_TYPE_RUNS_ONLY_WHAT_TAKES_NO_RECEIVER or takes_no_receiver(meta)
 
 
 def is_abstract_type(kind: str, modifiers: Sequence[str] = ()) -> bool:

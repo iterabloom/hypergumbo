@@ -1,0 +1,36 @@
+- op: create  # 753e
+  at: '2026-12-04T09:28:14Z'  # 753e
+  by: agent  # 753e
+  actor: jgstern_agent  # 753e
+  clock: 1  # 753e
+  nonce: 753e  # 753e
+  data:  # 753e
+    kind: work_item  # 753e
+    title: "smart-test has no help option: --help is handed to pytest, so a help request prints no usage and starts a run's selection, seen on scripts/smart-test --help"  # 753e
+    status: todo_hard  # 753e
+    priority: 3  # 753e
+    parent:  # 753e
+    tags:  # 753e
+    - smart_test  # 753e
+    - test_infrastructure  # 753e
+    isbefore: []  # 753e
+    duplicate_of: []  # 753e
+    not_duplicate_of: []  # 753e
+    pr_ref:  # 753e
+    description: "REPRO (2026-12-04, main checkout on a feature branch with source changes; dev was 00752439b)\n  scripts/smart-test --help > log 2>&1; echo $?\nObserved: exit 0 after 20 s. No usage text for smart-test anywhere. The log shows a normal start: \"stopped a graph rebuild (pid ...): a test run has the machine\", the mypy ratchet, the selection (\"Running 269 affected test files with scoped coverage\"), then \"Targeted run (269 test files, 1 changed sources)\" and the coverage warning. pytest's own usage text is line 1 of .ci/pytest-output.log; no test ran.\n\nMECHANISM\nscripts/smart-test has no help case. Its argument loop sends every `-*` it does not name to PYTEST_ARGS (the `-*)` arm), HAS_EXPLICIT_TESTS stays false, so the self-selected path runs in full and pytest is finally started with `--help`.\n\nEXTENT\n- `--help`: observed.\n- `-h`: same arm of the loop; not run.\n- Side effects of the help request, each observed in the one run: a background graph rebuild is stopped; the lock is taken; the selection runs; the run reports itself as a targeted run with exit 0.\n- Not checked: whether `.ci/affected-tests.txt` was rewritten (it was restored without a look); every other script under scripts/ that parses its own flags (scripts/prepr has a working --help; coverage-select and tracker use argparse).\n\nCLOSE WHEN\n- `scripts/smart-test --help` and `-h` print smart-test's own switches and exit 0 without taking the lock, stopping a graph rebuild, selecting, or writing a file;\n- pytest's own help stays reachable (for example after `--`);\n- a test runs both spellings against the real script and goes red when the help case is removed."  # 753e
+    fields: {}  # 753e
+- op: update  # 8912
+  at: '2026-12-04T10:39:57Z'  # 8912
+  by: agent  # 8912
+  actor: jgstern_agent  # 8912
+  clock: 2  # 8912
+  nonce: '8912'  # 8912
+  set:  # 8912
+    status: done  # 8912
+- op: discuss  # fcf3
+  at: '2026-12-04T10:39:57Z'  # fcf3
+  by: agent  # fcf3
+  actor: jgstern_agent  # fcf3
+  clock: 3  # fcf3
+  nonce: fcf3  # fcf3
+  message: "Fixed in PR #2556 (1bf85aee5, af865cf5f). The help request is answered before the script does anything.\n\nREPRO RE-RUN on dev f1ca24815 (the filed command):\n  scripts/smart-test --help > log 2>&1; echo $?   ->  0, in under a second; the log is 24 lines starting \"Usage:\" and names every switch; no selection line, no \"graph rebuild\" line. -h: the same.\n  .ci/.smart-test.lock was not touched (same mtime), no pid file, the working tree unchanged (the item's unchecked point about .ci/affected-tests.txt: not rewritten).\n  scripts/smart-test --pytest-help prints pytest's own usage. pytest's help is NOT reachable after `--` (there every argument is a test target, by the script's own rule); the close condition gave that only as an example.\nA CASE THE ITEM DOES NOT NAME: the help request after other switches (--no-select-shadow --no-select-union -n0 -p no:cacheprovider --help), in tests/test_smart_test_help_and_kill.py against the shipped script in a throwaway repository; and `-- --help` is not taken as a help request.\nCONTROL: with the help case removed, test_help_prints_the_switches_and_starts_nothing[--help], [-h] and test_help_names_every_switch_of_the_argument_loop go red.\n\nNOT ASSERTED: any other script under scripts/ that parses its own flags (not swept); that the header's one-line descriptions of the five switches added to the list are complete accounts of them.\nRESIDUAL: none."  # fcf3

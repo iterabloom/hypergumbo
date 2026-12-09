@@ -25,11 +25,20 @@
 # - the two `rename` lines: an output file and a results-cache file are written
 #   to a sibling and renamed into place, so an interrupted run leaves no
 #   truncated file (safety_zones.py, `_publish_when_complete`).
-exec	git check-ignore --no-index -z --stdin
-exec	git config --get remote.origin.url
-exec	git ls-tree -r -z --name-only HEAD
-exec	git rev-list --max-parents=0 HEAD
-exec	git rev-parse HEAD
+#
+# git's `-c` hardening options are left out of the exec lines by the reducer
+# (README). Availability probes run from the filesystem root and make no
+# directory of their own.
+#
+# The git lines carry `-C <repo>` since git is started in the filesystem root
+# and pointed at the repository (safety_zones.repo_inspect_git: a version
+# manager's shim for git must not read the repository's `.tool-versions`).
+# Seen on a local trace of `sketch` (2026-12-06).
+exec	git -C <repo> check-ignore --no-index -z --stdin
+exec	git -C <repo> config --get remote.origin.url
+exec	git -C <repo> ls-tree -r -z --name-only HEAD
+exec	git -C <repo> rev-list --max-parents=0 HEAD
+exec	git -C <repo> rev-parse HEAD
 exec	hypergumbo sketch <repo>
 exec	hypergumbo slice --input <out>/... --entry backend/app/main.py --out <out>/...
 exec	hypergumbo survey <repo> --out <out>/...

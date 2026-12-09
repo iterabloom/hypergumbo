@@ -18,9 +18,20 @@ This module provides the core storage operations for the tracker:
   detection on add().
 - **CRUD:** add(), update(), discuss(), lock/unlock methods with advisory
   file locking (flock) around appends.
-- **Durability:** Each op is written and fsynced under the per-file flock and
-  mirrored to the out-of-repo journal (`journal.mirror_op`) inside the same
-  lock, so no working-tree git operation can lose it.
+- **Two-user sharing:** A human and an agent uid can share one tracker. Ops
+  files are opened 0o664 and `.ops/` is made setgid 2775, with the umask
+  cleared so the mode bits hold; `_ensure_dir_group_writable` repairs a
+  directory the writer owns. When the other user owns an ops file without
+  group-write, `_take_ownership_via_tmp` copies it to a temp file in the
+  same directory and renames it over the original atomically, so readers
+  never see a half-replaced file. `_append_op` refuses (CorruptFileError)
+  to append to an item whose op log does not compile, until a human
+  inspects it.
+- **Durability:** Each item op is written and fsynced under the per-file flock
+  and mirrored to the out-of-repo journal (`journal.mirror_op`) inside the
+  same lock, so no working-tree git operation can lose it. The global
+  edit-mode log (below) is flocked and fsynced but not mirrored: it is
+  gitignored and outside `.ops/`, so checkout and sync never touch it.
 - **Custom-field key gate:** add() and update() pass every custom-field key
   being written through `check_field_key` (in the store, not just the CLI, so
   every writer is gated): a key may not reuse a core attribute name, nor differ
@@ -32,6 +43,12 @@ This module provides the core storage operations for the tracker:
   discuss_clear, lock/unlock, freeze/unfreeze, repair_drift and edit-mode
   on/off, and LockedFieldError for touching a field locked on HEAD or any
   Lamport branch.
+- **Discussion limits:** An agent's discuss() on an item is refused with
+  DiscussionRateLimitError once that item's discussion today (UTC) reaches
+  200,000 estimated tokens (4.4 chars per token, counting the day's
+  discuss and summarize messages by anyone). Any discuss() other than a
+  clear warns, without refusing, when the item already has 20 or more
+  entries, and suggests --summarize.
 - **Freeze:** freeze() copies the ops file to a read-only `.frozen` sentinel;
   `_append_op` refuses agent writes while it exists and a human write
   refreshes it. drift_check() compares ops file and sentinel byte-for-byte;
@@ -522,8 +539,9 @@ def _compute_simhash(text: str) -> int:
     Hash each token with a lightweight hash, accumulate bit-position votes,
     threshold to produce a fingerprint of _SIMHASH_BITS width.
 
-    Uses FNV-like hashing for speed and good distribution within
-    the target bit range.
+    Hashes each token with SHA-1 (``usedforsecurity=False``) masked to
+    the low _SIMHASH_BITS bits, for good distribution within the target
+    bit range.
     """
     tokens = _tokenize(text)
     if not tokens:
@@ -534,7 +552,7 @@ def _compute_simhash(text: str) -> int:
     mask = (1 << _SIMHASH_BITS) - 1
 
     for token in tokens:
-        # Use a fast hash: FNV-1a adapted to _SIMHASH_BITS
+        # SHA-1 of the token, masked to _SIMHASH_BITS
         h = int(hashlib.sha1(token.encode(), usedforsecurity=False).hexdigest(), 16) & mask
         for i in range(_SIMHASH_BITS):
             if h & (1 << i):
@@ -662,7 +680,7 @@ def compile_ops(ops: list[dict[str, Any]], item_id: str = "") -> CompiledItem:
             # also covers null (a null set/add/remove means "no changes").
             set_dict = op_dict.get("set") or {}
             for key, value in set_dict.items():
-                # Backward compat: old ops used "before", new field is "isbefore"
+                # Legacy ops spell this key "before"; it is read as "isbefore".
                 if key == "before":
                     key = "isbefore"
                 if key == "fields" and isinstance(value, dict):
@@ -682,7 +700,7 @@ def compile_ops(ops: list[dict[str, Any]], item_id: str = "") -> CompiledItem:
             # Accumulate add ops (set-valued fields)
             add_dict = op_dict.get("add") or {}
             for key, values in add_dict.items():
-                # Backward compat: old ops used "before", new field is "isbefore"
+                # Legacy ops spell this key "before"; it is read as "isbefore".
                 if key == "before":
                     key = "isbefore"
                 if key in _SET_VALUED_FIELDS and hasattr(item, key):
@@ -694,7 +712,7 @@ def compile_ops(ops: list[dict[str, Any]], item_id: str = "") -> CompiledItem:
             # Accumulate remove ops (set-valued fields)
             remove_dict = op_dict.get("remove") or {}
             for key, values in remove_dict.items():
-                # Backward compat: old ops used "before", new field is "isbefore"
+                # Legacy ops spell this key "before"; it is read as "isbefore".
                 if key == "before":
                     key = "isbefore"
                 if key in _SET_VALUED_FIELDS and hasattr(item, key):
@@ -727,13 +745,13 @@ def compile_ops(ops: list[dict[str, Any]], item_id: str = "") -> CompiledItem:
 
         elif op_type == "lock":
             for field_name in op_dict.get("lock", []):
-                # Backward compat: old ops used "before", new field is "isbefore"
+                # Legacy ops spell this key "before"; it is read as "isbefore".
                 fn = "isbefore" if field_name.lower() == "before" else field_name.lower()
                 item.locked_fields.add(fn)
 
         elif op_type == "unlock":
             for field_name in op_dict.get("unlock", []):
-                # Backward compat: old ops used "before", new field is "isbefore"
+                # Legacy ops spell this key "before"; it is read as "isbefore".
                 fn = "isbefore" if field_name.lower() == "before" else field_name.lower()
                 item.locked_fields.discard(fn)
 
@@ -755,9 +773,9 @@ def compile_ops(ops: list[dict[str, Any]], item_id: str = "") -> CompiledItem:
 def _parse_iso_timestamp(value: str) -> datetime.datetime | None:
     """Parse a tracker `at` ISO-8601 timestamp; return None on failure.
 
-    Tracker ops use `%Y-%m-%dT%H:%M:%SZ` (whole-second UTC), but
-    `discuss`-shorthand and historic ops may carry fractional seconds. We
-    accept either by stripping a trailing 'Z' and falling back to fromisoformat.
+    Most tracker ops use `%Y-%m-%dT%H:%M:%SZ` (whole-second UTC); edit-mode
+    and message ops use `%Y-%m-%dT%H:%M:%S.%fZ` (microseconds). Both parse:
+    the trailing 'Z' is stripped and the rest goes to fromisoformat.
     """
     if not value:
         return None
@@ -775,7 +793,7 @@ def _apply_edit_mode_message_ops(
     item: CompiledItem,
     sorted_ops: list[dict[str, Any]],
 ) -> None:
-    """WI-zonur: walk edit-mode ops + message-mutation ops, mutate item.discussion.
+    """Walk edit-mode ops + message-mutation ops, mutate item.discussion.
 
     Builds the list of valid edit-mode windows from `edit-mode-on` (by:human only)
     and `edit-mode-off` ops; then applies surviving `delete-msg` / `undelete-msg`
@@ -791,6 +809,8 @@ def _apply_edit_mode_message_ops(
     - `edit-msg-text` targeting a currently-tombstoned message is rejected
       (must undelete first).
     - Unknown `target_nonce` is silently ignored.
+
+    (history: WI-zonur)
     """
     # First, build the entry index by nonce for fast lookup.
     by_nonce: dict[str, DiscussionEntry] = {
@@ -884,7 +904,7 @@ def _apply_edit_mode_message_ops(
             entry.is_tombstoned = False
         elif op_type == "edit-msg-text":
             if entry.is_tombstoned:
-                continue  # Reject edit on tombstoned (design decision #11).
+                continue  # Reject edit on tombstoned; undelete first.
             if cap_used[ws] >= wc:
                 continue
             new_text = op.get("new_text", "")
@@ -1293,10 +1313,11 @@ class Store:
                 f"Allowed: {kind_config.allowed_statuses}"
             )
 
-        # INV-varil / INV-linan: a custom field key may not shadow a core
-        # attribute, and may not differ from a declared one only in spelling.
-        # Checked HERE rather than in the CLI because a gate that lives only in
-        # the CLI is bypassed by every other writer of the store.
+        # A custom field key may not shadow a core attribute, and may not
+        # differ from a declared one only in spelling. Checked HERE rather
+        # than in the CLI because a gate that lives only in the CLI is
+        # bypassed by every other writer of the store.
+        # (history: INV-varil, INV-linan)
         for custom_key in (fields or {}):
             check_field_key(
                 custom_key,
@@ -1676,14 +1697,15 @@ class Store:
         self._append_op(item_path, op_dict)
 
     # -----------------------------------------------------------------------
-    # WI-zonur: edit-mode + message ops
+    # Edit mode + message ops (history: WI-zonur)
     # -----------------------------------------------------------------------
 
     def edit_mode_on(self, ttl_seconds: int = 1800, cap_max: int = 500) -> None:
         """Open an edit-mode window. Human-authority only.
 
-        Per design decision #5: default ttl 30 min, max 60 min, half-open
-        `[start, start+ttl)`. Per #6: cap default 500.
+        The window is half-open, `[start, start+ttl)`. ttl_seconds defaults
+        to 30 min and may be 1 s to 60 min; cap_max (delete-msg +
+        edit-msg-text ops allowed in the window) defaults to 500, the maximum.
 
         Raises:
             HumanAuthorityError: If called by an agent.
@@ -1746,8 +1768,10 @@ class Store:
         - ops_used: total delete-msg + edit-msg-text ops issued in this window
           across all items (uncapped undeletes excluded)
 
-        Surfaced for humans only. The agent's CLI never exposes this — agents
-        learn edit-mode state implicitly via try-and-fail per design decision #9.
+        `tracker edit-mode status` prints this and is not human-gated. A
+        message op attempted with no window open raises
+        EditModeNotActiveError, so a caller that skips the status check
+        still gets a clear refusal.
         """
         ops = self._read_edit_mode_ops()
         now = datetime.datetime.now(datetime.timezone.utc)
@@ -1812,7 +1836,7 @@ class Store:
     def delete_msg(self, item_id: str, target_nonce: str, reason: str) -> None:
         """Tombstone a discussion message by its nonce. Edit-mode must be active.
 
-        Reason is required and capped at 100 chars per design decision #7.
+        Reason is required and capped at 100 chars.
 
         Raises:
             ItemNotFoundError: If item doesn't exist.
@@ -1850,8 +1874,8 @@ class Store:
     ) -> None:
         """Replace the text of a discussion message. Edit-mode must be active.
 
-        Rejects if the target is currently tombstoned (must undelete first,
-        per design decision #11). Preserves the target's nonce; latest text
+        Rejects if the target is currently tombstoned (undelete it first).
+        Preserves the target's nonce; latest text
         wins on the rendering side.
 
         Raises:
@@ -1891,7 +1915,8 @@ class Store:
         if not item_path.exists():  # pragma: no cover — _resolve_id raises ItemNotFoundError first
             raise ItemNotFoundError(f"Item not found: {item_id}")
 
-        # Implicit edit-mode check — agents get a clear error per design #9.
+        # Implicit edit-mode check: the error tells the caller (agent or
+        # human) that no window is open and how a human opens one.
         status = self.edit_mode_status()
         if not status["on"]:
             raise EditModeNotActiveError(

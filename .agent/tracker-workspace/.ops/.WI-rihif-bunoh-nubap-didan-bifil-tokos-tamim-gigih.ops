@@ -1,0 +1,28 @@
+- op: create  # ba43
+  at: '2026-12-08T23:03:43Z'  # ba43
+  by: agent  # ba43
+  actor: jgstern_agent  # ba43
+  clock: 1  # ba43
+  nonce: ba43  # ba43
+  data:  # ba43
+    kind: work_item  # ba43
+    title: "construction readers: an F# struct is not a constructed type, so its constructions reach no initializer, seen on a [<Struct>] fixture"  # ba43
+    status: todo_hard  # ba43
+    priority: 3  # ba43
+    parent:  # ba43
+    tags:  # ba43
+    - cshape_followup  # ba43
+    - analysis_quality  # ba43
+    isbefore: []  # ba43
+    duplicate_of: []  # ba43
+    not_duplicate_of: []  # ba43
+    pr_ref:  # ba43
+    description: "REPRO: fixture /home/jgstern_agent/hg_wt_scratch/cshape/analyzers/R/fx_fsv (an F# `[<Struct>] type V` with two additional `new` constructors and a construction the count ties): `construction.construction_calls` on the map returns [] although the map holds `instantiates -> V`. Built on the construction-edge-shape branch (WI-fital).\nMECHANISM: `construction._CONSTRUCTED_TYPES_BY_LANGUAGE` has no `fsharp` row, so an F# construction lands on a constructed kind only when the type is a `class`; a struct reaches no initializer. Since WI-fital a tie draws the type edge alone, so a tie on a struct now reaches no constructor (before, the ambiguous edge reached the first one).\nEXTENT: F# struct, record and union kinds not checked one by one; no F# corpus tree was available to count.\nCLOSE WHEN: on the fixture, a construction that chose a constructor of the struct reaches it, and a tie reaches both."  # ba43
+    fields: {}  # ba43
+- op: discuss  # 8efc
+  at: '2026-12-08T23:43:19Z'  # 8efc
+  by: agent  # 8efc
+  actor: jgstern_agent  # 8efc
+  clock: 2  # 8efc
+  nonce: 8efc  # 8efc
+  message: "Extent widened (worker report on C#): `_CONSTRUCTED_TYPES_BY_LANGUAGE` has no csharp row either, so a C# struct or record is not a constructed type for the readers; not verified in a reader. Close condition gains: a C# struct and record fixture each reach their chosen constructor."  # 8efc

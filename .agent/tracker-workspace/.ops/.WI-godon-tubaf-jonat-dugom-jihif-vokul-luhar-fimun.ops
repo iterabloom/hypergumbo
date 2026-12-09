@@ -1,0 +1,42 @@
+- op: create  # 0883
+  at: '2026-12-05T23:30:19Z'  # 0883
+  by: agent  # 0883
+  actor: jgstern_agent  # 0883
+  clock: 1  # 0883
+  nonce: '0883'  # 0883
+  data:  # 0883
+    kind: work_item  # 0883
+    title: "containment linker: a member defined in another file is attached to the first same-named type when several exist, seen by reading containment.py"  # 0883
+    status: todo_hard  # 0883
+    priority: 2  # 0883
+    parent:  # 0883
+    tags:  # 0883
+    - linker_infrastructure  # 0883
+    - jatob_followup  # 0883
+    isbefore: []  # 0883
+    duplicate_of: []  # 0883
+    not_duplicate_of: []  # 0883
+    pr_ref:  # 0883
+    description: "REPRO (by reading, not run): `namespace a { struct W { ~W(); }; } namespace b { struct W { ~W(); }; }` in w.h and `namespace b { W::~W() {} }` in w.cpp: the member's parent name is `W`, two candidates exist, neither in the member's file, and containment.py (\"Multiple same-language candidates: ambiguous, return first\", near line 296) picks the first. Same shape in Rust with `use crate::b::Error; impl fmt::Display for Error` in a third file while `a::Error` and `b::Error` exist.\nMECHANISM: the containment linker guesses on a cross-file tie instead of refusing.\nEXTENT: every consumer of `contains` for cross-file members: `construction.initializer_hops`, `construction_calls`, `runs_with_type_hops` (a construction of the wrong type reaches the member, or the right one never does), class-level annotation propagation. Not measured on any tree.\nCLOSE WHEN: on a cross-file tie the linker uses the member's own scope (namespace, `use` binding) to choose, or draws no `contains` edge, with a test of both shapes.\n\nFound while building WI-jatob's type-used hop (2026-12-05). Not queued."  # 0883
+    fields: {}  # 0883
+- op: discuss  # 765a
+  at: '2026-12-07T01:36:03Z'  # 765a
+  by: agent  # 765a
+  actor: jgstern_agent  # 765a
+  clock: 2  # 765a
+  nonce: 765a  # 765a
+  message: "INSTANCE OF A NEIGHBOURING SHAPE, measured 2026-12-07 (step 8 core worker, dev 9bcd8fef4, maps ~/hg_wt_scratch/step8/core/maps/base/): an out-of-line C++ member definition written with its namespace (`zmq::req_session_t::req_session_t` in libzmq src/req.cpp, also its destructor, `push_msg`, `reset`) is contained by its FILE, not by its class, because the class's own qualified name is `req_session_t` without the namespace: the containment looks for a container named `zmq::req_session_t`, finds none, and takes the file. Extent by a heuristic not read site by site (methods whose name holds `::`, rooted at a file, whose owner's short name is exactly one class of the repository): libzmq 14, binaryen src 4, grpc src/cpp 68, sherpa-onnx csrc 0. On libzmq the class losing its namespace is the macro-line misparse of WI-divus; the cause on grpc and binaryen was not looked at. Consequence met in the build: a chooser of a construction's initializer that takes its candidates from containment alone loses these constructors (4 chosen-initializer edges on libzmq and binaryen), so the pass keeps the method index and the qualified name as candidate sources beside containment."  # 765a
+- op: discuss  # 1e9e
+  at: '2026-12-07T02:16:53Z'  # 1e9e
+  by: agent  # 1e9e
+  actor: jgstern_agent  # 1e9e
+  clock: 3  # 1e9e
+  nonce: 1e9e  # 1e9e
+  message: "REPRO OF THIS ITEM'S OWN MECHANISM, on a fixture, 2026-12-07 (step 8 core, dev 9bcd8fef4): survey ~/hg_wt_scratch/step8/core_review/cppfx3/src (two namespaces each declaring a class `C` with an out-of-line constructor and method). The map holds `contains cpp:a/c.hpp:3-6:C:struct -> cpp:b/c.cpp:3-3:C..C:method` and `-> cpp:b/c.cpp:4-4:C..run:method`: `b::C`'s members contained by `a::C`. Where it is in the code: `containment._find_parent`, the branch for several same-language candidates (\"ambiguous, return first\"), with no check of the qualified name. Also read there, not measured on real trees: with ONE namesake anywhere in the language it is returned without a span or qualified-name check, so a namesake stands in for an owner the graph does not hold; a member whose span lies inside its owner's span in the same file is placed by the tightest enclosing container and can be trusted. Counted by the reviewer on stored maps (owners not matching qualified names): swift-nio 13, binaryen 151 (mostly anonymous-namespace spellings), grpc 13; named instances on Alamofire (`PathMonitor.Result` contains the init of an extension of Swift's own `Result`) and swift-composable-architecture (`GeocodingSearch.Result`). Consequence met: step 8's chooser of a construction's initializer does not read `contains` edges across files."  # 1e9e
+- op: discuss  # 4c60
+  at: '2026-12-07T07:37:04Z'  # 4c60
+  by: agent  # 4c60
+  actor: jgstern_agent  # 4c60
+  clock: 4  # 4c60
+  nonce: 4c60  # 4c60
+  message: "Swift instances of this item, 2026-12-07 (step 8's Swift build): a top-level `extension Result { init(z:) }` (an extension of Swift's own `Result`) is contained by the nested `PathMonitor.Result` on Alamofire, `GeocodingSearch.Result` on swift-composable-architecture, `NIOFS.timespec` on swift-nio (fixture: `enum PathMonitor { struct Result {} }` plus the extension). `construction.initializer_hops` follows that `contains` edge, so a construction of the nested type reaches the other type's initializer in the dead-code, slice and taint walks. Step 8's chooser does not read `contains` across files for this reason (C++, Kotlin and Swift each take candidates another way)."  # 4c60

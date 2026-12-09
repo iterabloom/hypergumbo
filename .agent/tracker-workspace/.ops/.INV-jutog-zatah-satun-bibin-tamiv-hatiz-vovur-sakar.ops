@@ -1,0 +1,108 @@
+- op: create  # 98a7
+  at: '2026-11-24T20:41:59Z'  # 98a7
+  by: agent  # 98a7
+  actor: jgstern_agent  # 98a7
+  clock: 1  # 98a7
+  nonce: 98a7  # 98a7
+  data:  # 98a7
+    kind: invariant  # 98a7
+    title: "A resolved call edge's destination depends on declaration order in 9 of 17 mainstream languages (24 fixture cells, confidence 0.78-0.9)"  # 98a7
+    status: violated  # 98a7
+    priority: 2  # 98a7
+    parent:  # 98a7
+    tags:  # 98a7
+    - call_graph  # 98a7
+    - analysis_quality  # 98a7
+    - call_matrix  # 98a7
+    isbefore: []  # 98a7
+    duplicate_of: []  # 98a7
+    not_duplicate_of: []  # 98a7
+    pr_ref:  # 98a7
+    description: "STATEMENT\nA call edge marked resolved names the same destination whichever order the same-named candidates are declared in. When the analyzer cannot tell the candidates apart, the call is unresolved with its candidates kept (the rule symbol_resolution.py states: no guessing among candidates).\n\nOBSERVED: 24 cells in 9 of the 17 mainstream languages bind a decoy at confidence 0.78 to 0.9 in one declaration order and the right symbol in the other.\n  objc        6 cells: every message send, by selector, including a receiver declared `Conn *c` (0.9)\n  rust        5 cells: variable from a return, chain, trait default method, local bound from an external call, `use util::helper` (0.85)  [INV-hupis]\n  groovy      5 cells: variable from a return, inherited, local bound from an external call, untyped parameter, imported class (0.85 / 0.78)\n  csharp      3 cells: inherited, local bound from an external call, imported class (0.85 / 0.78)\n  javascript  1 cell: import with an explicit .js extension (0.815)\n  php, ruby, swift  1 cell each: the imported function (0.85)\n  cpp         1 cell: an unqualified call binds a `static` function of another .cpp file when that file sorts FIRST (0.85)\nA tenth case never binds a decoy but still depends on order: java resolves `Util.helper()` at 0.95 or leaves it unresolved depending on where a same-named class of another package sorts.\nNo such cell in go, kotlin, lua, perl, python, scala, typescript.\nOne item per language is filed with the tag call_matrix.\n\nHOW IT WAS MEASURED (2026-11-24, dev 44a858dbb): the call-resolution fixture of WI-tazuk. One program per language: classes R and D both declare execute(); B declares ping(), Child inherits B, an unrelated S also declares ping(); get_db() returns an R; a second file declares helper() and a decoy file declares another helper(). Four arms per language: the decoy declared after / before the right one (dl1 / dl0), and the class names swapped (sw0 / sw1). Every right method returns 1 and every decoy returns 2, so a destination is judged by what its declaration returns, not by its name.\n  generate:  python3 ~/hypergumbo_lab_notebook/call_matrix_11242026/gen.py <dir>\n  survey:    hypergumbo survey <dir>/<language>__dl1_sw0 --out x.json --no-sketch-fan-out --no-handler-slices\n  read:      python3 ~/hypergumbo_lab_notebook/call_matrix_11242026/classify.py --raw <language>\nStored maps and the whole matrix: ~/hypergumbo_lab_notebook/call_matrix_11242026/{out,matrix_run2.md,matrix_run2_raw.txt}.\nIn all 17 languages the class-name swap changed nothing; only declaration order did.\nNOT DONE: the code path was not read; no real repository was measured, so the number of edges this affects outside the fixture is not known."  # 98a7
+    fields:  # 98a7
+      statement: "A call edge marked resolved names the same destination whichever order the same-named candidates are declared in; when the analyzer cannot tell the candidates apart the call is unresolved, candidates kept."  # 98a7
+      root_cause: "Not traced for any language. Observed only: 24 fixture cells in 9 of 17 mainstream languages flip between the right symbol and a decoy when two declarations (or two files) swap order; swapping the class names changes nothing."  # 98a7
+- op: discuss  # cdec
+  at: '2026-11-24T22:11:01Z'  # cdec
+  by: agent  # cdec
+  actor: jgstern_agent  # cdec
+  clock: 2  # cdec
+  nonce: cdec  # cdec
+  message: "RUST: fixed in PR #2381 (INV-hupis satisfied, evidence on that item). The matrix row is right/right/right/unresolved/unresolved/n-a/right; its five GUESSES entries are gone from test_call_resolution_matrix.py, 20 remain in 8 languages (objc 6, groovy 5, csharp 3, javascript, php, ruby, swift, cpp, java 1 each). SIZE, first measurement on real code: on 12 Rust repositories the same-file last-writer table was behind 2,006 of 81,103 resolved Rust call edges (2.5%); at least 901 were wrong by the call's own text. No such count exists for the other eight languages. The Rust A/B scripts are in ~/hypergumbo_lab_notebook/hupis_11242026/ (run_arm.sh, compare2.py, audit.py)."  # cdec
+- op: discuss  # c5db
+  at: '2026-11-24T23:32:45Z'  # c5db
+  by: agent  # c5db
+  actor: jgstern_agent  # c5db
+  clock: 3  # c5db
+  nonce: c5db  # c5db
+  message: "OWNER RULINGS, in session 2026-11-24 (full text and plan: ~/hypergumbo_lab_notebook/shared_resolution_design_11242026.md): build ONE shared call-resolution pass; 'unresolved beats a guess' replaces ADR-0006's 'false positives are preferable'; imports = each analyzer hands the shared pass a binding table (adopt import_scope.py, WI-tihup), the shared pass owns the lookup; a name-only match keeps its number until every edge is marked with how it was resolved, counted and sampled. Agreed order: (1) variable types per function, INV-zabud, one PR; (2) measure with no behaviour change (concept audit on 'how an edge was resolved', one mark, wider fixture WI-bobik, census); (3) the ADR (supersedes ADR-0006 scope + line 104 and ADR-0007's directory-name hints, extends ADR-0029; WI-mobih); (4) shared pieces, pilot = rust + csharp + javascript/typescript; (5) batches by mechanism, the fifteen stable-id bump items riding with the declared-name bump. The eight languages that still bind by declaration order are handled by that rollout, worst first. Import survey for the ruling: ~/hypergumbo_lab_notebook/import_survey_11242026/RESULTS.md."  # c5db
+- op: discuss  # 11a8
+  at: '2026-11-24T23:35:51Z'  # 11a8
+  by: agent  # 11a8
+  actor: jgstern_agent  # 11a8
+  clock: 4  # 11a8
+  nonce: 11a8  # 11a8
+  message: "OWNER RULINGS, in session 2026-11-24 (late), verbatim: \"declared names for Groovy, Scala, C++ and Swift inside the next stable-id bump, or kept out of the hash. -- inside the next stable-id bump / in-place fixes for the eight guessing languages meanwhile: none, or cheap ones only -- cheap ones only / whether to cut 11.0.0 before step 4 -- no\". For this item: the eight languages that still bind by declaration order get an in-place fix ahead of the shared pass only where it is cheap (my reading of cheap: a refusal of a few lines, no new resolution machinery in the analyzer; the owner did not define the word). Which of the eight have such a fix is not known: causes are traced for Rust only. Recorded in ~/hypergumbo_lab_notebook/shared_resolution_design_11242026.md."  # 11a8
+- op: discuss  # 3b71
+  at: '2026-11-25T01:53:10Z'  # 3b71
+  by: agent  # 3b71
+  actor: jgstern_agent  # 3b71
+  clock: 5  # 3b71
+  nonce: 3b71  # 3b71
+  message: "PR #2385 (INV-zabud satisfied) added two columns to the fixture, scope_own and scope_ext. No cell of this item's 20 moved. The wider table has 4 more guess cells in languages already listed here: csharp scope_ext (WI-dovoz), groovy scope_ext (WI-tiluh), objc scope_own and scope_ext (WI-mokul). Still 8 languages. ruby amb_param moved no_edge -> unresolved."  # 3b71
+- op: discuss  # ed97
+  at: '2026-11-25T09:34:20Z'  # ed97
+  by: agent  # ed97
+  actor: jgstern_agent  # ed97
+  clock: 6  # ed97
+  nonce: ed97  # ed97
+  message: "Sample 2026-11-25 (424 resolved call edges of the 51-tree baseline, drawn at random per mark, judged blind from source by eight judges; ~/hypergumbo_lab_notebook/sample_11252026/results.md): name with several same-named candidates in the repository: 57 wrong of 120 (37 of them another declaration of the same repository); name with one candidate: 10 wrong of 96 (9 of the 10 are calls to something outside the repository). receiver_type whose owner name several types share: 17 wrong of 36; with one owner: 2 of 35, both another overload of the right type. same_file: 14 wrong of 41. class_hint 6 of 15, qualified 4 of 17. No wrong edge in own_type (24), import (20), lexical_scope (9), same_module (5). This is the first measurement of this invariant on real code outside Rust."  # ed97
+- op: discuss  # 8c0c
+  at: '2026-12-02T07:36:46Z'  # 8c0c
+  by: agent  # 8c0c
+  actor: jgstern_agent  # 8c0c
+  clock: 7  # 8c0c
+  nonce: 8c0c  # 8c0c
+  message: "WI-sagiv pilot 2026-12-02 (dev 4e6dfd869): the ORDER half of the statement holds on the filed repro. Its own generator and classifier (68 surveys, 17 languages x 4 arms) and the live fixture measure() in both layouts give no order-dependent, mixed or picked cell; GUESSES is empty (verify/b3 of ~/hypergumbo_lab_notebook/done_never_closed_pilot_12022026/). NOT CLOSED, owner 2026-12-02: the CANDIDATES-KEPT half does not hold in the output. Checked in the code: the candidates live only on the in-memory LookupResult (symbol_resolution.py, _settle_tie returns LookupResult(symbol=None, candidates=...)); analyze/base.py refused_tie reads them only to decide to emit an unresolved edge; make_unresolved_edge takes no candidates argument and no meta key or schema field carries them. Observed: the csharp via_amb_ext call is the unresolved edge to csharp:external:0-0:execute with no candidate list in meta. Gaps: ObjC import cell vacuous (its decoy C function has no symbol); the 2026-11-25 real-code sample was not re-run."  # 8c0c
+- op: discuss  # 0512
+  at: '2026-12-02T07:36:53Z'  # 0512
+  by: agent  # 0512
+  actor: jgstern_agent  # 0512
+  clock: 8  # 0512
+  nonce: '0512'  # 0512
+  message: "Correction to the entry above: the function is _choose_among (symbol_resolution.py:189), not _settle_tie; its unresolved return is line 212."  # 0512
+- op: discuss  # c675
+  at: '2026-12-02T19:07:09Z'  # c675
+  by: agent  # c675
+  actor: jgstern_agent  # c675
+  clock: 9  # c675
+  nonce: c675  # c675
+  message: "QUEUED (owner 2026-12-02): after WI-fitup (import aliases scoped to their function: Python, Scala, Elixir) and WI-jimis (linker keeps the stub-to-resolution record when the edge already exists); isbefore links set. PLAN (owner-approved): the missing half (an unresolved tie does not list its candidates) belongs to the shared call-resolution pass, the one place that knows the candidates; plan it with WI-hugir and WI-tosut as one piece. Type-checker backends (WI-figag, WI-sopab) leave fewer calls unresolved but do not change the output contract."  # c675
+- op: discuss  # d60d
+  at: '2026-12-03T04:00:35Z'  # d60d
+  by: agent  # d60d
+  actor: jgstern_agent  # d60d
+  clock: 10  # d60d
+  nonce: d60d  # d60d
+  message: "OWNER RULING 2026-12-02 (in session, on ~/hypergumbo_lab_notebook/demo_prep_12022026/SHARED_PASS_STEP1_DESIGN.md, an owner-requested design review): 'I rule that we go with your recommendation'. What was put and is now ruled: (1) pilot pair Kotlin + Java; TypeScript out of step 1 (left to WI-figag); (2) two new stub facts: receiver_origin (one nested key: inline f().g(), a local bound to F's result, a same-file field whose initializer is a call), and ONE per-argument list (label, and type when known; Swift's labels ride there, which is what WI-bajik's Swift part waits on); (3) meta[return_type] recorded as written in source, type arguments kept, for every producer (changes Java's and Python's current short-name values); (4) an overload tie left after count and types is UNRESOLVED with candidates kept (today the last overload listed is picked), landed with the argument-type filter (review's estimate, not verified: ~5,900 resolved jedis edges and ~500 okhttp become unresolved); (5) one candidates key on unresolved edges, capped at 8 with the cut count recorded, folding C++ overload_candidates into it; (6) the concept audit of the receiver fact family first, and step 1 recorded as a section of ADR-0064 edited in place. PR order from the review: candidates kept; origins (shared, Kotlin, Java); argument types + tie ruling (Java, Kotlin, C#); batch (Scala, Swift, C#). NOT RULED, owner's when a PR needs it: schema/package version bumps; the WI-sopab go/no-go threshold; whether default-mode Rust joins the batch. The review's numbers are text heuristics over stored maps, not runs on current dev."  # d60d
+- op: discuss  # df99
+  at: '2026-12-03T08:01:35Z'  # df99
+  by: agent  # df99
+  actor: jgstern_agent  # df99
+  clock: 11  # df99
+  nonce: df99  # df99
+  message: "PROGRESS 2026-12-03, PR #2532 merged (the \"candidates kept\" half, first part). NOT a closure: the item stays violated.\nBUILT: an unresolved call edge whose name lookup refused a tie now carries meta[candidates] (declaration ids, sorted, at most 8) and meta[candidates_cut] (how many a longer list left off). Writers: make_unresolved_edge(candidates=) at the refused-tie exits of 8 analyzers (Julia, Elm, Common Lisp, F#, LLVM IR, Zig, SQL, Rust macro-argument calls); LinkerResult.refused stamped by the registry from the inherited-calls linker (a named declaration visible more than one way) and the single-holder linker (several holders). Both keys are per call site. SCHEMA_VERSION 0.24.3.\nMEASURED (dev against the branch, same trees; nodes, edges and every other meta key identical): unresolved call edges gaining a list: knex 7,096 of 21,350; okhttp 4,156 of 35,746; ripgrep 1,120 of 5,487; nest 688 of 14,109; postal 0.\nWHAT THIS DOES NOT DO FOR THE 24 CELLS: it changes no resolved edge, so every order-dependent cell of the statement still binds as before. The C# cells gain no list either: no lookup runs for a C# stub, so there is no refusal to record. The order-dependence itself is the next pull requests of ADR-0064 step 1 (receiver origins; argument types, with a tie left after count and types UNRESOLVED and its candidates kept).\nNOT BUILT: the Luau tie site; refusals of the other linker sites; folding C++ overload_candidates into the one key (removes a documented key: owner question)."  # df99
+- op: discuss  # 2423
+  at: '2026-12-03T19:36:51Z'  # 2423
+  by: agent  # 2423
+  actor: jgstern_agent  # 2423
+  clock: 12  # 2423
+  nonce: '2423'  # 2423
+  message: "PROGRESS 2026-12-03/04, PR #2541 merged (dev b34d6e8aa). NOT a closure: the item stays violated. BUILT: in Java, Kotlin and C#, a call whose argument count is stated and whose overloads the count and the stated argument types do not tell apart is no longer bound to the one declared last: it is unresolved and lists the tied declarations in meta[candidates], at every shared linker site (inherited-calls Sites 1-3 and the named-declaration step, method-call-recovery, receiver-type-dispatch) and in the three analyzers' own picks among a type's own overloads. MEASURED on the dev maps: such picks were 12,905 resolved pairs on jedis, 969 call sites on okhttp, 2,222 on Polly; after: ties.py finds no pick by declaration order among the judged calls on okhttp and jedis; unresolved with candidates: jedis 604, okhttp 248, Polly 1,136. Blind read: of 54 old picks removed or moved, 46 were the wrong overload. STILL ORDER-DEPENDENT (the statement does not hold): Scala, Swift, Groovy and C++ overload picks (the tie rule applies only to the languages with a judgment table; C++ and Swift record an ambiguous pick with a reduced confidence instead); a call with no stated argument count (a spread, a method reference); the 24 fixture cells of this item were last read on 2026-12-02 (no order-dependent cell) and NOT re-run after this change. NOT BUILT: the Luau tie site; refusals of Site 1/2's same-name guard; folding C++ overload_candidates into candidates."  # 2423
+- op: discuss  # 5a59
+  at: '2026-12-04T01:47:06Z'  # 5a59
+  by: agent  # 5a59
+  actor: jgstern_agent  # 5a59
+  clock: 13  # 5a59
+  nonce: 5a59  # 5a59
+  message: "PR #2544 merged 2026-12-04 (dev 0ba3e48dc). STAYS VIOLATED.\nWhat changed for this invariant: a C++ call of the caller's own class's member, or of a file-local function, that several definitions of the file take by argument count is no longer an edge to the first by position; it is an unresolved stub listing them in meta.candidates (SCHEMA_VERSION 0.26.0; overload_candidates, the ambiguous mark on C++ and the non-template preference are removed). The shared pass does not answer a stub its analyzer left tied among one callable's overloads in a language whose parameter types it does not judge.\nMeasured, dev 2e3e545bb against the branch, same trees: resolved C++ call pairs binaryen/src 16,438 to 15,846, rocksdb/db 21,556 to 21,486, sherpa-onnx/csrc 4,640 to 4,611, libzmq 7,284 to 7,283; the removed pairs are the picks dev marked ambiguous (592, 70, 29, 1); no call gained a target. Of 40 of those picks judged blind against the source, 20 were the overload the call runs (all two-candidate records), 18 another listed one, 1 outside the list, 1 undecidable. The sample is not weighted by population.\nStill picking by declaration order, read in the code on dev: F# (fsharp.py:1796), Nim (nim.py:1402), Swift (swift.py:4085 and 4207) draw an edge to the pick of an ambiguous choice and list no candidates (WI-kodag-tipig-jovor-nozif-gisub-kidam-vukiz-sotip, point 2). The other languages of this item's 24 fixture cells were not re-run for this PR.\nEvidence: ~/hypergumbo_lab_notebook/demo_prep_12022026/leftovers_results/."  # 5a59

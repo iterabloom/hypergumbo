@@ -4,7 +4,7 @@
 This analyzer uses tree-sitter to parse Elm files and extract:
 - Module definitions (module_declaration)
 - Function/value definitions (value_declaration)
-- Type alias definitions (type_alias_declaration)
+- Type alias definitions (type_alias_declaration), kind ``type_alias``
 - Custom type definitions (type_declaration)
 - Port declarations (port_annotation)
 - Import statements (import_clause)
@@ -47,7 +47,9 @@ name alone separates functions. Each function records its parameter patterns
 in ``meta["parameters"]`` (one entry per pattern after the name, written as
 the pattern's text; the empty list for a value) and, like ports, mints the
 ADR-0035 producer stable_id through ``overload_arity.declared_arity_stable_id``
-instead of riding the backstop floor key. Modules and types keep their
+instead of riding the backstop floor key; so does a type alias, kind
+``type_alias`` since stable-id scheme v21 (decision C8: Gleam's, PureScript's
+and Rust's alias kind; it was ``type``). Modules and custom types keep their
 table-formula ids.
 """
 from __future__ import annotations
@@ -57,6 +59,9 @@ from typing import TYPE_CHECKING, ClassVar, Iterator, Optional
 
 from hypergumbo_core.ir import Edge, Span, Symbol, make_pass_id
 from hypergumbo_core.analyze.base import (
+    make_unresolved_edge,
+    refused_tie,
+    tie_candidates,
     AnalysisResult,
     FileAnalysis,
     TreeSitterAnalyzer,
@@ -225,11 +230,19 @@ def _extract_symbols_from_file(
                     start_col=node.start_point[1],
                     end_col=node.end_point[1],
                 )
-                sym_id = make_symbol_id("elm", file_path, start_line, end_line, type_name, "type")
+                # Kind ``type_alias``, as Gleam's, PureScript's and Rust's
+                # alias (decision C8, WI-lorit); it was ``type``, the kind of
+                # a custom type. The stable id hashes that kind, minted as a
+                # port's is (the table formula is for kind ``type``).
+                sym_id = make_symbol_id("elm", file_path, start_line, end_line, type_name, "type_alias")
                 symbols.append(Symbol(
                     id=sym_id,
+                    stable_id=declared_arity_stable_id(
+                        kind="type_alias", lang="elm", path=file_path,
+                        name=type_name, qualified_name=type_name, arity=None,
+                    ),
                     name=type_name,
-                    kind="type",
+                    kind="type_alias",
                     language="elm",
                     path=file_path,
                     span=span,
@@ -409,11 +422,18 @@ def _extract_edges_from_file(
                             callee_name = node_text(callee_name_node, source)
                             path_hint: Optional[str] = None
 
-                            # Check for qualified call (D.empty -> upper_case_identifier D)
-                            qualifier_node = find_child_by_type(value_qid, "upper_case_identifier")
-                            if qualifier_node:
-                                qualifier = node_text(qualifier_node, source)
-                                path_hint = import_aliases.get(qualifier)
+                            # A qualified call (D.empty, Views.Status.update) names
+                            # its module: the hint is that module's file, through
+                            # an import alias when the qualifier is one, so a
+                            # namesake in another file (the caller's own among
+                            # them) is never taken for it.
+                            qualifier = ".".join(
+                                node_text(c, source) for c in value_qid.children
+                                if c.type == "upper_case_identifier"
+                            )
+                            if qualifier:
+                                module = import_aliases.get(qualifier, qualifier)
+                                path_hint = module.replace(".", "/") + ".elm"
 
                             lookup_result = resolver.lookup(callee_name, path_hint=path_hint)
                             if lookup_result.found and lookup_result.symbol:
@@ -428,8 +448,15 @@ def _extract_edges_from_file(
                                     evidence_type="ast_call",
                                     resolution_score=lookup_result.confidence,
                                     meta={"call_construct": "function"},
+                                    resolved_by=lookup_result.resolved_by,
                                 )
                                 edges.append(edge)
+                            elif refused_tie(lookup_result):
+                                edges.append(make_unresolved_edge(
+                                    "elm", caller.id, callee_name,
+                                    node.start_point[0] + 1, PASS_ID, run_id,
+                                    candidates=tie_candidates(lookup_result),
+                                ))
 
     return edges
 

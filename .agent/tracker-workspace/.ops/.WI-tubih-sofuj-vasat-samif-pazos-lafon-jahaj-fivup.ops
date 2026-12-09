@@ -1,0 +1,22 @@
+- op: create  # c377
+  at: '2026-11-30T14:33:55Z'  # c377
+  by: agent  # c377
+  actor: jgstern_agent  # c377
+  clock: 1  # c377
+  nonce: c377  # c377
+  data:  # c377
+    kind: work_item  # c377
+    title: "D: constructors (`this(...)`) and destructors (`~this()`) emit no symbol"  # c377
+    status: todo_soft  # c377
+    priority: 3  # c377
+    parent:  # c377
+    tags:  # c377
+    - analysis_quality  # c377
+    - v20_residual  # c377
+    - v21_residual  # c377
+    isbefore: []  # c377
+    duplicate_of: []  # c377
+    not_duplicate_of: []  # c377
+    pr_ref:  # c377
+    description: "d_lang.py has no branch for the grammar's `constructor` and `destructor` nodes, so `this(int x) {}`, `~this() {}` in a struct or class produce no node; calls inside them have no enclosing callable of their own and constructions (`new K()`) cannot reach a constructor. Repro (closure/dg/probes/d_resid/c/a.d): `struct S { this(int x) {} ~this() {} } class K { this() {} }`; `python -m hypergumbo_core run <dir>` lists S, K, S.d, S.e and the module, no constructor or destructor. Expected: kind constructor (and a destructor kind or method) owned by S and K, with parameter types hashed as for methods. Source: the dotnet builder's report (B1 residual); confirmed by this probe; no corpus count. Adding the nodes changes no existing hash input (new nodes only), though overloaded constructors join tie groups. Not checked: postblit `this(this)`, static constructors, `@disable this()`."  # c377
+    fields: {}  # c377

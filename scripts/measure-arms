@@ -1,0 +1,2324 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Before/after measurement of an analyzer change: survey arms, compare their call sites, list measured commits.
+
+An analyzer change is measured on real trees, base arm against after arm:
+resolved call sites gained, lost and re-pointed, ties, node ids moved, a seeded
+sample read in the source and a blind packet for a judge. Each worker used to
+write that comparer by hand, and the hand-made ones disagreed with each other
+(one decided "moved" by the callee's short name, one took a merged edge's call
+line from ``line`` alone, one took a re-pointed pair's line from the OLD edge's
+first line). This is the one committed instrument, so the definition below is
+decided once and every run checks itself.
+
+Three subcommands (run with the venv's interpreter, which the analysis reuses):
+
+``survey <trees-file> <out-dir>``
+    Analyses each tree of ``<tree> <language> <path>`` lines with the code of
+    the checkout this script lives in. ``PYTHONPATH`` is REPLACED by that
+    checkout's ``packages/*/src``, because the editable install points at the
+    main checkout: an after arm surveyed through it is the base analyzer, and
+    the comparison then shows zero difference, a clean-looking row. So before
+    each tree a probe runs in the same interpreter and environment the survey
+    will use, imports every importable ``hypergumbo*`` module and walks the
+    analyzer entry-point group the product discovers analyzers by
+    (``hypergumbo.analyzers``, ``analyze/registry.py``), and the survey
+    refuses unless every module the checkout ships, and every module an
+    analyzer entry point names, resolves inside the checkout, and unless the
+    entry points the interpreter discovers are exactly the ones the
+    checkout's ``packages/*/pyproject.toml`` declare (an analyzer the worker
+    added but never installed would otherwise be silently missing from the
+    arm). A ``hypergumbo*`` module the checkout does not ship and that
+    registers no analyzer (a native wheel) cannot be "inside" it; it is
+    recorded in the manifest as ``foreign_modules``, and ``compare`` refuses
+    two arms whose foreign modules differ and prints them when they agree.
+    The same probe records ``compute_analyzer_identity_hash()`` as that
+    interpreter computes it, and the entry points. A tracked change or an
+    untracked file under ``packages/*/src`` refuses the run (the row would
+    name a commit that is not what was measured); ``--allow-dirty`` records
+    ``dirty: true`` instead, and a dirty row never counts in ``covered``. The
+    checkout's source state and the tree's are read again after each tree: a
+    change during the survey fails that tree, which is not recorded. One tree
+    at a time, each after a bounded wait for ``MemAvailable``; the arm has its
+    own ``XDG_CACHE_HOME`` (the results cache otherwise mixes arms) with
+    ``HF_HOME`` kept on the real one. Before each tree, and before its memory
+    wait, the tree waits while a pre-PR run of the repository is going (in
+    any of its checkouts, this one's too: ``scripts/lib/prepr_gate.py``), and
+    holds the gate's ``runs`` lock while it is analysed, so a pre-PR run that
+    starts meanwhile waits for the tree; after 3 hours it gives up, exit 75. The survey flags are ONE constant,
+    :data:`SURVEY_FLAGS`, and go into ``MANIFEST.json`` with the commit, the
+    identity, the trees file's sha256, the tree's state and the wall time.
+    The tree's state (``tree_commit``) is its HEAD when the path is the top of
+    a git repository, with ``+dirty:<digest>`` of its uncommitted files, and
+    otherwise ``content:<digest>`` of its tracked and unignored files (every
+    file outside a repository): never empty, so two arms of changed trees
+    never agree by both having none. A tree already surveyed at the same
+    commit, identity, flags, path and tree state is skipped and said. Not
+    seen: a gitignored file under ``packages/*/src`` (a sourceless ``.pyc``,
+    a ``.so``); the survey says so on every run and in its help. The probe
+    also records the Python version and, for every installed
+    ``tree-sitter*`` / ``tree_sitter*`` distribution, its version and a
+    digest of its installed files (``grammar_digests``: the grammars built
+    from source are always version ``0.1.0``, so only the digest shows a
+    rebuild), and ``compare`` refuses two arms whose Python minor version,
+    grammar versions or grammar digests differ, naming them (the analyzer
+    identity folds grammar versions in, but the two arms' identities differ
+    anyway, so it cannot show this); a tree surveyed under another Python,
+    grammar version or grammar digest is surveyed again.
+
+``compare <base-dir> <new-dir>``
+    THE UNIT IS A RESOLVED CALL SITE: ``(caller, call line, destination)``,
+    WHATEVER THE EDGE TYPE (``calls`` or ``instantiates``), whose caller is of
+    the language (its node's ``language``, else the id's prefix). The type is
+    an attribute of the site: a site both arms have under different types is
+    RE-TYPED (its own column, list and sample; never lost, gained or
+    re-pointed), and a re-point whose two sides differ in type is counted
+    again in ``repointed_retyped``. So a build that re-types thousands of
+    ``calls`` edges to ``instantiates`` reads as that many re-typed sites,
+    not as that many losses in one column and gains in another. The row keeps
+    ``<type>_before`` / ``<type>_after`` (sites reached by an edge of that
+    type; a site reached by both counts in both) and the pairs and ties per
+    type, so the shift between types stays visible. An
+    edge is resolved when ``is_resolved`` is true (absent reads as true, as
+    the product's ``Edge.from_dict`` reads it), its destination is a node of
+    the map whose kind is not ``external_symbol`` (the stand-in an unresolved
+    stub points at), and it carries no ``meta.superseded_by``. Its call lines
+    are ``meta.call_lines`` when that is a list (a merged edge stands for
+    every line there; an EMPTY list is no site at all) and ``line``
+    otherwise, which is the product's own reading (``ir._edge_call_lines``),
+    PLUS the call lines of every stub, of any type, whose
+    ``meta.superseded_by`` names it, whose caller is the edge's caller, and
+    whose sites do not differ about the receiver by the product's own test
+    (``ir.receiver_varies_by_site``: a ``<key>_values`` list for a key of
+    ``RECEIVER_FACT_KEYS``, copied here, a test holding the copy equal; a
+    per-site fact that is not about the receiver, ``arguments_values`` or
+    ``argument_count_values``, does not stop the expansion). A linker that
+    resolves a merged stub emits one edge carrying the stub's first line and
+    marks the stub superseded by it, so that edge stands for every site of
+    the stub; read without the stub, a site count sees one site, and a change
+    of which stub line is first reads as a loss plus a gain. A stub whose
+    sites differ about the receiver (``WithCacheStrategy::default()`` and
+    ``WithoutCacheStrategy::default()`` folded into one ``default`` stub,
+    superseded by the first one's edge) is not expanded: the edge answers one
+    of its sites, and the map does not say
+    which others. ``meta.call_lines`` keeps the LOWEST
+    50 lines of a merged edge (``ir._CALL_LINES_CAP``): sites above the 50th
+    are invisible to both arms, and a site that enters or leaves that window
+    counts as gained or lost; ``capped`` in the row counts the edges at the
+    cap. A line carries no column, so two calls of one target on one line are
+    one site. A linker edge that resolves a stub it does NOT supersede states
+    one line only, and the map says nothing about the stub's other sites.
+    Per (caller, line) the destinations of the two arms are diffed. A site
+    where exactly ONE destination was removed and exactly ONE added is
+    RE-POINTED (counted once, never as a loss plus a gain), whatever the
+    names and types, so a re-point from a type to its constructor counts as
+    one. A line holding two calls, one losing its target and the other
+    gaining one, also reads as one re-point: ``repointed_other_name`` flags
+    it when the two destinations have different call names, and
+    ``repointed_open_stub`` when either arm holds an unresolved, unsuperseded
+    stub of either destination's call name at that caller and line (two
+    calls of one name, one of them unresolved); two calls of one name, each
+    resolved in one arm only and with no stub left, are not told apart. With
+    any other counts nothing is paired: every removed destination is lost
+    and every added one gained, so no count depends on which removed id
+    would go with which added one, or on how node ids sort. Nor can the
+    kinds tell a replacement from an addition: at a site that goes from
+    ``{Row.init}`` to ``{Row, Widget}`` (nothing kept) and at one that goes
+    from ``{Row.init, Log.write}`` to ``{Log.write, Row, Widget}`` (one
+    kept), both read ``g.xtra 2, l.one 1``; an extra destination and a lost
+    one at a site are not paired. Samples, the packet's sites, its plant positions and
+    every seed go by place (file, span, line, kind), then by name; an id is
+    opaque and only breaks a tie of place and name. Where a site has
+    several sampled items, the one it gives the packet is drawn by the seed,
+    and the key records the draw (``site_draw``).
+    GAINED AND LOST SAY WHAT KIND: ``gained_new_site`` (the base resolves no
+    destination at that caller and line: a newly resolved call) and
+    ``gained_extra_dst`` (the base already resolves one there and this is
+    another, as when a build draws a second edge to the initializer at a
+    construction it already resolved: a wrong extra target must be as
+    visible as a right one); ``lost_site`` (the after arm resolves nothing
+    there any more) and ``lost_one_dst`` (it still resolves another).
+    ``gained`` and ``lost`` are their sums.
+    THE INSTRUMENT COUNTS AND FLAGS; IT NEVER RECLASSIFIES. Both arms analyse
+    the same source (``compare`` refuses arms whose tree state or path
+    differ), so a line number names the same line of the same file in both:
+    a call the base resolves at line 10 and the after arm at line 20 is two
+    calls, or one call the analyzer now attributes to another line, and
+    either way the reader must see one site lost and one gained. So lost and
+    gained are raw, and what might explain them is an annotation beside the
+    count, never a subtraction from it: ``lost_dst_gained_elsewhere`` counts
+    the lost sites whose (caller, destination) the after arm has at another
+    line of that caller where the base does not (``gained_dst_lost_elsewhere``
+    the mirror); those sites are still lost or gained, sampled and judged.
+    Only warned about: callers whose lost and gained counts are both non-zero
+    and equal (the shape a line shift leaves), and a caller whose id changed
+    and was not matched as a rename (two overloads that both changed span:
+    the ``ambiguous_caller`` case; a warning counts the lost sites of callers
+    gone from the after arm and the gained sites of callers new in it).
+    A node id gone from the base is a RENAME of a new id when exactly one
+    node holds its (path, name, kind) in EACH arm and the two spans overlap
+    (both arms analyse one tree at one commit, so a declaration sits at one
+    place in its file in both; disjoint spans are two declarations, a dropped
+    overload and a newly found one, read as a re-point), or else when exactly
+    one node holds its (path, line span, kind, short name) in each arm (a
+    declaration whose qualified name changed: Scala's anonymous members are
+    named under their instance). A kind that changed is not a rename.
+    A site's caller is matched through a rename (both arms analyse the same
+    file, so the call at that line is the same call whichever declaration
+    the analyzer says contains it). A DESTINATION IS MATCHED ONLY WHEN IT IS
+    RENAMED IN PLACE: absent by id from the other arm, with exactly the same
+    (path, start line, end line, kind) there, and exactly one node at that
+    place and kind in each arm. That is one declaration under another name
+    (Scala names an anonymous instance's member under the instance), so its
+    sites compare as kept; they are counted in ``dst_renamed_in_place``,
+    listed in ``dst_renamed_in_place.jsonl`` (caller, line, base id, after
+    id), and are in no sample and no packet. A destination matched by
+    overlapping span only is not: a call resolved to ``T.f`` at 30-50 in the
+    base and to a nested ``T.f`` at 40-44 in the after arm is a re-point,
+    counted again in ``repointed_renamed``, a flag beside the count. Where
+    such an overlap match is a lost and a gained destination at one site
+    that is not a one-for-one re-point (the site gained another destination
+    too), both units are annotated: ``lost_dst_renamed_here`` and
+    ``gained_dst_renamed_here`` count them, and their list entries end with
+    ``dst_renamed_here``. Nothing is subtracted.
+    Every run checks, per tree, and writes no row when any check fails:
+    two BOOKKEEPING checks, which hold for any definition of a site and catch
+    only a broken split of the two site sets (the accounting identity, after
+    = before - lost + gained with re-pointed sites each counted once and both
+    set differences reproduced; and the base arm against itself giving 0 / 0
+    / 0); and ONE PAIR CHECK, the (caller, destination) pairs of each arm
+    read straight from its raw edges, against the pairs its sites imply,
+    type-blind and per type. The pair check shares the edge filters and the
+    rename map with the site code and reads no lines: it catches a site
+    count that drops or invents an edge; it cannot catch a wrong filter, a
+    wrong rename or a wrong line. Beside it, per tree and arm,
+    ``same_site_sup_before`` / ``_after`` count STUBS of several lines that
+    are superseded by an edge which shares exactly one of their lines and
+    does not name them (the stub's id is not in the edge's ``derived_from``
+    and the stub has no ``consumed_by``); one edge superseding two such
+    stubs counts two. That is the shape of an ADR-0057 §14 same-site
+    supersession, where the expansion credits the edge the stub's other
+    lines too, so the sites MAY be over-counted; a warning names the counts
+    and the cause when either is not 0. A linker's edge carries the stub's
+    first line and names the stub, so it is not counted; an edge that does
+    not name its stub cannot be told from a same-site supersession.
+    The lists and samples of a run are staged and replace a tree's old ones
+    only when every tree passed; a failed run removes what it staged and
+    names the files an earlier run left. ``lost_pair_kept`` (lost sites whose
+    pair the after arm still has) and ``gained_pair_existed`` (gained sites
+    of a pair the base had) are in the row and the table: a line moved, or a
+    merged edge that lost a line, shows there and not in the pair count.
+    NOISE FLOOR: two surveys of one commit, compared with ``compare``, show
+    what the analysis moves by itself; such a row (and an arm compared with
+    itself) is marked ``comparison: self`` and never counts in ``covered``.
+    Ties are the sites of unresolved,
+    unsuperseded stubs whose ``meta.candidates`` lists a refused choice (a stub
+    whose sites differ, ``candidates_values``, counts once: a lower bound).
+    Per tree, ``compare_<base>/<tree>/`` holds ``gained.jsonl``,
+    ``lost.jsonl``, ``repointed.jsonl`` and ``retyped.jsonl`` (a gained or
+    lost entry ends with its kind, then ``dst_renamed_here`` when it is
+    annotated so, a re-typed one with its old and new types),
+    ``dst_renamed_in_place.jsonl``, ``samples.txt``, ``repointed_other_name.txt``,
+    ``suspect_callers.tsv`` (each suspect caller with its lost and gained
+    counts and lines; the warning names the file) and ``summary.json`` (the
+    row, the renames, the node ids gone and new). ``samples.txt`` starts each
+    line with the kind
+    (``gained_new_site`` ... ``lost_one_dst``, ``repointed``, ``retyped``) and
+    the type(s), ``a->b`` when they differ. ``--sample N`` reads N re-pointed
+    and N re-typed sites, and 2N gained and lost sites together, STRATIFIED
+    over their four kinds, filled RAREST KIND FIRST, a site serving one kind
+    only: one item of each non-empty kind, then the rest in proportion to
+    the counts. So every non-empty kind is read (in the samples and in the
+    packet) whenever 2N is at least the number of non-empty kinds and each
+    kind has a site no rarer kind took; with a smaller budget the rarest
+    kinds get one each and the commonest none, and a kind whose every site a
+    rarer kind took gets none (its sites are read under the rarer kind).
+    Rows go to ``MEASURED.tsv`` in ``--out`` (default the after arm; give
+    another directory to leave stored arms untouched), the lists to
+    ``compare_<base>`` there (``compare_<base>_to_<new>`` under another
+    ``--out``); a re-run of one comparison (same arms, commits and tree)
+    replaces its row, never duplicates it. An edge with neither ``line`` nor
+    ``call_lines`` is no site: it is counted apart (``no_line_before`` /
+    ``no_line_after``) and never sampled. The arms must agree on
+    flags and backend and, per tree, on the path, the tree's state, the
+    language, flags, backend and foreign modules, the Python minor version
+    and the grammar versions.
+    Samples take the caller line and file from the NEW edge for gained and
+    re-pointed sites and from the OLD one for lost sites. ``--packet`` writes
+    a blind packet (caller, line, one candidate target; never the arm), ONE
+    ITEM PER SITE, from the sampled gained, lost and re-pointed sites (so
+    stratified as the samples are), and
+    the key in ``--key-dir``, which may not be the packet's directory or nest
+    with it. A plant REPLACES the real item at a sampled site (one item in
+    five by default, rounded down: none in a packet under five items), drawn
+    from the namesakes in the real target's locality class (the caller's
+    own file, its first two directories, elsewhere) when there is one, else
+    the next class; the run prints the three classes' shares for real items
+    and plants. A plant is a symbol of the target's call name (a constructor is
+    called by its type's name) and kind family (type or callable) that the
+    call cannot be reaching: not of the target's own qualified name (an
+    overload, or a partial type's part in another file), not a destination
+    that caller and line reaches in either arm, and not a ``meta.candidates``
+    entry of an unresolved stub at that caller and line in either arm (a
+    tie's candidate can be the right answer); a site with none
+    is passed over. A re-point whose two destinations have different call
+    names may be two calls on one line, one losing its target and the other
+    gaining one: it is counted in ``repointed_other_name``, its seeded sample
+    is ``repointed_other_name.txt`` for the orchestrator to read, and the
+    packet carries one of its two targets by a seeded draw (the key's
+    ``which``). ``--no-manifest``
+    compares maps from before this instrument; such a row is ``legacy`` and
+    never counts in ``covered``.
+
+``covered <base>..<branch> <dir-or-tsv>... [--repo PATH]``
+    Reads the rows of every directory (its ``MEASURED.tsv``) and TSV given,
+    merged: ``compare`` writes into each after arm by default, so a range of
+    several measured commits needs every after arm named (or one shared
+    ``--out``). Walks the range oldest first. A commit that changes a
+    ``pyproject.toml`` or ``requirements*.txt`` under ``packages/`` (a
+    dependency pin: a grammar version, an entry point) is NOT MEASURABLE by
+    this instrument: both arms of a comparison run in one environment, so no
+    row can have seen the pin. Such a commit is never covered and never
+    "needs rows": ``covered`` stops at it and names it in its own class,
+    "dependency change: needs other evidence" (exit 1). A commit that
+    changes a file under ``packages/*/src`` (not in a ``tests`` directory,
+    not a ``conftest.py``; paths read with ``-z``, never quoted) is measured
+    when the rows hold, for every tree
+    of the trees file, a row that compares THAT commit with THE RANGE'S BASE:
+    clean, made with the same trees file (sha256), so a row for a shorter list
+    does not count, its ``base_commit`` the resolved left end of the range and
+    its ``commit`` the commit. A ``self`` row (one commit against itself, the
+    noise floor) never counts. Rows carry the base arm's analyzer identity and
+    the tree's commit beside them. Prints the ``git cherry-pick`` of the
+    measured prefix (commits that change no such file ride along) and names
+    the first unmeasured commit and every one after it, and says, per tree,
+    why no row counts from the rows that exist: none; self-comparisons only;
+    against another base (named; a branch name given as the left end
+    resolves to where it is now); a dirty arm (``dirty:base``,
+    ``dirty:after``, ``dirty:both``); another trees file; and, when the
+    commit has no row at all, how many rows are for commits outside the
+    range (a rebase gives the same patches new ids). The safe path is the
+    printed command; taking an unmeasured commit means typing its sha. A
+    commit that changes both source and a pin needs rows AND is named in the
+    dependency class. Exit 0
+    when the whole range is covered. Refused (exit 2): a ``...`` range, a
+    range whose left end is not an ancestor of its right end (reversed or
+    diverged), an empty range, and a range holding a merge commit (named; the
+    method integrates linear worker branches by cherry-pick, and a merge
+    neither cherry-picks without ``-m`` nor shows its own change to
+    ``diff-tree``).
+
+No plotting, no configuration file, standard library only.
+"""
+from __future__ import annotations
+
+import argparse
+import gzip
+import hashlib
+import json
+import os
+import random
+import re
+import shutil
+import subprocess
+import sys
+import time
+import traceback
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable, Iterable, Optional
+
+# scripts/lib is no package: the test gate's Python side is imported from there.
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+import prepr_gate  # noqa: E402
+
+#: The survey command's flags, the one place they are written. ``compare``
+#: refuses two arms whose manifests record different flags.
+SURVEY_FLAGS: tuple[str, ...] = (
+    "--backend", "tree-sitter", "--no-sketch-fan-out", "--no-handler-slices", "--no-progress",
+)
+BACKEND = SURVEY_FLAGS[SURVEY_FLAGS.index("--backend") + 1]
+EDGE_TYPES: tuple[str, ...] = ("calls", "instantiates")
+MANIFEST = "MANIFEST.json"
+MEASURED = "MEASURED.tsv"
+CALL_LINES_CAP = 50
+_KB_PER_GB = 1024 * 1024
+
+COLUMNS: tuple[str, ...] = (
+    "commit", "state", "comparison", "analyzer_identity", "trees_sha256", "base_commit",
+    "base_analyzer_identity", "tree_commit", "tree", "language",
+    "before", "after", "gained", "gained_new_site", "gained_extra_dst",
+    "lost", "lost_site", "lost_one_dst", "repointed", "repointed_retyped", "repointed_other_name",
+    "repointed_renamed", "repointed_open_stub", "dst_renamed_in_place", "lost_dst_renamed_here", "gained_dst_renamed_here",
+    "retyped", "lost_dst_gained_elsewhere", "gained_dst_lost_elsewhere",
+    "pairs_before", "pairs_after", "lost_pair_kept", "gained_pair_existed",
+    *(f"{t}_{c}" for t in EDGE_TYPES for c in (
+        "before", "after", "pairs_before", "pairs_after", "ties_before", "ties_after")),
+    "ids_gone", "ids_new", "ids_renamed", "capped_before", "capped_after",
+    "no_line_before", "no_line_after", "same_site_sup_before", "same_site_sup_after",
+    "base_arm", "new_arm", "measured_at",
+)
+
+#: The table's abbreviations: printed under the table, by ``compare --help``,
+#: and at the end of this module's docstring.
+TABLE_KEY: tuple[tuple[str, str], ...] = (
+    ("tree, lang", "the tree's name in the trees file, and the language whose sites are counted"),
+    ("state", "clean; dirty:base / dirty:after / dirty:both (an arm surveyed with uncommitted "
+              "source); legacy (arms with no manifest)"),
+    ("before, after", "resolved sites in the base and the after arm"),
+    ("gained", "sites only the after arm resolves: g.new + g.xtra"),
+    ("g.new", "gained where the base resolves nothing at that caller and line"),
+    ("g.xtra", "gained where the base resolves another destination there"),
+    ("lost", "sites only the base resolves: l.site + l.one"),
+    ("l.site", "lost where the after arm resolves nothing there"),
+    ("l.one", "lost where the after arm still resolves another destination there"),
+    ("repnt", "re-pointed sites: exactly one destination removed and one added"),
+    ("other", "re-points whose two destinations have different call names"),
+    ("rp.rt", "re-points whose two sides differ in edge type"),
+    ("rp.ren", "re-points whose two destinations an overlap rename matches"),
+    ("rp.os", "re-points at a site holding an unresolved stub of that call name (two calls)"),
+    ("in.pl", "kept sites whose destination is renamed in place (not sampled)"),
+    ("rn.here", "lost / gained sites that are the two ends of an overlap rename at one site"),
+    ("retyp", "sites both arms resolve, under other edge types"),
+    ("elsew", "lost / gained sites whose (caller, destination) the other arm has at another line"),
+    ("kept/had", "lost sites whose pair the after arm keeps / gained sites of a pair the base had"),
+    ("calls, inst", "sites reached by a calls / an instantiates edge, before->after"),
+    ("ties", "sites of unresolved stubs listing candidates, calls plus instantiates, before->after"),
+    ("ids -/+/r", "node ids gone from the base / new in the after arm / matched as renames"),
+    ("no line", "edges with no line at all (never a site), before->after"),
+)
+
+
+def table_key() -> str:
+    width = max(len(k) for k, _ in TABLE_KEY)
+    return "\n".join(f"  {k:<{width}}  {v}" for k, v in TABLE_KEY)
+
+
+__doc__ = (__doc__ or "") + "\nThe table ``compare`` prints, column by column:\n\n" + table_key() + "\n"
+
+#: What ``survey`` cannot see; it says so on every run and in its help.
+UNCHECKED = ("git-ignored compiled files under packages/*/src (a sourceless .pyc, a .so): "
+             "an import resolves to them and no dirty check sees them")
+
+#: The entry-point group the product discovers analyzers by
+#: (``hypergumbo_core.analyze.registry._load_entry_point_modules``).
+ANALYZER_GROUP = "hypergumbo.analyzers"
+
+#: Run in the interpreter and environment the survey will use (``argv[1]``:
+#: the analyzer group): which file every importable ``hypergumbo*`` module
+#: resolves to, every entry point of the group with the file of its module
+#: and of each analyzer module it lists, and the identity hash.
+PROBE = r"""
+import hashlib, importlib, importlib.metadata, importlib.util, json, pkgutil, sys
+eps = {}
+for ep in importlib.metadata.entry_points(group=sys.argv[1]):
+    rec = {"value": ep.value, "modules": {}}
+    eps[ep.name] = rec
+    try:
+        rec["modules"][ep.module] = getattr(importlib.import_module(ep.module), "__file__", None) or ""
+        listed = ep.load()
+    except Exception as exc:
+        rec["modules"][ep.module] = "!" + repr(exc)
+        continue
+    for item in listed if isinstance(listed, list) else []:
+        path = item if isinstance(item, str) else getattr(item, "module_path", None)
+        if not path:
+            continue
+        try:
+            spec = importlib.util.find_spec(path)
+            rec["modules"][path] = (spec.origin or "") if spec else "!not found"
+        except Exception as exc:
+            rec["modules"][path] = "!" + repr(exc)
+mods = {}
+for info in pkgutil.iter_modules():
+    name = info.name
+    if name in mods or not (name == "hypergumbo" or name.startswith("hypergumbo_")):
+        continue
+    try:
+        mods[name] = getattr(importlib.import_module(name), "__file__", None) or ""
+    except Exception as exc:
+        mods[name] = "!" + repr(exc)
+identity = None
+try:
+    from hypergumbo_core.analyzer_identity import compute_analyzer_identity_hash
+    identity = compute_analyzer_identity_hash()
+except Exception:
+    pass
+grammars, digests = {}, {}
+for dist in importlib.metadata.distributions():
+    dname = dist.metadata["Name"] or ""
+    if dname.lower().replace("_", "-").startswith("tree-sitter"):
+        grammars[dname] = dist.version
+        h = hashlib.sha256()
+        for f in sorted(dist.files or (), key=str):
+            if "__pycache__" in f.parts:
+                continue
+            try:
+                body = hashlib.sha256(dist.locate_file(f).read_bytes()).hexdigest()
+            except OSError:
+                body = "-"
+            h.update(f"{f}\0{body}\n".encode())
+        digests[dname] = h.hexdigest()[:16]
+print(json.dumps({"modules": mods, "entry_points": eps, "identity": identity,
+                  "python_version": ".".join(map(str, sys.version_info[:3])), "grammars": grammars,
+                  "grammar_digests": digests}))
+"""
+
+JUDGE_BRIEF = """# Judge brief: does this call run this target?
+
+You are given a packet of items (JSON lines). Each names a call site in a repository on disk and ONE candidate
+target. For each item decide, from the source alone, whether the call at that line runs that target.
+
+Per item: `repo` (the repository root), `caller_file` and `call_lines` (where the call is written), `caller`
+(the enclosing function), `target_name`, `target_file`, `target_lines` (the candidate's declaration).
+
+How to judge:
+1. Open the caller file at the call line. Find the call whose name is the last segment of `target_name` (for a
+   construction, the type's name). If more than one such call is on the line, judge the one whose receiver
+   could be the target's type; say so in the note.
+2. Work out the static type of the receiver from the code you can read: declarations, return types of the
+   calls that produce it, imports / usings / module paths. Follow the chain link by link; do not guess from names.
+3. Open the target's declaration. Verdict:
+   - `right`: the call runs this declaration, or this is the declaration the language's static resolution picks
+     (for an interface, trait or abstract method: the declaration on the receiver's static type is `right`, even
+     though an implementation runs at run time);
+   - `wrong`: the call runs something else (another type's method of the same name, another overload, a
+     library's method), and say what;
+   - `cannot_tell`: the source on disk does not decide it (say what is missing).
+   An overload counts: if the type is right but the arguments select another overload of the same name, the
+   verdict is `wrong`.
+4. You know nothing about how the candidates were produced, how many are right, or what anyone hopes. Some
+   are right and some are wrong. Judge each on its own; do not balance your verdicts.
+
+Do not run any analyzer or tool that resolves calls: read the source. Do not read any file outside the `repo`
+paths and this brief (in particular no key file, and no file whose name contains `compare`, `key`, `MEASURED`
+or `sample`). Never print a process list with arguments. No network.
+
+Output: write `judgments_<packet name>.jsonl` beside the packet, one line per item, in packet order:
+`{"id": ..., "verdict": "right" | "wrong" | "cannot_tell", "note": "<one or two sentences: the receiver's type
+and how you know; for wrong, what it runs instead>"}`. Your final message: the counts of each verdict and the
+path of the file, nothing else.
+"""
+
+
+class Refusal(Exception):
+    """A precondition does not hold; the message says which and nothing was written."""
+
+
+# ---------------------------------------------------------------- shared ---
+
+def checkout_root() -> Path:
+    """The checkout this script lives in: the code a survey measures."""
+    return Path(__file__).resolve().parent.parent
+
+
+def _git(cwd: Path, *args: str, check: bool = True) -> str:
+    # Every path is read from -z output, which git never quotes, and as bytes:
+    # a name that is not UTF-8 decodes with surrogateescape (as os.fsdecode
+    # does), so it is neither a crash nor skipped; shown() prints it.
+    proc = subprocess.run(["git", "-C", str(cwd), *args],  # noqa: S603, S607
+                          capture_output=True)
+    out = proc.stdout.decode("utf-8", "surrogateescape")
+    if check and proc.returncode != 0:
+        raise Refusal(f"git {' '.join(args)} failed in {cwd}: "
+                      f"{proc.stderr.decode('utf-8', 'surrogateescape').strip()}")
+    # rstrip, not strip: a porcelain status line starts with a space.
+    return out.rstrip() if proc.returncode == 0 else ""
+
+
+def shown(text: str) -> str:
+    """Text read from git, printable: a byte that is not UTF-8 shows as ``\\xNN``."""
+    return text.encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace")
+
+
+def sha256_file(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def read_trees(path: Path) -> list[tuple[str, str, str]]:
+    """``<tree> <language> <path>`` lines; blank lines and ``#`` comments skipped."""
+    trees: list[tuple[str, str, str]] = []
+    for n, raw in enumerate(path.read_text().splitlines(), 1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split()
+        if len(parts) != 3:
+            raise Refusal(f"{path}:{n}: expected '<tree> <language> <path>', got {raw!r}")
+        trees.append((parts[0], parts[1], parts[2]))
+    names = [t[0] for t in trees]
+    if len(set(names)) != len(names):
+        raise Refusal(f"{path}: a tree is named twice")
+    return trees
+
+
+def _write_json(path: Path, data: Any) -> None:
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(data, indent=1, sort_keys=True) + "\n")
+    tmp.replace(path)
+
+
+def load_manifest(arm: Path) -> dict[str, Any]:
+    path = arm / MANIFEST
+    if not path.is_file():
+        raise Refusal(f"{arm}: no {MANIFEST} (an arm made before this instrument needs --no-manifest)")
+    data: dict[str, Any] = json.loads(path.read_text())
+    return data
+
+
+# ---------------------------------------------------------------- survey ---
+
+def shipped_modules(root: Path) -> dict[str, Path]:
+    """The ``hypergumbo*`` packages under ``root/packages/*/src``, by module name."""
+    out: dict[str, Path] = {}
+    for src in sorted(root.glob("packages/*/src")):
+        for pkg in sorted(src.iterdir()):
+            if (pkg / "__init__.py").is_file() and (
+                    pkg.name == "hypergumbo" or pkg.name.startswith("hypergumbo_")):
+                out[pkg.name] = pkg
+    return out
+
+
+def pinned_env(root: Path, out_dir: Path, base: Optional[dict[str, str]] = None) -> dict[str, str]:
+    """The survey's environment: ``PYTHONPATH`` replaced by the checkout's sources,
+    the arm's own ``XDG_CACHE_HOME``, ``HF_HOME`` kept on the real cache."""
+    env = dict(os.environ if base is None else base)
+    real_cache = env.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+    env.setdefault("HF_HOME", str(Path(real_cache) / "huggingface"))
+    env["PYTHONPATH"] = os.pathsep.join(str(p) for p in sorted(root.glob("packages/*/src")))
+    env["XDG_CACHE_HOME"] = str(out_dir / "xdg")
+    return env
+
+
+def declared_entry_points(root: Path, group: Optional[str] = None) -> dict[str, str]:
+    """The analyzer entry points the checkout's ``packages/*/pyproject.toml`` declare."""
+    try:
+        import tomllib
+    except ImportError:  # Python 3.10: the backport the packages already depend on
+        import tomli as tomllib
+    group = group or ANALYZER_GROUP
+    out: dict[str, str] = {}
+    for pyproject in sorted(root.glob("packages/*/pyproject.toml")):
+        data = tomllib.loads(pyproject.read_text())
+        out.update(data.get("project", {}).get("entry-points", {}).get(group, {}))
+    return out
+
+
+def verify_interpreter(root: Path, python: str, env: dict[str, str],
+                       group: Optional[str] = None) -> dict[str, Any]:
+    """Run :data:`PROBE` as the survey will run; refuse unless every module the
+    checkout ships, and every module an analyzer entry point names, resolves
+    inside the checkout, and the entry points installed are the ones the
+    checkout declares. Returns the identity, the foreign modules, the
+    analyzer entry points, the Python version and the installed
+    ``tree-sitter*`` / ``tree_sitter*`` distributions with their versions."""
+    group = group or ANALYZER_GROUP
+    proc = subprocess.run([python, "-c", PROBE, group],  # noqa: S603 - our interpreter, our probe
+                          capture_output=True, text=True, env=env)
+    if proc.returncode != 0:
+        raise Refusal(f"the import probe failed in {python}: {proc.stderr.strip()[-500:]}")
+    probe = json.loads(proc.stdout.strip().splitlines()[-1])
+    modules: dict[str, str] = probe["modules"]
+    shipped = shipped_modules(root)
+    resolved_root = root.resolve()
+
+    def outside_of(name: str, where: Optional[str]) -> Optional[str]:
+        if not where or where.startswith("!"):
+            return f"{name}: not importable ({where or 'not found'})"
+        if not Path(where).resolve().is_relative_to(resolved_root):
+            return f"{name}: {where}"
+        return None
+
+    outside = [o for o in (outside_of(n, modules.get(n)) for n in sorted(shipped)) if o]
+    entry_points: dict[str, Any] = probe["entry_points"]
+    for ep_name, rec in sorted(entry_points.items()):
+        outside += [f"{o} (analyzer entry point {ep_name})" for o in
+                    (outside_of(m, w) for m, w in sorted(rec["modules"].items())) if o]
+    if outside:
+        raise Refusal("these modules do not resolve inside " + str(root)
+                      + " (the analysis would not be this checkout's code):\n  " + "\n  ".join(outside))
+    installed = {n: rec["value"] for n, rec in entry_points.items()}
+    declared = declared_entry_points(root, group)
+    if installed != declared:
+        diff = sorted(f"{n}: declared {declared.get(n)!r}, installed {installed.get(n)!r}"
+                      for n in declared.keys() | installed.keys() if declared.get(n) != installed.get(n))
+        raise Refusal(f"the {group} entry points {python} discovers are not the ones the checkout "
+                      "declares (an analyzer would be missing from the arm, or one not of this "
+                      "checkout in it; reinstall the packages):\n  " + "\n  ".join(diff))
+    foreign = sorted(f"{n}: {w}" for n, w in modules.items() if n not in shipped)
+    return {"identity": probe["identity"], "foreign_modules": foreign,
+            "analyzer_entry_points": sorted(installed), "python_version": probe["python_version"],
+            "grammars": probe["grammars"], "grammar_digests": probe["grammar_digests"]}
+
+
+def dirty_paths(root: Path) -> list[str]:
+    """Tracked changes and untracked, unignored files under ``packages/*/src``."""
+    return [p for p in _porcelain_paths(root, "packages") if re.match(r"packages/[^/]+/src/", p)]
+
+
+def mem_available_kb() -> int:
+    for line in Path("/proc/meminfo").read_text().splitlines():
+        if line.startswith("MemAvailable:"):
+            return int(line.split()[1])
+    raise Refusal("no MemAvailable in /proc/meminfo")  # pragma: no cover - every Linux since 3.14
+
+
+def wait_for_memory(tree: str, min_gb: float, timeout_s: float,
+                    read: Callable[[], int] = mem_available_kb,
+                    sleep: Callable[[float], None] = time.sleep,
+                    clock: Callable[[], float] = time.monotonic) -> None:
+    """Return once ``MemAvailable >= min_gb``; refuse, naming the tree, after ``timeout_s``."""
+    deadline = clock() + timeout_s
+    said = False
+    while read() < min_gb * _KB_PER_GB:
+        if clock() >= deadline:
+            raise Refusal(f"{tree}: MemAvailable stayed under {min_gb:g} GB for {timeout_s:g} s; "
+                          "not started")
+        if not said:
+            print(f"{tree}: waiting for {min_gb:g} GB available", flush=True)
+            said = True
+        sleep(30)
+
+
+def _digest(base: Path, rels: Iterable[str]) -> str:
+    h = hashlib.sha256()
+    for rel in sorted(set(rels)):
+        f = base / rel
+        h.update(f"{rel}\0{sha256_file(f) if f.is_file() else '-'}\n".encode("utf-8", "surrogateescape"))
+    return h.hexdigest()[:16]
+
+
+def _porcelain_paths(repo: Path, *pathspec: str) -> list[str]:
+    """Paths ``git status`` reports (tracked changes, untracked unignored files),
+    from ``-z`` output, which git never quotes."""
+    out = _git(repo, "status", "--porcelain", "-z", "--untracked-files=all", "--", *pathspec)
+    tokens = [t for t in out.split("\0") if t]
+    paths, skip = [], False
+    for tok in tokens:
+        if skip:
+            skip = False
+            continue
+        paths.append(tok[3:])
+        skip = tok[0] in "RC"  # a rename or copy names its source next
+    return paths
+
+
+def tree_commit(path: Path) -> str:
+    """What the tree's analysed content was: its HEAD when the path is the top of
+    a git repository (with ``+dirty:<digest>`` of the changed files when it has
+    uncommitted changes), else ``content:<digest>`` of its tracked and
+    unignored files (of every file when it is in no repository). Never None,
+    so two arms of changed trees never compare equal by having no commit."""
+    top = _git(path, "rev-parse", "--show-toplevel", check=False)
+    if top and Path(top).resolve() == path.resolve():
+        head = _git(path, "rev-parse", "HEAD")
+        changed = _porcelain_paths(path)
+        return f"{head}+dirty:{_digest(path, changed)}" if changed else head
+    if top:
+        files = [f for f in _git(path, "ls-files", "-z", "--cached", "--others",
+                                 "--exclude-standard").split("\0") if f]
+    else:
+        files = [str(f.relative_to(path)) for f in path.rglob("*") if f.is_file()]
+    return f"content:{_digest(path, files)}"
+
+
+def source_state(root: Path) -> tuple[str, list[str], str]:
+    """The checkout's HEAD, its dirty source paths and a digest of their content."""
+    dirty = dirty_paths(root)
+    return _git(root, "rev-parse", "HEAD"), dirty, _digest(root, dirty)
+
+
+def survey_command(python: str, path: str, out_json: Path) -> list[str]:
+    return [python, "-m", "hypergumbo_core", "survey", path, *SURVEY_FLAGS, "--out", str(out_json)]
+
+
+def _gzip_and_remove(src: Path, dst: Path) -> None:
+    with open(src, "rb") as fin, gzip.open(dst, "wb") as fout:
+        shutil.copyfileobj(fin, fout)
+    src.unlink()
+
+
+def run_survey(trees_file: Path, out_dir: Path, *, root: Optional[Path] = None,
+               python: Optional[str] = None, allow_dirty: bool = False,
+               min_gb: float = 6.0, mem_wait_s: float = 900.0,
+               wait: Callable[..., None] = wait_for_memory,
+               gate: Callable[[Path, str], Optional[int]] = prepr_gate.pass_gate) -> int:
+    root = root or checkout_root()
+    python = python or sys.executable
+    trees = read_trees(trees_file)
+    trees_sha = sha256_file(trees_file)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    manifest_path = out_dir / MANIFEST
+    manifest: dict[str, Any] = (json.loads(manifest_path.read_text()) if manifest_path.is_file()
+                                else {"trees": {}})
+    for key, want in (("flags", list(SURVEY_FLAGS)), ("backend", BACKEND), ("trees_sha256", trees_sha)):
+        if key in manifest and manifest[key] != want:
+            raise Refusal(f"{manifest_path}: {key} is {manifest[key]!r}, this run's is {want!r}; "
+                          "use another out-dir for another arm")
+    manifest.update({"checkout": str(root), "python": python, "flags": list(SURVEY_FLAGS),
+                     "backend": BACKEND, "trees_file": str(trees_file.resolve()),
+                     "trees_sha256": trees_sha})
+    env = pinned_env(root, out_dir)
+    print(f"survey: not checked: {UNCHECKED}")
+    for tree, language, path in trees:
+        state = source_state(root)
+        commit, dirty, _ = state
+        if dirty and not allow_dirty:
+            raise Refusal("modified or untracked under packages/*/src (commit them, or --allow-dirty "
+                          "for an exploratory arm that never counts):\n  " + "\n  ".join(dirty))
+        probe = verify_interpreter(root, python, env)
+        tcommit = tree_commit(Path(path))
+        gz = out_dir / f"{tree}.json.gz"
+        old = manifest["trees"].get(tree)
+        if (old and gz.is_file() and not old["dirty"] and not dirty and old["commit"] == commit
+                and old["analyzer_identity"] == probe["identity"] and old["flags"] == list(SURVEY_FLAGS)
+                and old["tree_commit"] == tcommit and old["path"] == path
+                and old.get("python_version") == probe["python_version"]
+                and old.get("grammars") == probe["grammars"]
+                and old.get("grammar_digests") == probe["grammar_digests"]):
+            print(f"{tree}: already surveyed at {commit[:12]} with these flags; skipped")
+            continue
+        try:
+            runs = gate(root, f"measure-arms survey ({tree})")
+        except ValueError as exc:
+            raise Refusal(str(exc)) from exc
+        try:
+            wait(tree, min_gb, mem_wait_s)
+            out_json = out_dir / f"{tree}.json"
+            log = out_dir / f"{tree}.survey.log"
+            start = time.monotonic()
+            with open(log, "w") as fh:
+                rc = subprocess.run(survey_command(python, path, out_json),  # noqa: S603 - fixed argv
+                                    stdout=fh, stderr=subprocess.STDOUT, env=env,
+                                    pass_fds=() if runs is None else (runs,)).returncode
+        finally:
+            if runs is not None:
+                os.close(runs)
+        wall = round(time.monotonic() - start, 1)
+        if rc != 0:
+            killed = rc < 0 or rc == 137
+            print(f"{tree}: survey exited {rc} after {wall} s; see {log}"
+                  + ("; killed (low memory?): not restarted, report it" if killed else ""))
+            return 1
+        if source_state(root) != state or tree_commit(Path(path)) != tcommit:
+            out_json.unlink(missing_ok=True)
+            print(f"{tree}: the checkout's source or the tree changed during the survey; "
+                  "not recorded")
+            return 1
+        _gzip_and_remove(out_json, gz)
+        manifest["trees"][tree] = {
+            "language": language, "path": path, "tree_commit": tcommit, "commit": commit,
+            "dirty": bool(dirty), "flags": list(SURVEY_FLAGS), "backend": BACKEND,
+            "analyzer_identity": probe["identity"], "foreign_modules": probe["foreign_modules"],
+            "analyzer_entry_points": probe["analyzer_entry_points"], "trees_sha256": trees_sha,
+            "wall_seconds": wall, "map": gz.name, "python": python,
+            "python_version": probe["python_version"], "grammars": probe["grammars"],
+            "grammar_digests": probe["grammar_digests"],
+        }
+        _write_json(manifest_path, manifest)
+        print(f"{tree}: surveyed in {wall} s at {commit[:12]}{' (dirty)' if dirty else ''}")
+    _write_json(manifest_path, manifest)
+    return 0
+
+
+# --------------------------------------------------------------- compare ---
+
+def load_map(path: Path) -> dict[str, Any]:
+    """A behavior map, gzipped or plain (decided by the bytes, not the name)."""
+    raw = path.read_bytes()
+    if raw[:2] == b"\x1f\x8b":
+        raw = gzip.decompress(raw)
+    data: dict[str, Any] = json.loads(raw)
+    return data
+
+
+def find_map(arm: Path, tree: str) -> Path:
+    for name in (f"{tree}.json.gz", f"{tree}.json"):
+        if (arm / name).is_file():
+            return arm / name
+    raise Refusal(f"{arm}: no map for {tree}")
+
+
+def edge_lines(edge: dict[str, Any]) -> list[Any]:
+    """The product's reading (``ir._edge_call_lines``): ``meta.call_lines`` when
+    the edge records a list (its integers; an empty list is NO site), else its
+    one ``line``."""
+    lines = (edge.get("meta") or {}).get("call_lines")
+    if isinstance(lines, list):
+        return [ln for ln in lines if isinstance(ln, int)]
+    return [edge.get("line")]
+
+
+def is_resolved(edge: dict[str, Any]) -> bool:
+    """The product's reading (``Edge.from_dict``): a missing ``is_resolved`` is true."""
+    return bool(edge.get("is_resolved", True))
+
+
+#: A copy of ``hypergumbo_core.ir.RECEIVER_FACT_KEYS`` (this script imports
+#: nothing from the product: ``compare`` runs in any interpreter); a test holds
+#: the two equal.
+RECEIVER_FACT_KEYS: tuple[str, ...] = (
+    "receiver_type_hint", "receiver_type_id", "qualifier", "enclosing_class",
+    "enclosing_class_id", "inherited_field_receiver", "super_receiver",
+    "receiver_origin", "call_construct", "receiver",
+)
+
+
+def receiver_varies_by_site(meta: Optional[dict[str, Any]]) -> bool:
+    """``ir.receiver_varies_by_site``: do the sites a merged edge stands for
+    differ about their receiver (a ``<key>_values`` list for a receiver fact)?"""
+    if not meta:
+        return False
+    return any(isinstance(meta.get(f"{key}_values"), list) for key in RECEIVER_FACT_KEYS)
+
+
+def resolved_by(edge: dict[str, Any]) -> str:
+    meta = edge.get("meta") or {}
+    one = edge.get("resolved_by") or meta.get("resolved_by")
+    if one:
+        return str(one)
+    values = meta.get("resolved_by_values")
+    return "|".join(str(v) for v in values) if values else "-"
+
+
+def short_name(name: str) -> str:
+    return re.split(r"::|\.", name or "")[-1]
+
+
+@dataclass
+class Arm:
+    nodes: dict[str, dict[str, Any]]
+    edges: list[dict[str, Any]]
+
+    @classmethod
+    def of(cls, data: dict[str, Any]) -> "Arm":
+        return cls({n["id"]: n for n in data.get("nodes", [])}, list(data.get("edges", [])))
+
+    def language_of(self, nid: str) -> str:
+        node = self.nodes.get(nid)
+        return str((node or {}).get("language") or nid.split(":", 1)[0])
+
+    def is_repo_node(self, nid: str) -> bool:
+        node = self.nodes.get(nid)
+        return node is not None and node.get("kind") != "external_symbol"
+
+
+Site = tuple[str, Any]          # (caller id, line)
+Unit = tuple[str, Any, str]     # (caller id, line, destination id)
+Repoint = tuple[str, Any, str, str]  # (caller id, line, old destination, new destination)
+
+
+@dataclass
+class TypeCounts:
+    """What one edge type holds in each arm: its sites, pairs and ties. A site
+    reached by both types counts in both; the type-blind columns count it once."""
+    before: int = 0
+    after: int = 0
+    pairs_before: int = 0
+    pairs_after: int = 0
+    ties_before: int = 0
+    ties_after: int = 0
+
+
+@dataclass
+class TreeDiff:
+    renamed: dict[str, str]
+    ids_gone: Counter[tuple[str, str]]
+    ids_new: Counter[tuple[str, str]]
+    ids_unchanged: int
+    gained: list[Unit] = field(default_factory=list)
+    lost: list[Unit] = field(default_factory=list)
+    repointed: list[Repoint] = field(default_factory=list)
+    retyped: list[Unit] = field(default_factory=list)
+    repointed_other_name: list[Repoint] = field(default_factory=list)
+    #: lost sites whose (caller, destination) the after arm has at another line
+    #: of the caller where the base does not, and the mirror: annotations
+    #: beside lost and gained, never taken out of them
+    lost_dst_gained_elsewhere: list[Unit] = field(default_factory=list)
+    gained_dst_lost_elsewhere: list[Unit] = field(default_factory=list)
+    #: base destination id -> after id for a destination renamed in place (see
+    #: :func:`find_in_place`): its sites compare as kept
+    dst_in_place: dict[str, str] = field(default_factory=dict)
+    #: kept sites whose destination is renamed in place, (caller, line, base
+    #: id, after id): counted and listed apart, in no sample and no packet
+    dst_renamed_in_place: list[Repoint] = field(default_factory=list)
+    #: re-points at a site where either arm holds an unresolved, unsuperseded
+    #: stub of either destination's call name (two calls of one name)
+    repointed_open_stub: list[Repoint] = field(default_factory=list)
+    #: lost and gained sites whose destination is one end of an overlap rename
+    #: whose other end is lost or gained at the same site: annotations
+    lost_dst_renamed_here: list[Unit] = field(default_factory=list)
+    gained_dst_renamed_here: list[Unit] = field(default_factory=list)
+    #: callers whose lost and gained counts are both non-zero and equal (the
+    #: shape a line shift leaves): warned about, counted as they are
+    suspect_callers: list[str] = field(default_factory=list)
+    base_edges: dict[Unit, dict[str, Any]] = field(default_factory=dict)
+    new_edges: dict[Unit, dict[str, Any]] = field(default_factory=dict)
+    base_types: dict[Unit, frozenset[str]] = field(default_factory=dict)
+    new_types: dict[Unit, frozenset[str]] = field(default_factory=dict)
+    #: per (caller, line): the ``meta.candidates`` of unresolved stubs there, in
+    #: either arm (base ids and their renames): never a plant
+    tie_candidates: dict[Site, set[str]] = field(default_factory=dict)
+    #: per (caller, line): the call names of the unresolved, unsuperseded stubs
+    #: there, in either arm (:func:`open_stub_names`): never an other-name plant
+    open_stubs: dict[Site, set[str]] = field(default_factory=dict)
+    per_type: dict[str, TypeCounts] = field(default_factory=dict)
+    capped_before: int = 0
+    capped_after: int = 0
+    same_site_sup_before: int = 0
+    same_site_sup_after: int = 0
+    no_line_before: int = 0
+    no_line_after: int = 0
+
+    @property
+    def before(self) -> int:
+        return len(self.base_edges)
+
+    @property
+    def after(self) -> int:
+        return len(self.new_edges)
+
+    @property
+    def base_units(self) -> set[Unit]:
+        return set(self.base_edges)
+
+    @property
+    def new_units(self) -> set[Unit]:
+        return set(self.new_edges)
+
+    @property
+    def gained_new_site(self) -> list[Unit]:
+        """Gained where the base resolves NO destination at that caller and line."""
+        sites = {(s, ln) for s, ln, _ in self.base_edges}
+        return [u for u in self.gained if (u[0], u[1]) not in sites]
+
+    @property
+    def gained_extra_dst(self) -> list[Unit]:
+        """Gained where the base already resolves a destination there: one more."""
+        sites = {(s, ln) for s, ln, _ in self.base_edges}
+        return [u for u in self.gained if (u[0], u[1]) in sites]
+
+    @property
+    def lost_site(self) -> list[Unit]:
+        """Lost where the after arm resolves nothing at that caller and line."""
+        sites = {(s, ln) for s, ln, _ in self.new_edges}
+        return [u for u in self.lost if (u[0], u[1]) not in sites]
+
+    @property
+    def lost_one_dst(self) -> list[Unit]:
+        """Lost where the after arm still resolves another destination there."""
+        sites = {(s, ln) for s, ln, _ in self.new_edges}
+        return [u for u in self.lost if (u[0], u[1]) in sites]
+
+    def strata(self) -> dict[str, list[Unit]]:
+        """Gained and lost by kind, in :data:`STRATA` order."""
+        return {"gained_new_site": self.gained_new_site, "gained_extra_dst": self.gained_extra_dst,
+                "lost_site": self.lost_site, "lost_one_dst": self.lost_one_dst}
+
+    @property
+    def repointed_renamed(self) -> list[Repoint]:
+        """Re-points whose two destinations the rename rules match: flagged, not undone."""
+        return [r for r in self.repointed if self.renamed.get(r[2]) == r[3]]
+
+    @property
+    def repointed_retyped(self) -> list[Repoint]:
+        return [r for r in self.repointed
+                if self.base_types[(r[0], r[1], r[2])] != self.new_types[(r[0], r[1], r[3])]]
+
+
+def _same_name(n: dict[str, Any]) -> tuple[Any, ...]:
+    return (n.get("path"), n.get("name"), n.get("kind"))
+
+
+def _same_place(n: dict[str, Any]) -> tuple[Any, ...]:
+    span = n.get("span") or {}
+    return (n.get("path"), span.get("start_line"), span.get("end_line"), n.get("kind"),
+            short_name(str(n.get("name"))))
+
+
+def _spans_overlap(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    sa, sb = a.get("span") or {}, b.get("span") or {}
+    try:
+        return bool(sa["start_line"] <= sb["end_line"] and sb["start_line"] <= sa["end_line"])
+    except (KeyError, TypeError):
+        return False
+
+
+def find_renames(base: Arm, new: Arm) -> dict[str, str]:
+    """Base id -> after id for a node gone from the base whose key EXACTLY ONE
+    node holds in EACH arm (that node then is a new id): first (path, name,
+    kind) with the two spans overlapping, then (path, span, kind, short name).
+
+    The arms analyse one tree at one commit, so one declaration sits at one
+    place in its file in both: a name match whose spans do not overlap is
+    two declarations (a dropped overload and a newly found one), and it is
+    left to read as a re-point, not hidden as a rename."""
+    gone = [i for i in base.nodes if i not in new.nodes]
+    fresh = [i for i in new.nodes if i not in base.nodes]
+    rename: dict[str, str] = {}
+    for key, overlap in ((_same_name, True), (_same_place, False)):
+        in_base = Counter(key(n) for n in base.nodes.values())
+        in_new = Counter(key(n) for n in new.nodes.values())
+        taken = set(rename.values())
+        fresh_by = {key(new.nodes[i]): i for i in fresh if i not in taken}
+        for i in gone:
+            k = key(base.nodes[i])
+            if i in rename or in_base[k] != 1 or in_new[k] != 1 or k not in fresh_by:
+                continue
+            if overlap and not _spans_overlap(base.nodes[i], new.nodes[fresh_by[k]]):
+                continue
+            rename[i] = fresh_by[k]
+    return rename
+
+
+def find_in_place(base: Arm, new: Arm) -> dict[str, str]:
+    """Base id -> after id for a declaration renamed in place: a node absent by id
+    from the after arm whose (path, start line, end line, kind) EXACTLY ONE node
+    holds in each arm, that node being absent by id from the base. One file at
+    one commit puts one declaration at one place: this is identity, not a guess.
+    A node that states no path or no span has no place and is never matched.
+    A match by overlapping span only is left to :func:`find_renames` (a re-point
+    flagged ``rp.ren``)."""
+    def key(n: dict[str, Any]) -> tuple[Any, ...]:
+        span = n.get("span") or {}
+        return (n.get("path"), span.get("start_line"), span.get("end_line"), n.get("kind"))
+    in_base = Counter(key(n) for n in base.nodes.values())
+    in_new = Counter(key(n) for n in new.nodes.values())
+    fresh = {key(n): i for i, n in new.nodes.items() if i not in base.nodes}
+    out = {}
+    for i, n in base.nodes.items():
+        k = key(n)
+        if None in k[:3]:
+            continue
+        if i not in new.nodes and in_base[k] == 1 and in_new[k] == 1 and k in fresh:
+            out[i] = fresh[k]
+    return out
+
+
+def resolved_units(arm: Arm, language: str, rename: Optional[dict[str, str]] = None,
+                   dst_rename: Optional[dict[str, str]] = None,
+                   ) -> tuple[dict[Unit, dict[str, Any]], dict[Unit, frozenset[str]], int, int]:
+    """Every resolved site of the language, whatever its edge type: the edge it is
+    read from, the edge types that reach it, the number of edges whose
+    ``call_lines`` sit at the cap, and the number of edges with no line.
+    ``rename`` maps callers; ``dst_rename`` maps destinations renamed in place."""
+    rename = rename or {}
+    dst_rename = dst_rename or {}
+    answered: dict[str, list[Any]] = defaultdict(list)
+    capped_stub_targets: set[str] = set()
+    caller_of = {e["id"]: e.get("src") for e in arm.edges if e.get("id")}
+    for e in arm.edges:
+        meta = e.get("meta") or {}
+        sup = meta.get("superseded_by")
+        # Whatever the stub's type (a stub left `calls` and superseded by an
+        # `instantiates` edge is still answered by it); never another caller's
+        # stub, and never one whose sites differ about the receiver.
+        if sup and caller_of.get(sup) == e.get("src") and not receiver_varies_by_site(meta):
+            answered[sup] += edge_lines(e)
+            if len(meta.get("call_lines") or ()) >= CALL_LINES_CAP:
+                capped_stub_targets.add(sup)
+    units: dict[Unit, dict[str, Any]] = {}
+    types: dict[Unit, set[str]] = defaultdict(set)
+    capped = 0
+    no_line = 0
+    for e in arm.edges:
+        etype = e.get("type")
+        if etype not in EDGE_TYPES or not is_resolved(e):
+            continue
+        meta = e.get("meta") or {}
+        if "superseded_by" in meta or not arm.is_repo_node(e["dst"]):
+            continue
+        if arm.language_of(e["src"]) != language:
+            continue
+        if (len(meta.get("call_lines") or ()) >= CALL_LINES_CAP
+                or e.get("id") in capped_stub_targets):
+            capped += 1
+        src, dst = rename.get(e["src"], e["src"]), dst_rename.get(e["dst"], e["dst"])
+        lines = edge_lines(e)
+        if None in lines:  # neither ``line`` nor ``call_lines``: counted apart, never a site
+            no_line += 1
+            continue
+        for line in lines + answered.get(e.get("id", ""), []):
+            units.setdefault((src, line, dst), e)
+            types[(src, line, dst)].add(str(etype))
+    return units, {u: frozenset(t) for u, t in types.items()}, capped, no_line
+
+
+def stub_candidates(arm: Arm, rename: Optional[dict[str, str]] = None) -> dict[Site, set[str]]:
+    """Per (caller, line): the candidates unresolved stubs list there
+    (``meta.candidates`` for every line, ``candidates_values`` per line), with
+    the renamed id beside each base id."""
+    rename = rename or {}
+    out: dict[Site, set[str]] = defaultdict(set)
+    for e in arm.edges:
+        if is_resolved(e):
+            continue
+        meta = e.get("meta") or {}
+        shared = [c for c in meta.get("candidates") or () if isinstance(c, str)]
+        per_line = meta.get("candidates_values")
+        for n, line in enumerate(edge_lines(e)):
+            ids = set(shared)
+            if isinstance(per_line, list) and n < len(per_line) and isinstance(per_line[n], list):
+                ids |= {c for c in per_line[n] if isinstance(c, str)}
+            if ids:
+                out[(rename.get(e["src"], e["src"]), line)] |= ids | {rename.get(c, c) for c in ids}
+    return out
+
+
+def same_site_supersessions(arm: Arm, language: str) -> int:
+    """Stubs of several lines, of the language's callers, superseded by an edge
+    that shares exactly ONE of their lines and does not name them (not in the
+    edge's ``derived_from``, no ``consumed_by`` on the stub): the expansion
+    credits such an edge the stub's other lines too. A stub is counted, not
+    an edge: one edge superseding two such stubs counts two. A linker's edge
+    names its stub."""
+    by_id = {e["id"]: e for e in arm.edges if e.get("id")}
+    n = 0
+    for stub in arm.edges:
+        meta = stub.get("meta") or {}
+        sup = by_id.get(meta.get("superseded_by"))
+        lines = edge_lines(stub)
+        if sup is None or len(lines) < 2 or sup.get("src") != stub.get("src"):
+            continue
+        if arm.language_of(stub["src"]) != language:
+            continue
+        named = stub.get("id") is not None and stub.get("id") in (
+            list(sup.get("derived_from") or ()) + list((sup.get("meta") or {}).get("derived_from") or ()))
+        if named or meta.get("consumed_by"):
+            continue
+        if len(set(lines) & set(edge_lines(sup))) == 1:
+            n += 1
+    return n
+
+
+def open_stub_names(arm: Arm, rename: Optional[dict[str, str]] = None) -> dict[Site, set[str]]:
+    """Per (caller, line): the call names of the unresolved, unsuperseded stubs
+    there (the call name of the stub's destination node, else of the last part
+    of its id)."""
+    rename = rename or {}
+    out: dict[Site, set[str]] = defaultdict(set)
+    for e in arm.edges:
+        if is_resolved(e) or "superseded_by" in (e.get("meta") or {}):
+            continue
+        target = arm.nodes.get(e["dst"]) or {"name": str(e["dst"]).split(":")[-2:][0]}
+        for line in edge_lines(e):
+            out[(rename.get(e["src"], e["src"]), line)].add(call_name(target))
+    return out
+
+
+def tie_sites(arm: Arm, language: str, etype: str) -> int:
+    n = 0
+    for e in arm.edges:
+        if e.get("type") != etype or is_resolved(e):
+            continue
+        meta = e.get("meta") or {}
+        if "superseded_by" in meta or arm.language_of(e["src"]) != language:
+            continue
+        if meta.get("candidates"):
+            n += len(edge_lines(e))
+        elif any(meta.get("candidates_values") or ()):
+            n += 1
+    return n
+
+
+def diff_sites(base_units: Iterable[Unit], new_units: Iterable[Unit],
+               ) -> tuple[list[Unit], list[Unit], list[Repoint]]:
+    """Gained, lost and re-pointed sites, type-blind. A site (caller, line) with
+    exactly ONE destination removed and exactly ONE added is re-pointed; with
+    any other counts nothing is paired (every removed destination is lost and
+    every added one gained), so no result depends on which removed id would
+    have been matched with which added one, or on how ids sort."""
+    before: dict[Site, set[str]] = defaultdict(set)
+    after: dict[Site, set[str]] = defaultdict(set)
+    for s, ln, d in base_units:
+        before[(s, ln)].add(d)
+    for s, ln, d in new_units:
+        after[(s, ln)].add(d)
+    gained: list[Unit] = []
+    lost: list[Unit] = []
+    repointed: list[Repoint] = []
+    for site in sorted(set(before) | set(after), key=repr):
+        removed = sorted(before.get(site, set()) - after.get(site, set()))
+        added = sorted(after.get(site, set()) - before.get(site, set()))
+        if len(removed) == 1 and len(added) == 1:
+            repointed.append((site[0], site[1], removed[0], added[0]))
+            continue
+        lost += [(site[0], site[1], d) for d in removed]
+        gained += [(site[0], site[1], d) for d in added]
+    return gained, lost, repointed
+
+
+def dst_elsewhere(units: list[Unit], other_only: set[Unit]) -> list[Unit]:
+    """The units of ``units`` whose (caller, destination) ``other_only`` holds at
+    another line: an annotation, the units stay where they are."""
+    lines_of: dict[tuple[str, str], set[Any]] = defaultdict(set)
+    for s, ln, d in other_only:
+        lines_of[(s, d)].add(ln)
+    return [u for u in units if lines_of.get((u[0], u[2]), set()) - {u[1]}]
+
+
+SUSPECTS = "suspect_callers.tsv"
+IN_PLACE = "dst_renamed_in_place.jsonl"
+
+
+def write_suspects(path: Path, d: TreeDiff) -> None:
+    """One line per suspect caller: its lost and gained counts and lines, and
+    how many of its lost sites the annotation marks."""
+    marked = Counter(u[0] for u in d.lost_dst_gained_elsewhere)
+    lines = ["caller\tlost\tgained\tlost_lines\tgained_lines\tlost_dst_gained_elsewhere"]
+    for src in d.suspect_callers:
+        lost = sorted((u[1] for u in d.lost if u[0] == src), key=repr)
+        gained = sorted((u[1] for u in d.gained if u[0] == src), key=repr)
+        lines.append(f"{src}\t{len(lost)}\t{len(gained)}\t{','.join(map(str, lost))}\t"
+                     f"{','.join(map(str, gained))}\t{marked[src]}")
+    path.write_text("\n".join(lines) + "\n")
+
+
+def suspect_callers(gained: list[Unit], lost: list[Unit]) -> list[str]:
+    """Callers whose lost and gained counts are both non-zero and equal."""
+    n_lost = Counter(u[0] for u in lost)
+    n_gained = Counter(u[0] for u in gained)
+    return sorted(s for s in n_lost.keys() & n_gained.keys() if n_lost[s] == n_gained[s])
+
+
+def compare_arms(base: Arm, new: Arm, language: str) -> TreeDiff:
+    rename = find_renames(base, new)
+    gone = Counter((base.language_of(i), str(n.get("kind"))) for i, n in base.nodes.items()
+                   if i not in new.nodes and i not in rename)
+    renamed_targets = set(rename.values())
+    fresh = Counter((new.language_of(i), str(n.get("kind"))) for i, n in new.nodes.items()
+                    if i not in base.nodes and i not in renamed_targets)
+    in_place = find_in_place(base, new)
+    bu, btypes, bcap, bnol = resolved_units(base, language, rename, in_place)
+    nu, ntypes, ncap, nnol = resolved_units(new, language)
+    gained, lost, repointed = diff_sites(bu, nu)
+    only_base, only_new = bu.keys() - nu.keys(), nu.keys() - bu.keys()
+    retyped = sorted((u for u in bu.keys() & nu.keys() if btypes[u] != ntypes[u]), key=repr)
+    back = {v: k for k, v in in_place.items()}
+    other_name = [r for r in repointed
+                  if call_name(base.nodes.get(back.get(r[2], r[2])) or {}) != call_name(new.nodes.get(r[3]) or {})]
+    stubs = open_stub_names(base, rename)
+    for site, names in open_stub_names(new).items():
+        stubs[site] |= names
+    open_stub = [r for r in repointed if stubs.get((r[0], r[1]), set()) & {
+        call_name(base.nodes.get(back.get(r[2], r[2])) or {}), call_name(new.nodes.get(r[3]) or {})}]
+    kept_in_place = sorted(((s, ln, back[d], d) for s, ln, d in bu.keys() & nu.keys() if d in back),
+                           key=repr)
+    gained_at = {(s, ln, d) for s, ln, d in gained}
+    lost_here = [u for u in lost if (u[0], u[1], rename.get(u[2])) in gained_at]
+    renamed_from = {(u[0], u[1], rename[u[2]]) for u in lost_here}
+    gained_here = [u for u in gained if u in renamed_from]
+    per_type = {}
+    for etype in EDGE_TYPES:
+        b = [u for u, ts in btypes.items() if etype in ts]
+        n = [u for u, ts in ntypes.items() if etype in ts]
+        per_type[etype] = TypeCounts(
+            before=len(b), after=len(n),
+            pairs_before=len({(s, d) for s, _, d in b}), pairs_after=len({(s, d) for s, _, d in n}),
+            ties_before=tie_sites(base, language, etype), ties_after=tie_sites(new, language, etype))
+    ties = stub_candidates(base, rename)
+    for site, ids in stub_candidates(new).items():
+        ties[site] = ties.get(site, set()) | ids
+    return TreeDiff(rename, gone, fresh, sum(1 for i in base.nodes if i in new.nodes),
+                    gained=gained, lost=lost, repointed=repointed, retyped=retyped,
+                    repointed_other_name=other_name,
+                    lost_dst_gained_elsewhere=dst_elsewhere(lost, only_new),
+                    gained_dst_lost_elsewhere=dst_elsewhere(gained, only_base),
+                    dst_in_place=in_place, dst_renamed_in_place=kept_in_place,
+                    repointed_open_stub=open_stub,
+                    lost_dst_renamed_here=lost_here, gained_dst_renamed_here=gained_here,
+                    suspect_callers=suspect_callers(gained, lost),
+                    base_edges=bu, new_edges=nu, base_types=btypes, new_types=ntypes,
+                    per_type=per_type, tie_candidates=dict(ties), open_stubs=dict(stubs), capped_before=bcap,
+                    same_site_sup_before=same_site_supersessions(base, language),
+                    same_site_sup_after=same_site_supersessions(new, language), capped_after=ncap,
+                    no_line_before=bnol, no_line_after=nnol)
+
+
+def check_accounting(d: TreeDiff) -> list[str]:
+    """Bookkeeping: the lists must make up the two site sets. The failures, empty when it holds."""
+    bad = []
+    if d.after != d.before - len(d.lost) + len(d.gained):
+        bad.append(f"after {d.after} != before {d.before} - lost {len(d.lost)} "
+                   f"+ gained {len(d.gained)}")
+    olds = [(s, ln, o) for s, ln, o, _ in d.repointed]
+    news = [(s, ln, n) for s, ln, _, n in d.repointed]
+    if len(set(olds)) != len(olds) or len(set(news)) != len(news):
+        bad.append("a re-pointed site is counted twice")
+    only_base = d.base_units - d.new_units
+    only_new = d.new_units - d.base_units
+    if set(d.lost) | set(olds) != only_base or len(d.lost) + len(olds) != len(only_base):
+        bad.append(f"lost {len(d.lost)} + re-pointed {len(olds)} do not make the "
+                   f"{len(only_base)} sites only the base has")
+    if set(d.gained) | set(news) != only_new or len(d.gained) + len(news) != len(only_new):
+        bad.append(f"gained {len(d.gained)} + re-pointed {len(news)} do not make the "
+                   f"{len(only_new)} sites only the after arm has")
+    if not set(d.retyped) <= (d.base_units & d.new_units) or len(set(d.retyped)) != len(d.retyped):
+        bad.append(f"re-typed {len(d.retyped)} is not a set of sites both arms have")
+    return bad
+
+
+def raw_pairs(data: dict[str, Any], language: str, etype: Optional[str] = None,
+              rename: Optional[dict[str, str]] = None,
+              dst_rename: Optional[dict[str, str]] = None) -> set[tuple[str, str]]:
+    """(caller, destination) of every resolved, unsuperseded edge of the language
+    (and type, when given) whose destination is a repository node, read straight
+    from the map's edge list with no call lines and no stub expansion.
+
+    It shares with :func:`resolved_units` the filters (each copied: resolved,
+    unsuperseded, a repository node, the language, ``call_lines == []``) and
+    the rename map, and reads no lines: it catches a site count that drops or
+    invents an edge; it cannot catch a wrong filter, a wrong rename or a
+    wrong line."""
+    rename, dst_rename = rename or {}, dst_rename or {}
+    kinds = {n["id"]: n.get("kind") for n in data.get("nodes", [])}
+    langs = {n["id"]: n.get("language") for n in data.get("nodes", [])}
+    out = set()
+    for e in data.get("edges", []):
+        if e.get("type") not in (EDGE_TYPES if etype is None else (etype,)):
+            continue
+        meta = e.get("meta") or {}
+        if not e.get("is_resolved", True) or "superseded_by" in meta:
+            continue
+        if meta.get("call_lines") == []:  # the product reads it as no call site
+            continue
+        if not isinstance(meta.get("call_lines"), list) and e.get("line") is None:
+            continue  # no line at all: counted apart
+        if e["dst"] not in kinds or kinds[e["dst"]] == "external_symbol":
+            continue
+        if (langs.get(e["src"]) or e["src"].split(":", 1)[0]) != language:
+            continue
+        out.add((rename.get(e["src"], e["src"]), dst_rename.get(e["dst"], e["dst"])))
+    return out
+
+
+def check_pairs(d: TreeDiff, base: dict[str, Any], new: dict[str, Any], language: str) -> list[str]:
+    """The pair check: the pairs the sites imply against the pairs of the raw
+    edges (:func:`raw_pairs`, which shares the filters and renames and reads
+    no lines), per arm, type-blind and per type."""
+    bad = []
+    for arm, data, edges, types, rename, dst_rename in (
+            ("base", base, d.base_edges, d.base_types, d.renamed, d.dst_in_place),
+            ("after", new, d.new_edges, d.new_types, {}, {})):
+        for etype in (None, *EDGE_TYPES):
+            sites = {(u[0], u[2]) for u in edges if etype is None or etype in types[u]}
+            raw = raw_pairs(data, language, etype, rename, dst_rename)
+            if sites != raw:
+                bad.append(f"{arm} {etype or 'all types'}: the sites imply {len(sites)} pairs, the "
+                           f"raw edges hold {len(raw)} ({len(raw - sites)} without a site, "
+                           f"{len(sites - raw)} from no edge)")
+    return bad
+
+
+def check_self(base: Arm, language: str) -> list[str]:
+    """Bookkeeping: the base arm against itself must move nothing."""
+    d = compare_arms(base, base, language)
+    bad = check_accounting(d)
+    if d.gained or d.lost or d.repointed or d.retyped:
+        bad.append(f"the base against itself gives {len(d.gained)} / {len(d.lost)} / "
+                   f"{len(d.repointed)} / {len(d.retyped)}")
+    if d.renamed or d.ids_gone or d.ids_new:
+        bad.append("the base against itself moves node ids")
+    return bad
+
+
+def _one_line(text: Any) -> str:
+    return " ".join(str(text).split())
+
+
+def _where(arm: Arm, nid: str) -> str:
+    n = arm.nodes.get(nid) or {}
+    start = (n.get("span") or {}).get("start_line", "?")
+    return f"{_one_line(n.get('name', nid))} ({n.get('path', '?')}:{start})"
+
+
+def _types_txt(types: frozenset[str]) -> str:
+    return "+".join(sorted(types))
+
+
+def sample_lines(diff: TreeDiff, base: Arm, new: Arm, how: str, items: list[Any]) -> list[str]:
+    """One line per site, ready to read: the edge type(s), caller file:line, old
+    and new destination."""
+    inverse = {v: k for k, v in diff.renamed.items()}
+    back = {v: k for k, v in diff.dst_in_place.items()}
+    open_stub = set(diff.repointed_open_stub)
+    out = []
+    for item in items:
+        if how == "repointed":
+            src, line, old, dst = item
+        elif how.startswith("gained"):
+            (src, line, dst), old = item, None
+        elif how.startswith("lost"):
+            (src, line, old), dst = item, None
+        else:  # retyped: one destination, two types
+            src, line, old = item[0], item[1], item[2]
+            dst = old
+        caller_arm, caller_id = (base, inverse.get(src, src)) if how.startswith("lost") else (new, src)
+        caller = caller_arm.nodes.get(caller_id) or {}
+        old_txt = new_txt = "-"
+        types = []
+        if old is not None:
+            e = diff.base_edges[(src, line, old)]
+            old_txt = f"{_where(base, back.get(old, old))} [{resolved_by(e)}]"
+            types.append(_types_txt(diff.base_types[(src, line, old)]))
+        if dst is not None:
+            e = diff.new_edges[(src, line, dst)]
+            new_txt = f"{_where(new, dst)} [{resolved_by(e)}]"
+            types.append(_types_txt(diff.new_types[(src, line, dst)]))
+        mark = "  [open stub of this name here]" if how == "repointed" and item in open_stub else ""
+        out.append(f"{how} {'->'.join(dict.fromkeys(types))}  {caller.get('path', '?')}:{line}  "
+                   f"in {_one_line(caller.get('name', src))}  old: {old_txt}  new: {new_txt}{mark}")
+    return out
+
+
+def _sample(items: list[Any], k: int, seed: str,
+            key: Callable[[Any], Any] = repr) -> list[Any]:
+    items = sorted(items, key=key)
+    return items if len(items) <= k else random.Random(seed).sample(items, k)  # noqa: S311
+
+
+def _place(node: Optional[dict[str, Any]]) -> tuple[Any, ...]:
+    """Where a declaration is: file, span, kind. Not its name."""
+    n = node or {}
+    span = n.get("span") or {}
+    return (str(n.get("path")), span.get("start_line") or 0, span.get("end_line") or 0,
+            str(n.get("kind")))
+
+
+def position_key(base: Arm, new: Arm) -> Callable[[Any], tuple[Any, ...]]:
+    """An order of sites and their items by place (the caller's file and span,
+    the line, then each destination's file, span and kind), then by name, the
+    ids only to break a tie of place and name: an id is opaque, and renaming
+    a node moves nothing in a sample or the packet."""
+    def node_of(nid: Any) -> Optional[dict[str, Any]]:
+        return new.nodes.get(nid) or base.nodes.get(nid)
+
+    def key(item: Any) -> tuple[Any, ...]:
+        src, line, *dsts = item
+        nodes = [node_of(src)] + [node_of(d) for d in dsts
+                                  if isinstance(d, str) and (d in new.nodes or d in base.nodes)]
+        return (_place(nodes[0]), repr(line), *(_place(n) for n in nodes[1:]),
+                *(str((n or {}).get("name")) for n in nodes), repr(item))
+    return key
+
+
+#: The four kinds of gained and lost sites, sampled together (stratified).
+STRATA: tuple[str, ...] = ("gained_new_site", "gained_extra_dst", "lost_site", "lost_one_dst")
+
+
+def stratify(sizes: dict[str, int], budget: int) -> dict[str, int]:
+    """How many items each kind gets of ``budget``: all of every kind when they
+    fit; else one of each kind that has any, RAREST KIND FIRST while the
+    budget lasts (so with a budget under the number of non-empty kinds, the
+    rarest kinds get one each and the commonest none), the rest in
+    proportion to the items left (largest remainder, ties in kind order). So
+    600 extra destinations cannot crowd 9 new sites out of what is read."""
+    if sum(sizes.values()) <= budget:
+        return dict(sizes)
+    alloc = dict.fromkeys(sizes, 0)
+    for k in sorted(sizes, key=lambda k: (sizes[k], list(sizes).index(k))):
+        if sizes[k] and budget > sum(alloc.values()):
+            alloc[k] = 1
+    left = budget - sum(alloc.values())
+    rest = {k: sizes[k] - alloc[k] for k in sizes}
+    total = sum(rest.values())
+    if left <= 0 or total <= 0:
+        return alloc
+    share = {k: left * rest[k] / total for k in sizes}
+    for k in sizes:
+        alloc[k] += int(share[k])
+    order = sorted(sizes, key=lambda k: (-(share[k] - int(share[k])), list(sizes).index(k)))
+    for k in order[:budget - sum(alloc.values())]:
+        alloc[k] += 1
+    return alloc
+
+
+def _map_names(arm: Path) -> set[str]:
+    """The trees an arm holds maps of: ``<tree>.json`` or ``<tree>.json.gz``,
+    never the manifest."""
+    return {p.name.split(".json")[0] for p in arm.iterdir()
+            if p.name != MANIFEST and (p.name.endswith(".json") or p.name.endswith(".json.gz"))}
+
+
+def _arm_trees(base_dir: Path, new_dir: Path, language: Optional[str], no_manifest: bool,
+               trees_file: Optional[Path]) -> list[dict[str, Any]]:
+    """The trees to compare, each with its language, path and row fields."""
+    if no_manifest and (base_dir / MANIFEST).is_file() and (new_dir / MANIFEST).is_file():
+        raise Refusal("--no-manifest with two arms that have manifests: compare them by their "
+                      "manifests (--no-manifest is for arms made before this instrument)")
+    if no_manifest:
+        listed = {t: (lang, p) for t, lang, p in read_trees(trees_file)} if trees_file else {}
+        names = sorted(_map_names(base_dir) & _map_names(new_dir))
+        out = []
+        for name in names:
+            lang = language or listed.get(name, (None, None))[0]
+            if lang is None:
+                raise Refusal(f"{name}: no language (give --language or --trees-file)")
+            if language and name in listed and listed[name][0] != language:
+                continue
+            out.append({"tree": name, "language": lang, "path": listed.get(name, (None, None))[1],
+                        "commit": "-", "base_commit": "-", "state": "legacy", "comparison": "-",
+                        "analyzer_identity": "-", "base_analyzer_identity": "-",
+                        "tree_commit": "-", "trees_sha256": "-"})
+        return out
+    bm, nm = load_manifest(base_dir), load_manifest(new_dir)
+    for key in ("flags", "backend"):
+        if bm.get(key) != nm.get(key):
+            raise Refusal(f"the arms differ in {key}: base {bm.get(key)!r}, after {nm.get(key)!r}")
+    out = []
+    for tree in sorted(set(bm["trees"]) & set(nm["trees"])):
+        b, n = bm["trees"][tree], nm["trees"][tree]
+        for key in ("path", "tree_commit", "language", "flags", "backend", "foreign_modules"):
+            if b.get(key) != n.get(key):
+                raise Refusal(f"{tree}: the arms differ in {key}: base {b.get(key)!r}, "
+                              f"after {n.get(key)!r}")
+        if n.get("tree_commit") is None:
+            raise Refusal(f"{tree}: no tree commit or content digest in the manifests (surveyed "
+                          "before trees were digested): re-survey, or compare with --no-manifest")
+        if any(a.get(k) is None for a in (b, n) for k in ("python_version", "grammars", "grammar_digests")):
+            raise Refusal(f"{tree}: the manifests do not record the Python version and the grammar "
+                          "versions and digests (surveyed before they were): re-survey, or "
+                          "--no-manifest")
+        minor = [".".join(str(a["python_version"]).split(".")[:2]) for a in (b, n)]
+        if minor[0] != minor[1]:
+            raise Refusal(f"{tree}: the arms ran under Python {minor[0]} (base) and {minor[1]} (after)")
+        if b["grammars"] != n["grammars"]:
+            differ = sorted(f"{g}: base {b['grammars'].get(g)}, after {n['grammars'].get(g)}"
+                            for g in b["grammars"].keys() | n["grammars"].keys()
+                            if b["grammars"].get(g) != n["grammars"].get(g))
+            raise Refusal(f"{tree}: the arms ran with other grammar versions:\n  " + "\n  ".join(differ))
+        if b["grammar_digests"] != n["grammar_digests"]:
+            bd, nd = b["grammar_digests"], n["grammar_digests"]
+            differ = sorted(f"{g}: base {bd.get(g)}, after {nd.get(g)}" for g in bd.keys() | nd.keys()
+                            if bd.get(g) != nd.get(g))
+            raise Refusal(f"{tree}: the arms ran with grammars whose installed files differ under the "
+                          "same version (a grammar rebuilt from source keeps its version):\n  "
+                          + "\n  ".join(differ))
+        if n.get("foreign_modules"):
+            print(f"{tree}: both arms ran with modules no checkout ships: "
+                  + "; ".join(n["foreign_modules"]))
+        if language and n["language"] != language:
+            continue
+        out.append({"tree": tree, "language": n["language"], "path": n["path"],
+                    "commit": n["commit"], "base_commit": b["commit"],
+                    "state": ("dirty:both" if b["dirty"] and n["dirty"] else "dirty:base" if b["dirty"]
+                              else "dirty:after" if n["dirty"] else "clean"),
+                    # two surveys of one commit (or an arm against itself): the
+                    # noise floor, legal to compare, never a measurement
+                    "comparison": "self" if b["commit"] == n["commit"] else "pair",
+                    "analyzer_identity": n["analyzer_identity"],
+                    "base_analyzer_identity": b["analyzer_identity"],
+                    "tree_commit": n["tree_commit"], "trees_sha256": n["trees_sha256"]})
+    for tree in sorted(set(nm["trees"]) ^ set(bm["trees"])):
+        print(f"{tree}: in one arm only; not compared")
+    return out
+
+
+def _within_kept_pairs(d: TreeDiff) -> dict[str, int]:
+    """Lost sites whose (caller, destination) pair the after arm still has, and
+    gained sites of a pair the base had: what a pair count cannot see (a merged
+    edge's line gone, or a linker edge that states one site of its stub)."""
+    base_pairs = {(s, d) for s, _, d in d.base_edges}
+    new_pairs = {(s, d) for s, _, d in d.new_edges}
+    return {"lost_pair_kept": sum(1 for s, _, d in d.lost if (s, d) in new_pairs),
+            "gained_pair_existed": sum(1 for s, _, d in d.gained if (s, d) in base_pairs)}
+
+
+def _row(t: dict[str, Any], d: TreeDiff, now: str) -> dict[str, Any]:
+    row: dict[str, Any] = {k: t[k] for k in (
+        "commit", "state", "comparison", "analyzer_identity", "trees_sha256", "base_commit",
+        "base_analyzer_identity", "tree_commit", "tree", "language")}
+    row.update({"before": d.before, "after": d.after, "gained": len(d.gained),
+                "gained_new_site": len(d.gained_new_site), "gained_extra_dst": len(d.gained_extra_dst),
+                "lost": len(d.lost), "lost_site": len(d.lost_site), "lost_one_dst": len(d.lost_one_dst),
+                "repointed": len(d.repointed), "repointed_retyped": len(d.repointed_retyped),
+                "repointed_other_name": len(d.repointed_other_name),
+                "repointed_renamed": len(d.repointed_renamed),
+                "repointed_open_stub": len(d.repointed_open_stub),
+                "dst_renamed_in_place": len(d.dst_renamed_in_place),
+                "lost_dst_renamed_here": len(d.lost_dst_renamed_here),
+                "gained_dst_renamed_here": len(d.gained_dst_renamed_here),
+                "retyped": len(d.retyped),
+                "lost_dst_gained_elsewhere": len(d.lost_dst_gained_elsewhere),
+                "gained_dst_lost_elsewhere": len(d.gained_dst_lost_elsewhere),
+                "pairs_before": len({(s, x) for s, _, x in d.base_edges}),
+                "pairs_after": len({(s, x) for s, _, x in d.new_edges}),
+                **_within_kept_pairs(d)})
+    for etype, x in d.per_type.items():
+        row.update({f"{etype}_before": x.before, f"{etype}_after": x.after,
+                    f"{etype}_pairs_before": x.pairs_before, f"{etype}_pairs_after": x.pairs_after,
+                    f"{etype}_ties_before": x.ties_before, f"{etype}_ties_after": x.ties_after})
+    row.update({"ids_gone": sum(d.ids_gone.values()), "ids_new": sum(d.ids_new.values()),
+                "ids_renamed": len(d.renamed), "capped_before": d.capped_before,
+                "capped_after": d.capped_after, "no_line_before": d.no_line_before,
+                "no_line_after": d.no_line_after, "same_site_sup_before": d.same_site_sup_before,
+                "same_site_sup_after": d.same_site_sup_after,
+                "base_arm": t["base_arm"], "new_arm": t["new_arm"],
+                "measured_at": now})
+    return row
+
+
+def _row_key(row: dict[str, Any]) -> tuple[str, ...]:
+    return tuple(str(row.get(k)) for k in ("base_arm", "new_arm", "base_commit", "commit", "tree"))
+
+
+def append_rows(path: Path, rows: list[dict[str, Any]]) -> None:
+    """Add rows under the one header; an earlier row of the same comparison (base
+    and after arm, their commits, the tree) is replaced, never kept beside the
+    new one."""
+    header = "\t".join(COLUMNS)
+    kept: list[str] = []
+    if path.is_file():
+        lines = path.read_text().splitlines()
+        if lines and lines[0] != header:
+            raise Refusal(f"{path}: its header is not this instrument's; use another --out")
+        again = {_row_key(r) for r in rows}
+        kept = [ln for ln in lines[1:]
+                if ln and _row_key(dict(zip(COLUMNS, ln.split("\t"), strict=False))) not in again]
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text("\n".join([header, *kept, *("\t".join(str(row[c]) for c in COLUMNS)
+                                                for row in rows)]) + "\n")
+    tmp.replace(path)
+
+
+def _target_fields(arm: Arm, dst: str) -> dict[str, Any]:
+    target = arm.nodes.get(dst) or {}
+    span = target.get("span") or {}
+    return {"target_name": target.get("name"), "target_file": target.get("path"),
+            "target_lines": [span.get("start_line"), span.get("end_line")]}
+
+
+def _check_key_dir(packet_dir: Path, key_dir: Optional[Path]) -> None:
+    if key_dir is None:
+        raise Refusal("--packet needs --key-dir (the key is never written beside the packet)")
+    pd, kd = packet_dir.resolve(), key_dir.resolve()
+    if pd == kd or pd.is_relative_to(kd) or kd.is_relative_to(pd):
+        raise Refusal("--key-dir must not be the packet's directory, inside it, or contain it")
+
+
+#: Node kinds a construction can reach, and kinds a call can reach: a plant
+#: is of the target's family (any other kind only of the target's own kind).
+TYPE_KINDS = frozenset({"class", "struct", "enum", "interface", "protocol", "trait", "record",
+                        "object", "type", "type_alias", "actor", "union"})
+CALLABLE_KINDS = frozenset({"method", "function", "constructor", "subscript"})
+
+
+def _family(kind: Any) -> str:
+    return "type" if kind in TYPE_KINDS else "callable" if kind in CALLABLE_KINDS else str(kind)
+
+
+def call_name(node: dict[str, Any]) -> str:
+    """The name a call is written with: the short name, and for a constructor
+    the type's (``Box.init``, ``Append.this`` and ``Ttl.Ttl`` are called as
+    ``Box``, ``Append``, ``Ttl``)."""
+    parts = re.split(r"::|\.", str(node.get("name") or ""))
+    if node.get("kind") == "constructor" and len(parts) > 1:
+        return parts[-2]
+    return parts[-1]
+
+
+def apportion(sizes: dict[Any, int], budget: int) -> dict[Any, int]:
+    """``budget`` split over the keys in proportion to ``sizes`` (largest
+    remainder, ties in key order), never more than a key's size."""
+    total = sum(sizes.values())
+    budget = min(budget, total)
+    if total <= 0 or budget <= 0:
+        return dict.fromkeys(sizes, 0)
+    share = {k: budget * v / total for k, v in sizes.items()}
+    alloc = {k: int(share[k]) for k in sizes}
+    order = sorted(sizes, key=lambda k: (-(share[k] - alloc[k]), list(sizes).index(k)))
+    for k in order[:budget - sum(alloc.values())]:
+        alloc[k] += 1
+    return alloc
+
+
+def write_packet(packet_dir: Path, key_dir: Path, name: str, items: list[dict[str, Any]],
+                 plants: Optional[int], seed: int) -> tuple[int, int, int]:
+    """Write ``packet_<name>.jsonl`` (one item per site) and the key apart.
+    Returns the counts of real items, same-name plants and other-name plants.
+
+    A plant REPLACES the real item at its site, so no site is in the packet
+    twice and a lone item is as likely a plant as a paired one. With no
+    ``plants`` given, one item in five is a plant, rounded down: a packet of
+    fewer than five items has none. PLANT SITES ARE CHOSEN PER LOCALITY CLASS
+    (:func:`locality`: the target in the caller's own file, under the
+    caller's first two directories, elsewhere): the plants asked are split
+    over the three classes in proportion to the real items of each class,
+    and each class's plants sit at sites of that class, drawn from targets
+    of that class; a class with no admissible plant gets none, nothing falls
+    through to another class, and the run prints, per class, how many were
+    asked and given. In a class, a site takes a SAME-NAME plant
+    (:func:`plant_candidates`: the call name of the real target, which a
+    judge must read the call to tell apart) while there are such sites;
+    where they are fewer than asked, the rest are OTHER-NAME plants
+    (:func:`weak_candidates`), labelled ``plant_strength: other_name`` in
+    the key and counted apart wherever the run prints plants. An other-name
+    plant checks only that the judge reads the site."""
+    _check_key_dir(packet_dir, key_dir)
+    rng = random.Random(f"{seed}:packet:{name}")  # noqa: S311 - a seeded draw, not a secret
+    want = len(items) // 5 if plants is None else plants
+    out = [dict(i) for i in items]
+    classes = [locality(i["caller_file"], i["target_file"]) for i in out]
+    asked = apportion({c: classes.count(c) for c in range(3)}, want)
+    given = {c: [0, 0] for c in range(3)}
+    for c in range(3):
+        sites = [n for n in rng.sample(range(len(out)), len(out)) if classes[n] == c]
+        for strength, pool_key in (("same_name", "_plants"), ("other_name", "_weak")):
+            for n in sites:
+                if sum(given[c]) >= asked[c]:
+                    break
+                if out[n]["_key"]["kind"] == "plant":
+                    continue
+                pool = [p for p in out[n][pool_key]
+                        if locality(out[n]["caller_file"], p[1]["target_file"]) == c]
+                if not pool:
+                    continue
+                dst, fields = rng.choice(pool)
+                real_key = out[n]["_key"]
+                out[n] = dict(out[n], **fields, _key=dict(
+                    real_key, kind="plant", plant_strength=strength, dst=dst, replaces=real_key["dst"],
+                    locality=LOCALITIES[c], replaced_locality=LOCALITIES[c]))
+                given[c][0 if strength == "same_name" else 1] += 1
+    rng.shuffle(out)
+    def shares(strength: Optional[str]) -> str:
+        return locality_shares([i for i in out if i["_key"]["kind"] == ("real" if strength is None else "plant")
+                                and i["_key"].get("plant_strength") == strength])
+    lines = ["packet locality (" + " / ".join(LOCALITIES) + "): real " + shares(None)
+             + ", same-name plants " + shares("same_name") + ", other-name plants " + shares("other_name")]
+    if want:
+        lines.append("packet plants per class (asked: same-name + other-name given): " + "; ".join(
+            f"{LOCALITIES[c]} {asked[c]}: {given[c][0]} + {given[c][1]}" for c in range(3)))
+    packet_dir.mkdir(parents=True, exist_ok=True)
+    key_dir.mkdir(parents=True, exist_ok=True)
+    key = {}
+    with open(packet_dir / f"packet_{name}.jsonl", "w") as fh:
+        for n, item in enumerate(out, 1):
+            iid = f"{name}-{n:03d}"
+            key[iid] = item.pop("_key")
+            item.pop("_plants", None)
+            item.pop("_weak", None)
+            fh.write(json.dumps(dict(item, id=iid)) + "\n")
+    (packet_dir / "BRIEF.md").write_text(JUDGE_BRIEF)
+    _write_json(key_dir / f"key_{name}.json", key)
+    strong = sum(g[0] for g in given.values())
+    weak = sum(g[1] for g in given.values())
+    if strong + weak < want:
+        print(f"packet: {strong + weak} plants of the {want} asked ({strong} same-name, {weak} other-name; "
+              "a class with no admissible plant gets none)")
+    print("\n".join(lines))
+    return len(out) - strong - weak, strong, weak
+
+
+#: The three locality classes of a target relative to its caller.
+LOCALITIES: tuple[str, ...] = ("own_file", "near", "elsewhere")
+
+
+def locality(caller_file: Any, target_file: Any) -> int:
+    """0: the target is in the caller's own file; 1: in a file whose first two
+    directories are the caller's (``Sources/App/x.swift`` and
+    ``Sources/App/y.swift``; ``src/a.rs`` and ``src/b.rs``; two files at the
+    top); 2: elsewhere."""
+    if caller_file == target_file:
+        return 0
+    def dirs(p: Any) -> tuple[str, ...]:
+        return tuple(str(p).split("/")[:-1][:2])
+    return 1 if dirs(caller_file) == dirs(target_file) else 2
+
+
+def locality_shares(items: list[dict[str, Any]]) -> str:
+    if not items:
+        return "-"
+    n = Counter(locality(i["caller_file"], i["target_file"]) for i in items)
+    return "/".join(f"{n[c] / len(items):.2f}" for c in range(3)) + f" of {len(items)}"
+
+
+def plant_candidates(new: Arm, target: dict[str, Any], reached: set[str],
+                     reached_names: frozenset[str] = frozenset()) -> list[tuple[str, dict[str, Any]]]:
+    """Symbols the call cannot be reaching, under the name it is written with: a
+    repository node of the after arm with the target's call name and kind
+    family, NOT of the target's own qualified name (an overload, or a partial
+    type's part in another file, could be the right answer), and not in
+    ``reached``: a destination this caller and line reaches in either arm, or
+    a ``meta.candidates`` entry of an unresolved stub there (a tie's
+    candidate can be the right answer), and not of the qualified name of any
+    destination reached there (``reached_names``: an overload of it can be)."""
+    want, name, family = call_name(target), target.get("name"), _family(target.get("kind"))
+    return [(i, _target_fields(new, i)) for i, n in sorted(
+                new.nodes.items(), key=lambda kv: (_place(kv[1]), str(kv[1].get("name")), kv[0]))
+            if new.is_repo_node(i) and n.get("kind") != "file" and i not in reached
+            and n.get("name") != name and n.get("name") not in reached_names
+            and _family(n.get("kind")) == family and call_name(n) == want]
+
+
+def weak_candidates(new: Arm, target: dict[str, Any], caller_file: Any, reached: set[str],
+                    reached_names: frozenset[str], open_names: frozenset[str],
+                    fields_of: dict[str, dict[str, Any]]) -> list[tuple[str, dict[str, Any]]]:
+    """WEAK plants, for where :func:`plant_candidates` gives too few: a
+    repository node of the after arm of the target's kind family and of the
+    target's locality class (:func:`locality`) relative to the caller, with
+    ANOTHER call name, not in ``reached``, not of the qualified name of a
+    destination reached there (an overload of it), and not of a call name in
+    ``open_names`` (a call on that line no arm resolves may run it). Such a
+    plant is plainly wrong to anyone who reads the line, so it checks only that
+    the judge reads the site, not that the judge can tell a near miss."""
+    want, family = call_name(target), _family(target.get("kind"))
+    cls = locality(caller_file, target.get("path"))
+    out = []
+    for i, n in sorted(new.nodes.items(), key=lambda kv: (_place(kv[1]), str(kv[1].get("name")), kv[0])):
+        if (new.is_repo_node(i) and n.get("kind") != "file" and i not in reached
+                and n.get("name") not in reached_names
+                and _family(n.get("kind")) == family and call_name(n) != want
+                and call_name(n) not in open_names
+                and locality(caller_file, n.get("path")) == cls):
+            if i not in fields_of:
+                fields_of[i] = _target_fields(new, i)
+            out.append((i, fields_of[i]))
+    return out
+
+
+def collect_packet(diff: TreeDiff, base: Arm, new: Arm, t: dict[str, Any], how: str,
+                   picked: list[Any], by_site: dict[Any, list[dict[str, Any]]], seed: int) -> None:
+    """Packet candidates for the sampled sites, gathered per site: the NEW
+    destination of a gained site or a re-point to a namesake, the OLD one of a
+    lost site; for a re-point to another name, one of the two by a seeded draw
+    (the key says which). Each carries its admissible plants.
+    :func:`draw_per_site` then keeps one item per site."""
+    if t["path"] is None:
+        raise Refusal(f"{t['tree']}: no repository path for the packet (give --trees-file)")
+    inverse = {v: k for k, v in diff.renamed.items()}
+    back = {v: k for k, v in diff.dst_in_place.items()}
+    other_name = set(diff.repointed_other_name)
+    fields_of: dict[str, dict[str, Any]] = {}
+    for it in picked:
+        src, line = it[0], it[1]
+        cnode = new.nodes.get(src) or base.nodes.get(inverse.get(src, src)) or {}
+        place = (t["tree"], str(cnode.get("path")), repr(line), str(cnode.get("name")))
+        which = "new"
+        if how.startswith("lost") or (how == "repointed" and it in other_name and random.Random(  # noqa: S311
+                ":".join((str(seed), *place, "which"))).random() < 0.5):
+            which = "old"
+        dst = it[2] if which == "old" else it[3] if how == "repointed" else it[2]
+        arm, arm_name = (base, "base") if which == "old" else (new, "after")
+        caller = arm.nodes.get(inverse.get(src, src) if which == "old" else src) or {}
+        target_id = back.get(dst, dst) if which == "old" else dst
+        types = (diff.base_types if which == "old" else diff.new_types)[(src, line, dst)]
+        reached = {d for (s, ln, d) in diff.base_units | diff.new_units if s == src and ln == line}
+        reached |= {diff.renamed.get(d, d) for d in reached} | diff.tie_candidates.get((src, line), set())
+        names = frozenset(str((new.nodes.get(d) or base.nodes.get(back.get(d, d)) or {}).get("name"))
+                          for d in reached)
+        by_site[(*place, src)].append({
+            "tree": t["tree"], "repo": t["path"], "caller_file": caller.get("path"),
+            "call_lines": [line], "caller": caller.get("name"), **_target_fields(arm, target_id),
+            "_key": {"kind": "real", "how": how, "arm": arm_name, "tree": t["tree"],
+                     "edge_type": _types_txt(types), "src": src, "line": line, "dst": dst,
+                     **({"which": which} if how == "repointed" else {})},
+            "_order": (PACKET_KINDS.index(how), _place(arm.nodes.get(target_id)),
+                       str((arm.nodes.get(target_id) or {}).get("name"))),
+            "_plants": plant_candidates(new, arm.nodes.get(target_id) or {}, reached, names),
+            "_weak": weak_candidates(new, arm.nodes.get(target_id) or {}, caller.get("path"), reached,
+                                     names, frozenset(diff.open_stubs.get((src, line), ())),
+                                     fields_of)})
+
+
+#: The kinds a packet item can be, in the order a site's items are drawn from.
+PACKET_KINDS: tuple[str, ...] = ("gained_new_site", "gained_extra_dst", "lost_site", "lost_one_dst",
+                                 "repointed")
+
+
+def draw_per_site(by_site: dict[Any, list[dict[str, Any]]], seed: int) -> list[dict[str, Any]]:
+    """One item per site. A site with several sampled items (a lost destination
+    and two gained ones at one line) gives one, drawn by the seed over its
+    items in kind and place order, never by id; the key records the draw."""
+    out = []
+    for site in sorted(by_site):  # (tree, caller file, line, caller name, caller id): by place
+        cands = sorted(by_site[site], key=lambda c: (c["_order"], repr(c["_key"])))
+        pick = (random.Random(":".join((str(seed), *site[:-1], "site"))).randrange(len(cands))  # noqa: S311
+                if len(cands) > 1 else 0)
+        item = dict(cands[pick])
+        item.pop("_order")
+        if len(cands) > 1:
+            item["_key"] = dict(item["_key"], site_draw={
+                "drawn": pick, "of": [{"how": c["_key"]["how"], "dst": c["_key"]["dst"]} for c in cands]})
+        out.append(item)
+    return out
+
+
+#: The lists and samples a comparison writes, in this order; the packet takes
+#: the first three (a re-typed site keeps its destination).
+KINDS: tuple[str, ...] = ("gained", "lost", "repointed", "retyped")
+
+
+def run_compare(base_dir: Path, new_dir: Path, *, language: Optional[str] = None, sample: int = 30,
+                seed: int = 7, packet: Optional[Path] = None, plants: Optional[int] = None,
+                key_dir: Optional[Path] = None, packet_name: str = "arms",
+                no_manifest: bool = False, trees_file: Optional[Path] = None,
+                out: Optional[Path] = None) -> int:
+    if no_manifest and language is None and trees_file is None:
+        raise Refusal("--no-manifest needs --language or --trees-file")
+    if packet is not None:
+        _check_key_dir(packet, key_dir)
+    trees = _arm_trees(base_dir, new_dir, language, no_manifest, trees_file)
+    for t in trees:
+        t.update(base_arm=str(base_dir.resolve()), new_arm=str(new_dir.resolve()))
+    if not trees:
+        raise Refusal("no tree to compare (none is in both arms and of the language)")
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    rows, failures = [], []
+    by_site: dict[Any, list[dict[str, Any]]] = defaultdict(list)
+    dest = (out or new_dir).resolve()
+    dest.mkdir(parents=True, exist_ok=True)
+    out_root = dest / (f"compare_{base_dir.resolve().name}" if dest == new_dir.resolve()
+                      else f"compare_{base_dir.resolve().name}_to_{new_dir.resolve().name}")
+    # Lists and samples go to a staging directory and replace the tree's old
+    # ones only when every tree of the run passed its checks: a failed run
+    # leaves nothing of its own behind.
+    staging = out_root / f".staging-{os.getpid()}"
+    for t in trees:
+        base_data = load_map(find_map(base_dir, t["tree"]))
+        new_data = load_map(find_map(new_dir, t["tree"]))
+        base, new = Arm.of(base_data), Arm.of(new_data)
+        diff = compare_arms(base, new, t["language"])
+        bad = (check_accounting(diff) + check_self(base, t["language"])
+               + check_pairs(diff, base_data, new_data, t["language"]))
+        if bad:
+            failures += [f"{t['tree']}: {b}" for b in bad]
+            continue
+        rows.append(_row(t, diff, now))
+        if diff.suspect_callers:
+            print(f"{t['tree']}: warning: {len(diff.suspect_callers)} callers lose and gain as many "
+                  "sites (a line shift reads as lost plus gained, as it should); each with its "
+                  f"counts and lines: {out_root / t['tree'] / SUSPECTS}")
+        if diff.same_site_sup_before or diff.same_site_sup_after:
+            print(f"{t['tree']}: warning: {diff.same_site_sup_before} (base) / {diff.same_site_sup_after} "
+                  "(after) stubs of several lines are superseded by an edge that shares one of "
+                  "their lines and does not name them (no derived_from, no consumed_by): the "
+                  "expansion credits that edge the stub's other lines, so sites may be over-counted "
+                  "(a same-site supersession has this shape; so does any edge that does not name "
+                  "its stub)")
+        lost_gone = sum(1 for u in diff.lost if u[0] not in new.nodes)
+        gained_new = sum(1 for u in diff.gained if u[0] not in base.nodes)
+        if lost_gone and gained_new:
+            print(f"{t['tree']}: warning: {lost_gone} lost sites belong to callers gone from the after "
+                  f"arm and {gained_new} gained sites to callers new in it (a caller whose id changed "
+                  "and was not matched as a rename reads as lost plus gained)")
+        out = staging / t["tree"]
+        out.mkdir(parents=True, exist_ok=True)
+        lines: list[str] = []
+        strata = diff.strata()
+        kind_of = {u: k for k, us in strata.items() for u in us}
+        lists: dict[str, list[Any]] = {"gained": diff.gained, "lost": diff.lost,
+                                       "repointed": diff.repointed, "retyped": diff.retyped}
+        here = set(diff.lost_dst_renamed_here) | set(diff.gained_dst_renamed_here)
+        open_stub = set(diff.repointed_open_stub)
+        for how in KINDS:
+            with open(out / f"{how}.jsonl", "w") as fh:
+                for it in lists[how]:
+                    extra = ([_types_txt(diff.base_types[it]), _types_txt(diff.new_types[it])]
+                             if how == "retyped" else [kind_of[it]] if how in ("gained", "lost")
+                             else [])
+                    if it in here:
+                        extra.append("dst_renamed_here")
+                    if how == "repointed" and it in open_stub:
+                        extra.append("open_stub")
+                    fh.write(json.dumps([*it, *extra]) + "\n")
+        with open(out / IN_PLACE, "w") as fh:
+            for r in diff.dst_renamed_in_place:
+                fh.write(json.dumps(list(r)) + "\n")
+        # gained and lost: one sample of 2 x --sample, stratified over the four kinds
+        alloc = stratify({k: len(v) for k, v in strata.items()}, 2 * sample)
+        order = position_key(base, new)
+        picked_by = {}
+        taken: set[Site] = set()
+        for k in sorted(STRATA, key=lambda k: (len(strata[k]), STRATA.index(k))):
+            free = [u for u in strata[k] if (u[0], u[1]) not in taken]
+            picked_by[k] = _sample(free, alloc[k], f"{seed}:{t['tree']}:{k}", order)
+            taken |= {(u[0], u[1]) for u in picked_by[k]}
+        picked_by["repointed"] = _sample(diff.repointed, sample, f"{seed}:{t['tree']}:repointed", order)
+        in_place = set(diff.dst_in_place.values())
+        picked_by["retyped"] = _sample([u for u in diff.retyped if u[2] not in in_place], sample,
+                                       f"{seed}:{t['tree']}:retyped", order)
+        for how in (*STRATA, "repointed", "retyped"):
+            lines += sample_lines(diff, base, new, how, picked_by[how])
+            if packet is not None and how != "retyped":
+                collect_packet(diff, base, new, t, how, picked_by[how], by_site, seed)
+        (out / "samples.txt").write_text("\n".join(lines) + ("\n" if lines else ""))
+        write_suspects(out / SUSPECTS, diff)
+        # a re-point to another name may be two calls on one line, one losing
+        # its target and the other gaining one: read apart, by the orchestrator
+        other = sample_lines(diff, base, new, "repointed", _sample(
+            diff.repointed_other_name, sample, f"{seed}:{t['tree']}:repointed_other_name", order))
+        (out / "repointed_other_name.txt").write_text("\n".join(other) + ("\n" if other else ""))
+        _write_json(out / "summary.json", {
+            "row": rows[-1], "renamed": diff.renamed, "ids_unchanged": diff.ids_unchanged,
+            "within_kept_pairs": _within_kept_pairs(diff),
+            "ids_gone": {f"{k[0]}/{k[1]}": v for k, v in sorted(diff.ids_gone.items())},
+            "ids_new": {f"{k[0]}/{k[1]}": v for k, v in sorted(diff.ids_new.items())}})
+    if failures:
+        if staging.is_dir():
+            shutil.rmtree(staging)
+        print("the checks failed; no row written, and this run's lists removed:\n  "
+              + "\n  ".join(failures))
+        for t in trees:
+            old = sorted(p.name for p in (out_root / t["tree"]).glob("*"))
+            if old:
+                print(f"left from an earlier run: {out_root / t['tree']}: {', '.join(old)}")
+        return 1
+    for t in trees:
+        if (out_root / t["tree"]).is_dir():
+            shutil.rmtree(out_root / t["tree"])
+        (staging / t["tree"]).rename(out_root / t["tree"])
+    staging.rmdir()
+    append_rows(dest / MEASURED, rows)
+    _print_table(rows)
+    print(table_key())
+    print(f"rows written to {dest / MEASURED}; samples and lists under {out_root}")
+    if packet is not None and key_dir is not None:
+        n_real, strong, weak = write_packet(packet, key_dir, packet_name, draw_per_site(by_site, seed),
+                                            plants, seed)
+        print(f"packet {packet / f'packet_{packet_name}.jsonl'}: {n_real + strong + weak} items, "
+              f"{strong} same-name plants, {weak} other-name plants; key in {key_dir}")
+    return 0
+
+
+def _print_table(rows: list[dict[str, Any]]) -> None:
+    """The row, read at a glance; :data:`TABLE_KEY` defines every column, and
+    the run prints it under the table."""
+    def arrow(r: dict[str, Any], a: str, b: str) -> str:
+        return f"{r[a]}->{r[b]}"
+    print(f"{'tree':<22} {'lang':<7} {'state':<11} {'before':>7} {'after':>7} {'gained':>7} "
+          f"{'g.new':>6} {'g.xtra':>6} {'lost':>6} {'l.site':>6} {'l.one':>6} {'repnt':>6} "
+          f"{'other':>6} {'rp.rt':>6} {'rp.ren':>6} {'rp.os':>6} {'in.pl':>6} {'rn.here':>7} {'retyp':>6} "
+          f"{'elsew':>7} {'kept/had':>9} "
+          f"{'calls':>13} {'inst':>13} {'ties':>11} {'ids -/+/r':>12} {'no line':>8}")
+    for r in rows:
+        ties = (f"{int(r['calls_ties_before']) + int(r['instantiates_ties_before'])}->"
+                f"{int(r['calls_ties_after']) + int(r['instantiates_ties_after'])}")
+        print(f"{r['tree']:<22} {r['language']:<7} {r['state']:<11} {r['before']:>7} {r['after']:>7} "
+              f"{r['gained']:>7} {r['gained_new_site']:>6} {r['gained_extra_dst']:>6} "
+              f"{r['lost']:>6} {r['lost_site']:>6} {r['lost_one_dst']:>6} {r['repointed']:>6} "
+              f"{r['repointed_other_name']:>6} {r['repointed_retyped']:>6} {r['repointed_renamed']:>6} "
+              f"{r['repointed_open_stub']:>6} {r['dst_renamed_in_place']:>6} "
+              f"{str(r['lost_dst_renamed_here']) + '/' + str(r['gained_dst_renamed_here']):>7} "
+              f"{r['retyped']:>6} "
+              f"{str(r['lost_dst_gained_elsewhere']) + '/' + str(r['gained_dst_lost_elsewhere']):>7} "
+              f"{str(r['lost_pair_kept']) + '/' + str(r['gained_pair_existed']):>9} "
+              f"{arrow(r, 'calls_before', 'calls_after'):>13} "
+              f"{arrow(r, 'instantiates_before', 'instantiates_after'):>13} {ties:>11} "
+              f"{str(r['ids_gone']) + '/' + str(r['ids_new']) + '/' + str(r['ids_renamed']):>12} "
+              f"{arrow(r, 'no_line_before', 'no_line_after'):>8}")
+
+
+# --------------------------------------------------------------- covered ---
+
+def is_dependency_pin(path: str) -> bool:
+    """A ``pyproject.toml`` or ``requirements*.txt`` under ``packages/``: a
+    dependency pin (a grammar version, an entry point). Both arms of a
+    comparison run in one environment, so no row can have seen the change."""
+    name = path.rsplit("/", 1)[-1]
+    return path.startswith("packages/") and (
+        name == "pyproject.toml" or (name.startswith("requirements") and name.endswith(".txt")))
+
+
+def is_measured_source(path: str) -> bool:
+    """A file under ``packages/*/src`` that is not in a ``tests`` directory and
+    not a ``conftest.py``: a change there needs its rows. A production module
+    named ``test_*`` (``test_masking.py``) is measured like any other."""
+    if not re.match(r"packages/[^/]+/src/", path):
+        return False
+    return "/tests/" not in path and path.rsplit("/", 1)[-1] != "conftest.py"
+
+
+def read_rows(path: Path) -> list[dict[str, str]]:
+    if not path.is_file():
+        return []
+    lines = path.read_text().splitlines()
+    head = lines[0].split("\t") if lines else []
+    return [dict(zip(head, line.split("\t"), strict=False)) for line in lines[1:] if line]
+
+
+def _resolve(repo: Path, rev: str) -> str:
+    return _git(repo, "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}")
+
+
+def changed_paths(repo: Path, commit: str) -> list[str]:
+    """The paths a commit changes, from ``-z`` output (never quoted)."""
+    out = _git(repo, "diff-tree", "--no-commit-id", "--name-only", "-z", "-r", "--root", commit)
+    return [p for p in out.split("\0") if p]
+
+
+def gather_rows(sources: list[Path]) -> tuple[list[dict[str, str]], Optional[Path]]:
+    """Every row of every source (a directory's ``MEASURED.tsv``, or a TSV
+    named directly), and the trees file the first directory's manifest
+    names."""
+    out: list[dict[str, str]] = []
+    trees_file = None
+    for src in sources:
+        if src.is_dir():
+            if not (src / MEASURED).is_file():
+                print(f"{src}: no {MEASURED}")
+            out += read_rows(src / MEASURED)
+            if trees_file is None and (src / MANIFEST).is_file():
+                named = load_manifest(src).get("trees_file")
+                trees_file = Path(named) if named else None
+        elif src.is_file():
+            out += read_rows(src)
+        else:
+            raise Refusal(f"{src}: no such directory or file")
+    return out, trees_file
+
+
+def why_not(commit: str, tree: str, rows: list[dict[str, str]], base: str, sha: str) -> str:
+    """Why no row counts for this commit and tree, from the rows that exist."""
+    mine = [r for r in rows if r.get("commit") == commit and r.get("tree") == tree]
+    if not mine:
+        return "no row"
+    reasons = []
+    for r in mine:
+        if r.get("comparison") == "self":
+            reasons.append("a self-comparison (one commit against itself)")
+        elif r.get("base_commit") != base:
+            reasons.append(f"against another base, {str(r.get('base_commit'))[:12]}")
+        elif r.get("state") != "clean":
+            reasons.append(f"{r.get('state')} (an arm surveyed with uncommitted source)")
+        elif r.get("trees_sha256") != sha:
+            reasons.append("made with another trees file")
+    return "rows exist, none counts: " + "; ".join(sorted(set(reasons)))
+
+
+def run_covered(span: str, sources: list[Path], trees_file: Optional[Path] = None,
+                repo: Optional[Path] = None) -> int:
+    repo = repo or Path.cwd()
+    if not _git(repo, "rev-parse", "--show-toplevel", check=False):
+        raise Refusal(f"{repo}: not a git repository (give --repo)")
+    if "..." in span or span.count("..") != 1:
+        raise Refusal(f"{span!r}: expected <base>..<branch> (two dots; a ... range is refused)")
+    left, right = span.split("..")
+    base, tip = _resolve(repo, left or "HEAD"), _resolve(repo, right or "HEAD")
+    proc = subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", base, tip],  # noqa: S603, S607
+                          capture_output=True)
+    if proc.returncode != 0:
+        raise Refusal(f"{span!r}: {left} is not an ancestor of {right} (a reversed or diverged range)")
+    commits = _git(repo, "rev-list", "--reverse", f"{base}..{tip}").split()
+    if not commits:
+        raise Refusal(f"{span!r}: the range holds no commit")
+    merges = _git(repo, "rev-list", "--merges", f"{base}..{tip}").split()
+    if merges:
+        raise Refusal("the range holds merge commits (the method integrates linear worker "
+                      "branches by cherry-pick):\n  " + "\n  ".join(_subject(repo, m) for m in merges))
+    all_rows, listed = gather_rows(sources)
+    trees_file = trees_file or listed
+    if trees_file is None:
+        raise Refusal("no trees file: give --trees-file, or a directory with a MANIFEST.json")
+    sha = sha256_file(trees_file)
+    trees = {t for t, _, _ in read_trees(trees_file)}
+    # A row counts for commit X only when it compares X with the range's own
+    # base: clean, made with this trees file, base arm at <base>, not a
+    # comparison of one commit with itself.
+    measured: dict[str, set[str]] = defaultdict(set)
+    for row in all_rows:
+        if (row.get("state") == "clean" and row.get("trees_sha256") == sha
+                and row.get("base_commit") == base and row.get("comparison") == "pair"
+                and row.get("commit") != base):
+            measured[row["commit"]].add(row["tree"])
+    prefix: list[str] = []
+    for i, commit in enumerate(commits):
+        paths = changed_paths(repo, commit)
+        pins = [f for f in paths if is_dependency_pin(f)]
+        missing = (sorted(trees - measured.get(commit, set()))
+                   if any(is_measured_source(f) for f in paths) else [])
+        if missing or pins:
+            print(f"measured prefix: {len(prefix)} of {len(commits)} commits (against {base[:12]})")
+            print(("git cherry-pick " + " ".join(prefix)) if prefix else "nothing to cherry-pick")
+            print(f"{'first unmeasured' if missing else 'first not covered'}: {_subject(repo, commit)}")
+            if pins:
+                print("  dependency change: needs other evidence (" + shown(", ".join(pins)) + "): both arms "
+                      "of a comparison run in one environment, so no row can have seen it")
+            for t in missing:
+                print(f"  {t}: {why_not(commit, t, all_rows, base, sha)}")
+            elsewhere = sum(1 for r in all_rows if r.get("commit") not in {base, *commits, "-", ""})
+            if missing and not any(r.get("commit") == commit for r in all_rows) and elsewhere:
+                print(f"  {elsewhere} rows are for commits not in this range: a rebase gives the same "
+                      "patches new ids, and rows made before it do not count after it "
+                      "(re-measure the rebased commits)")
+            for later in commits[i + 1:]:
+                print(f"  not covered after it: {_subject(repo, later)}")
+            return 1
+        prefix.append(commit)
+    print(f"covered: all {len(commits)} commits of {span}, each against {base[:12]}")
+    print("git cherry-pick " + " ".join(prefix))
+    return 0
+
+
+def _subject(repo: Path, commit: str) -> str:
+    return shown(_git(repo, "log", "-1", "--format=%H %s", commit))
+
+
+# ------------------------------------------------------------------ main ---
+
+def main(argv: Optional[list[str]] = None) -> int:
+    ap = argparse.ArgumentParser(prog="measure-arms", description=__doc__.split("\n\n")[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("survey", help="survey each tree with this checkout's code",
+                       description=f"Not checked: {UNCHECKED}.")
+    s.add_argument("trees_file", type=Path)
+    s.add_argument("out_dir", type=Path)
+    s.add_argument("--allow-dirty", action="store_true",
+                   help="survey with uncommitted source; the rows are 'dirty' and never count")
+    s.add_argument("--min-available-gb", type=float, default=6.0)
+    s.add_argument("--mem-wait-minutes", type=float, default=15.0)
+    c = sub.add_parser("compare", help="compare two arms' resolved call sites",
+                       formatter_class=argparse.RawDescriptionHelpFormatter,
+                       epilog="The table, column by column:\n" + table_key())
+    c.add_argument("base_dir", type=Path)
+    c.add_argument("new_dir", type=Path)
+    c.add_argument("--language")
+    c.add_argument("--sample", type=int, default=30,
+                   help="N re-pointed and N re-typed sites; 2N gained and lost, stratified over "
+                        "their four kinds")
+    c.add_argument("--seed", type=int, default=7)
+    c.add_argument("--packet", type=Path)
+    c.add_argument("--plants", type=int,
+                   help="planted namesakes (default: one item in five, rounded down; none under five)")
+    c.add_argument("--key-dir", type=Path)
+    c.add_argument("--packet-name", default="arms")
+    c.add_argument("--no-manifest", action="store_true",
+                   help="arms made before this instrument; the rows are 'legacy' and never count")
+    c.add_argument("--trees-file", type=Path, help="with --no-manifest: languages and repository paths")
+    c.add_argument("--out", type=Path,
+                   help="where MEASURED.tsv and the lists go (default: the after arm)")
+    v = sub.add_parser(
+        "covered", help="which commits of a range have their rows",
+        description="Rows are read from every directory (its MEASURED.tsv) and TSV given. compare "
+                    "writes into each after arm by default, so give every after arm, or the one "
+                    "--out the compares shared.")
+    v.add_argument("range")
+    v.add_argument("sources", nargs="+", type=Path, help="arm directories or MEASURED.tsv files")
+    v.add_argument("--trees-file", type=Path)
+    v.add_argument("--repo", type=Path, help="the repository of the range (default: here)")
+    a = ap.parse_args(argv)
+    try:
+        if a.cmd == "survey":
+            return run_survey(a.trees_file, a.out_dir, allow_dirty=a.allow_dirty,
+                              min_gb=a.min_available_gb, mem_wait_s=a.mem_wait_minutes * 60)
+        if a.cmd == "compare":
+            return run_compare(a.base_dir, a.new_dir, language=a.language, sample=a.sample,
+                               seed=a.seed, packet=a.packet, plants=a.plants, key_dir=a.key_dir,
+                               packet_name=a.packet_name, no_manifest=a.no_manifest,
+                               trees_file=a.trees_file, out=a.out)
+        return run_covered(a.range, a.sources, a.trees_file, a.repo)
+    except Refusal as exc:
+        print(f"measure-arms: refused: {shown(str(exc))}", file=sys.stderr)
+        return 2
+    except prepr_gate.GaveUp as exc:
+        print(str(exc), file=sys.stderr)
+        return 75
+    except Exception:  # an internal error: exit 2, never the "not covered" 1
+        traceback.print_exc()
+        print("measure-arms: internal error (exit 2)", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":  # pragma: no cover
+    sys.exit(main())

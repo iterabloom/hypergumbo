@@ -1,0 +1,61 @@
+- op: create  # 3e33
+  at: '2026-12-02T01:54:16Z'  # 3e33
+  by: agent  # 3e33
+  actor: jgstern_agent  # 3e33
+  clock: 1  # 3e33
+  nonce: '3e33'  # 3e33
+  data:  # 3e33
+    kind: work_item  # 3e33
+    title: "python: a variable annotated with a bare `Final` is typed `typing.Final`, so a method called on it is a call into typing.Final"  # 3e33
+    status: todo_hard  # 3e33
+    priority: 2  # 3e33
+    parent:  # 3e33
+    tags:  # 3e33
+    - python  # 3e33
+    - analyzer  # 3e33
+    - call_graph  # 3e33
+    - analysis_quality  # 3e33
+    isbefore: []  # 3e33
+    duplicate_of: []  # 3e33
+    not_duplicate_of: []  # 3e33
+    pr_ref:  # 3e33
+    description: "WHAT. Found 2026-12-01 by check-claims-coverage on PR #2500: `_DART_TOP_LEVEL_TYPES: Final = {...}` then `_DART_TOP_LEVEL_TYPES.values()` gave calls dart.py file -> python:typing.Final:0-0:values:external_symbol (type_inferred). The python analyzer's annotated-assignment rule (py.py, WI-zilag: `ann_hint = _annotation_module_hint(node.annotation)`, which is `_binding_checked_type_hint`) resolves a bare ast.Name through its import binding, and `from typing import Final` binds Final to typing.Final. `Final[X]` is a subscript and returns None, so it never fires; a bare `Final` (and by the same rule `ClassVar`) does. typing.Final is a module the I/O catalogue cannot classify, so the self-claims verdicts would be withheld; in any repository it is a false external call.\n\nDONE IN #2500: the one instance (annotation subscripted, Final[dict[str, str]]). NOT DONE: the rule.\n\nDO. A bare type QUALIFIER (typing.Final, typing.ClassVar, and their typing_extensions spellings) gives no type hint; ideally the value's type. Test with `from typing import Final` and `import typing` spellings. MEASURE FIRST: the change moves Python call edges in every repository (count `typing.Final.*` and `typing.ClassVar.*` call dsts on the corpus maps before and after).\n\nOWNER-APPROVED 2026-12-01/02 (\"apply all that once this current PR gets merged\"); plan: ~/hypergumbo_lab_notebook/after_prb_12012026/PLAN.md."  # 3e33
+    fields: {}  # 3e33
+- op: update  # bce1
+  at: '2026-12-02T03:36:14Z'  # bce1
+  by: agent  # bce1
+  actor: jgstern_agent  # bce1
+  clock: 2  # bce1
+  nonce: bce1  # bce1
+  set:  # bce1
+    title: "x"  # bce1
+- op: update  # 9dba
+  at: '2026-12-02T03:36:25Z'  # 9dba
+  by: agent  # 9dba
+  actor: jgstern_agent  # 9dba
+  clock: 3  # 9dba
+  nonce: 9dba  # 9dba
+  set:  # 9dba
+    title: "python: a receiver annotated with a typing special form (Any, bare Final / ClassVar) is typed as that form, so its method calls land on typing.Any.<m> / typing.Final.<m>"  # 9dba
+- op: discuss  # 4e4e
+  at: '2026-12-02T03:36:25Z'  # 4e4e
+  by: agent  # 4e4e
+  actor: jgstern_agent  # 4e4e
+  clock: 4  # 4e4e
+  nonce: 4e4e  # 4e4e
+  message: "MEASURED 2026-12-02, BEFORE BUILDING. (1) The filed shape (bare Final / ClassVar, then a method call on the name): 0 call edges into typing.Final / typing.ClassVar on the corpus Python maps (python_fastapi, py_make_rst_flask_restful, jupyter_mlflow_nb) and on hypergumbo's own typed self-map (its one instance was fixed in #2500); in the local repositories (whole_bunch_of_repos, curriculum_repos) 72 module-level bare Final/ClassVar annotations in 32 files, of which method calls on the annotated name: 4 sites, all in polars py-polars/src/polars/_utils/udfs.py (compiled regexes). (2) THE SAME MECHANISM, WIDER: _binding_checked_type_hint resolves ANY bare typing special form through its import binding, so `x: Any` (parameter or assignment) types x as typing.Any. On the typed self-map 191 calls edges land on typing.Any.<method> with resolution_quality type_inferred (child_by_field_name 46, get 15, pause 11, parse_selection 10, ...), e.g. anchor_execution.py _get -> typing.Any.get line 71. Any means 'unknown type': a hint from it is a false typed resolution, and some of those methods are first-party (vendi_score, recently_injected) that the shared resolution could bind without the false hint. NOT the same: typing.MutableMapping 763, Mapping 257, IO 58 ... are real abstract types (left alone). PLAN: one rule -- a typing special form that names no concrete type (Any, Final, ClassVar, TypeAlias, and their typing_extensions spellings) gives no receiver hint; ideally an annotated assignment then falls back to the value's type as a plain assignment does. It moves Python call edges: arms on Python trees + the self-map, moved edges to a blind judge, before merge. (Title rewritten to the wider mechanism; a mistaken probe briefly set it to 'x' and this update restores it.)"  # 4e4e
+- op: update  # 374c
+  at: '2026-12-02T05:32:05Z'  # 374c
+  by: agent  # 374c
+  actor: jgstern_agent  # 374c
+  clock: 5  # 374c
+  nonce: 374c  # 374c
+  set:  # 374c
+    status: done  # 374c
+- op: discuss  # 6f25
+  at: '2026-12-02T05:32:05Z'  # 6f25
+  by: agent  # 6f25
+  actor: jgstern_agent  # 6f25
+  clock: 6  # 6f25
+  nonce: 6f25  # 6f25
+  message: "Fixed in PR #2508 (merged to dev a897c48b7). Repro re-run on merged dev, analyze_python on a fixture with `from typing import Any, Final`, `R: Final = Registry()`, `Y = R.lookup()`, `def h(x: Any): return x.get()`: the call edges are `python:external:0-0:get:unresolved` (was a type_inferred call into typing.Any.get) and `app.py:3-4:Registry.lookup:method` (was lost). Root cause: the annotation resolver bound typing special forms (Any, bare Final/ClassVar, TypeAlias; typing and typing_extensions) like classes. Fix: no receiver hint for them, and an AnnAssign with one is typed from its value like a plain Assign. Measured on 7 Python trees: special-form stand-in calls 240 -> 0 (self 191, polars 35, meson 8, httpx 6); 0 stable ids moved; 2 newly resolved edges (polars lit.py 143, 202), both wrong, via class_hint (filed WI-sisam-bozos-kunis-gusus-nudif-nukab-homoz-padig). Checks: prepr DONE, full suite (1 unrelated flake, WI-mifiv), check-package-coverage --serial mainstream, typed self-map reachability and self-tree validation all green. Residual NOT fixed: Final[X] is not unwrapped to X."  # 6f25

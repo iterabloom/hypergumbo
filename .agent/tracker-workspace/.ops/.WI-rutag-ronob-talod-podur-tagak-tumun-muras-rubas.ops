@@ -1,0 +1,22 @@
+- op: create  # 9200
+  at: '2026-12-01T07:54:18Z'  # 9200
+  by: agent  # 9200
+  actor: jgstern_agent  # 9200
+  clock: 1  # 9200
+  nonce: '9200'  # 9200
+  data:  # 9200
+    kind: work_item  # 9200
+    title: "D: a call to overloaded holders of one name is unresolved since every holder is kept; choose by argument count"  # 9200
+    status: todo_hard  # 9200
+    priority: 3  # 9200
+    parent:  # 9200
+    tags:  # 9200
+    - call_resolution  # 9200
+    - call_graph  # 9200
+    - call_graph_plan1  # 9200
+    isbefore: []  # 9200
+    duplicate_of: []  # 9200
+    not_duplicate_of: []  # 9200
+    pr_ref:  # 9200
+    description: "WHAT\nSince the shared registry keeps every holder of a name (plan 1 step 3), a D call to a name several declarations hold is unresolved unless an import hint names one holder or exactly one is in the caller's own file. Many such holders in D are OVERLOADS of one function (one file, or a few files of one module) that the call's arguments choose between: error(string) vs error(string, Location) in sdlang/lexer.d; existsFile(string) vs existsFile(NativePath) in file.d; getFileInfo overloads.\n\nMEASURED (51-tree arms, base 71cff1aa2 vs after2 f0f6fa45a; dub/source is the only D tree): 477 D call edges went from resolved to unresolved. A blind judge (Opus) on 15 of them found the old bound target right in 8 and wrong in 7; the right ones are mostly overload picks the argument count or type decides. Evidence: ~/hypergumbo_lab_notebook/call_graph_plan1_12012026/README.md (judge round 1) and step3/judge/.\n\nEXPECTED: a call whose holders are overloads of one name is bound to the overload its argument count admits when exactly one does (the shared best_by_arity helper, as Java, Kotlin and C# do), else unresolved with the overloads kept. This is the per-language \"same declaration\" hook of plan 1 step 3, for D.\n\nNOT CHECKED: how many of the 477 an arity step would bind; whether D's symbols carry parameter counts (meta.parameters) for every overload form (templates, variadics, default arguments).\n\nCLOSE WHEN a D call to overloaded holders binds the overload its argument count alone admits, unresolved otherwise, pinned by a test with overloads in one file and across two files, and the count of the 477 it binds is recorded."  # 9200
+    fields: {}  # 9200

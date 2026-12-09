@@ -27,6 +27,7 @@ import pytest
 from hypergumbo_core.analyze.base import normalize_signature_names_first
 from hypergumbo_core.ir import Symbol
 from hypergumbo_lang_mainstream.swift import analyze_swift, normalize_swift_signature
+from hypergumbo_core.identity_schemes import STABLE_ID_PREFIX
 
 _HEAD = "protocol P {}\nprotocol Q {}\n"
 
@@ -67,9 +68,9 @@ _CASES = [
     ("initialiser", "struct S { init(x: some P) {} }", "struct S { init(x: some Q) {} }",
      "S.init", "x: some P"),
     ("subscript-parameter", "struct S { subscript(i: Int...) -> Int { 1 } }",
-     "struct S { subscript(i: Int) -> Int { 1 } }", "S.subscript(i:)", "i: Int..."),
+     "struct S { subscript(i: Int) -> Int { 1 } }", "S.subscript(_:)", "i: Int..."),
     ("subscript-return", "struct S { subscript(i: Int) -> some P { x } }",
-     "struct S { subscript(i: Int) -> some Q { x } }", "S.subscript(i:)", "-> some P"),
+     "struct S { subscript(i: Int) -> some Q { x } }", "S.subscript(_:)", "-> some P"),
     ("computed-property", "struct S { var body: some P { x } }",
      "struct S { var body: any P { x } }", "S.body", "some P"),
     ("stored-field", "struct S { var v: any P }", "struct S { var v: any Q }", "S.v", "any P"),
@@ -138,17 +139,23 @@ _HOLE_FREE = (
     "let top: [String] = []\n"
 )
 _PINNED = {
-    "f": "hgstableid15:5a2f000fa219a85c",
-    "h": "hgstableid15:140fa1de7861b2a7",
-    "S.init": "hgstableid15:3e28183fc36b3c3f",
-    "S.v": "hgstableid15:b97120ecdb3b499a",
-    "S.c": "hgstableid15:9d321b7f3c78b955",
-    "S.subscript(i:)": "hgstableid15:c3190acb35203179",
-    "S.g": "hgstableid15:e5190034f69ef295",
-    "S.deinit": "hgstableid15:1079eea70112982c",
-    "R.m": "hgstableid15:7359f05f4fa047d9",
-    "R.p": "hgstableid15:dc5dc570dda64d74",
-    "top": "hgstableid15:53fd55052be58942",
+    # Scheme v17: argument labels are hashed (``(x:Int,y:[String: Int])Int?``),
+    # so the three labelled callables moved: f was 5a2f000fa219a85c, h
+    # 140fa1de7861b2a7, S.init 3e28183fc36b3c3f.
+    "f": f"{STABLE_ID_PREFIX}53f0210e962d3ee8",
+    "h": f"{STABLE_ID_PREFIX}06c1e95565135157",
+    "S.init": f"{STABLE_ID_PREFIX}4544d827ad856b36",
+    "S.v": f"{STABLE_ID_PREFIX}b97120ecdb3b499a",
+    "S.c": f"{STABLE_ID_PREFIX}9d321b7f3c78b955",
+    # Scheme v21 (WI-sorir): an unlabelled subscript is ``subscript(_:)``, no
+    # longer named after its internal name ``i``: was c3190acb35203179.
+    "S.subscript(_:)": f"{STABLE_ID_PREFIX}03071b3b9ab1b1d0",
+    # WI-ririg: ``Foo.Bar`` is hashed as written (was ``Bar``): e5190034f69ef295.
+    "S.g": f"{STABLE_ID_PREFIX}7ecf5b29510628c5",
+    "S.deinit": f"{STABLE_ID_PREFIX}1079eea70112982c",
+    "R.m": f"{STABLE_ID_PREFIX}7359f05f4fa047d9",
+    "R.p": f"{STABLE_ID_PREFIX}dc5dc570dda64d74",
+    "top": f"{STABLE_ID_PREFIX}53fd55052be58942",
 }
 
 
@@ -163,15 +170,14 @@ def test_hole_free_declarations_hash_as_before(tmp_path: Path) -> None:
 @pytest.mark.parametrize("signature", [
     "(x: Int, y: Int) -> Int",
     "(x: [String: Int]) -> Int?",
-    "(_: Foo.Bar) -> Set<Int>",
     "(cb: (Int) -> String, t: (Int, String))",
-    "(x: Result<Foo.A, Error>) -> Swift.Int",
     "(x: (Swift.Int) -> Foo.Bar)",
-    "(x: Dictionary<String, [Int]>, y: Int?)",
+    # Scheme v21 (WI-zagon part 2): a long form is hashed as its sugar, which
+    # the shared normalizer does not know; the sugar agrees.
+    "(x: [String: [Int]], y: Int?)",
     "(i: Int) -> Int",
     "() -> Void",
     "()",
-    "(x: Int.Type)",
     "(x)",
 ])
 def test_the_swift_normalizer_agrees_with_the_shared_one_on_hole_free_text(signature: str) -> None:
@@ -181,19 +187,27 @@ def test_the_swift_normalizer_agrees_with_the_shared_one_on_hole_free_text(signa
 
 
 @pytest.mark.parametrize(("signature", "normalized"), [
+    # A metatype keeps its instance type (v15's shared strip cut it to ``Type``).
+    ("(x: Int.Type)", "(Int.Type)"),
+    ("(x: Dictionary<String, [Int]>, y: Optional<Int>)", "([String: [Int]],Int?)"),
+    ("(x: Swift.Int.Type?) -> P.Protocol", "(Swift.Int.Type?)P.Protocol"),
     ("(x: Int...)", "(Int...)"),
-    ("(x: inout Foo.Bar)", "(inout Bar)"),
-    ("(x: Foo.A & Bar.B)", "(A & B)"),
+    ("(x: inout Foo.Bar)", "(inout Foo.Bar)"),
+    ("(x: Foo.A & Bar.B)", "(Foo.A & Bar.B)"),
+    ("(x: Foo.A&Bar.B)", "(Foo.A & Bar.B)"),
+    ("(_: Foo.Bar) -> Set<Int>", "(Foo.Bar)Set<Int>"),
+    ("(x: Result<Foo.A, Error>) -> Swift.Int", "(Result<Foo.A, Error>)Swift.Int"),
     ("(x: @escaping (Int) -> Void)", "(@escaping (Int) -> Void)"),
     ("(x: @convention(c) (Int) -> Void)", "(@convention(c) (Int) -> Void)"),
     ("(x: ~Copyable)", "(~Copyable)"),
-    ("(x: Int!) -> Foo.Bar!", "(Int!)Bar!"),
+    ("(x: Int!) -> Foo.Bar!", "(Int!)Foo.Bar!"),
     ("() -> some View", "()some View"),
     ("(x: repeat each T)", "(repeat each T)"),
 ])
 def test_a_decorated_type_keeps_its_decoration(signature: str, normalized: str) -> None:
-    """The shared rewrite splits at the last ``.``: ``Int...`` would hash as
-    ``""`` and ``inout Foo.Bar`` as ``Bar``. Only the core type takes it."""
+    """Each decoration is kept beside its core, which is written as written
+    (WI-ririg: no FQN strip, so ``inout Foo.Bar`` hashes ``inout Foo.Bar``;
+    v15's strip gave ``Bar``, and ``""`` for ``Int...``)."""
     assert normalize_swift_signature(signature) == normalized
 
 
@@ -237,12 +251,12 @@ def _decorated(word: str) -> str:
 #: it must normalize to). The attribute branch is three cases, one with a
 #: parenthesised argument.
 _PREFIX_CASES = sorted(
-    [(w, _decorated(w), "repeat each T" if w == "repeat" else f"{w} T")
+    [(w, _decorated(w), "repeat each Mod.T" if w == "repeat" else f"{w} Mod.T")
      for w in set(_PREFIX_WORDS_LITERAL) | _regex_words()]
     + [
-        ("@escaping", "@escaping Mod.T", "@escaping T"),
-        ("@Sendable", "@Sendable Mod.T", "@Sendable T"),
-        ("@convention(c)", "@convention(c) Mod.T", "@convention(c) T"),
+        ("@escaping", "@escaping Mod.T", "@escaping Mod.T"),
+        ("@Sendable", "@Sendable Mod.T", "@Sendable Mod.T"),
+        ("@convention(c)", "@convention(c) Mod.T", "@convention(c) Mod.T"),
     ],
 )
 
@@ -267,8 +281,8 @@ def test_a_prefix_before_a_qualified_type_is_hashed(
     tmp_path: Path, param_type: str, hashed: str,
 ) -> None:
     """Every entry of ``_SWIFT_TYPE_PREFIX_RE`` before a QUALIFIED core: the
-    hashed text keeps the prefix and the simple name (``some T``, not the
-    shared strip's ``T``), and the id differs from the undecorated
+    hashed text keeps the prefix and the qualified type as written
+    (``some Mod.T``; v15's strip gave ``T``), and the id differs from the undecorated
     declaration's and from the same declaration under another prefix.
 
     All eleven words and the three attributes go through the analyzer:
@@ -288,17 +302,16 @@ def test_a_prefix_before_a_qualified_type_is_hashed(
 
 
 @pytest.mark.parametrize(("param_type", "hashed"), [
-    ("Mod.T...", "T..."),
-    ("A.B & C.D", "B & D"),
-    ("Mod.T!", "T!"),
+    ("Mod.T...", "Mod.T..."),
+    ("A.B & C.D", "A.B & C.D"),
+    ("Mod.T!", "Mod.T!"),
 ])
 def test_a_suffix_or_composition_around_a_qualified_type_is_hashed(
     tmp_path: Path, param_type: str, hashed: str,
 ) -> None:
     """The variadic ``...`` and a top-level ``&`` are kept beside qualified
-    cores (the shared strip would give ``""`` and ``D``). ``Mod.T!`` needs no
-    branch -- the ``!`` follows the last ``.`` -- and is pinned so that stays
-    true."""
+    cores, each written as written (v15's strip gave ``""`` and ``D``);
+    ``Mod.T!`` is written whole."""
     decorated = _f_symbol(tmp_path / "decorated", param_type)
     plain = _f_symbol(tmp_path / "plain", "Mod.T")
     assert normalize_swift_signature(decorated.signature) == f"({hashed})"

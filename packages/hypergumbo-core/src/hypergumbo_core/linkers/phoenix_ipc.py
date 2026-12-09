@@ -27,7 +27,9 @@ How It Works
 3. Extract event names from send/receive patterns
 4. Mint a synthetic symbol for each send site, and for each receive site
    whose event is sent somewhere, then emit ``event_publishes``
-   (channel_kind=ipc) from each sender to every receiver of the same event
+   (channel_kind=ipc) from each sender to every receiver of the same event.
+   A symbol is an ADR-0031 Class B stand-in whose ``discovery_language``,
+   and id language slot (ADR-0034), is ``elixir``
 
 Why This Design
 ---------------
@@ -45,9 +47,10 @@ from typing import Iterator
 
 from ..analyze.base import make_symbol_id
 from ..discovery import find_non_test_files
-from ..ir import AnalysisRun, Edge, PASS_VERSION, Span, Symbol, make_pass_id
+from ..ir import AnalysisRun, Edge, NodeId, PASS_VERSION, Span, Symbol, make_pass_id
 from ..pass_silence import silence_reason_for_candidates
-from ._text_filters import language_from_path, read_source_bytes
+from ..taxonomy import get_language
+from ._text_filters import read_source_bytes
 from .ipc import IPC_FRAMEWORK_ROLES
 from .registry import LinkerActivation, LinkerContext, LinkerResult, register_linker
 
@@ -217,6 +220,21 @@ def _find_elixir_files(repo_root: Path) -> Iterator[Path]:
     yield from find_non_test_files(repo_root, ["*.ex", "*.exs"])
 
 
+def _host_language(pattern: PhoenixPattern) -> str:
+    """The language of the file a site was found in: its stand-in's
+    ``discovery_language`` and id language slot (ADR-0031, ADR-0034).
+
+    The taxonomy's, not the tree-sitter grammar table's: that table has no
+    ``.ex`` entry, so reading it would give every stand-in
+    ``discovery_language=None`` (the cross_field Class B canary) and an id
+    slot reading ``phoenix``. The files are the ``*.ex`` / ``*.exs``
+    :func:`_find_elixir_files` finds, all ``elixir``.
+    """
+    language = get_language(Path(pattern.file_path))
+    assert language is not None  # *.ex / *.exs only
+    return language
+
+
 def link_phoenix_ipc(repo_root: Path) -> PhoenixLinkResult:
     """Link Phoenix Channel patterns across files in a repository.
 
@@ -282,18 +300,21 @@ def link_phoenix_ipc(repo_root: Path) -> PhoenixLinkResult:
     symbols: list[Symbol] = []
     created_symbol_ids: set[str] = set()
 
-    def _make_symbol_id(pattern: PhoenixPattern, event: str) -> str:
-        # ADR-0036 Ruling 2: the kind slot is the Symbol's kind. The id used
-        # to end in the EVENT (``phoenix:<file>:<l>-<l>:send:<event>``), so
-        # its kind slot held an event name, and an event with a colon
-        # (``user:joined``) shifted every slot. As in linkers/ipc.py, the
-        # role rides as a name-segment suffix; the factory sanitizes the name.
+    def _make_symbol_id(pattern: PhoenixPattern, event: str) -> NodeId:
+        # ADR-0036 Ruling 2: the kind slot is the Symbol's kind. Ending the
+        # id in the EVENT (``...:send:<event>``) would put an event name in
+        # the kind slot, and an event with a colon (``user:joined``) would
+        # shift every slot. As in linkers/ipc.py, the name slot is the
+        # Symbol's name, ``phoenix:<type>:<event>``, which carries the role;
+        # the factory sanitizes it (ADR-0036 Ruling 1).
+        # ADR-0034: the language slot is the stand-in's discovery language
+        # (``elixir``), never ``phoenix``, which is no language.
         return make_symbol_id(
-            "phoenix", pattern.file_path, pattern.line, pattern.line,
-            f"{event}-{pattern.type}", "function",
+            _host_language(pattern), pattern.file_path, pattern.line, pattern.line,
+            f"phoenix:{pattern.type}:{event}", "function",
         )
 
-    def _ensure_symbol(pattern: PhoenixPattern, event: str) -> str:
+    def _ensure_symbol(pattern: PhoenixPattern, event: str) -> NodeId:
         """Create symbol for Phoenix endpoint if not already created."""
         sym_id = _make_symbol_id(pattern, event)
         if sym_id not in created_symbol_ids:
@@ -307,14 +328,13 @@ def link_phoenix_ipc(repo_root: Path) -> PhoenixLinkResult:
             # event. The protocol identity belongs in protocol_origin, not
             # language (hence language=None rather than a literal
             # "elixir"); discovery_language records the actual host file's
-            # language (typically elixir, but Phoenix could surface from a
-            # non-elixir consumer in future bindings).
+            # language (``elixir``: only *.ex / *.exs files are scanned).
             symbols.append(Symbol(
                 id=sym_id,
                 name=f"phoenix:{pattern.type}:{event}",
                 kind="function",
                 language=None,
-                discovery_language=language_from_path(Path(pattern.file_path)),
+                discovery_language=_host_language(pattern),
                 protocol_origin="phoenix_ipc",
                 path=pattern.file_path,
                 span=Span(

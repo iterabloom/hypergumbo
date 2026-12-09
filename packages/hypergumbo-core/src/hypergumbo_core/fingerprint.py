@@ -22,7 +22,9 @@ for source-code Symbols. It stamps every Symbol whose fingerprint is null,
 and it recomputes any non-``hgfp2:`` value on a Symbol that has a
 ``language`` (WI-lisog), so a producer-side hash never reaches the
 output. The one shape the post-pass leaves alone is the identity-derived
-fingerprint (a SHA-256 of the node id) that linkers stamp on synthetic
+fingerprint (a SHA-256 of the node id, labelled with its own scheme's
+``STAND_IN_FINGERPRINT_PREFIX``; ``analyze/base.py``
+``mint_stand_in_fingerprint``) that linkers stamp on synthetic
 ``language is None`` nodes, which have no source to hash.
 
 Why the parse is context-aware
@@ -78,7 +80,10 @@ Scheme tag
 The returned string is prefixed ``hgfp2:`` so consumers can detect the
 scheme version; values under different tags are not comparable. Any change
 to the walk that alters emitted values must bump the tag (e.g., a
-token-canonical walk that ignores renames would be ``hgfp3:``).
+token-canonical walk that ignores renames would be ``hgfp3:``). The tag is
+``SYMBOL_FINGERPRINT_PREFIX``, derived from ``SYMBOL_FINGERPRINT_SCHEME`` by
+``identity_schemes.value_label``, so bumping the scheme constant is the one
+edit that bumps it.
 """
 from __future__ import annotations
 
@@ -98,11 +103,18 @@ if TYPE_CHECKING:
 # Symbol fingerprint scheme tag. Stored in
 # ``BehaviorMap.symbol_fingerprint_scheme`` for consumer-side
 # version detection. The canonical definition lives in
-# ``hypergumbo_core.schema`` (re-exported here for consumers that
+# ``hypergumbo_core.identity_schemes`` (re-exported here for consumers that
 # import it from this module).
-from .schema import SYMBOL_FINGERPRINT_SCHEME  # noqa: F401
+from .identity_schemes import (
+    SYMBOL_FINGERPRINT_PREFIX,
+    SYMBOL_FINGERPRINT_SCHEME,  # noqa: F401
+)
 
-_SCHEME_PREFIX = "hgfp2:"
+# The ``hgfp2:`` label every canonical fingerprint starts with: derived from
+# SYMBOL_FINGERPRINT_SCHEME through ``value_label`` as the other identity
+# labels are, so the label and the scheme constant cannot disagree. The
+# post-pass's skip rule reads it under this name.
+_SCHEME_PREFIX = SYMBOL_FINGERPRINT_PREFIX
 
 
 # Tree-sitter comment-like node types we filter from the walk so that

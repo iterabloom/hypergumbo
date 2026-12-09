@@ -1,0 +1,21 @@
+- op: create  # b0e8
+  at: '2026-12-05T16:25:08Z'  # b0e8
+  by: agent  # b0e8
+  actor: jgstern_agent  # b0e8
+  clock: 1  # b0e8
+  nonce: b0e8  # b0e8
+  data:  # b0e8
+    kind: work_item  # b0e8
+    title: "scip-typescript credits a reference in an overload signature of a class's first method to the class, seen on nest's Reflector and ClientProxyFactory"  # b0e8
+    status: todo_hard  # b0e8
+    priority: 3  # b0e8
+    parent:  # b0e8
+    tags:  # b0e8
+    - scip  # b0e8
+    - typescript  # b0e8
+    isbefore: []  # b0e8
+    duplicate_of: []  # b0e8
+    not_duplicate_of: []  # b0e8
+    pr_ref:  # b0e8
+    description: "REPRO: on dev after PR #2575, survey nest with the scip-typescript backend on (the default when installed); list `references` edges whose source is a class and whose line is inside the class body.\nOBSERVED (3 on nest): `Reflector -> CreateDecoratorOptions` at services/reflector.service.ts:52, `ClientProxyFactory -> ClientKafkaProxy` at client-proxy-factory.ts:38 and `-> CustomClientOptions` at :40. Each token sits in an OVERLOAD SIGNATURE of the class's first method (`static createDecorator<TParam>(options?: CreateDecoratorOptions<TParam>): ...;` before the implementation).\nEXPECTED: no edge from the class (the reference belongs to the method, or to nothing: unresolved beats a guess).\nMECHANISM (my reading, not verified on the index bytes): a type's body is taken to start at its first member's Definition (scip/calls.py::type_body_starts). scip-typescript appears to write the method's Definition on one signature only, so the overload signatures before it are before the body start and count as the class's header.\nEXTENT: nest 3 of 18 class -> interface references; hocuspocus 0. Same mechanism, known from the fixtures and not seen on these two repositories: a decorator on a class's first member when that member has no extent. NOT CHECKED: class -> class and class -> type references in overload signatures (only the class -> interface ones were read); other repositories.\nCLOSE WHEN: a recorded or built index with an overloaded first method yields no `references` from the class for a token in an overload signature, and the nest list above is empty."  # b0e8
+    fields: {}  # b0e8

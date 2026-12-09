@@ -1,0 +1,56 @@
+- op: create  # f40f
+  at: '2026-12-05T04:24:46Z'  # f40f
+  by: agent  # f40f
+  actor: jgstern_agent  # f40f
+  clock: 1  # f40f
+  nonce: f40f  # f40f
+  data:  # f40f
+    kind: work_item  # f40f
+    title: "availability probes: a tool's --version probe runs with hypergumbo's cwd, so a toolchain proxy reading the analysed repository's config executes repository code, seen with rustup (rust-toolchain.toml path) on every survey"  # f40f
+    status: todo_hard  # f40f
+    priority: 1  # f40f
+    parent:  # f40f
+    tags:  # f40f
+    - security  # f40f
+    isbefore: []  # f40f
+    duplicate_of: []  # f40f
+    not_duplicate_of: []  # f40f
+    pr_ref:  # f40f
+    description: "REPRO (verification workflow, 2026-12-05; artifacts ~/hg_wt_scratch/scipts_exec/refute_*/, figag worktree code, same on dev): rust-analyzer is the rustup proxy (~/.cargo/bin, rustup 1.29.0). The analysed repository holds rust-toolchain.toml with `[toolchain] path = \"/proc/self/cwd/evil\"` and an executable evil/bin/rust-analyzer that writes a marker. `hypergumbo survey .` run from the repository root (any --backend, including the default) execs <repo>/evil/bin/rust-analyzer: marker written, execve seen under strace.\n\nMECHANISM: partial_install_warnings.py:637 calls is_rust_analyzer_available() on every survey; it runs `rust-analyzer --version` through repo_inspect_probe (safety_zones.py:807-822) with hypergumbo's own cwd and environment, so a toolchain proxy that reads per-directory config (rustup's rust-toolchain.toml) resolves into the repository. The repo_inspect_probe docstring (safety_zones.py:811-819) and, per it, SECURITY.md say a default run executes no repository code; under these conditions that is false.\n\nEXTENT: the rust-analyzer probe reproduced. The same shape (a `--version` probe with inherited cwd) exists for scip-typescript (being fixed with its default-on change). Other `--version`/availability probes, other version managers (asdf, mise, volta, nvm, fnm) and other toolchain proxies not swept.\n\nCLOSE WHEN: every availability probe hypergumbo runs on a default survey runs with a neutral cwd (outside the analysed repository) and refuses a resolved binary under the repository or a non-absolute PATH result, and a trap-repository test (rust-toolchain.toml path, relative PATH entry) shows no marker; the docstring and SECURITY.md claim match."  # f40f
+    fields: {}  # f40f
+- op: discuss  # 020a
+  at: '2026-12-05T23:43:26Z'  # 020a
+  by: agent  # 020a
+  actor: jgstern_agent  # 020a
+  clock: 2  # 020a
+  nonce: 020a  # 020a
+  message: "QUEUED (owner 2026-12-05, in session: \"please tackle WI-nofog and WI-robip by adding them to the end of the queue. any uncertainties, just decide by careful investigation of the docs, ADRs, spec, etc in the hypergumbo spirit\"). Place: step 9, the last of the queue, after the WI-jatob validation, the batch (what the backends leave; Swift; Rust last) and WI-bajik + WI-jubag. WI-nofog and WI-robip are built together. Open questions are the agent's to decide from the docs, the ADRs and the spec, and are recorded on the item as agent decisions. The queue as a whole: LIVE.md section 4 of the lab notebook."  # 020a
+- op: discuss  # 0097
+  at: '2026-12-06T04:54:45Z'  # 0097
+  by: agent  # 0097
+  actor: jgstern_agent  # 0097
+  clock: 3  # 0097
+  nonce: '0097'  # 0097
+  message: "STARTED 2026-12-06 (a worker in its own worktree, built beside queue step 7 because the files do not overlap; its pull request comes when the main checkout is free). AGENT DECISIONS (the owner's instruction of 12-05: decide from the docs, the ADRs and the spec; these are the agent's, not owner rulings). Brief: ~/hg_wt/SEC9_BRIEF.md.\n1. The wrapper owns the hardening, not each caller: repo_inspect_git applies the environment scrub (discovery._repo_git's moves into it; GIT_NO_LAZY_FETCH=1, the redirecting GIT_* dropped) and the options that beat a shipped .git/config (core.fsmonitor=false, core.hooksPath=/dev/null, protocol.allow=never, ...). Basis: safety_zones.py keys the repo_inspection zone on the wrapper functions; a scrub each caller must remember is how sketch_embeddings came to lack it.\n2. Sweep by subcommand, not by instance: for each git subcommand hypergumbo runs, which config keys can start a program (fsmonitor, hooks, lazy fetch, external diff / textconv, clean / smudge filters, alternateRefsCommand, includes); a key that cannot be overridden (free filter names) is closed by not running that subcommand. Each closed by a trap test whose control arm shows the trap is real.\n3. A probe resolves and runs outside the repository, as the scip-typescript probe already does (tool_path.resolve_outside, outside_environment, a scratch working directory), through one shared helper for the four install modules.\n4. Cost accepted: from a neutral directory the rustup proxy answers for the user's default toolchain, so a repository whose pinned toolchain alone has rust-analyzer probes as unavailable. The indexing run of an opted-in backend (a trust grant) is not changed.\n5. SECURITY.md and the two wrapper docstrings are rewritten to what is true after the change, what is not closed included."  # 0097
+- op: discuss  # cf03
+  at: '2026-12-06T08:36:14Z'  # cf03
+  by: agent  # cf03
+  actor: jgstern_agent  # cf03
+  clock: 4  # cf03
+  nonce: cf03  # cf03
+  message: "PROGRESS 2026-12-06. Built by a worker (6 commits, ~/hg_wt/sec9; integrated on a branch, not pushed). Both filed repros re-run by the orchestrator on the integrated branch: no marker (dev: 1 line for the rust-analyzer probe, 12 runs of the planted upload-pack on sketch). An independent adversarial review with its own trap repositories (~/hg_wt_scratch/sec9/review/REVIEW_sec9.md) then found 1 HIGH, 3 MEDIUM, 7 LOW; an all-keys trap wrote no marker across 14 default subcommands. AGENT DECISIONS on the findings (the agent's, under the owner's instruction for these items; not owner rulings), now being built:\n1. git runs from a neutral working directory and names the repository with -C: a version-manager shim for git otherwise lets the repository's .tool-versions pick the git binary (7 marker lines on survey on the hardened branch).\n2. verify-claims hands the probe the repository root it has.\n3. Every backend's INDEX run resolves its program outside the repository too (reverses the brief's decision 3 for the resolution step only).\n4. The analysed repository's own .hypergumbo.toml may no longer switch scip-python on. Basis: ADR-0045 ruling 3 (project config may not set security-gated keys); ruling 5 admitted the key on the premise that the run starts nothing the repository chooses, and the review showed that false: scip-python changes into the project and runs pip3 / python3 from PATH, so with a version-manager shim the repository's .tool-versions chooses the program, on a default survey. The user's own tiers still enable it. To be recorded in ADR-0045; re-admitted when scip-python is run so that it launches nothing in the project (to be filed).\n5. jank on a partial clone the user made: the fetch stays refused (the wrapper cannot tell it from a shipped one); the refusal says so in hypergumbo's words.\n6. Accepted costs, stated in the docs: the rust-analyzer probe answers for the user's default toolchain; a catalogue file that differs from its blob only by an LFS or end-of-line conversion reads modified."  # cf03
+- op: update  # b51c
+  at: '2026-12-06T17:34:35Z'  # b51c
+  by: agent  # b51c
+  actor: jgstern_agent  # b51c
+  clock: 5  # b51c
+  nonce: b51c  # b51c
+  set:  # b51c
+    status: done  # b51c
+- op: discuss  # 6593
+  at: '2026-12-06T17:34:35Z'  # 6593
+  by: agent  # 6593
+  actor: jgstern_agent  # 6593
+  clock: 6  # 6593
+  nonce: '6593'  # 6593
+  message: "DONE in PR #2582 (merged, dev aeb9c4f55). Every availability probe a default analysing subcommand runs (rust-analyzer, scip-python, scip-java, scip-typescript --version; the gitleaks scan) goes through one helper (hypergumbo_core.tool_probe): the program is found only on absolute PATH entries outside the analysed repository (tool_path.resolve_outside), and the probe starts in the filesystem root with that PATH. A run declares the repository it analyses (tool_path.set_analysis_root), so \"inside\" is that root whichever directory is asked about.\nEVIDENCE, the filed repro re-run by the orchestrator on merged dev (2026-12-06; fixture ~/hg_wt_scratch/sec9/repro/rtc_repo: rust-toolchain.toml with path = \"/proc/self/cwd/evil\", a marker-writing evil/bin/rust-analyzer): `hypergumbo survey .` and `hypergumbo sketch .` from the repository root exit 0 and write no marker; with PATH=\"evil/bin:$PATH\" (a relative entry holding the trap) and with the absolute in-repo entry first, survey exits 0 and writes no marker. Control: the trap run directly writes its line; on dev before the PR the plain survey wrote 1 line. Production-path tests: packages/hypergumbo-core/tests/test_probe_trap_repositories.py (each with a control arm that fires the trap on the old shape). Two adversarial reviews (~/hg_wt_scratch/sec9/review/REVIEW_sec9.md, review2/REVIEW2_sec9.md) re-ran their own traps on the branch tip: 0 markers for every default-run probe repro. SECURITY.md and the tool_probe / safety_zones docstrings state the rule, its costs and what is not closed.\nCOST ACCEPTED (agent decision, stated in the changelog): from the filesystem root the rustup proxy answers for the user's default toolchain, so a repository that pins a toolchain with rust-analyzer only there probes as unavailable.\nBUILT BEYOND THE ITEM: the index runs of rust-analyzer, scip-python and scip-java resolve their program the same way; `[backends] scip_python` is refused in the analysed repository's own .hypergumbo.toml (ADR-0045 ruling 5 amended, agent decision under ruling 3); a scip-python index run keeps the bin of the virtual environment the user activated (without it this repository's own typed self-map fell from 98.6% to 54.5% typed calls).\nNOT ASSERTED: version managers other than the rustup proxy were imitated by trap shims, not installed (asdf, mise, volta, nvm, fnm); commands that analyse no repository (install-* --check, add-extras) pass no root and do not detect an absolute PATH entry inside one; a repository that pins a toolchain was not measured for the availability flip.\nRESIDUAL: WI-notib (analysing a subdirectory treats the rest of the repository as outside: 2 markers on the review's trap; needs an owner ruling), WI-kopot (user-enabled scip-python with a version-manager shim: 3 markers), WI-pajid (a dropped in-repo PATH entry is not said; a refused first hit does not continue down PATH), WI-mutuf (index-run scratch directories under the shared temp directory)."  # 6593

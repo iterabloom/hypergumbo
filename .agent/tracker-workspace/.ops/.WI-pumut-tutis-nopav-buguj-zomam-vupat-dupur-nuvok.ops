@@ -1,0 +1,42 @@
+- op: create  # a7e8
+  at: '2026-11-19T17:19:07Z'  # a7e8
+  by: agent  # a7e8
+  actor: jgstern_agent  # a7e8
+  clock: 1  # a7e8
+  nonce: a7e8  # a7e8
+  data:  # a7e8
+    kind: work_item  # a7e8
+    title: "typescript: interface method overloads do not hash their type-parameter clause (0 ties measured)"  # a7e8
+    status: todo_hard  # a7e8
+    priority: 4  # a7e8
+    parent:  # a7e8
+    tags:  # a7e8
+    - stable_id  # a7e8
+    isbefore: []  # a7e8
+    duplicate_of: []  # a7e8
+    not_duplicate_of: []  # a7e8
+    pr_ref:  # a7e8
+    description: "TypeScript interface method overloads do not hash their type-parameter clause, so bound-only interface overloads would tie.\n\nWI-bubak (PR 3 commit 315063612) wired the positional type-parameter-clause hash for Java, Groovy, Kotlin, Scala, Swift and C#, not TypeScript. Measured 0 bound-only tie groups on koel (528 files, 4,306 callables) and nest/packages (819 files, 7,545 callables), so it was not wired. Interface method overloads are the only TS overloads emitted as separate symbols. Kept open as a stated limit; counter at /home/jgstern_agent/hypergumbo_lab_notebook/fast_smart_test_build_11172026/pr3/agent5/count_bound_ties_ts.py."  # a7e8
+    fields: {}  # a7e8
+- op: discuss  # 716d
+  at: '2026-11-29T22:52:59Z'  # 716d
+  by: agent  # 716d
+  actor: jgstern_agent  # 716d
+  clock: 2  # 716d
+  nonce: 716d  # 716d
+  message: "OWNER RULING 2026-11-29 (in session) on the stable-id packet (~/hypergumbo_lab_notebook/bump_packet_11292026/PACKET.md). Owner: \"suppose we include all of A and B, and include C while following your recommendation for each item, and also address everything in E, plus everything remaining in WI-rosog, WI-juzit, WI-zopan, WI-tadam, WI-dokos, WI-fanup, WI-nugod, and WI-gikif. what is the minimum number of PRs ...\", then: \"go ahead with the one PR, as you suggest\". So ONE pull request carries scheme v21 and the no-bump parts. FOR THIS ITEM: in v21: TypeScript type parameters are hashed by position with their bounds."  # 716d
+- op: discuss  # f0e8
+  at: '2026-11-30T14:38:54Z'  # f0e8
+  by: agent  # f0e8
+  actor: jgstern_agent  # f0e8
+  clock: 3  # f0e8
+  nonce: f0e8  # f0e8
+  message: "Closed by PR #2473 (the v21 pull request). Commit a4830c558 hashes a TypeScript callable's and an interface method's type-parameter clause by position with its bounds, the rule the six other languages took in v16, and c0e54d943 hashes a type parameter's default as its presence only (`<K = string>` and `<K = number>` alike, `<K>` apart), following the v19 ruling for value parameters; da21daa56 restates the spec. Re-run on the branch tip 576d876dd with analyze_javascript on the fixture: the two interface overloads `f<T extends string>` and `f<T extends number>` now have two ids (one before); renaming T to U in an interface method, a function and a class method moves no id (each moved before); the non-generic controls keep their ids. The default rule gives `q<K = string>` and `q<K = number>` one id and `q<K>` another. The builder's tree figures (nest/packages 478 ids moved inside generic callables, vite 88, hocuspocus 6, tie groups unchanged) were not re-run. Not checked: a function type's own type parameters on a real tree beyond the builder's one nest case. Residuals: none. Evidence commit 576d876dd is the pull request's branch one test-only commit before its tip; dev after the merge is eb63adae8."  # f0e8
+- op: update  # a75a
+  at: '2026-11-30T14:38:54Z'  # a75a
+  by: agent  # a75a
+  actor: jgstern_agent  # a75a
+  clock: 4  # a75a
+  nonce: a75a  # a75a
+  set:  # a75a
+    status: done  # a75a

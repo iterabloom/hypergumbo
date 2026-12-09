@@ -1,0 +1,37 @@
+- op: create  # 756a
+  at: '2026-11-24T12:57:46Z'  # 756a
+  by: agent  # 756a
+  actor: jgstern_agent  # 756a
+  clock: 1  # 756a
+  nonce: 756a  # 756a
+  data:  # 756a
+    kind: work_item  # 756a
+    title: "typescript: a parameter whose decorator arguments contain a colon hashes its own name and the decorator's argument text"  # 756a
+    status: todo_soft  # 756a
+    priority: 3  # 756a
+    parent:  # 756a
+    tags:  # 756a
+    - v20_residual  # 756a
+    - typescript  # 756a
+    - stable_id  # 756a
+    isbefore: []  # 756a
+    duplicate_of: []  # 756a
+    not_duplicate_of: []  # 756a
+    pr_ref:  # 756a
+    description: "WHAT\nTypeScript: a parameter whose DECORATOR ARGUMENTS contain a colon hashes the decorator's argument text and the parameter's own name into the callable's stable id. The names-first normalizer keeps the text after the parameter's first colon, and here the first colon is inside the decorator call.\n\nREPRO (dev after PR #2370, analyze_javascript run directly, one class per directory)\n  m(@Up(new P().v({ t: 'jpeg' })) file?: F)      a1a44b08\n  m(@Up(new P().v({ t: 'jpeg' })) renamed?: F)   1b07bf77   (only the parameter's name differs: MOVES)\n  m(@Up(new P().v({ t: 'png' })) file?: F)       74b020f3   (only a decorator argument differs: MOVES)\nControl, no colon in the decorator: m(@Up() file?: F) and m(@Up() renamed?: F) share e25444b3.\nReal instance: nest sample/29-file-upload/src/app.controller.ts line 38, uploadFileAndPassValidation (@UploadedFile(new ParseFilePipeBuilder().addFileTypeValidator({ fileType: 'jpeg' })...) file?: Express.Multer.File).\n\nMEASURED\nFixture, and the one nest method found by the 51-tree comparison. Not counted on a corpus.\n\nA fix changes hashed input for such parameters: needs a scheme bump (owner-ruled). The ts package's report (ts/RESULTS.md, residual 1) names the string-literal variant of the same cut.\n\nFound 2026-11-24 while building PR #2370 (stable-id v20). Detail: ~/hypergumbo_lab_notebook/v20_11242026/STATUS.md and the package RESULTS.md named above."  # 756a
+    fields: {}  # 756a
+- op: discuss  # c1e7
+  at: '2026-11-30T14:38:53Z'  # c1e7
+  by: agent  # c1e7
+  actor: jgstern_agent  # c1e7
+  clock: 2  # c1e7
+  nonce: c1e7  # c1e7
+  message: "Closed by PR #2473 (the v21 pull request), commit 3c75fe79e (a stable-id bump): in a typed parameter, the decorator is left out of the hashed signature and its text is not walked, so a colon inside the decorator's arguments no longer moves where the parameter's type is read. Re-run on the branch tip 576d876dd with analyze_javascript on the seven fixture directories: `m(@Up(new P().v({ t: 'jpeg' })) file?: F)`, the same with the parameter renamed, with 'png', with `@Up('a:b')` and the colon-free controls all give C.m one id, 256fcbc31748a34d, which is the control's id on the base code (the base code gave five different ids). The real instance the item names (nest 29-file-upload uploadFileAndPassValidation) has the same id on both codes: it carries a route decorator and its id hashes no signature, so it was never affected; the four moves the builder measured on nest/sample are resolver methods (not re-run). Checked as well: parameter type inference reads the type past such a decorator (a call through the parameter binds). Not checked: a corpus count. Residuals: none. Evidence commit 576d876dd is the pull request's branch one test-only commit before its tip; dev after the merge is eb63adae8."  # c1e7
+- op: update  # d31a
+  at: '2026-11-30T14:38:53Z'  # d31a
+  by: agent  # d31a
+  actor: jgstern_agent  # d31a
+  clock: 3  # d31a
+  nonce: d31a  # d31a
+  set:  # d31a
+    status: done  # d31a

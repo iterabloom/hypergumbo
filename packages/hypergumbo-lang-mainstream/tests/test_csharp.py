@@ -4,9 +4,13 @@
 Tests for the tree-sitter-based C# analyzer, verifying symbol extraction,
 edge detection, and graceful degradation when tree-sitter is unavailable.
 """
+import json
+
 import pytest
 from pathlib import Path
 from unittest.mock import patch
+
+from hypergumbo_core.cli import run_behavior_map
 
 import hypergumbo_lang_mainstream.csharp as csharp_module
 from hypergumbo_lang_mainstream.csharp import (
@@ -15,6 +19,7 @@ from hypergumbo_lang_mainstream.csharp import (
     is_csharp_tree_sitter_available,
     PASS_ID,
 )
+from hypergumbo_core.identity_schemes import SHAPE_ID_PREFIX
 
 
 @pytest.fixture
@@ -162,7 +167,7 @@ class TestCSharpSymbolExtraction:
         missing = [(s.kind, s.name) for s in body_bearing if s.shape_id is None]
         assert not missing, f"C# body-bearing symbols with shape_id=None: {missing}"
         for s in body_bearing:
-            assert s.shape_id.startswith("hgshapeid4:"), s.shape_id
+            assert s.shape_id.startswith(SHAPE_ID_PREFIX), s.shape_id
 
     def test_extracts_structs(self, csharp_repo: Path) -> None:
         """Should extract struct declarations."""
@@ -417,28 +422,6 @@ public class UserController : Controller {
         assert e.dst_ref is None
 
 
-class TestCountSignatureParams:
-    """Unit tests for the arity-count helper backing overloaded-ctor matching."""
-
-    @pytest.mark.parametrize(
-        "signature, expected",
-        [
-            (None, None),
-            ("", None),
-            ("no parens", None),
-            ("(int a", None),                     # unbalanced: no closing paren
-            ("()", 0),
-            ("(int a)", 1),
-            ("(int a, string b)", 2),
-            ("(Dict<int, string> m, int n)", 2),  # comma inside <> not a separator
-            ("((int, int) t, int n)", 2),         # comma inside () not a separator
-            ("(a)b)", 1),                         # stray closer at depth 0 in inner
-        ],
-    )
-    def test_count(self, signature, expected) -> None:
-        assert csharp_module._count_signature_params(signature) == expected
-
-
 class TestCSharpEdgeExtraction:
     """Tests for edge extraction from C# files."""
 
@@ -541,10 +524,18 @@ public class Handler {
             None,
         )
 
-        assert save_edge is not None, "Expected call edge for db.Save() via param type inference"
-        assert commit_edge is not None, "Expected call edge for db.Commit() via param type inference"
-        assert (save_edge.evidence_type == "ast_call" and save_edge.meta.get("call_construct") == "method" and save_edge.meta.get("resolution_quality") == "type_inferred")
-        assert (commit_edge.evidence_type == "ast_call" and commit_edge.meta.get("call_construct") == "method" and commit_edge.meta.get("resolution_quality") == "type_inferred")
+        # Database is declared in another file: the analyzer does not look
+        # ``Database.Save`` up among every declaration of the run any more
+        # (ADR-0064). It hands the parameter's type to the shared pass, which
+        # binds it from the caller's file (test_csharp_call_facts.py).
+        assert save_edge is None and commit_edge is None
+        stubs = {
+            e.meta["callee_name"]: e for e in call_edges
+            if e.src == process_method.id and not e.is_resolved
+        }
+        for callee in ("Save", "Commit"):
+            assert stubs[callee].meta.get("receiver_type_hint") == "Database"
+            assert stubs[callee].meta.get("call_construct") == "method"
 
     def test_constructor_type_inference(self, tmp_path: Path) -> None:
         """Constructor assignments should enable method call resolution."""
@@ -640,11 +631,13 @@ public class Controller {
         """this.field.method() calls resolve via field type inference.
 
         The pattern this._repo.Save() has a nested member_access_expression
-        structure that requires special handling. Also tests generic type
-        stripping (Repository<string> -> Repository).
+        structure that requires special handling. A generic field type is kept
+        as written (``Repo<string>``) and binds this file's ``Repo`` only when
+        that ``Repo`` takes one type parameter (ADR-0064): the non-generic
+        ``Repo`` is another type, and the call is handed over with the type.
         """
         (tmp_path / "App.cs").write_text("""
-public class Repo {
+public class Repo<T> {
     public void Save() { }
 }
 
@@ -653,6 +646,20 @@ public class Controller {
 
     public void DoWork() {
         this._repo.Save();
+    }
+}
+""")
+        (tmp_path / "other").mkdir()
+        (tmp_path / "other" / "Plain.cs").write_text("""
+public class Repo {
+    public void Load() { }
+}
+
+public class Plain {
+    private Repo<string> _repo;
+
+    public void DoWork() {
+        this._repo.Load();
     }
 }
 """)
@@ -683,6 +690,10 @@ public class Controller {
             f"Expected call edge for this._repo.Save() via field type inference. "
             f"Edges from DoWork: {[e for e in result.edges if e.src == do_work.id]}"
         )
+        plain = next(s for s in result.symbols if s.name == "Plain.DoWork")
+        (load,) = [e for e in result.edges if e.src == plain.id and e.edge_type == "calls"]
+        assert not load.is_resolved
+        assert load.meta["receiver_type_hint"] == "Repo<string>"
 
 
 class TestCSharpCrossFileFieldTypeResolution:
@@ -753,10 +764,16 @@ public class Outer {
             ),
             None,
         )
-        assert call_edge is not None, (
-            f"Expected chained field call edge for this._inner._db.Save(). "
-            f"Edges from Run: {[e for e in result.edges if e.src == run_method.id]}"
+        # Db is declared in another file: the chain's type is handed to the
+        # shared pass (ADR-0064), not looked up among every ``Db.Save`` of the
+        # run, and nothing is bound to Cache.Save or Store.Save.
+        assert call_edge is None
+        stub = next(
+            e for e in result.edges
+            if e.src == run_method.id and e.edge_type == "calls" and not e.is_resolved
         )
+        assert stub.meta.get("receiver_type_hint") == "Db"
+        assert not any(e.src == run_method.id and e.is_resolved for e in result.edges)
 
     def test_non_this_receiver_falls_through(self, tmp_path: Path) -> None:
         """receiver.field.Method() without ``this`` falls through to fallback."""
@@ -1033,39 +1050,23 @@ class TestCSharpReturnTypeExtraction:
         assert _extract_csharp_return_type_name("() string") is None
 
     def test_generic_return_type(self) -> None:
-        """Returns None for generic return types (not simple identifier)."""
+        """A generic return type keeps its type arguments (a ``List<T>`` and a
+        ``List`` are two types), as a local's declared type does."""
         from hypergumbo_lang_mainstream.csharp import _extract_csharp_return_type_name
 
-        assert _extract_csharp_return_type_name("() List<string>") is None
+        assert _extract_csharp_return_type_name("() List<string>") == "List<string>"
 
-    def test_async_task_unwraps(self) -> None:
-        """``Task<T>`` unwraps to ``T`` (history: WI-jujup).
-
-        C# async methods return ``Task<T>``/``ValueTask<T>``; the call
-        site's ``await`` operator dereferences to the inner ``T``. Without
-        unwrapping, the var_types entry would be the bare ``Task``, which
-        never appears in ``class_symbols``, so the chain would drop.
-        """
+    def test_a_task_is_a_task(self) -> None:
+        """``Task<T>`` is the call's result as written, not ``T``: only an
+        ``await`` at the call site unwraps it, and neither reader of this
+        looks through one (``var t = GetAsync(); t.Greet()`` does not call a
+        ``User`` method)."""
         from hypergumbo_lang_mainstream.csharp import _extract_csharp_return_type_name
 
-        assert _extract_csharp_return_type_name("() Task<User>") == "User"
-        assert _extract_csharp_return_type_name("() ValueTask<Order>") == "Order"
-        assert _extract_csharp_return_type_name("() IAsyncEnumerable<Item>") == "Item"
-
-    def test_async_task_non_user_type_stays_filtered(self) -> None:
-        """``Task<string>`` unwraps to ``string`` which is then filtered."""
-        from hypergumbo_lang_mainstream.csharp import _extract_csharp_return_type_name
-
-        # Inner type is a primitive — extractor returns None per the
-        # uppercase-identifier filter that gates non-user-class types.
-        assert _extract_csharp_return_type_name("() Task<int>") is None
-
-    def test_bare_task_stays_none(self) -> None:
-        """``Task`` (non-generic) returns None — no inner type to unwrap."""
-        from hypergumbo_lang_mainstream.csharp import _extract_csharp_return_type_name
-
-        # ``Task`` alone is an async-void; no user-class type to bind.
-        assert _extract_csharp_return_type_name("() Task") is None
+        assert _extract_csharp_return_type_name("() Task<User>") == "Task<User>"
+        assert _extract_csharp_return_type_name("() ValueTask<Order>") == "ValueTask<Order>"
+        assert _extract_csharp_return_type_name("() IAsyncEnumerable<Item>") == "IAsyncEnumerable<Item>"
+        assert _extract_csharp_return_type_name("() Task") == "Task"
 
 
 class TestCSharpCrossFileResolution:
@@ -1367,12 +1368,11 @@ public class Factory
     def test_cross_file_instantiation_targets_constructor(
         self, tmp_path: Path
     ) -> None:
-        """WI-fagit: ``new X(...)`` from another file must land its
-        ``instantiates`` edge on X's CONSTRUCTOR node, not the class node.
-
-        The class node conflates 'referenced as a type' with 'instantiated'; a
-        cross-file instantiation that lands on the class leaves a reverse-slice
-        seeded on the constructor ('who constructs this?') with no callers.
+        """WI-fagit: ``new X(...)`` from another file reaches X's CONSTRUCTOR
+        node, so a reverse slice seeded on the constructor ('who constructs
+        this?') has its caller: a ``calls`` edge marked
+        ``call_construct="constructor"``, beside the construction's one
+        ``instantiates`` edge, to the class.
         """
         (tmp_path / "WaveReader.cs").write_text(
             """namespace N
@@ -1402,15 +1402,20 @@ public class Factory
         by_id = {s.id: s for s in result.symbols}
         inst = [e for e in result.edges if e.edge_type == "instantiates"]
         assert len(inst) == 1
-        dst = by_id[inst[0].dst]
-        assert dst.kind == "constructor"
-        assert dst.name == "WaveReader.WaveReader"
+        assert (by_id[inst[0].dst].kind, by_id[inst[0].dst].name) == ("class", "WaveReader")
+        ran = [e for e in result.edges if e.edge_type == "calls" and e.dst in by_id
+               and by_id[e.dst].kind == "constructor"]
+        assert len(ran) == 1
+        assert by_id[ran[0].dst].name == "WaveReader.WaveReader"
+        assert (ran[0].src, ran[0].line) == (inst[0].src, inst[0].line)
+        assert ran[0].meta["call_construct"] == "constructor"
 
     def test_same_file_instantiation_targets_constructor(
         self, tmp_path: Path
     ) -> None:
-        """Same-file ``new X(...)`` also lands on the constructor when X has an
-        explicit ctor, resolved explicitly via the ``X.X`` key."""
+        """Same-file ``new X(...)`` also reaches the constructor when X has an
+        explicit ctor, resolved explicitly via the ``X.X`` key: a marked
+        ``calls`` beside the ``instantiates`` edge to the class."""
         (tmp_path / "S.cs").write_text(
             """namespace N
 {
@@ -1434,7 +1439,12 @@ public class Factory
         by_id = {s.id: s for s in result.symbols}
         inst = [e for e in result.edges if e.edge_type == "instantiates"]
         assert len(inst) == 1
-        assert by_id[inst[0].dst].kind == "constructor"
+        assert by_id[inst[0].dst].kind == "class"
+        ran = [e for e in result.edges if e.edge_type == "calls" and e.dst in by_id
+               and by_id[e.dst].kind == "constructor"]
+        assert [(e.line, e.meta["call_construct"]) for e in ran] == [
+            (inst[0].line, "constructor"),
+        ]
 
     def test_overloaded_ctor_resolves_by_arity(self, tmp_path: Path) -> None:
         """WI-mivav: ``new X(...)`` binds to the overloaded constructor whose
@@ -1474,7 +1484,7 @@ public class Factory
 
         inst = [
             e for e in result.edges
-            if e.edge_type == "instantiates"
+            if e.edge_type == "calls"
             and by_id.get(e.dst) is not None
             and by_id[e.dst].name == "Widget.Widget"
         ]
@@ -1514,14 +1524,17 @@ public class Factory
 
         result = analyze_csharp(tmp_path)
         by_id = {s.id: s for s in result.symbols}
-        inst = [
+        ran = [
             e for e in result.edges
-            if e.edge_type == "instantiates"
+            if e.edge_type == "calls"
             and by_id.get(e.dst) is not None
             and by_id[e.dst].name == "Widget.Widget"
         ]
-        assert len(inst) == 1
-        assert by_id[inst[0].dst].kind == "constructor"
+        assert len(ran) == 1
+        assert by_id[ran[0].dst].kind == "constructor"
+        assert [by_id[e.dst].name for e in result.edges if e.edge_type == "instantiates"] == [
+            "Widget",
+        ]
 
     def test_instantiation_without_explicit_ctor_targets_class(
         self, tmp_path: Path
@@ -1872,7 +1885,7 @@ class TestUsingAliasExtraction:
     def test_extracts_aliased_using(self, tmp_path: Path) -> None:
         """Extracts aliased using directives like 'using Svc = MyApp.Services;'."""
         from hypergumbo_lang_mainstream.csharp import (
-            _extract_using_aliases,
+            _csharp_usings,
             is_csharp_tree_sitter_available,
         )
 
@@ -1900,7 +1913,7 @@ public class Program
         source = cs_file.read_bytes()
         tree = parser.parse(source)
 
-        aliases = _extract_using_aliases(tree, source)
+        aliases = _csharp_usings(tree, source).path_hints
 
         # Check regular using extracts last component
         assert "System" in aliases
@@ -1913,7 +1926,7 @@ public class Program
     def test_extracts_simple_namespace_using(self, tmp_path: Path) -> None:
         """Extracts simple using directives as name -> full path."""
         from hypergumbo_lang_mainstream.csharp import (
-            _extract_using_aliases,
+            _csharp_usings,
             is_csharp_tree_sitter_available,
         )
 
@@ -1936,7 +1949,7 @@ public class Test {}
         source = cs_file.read_bytes()
         tree = parser.parse(source)
 
-        aliases = _extract_using_aliases(tree, source)
+        aliases = _csharp_usings(tree, source).path_hints
 
         # Last component of qualified name
         assert "Linq" in aliases
@@ -2630,26 +2643,26 @@ class TestStampShapeIds:
         from types import SimpleNamespace
         from hypergumbo_lang_mainstream.csharp import _stamp_shape_ids
 
-        existing = self._sym("keep", shape_id="hgshapeid4:preexisting")
+        existing = self._sym("keep", shape_id=f"{SHAPE_ID_PREFIX}preexisting")
         analysis = SimpleNamespace(
             node_for_symbol={"keep": object(), "absent": object()},
             symbols=[existing],
         )
         _stamp_shape_ids(object(), analysis)
-        assert existing.shape_id == "hgshapeid4:preexisting"
+        assert existing.shape_id == f"{SHAPE_ID_PREFIX}preexisting"
 
 
 class TestCSharpBareMethodMagnetGate:
     """INV-fahub: a BARE call must not confidently bind to an unrelated
     class's same-named method via a weak short-name suffix match.
 
-    The fallback simple-name resolver path (``resolver.lookup(callee_name)``)
-    is the magnet: many bare call sites can collapse onto one arbitrary
-    ``Owner.method`` def. The gate defers such a cross-class suffix match to
-    the inherited_calls Site-1 walker by emitting an unresolved edge that
-    carries ``meta.enclosing_class`` — while still binding implicit-``this``
-    (same enclosing class, incl. cross-file ``partial`` halves) and non-method
-    targets directly.
+    The simple-name resolver path (``resolver.lookup(callee_name)``) was the
+    magnet: many bare call sites could collapse onto one arbitrary
+    ``Owner.method`` def. Since ADR-0064 there is no such path for a call: a
+    bare call binds only the enclosing type's own method in its file, and
+    every other one is emitted unresolved with ``meta.enclosing_class`` for
+    the inherited_calls Site-1 walker (which also reaches a cross-file
+    ``partial`` half).
     """
 
     def test_bare_cross_class_method_is_withheld_not_bound(
@@ -2723,8 +2736,10 @@ public class Bravo {
         self, tmp_path: Path
     ) -> None:
         """A bare implicit-``this`` call to a same-class method defined in the
-        OTHER half of a ``partial class`` still binds resolved through the
-        resolver path (owner == enclosing_type => defer returns False)."""
+        OTHER half of a ``partial class`` still binds. The analyzer sees only
+        its own file's half and hands the call over with ``enclosing_class``;
+        the shared pass starts at every declaration of the caller's own type
+        (ADR-0064), so the edge is read from the pipeline's map."""
         (tmp_path / "WidgetA.cs").write_text("""
 public partial class Widget {
     public void Run() {
@@ -2738,40 +2753,30 @@ public partial class Widget {
 }
 """)
 
-        result = analyze_csharp(tmp_path)
-
-        run_method = next(
-            (s for s in result.symbols if s.name == "Widget.Run"), None
-        )
-        cfg_method = next(
-            (s for s in result.symbols if s.name == "Widget.ConfigureThing"),
-            None,
-        )
-        assert run_method is not None
-        assert cfg_method is not None
-
+        out = tmp_path / "map.json"  # written after the analysis has read the tree
+        run_behavior_map(repo_root=tmp_path, out_path=out, include_sketch_precomputed=False)
+        data = json.loads(out.read_text())
+        ids = {n["name"]: n["id"] for n in data["nodes"]}
         call_edge = next(
             (
-                e
-                for e in result.edges
-                if e.src == run_method.id
-                and e.dst == cfg_method.id
-                and e.edge_type == "calls"
+                e for e in data["edges"]
+                if e["type"] == "calls" and e["src"] == ids["Widget.Run"]
+                and e["dst"] == ids["Widget.ConfigureThing"]
             ),
             None,
         )
-        assert call_edge is not None, (
-            "Same-class bare call (partial class) must still resolve. "
-            f"Edges from Run: {[e for e in result.edges if e.src == run_method.id]}"
-        )
-        assert call_edge.is_resolved is True
+        assert call_edge is not None, "Same-class bare call (partial class) must still resolve."
+        assert call_edge["is_resolved"] is True
+        assert call_edge["meta"]["resolved_by"] == "own_type"
 
     def test_deferred_bare_call_carries_import_hint_ref(
         self, tmp_path: Path
     ) -> None:
-        """A withheld bare magnet whose short name matches a ``using`` alias
-        carries that alias as the unresolved edge's structured module ref —
-        exercising the ``import_hint`` -> ``ExternalRef`` branch of the gate."""
+        """A withheld bare magnet whose short name matches the last segment
+        of a ``using`` namespace carries NO module ref: ``using
+        Beta.ComputeMagnet;`` brings in a namespace, it does not name the
+        method (the old ``import_hint`` -> ``ExternalRef`` branch read it as
+        if it did, and is gone with the run-wide lookup, ADR-0064)."""
         (tmp_path / "Alpha.cs").write_text("""
 using Beta.ComputeMagnet;
 
@@ -2821,9 +2826,7 @@ public class Bravo {
         assert deferred is not None
         assert deferred.meta is not None
         assert deferred.meta.get("enclosing_class") == "Alpha"
-        # import_hint -> structured ExternalRef with the using-alias path.
-        assert deferred.dst_ref is not None
-        assert deferred.dst_ref.module_path == "Beta.ComputeMagnet"
+        assert deferred.dst_ref is None
 
 
 class TestCSharpInterfaceInheritance:
@@ -2845,7 +2848,8 @@ class TestCSharpInterfaceInheritance:
         assert by_name["IChild"].meta["base_classes"] == ["IBase", "IDisposable"]
         # WI-pivap: plus the namespaces a bare base may come from (global here).
         assert by_name["IChild"].meta["visible_namespaces"] == [""]
-        assert by_name["ILeaf"].meta is None
+        # No bases: none recorded. (Every type symbol says its arity.)
+        assert by_name["ILeaf"].meta == {"type_arity": 0}
 
 
 class TestCSharpRecords:
@@ -2913,7 +2917,10 @@ class TestCSharpRecords:
         assert any(s.name == "Inner.Go" for s in result.symbols if s.kind == "method")
 
     def test_a_type_qualified_call_reaches_that_type(self, tmp_path: Path) -> None:
-        result, names = self._analyze(tmp_path, (
+        """``Other.Helper()`` names its owner: never the record's own
+        ``Helper``. The analyzer hands the owner over as ``qualifier`` and the
+        shared pass binds it (ADR-0064), so the edge is read from the map."""
+        (tmp_path / "A.cs").write_text(
             "public static class Other {\n"
             "    public static int Helper() { return 2; }\n"
             "}\n"
@@ -2921,9 +2928,13 @@ class TestCSharpRecords:
             "    public int M() { return Other.Helper(); }\n"
             "    int Helper() { return 1; }\n"
             "}\n"
-        ))
-        calls = {(names.get(e.src), names.get(e.dst))
-                 for e in result.edges if e.edge_type == "calls"}
+        )
+        out = tmp_path / "map.json"  # written after the analysis has read the tree
+        run_behavior_map(repo_root=tmp_path, out_path=out, include_sketch_precomputed=False)
+        data = json.loads(out.read_text())
+        names = {n["id"]: n["name"] for n in data["nodes"]}
+        calls = {(names.get(e["src"]), names.get(e["dst"])) for e in data["edges"]
+                 if e["type"] == "calls" and e.get("is_resolved")}
         assert ("Point.M", "Other.Helper") in calls
         assert ("Point.M", "Point.Helper") not in calls
 

@@ -1,0 +1,42 @@
+- op: create  # 790a
+  at: '2026-11-19T21:22:49Z'  # 790a
+  by: agent  # 790a
+  actor: jgstern_agent  # 790a
+  clock: 1  # 790a
+  nonce: 790a  # 790a
+  data:  # 790a
+    kind: work_item  # 790a
+    title: "typescript: a callback's scope label is the enclosing callback's body text, so editing the body moves nested ids"  # 790a
+    status: todo_hard  # 790a
+    priority: 2  # 790a
+    parent:  # 790a
+    tags:  # 790a
+    - stable_id  # 790a
+    isbefore: []  # 790a
+    duplicate_of: []  # 790a
+    not_duplicate_of: []  # 790a
+    pr_ref:  # 790a
+    description: "TypeScript: a callback's scope label can be the source text of the enclosing callback's body, so editing that body moves the ids of everything nested in it.\n\nREPRO: analyse koel resources/assets/js/components/ai/AiChatMessage.spec.ts: symbols _cb_anonymous hash qualified_name \"{\\n  const h = createHarness()\\n\\n  it('renders assistant message content', ...\" ; also _cb_useListSelection with a destructuring pattern as its label. A minimal describe('x', () => { it('a', () => {}) }) does NOT reproduce it; not narrowed further. Since PR 3 commit 8996a2812 layout is no longer hashed, but the content is. Fixing it moves ids, so it needs a stable-id bump. Found by PR 3 agent 7: ~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/pr3/agent7/RESULTS.md R3."  # 790a
+    fields: {}  # 790a
+- op: discuss  # 01ef
+  at: '2026-11-19T21:24:42Z'  # 01ef
+  by: agent  # 01ef
+  actor: jgstern_agent  # 01ef
+  clock: 2  # 01ef
+  nonce: 01ef  # 01ef
+  message: "OWNER RULING 2026-11-19 (in session): build in PR 3 (the stable-id v16 bump), one agent before the bump agent."  # 01ef
+- op: update  # 2881
+  at: '2026-11-20T01:49:22Z'  # 2881
+  by: agent  # 2881
+  actor: jgstern_agent  # 2881
+  clock: 3  # 2881
+  nonce: '2881'  # 2881
+  set:  # 2881
+    status: done  # 2881
+- op: discuss  # ffbb
+  at: '2026-11-20T01:49:22Z'  # ffbb
+  by: agent  # ffbb
+  actor: jgstern_agent  # ffbb
+  clock: 4  # ffbb
+  nonce: ffbb  # ffbb
+  message: "Done in PR #2291 (dev 703dce32b; commit ab15327ca: a pattern-bound declarator adds no scope label). Live on dev 703dce32b, the item's own files: hypergumbo survey on copies of koel resources/assets/js/components/ai/AiChatMessage.spec.ts and composables/useListSelection.spec.ts -> rc=0; 54 TS symbols, 0 whose qualified_name holds '{', a newline or '='; the six AiChatMessage.spec.ts it-callbacks have qualified_name '_cb_anonymous' (item: the describe body's source text), useListSelection.spec.ts:129 has '_cb_useListSelection'. Variant b adds one statement ('const extraUnused = 42') to describe's callback body: AiChatMessage.spec.ts stable ids 6 vs 6, moved 0. Evidence: ~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/closure_pr3/fumoh.txt (script ~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/closure_pr3/fumoh_cmp.py)"  # ffbb

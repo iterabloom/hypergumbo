@@ -1,18 +1,18 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Every Groovy parameter and return type reaches the hashed signature.
 
-``_extract_groovy_signature`` used to write a type only when its node kind
-was one of ``type_identifier``, ``primitive_type`` (a kind tree-sitter-groovy
-0.1.2 does not have), ``array_type`` and ``generic_type``. Every other type
-was dropped: a parameter typed by a primitive (``integral_type``,
-``floating_point_type``, ``boolean_type``) or a qualified name
-(``scoped_type_identifier``) was written as its NAME alone, so the name was
-hashed in place of the type; such a return type was dropped; a varargs
-parameter (``spread_parameter``) was dropped whole; and dimensions written
-after a parameter's name (``String a[]``) or after the parameter list
-(``String f()[]``) were lost. ``void f(java.util.List x)`` and
-``void f(java.util.Map x)`` shared one hashed text, ``(x)``; renaming ``x``
-moved the id; ``void f(String... xs)`` hashed as ``void f()``.
+``_extract_groovy_signature`` must write a type of every node kind, not
+only ``type_identifier``, ``array_type`` and ``generic_type``
+(tree-sitter-groovy 0.1.2 has no ``primitive_type``). A renderer that
+writes only those writes a parameter typed by a primitive
+(``integral_type``, ``floating_point_type``, ``boolean_type``) or a
+qualified name (``scoped_type_identifier``) as its NAME alone, so the name
+is hashed in place of the type; it drops such a return type, drops a
+varargs parameter (``spread_parameter``) whole, and loses dimensions
+written after a parameter's name (``String a[]``) or after the parameter
+list (``String f()[]``). Then ``void f(java.util.List x)`` and
+``void f(java.util.Map x)`` share one hashed text, ``(x)``; renaming ``x``
+moves the id; ``void f(String... xs)`` hashes as ``void f()``.
 
 Each pair puts the two declarations in two repositories at the same relative
 path, so the file anchor is equal and only the hashed text can tell them
@@ -28,6 +28,7 @@ from hypergumbo_lang_mainstream.groovy import (
     analyze_groovy,
     normalize_groovy_signature,
 )
+from hypergumbo_core.identity_schemes import STABLE_ID_PREFIX
 
 
 def _symbols(root: Path, body: str, *, top_level: bool = False) -> dict[str, object]:
@@ -46,8 +47,9 @@ def _pair(
     return sa, sb
 
 
-#: One sample per type node kind the renderer did not write before, as
-#: (node kind, a type of that kind, another type of that kind). A literal
+#: One sample per type node kind beyond ``type_identifier``, ``array_type``
+#: and ``generic_type``, as (node kind, a type of that kind, another type of
+#: that kind). A literal
 #: list: a kind dropped from it still has its case in the git history, and
 #: every entry is a distinct parametrized case.
 _FORMERLY_DROPPED_KINDS = [
@@ -96,8 +98,8 @@ def test_a_top_level_function_hashes_every_kind(
 
 
 def test_the_parameter_name_is_not_hashed(tmp_path: Path) -> None:
-    # Before, ``(x)`` was hashed for ``int x``: renaming the parameter moved
-    # the id. Now the type is hashed and the name is dropped.
+    # The type is hashed and the name is dropped: hashing ``(x)`` for
+    # ``int x`` would move the id when the parameter is renamed.
     a, b = _pair(tmp_path, "C.f", "void f(int x) {}", "void f(int y) {}")
     assert a.stable_id == b.stable_id
     a, b = _pair(tmp_path / "q", "C.f", "void f(java.util.List x) {}",
@@ -185,7 +187,7 @@ def test_a_static_method_of_an_enum_and_an_interface_method_are_rendered(
 
 def test_a_receiver_parameter_is_not_written(tmp_path: Path) -> None:
     # ``C this`` only carries annotations; it is not a parameter of the
-    # method's signature (as in Java, JLS 8.4), so it stays out as before.
+    # method's signature (as in Java, JLS 8.4), so it stays out.
     a, b = _pair(tmp_path, "C.f", "void f(C this, int x) {}", "void f(int x) {}")
     assert a.signature == "(int x)"
     assert a.stable_id == b.stable_id
@@ -202,27 +204,79 @@ def test_parameter_annotations_and_final_are_not_written(tmp_path: Path) -> None
     assert a.stable_id == b.stable_id
 
 
-def test_untyped_parameters_the_grammar_cannot_parse_are_left_out(
-    tmp_path: Path,
-) -> None:
-    # tree-sitter-groovy 0.1.2 parses no untyped parameter: ``def f(x)``
-    # leaves an ERROR node, and the ``y`` of ``f(String x, y)`` a parameter
-    # whose type is ``y`` and whose name is missing. Neither is written, as
-    # before the fix.
-    syms = _symbols(tmp_path, "def f(String x, y) {}\n    def g(x) {}")
-    assert syms["C.f"].signature == "(String x): def"
-    assert syms["C.g"].signature == "(): def"
+def test_untyped_parameters_are_read_from_the_list_text(tmp_path: Path) -> None:
+    """tree-sitter-groovy 0.1.2 parses no untyped parameter: ``def g(x)``
+    leaves an ERROR node, ``f(a, b)`` one parameter of type ``a`` named
+    ``b``, the ``y`` of ``f(String x, y)`` a type with a missing name. The
+    list node spans its parentheses, so such a list is read from its text
+    (WI-fanup), an untyped parameter written ``def name``."""
+    syms = _symbols(tmp_path, (
+        "def f(String x, y) {}\n    def g(x) {}\n    def h(a, b, c) {}\n"
+        "    def k(final x, @Ann(v = 1) y = 2, String... rest) {}"
+    ))
+    assert syms["C.f"].signature == "(String x, def y): def"
+    assert syms["C.g"].signature == "(def x): def"
+    assert syms["C.h"].signature == "(def a, def b, def c): def"
+    assert syms["C.k"].signature == "(def x, def y = ..., String... rest): def"
 
 
-def test_a_default_value_is_not_written(tmp_path: Path) -> None:
-    a, b = _pair(tmp_path, "C.f", "void f(int a = 1) {}", "void f(int a) {}")
-    assert a.signature == "(int a)"
-    assert a.stable_id == b.stable_id
+@pytest.mark.parametrize(("a", "b", "same"), [
+    # A renamed untyped parameter moves no id: its name is not hashed.
+    ("def f(a, b) {}", "def f(c, d) {}", True),
+    # ``g(x)`` and ``g(def x)`` are one method.
+    ("def f(x) {}", "def f(def x) {}", True),
+    # The arity tells overloads apart: one untyped parameter does not
+    # hash as ``()``.
+    ("def f(x) {}", "def f(x, y) {}", False),
+    ("def f(x) {}", "def f() {}", False),
+    ("def f(x) {}", "def f(int x) {}", False),
+])
+def test_untyped_parameter_hashing(tmp_path: Path, a: str, b: str, same: bool) -> None:
+    sa, sb = _pair(tmp_path, "C.f", a, b)
+    assert (sa.stable_id == sb.stable_id) is same
 
 
-# Hashed texts and stable ids of declarations whose types all use a node
-# kind the renderer wrote before the fix (type_identifier, generic_type,
-# array_type, void_type, ``def``), taken from the base arm (dev 3da1f85b37).
+def test_a_list_text_that_is_not_parameters_keeps_the_parsed_reading(tmp_path: Path) -> None:
+    """Control: a part of the text that is not one parameter (a literal, a
+    bare ``@``) leaves the list as the grammar parsed it. A dotted
+    annotation, an annotation argument holding a parenthesis in a string,
+    and a trailing comma are read."""
+    syms = _symbols(tmp_path, (
+        "def f(String s, 1) {}\n    def h(@ x) {}\n    def g(@a.b.Ann x, y) {}\n"
+        "    def m(@A(\")\") x, y) {}\n    def k(x,) {}\n    def n(a, int b, 1) {}"
+    ))
+    assert syms["C.f"].signature == "(String s): def"
+    assert syms["C.h"].signature == "(): def"
+    assert syms["C.g"].signature == "(def x, def y): def"
+    assert syms["C.m"].signature == "(def x, def y): def"
+    assert syms["C.k"].signature == "(def x): def"
+    # The parsed reading: ``a`` is a type with a missing name, left out.
+    assert syms["C.n"].signature == "(int b): def"
+
+
+def test_a_default_is_hashed_by_its_presence_not_its_value(tmp_path: Path) -> None:
+    """Groovy compiles one overload per default, so whether a parameter has
+    one is part of the signature (as TypeScript and Python hash it); the
+    value is not (WI-fanup)."""
+    a, b = _pair(tmp_path / "presence", "C.f", "void f(int a = 1) {}", "void f(int a) {}")
+    assert a.signature == "(int a = ...)"
+    assert b.signature == "(int a)"
+    assert a.stable_id != b.stable_id
+    c, d = _pair(tmp_path / "value", "C.f", "void f(int a = 1) {}", "void f(int a = 2) {}")
+    assert c.stable_id == d.stable_id
+
+
+def test_a_default_marker_survives_a_varargs_neighbour() -> None:
+    assert normalize_groovy_signature("(Map<String, Integer> m = ..., String... r)") == (
+        "(Map<String, Integer>=,String[])"
+    )
+    # Control: a varargs parameter alone is still its array type.
+    assert normalize_groovy_signature("(String... r)") == "(String[])"
+
+
+# Hashed texts and stable ids of declarations whose types all use the node
+# kinds type_identifier, generic_type, array_type, void_type and ``def``:
+# pinned, so they must not move.
 _PINNED_SOURCE = """class Pinned {
     String name(String first, List<String> rest) { first }
     Map<String, List<Integer>> table(String[] keys, int[][] grid) { null }
@@ -234,14 +288,14 @@ def script(String a) { a }
 """
 
 _PINNED = {
-    "Pinned.name": ("(String,List<String>)String", "hgstableid15:58141b54f6dc044f"),
+    "Pinned.name": ("(String,List<String>)String", f"{STABLE_ID_PREFIX}58141b54f6dc044f"),
     "Pinned.table": (
-        "(String[],int[][])Map<String, List<Integer>>", "hgstableid15:bba74ff853e0a9ba",
+        "(String[],int[][])Map<String, List<Integer>>", f"{STABLE_ID_PREFIX}bba74ff853e0a9ba",
     ),
-    "Pinned.dyn": ("(def)def", "hgstableid15:23dc82d5787f8d5f"),
-    "Pinned.run": ("(Closure<String>)", "hgstableid15:6b6efff128fde6e1"),
-    "Pinned.split": ("(String)String[]", "hgstableid15:d4329860e58cd08b"),
-    "script": ("(String)", "hgstableid15:8795b3125f7af9c9"),
+    "Pinned.dyn": ("(def)def", f"{STABLE_ID_PREFIX}23dc82d5787f8d5f"),
+    "Pinned.run": ("(Closure<String>)", f"{STABLE_ID_PREFIX}6b6efff128fde6e1"),
+    "Pinned.split": ("(String)String[]", f"{STABLE_ID_PREFIX}d4329860e58cd08b"),
+    "script": ("(String)", f"{STABLE_ID_PREFIX}8795b3125f7af9c9"),
 }
 
 

@@ -38,12 +38,38 @@
 #   ./scripts/smart-test --raw        # Stream full pytest output (no summary)
 #   ./scripts/smart-test --verbose    # Show selection reasoning
 #   ./scripts/smart-test --manifest   # Generate manifest only (no test run)
+#   ./scripts/smart-test --help       # Print this list and exit (-h too); nothing is started
+#   ./scripts/smart-test --pytest-help  # Print pytest's own options and exit
 #   ./scripts/smart-test --no-narrow  # Keep the tests coverage narrowing would drop
+#   ./scripts/smart-test --narrow     # Narrowing is on already; changes nothing (in CI it is off whatever is passed)
+#   ./scripts/smart-test --no-by-statement  # Run every test of the selected files
+#   ./scripts/smart-test --no-prose-rule  # Select a comments-and-docstrings-only file's tests from the import graph
 #   ./scripts/smart-test --no-read-union  # Leave out tests added for reading a changed file by path
 #   ./scripts/smart-test --no-import-union  # Leave out tests added for importing a file whose import-time code changed
+#   ./scripts/smart-test --fresh-graph      # Analyse the repository instead of selecting from a stored graph
 #   ./scripts/smart-test --no-stale-shadow  # Do not also walk an older stored graph for comparison
+#   ./scripts/smart-test --no-select-shadow # Do not log what coverage would have selected
+#   ./scripts/smart-test --no-select-union  # Do not add the tests coverage selects to the local run
 #   ./scripts/smart-test --no-run-record    # Do not append this run to the run records
+#   ./scripts/smart-test --no-pass-cache    # Run every selected test file, also one a recorded run vouches for
 #   ./scripts/smart-test --background # Kick off full suite in background
+#   ./scripts/smart-test <test paths> # Explicit run: just these tests, no selection
+#   ./scripts/smart-test <test paths> --gate-changed  # ...and 100% on the changed source files
+#   Any other -option goes to pytest. After `--`, every argument is a test target.
+#
+# EXPLICIT RUNS AND THE 100% GATE (WI-birog). A self-selected run gates the
+# source files changed since the merge base at 100%, as PR CI does. An
+# explicit run (test files, directories or node ids on the command line) runs
+# only what it was given, so by default it does NOT gate, and says so: after
+# a green run it prints "NOT GATED (explicit run)", names the merge base, and
+# lists each changed source file under packages/*/src with its percent in
+# THIS run and its missing lines, or "not measured in this run". That is a
+# notice and exits 0: a few test files miss lines that other tests cover.
+# --gate-changed makes it a gate: below 100% the run exits 1 and names the
+# files and lines. Give it every test that covers the changed files in one
+# call (the manifest's selection); over a part of them it goes red on lines
+# the rest cover. A red run is its own verdict and gets neither. A
+# self-selected run always gates; --gate-changed changes nothing there.
 #
 # TARGET MODE (WI-damom): SMART_TEST_TARGET_ROOT=<dir> runs THIS script and its
 # helpers against ANOTHER repo laid out like this one (packages/<pkg>/src,
@@ -63,13 +89,33 @@
 #
 # FAILURE-FIRST, AND A RED RUN STOPS EARLY (WI-fipuf). A targeted run hands
 # pytest the likeliest failures first (changed tests, tests that executed a
-# changed block, tests citing a changed file) and stops 15 seconds after its
-# first failure. Nothing is dropped from the run set; a green run is
+# changed block, tests citing a changed file, tests recorded reading a changed
+# file as data; cheapest first, such a file counted as ten times cheaper:
+# SMART_TEST_COST_ORDER=0 keeps them in blocks at the front instead) and stops
+# 15 seconds after its first failure. Nothing is dropped from the run set; a green run is
 # unchanged. SMART_TEST_FAIL_GRACE=<seconds> changes the wait, =0 (or
 # `--fail-grace=0`) runs everything; --full and explicitly named test files
 # always run everything.
 
 set -euo pipefail
+
+# ── A request for help is answered before anything is done ──
+# The argument loop below hands every `-*` it does not name to pytest, so
+# without this a request for help took the lock, stopped a graph rebuild, ran
+# the selection and ended with pytest's usage text in the log. The text is the
+# Usage block of this file's header: one list (a test holds every switch the
+# argument loop names to be in it). After `--` every argument is a test target.
+for asked in "$@"; do
+    case $asked in
+        --) break ;;
+        -h|--help)
+            sed -n '/^# Usage:$/,/^#$/p' "${BASH_SOURCE[0]}" | sed -e '$d' -e 's/^# \{0,1\}//'
+            exit 0
+            ;;
+        # SMART_TEST_ACTIVE: a `pytest` that is the wrapper runs pytest itself.
+        --pytest-help) SMART_TEST_ACTIVE=1 exec pytest --help ;;
+    esac
+done
 
 TOOLS_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 REPO_ROOT="$TOOLS_ROOT"
@@ -124,25 +170,136 @@ fi
 cd "$REPO_ROOT"
 
 # ── Flock guard: prevent concurrent smart-test invocations ──
-# Two parallel pytest -n auto runs consume all CPU cores and may flake xdist.
-# Uses OS-managed file-descriptor lock — auto-released if process crashes.
+# Two parallel pytest -n auto runs consume all CPU cores and may flake xdist,
+# and they would share the run's files (the coverage data, the log, the junit
+# report). The lock is on a file descriptor, so the kernel frees it when the
+# last process holding the descriptor is gone. pytest INHERITS the descriptor
+# on purpose: the lock stands for as long as any process of the run lives. A
+# helper that must outlive the run closes it (`9>&-`).
+#
+# WHO HOLDS IT is read from /proc, not from the pid file: a run that was
+# killed leaves the file behind, naming a process that is gone.
 LOCKFILE=".ci/.smart-test.lock"
 mkdir -p .ci
 exec 9>"$LOCKFILE"
 if ! flock -n 9; then
-    holder=$(cat "$LOCKFILE.pid" 2>/dev/null || echo "unknown")
-    echo "ERROR: Another smart-test is already running (PID $holder)." >&2
+    lock_path="$(pwd -P)/$LOCKFILE"
+    holders=$(find /proc -maxdepth 3 -path '/proc/[0-9]*/fd/*' -lname "$lock_path" 2>/dev/null \
+        | cut -d/ -f3 | grep -vx "$$" | sort -un | tr '\n' ' ' || true)
+    holders="${holders% }"
+    shell=$(head -1 "$LOCKFILE.pid" 2>/dev/null || true)
+    # A run that waits at the test gate says so on the pid file's second line:
+    # it is queued, not stuck, and killing it loses a run that would have run.
+    queued=$(sed -n 's/^waiting //p' "$LOCKFILE.pid" 2>/dev/null || true)
+    if [[ -n "$queued" ]] && [[ "$shell" =~ ^[0-9]+$ ]] && [[ " $holders " == *" $shell "* ]]; then
+        echo "ERROR: a run of this worktree (pid $shell) is queued behind the pre-PR run of $queued;" >&2
+        echo "it starts by itself when that run ends. Wait for its notification; do not kill it." >&2
+        exit 1
+    fi
+    echo "ERROR: Another smart-test is already running: ${holders:-no process found in /proc} hold(s) $LOCKFILE." >&2
     echo "Refusing to start a second instance — two parallel pytest -n auto" >&2
     echo "runs consume all CPU cores and may flake xdist." >&2
     echo "" >&2
     echo "Either:" >&2
     echo "  1. Wait for the notification from the first run, OR" >&2
-    echo "  2. kill $holder to abort it first, then re-run smart-test." >&2
+    if [[ "$shell" =~ ^[0-9]+$ ]] && [[ " $holders " == *" $shell "* ]]; then
+        echo "  2. kill $shell (the run's own shell; its pytest ends with it), then re-run smart-test." >&2
+    elif [[ -n "$holders" ]]; then
+        echo "  2. kill $holders (what a killed run left behind), then re-run smart-test." >&2
+    fi
     exit 1
 fi
 echo $$ > "$LOCKFILE.pid"
-_cleanup_lock() { rm -f "$LOCKFILE.pid"; }
+# ONE EXIT TRAP FOR THE WHOLE SCRIPT. `trap ... EXIT` replaces the trap before
+# it, so a later one of its own would leave the pid file behind. A temporary
+# file to remove at the end is added to EXIT_REMOVES instead.
+# EXPLICIT_RUN_MARK: the explicit path's run-start marker (a temp file).
+EXIT_REMOVES=()
+_cleanup_lock() {
+    rm -f "$LOCKFILE.pid" ${EXPLICIT_RUN_MARK:+"$EXPLICIT_RUN_MARK"} \
+        ${EXIT_REMOVES[@]+"${EXIT_REMOVES[@]}"}
+}
 trap _cleanup_lock EXIT
+
+# ── A run ends with its shell ──
+# pytest is a foreground child, and bash runs no trap while it waits for one.
+# A SIGTERM or SIGKILL to this shell therefore used to leave pytest running to
+# its end, holding the lock. WITH_PARENT starts a command so that the kernel
+# sends it SIGTERM when this shell dies, whatever killed the shell. It is
+# defined in scripts/lib/test-gate.sh, which prepr's steps use too. pytest's
+# workers end by themselves when their master is gone: 5 s later, or up to
+# 15 s where SIGINT is ignored (a run started in the background).
+#
+# THE TEST GATE (scripts/lib/test-gate.sh, scripts/prepr --help): a run of
+# this script waits, after its arguments are read, while a pre-PR run of
+# ANOTHER checkout of the repository is going. A copy of this script without
+# that file beside it (a scratch repository a test made, or a worktree whose
+# scripts predate the gate) neither waits nor starts pytest with WITH_PARENT.
+WITH_PARENT=()
+TEST_GATE_RUNS_FD=""
+if [[ -f "$TOOLS_ROOT/scripts/lib/test-gate.sh" ]]; then
+    source "$TOOLS_ROOT/scripts/lib/test-gate.sh"
+fi
+
+# ── A graph rebuild gives way to a test run ──
+# After a run, smart-test may have started an analysis of the branch's baseline
+# commit in the background (start_graph_rebuild, below): 4 GB and one core for
+# five minutes. A test run that starts stops it. Nothing is lost but the time:
+# this run starts it again when it ends. The pid file can outlive its process
+# and the number be given to another, so the process must BE a graph rebuild.
+GRAPH_REBUILD_DIR="${HG_GRAPH_REBUILD_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/hypergumbo-graph-rebuild}"
+stop_graph_rebuild() {
+    local pid
+    pid=$(cat "$GRAPH_REBUILD_DIR/rebuild.pid" 2>/dev/null || true)
+    [[ "$pid" =~ ^[0-9]+$ ]] || return 0
+    grep -q -a 'graph-rebuild' "/proc/$pid/cmdline" 2>/dev/null || return 0
+    # Its process group: the rebuild leads one, and the analysis is in it.
+    kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
+    echo "[smart-test] stopped a graph rebuild (pid $pid): a test run has the machine" >&2
+}
+stop_graph_rebuild
+
+# The analyzer build of an installed hypergumbo ($1): the name the survey
+# cache files its results under, so the build a stored graph has to be from.
+# Read from the interpreter in the command's first line; prints nothing when
+# that is not a plain interpreter path or the answer is not a build name.
+stable_analyzer_build() {
+    local interpreter
+    interpreter=$(head -1 "$1" 2>/dev/null | sed -n 's/^#!//p')
+    [[ -n "$interpreter" ]] && [[ -x "$interpreter" ]] || return 0
+    # PYTHONPATH= : the installed build's own name (see STABLE_HG's PYTHONPATH note).
+    PYTHONPATH= "$interpreter" -c 'from hypergumbo_core.analyzer_identity import compute_analyzer_identity_hash as f; print(f())' 2>/dev/null | grep -E '^[0-9a-f]{16}$' || true
+}
+
+# === GRAPH REBUILD ===
+# Start, for AFTER this run has ended, an analysis of the branch's baseline
+# commit, so that the next selection finds a graph that answers exactly
+# (coverage-select graph-rebuild says how: a checkout of its own, the
+# installed analyzer, one at a time, and it does nothing when that graph is
+# stored). It waits for this process to be gone and a minute more, and any
+# smart-test that starts meanwhile stops it (stop_graph_rebuild, above), so it
+# never runs beside tests. Everything here is in a background subshell that
+# closes the lock's descriptor: a child holding fd 9 would hold the lock, and
+# the next run would be refused for as long as the analysis took.
+start_graph_rebuild() {
+    [[ "$USE_STORED_GRAPH" == "true" ]] || return 0
+    local hg="${STABLE_HG:-}" parent=$$
+    if [[ -z "$hg" ]] && [[ -x "$HOME/.local/bin/hypergumbo" ]]; then
+        hg="$HOME/.local/bin/hypergumbo"
+    fi
+    [[ -n "$hg" ]] || return 0
+    (
+        # The test gate's runs lock (inherited, it would hold off a pre-PR run
+        # for as long as the analysis took, after this run had ended).
+        [[ -z "${TEST_GATE_RUNS_FD:-}" ]] || exec {TEST_GATE_RUNS_FD}>&-
+        build=$(stable_analyzer_build "$hg")
+        commit=$(git merge-base HEAD "${BASE_BRANCH:-origin/dev}" 2>/dev/null || true)
+        [[ -n "$build" ]] && [[ -n "$commit" ]] || exit 0
+        exec setsid "$TOOLS_ROOT/scripts/coverage-select" --repo-root "$REPO_ROOT" graph-rebuild \
+            --commit "$commit" --hg "$hg" --build "$build" --after-pid "$parent" \
+            --work-dir "$GRAPH_REBUILD_DIR"
+    ) </dev/null >/dev/null 2>&1 9>&- &
+}
 
 # Signal that we're running through smart-test (ADR-0010)
 # This prevents infinite recursion when the pytest wrapper calls smart-test
@@ -163,6 +320,10 @@ VERBOSE=false
 MANIFEST_ONLY=false
 BACKGROUND=false
 RAW_OUTPUT=false
+# --gate-changed (WI-birog): an explicit run enforces 100% on the source files
+# changed since the merge base, as the self-selected run and PR CI do. Off, an
+# explicit run prints what it did not gate (explicit_changed_coverage).
+GATE_CHANGED=false
 PYTEST_ARGS=()
 HAS_EXPLICIT_TESTS=false
 
@@ -185,6 +346,17 @@ SELECT_UNION=true
 # so merge CI runs the narrowed set; the full-suite cron never reads the
 # manifest and is never narrowed. Opt out per run with --no-narrow.
 SELECT_NARROW=true
+
+# THE BY-STATEMENT SELECTOR (WI-pugol), ON BY DEFAULT for a LOCAL targeted run:
+# inside the selected files, a test that ran none of the changed statements,
+# that coverage can speak for and that reads no changed file is deselected
+# (hypergumbo_core.statement_narrow says when it refuses and what it puts
+# back to keep the coverage gate measured). Switched on by the agent at the
+# owner's bar, planted-fault campaign 5 (2026-11-18): 42 runs that failed a
+# test, none failed outside the selection. BELOW THE SEAM: the manifest, and so
+# PR CI, still lists files (WI-kunah); the full-suite cron is never narrowed.
+# Opt out per run with --no-by-statement.
+SELECT_BY_STATEMENT=true
 
 # THE PROSE-ONLY RULE: a changed .py file whose code is unchanged (comments
 # and docstrings only) selects just the tests recorded seeing its text, its
@@ -228,16 +400,62 @@ SELECT_IMPORTERS=true
 # which is nearly all of the time selection takes; walking a graph that is
 # already on disk takes seconds. Whether a graph recorded at an OLDER tree
 # names the same test files is a question only evidence answers, so every time
-# a fresh slice is computed the same walk is also run on the newest older
-# graph and both answers are stored. Opt out with --no-stale-shadow.
+# a fresh slice is computed, what the graphs stored before it would have
+# selected is computed too and both answers are stored. Opt out with
+# --no-stale-shadow.
 STALE_SHADOW=true
+#
+# STORED-GRAPH SELECTION (not a recorder: it decides which tests run). The
+# reverse slice needs a graph of the repository, and analysing it takes five
+# minutes. Every fresh analysis leaves its graph as rows in the selection
+# index, and a stored graph answers for a later tree when every file that
+# differs between the two is seeded (coverage-select graph-select;
+# hypergumbo_core/graph_select.py says what is seeded and why). So the slice
+# runs only when no stored graph may answer: none is stored for the installed
+# analyzer build, the newest is more than 93 commits old, a file added since
+# is mentioned by no other changed file, or the graph's age would add more
+# than 150 test files that are not this change's. The manifest header names
+# the graph and its age. Opt out per run with --fresh-graph.
+#
+# So that a graph exists which answers EXACTLY, each run starts, for after it
+# has ended, a background analysis of the branch's baseline commit (its
+# merge-base with dev) unless that graph is stored: a branch differs from its
+# baseline by its own change and nothing else. See start_graph_rebuild.
+USE_STORED_GRAPH=true
 #
 # RUN RECORDS. Every run that reaches pytest stores which commit and change it
 # ran against, which test files ran and which tests did not pass, so that a
 # selector written later can be replayed against failures that really
 # happened. Explicit-path runs are recorded too: they are most of the runs made
 # while a change is being written. Opt out with --no-run-record.
+# A row also holds what the BY-STATEMENT selector would have selected for the
+# change (hypergumbo_core/statement_select.py), read from the index as it stood
+# before this run was folded into it, and which of the run's failed tests it
+# would have left out. Nothing acts on that selector; these rows are what it
+# will be judged on.
+# A row also says what the junit report cannot (run_pytest gathers both): the
+# tree the run STARTED on, by content, with the environment (coverage-select
+# run-begin), and whether the run went to its end, with the test files that
+# had a test deselected or never reported (pytest_plugins/pytest_run_outcome.py).
+# And where the failures came: each failing file's place in the order pytest
+# was handed, the rule that put it there, and its seconds into the session.
 RUN_RECORDS=true
+#
+# THE PASS CACHE (hypergumbo_core/pass_cache.py holds every rule). A second run
+# on one branch selects the whole branch change again, however little moved
+# since the first. A selected test file does not run again when the newest
+# record of a self-selected run in this checkout shows it passed whole, and
+# the tree since differs only in MODIFIED test files that do not reach it (and
+# in the manifest and tracker data). Any other difference uses no record. The
+# coverage gate is then given the lines the record kept for the skipped files
+# (their tests' lines, what importing the modules they ran runs now, and the
+# shared fixtures and cached functions only they used), so it cannot pass on a
+# skip; it can fail on a line the record could not vouch for, and says so. LOCAL RUNS ONLY, below the seam: the manifest, and so
+# CI, runs every selected file. Off with --no-pass-cache or
+# SMART_TEST_PASS_CACHE=0, and for a run given pytest arguments of its own:
+# what they change about a run is not in its record.
+SELECT_PASS_CACHE=true
+[[ "${SMART_TEST_PASS_CACHE:-1}" == "0" ]] && SELECT_PASS_CACHE=false
 
 # LOCAL ONLY — NEVER IN CI. Three independent reasons, any one sufficient:
 #
@@ -275,30 +493,115 @@ SMART_TEST_MODE="full"
 TARGETED_TEST_COUNT=0
 TARGETED_SOURCE_COUNT=0
 
+# WHICH ARGUMENTS ARE TEST TARGETS (WI-birog). pytest reads every argument
+# that is neither an option nor an option's value as a path to collect, so
+# any such argument makes this an EXPLICIT run: a file, a directory, a
+# `path::node`, or a path that does not exist (pytest then says "not found"
+# at once). It used to be explicit only when an argument matched `*.py*` or
+# `*tests/*`, so `smart-test tests` or `smart-test packages/x/tests` (no
+# trailing slash) selected for itself -- a whole-repository slice when no
+# stored graph answered, and a rewrite of the committed manifest -- and then
+# ran the selection AND the directory, since the argument still went to
+# pytest. The same test read option values as targets: `--deselect
+# tests/x.py::t` alone was an explicit run.
+#
+# AN OPTION'S VALUE IS NOT A TARGET, even when it names an existing directory
+# (`-k tests`, `--basetemp DIR`, `--rootdir DIR`). pytest_option_takes_value
+# says which options take a value as the NEXT argument; `--opt=value` and an
+# attached short value (`-ktests`, `-n2`) are one argument and need nothing.
+# The list is the value-taking options of pytest 9.0.3 with the plugins this
+# repository installs (cov, xdist, asyncio, anyio, hypothesis, syrupy), read
+# from pytest's own parser, plus --fail-grace from scripts/pytest_plugins.
+# Three of them take an OPTIONAL value (--cov, --debug, --cache-show): argparse
+# then takes the next argument as the value unless it starts with "-", and so
+# does this. Not covered: an option of a plugin not listed here, and
+# abbreviated long options (pytest refuses them).
+pytest_option_takes_value() {
+    local arg="$1" rest ch i
+    case "$arg" in
+        --*=*) return 1 ;;
+        --anyio-mode|--assert|--asyncio-mode|--basetemp|--cache-show|--capture|\
+        --code-highlight|--color|--confcutdir|--config-file|--cov|--cov-config|\
+        --cov-context|--cov-fail-under|--cov-precision|--cov-report|--debug|\
+        --deselect|--dist|--doctest-glob|--doctest-report|--durations|\
+        --durations-min|--fail-grace|--hypothesis-profile|--hypothesis-seed|\
+        --hypothesis-verbosity|--ignore|--ignore-glob|--import-mode|\
+        --junit-prefix|--junit-xml|--junitprefix|--junitxml|\
+        --last-failed-no-failures|--lfnf|--log-auto-indent|--log-cli-date-format|\
+        --log-cli-format|--log-cli-level|--log-date-format|--log-disable|\
+        --log-file|--log-file-date-format|--log-file-format|--log-file-level|\
+        --log-file-mode|--log-format|--log-level|--max-worker-restart|--maxfail|\
+        --maxprocesses|--maxschedchunk|--numprocesses|--override-ini|--pastebin|\
+        --pdbcls|--px|--pythonwarnings|--rootdir|--rsyncdir|--rsyncignore|\
+        --show-capture|--snapshot-default-extension|--snapshot-diff-mode|\
+        --snapshot-report|--tb|--testrunuid|--tx|--verbosity)
+            return 0 ;;
+        --*) return 1 ;;
+    esac
+    # A short-option cluster (`-k`, `-xk`, `-xkfoo`): the first value-taking
+    # letter takes the rest of the cluster as its value, or the next argument
+    # when it is the last letter.
+    rest="${arg#-}"
+    for (( i = 0; i < ${#rest}; i++ )); do
+        ch="${rest:i:1}"
+        case "$ch" in
+            W|c|k|m|n|o|p|r) [[ $i -eq $(( ${#rest} - 1 )) ]]; return ;;
+        esac
+    done
+    return 1
+}
+
+# The value an option takes is next; after `--`, every argument is a target.
+EXPECT_OPTION_VALUE=false
+AFTER_DOUBLE_DASH=false
 for arg in "$@"; do
+    if [[ "$EXPECT_OPTION_VALUE" == "true" ]]; then
+        EXPECT_OPTION_VALUE=false
+        # An optional value is not taken when the next argument is an option.
+        if [[ "$arg" != -* ]]; then
+            PYTEST_ARGS+=("$arg")
+            continue
+        fi
+    fi
+    if [[ "$AFTER_DOUBLE_DASH" == "true" ]]; then
+        PYTEST_ARGS+=("$arg")
+        HAS_EXPLICIT_TESTS=true
+        continue
+    fi
     case $arg in
         --full) FULL_RUN=true ;;
         --no-select-shadow) SELECT_SHADOW=false ;;
         --no-select-union) SELECT_UNION=false ;;
         --narrow) SELECT_NARROW=true ;;
         --no-narrow) SELECT_NARROW=false ;;
+        --no-by-statement) SELECT_BY_STATEMENT=false ;;
         --no-prose-rule) SELECT_PROSE=false ;;
         --no-read-union) SELECT_READERS=false ;;
         --no-import-union) SELECT_IMPORTERS=false ;;
         --no-stale-shadow) STALE_SHADOW=false ;;
+        --fresh-graph) USE_STORED_GRAPH=false ;;
         --no-run-record) RUN_RECORDS=false ;;
+        --no-pass-cache) SELECT_PASS_CACHE=false ;;
         --verbose) VERBOSE=true ;;
         --manifest) MANIFEST_ONLY=true ;;
         --background) BACKGROUND=true ;;
         --raw) RAW_OUTPUT=true ;;
+        --gate-changed) GATE_CHANGED=true ;;
 
-        -*) PYTEST_ARGS+=("$arg") ;;
-        *)
+        --)
             PYTEST_ARGS+=("$arg")
-            # Detect explicit test targets (paths containing .py or tests/)
-            if [[ "$arg" == *.py* ]] || [[ "$arg" == *tests/* ]]; then
-                HAS_EXPLICIT_TESTS=true
+            AFTER_DOUBLE_DASH=true
+            ;;
+        -*)
+            PYTEST_ARGS+=("$arg")
+            if pytest_option_takes_value "$arg"; then
+                EXPECT_OPTION_VALUE=true
             fi
+            ;;
+        *)
+            # A test target: pytest collects it (see above).
+            PYTEST_ARGS+=("$arg")
+            HAS_EXPLICIT_TESTS=true
             ;;
     esac
 done
@@ -315,7 +618,38 @@ if [[ -n "${CI:-}" ]] || [[ -n "$STARTED_UNDER_SMART_TEST" ]] || [[ "$TARGET_MOD
     # another repository (target mode) is not about this one.
     STALE_SHADOW=false
     RUN_RECORDS=false
+    # The stored graphs are this developer's, of this repository. CI reads the
+    # committed manifest and never slices; a smart-test started by a test, or
+    # pointed at another repository, must not select from them.
+    USE_STORED_GRAPH=false
+    # The index is this developer's; a test's or another repository's run
+    # runs every test of its files.
+    SELECT_BY_STATEMENT=false
+    # The records are this developer's too.
+    SELECT_PASS_CACHE=false
 fi
+# ── The test gate: wait while a pre-PR run of another checkout is going ──
+# (scripts/lib/test-gate.sh, which names the three cases that pass without
+# waiting; scripts/prepr --help, WHAT WAITS). After the arguments are read and
+# before the mypy ratchet, which is a minute of one core. Case 1 is decided
+# here, from what this run will do: `--manifest` with no test files and no
+# --background writes the manifest and exits before any pytest (auto-pr's
+# run); with either it reaches pytest and waits like any run. Cases 2 and 3
+# are read from the kernel by test_gate_pass. No variable opens it: in CI no
+# pre-PR run holds the gate and passing costs one lock; a run a test started
+# passes only when a run above it holds `runs`; in target mode the gate is
+# that of REPO_ROOT's repository.
+if [[ "$MANIFEST_ONLY" == "true" ]] && [[ "$HAS_EXPLICIT_TESTS" != "true" ]] \
+        && [[ "$BACKGROUND" != "true" ]]; then
+    :  # case 1: no pytest
+elif declare -F test_gate_pass >/dev/null; then
+    test_gate_pass smart-test "$REPO_ROOT" "$REPO_ROOT/$LOCKFILE.pid" || exit $?
+fi
+
+# Pytest arguments the caller gave (a filter, a plugin switch, an option of a
+# test's own): the run they make is not the run a record describes, so such a
+# run neither leans on a record nor leaves one to lean on.
+USER_PYTEST_ARGS=${#PYTEST_ARGS[@]}
 if [[ -n "${CI:-}" ]]; then
     SELECT_NARROW=false
     # The prose-only rule's evidence is recorded on a developer's machine;
@@ -424,8 +758,10 @@ elif [[ "${HG_SKIP_MYPY_GATE:-}" != "1" ]]; then
     MYPY_GATE_LOG="$REPO_ROOT/.ci/mypy-gate.log"
     mkdir -p "$REPO_ROOT/.ci" 2>/dev/null || true
     set +e
+    MYPY_GATE_START_S=$SECONDS
     "$TOOLS_ROOT/scripts/check-mypy-ratchet" --mode=strict > "$MYPY_GATE_LOG" 2>&1
     MYPY_GATE_RC=$?
+    MYPY_GATE_SECONDS=$((SECONDS - MYPY_GATE_START_S))
     set -e
     if [[ $MYPY_GATE_RC -eq 1 ]]; then
         cat "$MYPY_GATE_LOG" >&2
@@ -471,7 +807,11 @@ PYTEST_LOG="$REPO_ROOT/.ci/pytest-output.log"
 
 # Coverage paths for the modular package structure.
 #
-# COV_SCOPE_COMPLETE says whether COV_PATHS names EVERY package. The selection
+# COV_SCOPE_COMPLETE says whether COV_PATHS names every package IT EVER NAMES
+# (the six below). The tracker package was never in the list and is not: its
+# source is never measured here (CI's full suite measures it), and that is
+# safe because a change to a source file no run measured refuses narrowing
+# (selection_index.droppable_test_files). The selection
 # index is told (fold_selection_index): only a run that measured every package
 # lets a test be narrowed away later, because a test's having no coverage row
 # on a file means "did not run it" only when the file was measured, and a new
@@ -485,6 +825,8 @@ COV_PATHS=(
     "--cov=packages/hypergumbo-lang-extended1/src"
     "--cov=packages/hypergumbo-lang-rust-analyzer/src"
     "--cov=packages/hypergumbo-lang-scip-python/src"
+    "--cov=packages/hypergumbo-lang-scip-typescript/src"
+    "--cov=packages/hypergumbo-lang-scip-java/src"
 )
 # Target mode measures the TARGET's packages. The list above is this repo's,
 # and naming paths the target lacks would measure nothing and say nothing.
@@ -657,6 +999,12 @@ get_baseline() {
     echo "$merge_base"
 }
 
+# THE SOURCE FILES among the paths in $1 (one per line): Python files under a
+# package's src/, the set the 100% gates (here and in PR CI) answer for.
+source_files_of() {
+    echo "$1" | grep -E '^packages/.*/src/.*\.py$' || true
+}
+
 # Which packages hold a changed source file. Prints FULL when no source file
 # changed, else one --cov argument per such package. Only the FULL answer is
 # acted on now: the targeted run measures every package (see "THE GATE IS
@@ -666,7 +1014,7 @@ build_affected_cov_paths() {
 
     # Filter to source files only (not tests, not configs)
     local source_files
-    source_files=$(echo "$changed_files" | grep -E '^packages/.*/src/.*\.py$' || echo "")
+    source_files=$(source_files_of "$changed_files")
 
     if [[ -z "$source_files" ]]; then
         log "No source files in changes, using full coverage"
@@ -692,6 +1040,278 @@ build_affected_cov_paths() {
 
     log "$file_count changed source file(s) in $pkg_count package(s); every package is measured, the 100% gate reads the changed files"
     echo "${cov_paths[*]}"
+}
+
+# THE FILES A CHANGE TOUCHES, since $1 (a baseline commit), one per line,
+# sorted and unique. ONE definition for the two paths that need it: the
+# self-selected run selects from it, and an explicit run reports (or, with
+# --gate-changed, gates) the source files in it (WI-birog).
+# 1. Committed: changes between the baseline and HEAD
+# 2. Staged: changes in the index (git add'd but not committed)
+# 3. Unstaged: modified files in working directory (not yet git add'd)
+# 4. Untracked, below.
+# This ensures we detect changes regardless of when pytest runs in the workflow
+changed_files_since() {
+    local baseline="$1"
+    local COMMITTED_CHANGES STAGED_CHANGES UNSTAGED_CHANGES UNTRACKED_CHANGES
+    COMMITTED_CHANGES=$(git diff --name-only "$baseline"..HEAD 2>/dev/null || echo "")
+    STAGED_CHANGES=$(git diff --name-only --cached 2>/dev/null || echo "")
+    UNSTAGED_CHANGES=$(git diff --name-only 2>/dev/null || echo "")
+    # INV-kinin: the three git-diff calls above cannot see UNTRACKED files, so a
+    # brand-new test file was invisible to selection until committed — the sole
+    # coverer of a new branch could be dropped while its siblings ran, and the
+    # gate reported the changed source green with the missing lines being
+    # exactly what that file covers. Scoped to the test/source surfaces:
+    # pending tracker .ops files are untracked by design almost continuously
+    # and must not leak in (they would fire the top-level fallback every run).
+    UNTRACKED_CHANGES=$(git ls-files --others --exclude-standard 2>/dev/null | grep -E '^(packages/|tests/|scripts/|\.githooks/|\.agent/hooks/)' || echo "")
+    printf "%s\n%s\n%s\n%s" "$COMMITTED_CHANGES" "$STAGED_CHANGES" "$UNSTAGED_CHANGES" "$UNTRACKED_CHANGES" | sort -u | grep -v '^$' || true
+}
+
+# THE SCOPED 100% GATE over the source files in $1 (one per line), as PR CI
+# applies it to the files changed against the merge base. ONE definition for
+# the self-selected run (always) and an explicit run given --gate-changed
+# (WI-birog). $2 is an extra `coverage report` argument or "" (the explicit
+# path passes the --rcfile its run measured with; the self-selected path
+# passes "", the configuration it has always read). Any further arguments are
+# lines printed under a failure. Returns 0 on a pass or on no data, 1 below
+# 100%; prints its verdict and appends it to $PYTEST_LOG.
+scoped_coverage_gate() {
+    local files="$1" report_arg="$2"
+    shift 2
+    local report_args=()
+    [[ -n "$report_arg" ]] && report_args=("$report_arg")
+    echo ""
+    echo "Checking 100% coverage for changed source files..."
+
+    # Skip auto-generated files (e.g. scripts/build-scip-proto output under
+    # */scip/_generated/). --include bypasses coverage omit lists, so we
+    # have to filter here too.
+    local coverable _cov_verdict _cov_out
+    coverable=$(echo "$files" | grep -v '/_generated/' || echo "")
+    if [[ -z "$coverable" ]]; then
+        _cov_verdict="✅ No coverable changed source files (all are auto-generated)"
+        echo "$_cov_verdict"; echo "$_cov_verdict" >> "$PYTEST_LOG"
+        return 0
+    fi
+
+    # Build --include pattern for changed files
+    local include_pattern
+    include_pattern=$(echo "$coverable" | tr '\n' ',' | sed 's/,$//')
+
+    # Run the scoped coverage report and DISTINGUISH three outcomes (WI-kalub
+    # Step 1c) instead of collapsing them all into a false-red:
+    #   rc 0                       -> every included changed file at 100%   (PASS)
+    #   "No data to report" (rc 1) -> the affected-test slice did not exercise
+    #       these files (e.g. subprocess-only coverage). With the branch-own
+    #       baseline (Step 1a/1d) the changed files are normally exercised, but a
+    #       subprocess-only file legitimately has no data. This is NOT a coverage
+    #       regression — do not false-red; whole-codebase 100% is enforced by the
+    #       full-suite teeth + nightly.                                     (WARN)
+    #   real <100% (rc 2)          -> a changed file is genuinely under-covered (FAIL)
+    # The `if coverage …; then … elif … else` form keeps this `set -e`-safe (the
+    # condition consumes coverage's non-zero exit). Verdicts are also appended to
+    # $PYTEST_LOG (Step 1e) so the captured .ci/pytest-output.log carries the
+    # scoped signal, not just smart-test's stdout. --show-missing: the failure
+    # names the lines whichever configuration is read.
+    _cov_out=$(mktemp)
+    if coverage report ${report_args[@]+"${report_args[@]}"} --show-missing --include="$include_pattern" --fail-under=100 > "$_cov_out" 2>&1; then
+        _cov_verdict="✅ All changed source files are at 100% coverage"
+        echo "$_cov_verdict"; echo "$_cov_verdict" >> "$PYTEST_LOG"
+    elif grep -q "No data to report" "$_cov_out"; then
+        _cov_verdict="⚠️  No coverage data for changed source files under the affected-test slice (not exercised, e.g. subprocess-only) — not gating; full-suite + nightly enforce whole-codebase 100%."
+        echo "$_cov_verdict"; echo "$_cov_verdict" >> "$PYTEST_LOG"
+    else
+        {
+            echo ""
+            echo "❌ Changed source files are not at 100% coverage:"
+            cat "$_cov_out"
+            local hint
+            for hint in "$@"; do
+                echo "$hint"
+            done
+        } | tee -a "$PYTEST_LOG"
+        rm -f "$_cov_out"
+        return 1
+    fi
+    rm -f "$_cov_out"
+    return 0
+}
+
+# THE PER-FILE COVERAGE OF THIS RUN for the files in $1 (one per line), read
+# from coverage data file $3 with extra `coverage json` argument $2 (or "").
+# Prints one line per file: "<path><TAB><percent><TAB><missing lines>", or
+# "<path><TAB>-" for a file the data does not hold (the run did not measure
+# it: no test imported it and its package was not under --cov, or coverage
+# was off). `coverage json`, not the text table: the columns of the table
+# depend on the configuration, and this answer must not (see the COVERAGE
+# block in summarize_pytest_output for what parsing columns cost).
+per_file_coverage() {
+    local files="$1" report_arg="$2" data_file="$3"
+    local include_pattern json_out
+    include_pattern=$(echo "$files" | tr '\n' ',' | sed 's/,$//')
+    json_out=$(mktemp)
+    local report_args=()
+    [[ -n "$report_arg" ]] && report_args=("$report_arg")
+    # Exit 1 with "No data to report" when the data holds none of the files:
+    # every one is then unmeasured, which the Python below says.
+    COVERAGE_FILE="$data_file" coverage json -q ${report_args[@]+"${report_args[@]}"} \
+        --include="$include_pattern" -o "$json_out" >/dev/null 2>&1 || : > "$json_out"
+    local py='
+import json, sys
+files = [f for f in sys.argv[2].splitlines() if f]
+try:
+    data = json.load(open(sys.argv[1])).get("files", {})
+except ValueError:
+    data = {}
+
+def ranges(lines):
+    out, start, prev = [], None, None
+    for n in sorted(lines):
+        if start is None:
+            start = prev = n
+        elif n == prev + 1:
+            prev = n
+        else:
+            out.append(str(start) if start == prev else f"{start}-{prev}")
+            start = prev = n
+    if start is not None:
+        out.append(str(start) if start == prev else f"{start}-{prev}")
+    return ", ".join(out)
+
+for f in files:
+    rec = data.get(f)
+    if rec is None:
+        print(f + "\t-")
+        continue
+    s = rec.get("summary", {})
+    pct = s.get("percent_covered_display") or str(int(s.get("percent_covered", 0)))
+    missing = ranges(rec.get("missing_lines", []))
+    branches = rec.get("missing_branches") or []
+    if branches:
+        arcs = ", ".join(f"{a}->{b}" for a, b in branches)
+        missing = f"{missing}; branches {arcs}" if missing else f"branches {arcs}"
+    print(f"{f}\t{pct}%\t{missing}")
+'
+    python3 -c "$py" "$json_out" "$files"
+    rm -f "$json_out"
+}
+
+# AN EXPLICIT RUN SAYS WHAT IT DID NOT GATE, AND CAN GATE (WI-birog).
+# `smart-test <test files>` used to run pytest and exit: it never asked which
+# source files the branch changed, so it never applied the 100% gate that the
+# self-selected run and PR CI apply to them (CI: `coverage report
+# --include=<changed source files> --fail-under=100`). The pre-PR recipe's
+# explicit runs returned 0 with a changed file at 95% or 98%, committed or
+# not, and the coverage line above them read as a verdict.
+#
+# Called after a GREEN explicit run (a red one has already exited: its
+# failure is the verdict, and no coverage claim is made over it). It lists
+# each changed source file under packages/*/src since the merge base, with
+# its percent IN THIS RUN, or says it was not measured. It costs a merge-base,
+# four git listings and one `coverage json --include` over this run's data:
+# no analysis of the repository.
+#
+# WITHOUT --gate-changed it is a NOTICE, not a failure, and is worded as one:
+# an explicit run usually runs a few test files, and a line that another test
+# covers reads as missing in it. WITH --gate-changed it enforces 100% on those
+# files (scoped_coverage_gate, as the self-selected run does) and exits
+# non-zero below it -- meaningful only when the run holds every test that
+# covers the changed files (the manifest's selection in ONE call); run over a
+# part of them, it goes red on lines the other tests cover. That is why it is
+# opt-in. $1: a file created just before pytest started; coverage data older
+# than it is a previous run's and is not read.
+explicit_changed_coverage() {
+    local run_mark="$1"
+    local base_branch="${BASE_BRANCH:-origin/dev}"
+    local baseline base_desc changed src coverable generated
+    baseline=$(get_baseline "$base_branch")
+    if [[ "$baseline" == "HEAD~1" ]]; then
+        base_desc="HEAD~1 (no merge-base of HEAD and $base_branch)"
+    else
+        base_desc="merge-base $(git rev-parse --short "$baseline" 2>/dev/null || echo "$baseline") of HEAD and $base_branch"
+    fi
+    changed=$(changed_files_since "$baseline")
+    # A deleted file has nothing to measure; PR CI gates the files that exist.
+    src=$(source_files_of "$changed" | paths_on_disk)
+    generated=$(echo "$src" | grep '/_generated/' || true)
+    coverable=$(echo "$src" | grep -v '/_generated/' | grep . || true)
+
+    local head="NOT GATED (explicit run)"
+    [[ "$GATE_CHANGED" == "true" ]] && head="GATED (--gate-changed)"
+    if [[ -z "$coverable" ]]; then
+        {
+            echo ""
+            echo "$head: no source file under packages/*/src changed since $base_desc -- nothing to gate."
+            if [[ -n "$generated" ]]; then
+                echo "  auto-generated, never gated: $(echo "$generated" | tr '\n' ' ')"
+            fi
+        } | tee -a "$PYTEST_LOG"
+        return 0
+    fi
+
+    # This run's data and the configuration it was measured with.
+    local data_file="${COVERAGE_FILE:-.coverage}" report_arg="" arg
+    for arg in ${COV_PATHS[@]+"${COV_PATHS[@]}"}; do
+        [[ "$arg" == --cov-config=* ]] && report_arg="--rcfile=${arg#--cov-config=}"
+    done
+    local measured=false
+    if [[ -f "$data_file" ]] && [[ "$data_file" -nt "$run_mark" ]]; then
+        measured=true
+    fi
+
+    local listing="" unmeasured=""
+    if [[ "$measured" == "true" ]]; then
+        listing=$(per_file_coverage "$coverable" "$report_arg" "$data_file")
+        unmeasured=$(echo "$listing" | awk -F'\t' '$2 == "-" { print $1 }')
+    else
+        unmeasured="$coverable"
+    fi
+
+    if [[ "$GATE_CHANGED" == "true" ]]; then
+        if [[ "$measured" != "true" ]]; then
+            {
+                echo ""
+                echo "❌ $head: this run wrote no coverage data (coverage off, e.g. --no-cov?), so the source files changed since $base_desc cannot be gated:"
+                echo "$coverable" | sed 's/^/    /'
+            } | tee -a "$PYTEST_LOG"
+            return 1
+        fi
+        {
+            echo ""
+            echo "$head: 100% on the source files changed since $base_desc"
+            if [[ -n "$unmeasured" ]]; then
+                echo "  not measured in this run, so not gated here:"
+                echo "$unmeasured" | sed 's/^/    /'
+            fi
+        } | tee -a "$PYTEST_LOG"
+        scoped_coverage_gate "$coverable" "$report_arg" \
+            "An explicit run counts only the lines ITS tests ran: a line that a test outside this run covers reads as missing. Gate over every test that covers these files in one call (the manifest's selection), or run the self-selected smart-test."
+        return $?
+    fi
+
+    {
+        echo ""
+        echo "$head: PR CI requires 100% on the source files changed since $base_desc; this run did not check it."
+        echo "  Their coverage in THIS run (only the lines this run's tests ran count):"
+        local path pct missing
+        if [[ "$measured" == "true" ]]; then
+            while IFS=$'\t' read -r path pct missing; do
+                [[ -n "$path" ]] || continue
+                if [[ "$pct" == "-" ]]; then
+                    printf '    %s  not measured in this run\n' "$path"
+                elif [[ -n "$missing" ]]; then
+                    printf '    %s  %s  missing: %s\n' "$path" "$pct" "$missing"
+                else
+                    printf '    %s  %s\n' "$path" "$pct"
+                fi
+            done <<< "$listing"
+        else
+            echo "$coverable" | sed 's/$/  not measured in this run (it wrote no coverage data)/; s/^/    /'
+        fi
+        echo "  smart-test --gate-changed enforces 100% on them; pass it with every test that covers them."
+    } | tee -a "$PYTEST_LOG"
+    return 0
 }
 
 # INV-tazur: HOW MANY TESTS ACTUALLY EXECUTED. pytest's exit code alone cannot
@@ -806,17 +1426,31 @@ summarize_pytest_output() {
         return 0
     fi
 
-    # Show coverage gaps (files with missing lines)
+    # Show coverage gaps (files below 100%).
+    #
+    # WI-birog: THIS LINE MAY ONLY SPEAK ABOUT A REPORT IT READ. It used to
+    # match a gap row only when the row had a Missing column after the
+    # percent, and printed "(all files at 100%)" whenever nothing matched. Two
+    # shapes matched nothing and were called 100%: a report under
+    # .coveragerc.no-embeddings (no show_missing, so `member_names.py 40 1 98%`
+    # ends at the percent), and a run with no per-file report at all (the
+    # self-selected path passes --cov-report=, and --no-cov prints none).
+    # Now: a coverage row is `packages/<file>.py` followed by two or four
+    # counts and a percent (statements and misses; branch columns add two),
+    # and it is a gap when its percent is below 100 -- whatever the columns,
+    # and whether the miss is a line or a branch. coverage never prints 100%
+    # for a file with anything missing. No header row, no report: said so.
     echo ""
     echo "COVERAGE:"
-    # Match lines like: packages/.../file.py    191      1    99%   78
-    # Where there's a non-zero miss count (column 2 after filename)
-    local coverage_gaps
-    coverage_gaps=$(grep -E "^packages/.*\s+[0-9]+\s+[1-9][0-9]*\s+[0-9]+%\s+[0-9]" "$logfile" || true)
+    local coverage_rows coverage_gaps
+    coverage_rows=$(grep -E '^packages/[^ ]+\.py +[0-9]+ +[0-9]+( +[0-9]+ +[0-9]+)? +[0-9]+(\.[0-9]+)?%( |$)' "$logfile" || true)
+    coverage_gaps=$(echo "$coverage_rows" | grep -vE ' 100(\.0+)?%( |$)' | grep . || true)
     if [[ -n "$coverage_gaps" ]]; then
         echo "$coverage_gaps"
-    else
+    elif grep -qE '^Name +Stmts +Miss' "$logfile"; then
         echo "  (all files at 100%)"
+    else
+        echo "  (no per-file coverage report in this run: no claim about any file's coverage is made here)"
     fi
 
     # Show TOTAL line
@@ -854,6 +1488,27 @@ JUNIT_XML="$MANIFEST_DIR/pytest-results.xml"
 # $1 == "full" marks complete coverage scope. That flag is load-bearing, not
 # cosmetic: "ran and produced nothing" is only a meaningful claim when coverage
 # was watching everything, and the targeted path scopes --cov to changed files.
+# THE COVERAGE GATE AFTER A SKIP (the pass cache). The gate reads the lines
+# this run's tests executed; the skipped files' lines are not among them.
+# pass-merge writes a COPY of the run's data with the lines the record kept
+# for those files, and the gate reads the copy. The run's own .coverage stays
+# as measured: that is what the selection index is told, and a kept line is
+# not this run's evidence. $1: the plan; $2: the run's coverage data ("" when
+# no test ran); $3: the gated files; the rest: hint lines for a red verdict.
+pass_cache_gate() {
+    local plan="$1" run_data="$2" files="$3"
+    shift 3
+    local merged="$REPO_ROOT/.ci/pass-cache.coverage"
+    if ! "$TOOLS_ROOT/scripts/coverage-select" --repo-root "$REPO_ROOT" pass-merge \
+            ${run_data:+--coverage-db "$run_data"} --plan "$plan" --out "$merged"; then
+        echo "❌ The pass cache could not merge the skipped files' coverage (--no-pass-cache runs every file)" \
+            | tee -a "$PYTEST_LOG"
+        return 1
+    fi
+    COVERAGE_FILE="$merged" scoped_coverage_gate "$files" "" "$@" \
+        "The pass cache skipped test files and lent the gate the lines their recorded run kept. A line run under no test that importing a module no skipped file ran does not run, or inside a shared fixture or a cached function that a file running now also used, is not among them and reads as missing here: --no-pass-cache gives the whole run's verdict"
+}
+
 fold_selection_index() {
     [[ "$SELECT_SHADOW" == "true" ]] || return 0
     [[ -f "$REPO_ROOT/.coverage" ]] || return 0
@@ -986,12 +1641,42 @@ run_pytest() {
         plugin_path="$plugin_dir${PYTHONPATH:+:$PYTHONPATH}"
         # compute_pass_version reads a pass module's source and returns only
         # its hash; see the plugin's docstring for why that is not a read.
+        # _hash_package_py_files does the same for every file of an analyzer
+        # package (the analyzer identity, a cache key): recorded, it made
+        # each of about 1,000 tests a reader of 414 source files.
         extra_args=("-p" "pytest_source_reads" "--source-reads-dir=$reads_dir"
                     "--source-reads-hash-only=hypergumbo_core.ir:compute_pass_version"
+                    "--source-reads-hash-only=hypergumbo_core.analyzer_identity:_hash_package_py_files"
                     "${extra_args[@]}")
     fi
 
     mkdir -p "$MANIFEST_DIR"
+
+    # WHAT THE RUN STARTS ON, AND HOW IT ENDS (the run record's other half).
+    # run-begin reads the tree by content and the environment NOW: read after
+    # the tests, the tree holds the manifest this run rewrites and anything
+    # edited meanwhile. The pytest_run_outcome plugin writes what the junit
+    # report cannot say: what was to run, what was deselected, whether the
+    # run was stopped early or lost a worker. Both files are removed first, so
+    # a file left by an earlier run never answers for this one. A --raw run
+    # leaves no record, so it gathers neither.
+    local run_begin="" run_outcome=""
+    if [[ "${RUN_RECORDS:-false}" == "true" ]] && [[ "${RAW_OUTPUT:-false}" != "true" ]]; then
+        run_begin="${REPO_ROOT:-$PWD}/.ci/run-begin.json"
+        rm -f "${REPO_ROOT:-$PWD}/.ci/run-outcome.json"
+        # The pass cache's plan read the tree a moment ago, for this run: the
+        # plan and the record must be of ONE reading (PASS_CACHE_BEGUN).
+        if [[ "${PASS_CACHE_BEGUN:-}" != "$run_begin" ]] || [[ ! -f "$run_begin" ]]; then
+            rm -f "$run_begin"
+            "${TOOLS_ROOT:-${REPO_ROOT:-$PWD}}/scripts/coverage-select" \
+                --repo-root "${REPO_ROOT:-$PWD}" run-begin --out "$run_begin" \
+                --base-branch "${BASE_BRANCH:-origin/dev}" || true
+        fi
+        if [[ -f "$plugin_dir/pytest_run_outcome.py" ]]; then
+            run_outcome="${REPO_ROOT:-$PWD}/.ci/run-outcome.json"
+            extra_args=("-p" "pytest_run_outcome" "--run-outcome=$run_outcome" "${extra_args[@]}")
+        fi
+    fi
 
     # Pin rootdir so --cov-context node ids are ALWAYS repo-relative.
     # pytest derives node ids from rootdir, and rootdir depends on the args:
@@ -1058,7 +1743,9 @@ run_pytest() {
         # INV-tazur: the junit report is how the verdict below counts what ran,
         # so the previous run's report must not survive to answer for this one.
         rm -f "$JUNIT_XML"
-        env -u FORCE_COLOR -u COLORTERM PYTHONPATH="$plugin_path" ${omp_cap:+OMP_NUM_THREADS=$omp_cap} pytest $test_targets "${COV_PATHS[@]}" --junit-xml="$JUNIT_XML" "${extra_args[@]}" > "$PYTEST_LOG" 2>&1 || exit_code=$?
+        # WITH_PARENT (below): pytest is sent SIGTERM when this shell dies.
+        local pytest_start_s=$SECONDS
+        ${WITH_PARENT[@]+"${WITH_PARENT[@]}"} env -u FORCE_COLOR -u COLORTERM PYTHONPATH="$plugin_path" ${omp_cap:+OMP_NUM_THREADS=$omp_cap} pytest $test_targets "${COV_PATHS[@]}" --junit-xml="$JUNIT_XML" "${extra_args[@]}" > "$PYTEST_LOG" 2>&1 || exit_code=$?
         # Corrective re-derivation: these may only ESCALATE to failure, never
         # de-escalate to success. An affirmative-green clause (`N passed` && !
         # `N failed` -> 0) used to live here; it was a no-op while exit_code
@@ -1108,10 +1795,68 @@ run_pytest() {
             elif [[ -n "${FULL_SUITE_PYTEST_TARGETS:-}" ]] && [[ "$test_targets" == "$FULL_SUITE_PYTEST_TARGETS" ]]; then
                 run_kind="full"
             fi
+            # THE ORDER the targets were handed to pytest in, and which rule put
+            # a file ahead. One target a line; tr, not word splitting, which
+            # would also expand a node id's brackets as a pattern.
+            # NOT FOR A FULL RUN: its targets are two directories, and "2
+            # targets, no failure placed" would read as an ordered run. The
+            # front is a SELECTED run's alone: a full run that follows a
+            # selection in one call still sees its RUN_ORDER_FRONT.
+            # NEVER FAILS THE RUN: files that cannot be written mean a record
+            # without an order.
+            local run_order="${REPO_ROOT:-$PWD}/.ci/run-order.txt"
+            local run_order_front="${REPO_ROOT:-$PWD}/.ci/run-order-front.txt"
+            local order_front="" order_args=()
+            [[ "$run_kind" == "selected" ]] && order_front="${RUN_ORDER_FRONT:-}"
+            if [[ "$run_kind" != "full" ]] && {
+                    mkdir -p "${REPO_ROOT:-$PWD}/.ci" \
+                    && echo "$test_targets" | tr ' ' '\n' > "$run_order" \
+                    && printf '%s\n' "$order_front" > "$run_order_front"
+                } 2>/dev/null; then
+                order_args=(--order "$run_order" --order-front "$run_order_front")
+            fi
             "${TOOLS_ROOT:-${REPO_ROOT:-$PWD}}/scripts/coverage-select" \
                 --repo-root "${REPO_ROOT:-$PWD}" --junit "$JUNIT_XML" run-record \
                 --kind "$run_kind" --exit "$exit_code" \
-                --base-branch "${BASE_BRANCH:-origin/dev}" || true
+                --base-branch "${BASE_BRANCH:-origin/dev}" \
+                --wall-s "$SECONDS" --tests-s "$((SECONDS - ${pytest_start_s:-SECONDS}))" \
+                ${order_args[@]+"${order_args[@]}"} \
+                ${run_begin:+--begun "$run_begin"} ${run_outcome:+--outcome "$run_outcome"} \
+                ${PASS_CACHE_GATED:+--keep-coverage "${REPO_ROOT:-$PWD}/.coverage" --gated "$PASS_CACHE_GATED"} \
+                ${PASS_CACHE_GATED:+--source-reads "${REPO_ROOT:-$PWD}/.ci/source-reads"} \
+                ${PASS_CACHE_PLAN:+--plan "$PASS_CACHE_PLAN"} || true
+            # THE CYCLE LOG (hypergumbo_core/cycle_log.py) picks up this run, any
+            # PR merged since the last run and new transcript mentions. In the
+            # BACKGROUND, detached: no run waits on it and no wall time
+            # includes it (a first scan of the archived transcripts takes
+            # minutes). Its own lock serialises two of them. Never fails the run.
+            # 9>&- closes the smart-test lock (fd 9, the flock guard) in the
+            # collector: inherited, it would hold the lock after this run ended
+            # and refuse every smart-test until the collector finished. The
+            # test gate's runs lock is closed for the same reason.
+            local cycle_log="${TOOLS_ROOT:-${REPO_ROOT:-$PWD}}/scripts/cycle-log"
+            if [[ -x "$cycle_log" ]]; then
+                ( [[ -z "${TEST_GATE_RUNS_FD:-}" ]] || exec {TEST_GATE_RUNS_FD}>&-
+                  "$cycle_log" --repo-root "${REPO_ROOT:-$PWD}" collect --quiet \
+                    </dev/null >/dev/null 2>&1 9>&- & )
+            fi
+        fi
+
+        # THE WALL-TIME LINE (hypergumbo_core/wall_time.py): this run against
+        # the 60 s local target, with what the script timed around its own
+        # steps. Reported, never a gate. Here because every run that reaches
+        # pytest passes this point; the coverage gate and the fold come after
+        # it and are not in the number, which the line says. Not in CI, where
+        # nobody waits on a local run. ${…:-} because tests drive this
+        # function alone.
+        if [[ -z "${CI:-}" ]] && [[ "${SMART_TEST_WALL_REPORT:-true}" == "true" ]]; then
+            local selection_name="the analysis"
+            [[ -n "${GRAPH_LINE:-}" ]] && selection_name="the stored graph"
+            "${TOOLS_ROOT:-${REPO_ROOT:-$PWD}}/scripts/coverage-select" \
+                --repo-root "${REPO_ROOT:-$PWD}" --junit "$JUNIT_XML" wall-report \
+                --total "$SECONDS" --gate "${MYPY_GATE_SECONDS:-0}" \
+                --selection "${SLICE_DURATION_S:-0}" --selection-name "$selection_name" \
+                --tests "$((SECONDS - pytest_start_s))" || true
         fi
 
         # A RED RUN STILL LEAVES ITS READ RECORD. The caller folds the
@@ -1223,7 +1968,7 @@ run_full_suite() {
     # Extract source files from changed files (if provided)
     local source_files=""
     if [[ -n "$changed_files" ]]; then
-        source_files=$(echo "$changed_files" | grep -E '^packages/.*/src/.*\.py$' || echo "")
+        source_files=$(source_files_of "$changed_files")
     fi
 
     # Write manifest indicating full suite (with section markers for CI compatibility)
@@ -1313,8 +2058,15 @@ if [[ "$HAS_EXPLICIT_TESTS" == "true" ]]; then
     fi
 
     # Run pytest with the caller's args (test paths are already in PYTEST_ARGS)
+    # Coverage data older than this marker is a previous run's (WI-birog).
+    EXPLICIT_RUN_MARK=$(mktemp)
+    # A red run exits at run_pytest (set -e): the failure is the verdict, and
+    # no coverage claim is made. --raw replaces this shell with pytest.
+    start_graph_rebuild
     run_pytest "" "${PYTEST_ARGS[@]}"
-    exit $?
+    # A green one says what it did not gate, or gates (--gate-changed).
+    explicit_changed_coverage "$EXPLICIT_RUN_MARK" || exit 1
+    exit 0
 fi
 
 # Check for stable hypergumbo installation
@@ -1334,32 +2086,26 @@ if [[ -z "$STABLE_HG" ]]; then
     run_full_suite "no stable hypergumbo found (install with: pipx install hypergumbo)"
 fi
 
+# STABLE_HG RUNS WITHOUT PYTHONPATH (each call below is prefixed PYTHONPATH= ).
+# A run in a git worktree pins PYTHONPATH to the worktree's own packages/*/src,
+# so that its tests import its code. The installed hypergumbo inherits the
+# variable and then imports that code too: the "stable" slice is made by the
+# version under test, which is what the note above forbids, and under an
+# analyzer build name of its own, so no stored graph ever matches and every
+# worktree run analyses the repository. Measured 2026-11-17: for one commit the
+# installed build's graph and the tree build's graph name the same test files
+# for 2,618 seed sets. To slice with a tree's own code on purpose, point
+# STABLE_HG's HOME at a wrapper that sets PYTHONPATH itself.
 log "Using stable hypergumbo: $STABLE_HG"
+start_graph_rebuild
 
 # Get baseline commit (last-green-sha or merge-base fallback)
 BASE_BRANCH="${BASE_BRANCH:-origin/dev}"
 BASELINE=$(get_baseline "$BASE_BRANCH")
 
-# Get changes from all sources:
-# 1. Committed: changes between BASELINE and HEAD
-# 2. Staged: changes in the index (git add'd but not committed)
-# 3. Unstaged: modified files in working directory (not yet git add'd)
-# This ensures we detect changes regardless of when pytest runs in the workflow
-COMMITTED_CHANGES=$(git diff --name-only "$BASELINE"..HEAD 2>/dev/null || echo "")
-STAGED_CHANGES=$(git diff --name-only --cached 2>/dev/null || echo "")
-UNSTAGED_CHANGES=$(git diff --name-only 2>/dev/null || echo "")
-
-# INV-kinin: the three git-diff calls above cannot see UNTRACKED files, so a
-# brand-new test file was invisible to selection until committed — the sole
-# coverer of a new branch could be dropped while its siblings ran, and the
-# gate reported the changed source green with the missing lines being
-# exactly what that file covers. Scoped to the test/source surfaces:
-# pending tracker .ops files are untracked by design almost continuously
-# and must not leak in (they would fire the top-level fallback every run).
-UNTRACKED_CHANGES=$(git ls-files --others --exclude-standard 2>/dev/null | grep -E '^(packages/|tests/|scripts/|\.githooks/|\.agent/hooks/)' || echo "")
-
-# Combine and deduplicate
-CHANGED_FILES=$(printf "%s\n%s\n%s\n%s" "$COMMITTED_CHANGES" "$STAGED_CHANGES" "$UNSTAGED_CHANGES" "$UNTRACKED_CHANGES" | sort -u | grep -v '^$' || echo "")
+# Committed, staged, unstaged and untracked changes since BASELINE
+# (changed_files_since says which and why).
+CHANGED_FILES=$(changed_files_since "$BASELINE")
 
 # If no changes detected, run full suite
 # (This also writes a full-suite manifest, which CI will reject - that's intentional
@@ -1381,46 +2127,38 @@ fi
 # seam reads them -- and the main flow calls it exactly once, right after its
 # closing brace.
 # === STALE-GRAPH SHADOW ===
-# Runs the walk the fresh slice just made on the newest OLDER graph, and stores
-# both answers (see STALE_SHADOW above). It reports and acts on nothing, and it
-# must never fail the run it rides on: every step degrades to a stored reason.
+# After a FRESH slice: stores what the fresh walk named beside what the graphs
+# stored before it would have selected for the same tree (coverage-select
+# stale-record makes that selection itself, as graph-select would), and keeps
+# the fresh graph. It reports and acts on nothing, and it must never fail the
+# run it rides on: every step degrades to a stored reason.
 #
 # The fresh graph is found as the one survey.json written under the cache since
 # $STALE_MARK was created. None means the slice answered from a cached survey
 # (the tree did not change since an earlier run); more than one means another
 # analysis finished meanwhile and the two cannot be told apart. Either way no
-# comparison is made, and the row says which.
+# comparison is made and no graph is kept, and the row says which.
+#
+# Keeping the fresh graph: stale-record stores the survey's nodes and edges as
+# rows in the selection index (hypergumbo_core/graph_rows.py). The survey is
+# some 330 MB in a cache that evicts it within hours; the rows are about 5 MB
+# and are what the stored-graph selection below walks.
 stale_graph_shadow() {
     local helper="$TOOLS_ROOT/scripts/coverage-select"
     local cache_base="${XDG_CACHE_HOME:-$HOME/.cache}/hypergumbo"
-    local written count fresh_survey="" older="" why="" stale_out stale_seconds=""
+    local written count fresh_survey="" why=""
     written=$(find "$cache_base" -mindepth 5 -maxdepth 5 -name survey.json -newer "$STALE_MARK" 2>/dev/null || true)
     count=$(printf '%s\n' "$written" | sed '/^$/d' | wc -l | tr -d ' ')
-    stale_out=$(mktemp)
     if [[ "$count" -ne 1 ]]; then
         why="the fresh slice left $count new surveys in the cache; exactly 1 identifies its graph (0: it answered from a cached survey)"
     else
         fresh_survey="$written"
-        older=$("$helper" --repo-root "$REPO_ROOT" stale-pick --fresh-survey "$fresh_survey" 2>/dev/null || true)
-        if [[ -z "$older" ]]; then
-            why="no older graph from this analyzer build is registered and still on disk"
-        else
-            local stale_start=$SECONDS
-            if $STABLE_HG slice --files "$CHANGED_FILE_LIST" --input "$older" --output "$stale_out" 2>/dev/null; then
-                stale_seconds=$((SECONDS - stale_start))
-            else
-                why="the slice on the older graph failed"
-                older=""
-            fi
-        fi
     fi
     "$helper" --repo-root "$REPO_ROOT" stale-record \
         --changed-files <(echo "$CHANGED_FILES") --fresh-out "$SLICE_OUTPUT" \
         --fresh-seconds "$SLICE_DURATION_S" \
         ${fresh_survey:+--fresh-survey "$fresh_survey"} \
-        ${older:+--older-survey "$older" --stale-out "$stale_out" --stale-seconds "$stale_seconds"} \
         ${why:+--why "$why"} || true
-    rm -f "$stale_out"
 }
 
 select_static() {
@@ -1436,14 +2174,14 @@ select_static() {
 # so nothing is lost. The unfiltered $CHANGED_FILES stays authoritative for the
 # CHANGED_SOURCE_FILES / manifest bookkeeping below.
 CHANGED_FILE_LIST=$(mktemp)
+EXIT_REMOVES+=("$CHANGED_FILE_LIST")
 echo "$CHANGED_FILES" | grep -E '^packages/.*/src/.*\.py$' > "$CHANGED_FILE_LIST" || true
-trap "rm -f $CHANGED_FILE_LIST" EXIT
 
 # Use hypergumbo slice --files to find dependent files
 log "Running reverse slice to find affected files..."
 SLICE_OUTPUT=$(mktemp)
 SLICE_STDERR=$(mktemp)
-trap "rm -f $CHANGED_FILE_LIST $SLICE_OUTPUT $SLICE_STDERR" EXIT
+EXIT_REMOVES+=("$SLICE_OUTPUT" "$SLICE_STDERR")
 
 # === SLICE_MINIMAL ===
 # WI-bikod: ask the slice to skip the side outputs we never read (budget-tier
@@ -1460,7 +2198,7 @@ trap "rm -f $CHANGED_FILE_LIST $SLICE_OUTPUT $SLICE_STDERR" EXIT
 # removing a silent-degradation mode. Empty-array expansion is written
 # `${a[@]+"${a[@]}"}` because `set -u` is on.
 SLICE_MINIMAL=()
-if $STABLE_HG slice --help 2>/dev/null | grep -q -- '--minimal'; then
+if PYTHONPATH= $STABLE_HG slice --help 2>/dev/null | grep -q -- '--minimal'; then
     SLICE_MINIMAL=(--minimal)
 fi
 
@@ -1470,6 +2208,31 @@ fi
 SLICE_CMD="$STABLE_HG slice --files $CHANGED_FILE_LIST ${SLICE_MINIMAL[@]+${SLICE_MINIMAL[@]}} --output $SLICE_OUTPUT"
 STALE_MARK=$(mktemp)
 SLICE_START_S=$SECONDS
+
+# === STORED-GRAPH SELECTION ===
+# (USE_STORED_GRAPH above says what this is.) Asked under the same condition
+# as the slice, a changed package source file, and seeded with EVERY changed
+# file. graph-select exits 0 only with $SLICE_OUTPUT written; any other exit
+# is a reason to analyse, printed, and the slice below runs as before.
+GRAPH_ANSWERED=false
+GRAPH_LINE=""
+if [[ "$USE_STORED_GRAPH" == "true" ]] && [[ -s "$CHANGED_FILE_LIST" ]]; then
+    GRAPH_BUILD=$(stable_analyzer_build "$STABLE_HG")
+    if [[ -z "$GRAPH_BUILD" ]]; then
+        echo "[smart-test] stored graph not used: the installed hypergumbo's analyzer build could not be read; analysing the repository" >&2
+    else
+        GRAPH_EXIT=0
+        GRAPH_LINE=$("$TOOLS_ROOT/scripts/coverage-select" --repo-root "$REPO_ROOT" graph-select --changed-files <(echo "$CHANGED_FILES") --output "$SLICE_OUTPUT" --build "$GRAPH_BUILD" 2>"$SLICE_STDERR") || GRAPH_EXIT=$?
+        if [[ $GRAPH_EXIT -eq 0 ]] && [[ -n "$GRAPH_LINE" ]]; then
+            GRAPH_ANSWERED=true
+            echo "[smart-test] selecting from $GRAPH_LINE (--fresh-graph analyses the repository instead)" >&2
+        else
+            echo "[smart-test] stored graph not used (graph-select exit $GRAPH_EXIT): $(tail -1 "$SLICE_STDERR" 2>/dev/null); analysing the repository" >&2
+            GRAPH_LINE=""
+            : > "$SLICE_OUTPUT"
+        fi
+    fi
+fi
 # WI-tolil: `set -euo pipefail` would abort the WHOLE script HERE on a non-zero
 # slice exit — before SLICE_EXIT is captured and before the slice-failure
 # fallback below (run_full_suite) can run — swallowing the failure silently
@@ -1477,11 +2240,13 @@ SLICE_START_S=$SECONDS
 # believes tests passed). Capture the real exit via `||` so the fallback is
 # reachable. The `|| SLICE_EXIT=$?` idiom is not subject to `set -e`.
 SLICE_EXIT=0
-if [[ -s "$CHANGED_FILE_LIST" ]]; then
+if [[ "$GRAPH_ANSWERED" == "true" ]]; then
+    : # The stored graph answered: $SLICE_OUTPUT holds the files it named.
+elif [[ -s "$CHANGED_FILE_LIST" ]]; then
     # ONE line on purpose, and within 4 lines of the `-s` check above: the
     # WI-tolil / WI-zufij guards scan smart-test line-by-line and by proximity.
     # Keep the line intact and this comment short rather than loosening them.
-    $STABLE_HG slice --files "$CHANGED_FILE_LIST" ${SLICE_MINIMAL[@]+"${SLICE_MINIMAL[@]}"} --output "$SLICE_OUTPUT" 2>"$SLICE_STDERR" || SLICE_EXIT=$?
+    PYTHONPATH= $STABLE_HG slice --files "$CHANGED_FILE_LIST" ${SLICE_MINIMAL[@]+"${SLICE_MINIMAL[@]}"} --output "$SLICE_OUTPUT" 2>"$SLICE_STDERR" || SLICE_EXIT=$?
 else
     # WI-zufij: no sliceable source file changed (a test-only / docs-only PR, or
     # one whose only changes are non-source paths the filter above dropped).
@@ -1502,7 +2267,9 @@ if [[ $SLICE_EXIT -ne 0 ]]; then
     run_full_suite "slice command failed" "$CHANGED_FILES"
 fi
 
-if [[ "$STALE_SHADOW" == "true" ]] && [[ -s "$CHANGED_FILE_LIST" ]]; then
+# Only after a FRESH slice: with the stored graph's answer there is no fresh
+# one to compare it with, and no new graph to keep.
+if [[ "$STALE_SHADOW" == "true" ]] && [[ "$GRAPH_ANSWERED" != "true" ]] && [[ -s "$CHANGED_FILE_LIST" ]]; then
     stale_graph_shadow || true
 fi
 rm -f "$STALE_MARK"
@@ -1512,6 +2279,9 @@ rm -f "$STALE_MARK"
 # Matches test_*.py and BRANCHES_test_*.py (for branch coverage tests)
 AFFECTED_TESTS=$(grep -E 'packages/.*/tests/(test_|BRANCHES_test_).*\.py$' "$SLICE_OUTPUT" 2>/dev/null | \
     sed "s|^$REPO_ROOT/||" | sort -u || echo "")
+# What the code reached, before any rule below adds a file for another reason:
+# only these files may lose tests to the by-statement selector.
+SLICE_TESTS="$AFFECTED_TESTS"
 
 # WI-jozan: fold top-level source → top-level test matches into AFFECTED_TESTS.
 # hypergumbo slice --files only reaches packages/*/src/** — it does not know
@@ -1606,8 +2376,10 @@ if [[ -n "$CHANGED_CONFTEST_FILES" ]]; then
                 CONFTEST_TESTS+="$(cd "$REPO_ROOT" && ls "$pkg_tests"/test_*.py "$pkg_tests"/BRANCHES_test_*.py 2>/dev/null || true)"$'\n'
                 ;;
             *)
-                CONFTEST_TESTS+="$(cd "$REPO_ROOT" && ls tests/test_*.py 2>/dev/null || true)"$'\n'
-                CONFTEST_TESTS+="$(cd "$REPO_ROOT" && ls packages/*/tests/test_*.py 2>/dev/null || true)"$'\n'
+                # Both names pytest collects (pyproject.toml python_files), as the
+                # package arm lists them: the root conftest governs them all.
+                CONFTEST_TESTS+="$(cd "$REPO_ROOT" && ls tests/test_*.py tests/BRANCHES_test_*.py 2>/dev/null || true)"$'\n'
+                CONFTEST_TESTS+="$(cd "$REPO_ROOT" && ls packages/*/tests/test_*.py packages/*/tests/BRANCHES_test_*.py 2>/dev/null || true)"$'\n'
                 ;;
         esac
     done <<< "$CHANGED_CONFTEST_FILES"
@@ -1619,7 +2391,7 @@ fi
 
 # Check if any Python source files changed (drives the version-only and
 # no-affected-tests branches below).
-CHANGED_SOURCE_FILES=$(echo "$CHANGED_FILES" | grep -E '^packages/.*/src/.*\.py$' || echo "")
+CHANGED_SOURCE_FILES=$(source_files_of "$CHANGED_FILES")
 
 # INV-lizor: the top-level executable surface — scripts/ at any depth,
 # .githooks/, .agent/hooks/ — is exactly where the per-PR gate was
@@ -2253,6 +3025,55 @@ MANIFEST_TEST_COUNT=$(echo "$MANIFEST_TESTS" | wc -l)
 # less careful consumer, empties) the merge gate. Refuse before it is written.
 require_selection_on_disk "the manifest (.ci/affected-tests.txt)" "$MANIFEST_TESTS"
 
+# ── THE BY-STATEMENT SELECTOR (WI-pugol, WI-kunah; SELECT_BY_STATEMENT above) ─
+# Deselects, inside a run set's files, the tests the change does not need
+# (hypergumbo_core.statement_narrow: when it refuses, and which tests it puts
+# back so the changed files stay covered). Only files the code reached may
+# lose tests: the graph's answer and the coverage union. A file any other rule
+# added runs every test, because that rule saw something statements do not (a
+# changed test, fixture, conftest, document a gate reads, a script's own
+# suite). Sets STATEMENT_LINE and writes the ids to $3; the helper writes $3
+# empty first and exits 0 whatever happens, so a failure deselects nothing.
+#   $1 the changed files  $2 the run set (test files)  $3 the output file
+by_statement_left_out() {
+    STATEMENT_LINE=""
+    : > "$3"
+    [[ -f "$TOOLS_ROOT/scripts/pytest_plugins/pytest_statement_deselect.py" ]] || return 0
+    local changed run whole
+    changed=$(mktemp); run=$(mktemp); whole=$(mktemp)
+    echo "$1" | sed '/^$/d' > "$changed"
+    echo "$2" | sed '/^$/d' > "$run"
+    {
+        comm -23 <(echo "$2" | sed '/^$/d' | sort -u) \
+            <(printf '%s\n%s\n' "${SLICE_TESTS:-}" "${COVERAGE_UNION_NEW:-}" | sed '/^$/d' | sort -u)
+        printf '%s\n' "${CHANGED_TEST_FILES:-}" "${TOP_LEVEL_TESTS:-}" "${FIXTURE_TESTS:-}" \
+            "${CONFTEST_TESTS:-}" "${ROOT_SUITE:-}" "${PLAYBOOK_GATE_TESTS:-}" \
+            "${CATALOGUE_GATE_TESTS:-}" "${CATALOGUE_ROOT_SUITE:-}" "${DOC_GATE_TESTS:-}" \
+            "${CITATION_GATE_TESTS:-}" "${CONFIDENCE_GATE_TEST:-}" "${PROSE_TESTS:-}" \
+            "${IMPORT_NEW:-}" "${PER_PKG_FALLBACKS:-}" "${COV_DEPS_ADDS:-}"
+    } | sed '/^$/d' | sort -u > "$whole"
+    STATEMENT_LINE=$("$TOOLS_ROOT/scripts/coverage-select" --repo-root "$REPO_ROOT" \
+        statement-narrow --changed-files "$changed" --run-set "$run" \
+        --whole "$whole" --base "${BASELINE:-HEAD}" --out "$3" || echo "")
+    rm -f "$changed" "$run" "$whole"
+}
+
+# THE MANIFEST'S OWN LIST (WI-kunah): ABOVE THE SEAM, over the manifest's files
+# alone, because PR CI runs those and nothing else, and the tests put back to
+# cover the changed files must be among them. Written into the manifest as
+# "#- <id>" lines: a comment to every reader that predates it, which then runs
+# the whole files as before. The Woodpecker pytest step hands them to the
+# deselect plugin.
+MANIFEST_LEFT_OUT=""
+MANIFEST_STATEMENT_LINE=""
+if [[ "$SELECT_BY_STATEMENT" == "true" ]] && [[ -n "$CHANGED_FILES" ]]; then
+    _manifest_left_out=$(mktemp)
+    by_statement_left_out "$CHANGED_FILES" "$MANIFEST_TESTS" "$_manifest_left_out"
+    MANIFEST_STATEMENT_LINE="$STATEMENT_LINE"
+    MANIFEST_LEFT_OUT=$(sed '/^$/d' "$_manifest_left_out")
+    rm -f "$_manifest_left_out"
+fi
+
 # The prose-only files are already out of $CHANGED_FILES, so the local coverage
 # gate and the coverage union below do not see them.
 LOCAL_CHANGED_FILES="$CHANGED_FILES"
@@ -2313,7 +3134,18 @@ require_selection_on_disk "the local run set" "$AFFECTED_TESTS"
 #
 # First the tests most likely to fail on this change: the changed test files,
 # then the tests the coverage index saw executing a changed block, then the
-# tests that cite a changed file by path. Then everything else, as before.
+# tests that cite a changed file by path, then the tests recorded READING a
+# changed file as data (the read-record union's answer: the repository-wide
+# checks, which import nothing they check and so sat at the end of the
+# alphabet. Replayed over the red self-selected runs on record, fronting them
+# moved the median first failure from four fifths of the way through the file
+# list to one fifth, with a group that is a fiftieth of the files). Then
+# everything else, as before.
+#
+# RUN_ORDER_FRONT keeps which rule names each file (group<TAB>file, the
+# first rule that names a file wins): for the cost order below, and for the
+# run record, where an order is judged on where the failures really stood
+# (selection_log.order_facts).
 # pytest collects its arguments in the order given, and xdist's `load` mode
 # hands tests out from the front, so the order survives -n (measured on 41
 # files, 4 workers: a failing file listed first ended the run in 3.7s with
@@ -2322,12 +3154,42 @@ require_selection_on_disk "the local run set" "$AFFECTED_TESTS"
 # The point is --fail-grace below: a red run stops soon after its first
 # failure, so the sooner the likely failure runs, the less of a red run is
 # waited for. A green run takes as long as it did.
+RUN_ORDER_FRONT=$( {
+    printf '%s\n' "${CHANGED_TEST_FILES:-}" | sed '/^$/d; s/^/changed_test\t/'
+    printf '%s\n' "${COVERAGE_UNION_ADDS:-}" | sed '/^$/d; s/^/ran_changed_block\t/'
+    printf '%s\n' "${CITATION_GATE_TESTS:-}" | sed '/^$/d; s/^/cites_changed\t/'
+    printf '%s\n' "${READ_TESTS:-}" | sed '/^$/d; s/^/reads_changed\t/'
+} | awk -F'\t' 'NR==FNR { run[$0]; next } ($2 in run) && !seen[$2]++' \
+        <(echo "$AFFECTED_TESTS") -)
 RUN_ORDER=$( {
-    printf '%s\n' "${CHANGED_TEST_FILES:-}" "${COVERAGE_UNION_ADDS:-}" "${CITATION_GATE_TESTS:-}" \
-        | awk 'NR==FNR { run[$0]; next } ($0 in run) && !seen[$0]++' \
-              <(echo "$AFFECTED_TESTS") -
+    echo "$RUN_ORDER_FRONT" | cut -f2
     echo "$AFFECTED_TESTS"
 } | awk 'NF && !seen[$0]++')
+
+# ── THE CHEAPEST FIRST (hypergumbo_core/run_order.py holds the rule) ────────
+# The order above puts the files a rule names in blocks at the front. A block
+# can be half the run and hold the slowest tests of the suite, and a gate that
+# takes fifteen seconds then waits behind tests of two minutes each. So the
+# run is sorted by cost instead: each file's recent seconds (the test-timing
+# store), divided by ten for a file a rule names, which brings a red run's
+# first failure far sooner than the blocks do (run_order.py says why).
+#
+# ORDERS, NEVER REMOVES, like the blocks: the helper's answer is taken only
+# when it is the very same files. With no timing store (CI, a fresh machine),
+# a dead helper, or SMART_TEST_COST_ORDER=0, the blocks stand. Not in target
+# mode: the timings are this repository's.
+if [[ "${SMART_TEST_COST_ORDER:-1}" != "0" ]] && [[ "${TARGET_MODE:-false}" != "true" ]] \
+        && [[ -n "$RUN_ORDER" ]]; then
+    _ord_set=$(mktemp); _ord_front=$(mktemp)
+    echo "$RUN_ORDER" > "$_ord_set"
+    echo "$RUN_ORDER_FRONT" > "$_ord_front"
+    COST_ORDER=$("$TOOLS_ROOT/scripts/coverage-select" --repo-root "$REPO_ROOT" run-order \
+        --run-set "$_ord_set" --front "$_ord_front" 2>/dev/null) || COST_ORDER=""
+    if [[ -n "$COST_ORDER" ]] && cmp -s <(sort "$_ord_set") <(echo "$COST_ORDER" | sort); then
+        RUN_ORDER="$COST_ORDER"
+    fi
+    rm -f "$_ord_set" "$_ord_front"
+fi
 
 # SMART_TEST_SELECTION_OUT (see the header): every stage of this selection,
 # for scripts/smart-test-bed. Written only on this path; an early exit (a
@@ -2369,6 +3231,9 @@ mkdir -p "$MANIFEST_DIR"
     echo "# Changed files: $(echo "$ALL_CHANGED_FILES" | wc -l)"
     echo "# Changed source files: $SOURCE_COUNT"
     echo "# Selected tests: $MANIFEST_TEST_COUNT"
+    if [[ -n "${GRAPH_LINE:-}" ]]; then
+        echo "# Graph: $GRAPH_LINE"
+    fi
     if [[ -n "$PROSE_ONLY_FILES" ]]; then
         echo "# Prose-only files: $(echo "$PROSE_ONLY_FILES" | wc -l) (comments and docstrings only; their tests come from recorded evidence, not the import graph)"
     fi
@@ -2381,7 +3246,16 @@ mkdir -p "$MANIFEST_DIR"
     if [[ "$IMPORT_UNION_COUNT" -gt 0 ]]; then
         echo "# Import-closure tests: $IMPORT_UNION_COUNT added (they import a file whose import-time code changed; the call-edge slice does not reach them)"
     fi
+    if [[ -n "$MANIFEST_LEFT_OUT" ]]; then
+        echo "# By statement: $(echo "$MANIFEST_LEFT_OUT" | wc -l) test(s) deselected in $(echo "$MANIFEST_LEFT_OUT" | sed 's/::.*//' | sort -u | wc -l) file(s) (smart-test --no-by-statement keeps them)"
+    elif [[ -n "$MANIFEST_STATEMENT_LINE" ]]; then
+        echo "# By statement: ${MANIFEST_STATEMENT_LINE#by-statement: }"
+    fi
     echo "#"
+    if [[ -n "$MANIFEST_LEFT_OUT" ]]; then
+        echo "# === DESELECTED_TESTS ==="
+        echo "$MANIFEST_LEFT_OUT" | sed 's/^/#- /'
+    fi
     echo "# === CHANGED_SOURCE_FILES ==="
     if [[ -n "$CHANGED_SOURCE_FILES" ]]; then
         echo "$CHANGED_SOURCE_FILES"
@@ -2503,8 +3377,75 @@ except Exception:
     fi
 fi
 
+# ── THE PASS CACHE, LOCAL RUN (see SELECT_PASS_CACHE) ────────────────────────
+# BELOW THE SEAM: the manifest is written; only this run's set shrinks.
+# PASS_CACHE_GATED is set whenever this run may leave a record another can
+# lean on (run_pytest hands it to run-record, which keeps the gated files'
+# coverage); PASS_CACHE_PLAN only when files were skipped. pass-plan prints
+# the line that says what was skipped, or why the record could not vouch.
+PASS_CACHE_GATED=""
+PASS_CACHE_PLAN=""
+PASS_CACHE_BEGUN=""
+if [[ "$RUN_RECORDS" == "true" ]] && [[ "$USER_PYTEST_ARGS" -eq 0 ]]; then
+    PASS_CACHE_GATED="$REPO_ROOT/.ci/pass-cache-gated.txt"
+    echo "$LOCAL_CHANGED_SOURCE_FILES" | sed '/^$/d' > "$PASS_CACHE_GATED"
+    if [[ "$SELECT_PASS_CACHE" == "true" ]]; then
+        _pass_set=$(mktemp); _pass_skip=$(mktemp)
+        echo "$RUN_ORDER" | sed '/^$/d' > "$_pass_set"
+        # The helper never fails a run: a dead one exits 0 like a live one.
+        # So what it LEFT decides, and what an earlier run left is removed
+        # first: a reading of the tree, a plan and a skip list are believed
+        # only when this call wrote them.
+        rm -f "$REPO_ROOT/.ci/run-begin.json" "$REPO_ROOT/.ci/pass-cache-plan.json"
+        "$TOOLS_ROOT/scripts/coverage-select" --repo-root "$REPO_ROOT" pass-plan \
+            --run-set "$_pass_set" --gated "$PASS_CACHE_GATED" \
+            --begun-out "$REPO_ROOT/.ci/run-begin.json" \
+            --out-skip "$_pass_skip" --out-plan "$REPO_ROOT/.ci/pass-cache-plan.json" \
+            --base-branch "${BASE_BRANCH:-origin/dev}" || true
+        if [[ -f "$REPO_ROOT/.ci/run-begin.json" ]]; then
+            PASS_CACHE_BEGUN="$REPO_ROOT/.ci/run-begin.json"
+            if [[ -s "$_pass_skip" ]] && [[ -f "$REPO_ROOT/.ci/pass-cache-plan.json" ]]; then
+                PASS_CACHE_PLAN="$REPO_ROOT/.ci/pass-cache-plan.json"
+                RUN_ORDER=$(echo "$RUN_ORDER" | grep -vxFf "$_pass_skip" || true)
+                AFFECTED_TESTS=$(echo "$AFFECTED_TESTS" | grep -vxFf "$_pass_skip" || true)
+                TARGETED_TEST_COUNT=$(echo "$RUN_ORDER" | sed '/^$/d' | wc -l)
+            fi
+        fi
+        rm -f "$_pass_set" "$_pass_skip"
+    fi
+fi
+
+# EVERY SELECTED FILE SKIPPED: no test runs, and that is said in so many words
+# (INV-tazur: a run that executed nothing is not a pass unless it says why).
+# The gate still answers, on the kept lines alone. No record is written: the
+# one this run leaned on stays the newest and serves the next run as well.
+if [[ -n "$PASS_CACHE_PLAN" ]] && [[ -z "$(echo "$RUN_ORDER" | sed '/^$/d')" ]]; then
+    _pass_all="✅ No test ran: the recorded run vouches for every selected test file (--no-pass-cache runs them)"
+    echo "$_pass_all"; echo "$_pass_all" > "$PYTEST_LOG"
+    if [[ -n "$LOCAL_CHANGED_SOURCE_FILES" ]]; then
+        pass_cache_gate "$PASS_CACHE_PLAN" "" "$LOCAL_CHANGED_SOURCE_FILES" || exit 1
+    fi
+    exit 0
+fi
+
+# ── THE BY-STATEMENT SELECTOR, LOCAL RUN (WI-pugol) ──────────────────────────
+# by_statement_left_out (above the seam) on the local run set, which may hold
+# the coverage union's files too. Its list goes to the deselect plugin.
+STATEMENT_ARGS=()
+STATEMENT_LINE=""
+if [[ "$SELECT_BY_STATEMENT" == "true" ]] && [[ -n "$LOCAL_CHANGED_FILES" ]]; then
+    STATEMENT_LEFT_OUT="$REPO_ROOT/.ci/statement-left-out.txt"
+    by_statement_left_out "$LOCAL_CHANGED_FILES" "$AFFECTED_TESTS" "$STATEMENT_LEFT_OUT"
+    if [[ -n "$STATEMENT_LINE" ]]; then
+        echo "$STATEMENT_LINE (--no-by-statement runs them)"
+    fi
+    if [[ -s "$STATEMENT_LEFT_OUT" ]]; then
+        STATEMENT_ARGS=("-p" "pytest_statement_deselect" "--statement-deselect=$STATEMENT_LEFT_OUT")
+    fi
+fi
+
 # Run tests and collect coverage (don't enforce threshold yet)
-run_pytest "$RUN_ORDER" "${FAIL_GRACE_ARGS[@]}" "${SCOPED_PYTEST_ARGS[@]}"
+run_pytest "$RUN_ORDER" "${FAIL_GRACE_ARGS[@]}" ${STATEMENT_ARGS[@]+"${STATEMENT_ARGS[@]}"} "${SCOPED_PYTEST_ARGS[@]}"
 TEST_EXIT=$?
 
 # ── Coverage-directed selection, SHADOW PHASE ────────────────────────────────
@@ -2534,7 +3475,11 @@ TEST_EXIT=$?
 # `MANIFEST_TESTS` is the pre-union set — the static slice plus its declarative
 # augmentations — which is exactly what the first 10 observations were compared
 # against, so the time series stays continuous across the phase boundary.
-if [[ "$SELECT_SHADOW" == "true" ]] && [[ -n "$CHANGED_FILES" ]]; then
+#
+# NOT AFTER A SKIP (the pass cache): the junit of such a run lacks the skipped
+# files, so the comparison would find most of the selection unmatched and
+# store an observation that looks like a failed join.
+if [[ "$SELECT_SHADOW" == "true" ]] && [[ -n "$CHANGED_FILES" ]] && [[ -z "$PASS_CACHE_PLAN" ]]; then
     _sel_changed=$(mktemp); _sel_actual=$(mktemp)
     echo "$CHANGED_FILES" | grep -E '\.py$' > "$_sel_changed" || true
     echo "$MANIFEST_TESTS" | sed '/^$/d' > "$_sel_actual" || true
@@ -2550,55 +3495,19 @@ fi
 fold_selection_index
 
 # If tests passed, check coverage for just the changed source files
+# (scoped_coverage_gate: one definition, shared with an explicit run given
+# --gate-changed).
 if [[ $TEST_EXIT -eq 0 ]] && [[ -n "$LOCAL_CHANGED_SOURCE_FILES" ]]; then
-    echo ""
-    echo "Checking 100% coverage for changed source files..."
-
-    # Skip auto-generated files (e.g. scripts/build-scip-proto output under
-    # */scip/_generated/). --include bypasses coverage omit lists, so we
-    # have to filter here too.
-    COVERABLE_CHANGED_FILES=$(echo "$LOCAL_CHANGED_SOURCE_FILES" | grep -v '/_generated/' || echo "")
-    if [[ -z "$COVERABLE_CHANGED_FILES" ]]; then
-        _cov_verdict="✅ No coverable changed source files (all are auto-generated)"
-        echo "$_cov_verdict"; echo "$_cov_verdict" >> "$PYTEST_LOG"
-        exit 0
+    _gate_hints=("Run the full suite to see overall coverage: pytest --full")
+    if [[ ${#STATEMENT_ARGS[@]} -gt 0 ]]; then
+        _gate_hints+=("By-statement selection left tests out of this run; --no-by-statement runs them")
     fi
-
-    # Build --include pattern for changed files
-    INCLUDE_PATTERN=$(echo "$COVERABLE_CHANGED_FILES" | tr '\n' ',' | sed 's/,$//')
-
-    # Run the scoped coverage report and DISTINGUISH three outcomes (WI-kalub
-    # Step 1c) instead of collapsing them all into a false-red:
-    #   rc 0                       -> every included changed file at 100%   (PASS)
-    #   "No data to report" (rc 1) -> the affected-test slice did not exercise
-    #       these files (e.g. subprocess-only coverage). With the branch-own
-    #       baseline (Step 1a/1d) the changed files are normally exercised, but a
-    #       subprocess-only file legitimately has no data. This is NOT a coverage
-    #       regression — do not false-red; whole-codebase 100% is enforced by the
-    #       full-suite teeth + nightly.                                     (WARN)
-    #   real <100% (rc 2)          -> a changed file is genuinely under-covered (FAIL)
-    # The `if coverage …; then … elif … else` form keeps this `set -e`-safe (the
-    # condition consumes coverage's non-zero exit). Verdicts are also appended to
-    # $PYTEST_LOG (Step 1e) so the captured .ci/pytest-output.log carries the
-    # scoped signal, not just smart-test's stdout.
-    _cov_out=$(mktemp)
-    if coverage report --include="$INCLUDE_PATTERN" --fail-under=100 > "$_cov_out" 2>&1; then
-        _cov_verdict="✅ All changed source files are at 100% coverage"
-        echo "$_cov_verdict"; echo "$_cov_verdict" >> "$PYTEST_LOG"
-    elif grep -q "No data to report" "$_cov_out"; then
-        _cov_verdict="⚠️  No coverage data for changed source files under the affected-test slice (not exercised, e.g. subprocess-only) — not gating; full-suite + nightly enforce whole-codebase 100%."
-        echo "$_cov_verdict"; echo "$_cov_verdict" >> "$PYTEST_LOG"
+    if [[ -n "$PASS_CACHE_PLAN" ]]; then
+        pass_cache_gate "$PASS_CACHE_PLAN" "$REPO_ROOT/.coverage" \
+            "$LOCAL_CHANGED_SOURCE_FILES" "${_gate_hints[@]}" || exit 1
     else
-        {
-            echo ""
-            echo "❌ Changed source files are not at 100% coverage:"
-            cat "$_cov_out"
-            echo "Run the full suite to see overall coverage: pytest --full"
-        } | tee -a "$PYTEST_LOG"
-        rm -f "$_cov_out"
-        exit 1
+        scoped_coverage_gate "$LOCAL_CHANGED_SOURCE_FILES" "" "${_gate_hints[@]}" || exit 1
     fi
-    rm -f "$_cov_out"
 fi
 
 exit $TEST_EXIT

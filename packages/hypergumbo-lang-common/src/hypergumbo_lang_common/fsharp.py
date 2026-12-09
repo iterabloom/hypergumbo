@@ -15,6 +15,8 @@ This analyzer uses tree-sitter to parse F# files and extract:
 - Open statements (import_decl)
 - Function call relationships, and calls, reads and constructions that reach
   a member or a type where the source names the target
+- A ``kind="call"`` UsageContext for every call, for the ``usage:`` rows of
+  the F# frameworks (``_extract_usage_contexts``; see "Usage contexts")
 
 If tree-sitter with F# support is not installed, the analyzer
 gracefully degrades and returns an empty result.
@@ -137,8 +139,10 @@ for a member of that type:
 - ``Shape(1.0)``, ``new Shape(1.0)``: ``instantiates``, to the type. The
   primary constructor has no symbol of its own, so the type stands for it and
   records its parameters in ``meta["parameters"]``. When the argument count
-  picks out an additional ``new(...)`` and the primary constructor does not
-  take that count, the edge names that constructor.
+  picks out exactly one additional ``new(...)`` and the primary constructor
+  does not take that count, a ``calls`` edge from the same caller at the same
+  line goes to that constructor, marked ``call_construct="constructor"``;
+  several that take the count leave the type edge alone.
 - ``this.Scale 2.0`` (whatever the member calls its self identifier): a
   member of the enclosing type; ``this.Area`` read without arguments reaches
   the property.
@@ -153,18 +157,43 @@ for a member of that type:
   function: that function, by position (two classes' ``let inner`` and two
   bodies' ``let local`` share a name the registry cannot tell apart).
 
-Overloads follow the C++ analyzer (``overload_arity.choose_overload``): the
+Overloads are chosen by ``overload_arity.choose_overload``: the
 one that takes the call's argument count; several are ONE edge to the first
 by position with ``resolution_quality="ambiguous"`` and confidence
 ``1/sqrt(N)``; none keeps the name's pick, because a tuple passed as one
-value and a partial application make the count unreliable. An abstract slot
-gives way to a body of the same name in the type (its ``default``).
+value and a partial application make the count unreliable. A construction's
+constructors are the exception: a tie among them draws no constructor edge,
+only the type edge. An abstract slot gives way to a body of the same name in
+the type (its ``default``).
 
 Not resolved, by design: a receiver with no stated type (never the member
 name alone), a member reached through a property or a longer chain
 (``x.Inner.Scale``), a method named without being applied (``List.map
 this.Go``), interface dispatch from a slot to its implementations, and types
 brought into scope by ``[<AutoOpen>]``.
+
+Usage contexts
+--------------
+giraffe.yaml (Giraffe, and Saturn through the ``saturn`` alias) is all
+``usage:`` rows keyed on the name called: ``application { ... }`` makes a
+hosted application, ``choose`` and ``router { ... }`` a router, a binding
+that applies ``>=>`` a handler. Its ``route``/``routef`` and ``GET``/``POST``
+rows cannot fire: they need a context whose ``symbol_ref`` is the route's
+handler (position ``args[last]``), and this module records only the caller.
+Until these calls were recorded no row of it could fire. Each
+call is one record, ``context_name`` the name as written: an application
+(``f x``, ``M.f x``, ``f<T> x``, ``(>=>) a b``), a computation expression
+(``application { ... }``, named after its builder), the function a pipe
+applies (``x |> json``) and an operator FSharp.Core does not define
+(``a >=> b``). ``symbol_ref`` is the caller (``position="caller"``), the
+declaration a call edge from the site is credited to, so the row's concept
+lands on ``let app = application { ... }``'s ``app``. A qualified name keeps
+its qualifier (``List.choose`` is no ``choose``), so ``Giraffe.Core.text``
+matches no row either. Not recorded: a value composed without being applied
+(``GET >=> ...``, ``clearResponse >=> ...``), a member of an
+expression's result (``x.M(1).N y``), a lambda or parenthesised function,
+and the operands of ``>>`` / ``<<``. A call in no declaration (a script's
+top level) is recorded with no ``symbol_ref``.
 
 Visibility: the analyzer sets ``is_exported`` on no symbol. It records an
 access modifier (``private`` / ``internal``) on types and members, the
@@ -178,8 +207,9 @@ name; a function's ``()`` argument counts as one parameter.
 
 Not emitted: a member of an object expression (``{ new IFoo with member
 ... }``; its calls stay with the enclosing function), a class-level ``let``
-value, enum, delegate, exception and abbreviation types, and a binding with
-an optional ``?x`` argument, which the grammar parses as a value pattern. The
+value, enum, delegate, exception and abbreviation types. A ``let`` with an
+optional ``?x`` argument (F# allows one only on a member) is parsed as a value
+pattern and emitted as a ``variable``, not a ``function``. The
 bundled grammar does not parse ``.fsi`` signature members, nor the last
 declaration of a file that ends without a newline; a type it rejects is an
 ERROR node and emits nothing.
@@ -193,6 +223,9 @@ from typing import (
 )
 
 from hypergumbo_core.analyze.base import (
+    make_unresolved_edge,
+    refused_tie,
+    tie_candidates,
     AnalysisResult,
     FileAnalysis,
     SymbolsAt,
@@ -207,7 +240,8 @@ from hypergumbo_core.analyze.base import (
     symbols_at,
 )
 from hypergumbo_core.discovery import find_files
-from hypergumbo_core.ir import Edge, Span, StableId, Symbol, make_pass_id
+from hypergumbo_core.ir import Edge, Span, StableId, Symbol, UsageContext, make_pass_id
+from hypergumbo_core import resolved_by
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.analyze.cyclomatic import compute_cyclomatic_complexity
 from hypergumbo_core.overload_arity import (
@@ -493,8 +527,21 @@ def _fsharp_parts(node: "tree_sitter.Node") -> list["tree_sitter.Node"]:
 
 
 def _fsharp_type_text(node: "tree_sitter.Node", source: bytes) -> str:
-    """A type as written, on one line."""
-    return " ".join(node_text(node, source).split())
+    """A type as written, on one line, without its comments: ``int (* x *)
+    -> string`` is ``int -> string``, so editing a comment moves no stable id
+    (WI-sidus; core's ``without_comments`` reads C-style comments only, and a
+    language-blind ``(* ... *)`` rule would eat C's ``(*)(int)``)."""
+    cuts = [(c.start_byte, c.end_byte) for c in iter_tree(node)
+            if c is not node and "comment" in c.type]
+    if not cuts:
+        return " ".join(node_text(node, source).split())
+    parts, pos = [], node.start_byte
+    for start, end in sorted(cuts):
+        if start >= pos:
+            parts.append(source[pos:start].decode("utf-8", errors="replace"))
+            pos = end
+    parts.append(source[pos:node.end_byte].decode("utf-8", errors="replace"))
+    return " ".join(" ".join(parts).split())
 
 
 def _fsharp_last_type(node: "tree_sitter.Node", source: bytes) -> str:
@@ -952,13 +999,22 @@ _FSHARP_NOT_A_READ = frozenset({"dot_expression", "typed_expression", "identifie
 
 
 class _FsharpTarget(NamedTuple):
-    """What a call site resolved to, and how sure the choice among overloads is."""
+    """What a call site resolved to, how sure the choice among overloads is,
+    and what scoped the choice (``by``, the edge's ``resolved_by``).
+
+    ``initializer``: for a construction (``symbol`` the type), the one
+    additional ``new(...)`` constructor the call selects, drawn as a second
+    edge from the same caller at the same line (``calls``, marked
+    ``call_construct="constructor"``); None when the primary constructor
+    takes the call or the constructors tie."""
 
     symbol: Symbol
     edge_type: str
     construct: str
     confidence: float
     ambiguous: bool
+    by: str
+    initializer: Optional["_FsharpTarget"] = None
 
 
 class _FsharpBinding(NamedTuple):
@@ -967,11 +1023,13 @@ class _FsharpBinding(NamedTuple):
 
     type: Optional[Symbol] = None
     function: Optional[Symbol] = None
+    #: The binder is the enclosing member's self identifier (``this``).
+    own: bool = False
 
 
 def _fsharp_pick(
     tiers: Sequence[Sequence[Symbol]], arg_count: Optional[int],
-    edge_type: str, construct: str,
+    edge_type: str, construct: str, by: str,
 ) -> _FsharpTarget:
     """One of the same-named ``tiers`` members, by ``choose_overload``.
 
@@ -985,7 +1043,7 @@ def _fsharp_pick(
     if choice.symbol is None:
         choice = choose_overload(tiers, None)
     symbol = choice.symbol or next(sym for tier in tiers for sym in tier)
-    return _FsharpTarget(symbol, edge_type, construct, choice.confidence, choice.ambiguous)
+    return _FsharpTarget(symbol, edge_type, construct, choice.confidence, choice.ambiguous, by)
 
 
 def _fsharp_file_names(
@@ -1271,7 +1329,7 @@ class _FsharpCallResolver:
             ident = defn.child_by_field_name("name") if defn is not None else None
             instance = ident.child_by_field_name("instance") if ident is not None else None
             if instance is not None and node_text(instance, self.source) == name:
-                return _FsharpBinding(self.owner_type(node))
+                return _FsharpBinding(self.owner_type(node), own=True)
             return None
         if kind == "method_or_prop_defn":
             return self._bound_by_patterns(
@@ -1419,7 +1477,9 @@ class _FsharpCallResolver:
         receiver, names = _fsharp_callee_path(callee, self.source)
         if receiver is not None:
             owner = self.expression_type(receiver)
-            return self._member(owner, names[0], arg_count, False) if owner else None
+            return self._member(
+                owner, names[0], arg_count, False, resolved_by.RECEIVER_TYPE,
+            ) if owner else None
         if not names or (arg_count is None and len(names) == 1):
             return None
         bound = self.binding(names[0], callee)
@@ -1429,9 +1489,14 @@ class _FsharpCallResolver:
                 # need the type of a property, which is not followed.
                 if bound.type is None or len(names) != 2:
                     return None
-                return self._member(bound.type, names[1], arg_count, False)
+                return self._member(
+                    bound.type, names[1], arg_count, False,
+                    resolved_by.OWN_TYPE if bound.own else resolved_by.RECEIVER_TYPE,
+                )
             owner = self.type_named(".".join(names[:-1]), callee)
-            found = self._member(owner, names[-1], arg_count, True) if owner else None
+            found = self._member(
+                owner, names[-1], arg_count, True, resolved_by.QUALIFIED,
+            ) if owner else None
             if found is not None:
                 return found
         if arg_count is None:
@@ -1441,29 +1506,42 @@ class _FsharpCallResolver:
             # that function, whatever else in the repository shares the name.
             return _FsharpTarget(
                 bound.function, "calls", "function", 1.0, False,
+                resolved_by.LEXICAL_SCOPE,
             ) if bound.function is not None else None
         if not constructs:
             return None
         constructed = self.type_named(".".join(names), callee)
         if constructed is None or constructed.kind not in _FSHARP_CONSTRUCTED_KINDS:
             return None
-        # The primary constructor has no symbol of its own: the type stands
-        # for it, as the class does where py / js_ts / java land a
-        # construction. An additional ``new(...)`` is a declared callable, so
-        # when the argument count picks one out and the primary constructor
-        # does not take that count, the edge names it (as C# names its
-        # constructor); the walks reach the type from it through ``contains``.
+        # Every construction is ``instantiates`` to the type (the
+        # construction ruling). The primary constructor has no symbol of its
+        # own, so a construction it takes is that edge alone. An additional
+        # ``new(...)`` is a declared callable: when the argument count picks
+        # out exactly one and the primary constructor does not take that
+        # count, the call runs it, a ``calls`` edge beside the type edge
+        # (``initializer``). Several that take the count are a tie, which
+        # leaves the type edge alone.
         constructors = narrow_by_arity([
             member for member in self.index.members_of(constructed, "new")
             if member.kind == "constructor"
         ], arg_count)
         primary = arity_bounds(constructed)
+        initializer = None
         if constructors and (primary is None or not primary.admits(arg_count)):
-            return _fsharp_pick([constructors], arg_count, "instantiates", "constructor")
-        return _FsharpTarget(constructed, "instantiates", "constructor", 1.0, False)
+            chosen = _fsharp_pick(
+                [constructors], arg_count, "calls", "constructor",
+                resolved_by.SAME_MODULE,  # resolved_by: closest fit, see report
+            )
+            initializer = None if chosen.ambiguous else chosen
+        return _FsharpTarget(
+            constructed, "instantiates", "constructor", 1.0, False,
+            resolved_by.SAME_MODULE,  # resolved_by: closest fit, see report
+            initializer,
+        )
 
     def _member(
         self, owner: Symbol, name: str, arg_count: Optional[int], static: bool,
+        by: str,
     ) -> Optional[_FsharpTarget]:
         """``owner``'s member ``name``, static or not as the call form requires.
         A body is preferred to an abstract slot of the same name: a call of a
@@ -1478,7 +1556,7 @@ class _FsharpCallResolver:
         return _fsharp_pick([
             [member for member in named if "abstract" not in member.modifiers],
             [member for member in named if "abstract" in member.modifiers],
-        ], arg_count, "calls", "method")
+        ], arg_count, "calls", "method", by)
 
 
 def _extract_symbols_from_file(
@@ -1742,6 +1820,9 @@ def _extract_edges_from_file(
             evidence_type="ast_call",
             resolution_score=target.confidence,
             meta=meta,
+            # ``target`` is always a declaration of the run, its edge type
+            # ``calls`` or ``instantiates``.
+            resolved_by=target.by,
         )
 
     for node in iter_tree(tree.root_node):
@@ -1799,7 +1880,9 @@ def _extract_edges_from_file(
                 lookup_result = resolver.lookup(
                     dotted, allow_suffix=False,
                 ) if dotted else None
+                _by: Optional[str] = resolved_by.QUALIFIED
                 if lookup_result is None or not lookup_result.found:
+                    _by = None  # the bare-name lookup below states its own
                     # Next, what the call site itself decides (a member, a
                     # type, a function bound in an enclosing scope), ahead of
                     # the bare-name guess below; a bare name that IS a
@@ -1814,6 +1897,8 @@ def _extract_edges_from_file(
                     )
                     if target is not None:
                         edges.append(member_edge(caller, target, node))
+                        if target.initializer is not None:
+                            edges.append(member_edge(caller, target.initializer, node))
                         continue
                     lookup_result = resolver.lookup(
                         callee_name, path_hint=path_hint,
@@ -1830,8 +1915,15 @@ def _extract_edges_from_file(
                         evidence_type="ast_call",
                         resolution_score=lookup_result.confidence,
                         meta={"call_construct": "function"},
+                        resolved_by=_by or lookup_result.resolved_by,
                     )
                     edges.append(edge)
+                elif lookup_result is not None and callee_name and refused_tie(lookup_result):
+                    edges.append(make_unresolved_edge(
+                        "fsharp", caller.id, callee_name,
+                        node.start_point[0] + 1, PASS_ID, run_id,
+                        candidates=tie_candidates(lookup_result),
+                    ))
 
         elif node.type in ("long_identifier_or_op", "dot_expression"):
             # A read of a property (``this.Area``, ``x.Area`` on a typed
@@ -1851,6 +1943,136 @@ def _extract_edges_from_file(
                     edges.append(member_edge(reader, read, node))
 
     return edges
+
+
+#: The operators FSharp.Core defines. An infix application of any other
+#: operator calls one a program or a library defines (``a >=> b`` is
+#: ``(>=>) a b``) and is recorded as a call of it; these are not, or every
+#: ``+`` and ``=`` would be one.
+_FSHARP_CORE_OPERATORS = frozenset({
+    "+", "-", "*", "/", "%", "**",
+    "=", "<>", "<", ">", "<=", ">=",
+    "&&", "||", "&", "or",
+    "&&&", "|||", "^^^", "<<<", ">>>",
+    "|>", "||>", "|||>", "<|", "<||", "<|||",
+    ">>", "<<", "::", "@", "^", ":=", "<-", ":>", ":?>", ":?",
+})
+
+#: The pipes, and the operand each applies: ``x |> f`` its right one (-1),
+#: ``f <| x`` its left one (0).
+_FSHARP_PIPE_FUNCTION = {"|>": -1, "||>": -1, "|||>": -1, "<|": 0, "<||": 0, "<|||": 0}
+
+
+def _fsharp_called_name(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
+    """The name the function position of a call writes, or None.
+
+    ``f`` and ``M.f`` as written: a qualified name keeps its qualifier, so
+    ``List.choose`` is not read as an unqualified ``choose``. ``f<T>`` is
+    ``f`` and ``(>=>)`` the operator ``>=>``. An infix expression in
+    function position is how the grammar parses ``a >=> f x``: as
+    ``(a >=> f) x``, application taken before the operator, so the function
+    applied is the operator's right operand. A lambda, a parenthesised
+    expression or a member of an expression's result (``x.M(1).N``) names
+    no function.
+    """
+    if node.type == "infix_expression":
+        return _fsharp_called_name(node.children[-1], source)
+    op = find_child_by_type(node, "op_identifier") if node.type == "long_identifier_or_op" else None
+    if op is not None:
+        return "".join(node_text(op, source).strip("()").split())
+    receiver, names = _fsharp_callee_path(node, source)
+    return ".".join(names) if receiver is None and names else None
+
+
+def _fsharp_infix_calls(
+    node: "tree_sitter.Node", source: bytes,
+) -> list[tuple[str, str]]:
+    """``(name, form)`` of the calls an infix expression makes by itself.
+
+    A pipe applies its function operand when that operand is a name
+    (``x |> json``); an applied one (``x |> f a``) is its own application.
+    An operator FSharp.Core does not define is a call of that operator. A
+    forward pipe in an application's function position (``x |> f a``,
+    parsed ``(x |> f) a``) names the application's own function, on the
+    application's own line: it is one record (the id), the application's.
+    """
+    op_node = find_child_by_type(node, "infix_op")
+    if op_node is None:  # pragma: no cover - the grammar always has the operator
+        return []
+    op = node_text(op_node, source)
+    side = _FSHARP_PIPE_FUNCTION.get(op)
+    if side is None:
+        return [] if op in _FSHARP_CORE_OPERATORS else [(op, "operator")]
+    operand = [c for c in _fsharp_parts(node) if c.id != op_node.id][side]
+    name = None if operand.type == "infix_expression" else _fsharp_called_name(operand, source)
+    return [(name, "pipe")] if name is not None else []
+
+
+def _extract_usage_contexts(
+    tree: "tree_sitter.Tree",
+    source: bytes,
+    file_path: str,
+    file_symbols: list[Symbol],
+) -> list[UsageContext]:
+    """One ``kind="call"`` UsageContext per call in an F# file.
+
+    The framework rows of F# (giraffe.yaml) are ``usage:`` rows keyed on the
+    name called, so every call is recorded, as the Clojure analyzer records
+    every call: an application ``f x`` / ``M.f x`` / ``f<T> x`` / ``(op) a
+    b`` (form ``application``), a computation expression ``builder { ... }``
+    (``computation_expression``: Saturn's ``application``, ``router``,
+    ``controller``), a pipe's bare function (``pipe``) and a user-defined
+    operator (``operator``, ``a >=> b``). ``context_name`` is the name as
+    written, the qualifier kept.
+
+    ``symbol_ref`` is the caller (``position="caller"``, as js_ts.py's
+    bootstrap calls): the nearest enclosing declaration that has a symbol,
+    the same one a call edge from the site is credited to. A row stamps its
+    concept there, so ``let app = application { ... }`` gives the module
+    value ``app`` the ``application`` concept. A call at the top level of a
+    script, inside no declaration, has no caller: ``symbol_ref`` is None
+    and no row stamps anything for it.
+    """
+    decl_index = symbols_at(file_symbols)
+    contexts: list[UsageContext] = []
+    # The id hashes path, line, name and position: a second ``>=>`` on one
+    # line, and the function of ``(x |> f) a`` met as the application's and
+    # as the pipe's, are the same record, kept once.
+    seen: set[str] = set()
+    for node in iter_tree(tree.root_node):
+        calls: list[tuple[str, str]] = []
+        if node.type in ("application_expression", "ce_expression") and node.children:
+            name = _fsharp_called_name(node.children[0], source)
+            if name is not None:
+                form = "application" if node.type == "application_expression" else (
+                    "computation_expression"
+                )
+                calls.append((name, form))
+        elif node.type == "infix_expression":
+            calls = _fsharp_infix_calls(node, source)
+        if not calls:
+            continue
+        caller = _get_enclosing_function_fsharp(node, decl_index)
+        span = Span(
+            start_line=node.start_point[0] + 1,
+            end_line=node.end_point[0] + 1,
+            start_col=node.start_point[1],
+            end_col=node.end_point[1],
+        )
+        for name, form in calls:
+            ctx = UsageContext.create(
+                kind="call",
+                context_name=name,
+                position="caller",
+                path=file_path,
+                span=span,
+                symbol_ref=caller.id if caller is not None else None,
+                metadata={"form": form},
+            )
+            if ctx.id not in seen:
+                seen.add(ctx.id)
+                contexts.append(ctx)
+    return contexts
 
 
 class FsharpAnalyzer(TreeSitterAnalyzer):
@@ -1968,6 +2190,15 @@ class FsharpAnalyzer(TreeSitterAnalyzer):
             file_symbols, resolver,
             run.execution_id, self._fsharp_index,
             self._method_return_type_registry, module_aliases=import_aliases,
+        )
+
+    def extract_usage_contexts_from_file(
+        self, tree: "tree_sitter.Tree", source: bytes,
+        file_path: Path, symbol_by_name: dict[str, Symbol],
+    ) -> list[UsageContext]:
+        """Every call of the file, for the framework rows (``_extract_usage_contexts``)."""
+        return _extract_usage_contexts(
+            tree, source, str(file_path), self.file_symbols(symbol_by_name),
         )
 
 

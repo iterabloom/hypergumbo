@@ -19,6 +19,7 @@ from hypergumbo_lang_mainstream.powershell import (
     find_powershell_files,
     is_powershell_tree_sitter_available,
 )
+from hypergumbo_core.identity_schemes import SHAPE_ID_PREFIX, STABLE_ID_PREFIX
 
 
 @pytest.fixture
@@ -283,8 +284,8 @@ function Caller {
         # Find the resolved edge from Caller to Internal-Function
         resolved_call = next((e for e in call_edges if "Internal-Function" in e.dst and "external" not in e.dst), None)
         assert resolved_call is not None
-        # Resolved calls have confidence 0.85 * lookup confidence
-        assert resolved_call.confidence > 0.70
+        # A call bound by name at a full match has the name mark's base
+        assert resolved_call.confidence == 0.70
 
 
 class TestPowerShellStableId:
@@ -299,7 +300,7 @@ class TestPowerShellStableId:
         result = analyze_powershell(tmp_path)
         func = next(s for s in result.symbols if s.kind == "function" and s.name == "Get-Greeting")
         assert func.stable_id is not None
-        assert func.stable_id.startswith("hgstableid15:")
+        assert func.stable_id.startswith(STABLE_ID_PREFIX)
 
 
 class TestPowerShellShapeId:
@@ -314,7 +315,7 @@ class TestPowerShellShapeId:
         result = analyze_powershell(tmp_path)
         func = next(s for s in result.symbols if s.kind == "function" and s.name == "Get-Greeting")
         assert func.shape_id is not None
-        assert func.shape_id.startswith("hgshapeid4:")
+        assert func.shape_id.startswith(SHAPE_ID_PREFIX)
 
 
 class TestPowerShellCyclomaticComplexity:

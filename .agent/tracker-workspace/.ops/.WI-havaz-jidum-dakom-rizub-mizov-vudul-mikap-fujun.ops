@@ -1,0 +1,20 @@
+- op: create  # bca7
+  at: '2026-12-09T04:22:17Z'  # bca7
+  by: agent  # bca7
+  actor: jgstern_agent  # bca7
+  clock: 1  # bca7
+  nonce: bca7  # bca7
+  data:  # bca7
+    kind: work_item  # bca7
+    title: "A single-header C/C++ module is spelled proj.h by io-boundaries and proj by verify-claims"  # bca7
+    status: todo_hard  # bca7
+    priority: 4  # bca7
+    parent:  # bca7
+    tags:  # bca7
+    - consumer_agreement  # bca7
+    isbefore: []  # bca7
+    duplicate_of: []  # bca7
+    not_duplicate_of: []  # bca7
+    pr_ref:  # bca7
+    description: "REPRO: a C/C++ file with one quoted include, `#include \"proj.h\"`, calling an unresolved function from it. io-boundaries names the module `proj.h` in untraced_modules (first_party on the WI-tobit branch), while verify-claims' coverage spelling strips the extension (`proj`). Reported by the WI-tobit worker from the test test_c_family_external_one_node_per_name.py; not re-run as a standalone CLI repro.\n\nMECHANISM: two spellings of one module key. With several headers, both views now expand the slot through io_boundary.unenumerated_disjuncts and agree. A single-header slot is not expanded: io lists the raw module_hint, and verify-claims passes it through its gate spelling, which drops the extension.\n\nEXTENT: C/C++ single-header slots. Not checked: other languages where the module slot carries a file extension (INV-rozaj fixed a section-4 lookup of the same shape).\n\nCLOSE WHEN: io-boundaries and verify-claims name a single-header C/C++ module with one spelling, chosen in one function both call, with a test that runs both views on one fixture."  # bca7
+    fields: {}  # bca7

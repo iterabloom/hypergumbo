@@ -11,8 +11,10 @@ order from capability tags. The two load-bearing dependencies are visible as adj
 sites rather than declared edges:
 
 * **R2 (hard):** `_finalize_recompute_run_signature` runs strictly *after*
-  `_finalize_stamp_run_lifecycle` — else it would re-hash a signature over fields a later
-  stamp still changes. Pinned by a white-box ordering test, not just by position.
+  `_finalize_stamp_run_lifecycle`, so no lifecycle stamp lands after the signature is
+  hashed. (The stamp currently backfills only ``pass_version``, which is not a signature
+  input; the order keeps a future stamp of a hashed field from making the signature
+  stale.) Pinned by a white-box ordering test, not just by position.
 * **R3 (hard):** `_finalize_referential_integrity` is the *last* violation-appending
   sub-step — it validates exactly the substrate that serializes (§7). Pinned by a test.
 
@@ -36,7 +38,9 @@ The numbers follow the ADR-0043 §6.1 slot plan; slots 5 and 9 have no sub-step.
 * 7a stub demotion (ADR-0057 §14: first the stubs a resolved edge names in
   ``derived_from``, then same-site stubs); 7b visibility fold (INV-jusot); 7c repro-grammar
   pruning; 7d inherited-owner stamp (``owner_ancestry`` — a call on an in-repo type that
-  does not define the member names the type's external ancestors).
+  does not define the member names the type's external ancestors); 7e, under
+  ``survey --reproducible`` only, content-derived run ids rewritten into every
+  ``origin_run_id`` and fixed wall-clock fields (``reproducible``).
 * 8 commit-dicts; 10 referential integrity — the ``validate_ir`` aggregator, including the
   ADR-0037 ruling-5 ``is_resolved ⇒ first-party`` FK predicate. Violations are sorted before
   the validation report is built, so the serialized order is stable.
@@ -71,23 +75,29 @@ honor a no-mutation contract.
 """
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Optional
 
 from .arbitration import BUILTIN_POLICY, ArbitrationPolicy
+from .axis_meta_keys import call_family_edge_types
 from .arbitration import SUPERSEDED_STUB_RANK_FACTOR as SUPERSEDED_STUB_RANK_FACTOR  # re-export: the §14 level
 from .ir import (
     CONFIDENCE_SOURCE_EVIDENCE_DERIVED,
     ExternalRef,
     _compute_run_signature,
     _parse_dangling_id,
+    deterministic_execution_id,
+    relativize_node_id,
 )
 from .module_sets import module_sets_for
 from .pass_metadata import PassMetadataLookup
 from .owner_ancestry import stamp_external_owner_ancestors
 from .receiver_blind_magnets import demote_harmful_magnets
+from .resolved_by import RESOLVED_BY_VALUES_KEY
 from .repo_fingerprint import compute_repo_fingerprint_field
+from .reproducible import REPRODUCIBLE_DURATION_MS, reproducible_timestamp
 from .visibility import (
     VISIBILITY_MODIFIER_TERMS,
     VISIBILITY_PUBLIC,
@@ -100,6 +110,9 @@ from .spec_validator import (
     compute_stable_id_stats,
     validate_ir,
 )
+
+#: AnalysisRun keys whose values differ between two runs of one tree.
+_VOLATILE_RUN_KEYS = frozenset({"execution_id", "started_at", "duration_ms", "cpu_ms"})
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from .ir import Edge, RepoFingerprint, Symbol, UsageContext
@@ -148,11 +161,12 @@ def _relativize_ir_paths(
     idempotent backstop (the prefix-guarded ``str.replace`` is a no-op on already-relative
     values) catching any absolute path minted after Phase B in a *string* or one-level
     *dict-of-str* meta value (e.g. by a linker or boundary synthesis). SHAPE SCOPE: only
-    ``sym.id``/``sym.path``/``edge.src``/``edge.dst`` and string + one-level dict-of-str
-    ``meta`` values are relativized; **list-valued and nested-dict meta shapes are
-    intentionally out of scope** because no current producer mints a repo-root-absolute path
-    in those shapes (``edge.meta['referring_paths']``, the only list-of-paths meta, is minted
-    AFTER this pass from already-relative ``edge.src`` slots — see ``_relativize_meta``).
+    ``sym.id``/``sym.path``/``edge.src``/``edge.dst`` and string, one-level dict-of-str and
+    flat list-of-str ``meta`` values are relativized (the list for a refused tie's
+    ``candidates``); **nested list and nested-dict meta shapes
+    are intentionally out of scope** because no current producer mints a repo-root-absolute
+    path in those shapes (``edge.meta['referring_paths']`` is minted AFTER this pass from
+    already-relative ``edge.src`` slots — see ``_relativize_meta``).
     """
     prefix = str(repo_root) + "/"
 
@@ -160,12 +174,13 @@ def _relativize_ir_paths(
         """Relativize prefix-bearing ID strings in a meta dict, in place.
 
         SHAPE CONTRACT (load-bearing — read before threading a new id-embedding
-        meta key): an id/path-embedding meta value MUST be either a top-level
-        ``str`` (``handler_ref``, ``enclosing_class_id``, ``receiver_type_id``) or
-        a one-level ``{key: id_str}`` ``dict`` (``field_type_ids``). Those two
-        shapes are relativized here; LIST values and NESTED dicts are deliberately
+        meta key): an id/path-embedding meta value MUST be a top-level ``str``
+        (``handler_ref``, ``enclosing_class_id``, ``receiver_type_id``), a
+        one-level ``{key: id_str}`` ``dict`` (``field_type_ids``) or a flat
+        ``[id_str, ..]`` ``list`` (``candidates``). Those
+        three shapes are relativized here; NESTED lists and dicts are deliberately
         NOT (no current producer mints a repo-root-absolute path in them). If you
-        add a concrete symbol id to meta as a list element or a two-level dict,
+        add a concrete symbol id to meta in a nested list or a two-level dict,
         this helper will SILENTLY SKIP it — the stale absolute id then misses the
         relativized ``class_symbols`` index and the consumer inertly falls back
         to the name path, which masks the miss (WI-supat). So:
@@ -183,16 +198,23 @@ def _relativize_ir_paths(
                 for k2, v2 in list(value.items()):
                     if isinstance(v2, str) and prefix in v2:
                         value[k2] = v2.replace(prefix, "")
+            elif isinstance(value, list):
+                # A flat list of ids: the declarations a refused tie was
+                # among (``candidates``).
+                meta[key] = [
+                    v.replace(prefix, "") if isinstance(v, str) else v
+                    for v in value
+                ]
 
     for sym in symbols:
         if prefix in sym.id:
-            sym.id = sym.id.replace(prefix, "")
+            sym.id = relativize_node_id(sym.id, prefix)
         if sym.path and prefix in sym.path:
             sym.path = sym.path.replace(prefix, "")
         _relativize_meta(sym.meta)
     for edge in edges:
         if prefix in edge.src:
-            edge.src = edge.src.replace(prefix, "")
+            edge.src = relativize_node_id(edge.src, prefix)
         if prefix in edge.dst:
             edge.dst = edge.dst.replace(prefix, "")
         _relativize_meta(edge.meta)
@@ -205,7 +227,7 @@ def _relativize_ir_paths(
                 uc.path, uc.span.start_line, uc.context_name, uc.position,
             )
         if uc.symbol_ref and prefix in uc.symbol_ref:
-            uc.symbol_ref = uc.symbol_ref.replace(prefix, "")
+            uc.symbol_ref = relativize_node_id(uc.symbol_ref, prefix)
 
 
 @dataclass
@@ -232,6 +254,9 @@ class FinalizeContext:
     #: ADR-0057 §5 (WI-hukuf): the resolved arbitration policy; sub-step 7a
     #: reads its supersession factor and producer order.
     arbitration_policy: "ArbitrationPolicy" = field(default_factory=lambda: BUILTIN_POLICY)
+    #: ``survey --reproducible``: sub-step 7e replaces each run's uuid id and
+    #: wall-clock fields with content-derived and fixed values.
+    reproducible: bool = False
 
 
 @dataclass(frozen=True)
@@ -272,8 +297,8 @@ def _finalize_recompute_run_signature(ctx: FinalizeContext) -> None:
     config_fingerprint/toolchain (ir.py); analyzers then stamp the real values but never
     re-hash, so without this sub-step the emitted signature is stale (history: WI-luzud).
     Recompute from the AR dict's final ``pass``/``version``/``config_fingerprint``/
-    ``toolchain``. R2: strictly after the stamp sub-step (so the inputs are final before
-    they are hashed).
+    ``toolchain``. R2: strictly after the stamp sub-step (so no lifecycle stamp lands
+    after the hash).
     """
     for run in ctx.analysis_runs:
         run["run_signature"] = _compute_run_signature(
@@ -426,7 +451,7 @@ def _finalize_edge_resolution(ctx: FinalizeContext) -> None:
     an edge cannot be ``is_resolved=True`` at an external placeholder (WI-kukuk), and every
     external edge whose dst id parses carries a ``dst_ref`` (WI-zuhon).
     """
-    node_kind_by_id = {s.id: s.kind for s in ctx.symbols}
+    node_kind_by_id: dict[str, str] = {s.id: s.kind for s in ctx.symbols}
     for edge in ctx.edges:
         dst_kind = node_kind_by_id.get(edge.dst)
         if dst_kind is not None and dst_kind != "external_symbol":
@@ -436,7 +461,28 @@ def _finalize_edge_resolution(ctx: FinalizeContext) -> None:
             edge.is_resolved = False
             if edge.dst_ref is None:
                 edge.dst_ref = _derive_dst_ref_from_id(edge.dst)
+            _drop_resolution_mark(edge)
         _rederive_confidence_from_verdict(edge)
+
+
+def _drop_resolution_mark(edge: "Edge") -> None:
+    """An edge that leaves the repository chose no in-repository target.
+
+    ``resolved_by`` (:mod:`hypergumbo_core.resolved_by`) is stamped by the
+    producer, which believed its target was first-party. When the verdict says
+    otherwise (a magnet demoted at step 6c, a target dropped by a filter), the
+    mark would say how a target that is not there was chosen. Removing it
+    here, where the one verdict is derived, keeps "a calls edge carries the
+    mark if and only if it is resolved" true by construction. The companion a
+    collapse of disagreeing call sites left in ``meta`` goes with it; the meta
+    dict is replaced, not mutated: producers share dict literals across edges.
+    """
+    edge.resolved_by = None
+    meta = edge.meta
+    if meta and RESOLVED_BY_VALUES_KEY in meta:
+        edge.meta = {
+            k: v for k, v in meta.items() if k != RESOLVED_BY_VALUES_KEY
+        } or None
 
 
 #: ADR-0057 §14 (WI-lihis): ``SUPERSEDED_STUB_RANK_FACTOR`` (re-exported above
@@ -521,6 +567,67 @@ def _demote_stubs_named_as_consumed(
     return demoted
 
 
+def _demote_stubs_stated_as_consumed(
+    edges: "list[Edge]", policy: ArbitrationPolicy,
+) -> int:
+    """ADR-0057 §14.1, the stated channel: a stub a pass STATED it consumed.
+
+    A linker that resolves a stub to a target its caller already reaches by a
+    resolved edge (another backend's, the analyzer's, its own for an earlier
+    stub) mints no second edge, so no edge names the stub in
+    ``derived_from``. The linker returns the pair instead and the registry
+    stamps the stub's ``meta["consumed_by"]`` (pass id -> target id,
+    ``linkers.registry.stamp_consumed``). A stub stamped by a pass that may
+    supersede is marked against the resolved edge with its ``src``, that
+    target and its ``edge_type``, or, for a stub of the call family, another
+    type of the family after its own (a call that constructs is held as
+    ``instantiates``: Kotlin ``Request(url)``): the first in list order, so
+    the one the dedup fold kept. The mark is not gated on that edge's origin -- the
+    statement is the granted pass's, the edge is only the one that survived
+    -- and no edge, no mark (removed, remapped or demoted since). Passes are
+    read in sorted order; the first that finds an edge marks. Runs after the
+    ``derived_from`` read and skips a stub it marked, so a stub is halved
+    once.
+    """
+    allowed = _passes_that_may_supersede()
+    family = call_family_edge_types()
+    held: dict[tuple[str, str, str], Edge] = {}
+    for edge in edges:
+        if edge.is_resolved:
+            held.setdefault((edge.src, edge.dst, edge.edge_type), edge)
+    demoted = 0
+    for stub in edges:
+        if stub.is_resolved:
+            continue
+        meta = stub.meta or {}
+        stated = meta.get("consumed_by")
+        if not isinstance(stated, dict) or "superseded_by" in meta:
+            continue
+        for pass_id in sorted(stated):
+            if pass_id not in allowed:
+                continue
+            types = [stub.edge_type]
+            if stub.edge_type in family:
+                types += sorted(family - {stub.edge_type})
+            resolved = next(
+                (found for found in (held.get((stub.src, stated[pass_id], t)) for t in types)
+                 if found is not None),
+                None,
+            )
+            if resolved is None:
+                continue
+            base = stub.rank_score if stub.rank_score is not None else stub.confidence
+            stub.rank_score = base * policy.superseded_stub_rank_factor
+            stub.meta = {
+                **meta,
+                "superseded_by": resolved.id,
+                "superseded_by_origin": list(resolved.origin),
+            }
+            demoted += 1
+            break
+    return demoted
+
+
 def demote_superseded_stubs(
     symbols: "list[Symbol]", edges: "list[Edge]", *, policy: ArbitrationPolicy = BUILTIN_POLICY,
 ) -> int:
@@ -565,8 +672,9 @@ def demote_superseded_stubs(
     from .ir import _edge_call_lines, stated_module_of
 
     demoted = _demote_stubs_named_as_consumed(edges, policy)
+    demoted += _demote_stubs_stated_as_consumed(edges, policy)
 
-    by_id = {s.id: s for s in symbols}
+    by_id: dict[str, Symbol] = {s.id: s for s in symbols}
     languages = {s.language for s in symbols if s.language}
     name_key_of: dict[str, Any] = {}
     tokens_of: dict[str, frozenset[str]] = {}
@@ -684,9 +792,13 @@ def _rederive_confidence_from_verdict(edge: "Edge") -> None:
     if not edge.is_resolved:
         edge.resolution_score = None
     derived: float | None = (
-        derive_resolved_confidence(edge.evidence_type, edge.resolution_score)
+        derive_resolved_confidence(
+            edge.evidence_type, edge.resolution_score, resolved_by=edge.resolved_by,
+        )
         if edge.resolution_score is not None
-        else derive_confidence(edge.evidence_type, is_resolved=edge.is_resolved)
+        else derive_confidence(
+            edge.evidence_type, is_resolved=edge.is_resolved, resolved_by=edge.resolved_by,
+        )
     )
     if derived is None or derived == edge.confidence:
         return
@@ -720,7 +832,12 @@ def _finalize_compute_visibility(ctx: FinalizeContext) -> None:
       every public test function into an exported dead-code root. The
       `and`-with-visibility keeps ``is_exported``'s public-API-membership
       meaning and only resolves the real disagreement: a ``src/_foo`` symbol
-      the path heuristic marked exported despite being private.) The
+      the path heuristic marked exported despite being private.) One
+      exception: a symbol whose producer recorded ``meta["export_scope"]``
+      keeps the flag it was given at a non-public level, because the producer
+      observed an API the level does not describe (a Solidity library's
+      ``internal`` function, ``export_scope == "library"``). The key keeps a
+      flag and never sets one. The
       publishedness/test-penalty inputs remain on ``supply_chain``
       (``is_test_file`` / ``tier``).
     - ``modifiers`` — the visibility terms (held by the ``visibility`` field)
@@ -744,14 +861,69 @@ def _finalize_compute_visibility(ctx: FinalizeContext) -> None:
         # INV-kubup: this fills the field only when a language signal
         # decided the level — ``compute_visibility`` returns public for the
         # default, so a non-public level is always somebody's observation,
-        # and "not public" settles public-API membership on its own.
-        if level != VISIBILITY_PUBLIC:
+        # and "not public" settles public-API membership on its own. The
+        # exception is a producer's own positive claim: it recorded WHERE the
+        # symbol is exported to (``meta["export_scope"]``), which a level
+        # cannot overrule.
+        if level != VISIBILITY_PUBLIC and not meta.get("export_scope"):
             sym.is_exported = False
         # modifiers keeps only non-visibility terms.
         if sym.modifiers:
             sym.modifiers = [
                 m for m in sym.modifiers if m not in VISIBILITY_MODIFIER_TERMS
             ]
+
+
+def _reproducible_run_key(run: dict[str, Any]) -> tuple[str, str]:
+    """Pass id, then the run's other content: an order no clock or uuid enters."""
+    return run["pass"], json.dumps(
+        {k: v for k, v in run.items() if k not in _VOLATILE_RUN_KEYS},
+        sort_keys=True, default=str,
+    )
+
+
+def _finalize_reproducible_runs(ctx: FinalizeContext) -> None:
+    """Sub-step 7e — ``survey --reproducible``: content-derived run ids, fixed clocks.
+
+    A no-op without the flag. With it, every run's ``uuid:`` ``execution_id``
+    becomes ``ir.deterministic_execution_id(pass, run_signature,
+    repo_fingerprint)``, rewritten into every Symbol's and Edge's
+    ``origin_run_id`` so the referential-integrity FK (sub-step 10) still
+    resolves; ``started_at`` takes the fixed ``reproducible_timestamp()``,
+    ``duration_ms`` is ``REPRODUCIBLE_DURATION_MS`` and ``cpu_ms`` is null
+    (see ``reproducible``). Runs are then ordered by ``pass`` and the rest of
+    their content, so sub-step 8's stable sort on the now-equal ``started_at``
+    keeps a run order that no thread scheduling decides.
+
+    Two runs whose pass, signature and repo fingerprint agree would share an
+    id, and the FK would no longer say which made a node; the later ones in
+    that order take ``-2``, ``-3`` suffixes. After sub-step 3 (the signature
+    is final) and 4 (the fingerprint is stamped), and before 8 (commit) and
+    10 (the FK check), which read the new ids.
+    """
+    if not ctx.reproducible:
+        return
+    fixed_time = reproducible_timestamp()
+    ctx.analysis_runs.sort(key=_reproducible_run_key)
+    renamed: dict[str, str] = {}
+    seen: dict[str, int] = {}
+    for run in ctx.analysis_runs:
+        new_id = deterministic_execution_id(
+            run["pass"], run["run_signature"],
+            run.get("repo_fingerprint") or ctx.repo_fingerprint or None,
+        )
+        seen[new_id] = seen.get(new_id, 0) + 1
+        if seen[new_id] > 1:
+            new_id = f"{new_id}-{seen[new_id]}"
+        renamed[run["execution_id"]] = new_id
+        run["execution_id"] = new_id
+        run["started_at"] = fixed_time
+        run["duration_ms"] = REPRODUCIBLE_DURATION_MS
+        run["cpu_ms"] = None
+    for sym in ctx.symbols:
+        sym.origin_run_id = renamed.get(sym.origin_run_id, sym.origin_run_id)
+    for edge in ctx.edges:
+        edge.origin_run_id = renamed.get(edge.origin_run_id, edge.origin_run_id)
 
 
 def _finalize_commit_dicts(ctx: FinalizeContext) -> None:
@@ -887,6 +1059,7 @@ def finalize(ctx: FinalizeContext) -> FinalizedMap:
     _finalize_compute_visibility(ctx)       # 7b visibility fold (INV-jusot; before 8)
     _finalize_prune_repro_grammars(ctx)     # 7c repro grammars → used-only (WI-fonod/WI-givad; before 8)
     _finalize_stamp_external_owner_ancestors(ctx)  # 7d inherited-owner stamp (WI-gabuv; after 7, before 8)
+    _finalize_reproducible_runs(ctx)        # 7e --reproducible run ids + fixed clocks (after 3/4, before 8)
     _finalize_commit_dicts(ctx)             # 8  commit reconciled view
     _finalize_referential_integrity(ctx)    # 10 validate_ir — LAST (R3)
     ctx.violations.sort(key=_violation_sort_key)  # §6 determinism: stable serialized order

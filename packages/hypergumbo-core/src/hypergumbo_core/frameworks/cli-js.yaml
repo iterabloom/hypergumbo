@@ -4,22 +4,18 @@
 # Patterns for detecting command-line interface entrypoints:
 # Commander.js, yargs, oclif, Inquirer, CAC.
 
+# Rows that keyed a call on `decorator:` were deleted (audit 0027): the matcher
+# reads decorator / annotation syntax only, so a call never matched them.
+
 # ADR-0061: shipped, not maintained by hypergumbo. `retrieved` is the date these
 # rows were last edited, the latest date they can have been checked upstream.
 provenance: community
-retrieved: 2026-06-18
+retrieved: 2026-11-22
 id: cli-js
 language: javascript
 
 patterns:
   # ==================== COMMANDER.JS PATTERNS ====================
-  # Commander command definition
-  - concept: command
-    decorator: "^(program|commander)\\.command$"
-
-  # Commander action handler
-  - concept: command
-    decorator: "^(program|commander)\\.action$"
 
   # Commander option
   - concept: option
@@ -29,18 +25,7 @@ patterns:
   - concept: argument
     decorator: "^(program|commander)\\.argument$"
 
-  # Commander version
-  - concept: command
-    decorator: "^(program|commander)\\.version$"
-
   # ==================== YARGS PATTERNS ====================
-  # yargs command
-  - concept: command
-    decorator: "^yargs\\.command$"
-
-  # yargs commandDir
-  - concept: command
-    decorator: "^yargs\\.commandDir$"
 
   # yargs option
   - concept: option
@@ -60,33 +45,42 @@ patterns:
     decorator: "^Flags\\.(string|boolean|integer)$"
 
   # ==================== CAC PATTERNS ====================
-  # CAC command
-  - concept: command
-    decorator: "^(cli|cac)\\.command$"
 
   # CAC option
   - concept: option
     decorator: "^(cli|cac)\\.option$"
-
-  # ==================== INQUIRER PATTERNS ====================
-  # Inquirer prompt
-  - concept: command
-    decorator: "^inquirer\\.prompt$"
-
-  # ==================== VORPAL PATTERNS ====================
-  # Vorpal command
-  - concept: command
-    decorator: "^vorpal\\.command$"
-
-  # Vorpal action
-  - concept: command
-    decorator: "^vorpal\\.action$"
 
   # ==================== GLUEGUN PATTERNS ====================
   # Gluegun command module
   - concept: command
     base_class: "^GluegunCommand$"
 
-  # Gluegun toolbox
+  # ==================== REGISTRATION ROWS (WI-movur) ====================
+  # These match the registration UsageContext the JS/TS analyzer records when
+  # a call hands a LOCAL function to a library call: ``position`` is
+  # ``args[i]`` for the i-th argument, ``args[i].<key>`` for a function in an
+  # option object, ``[j]`` for an array element. A chained receiver is written
+  # with its calls collapsed (``program.command('x').action(f)`` ->
+  # ``program.action``); a bare callee as its import (``koa-mount``).
+
+  # Commander / CAC / Vorpal action - program.command('x').action(fn)
+  # (the chain is collapsed: the context is named program.action)
   - concept: command
-    decorator: "^toolbox\\.(print|prompt|filesystem)$"
+    usage:
+      kind: "^call$"
+      name: "^[\\w$.]+\\.action$"
+      position: "^args\\[0\\]$"
+
+  # yargs command - yargs.command(cmd, desc, builder, handler)
+  - concept: command
+    usage:
+      kind: "^call$"
+      name: "^[\\w$.]+\\.command$"
+      position: "^args\\[3\\]$"
+
+  # yargs command object - yargs.command({ command, describe, handler })
+  - concept: command
+    usage:
+      kind: "^call$"
+      name: "^[\\w$.]+\\.command$"
+      position: "^args\\[0\\]\\.handler$"

@@ -1,0 +1,21 @@
+- op: create  # 2f20
+  at: '2026-11-29T15:08:39Z'  # 2f20
+  by: agent  # 2f20
+  actor: jgstern_agent  # 2f20
+  clock: 1  # 2f20
+  nonce: 2f20  # 2f20
+  data:  # 2f20
+    kind: work_item  # 2f20
+    title: "tcl: a builtin name hides the namespace's own proc; namespace path and namespace export are not read; the builtin list lacks 59 commands"  # 2f20
+    status: todo_hard  # 2f20
+    priority: 3  # 2f20
+    parent:  # 2f20
+    tags:  # 2f20
+    - shared_call_resolution  # 2f20
+    - analysis_quality  # 2f20
+    isbefore: []  # 2f20
+    duplicate_of: []  # 2f20
+    not_duplicate_of: []  # 2f20
+    pr_ref:  # 2f20
+    description: "WHAT (documentation check of 2026-11-29, WI-dolut; Tcl 8.6 namespace manual page on www.tcl-lang.org, section NAME RESOLUTION)\n\"Run\" = reproduced by running the analyzer on a fixture.\n1. _BUILTINS (tcl.py:305-318, 65 names) is checked BEFORE resolution, so a namespace's own `proc update` is never bound (run). Tcl resolves the namespace's command first. The list also holds `else` (a word of if, not a command) and lacks 59 commands and library procs (apply, concat, lrange, lassign, lmap, exit, subst, chan, binary, encoding, socket, throw, yield, zlib, the oo:: commands and others).\n2. `namespace path` is not read. Run: a call Tcl sends to ::lib::helper through the path is bound to the global ::helper.\n3. `namespace import`: `namespace export` is ignored (run: binds util::h1 where Tcl uses ::h1); a glob pattern other than a trailing ::* never matches (run: ::util::get? stays a stub); an import applies wherever it is written in the file, though the manual says it is a snapshot of the commands that exist when it runs.\n4. tcl.py:37-39 claims a registry fallback the code does not have.\n\nMATCHES: a bare word is looked up in the current namespace, then the global one.\nNOT SETTLED BY THE PAGE: relative qualified names (a::b).\n\nWHERE: tcl.py _resolve_callee (259-302), _namespace_imports (215-247). Report: ~/hypergumbo_lab_notebook/rulings_11292026/dolut/clj_ex_tcl_pas_nasm.md section 3; fixtures ~/hypergumbo_lab_notebook/rulings_11292026/dolut/fixtures/cetpn/tclt.\nDONE WHEN: the fixtures of 1 to 3 bind as tclsh resolves them (red first), with the moved edges on the Tcl trees counted and sampled."  # 2f20
+    fields: {}  # 2f20

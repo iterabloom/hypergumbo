@@ -19,3 +19,20 @@
     pr_ref:  # 3882
     description: "Found by the 2026-10-25 docstring staleness audit (dev 95c0ff7b93): a reviewer flagged it and a default-REJECT verifier confirmed it by reading the code itself (a repro where stated). Severity is not asserted; impact not measured on the corpus.\n\n- message_dispatch.py: depends_on does not match the scanned languages -- evidence: L58 `_DISPATCH_LANGUAGES = (\"javascript\", \"typescript\", \"rust\")` vs L389-392 `depends_on=[[\"python\", \"javascript\", \"ruby\", \"java\", \"go\", \"csharp\", \"elixir\", \"erlang\", \"rust\"]]`, with a comment citing postMessage/Erlang send/Akka tell, which the body never scans. Because the clause is a disjunction, a present python/ruby/... pass satisfies it, so a JS/Rust repo with a toolchain-blocked javascript or rust analyzer is never stamped PREREQUISITE_ABSENT. Fix: `depends_on=[[\"javascript\", \"rust\"]]`.\n\nOpposite direction from WI-ziguf (too narrow).\n\nNot asserted: that the fix is the one sketched above, or that no other language has the same shape."  # 3882
     fields: {}  # 3882
+- op: update  # ce7d
+  at: '2026-12-02T09:33:25Z'  # ce7d
+  by: agent  # ce7d
+  actor: jgstern_agent  # ce7d
+  clock: 2  # ce7d
+  nonce: ce7d  # ce7d
+  set:  # ce7d
+    status: wont_do  # ce7d
+  add:  # ce7d
+    duplicate_of: [INV-hujog-vamon-zafon-mikik-pisah-tanor-pumah-rogij]  # ce7d
+- op: discuss  # a83a
+  at: '2026-12-02T09:33:25Z'  # a83a
+  by: agent  # a83a
+  actor: jgstern_agent  # a83a
+  clock: 3  # a83a
+  nonce: a83a  # a83a
+  message: "Fold 2026-12-02, second pass (owner: fold same-issue items at any priority among the multi-language items). Folded into INV-hujog-vamon-zafon-mikik-pisah-tanor-pumah-rogij: message_dispatch's depends_on is one instance of hujog's statement. NOT FIXED: closed as a duplicate, not on evidence that the defect is gone; this item's text and thread stay here as the record."  # a83a

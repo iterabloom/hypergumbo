@@ -1,0 +1,21 @@
+- op: create  # 1255
+  at: '2026-12-07T01:50:05Z'  # 1255
+  by: agent  # 1255
+  actor: jgstern_agent  # 1255
+  clock: 1  # 1255
+  nonce: '1255'  # 1255
+  data:  # 1255
+    kind: work_item  # 1255
+    title: "supply chain: a file under nested workspace roots gets the first root a set happens to yield, so its reason differs run to run, seen on diesel (35 nodes)"  # 1255
+    status: todo_hard  # 1255
+    priority: 3  # 1255
+    parent:  # 1255
+    tags:  # 1255
+    - analysis_quality  # 1255
+    - step8_followup  # 1255
+    isbefore: []  # 1255
+    duplicate_of: []  # 1255
+    not_duplicate_of: []  # 1255
+    pr_ref:  # 1255
+    description: "REPRO (2026-12-07, found by the independent review of step 8's core commits; dev 9bcd8fef4): two surveys of ~/curriculum_repos/diesel with the same code and flags differ in `supply_chain.reason` on 35 nodes (\"in workspace migrations_internals\" against \"in workspace diesel_migrations\"). Stored maps: ~/hg_wt_scratch/step8/core/maps/{a1,a2,a2b}/rust_diesel.json.gz (a1 against a2: 13 nodes; a2 against a2b: 22; the code difference between those arms does not touch supply_chain.py). The review's comparison: ~/hg_wt_scratch/step8/core_review/strict_compare.py, results strict_runs_check.txt.\nMECHANISM: `_classify_file_core` (supply_chain.py, step 5, the loop `for pkg_root in package_roots:`) returns the FIRST workspace root the path is under, and `package_roots` is a `set[Path]` (`detect_package_roots` returns a set). Where workspace roots nest, the first match follows the set's iteration order, which follows the hash seed: the reviewer ordered diesel's three roots three ways with PYTHONHASHSEED=1..6. The tier is the same either way on diesel (first party); the reason string names a different package.\nEXTENT: seen on diesel only (nested Cargo workspace members). Not checked: whether any tree has nested roots where the two answers differ in TIER or in `is_test` (a test-directory pattern is matched against the path relative to the root that won, so a nested root can change it); the other callers of `package_roots`; the 17 other trees of that comparison showed no difference. The rule that is right (the innermost root, as the package a file belongs to) is a judgement not made here.\nCLOSE WHEN: two surveys of diesel under different PYTHONHASHSEED values give identical `supply_chain` on every node, by a stated rule for nested roots, with a test that fails when the roots are given in another order."  # 1255
+    fields: {}  # 1255

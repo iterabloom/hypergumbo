@@ -1,0 +1,22 @@
+- op: create  # 0bd0
+  at: '2026-11-30T14:31:16Z'  # 0bd0
+  by: agent  # 0bd0
+  actor: jgstern_agent  # 0bd0
+  clock: 1  # 0bd0
+  nonce: 0bd0  # 0bd0
+  data:  # 0bd0
+    kind: work_item  # 0bd0
+    title: "groovy: meta.parameters is absent when a parameter list has a parse error (untyped, final, annotated)"  # 0bd0
+    status: todo_soft  # 0bd0
+    priority: 3  # 0bd0
+    parent:  # 0bd0
+    tags:  # 0bd0
+    - groovy  # 0bd0
+    - analysis_quality  # 0bd0
+    - v21_residual  # 0bd0
+    isbefore: []  # 0bd0
+    duplicate_of: []  # 0bd0
+    not_duplicate_of: []  # 0bd0
+    pr_ref:  # 0bd0
+    description: "tree-sitter-groovy 0.1.2 cannot parse an untyped parameter (`def g(x)`, `f(a, b)`, `f(int a, b)`, `(final x)`, `(@Ann x)`). Since PR #2473 (the v21 pull request) (commit 816959148) the hashed signature is read from the list's text, so the stable id and the displayed signature are right (`(def x): def`), but `meta[\"parameters\"]` is still built from the damaged tree and is left out. Repro (gs/fixtures/WI-fanup_b3_untyped, `python probe.py groovy <dir>` on 576d876dd): A.g, A.f, A.h, A.m, A.n, A.d, A.e, A.k, A.q, A.r carry no `parameters` key; only `A.s` (`def s(def x)`) has `[{'name': 'x', 'type': 'def'}]`. Expected: the text reading fills `parameters` too, so the overload-by-arity consumers see every Groovy callable. Seen on the fixture; not counted on gradle. Fixing it changes no stable-id hash input (the hash already reads the text). Not checked: which consumers skip a callable with no `parameters`."  # 0bd0
+    fields: {}  # 0bd0

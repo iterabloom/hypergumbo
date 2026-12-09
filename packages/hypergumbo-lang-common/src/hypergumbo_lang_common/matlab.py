@@ -25,12 +25,20 @@ A function nested in another hashes the enclosing functions' names beside its
 own (INV-fabih); methods and file-level functions keep ``Class.name`` / ``name``.
 
 Pass 1 collects symbols from every file and fills their docstrings with
-``populate_docstrings_from_tree``. The registry built between passes maps the
-bare symbol name (methods too, not ``Class.method``) to its id across
-functions, methods and classes; it is last-writer-wins, so same-named symbols
-in different files or classes collapse to whichever was collected last.
-Pass 2 emits a ``calls`` edge for each ``function_call`` inside a function: a
-registry hit at confidence 1.0, otherwise ``matlab:unresolved:<name>`` at 0.6.
+``populate_docstrings_from_tree``. The registry built between passes is a
+``HolderRegistry`` keyed by the bare symbol name (methods too, not
+``Class.method``) across functions, methods and classes: it keeps every
+declaration of a name, so same-named symbols in different files or classes
+are a tie, not the one collected last.
+Pass 2 emits a ``calls`` edge for each ``function_call`` inside a function, with
+evidence ``ast_call_direct`` and no confidence of its own: confidence is derived
+from the evidence (ADR-0039). The callee is chosen by the shared
+``NameResolver.lookup`` with the caller's file (ADR-0064): the one declaration
+of the name (``resolved_by`` name), else the one in the caller's own file
+(``same_file``), else none. A name no file declares, and a name several files
+declare with none of them the caller's, is an unresolved edge to an
+``edge_target.external_target`` stand-in (ADR-0037) and gets the lower
+unresolved base.
 Calls outside any function are dropped.
 """
 
@@ -40,15 +48,22 @@ from pathlib import Path
 from typing import ClassVar, Iterator, Optional, TYPE_CHECKING
 
 from hypergumbo_core.discovery import classify_dot_m_file, find_files
+from hypergumbo_core.ir import new_execution_id
 from hypergumbo_core.ir import AnalysisRun, Edge, PASS_VERSION, Span, Symbol, _get_python_toolchain, make_pass_id
 from hypergumbo_core.analyze.base import (
-    AnalysisResult, TreeSitterAnalyzer, ancestor_labels, make_symbol_id,
-    populate_docstrings_from_tree,
+    AnalysisResult, SymbolsAt, TreeSitterAnalyzer, ancestor_labels, make_symbol_id,
+    distinguish_same_line_ids, enclosing_declared_symbol,
+    populate_docstrings_from_tree, symbols_at,
 )
+
+#: The declarations a MATLAB call is anchored on.
+_FUNCTION_NODES = frozenset({"function_definition"})
+from hypergumbo_core.analyze.edge_target import external_target
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.analyze.cyclomatic import compute_cyclomatic_complexity
 from hypergumbo_core.analyze.base import node_own_text as _get_node_text
 from hypergumbo_core.pass_silence import DEPENDENCY_UNAVAILABLE
+from hypergumbo_core.symbol_resolution import HolderRegistry, NameResolver
 
 if TYPE_CHECKING:
     import tree_sitter
@@ -229,58 +244,39 @@ def _extract_symbols_recursive(
         _extract_symbols_recursive(child, path, repo_root, symbols, run_id, analyzer, class_name)
 
 
-def _find_enclosing_function(
-    node: "tree_sitter.Node", path: Path, repo_root: Path,
-) -> Optional[str]:
-    """Find the enclosing function for a node."""
-    current = node.parent
-    class_name = None
-    func_name = None
-    func_node = None
-    # Walk all the way up to find both function and class context
-    while current is not None:
-        if current.type == "class_definition":
-            if class_name is None:
-                class_name = _get_identifier(current)
-        if current.type == "function_definition":
-            if func_name is None:  # Capture innermost function
-                func_name = _get_identifier(current)
-                func_node = current
-        current = current.parent
-
-    if func_name and func_node:
-        qualified_name = f"{class_name}.{func_name}" if class_name else func_name
-        kind = "method" if class_name else "function"
-        return make_symbol_id(
-            "matlab", str(path.relative_to(repo_root)),
-            func_node.start_point[0] + 1, func_node.end_point[0] + 1,
-            qualified_name, kind,
-        )
-    return None  # pragma: no cover
-
-
 def _extract_edges_recursive(
     node: "tree_sitter.Node",
-    path: Path,
-    repo_root: Path,
+    functions_at: SymbolsAt,
     edges: list[Edge],
-    symbol_registry: dict[str, str],
+    resolver: NameResolver,
+    rel_path: str,
     run_id: str,
 ) -> None:
-    """Extract edges from a syntax tree node recursively."""
+    """Extract edges from a syntax tree node recursively.
+
+    A call's caller is the innermost enclosing function that has a symbol, found
+    by the declaration's POSITION (``functions_at``, :func:`symbols_at` over the
+    file's symbols), so two functions of one name on one line each anchor
+    their own calls. The callee is the shared lookup's choice with the
+    caller's file (``rel_path``, the form the symbols' paths take): a name
+    several files declare, none of them the caller's, stays unresolved.
+    """
     if node.type == "function_call":
-        caller_id = _find_enclosing_function(node, path, repo_root)
-        if caller_id:
+        caller = enclosing_declared_symbol(node, functions_at, _FUNCTION_NODES)
+        if caller is not None:
+            caller_id = caller.id
             callee_name = _get_identifier(node)
 
             if callee_name:
-                callee_id = symbol_registry.get(callee_name)
-                # ADR-0039: a registry hit derives the ast_call_direct base and a miss
-                # is unresolved (ADR-0037), deriving the unresolved base. The old
-                # ``1.0 if hit else 0.6`` put every hit over the 0.85 ceiling.
-                resolved = callee_id is not None
-                if callee_id is None:
-                    callee_id = f"matlab:unresolved:{callee_name}"
+                found = resolver.lookup(callee_name, allow_suffix=False, caller_path=rel_path)
+                # ADR-0039: a bound call derives the ast_call_direct base; one the
+                # lookup did not bind (no declaration, or a tie it refused) is
+                # unresolved (ADR-0037), deriving the unresolved base.
+                resolved = found.symbol is not None
+                callee_id = (
+                    found.symbol.id if found.symbol is not None
+                    else external_target("matlab", callee_name)[0]
+                )
 
                 line = node.start_point[0] + 1
                 edge = Edge.create(
@@ -293,12 +289,13 @@ def _extract_edges_recursive(
                     evidence_type="ast_call_direct",
                     is_resolved=resolved,
                     evidence_lang="matlab",
+                    resolved_by=found.resolved_by if resolved else None,
                 )
                 edges.append(edge)
 
     # Recursively process children
     for child in node.children:
-        _extract_edges_recursive(child, path, repo_root, edges, symbol_registry, run_id)
+        _extract_edges_recursive(child, functions_at, edges, resolver, rel_path, run_id)
 
 
 class MatlabAnalyzer(TreeSitterAnalyzer):
@@ -328,10 +325,8 @@ class MatlabAnalyzer(TreeSitterAnalyzer):
                 skip_reason_code=DEPENDENCY_UNAVAILABLE,
             )
 
-        import uuid as uuid_module
-
         start_time = time.time()
-        run_id = f"uuid:{uuid_module.uuid4()}"
+        run_id = new_execution_id()
 
         parser = self._create_parser()
         matlab_files = list(find_matlab_files(repo_root))
@@ -341,7 +336,9 @@ class MatlabAnalyzer(TreeSitterAnalyzer):
 
         symbols: list[Symbol] = []
         edges: list[Edge] = []
-        symbol_registry: dict[str, str] = {}  # name -> id
+        # Every declaration of each name, so a name two files declare is a
+        # tie the lookup sees rather than the one collected last (ADR-0064).
+        symbol_registry: dict[str, Symbol] = HolderRegistry()
 
         # Pass 1: Collect all symbols
         for path in matlab_files:
@@ -350,21 +347,28 @@ class MatlabAnalyzer(TreeSitterAnalyzer):
                 tree = parser.parse(content)
                 before = len(symbols)
                 _extract_symbols_recursive(tree.root_node, path, repo_root, symbols, run_id, self)
+                # Two same-name declarations on one line are two symbols with one
+                # location id: the later takes its ``@<column>`` (ADR-0036 Ruling 1),
+                # before the edge pass reads an id off a symbol.
+                distinguish_same_line_ids(symbols[before:])
                 populate_docstrings_from_tree(tree.root_node, content, symbols[before:])
             except Exception:  # pragma: no cover
                 pass
 
         # Build symbol registry
         for sym in symbols:
-            symbol_registry[sym.name] = sym.id
+            symbol_registry[sym.name] = sym
+        resolver = NameResolver(symbol_registry)
 
         # Pass 2: Extract edges
         for path in matlab_files:
             try:
                 content = path.read_bytes()
                 tree = parser.parse(content)
+                rel_path = str(path.relative_to(repo_root))
                 _extract_edges_recursive(
-                    tree.root_node, path, repo_root, edges, symbol_registry, run_id
+                    tree.root_node, symbols_at(symbols, rel_path),
+                    edges, resolver, rel_path, run_id,
                 )
             except Exception:  # pragma: no cover
                 pass

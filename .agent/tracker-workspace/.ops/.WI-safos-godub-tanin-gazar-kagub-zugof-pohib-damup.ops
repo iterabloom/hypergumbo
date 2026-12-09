@@ -1,0 +1,22 @@
+- op: create  # 6141
+  at: '2026-12-05T02:10:54Z'  # 6141
+  by: agent  # 6141
+  actor: jgstern_agent  # 6141
+  clock: 1  # 6141
+  nonce: '6141'  # 6141
+  data:  # 6141
+    kind: work_item  # 6141
+    title: "The map names the repository file a process launch runs (an edge to the script or program, or the launch marked unresolved)"  # 6141
+    status: todo_hard  # 6141
+    priority: 4  # 6141
+    parent:  # 6141
+    tags:  # 6141
+    - test_selection  # 6141
+    - dataflow  # 6141
+    - analysis_quality  # 6141
+    isbefore: []  # 6141
+    duplicate_of: []  # 6141
+    not_duplicate_of: []  # 6141
+    pr_ref:  # 6141
+    description: "GOAL\nThe behavior map states which repository file a process launch runs: for each call the I/O catalogue rows under `subprocess` (subprocess.run / Popen / call, os.system, os.posix_spawn, ...), either an edge from the calling function to the script or program file in the repository it executes, or the launch marked unresolved.\n\nEXAMPLE\ntests/test_prepare_release_version_history.py runs `subprocess.run([\"bash\", \"-c\", harness])` where the harness is built from `PREPARE_RELEASE = REPO_ROOT / \"scripts\" / \"prepare-release\"`. Resolved, a change to scripts/prepare-release selects that test.\n\nHOW\nReuse the path resolution built for file reads (the item before this one) on the argv and on strings handed to a shell. What exists: linkers/subprocess_cli.py matches a literal argv to this project's CLI commands (a different target: a command handler, not a file) and does not resolve computed arguments or script paths; extend beside it, do not duplicate its CLI matching.\n\nWHAT IT DOES NOT GIVE\nWhat the child then reads. For a script in the repository in a language whose reads are analysed (the bash analyzer records the shell's own reads and writes), following the launch edge to the script's reads may cover it; any other child stays unresolved, and a test that launches one keeps rerunning.\n\nCLOSE WHEN\nOn this repository's map the example has an edge to scripts/prepare-release; a launch whose argv is not folded is marked unresolved with its reason; a test fails when the edge is removed."  # 6141
+    fields: {}  # 6141

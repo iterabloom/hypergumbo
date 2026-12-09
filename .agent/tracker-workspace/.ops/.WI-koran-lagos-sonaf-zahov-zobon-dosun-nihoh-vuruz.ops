@@ -1,0 +1,32 @@
+- op: create  # 2608
+  at: '2026-12-05T05:07:48Z'  # 2608
+  by: agent  # 2608
+  actor: jgstern_agent  # 2608
+  clock: 1  # 2608
+  nonce: '2608'  # 2608
+  data:  # 2608
+    kind: work_item  # 2608
+    title: "hypergumbo-social: `social follow/unfollow/following` keep a list of trusted author keys in $XDG_CONFIG_HOME/hypergumbo/social/follows.toml"  # 2608
+    status: todo_soft  # 2608
+    priority: 3  # 2608
+    parent:  # 2608
+    tags:  # 2608
+    - hypergumbo_social  # 2608
+    - someday  # 2608
+    isbefore:  # 2608
+    - WI-tujap-bitat-kahim-kuhad-dapiv-luhuk-fajum-supub  # 2608
+    duplicate_of: []  # 2608
+    not_duplicate_of: []  # 2608
+    pr_ref:  # 2608
+    description: "CONTEXT: hypergumbo-social is a proposed optional package (packages/hypergumbo-social, NOT core) for anonymously sharing hypergumbo catalogue overlays between users over Tor. Design rule: Tor carries only writes (clients upload signed envelopes over ordinary 3-hop circuits to one mailbox onion service); all reads come from a clearnet git mirror that readers fetch whole, so Tor load grows with writers, not readers. Full plan: ~/hypergumbo_lab_notebook/notebookjournal_12042026_2354.md (§4 row 5).\n\nThe follow list is the MVP's only trust allowlist: `pull` installs overlays from followed keys and ignores everything else in the mirror. Validate key format on follow; following twice is a no-op; unfollow of an unknown key reports and exits nonzero. Optional free-text label per key.\n\nCLOSE WHEN: tests cover add, duplicate add, remove, unknown remove, malformed key, and listing."  # 2608
+    fields: {}  # 2608
+- op: update  # 9099
+  at: '2026-12-05T05:24:02Z'  # 9099
+  by: agent  # 9099
+  actor: jgstern_agent  # 9099
+  clock: 2  # 9099
+  nonce: '9099'  # 9099
+  set:  # 9099
+    priority: 3  # 9099
+  remove:  # 9099
+    tags: [someday]  # 9099

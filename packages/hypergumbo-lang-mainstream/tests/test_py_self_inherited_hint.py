@@ -35,6 +35,18 @@ from hypergumbo_lang_mainstream.py import (
 )
 
 
+#: What the inherited-calls linker's sites write on a saved edge: every one is
+#: ``ast_call``, told apart by the resolution mark and the confidence.
+_SITE_1 = ("ast_call", "own_type", 0.9)
+_SITE_3 = ("ast_call", "receiver_type", 0.8)
+
+
+def _site_of(edge: dict) -> tuple:
+    """(evidence type, resolution mark, confidence) of a saved map's edge."""
+    meta = edge.get("meta") or {}
+    return (meta.get("evidence_type"), meta.get("resolved_by"), edge.get("confidence"))
+
+
 def _analyze(tmp_path: Path, src: str):
     f = tmp_path / "m.py"
     f.write_text(src)
@@ -444,16 +456,14 @@ class TestSelfInheritedEndToEnd:
             "Logger.info via the Site-3 parent-field walk"
         )
         assert calls[0]["is_resolved"] is True
-        assert (calls[0].get("meta") or {}).get(
-            "evidence_type"
-        ) == "ast_call_inherited_field"
+        assert _site_of(calls[0]) == _SITE_3
 
     def test_own_field_external_type_stays_unresolved(
         self, tmp_path: Path
     ) -> None:
         # Shadow-safety lock: an OWN field whose type is not an in-tree class
         # (self.svc = Svc(), Svc undefined) has no parent field of that name, so
-        # the Site-3 walk finds nothing -> NO ast_call_inherited_field edge (no
+        # the Site-3 walk finds nothing -> NO Site-3 edge (no
         # confidently-wrong resolution). NOTE: evidence_type is nested UNDER
         # meta in the serialized edge (Edge.to_dict), so the filter must read
         # (e.get("meta") or {}).get("evidence_type") — a top-level lookup is
@@ -477,8 +487,7 @@ class TestSelfInheritedEndToEnd:
         data = json.loads(out_path.read_text())
         inherited_field_edges = [
             e for e in data["edges"]
-            if (e.get("meta") or {}).get("evidence_type")
-            == "ast_call_inherited_field"
+            if _site_of(e) == _SITE_3
         ]
         assert inherited_field_edges == []
 
@@ -491,7 +500,7 @@ class TestSelfInheritedEndToEnd:
         # it — but class_own_field_names captures the NAME. The Site-3 gate's
         # `field_name not in own_field_names` excludes it, so self.handle.send()
         # does NOT resolve to the PARENT's `handle: Logger` (a different type) —
-        # no confidently-wrong ast_call_inherited_field edge to Logger.send.
+        # no confidently-wrong Site-3 edge to Logger.send.
         import json
 
         from hypergumbo_core.cli import run_behavior_map
@@ -1491,9 +1500,7 @@ class TestWiSupatEndToEndRecall:
             "field_type_ids collision-recovery did not fire e2e "
             "(Sub.run -> log1.Logger.info unresolved)"
         )
-        assert (resolved[0].get("meta") or {}).get("evidence_type") == (
-            "ast_call_inherited_field"
-        )
+        assert _site_of(resolved[0]) == _SITE_3
 
     def test_enclosing_class_id_recall_fires_e2e(self, tmp_path: Path) -> None:
         # enclosing_class_id: two same-name Worker classes;
@@ -1540,6 +1547,4 @@ class TestWiSupatEndToEndRecall:
             "enclosing_class_id collision-recovery did not fire e2e "
             "(w1.Worker.run -> BaseA.greet unresolved)"
         )
-        assert (resolved[0].get("meta") or {}).get("evidence_type") == (
-            "ast_call_inherited"
-        )
+        assert _site_of(resolved[0]) == _SITE_1

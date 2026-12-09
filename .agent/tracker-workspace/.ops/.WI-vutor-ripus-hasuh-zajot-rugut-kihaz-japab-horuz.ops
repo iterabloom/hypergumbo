@@ -1,0 +1,21 @@
+- op: create  # 499a
+  at: '2026-12-07T05:12:26Z'  # 499a
+  by: agent  # 499a
+  actor: jgstern_agent  # 499a
+  clock: 1  # 499a
+  nonce: 499a  # 499a
+  data:  # 499a
+    kind: work_item  # 499a
+    title: "anchor edges count as tested what a construction does not run: another class's init block in the same file, a secondary constructor's body, a member's default construction"  # 499a
+    status: todo_hard  # 499a
+    priority: 3  # 499a
+    parent:  # 499a
+    tags:  # 499a
+    - analysis_quality  # 499a
+    - step8_followup  # 499a
+    isbefore: []  # 499a
+    duplicate_of: []  # 499a
+    not_duplicate_of: []  # 499a
+    pr_ref:  # 499a
+    description: "REPRO (2026-12-07, same check, fixture ~/hg_wt_scratch/step8/kotlin_check2/fx/kreach; same answer on dev 9bcd8fef4): one Kotlin file holds `class B { init { bInit() } }` and `class A(val b: B?)`; a test does `A(null)`. `test-coverage` counts `bInit` as tested, though no `B` is constructed. Path: test -> `A` -> the file (the member-to-container anchor) -> `B` (the file-to-class anchor) -> `B`'s body calls. Second shape, fixture ~/hg_wt_scratch/step8/kotlin_review/fx/k10: a helper called only in a SECONDARY constructor's body counts as tested when the test runs the primary, because the secondary's body calls are anchored on the class. Third, read on binaryen: `HeapType::HeapType()` counts as tested through `Module::getTag` -> Module -> wasm.h -> class `Tag` -> a member's default construction.\nMECHANISM: the anchor contract treats \"a file's class bodies run when the file loads\" and \"a class's body calls run when the class is reached\" as execution, which is false for a Kotlin `init` block (it runs on construction of THAT class), for a constructor body anchored on its class, and for a C++ member's default construction.\nEXTENT: three shapes read. On the 18 stored maps of step 8, the functions newly reached by tests ONLY through an anchor out of a constructed class: libzmq 1 of 54, binaryen 1 of 4, sherpa-onnx 0 of 10, jedis 0. Not measured: how many functions the anchors already made \"tested\" wrongly on dev, in any language.\nCLOSE WHEN: on `fx/kreach` `bInit` is not tested, and the count of functions reached by tests only through a file-to-class or class-body anchor is tabled for the 18 trees with a seeded 30 read."  # 499a
+    fields: {}  # 499a

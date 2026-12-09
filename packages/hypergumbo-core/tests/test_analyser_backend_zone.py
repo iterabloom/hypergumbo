@@ -29,7 +29,8 @@ import yaml
 
 from hypergumbo_core import safety_zones
 
-_WRAPPERS = ["backend_index_rust_analyzer", "backend_index_scip_python"]
+_WRAPPERS = ["backend_index_rust_analyzer", "backend_index_scip_python",
+             "backend_index_scip_typescript", "backend_index_scip_java"]
 _DOCS = Path(__file__).resolve().parents[3] / "docs"
 
 
@@ -107,6 +108,23 @@ def test_the_claim_text_names_every_backend_launch_and_its_enablers() -> None:
     (claim,) = [c for c in claims["claims"] if c["id"] == "runtime-cli-no-subprocess"]
     text = " ".join(claim["text"].split())
     for needle in ("rust-analyzer scip", "scip-python index", "scip-python --version",
+                   "scip-typescript index", "scip-typescript --version",
                    "HYPERGUMBO_RUST_ANALYZER", "HYPERGUMBO_SCIP_PYTHON",
+                   "HYPERGUMBO_SCIP_TYPESCRIPT", "scip-java index", "HYPERGUMBO_SCIP_JAVA",
                    ".hypergumbo.toml", "trust-backend", "analyser_backend"):
         assert needle in text, needle
+
+
+def test_the_network_claim_states_the_scip_java_exception() -> None:
+    """Owner ruling: no --offline default, so the network claim names the
+    exception instead: the enabled scip-java backend's build tool downloads
+    what the build declares, and hypergumbo itself sends nothing."""
+    claims = yaml.safe_load((_DOCS / "hypergumbo.claims.yaml").read_text())
+    (claim,) = [c for c in claims["claims"] if c["id"] == "runtime-cli-no-network"]
+    text = " ".join(claim["text"].split())
+    for needle in ("scip-java", "HYPERGUMBO_SCIP_JAVA", "trust-backend",
+                   "dependencies, plugins, and the distribution its wrapper names",
+                   "hypergumbo itself sends nothing", "no --offline default"):
+        assert needle in text, needle
+    assert claim["constraint"] == {"taint_flow": {
+        "source_taint": "runtime_cli_entry", "prohibited_sink_zone": "network"}}

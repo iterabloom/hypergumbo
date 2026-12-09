@@ -1,0 +1,36 @@
+- op: create  # ef1f
+  at: '2026-11-20T11:09:47Z'  # ef1f
+  by: agent  # ef1f
+  actor: jgstern_agent  # ef1f
+  clock: 1  # ef1f
+  nonce: ef1f  # ef1f
+  data:  # ef1f
+    kind: work_item  # ef1f
+    title: "swift: an unlabelled subscript is named after its internal parameter name, so renaming it moves the id"  # ef1f
+    status: todo_soft  # ef1f
+    priority: 4  # ef1f
+    parent:  # ef1f
+    tags:  # ef1f
+    - swift  # ef1f
+    - stable_id  # ef1f
+    isbefore: []  # ef1f
+    duplicate_of: []  # ef1f
+    not_duplicate_of: []  # ef1f
+    pr_ref:  # ef1f
+    description: "A Swift subscript with no external label is named after its internal parameter name: `subscript(i: Int)` becomes `subscript(i:)`, so renaming `i`, which callers never write, moves its stable id. A subscript's external label (`subscript(key k: K)`) is identity; the internal name is not.\n\nThe fix moves every unlabelled subscript's id, so it needs a scheme bump. It was left out of PR 5 (v17) deliberately.\n\nFound by PR 5 agent 1 (WI-lonoh). Repro: ~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/pr5/lonoh/residual_fixtures/R.swift."  # ef1f
+    fields: {}  # ef1f
+- op: discuss  # 826e
+  at: '2026-11-30T14:38:56Z'  # 826e
+  by: agent  # 826e
+  actor: jgstern_agent  # 826e
+  clock: 2  # 826e
+  nonce: 826e  # 826e
+  message: "Closed by PR #2473 (the v21 pull request), commit a0bfb9dce (a stable-id bump): a Swift subscript is named by its argument labels only, the first of two names (`subscript(key k: K)` is `subscript(key:)`) and `_:` for a parameter with one name, so `subscript(i: Int)` is `subscript(_:)` and renaming `i`, which callers never write, moves nothing. The same name feeds the symbol name, the node id, the stable id and the scope label of what the subscript declares. Re-run on the branch tip 576d876dd with analyze_swift on the fixture's two trees (i and j differ only by the internal name): S.subscript(_:) is 03071b3b9ab1b1d0 in both, where the base code gave subscript(i:) c3190acb35203179 and subscript(j:) 540f3d4a8b6f1408; the labelled control subscript(key:) keeps 2a49817f758fb829 in all four runs. The builder's tree figures (28 subscript ids moved on vapor, Alamofire, TCA and swift-nio, with their node ids) were not re-run. Not checked: subscripts with default arguments on a real tree. Residuals: none. Evidence commit 576d876dd is the pull request's branch one test-only commit before its tip; dev after the merge is eb63adae8."  # 826e
+- op: update  # 244e
+  at: '2026-11-30T14:38:56Z'  # 244e
+  by: agent  # 244e
+  actor: jgstern_agent  # 244e
+  clock: 3  # 244e
+  nonce: 244e  # 244e
+  set:  # 244e
+    status: done  # 244e

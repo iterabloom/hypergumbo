@@ -1,0 +1,30 @@
+- op: create  # 0271
+  at: '2026-11-30T14:28:20Z'  # 0271
+  by: agent  # 0271
+  actor: jgstern_agent  # 0271
+  clock: 1  # 0271
+  nonce: '0271'  # 0271
+  data:  # 0271
+    kind: work_item  # 0271
+    title: "C++: a template base class (`: public MoveOnly<X, Y>`, CRTP) records no base_classes and no extends edge"  # 0271
+    status: todo_soft  # 0271
+    priority: 3  # 0271
+    parent:  # 0271
+    tags:  # 0271
+    - cpp  # 0271
+    - analysis_quality  # 0271
+    - call_graph  # 0271
+    - v21_residual  # 0271
+    isbefore: []  # 0271
+    duplicate_of: []  # 0271
+    not_duplicate_of: []  # 0271
+    pr_ref:  # 0271
+    description: "Construct: a C++ class whose base is a template instance. `_extract_base_classes_cpp` (cpp.py:724) reads only `type_identifier` and `qualified_identifier` children of the `base_class_clause`, so a `template_type` base is dropped. Repro (probe/tb/a.hpp): `template <typename D, typename T> class MoveOnly {};` / `class Y : public MoveOnly<Y, int> { public: void r() {} };` / `class B {};` / `class W : public B {..};`; `python -m hypergumbo_core run probe/tb --out x.json` at 576d876dd: W has base_classes [B] and `extends W -> B`; Y has no base_classes and no extends edge. Expected: Y's base MoveOnly (with or without its arguments) and an extends edge to the template class, so inherited members and dispatch reach it. Seen: sherpa-onnx c-api, every class of cxx-api.h derives from `MoveOnly<..>` (15 classes, 0 extends edges); not counted on other trees. Hash input: base_classes is not referenced in identity_schemes.py, overload_arity.py or ir.py (grep), so a fix adds facts and edges; whether any stable-id input reads base classes elsewhere was not checked. Not checked: CUDA and ObjC++ class heads."  # 0271
+    fields: {}  # 0271
+- op: discuss  # 8750
+  at: '2026-11-30T18:23:12Z'  # 8750
+  by: agent  # 8750
+  actor: jgstern_agent  # 8750
+  clock: 2  # 8750
+  nonce: '8750'  # 8750
+  message: "A consumer of this gap since PR #2476: a constructor now constructs its bases, read from `_extract_base_classes_cpp`; a template base (`struct D : TB<int>`) is not in that list, so neither its implicit nor its explicit (`: TB<int>(1)`) construction is drawn and `TB`'s constructors stay dead-code candidates. Test `test_initializers_it_cannot_place_construct_nothing` pins today's behaviour."  # 8750

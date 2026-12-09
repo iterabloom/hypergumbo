@@ -22,6 +22,7 @@ import jsonschema
 import pytest
 from referencing import Registry, Resource
 from referencing.jsonschema import DRAFT202012
+from hypergumbo_core.identity_schemes import SHAPE_ID_PREFIX, STABLE_ID_PREFIX
 
 
 def _has_hypergumbo_meta() -> bool:
@@ -182,8 +183,8 @@ class TestSchemaValidation:
             span=Span(start_line=1, end_line=5, start_col=0, end_col=10),
             origin="python",
             origin_run_id="uuid:12345",
-            stable_id="hgstableid15:stable123",
-            shape_id="hgshapeid4:shape456",
+            stable_id=f"{STABLE_ID_PREFIX}stable123",
+            shape_id=f"{SHAPE_ID_PREFIX}shape456",
             qualified_name="module.test_func",
             fingerprint="sha256:content789",
             quality={"score": 0.95, "reason": "well-documented"},
@@ -854,8 +855,9 @@ class TestTopLevelBlockTyping:
             [{"src": "n1", "dst": "n2", "confidence": 0.9}],
             profile={"languages": {"python": {"files": 1}}},
         )
-        # ``repository`` is a view's key (WI-lokuj): the full map has none.
-        assert set(metrics) == set(metrics_props) - {"repository"}
+        # ``repository`` and ``scope`` are a view's keys (WI-lokuj, WI-kojof):
+        # the full map has neither.
+        assert set(metrics) == set(metrics_props) - {"repository", "scope"}
         # debug sub-block keys declared too
         debug_props = metrics_props["debug"]["properties"]
         assert set(metrics["debug"]) <= set(debug_props)
@@ -864,6 +866,7 @@ class TestTopLevelBlockTyping:
         view = view_metrics([], [], metrics)
         assert set(view) <= set(metrics_props)
         assert "repository" in view
+        assert view["scope"] == "view"
         assert set(view["repository"]) == set(
             metrics_props["repository"]["properties"])
 
@@ -962,7 +965,9 @@ class TestTopLevelBlockTyping:
         schema = load_schema()
         rc_props = schema["properties"]["reproducibility_context"]["properties"]
         rc = build_reproducibility_context()
-        assert set(rc) == set(rc_props)
+        assert set(rc) | {"byte_reproducible"} == set(rc_props)
+        flagged = build_reproducibility_context(byte_reproducible=True)
+        assert set(flagged) == set(rc_props)
         captured_props = rc_props["captured"]["properties"]
         assert set(rc["captured"]) <= set(captured_props)
 

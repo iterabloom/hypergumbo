@@ -1,0 +1,21 @@
+- op: create  # e986
+  at: '2026-12-03T14:31:36Z'  # e986
+  by: agent  # e986
+  actor: jgstern_agent  # e986
+  clock: 1  # e986
+  nonce: e986  # e986
+  data:  # e986
+    kind: work_item  # e986
+    title: "Kotlin: a builder declared '= apply { }' writes no return type, so a chain through it types nothing (okhttp: 5 of 17 sampled lost calls were right)"  # e986
+    status: todo_hard  # e986
+    priority: 2  # e986
+    parent:  # e986
+    tags:  # e986
+    - analysis_quality  # e986
+    - shared_call_resolution  # e986
+    isbefore: []  # e986
+    duplicate_of: []  # e986
+    not_duplicate_of: []  # e986
+    pr_ref:  # e986
+    description: "STATEMENT: a Kotlin function whose body is an expression that returns its receiver (`fun url(u: HttpUrl) = apply { this.url = u }`, `= also { }`, `= this`) gives a call on its result the type of its class. OBSERVED: such a function writes no return type, so its symbol carries no `return_type`, and the shared pass types nothing from it: a builder chain through it stops there. On okhttp, 5 of 17 sampled calls that were resolved before receiver origins and are not now were right, and they pass through such a builder (`client.newBuilder().proxy(..).build()` then `.newCall(..)`, HttpOverHttp2Test.kt:2089, 2137) or through an extension function's result; the Kotlin worker counted 1,019 okhttp stubs whose origin ends at a callee with no written return type. WANTED: one fact on the symbol saying the callable returns its receiver (or `inferred_return_type` with the class), written from the body's shape and not parsed from the signature, read by the pass where it reads `return_type`. Evidence: ~/hypergumbo_lab_notebook/demo_prep_12022026/origins_pr2_results/ (RESULTS_core.md, RESULTS_kotlin.md, RESULTS_java.md; the blind judge's items.json, verdicts.json and key); maps ~/hg_wt_scratch/origins/okhttp.tip3.json and jedis.tip3.json against ~/hg_wt_scratch/rfacts/okhttp.after.json and jedis.after.json. Found while building receiver origins (PR #2538, ADR-0064 step 1)."  # e986
+    fields: {}  # e986

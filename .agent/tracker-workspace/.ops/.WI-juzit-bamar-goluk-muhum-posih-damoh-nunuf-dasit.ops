@@ -27,3 +27,39 @@
   clock: 2  # 450a
   nonce: 450a  # 450a
   message: "P3 REVIEW 2026-11-01 (dev 100b6fbb6e; owner-requested re-check of open P3 items last modified before 2026-10-20; fixtures under ~/hypergumbo_lab_notebook/p3_review_11012026/langs2/). VERDICT: CURRENT. 2026-11-01 review at dev 100b6fbb6e: A/B fixture, User calls [s frob] on Svc *s where frob is on Base. With Svc declared by @interface+@implementation (2 class symbols) the edge stays objc:external:frob (hint Svc); removing Svc.m (1 symbol) yields User.go -> Base.frob (ast_call_inherited_method 0.7). The guard at inherited_calls.py L1322 (src_lang not in _LEGACY_SITE2_LANGS={java}) is unchanged and objc.py stamps no receiver_type_id. MECHANISM: Site-2 strict same-name guard counts class symbols, and objc mints one class symbol per @interface/@implementation/category."  # 450a
+- op: discuss  # 5a53
+  at: '2026-11-24T05:40:49Z'  # 5a53
+  by: agent  # 5a53
+  actor: jgstern_agent  # 5a53
+  clock: 3  # 5a53
+  nonce: 5a53  # 5a53
+  message: "PR #2354 (stable-id v19, 2026-11-23/24), guards agent: the several class symbols one ObjC class gets (this item's premise) also share ONE stable id: `@interface Foo` and `@implementation Foo` both emit `class Foo` with one stable id (fixture ~/hypergumbo_lab_notebook/v19_11232026/guards/repro_objc/objc1/a.m). After the PR's ObjC branch fix (0d15be78c), the pre-split tie groups left are AFNetworking 71, CocoaLumberjack 216, ReactiveObjC 71 (guards/RESULTS.md \"Follow-up 2\"); the PR did not classify them, and how many are interface/implementation/category pairs was not checked. Whether one ObjC class should be one symbol, or several symbols with distinct stable ids, is the decision both this item's guard and the stable-id tie wait on."  # 5a53
+- op: discuss  # 7dfe
+  at: '2026-11-29T22:42:02Z'  # 7dfe
+  by: agent  # 7dfe
+  actor: jgstern_agent  # 7dfe
+  clock: 4  # 7dfe
+  nonce: 7dfe  # 7dfe
+  message: "Owner ruling 2026-11-29 on the stable-id packet's section F (\"for F please close and rescope as you suggest\"). Re-run 2026-11-29 on dev c11796ace (scheme hypergumbo-stableid-v20), fixture copies under /tmp/packet_f_rerun (sources kept in ~/hypergumbo_lab_notebook/bump_packet_11292026/fixtures/).\nPART CLOSED: the Site-2 guard part no longer reproduces. The 11-01 A/B, both arms run today: juzit_a (Svc.h and Svc.m, two class symbols Svc a910cb6d1e970b6a / 36f2dc047d9184fb) and juzit_b (Svc.h only). Both arms give the same resolved edge User.go -> Base.h:2 Base.frob (0.70, resolved_by receiver_type, inherited-calls linker). The packet's reader names commit 3cbe147e3 as the change (g1.md). STILL OPEN: one symbol per class against one per part, and the category name (decision C3 of the packet; no ruling yet)."  # 7dfe
+- op: discuss  # 5da6
+  at: '2026-11-29T22:52:11Z'  # 5da6
+  by: agent  # 5da6
+  actor: jgstern_agent  # 5da6
+  clock: 5  # 5da6
+  nonce: 5da6  # 5da6
+  message: "OWNER RULING 2026-11-29 (in session) on the stable-id packet (~/hypergumbo_lab_notebook/bump_packet_11292026/PACKET.md). Owner: \"suppose we include all of A and B, and include C while following your recommendation for each item, and also address everything in E, plus everything remaining in WI-rosog, WI-juzit, WI-zopan, WI-tadam, WI-dokos, WI-fanup, WI-nugod, and WI-gikif. what is the minimum number of PRs ...\", then: \"go ahead with the one PR, as you suggest\". So ONE pull request carries scheme v21 and the no-bump parts. FOR THIS ITEM: decision C3 = one symbol per class (its @interface, class extension and @implementation in one file merge); a named category keeps its own symbol with the category name hashed."  # 5da6
+- op: discuss  # 7a36
+  at: '2026-11-30T14:38:45Z'  # 7a36
+  by: agent  # 7a36
+  actor: jgstern_agent  # 7a36
+  clock: 6  # 7a36
+  nonce: 7a36  # 7a36
+  message: "PR #2473 (the v21 pull request) builds the owner's ruling C3 in three commits: 4ccfa8667 hashes a named category's name (the symbol stays named Foo, meta.category carries the name), b4b60e775 merges the @interface, class extension and @implementation of one class in one file into the first part, which keeps its stable id, and a14fe5f75 keeps the members of a merged-away part inside their class. Re-run at 576d876dd: the merge fixture gives one Foo with base classes NSObject, P and Q and the stable id a lone @interface Foo has, plus one Foo(Extra) category symbol; the containment fixture puts every method under its class or category and none under the file. On ReactiveObjC (the item's tree): 0 extra class symbols per file and category, 0 class stable ids shared, 0 class tie groups, 0 methods contained only by their file. The closed guard part still holds: both arms of the 11-01 fixture resolve User.go to Base.frob. Parts in different files (RACSignal.h and RACSignal.m) stay two symbols, as the ruling covers one file. Not checked: SDWebImage and ResearchKit; CocoaLumberjack (26 methods contained only by their file before and after, builder's arm). An ObjC @property is hidden in the default view by the noise filter (WI-tisom), so the fixture's Foo.p shows only with --include-docs. Residuals: method declaration and definition in one file tie (WI-guguj); a trailing attribute macro in selector names; class and instance methods of one selector tie. Evidence commit 576d876dd is the pull request's branch one test-only commit before its tip; dev after the merge is eb63adae8.\n\nResidual items filed: WI-tagan-pijig-lisaz-kajis-sivih-fogak-vudat-kojis (ObjC: a trailing attribute macro on a method declaration is read into the selector name (91 on ReactiveObjC)); WI-zipol-losar-vivuk-jurik-fapop-vokok-nahad-zilar (ObjC: a class method and an instance method with one selector share a pre-split stable id)."  # 7a36
+- op: update  # bca9
+  at: '2026-11-30T14:38:45Z'  # bca9
+  by: agent  # bca9
+  actor: jgstern_agent  # bca9
+  clock: 7  # bca9
+  nonce: bca9  # bca9
+  set:  # bca9
+    status: done  # bca9

@@ -1,0 +1,45 @@
+- op: create  # 8b2d
+  at: '2026-11-17T08:57:47Z'  # 8b2d
+  by: agent  # 8b2d
+  actor: jgstern_agent  # 8b2d
+  clock: 1  # 8b2d
+  nonce: 8b2d  # 8b2d
+  data:  # 8b2d
+    kind: work_item  # 8b2d
+    title: "smart-test stored-graph selection: a file the change ADDS runs itself or is covered by the changed files that mention it; rebuild only when nothing mentions it (decision 14b)"  # 8b2d
+    status: todo_hard  # 8b2d
+    priority: 2  # 8b2d
+    parent:  # 8b2d
+    tags:  # 8b2d
+    - smart_test  # 8b2d
+    - fast_smart_test_plan  # 8b2d
+    isbefore: []  # 8b2d
+    duplicate_of: []  # 8b2d
+    not_duplicate_of: []  # 8b2d
+    pr_ref:  # 8b2d
+    description: "WHY. A file the change adds has no symbols in an older graph. In step 1a this was the one cause of a miss when seeding from every changed file (226 test files unreached in 2 of 741 pairs, an ADDED test file).\n\nWHAT (owner ruling: option b). When smart-test selects from a stored graph: an added test file is selected itself; any other added file is left to the changed files that mention it; a fresh analysis runs only when nothing else in the change mentions the added file.\n\nMEASURED (added_files.py in fast_smart_test_followup_11172026/, \"mentions\" read as the file's stem or path in a line added to another changed file). 149 PR boundaries, 2026-11-01 to 11-17: 57 add a file; the rule asks for a fresh analysis in 3, all of them fixture trees a test reads by scanning a directory. All 11 added package source files were mentioned.\n\nNOT MEASURED, AND THE BUILD MUST SAY WHAT IT DOES. (1) An added conftest.py: none in the 149. My design, not a ruling: an added conftest.py always forces a fresh analysis. (2) Whether the walk from the mentioning files reaches every test the fresh walk reaches from the added file: yes for the 38 steps of 1a, unknown for the other 111 (no stored graphs).\n\nCLOSE CONDITION. One test per case (added test file; added source file that is mentioned; added file nothing mentions; added conftest.py), each with a mutation control; and the rule re-run over the 149 boundaries gives the same 3.\n\nSOURCE. ~/hypergumbo_lab_notebook/fast_smart_test_plan_11152026.md; the owner's rulings of 2026-11-17 are its second 'Made' table. Measurements: ~/hypergumbo_lab_notebook/fast_smart_test_followup_11172026/README.md, slice_graph_11152026/README.md, stale_graph_1a_11152026/README.md, fast_smart_test_11152026/README.md (the 37-PR replay)."  # 8b2d
+    fields: {}  # 8b2d
+- op: update  # 7b9a
+  at: '2026-11-17T09:00:36Z'  # 7b9a
+  by: agent  # 7b9a
+  actor: jgstern_agent  # 7b9a
+  clock: 2  # 7b9a
+  nonce: 7b9a  # 7b9a
+  set: {}  # 7b9a
+  add:  # 7b9a
+    isbefore: [WI-huvum-taral-mogos-dozaj-kibus-hitid-linav-dohaf]  # 7b9a
+- op: update  # 5877
+  at: '2026-11-17T13:15:50Z'  # 5877
+  by: agent  # 5877
+  actor: jgstern_agent  # 5877
+  clock: 3  # 5877
+  nonce: '5877'  # 5877
+  set:  # 5877
+    status: done  # 5877
+- op: discuss  # 36f6
+  at: '2026-11-17T13:15:50Z'  # 36f6
+  by: agent  # 36f6
+  actor: jgstern_agent  # 36f6
+  clock: 4  # 36f6
+  nonce: 36f6  # 36f6
+  message: "Merged in PR #2226, in the same commit as the switch (WI-huvum-taral): hypergumbo_core/graph_select.py judge_added / mentions, applied by `coverage-select graph-select`. CLOSE CONDITION, RUN: (1) one test per case, on the function and on a real git repository: an added test file runs itself; an added source file a changed file mentions is left to that file; an added file nothing mentions is exit 5; an added conftest.py is exit 5 though a changed line names it; a file's own text is not a mention; a file the graph saw untracked is not 'added since'. Mutations Q2, Q3, Q4, Q5, Q6, Q8, S14, S16 each turn a test red. (2) THE PRODUCTION RULE REPLAYED over the 149 PR boundaries of the measurement (switch/added_rule_replay.py): 57 add a file; 3 need a fresh analysis: e7829a677, 78e0eeb43, a44572db3, the same three; 126 added test files, 115 added files mentioned, 62 not mentioned (all in those three). WHAT THE BUILD DECIDED, as the description asked: an added conftest.py always needs an analysis (no data: none in the 149); 'mentions' is the stem as a whole word, or the full file name when the stem is three characters or fewer. NOT MEASURED, as before: whether the walk from the mentioning files reaches every test the fresh walk reaches from the added file, beyond the 38 steps of 1a. The ongoing comparison in stale-record is what would show a miss."  # 36f6

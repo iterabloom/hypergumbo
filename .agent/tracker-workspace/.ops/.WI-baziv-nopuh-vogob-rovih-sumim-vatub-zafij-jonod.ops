@@ -1,0 +1,23 @@
+- op: create  # 7967
+  at: '2026-11-30T14:33:15Z'  # 7967
+  by: agent  # 7967
+  actor: jgstern_agent  # 7967
+  clock: 1  # 7967
+  nonce: '7967'  # 7967
+  data:  # 7967
+    kind: work_item  # 7967
+    title: "Swift: a backquoted type annotation (`x: \\`Type\\``) is hashed and typed as written: id moves, calls unbound"  # 7967
+    status: todo_soft  # 7967
+    priority: 3  # 7967
+    parent:  # 7967
+    tags:  # 7967
+    - swift  # 7967
+    - stable_id  # 7967
+    - call_graph  # 7967
+    - v21_residual  # 7967
+    isbefore: []  # 7967
+    duplicate_of: []  # 7967
+    not_duplicate_of: []  # 7967
+    pr_ref:  # 7967
+    description: "Construct: a type name written with needless backquotes in a parameter, field or return annotation: `struct \\`Type\\` { func m() {} }`, `func f(x: \\`Type\\`) { x.m() }`. PR #2473 (the v21 pull request) unescapes declared names and call sites (commits 97713bea0, 597ade76b) but not type texts. Repro on 576d876dd: analyze_swift on `struct S { func f(x: \\`Type\\`) {} }` gives S.f d391903f6a833f74 and with `x: Type` 008c278c2ac8eacb (one declaration, two ids); a CLI run on the first construct leaves `x.m()` a stand-in at 0.5, while `func g(y: Type) { y.m() }` binds Type.m at 0.85 (receiver_type). Expected: type texts go through the same unescaping reader before hashing and receiver typing. Fixing the hash moves the ids of callables that write such a type: a stable-id bump, owner-ruled. Reported by the swift builder; seen on fixtures, not counted on a corpus. Not checked: generic arguments (`[\\`Type\\`]`)."  # 7967
+    fields: {}  # 7967

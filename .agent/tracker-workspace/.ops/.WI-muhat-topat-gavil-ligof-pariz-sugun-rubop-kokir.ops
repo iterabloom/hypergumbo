@@ -1,0 +1,20 @@
+- op: create  # d562
+  at: '2026-12-05T04:29:31Z'  # d562
+  by: agent  # d562
+  actor: jgstern_agent  # d562
+  clock: 1  # d562
+  nonce: d562  # d562
+  data:  # d562
+    kind: work_item  # d562
+    title: "shared SCIP ingest: positions are read only from the deprecated range fields, so a producer writing the typed fields (scip-java 0.14.2) yields none, seen on the jedis and okhttp indexes"  # d562
+    status: todo_hard  # d562
+    priority: 3  # d562
+    parent:  # d562
+    tags:  # d562
+    - analysis_quality  # d562
+    isbefore: []  # d562
+    duplicate_of: []  # d562
+    not_duplicate_of: []  # d562
+    pr_ref:  # d562
+    description: "REPRO (WI-sopab worker, 2026-12-05): parse a scip-java 0.14.2 index (jedis, okhttp) with hypergumbo_core.scip directly: every occurrence has an empty `range`.\n\nMECHANISM: the shared SCIP ingest reads positions only from the deprecated `range` fields; scip-java writes the typed fields 8 to 11. The scip-java backend reads them in its own translation (work-around, not the shared fix).\n\nEXTENT: scip-java; scip-typescript and scip-python write `range` today; other producers not checked.\n\nCLOSE WHEN: hypergumbo_core.scip reads the typed range fields itself (and the scip-java translation drops its own reading), shown by a recorded-index test per field form."  # d562
+    fields: {}  # d562

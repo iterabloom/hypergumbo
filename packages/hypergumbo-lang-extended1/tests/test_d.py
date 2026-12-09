@@ -289,8 +289,8 @@ void caller() {
         # Find the edge from caller to internal_func
         resolved_call = next((e for e in call_edges if "internal_func" in e.dst and "external" not in e.dst), None)
         assert resolved_call is not None
-        # Resolved calls have confidence 0.85 * lookup confidence (usually 1.0)
-        assert resolved_call.confidence > 0.70
+        # A call bound by name at a full match has the name mark's base
+        assert resolved_call.confidence == 0.70
 
 
 class TestDAnalysisUnavailable:
@@ -823,3 +823,51 @@ class TestImportEdgeEndpoints:
             (here, "d:std.stdio:0-0:module:module"),  # outside the tree
             (here, util.id),                          # the module symbol, looked up
         ]
+
+
+class TestDResolvedBy:
+    """``meta["resolved_by"]`` takes the resolver's own value (audit 0030)."""
+
+    def test_import_hint_and_name(self, temp_repo: Path) -> None:
+        (temp_repo / "errors.d").write_text("""
+module errors;
+
+void error(string msg) {
+}
+
+void fatal() {
+}
+""")
+        (temp_repo / "main.d").write_text("""
+module main;
+
+import errors;
+
+void tryMain() {
+    error("something went wrong");
+    fatal();
+}
+""")
+        sub = temp_repo / "other"
+        sub.mkdir()
+        (sub / "unrelated.d").write_text("""
+module unrelated;
+
+void error(int code) {
+}
+""")
+        result = analyze_d(temp_repo)
+        calls = {
+            e.dst.split(":")[-2]: e for e in result.edges
+            if e.edge_type == "calls" and "tryMain" in e.src and e.is_resolved
+        }
+        assert {"error", "fatal"} <= set(calls)
+        # ``error`` is in two files, and the call reaches errors.d's in either
+        # file order. HOW is order-dependent: the registry holds one ``error``;
+        # when the file read last is errors.d the exact key answers before the
+        # import hint is read (``name``), otherwise the hint chooses
+        # (``import``). Both are pinned as what the resolver reports today.
+        assert "errors.d" in calls["error"].dst
+        assert calls["error"].resolved_by in ("import", "name")
+        # ``fatal`` is the registry's exact key: found by its name.
+        assert calls["fatal"].resolved_by == "name"

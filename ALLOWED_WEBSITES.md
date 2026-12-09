@@ -17,6 +17,11 @@
 
 ## Source code hosting / forge
 - github.com
+# GitHub's SSH service on the HTTPS port. CI ONLY, and only for the push of
+# the scheduled runs' verdicts to this repository's badges branch
+# (scripts/publish-scheduled-verdict): the CI runner cannot reach github.com
+# on port 22. Approved by the owner on 2026-11-17.
+- ssh.github.com
 - raw.githubusercontent.com
 - api.github.com
 - gitlab.com
@@ -73,6 +78,50 @@
 # deliberately NOT added here — the download route stays outside the
 # allowlist. No Apple ID, no authentication, nothing behind a login wall.
 - developer.apple.com
+# Language reference documentation, needed to CHECK ANALYZER RULES AND NAME
+# LISTS AGAINST THEIR SOURCE. RATIONALE: the shared call-resolution work
+# (ADR-0064) wrote, per language, a screen of library names (Ruby's 515 core
+# names, Lua's library tables, Swift's 154 standard-library members, C++'s)
+# and a scoping rule (OCaml open / include, R's function lookup and
+# testthat's environment, Robot Framework's namespace order, Erlang's
+# include search, Clojure's special forms and per-platform load order,
+# Elixir's language forms, Tcl's command resolution, Pascal's unit scoping,
+# NASM's local labels). Each was written with no manual at hand and is
+# cited to a reference nobody could open; none has been checked against it
+# (WI-dolut; owner approval 2026-11-29).
+# SCOPE LIMIT, stated rather than left implicit: these hosts exactly, the
+# reference and manual pages only, read-only GET. No downloads of
+# interpreters, toolchains or packages from them (hexdocs.pm serves
+# documentation; packages come from hex.pm, which is NOT listed). The host
+# names were written from memory before any could be opened: one that
+# redirects to an unlisted host is not followed, and is brought back to the
+# owner.
+- docs.ruby-lang.org
+- www.lua.org
+- luajit.org
+- openresty.org
+- docs.swift.org
+- en.cppreference.com
+- ocaml.org
+- cran.r-project.org
+- testthat.r-lib.org
+- robotframework.org
+- www.erlang.org
+- clojure.org
+- clojurescript.org
+- hexdocs.pm
+# hexdocs.pm redirects the Elixir standard library's pages to this host
+# (found 2026-11-29: the redirect was not followed, and the owner approved
+# the host the same day). Same scope limit as the list above.
+- elixir.hexdocs.pm
+# Laravel's documentation (the Blade template directives). Approved by the
+# owner on 2026-11-30. Same scope limit as the list above; the host name was
+# written from memory before it could be opened: a redirect to an unlisted
+# host is not followed and goes back to the owner.
+- laravel.com
+- www.tcl-lang.org
+- www.freepascal.org
+- www.nasm.us
 
 ## Package registries (lookup + installs, depending on language)
 # Container artifacts
@@ -134,6 +183,77 @@
 # are NOT covered and are not added here.
 - nodejs.org
 - rustup.rs
+# JVM builds, for a Java / Kotlin / Scala type-checker backend through
+# scip-java (WI-sopab). RATIONALE: scip-java does not read source alone. It
+# runs the project's own Maven or Gradle build with a compiler plugin, so it
+# needs a JDK, the scip-java artifacts, the build tool, and every dependency
+# and build plugin the project declares. The first use is a feasibility run
+# on two measurement repositories (jedis: Maven; okhttp: Gradle with Android
+# modules). Neither a container runtime nor a system package manager is
+# usable from the agent's account, so each piece comes as a user-space
+# download (owner instruction 2026-12-03: "make it so").
+#   cdn.azul.com                 a JDK tarball (Azul Zulu builds of OpenJDK)
+#   repo1.maven.org              Maven Central: the scip-java artifacts
+#                                (org.scip-code), Coursier's default
+#   repo.maven.apache.org        Maven Central under the name Maven and the
+#                                Maven wrapper use (dependencies, plugins,
+#                                the Maven distribution itself)
+#   services.gradle.org          the Gradle wrapper's distribution URL (it
+#                                serves nothing itself: see the carve-out
+#                                below)
+#   plugins.gradle.org           the Gradle Plugin Portal
+#   plugins-artifacts.gradle.org where the portal sends an artifact download
+#   dl.google.com                Google's Maven repository (the Android
+#                                Gradle plugin and AndroidX, which okhttp's
+#                                build declares)
+# The Coursier launcher that fetches scip-java is read from its repository
+# on github.com / raw.githubusercontent.com, both listed above.
+# SCOPE LIMIT, stated rather than left implicit: these hosts exactly,
+# read-only GET, for running the build of a repository under analysis in a
+# scratch directory. Running such a build EXECUTES that repository's build
+# scripts: it is done only on repositories the owner has named for
+# measurement, never as part of a default hypergumbo run. Not listed, on
+# purpose: GitHub's release-asset hosts (so a JDK or a tool published only
+# as a GitHub release is not fetched), ghcr.io (the scip-java container
+# image; no usable container runtime), the sbt and Scala repositories
+# (repo.scala-sbt.org, repo.typesafe.com: no sbt build is run yet), JitPack
+# and vendor snapshot repositories. The host names were written from memory
+# and from scip-java's own getting-started page before any could be opened:
+# a build that is redirected to, or declares, a host not listed here stops
+# there, and the host goes back to the owner with what asked for it.
+# (Checked on 2026-12-03 with HEAD requests, redirects not followed: every
+# host answers directly except plugins.gradle.org, which redirects to
+# plugins-artifacts.gradle.org, and services.gradle.org, below.)
+- cdn.azul.com
+- repo1.maven.org
+- repo.maven.apache.org
+- services.gradle.org
+- plugins.gradle.org
+- plugins-artifacts.gradle.org
+- dl.google.com
+# CARVE-OUT: a GitHub release asset reached by redirect from a trusted URL.
+# release-assets.githubusercontent.com serves the release downloads of every
+# repository on GitHub, so it is NOT allowed in general (see the GitHub CLI
+# note above). It is allowed only as the LAST hop of a download that starts
+# at one of the origins named here and passes through the github.com path
+# named beside it (owner, 2026-12-03):
+#   https://services.gradle.org/distributions/<file>
+#     -> https://github.com/gradle/gradle-distributions/releases/download/...
+#     -> https://release-assets.githubusercontent.com/... (a signed URL)
+# HOW IT IS KEPT, since a host entry alone cannot say "only by this route":
+# the download is made by hand, one hop at a time with redirects not
+# followed automatically, and stops if a hop is not the one written above;
+# the file's SHA-256 is checked against the one the project's
+# gradle-wrapper.properties states, or the one Gradle publishes beside the
+# distribution; and the result is placed in the Gradle wrapper's cache, so
+# the wrapper, which follows redirects on its own, downloads nothing. A new
+# origin is a new line here, approved by the owner. Any other URL on this
+# host, however it was reached, is outside the allowlist.
+# The entry below is written so that a program reading this file's
+# `- domain` bullets does NOT take it for an allowed host: scripts/ci-debug
+# follows a redirect to any host it finds as such a bullet, and this host is
+# not to be followed by it (tests/test_ci_debug_actions.py checks that).
+- (by the routes named above only) release-assets.githubusercontent.com
 
 ## Security advisories / CVEs
 - osv.dev

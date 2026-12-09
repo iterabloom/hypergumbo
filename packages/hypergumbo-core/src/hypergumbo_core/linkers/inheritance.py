@@ -24,11 +24,17 @@ How It Works
    This is the framework-agnostic chokepoint form of the per-analyzer
    external-base fallbacks (py.py / js_ts), covering EVERY OO language
    (Kotlin, Ruby, Java, ...) and the Python dotted bases the analyzer defers
-   (history: WI-jubag Approach C). The
-   external target uses the ``external`` sentinel module
-   (``{lang}:external:0-0:{name}:unresolved``), which is INV-nuzas-safe by
-   construction. A name-based dedup lets this coexist with the per-analyzer
-   fallbacks without double-emitting. See ``_external_base_edge``.
+   (history: WI-jubag Approach C). A BARE external base targets the
+   ``external`` sentinel module (``{lang}:external:0-0:{name}:unresolved``),
+   which is INV-nuzas-safe by construction. A QUALIFIED one keeps the
+   qualifier it was written with as its module (Ruby ``ActiveRecord::Base``
+   -> ``ruby:ActiveRecord:0-0:Base:unresolved``, with an ``ExternalRef``),
+   the same target ``_qualified_external_edge`` gives it when an in-tree
+   namesake fails to fit, so the target never depends on whether the tree
+   holds an unrelated class of that last name, and ``ActiveRecord::Base`` and
+   ``ActiveJob::Base`` are two nodes, not one ``Base`` (WI-fivor). A
+   name-based dedup lets this coexist with the per-analyzer fallbacks
+   without double-emitting. See ``_external_base_edge``.
    A base an analyzer already classified as external THROUGH THE FILE'S
    IMPORTS (an unresolved edge with an ``ExternalRef``) is not looked up in
    the tree at all: this linker has no import context, and retrying such a
@@ -37,7 +43,10 @@ How It Works
    A QUALIFIED base (``System.Exception``, ``std::exception``, ``io.Writer``,
    ``java.util.ArrayList<T>``) binds its last segment only to an in-tree
    candidate whose ``qualified_name`` equals the written base or either ends
-   with the other on a segment boundary (``_qualifier_fit``, WI-pivap); when
+   with the other on a segment boundary (``_qualifier_fit``, WI-pivap); of
+   several that fit, those sharing the most trailing segments with the written
+   base win within a language (``_closest_fits``: Scala ``Outer.Inner`` binds a
+   nested ``Outer.Inner``, not a package-less top-level ``Inner``); when
    none fits, candidates with no qualified name keep the name binding. When
    every candidate records one and none fits, the base is
    external, with the written qualifier as its module
@@ -66,6 +75,7 @@ import re
 import time
 from typing import TYPE_CHECKING
 
+from ..type_visibility import dotted as _dotted
 from ..ir import PASS_VERSION, AnalysisRun, Edge, ExternalRef, Symbol, make_pass_id
 from ..symbol_kinds import abstract_type_kind_names, type_like_kind_names
 from .registry import LinkerContext, LinkerResult, register_linker, always_on_unreviewed
@@ -81,6 +91,10 @@ PASS_ID = make_pass_id("inheritance-linker")
 # ``class Foo < Struct.new(:a)`` records ``"Struct.new(:a)"`` — so the
 # chokepoint never mints a garbage external target.
 _CLEAN_IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+#: How a written base is rooted at the global namespace: C# ``global::``,
+#: Ruby / C++ ``::``, PHP ``\\``. Read by ``_qualified_external_edge``.
+_GLOBAL_ROOTS = ("global::", "::", "\\")
 
 
 def _build_symbol_maps(
@@ -337,12 +351,17 @@ def _external_base_edge(
 
     WI-jubag Approach C: when a base resolves to no in-tree symbol, the
     chokepoint represents the relationship with an unresolved-external edge
-    instead of dropping it — uniformly for every OO language. The external
+    instead of dropping it — uniformly for every OO language. A BARE base's
     target uses the ``external`` sentinel module
     (``{lang}:external:0-0:{name}:unresolved``, ``dst_ref=None`` per the WI-huzuv
     "unidentified reference" cell), which is INV-nuzas-safe by construction: an
     ``external`` module is never a workspace prefix, so no phantom
-    workspace-external node can be minted.
+    workspace-external node can be minted. A QUALIFIED base's target is
+    ``_qualified_external_edge``'s: the written qualifier is the module
+    (WI-fivor). The last segment alone named a different node whenever an
+    in-tree namesake existed, and folded every ``X::Base`` into one ``Base``
+    that finalize's owner_ancestry then handed to the io catalogues as the
+    module key.
 
     Returns ``None`` (drop) when:
 
@@ -361,7 +380,8 @@ def _external_base_edge(
       ``_base_module_is_in_tree`` guard also takes); or
     - an edge for this base name was already emitted for this child (an analyzer
       fallback's dotted-precise edge, or an earlier same-named base) —
-      ``seen_base_names`` dedup.
+      ``seen_base_names`` dedup. A qualified base is recorded there under its
+      whole dotted name, so ``a.Widget`` does not suppress ``b.Widget``.
 
     Confidence is left EVIDENCE-DERIVED (omitted -> 0.95 via the ``ast_extends``
     seed, ADR-0039): the extends DETECTION is AST-certain; ``is_resolved=False``
@@ -379,6 +399,17 @@ def _external_base_edge(
         return None
     if canonical in seen_base_names:
         return None
+    if is_qualified:
+        # The written qualifier names the target (WI-fivor), exactly as it
+        # does when an in-tree namesake fails to fit it: one written base,
+        # one target, whether or not the tree holds a class of that last
+        # name. Recorded under the whole written name, so two qualified bases
+        # sharing a last segment are two edges.
+        written = base_name.split("<")[0].split("[")[0]
+        if _dotted(written) in seen_base_names:
+            return None
+        seen_base_names.add(_dotted(written))
+        return _qualified_external_edge(sym, written, canonical, run)
 
     seen_base_names.add(canonical)
     return Edge.create(
@@ -396,12 +427,6 @@ def _external_base_edge(
         #   by absence
         derived_from=[sym.id],
     )
-
-
-def _dotted(name: str) -> str:
-    """One separator for ``::``, ``\\`` (PHP) and ``.``; a PHP leading ``\\``
-    (the global namespace) dropped."""
-    return name.replace("::", ".").replace("\\", ".").lstrip(".")
 
 
 def _namespace_fit(
@@ -459,6 +484,30 @@ def _qualifier_fits(candidate: Symbol, qualified_base: str) -> bool | None:
     )
 
 
+def _closest_fits(
+    fits: list[tuple[str, Symbol]], qualified_base: str,
+) -> list[tuple[str, Symbol]]:
+    """Of the candidates whose qualified name fits ``qualified_base``, those
+    sharing the most trailing segments with it, per language.
+
+    ``Outer.Inner`` fits both a nested ``Outer.Inner`` and a top-level
+    ``Inner`` with no package (the written name ends with it), which name
+    different types: the nested one, matching two segments, is the one
+    written. Ranked within each language because the inheritance binding is
+    same-language (``resolve_target_symbol``): a deeper fit in another
+    language must not displace this one.
+    """
+    written = _dotted(qualified_base).split(".")
+
+    def depth(c: Symbol) -> int:
+        return min(len(_dotted(c.qualified_name or "").split(".")), len(written))
+
+    best: dict[str | None, int] = {}
+    for _, c in fits:
+        best[c.language] = max(best.get(c.language, 0), depth(c))
+    return [(k, c) for k, c in fits if depth(c) == best[c.language]]
+
+
 def _qualifier_fit(
     base_name: str,
     last: str,
@@ -482,7 +531,9 @@ def _qualifier_fit(
     if not found:
         return [], []
     verdicts = [(kind, c, _qualifier_fits(c, base_name)) for kind, c in found]
-    keep = [(k, c) for k, c, v in verdicts if v is True]
+    keep = _closest_fits(
+        [(k, c) for k, c, v in verdicts if v is True], base_name,
+    )
     if not keep:
         keep = [(k, c) for k, c, v in verdicts if v is None]
     if not keep:
@@ -502,13 +553,23 @@ def _qualified_external_edge(
     unlike the bare-name ``external`` sentinel, here it is written at the site.
     """
     language = sym.language or ""
-    if base_name == last:
-        # A bare base no visible namespace holds: which ``using`` supplies it
-        # is not known, so the ``external`` sentinel module is used.
-        qualifier = "external"
-    else:
-        sep = next(s for s in ("::", "\\", ".") if s in base_name)
-        qualifier = base_name[: -(len(sep) + len(last))]
+    qualifier = "external"
+    if base_name != last:
+        # The separator BEFORE the last segment, which is not always the
+        # first one written (``global::System.Exception``).
+        head = base_name[: -len(last)]
+        sep = next(s for s in ("::", "\\", ".") if head.endswith(s))
+        qualifier = head[: -len(sep)]
+        # A global-namespace root (PHP ``\\A\\B``, C# ``global::A.B``, Ruby and
+        # C++ ``::A::B``) names no module of its own: dropped, so the module
+        # is spelled as the import-bound form spells it
+        # (``use Illuminate\\Database\\Eloquent\\Model``). Nothing left (Ruby
+        # ``::Base``, PHP ``\\Exception``): no module is written, and the
+        # ``external`` sentinel stands, as for a bare base.
+        root = next((r for r in _GLOBAL_ROOTS if qualifier.startswith(r)), "")
+        qualifier = qualifier[len(root):] or "external"
+    # Otherwise a bare base no visible namespace holds: which ``using``
+    # supplies it is not known, so the ``external`` sentinel module is used.
     return Edge.create(
         src=sym.id,
         dst=f"{language}:{qualifier}:0-0:{last}:unresolved",
@@ -782,11 +843,17 @@ def _create_inheritance_edges(
     # tree. ``rust``, ``dart`` and ``elixir`` are absent because they
     # contribute nothing here — rust emits ``implements`` EDGES directly (so
     # it is declared on ``type-hierarchy-linker``, which consumes those), and
-    # dart/elixir write neither key. (history: WI-rasal)
+    # dart/elixir write neither key. (history: WI-rasal) ``haskell`` writes
+    # ``base_classes`` on ``instance`` symbols (the typeclass an instance is
+    # of, for framework rows); this linker reads them and skips them, since
+    # ``instance`` is not a type-like kind, and haskell's ``implements`` edge
+    # is emitted by the analyzer itself.
     depends_on=[
         [
-            "apex", "cpp", "csharp", "go", "groovy", "java", "javascript",
-            "kotlin", "objc", "php", "python", "ruby", "scala", "swift",
+            "apex", "cpp", "csharp", "go", "groovy", "haskell", "java",
+            "javascript", "kotlin", "lua", "objc", "php", "python", "ruby",
+            "scala",
+            "swift",
         ],
     ],
     activation=always_on_unreviewed(),

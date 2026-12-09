@@ -19,6 +19,17 @@ How It Works
    fixed low score for test-file overrides) so wide interfaces and test
    doubles don't dominate centrality. `derived_from` names the inheritance
    edges along the path, not just the two endpoints
+4. A protocol requirement also dispatches to each DEFAULT IMPLEMENTATION an
+   extension of the protocol writes (Swift's `extension P { func f() {..} }`
+   for `protocol P { func f() }`; `protocol_defaults` says which pairs),
+   whether or not a type conforms, with the confidence and evidence of rule
+   3 and its rank formula taken over the requirement's defaults alone (its
+   edges to conforming types' implementations are counted apart);
+   `derived_from` names the two ends and then the protocol both are placed
+   under (where rule 3 names the inheritance edges), since no inheritance
+   edge leads from a protocol to its extension. A call on a value of the
+   protocol binds the requirement (the inherited-calls pass), and this edge
+   reaches the default it may run
 
 Use Case
 --------
@@ -58,17 +69,20 @@ import math
 from collections import defaultdict
 from dataclasses import dataclass
 from collections.abc import Callable, Iterator, Sequence
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Collection
 
 from ..edge_types import (
     DISPATCH_ROLE_CONCRETE,
     inheritance_dispatch_role,
     is_inheritance_edge_record,
 )
+from ..construction import world_of
 from ..ir import PASS_VERSION, AnalysisRun, Edge, Symbol, make_pass_id
 from ..paths import is_test_node
+from ..protocol_defaults import default_implementations, is_protocol, is_requirement
 from ..member_names import member_owner, member_short_name
 from ..symbol_kinds import is_abstract_type, type_like_kind_names
+from ..type_visibility import dotted, module_keys
 from .registry import (
     LinkerActivation,
     LinkerContext,
@@ -293,7 +307,7 @@ def admitted_inheritance_edges(
     WHICH edge justified each hop (INV-rukor): the maps keep only the class
     ids, and a dispatch edge's ``derived_from`` needs the edge ids.
     """
-    symbol_by_id = {s.id: s for s in symbols}
+    symbol_by_id: dict[str, Symbol] = {s.id: s for s in symbols}
     for edge in edges:
         # INV-nosoz: the family and its dispatch split come from the registry.
         # This loop used to branch on two string literals, so Solidity's
@@ -472,14 +486,23 @@ def _resolve_method_class_id(
     candidate contains the method (an out-of-line definition), the first
     same-file namesake stands, as before.
 
-    Falls back to the first candidate if no same-file class exists, to
-    preserve behavior for languages that allow methods in different
-    files than their class.
+    With no same-file class, the method's declared name decides: its type is
+    the namesake declared under the method's own qualified name less the last
+    segment, in the method's directory when several are. Only when no
+    candidate matches that (a producer that records no qualified name) is it
+    the first candidate, as before.
     """
     class_name = _get_class_name_from_method(method_sym)
     if not class_name:
         return None
     candidate_ids = class_ids_by_name.get(class_name, [])
+    by_last_segment = not candidate_ids
+    if by_last_segment:
+        # An owner spelled WITH its namespace or outer class (a C++ member
+        # defined out of class, ``zmq::socket_t::bind``): classes are indexed
+        # by their own name, so the owner's last segment finds them and the
+        # declared-name step below says which.
+        candidate_ids = class_ids_by_name.get(member_short_name(class_name), [])
     if not candidate_ids:
         return None
     same_file = [
@@ -497,7 +520,31 @@ def _resolve_method_class_id(
         return min(enclosing, key=lambda pair: pair[1].end_line - pair[1].start_line)[0]
     if same_file:
         return same_file[0]
-    # Fallback: first candidate (historical behavior for cross-file cases)
+    # A method written outside its type's file (Go: any file of the package;
+    # a partial class): the namesake whose DECLARED name is the method's own
+    # less its last segment, and of those the one in the method's directory
+    # when two packages share that name (two directories saying ``package
+    # util``). Measured on caddy: "the first namesake in the run" gave
+    # ``reverseproxy.Handler``'s methods to another package's ``Handler``.
+    owner = dotted(method_sym.qualified_name or "").rpartition(".")[0]
+    declared = [
+        cid for cid in candidate_ids
+        if owner and (csym := class_symbols.get(cid)) is not None
+        and dotted(csym.qualified_name or "") == owner
+    ]
+    if declared:
+        directory = module_keys(method_sym.path)[1]
+        beside = [
+            cid for cid in declared
+            if directory in module_keys(class_symbols[cid].path)
+        ]
+        return (beside or declared)[0]
+    if by_last_segment and len(candidate_ids) > 1:
+        # Several classes of that last segment and none declared under the
+        # owner the method spells: it belongs to none of them.
+        return None
+    # Fallback: first candidate (historical behavior for cross-file cases
+    # where neither side records a declared name)
     return candidate_ids[0]
 
 
@@ -537,8 +584,13 @@ def build_method_index(
     all_symbols: list[Symbol],
     class_ids_by_name: dict[str, list[str]],
     class_symbols: dict[str, Symbol],
+    kinds: Collection[str] = ("method",),
 ) -> _TypeHierarchyIndex:
     """Build a short-method-name -> [(class_id, Symbol)] index over methods.
+
+    ``kinds``: the member kinds to index. Methods by default; the
+    inherited-calls linker builds a second index over fields and properties
+    with the same owner resolution, for a member that is invoked.
 
     Extracted from ``_TypeHierarchyIndex.build`` so the upcoming
     ``inherited_calls`` linker (priority=18, runs before
@@ -552,10 +604,10 @@ def build_method_index(
         class_ids_by_name: Multi-value short-class-name -> [class_id] map.
         class_symbols: Class-id -> Symbol map.
     """
-    symbol_by_id = {s.id: s for s in all_symbols}
+    symbol_by_id: dict[str, Symbol] = {s.id: s for s in all_symbols}
     methods_by_short_name: dict[str, list[tuple[str, Symbol]]] = {}
     for sym in all_symbols:
-        if sym.kind != "method":
+        if sym.kind not in kinds:
             continue
         short_method_name = _get_method_short_name(sym.name)
         class_id = _resolve_method_class_id(
@@ -634,7 +686,7 @@ def _find_implementing_methods_scan(
     all_symbols: list[Symbol],
 ) -> list[Symbol]:  # pragma: no cover
     """Legacy linear-scan fallback for finding implementing methods."""
-    symbol_by_id = {s.id: s for s in all_symbols}
+    symbol_by_id: dict[str, Symbol] = {s.id: s for s in all_symbols}
 
     child_class_names = set()
     for child_id in child_class_ids:
@@ -710,9 +762,13 @@ def link_type_hierarchy(ctx: LinkerContext) -> LinkerResult:
         one_hop_parents_to_children,
     )
 
+    # A protocol requirement dispatches to its default implementations
+    # whether or not anything conforms (WI-volul).
+    default_edges = _requirement_default_edges(ctx, run)
+
     if not all_parents_to_children:
-        # No inheritance relationships, nothing to do
-        return LinkerResult(run=run)
+        # No inheritance relationships, nothing more to do
+        return LinkerResult(edges=default_edges, run=run)
 
     # Build index of class/interface/struct/trait symbols by ID and
     # multi-valued by name.  Name collisions are common in Go (multiple
@@ -737,7 +793,7 @@ def link_type_hierarchy(ctx: LinkerContext) -> LinkerResult:
         if is_inheritance_edge_record(e):
             inheritance_endpoints.add(e.src)
             inheritance_endpoints.add(e.dst)
-    class_symbols = {
+    class_symbols: dict[str, Symbol] = {
         s.id: s for s in ctx.symbols
         if s.kind in type_like_kind_names() or s.id in inheritance_endpoints
     }
@@ -819,7 +875,6 @@ def link_type_hierarchy(ctx: LinkerContext) -> LinkerResult:
             # ``confidence`` derives the flat in-band 0.85 base. Matches the
             # precedent in symbol_resolution.py for ambiguous lookups.
             num_overrides = len(overrides)
-            dampened_rank = 0.85 / math.sqrt(max(1, num_overrides))
 
             for override in overrides:
                 # Skip self-dispatch: a method cannot dispatch to itself.
@@ -848,9 +903,7 @@ def link_type_hierarchy(ctx: LinkerContext) -> LinkerResult:
                 # inflate centrality and pollute reverse slices, so the penalty
                 # relocates to ``rank_score`` alongside the fan-out dampener,
                 # leaving detection confidence at the derived in-band base.
-                rank = dampened_rank
-                if override.path and is_test_node(override.path, override.meta):
-                    rank = 0.30
+                rank = _dispatch_rank(override, num_overrides)
 
                 edge = Edge.create(
                     src=parent_method.id,
@@ -874,7 +927,68 @@ def link_type_hierarchy(ctx: LinkerContext) -> LinkerResult:
                 )
                 new_edges.append(edge)
 
-    return LinkerResult(edges=new_edges, run=run)
+    return LinkerResult(edges=default_edges + new_edges, run=run)
+
+
+def _dispatch_rank(target: Symbol, fan_out: int) -> float:
+    """A ``dispatches_to`` edge's ``rank_score`` (ADR-0039 ruling 3): the
+    1/sqrt(N) fan-out dampener over a method's N targets, and a fixed low
+    score for a target in a test file."""
+    if target.path and is_test_node(target.path, target.meta):
+        return 0.30
+    return 0.85 / math.sqrt(max(1, fan_out))
+
+
+def _requirement_default_edges(ctx: LinkerContext, run: AnalysisRun) -> list[Edge]:
+    """A ``dispatches_to`` edge from each protocol requirement to each of
+    its default implementations (``protocol_defaults``; Swift's
+    ``extension P { func f() { .. } }`` for ``protocol P { func f() }``),
+    with the conventions of the edges to a conforming type's
+    implementations: confidence derived (0.85), evidence ``type_hierarchy``,
+    the dampened rank. A requirement with several defaults (two
+    conditional extensions) gets one edge to each. ``derived_from`` names
+    the two ends: no inheritance edge leads from a protocol to its
+    extension.
+
+    A call on a value of the protocol binds the requirement (the
+    inherited-calls pass); this edge is how a reader walking calls reaches
+    the default it may run."""
+    protocols: dict[tuple[str, str], list[Symbol]] = defaultdict(list)
+    for symbol in ctx.symbols:
+        if is_protocol(symbol):
+            protocols[(symbol.language or "", symbol.name)].append(symbol)
+    if not protocols:
+        return []
+    methods: dict[tuple[str, str], list[Symbol]] = defaultdict(list)
+    for symbol in ctx.symbols:
+        if symbol.kind == "method":
+            methods[(symbol.language or "", symbol.name)].append(symbol)
+    worlds = {
+        language: world_of(ctx.symbols, ctx.import_scopes, language, type_like_kind_names())
+        for language in sorted({language for language, _ in protocols})
+    }
+    edges: list[Edge] = []
+    for (language, name), members in sorted(methods.items()):
+        for protocol in protocols.get((language, name.rpartition(".")[0]), ()):
+            for requirement in members:
+                if not is_requirement(requirement, protocol):
+                    continue
+                defaults = default_implementations(
+                    requirement, protocol, members, worlds[language],
+                )
+                for default in defaults:
+                    edges.append(Edge.create(
+                        src=requirement.id,
+                        dst=default.id,
+                        edge_type="dispatches_to",
+                        line=requirement.span.start_line if requirement.span else 0,
+                        rank_score=_dispatch_rank(default, len(defaults)),
+                        origin=PASS_ID,
+                        origin_run_id=run.execution_id,
+                        evidence_type="type_hierarchy",
+                        derived_from=[requirement.id, default.id, protocol.id],
+                    ))
+    return edges
 
 
 # Register the linker
@@ -911,7 +1025,7 @@ def link_type_hierarchy(ctx: LinkerContext) -> LinkerResult:
         [
             "inheritance-linker", "blade", "dart", "elixir", "haskell", "java",
             "javascript", "kotlin", "python", "ruby", "rust", "rust_analyzer",
-            "scip_python", "twig", "vhdl",
+            "scip_java", "scip_python", "scip_typescript", "twig", "vhdl",
         ],
     ],
 )

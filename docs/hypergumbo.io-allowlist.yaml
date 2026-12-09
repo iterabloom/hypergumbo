@@ -39,6 +39,7 @@ modules:
     - add-extras
     - remove-extras
     - python -m hypergumbo_core.test_masking
+    - jank (a cached survey's lookup)
     sites:
     - function: suppress_hf_noise
       primitive: os.environ.setdefault
@@ -65,6 +66,7 @@ modules:
     - catalog
     - config
     - trust-backend (a grant or a revoke)
+    - jank (a cached survey's lookup)
     sites:
     - function: RegisteredAnalyzer.get_func
       primitive: importlib.import_module[dynamic]
@@ -97,6 +99,7 @@ modules:
     zone: in_process
     commands:
     - <analysis>
+    - jank (a cached survey's lookup)
     sites:
     - function: _try_import
       primitive: builtins.__import__[dynamic]
@@ -136,13 +139,13 @@ modules:
     - function: _apply_backend_choice
       primitive: os.environ.__setitem__
       family: env_write
-      count: 4
+      count: 8
       zone: in_process
       commands:
-      - <any> (--backend; main's pre-scan)
-      purpose: carry the --backend decision to the analyzer registry through HYPERGUMBO_RUST_ANALYZER
-        and HYPERGUMBO_SCIP_PYTHON (1 or 0); written only from the flag, which outranks the
-        variable, never from config
+      - <any> (--backend; main, once the arguments are parsed)
+      purpose: carry the --backend decision to the analyzer registry through HYPERGUMBO_RUST_ANALYZER,
+        HYPERGUMBO_SCIP_PYTHON, HYPERGUMBO_SCIP_TYPESCRIPT and HYPERGUMBO_SCIP_JAVA (1 or 0); written only from the
+        flag, which outranks the variable, never from config
     - function: _fetch_embedding_models
       primitive: subprocess.run
       family: process
@@ -162,15 +165,15 @@ modules:
       commands:
       - add-extras
       purpose: install the embedding extras (pip; downloads from PyPI)
-    - function: _suppress_broken_stdout_pipe
+    - function: _point_stream_at_devnull
       primitive: os.open
       family: fs_write
       count: 1
       zone: in_process
       commands:
       - <any>
-      purpose: os.open(os.devnull, O_WRONLY) to dup2 over a closed stdout after EPIPE; creates
-        nothing
+      purpose: os.open(os.devnull, O_WRONLY) to dup2 over a closed stdout or stderr after EPIPE;
+        creates nothing
     - function: _uninstall_embeddings_impl
       primitive: subprocess.run
       family: process
@@ -205,11 +208,85 @@ modules:
       commands:
       - uninstall-embeddings
       purpose: remove sentence-transformers (optionally PyTorch)
+  hypergumbo_core.cycle_log:
+    zone: dev_zone
+    commands:
+    - scripts/cycle-log
+    - scripts/smart-test (cycle-log collect after each recorded run)
+    purpose: the cycle log, an append-only JSONL in the lab notebook (HG_CYCLE_LOG), and its
+      lock file beside it; dev tooling, no hypergumbo subcommand imports it
+    sites:
+    - function: _git
+      primitive: subprocess.run
+      family: process
+      count: 1
+      zone: repo_inspection
+      target: git (log --first-parent, show <sha>:.ci/affected-tests.txt, diff --numstat,
+        rev-parse --git-common-dir), read-only, in this repository
+      commands:
+      - scripts/cycle-log
+      purpose: a merged PR's commits, author dates, manifest baseline and diff size
+    - function: collect
+      primitive: '*.mkdir'
+      family: fs_write
+      count: 1
+    - function: collect
+      primitive: builtins.open[w]
+      family: fs_write
+      count: 1
+    - function: collect
+      primitive: '*.touch'
+      family: fs_write
+      count: 1
+    - function: collect
+      primitive: '*.open[w]'
+      family: fs_write
+      count: 1
+  hypergumbo_core.cycle_mentions:
+    zone: dev_zone
+    commands:
+    - scripts/cycle-log collect
+    - scripts/smart-test (cycle-log collect after each recorded run)
+    purpose: item rows appended to the cycle log in the lab notebook (HG_CYCLE_LOG), its lock
+      file, and the mentions index beside it (written to a .tmp, then replaced); reads the
+      repository's own transcript copies under .agent/; dev tooling, no hypergumbo subcommand
+      imports it
+    sites:
+    - function: items_from_tracker.load
+      primitive: subprocess.run
+      family: process
+      count: 1
+      zone: repo_inspection
+      target: scripts/tracker --json list (this repository's tracker, read-only)
+      commands:
+      - scripts/cycle-log collect
+      purpose: every tracker item's id and created time
+    - function: collect_mentions
+      primitive: '*.mkdir'
+      family: fs_write
+      count: 1
+    - function: collect_mentions
+      primitive: builtins.open[w]
+      family: fs_write
+      count: 1
+    - function: collect_mentions
+      primitive: '*.open[w]'
+      family: fs_write
+      count: 1
+    - function: collect_mentions
+      primitive: '*.write_text'
+      family: fs_write
+      count: 1
+    - function: collect_mentions
+      primitive: os.replace
+      family: fs_write
+      count: 1
   hypergumbo_core.dataflow_scope:
     zone: in_process
     commands:
     - verify-claims
     - scripts/score-readability
+    - jank (static reach only; its readability band runs with dataflow off)
     purpose: import / reload the def-use extractor modules (first-party names) so their registrations
       are present; reload recovers a registry a test cleared
     sites:
@@ -327,12 +404,38 @@ modules:
       target: scip-python index --cwd <project> ... --output <tmp>/index.scip (static inference;
         runs none of the project's code; from the project directory it launches pip3/pip list and
         show, and python3/python on a package-metadata script it writes to the system temp dir,
-        each found on PATH)
+        each found on the PATH entries outside the project)
       commands:
       - <analysis> with --backend scip-python, HYPERGUMBO_SCIP_PYTHON, or [backends] scip_python
-        in config.toml / the analysed repo's .hypergumbo.toml
+        in the user's config.toml (the analysed repo's .hypergumbo.toml may not carry it)
       purpose: 'analyser_backend wrapper: SCIP indexing for the opt-in scip-python backend
         (INV-tusos)'
+    - function: backend_index_scip_typescript
+      primitive: subprocess.run
+      family: process
+      count: 1
+      zone: analyser_backend
+      target: scip-typescript index --cwd <project> --output <tmp>/index.scip <projects> (static
+        inference by the TypeScript compiler; runs none of the project's code and launches no
+        program; --yarn-workspaces, --pnpm-workspaces and --infer-tsconfig are never passed)
+      commands:
+      - <analysis> with --backend scip-typescript, HYPERGUMBO_SCIP_TYPESCRIPT, or [backends]
+        scip_typescript in config.toml / the analysed repo's .hypergumbo.toml
+      purpose: 'analyser_backend wrapper: SCIP indexing for the opt-in scip-typescript backend'
+    - function: backend_index_scip_java
+      primitive: subprocess.run
+      family: process
+      count: 1
+      zone: analyser_backend
+      target: scip-java index --output <tmp>/index.scip --targetroot <tmp>/targetroot -- <build
+        goals> (RUNS the project's Maven or Gradle build, which executes its build scripts and
+        declared plugins and downloads what the build declares); after a build that fails and
+        leaves per-file shards but no index, scip-java aggregate --output <tmp>/index.scip
+        --targetroot <tmp>/targetroot (runs no build)
+      commands:
+      - <analysis> with --backend scip-java, HYPERGUMBO_SCIP_JAVA=1, or a trust-backend scip-java
+        grant for the repository
+      purpose: 'analyser_backend wrapper: SCIP indexing for the opt-in scip-java backend'
     - function: cache_mkdir
       primitive: '*.mkdir'
       family: fs_write
@@ -340,6 +443,7 @@ modules:
       zone: user_cache
       commands:
       - <analysis>
+      - jank (a cached survey's lookup)
       purpose: 'user_cache wrapper: create a cache directory'
     - function: cache_rename
       primitive: '*.rename'
@@ -406,7 +510,7 @@ modules:
       count: 1
       zone: developer_checkout
       commands:
-      - '<any> (the repo-tier offer, on a y answer, TTY only, never while the analysed path overlaps the checkout)'
+      - 'init-catalogs (the repo-tier offer after its text output, on a y answer, TTY only, never while the analysed path overlaps the checkout)'
       purpose: 'developer_checkout wrapper: the example overlay tree under ~/hypergumbo/.hypergumbo-examples (ADR-0047 ruling 9; INV-kuroj)'
     - function: developer_checkout_write
       primitive: '*.write_text'
@@ -414,7 +518,7 @@ modules:
       count: 1
       zone: developer_checkout
       commands:
-      - '<any> (the repo-tier offer, on a y answer, TTY only, never while the analysed path overlaps the checkout)'
+      - 'init-catalogs (the repo-tier offer after its text output, on a y answer, TTY only, never while the analysed path overlaps the checkout)'
       purpose: 'developer_checkout wrapper: the example overlay tree under ~/hypergumbo/.hypergumbo-examples (ADR-0047 ruling 9; INV-kuroj)'
     - function: install_artifact_chmod
       primitive: '*.chmod'
@@ -479,27 +583,33 @@ modules:
       zone: repo_inspection
       target: git (rev-parse HEAD, rev-list --max-parents=0 HEAD, config --get remote.origin.url;
         ls-tree HEAD for discovery's submodule and HEAD-tree checks; check-ignore --no-index --stdin
-        for discovery's ignored-and-untracked rule; ls-files --error-unmatch and
-        status --porcelain for an in-repo catalogue's committed / modified state)
+        for discovery's ignored-and-untracked rule; ls-files -s --error-unmatch and ls-tree HEAD
+        for an in-repo catalogue's committed / modified state; log --first-parent
+        --numstat, for-each-ref refs/tags and show HEAD:.git-blame-ignore-revs for jank's history;
+        every launch with repo_inspect_git's -c overrides, transports refused, and no other
+        subcommand accepted)
       commands:
       - <analysis>
       - catalog (it profiles the current directory; ls-tree when that holds a submodule)
+      - jank
       purpose: 'repo_inspection wrapper: local read-only git plumbing for cache keys, repo identity,
-        file discovery and in-repo catalogue state'
+        file discovery, in-repo catalogue state and the jank history read'
     - function: repo_inspect_probe
       primitive: subprocess.run
       family: process
       count: 1
       zone: repo_inspection
-      target: rust-analyzer --version / scip-python --version
+      target: rust-analyzer --version / scip-python --version / scip-typescript --version /
+        scip-java --version
       commands:
       - <analysis>
       - install-rust-analyzer
       - add-extras
       - remove-extras
-      - <any> with --backend rust-analyzer or scip-python (main's pre-scan)
+      - <any> with --backend rust-analyzer, scip-python, scip-typescript or scip-java (main,
+        once the arguments are parsed)
       purpose: 'repo_inspection wrapper: installed-and-version probe that reads nothing (add-extras
-        and remove-extras ask it whether rust-analyzer is installed; main''s --backend pre-scan asks
+        and remove-extras ask it whether rust-analyzer is installed; main''s --backend check asks
         whether the chosen backend''s binary runs)'
     - function: repo_inspect_scan
       primitive: subprocess.run
@@ -522,7 +632,7 @@ modules:
       - <analysis>
       purpose: tmp_artifact wrapper around TemporaryDirectory (gitleaks install; gitleaks scan
         working directory; the grammar build directory; rust-analyzer graceful-degrade probe;
-        scip-python index scratch)
+        scip-python index scratch; scip-typescript index scratch; scip-java index scratch)
     - function: tmp_artifact_extract
       primitive: '*.extractall'
       family: fs_write
@@ -541,7 +651,10 @@ modules:
       commands:
       - build-grammars
       - add-extras
-      purpose: 'tmp_artifact wrapper: create a build dir under the temp dir'
+      - <analysis> with --backend scip-typescript, HYPERGUMBO_SCIP_TYPESCRIPT, or [backends]
+        scip_typescript in config.toml / the analysed repo's .hypergumbo.toml
+      purpose: 'tmp_artifact wrapper: create a build dir under the temp dir (the grammar build;
+        the directory of the scratch project scip-typescript indexes uncovered files through)'
     - function: tmp_artifact_rmtree
       primitive: shutil.rmtree
       family: fs_write
@@ -561,7 +674,11 @@ modules:
       commands:
       - build-grammars
       - add-extras
-      purpose: 'tmp_artifact wrapper: write grammar build scaffolding under the temp dir'
+      - <analysis> with --backend scip-typescript, HYPERGUMBO_SCIP_TYPESCRIPT, or [backends]
+        scip_typescript in config.toml / the analysed repo's .hypergumbo.toml
+      purpose: 'tmp_artifact wrapper: write under the temp dir (grammar build scaffolding; the
+        tsconfig.json of the scratch project that names, by absolute path, the files no
+        project of the analysed repository includes)'
     - function: tmp_artifact_write_bytes
       primitive: '*.write_bytes'
       family: fs_write
@@ -608,6 +725,15 @@ modules:
       purpose: 'user_out wrapper: json.dump into a new hidden sibling of a user-named path,
         published by _publish_when_complete'
     - function: user_out_open_json_dump_gzip
+      primitive: builtins.open[w]
+      family: fs_write
+      count: 1
+      zone: user_out
+      commands:
+      - survey --gzip --reproducible
+      purpose: 'user_out wrapper: the raw file under a GzipFile with no mtime and no name, for byte-identical output; json.dump into a new hidden sibling of a
+        user-named path, published by _publish_when_complete'
+    - function: user_out_open_json_dump_gzip
       primitive: gzip.open[w]
       family: fs_write
       count: 1
@@ -615,6 +741,15 @@ modules:
       commands:
       - survey --gzip
       purpose: 'user_out wrapper: gzip.open + json.dump into a new hidden sibling of a
+        user-named path, published by _publish_when_complete'
+    - function: user_out_open_json_dump_gzip
+      primitive: gzip.GzipFile[w]
+      family: fs_write
+      count: 1
+      zone: user_out
+      commands:
+      - survey --gzip --reproducible
+      purpose: 'user_out wrapper: GzipFile(mtime=0, filename='') + json.dump into a new hidden sibling of a
         user-named path, published by _publish_when_complete'
     - function: user_out_write
       primitive: '*.write_text'
@@ -624,6 +759,7 @@ modules:
       commands:
       - <analysis>
       - backend-agreement
+      - jank (--out)
       purpose: 'user_out wrapper: write a file at a path the user named (-o/--out)'
     - function: user_state_write
       primitive: '*.chmod'
@@ -633,7 +769,7 @@ modules:
       commands:
       - trust-backend
       - trust-catalogues
-      - '<any> (the repo-tier offer answer)'
+      - 'init-catalogs (the repo-tier offer answer)'
       purpose: 'user_state wrapper: trust grants and in-repo catalogue grants (0600 before the content is written) and the repo-tier offer answer under $XDG_STATE_HOME/hypergumbo (INV-kuroj)'
     - function: user_state_write
       primitive: '*.mkdir'
@@ -643,7 +779,7 @@ modules:
       commands:
       - trust-backend
       - trust-catalogues
-      - '<any> (the repo-tier offer answer)'
+      - 'init-catalogs (the repo-tier offer answer)'
       purpose: 'user_state wrapper: trust grants and in-repo catalogue grants (0600 before the content is written) and the repo-tier offer answer under $XDG_STATE_HOME/hypergumbo (INV-kuroj)'
     - function: user_state_write
       primitive: '*.touch'
@@ -653,7 +789,7 @@ modules:
       commands:
       - trust-backend
       - trust-catalogues
-      - '<any> (the repo-tier offer answer)'
+      - 'init-catalogs (the repo-tier offer answer)'
       purpose: 'user_state wrapper: trust grants and in-repo catalogue grants (0600 before the content is written) and the repo-tier offer answer under $XDG_STATE_HOME/hypergumbo (INV-kuroj)'
     - function: user_state_write
       primitive: '*.write_text'
@@ -663,7 +799,7 @@ modules:
       commands:
       - trust-backend
       - trust-catalogues
-      - '<any> (the repo-tier offer answer)'
+      - 'init-catalogs (the repo-tier offer answer)'
       purpose: 'user_state wrapper: trust grants and in-repo catalogue grants (0600 before the content is written) and the repo-tier offer answer under $XDG_STATE_HOME/hypergumbo (INV-kuroj)'
   hypergumbo_core.selection_index:
     zone: dev_zone
@@ -715,9 +851,10 @@ modules:
     - scripts/smart-test
     - scripts/coverage-select
     purpose: append-only JSONL logs beside the selection index (selection shadow observations,
-      stale-graph comparisons, the registry of stored graphs, run records) and the gzipped
-      patch of an uncommitted change, stored once under its digest; dev tooling, no hypergumbo
-      subcommand imports it
+      stale-graph comparisons, the registry of stored graphs, run records), the gzipped
+      patch of an uncommitted change and the gzipped part of a run's coverage its record
+      keeps, each stored once under its digest; dev tooling, no hypergumbo subcommand
+      imports it
     sites:
     - function: _append
       primitive: '*.mkdir'
@@ -725,6 +862,14 @@ modules:
       count: 1
     - function: _append
       primitive: '*.open[w]'
+      family: fs_write
+      count: 1
+    - function: store_kept
+      primitive: '*.mkdir'
+      family: fs_write
+      count: 1
+    - function: store_kept
+      primitive: gzip.open[w]
       family: fs_write
       count: 1
     - function: store_snapshot

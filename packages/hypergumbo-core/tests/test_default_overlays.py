@@ -105,7 +105,8 @@ class TestTheyShipAndLoad:
 
 class TestTheyAreDisclosable:
     @pytest.mark.parametrize(
-        "name", ["go-web-frameworks.yaml", "python-http-clients.yaml", "java-servlet.yaml"],
+        "name", ["go-web-frameworks.yaml", "python-http-clients.yaml", "java-servlet.yaml",
+                 "java-spring-data.yaml"],
     )
     def test_each_declares_community_provenance_and_a_date(self, name: str):
         overlays = [o for o in _all_defaults() if o.path.name == name]
@@ -129,7 +130,8 @@ class TestTheGuardThatMattersMost:
     """
 
     @pytest.mark.parametrize(
-        "name", ["go-web-frameworks.yaml", "python-http-clients.yaml", "java-servlet.yaml"],
+        "name", ["go-web-frameworks.yaml", "python-http-clients.yaml", "java-servlet.yaml",
+                 "java-spring-data.yaml"],
     )
     def test_no_shipped_default_grants_completeness(self, name: str):
         import yaml
@@ -244,21 +246,18 @@ class TestTheDisclosureTheRulingRequires:
         assert _warn_default_overlays(silent[:2]) == []
         assert capsys.readouterr().err == ""
 
-    def test_it_offers_remedies_only_where_the_command_honours_them(
-        self, capsys,
-    ):
-        """``slice --io-boundary`` honours neither io_primitives.d nor
-        --no-default-overlays, so its notice must not send the reader there;
-        io-boundaries and verify-claims honour both and keep the advice."""
+    def test_it_offers_both_remedies(self, capsys):
+        """Every command that prints the notice (io-boundaries, verify-claims,
+        ``slice --io-boundary``) assembles its catalogues through
+        ``_resolve_io_catalogs``, so each honours io_primitives.d and
+        --no-default-overlays, and the notice names both (WI-tobit)."""
         from hypergumbo_core.cli import _warn_default_overlays
 
         _warn_default_overlays(["python"])
-        assert "--no-default-overlays" in capsys.readouterr().err
-        _warn_default_overlays(["python"], offer_remedies=False)
         err = capsys.readouterr().err
         assert "does not vouch" in err.lower()
-        assert "--no-default-overlays" not in err
-        assert "io_primitives.d" not in err
+        assert "--no-default-overlays" in err
+        assert "io_primitives.d" in err
 
     def test_it_fires_once_per_language_not_once_per_file(self, capsys):
         from hypergumbo_core.cli import _warn_default_overlays

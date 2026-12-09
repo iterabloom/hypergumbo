@@ -34,7 +34,12 @@ escaping tracked ground (``escaped``) *and* the walk never running at all
 reaching-def data for the flow's SOURCE FUNCTION (decided per function, not
 per language). A walk that exhausts every route without confirming
 (``refuted``) REMOVES the flow (WI-kabif); it is not emitted, and is
-handed to the optional ``refuted_flows`` out-param instead. A sanitizer
+handed to the optional ``refuted_flows`` out-param instead. A walk that
+would have refuted but relied on a definition a name it does not follow may
+reach (``RepoDdg.exposure``: an in-place store, a definition reading its own
+target, an address taken, a closure capture) is WITHHELD instead (ADR-0017
+§7b, WI-buzup): neither removed nor emitted, handed to ``withheld_flows``, and
+never credited ``sanitized`` on the barrier arm. A sanitizer
 called in the source's OWN function, which the BFS barrier exempts with the
 seed, is credited on this arm alone (WI-fasub): once the walk confirms the
 flow, a second walk bounded by that function's sanitizer call lines must
@@ -59,10 +64,12 @@ A request handler's request PARAMETER is a source with no call edge at all
 (WI-sosov). :func:`parameter_seeds` mints a :class:`ParameterSeed` for each
 ``request_ingress`` entry whose kind has a framework contract
 (:data:`REQUEST_PARAMETER_CONTRACTS`, or :data:`GENERIC_ROUTE_CONTRACTS` by
-language for the generic ``http_route``). The contract picks the parameter
-from the names ``ddg_build`` recorded in ``RepoDdg.params``: Express's first
-(second for four-argument error middleware), Go's ``*http.Request``-typed
-one. A seed is minted only when the DDG walked the handler and a use is
+language for the generic ``http_route``, or for python
+:data:`FRAMEWORK_ROUTE_CONTRACTS` by the framework of the handler's route
+concept). The contract picks the parameter from the names ``ddg_build``
+recorded in ``RepoDdg.params``: Express's first (second for four-argument
+error middleware), Go's ``*http.Request``-typed one, a Django view's
+``request``, an ``http.server`` handler's ``self`` (WI-ritog). A seed is minted only when the DDG walked the handler and a use is
 reached from the parameter's entry definition at the handler's own line; a
 route marker (Go's ``http.HandleFunc``) seeds the function it
 ``dispatches_to`` in its own file. Only :func:`propagate_taint_ddg` takes the
@@ -91,6 +98,13 @@ set: the source function's call lines an analyzer stamped
 source value that reaches a construct taint does not follow, and
 verify-claims withholds every clean verdict on that label, since a missing
 finding there is ignorance, not an all-clear.
+
+Both of those readers take ``True`` alone as a positive answer, and the walk
+follows names, not objects. Where the walk relied on a definition another name
+may reach (ADR-0017 §7b) and did not answer ``True``, each reads that as "not
+known" rather than "no" (WI-zaboh): the lift is made tentatively and every
+flow descending from it is withheld, and the escape pass records the
+constructs that use the alias group (:func:`_alias_group`).
 
 Which Pairs Count
 -----------------
@@ -220,6 +234,7 @@ from .io_primitive_kinds import (
     KIND_METHOD,
     read_not_called,
 )
+from .call_constructs import first_site_match
 from .io_boundary import (
     suppresses_resource_naming_finding,
     _UNRESOLVED_MODULE_PLACEHOLDERS_IO,
@@ -233,12 +248,13 @@ from .io_boundary import (
     target_kind_fallback_boundaries,
     target_kinds_cross_no_boundary,
 )
-from .ir import symbol_name_slot, symbol_path_slot
+from .ir import symbol_name_slot, symbol_path_slot, target_module_slot
 from .yaml_catalogs import CatalogueError, read_catalogue_yaml, reject_unknown_keys
 
 if TYPE_CHECKING:
-    from .cfg import DdgEdge
+    from .cfg import DdgEdge, DefinitionExposure
     from .function_summaries import FunctionSummary
+    from .io_boundary import IoBoundaryCatalog
 
 
 # ---------------------------------------------------------------------------
@@ -577,6 +593,11 @@ WALK_VERDICT_REFUTED: str = "refuted"
 WALK_VERDICT_ESCAPED: str = "escaped"
 WALK_VERDICT_NOT_ATTEMPTED: str = "not_attempted"
 WALK_VERDICT_UNAVAILABLE: str = "unavailable"
+#: The walk exhausted every route it could follow, but one of the definitions
+#: it relied on was written where a name it does not follow may reach the
+#: value (ADR-0017 §7b, WI-buzup). Neither removed nor reported: the flow goes
+#: to ``withheld_flows`` and a confirming verdict on its claim is withheld.
+WALK_VERDICT_WITHHELD: str = "withheld"
 
 WALK_VERDICTS: frozenset[str] = frozenset({
     WALK_VERDICT_REACHED,
@@ -584,6 +605,7 @@ WALK_VERDICTS: frozenset[str] = frozenset({
     WALK_VERDICT_ESCAPED,
     WALK_VERDICT_NOT_ATTEMPTED,
     WALK_VERDICT_UNAVAILABLE,
+    WALK_VERDICT_WITHHELD,
 })
 
 
@@ -783,7 +805,7 @@ class TaintFlowFinding:
     #: act on ``walk_blocked_by_values == ("sink_before_source",)``; it may
     #: not act on the scalar.
     #:
-    #: UNIONED LIKE THEIR FIVE SIBLINGS in :func:`collapse_unadjudicated_flows`,
+    #: UNIONED LIKE THEIR SIBLINGS in :func:`collapse_unadjudicated_flows`,
     #: and NEVER EMPTY for the same reason the primitive tuples are not:
     #: ``__post_init__`` derives the singleton. ``""`` is a VALUE here (the walk
     #: ran), not an absence — dropping it would make a mixed group read as
@@ -825,12 +847,11 @@ class TaintFlowFinding:
     #: pairs (INV-kakad). NOT the callers alone and NOT the callees alone,
     #: because BOTH sides multiply:
     #:
-    #: * shellcheck ``striptests`` — ONE callee (``redirect.>``) reached from
-    #:   TWO callers (the file node, and ``sponge`` which it reaches). One
-    #:   sink name, two sites.
-    #: * kamaraflow ``train_script`` — FOUR callees (``open``, ``file.write``,
-    #:   ``os.makedirs``, ``shutil.copyfile``) all called from ONE caller.
-    #:   One caller, four sites.
+    #: * ONE callee (a shell ``redirect.>``) reached from TWO callers (a
+    #:   file node, and a function it reaches). One sink name, two sites.
+    #: * FOUR callees (``open``, ``file.write``, ``os.makedirs``,
+    #:   ``shutil.copyfile``) all called from ONE caller. One caller, four
+    #:   sites.
     #:
     #: ``sink_symbols`` (callees) alone shows neither multiplicity, which
     #: leaves ``collapsed_flow_count`` unreconcilable against the repository.
@@ -984,7 +1005,7 @@ def collapse_unadjudicated_flows(
     TWO MULTIPLIERS ARE REMOVED HERE:
 
     * the |sources| x |sinks| product inside one symbol. It scales with the
-      CATALOGUE rather than the code — adding a seventh browser global adds
+      CATALOGUE rather than the code — adding another browser global adds
       rows to a repo whose source did not change.
     * distinct call-graph ROUTES to the same primitive pair, which
       are distinct rows because the consumer's flow identity keys on ``path``.
@@ -1276,6 +1297,29 @@ def _target_kind_admits(entry: object, needed: Optional[str]) -> bool:
     return bool(required == needed)
 
 
+def _row_of(
+    index: Any, edge: Mapping[str, Any], ambiguous_names: Any, language: str,
+) -> Any:
+    """The row of ``index`` that ``edge`` matches at one of its call sites.
+
+    The construct is asked PER CALL SITE (``call_constructs.first_site_match``):
+    an edge that stands for a bare call and a call on a receiver matches when
+    either does. The io stamps go in as every site's values.
+    ``io_target_kinds`` is the WRITE-side stamp (INV-totar): without it a
+    target-kind-gated sink (go io.WriteString / fmt.Fprint*, c write, haskell
+    hPut*) would always match its abstention fallback while io-boundaries
+    selects the row by the stamp: one call site, two zones.
+    """
+    meta = edge.get("meta")
+    return first_site_match(meta, lambda construct: _match_propagation_entry(
+        index, edge["dst"], ambiguous_names,
+        call_construct=construct, is_resolved=edge.get("is_resolved", True),
+        language=language, io_modes=call_site_modes(meta),
+        io_target_kinds=call_site_target_kinds(meta),
+        edge_meta=meta, dst_ref=edge.get("dst_ref"),
+    ))
+
+
 def _match_propagation_entry(
     index: Mapping[str, Sequence[TaintEntry]],
     edge_dst: str,
@@ -1287,6 +1331,7 @@ def _match_propagation_entry(
     io_modes: "Sequence[Optional[str]] | None" = None,
     io_target_kinds: "Sequence[Optional[str]] | None" = None,
     edge_meta: "Mapping[str, Any] | None" = None,
+    dst_ref: "Mapping[str, Any] | None" = None,
 ):
     """Match an edge's callee against a propagation source/sink ``index``.
 
@@ -1318,6 +1363,12 @@ def _match_propagation_entry(
     *method* call (``call_construct``, threaded from the edge's ``meta``) never
     matches a method-kind sink/source (io-boundary:F3, INV-tapat/INV-maluk).
 
+    ``dst_ref`` is the edge's serialized structured target. The module the
+    edge names is read from it before the dst id (:func:`ir.target_module_slot`):
+    a C / C++ external is one node per name (INV-mujov, ruling C4), so a
+    ``read`` that only its file's ``<unistd.h>`` disambiguates says so on the
+    edge, not in the id.
+
     ``edge_meta`` is the edge's ``meta``. An unresolved stub whose meta names a
     superseding resolution (``superseded_by``) is BOUND to an in-repo symbol and
     is withheld the short-name arm (WI-vidof), by the predicate io-boundaries
@@ -1345,7 +1396,7 @@ def _match_propagation_entry(
         # carries the mirror of this; both call the one helper so they cannot
         # drift about what "redundant" means.
         bare = strip_redundant_module_qualifier(
-            _extract_callee_module(edge_dst), callee_name,
+            _extract_callee_module(edge_dst, dst_ref), callee_name,
         )
         if bare is None:
             return None
@@ -1463,7 +1514,7 @@ def _match_propagation_entry(
     # rule, asked through the one predicate both consumers share (INV-foda).
     from .io_boundary import short_name_fallback_withheld
     from .owner_ancestry import ancestor_retry_hints
-    module_hint = _extract_callee_module(edge_dst)
+    module_hint = _extract_callee_module(edge_dst, dst_ref)
     callee_language = _extract_callee_language(edge_dst)
     # WI-gabuv: a call on an in-repo type that does not define the member tries
     # the owner's own row, then the type's external ancestors, before the
@@ -1836,18 +1887,18 @@ def _shape_error(
 ) -> TaintCatalogError:
     """The refusal for a row or field whose TYPE the loader cannot read.
 
-    WHY (WI-tajup). Each shape these checks refuse crashed the loader -- a
-    string ``transforms:`` row (``AttributeError``), a scalar where a name
-    list belongs (``TypeError``: not iterable), a list where a label or module
-    name belongs (``TypeError``: unhashable) -- and the crash reached
-    ``cli.main``'s internal-error net, which exits 1, the code
+    WHY (WI-tajup). Unchecked, each shape these checks refuse crashes the
+    loader -- a string ``transforms:`` row (``AttributeError``), a scalar
+    where a name list belongs (``TypeError``: not iterable), a list where a
+    label or module name belongs (``TypeError``: unhashable) -- and the crash
+    reaches ``cli.main``'s internal-error net, which exits 1, the code
     ``verify-claims`` uses for ``violated``. ``where`` is the dotted path to
     the value (``transforms[0].functions.python``), so the message names what
     to fix, not the line of Python that tripped over it.
 
     NOT CHECKED HERE: a non-mapping row inside ``sources.<lang>`` or
-    ``sinks.<lang>`` is still skipped in silence, as it always has been; that
-    is a dropped row, not a crash (WI-ditom).
+    ``sinks.<lang>`` is skipped in silence; that is a dropped row, not a
+    crash (WI-ditom).
     """
     return TaintCatalogError(
         f"taint catalog {path}: '{where}' must be {described}, got "
@@ -1859,8 +1910,8 @@ def _scalar_field(
     value: Any, expected: type, described: str, path: Path, where: str,
 ) -> Any:
     """``value`` if it is null or an ``expected`` (a ``bool`` is not an
-    ``int`` here), else :func:`_shape_error`. Null passes through as the
-    loaders have always read it."""
+    ``int`` here), else :func:`_shape_error`. Null passes through
+    unchanged."""
     if value is None or (
         isinstance(value, expected)
         and not (expected is int and isinstance(value, bool))
@@ -1874,7 +1925,8 @@ def _list_field(
 ) -> list[Any]:
     """``value`` if it is a list whose members are each an ``item``, else
     :func:`_shape_error` naming the list or the first wrong member. ``item``
-    ``object`` checks the list alone. Null is refused: iterating it crashed."""
+    ``object`` checks the list alone. Null is refused: iterating it would
+    crash."""
     if not isinstance(value, list):
         raise _shape_error(path, where, "a list", value)
     if item is not object:
@@ -2224,10 +2276,12 @@ def _derive_auto_imports_from_io_primitives(
     both arms see it. Without this, io_primitives would be the single source
     of truth for hypergumbo's own I/O rows (ADR-0017 §2b) and NOT for the
     user's, who would have to declare ``requests.post`` twice in two schemas.
-    Overlays
-    are grouped by their declared ``language:`` and applied only to that
-    language's catalogue, because ``load_catalog`` refuses a cross-language
-    overlay rather than attributing I/O to the wrong tree.
+    Every overlay is handed to every language's load, and ``load_catalog``
+    decides which apply (``overlay_languages_for``: the language, its alias,
+    its parent), the rule the boundary arm uses. Grouping them here by their
+    declared ``language:`` was a second rule, and it disagreed: a
+    ``language: javascript`` overlay reached io-boundaries' typescript
+    catalogue and not this arm's (WI-tobit).
 
     ``include_defaults`` is ``load_catalog``'s: ``False`` leaves the shipped
     COMMUNITY overlays out, so ``--no-default-overlays`` reaches the taint arm
@@ -2241,11 +2295,10 @@ def _derive_auto_imports_from_io_primitives(
         mode_discriminated_primitives,
     )
 
-    overlays_by_lang: dict[str, list[Path]] = defaultdict(list)
-    for overlay_path in overlay_paths or ():
-        overlays_by_lang[
-            load_overlay_catalog(Path(overlay_path)).language
-        ].append(Path(overlay_path))
+    overlays = [Path(p) for p in overlay_paths or ()]
+    overlay_languages = {
+        load_overlay_catalog(path).language for path in overlays
+    }
 
     sources_by_lang: dict[str, list[TaintSource]] = defaultdict(list)
     sinks_by_lang: dict[str, list[TaintSink]] = defaultdict(list)
@@ -2270,11 +2323,11 @@ def _derive_auto_imports_from_io_primitives(
     for language in sorted(
         {p.stem for p in io_catalog_dir.glob("*.yaml")}
         | set(_CATALOG_ALIASES)
-        | {lang for lang in overlays_by_lang if lang}
+        | {lang for lang in overlay_languages if lang}
     ):
         catalog = load_catalog(
             language,
-            overlay_paths=overlays_by_lang.get(language) or None,
+            overlay_paths=overlays or None,
             include_defaults=include_defaults,
         )
         # BUCKET UNDER THE LANGUAGE REQUESTED, NOT ``catalog.language``. For an
@@ -2904,10 +2957,14 @@ def _extract_callee_language(symbol_id: str) -> str:
     return parts[0] if parts else ""
 
 
-def _extract_callee_module(symbol_id: str) -> str:
-    """Extract the callee module/path hint from a symbol ID.
+def _extract_callee_module(symbol_id: str, dst_ref: Any = None) -> str:
+    """Extract the callee module/path hint from a symbol ID, or from its edge's ref.
 
-    Delegates to :func:`ir.symbol_path_slot`. For unresolved externals this is
+    ``dst_ref`` (the edge's structured target) answers first, through
+    :func:`ir.target_module_slot`: a C / C++ external is one node per name
+    (INV-mujov, ruling C4) and its call's headers are on the edge.
+
+    Otherwise delegates to :func:`ir.symbol_path_slot`. For unresolved externals this is
     typically ``"external"`` (entirely ambiguous) or a module path like
     ``"os.environ"`` / ``"subprocess"`` / ``"std::fs"`` when the analyzer
     pinned it down. For in-repo dsts it's the relative file path.
@@ -2925,7 +2982,7 @@ def _extract_callee_module(symbol_id: str) -> str:
     rather than degrading, an edge correctly naming ``std::fs`` would be
     refused while an edge carrying no module at all matched.
     """
-    return symbol_path_slot(symbol_id)
+    return target_module_slot(symbol_id, dst_ref)
 
 
 # Source-file extensions stripped when reading a symbol id's PATH segment as a
@@ -2940,8 +2997,12 @@ _SOURCE_FILE_EXTENSIONS = frozenset({
 })
 
 
-def _module_from_symbol_path(symbol_id: str) -> str:
+def _module_from_symbol_path(symbol_id: str, dst_ref: Any = None) -> str:
     """Normalise an in-repo symbol id's PATH segment to a module-shaped string.
+
+    ``dst_ref``, an external edge's structured target, names the module before
+    the id does (:func:`ir.target_module_slot`; INV-mujov, ruling C4: a C / C++
+    call's headers are on its edge, its external node is the name's).
 
     An in-repo symbol id carries a file path where an external one carries a
     module (``go:logging.go:779-783:Log:function`` vs
@@ -2964,7 +3025,7 @@ def _module_from_symbol_path(symbol_id: str) -> str:
         src/pretix/static/d3/d3.v6.js -> src/pretix/static/d3/d3.v6
                                                      (does NOT match console)
     """
-    raw = _extract_callee_module(symbol_id)
+    raw = _extract_callee_module(symbol_id, dst_ref)
     if not raw or raw in _UNRESOLVED_MODULE_PLACEHOLDERS:
         return ""
     head, sep, tail = raw.rpartition(".")
@@ -3104,10 +3165,11 @@ def _dispatch_edge_carries_a_value(edge: dict[str, Any]) -> bool:
     and a hand-written copy silently omits one such as ``protocol``
     (history: docs/audits/0018).
 
-    The edges themselves are NOT deleted. They are correct as reachability, and
-    ``django_orm_dispatch``'s own code calls that an "orthogonal reachability
-    concern" — removing them would fix a taint-reading problem in the wrong
-    artifact and take the architecture consumers with it. Only the taint walk's
+    The edges themselves are NOT deleted. They are correct as reachability
+    (``django_orm_dispatch`` emits them so dead-code analysis sees the
+    framework-called methods as reachable) — removing them would fix a
+    taint-reading problem in the wrong artifact and take the architecture
+    consumers with it. Only the taint walk's
     reading of them changes.
     """
     kind = _id_kind_slot(edge.get("src", ""))
@@ -3312,9 +3374,10 @@ def _sink_call_can_carry_taint(edge: dict[str, Any]) -> bool:
     which is what licenses a gate here at all.
 
     PROOF THREE, and why it is a proof rather than a heuristic. bash carries no
-    dataflow, so a redirect-sink finding rested on reachability alone: "this
-    file reads the environment somewhere AND reaches a function that writes
-    somewhere". ``redirect_origin_names`` closes the derivation over the whole
+    dataflow, so without this proof a redirect-sink finding rests on
+    reachability alone: "this file reads the environment somewhere AND
+    reaches a function that writes somewhere". ``redirect_origin_names``
+    closes the derivation over the whole
     file — assignments, and positional parameters bound at every call site of
     the enclosing function — and reports which externally-derived names can
     reach the three things the SHELL contributes: the target operand, a
@@ -3855,29 +3918,14 @@ def find_source_callers(
     for edge in edges:
         if not _is_taint_call_edge(edge) or not _source_call_can_mint_taint(edge):
             continue
-        call_construct = edge.get("meta", {}).get("call_construct")
-        is_resolved = edge.get("is_resolved", True)
-        io_modes = call_site_modes(edge.get("meta"))
-        io_target_kinds = call_site_target_kinds(edge.get("meta"))
-        matched = _match_propagation_entry(
-            by_callee, edge["dst"], ambiguous_names,
-            call_construct=call_construct, is_resolved=is_resolved,
-            language=language, io_modes=io_modes, io_target_kinds=io_target_kinds,
-            edge_meta=edge.get("meta"),
-        )
+        matched = _row_of(by_callee, edge, ambiguous_names, language)
         if not matched:
             continue
         if _taints_a_value(matched):
             callers.append((edge["src"], edge["dst"], matched))
         key = (matched.module, matched.name, matched.kind)
         for index in sibling_indexes.get(key, ()):
-            sibling = _match_propagation_entry(
-                index, edge["dst"], ambiguous_names,
-                call_construct=call_construct, is_resolved=is_resolved,
-                language=language, io_modes=io_modes,
-                io_target_kinds=io_target_kinds,
-                edge_meta=edge.get("meta"),
-            )
+            sibling = _row_of(index, edge, ambiguous_names, language)
             if (sibling and sibling.taint_label != matched.taint_label
                     and _taints_a_value(sibling)):
                 callers.append((edge["src"], edge["dst"], sibling))
@@ -4163,10 +4211,64 @@ ReachesReturn = Callable[
     Optional[tuple[str, int]],
 ]
 
+#: ``(function, source call lines, barrier lines, taint label, received) ->
+#: sites``: every exposed definition (:class:`WithheldSite`) the §3a walk visits
+#: from those lines when it runs to exhaustion, i.e. where the value was written
+#: into memory a name the walk does not follow may reach (WI-zaboh).
+ExposedOnRoute = Callable[
+    [str, list[int], list[int], str, Received],
+    "tuple[WithheldSite, ...]",
+]
+
+
+class TentativeLift(NamedTuple):
+    """Why a lifted source entry is TENTATIVE (WI-zaboh).
+
+    ``function`` returns the value only if a name the walk does not follow
+    holds it: the walk did not reach a return, but it relied on ``site``, a
+    definition another name may reach (ADR-0017 §7b). Flows that descend from
+    such an entry are withheld, never reported (:func:`propagate_taint_ddg`).
+    """
+
+    function: str
+    site: "WithheldSite"
+
+
 #: One source call site the propagators seed at, with the functions its value
 #: came back through on the way and the result positions it arrived in
 #: (INV-komoj). ``()`` / ``None`` for a direct read.
 SourceEntry = tuple[str, str, "TaintSource", tuple[str, ...], Received]
+
+
+def _alias_group(
+    names: AbstractSet[str],
+    statements: Iterable[tuple[int, tuple[str, ...], tuple[str, ...]]],
+    calls_on: Callable[[int], bool],
+) -> frozenset[str]:
+    """*names* and every name a call-free statement connects them to (WI-zaboh).
+
+    The walk follows names; the names that may hold the SAME object as an
+    exposed variable are the ones it was copied from or into without a call
+    in between: ``t = s``, ``t := obj.items``, ``p := &buf``, ``u = t``.
+    Connected components over every call-free statement of the function,
+    flow-insensitively, so ``t = s`` anywhere joins ``t`` and ``s``. A call
+    may return its argument (``t := f(s)``), and that is not followed: the
+    group is the syntax's own evidence of a shared object, not a proof that
+    no other name has one.
+    """
+    group = set(names)
+    edges: list[set[str]] = [
+        set(defines) | set(uses) for line, defines, uses in statements
+        if defines and uses and not calls_on(line)
+    ]
+    grown = True
+    while grown:
+        grown = False
+        for linked in edges:
+            if linked & group and not linked <= group:
+                group |= linked
+                grown = True
+    return frozenset(group)
 
 
 def _lift_returned_sources(
@@ -4177,6 +4279,9 @@ def _lift_returned_sources(
     io_names: AbstractSet[str],
     sanitizer_lines: Mapping[tuple[str, str], Sequence[int]],
     reaches_return: Optional[ReachesReturn],
+    exposed_on_route: Optional[ExposedOnRoute] = None,
+    tentative: Optional[dict[int, TentativeLift]] = None,
+    alias_names: Optional[Callable[[str, AbstractSet[str]], AbstractSet[str]]] = None,
 ) -> list[SourceEntry]:
     """Lift a source a function RETURNS into a source call site in its callers.
 
@@ -4225,6 +4330,18 @@ def _lift_returned_sources(
     direction left open, and it is left open deliberately: lifting on
     ignorance would seed every caller of every function a source value merely
     passed through.
+
+    EXCEPT THROUGH AN ALIAS (WI-zaboh). A walk that reached no return but
+    relied on an exposed definition (``exposed_on_route``: the value was
+    written into memory another name may reach, ``t = s; t[0] = secret;
+    return s``) lifts TENTATIVELY, only through a return that names a variable
+    of the exposed one's alias group (``alias_names``), at those positions.
+    The entry's index goes into ``tentative``, and a lift from it is tentative
+    too; :func:`propagate_taint_ddg` withholds every flow that descends from
+    one. That is the middle course between its two alternatives: reporting
+    those flows can produce a false verdict, and withholding every confirming
+    verdict on the label withholds many claims these flows never touch
+    (history: WI-buzup).
 
     WHAT IS NOT A RETURN OF THE VALUE, each the existing rule restated:
 
@@ -4282,10 +4399,20 @@ def _lift_returned_sources(
     for caller, callee, _src in source_callers:
         own_sources[caller].add(_qualified_callee(callee))
 
+    def aliased(
+        fn: str, lines: list[int], barriers: list[int], label: str,
+        received: Received,
+    ) -> tuple["WithheldSite", ...]:
+        """The exposed definitions on the value's route through *fn*."""
+        if exposed_on_route is None:
+            return ()
+        return exposed_on_route(fn, lines, barriers, label, received)
+
     def returns_value(
         fn: str, lines: list[int], label: str, received: Received, callee: str,
-    ) -> tuple[bool, Received]:
-        """Whether *fn* returns the value, and in which result positions."""
+    ) -> tuple[bool, Received, Optional["WithheldSite"]]:
+        """Whether *fn* returns the value, in which result positions, and
+        the exposed definition a TENTATIVE answer rests on (else ``None``)."""
         barriers = sorted(set(sanitizer_lines.get((fn, label), ())))
         open_spans = [
             span for span in return_spans.get(fn, ())
@@ -4296,16 +4423,16 @@ def _lift_returned_sources(
             )
         ]
         if not open_spans:
-            return False, None
+            return False, None, None
         direct = [span for span in open_spans
                   if any(span[0] <= line <= span[1] for line in lines)]
         if direct:
             arities = {len(span[2]) for span in direct}
             if arities == {1}:
                 # A tail call returns the callee's results as they are.
-                return True, received
+                return True, received, None
             if len(arities) != 1:
-                return True, None
+                return True, None, None
             # WI-kikar: the call itself sits in a result list (``return
             # os.Getenv("K"), nil``); its position is the one that names it.
             short = member_short_name(_extract_callee_name(callee))
@@ -4314,50 +4441,96 @@ def _lift_returned_sources(
                 for i, names in enumerate(_span_names(span))
                 if short in names
             )
-            return True, ((min(arities), positions) if positions else None)
+            return True, ((min(arities), positions) if positions else None), None
         if reaches_return is None:
-            return False, None
+            return False, None, None
         hit = reaches_return(
             fn, lines, sorted({span[0] for span in open_spans}), barriers,
             label, received,
         )
         if hit is None:
-            return False, None
+            # WI-zaboh: the walk follows names, not objects. When it relied on
+            # a definition another name may reach (``t = s; t[0] = secret;
+            # return s``), not reaching a return is not evidence the value is
+            # not returned. The lift is TENTATIVE, and only into a return that
+            # names a variable of the exposed one's alias group
+            # (:func:`_alias_group`): ``return err`` beside ``m[k] = secret``
+            # shares no name with ``m``.
+            sites = aliased(fn, lines, barriers, label, received)
+            names = {site.variable for site in sites}
+            if alias_names is not None and names:
+                names = set(alias_names(fn, names))
+            held_by = [
+                (span, frozenset(
+                    i for i, held in enumerate(span[2]) if held & names
+                ))
+                for span in open_spans
+            ]
+            carrying = [(span, at) for span, at in held_by if at]
+            if not carrying:
+                return False, None, None
+            arities = {len(span[2]) for span, _at in carrying}
+            if len(arities) != 1 or min(arities) < 2:
+                return True, None, sites[0]
+            positions = frozenset(i for _span, at in carrying for i in at)
+            return True, (min(arities), positions), sites[0]
         var, line = hit
         reached = [span for span in open_spans if span[0] == line]
         arities = {len(span[2]) for span in reached}
         if len(arities) != 1 or min(arities) < 2:
-            return True, None
+            return True, None, None
+        # The variable that decided the walk, and every name the value was
+        # written INTO on its way (WI-zaboh: ``a.key = k; return a, k`` returns
+        # it at ``a``'s position as well as ``k``'s, and a caller that keeps
+        # only ``a`` receives it). Not every heir: ``v, err := f(secret)``
+        # makes ``err`` an heir too, and seeding it climbs the error chain
+        # WI-kikar keeps the lift off.
+        names = {var} | {
+            site.variable for site in aliased(fn, lines, barriers, label, received)
+        }
         positions = frozenset(
-            i for span in reached for i, names in enumerate(span[2])
-            if var in names
+            i for span in reached for i, held in enumerate(span[2])
+            if held & names
         )
-        return True, ((min(arities), positions) if positions else None)
+        return True, ((min(arities), positions) if positions else None), None
 
-    seen: set[tuple[str, str, int]] = set()
-    queue: deque[SourceEntry] = deque(
-        entry for entry in entries
+    tentative_of: dict[int, TentativeLift] = (
+        tentative if tentative is not None else {}
+    )
+    # A definite and a tentative lift of one (caller, callee, source) are
+    # different facts, so each is made once: a definite route found after a
+    # tentative one still lifts.
+    seen: set[tuple[str, str, int, bool]] = set()
+    queue: deque[int] = deque(
+        index for index, entry in enumerate(entries)
         if _seeds_at_caller(entry[2]) and entry[2].return_tainted
     )
     while queue:
-        fn, callee, src, chain, received = queue.popleft()
+        index = queue.popleft()
+        fn, callee, src, chain, received = entries[index]
         lines = sorted(set(call_lines.get((fn, callee), ())))
         if not lines:
             continue
-        returned, positions = returns_value(
+        returned, positions, exposed_site = returns_value(
             fn, lines, src.taint_label, received, callee,
         )
         if not returned:
             continue
+        # A lift from a tentative entry is tentative, on the first helper's
+        # word: that is where the value's route left what the walk follows.
+        why = tentative_of.get(index) or (
+            TentativeLift(fn, exposed_site) if exposed_site is not None else None
+        )
         lifted_chain = tuple(sorted(set(chain) | {fn}))
         for caller in sorted(callers_of.get(fn, ())):
-            visit = (caller, fn, id(src))
+            visit = (caller, fn, id(src), why is not None)
             if visit in seen:
                 continue
             seen.add(visit)
-            entry = (caller, fn, src, lifted_chain, positions)
-            entries.append(entry)
-            queue.append(entry)
+            entries.append((caller, fn, src, lifted_chain, positions))
+            if why is not None:
+                tentative_of[len(entries) - 1] = why
+            queue.append(len(entries) - 1)
     return entries
 
 
@@ -4454,37 +4627,54 @@ def _adjacency_past_the_returning_call(
     )
 
 
-def _io_primitive_names(language: str, include_community: bool) -> frozenset[str]:
-    """Every catalogued I/O primitive of *language*, as ``module.name``.
+def io_primitive_names(catalog: "IoBoundaryCatalog") -> frozenset[str]:
+    """Every I/O primitive of one resolved catalogue, as ``module.name``.
 
     The set INV-fumod's inheritance rule and the return lift both test a
     callee against: one derivation, so the two cannot disagree about what is
-    an I/O boundary.
+    an I/O boundary. verify-claims hands each walk the names of the catalogue
+    the run resolved (``cli._resolve_io_catalogs``: user channel, config,
+    claims file, ``--io-primitives``, the community rows unless
+    ``--no-default-overlays``), so a user-overlay primitive is a boundary here
+    as it is to io-boundaries (WI-tobit).
     """
+    return frozenset(
+        f"{p.module}.{p.name}" if p.module else p.name
+        for p in catalog.primitives
+    )
+
+
+def _io_primitive_names(
+    language: str, include_community: bool,
+    io_names: frozenset[str] | None = None,
+) -> frozenset[str]:
+    """``io_names`` when the caller resolved them, else *language*'s shipped
+    catalogue's (:func:`io_primitive_names`; no user overlay can reach this
+    fallback, which serves a direct caller that resolved no catalogue)."""
+    if io_names is not None:
+        return io_names
     if not language:
         return frozenset()
     from .io_boundary import load_catalog
-    return frozenset(
-        f"{p.module}.{p.name}" if p.module else p.name
-        for p in load_catalog(
-            language, include_defaults=include_community,
-        ).primitives
+    return io_primitive_names(
+        load_catalog(language, include_defaults=include_community),
     )
 
 
 #: WI-sosov. Which parameter of a request handler IS its request, per
-#: ``request_ingress`` kind. ``("positional", i)`` names the i-th parameter
-#: (Express hands ``(req, res)`` to every route handler); ``("typed", T)``
-#: names the parameter whose recorded ``meta.parameters`` type is ``T`` (a Go
-#: ``http.Handler`` takes ``r *http.Request`` in either position). A kind
+#: ``request_ingress`` kind. ``("positional", i)`` names the i-th parameter;
+#: ``("typed", T)`` names the parameter whose recorded ``meta.parameters``
+#: type is ``T`` (a Go ``http.Handler`` takes ``r *http.Request`` in either
+#: position). An Express route is an ``http_route``, contracted by language
+#: below (python's by framework, :data:`FRAMEWORK_ROUTE_CONTRACTS`). A kind
 #: absent here has NO parameter seed: Flask's ``request`` is a framework
-#: global, not a parameter, and a servlet's accessors are call-seeded by rows
-#: (WI-ritog). SHIPPED, so a seed from it has the standing of a builtin
+#: global, not a parameter, and it and a servlet's accessors are
+#: call-seeded by rows (WI-ritog). SHIPPED, so a seed from it has the
+#: standing of a builtin
 #: row: it may represent an arrival (ADR-0049 ruling 3). Re-evaluation
 #: trigger: a new ``REQUEST_INGRESS_KINDS`` member whose framework hands the
 #: request as a parameter, or a user overlay schema for contracts.
 REQUEST_PARAMETER_CONTRACTS: Mapping[str, tuple[str, Any]] = {
-    "express_route": ("positional", 0),
     "go_handler": ("typed", "*http.Request"),
 }
 
@@ -4494,23 +4684,59 @@ REQUEST_PARAMETER_CONTRACTS: Mapping[str, tuple[str, Any]] = {
 #: "HTTP GET /save" / "HTTP ANY /save"), so the generic kind carries the
 #: language's framework contract: every Express-style framework (Express,
 #: Koa, Fastify, Hapi) hands the request carrier first; a Go handler takes
-#: ``r *http.Request`` in either position; a python ``http_route`` is a Flask
-#: view whose request is a global, so python is absent and seeds nothing.
+#: ``r *http.Request`` in either position. Python is absent: its frameworks
+#: disagree on where the request is, so a python ``http_route`` is contracted
+#: by framework instead (:data:`FRAMEWORK_ROUTE_CONTRACTS`).
 GENERIC_ROUTE_CONTRACTS: Mapping[str, tuple[str, Any]] = {
     "javascript": ("positional", 0),
     "typescript": ("positional", 0),
     "go": ("typed", "*http.Request"),
 }
 
+#: WI-ritog. The generic ``http_route`` contract of a language that has none,
+#: keyed by the FRAMEWORK the handler's route concept names
+#: (``meta.concepts[].framework``, stamped by the framework YAML that detected
+#: it). Python's three common request shapes differ: a Django view takes the
+#: request first (``def view(request)``); an ``http.server`` handler method's
+#: own instance IS the request (``self.path``, ``self.headers``,
+#: ``self.rfile``), its positional 0; a Flask view's request is the
+#: ``flask.request`` global, so ``flask`` is absent here and its accessors are
+#: caller-seeded by the python-web-and-orm overlay's rows. Seeding ``self``
+#: is as coarse as the DDG is: ``self.path`` is a use of ``self``, so every
+#: sink an instance use reaches is reported, the same rule Express's ``req``
+#: follows. Re-evaluation trigger: a python framework YAML whose route
+#: handlers take the request in another seat (a class-based view's
+#: ``get(self, request)``) stamping a route concept on the method.
+FRAMEWORK_ROUTE_CONTRACTS: Mapping[str, tuple[str, Any]] = {
+    "django": ("positional", 0),
+    "python-http-server": ("positional", 0),
+}
+
 #: The module slot a parameter seed's source names: what the finding reports
 #: the value as arriving from, by kind, or by language for the generic kind.
 _PARAMETER_SEED_MODULE: Mapping[str, str] = {
-    "express_route": "express",
     "go_handler": "net/http",
     "javascript": "express",
     "typescript": "express",
     "go": "net/http",
+    "django": "django.http",
+    "python-http-server": "http.server",
 }
+
+
+def _contracted_framework(meta: Mapping[str, Any]) -> str:
+    """The first framework a handler's concepts name that has a route contract.
+
+    ``""`` when none does: no concepts (a route marker, an older map), a
+    concept with no framework stamp, or a framework whose request is not a
+    parameter (Flask).
+    """
+    for concept in meta.get("concepts") or ():
+        if isinstance(concept, Mapping):
+            framework = str(concept.get("framework") or "")
+            if framework in FRAMEWORK_ROUTE_CONTRACTS:
+                return framework
+    return ""
 
 
 @dataclass(frozen=True)
@@ -4540,8 +4766,16 @@ class ParameterSeed:
 
 
 def _symbol_start_line(symbol_id: str) -> int:
-    """The first line of ``lang:path:start-end:name:kind``."""
-    return int(symbol_id.split(":")[2].split("-")[0])
+    """The first line of ``lang:path:start-end:name:kind``.
+
+    The span is the token after the path slot, and the path may hold a colon
+    (ADR-0036 D1a), so the span is found past :func:`ir.symbol_path_slot`'s
+    answer and not as the third colon-separated token: that token of
+    ``javascript:routes/v1:beta/index.js:60-64:list:function`` is
+    ``beta/index.js``.
+    """
+    after_path = len(symbol_id.split(":", 1)[0]) + len(symbol_path_slot(symbol_id)) + 2
+    return int(symbol_id[after_path:].split("-", 1)[0])
 
 
 def parameter_seeds(
@@ -4556,7 +4790,9 @@ def parameter_seeds(
 
     One per ``request_ingress`` entry whose kind has a contract
     (:data:`REQUEST_PARAMETER_CONTRACTS`, or :data:`GENERIC_ROUTE_CONTRACTS`
-    by language for the generic ``http_route``), whose handler the DDG walked
+    by language for the generic ``http_route``, or for a language with none
+    :data:`FRAMEWORK_ROUTE_CONTRACTS` by the framework of the entry's route
+    concept in *node_meta*), whose handler the DDG walked
     (``ddg_params``, recorded for every walked function), whose contract picks
     a parameter the handler has, and whose parameter has a USE reached from
     its entry definition -- a ``DdgEdge`` for ``(handler, parameter)`` whose
@@ -4593,6 +4829,10 @@ def parameter_seeds(
         if kind == "http_route":
             contract = GENERIC_ROUTE_CONTRACTS.get(language)
             module_slot = _PARAMETER_SEED_MODULE.get(language, "")
+            if contract is None:
+                framework = _contracted_framework(node_meta.get(entry_sym) or {})
+                contract = FRAMEWORK_ROUTE_CONTRACTS.get(framework)
+                module_slot = _PARAMETER_SEED_MODULE.get(framework, "")
         else:
             contract = REQUEST_PARAMETER_CONTRACTS.get(kind)
             module_slot = _PARAMETER_SEED_MODULE.get(kind, "")
@@ -4605,10 +4845,11 @@ def parameter_seeds(
         # ``list(ids)``), and positional 0 would then seed ``ids``
         # as the request and represent a handler whose real flows are never
         # followed.
-        entry_path = entry_sym.split(":")[1]
+        # The path slot may hold a colon (ADR-0036 D1a): one parser reads it.
+        entry_path = symbol_path_slot(entry_sym)
         candidates = [entry_sym] if ddg_params.get(entry_sym) else [
             target for target in dispatch_targets.get(entry_sym, ())
-            if ddg_params.get(target) and target.split(":")[1] == entry_path
+            if ddg_params.get(target) and symbol_path_slot(target) == entry_path
         ]
         for handler in candidates:
             params = ddg_params[handler]
@@ -4696,6 +4937,7 @@ def propagate_taint_structural(
     language: str = "",
     return_spans: Mapping[str, Sequence[ReturnSpan]] | None = None,
     include_community: bool = True,
+    io_names: frozenset[str] | None = None,
 ) -> list[TaintFlowFinding]:
     """Structural taint-flow propagation via call-graph BFS.
 
@@ -4722,7 +4964,11 @@ def propagate_taint_structural(
             (:func:`_lift_returned_sources`); without reaching-def data this
             arm cannot see a value returned through a local.
         include_community: Whether community I/O rows count as I/O primitives
-            for the lift's INV-fumod test, as on the DDG arm.
+            for the lift's INV-fumod test, as on the DDG arm, when
+            ``io_names`` is not given.
+        io_names: The I/O primitive names of the catalogue the run resolved
+            (:func:`io_primitive_names`), the set the lift tests a callee
+            against; ``None`` loads the shipped catalogue (WI-tobit).
 
     Returns:
         List of TaintFlowFinding for each source→sink violation.
@@ -4756,19 +5002,7 @@ def propagate_taint_structural(
     for edge in edges:
         if not _is_taint_call_edge(edge):
             continue
-        matched = _match_propagation_entry(
-            sink_by_callee, edge["dst"], ambiguous_names,
-            call_construct=edge.get("meta", {}).get("call_construct"),
-            is_resolved=edge.get("is_resolved", True),
-            language=language,
-            io_modes=call_site_modes(edge.get("meta")),
-            # INV-totar: the WRITE-side stamp. Without it a target-kind-gated
-            # sink (go io.WriteString / fmt.Fprint*, c write, haskell hPut*)
-            # would always match its abstention fallback while io-boundaries
-            # selects the row by the stamp: one call site, two zones.
-            io_target_kinds=call_site_target_kinds(edge.get("meta")),
-            edge_meta=edge.get("meta"),
-        )
+        matched = _row_of(sink_by_callee, edge, ambiguous_names, language)
         if matched and _sink_call_can_carry_taint(edge):
             site = (edge["dst"], matched)
             if site not in sink_callers[edge["src"]]:
@@ -4820,7 +5054,7 @@ def propagate_taint_structural(
     source_entries = _lift_returned_sources(
         source_callers, edges, return_spans or {},
         io_names=(
-            _io_primitive_names(language, include_community)
+            _io_primitive_names(language, include_community, io_names)
             if return_spans else frozenset()
         ),
         sanitizer_lines=sanitizer_lines, reaches_return=None,
@@ -4953,6 +5187,10 @@ class UnfollowedEscape(NamedTuple):
     source: str
     site_line: int
     construct: str
+    #: WI-zaboh: the variable whose exposed definition the walk relied on when
+    #: it did NOT see the value reach ``site_line`` -- another name for it may
+    #: (ADR-0017 §7b). Empty when the walk saw the value reach the construct.
+    alias: str = ""
 
 
 def find_unfollowed_escapes(
@@ -4968,6 +5206,8 @@ def find_unfollowed_escapes(
     include_community: bool = True,
     function_summaries: dict[str, "FunctionSummary"] | None = None,
     store_lines: Mapping[str, Sequence[int]] | None = None,
+    exposure: "Mapping[str, DefinitionExposure] | None" = None,
+    io_names: frozenset[str] | None = None,
 ) -> list[UnfollowedEscape]:
     """Every source value the §3a walk sees reach a call site an analyzer
     stamped ``unfollowed_construct`` (INV-nohob).
@@ -4985,7 +5225,10 @@ def find_unfollowed_escapes(
 
     ONLY ``True`` COUNTS. A walk that escapes for an unrelated reason is a
     pre-existing gap with its own disclosure, and pooling it here would
-    withhold every verdict in a function with any stamped call. A construct
+    withhold every verdict in a function with any stamped call. The one
+    exception is an alias (WI-zaboh): a walk that relied on an exposed
+    definition (``exposure``) records an escape at each stamped site whose
+    statement uses a name of that variable's alias group, naming it. A construct
     called ON a source line (``strcpy(g, getenv("K"))``) is reached by
     construction -- the source defines no variable for the walk to seed.
 
@@ -5014,7 +5257,7 @@ def find_unfollowed_escapes(
         return []
     ix = _walk_indexes(
         ddg_edges, call_edges, stmt_defuse, language, include_community,
-        function_summaries,
+        function_summaries, io_names,
     )
     escapes: list[UnfollowedEscape] = []
     for caller, callee, src in find_source_callers(
@@ -5025,12 +5268,15 @@ def find_unfollowed_escapes(
             continue
         source_lines = sorted(set(ix.call_lines.get((caller, callee), [])))
         hit = next((line for line in sorted(sites) if line in source_lines), None)
+        relied_on: list[WithheldSite] = []
         if hit is None:
             reached: list[tuple[str, int]] = []
             if _ddg_taint_reaches(
                 caller, source_lines, sorted(sites), ix.ddg_uses,
                 ix.callee_names, ix.summaries,
                 defs_at=ix.defs_at, inherits=ix.inherits, reached=reached,
+                exposure=(exposure or {}).get(caller),
+                relied_on=relied_on,
             ) is True:
                 hit = reached[0][1]
         if hit is not None:
@@ -5038,6 +5284,31 @@ def find_unfollowed_escapes(
                 src.taint_label, caller, _qualify(src.module, src.name),
                 hit, sites[hit],
             ))
+        elif relied_on:
+            # WI-zaboh. The walk did not see the value reach a construct, but
+            # it relied on a definition another name may reach (``t = box;
+            # t[0] = getenv(..); set_pass(box[0], &g)``), and it does not
+            # follow that name. A construct whose statement uses a name of
+            # that variable's alias group (:func:`_alias_group`) may receive
+            # it: an escape, the same withheld clean verdict the label gets
+            # when the walk sees the value arrive.
+            rows = (stmt_defuse or {}).get(caller, ())
+            calls = {
+                line for (fn, line), called in ix.callee_names.items()
+                if fn == caller and called
+            }
+            group = _alias_group(
+                {site.variable for site in relied_on}, rows, calls.__contains__,
+            )
+            used_at: dict[int, set[str]] = defaultdict(set)
+            for line, _defines, uses in rows:
+                used_at[line].update(uses)
+            for line in sorted(sites):
+                if used_at[line] & group:
+                    escapes.append(UnfollowedEscape(
+                        src.taint_label, caller, _qualify(src.module, src.name),
+                        line, sites[line], alias=relied_on[0].variable,
+                    ))
     return escapes
 
 
@@ -5304,9 +5575,18 @@ class EscapeSite(NamedTuple):
 #:   every use line is (``call_beside_heir``'s), since otherwise what else it
 #:   did with the value would be invisible. Only ever turns ``False`` into
 #:   ``None``.
+#: * ``unmodeled_alias`` — the walk relied on a definition another name may
+#:   reach (:class:`cfg.DefinitionExposure`: an in-place store, a definition
+#:   that reads its own target, an address taken, a closure capture), so an
+#:   exhausted walk is not evidence the value went nowhere (ADR-0017 §7b,
+#:   WI-buzup). The one reason that is not an escape: the walk did not lose
+#:   the value, it cannot see every name for it. Only ever turns ``False``
+#:   into ``None``, and a walk whose only reason is this one is WITHHELD
+#:   rather than ``escaped`` (:class:`WithheldSite`).
 ESCAPE_REASONS = frozenset(
     {
         "call_beside_source",
+        "unmodeled_alias",
         "source_undefined",
         "definition_unrecorded",
         "call_beside_heir",
@@ -5315,6 +5595,43 @@ ESCAPE_REASONS = frozenset(
         "unaccounted_mention",
     }
 )
+
+
+class WithheldSite(NamedTuple):
+    """A definition the §3a walk relied on that another name may reach (WI-buzup).
+
+    ``exposure`` is one of :data:`cfg.EXPOSURES`. Handed out through
+    :func:`_ddg_taint_reaches`'s ``withheld`` argument only when the walk would
+    otherwise have returned ``False``.
+    """
+
+    variable: str
+    line: int
+    exposure: str
+
+
+class WithheldFlow(NamedTuple):
+    """A flow the §3a walk would have removed and WITHHELD instead (WI-buzup).
+
+    Not a finding (no route to the sink was found) and not a removal (a route
+    through a name the walk does not follow cannot be ruled out). ``verify_claims``
+    withholds a confirming verdict on a claim whose source label and sink zone
+    match (:func:`verify_claims._withhold_for_unmodeled_alias`).
+    """
+
+    taint_label: str
+    sink_zone: str
+    #: The flow's seed, as a finding's ``source_symbol`` (scope is read off it).
+    source_symbol: str
+    #: The function the walk ran in, where ``site`` is.
+    function: str
+    source: str
+    sink: str
+    site: WithheldSite
+    #: WI-zaboh: the flow came back through ``function``'s return, which the
+    #: walk over ``function`` did not reach but relied on ``site`` for (a
+    #: tentative lift); ``False`` when the walk to the sink relied on it.
+    returned: bool = False
 
 
 def _ddg_taint_reaches(
@@ -5340,6 +5657,9 @@ def _ddg_taint_reaches(
     seed_variables: AbstractSet[str] | None = None,
     reached: list[tuple[str, int]] | None = None,
     source_line_escapes: AbstractSet[int] | None = None,
+    exposure: "DefinitionExposure | None" = None,
+    withheld: list[WithheldSite] | None = None,
+    relied_on: list[WithheldSite] | None = None,
 ) -> bool | None:
     """Does a value defined at a source call reach a use at a sink call?
 
@@ -5495,6 +5815,24 @@ def _ddg_taint_reaches(
             terminate (:func:`_source_line_escapes`): the value may have gone
             into it, so each is an escape (WI-jusoj b). ``None`` treats the
             source line as a seed only.
+        exposure: This function's :class:`cfg.DefinitionExposure` (WI-buzup).
+            A popped ``(variable, line)`` it names is a definition another
+            name may reach, so the walk may not return ``False`` over it: it
+            returns ``None`` (ADR-0017 §7b). ``None`` means no record, which
+            withholds nothing; the §3a and barrier call sites always pass the
+            record ``build_repo_ddg`` made.
+        withheld: Optional out-param. Filled with one :class:`WithheldSite`
+            per exposed definition the walk relied on, and ONLY when exposure
+            is the sole reason the walk returned ``None`` instead of
+            ``False`` -- which is what lets the §3a site report ``withheld``
+            rather than ``escaped``.
+        relied_on: Optional out-param. Every exposed definition the walk
+            visited, in visit order, WHATEVER it returns (WI-zaboh): the return
+            lift and the unfollowed-escape pass ask "did the value pass through
+            memory another name may reach", and an unrelated escape beside the
+            exposure does not answer that. A ``True`` stops the walk, so on
+            ``True`` the list holds only what was visited before it; ask with
+            no targets for the whole route. Purely observational.
 
     Returns:
         True if a tainted value is used at a line where the sink is called;
@@ -5506,6 +5844,7 @@ def _ddg_taint_reaches(
     barriers = barrier_lines or frozenset()
     seen: set[tuple[str, int]] = set()
     escaped = False
+    exposed: list[WithheldSite] = []
 
     # SEED ON VARIABLES, NOT LINES. The source's return value is whatever the
     # call site defines; if the DDG recorded no definition there, nothing is
@@ -5520,6 +5859,16 @@ def _ddg_taint_reaches(
         if seeds and seed_variables is not None:
             seeds = set(seeds) & set(seed_variables)
         if not seeds:
+            if relied_on is not None and exposure is not None:
+                # WI-zaboh. A store the DDG holds no edge for (``t[0] =
+                # getenv(..)`` with no later use of ``t``) is still a store:
+                # the value went into memory another name may reach.
+                relied_on.extend(
+                    WithheldSite(name, at, kind)
+                    for name, at in sorted(exposure.stores | exposure.self_references)
+                    if at == line and (seed_variables is None or name in seed_variables)
+                    and (kind := exposure.kind_for(name, at)) is not None
+                )
             escaped = True
             if escape_sites is not None:
                 escape_sites.append(
@@ -5537,6 +5886,19 @@ def _ddg_taint_reaches(
         if (var, line) in seen:
             continue
         seen.add((var, line))
+        kind = exposure.kind_for(var, line) if exposure is not None else None
+        if kind is not None:
+            # ADR-0017 §7b, WI-buzup. The walk follows names; this definition
+            # is one another name may reach (``t := s; t[0] = secret`` makes
+            # ``s[0]`` the secret; ``p := &buf; buf = secret`` makes ``*p``
+            # it), so exhausting ``var``'s uses is not evidence the value went
+            # nowhere. Falls through like the L4 branch below: a ``True``
+            # found later still wins.
+            exposed.append(WithheldSite(var, line, kind))
+            if relied_on is not None:
+                relied_on.append(WithheldSite(var, line, kind))
+            if escape_sites is not None:
+                escape_sites.append(EscapeSite(symbol_id, line, "unmodeled_alias"))
         if var in (unaccounted or frozenset()):
             # INV-lupav CLAUSE L4. Some statement this function's CFG RECORDED
             # mentions this variable and accounts for it in neither
@@ -5742,6 +6104,16 @@ def _ddg_taint_reaches(
         # dependence the walk actually found, and an incomplete picture cannot
         # unmake it — downgrading that would turn a safety gate into a recall
         # regression.
+        return None
+    if exposed:
+        # WI-buzup. Every route the walk could follow is accounted for, so
+        # this would be ``False`` -- but the walk relied on a definition
+        # another name may reach, and it does not follow that name. Not
+        # ``False``: the §3a arm would remove the flow and the barrier arm
+        # would credit ``sanitized``. ``None``, with the reason handed out so
+        # the §3a site can report WITHHELD rather than ``escaped``.
+        if withheld is not None:
+            withheld.extend(exposed)
         return None
     return False
 
@@ -5958,6 +6330,50 @@ class _WalkIndexes(NamedTuple):
     calls_at: dict[tuple[str, int], set[str]]
 
 
+def _late_capture_spans(
+    ddg_edges: Iterable[DdgEdge],
+) -> dict[str, list[tuple[int, int, int]]]:
+    """``symbol_id -> [(def_line, first_line, last_line), ...]`` (WI-tivok).
+
+    One entry per late-capture edge (``DdgEdge.late_region``, set only by
+    :func:`cfg.late_capture_edges`): a definition at ``def_line`` that the
+    nested function spanning ``first_line..last_line`` may read when it runs.
+    Read by :func:`_sink_runs_after_source`.
+    """
+    spans: dict[str, list[tuple[int, int, int]]] = defaultdict(list)
+    for edge in ddg_edges:
+        if edge.late_region is not None:
+            first, last = edge.late_region
+            spans[edge.symbol_id].append((edge.def_line, first, last))
+    return spans
+
+
+def _sink_runs_after_source(
+    sink_lines: Sequence[int],
+    source_lines: Sequence[int],
+    late_spans: Sequence[tuple[int, int, int]],
+) -> bool:
+    """May a sink call written BEFORE the source run after it? (WI-tivok).
+
+    Yes when the sink call sits in a nested function that a definition at or
+    after a source line reaches late: the function runs when it is called --
+    at return for a Go ``defer``, on another goroutine, at interpreter exit for
+    an ``atexit`` hook -- and the late-capture edge is the data evidence that
+    it may read a value the source produced. The walk then runs and follows
+    that edge; it is what decides.
+
+    A nested function no such definition reaches keeps line order, as does a
+    deferred DIRECT call (``defer os.WriteFile(p, b, m)``): its arguments are
+    evaluated where it is written, and no nested function holds the sink.
+    """
+    return any(
+        first <= sink_line <= last and def_line >= source_line
+        for def_line, first, last in late_spans
+        for sink_line in sink_lines
+        for source_line in source_lines
+    )
+
+
 def _walk_indexes(
     ddg_edges: list[DdgEdge],
     call_edges: list[dict[str, Any]],
@@ -5967,6 +6383,7 @@ def _walk_indexes(
     language: str,
     include_community: bool,
     function_summaries: dict[str, "FunctionSummary"] | None,
+    io_names: frozenset[str] | None = None,
 ) -> _WalkIndexes:
     """Build the walk's indexes (shared by :func:`propagate_taint_ddg` and
     :func:`find_unfollowed_escapes`, so the two cannot read the DDG differently)."""
@@ -6064,7 +6481,7 @@ def _walk_indexes(
     # `resp = requests.get(url)` does not inherit `url`'s label; it carries
     # `untrusted_input` from the net_recv row, which is the more
     # accurate statement of what `resp` holds.
-    _io_names = _io_primitive_names(language, include_community)
+    _io_names = _io_primitive_names(language, include_community, io_names)
 
     # (symbol, line, consumed variable) -> variables that inherit from it.
     #
@@ -6129,6 +6546,9 @@ def propagate_taint_ddg(
         str, Sequence[tuple[int, tuple[Optional[str], ...]]]
     ] | None = None,
     parameter_seeds: Sequence[ParameterSeed] = (),
+    exposure: "Mapping[str, DefinitionExposure] | None" = None,
+    withheld_flows: list[WithheldFlow] | None = None,
+    io_names: frozenset[str] | None = None,
 ) -> list[TaintFlowFinding]:
     """DDG-backed taint-flow propagation with mixed-coverage analysis.
 
@@ -6170,6 +6590,16 @@ def propagate_taint_ddg(
             return statement, or reaching one by the §3a walk -- is lifted
             into that function's callers (INV-komoj,
             :func:`_lift_returned_sources`).
+        exposure: Per function, the definitions another name may reach
+            (``RepoDdg.exposure``, WI-buzup). Handed to the §3a and barrier
+            walks: a walk that relied on one may neither remove a flow nor
+            earn ``sanitized`` (ADR-0017 §7b).
+        withheld_flows: Optional out-param. A flow whose §3a walk was
+            WITHHELD is appended here instead of being reported or removed.
+        io_names: The I/O primitive names of the catalogue the run resolved
+            (:func:`io_primitive_names`), which INV-fumod's inheritance rule
+            and the return lift test a callee against; ``None`` loads the
+            shipped catalogue (WI-tobit).
 
     Returns:
         List of TaintFlowFinding objects.
@@ -6182,8 +6612,9 @@ def propagate_taint_ddg(
     (ddg_uses, defs_at, call_lines, callee_names, inherits, summaries,
      _io_names, edge_keys, calls_at) = _walk_indexes(
         ddg_edges, call_edges, stmt_defuse, language, include_community,
-        function_summaries,
+        function_summaries, io_names,
     )
+    late_spans = _late_capture_spans(ddg_edges)
 
     # Index sinks and sanitizers by name (same as structural) — a list per
     # name so _lookup_named_entry can disambiguate by module/ambiguity.
@@ -6213,19 +6644,7 @@ def propagate_taint_ddg(
     for edge in call_edges:
         if not _is_taint_call_edge(edge):
             continue
-        matched = _match_propagation_entry(
-            sink_by_callee, edge["dst"], ambiguous_names,
-            call_construct=edge.get("meta", {}).get("call_construct"),
-            is_resolved=edge.get("is_resolved", True),
-            language=language,
-            io_modes=call_site_modes(edge.get("meta")),
-            # INV-totar: the WRITE-side stamp. Without it a target-kind-gated
-            # sink (go io.WriteString / fmt.Fprint*, c write, haskell hPut*)
-            # would always match its abstention fallback while io-boundaries
-            # selects the row by the stamp: one call site, two zones.
-            io_target_kinds=call_site_target_kinds(edge.get("meta")),
-            edge_meta=edge.get("meta"),
-        )
+        matched = _row_of(sink_by_callee, edge, ambiguous_names, language)
         if matched:
             # ``sink_site``, not ``site``: the call-line loop above binds
             # ``site`` to an ``int`` in this same function, so reusing the
@@ -6313,10 +6732,42 @@ def propagate_taint_ddg(
             return reached[0]
         return None
 
+    def _walk_exposed_on_route(
+        fn: str, lines: list[int], barriers: list[int], _label: str,
+        received: Received,
+    ) -> tuple[WithheldSite, ...]:
+        # WI-zaboh: the same walk with NO targets runs to exhaustion, so
+        # ``relied_on`` holds every exposed definition on the value's route.
+        # Its answer is discarded; the INV-lupav gates are passed anyway, so
+        # the refutation-gate contract reads it like every other site.
+        if fn not in analyzed:  # pragma: no cover - the lift asked the walk first
+            return ()
+        relied_on: list[WithheldSite] = []
+        _ddg_taint_reaches(
+            fn, lines, [], ddg_uses, callee_names, summaries,
+            defs_at=defs_at, inherits=inherits,
+            barrier_lines=frozenset(barriers),
+            forfeit_refutation=fn in (forfeit_refutation or set()),
+            unaccounted=(unaccounted_names or {}).get(fn),
+            seed_variables=_received_seeds(
+                fn, lines, received, defines_at, positions_at,
+            ),
+            exposure=(exposure or {}).get(fn),
+            relied_on=relied_on,
+        )
+        return tuple(relied_on)
+
+    tentative_lifts: dict[int, TentativeLift] = {}
     source_entries = _lift_returned_sources(
         source_callers, call_edges, return_spans or {},
         io_names=_io_names, sanitizer_lines=sanitizer_lines,
         reaches_return=_walk_reaches_return,
+        exposed_on_route=_walk_exposed_on_route,
+        tentative=tentative_lifts,
+        alias_names=lambda fn, names: _alias_group(
+            names, (stmt_defuse or {}).get(fn, ()),
+            lambda line: bool(callee_names.get((fn, line))),
+        ),
     )
     # WI-sosov: a request handler's request PARAMETER, seeded without a call
     # edge. Each seed enters the loop as an entry whose "callee" is a pseudo
@@ -6335,10 +6786,12 @@ def propagate_taint_ddg(
 
     findings: list[TaintFlowFinding] = []
 
-    for caller_id, source_callee_id, taint_source, returned_by, received in (
-        source_entries
-    ):
+    for entry_index, (
+        caller_id, source_callee_id, taint_source, returned_by, received,
+    ) in enumerate(source_entries):
         taint_label = taint_source.taint_label
+        # WI-zaboh: a tentative lift's flows are withheld, never reported.
+        tentative_lift = tentative_lifts.get(entry_index)
         # Seed selection mirrors the structural pass — see propagate_taint_structural.
         seed_id = (
             source_callee_id
@@ -6455,7 +6908,11 @@ def propagate_taint_ddg(
             #     source: a loop back-edge, or the source nested in the sink's
             #     own arguments. Finding no dependence to such a site proves
             #     nothing, so the walk does not run and the row records
-            #     ``sink_before_source`` or ``sink_on_source_line``.
+            #     ``sink_before_source`` or ``sink_on_source_line``. EXCEPT a
+            #     sink inside a nested function that runs later and that a
+            #     definition on or after a source line reaches through a
+            #     late-capture edge (WI-tivok, :func:`_sink_runs_after_source`):
+            #     the walk follows that edge, so its answer is earned there.
             adjudicated = False
             # INV-zidur. ``adjudicated`` is the CONFIRMATION question and stays
             # a bool because every consumer of it below asks exactly that. It is
@@ -6466,6 +6923,8 @@ def propagate_taint_ddg(
             # kept alongside so the label can say which of the three
             # non-confirming outcomes this was.
             walk_result: bool | None = None
+            # WI-buzup: the exposed definitions a would-be refutation rested on.
+            withheld_sites: list[WithheldSite] = []
             walk_ran = False
             blocked_by = ""
             if not fn_has_ddg:
@@ -6486,11 +6945,16 @@ def propagate_taint_ddg(
                 )
                 # A parameter precedes every statement of its function, the
                 # one on its own line included (a one-line arrow handler).
+                # A sink in a closure that runs later is not "before" a source
+                # whose value reaches it late (WI-tivok).
                 sink_after_source = any(
                     sink_line > source_line
                     or (param_seed is not None and sink_line == source_line)
                     for sink_line in sink_call_lines
                     for source_line in source_call_lines
+                ) or _sink_runs_after_source(
+                    sink_call_lines, source_call_lines,
+                    late_spans.get(source_fn, ()),
                 )
                 if not sink_call_lines:
                     blocked_by = WALK_BLOCKED_NO_SINK_CALL_LINE
@@ -6528,6 +6992,8 @@ def propagate_taint_ddg(
                     walk_result = _ddg_taint_reaches(
                         source_fn, source_call_lines, sink_call_lines,
                         ddg_uses, callee_names, summaries,
+                        exposure=(exposure or {}).get(source_fn),
+                        withheld=withheld_sites,
                         defs_at=defs_at, inherits=inherits,
                         forfeit_refutation=(
                             source_fn in (forfeit_refutation or set())
@@ -6587,9 +7053,14 @@ def propagate_taint_ddg(
                     # strictly FEWER suppressions and therefore strictly MORE
                     # surviving violations: the safe direction.
                     if adjudicated and barrier_sites:
+                        # WI-buzup, ON THIS ARM TOO: a barrier walk that
+                        # relied on a definition another name may reach
+                        # returns ``None``, so the alias route is never
+                        # credited as protected.
                         ddg_sanitized = _ddg_taint_reaches(
                             source_fn, source_call_lines, sink_call_lines,
                             ddg_uses, callee_names, summaries,
+                            exposure=(exposure or {}).get(source_fn),
                             defs_at=defs_at, inherits=inherits,
                             barrier_lines=frozenset(barrier_sites),
                             forfeit_refutation=(
@@ -6642,6 +7113,10 @@ def propagate_taint_ddg(
             verdict = walk_verdict_for(
                 walk_result, ran=walk_ran, covered=fn_has_ddg,
             )
+            if walk_result is None and withheld_sites:
+                # WI-buzup: ``None`` only because of exposure, which the walk
+                # hands out only when nothing escaped -- not ``escaped``.
+                verdict = WALK_VERDICT_WITHHELD
             method = method_for_walk_verdict(verdict)
             confidence = (
                 "precise" if verdict == WALK_VERDICT_REACHED
@@ -6685,15 +7160,34 @@ def propagate_taint_ddg(
             # terminating. (3) The walk is intraprocedural, so "every route" is
             # a claim about one function body, not about the program.
             #
-            # WHAT IS BEING TRADED, IN WRITING. ADR-0017 §7b excludes alias
-            # analysis and states a preference for overapproximation, so this
-            # introduces FALSE NEGATIVES on container and alias mutation. That
-            # trade is an explicit owner decision (WI-kabif); do not widen what
-            # may remove a flow without one.
+            # WHAT ALIASING DOES HERE. ADR-0017 §7b excludes alias analysis, so
+            # a walk that relied on a definition another name may reach (an
+            # in-place store, a definition reading its own target, an address
+            # taken, a closure capture) never arrives here: it is WITHHELD
+            # above (WI-buzup). Removal rests on walks over fresh values only.
+            # Do not widen what may remove a flow without an owner decision
+            # (WI-kabif).
             #
             # The ``refuted`` class grows as escape sites close, which is why
             # ``refuted_flows`` exists -- a removal nobody can count is a
             # security tool deleting findings in silence.
+            # WITHHELD (ADR-0017 §7b, WI-buzup): exhausted, but over a definition
+            # a name the walk does not follow may reach. Not removed -- the
+            # route through that name cannot be ruled out -- and not reported,
+            # since no route to the sink was found. Diverted, and the claim
+            # it would have cleared reads inconclusive instead.
+            if verdict == WALK_VERDICT_WITHHELD:
+                if withheld_flows is not None:
+                    withheld_flows.append(WithheldFlow(
+                        taint_label=taint_label,
+                        sink_zone=taint_sink.zone,
+                        source_symbol=seed_id,
+                        function=source_fn,
+                        source=_qualify(taint_source.module, taint_source.name),
+                        sink=_qualify(taint_sink.module, taint_sink.name),
+                        site=withheld_sites[0],
+                    ))
+                continue
             if verdict == WALK_VERDICT_REFUTED:
                 if refuted_flows is not None:
                     refuted_flows.append(TaintFlowFinding(
@@ -6721,6 +7215,23 @@ def propagate_taint_ddg(
                         walk_verdict=verdict,
                         path=path,
                         source_returned_by=returned_by,
+                    ))
+                continue
+            if tentative_lift is not None:
+                # WI-zaboh. The route rests on the helper returning a value
+                # only a name the walk does not follow may hold: not a finding,
+                # not nothing. Withheld, so a claim it would have violated
+                # reads inconclusive. A sanitized route violates nothing.
+                if not is_sanitized and withheld_flows is not None:
+                    withheld_flows.append(WithheldFlow(
+                        taint_label=taint_label,
+                        sink_zone=taint_sink.zone,
+                        source_symbol=seed_id,
+                        function=tentative_lift.function,
+                        source=_qualify(taint_source.module, taint_source.name),
+                        sink=_qualify(taint_sink.module, taint_sink.name),
+                        site=tentative_lift.site,
+                        returned=True,
                     ))
                 continue
 

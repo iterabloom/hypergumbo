@@ -9,15 +9,23 @@ templates stays unchecked until someone surveys a repository with ``.hbs`` files
 The grammar is decided at the producer, and the producer was never read.
 
 WHAT IT CHECKS. Every expression that can reach ``Symbol(id=...)`` or
-``Edge(id=...)`` — the argument, one in-function local, one same-module helper —
-against the grammar that id actually answers to:
+``Edge(id=...)``, or an edge endpoint (``src=`` / ``dst=`` of ``Edge(...)`` and
+``Edge.create(...)``, and ``Edge.create``'s first two positional arguments) —
+the argument, one in-function local, one same-module helper — against the
+grammar that id actually answers to:
 
-    Symbol.id   {lang}:{path}:{start}-{end}:{name}:{kind}   (ADR-0036)
-    Edge.id     edge:sha256:<16 lowercase hex>
+    Symbol.id, Edge.src, Edge.dst   {lang}:{path}:{start}-{end}:{name}:{kind}   (ADR-0036)
+    Edge.id                         edge:sha256:<16 lowercase hex>
 
 An f-string is NOT the offence; an ungrammatical id is. A synthetic linker
 stand-in legitimately writes ``0-0`` by hand, and 14 of the tree's 40 hand-built
 templates are conformant and stay.
+
+An edge endpoint is also followed to the call sites of a parameter and into a
+helper of another module, one level each (WI-jozih). The endpoints it still
+cannot follow are not violations: their number is printed to stderr on every
+run, ``--unjudged`` lists them, and ``AnalysisRun.non_id_edge_endpoints`` is
+their guard at run time (ADR-0034 §"Enforcement").
 
 Exit codes:
     0 — clean.
@@ -38,14 +46,30 @@ for _src in sorted((REPO_ROOT / "packages").glob("*/src"), reverse=True):
     sys.path.insert(0, str(_src))
 
 try:
-    from hypergumbo_core.check_id_construction import find_id_construction_drift
+    from hypergumbo_core.check_id_construction import (
+        UnjudgedEndpoint,
+        find_id_construction_drift,
+        undeclared_unjudged_endpoints,
+    )
 except ImportError as exc:  # pragma: no cover — defensive
     print(f"check-id-construction: cannot import linter: {exc}", file=sys.stderr)
     sys.exit(2)
 
 
-def main() -> int:
-    offenders = find_id_construction_drift(REPO_ROOT)
+def main(argv: list[str]) -> int:
+    unjudged: list[UnjudgedEndpoint] = []
+    offenders = find_id_construction_drift(REPO_ROOT, unjudged=unjudged)
+    offenders += undeclared_unjudged_endpoints(unjudged, REPO_ROOT)
+    if "--unjudged" in argv:
+        for entry in unjudged:
+            print(f"  {entry}")
+    print(
+        f"check-id-construction: {len(unjudged)} edge endpoint(s) the walk "
+        "cannot follow, each judged by hand in KNOWN_UNJUDGED_ENDPOINTS "
+        "(list: --unjudged); AnalysisRun.non_id_edge_endpoints guards them "
+        "at run time.",
+        file=sys.stderr,
+    )
     if not offenders:
         return 0
     print("ID-construction check failed:")
@@ -53,7 +77,9 @@ def main() -> int:
         print(f"  {line}")
     print(
         "\nFix: mint the id through make_symbol_id(...) / make_file_id(...) "
-        "from analyze/base.py, or — for a synthetic stand-in that has no source "
+        "from analyze/base.py (an edge endpoint: also make_module_import_dst "
+        "or edge_target.external_target), or — for a synthetic stand-in that "
+        "has no source "
         "span — spell every slot of the ADR-0036 grammar, using 0-0 for "
         "'no span' and routing the name slot through sanitize_id_name_segment. "
         "See the module docstring of "
@@ -64,4 +90,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":  # pragma: no cover — script entrypoint
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

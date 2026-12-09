@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from hypergumbo_core import resolved_by
 from hypergumbo_core.ir import AnalysisRun, Symbol, Span
 
 
@@ -139,6 +140,7 @@ class TestJniLinker:
         assert edge.meta is not None
         assert edge.meta.get("data_direction") == "src_to_dst"
         assert edge.meta.get("access_mode") is None
+        assert edge.resolved_by == resolved_by.KEY_MATCH
 
     def test_links_with_package(self) -> None:
         """Links Java native method with package to C JNI function."""

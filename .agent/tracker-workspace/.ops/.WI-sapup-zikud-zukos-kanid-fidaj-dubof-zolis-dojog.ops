@@ -1,0 +1,21 @@
+- op: create  # 8e4a
+  at: '2026-11-29T15:08:33Z'  # 8e4a
+  by: agent  # 8e4a
+  actor: jgstern_agent  # 8e4a
+  clock: 1  # 8e4a
+  nonce: 8e4a  # 8e4a
+  data:  # 8e4a
+    kind: work_item  # 8e4a
+    title: "erlang: -include searches only the module's directory, -include_lib is not read as an application's include directory"  # 8e4a
+    status: todo_hard  # 8e4a
+    priority: 3  # 8e4a
+    parent:  # 8e4a
+    tags:  # 8e4a
+    - shared_call_resolution  # 8e4a
+    - analysis_quality  # 8e4a
+    isbefore: []  # 8e4a
+    duplicate_of: []  # 8e4a
+    not_duplicate_of: []  # 8e4a
+    pr_ref:  # 8e4a
+    description: "WHAT (documentation check of 2026-11-29, WI-dolut; Erlang Reference Manual on www.erlang.org)\n-include / -include_lib search differs from the manual:\n1. The analyzer searches only the including module's directory. The manual: the current working directory, the directory of the including file, then the directories of the include option.\n2. -include_lib(\"app/include/x.hrl\") is resolved relative to the module's directory, not as the application's include directory (the first path component is an application name, replaced by its lib directory). erlang.py's docstring says -include_lib first searches like -include: that is not in the manual.\n3. A path with $VAR is skipped; the manual substitutes the environment variable.\nAlso: a remote call m:f(A) binds a function m does not export.\n\nMATCHES: local call (own function, then -import, then auto-imported BIF; the analyzer holds no BIF list); -import; remote call otherwise.\nNot run: these were read from the code, not reproduced on a fixture.\n\nWHERE: erlang.py (the include reader around line 194; the call rule around 757). Report: ~/hypergumbo_lab_notebook/rulings_11292026/dolut/ocaml_r_robot_erlang.md section 4.\nDONE WHEN: an include/ directory beside src/ (the layout rebar3 and erlang.mk use) is searched, -include_lib names an application of the tree, and the docstring states what is still not searched."  # 8e4a
+    fields: {}  # 8e4a

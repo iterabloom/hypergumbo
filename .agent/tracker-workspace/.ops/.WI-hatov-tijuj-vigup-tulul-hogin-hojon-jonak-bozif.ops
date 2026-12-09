@@ -48,3 +48,20 @@
   clock: 5  # c041
   nonce: c041  # c041
   message: "2026-11-07 docstring audit (dev 4f2feb451b): still reproduces. class Child extends Base { @Override public void m() { super.m(); } } emits calls Child.m -> Child.m ast_call_direct; java.py:3013/3021 treats super like this. r02, v02."  # c041
+- op: update  # 6b6c
+  at: '2026-12-02T09:54:46Z'  # 6b6c
+  by: agent  # 6b6c
+  actor: jgstern_agent  # 6b6c
+  clock: 6  # 6b6c
+  nonce: 6b6c  # 6b6c
+  set:  # 6b6c
+    status: wont_do  # 6b6c
+  add:  # 6b6c
+    duplicate_of: [WI-mapas-laziv-gokiz-nomuh-tafif-vukon-pudur-lofom]  # 6b6c
+- op: discuss  # 6525
+  at: '2026-12-02T09:54:46Z'  # 6525
+  by: agent  # 6525
+  actor: jgstern_agent  # 6525
+  clock: 7  # 6525
+  nonce: '6525'  # 6525
+  message: "Fold 2026-12-02, third pass (owner: fold same-issue items at any priority among the single-language items). Folded into WI-mapas-laziv-gokiz-nomuh-tafif-vukon-pudur-lofom: the same super.m()-through-Case-1 defect; its fixture and the visible non-override edge are in the header. NOT FIXED: closed as a duplicate, not on evidence that the defect is gone; this item's text and thread stay here as the record."  # 6525

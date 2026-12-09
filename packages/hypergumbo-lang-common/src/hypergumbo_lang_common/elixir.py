@@ -36,11 +36,13 @@ This analyzer uses tree-sitter to parse Elixir files and extract:
   all, so ``:ets``, ``:file``, ``:gen_tcp``, ``:crypto`` and ``:httpc``
   are reachable through no other spelling (WI-kigub). Its module slot is
   emitted WITHOUT the leading colon, matching both the catalogue's rows
-  and what the erlang analyzer emits for the same OTP modules. Four other
-  receiver shapes the grammar puts in the same position are deliberately
-  refused and pinned as such: a variable (``mod.fun()``), a module
-  attribute (``@attr.thing()``), a quoted atom (``:"Elixir.Foo".bar()``)
-  and an anonymous call (``f.()``, which has no named callee at all).
+  and what the erlang analyzer emits for the same OTP modules. A variable
+  (``mod.fun()``) or module attribute (``@attr.thing()``) receiver is
+  reported as a call on a receiver (ADR-0064); a quoted atom
+  (``:"Elixir.Foo".bar()``) and an anonymous call (``f.()``, which has no
+  named callee at all) make nothing. What the analyzer binds and what it
+  reports is ``_ElixirCalls``; the file's table of ``import`` directives
+  for the shared linkers is ``_elixir_import_scope``.
 - Import relationships (use/import). ``alias`` produces NO edge — it is
   collected only as a hint for call disambiguation, in all four spellings:
   ``alias A.B.C``, ``alias A.B.C, as: X``, the MULTI-ALIAS BRACE FORM
@@ -51,7 +53,14 @@ This analyzer uses tree-sitter to parse Elixir files and extract:
   ``Mix.Tasks.Phx.Gen.Context.build/2``. The last two are load-bearing
   because a qualified call is resolved by EXACT name only, never by bare
   name (WI-kafor), so an alias that is not read is a call that is not
-  resolved.
+  resolved. An ``alias`` written inside a ``def`` / ``defp`` /
+  ``defmacro`` / ``defmacrop`` body holds from where it is written to the
+  end of that function only (``_function_scoped_aliases``, read through
+  ``_aliases_in_force`` when a call's qualifier is expanded), because
+  Elixir scopes ``alias`` lexically: two functions that each write
+  ``alias ..., as: Enc`` each bind their own ``Enc``, and a function that
+  writes none does not expand ``Enc`` at all. A name that a directive
+  outside every function also binds keeps that file-wide meaning.
 - A BARE call to a stdlib-named function takes the module its own file's
   ``import`` directives establish, and NOTHING ELSE (WI-jozap). Three ordered
   rules: an ``import M, only: [f: n]`` list that names the function wins; a
@@ -109,10 +118,34 @@ This analyzer uses tree-sitter to parse Elixir files and extract:
     for languages with methods. That linker cannot build it here: it indexes
     ``kind == "method"`` only, and an Elixir function is not a method.
 
+  * the same resolution is RECORDED on the module as
+    ``meta["adopted_modules"]`` (WI-movur): every module its ``use``
+    directives run and every behaviour they or its ``@behaviour`` directives
+    declare, in source order, once each (``use MyAppWeb, :live_view`` ->
+    ``["MyAppWeb", "Phoenix.LiveView"]``). It is what a framework row's
+    ``adopts:`` key reads: ``use Oban.Worker`` makes a module a task, ``use
+    Phoenix.Channel`` a websocket handler. The edges alone give a row no
+    fact to match, so without the key the module the framework starts has
+    no entry and its callbacks go unreached. A module adopting nothing has
+    no key.
+
   A directive inside ``quote`` belongs to the module that runs ``use`` and
   emits nothing here (the INV-sinah rule), and so does a ``@callback`` there;
   this holds for the callback table too, so the web module is never rooted
   as a LiveView by its own ``def live_view`` quote.
+- Registrations (WI-movur, ``_extract_registrations``). ``plug :auth``,
+  ``plug MyApp.Auth``, ``action_fallback M``, ``socket "/s", M``, ``channel
+  "t", M``, ``live_render(conn, M)``, ``import_types M``, ``forward "/x", to:
+  M`` hand the framework code of the repository that nothing in the
+  repository calls. A bare call whose name is no function of its module and
+  which a shipped ``usage:`` row names (``usage_row_names_call``: the names
+  live in the YAML files, not here), with an argument that is an alias of a
+  module of the repository or an atom naming a function of the enclosing
+  module, gives a ``references`` edge (evidence
+  ``callback_argument_reference``) from the calling scope to that code and a
+  ``UsageContext`` (``args[i]`` / ``kwargs[key]``, ``symbol_ref`` the code)
+  for the row to stamp its concept on. Route macros of a router module stay
+  the route extractor's; a template inside ``quote`` records nothing.
 - Protocols (WI-forof). A protocol IS a behaviour -- ``defprotocol`` generates
   a ``@callback`` per function head and ``defimpl`` sets ``@behaviour P`` on
   its module -- so it is modelled with the behaviour machinery above:
@@ -154,8 +187,10 @@ How It Works
 ------------
 Uses TreeSitterAnalyzer base class for two-pass orchestration:
 1. Pass 1: Parse all files, extract all symbols into global registry
-2. Pass 2: Detect calls, resolve against global registry, extract Phoenix
-   routes and OTP behaviour callback edges. A call in no ``def`` (module
+2. Pass 2: Detect calls (bound to the enclosing module's own function, or to
+   ``Mod.f`` written in full, through an ``alias``, or as ``__MODULE__.f``,
+   else reported with their facts and the file's table, ADR-0064), extract
+   Phoenix routes and OTP behaviour callback edges. A call in no ``def`` (module
    body, ``test`` / ``setup`` blocks) is anchored on its ``defmodule`` /
    ``defprotocol`` / ``defimpl``, else
    the file (``_caller_outside_def``); call-shaped nodes inside ``@spec`` /
@@ -168,10 +203,10 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
    (a ``\\\\`` default marked, from whichever clause or bodiless head declares
    it) and the call's argument count -- one more for a ``|>`` left side, one
    more for a ``do`` block a keyword list does not absorb -- selects among the
-   same-named functions (``overload_arity.narrow_by_arity``). A call no local
-   function can take falls through to the import, Kernel and cross-file
-   resolutions; ``unquote_splicing`` makes the count unknown and excludes
-   nothing. A call in any clause is anchored on the function that clause
+   functions of the module or of the qualifier (``overload_arity.best_by_arity``;
+   a capture ``&Mod.f/2`` writes its arity). A call the enclosing module cannot
+   take is a stub for the shared linker; ``unquote_splicing`` makes the count
+   unknown, and two candidates are then a tie. A call in any clause is anchored on the function that clause
    folded into (``_clause_positions``).
 
 The base class handles grammar checking, parser creation, file discovery,
@@ -187,19 +222,25 @@ Why This Design
 ---------------
 - TreeSitterAnalyzer eliminates boilerplate orchestration code
 - Uses tree-sitter-language-pack for grammar (elixir)
-- Two-pass allows cross-file call resolution
+- Two-pass gives Pass 2 the run's declarations by full name (a qualified
+  call; an ``import M, except:`` list) and the framework indexes
 - Multi-arity lookup via the global_symbols ``__multi__`` index (every
-  function of a short or qualified name, each arity)
+  function of a short or qualified name, each arity), read by the qualified
+  call by full name and by the behaviour / protocol / registration readers
 - Phoenix routes and OTP callbacks integrated into the two-pass pipeline
 """
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Iterator, NamedTuple, Optional
 
+from hypergumbo_core import kept_work, resolved_by
+from hypergumbo_core.axis_meta_keys import write_meta_key
+from hypergumbo_core.framework_patterns import usage_row_names_call
 from hypergumbo_core.ir import (
-    Edge, ExternalRef, Span, Symbol, UsageContext, make_pass_id,
+    Edge, Span, Symbol, UsageContext, make_pass_id,
 )
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
@@ -208,9 +249,11 @@ from hypergumbo_core.analyze.base import (
     find_child_by_type,
     iter_tree,
     file_anchor_symbol,
+    layout_free,
     make_file_id,
     make_route_symbol,
     make_symbol_id,
+    make_unresolved_edge,
     node_text,
     symbol_declared_by,
     SymbolsAt,
@@ -219,9 +262,10 @@ from hypergumbo_core.analyze.base import (
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.analyze.cyclomatic import compute_cyclomatic_complexity
 from hypergumbo_core.overload_arity import (
-    PARAMETERS_KEY, declared_arity, declared_arity_stable_id, narrow_by_arity,
-    parameter_entry,
+    PARAMETERS_KEY, best_by_arity, declared_arity, declared_arity_stable_id,
+    narrow_by_arity, parameter_entry, scoped_table_stable_id,
 )
+from hypergumbo_core.import_scope import MODULES_ARE_NAMESPACES, ImportScope
 from hypergumbo_core.behaviours import (
     CALLBACK_MODIFIER,
     behaviour_implements_edge,
@@ -237,13 +281,28 @@ PHOENIX_HTTP_METHODS = {"get", "post", "put", "patch", "delete", "head", "option
 # When a module does `use GenServer`, these callbacks may be implemented.
 # The framework invokes them; without edges they appear as orphans.
 BEHAVIOUR_CALLBACKS: dict[str, list[str]] = {
+    # The callbacks of the Elixir v1.20.5 ``GenServer`` page
+    # (elixir.hexdocs.pm, checked on 2026-11-30, WI-dolut): ``code_change/3``,
+    # ``format_status/1`` (and the deprecated ``format_status/2``; the row is
+    # by name, so it roots both), ``handle_call/3``, ``handle_cast/2``,
+    # ``handle_continue/2``, ``handle_info/2``, ``init/1``, ``terminate/2``.
+    # The ``Supervisor``, ``Agent`` and ``Task`` rows were checked against
+    # their pages the same day (``init/1`` is Supervisor's one callback;
+    # Agent and Task have none). The library rows below them were not.
     "GenServer": [
         "init", "handle_call", "handle_cast", "handle_info",
-        "terminate", "code_change", "handle_continue",
+        "terminate", "code_change", "handle_continue", "format_status",
+        "start_link",
     ],
-    "Supervisor": ["init"],
-    "Agent": ["init"],
-    "Task": ["run"],
+    # ``start_link/1``: what the ``child_spec/1`` each of these ``use``s
+    # injects calls when a supervisor starts the module. Agent has no other
+    # callback (its ``__using__`` defines ``child_spec`` only). Task's ``run``
+    # is not a callback either: it is the function the Task docs pass as
+    # ``Task.start_link(__MODULE__, :run, [arg])``, an MFA nothing resolves
+    # yet, so it is kept by that documented name.
+    "Supervisor": ["init", "start_link"],
+    "Agent": ["start_link"],
+    "Task": ["start_link", "run"],
     "Phoenix.LiveView": [
         "mount", "handle_event", "render", "handle_params",
         "handle_async", "handle_info", "terminate",
@@ -254,6 +313,18 @@ BEHAVIOUR_CALLBACKS: dict[str, list[str]] = {
     "Plug.Builder": ["init", "call"],
     "Plug.Router": ["init", "call"],
     "WebSock": ["init", "handle_in", "handle_control", "terminate"],
+    # Read from the library sources (deps of a local Phoenix app):
+    # phoenix lib/phoenix/channel.ex (@callback join ... terminate),
+    # lib/phoenix/socket.ex (connect, id), oban lib/oban/worker.ex (perform,
+    # backoff, timeout), plug lib/plug/error_handler.ex (handle_errors).
+    # Broadway is absent: no copy of its source was read.
+    "Phoenix.Channel": [
+        "join", "handle_in", "handle_out", "handle_info", "handle_call",
+        "handle_cast", "terminate", "code_change",
+    ],
+    "Phoenix.Socket": ["connect", "id"],
+    "Oban.Worker": ["perform", "backoff", "timeout"],
+    "Plug.ErrorHandler": ["handle_errors"],
     "WebSockex": [
         "handle_connect", "handle_frame", "handle_cast",
         "handle_info", "handle_ping", "handle_pong",
@@ -276,6 +347,14 @@ USE_IMPLIED_BEHAVIOURS: dict[str, str] = {
     "Plug.Builder": "Plug",
     "Plug.Router": "Plug",
     "WebSockex": "WebSockex",
+    # Each ``__using__`` quote sets ``@behaviour`` on the using module:
+    # phoenix channel.ex (``@behaviour unquote(__MODULE__)``), socket.ex
+    # (``@behaviour Phoenix.Socket``), oban worker.ex (``@behaviour Worker``),
+    # plug error_handler.ex (``@behaviour Plug.ErrorHandler``).
+    "Phoenix.Channel": "Phoenix.Channel",
+    "Phoenix.Socket": "Phoenix.Socket",
+    "Oban.Worker": "Oban.Worker",
+    "Plug.ErrorHandler": "Plug.ErrorHandler",
     # ``use Ecto.Repo`` / ``use HTTPoison.Base``: each ``__using__`` quote opens
     # with ``@behaviour <itself>`` (ecto lib/ecto/repo.ex, httpoison
     # lib/httpoison/base.ex) and injects the library's functions into the using
@@ -284,6 +363,13 @@ USE_IMPLIED_BEHAVIOURS: dict[str, str] = {
     "Ecto.Repo": "Ecto.Repo",
     "HTTPoison.Base": "HTTPoison.Base",
 }
+
+#: ``Symbol.meta`` key, on a module, of what it adopts without inheriting:
+#: every module its ``use`` directives run (``_adopted``: through in-repo
+#: ``__using__`` quotes and the web-module dispatcher) and every behaviour they
+#: or its ``@behaviour`` directives declare, in source order, once each. The
+#: framework rows' ``adopts:`` key reads it (``use Oban.Worker`` -> a task).
+ADOPTED_MODULES_KEY = "adopted_modules"
 
 #: Module attributes that declare a behaviour's required member, and the
 #: symbol kind of the member each one requires (``def`` vs ``defmacro``).
@@ -308,50 +394,75 @@ _CALLBACKS_KEY = "__callbacks__"
 #: ``-callback`` symbols and the BEAM behaviour bridge linker reads.
 _ARITY_KEY = "arity"
 
-# Elixir Kernel and stdlib functions that are auto-imported into every
-# module.  Bare calls to these names (e.g., ``inspect(data)``) should
-# NOT resolve to project-defined functions with the same name in other
-# modules — they are almost always Kernel/stdlib calls.
-#
-# Local definitions shadow Kernel, so local_symbols_multi matches are
-# still allowed.  Only the cross-file (global_multi / resolver)
-# fallback is gated.
 #: Kernel and Kernel.SpecialForms names: available bare with NO ``import``
 #: directive at all. Membership here is precisely the statement "this is NOT
 #: the imported module's function", so a bare call to one of these must never
-#: be attributed to a module the file happens to import (WI-jozap).
+#: be attributed to a module the file happens to import (WI-jozap). A bare
+#: call of one that the ENCLOSING module does not define makes no stub (the
+#: enclosing module's own definition is bound first, ``_ElixirCalls.bare``),
+#: unless an ``import ..., only:`` list names it. Whether a local definition
+#: shadows a Kernel name or conflicts with it is not stated on the pages read;
+#: the analyzer binds the local one.
+#:
+#: Taken from the Elixir v1.20.5 reference, elixir.hexdocs.pm, the pages
+#: ``Kernel`` ("You can invoke Kernel functions and macros anywhere in Elixir
+#: code without the use of the Kernel. prefix") and ``Kernel.SpecialForms``
+#: (checked against both on 2026-11-30, WI-dolut); NOT from any repository.
+#: Every name below is on one of the two pages. Left out though the pages
+#: carry them: the Kernel names that call no function (``destructure``,
+#: ``var!``, ``alias!``, the control and definition macros), which are in
+#: ``_ELIXIR_LANGUAGE_FORMS``; the operators and the forms the grammar does
+#: not parse as a bare call (``__MODULE__``, ``__ENV__``, ``fn``, ``%``,
+#: ``&``, ...). An ``import Kernel, except: [...]`` is not read: a listed name
+#: stays screened under it.
 _ELIXIR_KERNEL_AUTO_IMPORTS: frozenset[str] = frozenset({
-    # Kernel — auto-imported, always available bare
+    # Kernel (functions, macros and guards)
     "inspect", "to_string", "to_charlist", "is_atom", "is_binary",
     "is_bitstring", "is_boolean", "is_float", "is_function",
     "is_integer", "is_list", "is_map", "is_map_key", "is_nil",
     "is_number", "is_pid", "is_port", "is_reference", "is_tuple",
-    "is_struct", "is_exception", "abs", "ceil", "floor", "round",
+    "is_struct", "is_exception", "is_non_struct_map", "abs", "ceil",
+    "floor", "round",
     "trunc", "div", "rem", "max", "min", "hd", "tl", "length",
     "elem", "put_elem", "tuple_size", "map_size", "bit_size",
-    "byte_size", "node", "self", "send", "spawn", "spawn_link",
+    "byte_size", "binary_part", "binary_slice", "node", "self", "send",
+    "spawn", "spawn_link",
     "spawn_monitor", "exit", "throw", "raise", "reraise",
     "apply", "function_exported?", "macro_exported?",
     "struct", "struct!", "update_in", "put_in", "get_in",
-    "get_and_update_in", "pop_in", "match?", "dbg",
-    # Kernel.SpecialForms — technically macros but called bare
-    "import", "require", "alias", "use",
+    "get_and_update_in", "pop_in", "match?", "dbg", "make_ref",
+    "to_timeout", "tap", "then",
+    "sigil_C", "sigil_c", "sigil_D", "sigil_N", "sigil_r", "sigil_S",
+    "sigil_s", "sigil_T", "sigil_U", "sigil_W", "sigil_w",
+    # Kernel.use/1|2, a macro (it is not a special form)
+    "use",
+    # Kernel.SpecialForms: alias/2, import/2, require/2
+    "import", "require", "alias",
 })
 
 #: Bare-callable names that DO come from an imported module, mapped to the
 #: module that exports them (WI-jozap). Keyed by name because the name is
 #: what a bare call site gives us, and a dict lookup is deterministic where
-#: ``next(iter(<set>))`` is not.
+#: ``next(iter(<set>))`` is not. The IO, Enum and String rows were checked
+#: against the Elixir v1.20.5 pages ``IO``, ``Enum`` and ``String``
+#: (elixir.hexdocs.pm, 2026-11-30, WI-dolut): each name is a function of the
+#: module it maps to. The table holds ONE owner per name, and two of the names
+#: are documented in two of these modules: ``split`` (``String.split/1|2|3``,
+#: ``Enum.split/2``) and ``count`` (``Enum.count/1|2``, ``String.count/2``).
+#: With only the other owner imported, the call names no module. The Logger
+#: rows are not checked: Logger's page is served from another host
+#: (logger.hexdocs.pm), which was not read.
 _ELIXIR_IMPORTABLE_BARE_FUNCTIONS: dict[str, str] = {
     # IO
     "puts": "IO", "write": "IO", "gets": "IO",
-    # Enum
+    # Enum (``join/1|2`` is Enum's; the String page has no ``join``)
     "map": "Enum", "filter": "Enum", "reduce": "Enum", "each": "Enum",
     "sort": "Enum", "flat_map": "Enum", "find": "Enum", "reject": "Enum",
     "any?": "Enum", "all?": "Enum", "count": "Enum", "zip": "Enum",
     "uniq": "Enum", "chunk_every": "Enum", "group_by": "Enum", "into": "Enum",
+    "join": "Enum",
     # String
-    "split": "String", "join": "String", "trim": "String",
+    "split": "String", "trim": "String",
     "replace": "String", "starts_with?": "String", "ends_with?": "String",
     "contains?": "String", "downcase": "String", "upcase": "String",
     # Logger
@@ -359,7 +470,7 @@ _ELIXIR_IMPORTABLE_BARE_FUNCTIONS: dict[str, str] = {
 }
 
 #: The union the rest of this module consults to decide "is this a bare call a
-#: project function could own?". Unchanged in membership; only split above.
+#: project function could own?".
 _ELIXIR_STDLIB_FUNCTIONS: frozenset[str] = (
     _ELIXIR_KERNEL_AUTO_IMPORTS | frozenset(_ELIXIR_IMPORTABLE_BARE_FUNCTIONS)
 )
@@ -408,95 +519,240 @@ def _extract_alias_hints(
     return _alias_hints_under(tree.root_node, source)
 
 
-def _alias_hints_under(root: "tree_sitter.Node", source: bytes) -> dict[str, str]:
-    """:func:`_extract_alias_hints` from a root node (no tree object needed)."""
-    hints: dict[str, str] = {}
+def _alias_hints_under(
+    root: "tree_sitter.Node", source: bytes, *, with_imports: bool = True,
+) -> dict[str, str]:
+    """:func:`_extract_alias_hints` from a root node (no tree object needed).
 
+    ``with_imports=False``: the ``alias`` directives only. An ``import M.N``
+    does not make ``N`` mean ``M.N`` in Elixir (it imports functions, it
+    aliases nothing), so the qualifier of a call is expanded without those
+    entries (``_ElixirCalls``); the framework readers keep the table as it is.
+
+    A directive inside a function body holds in that function only
+    (:func:`_function_scoped_aliases`): it is in this file-wide table only when
+    the file gives its name no other meaning.
+    """
+    hints: dict[str, str] = {}
+    for node in iter_tree(root):
+        if node.type == "call" and _def_body_of(node, source) is None:
+            hints.update(_directive_hints(node, source, with_imports=with_imports))
+    for name, spans in _function_scoped_aliases(root, source, with_imports=with_imports).items():
+        paths = {span[2] for span in spans}
+        if name not in hints and len(paths) == 1:
+            hints[name] = paths.pop()
+    return hints
+
+
+#: The definition macros whose ``do`` block is a function body: an ``alias``
+#: or ``import`` written in one holds in that function only.
+_FUNCTION_DEFINITIONS = frozenset({"def", "defp", "defmacro", "defmacrop"})
+
+
+def _def_body_of(node: "tree_sitter.Node", source: bytes) -> "tree_sitter.Node | None":
+    """The ``do`` block of the function whose body holds ``node``, if any (a
+    ``defmodule`` met first: none)."""
+    cur = node.parent
+    while cur is not None:
+        if cur.type == "do_block" and cur.parent is not None:
+            ident = find_child_by_type(cur.parent, "identifier")
+            name = node_text(ident, source) if ident is not None else ""
+            if name in _FUNCTION_DEFINITIONS:
+                return cur
+            if name == "defmodule":
+                return None
+        cur = cur.parent
+    return None
+
+
+def _function_scoped_aliases(
+    root: "tree_sitter.Node", source: bytes, *, with_imports: bool = True,
+) -> "dict[str, list[tuple[int, int, str]]]":
+    """Names a directive inside a function body binds, each mapped to where the
+    directive applies (from its end to the end of the body) and the module it
+    names there. Elixir scopes ``alias`` lexically: two functions that each
+    write ``alias Jason, as: Enc`` / ``alias Poison, as: Enc`` mean two things
+    by ``Enc``. A name a directive outside every function also binds is left
+    out: the file-wide reading stands for it."""
+    top: set[str] = set()
+    scoped: dict[str, list[tuple[int, int, str]]] = {}
     for node in iter_tree(root):
         if node.type != "call":
             continue
-
-        target = find_child_by_type(node, "identifier")
-        if not target:  # pragma: no cover - call nodes always have identifier
+        made = _directive_hints(node, source, with_imports=with_imports)
+        if not made:
             continue
+        body = _def_body_of(node, source)
+        for name, path in made.items():
+            if body is None:
+                top.add(name)
+            else:
+                scoped.setdefault(name, []).append((node.end_byte, body.end_byte, path))
+    return {name: spans for name, spans in scoped.items() if name not in top}
 
-        target_name = node_text(target, source)
 
-        if target_name == "alias":
-            args = find_child_by_type(node, "arguments")
-            if not args:  # pragma: no cover - alias always has arguments
-                continue
+def _aliases_in_force(
+    file_aliases: "dict[str, str]",
+    scoped: "dict[str, list[tuple[int, int, str]]]",
+    at: "tree_sitter.Node",
+) -> "dict[str, str]":
+    """The alias table a node reads: the file's, without the names bound only
+    in functions, plus those whose directive is in force at ``at``."""
+    view = {name: path for name, path in file_aliases.items() if name not in scoped}
+    for name, spans in scoped.items():
+        in_force = [span for span in spans if span[0] <= at.start_byte < span[1]]
+        if in_force:
+            view[name] = max(in_force, key=lambda span: span[0])[2]
+    return view
 
-            # Find the module being aliased
-            module_node = None
+
+def _directive_hints(
+    node: "tree_sitter.Node", source: bytes, *, with_imports: bool = True,
+) -> dict[str, str]:
+    """The short-name -> module hints ONE ``alias`` (or, ``with_imports``,
+    ``import``) call makes; empty for any other call."""
+    hints: dict[str, str] = {}
+
+    target = find_child_by_type(node, "identifier")
+    if not target:  # pragma: no cover - call nodes always have identifier
+        return hints
+
+    target_name = node_text(target, source)
+
+    if target_name == "alias":
+        args = find_child_by_type(node, "arguments")
+        if not args:  # pragma: no cover - alias always has arguments
+            return hints
+
+        # Find the module being aliased
+        module_node = None
+        for child in args.children:
+            if child.type == "alias":
+                module_node = child
+                break
+
+        if module_node is None:
+            # The MULTI-ALIAS BRACE FORM, `alias Phx.New.{Project,
+            # Generator}`, is ordinary Elixir and produces a different tree:
+            # `arguments -> dot -> [alias "Phx.New", ".", tuple]`, so there
+            # is no `alias` child of `arguments` to find and each member is
+            # read from the tuple here.
+            #
+            # Qualified-call resolution is exact: it asks whether the
+            # project defines `Project`, which it does not -- it defines
+            # `Phx.New.Project` -- so without these hints calls such as
+            # `Project.ecto?` would go unresolved (WI-kafor).
             for child in args.children:
-                if child.type == "alias":
-                    module_node = child
-                    break
-
-            if module_node is None:
-                # The MULTI-ALIAS BRACE FORM, `alias Phx.New.{Project,
-                # Generator}`, is ordinary Elixir and produces a different tree:
-                # `arguments -> dot -> [alias "Phx.New", ".", tuple]`, so there
-                # is no `alias` child of `arguments` to find and each member is
-                # read from the tuple here.
-                #
-                # Qualified-call resolution is exact: it asks whether the
-                # project defines `Project`, which it does not -- it defines
-                # `Phx.New.Project` -- so without these hints calls such as
-                # `Project.ecto?` would go unresolved (WI-kafor).
-                for child in args.children:
-                    if child.type != "dot":
+                if child.type != "dot":
+                    continue
+                prefix_node = find_child_by_type(child, "alias")
+                tuple_node = find_child_by_type(child, "tuple")
+                if prefix_node is None or tuple_node is None:
+                    continue
+                prefix = node_text(prefix_node, source)
+                for member in tuple_node.children:
+                    if member.type != "alias":
                         continue
-                    prefix_node = find_child_by_type(child, "alias")
-                    tuple_node = find_child_by_type(child, "tuple")
-                    if prefix_node is None or tuple_node is None:
-                        continue
-                    prefix = node_text(prefix_node, source)
-                    for member in tuple_node.children:
-                        if member.type != "alias":
-                            continue
-                        member_name = node_text(member, source)
-                        hints[member_name.rsplit(".", 1)[-1]] = (
-                            f"{prefix}.{member_name}"
-                        )
+                    member_name = node_text(member, source)
+                    hints[member_name.rsplit(".", 1)[-1]] = (
+                        f"{prefix}.{member_name}"
+                    )
 
-            if module_node:
-                full_path = node_text(module_node, source)
-                # Check for 'as:' option in keywords
-                kw_node = find_child_by_type(args, "keywords")
-                if kw_node:
-                    # Look for as: Alias pattern
-                    for pair in kw_node.children:
-                        if pair.type == "pair":
-                            key_node = find_child_by_type(pair, "keyword")
-                            if key_node and node_text(key_node, source).strip().rstrip(":") == "as":
-                                value_node = find_child_by_type(pair, "alias")
-                                if value_node:
-                                    alias_name = node_text(value_node, source)
-                                    hints[alias_name] = full_path
-                                    break
-                    else:
-                        # No as: found, use last component of module path
-                        short_name = full_path.rsplit(".", 1)[-1]
-                        hints[short_name] = full_path
+        if module_node:
+            full_path = node_text(module_node, source)
+            # Check for 'as:' option in keywords
+            kw_node = find_child_by_type(args, "keywords")
+            if kw_node:
+                # Look for as: Alias pattern
+                for pair in kw_node.children:
+                    if pair.type == "pair":
+                        key_node = find_child_by_type(pair, "keyword")
+                        if key_node and node_text(key_node, source).strip().rstrip(":") == "as":
+                            value_node = find_child_by_type(pair, "alias")
+                            if value_node:
+                                alias_name = node_text(value_node, source)
+                                hints[alias_name] = full_path
+                                break
                 else:
-                    # No keywords, use last component of module path
+                    # No as: found, use last component of module path
                     short_name = full_path.rsplit(".", 1)[-1]
                     hints[short_name] = full_path
+            else:
+                # No keywords, use last component of module path
+                short_name = full_path.rsplit(".", 1)[-1]
+                hints[short_name] = full_path
 
-        elif target_name == "import":
-            args = find_child_by_type(node, "arguments")
-            if args:
-                for child in args.children:
-                    if child.type == "alias":
-                        full_path = node_text(child, source)
-                        # For imports, use the full module name as hint
-                        short_name = full_path.rsplit(".", 1)[-1]
-                        hints[short_name] = full_path
-                        break
+    elif target_name == "import" and with_imports:
+        args = find_child_by_type(node, "arguments")
+        if args:
+            for child in args.children:
+                if child.type == "alias":
+                    full_path = node_text(child, source)
+                    # For imports, use the full module name as hint
+                    short_name = full_path.rsplit(".", 1)[-1]
+                    hints[short_name] = full_path
+                    break
 
     return hints
+
+
+class _ImportDirective(NamedTuple):
+    """One ``import M`` / ``import M, only: [..]`` / ``import M, except: [..]``.
+
+    ``module`` as written (not alias-expanded); ``only`` the names of an
+    ``only:`` LIST (``only: [f: 1, g: 2]`` -> ``["f", "g"]``), None when there
+    is none or it is ``:functions`` / ``:macros``; ``excepted`` likewise for
+    ``except:``. The arities of the lists are not kept: the shared lookup
+    chooses by the call's argument count among the module's functions of the
+    name.
+    """
+
+    node: "tree_sitter.Node"
+    module: str
+    only: Optional[list[str]]
+    excepted: Optional[list[str]]
+
+
+def _import_directives(root: "tree_sitter.Node", source: bytes) -> list[_ImportDirective]:
+    """Every ``import`` directive of the file, in document order: the ONE
+    reader of ``import`` for the call tables (``_extract_imported_modules``,
+    ``_extract_import_only_bindings``, ``_elixir_import_scope``).
+
+    The module is the first ``alias`` argument; ``import unquote(m)`` and an
+    ``import`` with no alias argument are not directives this can read.
+    """
+    found: list[_ImportDirective] = []
+    for node in iter_tree(root):
+        if node.type != "call":
+            continue
+        target = find_child_by_type(node, "identifier")
+        if target is None or node_text(target, source) != "import":
+            continue
+        args = find_child_by_type(node, "arguments")
+        alias_node = find_child_by_type(args, "alias") if args is not None else None
+        if args is None or alias_node is None:
+            continue
+        lists: dict[str, Optional[list[str]]] = {"only": None, "except": None}
+        keywords = find_child_by_type(args, "keywords")
+        for pair in keywords.children if keywords is not None else ():
+            if pair.type != "pair":
+                continue
+            key = find_child_by_type(pair, "keyword")
+            option = node_text(key, source).rstrip(": ") if key is not None else ""
+            listing = find_child_by_type(pair, "list")
+            if option not in lists or listing is None:
+                continue          # ``only: :macros`` -- not enumerable
+            inner = find_child_by_type(listing, "keywords")
+            lists[option] = [
+                node_text(entry_key, source).rstrip(": ").strip()
+                for entry in (inner.children if inner is not None else ())
+                if entry.type == "pair"
+                and (entry_key := find_child_by_type(entry, "keyword")) is not None
+            ]
+        found.append(_ImportDirective(
+            node, node_text(alias_node, source), lists["only"], lists["except"],
+        ))
+    return found
 
 
 def _extract_imported_modules(
@@ -506,28 +762,10 @@ def _extract_imported_modules(
     """Extract the set of module names that appear in ``import`` directives.
 
     In Elixir, ``import MyApp.Sites`` makes all public functions from
-    ``MyApp.Sites`` available as bare calls. This set is used to gate
-    cross-module bare call resolution: only functions from imported modules
-    should be resolved.
+    ``MyApp.Sites`` available as bare calls. Read only to say which stdlib
+    module a bare stdlib-named call belongs to (``_bare_call_source_module``).
     """
-    imported: set[str] = set()
-
-    for node in iter_tree(tree.root_node):
-        if node.type != "call":
-            continue
-        target = find_child_by_type(node, "identifier")
-        if not target:  # pragma: no cover
-            continue
-        if node_text(target, source) != "import":
-            continue
-        args = find_child_by_type(node, "arguments")
-        if args:
-            for child in args.children:
-                if child.type == "alias":
-                    imported.add(node_text(child, source))
-                    break
-
-    return imported
+    return {d.module for d in _import_directives(tree.root_node, source)}
 
 
 def _extract_import_only_bindings(
@@ -550,47 +788,19 @@ def _extract_import_only_bindings(
         (several directives in one file)  -> first in DOCUMENT order wins
 
     First-wins is a deliberate choice of a DETERMINISTIC rule over a
-    set-arbitrary one; two directives importing the same name is a compile
-    error in Elixir, so the case is not expected to arise in valid source.
+    set-arbitrary one. Two directives importing the same name are valid
+    source: the Elixir v1.20.5 pages on ``import`` (``Kernel.SpecialForms``,
+    entry ``import/2``, and the guide ``alias-require-and-import``) say the
+    error is lazy and per arity ("an error is only emitted if an ambiguous
+    call to foo/1 is actually made"), and that importing the same module
+    again erases its previous import. Neither the arity nor the
+    erasure is read here, so on such source the first module may be the
+    wrong one.
     """
     bindings: dict[str, str] = {}
-    for node in iter_tree(tree.root_node):
-        if node.type != "call":
-            continue
-        target = find_child_by_type(node, "identifier")
-        if target is None or node_text(target, source) != "import":
-            continue
-        args = find_child_by_type(node, "arguments")
-        if args is None:  # pragma: no cover - `import` with no argument
-            continue
-        alias_node = find_child_by_type(args, "alias")
-        if alias_node is None:
-            continue
-        module = node_text(alias_node, source)
-        keywords = find_child_by_type(args, "keywords")
-        if keywords is None:
-            continue
-        for pair in keywords.children:
-            if pair.type != "pair":
-                continue
-            key = find_child_by_type(pair, "keyword")
-            if key is None or node_text(key, source).rstrip(": ") != "only":
-                continue
-            listing = find_child_by_type(pair, "list")
-            if listing is None:
-                continue          # ``only: :macros`` -- not enumerable
-            inner = find_child_by_type(listing, "keywords")
-            if inner is None:  # pragma: no cover - ``only: []``
-                continue
-            for entry in inner.children:
-                if entry.type != "pair":
-                    continue
-                entry_key = find_child_by_type(entry, "keyword")
-                if entry_key is None:  # pragma: no cover - defensive
-                    continue
-                bindings.setdefault(
-                    node_text(entry_key, source).rstrip(": ").strip(), module,
-                )
+    for directive in _import_directives(tree.root_node, source):
+        for name in directive.only or ():
+            bindings.setdefault(name, directive.module)
     return bindings
 
 
@@ -610,8 +820,9 @@ def _bare_call_source_module(
     3. an importable name whose OWNING stdlib module is imported takes that
        module.
 
-    Anything else returns ``None`` and no edge is emitted. Declining is the
-    withholding direction, which is the safe one: a wrong module here is a
+    Anything else returns ``None``: the call keeps no module, and its stub is
+    reported on ``external`` for the shared linkers (a Kernel name gets no
+    stub at all). Declining is the withholding direction, which is the safe one: a wrong module here is a
     false edge into a catalogue, and the catalogue is what a security verdict
     is read off.
     """
@@ -724,11 +935,13 @@ _FILE_ALIAS_CACHE: list[Any] = [None, {}]
 
 def _file_alias_hints(node: "tree_sitter.Node", source: bytes) -> dict[str, str]:
     """The ``alias`` / ``import`` hints of the file ``node`` is in."""
+    kept_work.used(_file_alias_hints, id(source))
     if _FILE_ALIAS_CACHE[0] is not source:
-        root = node
-        while root.parent is not None:
-            root = root.parent
-        _FILE_ALIAS_CACHE[:] = [source, _alias_hints_under(root, source)]
+        with kept_work.filling(_file_alias_hints, id(source)):
+            root = node
+            while root.parent is not None:
+                root = root.parent
+            _FILE_ALIAS_CACHE[:] = [source, _alias_hints_under(root, source)]
     hints: dict[str, str] = _FILE_ALIAS_CACHE[1]
     return hints
 
@@ -742,7 +955,15 @@ def _scope_aliases(node: "tree_sitter.Node", source: bytes) -> dict[str, str]:
     Like the rest of this analyzer it reads a file's ``alias`` directives
     wherever they are written, not only before ``node``.
     """
-    hints = dict(_file_alias_hints(node, source))
+    return {**_file_alias_hints(node, source), **_nested_aliases(node, source)}
+
+
+def _nested_aliases(node: "tree_sitter.Node", source: bytes) -> dict[str, str]:
+    """The automatic aliases the modules around ``node`` set for the modules
+    nested in them (``defmodule A do defmodule B`` makes ``B`` mean ``A.B``
+    inside ``A``); inner scopes win. :func:`_scope_aliases` without the
+    file's directives."""
+    hints: dict[str, str] = {}
     scopes: list[tuple[str, "tree_sitter.Node"]] = []
     definer = _nearest_definer(node, source)
     while definer is not None:
@@ -1004,6 +1225,7 @@ def _callback_shaped_symbol(
         ),
         stable_id=callback_stable_id("elixir", file_path, full_name, arity, kind),
         name=full_name,
+        qualified_name=full_name,
         kind=kind,
         language="elixir",
         path=file_path,
@@ -1230,7 +1452,7 @@ def _is_pipe_rhs(node: "tree_sitter.Node", source: bytes) -> bool:
 
     Read by FIELD, not position: a comment line between pipe stages is a
     child of the ``binary_operator`` too, so ``children[1]`` is not always
-    the operator (livebook's data.ex pipes are commented mid-chain).
+    the operator (a pipe chain with a commented stage).
     """
     parent = node.parent
     if parent is None or parent.type != "binary_operator":
@@ -1757,6 +1979,181 @@ def _extract_phoenix_routes(
     return contexts, route_symbols
 
 
+def _registration_arguments(
+    args: "tree_sitter.Node", source: bytes,
+) -> Iterator[tuple[str, "tree_sitter.Node"]]:
+    """``(position, node)`` for each argument a registration can name code in.
+
+    Positional arguments are ``args[i]``, counted over the written arguments
+    (parentheses, commas and comments are not arguments); each pair of a
+    trailing keyword list is ``kwargs[<key>]``. A guard on the argument
+    (``plug :load when action in [:index]``) is read through to what it
+    guards.
+    """
+    index = 0
+    for child in args.named_children:
+        if child.type == "comment":
+            continue
+        if child.type == "keywords":
+            for pair in child.named_children:
+                key_node = pair.named_children[0] if pair.named_children else None
+                key = _keyword_key(key_node, source) if key_node is not None else None
+                if key is not None and len(pair.named_children) > 1:
+                    yield f"kwargs[{key}]", pair.named_children[-1]
+            continue
+        target = child
+        if (child.type == "binary_operator" and child.named_children
+                and find_child_by_type(child, "when") is not None):
+            target = child.named_children[0]
+        yield f"args[{index}]", target
+        index += 1
+
+
+def _registered_code(
+    arg: "tree_sitter.Node",
+    source: bytes,
+    module: str,
+    aliases: dict[str, str],
+    global_symbols: dict[str, Any],
+    global_symbols_multi: dict[str, list[Symbol]],
+) -> Optional[Symbol]:
+    """The code of the repository ``arg`` names, else None.
+
+    An alias names a MODULE of the repository (expanded against the aliases
+    visible at the call); an atom names a FUNCTION of the enclosing module
+    (``plug :authenticate`` -> ``<module>.authenticate``, the first in source
+    order when several arities exist). Anything else -- a library module, an
+    atom no function of the module bears (``plug :match``, imported or
+    injected), a string, a call -- names nothing.
+    """
+    if arg.type == "alias":
+        name = _expand_alias(node_text(arg, source), aliases)
+        found = global_symbols.get(name)
+        return found if isinstance(found, Symbol) and found.kind == "module" else None
+    atom = _atom_field_name(arg, source)
+    if atom is None:  # pragma: no cover - the caller passes an alias or an atom
+        return None
+    functions = [
+        sym for sym in global_symbols_multi.get(f"{module}.{atom}", [])
+        if sym.kind == "function"
+    ]
+    if not functions:
+        return None
+    return min(
+        functions,
+        key=lambda sym: (sym.path, sym.span.start_line if sym.span else 0),
+    )
+
+
+def _extract_registrations(
+    tree: "tree_sitter.Tree",
+    source: bytes,
+    file_path: str,
+    file_symbols: list[Symbol],
+    global_symbols: dict[str, Any],
+    run_id: str,
+    alias_hints: dict[str, str],
+) -> tuple[list[Edge], list[UsageContext]]:
+    """Calls that hand the framework code of the repository (WI-movur).
+
+    ``plug :authenticate``, ``plug MyApp.Auth``, ``action_fallback M``,
+    ``socket "/s", M``, ``channel "t", M``, ``live_render(conn, M)``,
+    ``import_types M``, ``forward "/x", to: M``: the framework calls what
+    the argument names, and nothing in the repository does, so without
+    this record that code has no caller and no entry. Recorded when ALL
+    hold:
+
+    1. the call is bare (no receiver) and its name is not a function of the
+       enclosing module (``plug(conn, :x)`` calling the module's own ``plug``
+       is ordinary code), outside any ``quote`` (a template, INV-sinah);
+    2. a shipped ``usage:`` row names the call
+       (``framework_patterns.usage_row_names_call``): the macro names live in
+       the framework YAML files, not here, so a new row needs no change in
+       this module. Asked twice: by name, to skip a call no row names, and
+       per argument with its position, so only an argument at a position a
+       row names (``plug`` at ``args[0]``, not its options) is recorded;
+    3. it is not a route macro of a router module (``get "/", PageController,
+       :index``): those are ``_extract_phoenix_routes``' routes;
+    4. an argument names code of the repository (``_registered_code``).
+
+    Each such argument gives a ``references`` edge (evidence
+    ``callback_argument_reference``, as the JavaScript analyzer marks a
+    callback handed to a library) from the enclosing function, else the
+    enclosing module, to the code, and a ``UsageContext`` (kind ``call``, the
+    name as written, ``args[i]`` / ``kwargs[key]``, ``symbol_ref`` the code)
+    that the row then matches to stamp its concept on the code.
+    """
+    edges: list[Edge] = []
+    contexts: list[UsageContext] = []
+    global_symbols_multi: dict[str, list[Symbol]] = global_symbols.get("__multi__", {})
+    route_calls = {
+        (call.start_byte, call.end_byte)
+        for call, _scope, router in _iter_router_calls(tree.root_node, source, alias_hints)
+        if node_text(find_child_by_type(call, "identifier") or call, source)
+        in _ROUTER_MACROS[router]
+    }
+    symbols_at: Optional[SymbolsAt] = None
+    file_anchor = file_anchor_symbol("elixir", file_path, PASS_ID, run_id)
+    for node in iter_tree(tree.root_node):
+        if node.type != "call":
+            continue
+        target = find_child_by_type(node, "identifier")
+        args = find_child_by_type(node, "arguments")
+        if target is None or args is None:
+            continue
+        name = node_text(target, source)
+        if (name in _DEF_KEYWORDS or name in _MODULE_DEFINERS
+                or not usage_row_names_call(name, "elixir")
+                or (node.start_byte, node.end_byte) in route_calls
+                or _has_quote_ancestor(node, source)):
+            continue
+        module = _enclosing_module(node, source)
+        if not module or global_symbols_multi.get(f"{module}.{name}"):
+            continue
+        aliases: Optional[dict[str, str]] = None
+        for position, arg in _registration_arguments(args, source):
+            if (arg.type not in ("alias", "atom", "quoted_atom")
+                    or not usage_row_names_call(name, "elixir", position)):
+                continue
+            if aliases is None:
+                aliases = _scope_aliases(node, source)
+            code = _registered_code(
+                arg, source, module, aliases, global_symbols, global_symbols_multi,
+            )
+            if code is None:
+                continue
+            if symbols_at is None:
+                symbols_at = {
+                    **_clause_positions(tree, source, file_symbols),
+                    **index_symbols_at(file_symbols, file_path),
+                }
+            caller = _get_enclosing_function(
+                node, source, symbols_at,
+            ) or _caller_outside_def(node, source, symbols_at, file_anchor)
+            if caller is None or caller.id == code.id:  # pragma: no cover - a module body always anchors
+                continue
+            line = node.start_point[0] + 1
+            edges.append(Edge.create(
+                src=caller.id,
+                dst=code.id,
+                edge_type="references",
+                line=line,
+                evidence_type="callback_argument_reference",
+                origin=PASS_ID,
+                origin_run_id=run_id,
+            ))
+            contexts.append(UsageContext.create(
+                kind="call",
+                context_name=name,
+                position=position,
+                path=file_path,
+                span=_span_of(node),
+                symbol_ref=code.id,
+                metadata={"registered": code.name},
+            ))
+    return edges, contexts
+
+
 def _first_alias_argument(call: "tree_sitter.Node") -> Optional["tree_sitter.Node"]:
     """The first ``alias`` argument of a directive call (``use X`` / ``behaviour X``)."""
     args = find_child_by_type(call, "arguments")
@@ -1927,8 +2324,8 @@ def _dispatching_modules(tree: "tree_sitter.Tree", source: bytes) -> set[str]:
     """Modules whose ``__using__`` is the Phoenix web-module dispatcher.
 
     The generator's ``defmacro __using__(which) when is_atom(which), do:
-    apply(__MODULE__, which, [])`` (plus plausible's ``__using__([{which,
-    opts}])`` clause): ``use AppWeb, :live_view`` runs ``AppWeb.live_view()``
+    apply(__MODULE__, which, [])`` (plus the ``__using__([{which,
+    opts}])`` clause some apps add): ``use AppWeb, :live_view`` runs ``AppWeb.live_view()``
     and injects the ``quote`` it returns. Only a module with such a clause has
     its ``def`` quotes indexed as templates -- in any other module a ``def``
     returning a quote is an ordinary function.
@@ -2105,6 +2502,7 @@ def _extract_behaviour_callbacks(
     edges: list[Edge] = []
     seen_behaviours: set[tuple[str, str]] = set()
     seen_callbacks: set[tuple[str, str]] = set()
+    adopted_by_module: dict[str, tuple[Symbol, list[str]]] = {}
     for directive in _behaviour_directives(tree, source):
         node = directive.node
         if (directive.module == _UNQUOTED_MODULE
@@ -2121,6 +2519,11 @@ def _extract_behaviour_callbacks(
         if module_sym is None:  # pragma: no cover - a resolvable module always has a symbol
             continue
         line = node.start_point[0] + 1
+        adopted = adopted_by_module.setdefault(module_sym.id, (module_sym, []))[1]
+        adopted.extend(
+            name for name in modules + behaviours
+            if name != module_name and name not in adopted
+        )
         for framework in dict.fromkeys(modules + behaviours):
             # An Erlang behaviour (``@behaviour :gen_statem``) roots OTP's
             # callbacks from the Erlang analyzer's table; the two tables cannot
@@ -2143,6 +2546,12 @@ def _extract_behaviour_callbacks(
                 global_symbols, callbacks_by_behaviour, global_symbols_multi,
                 run_id,
             ))
+    for module_sym, adopted in adopted_by_module.values():
+        if not adopted:  # only ``@behaviour __MODULE__``-style self-adoption
+            continue
+        if module_sym.meta is None:
+            module_sym.meta = {}
+        write_meta_key(module_sym.meta, ADOPTED_MODULES_KEY, adopted)
     return edges
 
 
@@ -2433,7 +2842,14 @@ def _nearest_enclosing_module_resolvable(
 def _module_symbol(
     node: "tree_sitter.Node", file_path: str, run_id: str, full_name: str,
 ) -> Symbol:
-    """The ``module`` symbol of a ``defmodule`` / ``defprotocol`` / ``defimpl``."""
+    """The ``module`` symbol of a ``defmodule`` / ``defprotocol`` / ``defimpl``.
+
+    Its stable_id is the table formula (``module:elixir:path:name``) over
+    the name in canonical spacing (``layout_free``, WI-radim):
+    ``defmodule Foo . Bar`` and ``defmodule Foo.\n  Bar`` are the module
+    ``Foo.Bar``, and hashing the name as written would give each spelling
+    its own id. A name written without stray whitespace is unchanged by
+    the canonicalization. The displayed name stays as written."""
     span = _span_of(node)
     return Symbol(
         id=make_symbol_id(
@@ -2446,6 +2862,11 @@ def _module_symbol(
         span=span,
         origin=PASS_ID,
         origin_run_id=run_id,
+        stable_id=scoped_table_stable_id(
+            kind="module", lang="elixir", path=file_path, name=layout_free(full_name)),
+        # The full declared name, which ``name`` already is (ADR-0064): what
+        # the shared declared-name lookup compares. Not a stable-id input.
+        qualified_name=full_name,
     )
 
 
@@ -2592,6 +3013,7 @@ def _function_symbol(
             qualified_name=key.full_name, arity=declared_arity(meta),
         ),
         name=key.full_name,
+        qualified_name=key.full_name,
         kind=kind,
         language="elixir",
         path=file_path,
@@ -2780,6 +3202,7 @@ def _extract_symbols_from_tree(
                                     arity=None,
                                 ),
                                 name=full_name,
+                                qualified_name=full_name,
                                 kind="field",
                                 language="elixir",
                                 path=file_path,
@@ -2815,290 +3238,390 @@ def _extract_symbols_from_tree(
     return [s for s in symbols if s is not None], symbol_by_name, symbols_by_name
 
 
+#: Language constructs that the grammar parses as a bare call and that call
+#: no function: special forms of ``Kernel.SpecialForms`` and macros and
+#: guards of ``Kernel``. Taken from the Elixir v1.20.5 reference,
+#: elixir.hexdocs.pm, the pages ``Kernel.SpecialForms`` and ``Kernel``
+#: (checked against both on 2026-11-30, WI-dolut); every name below is on one
+#: of them. Like ``_ELIXIR_KERNEL_AUTO_IMPORTS``, a bare call to one of them
+#: that the enclosing module does not define makes no stub, and here even an
+#: ``import ..., only:`` list naming it does not make one.
+#:
+#: What the pages say each one is, where the claim above is loose:
+#: ``and``, ``or``, ``in`` are guard macros written as operators; ``not/1`` is
+#: a guard FUNCTION (no "(macro)" note), screened here as an operator;
+#: ``binding/0|1`` is a macro that returns the caller's binding (neither
+#: control nor definition); ``unless/2`` is deprecated in v1.20.5 ("Use
+#: if/2 instead") and still valid. Four do NOT fit "call no function" and
+#: are screened here all the same (what the analyzer should emit for them
+#: is an open question): ``super/1`` calls the overridden function
+#: (``defoverridable/1``); ``defdelegate/2`` defines a public function that
+#: delegates to another module; ``defguard/1`` and ``defguardp/1`` define a
+#: guard macro (public, private). The analyzer makes no symbol for the
+#: last three, and the head inside each (``is_even(x)`` of
+#: ``defguard is_even(x) when ...``) goes out as a bare call of its name.
+_ELIXIR_LANGUAGE_FORMS: frozenset[str] = frozenset({
+    "case", "cond", "for", "receive", "try", "with", "quote", "unquote",
+    "unquote_splicing", "super", "__block__", "__aliases__",
+    "if", "unless", "and", "or", "not", "in", "defstruct", "defexception",
+    "defdelegate", "defguard", "defguardp", "defoverridable", "binding",
+    # Kernel macros: destructure/2 (a match), var!/1|2 and alias!/1 (hygiene
+    # in a quote)
+    "destructure", "var!", "alias!",
+})
+
+
+def _captured_arity(node: "tree_sitter.Node", source: bytes) -> Optional[int]:
+    """``N`` of a capture ``&Mod.f/N``, whose ``Mod.f`` the grammar reads as a
+    call with no arguments; None for any other call. The capture names the
+    function ``f/N``, so N is its arity, not the zero arguments written."""
+    parent = node.parent
+    if parent is None or parent.type != "binary_operator" or parent.parent is None:
+        return None
+    operator = parent.child_by_field_name("operator")
+    left, right = parent.child_by_field_name("left"), parent.child_by_field_name("right")
+    capture = parent.parent
+    if (
+        operator is None or node_text(operator, source) != "/"
+        or left is None or left.id != node.id or right is None or right.type != "integer"
+        or capture.type != "unary_operator" or not capture.children
+        or node_text(capture.children[0], source) != "&"
+    ):
+        return None
+    return int(node_text(right, source))
+
+
+def _elixir_import_scope(
+    directives: list[_ImportDirective],
+    source: bytes,
+    aliases: dict[str, str],
+    file_modules: list[str],
+    public_names: dict[str, set[str]],
+) -> ImportScope:
+    """The file's table for the shared call resolution (ADR-0064): NAMESPACES.
+
+    An Elixir module is declared by its full name, several to a file, and a
+    bare call means (1) a function or macro of the ENCLOSING module, which the
+    analyzer binds itself, else (2) one an ``import`` in scope brings in. This
+    table is (2), every ``import`` of the file, its module alias-expanded:
+
+    * ``import M``, ``only: :functions`` / ``:macros``: a wildcard on ``M``;
+    * ``import M, only: [f: 1]``: ``f`` named in ``M``;
+    * ``import M, except: [f: 1]``: ``M``'s public functions and macros of
+      the run, named, but ``f`` (a module the tree does not declare: an open
+      wildcard, which binds nothing).
+
+    ``own_namespace`` is the file's module when it declares exactly one, so
+    that the declared-name walk stops there (Elixir modules do not nest for
+    scoping: ``A.B`` does not see ``A``'s functions); a file of several
+    modules has none (the table is per file; reported). Aliases are not in the
+    table: a qualified call is bound by the analyzer (``_ElixirCalls.dot``).
+    """
+    scope = ImportScope(
+        module_kind=MODULES_ARE_NAMESPACES,
+        own_namespace=file_modules[0] if len(file_modules) == 1 else None,
+    )
+    for directive in directives:
+        module = _expand_alias(
+            directive.module, {**aliases, **_nested_aliases(directive.node, source)},
+        )
+        if directive.only is not None:
+            for name in directive.only:
+                scope.add_named(module, name)
+        elif directive.excepted is not None and module in public_names:
+            scope.add_wildcard(module, sorted(public_names[module] - set(directive.excepted)))
+        else:
+            scope.add_open_wildcard(module)
+    return scope
+
+
+@dataclass
+class _ElixirCalls:
+    """One file's call sites: what the analyzer binds, what it reports (ADR-0064).
+
+    Elixir identifies a function by module, name and arity. A bare call
+    ``f(a)`` (``f a``, ``x |> f()``, ``x |> f``) is the ENCLOSING module's
+    own ``f`` that takes the count (any clause, public or private), else one
+    an ``import`` brings in, else a Kernel function. ``Mod.f(a)`` is
+    ``Mod.f/1`` with ``Mod`` alias-expanded first, and public. So:
+
+    * a bare call the enclosing module defines at that count: bound here,
+      ``same_module``; never another module of the same file;
+    * any other bare call: a stub with ``argument_count`` and no fact, which
+      the shared linker binds through the file's table (``import``), else it
+      stays open. A Kernel name (``_ELIXIR_KERNEL_AUTO_IMPORTS``) that no
+      ``only:`` list names, or a language form, makes no stub; an importable
+      stdlib name keeps the module its ``import`` establishes in the stub's id
+      (``_bare_call_source_module``, WI-rakul);
+    * ``Mod.f(..)`` / ``__MODULE__.f(..)``: bound here to the public ``f``
+      of that module that takes the count, ``qualified`` (``import`` when an
+      ``alias`` expanded the qualifier; the run-wide table of full names is
+      Elixir's own: a module name is absolute). The declaration in the
+      caller's own file first; two other files: a stub. Not found: a stub with
+      ``qualifier`` = the expanded module;
+    * ``:ets.f(..)``: a stub on the atom's module; ``mod.f(..)`` /
+      ``@attr.f(..)``: a stub on a receiver (``call_construct="method"``).
+
+    Not done here, because each binds a call to a function Elixir would not
+    call: a file table of every module's functions by short name, an import
+    gate over the run's functions by short name, a run-wide
+    ``NameResolver`` lookup, trying the written name before alias
+    expansion, and binding one call to several surviving candidates.
+    """
+
+    source: bytes
+    run_id: str
+    symbols_at: SymbolsAt
+    file_anchor: Symbol
+    path: str
+    #: This file's functions and macros (callbacks out), by full name.
+    own: dict[str, list[Symbol]]
+    #: The run's functions, macros and protocol heads, by full name.
+    declared: dict[str, list[Symbol]]
+    #: The file's ``alias`` directives (imports left out).
+    aliases: dict[str, str]
+    #: The names an ``alias`` inside a function binds there only
+    #: (:func:`_function_scoped_aliases`).
+    scoped_aliases: "dict[str, list[tuple[int, int, str]]]"
+    imported_modules: set[str]
+    only_bindings: dict[str, str]
+
+    def caller(self, node: "tree_sitter.Node") -> Optional[Symbol]:
+        """The function the call is in, else its module or the file (WI-dokib)."""
+        return _get_enclosing_function(node, self.source, self.symbols_at) or (
+            _caller_outside_def(node, self.source, self.symbols_at, self.file_anchor)
+        )
+
+    def _module_of(self, node: "tree_sitter.Node", caller: Symbol) -> Optional[str]:
+        """The module the call at ``node`` is in: ``""`` outside any, None when
+        unreadable. Of a ``defimpl P, for: [A, B]`` body, the caller's copy."""
+        names = _enclosing_module_names(node, self.source)
+        if names is None:
+            return None
+        if not names:
+            return ""
+        own = caller.name if caller.kind == "module" else _symbol_module(caller.name)
+        return own if own in names else names[0]
+
+    def bare(
+        self, node: "tree_sitter.Node", name: str, arity: Optional[int], call_construct: str,
+    ) -> Optional[Edge]:
+        """The edge of a bare call (or a paren-less pipe stage) ``name``."""
+        caller = self.caller(node)
+        if caller is None:
+            return None
+        module = self._module_of(node, caller)
+        own = (
+            best_by_arity(self.own.get(f"{module}.{name}" if module else name, []), arity)
+            if module is not None else []
+        )
+        if len(own) == 1:
+            return self._bind(
+                caller, own[0], node, call_construct=call_construct, by=resolved_by.SAME_MODULE,
+            )
+        if not own and name in _ELIXIR_LANGUAGE_FORMS:
+            return None
+        source_module = (
+            _bare_call_source_module(name, self.imported_modules, self.only_bindings)
+            if not own and name in _ELIXIR_STDLIB_FUNCTIONS and self.imported_modules
+            else None
+        )
+        if not own and source_module is None and name in _ELIXIR_KERNEL_AUTO_IMPORTS:
+            return None  # Kernel's, unless an ``only:`` list says otherwise
+        # WI-rakul: the module an ``import`` establishes for a stdlib name is
+        # in the stub's id and ``dst_ref`` (the I/O catalogue reads them).
+        return make_unresolved_edge(
+            "elixir", caller.id, name, node.start_point[0] + 1, PASS_ID, self.run_id,
+            module_hint=source_module or "external", call_construct=call_construct,
+            argument_count=arity,
+        )
+
+    def dot(self, node: "tree_sitter.Node", dot: "tree_sitter.Node") -> Optional[Edge]:
+        """The edge of a dot call ``Mod.f(..)``, ``:m.f(..)``, ``x.f(..)``."""
+        parts = dot.children
+        if len(parts) < 3 or parts[-1].type != "identifier":
+            return None  # ``f.()``, ``Mod."f"()``: no callee name written
+        receiver, func_name = parts[0], node_text(parts[-1], self.source)
+        caller = self.caller(node)
+        if caller is None:
+            return None
+        arity = _captured_arity(node, self.source)
+        if arity is None:
+            arity = _elixir_call_arity(node, self.source)
+        written = node_text(receiver, self.source)
+        if receiver.type == "atom":
+            # An OTP module, by construction; the colon stripped so that the
+            # catalogue's ``ets`` row matches (WI-kigub), as the Erlang
+            # analyzer names it.
+            return self._stub(caller, node, func_name, arity, written.lstrip(":"), written)
+        if receiver.type == "identifier" and written == "__MODULE__":
+            module = self._module_of(node, caller)
+            if not module:
+                return None
+            return self._qualified(caller, node, func_name, arity, module, resolved_by.QUALIFIED)
+        if receiver.type != "alias":
+            if (
+                receiver.type not in ("identifier", "unary_operator")
+                or find_child_by_type(node, "arguments") is None
+            ):
+                # ``map.key``: a field read, not a call; ``:"Elixir.Foo".f()``,
+                # ``foo().f()``: a receiver nothing here reads.
+                return None
+            return make_unresolved_edge(
+                "elixir", caller.id, func_name, node.start_point[0] + 1, PASS_ID,
+                self.run_id, call_construct="method", argument_count=arity,
+            )
+        module = _expand_alias(written, {
+            **_aliases_in_force(self.aliases, self.scoped_aliases, node),
+            **_nested_aliases(node, self.source),
+        })
+        return self._qualified(
+            caller, node, func_name, arity, module,
+            # The ``alias`` directive bound the written qualifier.
+            resolved_by.QUALIFIED if module == written else resolved_by.IMPORT,
+        )
+
+    def _qualified(
+        self, caller: Symbol, node: "tree_sitter.Node", func_name: str,
+        arity: Optional[int], module: str, by: str,
+    ) -> Edge:
+        """``module.func_name`` bound to its public declaration that takes the
+        count, the caller's file's first; else the stub."""
+        public = [
+            s for s in self.declared.get(f"{module}.{func_name}", [])
+            if "private" not in s.modifiers
+        ]
+        mine = [s for s in public if s.path == self.path]
+        found = best_by_arity(mine or public, arity)
+        if len(found) == 1 and (mine or len({s.path for s in public}) == 1):
+            return self._bind(caller, found[0], node, call_construct="function", by=by)
+        return self._stub(caller, node, func_name, arity, module, module)
+
+    def _stub(
+        self, caller: Symbol, node: "tree_sitter.Node", func_name: str,
+        arity: Optional[int], module: str, qualifier: str,
+    ) -> Edge:
+        """A dot call reported: the module it names, as the stub's id says."""
+        return make_unresolved_edge(
+            "elixir", caller.id, func_name, node.start_point[0] + 1, PASS_ID, self.run_id,
+            module_hint=module, qualifier=qualifier, call_construct="function",
+            argument_count=arity,
+        )
+
+    def _bind(
+        self, caller: Symbol, callee: Symbol, node: "tree_sitter.Node", *, call_construct: str,
+        by: str,
+    ) -> Edge:
+        return Edge.create(
+            src=caller.id,
+            dst=callee.id,
+            edge_type="calls",
+            line=node.start_point[0] + 1,
+            evidence_type="ast_call",
+            origin=PASS_ID,
+            origin_run_id=self.run_id,
+            meta={"call_construct": call_construct},
+            resolved_by=by,
+        )
+
+
 def _extract_edges_from_tree(
     tree: "tree_sitter.Tree",
     source: bytes,
     file_path: str,
-    local_symbols: dict[str, Symbol],
-    global_symbols: dict[str, Any],
+    file_symbols: list[Symbol],
+    declared: dict[str, list[Symbol]],
     run_id: str,
-    resolver: "NameResolver",
-    alias_hints: dict[str, str] | None = None,
-    local_symbols_multi: dict[str, list[Symbol]] | None = None,
-    global_symbols_multi: dict[str, list[Symbol]] | None = None,
-    imported_modules: set[str] | None = None,
-    import_only_bindings: dict[str, str] | None = None,
-    file_symbols: list[Symbol] | None = None,
+    imported_modules: set[str],
+    import_only_bindings: dict[str, str],
 ) -> list[Edge]:
-    """Extract call and import edges from a parsed Elixir tree.
+    """Extract call and import edges from a parsed Elixir tree (``_ElixirCalls``).
 
     Args:
-        alias_hints: Optional dict mapping short names to full module paths for disambiguation.
-        import_only_bindings: Function name -> module, from the ``only:``
-            lists of ``import`` directives (WI-jozap). Direct evidence of which
-            module a bare call belongs to; outranks the default ownership
-            table.
         file_symbols: Every symbol of this file (INV-mozas). The enclosing
-            def is found by position among these; ``local_symbols`` keeps one
-            symbol per short name and so cannot tell arities apart.
-        imported_modules: Set of module names from ``import`` directives. When
-            provided, bare cross-module calls are only resolved if the target
-            function's module was imported. This prevents false edges from
-            name collisions across unrelated modules.
+            def is found by position among these.
+        declared: The run's functions, macros and protocol heads by full
+            name (``__multi__``), for a qualified call.
+        imported_modules / import_only_bindings: the modules the file's
+            ``import`` directives name, and the names their ``only:`` lists
+            name: which stdlib module a bare stdlib-named call's stub names
+            (``_bare_call_source_module``).
     """
-    if alias_hints is None:  # pragma: no cover - defensive default
-        alias_hints = {}
-
     edges: list[Edge] = []
     file_id = make_file_id("elixir", file_path)
     file_anchor = file_anchor_symbol("elixir", file_path, PASS_ID, run_id)
-    # Every symbol of this file, by position. ``file_symbols`` is the whole
-    # list (TreeSitterAnalyzer.file_symbols); without it -- a direct call --
-    # the name-keyed dict plus the multi-arity index is the best available.
-    known = (
-        file_symbols if file_symbols is not None else
-        [*local_symbols.values(),
-         *(s for syms in (local_symbols_multi or {}).values() for s in syms)]
-    )
     # A folded function is found from ANY of its clauses (WI-tusad).
     symbols_at = {
-        **_clause_positions(tree, source, known),
-        **index_symbols_at(known, file_path),
+        **_clause_positions(tree, source, file_symbols),
+        **index_symbols_at(file_symbols, file_path),
     }
+    own: dict[str, list[Symbol]] = {}
+    for sym in file_symbols:
+        if sym.kind in ("function", "macro") and _CALLBACK_MODIFIER not in sym.modifiers:
+            own.setdefault(sym.name, []).append(sym)
+    calls = _ElixirCalls(
+        source=source, run_id=run_id, symbols_at=symbols_at, file_anchor=file_anchor,
+        path=file_path, own=own, declared=declared,
+        aliases=_alias_hints_under(tree.root_node, source, with_imports=False),
+        scoped_aliases=_function_scoped_aliases(tree.root_node, source, with_imports=False),
+        imported_modules=imported_modules, only_bindings=import_only_bindings,
+    )
 
     for node in iter_tree(tree.root_node):
+        edge: Optional[Edge] = None
         if node.type == "call":
             target = find_child_by_type(node, "identifier")
             if target:
                 target_name = node_text(target, source)
 
                 # Detect use/import/alias directives
-                if target_name == "use":
+                if target_name in ("use", "import"):
                     args = find_child_by_type(node, "arguments")
-                    if args:
-                        for child in args.children:
-                            if child.type == "alias":
-                                module_name = node_text(child, source)
-                                edges.append(Edge.create(
-                                    src=file_id,
-                                    dst=f"elixir:{module_name}:0-0:module:module",
-                                    edge_type="imports",
-                                    line=node.start_point[0] + 1,
-                                    evidence_type="use_directive",
-                                    origin=PASS_ID,
-                                    origin_run_id=run_id,
-                                ))
+                    for child in args.children if args else ():
+                        if child.type == "alias":
+                            module_name = node_text(child, source)
+                            edges.append(Edge.create(
+                                src=file_id,
+                                dst=f"elixir:{module_name}:0-0:module:module",
+                                edge_type="imports",
+                                line=node.start_point[0] + 1,
+                                evidence_type=(
+                                    "use_directive" if target_name == "use"
+                                    else "import_directive"
+                                ),
+                                origin=PASS_ID,
+                                origin_run_id=run_id,
+                            ))
 
-                elif target_name == "import":
-                    args = find_child_by_type(node, "arguments")
-                    if args:
-                        for child in args.children:
-                            if child.type == "alias":
-                                module_name = node_text(child, source)
-                                edges.append(Edge.create(
-                                    src=file_id,
-                                    dst=f"elixir:{module_name}:0-0:module:module",
-                                    edge_type="imports",
-                                    line=node.start_point[0] + 1,
-                                    evidence_type="import_directive",
-                                    origin=PASS_ID,
-                                    origin_run_id=run_id,
-                                ))
-
-                # Detect function calls within a function body
+                # A function call within a function body (or a module body)
                 elif (target_name not in (*_DEF_KEYWORDS, *_MODULE_DEFINERS)
                       and not _is_def_head(node, source)):
-                    current_function = _get_enclosing_function(
-                        node, source, symbols_at,
-                    ) or _caller_outside_def(node, source, symbols_at, file_anchor)
-                    if current_function is not None:
-                        # Check the local file for every function with this
-                        # name, then keep the ones the call's arity reaches
-                        # (WI-rodiz). A name defined locally at another arity only
-                        # is not a local call: it falls through below.
-                        call_arity = _elixir_call_arity(node, source)
-                        named_multi = local_symbols_multi.get(target_name) if local_symbols_multi else None
-                        local_multi = (
-                            narrow_by_arity(named_multi, call_arity)
-                            if named_multi else None
-                        )
-                        if local_multi:
-                            for callee in local_multi:
-                                edges.append(Edge.create(
-                                    src=current_function.id,
-                                    dst=callee.id,
-                                    edge_type="calls",
-                                    line=node.start_point[0] + 1,
-                                    evidence_type="ast_call",
-                                    origin=PASS_ID,
-                                    origin_run_id=run_id,
-                                    meta={"call_construct": "function"},
-                                ))
-                        # Fallback: single-match local lookup (modules, macros)
-                        elif not named_multi and target_name in local_symbols:  # pragma: no cover — defensive; multi index covers all symbols
-                            callee = local_symbols[target_name]
-                            edges.append(Edge.create(
-                                src=current_function.id,
-                                dst=callee.id,
-                                edge_type="calls",
-                                line=node.start_point[0] + 1,
-                                evidence_type="ast_call",
-                                origin=PASS_ID,
-                                origin_run_id=run_id,
-                                meta={"call_construct": "function"},
-                            ))
-                        # A bare ``name(...)`` whose module the file's
-                        # ``import`` directives actually establish — surface an
-                        # unresolved edge keyed to that module so downstream
-                        # linkers / io-boundaries can match (WI-rakul).
-                        #
-                        # WHICH module is decided by ``_bare_call_source_module``,
-                        # never by picking a member of ``imported_modules``:
-                        # Python randomises string hashing per process, so set
-                        # order would change the answer between runs, and even
-                        # a deterministic pick that ignores ownership would
-                        # attribute Kernel auto-imports (``Plug.Conn.inspect``,
-                        # ``Ecto.Changeset.raise``) to a module no ``import``
-                        # establishes (WI-jozap).
-                        elif (
-                            target_name in _ELIXIR_STDLIB_FUNCTIONS
-                            and imported_modules
-                            and (source_module := _bare_call_source_module(
-                                target_name, imported_modules,
-                                import_only_bindings or {},
-                            )) is not None
-                        ):
-                            ext_ref = ExternalRef(
-                                lang="elixir",
-                                module_path=source_module,
-                                name=target_name,
-                            )
-                            dst_id = (
-                                f"elixir:{source_module}:0-0:{target_name}:unresolved"
-                            )
-                            edges.append(Edge.create(
-                                src=current_function.id,
-                                dst=dst_id,
-                                edge_type="calls",
-                                line=node.start_point[0] + 1,
-                                evidence_type="ast_call_direct",
-                                is_resolved=False,
-                                origin=PASS_ID,
-                                origin_run_id=run_id,
-                                meta={"call_construct": "function", "binding": "explicit_import"},
-                                dst_ref=ext_ref,
-                            ))
-                        # Cross-file: multi-arity global lookup, then resolver.
-                        # Skip for Kernel/stdlib names — bare ``inspect(x)`` is
-                        # almost always Kernel.inspect, not a project function.
-                        elif target_name not in _ELIXIR_STDLIB_FUNCTIONS:
-                            global_multi = global_symbols_multi.get(target_name) if global_symbols_multi else None
-                            if global_multi:
-                                # Gate on imports: if imported_modules is
-                                # available, only allow targets from imported
-                                # modules. Bare calls in Elixir require an
-                                # ``import`` directive for cross-module access.
-                                if imported_modules is not None:
-                                    global_multi = [
-                                        s for s in global_multi
-                                        if _symbol_module(s.name) in imported_modules
-                                    ]
-                                global_multi = narrow_by_arity(
-                                    global_multi, call_arity,
-                                )
-                                for callee in global_multi:
-                                    edges.append(Edge.create(
-                                        src=current_function.id,
-                                        dst=callee.id,
-                                        edge_type="calls",
-                                        line=node.start_point[0] + 1,
-                                        evidence_type="ast_call",
-                                        origin=PASS_ID,
-                                        origin_run_id=run_id,
-                                        meta={"call_construct": "function"},
-                                    ))
-                            else:  # pragma: no cover — multi-index has same keys as resolver
-                                # Use alias hints for disambiguation
-                                path_hint = alias_hints.get(target_name)
-                                lookup_result = resolver.lookup(target_name, path_hint=path_hint)
-                                if lookup_result.found and lookup_result.symbol is not None:
-                                    edges.append(Edge.create(
-                                        src=current_function.id,
-                                        dst=lookup_result.symbol.id,
-                                        edge_type="calls",
-                                        line=node.start_point[0] + 1,
-                                        evidence_type="ast_call",
-                                        resolution_score=lookup_result.confidence,
-                                        origin=PASS_ID,
-                                        origin_run_id=run_id,
-                                        meta={"call_construct": "function"},
-                                    ))
+                    edge = calls.bare(
+                        node, target_name, _elixir_call_arity(node, source),
+                        call_construct="function",
+                    )
 
             # Module-qualified calls: Helper.greet(), App.Services.UserService.find()
             # AST: call -> dot -> (alias, ".", identifier)
             else:
                 dot_node = find_child_by_type(node, "dot")
                 if dot_node:
-                    _handle_dot_call(
-                        node, dot_node, source, symbols_at,
-                        global_symbols, resolver, alias_hints, edges, run_id,
-                        file_anchor=file_anchor,
-                    )
+                    edge = calls.dot(node, dot_node)
 
         # Pipe operator: ``data |> func`` (no parens) is a binary_operator
-        # whose right child is an identifier, not a call.  When parens are
-        # present (``data |> func()``), tree-sitter emits a call node that
-        # the block above already handles.
+        # whose right child is an identifier, not a call: a call of func/1.
+        # With parens (``data |> func()``) tree-sitter emits a call node that
+        # the block above handles; so does ``data |> Mod.func``.
         elif node.type == "binary_operator":
-            children = node.children
-            # binary_operator has [left, operator, right]
-            if len(children) >= 3 and node_text(children[1], source) == "|>":
-                rhs = children[2]
-                if rhs.type == "identifier":
-                    func_name = node_text(rhs, source)
-                    current_function = _get_enclosing_function(
-                        node, source, symbols_at,
-                    ) or _caller_outside_def(node, source, symbols_at, file_anchor)
-                    if current_function is not None:
-                        # ``data |> func``: a call of func/1 (WI-rodiz).
-                        local_multi = local_symbols_multi.get(func_name) if local_symbols_multi else None
-                        if local_multi:
-                            local_multi = narrow_by_arity(local_multi, 1)
-                        if local_multi:
-                            for callee in local_multi:
-                                edges.append(Edge.create(
-                                    src=current_function.id,
-                                    dst=callee.id,
-                                    edge_type="calls",
-                                    line=node.start_point[0] + 1,
-                                    evidence_type="ast_call",
-                                    origin=PASS_ID,
-                                    origin_run_id=run_id,
-                                    meta={"call_construct": "pipe"},
-                                ))
-                        elif func_name not in _ELIXIR_STDLIB_FUNCTIONS:
-                            global_multi = global_symbols_multi.get(func_name) if global_symbols_multi else None
-                            if global_multi:
-                                if imported_modules is not None:
-                                    global_multi = [
-                                        s for s in global_multi
-                                        if _symbol_module(s.name) in imported_modules
-                                    ]
-                                for callee in narrow_by_arity(global_multi, 1):
-                                    edges.append(Edge.create(
-                                        src=current_function.id,
-                                        dst=callee.id,
-                                        edge_type="calls",
-                                        line=node.start_point[0] + 1,
-                                        evidence_type="ast_call",
-                                        origin=PASS_ID,
-                                        origin_run_id=run_id,
-                                        meta={"call_construct": "pipe"},
-                                    ))
-                # Note: ``data |> Mod.func`` (module-qualified pipe) does NOT
-                # produce a bare ``dot`` rhs — tree-sitter wraps it in a
-                # ``call`` node, which iter_tree visits separately.  So this
-                # branch is handled by the normal call/dot path above.
+            right = node.child_by_field_name("right")
+            operator = node.child_by_field_name("operator")
+            if (
+                right is not None and right.type == "identifier"
+                and operator is not None and node_text(operator, source) == "|>"
+            ):
+                edge = calls.bare(node, node_text(right, source), 1, call_construct="pipe")
+        if edge is not None:
+            edges.append(edge)
 
     return edges
 
@@ -3124,176 +3647,6 @@ def _expand_alias(module_name: str, alias_hints: dict[str, str]) -> str:
     return module_name
 
 
-def _handle_dot_call(
-    call_node: "tree_sitter.Node",
-    dot_node: "tree_sitter.Node",
-    source: bytes,
-    symbols_at: SymbolsAt,
-    global_symbols: dict[str, Any],
-    resolver: "NameResolver",
-    alias_hints: dict[str, str],
-    edges: list[Edge],
-    run_id: str,
-    evidence_type: str = "ast_call",
-    file_anchor: Optional[Symbol] = None,
-) -> None:
-    """Handle module-qualified calls like Helper.greet() or App.Module.func().
-
-    Extracts the module alias and function name from a dot node, then resolves
-    the function using the module-qualified name (e.g., "Helper.greet") against
-    the global symbol registry.  The *evidence_type* parameter allows callers
-    (such as the pipe-operator handler) to supply a more specific tag.
-    """
-    # Extract the receiver and function name from the dot node.
-    #
-    # The receiver is an ``alias`` for an Elixir module (``Logger.error``) but
-    # an ``atom`` for an Erlang/OTP one (``:ets.insert``), and the atom form is
-    # the ONLY way Elixir can reach OTP at all, so both are read: requiring an
-    # ``alias`` would leave every OTP module a project touches -- ``:ets``,
-    # ``:file``, ``:gen_tcp``, ``:crypto``, ``:httpc`` -- with no call edge of
-    # any kind (WI-kigub). Shapes the grammar puts here that are refused,
-    # deliberately:
-    # a variable receiver (``mod.fun()``), a module attribute
-    # (``@attr.thing()``), a quoted atom (``:"Elixir.Foo".bar()``) and an
-    # anonymous call (``f.()``, which has no named callee at all).
-    alias_node = find_child_by_type(dot_node, "alias")
-    atom_node = find_child_by_type(dot_node, "atom")
-    func_id_node = find_child_by_type(dot_node, "identifier")
-    if func_id_node is None:
-        return
-
-    func_name = node_text(func_id_node, source)
-
-    # Find the enclosing function (caller)
-    current_function = _get_enclosing_function(
-        call_node, source, symbols_at,
-    ) or _caller_outside_def(call_node, source, symbols_at, file_anchor)
-    if current_function is None:
-        return
-
-    if alias_node is None:
-        # Nested rather than folded into one compound guard so the atom is
-        # NARROWED here: `alias_node is None and atom_node is None` does not
-        # tell mypy that reaching this branch means `atom_node` is a Node.
-        if atom_node is None:
-            return
-        # An atom module is an OTP module BY CONSTRUCTION, so it goes straight
-        # to the unresolved fallback and never touches the first-party
-        # resolution branches below.
-        #
-        # The leading colon is STRIPPED. ``_module_matches`` is component-aware
-        # and does no colon stripping, so a module slot of ``:ets`` matches the
-        # catalogue's ``ets`` row not at all -- the edge would exist and reach
-        # nothing. Stripping is also the cross-language parity answer: the
-        # erlang analyzer, calling these same OTP modules, emits
-        # ``erlang:ets:0-0:insert:function``.
-        _emit_unresolved_dot_edge(
-            call_node, current_function,
-            node_text(atom_node, source).lstrip(":"), func_name,
-            edges, run_id,
-        )
-        return
-
-    module_name = node_text(alias_node, source)
-
-    # Build the fully-qualified function name: Module.func_name
-    qualified_name = f"{module_name}.{func_name}"
-
-    # Try to resolve the qualified name in global symbols
-    if qualified_name in global_symbols:
-        callee = global_symbols[qualified_name]
-        edges.append(Edge.create(
-            src=current_function.id,
-            dst=callee.id,
-            edge_type="calls",
-            line=call_node.start_point[0] + 1,
-            evidence_type=evidence_type,
-            confidence=0.90,
-            origin=PASS_ID,
-            origin_run_id=run_id,
-        ))
-        return
-
-    # Try with alias hints: if module_name is an alias, resolve to full path
-    expanded_module = _expand_alias(module_name, alias_hints)
-    if expanded_module != module_name:
-        full_qualified = f"{expanded_module}.{func_name}"
-        if full_qualified in global_symbols:
-            callee = global_symbols[full_qualified]
-            edges.append(Edge.create(
-                src=current_function.id,
-                dst=callee.id,
-                edge_type="calls",
-                line=call_node.start_point[0] + 1,
-                evidence_type=evidence_type,
-                confidence=0.85,
-                origin=PASS_ID,
-                origin_run_id=run_id,
-            ))
-            return
-
-    # NO BARE-NAME RESOLUTION FOR A QUALIFIED CALL (WI-kafor).
-    #
-    # A qualified call resolves ONLY by name: `Module.func` directly, or
-    # through the alias expansion above, both of which are exact. It is never
-    # bound by BARE NAME (`resolver.lookup(func_name, ...)`), even behind an
-    # exact module-ownership gate: the gate decides WHICH modules may pass, but
-    # the bare-name bind itself is the defect. It lands `Logger.error(...)` on
-    # an `error/1` inside an EEx GENERATOR TEMPLATE, `Path.join(...)` on a
-    # Phoenix Channel's `join/3`, `Router.call()` on an unrelated test
-    # helper's `call`, and `Logger.info(...)` on a **defp**, which Elixir does
-    # not permit to be called from another module at all.
-    #
-    # Anything else falls to the unresolved edge below, which names the right
-    # module and lets the catalogue and the linkers do their work: that is
-    # how `Logger.error` / `Logger.info` reach the Logger catalogue rows.
-    #
-    # KNOWN CONSEQUENCE, not special-cased: a function reached only through
-    # `defdelegate` (`Phoenix.CodeReloader.sync/0`) registers no symbol under
-    # its own module, so it goes unresolved rather than binding to the
-    # delegate target's module -- which would be the wrong module anyway.
-    # Fallback: create an unresolved edge for cross-module calls
-    # This allows linkers to match across files/languages.
-    # WI-rakul: when ``module_name`` is an alias (``alias String, as: S``
-    # → ``S.upcase``), surface the underlying module in the dst so
-    # downstream consumers see ``String`` not ``S``. Populate dst_ref
-    # with the canonical (module, name).
-    _emit_unresolved_dot_edge(
-        call_node, current_function, expanded_module, func_name, edges, run_id,
-    )
-
-
-def _emit_unresolved_dot_edge(
-    call_node: "tree_sitter.Node",
-    current_function: Symbol,
-    canonical_module: str,
-    func_name: str,
-    edges: list[Edge],
-    run_id: str,
-) -> None:
-    """Emit the cross-module fallback edge for a dot call.
-
-    Shared by the alias path (``Logger.error``, after alias expansion) and the
-    atom path (``:ets.insert``, after colon stripping) so the two cannot drift
-    apart in destination shape -- the id format, the ``ast_call_direct``
-    evidence tag and the structured ``dst_ref`` are what the boundary engine
-    and the linkers read, and they must be identical whichever receiver syntax
-    the source used.
-    """
-    edges.append(Edge.create(
-        src=current_function.id,
-        dst=f"elixir:{canonical_module}:0-0:{func_name}:unresolved",
-        edge_type="calls",
-        line=call_node.start_point[0] + 1,
-        evidence_type="ast_call_direct",
-        is_resolved=False,
-        origin=PASS_ID,
-        origin_run_id=run_id,
-        dst_ref=ExternalRef(
-            lang="elixir", module_path=canonical_module, name=func_name,
-        ),
-    ))
-
 
 class ElixirAnalyzer(TreeSitterAnalyzer):
     """Elixir language analyzer using tree-sitter-language-pack.
@@ -3315,10 +3668,17 @@ class ElixirAnalyzer(TreeSitterAnalyzer):
     #: read by ``register_symbol`` (WI-forof); reset per ``analyze()``.
     _protocols: set[str]
 
+    #: Each module's public function and macro short names in the run, filled
+    #: by ``register_symbol``; the file tables handed over, filled in Pass 2.
+    _public_names: dict[str, set[str]]
+    _import_scopes: dict[str, ImportScope]
+
     def __init__(self) -> None:
         super().__init__()
         self._using_index = {}
         self._protocols = set()
+        self._public_names = {}
+        self._import_scopes = {}
     language_pack_name = "elixir"
     create_file_symbols = False
 
@@ -3327,19 +3687,20 @@ class ElixirAnalyzer(TreeSitterAnalyzer):
         symbol: Symbol,
         global_symbols: dict[str, Any],
     ) -> None:
-        """Register symbol by qualified name only.
+        """Register symbol by qualified name.
 
-        The ``NameResolver`` suffix index handles short-name lookups.
         Also builds a multi-arity index under ``__multi__`` key: one name,
-        every arity (``f/1`` and ``f/2`` are two symbols named ``M.f``). The
-        ``__multi__`` index keeps both short and qualified name keys because
-        call sites use bare function names (e.g., ``handle_call``) to look up
-        every arity of ``MyApp.Server.handle_call``.
+        every arity (``f/1`` and ``f/2`` are two symbols named ``M.f``),
+        keyed by both the short and the qualified name. Every reader in this
+        module looks ``__multi__`` up by qualified name (``Mod.f``); the
+        base class's ``NameResolver`` is handed to ``extract_edges_from_file``
+        but not consulted (``_ElixirCalls``).
 
         A ``defstruct`` ``field`` (WI-jusus) is skipped: it is a data anchor,
-        never a call target, and its qualified name (``User.name``) would
-        otherwise suffix-match a bare ``name(…)`` call and mint a wrong ``calls``
-        edge. It still reaches output via ``analysis.symbols``.
+        never a call target, and under its qualified name (``User.name``) it
+        would be a candidate for a qualified call ``User.name(..)`` and mint
+        a wrong ``calls`` edge. It still reaches output via
+        ``analysis.symbols``.
 
         A ``@callback`` declaration (WI-vitas) is filed under
         ``global_symbols["__callbacks__"][<behaviour module>]`` and NOWHERE
@@ -3355,6 +3716,14 @@ class ElixirAnalyzer(TreeSitterAnalyzer):
         """
         if symbol.kind == "field":
             return
+        if (
+            symbol.kind in ("function", "macro") and "private" not in symbol.modifiers
+            and _CALLBACK_MODIFIER not in symbol.modifiers
+        ):
+            # What ``import M, except: [..]`` leaves imported (_elixir_import_scope).
+            self._public_names.setdefault(_symbol_module(symbol.name), set()).add(
+                symbol.name.rpartition(".")[2],
+            )
         if _CALLBACK_MODIFIER in symbol.modifiers:
             callbacks: dict[str, list[Symbol]] = global_symbols.setdefault(
                 _CALLBACKS_KEY, {},
@@ -3409,7 +3778,8 @@ class ElixirAnalyzer(TreeSitterAnalyzer):
         run: "AnalysisRun", import_aliases: dict[str, str],
         resolver: "NameResolver",
     ) -> list[Edge]:
-        """Extract call, import, module-qualified call, and behaviour callback edges."""
+        """Extract call, import, module-qualified call, and behaviour callback
+        edges; keep the file's table for ``AnalysisResult.import_scopes``."""
         global_multi: dict[str, list[Symbol]] | None = global_symbols.get("__multi__")
 
         # Reconstruct local multi from global multi filtered to this file.
@@ -3425,18 +3795,18 @@ class ElixirAnalyzer(TreeSitterAnalyzer):
                 if local_matches:
                     local_symbols_multi[name] = local_matches
 
-        file_imported_modules = _extract_imported_modules(tree, source)
-        file_only_bindings = _extract_import_only_bindings(tree, source)
-
+        file_symbols = self.file_symbols(local_symbols)
+        self._import_scopes[rel_path] = _elixir_import_scope(
+            _import_directives(tree.root_node, source), source,
+            _alias_hints_under(tree.root_node, source, with_imports=False),
+            [s.name for s in file_symbols if s.kind == "module"],
+            self._public_names,
+        )
         edges = _extract_edges_from_tree(
-            tree, source, rel_path, local_symbols, global_symbols,
-            run.execution_id, resolver,
-            alias_hints=import_aliases,
-            local_symbols_multi=local_symbols_multi,
-            global_symbols_multi=global_multi,
-            imported_modules=file_imported_modules,
-            import_only_bindings=file_only_bindings,
-            file_symbols=self.file_symbols(local_symbols),
+            tree, source, rel_path, file_symbols, global_multi or {},
+            run.execution_id,
+            imported_modules=_extract_imported_modules(tree, source),
+            import_only_bindings=_extract_import_only_bindings(tree, source),
         )
 
         # Behaviour edges: the framework callback table (use GenServer, ...)
@@ -3455,6 +3825,14 @@ class ElixirAnalyzer(TreeSitterAnalyzer):
             tree, source, self.file_symbols(local_symbols), global_symbols,
             global_multi or {}, run.execution_id,
         ))
+        # Registrations: calls that hand the framework code of the repository
+        # (WI-movur). Their usage contexts join the result in post_process.
+        registration_edges, registration_contexts = _extract_registrations(
+            tree, source, rel_path, self.file_symbols(local_symbols),
+            global_symbols, run.execution_id, import_aliases,
+        )
+        edges.extend(registration_edges)
+        self._pending_registration_contexts.extend(registration_contexts)
 
         return edges
 
@@ -3486,8 +3864,9 @@ class ElixirAnalyzer(TreeSitterAnalyzer):
         usage_contexts: list[UsageContext],
         run: "AnalysisRun",
     ) -> tuple[list[Symbol], list[Edge], list[UsageContext]]:
-        """Add stashed route symbols to the final result."""
+        """Add stashed route symbols and registration contexts to the result."""
         symbols.extend(self._pending_route_symbols)
+        usage_contexts.extend(self._pending_registration_contexts)
         return symbols, edges, usage_contexts
 
     def analyze(
@@ -3497,10 +3876,16 @@ class ElixirAnalyzer(TreeSitterAnalyzer):
     ) -> AnalysisResult:
         """Override to initialize pending route symbols before analysis."""
         self._pending_route_symbols: list[Symbol] = []
+        self._pending_registration_contexts: list[UsageContext] = []
         self._using_index = {}
         self._protocols = set()
+        self._public_names = {}
+        self._import_scopes = {}
         self._current_run_id = ""
-        return super().analyze(repo_root, max_files=max_files)
+        result = super().analyze(repo_root, max_files=max_files)
+        result.import_scopes = self._import_scopes
+        self._import_scopes = {}
+        return result
 
 
 _analyzer = ElixirAnalyzer()

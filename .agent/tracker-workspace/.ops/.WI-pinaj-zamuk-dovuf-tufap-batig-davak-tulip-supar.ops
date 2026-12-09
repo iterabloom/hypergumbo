@@ -1,0 +1,38 @@
+- op: create  # d1be
+  at: '2026-12-01T04:46:26Z'  # d1be
+  by: agent  # d1be
+  actor: jgstern_agent  # d1be
+  clock: 1  # d1be
+  nonce: d1be  # d1be
+  data:  # d1be
+    kind: work_item  # d1be
+    title: "qml: no calls edge for inline JavaScript calls, signal emits or handlers (plasma-desktop 622 same-file, 269 cross-file)"  # d1be
+    status: todo_hard  # d1be
+    priority: 3  # d1be
+    parent:  # d1be
+    tags:  # d1be
+    - analyzer_call_edges  # d1be
+    - call_graph  # d1be
+    - call_graph_plan1  # d1be
+    isbefore: []  # d1be
+    duplicate_of: []  # d1be
+    not_duplicate_of: []  # d1be
+    pr_ref:  # d1be
+    description: "The QML analyzer emits `component`, `signal` and `function` symbols and never a `calls` edge: calls in inline JavaScript, signal emits and `onX:` handlers are all absent.\n\nRepro on dev 9f176cd29 (analyze_qml called directly): an Item with `signal done()`, `function helper()`, `function run() { helper(); done() }` and `onDone: helper()`. Observed: symbols component 1, signal 1, function 2; edges none.\n\nMeasured on plasma-desktop (counted, none judged): 622 same-file call sites of a declared function, 269 cross-file.\n\nExpected: calls inside function bodies and handlers, a signal emit as an edge to the signal, a handler linked to its signal. This likely means reading the JavaScript through the `qmljs` grammar (the module docstring's \"no grammar on PyPI\" is out of date); that move may change existing ids, which is the owner's ruling to make. Related: WI-jitat (line-anchored regexes read one declaration per line). Size: medium.\n\nEvidence: ~/hypergumbo_lab_notebook/call_graph_plan_11302026/nocall/ (step0_repro.py and its output at dev 9f176cd29; the measuring scripts and per-language fixtures). Plan: ~/hypergumbo_lab_notebook/call_graph_completeness_plan_11302026.md, section 3.7 and step 5 (PR B). Before adding an edge or a symbol, check whether an existing id moves: every stable-id bump is owner-ruled."  # d1be
+    fields: {}  # d1be
+- op: update  # efe6
+  at: '2026-12-02T01:46:50Z'  # efe6
+  by: agent  # efe6
+  actor: jgstern_agent  # efe6
+  clock: 2  # efe6
+  nonce: efe6  # efe6
+  set:  # efe6
+    status: done  # efe6
+    pr_ref: '2500'  # efe6
+- op: discuss  # 6e3f
+  at: '2026-12-02T01:46:50Z'  # 6e3f
+  by: agent  # 6e3f
+  actor: jgstern_agent  # 6e3f
+  clock: 3  # 6e3f
+  nonce: 6e3f  # 6e3f
+  message: "FIXED in PR #2500 (calls read with the qmljs grammar; symbols unchanged, no id moved). Repro re-run 2026-12-02 on dev 4b0af5b22 (PR #2500 merged) through the CLI: `hypergumbo run <fixture> --out m.json`, fixtures under the session scratchpad closure/ (copied to ~/hypergumbo_lab_notebook/call_graph_plan1_12012026/prb/closure/). Observed on the filed repro: calls run -> helper (line 6), run -> done (the signal emit, line 7), and the `onDone: helper()` handler's call attributed to the signal: done -> helper (line 9). Corpus measure (55 trees, before plan1 after3 / after PR B tip df2f8ddac, blind judge 15/15 per language, ADR-0064 section 'The missing call edges'): QML resolved calls +647 (plasma-desktop), 15/15 judged right. Cross-file calls are not bound (same-file only). QML symbols span one line: WI-ritug."  # 6e3f

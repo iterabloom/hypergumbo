@@ -19,7 +19,8 @@ one place a model is fetched. Analysis loads from the cache only.
 One model backs these: ``microsoft/unixcoder-base``
 (``_load_embedding_model``) serves README description extraction, and
 ``sketch.py``'s config discovery and extraction import
-``_load_embedding_model`` and ``NEGATIVE_PATTERNS`` from here directly.
+``_load_embedding_model`` from here directly; the extraction reads its probe
+embeddings through ``probe_embeddings``.
 A second model, ModernBERT, ranked the sketch's Additional Files until
 measurement 0033 found the ranking slow, unrepeatable and no better than
 file role and depth; that code and its per-file embedding cache are gone,
@@ -29,6 +30,17 @@ import (in ``_has_sentence_transformers`` and in the loader),
 whole process unless the variable already holds a value huggingface_hub reads
 as offline; ``0`` or ``false`` is overridden. It does this whether or not the
 models are cached, despite its name (INV-dasig, INV-gujus).
+
+The probe texts the scoring compares against (``README_DESCRIPTION_PROBES``,
+``ANSWER_PATTERNS``, ``BIG_PICTURE_QUESTIONS``, ``NEGATIVE_PATTERNS``) live
+here and nowhere else, named in ``PROBE_SETS``.
+``scripts/compute_probe_embeddings.py`` embeds them once, and the arrays ship
+in ``_embedding_data``. ``probe_embeddings`` uses a shipped array only when
+``_embedding_data.PROBE_DIGESTS`` holds the digest (``probe_digest``) of
+``_EMBEDDING_MODEL`` and today's probe texts, and the array is as wide as
+what the model produced for the caller's own texts; otherwise the model
+encodes the probes. A probe list edited without re-running the script thus
+costs time on every sketch, not a wrong answer.
 
 The module also hosts the per-repo XDG cache layout under
 ``$XDG_CACHE_HOME/hypergumbo/<fingerprint>/`` (``_get_repo_fingerprint``,
@@ -61,7 +73,9 @@ Callers must handle BOTH. ``extract_readme_description_embedding`` does: it
 catches :class:`EmbeddingsUnavailable` and degrades to the result its
 import-guard branch returns, and :func:`_warn_embeddings_unavailable`
 warns once per process rather than per call. Consumers outside this module
-(see ``sketch.py``) degrade to their heuristic path.
+(see ``sketch.py``) take the same branch as when the library will not import:
+the config extraction falls back to its heuristic extractor, and the config
+discovery finds no extra files.
 
 The probe is deliberately NOT strengthened to demand weights: a first
 install legitimately has the library and no weights, and the remedy,
@@ -90,6 +104,7 @@ _IPV6_CIDR_PATTERN = re.compile(r"[0-9a-fA-F:]*::[0-9a-fA-F:]*/\d+")
 
 # Set HF env vars BEFORE importing sentence_transformers downstream — most
 # HuggingFace libraries cache these at their own import time (WI-gatot).
+from . import kept_work  # noqa: E402
 from ._hf_noise import suppress_hf_noise as _suppress_hf_noise  # noqa: E402
 from .safety_zones import (  # noqa: E402
     cache_mkdir,
@@ -165,25 +180,27 @@ _EMBEDDINGS_UNAVAILABLE_WARNED = False
 def _warn_embeddings_unavailable(exc: BaseException) -> None:
     """Warn ONCE per process that semantic enhancement is being skipped.
 
-    Once, not per call site: six consumers degrade independently and a
+    Once, not per call site: three consumers degrade independently and a
     per-consumer warning would bury the sketch it is attached to. The remedy is
     named because "couldn't connect to huggingface.co" tells a user what failed
     but not what to do about it.
     """
     global _EMBEDDINGS_UNAVAILABLE_WARNED
+    kept_work.used(_warn_embeddings_unavailable)
     if _EMBEDDINGS_UNAVAILABLE_WARNED:
         return
-    _EMBEDDINGS_UNAVAILABLE_WARNED = True
-    warnings.warn(
-        "Embedding model unavailable — continuing without semantic "
-        f"enhancement. Cause: {exc}. The sketch is complete but omits "
-        "semantic config discovery and README description extraction. "
-        "To enable it, run 'hypergumbo install-embeddings' on a machine with "
-        "network access: it downloads the model weights into $HF_HOME. "
-        "Analysis never downloads them itself (runtime-cli-no-network).",
-        UserWarning,
-        stacklevel=2,
-    )
+    with kept_work.filling(_warn_embeddings_unavailable):
+        _EMBEDDINGS_UNAVAILABLE_WARNED = True
+        warnings.warn(
+            "Embedding model unavailable — continuing without semantic "
+            f"enhancement. Cause: {exc}. The sketch is complete but omits "
+            "semantic config discovery and README description extraction. "
+            "To enable it, run 'hypergumbo install-embeddings' on a machine with "
+            "network access: it downloads the model weights into $HF_HOME. "
+            "Analysis never downloads them itself (runtime-cli-no-network).",
+            UserWarning,
+            stacklevel=2,
+        )
 
 
 _cached_embedding_model = None
@@ -208,35 +225,36 @@ def _load_embedding_model():
         notation (e.g., fd00:200::/40) which causes InvalidURL parsing errors.
     """
     global _cached_embedding_model
+    kept_work.used(_load_embedding_model)
     if _cached_embedding_model is not None:
         return _cached_embedding_model
+    with kept_work.filling(_load_embedding_model):
+        # Force HF offline BEFORE importing sentence_transformers, which imports
+        # huggingface_hub and freezes its offline constant at import time
+        # (INV-dasig).
+        _ensure_hf_offline_for_cached_models()
 
-    # Force HF offline BEFORE importing sentence_transformers, which imports
-    # huggingface_hub and freezes its offline constant at import time
-    # (INV-dasig).
-    _ensure_hf_offline_for_cached_models()
+        # Suppress warnings BEFORE importing to catch all submodule loggers
+        logging.getLogger("sentence_transformers").setLevel(logging.ERROR)
+        logging.getLogger("sentence_transformers.SentenceTransformer").setLevel(logging.ERROR)
 
-    # Suppress warnings BEFORE importing to catch all submodule loggers
-    logging.getLogger("sentence_transformers").setLevel(logging.ERROR)
-    logging.getLogger("sentence_transformers.SentenceTransformer").setLevel(logging.ERROR)
+        from sentence_transformers import SentenceTransformer
+        import sys
+        import io
 
-    from sentence_transformers import SentenceTransformer
-    import sys
-    import io
+        # Work around httpx bug with IPv6 CIDR in NO_PROXY
+        old_no_proxy = _sanitize_no_proxy_for_httpx()
 
-    # Work around httpx bug with IPv6 CIDR in NO_PROXY
-    old_no_proxy = _sanitize_no_proxy_for_httpx()
-
-    # Capture any stdout during model loading (library prints to stdout)
-    old_stdout = sys.stdout
-    sys.stdout = io.StringIO()
-    try:
-        model = _load_st_model_offline_first(SentenceTransformer, _EMBEDDING_MODEL)
-    finally:
-        sys.stdout = old_stdout
-        _restore_no_proxy(old_no_proxy)
-    _cached_embedding_model = model
-    return model
+        # Capture any stdout during model loading (library prints to stdout)
+        old_stdout = sys.stdout
+        sys.stdout = io.StringIO()
+        try:
+            model = _load_st_model_offline_first(SentenceTransformer, _EMBEDDING_MODEL)
+        finally:
+            sys.stdout = old_stdout
+            _restore_no_proxy(old_no_proxy)
+        _cached_embedding_model = model
+    return _cached_embedding_model
 
 
 def _load_st_model_offline_first(st_cls, model_name, **kwargs):
@@ -745,15 +763,17 @@ def _shipped_probe_embeddings(name: str) -> "np.ndarray | None":
     ``_EMBEDDING_MODEL``, or a data file from before the digests existed gives
     ``None``, and the caller encodes the probes with the model.
     """
+    kept_work.used(_shipped_probe_embeddings, name)
     if name not in _SHIPPED_PROBES:
-        from . import _embedding_data as data
+        with kept_work.filling(_shipped_probe_embeddings, name):
+            from . import _embedding_data as data
 
-        probes, attr = PROBE_SETS[name]
-        recorded = getattr(data, "PROBE_DIGESTS", {}).get(name)
-        fresh = recorded == probe_digest(_EMBEDDING_MODEL, probes)
-        _SHIPPED_PROBES[name] = (
-            _decode_probe_embeddings(getattr(data, attr), len(probes)) if fresh else None
-        )
+            probes, attr = PROBE_SETS[name]
+            recorded = getattr(data, "PROBE_DIGESTS", {}).get(name)
+            fresh = recorded == probe_digest(_EMBEDDING_MODEL, probes)
+            _SHIPPED_PROBES[name] = (
+                _decode_probe_embeddings(getattr(data, attr), len(probes)) if fresh else None
+            )
     return _SHIPPED_PROBES[name]
 
 
@@ -1240,16 +1260,6 @@ def extract_readme_description_embedding(
 # Per-repo cache layout (nothing to do with embeddings; see the module docstring)
 # ==============================================================================
 
-def _find_git_executable() -> str:
-    """Find the full path to git executable.
-
-    Returns:
-        Full path to git, or "git" if not found (will fail gracefully).
-    """
-    import shutil
-    return shutil.which("git") or "git"
-
-
 def _run_git_command(
     args: list[str], cwd: Path, timeout: int = 5
 ) -> tuple[int, str, str]:
@@ -1263,11 +1273,11 @@ def _run_git_command(
     Returns:
         Tuple of (return_code, stdout, stderr).
     """
-    git_path = _find_git_executable()
     try:
-        # repo_inspection safety zone (WI-fasuv).
+        # repo_inspection safety zone (WI-fasuv): the wrapper resolves git and
+        # starts it so the repository's own config can start nothing.
         result = repo_inspect_git(
-            [git_path, *args],
+            ["git", *args],
             cwd=cwd,
             capture_output=True,
             text=True,

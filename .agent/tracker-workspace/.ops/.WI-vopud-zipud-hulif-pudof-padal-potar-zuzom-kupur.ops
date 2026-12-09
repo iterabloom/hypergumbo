@@ -1,0 +1,22 @@
+- op: create  # 36ed
+  at: '2026-11-30T19:05:47Z'  # 36ed
+  by: agent  # 36ed
+  actor: jgstern_agent  # 36ed
+  clock: 1  # 36ed
+  nonce: 36ed  # 36ed
+  data:  # 36ed
+    kind: work_item  # 36ed
+    title: "Fold C/C++ edge records that share an edge_key into one edge; keep each site's dst_ref"  # 36ed
+    status: todo_soft  # 36ed
+    priority: 3  # 36ed
+    parent:  # 36ed
+    tags:  # 36ed
+    - cpp  # 36ed
+    - analysis_quality  # 36ed
+    - v21_residual  # 36ed
+    isbefore: []  # 36ed
+    duplicate_of: []  # 36ed
+    not_duplicate_of: []  # 36ed
+    pr_ref:  # 36ed
+    description: "Ruled by the owner on 2026-11-30 (decision item WI-fagip-zoron-kikor-pukaj-dijir-ziviv-nozin-vizot): one edge, not two. Today, when one C or C++ caller reaches one external name from two calls that state different include sets (or one states none), `ir.apply_external_id_remap` keeps two edge records with one `edge_key` (its table is keyed by the key AND the stated module, INV-mujov ruling C4), so that neither site's `dst_ref`, `call_construct` or `superseded_by` is lost. Since stable-id v21 both end on the one node `cpp:external:0-0:<name>`. Measured on the v21 final arm (60 trees, ~/hypergumbo_lab_notebook/v21_11292026/arms/final2_dups.txt): 297 pairs, in rocksdb db 159, binaryen 111, pytorch's CUDA tree 14, libzmq 6, sherpa-onnx csrc 4, zstd 2, meson's C++ 1 (gmocktest.cc:24 `getValue()` and :26 `mock.getValue()`). EXPECTED: the two records collapse into one edge as any two call sites of one (type, src, dst) do; facts that differ by site stay per site: the per-call-site meta keys through the existing `<key>_values` rule, and `dst_ref` through a per-site list (a new shape: a schema addition, PATCH). No two edge records of a map share an `edge_key`, and a validator rule says so. The spec sentence added at v21 (edge_key section: `Two records can share one edge_key`) is removed. No stable id moves. WHY (said to the owner): the spec defines edge_key as the identity used to merge observations of one relationship, and with one external node the two calls are two call sites of one edge. NOT CHECKED: every reader of `dst_ref` (each must handle the per-site list); readers outside the shipped source that key by edge_key; a grep of packages/*/src found no table keyed by edge_key other than the remap's own."  # 36ed
+    fields: {}  # 36ed

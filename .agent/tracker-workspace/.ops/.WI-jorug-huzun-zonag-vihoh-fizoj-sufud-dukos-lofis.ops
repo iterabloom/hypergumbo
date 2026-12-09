@@ -1,0 +1,23 @@
+- op: create  # f429
+  at: '2026-11-29T22:05:11Z'  # f429
+  by: agent  # f429
+  actor: jgstern_agent  # f429
+  clock: 1  # f429
+  nonce: f429  # f429
+  data:  # f429
+    kind: work_item  # f429
+    title: "rust: a method call on an untyped receiver short-name-matches a module FUNCTION row (Command .args / .stdout read as std::env::args -> std::io::stdout, a false verify-claims flow on diesel)"  # f429
+    status: todo_hard  # f429
+    priority: 3  # f429
+    parent:  # f429
+    tags:  # f429
+    - rust  # f429
+    - taint  # f429
+    - io_boundary  # f429
+    - analysis_quality  # f429
+    isbefore: []  # f429
+    duplicate_of: []  # f429
+    not_duplicate_of: []  # f429
+    pr_ref:  # f429
+    description: "PURPOSE\nA verify-claims flow that is made of two member-name matches on a builder object.\n\nSTATEMENT\nA method call on a receiver whose type the map does not know is not matched to an I/O catalogue primitive of a MODULE by its member name alone.\n\nWHAT HAPPENS NOW\ndiesel, xtask/src/clippy.rs:44-91 (ClippyArgs::run_for_backend): `Command::new(..).args([..]).stdout(Stdio::inherit())`. verify-claims (docs/example-claims/generic-taint-claims.yaml, claim host-secret-no-logging) reports a flow of path length 1 from source std::env.args to sink std::io.stdout: `.args(..)` and `.stdout(..)` are methods of std::process::Command, matched as the module functions std::env::args and std::io::stdout. Until 2026-11-29 a wrong bind of `.stdout` to a test helper hid the flow; with the bind demoted (WI-bakiv) it shows.\n\nREPRO\n~/hypergumbo_lab_notebook/rulings_11292026/bakiv/downstream/differing.json (the one reach entry), vc/rust_diesel.end.json; map: bakiv/after/rust_diesel.json.gz.\n\nWHY IT SHOWED\nio_boundary.short_name_fallback_withheld keeps a stub from the short-name arm only while a resolved edge supersedes it. The demoted bind no longer supersedes the stub rust:external:0-0:stdout:unresolved, so the arm matched it. The file has no `use std::io::stdout` or `use std::env::args` (not the import shape of WI-bahup).\n\nRELATED\nWI-javaf-nisih-zijif-marug-gorul-niduf-momos-rajuk (JavaScript: an unbound BARE name short-name-matches a function row). This is the receiver-call shape in Rust: a call that has a receiver matched to a FUNCTION row of a module.\n\nNOT CHECKED\nHow many flows of the 1,019 on the 60 repositories are of this kind. Whether the match is made by the catalogue's no-module lookup or by a Rust-specific rule."  # f429
+    fields: {}  # f429

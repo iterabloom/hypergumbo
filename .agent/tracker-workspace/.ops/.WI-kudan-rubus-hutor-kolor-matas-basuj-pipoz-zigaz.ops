@@ -1,0 +1,22 @@
+- op: create  # d74a
+  at: '2026-11-30T14:32:42Z'  # d74a
+  by: agent  # d74a
+  actor: jgstern_agent  # d74a
+  clock: 1  # d74a
+  nonce: d74a  # d74a
+  data:  # d74a
+    kind: work_item  # d74a
+    title: "Python: defs in two arms of one match statement tie (match/case arms are not scope labels)"  # d74a
+    status: todo_soft  # d74a
+    priority: 4  # d74a
+    parent:  # d74a
+    tags:  # d74a
+    - python  # d74a
+    - stable_id  # d74a
+    - v21_residual  # d74a
+    isbefore: []  # d74a
+    duplicate_of: []  # d74a
+    not_duplicate_of: []  # d74a
+    pr_ref:  # d74a
+    description: "Construct: `match sys.platform:` / `case \"linux\":` / `def f(): pass` / `case _:` / `def f(): pass`. Decision C1 (v21) labels if/else, try/except/finally arms by keyword; the Python builder left match/case out (C1's list names if/else, try/except and a plain block). Repro on 576d876dd: `python ties.py python <dir>` (analyze_python directly) prints one tie group, f at lines 4 and 6, both hgstableid21:408d47e87d9ce59c; expected two ids. A keyword-only label (`case`) would still tie two case arms with each other, so the general fix needs a rule that tells case arms apart without condition text or ordinals; that rule is an owner decision. Labelling case arms moves the ids of every symbol declared inside one: a stable-id bump, owner-ruled. Seen on a fixture; the builder's five trees (django, meson, fastapi, poetry, httpx) showed no def tie left after C1, so the corpus count is 0 there. Not checked: notebooks, other trees."  # d74a
+    fields: {}  # d74a

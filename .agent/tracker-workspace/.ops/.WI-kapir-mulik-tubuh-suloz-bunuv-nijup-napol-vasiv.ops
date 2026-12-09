@@ -19,3 +19,10 @@
     pr_ref:  # 0b2f
     description: "Found by the 2026-10-25 docstring staleness audit (dev 95c0ff7b93): a reviewer flagged it and a default-REJECT verifier confirmed it by reading the code itself (a repro where stated). Severity is not asserted; impact not measured on the corpus.\n\n- asm.py: bare section directives are not recognized, which misclassifies labels and produces a self-edge -- evidence: repro on `.data\\nfoo: .long 1\\n.section .bss\\nbar: .zero 4\\n.text\\nmain:\\n call foo` gives `SYM asm:a.s:2-2:foo:function`, `SYM asm:a.s:4-4:bar:variable`, `SYM asm:a.s:6-6:main:variable`, `EDGE asm:a.s:2-2:foo:function -> asm:a.s:2-2:foo:function calls 0.85` (main is dropped from `file_labels` by the `s.kind == \"function\"` filter at L232-235, so the call is attributed to foo).\n- asm.py: (NEW) only `call` produces call edges; `callq` / `bl` are dropped -- evidence: asm2 repro (notebook staleness_audit_10252026/verify/V10.md), one edge from three call-like instructions.\n\nNot asserted: that the fix is the one sketched above, or that no other language has the same shape."  # 0b2f
     fields: {}  # 0b2f
+- op: discuss  # 840f
+  at: '2026-11-30T14:35:28Z'  # 840f
+  by: agent  # 840f
+  actor: jgstern_agent  # 840f
+  clock: 2  # 840f
+  nonce: 840f  # 840f
+  message: "Same family through a macro: x86inc's `SECTION_RODATA` opens a data section the analyzer does not read (only `.section` / `SECTION .x` set the data kind), so the constants after it (`ps_p1m1p1m1`, `pw_bap_mul1`, `tmatrix_col_even` on ffmpeg libavcodec/x86) are functions and dead-code-maybe lists them; seen by PR #2473 (the v21 pull request)'s builder in the 457 remaining asm candidates (sample read, not counted)."  # 840f

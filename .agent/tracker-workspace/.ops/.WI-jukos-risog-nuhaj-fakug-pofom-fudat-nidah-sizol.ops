@@ -1,0 +1,21 @@
+- op: create  # f8ef
+  at: '2026-12-08T22:27:11Z'  # f8ef
+  by: agent  # f8ef
+  actor: jgstern_agent  # f8ef
+  clock: 1  # f8ef
+  nonce: f8ef  # f8ef
+  data:  # f8ef
+    kind: work_item  # f8ef
+    title: "cpp member-initializer constructions bind a class-local typedef or a ::-qualified global type to a namespace class of the same name, seen on libzmq pollset_t"  # f8ef
+    status: todo_hard  # f8ef
+    priority: 3  # f8ef
+    parent:  # f8ef
+    tags:  # f8ef
+    - cshape_followup  # f8ef
+    - analysis_quality  # f8ef
+    isbefore: []  # f8ef
+    duplicate_of: []  # f8ef
+    not_duplicate_of: []  # f8ef
+    pr_ref:  # f8ef
+    description: "REPRO: survey ~/curriculum_repos/libzmq (tree-sitter): `poll_t::poll_t` has an `instantiates` edge to the class `zmq::pollset_t` at its line 17 (poll.hpp:69 declares a class-local `typedef std::vector<pollfd> pollset_t`), and `pollset_t::pollset_t` one at line 18 (pollset.hpp:57 `::pollset_t pollset_fd`, the system type). Map: ~/hg_wt_scratch/cshape/core/after/cpp_libzmq.json.gz.\nMECHANISM: the C++ member-initializer construction stubs resolve the member's written type name without the class scope (a local typedef shadows the namespace class) or the global `::` qualifier.\nEXTENT: 2 edges on libzmq; other C++ trees not swept.\nCLOSE WHEN: neither edge is drawn on libzmq, and a fixture with a class-local typedef and a `::T` member each draw no edge to a namespace class of that name."  # f8ef
+    fields: {}  # f8ef

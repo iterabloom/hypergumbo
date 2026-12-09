@@ -45,6 +45,7 @@ from hypergumbo_core.analyze.base import (
     AnalysisResult,
     FileAnalysis,
     TreeSitterAnalyzer,
+    distinguish_same_line_ids,
     is_table_kind,
     iter_tree,
     make_symbol_id,
@@ -314,6 +315,10 @@ class GraphqlAnalyzer(TreeSitterAnalyzer):
             tree, source, rel_path, run.execution_id,
             analysis.symbols, edges, type_registry,
         )
+        # Two same-name declarations on one line are two symbols with one
+        # location id: the later takes its ``@<column>`` (ADR-0036 Ruling 1),
+        # before the edge pass reads an id off a symbol.
+        distinguish_same_line_ids(analysis.symbols)
 
         # Register symbols for cross-file lookup
         for sym in analysis.symbols:

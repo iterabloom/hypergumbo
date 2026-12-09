@@ -2,11 +2,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # check-package-coverage: Verify each package achieves 100% coverage in isolation
 #
-# This script mimics CI's per-package test isolation. It catches issues where:
+# No CI run does this: pull-request CI and the scheduled suite run the packages'
+# tests together, so a line covered only by another package's tests counts
+# there. This script is the only place that gap shows. It catches issues where:
 # 1. Tests in package A cover code in package B (cross-package coverage)
 # 2. Tests use subprocess (which doesn't contribute to pytest-cov coverage)
 #
-# Run this BEFORE pushing to ensure CI won't report coverage gaps.
+# Run this BEFORE pushing (PREPR_FINAL=1 scripts/prepr runs it): CI will not
+# report these gaps.
 #
 # By default, packages run in parallel (background processes). Use --serial
 # to run sequentially (useful for debugging interleaved output).
@@ -14,8 +17,31 @@
 # Usage:
 #   ./scripts/check-package-coverage           # Check all packages (parallel)
 #   ./scripts/check-package-coverage core      # Check only hypergumbo-core
+#   ./scripts/check-package-coverage hypergumbo-core   # the same: a full name maps to its short one
 #   ./scripts/check-package-coverage --quick   # Skip extended1 (faster)
 #   ./scripts/check-package-coverage --serial  # Run sequentially (old behavior)
+# Any other argument exits 2, naming the accepted ones. Each package's result
+# is a line `[<short name>] ✅ PASSED (<tests dir>)` or `... ❌ FAILED (...)`:
+# prepr's final checks run every package in one call and read each one's pass
+# from it.
+#
+# EACH RUN HAS A DIRECTORY OF ITS OWN for its coverage data and its logs:
+#   ${PKGCOV_DIR:-${XDG_CACHE_HOME:-~/.cache}/hypergumbo-pkgcov}/<checkout key>.XXXXXX
+# (real disk; the key is the first 12 hex digits of the sha256 of the checkout's
+# path; prepr sets PKGCOV_DIR to <its log dir>/pkgcov). It is printed once. A run
+# in which every package passed removes it; a failed run keeps it, and its
+# report names each failed package's log there. At its start a run removes the
+# directories of this checkout whose run is gone (the pid file inside names a
+# process that no longer exists); another checkout's, and a live run's, stay.
+# Why: pytest-cov's xdist master combines EVERY `<COVERAGE_FILE>.*` file in the
+# data file's directory and deletes what it combined. With one fixed file
+# (/tmp/pkg-cov-<pkg>.coverage) two runs at once, in two checkouts or in one,
+# took each other's worker files (a log listed another checkout's paths at
+# 98.90%, and the run that lost its files reported a gap that was not there),
+# and the worker files of a killed run were merged into the next one.
+# Not built: making the runs of two checkouts wait for each other. That is
+# contention for memory and CPU, not shared files; only a pre-PR run makes
+# other checkouts' runs wait (the test gate, below).
 
 set -euo pipefail
 
@@ -30,8 +56,31 @@ declare -A PACKAGES=(
     ["extended"]="packages/hypergumbo-lang-extended1/tests packages/hypergumbo-lang-extended1/src"
     ["rust-analyzer"]="packages/hypergumbo-lang-rust-analyzer/tests packages/hypergumbo-lang-rust-analyzer/src"
     ["scip-python"]="packages/hypergumbo-lang-scip-python/tests packages/hypergumbo-lang-scip-python/src"
+    ["scip-typescript"]="packages/hypergumbo-lang-scip-typescript/tests packages/hypergumbo-lang-scip-typescript/src"
+    ["scip-java"]="packages/hypergumbo-lang-scip-java/tests packages/hypergumbo-lang-scip-java/src"
     ["tracker"]="packages/hypergumbo-tracker/tests packages/hypergumbo-tracker/src"
 )
+
+# A package's short name, given its short name or its full one (the directory
+# under packages/ that holds its tests). Fails for anything else.
+short_name_of() {
+    local key full
+    [[ -n "${PACKAGES[$1]+x}" ]] && { echo "$1"; return 0; }
+    for key in "${!PACKAGES[@]}"; do
+        full=${PACKAGES[$key]%%/tests *}
+        [[ "$1" == "${full#packages/}" ]] && { echo "$key"; return 0; }
+    done
+    return 1
+}
+
+accepted_names() {
+    local key full shorts fulls
+    shorts=$(printf '%s\n' "${!PACKAGES[@]}" | sort | paste -sd' ')
+    fulls=$(for key in "${!PACKAGES[@]}"; do
+        full=${PACKAGES[$key]%%/tests *}; echo "${full#packages/}"
+    done | sort | paste -sd' ')
+    echo "--quick, --serial, a short name ($shorts) or a full one ($fulls)"
+}
 
 # Parse args
 QUICK=false
@@ -41,14 +90,35 @@ for arg in "$@"; do
     case $arg in
         --quick) QUICK=true ;;
         --serial) SERIAL=true ;;
-        core|mainstream|common|extended|tracker|rust-analyzer|scip-python) TARGETS+=("$arg") ;;
-        *) echo "Unknown argument: $arg"; exit 1 ;;
+        *)
+            if ! short=$(short_name_of "$arg"); then
+                echo "Unknown argument: $arg. Accepted: $(accepted_names)"
+                exit 2
+            fi
+            TARGETS+=("$short") ;;
     esac
 done
 
+# THE TEST GATE (scripts/lib/test-gate.sh, scripts/prepr --help): while a
+# pre-PR run of ANOTHER checkout of the repository is going, this waits for it
+# to end (nine packages, each `-n auto`, beside it is the heaviest load there
+# is). Under prepr (its own checkout) it does not wait. A run of this script
+# started by hand announces nothing: no other run waits for it. WITH_PARENT
+# (from the same file) ends a package's pytest when this script dies, in
+# --serial mode only (prepr's final checks run that): there the pytest's
+# parent is this script. In the default parallel mode each pytest's parent is
+# a `run_package &` subshell, which outlives a killed script: its pytests run
+# on to their end, holding `runs`, and a pre-PR run started meanwhile waits
+# for them (up to its start bound).
+WITH_PARENT=()
+if [[ -f "$REPO_ROOT/scripts/lib/test-gate.sh" ]]; then
+    source "$REPO_ROOT/scripts/lib/test-gate.sh"
+    test_gate_pass check-package-coverage "$REPO_ROOT" || exit $?
+fi
+
 # Default to all packages
 if [[ ${#TARGETS[@]} -eq 0 ]]; then
-    TARGETS=("core" "mainstream" "common" "extended" "tracker" "rust-analyzer" "scip-python")
+    TARGETS=("core" "mainstream" "common" "extended" "tracker" "rust-analyzer" "scip-python" "scip-typescript" "scip-java")
 fi
 
 # Skip extended in quick mode
@@ -57,6 +127,22 @@ if [[ "$QUICK" == "true" ]]; then
     # Remove empty elements
     TARGETS=("${TARGETS[@]}")
 fi
+
+# This run's directory (see the header). The pid file is written before
+# anything else goes in. A directory whose pid file cannot be read is passed
+# over, in one place: one without a pid file (nothing says its run is gone:
+# never removed), and one another start of this checkout removed while this
+# loop got to it (under `set -e` a failed read would end this run).
+PKGCOV_PARENT="${PKGCOV_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/hypergumbo-pkgcov}"
+KEY=$(printf '%s' "$(pwd -P)" | sha256sum | cut -c1-12)
+mkdir -p "$PKGCOV_PARENT"
+for old in "$PKGCOV_PARENT/$KEY".*; do
+    [[ -d "$old" ]] || continue
+    pid=$(head -1 "$old/pid" 2>/dev/null) || continue
+    if [[ "$pid" =~ ^[0-9]+$ ]] && [[ ! -d "/proc/$pid" ]]; then rm -rf -- "$old" || true; fi
+done
+RUN_DIR=$(mktemp -d "$PKGCOV_PARENT/$KEY.XXXXXX")
+echo "$$" > "$RUN_DIR/pid"
 
 # Detect coverage config once (not per-package)
 # Both sentence-transformers and onnxruntime are needed for embedding code paths.
@@ -67,20 +153,23 @@ if ! python3 -c "import sentence_transformers" 2>/dev/null || \
 fi
 
 # Run a single package's tests with coverage. Exits 0 on success, 1 on failure.
-# Output goes to /tmp/pkg-cov-$pkg.log.
+# Output goes to $RUN_DIR/$pkg.log.
 run_package() {
     local pkg="$1"
     IFS=' ' read -r test_dir src_dir <<< "${PACKAGES[$pkg]}"
 
-    # Each parallel run needs its own .coverage file to avoid collisions
-    local cov_file="/tmp/pkg-cov-$pkg.coverage"
+    # A data file per package: pytest-cov combines `<name>.*` only, so the
+    # packages of one parallel run do not take each other's worker files.
+    local cov_file="$RUN_DIR/$pkg.coverage"
+    # In the parallel mode this runs in a subshell: WITH_PARENT is made for it.
+    if declare -F test_gate_with_parent >/dev/null; then test_gate_with_parent; fi
 
-    SMART_TEST_ACTIVE=1 COVERAGE_FILE="$cov_file" pytest "$test_dir" \
+    SMART_TEST_ACTIVE=1 COVERAGE_FILE="$cov_file" ${WITH_PARENT[@]+"${WITH_PARENT[@]}"} pytest "$test_dir" \
         -n auto \
         --cov="$src_dir" $COV_CONFIG \
         --cov-fail-under=100 \
         --cov-report=term-missing:skip-covered \
-        -q --tb=no 2>&1 > "/tmp/pkg-cov-$pkg.log"
+        -q --tb=no 2>&1 > "$RUN_DIR/$pkg.log"
 }
 
 # Report WHY a package failed. "pytest exited non-zero" has two very different
@@ -103,14 +192,15 @@ run_package() {
 # gap with an empty gap list and advice to move tests between packages. Nothing
 # ran, so there is no coverage to have a gap in; say that instead.
 collected_nothing() {
-    grep -qE "no tests ran|^ERROR: file or directory not found" "/tmp/pkg-cov-$1.log" 2>/dev/null
+    grep -qE "no tests ran|^ERROR: file or directory not found" "$RUN_DIR/$1.log" 2>/dev/null
 }
 
 report_failure() {
     local pkg="$1"
-    local log="/tmp/pkg-cov-$pkg.log"
+    local log="$RUN_DIR/$pkg.log"
     local failed_tests
 
+    echo "log: $log"
     if collected_nothing "$pkg"; then
         echo "pytest collected 0 tests for $pkg (NOT a coverage gap):"
         grep -E "no tests ran|^ERROR: " "$log" 2>/dev/null | sed 's/^/  /' || true
@@ -135,7 +225,7 @@ report_failure() {
 any_test_failures() {
     local pkg
     for pkg in "$@"; do
-        if grep -qE "^(FAILED|ERROR) " "/tmp/pkg-cov-$pkg.log" 2>/dev/null; then
+        if grep -qE "^(FAILED|ERROR) " "$RUN_DIR/$pkg.log" 2>/dev/null; then
             return 0
         fi
     done
@@ -147,9 +237,10 @@ if [[ "$SERIAL" == "true" ]] || [[ ${#TARGETS[@]} -le 1 ]]; then
     MODE="serial"
 fi
 
-echo "Checking per-package coverage (mimics CI isolation)"
+echo "Checking per-package coverage (each package alone; no CI run checks this)"
 echo "===================================================="
 echo "Mode: $MODE (${#TARGETS[@]} packages: ${TARGETS[*]})"
+echo "Run directory: $RUN_DIR"
 echo ""
 
 FAILED=()
@@ -162,10 +253,10 @@ if [[ "$MODE" == "serial" ]]; then
         echo "[$pkg] Testing $test_dir with coverage for $src_dir..."
 
         if run_package "$pkg"; then
-            echo "[$pkg] ✅ PASSED"
+            echo "[$pkg] ✅ PASSED ($test_dir)"
             PASSED+=("$pkg")
         else
-            echo "[$pkg] ❌ FAILED"
+            echo "[$pkg] ❌ FAILED ($test_dir)"
             FAILED+=("$pkg")
             echo ""
             report_failure "$pkg"
@@ -191,11 +282,12 @@ else
     for pkg in "${TARGETS[@]}"; do
         [[ -z "$pkg" ]] && continue
         pid="${PIDS[$pkg]}"
+        IFS=' ' read -r test_dir src_dir <<< "${PACKAGES[$pkg]}"
         if wait "$pid"; then
-            echo "[$pkg] ✅ PASSED"
+            echo "[$pkg] ✅ PASSED ($test_dir)"
             PASSED+=("$pkg")
         else
-            echo "[$pkg] ❌ FAILED"
+            echo "[$pkg] ❌ FAILED ($test_dir)"
             FAILED+=("$pkg")
         fi
     done
@@ -237,6 +329,7 @@ if [[ ${#FAILED[@]} -gt 0 ]]; then
     echo "See AGENTS.md 'Test Placement Guidelines' for details."
     exit 1
 else
+    rm -rf -- "$RUN_DIR"
     echo ""
     echo "✅ All packages achieve 100% coverage in isolation."
     exit 0

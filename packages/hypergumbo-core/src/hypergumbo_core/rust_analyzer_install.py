@@ -38,7 +38,8 @@ Availability check
 ------------------
 Two probes, both needed for the SCIP backend to activate:
 :func:`is_rust_analyzer_available` checks that the ``rust-analyzer`` binary on
-PATH answers ``--version``, and :func:`is_rust_analyzer_integration_installed`
+PATH, outside the analysed repository, answers ``--version`` from a scratch
+directory (:mod:`hypergumbo_core.tool_probe`), and :func:`is_rust_analyzer_integration_installed`
 checks that the ``hypergumbo-lang-rust-analyzer`` Python package is importable
 (WI-jinoh). ``--backend rust-analyzer`` exits at parse time unless both pass;
 ``install-rust-analyzer --check`` prints each, and the ``add-extras --check``
@@ -52,9 +53,11 @@ import importlib.util
 import shutil
 import subprocess  # nosec B404 — required for rustup invocations
 import sys
-from typing import Callable, Optional
+from pathlib import Path
+from typing import Callable, Mapping, Optional
 
-from .safety_zones import repo_inspect_probe
+from .tool_path import Which
+from .tool_probe import unavailable_reason
 
 
 def is_rust_analyzer_integration_installed() -> bool:
@@ -82,50 +85,35 @@ def is_rust_analyzer_integration_installed() -> bool:
 
 def is_rust_analyzer_available(
     *,
-    which: Optional[Callable[[str], Optional[str]]] = None,
+    repo_root: Optional[Path] = None,
+    environ: Optional[Mapping[str, str]] = None,
+    which: Optional[Which] = None,
     runner: Optional[Callable[..., subprocess.CompletedProcess]] = None,
 ) -> bool:
     """Return True when the ``rust-analyzer`` binary is functional.
 
-    Two-step check. First, ``shutil.which("rust-analyzer")`` resolves to
-    a binary path. Second, the binary actually runs: ``<binary>
-    --version`` with a 5-second timeout, exit code 0.
+    The binary must resolve outside ``repo_root`` and answer ``--version``
+    (5 s, exit 0), asked from the filesystem root: the shared probe in
+    :mod:`hypergumbo_core.tool_probe`, which says why it never runs from the
+    analysed repository (the rustup proxy reads that directory's
+    ``rust-toolchain.toml``, whose ``path`` can name a program of the
+    repository: the filed repro ran one on every ``survey``).
 
-    Step 2 catches the rustup-proxy-without-component edge case —
-    ``~/.cargo/bin/rust-analyzer`` exists and is executable (rustup
-    ships a proxy for every Rust binary), but the proxy errors out
-    (``error: Unknown binary 'rust-analyzer' in official toolchain
-    ...``) when the matching ``rust-analyzer`` rustup component has
-    not been added. Existence-only detection passed; the smoke test
-    fails. This closes a v5.0.0 partial-fix gap where ``--backend
-    rust-analyzer`` silently fell through to tree-sitter on machines
-    in this rustup state, with no user-visible signal.
+    The ``--version`` round-trip, not ``which`` alone, catches the
+    rustup-proxy-without-component case: ``~/.cargo/bin/rust-analyzer``
+    exists for every rustup install, and errors (``Unknown binary
+    'rust-analyzer' in official toolchain``) until the component is added.
+    From the root the proxy answers for the user's DEFAULT
+    toolchain, so a repository that pins a toolchain with rust-analyzer
+    installed only there probes as unavailable.
 
-    The earlier shape skipped the smoke test on the assumption that a
-    ``--version`` round-trip is "slow enough to be user-visible" — in
-    practice it is sub-100ms, well below the threshold for any caller
-    we have, so the cost no longer outweighs the correctness gain.
-
-    The ``which`` and ``runner`` kwargs are injectable so tests can
-    exercise every branch without mutating ``PATH`` or shelling out.
+    ``which`` (``shutil.which``'s shape, asked with ``path=``) and ``runner``
+    are injectable so tests can exercise every branch without shelling out.
     """
-    resolve = which if which is not None else shutil.which
-    resolved = resolve("rust-analyzer")
-    if resolved is None:
-        return False
-
-    # WI-fasuv: repo_inspection zone. The injectable `runner` is preserved for
-    # tests; the DEFAULT is the wrapper, which is what production takes.
-    run = runner if runner is not None else repo_inspect_probe
-    try:
-        completed = run(
-            [resolved, "--version"],
-            capture_output=True,
-            timeout=5.0,
-        )
-    except (subprocess.TimeoutExpired, OSError):
-        return False
-    return completed.returncode == 0
+    return unavailable_reason(
+        "rust-analyzer", timeout=5.0, repo_root=repo_root, environ=environ,
+        which=which, runner=runner,
+    ) is None
 
 
 def install_rust_analyzer(

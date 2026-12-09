@@ -135,7 +135,7 @@ class TestAnalyzerEdges:
 
 class TestTheDecisionIsTheCronsOwn:
     def test_an_unclassifiable_module_withholds_and_is_named(self, tmp_path: Path) -> None:
-        catalogs = claim_catalogs(_claims(tmp_path))
+        catalogs = claim_catalogs(_claims(tmp_path), tmp_path)
         coverage = coverage_of(
             [_call("f", "python:fakemod.Thing:0-0:run:external_symbol")], catalogs,
         )
@@ -144,7 +144,7 @@ class TestTheDecisionIsTheCronsOwn:
         assert "fakemod.Thing" in coverage.reason
 
     def test_a_declared_module_is_an_examined_negative(self, tmp_path: Path) -> None:
-        catalogs = claim_catalogs(_claims(tmp_path, ["fakemod.Thing"]))
+        catalogs = claim_catalogs(_claims(tmp_path, ["fakemod.Thing"]), tmp_path)
         coverage = coverage_of(
             [_call("f", "python:fakemod.Thing:0-0:run:external_symbol")], catalogs,
         )
@@ -153,7 +153,7 @@ class TestTheDecisionIsTheCronsOwn:
     def test_the_claims_overlay_sits_on_the_shipped_catalogue(self, tmp_path: Path) -> None:
         """Both layers at once: the shipped stdlib grant (``json``) and the
         claims file's own overlay grant (``fakemod.Thing``)."""
-        catalog = claim_catalogs(_claims(tmp_path, ["fakemod.Thing"]))["python"]
+        catalog = claim_catalogs(_claims(tmp_path, ["fakemod.Thing"]), tmp_path)["python"]
         assert catalog.module_io_is_enumerated("json")
         assert catalog.module_io_is_enumerated("fakemod.Thing")
         assert not catalog.module_io_is_enumerated("fakemod.Other")

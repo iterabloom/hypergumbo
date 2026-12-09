@@ -26,63 +26,45 @@ How it works
 
 Why this design
 ---------------
-The middle list used to be an embedding ranking: every candidate file was
-run through a sentence-embedding model and scored by cosine similarity to
-the same six paragraphs. Measured on 2026-11-13 (WI-patof; scripts and
-results in ``~/hypergumbo_lab_notebook/patof_embedding_prefilter_11132026``):
+Where a file sits and what kind of file it is carry the signal; what its
+text sounds like is at most a tie-break. Judged by the files a repository's
+own README links to, role and depth put far more of them in the top ten
+than content similarity does, whether that similarity is BM25 or a
+sentence-embedding model.
 
-- **Cost.** About a quarter of a second per candidate on six CPU cores,
-  whatever the file's length: 25 s for 153 files, 115 s for 451, 239 s for
-  958, to fill at most half of an eight-entry list.
-- **It did not reproduce itself.** The model saw three 400-character windows
-  of each file at offsets seeded by the file's path. With a different seed,
-  the top four kept 3 of 4 files on three repositories and 0 or 1 of 4 on
-  this one. Two byte-identical READMEs scored 0.717 and 0.678, ranks 1 and
-  21 of 451.
-- **It did not find the files authors point to.** Taking the files each
-  repository's own README links to as the test, over 46 held-out
-  repositories (233 linked files) the order in this module puts 72% of them
-  in a repository's top ten; BM25 on content alone 53%; a shuffled list 24%.
-  On the six repositories where the embedding was run, it put 4 of 37 linked
-  files in the top ten, where role and depth alone put 13.
+An embedding ranking is the obvious alternative, and it is wrong here:
 
-Where a file sits and what kind of file it is carry the signal; what the
-text sounds like is at most a tie-break. Content similarity seeded from 630
-real linked documents (258 repositories) instead of the six paragraphs
-scored the same as the paragraphs, so no learned table is shipped. A table
-of file-name weights learned from the same links (``roadmap``,
-``contributing``, ``adopters``...) scored slightly higher on the development
-split and the same on the held-out one, and was not adopted: it rewards the
-names READMEs link to, which is not the same as the files that explain the
-code.
+- **Cost.** About a quarter of a second per candidate whatever the file's
+  length, which is minutes on a repository with hundreds of candidates, to
+  fill at most half of an eight-entry list.
+- **It does not reproduce itself.** A model that reads a few sampled
+  windows of each file reorders the top files when the sample changes, and
+  can score byte-identical files far apart.
+- **It finds fewer of the files authors point to** than role and depth
+  alone.
 
-Why process files go last (WI-papup)
-------------------------------------
+Two refinements do not pay either. Content similarity seeded from real
+README-linked documents instead of the six paragraphs scores the same as the
+paragraphs, so no learned table is shipped. A table of file-name weights
+learned from README links (``roadmap``, ``contributing``, ``adopters``...)
+does no better on held-out repositories, and it rewards the names READMEs
+link to, which is not the same as the files that explain the code.
+(Evidence: ``docs/measurements/0033-additional-files-embedding-vs-location.md``;
+history: WI-patof.)
+
+Why process files go last
+-------------------------
 Role and depth alone put the repository root's community files first:
-``CONTRIBUTING``, ``SECURITY`` and ``CODE_OF_CONDUCT`` sit at depth 0, and a
-design document sits in ``docs/``. Measured on the same 444 repositories,
-with the file NAME as the outside label (no order here reads names):
+``CONTRIBUTING``, ``SECURITY`` and ``CODE_OF_CONDUCT`` sit at depth 0, while
+a design document sits in ``docs/``, so process files take the first places
+and an architecture or design overview ranks well down the order.
 
-- On average 1.3 of this order's first three files were process files.
-- The best-ranked document named like an architecture or design overview
-  was in the order's top three in 32 of the 160 repositories that have one
-  (51 with the rule), and at rank 13 at the median (10.5 with it).
-
-The test this module was chosen by (the files a README links to) rewards
-exactly that: a fifth of README links point at process files. Those files do
-not need this list. A README-linked file has its own turn in the selection,
-so putting process files last here loses none of them from the section, and
-the places it frees go to other documentation.
-
-Measured for the rule as shipped, on the section's first eight files (the
-README, then README links and this order in turn): process files fall from
-1.7 to 0.7 a repository, README-linked files stay at 1.6, and the file after
-the README is a process file in 98 repositories where it was in 172. It is
-a small change in what explains the code: a document named like an
-architecture overview is among the eight in 73 of 160 repositories where it
-was in 66, and in 15 of 30 either way on the 89 held-out repositories.
-Scripts and results:
-``~/hypergumbo_lab_notebook/papup_additional_files_ranking_11132026``.
+The README-link test rewards exactly that, because many README links point
+at process files. Those files do not need this list: a README-linked file
+has its own turn in the selection, so putting process files last here loses
+none of them from the section, and the places it frees go to other
+documentation. (History and measurements: WI-papup,
+``~/hypergumbo_lab_notebook/papup_additional_files_ranking_11132026``.)
 
 The rule reads the file's name, whole: the conventional names forges and
 packaging tools give these files, in any language's repository. A name that
@@ -90,9 +72,7 @@ merely contains one of the words (``docs/security-model.md``) is not a
 process file.
 
 No model is loaded and nothing is cached: the whole order is a few
-milliseconds of reading file heads. The embedding code, its per-file cache
-and the second model ``install-embeddings`` fetched for it were removed with
-the change; the probe paragraphs are the one thing kept from it.
+milliseconds of reading file heads.
 """
 
 from __future__ import annotations
@@ -254,7 +234,7 @@ OVERVIEW_PROBES: tuple[str, ...] = (
 )
 
 #: Characters read from the start of each file. An overview says what it is
-#: near the top; reading more made the measured order no better.
+#: near the top; reading more does not improve the order.
 HEAD_CHARS = 4000
 
 #: BM25's usual constants (term-frequency saturation, length normalisation).
@@ -358,8 +338,9 @@ def overview_wording_scores(heads: Sequence[Counter[str]]) -> list[float]:
 def rank_overview_files(files: Sequence[Path], repo_root: Path) -> list[Path]:
     """``files`` ordered most-likely-to-explain-the-project first.
 
-    Every file is returned exactly once. Files outside ``repo_root`` are
-    ordered by their full path, as the deepest.
+    Every file is returned exactly once. A file outside ``repo_root`` is
+    keyed by its full path, so its depth is counted from the filesystem
+    root.
     """
     keyed = []
     wording = overview_wording_scores([_head_words(path) for path in files])

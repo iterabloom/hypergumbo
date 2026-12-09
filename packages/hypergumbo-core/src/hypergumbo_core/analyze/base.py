@@ -21,7 +21,7 @@ Shared Components
   ``super().analyze`` (as cpp, dart, elixir and scala do).
   Per file, Pass 1 parses through the ``parse_source`` hook (an override may
   rewrite the bytes, length-preserving, for a grammar that lags its
-  language), records a tree that needed error recovery in
+  language; Pass 2 re-parses the stored bytes through it too), records a tree that needed error recovery in
   ``limits.failed_files`` (``record_partial_parse``), and fills any unset
   ``shape_id`` (``compute_shape_id``) and ``docstring``
   (``extract_doc_comment``) for symbols the analyzer mapped in
@@ -34,15 +34,21 @@ Shared Components
   (class -> field -> type) and ``method_return_types`` (qualified method ->
   return type), with the language's library signatures
   (``load_library_signatures``) appended after the analysed rows so a
-  declaration in the repository always wins. During Pass 2,
+  declaration in the repository always wins. The global symbol registry is
+  a ``HolderRegistry`` (from ``symbol_resolution``): it answers as a plain
+  dict but keeps every declaration of a name, so the shared lookup reports
+  a name several declarations hold as a tie instead of binding the one
+  registered last. Before each file of Pass 2 a ``NameResolver`` is told
+  which file it is in (``current_file``), so the one tied declaration in
+  the caller's own file can settle the tie. During Pass 2,
   ``file_symbols`` hands an analyzer every symbol of the current file,
   where the name-keyed ``symbol_by_name`` keeps only one per name.
   After ``post_process``, ``claim_declaration_silence`` records why a run
   that read files emitted nothing: ``no_candidate_construct`` when Pass 1
   declared nothing, ``candidates_unresolved`` when post-processing dropped
-  what it declared; five analyzers that override ``analyze()`` (c,
-  json_config, latex, proto, vue) call the same helper. When the grammar is
-  unavailable the run is returned skipped with
+  what it declared; nine analyzers that override ``analyze()`` (c, csharp,
+  go, json_config, kotlin, latex, proto, ruby, vue) call the same helper.
+  When the grammar is unavailable the run is returned skipped with
   ``skip_reason_code=DEPENDENCY_UNAVAILABLE``.
 - **AnalysisResult**: Universal result type returned by all analyzers
 - **FileAnalysis**: Intermediate per-file analysis result
@@ -53,7 +59,13 @@ Shared Components
   enclosing context node), safe on nesting deeper than Python's recursion
   limit
 - **ID generation and stable identity**: ``make_symbol_id`` / ``make_file_id``
-  build node ids; a separate layer builds the content-addressed
+  build node ids. Two declarations with one name and one kind on one line
+  would share an id, so a later one at another start column gets
+  ``@<column>`` in its name slot (``distinguish_same_line_id``, applied as
+  symbols are added by ``FileAnalysis.add_symbol`` or afterwards by
+  ``distinguish_same_line_ids``; ``id_with_column`` writes the suffix). The
+  same node emitted twice at one column keeps its id, so the validator still
+  reports it. A separate layer builds the content-addressed
   ``stable_id`` that survives re-analysis. ``assemble_stable_id`` is the
   construction chokepoint (ADR-0035 §1), with typed and route-shaped variants
   (``make_typed_stable_id``, ``make_route_stable_id``) and post-pass
@@ -61,7 +73,18 @@ Shared Components
   (``populate_kind_stable_ids``, ``populate_synthetic_class_b_identity``,
   ``widen_route_stable_ids``, ``dedup_logical_synthetic_identities``).
   Signature normalizers feed the typed variant so two spellings of one
-  signature hash alike.
+  signature hash alike, and the typed variant hashes every text slot
+  ``layout_free`` (one canonical spacing, and in the signature without the
+  trailing commas and leading union bars a formatter adds), so reformatting
+  moves no id. Their shared helpers (``strip_fqn_prefix``,
+  ``split_params_top_level``, ``find_matching_paren``) keep distinct types
+  distinct: a type is cut only at a qualifier, and a parameter list is split
+  only at commas outside every bracket pair and string literal, except that
+  a brace opening a parameter (Dart's ``{int a, int b}`` named-parameter
+  group) is not treated as a pair, so its commas still split. A type name
+  is written through the file's imports before it is hashed
+  (``FileTypeNames``, set per file by ``resolving_type_names``), so an imported
+  and a qualified spelling of one type hash alike.
 - **Availability checking**: is_grammar_available
 - **Memory-pressure guard**: ``_check_memory_pressure`` raises
   ``MemoryPressureError`` rather than letting a large repo take the process
@@ -93,18 +116,27 @@ Shared helpers
   files, so first-party files never become boundary nodes or rootless
   ``contains`` trees.
 - **Edge and symbol minting.** ``make_unresolved_edge`` builds the standard
-  unresolved call edge (dst ``{lang}:{module_hint}:0-0:{name}:unresolved``);
-  ``defer_bare_method_call`` decides when a bare / implicit-``this`` call
-  must not bind to another class's method on short-name evidence, and is
-  instead deferred to the ``inherited_calls`` walker; ``make_route_symbol``
+  unresolved call edge (dst ``{lang}:{module_hint}:0-0:{name}:unresolved``),
+  or an unresolved ``instantiates`` edge when ``instantiates`` is set, and
+  lists the tied declarations in ``meta["candidates"]`` when given them;
+  ``refused_tie`` says when a lookup declined to choose among two or more
+  declarations of the repository, so the analyzer emits the call unresolved
+  with ``tie_candidates`` rather than dropping it (a dropped call reads as
+  no call to every consumer); ``defer_bare_method_call`` decides when a
+  bare / implicit-``this`` call must not bind to another class's method on
+  short-name evidence, and is instead deferred to the ``inherited_calls``
+  walker, and ``defer_unresolved_tie`` defers a tie among methods the same
+  way; ``make_route_symbol``
   mints route-marker Symbols with canonical id, ``origin`` and
   ``origin_run_id``.
 - **Call-site annotation.** ``emit_module_attribute_refs`` emits
   ``module_attr_ref`` edges for attribute reads on imported modules
   (``process.env.PATH``) that are not themselves callees;
-  ``stamp_io_mode_from_call`` records a literal mode (``fopen(p, "w")``) or
-  a flag expression (``os.O_WRONLY|os.O_CREATE``) as ``meta["io_mode"]`` on
-  a call's edges, and stamps nothing otherwise; ``constructed_from_callee``
+  ``stamp_io_mode_from_call`` records a literal mode (``fopen(p, "w")``) as
+  ``meta["io_mode"]`` on a call's edges, reduces a flag expression
+  (``os.O_WRONLY|os.O_CREATE``) to ``"w"`` when any flag writes and ``"r"``
+  otherwise, and stamps nothing for a variable or other non-literal
+  argument; ``constructed_from_callee``
   renders an initializer's callee for ``Symbol.meta["constructed_from"]``.
 - **Stable-id constructors.** Beyond the layer above:
   ``make_site_stable_id`` (SITE-axis identity for ``call_site`` stand-ins,
@@ -142,16 +174,20 @@ module.
 
 from __future__ import annotations
 
+import functools
+import copy
 import hashlib
 import importlib.util
 import os
 import re as _re
 import time
 import warnings
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 import posixpath
 from pathlib import Path
-from collections.abc import Container, Sequence
+from collections.abc import Container, Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, AbstractSet, Any, Callable, ClassVar, Dict, Iterator, Optional, Sized
 
 from ..library_signatures import load_library_signatures
@@ -160,8 +196,9 @@ from ..discovery import find_files
 from ..taxonomy import get_language
 from ..paths import normalize_path
 from ..ir import (
-    PASS_VERSION, AnalysisRun, Edge, ExternalRef, ShapeId, Span, StableId,
+    PASS_VERSION, AnalysisRun, Edge, ExternalRef, NodeId, ShapeId, Span, StableId,
     Symbol, UsageContext, compute_config_fingerprint, compute_pass_version, make_pass_id,
+    read_node_id,
 )
 
 # EXPLICIT re-export (the ``X as X`` form), not a plain import: ``--strict``
@@ -171,10 +208,19 @@ from ..ir import (
 # (``_canonical_external_id``) and importing it from here would be a cycle;
 # ``analyze.base`` remains the producer-facing surface (INV-divuf).
 from ..ir import sanitize_id_name_segment as sanitize_id_name_segment
-from ..schema import SCIP_STABLE_ID_PREFIX, SHAPE_ID_PREFIX, STABLE_ID_PREFIX
+from ..identity_schemes import (
+    SCIP_STABLE_ID_PREFIX,
+    SHAPE_ID_PREFIX,
+    STABLE_ID_PREFIX,
+    STAND_IN_FINGERPRINT_PREFIX,
+)
 from ..axis_meta_keys import write_meta_key
 from ..call_constructs import require_declared as _require_declared_construct
-from ..symbol_resolution import NameResolver
+from ..arguments import well_formed as _arguments_well_formed
+from ..candidates import listed as _listed_candidates
+from ..receiver_origin import well_formed as _origin_well_formed
+from ..resolved_by import OWN_TYPE as _OWN_TYPE
+from ..symbol_resolution import HolderRegistry, NameResolver
 from ..pass_silence import DEPENDENCY_UNAVAILABLE, silence_reason_for_candidates
 
 # ---------------------------------------------------------------------------
@@ -226,6 +272,9 @@ def _check_memory_pressure() -> None:
 if TYPE_CHECKING:
     import tree_sitter
 
+    from ..import_scope import ImportScope
+    from ..scip.sites import SiteTable
+
 
 @dataclass
 class AnalysisResult:
@@ -265,6 +314,22 @@ class AnalysisResult:
     Cargo.toml) can populate this field. Manifests are merged after all
     analyzers run and passed to ``create_boundary_nodes`` for tier
     classification of external references.
+    """
+    import_scopes: dict[str, "ImportScope"] = field(default_factory=dict)
+    """What each file's imports bind, by the file's path (ADR-0064, piece b).
+
+    The table an analyzer hands to the shared call-resolution pass: local name
+    to the module and name it stands for. It and ``site_references`` are the
+    per-file data that outlive the analyzer; everything else a linker knows
+    comes from symbols and edges. ``collect_import_scopes`` gathers the tables of every analyzer
+    and ``LinkerContext.import_scopes`` is where a linker reads them.
+    """
+    site_references: "SiteTable" = field(default_factory=dict)
+    """What a semantic backend's index references at each token, by file
+    (:mod:`hypergumbo_core.scip.sites`). Handed over by the scip-typescript
+    backend; ``collect_site_references`` gathers it and
+    ``LinkerContext.site_references`` is where the site-resolution linker
+    reads it. Empty for every other analyzer.
     """
 
 
@@ -343,6 +408,29 @@ class FileAnalysis:
     - Java: ``ClassName.methodName`` (e.g. ``Engine.query``)
     - Functions without receivers: ``FuncName`` (e.g. ``NewEngine``)
     """
+
+    id_holders: dict[str, int] = field(default_factory=dict, repr=False)
+    """Node id → start column of the symbol that holds it, for
+    :meth:`add_symbol` (:func:`distinguish_same_line_id`'s table)."""
+
+    def add_symbol(
+        self, symbol: Symbol, node: Optional["tree_sitter.Node"] = None,
+    ) -> Symbol:
+        """Append ``symbol`` and, when given, register its tree-sitter node.
+
+        The way to add a symbol whose id another symbol of the file may
+        already hold: a second declaration with one name and one kind on one
+        line gets ``@<column>`` in its id's name slot
+        (:func:`distinguish_same_line_id`) BEFORE ``node_for_symbol`` is keyed
+        by that id. Appending to ``symbols`` and writing
+        ``node_for_symbol[symbol.id]`` by hand lets the twin's node replace
+        the first holder's, so the first loses its shape id and docstring.
+        """
+        distinguish_same_line_id(symbol, self.id_holders)
+        self.symbols.append(symbol)
+        if node is not None:
+            self.node_for_symbol[symbol.id] = node
+        return symbol
 
 
 @dataclass(frozen=True)
@@ -596,11 +684,13 @@ def constructed_from_callee(
 
 
 def make_symbol_id(
-    lang: str, path: str, start_line: int, end_line: int, name: str, kind: str
-) -> str:
+    lang: str, path: str, start_line: int, end_line: int, name: str, kind: str,
+    *, column: Optional[int] = None,
+) -> NodeId:
     """Generate a location-based symbol ID.
 
-    Format: {lang}:{path}:{start}-{end}:{name}:{kind}
+    Format: {lang}:{path}:{start}-{end}:{name}:{kind}, or with ``column``
+    {lang}:{path}:{start}-{end}:{name}@{column}:{kind}
 
     Args:
         lang: Language identifier (e.g., "go", "rust", "python")
@@ -609,9 +699,17 @@ def make_symbol_id(
         end_line: Ending line number
         name: Symbol name
         kind: Symbol kind (function, class, etc.)
+        column: The node's start column (``Symbol.span.start_col``), written
+            after the name as ``@<column>`` (ADR-0036 Ruling 1). Pass it
+            only where the five slots would not tell two
+            nodes of one file apart: a producer whose names are synthetic
+            passes it always (JavaScript anonymous callbacks, ``_cb_map@16``);
+            same-line twins of a declared name get it from
+            :func:`distinguish_same_line_id`. The validator accepts the suffix
+            only when it equals the node's start column.
 
     Returns:
-        A unique, location-based symbol ID.
+        A location-based symbol ID.
 
     The ``name`` slot is sanitized ``':' -> '.'`` here — the always-on ADR-0036
     Ruling-1 chokepoint (WI-sikar). Why the name slot specifically: the
@@ -632,13 +730,73 @@ def make_symbol_id(
     id. Those explicit calls are needed regardless: they pin the right *value* into
     the slot, whereas this only guarantees the slot is colon-free.
     """
-    return (
-        f"{lang}:{path}:{start_line}-{end_line}"
-        f":{sanitize_id_name_segment(name)}:{kind}"
-    )
+    name_slot = sanitize_id_name_segment(name)
+    if column is not None:
+        name_slot = f"{name_slot}@{column}"
+    return NodeId(f"{lang}:{path}:{start_line}-{end_line}:{name_slot}:{kind}")
 
 
-def make_file_id(lang: str, path: str) -> str:
+def id_with_column(node_id: str, column: int) -> NodeId:
+    """``node_id`` with ``@<column>`` written after its name slot.
+
+    The slots are read from the right (the path slot may hold colons), so
+    ``rust:std::cmp:3-3:max:function`` becomes ``...:max@7:function``. The
+    same string :func:`make_symbol_id` builds with ``column=``.
+    """
+    head, name_slot, kind = node_id.rsplit(":", 2)
+    return NodeId(f"{head}:{name_slot}@{column}:{kind}")
+
+
+def distinguish_same_line_id(symbol: Symbol, holders: dict[str, int]) -> None:
+    """Give ``symbol`` an id no symbol at ANOTHER column holds.
+
+    ``holders`` maps each id claimed so far (in one file, or one analyzer run:
+    the path is in the id) to the start column of the symbol holding it. Call
+    this on every symbol as it is created, before anything reads its id:
+
+    * the first symbol to claim an id keeps it;
+    * a later symbol with that id at another start column is a different
+      declaration on the same line (two Swift ``init``s, a Nix binding and
+      the attribute inside it, two ``<span v-if>``): its id becomes
+      :func:`id_with_column` of its own start column;
+    * a later symbol at the SAME start column is the same node emitted
+      twice. Its id is left alone, so ``spec_validator``'s node-id
+      uniqueness check still reports it; a suffix would present one thing
+      as two.
+
+    Which twin keeps the plain id is the producer's walk order: source order
+    for a tree walk. A node id is a location key and moves with any edit of
+    its line, so a twin inserted ahead of another renames it like a line
+    insertion would.
+
+    The file pseudo-symbol is never suffixed (its id is the fixed triple
+    ``1-1:file:file``; ``_check_one_file_node_per_path`` owns its
+    duplicates), and neither is a symbol without a span: it has no column.
+    """
+    from .file_records import is_file_pseudo_symbol
+
+    if symbol.span is None or is_file_pseudo_symbol(symbol):
+        return
+    column = symbol.span.start_col
+    if holders.setdefault(symbol.id, column) == column:
+        return
+    symbol.id = id_with_column(symbol.id, column)
+    holders.setdefault(symbol.id, column)
+
+
+def distinguish_same_line_ids(symbols: Iterable[Symbol]) -> None:
+    """:func:`distinguish_same_line_id` over symbols already collected.
+
+    For a producer that builds its edges AFTER its symbol list is complete
+    and reads each endpoint from the ``Symbol`` object. An id copied out
+    before this runs (a dict key, an edge endpoint) is not updated.
+    """
+    holders: dict[str, int] = {}
+    for symbol in symbols:
+        distinguish_same_line_id(symbol, holders)
+
+
+def make_file_id(lang: str, path: str) -> NodeId:
     """Generate an ID for a file node (used as import edge source).
 
     Args:
@@ -648,10 +806,10 @@ def make_file_id(lang: str, path: str) -> str:
     Returns:
         A file-level symbol ID.
     """
-    return f"{lang}:{path}:1-1:file:file"
+    return NodeId(f"{lang}:{path}:1-1:file:file")
 
 
-def make_module_import_dst(importer_lang: str, import_path: str) -> str:
+def make_module_import_dst(importer_lang: str, import_path: str) -> NodeId:
     """The canonical dst of an ``imports`` edge to a module or file by path.
 
     ``<importer_lang>:<import_path>:0-0:module:module`` -- the JS/TS
@@ -662,12 +820,12 @@ def make_module_import_dst(importer_lang: str, import_path: str) -> str:
     in the language slot and ``<unknown>`` in the path slot (INV-dulah,
     WI-bufar-pokam).
     """
-    return f"{importer_lang}:{import_path}:0-0:module:module"
+    return NodeId(f"{importer_lang}:{import_path}:0-0:module:module")
 
 
 def make_manifest_target_dst(
     manifest_path: str, target: str, fallback_lang: str,
-) -> str:
+) -> NodeId:
     """The dst of a manifest's ``defines_target`` edge to its entry file.
 
     A manifest names its entry file relative to its own directory (npm
@@ -834,7 +992,7 @@ def synthesize_file_symbols_for_dangling_edges(
             repo-relative and ``span.end_line`` reflects each file's
             actual line count.
         origin_run_id: Execution id of the ``AnalysisRun`` the orchestrator
-            emits for this synthesis pass (synthetic:F1). Stamped into each
+            emits for this synthesis pass. Stamped into each
             synthesized Symbol's ``origin_run_id`` so the node->AnalysisRun
             JOIN resolves. Defaults to ``""`` for callers (unit tests) that
             don't supply a run.
@@ -880,7 +1038,7 @@ def synthesize_file_symbols_for_dangling_edges(
                 end_line = _read_file_end_line(repo_root, path)
 
             synthesized[endpoint] = Symbol(
-                id=endpoint,
+                id=read_node_id(endpoint),
                 name=path,
                 kind="file",
                 language=language,
@@ -891,7 +1049,7 @@ def synthesize_file_symbols_for_dangling_edges(
                 ),
                 origin="orchestrator_file_symbol_synthesis",
                 # The orchestrator-emitted AnalysisRun's execution_id, so the
-                # node->AnalysisRun JOIN resolves (synthetic:F1). '' when the
+                # node->AnalysisRun JOIN resolves. '' when the
                 # caller supplies no run.
                 origin_run_id=origin_run_id,
             )
@@ -905,7 +1063,7 @@ def synthesize_file_anchors_for_node_bearing_paths(
     origin_run_id: str = "",
 ) -> list[Symbol]:
     """Synthesize a ``kind="file"`` anchor for every path that has content
-    nodes but no file anchor (WI-dagif, file-anchor:F1).
+    nodes but no file anchor (WI-dagif).
 
     Sibling of :func:`synthesize_file_symbols_for_dangling_edges`: that pass is
     keyed on dangling ``make_file_id`` EDGE endpoints (WI-ramuv); this one is
@@ -926,7 +1084,7 @@ def synthesize_file_anchors_for_node_bearing_paths(
     anchors cannot empty that surface. Nodeless files (yaml/markdown/config files
     with zero nodes) are deliberately NOT anchored here;
     :func:`synthesize_file_anchors_for_paths` mints those for the candidates the
-    caller selects (file-anchor:F4, WI-rajod).
+    caller selects (WI-rajod).
 
     Args:
         symbols: All Symbols collected from analyzers + the dangling-edge pass.
@@ -991,7 +1149,7 @@ def synthesize_file_anchors_for_paths(
     origin_run_id: str = "",
 ) -> list[Symbol]:
     """Mint a ``kind="file"`` anchor for each ``(rel_path, language)`` whose path
-    has no existing Symbol (file-anchor:F1).
+    has no existing Symbol.
 
     Generic path-keyed minter: the caller (``all_analyzers``) selects the
     candidates via :func:`taxonomy.additional_file_candidates` + ``get_language``
@@ -1064,7 +1222,7 @@ def run_recording_log(
 
 def make_unresolved_edge(
     lang: str,
-    src_id: str,
+    src_id: NodeId,
     callee_name: str,
     line: int,
     pass_id: str,
@@ -1076,12 +1234,23 @@ def make_unresolved_edge(
     receiver_type_hint: Optional[str] = None,
     inherited_field_receiver: Optional[str] = None,
     call_construct: Optional[str] = None,
+    qualifier: Optional[str] = None,
+    super_receiver: bool = False,
+    stdlib_member_name: bool = False,
+    instantiates: bool = False,
+    argument_count: Optional[int] = None,
+    candidates: Optional[Iterable[str]] = None,
+    receiver_origin: Optional[Mapping[str, Any]] = None,
+    arguments: Optional[Sequence[Mapping[str, Any]]] = None,
+    type_argument_count: Optional[int] = None,
 ) -> Edge:
     """Create an unresolved-external call edge for a callee not in the project.
 
     All language analyzers use this when a function/method call cannot be
     resolved to a project symbol.  The resulting edge has confidence 0.50
-    and a standardized dst ID format:  {lang}:{module_hint}:0-0:{name}:unresolved
+    and a standardized dst ID format:  {lang}:{module_hint}:0-0:{name}:unresolved,
+    minted by :func:`make_symbol_id` (``:`` in the name folds to ``.``; an
+    empty ``module_hint`` is ``external``).
 
     Args:
         lang: Language identifier (e.g., "c", "java", "rust")
@@ -1122,8 +1291,73 @@ def make_unresolved_edge(
             receiver. Must be a value declared in
             :mod:`hypergumbo_core.call_constructs`; any other raises
             ``ValueError``.
+        qualifier: The owner the call site NAMES, as written
+            (``Util`` in ``Util.Helper()``, ``Ns.Util`` in
+            ``Ns.Util.Helper()``): a type or namespace path, not a variable.
+            Lands on ``Edge.meta`` under ``"qualifier"``. The shared pass
+            decides which declaration that name means from the caller's file
+            (its import table) and looks the callee up there (ADR-0064); it
+            is read only for files that hand over a table.
+        super_receiver: The call is written on the parent (``super.m()``,
+            ``base.M()``, ``super().m()``): pass it with ``enclosing_class``.
+            Lands on ``Edge.meta`` under ``"super_receiver"`` (only when
+            true). The inherited-calls linker then starts its walk at the
+            enclosing type's PARENTS: the enclosing type's own method of
+            that name, which is the usual caller, is never the callee.
+        stdlib_member_name: The callee's name is one the language's own
+            standard library defines on its types (JavaScript ``push``,
+            ``then``, ``forEach``), so a receiver of unknown type may well
+            be the library's. Lands on ``Edge.meta`` under
+            ``"stdlib_member_name"`` (only when true). The single-holder
+            name linker then does not bind the call to the repository's one
+            declaration of that name: the library is a second holder.
+        argument_count: How many arguments the call site writes (a trailing
+            lambda is one), or ``None`` when the site does not say (a spread,
+            an analyzer that does not count). Lands on ``Edge.meta`` under
+            ``"argument_count"``. The shared call resolution leaves out the
+            overloads of the callee's name that cannot take that many
+            (``overload_arity``; ADR-0064).
+        instantiates: The site constructs a type (``new Conn()``): the stub
+            is an unresolved ``instantiates`` edge (evidence ``ast_new``)
+            whose callee is the TYPE as written. The inherited-calls linker
+            binds it to the type that name means from the caller's file,
+            through the file's import table (ADR-0064); with no table it
+            stays as it is.
+        candidates: The node ids of the declarations the caller's own lookup
+            refused to choose among (``tie_candidates``). Lands on
+            ``Edge.meta`` under ``"candidates"``, sorted and capped
+            (:mod:`hypergumbo_core.candidates`); fewer than two writes
+            nothing.
+        receiver_origin: Where a receiver the analyzer could not type came
+            from (:mod:`hypergumbo_core.receiver_origin`: built by
+            ``call_origin`` or ``builtin_value_origin``). Lands on
+            ``Edge.meta`` under ``"receiver_origin"``, a copy, ONLY when
+            none of ``receiver_type_hint``, ``qualifier``, ``super_receiver``
+            and ``inherited_field_receiver`` is given: those say what the
+            receiver is, and an origin beside them would be a second answer
+            (audit 0031, pair 7). A value the module does not read as an
+            origin raises ``ValueError``.
+        arguments: What the call's own code states about each argument it
+            writes, in order (:mod:`hypergumbo_core.arguments`: entries
+            built by ``argument_entry``). Lands on ``Edge.meta`` under
+            ``"arguments"``, a copy. Given only with ``argument_count``,
+            and as many entries as that count: a list of another length,
+            or one the module does not read, raises ``ValueError``.
+        type_argument_count: How many explicit type arguments the call
+            writes (C# ``Handle<TException>()`` 1, ``Handle()`` 0). Lands on
+            ``Edge.meta`` under ``"type_argument_count"``; the shared
+            resolution keeps the overloads that declare that many type
+            parameters (``overload_arity.by_type_arguments``).
     """
-    dst_id = f"{lang}:{module_hint}:0-0:{callee_name}:unresolved"
+    # Both slots through the factory (ADR-0036 Ruling 1): the name slot folds
+    # ':' to '.', so a selector, a Rust/C++ path or a PowerShell argument such
+    # as ``custom-columns=:.metadata.name`` cannot shift the right-anchored
+    # slots (the lossless name is ``meta["callee_name"]``, below); and an
+    # empty module hint is the "external" sentinel, never an empty path slot
+    # (WI-zolat). Finalize keys the boundary node on (lang, path, lossless
+    # name) either way, so the folded spelling moves no boundary id.
+    module_hint = module_hint or "external"
+    dst_id = make_symbol_id(lang, module_hint, 0, 0, callee_name, "unresolved")
     # ADR-0037 ruling 2: derive dst_ref from the components this helper already holds,
     # so producers need not remember to pass it (WI-zuhon). A caller-supplied richer ref
     # still wins. EXCEPTION (WI-huzuv): when module_hint is the "external" sentinel the
@@ -1157,14 +1391,49 @@ def make_unresolved_edge(
         # The declared vocabulary (WI-dapap): a value computed at run time is
         # checked here, where the static emit scan cannot see it.
         hint_meta["call_construct"] = _require_declared_construct(call_construct)
+    if qualifier is not None:
+        hint_meta["qualifier"] = qualifier
+    if super_receiver:
+        hint_meta["super_receiver"] = True
+    if stdlib_member_name:
+        hint_meta["stdlib_member_name"] = True
+    if argument_count is not None:
+        hint_meta["argument_count"] = argument_count
+    tied, cut = _listed_candidates(candidates)
+    if tied:
+        hint_meta["candidates"] = tied
+        if cut:
+            hint_meta["candidates_cut"] = cut
+    if receiver_origin is not None and not (
+        receiver_type_hint is not None or qualifier is not None or super_receiver
+        or inherited_field_receiver is not None
+    ):
+        if not _origin_well_formed(receiver_origin):
+            raise ValueError(
+                f"receiver_origin={receiver_origin!r} is not an origin "
+                "hypergumbo_core.receiver_origin reads; build it with "
+                "call_origin or builtin_value_origin"
+            )
+        hint_meta["receiver_origin"] = copy.deepcopy(dict(receiver_origin))
+    if arguments is not None:
+        written = [dict(entry) for entry in arguments]
+        if not _arguments_well_formed(written) or len(written) != argument_count:
+            raise ValueError(
+                f"arguments={written!r} with argument_count={argument_count!r} is "
+                "not an argument list hypergumbo_core.arguments reads: one "
+                "argument_entry per argument the call writes, the count known"
+            )
+        hint_meta["arguments"] = copy.deepcopy(written)
+    if type_argument_count is not None:
+        hint_meta["type_argument_count"] = type_argument_count
     return Edge.create(
         src=src_id,
         dst=dst_id,
-        edge_type="calls",
+        edge_type="instantiates" if instantiates else "calls",
         line=line,
         origin=pass_id,
         origin_run_id=run_id,
-        evidence_type="ast_call_direct",
+        evidence_type="ast_new" if instantiates else "ast_call_direct",
         is_resolved=False,
         dst_ref=dst_ref,
         meta=hint_meta or None,
@@ -1223,17 +1492,81 @@ def defer_bare_method_call(
     """
     if candidate_kind != "method":
         return False
-    owner = (
-        candidate_name.rsplit(separator, 1)[0]
-        if separator in candidate_name else None
-    )
-    if owner is not None and owner == enclosing_type:
+    if _is_method_of(candidate_name, enclosing_type, separator):
         return False  # same-class implicit ``this``/``self`` — bind directly
     # Cross-class (or owner-unknown) method: only a strong exact / import-scoped
     # match is trustworthy for a bare call; a weak suffix / ambiguous / same-file
     # short-name collision is the magnet — defer to Site-1.
     return match_type not in ("exact", "path_hint")
 
+
+def _is_method_of(
+    candidate_name: str, enclosing_type: Optional[str], separator: str,
+) -> bool:
+    """Whether ``candidate_name`` is ``"<enclosing_type><sep><method>"``."""
+    if enclosing_type is None or separator not in candidate_name:
+        return False
+    return candidate_name.rsplit(separator, 1)[0] == enclosing_type
+
+
+def resolved_by_for_bare_call(
+    candidate_kind: str,
+    candidate_name: str,
+    lookup_resolved_by: str,
+    enclosing_type: Optional[str],
+    separator: str = ".",
+) -> str:
+    """The ``resolved_by`` value of a bare call bound to ``candidate``.
+
+    The companion of :func:`defer_bare_method_call`, for the sites that bind
+    instead of deferring: a bare call to a method of the caller's own
+    enclosing type is ``own_type`` (the language's implicit-receiver rule,
+    the same test that makes ``defer_bare_method_call`` bind it), whatever
+    lookup produced the candidate. Anything else keeps ``lookup_resolved_by``,
+    the value the lookup itself gives (``LookupResult.resolved_by``, or
+    ``same_file`` for a hit in the file's own table).
+
+    ONLY FOR A BARE CALL, or one whose receiver is ``self`` / ``this``. Several
+    analyzers send ``obj.m()`` on an untyped receiver down the same lookup
+    path and bind it when ``m`` is a method of the enclosing type; nothing
+    says ``obj`` is the enclosing object, so such a site passes the lookup's
+    own value and does not call this.
+    """
+    if candidate_kind == "method" and _is_method_of(
+        candidate_name, enclosing_type, separator,
+    ):
+        return _OWN_TYPE
+    return lookup_resolved_by
+
+
+
+def refused_tie(lookup_result: Any) -> bool:
+    """Did the lookup refuse to choose among declarations of the repository?
+
+    True when it found no symbol and kept two or more candidates: a name
+    several declarations hold, with no import or own-file evidence for one
+    (``symbol_resolution``; WI-gizon). The call is IN the repository, only its
+    target is undecided, so an analyzer emits it as an unresolved edge
+    (``make_unresolved_edge``) rather than dropping it as it drops a name
+    nothing declares: a dropped call reads as no call to every consumer (the
+    dead-code walk among them), an unresolved one does not.
+    """
+    if getattr(lookup_result, "found", True):
+        return False
+    return len(getattr(lookup_result, "candidates", None) or []) >= 2
+
+
+def tie_candidates(lookup_result: Any) -> list[str]:
+    """The node ids a refused tie was among (``refused_tie``), for
+    ``make_unresolved_edge(candidates=...)``; empty when the lookup was no
+    refused tie. A candidate with no id is left out."""
+    if not refused_tie(lookup_result):
+        return []
+    return [
+        candidate_id
+        for candidate in getattr(lookup_result, "candidates", None) or []
+        if (candidate_id := getattr(candidate, "id", None))
+    ]
 
 
 def defer_unresolved_tie(lookup_result: Any) -> bool:
@@ -1468,7 +1801,7 @@ def _short_sha256(payload: str) -> StableId:
     The ONE place a tree-sitter (or Python ``ast``) stable id is minted (the
     ``StableId`` wrap; see ``hypergumbo_core.ir.StableId``): every
     ``make_*_stable_id`` factory and ``assemble_stable_id`` reach it. The
-    label is ``schema.STABLE_ID_PREFIX``, derived from the scheme constant
+    label is ``identity_schemes.STABLE_ID_PREFIX``, derived from the scheme constant
     (ADR-0035 §"Value labels"); the digest is ``sha256(payload)[:16]``.
     The SCIP arm mints through :func:`mint_scip_stable_id` instead.
     """
@@ -1504,10 +1837,10 @@ def mint_shape_id(structure: str) -> ShapeId:
 
 #: How a stable id is written when it is folded into ANOTHER id's hash input
 #: (a containing scope, a file anchor, the id an occurrence or route re-mint
-#: extends). This is hash input, not a label: it is the text the stableid-v14
-#: values had, and it stays that text so that relabelling values (v14 -> v15)
-#: moved no digest. Changing it moves every nested id, which is a stable-id
-#: scheme bump (ADR-0035 §"Value labels").
+#: extends). This is hash input, not a label: it stays fixed whatever label
+#: the folded value is displayed with, so relabelling values moves no digest.
+#: Changing it moves every nested id, which is a stable-id scheme bump
+#: (ADR-0035 §"Value labels").
 _NESTED_ID_HASH_LABEL = "sha256:"
 
 #: The labels a stable id may carry: tree-sitter / ``ast``, then SCIP.
@@ -1529,6 +1862,318 @@ def stable_id_hash_input(value: str) -> str:
     return value
 
 
+def _is_word_char(ch: str) -> bool:
+    """A character of a word (an identifier, keyword or number), ``$`` included:
+    it is an identifier character in Java, Kotlin, Scala, Swift, JavaScript and
+    PHP, and the positional type parameters are written ``$0``."""
+    return ch.isalnum() or ch in "_$"
+
+
+#: The words a ``'`` may follow and still open a literal: a C/C++ character
+#: literal's encoding prefix (``L'a'``, ``u8'a'``), a Rust byte (``b'a'``), a
+#: Python string prefix (``b'..'``, ``rb'..'``, ``f'..'``). See :func:`_literal_end`.
+_QUOTE_PREFIX = _re.compile(r"[LuUbBrRfF]|u8|[bBrRfF][bBrRfF]")
+
+
+def _literal_end(text: str, start: int) -> int:
+    """The index of the quote closing the literal opened at ``text[start]``, or
+    ``-1`` when that character opens none (see :func:`layout_free`)."""
+    end = _string_end(text, start, text[start])
+    if text[start] != "'":
+        return end
+    # A ``'`` is a literal only when it closes, and not before a word character:
+    # Rust's ``(&'a str, &'b str)`` pairs no lifetimes into a string.
+    if end == start or text[end] != "'" or (end + 1 < len(text) and _is_word_char(text[end + 1])):
+        return -1
+    # Nor right after a word, unless the word is a literal's prefix: that ``'``
+    # is a prime (F# and ML ``a' -> b'``), and two primes pair no literal.
+    word = start
+    while word and _is_word_char(text[word - 1]):
+        word -= 1
+    if word < start and not _QUOTE_PREFIX.fullmatch(text[word:start]):
+        return -1
+    return end
+
+
+#: The languages whose untyped-formula names are content, not code: their
+#: whitespace can be meaning, so ``assemble_stable_id`` hashes them as written
+#: (``names_are_content``). Every other language's names are hashed
+#: :func:`without_layout` (WI-sidus): a name read from a declarator, a dotted
+#: path or an object reference (C++ ``operator void *``, a qualified
+#: declarator split over lines, Elixir ``Foo . Bar``, Luau ``a . b``, SQL
+#: ``app . users``, D ``module a .\n b;``) loses only the whitespace that is
+#: layout, and a name with no whitespace hashes as written. The content ones:
+#: a CSS selector (``.a .b`` is not ``.a.b``), LaTeX titles and Ansible
+#: play/task names (prose), TOML and JSON keys, Meson string arguments, HCL
+#: block labels, Blade section names and XML text (string contents).
+CONTENT_NAME_LANGUAGES: frozenset[str] = frozenset({
+    "css", "latex", "ansible", "toml", "json", "meson", "hcl", "blade", "xml",
+})
+
+#: What a formatter writes before a closing bracket when it splits a list over
+#: lines (``dart format``, ``rustfmt``, prettier, ``gofmt``): a trailing
+#: separator, dropped from a hashed signature by :func:`layout_free`.
+_TRAILING_SEPARATORS = {")": (",",), "]": (",",), ">": (",",), "}": (",", ";")}
+#: A separator after one of these ends an EMPTY element, which is code, not
+#: layout: C#'s array rank ``int[,]`` (not ``int[]``), ``Dictionary<,>``,
+#: Haskell's ``(,)``, a sparse array ``[1,,]``.
+_EMPTY_ELEMENT_BEFORE = frozenset("([{<,;")
+#: After these, a ``|`` opens a union written one member per line (prettier's
+#: ``u:\\n  | 'a'\\n  | 'b'``): a leading bar, dropped from a hashed signature.
+_LEADING_BAR_AFTER = frozenset({"(", "<", "[", "{", ",", ":", "="})
+
+#: Operators read as one token by :func:`_hash_tokens` (longest first), and
+#: the ones written with a space on each side. ``>:`` is not one: a Scala lower
+#: bound is a ``>`` that closes no ``<``, and Rust's ``Cow<str>: ToSql`` is a
+#: closing ``>`` and a ``:``.
+_HASH_OPERATORS = ("<:<", "=:=", "...", "->", "=>", "<-", "::", "<:", "~>", "<~", "==", "!=")
+_SPACED_OPERATORS = frozenset({"->", "=>", "<:<", "=:=", "<:", "~>", "<~", "==", "!="})
+_OPERATOR_CHARS = frozenset("=!<>+-*/%&|^~?:.@#")
+_OPENERS, _CLOSERS = "([{<", ")]}>"
+
+#: A token of a hashed text: its text, its kind (``W`` a word, ``L`` a string
+#: or character literal, ``P`` punctuation or an operator), and whether
+#: whitespace stood before it.
+_HashToken = tuple[str, str, bool]
+
+
+def without_comments(text: str) -> str:
+    """``text`` with each comment written as one space: a ``/* ... */`` (to
+    the end when it is not closed) and a ``// ...`` that a line break ends.
+
+    A comment is not code, so it is not a stable-id input (WI-sidus): editing
+    ``f(x: /* the id */ string)`` or a doc comment between a union's members
+    must move no id. Every typed language whose texts are read from source
+    writes comments so; a ``//`` that no line break follows is code (Python's
+    floor division in an ``ast``-rendered annotation, which holds no line
+    break), and a comment-looking sequence inside a string or character
+    literal is the literal's text (:func:`_literal_end`). Called by
+    :func:`layout_free` and at the entry of the shared signature normalizers,
+    before they split a text at its commas and colons.
+    """
+    if "/" not in text:
+        return text
+    out: list[str] = []
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        end = _literal_end(text, i) if ch in "\"'`" else -1
+        if end >= 0:
+            out.append(text[i:end + 1])
+            i = end + 1
+            continue
+        if text.startswith("/*", i):
+            close = text.find("*/", i + 2)
+            out.append(" ")
+            i = len(text) if close < 0 else close + 2
+            continue
+        if text.startswith("//", i) and "\n" in text[i + 2:]:
+            out.append(" ")
+            i = text.index("\n", i + 2)
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _hash_tokens(text: str) -> list[_HashToken]:
+    """``text`` as tokens: a literal whole, a run of word characters, an
+    operator of :data:`_HASH_OPERATORS`, else one character."""
+    out: list[_HashToken] = []
+    i, gap = 0, False
+    while i < len(text):
+        ch = text[i]
+        if ch.isspace():
+            gap, i = True, i + 1
+            continue
+        end = _literal_end(text, i) if ch in "\"'`" else -1
+        if end >= 0:
+            out.append((text[i:end + 1], "L", gap))
+            gap, i = False, end + 1
+            continue
+        if _is_word_char(ch):
+            j = i + 1
+            while j < len(text) and _is_word_char(text[j]):
+                j += 1
+            out.append((text[i:j], "W", gap))
+            gap, i = False, j
+            continue
+        token = next((op for op in _HASH_OPERATORS if text.startswith(op, i)
+                      and not (op == "<:" and text.startswith("::", i + 1))), ch)
+        out.append((token, "P", gap))
+        gap, i = False, i + len(token)
+    return out
+
+
+def _drop_formatter_separators(tokens: list[_HashToken]) -> list[_HashToken]:
+    """``tokens`` without a trailing ``,`` (``;`` before ``}``) that ends a
+    non-empty element, nor a leading union ``|`` (see :func:`layout_free`)."""
+    out: list[_HashToken] = []
+    for token in tokens:
+        text, kind = token[0], token[1]
+        if (kind == "P" and text in _TRAILING_SEPARATORS and len(out) > 1
+                and out[-1][1] == "P" and out[-1][0] in _TRAILING_SEPARATORS[text]
+                and out[-2][0][-1] not in _EMPTY_ELEMENT_BEFORE):
+            out.pop()
+        if kind == "P" and text == "|" and (not out or out[-1][0] in _LEADING_BAR_AFTER):
+            continue
+        out.append(token)
+    return out
+
+
+def _is_infix_operand(token: Optional[_HashToken]) -> bool:
+    """Whether ``token`` can end an operand, so an operator after it is infix
+    (``A & B``, ``Error + Send``) and not a prefix (``&mut T``, ``()&Self``)."""
+    return token is not None and (token[1] in ("W", "L") or token[0] in ("]", ">"))
+
+
+def _spaced(before: Optional[_HashToken], prev: _HashToken, cur: _HashToken,
+            after: Optional[_HashToken], list_comma: bool, closes_angle: bool) -> bool:
+    """Whether one space stands between ``prev`` and ``cur`` in the canonical
+    spelling (:func:`layout_free`), decided by the tokens alone. Each choice is
+    the spelling most common in analysed source (history: WI-kumoh)."""
+    p, c = prev[0], cur[0]
+    if prev[1] == cur[1] == "P" and [t[0] for t in _hash_tokens(p + c)] != [p, c]:
+        return True  # ``- >`` is not ``->``, ``: :`` not ``::``
+    if c == ">" and not closes_angle:
+        return prev[1] in ("W", "L") or p in (")", "]")  # Scala ``A >: B``
+    if p == "." or c == ".":
+        return False
+    if c in (",", ";", ")", "]", ">") or p in ("(", "[", "<"):
+        return False
+    if p in (",", ";"):
+        return p == ";" or not list_comma
+    if p == ":" and c != ":":
+        return True
+    if prev[1] == cur[1] == "P" and p in _OPERATOR_CHARS and c in _OPERATOR_CHARS and p not in _CLOSERS:
+        return False
+    if p == "{" or c == "}":
+        return not (p == "{" and c == "}")
+    if c == "{":
+        return p in (")", "]")
+    if p in _SPACED_OPERATORS or c in _SPACED_OPERATORS:
+        return True
+    if p == "<-" or c == "<-" or c == ":":
+        return False
+    if p == "=":
+        return cur[1] in ("W", "L") or c in ("(", "[", "{")
+    if c == "=":
+        return after is not None and (after[1] in ("W", "L") or after[0] in ("(", "[", "{"))
+    if p == "|" or c == "|":
+        return True
+    if p in ("&", "+"):
+        return _is_infix_operand(before) or (p == "+" and before is not None and before[0] == ")")
+    if c in ("&", "+"):
+        return _is_infix_operand(prev) or (c == "+" and p == ")")
+    if c == "@":
+        return prev[1] == "W"  # ``@MainActor @Sendable``
+    if p == "?" and c in ("extends", "super"):
+        return True  # a Java wildcard ``? extends T``; PHP's nullable ``?string`` has none
+    if (p == ">" and cur[1] == "W") or (prev[1] == "L" and cur[1] == "W"):
+        return True
+    # A Swift attribute and the type it marks: ``@escaping (Int) -> Void``.
+    return c == "(" and prev[1] == "W" and before is not None and before[0] == "@"
+
+
+def layout_free(text: str, *, separators: bool = False) -> str:
+    """``text`` in its canonical spacing: what a typed stable id hashes (WI-kumoh).
+
+    Layout is not an id input, so a text is written in ONE spacing whatever
+    spacing it came with: it is read as tokens (:func:`_hash_tokens`) and the
+    space between two tokens is decided by the tokens alone (:func:`_spaced`).
+    None inside a bracket or before a comma; one after a comma inside a type
+    (``Map<String, Integer>``) and none after a comma of a list a normalizer
+    joined (the top-level parameter list, a decorator list: ``(String,int)``);
+    one around ``->``, ``=>``, ``|``, ``==``, an infix ``&`` or ``+``, and a
+    ``=`` before a value; one after ``:``. Each choice is the spelling most
+    source already uses, so most texts hash as written and only the other
+    spellings are rewritten: ``& mut T`` hashes as ``&mut
+    T``, ``Map<String,\\n Integer>`` as ``Map<String, Integer>``,
+    ``vector<vector<int> >`` as ``vector<vector<int>>``.
+
+    Where whitespace is meaning it is kept as present or absent, as one space:
+    between two words (a word is a run of letters, digits, ``_`` and ``$``:
+    ``unsigned int``, ``impl Foo for Bar``) and between ``+ +`` or ``- -``
+    (``a + ++b`` is not ``a++ + b``). Two punctuation tokens that would read as
+    another token when joined keep a space (``- >`` is not ``->``). A string or
+    character literal is kept whole, whitespace included (``"a  b"`` is not
+    ``"a b"``): one opens at ``"`` or a backtick, and at a ``'`` that closes
+    before a non-word character (so a Rust lifetime or an OCaml type variable
+    opens none) and does not follow a word other than a literal prefix (so
+    the primes of F#'s ``a' -> b'`` pair none, and ``L' '`` / ``b' '`` open
+    one). So two texts that differ in more than layout stay apart. A comment
+    is not code either: :func:`without_comments` writes it as whitespace
+    first.
+
+    With ``separators`` (a signature: types and default values, never a
+    name), the punctuation a formatter adds when it splits a list over lines
+    is layout too: a ``,`` before a closing bracket (``;`` before ``}``) that
+    ends a non-empty element (``int[,]`` keeps its comma), and a ``|`` that
+    leads a union. Not for names: ``(,)`` and ``(|>)`` are names.
+    A trailing comma separates nothing in a signature of any typed language
+    but one: Rust's one-tuple ``(T,)``, which then hashes as ``(T)``; Rust has
+    no overloading, so the two cannot share a scope and no ids tie.
+    """
+    tokens = _hash_tokens(without_comments(text))
+    if separators:
+        tokens = _drop_formatter_separators(tokens)
+    out: list[str] = []
+    #: the open brackets, a top-level ``(`` (a list a normalizer joined) as "top"
+    stack: list[str] = []
+    for index, cur in enumerate(tokens):
+        if index:
+            prev = tokens[index - 1]
+            if prev[1] == cur[1] == "W" or (prev[0] == cur[0] and cur[0] in ("+", "-")):
+                space = cur[2]
+            else:
+                space = _spaced(
+                    tokens[index - 2] if index > 1 else None, prev, cur,
+                    tokens[index + 1] if index + 1 < len(tokens) else None,
+                    not stack or stack[-1] == "top", bool(stack) and stack[-1] == "<",
+                )
+            if space:
+                out.append(" ")
+        out.append(cur[0])
+        if cur[1] == "P" and cur[0] in _OPENERS:
+            stack.append("top" if cur[0] == "(" and not stack else cur[0])
+        elif cur[1] == "P" and cur[0] in _CLOSERS:
+            opener = _OPENERS[_CLOSERS.index(cur[0])]
+            while cur[0] != ">" and stack and stack[-1] == "<":
+                stack.pop()  # a ``<`` a comparison left open
+            if stack and stack[-1] in (opener, "top" if opener == "(" else opener):
+                stack.pop()
+    return "".join(out)
+
+
+def without_layout(text: str) -> str:
+    """``text`` without the whitespace that is layout, and nothing else changed.
+
+    Read as :func:`layout_free` reads a text (:func:`_hash_tokens`: literals
+    whole, words, operators), then written with no whitespace between two
+    tokens except where whitespace is meaning: one space between two words
+    (``unsigned int``), between ``+ +`` / ``- -``, between two punctuation
+    tokens that would read as another token joined (``- >``), and between a
+    literal and a word (``'x' y``: ``y'x'`` would read a prime). Unlike :func:`layout_free` it adds no space, so a text with no
+    whitespace is returned as it is (``operator==``, ``doThing:with:``) and
+    only a text that holds whitespace can change (WI-sidus): ``group( 'ci' )``
+    -> ``group('ci')``, ``V ::\n  run`` -> ``V::run``.
+    """
+    if not any(ch.isspace() for ch in text):
+        return text
+    tokens = _hash_tokens(text)
+    out: list[str] = []
+    for index, cur in enumerate(tokens):
+        if index and cur[2]:
+            prev = tokens[index - 1]
+            if ((prev[1] == cur[1] == "W") or (prev[0] == cur[0] and cur[0] in ("+", "-"))
+                    or {prev[1], cur[1]} == {"L", "W"}
+                    or (prev[1] == cur[1] == "P"
+                        and [t[0] for t in _hash_tokens(prev[0] + cur[0])] != [prev[0], cur[0]])):
+                out.append(" ")
+        out.append(cur[0])
+    return "".join(out)
+
+
 def assemble_stable_id(
     kind: str,
     param_count: int,
@@ -1540,6 +2185,7 @@ def assemble_stable_id(
     occurrence_index: int = 0,
     *,
     is_async: bool = False,
+    names_are_content: bool = False,
 ) -> StableId:
     """The single untyped-tier stable_id hash formula (ADR-0035 §1).
 
@@ -1565,11 +2211,22 @@ def assemble_stable_id(
     here would churn the class id on every member add/remove (violating §1 "survives body
     edits").
 
+    ``name`` and ``qualified_name`` are hashed :func:`without_layout`, so a
+    name read from source text keeps its id when the source is reformatted
+    (WI-sidus), unless ``names_are_content`` (passed for the languages of
+    :data:`CONTENT_NAME_LANGUAGES`, whose names' whitespace can be meaning:
+    a CSS selector's descendant combinator): then they are hashed as written.
+
     ``occurrence_index`` is the §1 within-scope ordinal — a tiebreaker for two definitions that
     are otherwise hash-identical in one scope (e.g. conditional redefinition). It defaults to
     ``0``; the slot is present so populating it never requires a scheme bump (§6 "one atomic
     bump").
     """
+    if not names_are_content:
+        name, qualified_name = without_layout(name), without_layout(qualified_name)
+    # The modifiers and attributes a producer read from source (a just
+    # recipe's ``[group( 'ci' )]``) are hashed without their layout (WI-sidus).
+    decorators = without_layout(decorators)
     sig = (
         f"{kind}:{param_count}:{arity_flags}:{decorators}"
         f":{stable_id_hash_input(containing_stable_id)}:{name}:{qualified_name}:{occurrence_index}"
@@ -1732,7 +2389,7 @@ def make_doc_stable_id(
     language: str, path: str, kind: str, name: str, start_line: int, end_line: int,
     scope: "Sequence[str]" = (),
 ) -> StableId:
-    """Stable identity for documentation / config noise-node Symbols (id-format:F2).
+    """Stable identity for documentation / config noise-node Symbols.
 
     Identity formula:
     ``sha256("doc:{language}:{path}:{kind}:{scope/.../name}")[:16]``.
@@ -1763,7 +2420,7 @@ def make_doc_stable_id(
 def make_doc_symbol_ids(
     language: str, path: str, kind: str, name: str, start_line: int, end_line: int,
     scope: "Sequence[str]" = (),
-) -> tuple[str, StableId]:
+) -> tuple[NodeId, StableId]:
     """Mint the ``(node.id, stable_id)`` PAIR for a doc/markup/template Symbol
     together, from one argument set (INV-dulah).
 
@@ -2032,12 +2689,32 @@ def populate_kind_stable_ids(symbols: list[Symbol]) -> None:
             group[0].stable_id = file_key[1]
 
 
+def mint_stand_in_fingerprint(node_id: str) -> str:
+    """The fingerprint of a ``language=None`` stand-in: its label and the first 16 hex of ``sha256(node_id)``.
+
+    A Class-B stand-in (ADR-0031) has no source the central
+    ``stamp_symbol_fingerprints`` pass could hash, so its producer stamps an
+    identity-derived value and the post-pass keeps it (spec "``fingerprint``":
+    the one documented second shape). This is the one place the formula is
+    written (ADR-0034): the linkers that mint such nodes and the
+    :func:`make_synthetic_symbol_identity` backstop call it, and
+    ``test_stand_in_fingerprint.py`` fails on an inline copy.
+
+    The value carries the label of its own scheme,
+    ``STAND_IN_FINGERPRINT_PREFIX`` (``STAND_IN_FINGERPRINT_SCHEME``), as
+    every identity value carries its scheme's (ADR-0035 §"Value labels").
+    Not ``SYMBOL_FINGERPRINT_PREFIX``: that label names the source subtree
+    walk, a different algorithm. The digest after the label is the value
+    the unlabelled form had. A fingerprint is not a ``stable_id`` input.
+    """
+    return STAND_IN_FINGERPRINT_PREFIX + hashlib.sha256(node_id.encode()).hexdigest()[:16]
+
+
 def make_synthetic_symbol_identity(
     sym: Symbol, occurrence: int = 0,
 ) -> tuple[StableId, str, str]:
     """Chokepoint resolver: derive ``(stable_id, display_label, fingerprint)``
-    for a Class-B synthetic stand-in Symbol from its already-set fields
-    (synthetic:F2).
+    for a Class-B synthetic stand-in Symbol from its already-set fields.
 
     **Injective stable_id (ADR-0035 §1 zero-by-design-collisions).** The key is
     ``(protocol_origin, kind, path, name, occurrence)`` hashed via
@@ -2075,16 +2752,15 @@ def make_synthetic_symbol_identity(
     # a display_label (META-huvuh).
     display_label = sym.name
     # fingerprint: the central ``stamp_symbol_fingerprints`` pass cannot
-    # fingerprint a ``language=None`` symbol (no grammar), so stamp here,
-    # matching the bare 16-hex shape the already-stamped Class-B linkers
-    # (yjs_crdt / crypto_flow) use.
-    fingerprint = hashlib.sha256(sym.id.encode()).hexdigest()[:16]
+    # fingerprint a ``language=None`` symbol (no grammar), so stamp here, with
+    # the factory the Class-B linkers that stamp their own also call.
+    fingerprint = mint_stand_in_fingerprint(sym.id)
     return stable_id, display_label, fingerprint
 
 
 def populate_synthetic_class_b_identity(symbols: list[Symbol]) -> None:
     """Backstop identity/display stamping for Class-B synthetic protocol-synth
-    Symbols (synthetic:F2).
+    Symbols.
 
     A Class-B stand-in (ADR-0031: ``language is None`` AND ``protocol_origin``
     set) minted by a linker may ship without ``stable_id`` / ``display_label`` /
@@ -2210,7 +2886,7 @@ def dedup_logical_synthetic_identities(
             and sym.stable_id is not None
         ):
             groups.setdefault(sym.stable_id, []).append(sym)
-    id_remap: dict[str, str] = {}
+    id_remap: dict[str, NodeId] = {}
     dropped: set[int] = set()
     for group in groups.values():
         if len(group) < 2:
@@ -2368,6 +3044,12 @@ def make_typed_stable_id(
         sha256({kind}:{normalized_signature}:{visibility}:{decorators}
                :{containing_stable_id}:{name}:{qualified_name}[:async])
 
+    Every slot but ``containing_stable_id`` enters the hash :func:`layout_free`:
+    layout is not an input, so reflowing a signature, a scope label (a Swift
+    extension's ``where`` clause, a Rust ``impl`` header) or a name moves no
+    id. The analyzers' displayed texts keep their layout; only the hash
+    input drops it.
+
     The typed tier is preferred when type information is available (e.g. Java,
     C#, Kotlin, TypeScript, Dart, Go, Python with annotations).  It produces
     higher-quality identity than the untyped tier because it captures the full
@@ -2379,10 +3061,15 @@ def make_typed_stable_id(
     role it plays in :func:`assemble_stable_id`. They have no default so a producer that
     forgets them fails loudly rather than silently collapsing ids.
 
-    Decorators/annotations are included because they change runtime behavior
-    (e.g. ``@staticmethod``, ``@lru_cache``, ``@Override``).  Two functions
-    with identical signatures but different decorators are semantically
-    distinct and must receive different stable_ids.
+    The ``decorators`` slot holds what the producer passes, and a producer
+    passes what tells two declarations apart in its language: Python a
+    ``def``'s decorator names (``@staticmethod``, ``@lru_cache``), Swift and
+    JS/TS the ``static`` of a type member.  A producer that passes nothing
+    hashes nothing: the Java analyzer passes no annotation, so ``@Override``
+    or ``@Deprecated`` on a method moves no id (no two Java declarations
+    differ by an annotation alone, and hashing them would move an id when
+    ``@Override`` is added; the spec lists it under the facts left out of
+    the hash by decision).
 
     Args:
         kind: Symbol kind (``"function"``, ``"method"``, ``"class"``).
@@ -2416,9 +3103,12 @@ def make_typed_stable_id(
     # stable_id_hash_input (its digest, not its label).
     if not containing_stable_id and file_stable_id:
         containing_stable_id = file_stable_id
+    # Layout is not an input (WI-kumoh): every text slot is hashed through
+    # layout_free, so a reformatted declaration keeps its id.
     sig = (
-        f"{kind}:{normalized_signature}:{visibility}"
-        f":{decorators}:{stable_id_hash_input(containing_stable_id)}:{name}:{qualified_name}"
+        f"{kind}:{layout_free(normalized_signature, separators=True)}:{layout_free(visibility)}"
+        f":{layout_free(decorators)}:{stable_id_hash_input(containing_stable_id)}"
+        f":{layout_free(name)}:{layout_free(qualified_name)}"
         f"{_ASYNC_SUFFIX if is_async else ''}"
     )
     return _short_sha256(sig)
@@ -2688,31 +3378,78 @@ def populate_docstrings_from_tree(
 # ---------------------------------------------------------------------------
 
 
-def strip_fqn_prefix(type_name: str) -> str:
-    """Strip fully-qualified name prefix, keeping just the simple name.
+def strip_at_last_dot(type_name: str) -> str:
+    """Cut a type at the last dot of its text before the first ``<`` (or ``[``).
 
-    Handles dotted paths like ``java.lang.String`` → ``String``
-    and ``System.Collections.Generic.List`` → ``List``.
-    Preserves generic parameters: ``java.util.List<String>`` → ``List<String>``.
-
-    Does NOT strip if the name contains no dots (already simple).
+    ``a.b.C<x.Y>`` -> ``C<x.Y>``, but also ``(Int, A.B)`` -> ``B)``: the cut is
+    blind to what it cuts through. :func:`strip_fqn_prefix` makes this cut and
+    keeps it only when it removed a qualifier. Go (``_go_fqn_cut_is_deliberate``,
+    ``_go_cut_type``, ``_go_type``) and Dart (``_dart_type_is_kept``) call it
+    directly: each writes its own rule for when a cut is deliberate (Go: a
+    tuple element's name and pointer stars may go with the qualifier; Dart: a
+    library prefix only), and those languages' hashed texts depend on
+    exactly this cut, so changing it would move their ids.
     """
-    # Split at first '<' to preserve generic params
     if "<" in type_name:
         base, rest = type_name.split("<", 1)
-        return strip_fqn_prefix(base) + "<" + rest
+        return strip_at_last_dot(base) + "<" + rest
     if "[" in type_name:
         # Go/Scala square-bracket generics
         base, rest = type_name.split("[", 1)
-        return strip_fqn_prefix(base) + "[" + rest
+        return strip_at_last_dot(base) + "[" + rest
     if "." in type_name:
         return type_name.rsplit(".", 1)[-1]
     return type_name
 
 
-# Regex to match type parameter names in generic brackets.
-# Matches single uppercase letter or conventional names like T1, TKey, etc.
-_TYPE_PARAM_RE = _re.compile(r"\b([A-Z][A-Za-z0-9]*)\b")
+_SIG_IDENT = r"(?:[^\W\d]|\$)[\w$]*"
+#: What a qualifier cut may remove: dotted (or C# ``alias::``) identifiers.
+_QUALIFIER_CUT_RE = _re.compile(rf"(?:{_SIG_IDENT}(?:\.|::))+")
+#: What a qualifier cut must leave: a text that starts with a type name, maybe
+#: annotated (Java's ``java.lang.@A String`` cuts to ``@A String``).
+_TYPE_NAME_HEAD_RE = _re.compile(rf"(?:@[\w$.]+(?:\([^()]*\))?\s*)*(?P<name>{_SIG_IDENT})")
+
+
+def strip_fqn_prefix(type_name: str, *, keep_type_path: bool = False) -> str:
+    """Strip the qualifier from the head of a type, keeping its simple name.
+
+    ``java.lang.String`` -> ``String``, ``System.Collections.Generic.List`` ->
+    ``List``, ``java.util.List<java.lang.String>`` -> ``List<java.lang.String>``
+    (generic arguments are kept as written), ``pkg.Foo?`` -> ``Foo?``.
+
+    Only a qualifier is cut: the cut is made by :func:`strip_at_last_dot` (the
+    last dot before the first ``<`` or ``[``) when what it removes is a run of dotted
+    identifiers and what it leaves starts with a type name. Any other cut goes
+    through a type, so such a type is returned as written: a tuple
+    (``(Int, A.B)``, which the bare cut leaves as ``B)``), a function type
+    (``(A) -> B.C``, cut to ``C``, its parameters swallowed), an annotated or
+    keyword-prefixed type (``@Ann a.B``, ``ref Foo.Bar``, ``suspend (a.B) ->
+    C``), a receiver function type (``String.() -> Unit``).
+
+    ``keep_type_path`` (Java, Kotlin, Scala, Groovy): the cut keeps the
+    enclosing types of a nested type, the segments from the first one that
+    starts with an upper-case letter (``java.util.Map.Entry`` -> ``Map.Entry``,
+    so ``Map.Entry`` and ``Other.Entry`` stay two types; ``java.lang.String``
+    -> ``String`` as without it), and a Scala singleton type (``x.type``) is kept
+    whole. Those languages' packages start with a lower-case letter by
+    convention; in C# and Swift a namespace or module does not, so there a
+    nested type is still cut to its last segment.
+    """
+    cut = strip_at_last_dot(type_name)
+    if cut == type_name:
+        return cut
+    removed = type_name[: len(type_name) - len(cut)]
+    head = _TYPE_NAME_HEAD_RE.match(cut)
+    if _QUALIFIER_CUT_RE.fullmatch(removed) is None or head is None:
+        return type_name
+    if keep_type_path:
+        if cut == "type":
+            return type_name
+        segments = removed.split(".")[:-1]
+        for index, segment in enumerate(segments):
+            if segment[:1].isupper():
+                return ".".join(segments[index:]) + "." + cut
+    return cut
 
 
 def normalize_generic_params(
@@ -2721,9 +3458,11 @@ def normalize_generic_params(
 ) -> str:
     """Replace declared type parameter names with positional markers.
 
-    ``T, U`` → ``$0, $1`` within the given text.  Only replaces
-    names that exactly match a declared type parameter — concrete
-    type names like ``String`` or ``Integer`` are untouched.
+    ``T, U`` -> ``$0, $1`` within the given text. Only a whole name that
+    exactly matches a declared type parameter is replaced, whatever its case
+    (Scala's ``[a]``, Kotlin's ``<reified T>``'s ``T``), and not one written
+    after a ``.`` (``Outer.T`` names a member type, not the parameter);
+    concrete type names like ``String`` or ``Integer`` are untouched.
 
     Args:
         text: The signature text to transform.
@@ -2735,50 +3474,478 @@ def normalize_generic_params(
     """
     if not type_params:
         return text
-    mapping = {tp: f"${i}" for i, tp in enumerate(type_params)}
+    mapping: dict[str, str] = {}
+    for i, tp in enumerate(type_params):
+        mapping.setdefault(tp, f"${i}")
+    names = "|".join(_re.escape(n) for n in sorted(mapping, key=len, reverse=True))
+    pattern = _re.compile(rf"(?<![\w$.])({names})(?![\w$])")
+    return pattern.sub(lambda m: mapping[m.group(1)], text)
 
-    def _replace(m: _re.Match[str]) -> str:
-        name = m.group(1)
-        return mapping.get(name, name)
 
-    return _TYPE_PARAM_RE.sub(_replace, text)
+#: Node types of a declaration's own type-parameter clause (Java, Groovy,
+#: Kotlin, Scala and Swift ``type_parameters``; C# ``type_parameter_list``) and
+#: of its constraint clauses (Kotlin and Swift ``type_constraints``, C#
+#: ``type_parameter_constraints_clause``), in the grammars that spell them so.
+_TYPE_PARAMETER_CLAUSE_NODES = frozenset({"type_parameters", "type_parameter_list"})
+_TYPE_CONSTRAINT_CLAUSE_NODES = frozenset({"type_constraints", "type_parameter_constraints_clause"})
+_TYPE_PARAMETER_NAME_NODES = frozenset({"identifier", "type_identifier", "simple_identifier"})
 
 
-def split_params_top_level(params_str: str) -> list[str]:
-    """Split a parameter list by commas, respecting generic nesting.
+def _type_parameter_names(clause: "tree_sitter.Node", source: bytes) -> list[str]:
+    """The names a type-parameter clause declares, in order.
 
-    ``"Map<String, Integer>, int"`` → ``["Map<String, Integer>", "int"]``
+    Each ``type_parameter`` child declares the first name among its own
+    children (an annotation, a variance or ``reified`` modifier, a Swift
+    ``each`` or a bound is a separate node; Swift's ``name`` field is the
+    BOUND, so it is not read). Scala's clause has no ``type_parameter``
+    nodes: its names are the children in its ``name`` field.
+    """
+    names: list[str] = []
+    for index, child in enumerate(clause.children):
+        if child.type == "type_parameter":
+            for grandchild in child.children:
+                if grandchild.type in _TYPE_PARAMETER_NAME_NODES:
+                    names.append(node_text(grandchild, source))
+                    break
+        elif clause.field_name_for_child(index) == "name":
+            names.append(node_text(child, source))
+    return names
 
-    Handles ``<>``, ``[]``, and ``()`` nesting.  Leading/trailing
-    whitespace on each part is stripped.
+
+def declared_type_parameters(
+    decl: "tree_sitter.Node",
+    source: bytes,
+    clause_text: Callable[["tree_sitter.Node", bytes], str] = node_text,
+) -> tuple[list[str], str]:
+    """A declaration's own type parameters and its clause, renamed by position.
+
+    Returns ``(names, clause)``: the names its type-parameter clause declares,
+    in order, and the text of that clause and of its constraint clauses
+    (Kotlin / Swift / C# ``where``), whitespace-collapsed, in source order,
+    each name written as its position (``<T extends Comparable<T>>`` ->
+    ``<$0 extends Comparable<$0>>``) and every other name through the file's
+    imports (:func:`canonical_type_names`). ``([], "")`` when the declaration
+    has none. Only the declaration's own children are read: a class's or an
+    extension's clause is not the declaration's (WI-bubak).
+
+    ``clause_text`` reads the type-parameter clause's text: a language whose
+    hashed text differs from the displayed one passes its own (TypeScript
+    writes a type parameter's default as its presence, as it does a value
+    parameter's; WI-pumut). The default reads it as written.
+    """
+    names: list[str] = []
+    texts: list[str] = []
+    for child in decl.children:
+        if child.type in _TYPE_PARAMETER_CLAUSE_NODES:
+            names.extend(_type_parameter_names(child, source))
+            texts.append(" ".join(clause_text(child, source).split()))
+        elif child.type in _TYPE_CONSTRAINT_CLAUSE_NODES:
+            texts.append(" ".join(node_text(child, source).split()))
+    clause = canonical_type_names(" ".join(texts), skip=names)
+    return names, normalize_generic_params(clause, names)
+
+
+def normalize_with_type_parameters(
+    normalize: Callable[..., Optional[str]],
+    signature: Optional[str],
+    decl: "tree_sitter.Node",
+    source: bytes,
+    *,
+    clause_text: Callable[["tree_sitter.Node", bytes], str] = node_text,
+    **kwargs: Any,
+) -> Optional[str]:
+    """Normalize ``signature`` with ``decl``'s own type-parameter clause hashed.
+
+    The language normalizer gets the declared names as ``type_params`` (so a
+    type parameter is written as its position in the signature, ``$0``), and
+    the positional clause of :func:`declared_type_parameters` is written in
+    front of its result: ``<T extends Number> void f(T x)`` hashes
+    ``<$0 extends Number>($0)``. Two overloads that differ only in a bound, a
+    ``where`` constraint or the number of type parameters hash apart, and
+    renaming a type parameter moves no id. A declaration without a clause
+    gets exactly the normalizer's result, so its id does not move.
+    ``clause_text``: as for :func:`declared_type_parameters`.
+    """
+    names, clause = declared_type_parameters(decl, source, clause_text)
+    normalized = normalize(signature, names or None, **kwargs)
+    if normalized is None or not clause:
+        return normalized
+    return clause + normalized
+
+
+#: Characters that open a string literal in a signature text, by default.
+#: Rust (lifetimes ``'a``) and Scala (symbol literals ``'s``) pass ``'"'`` or
+#: ``'"`'`` instead: there a ``'`` opens no string.
+SIGNATURE_QUOTES = "\"'`"
+
+_CLOSER_OF = {"(": ")", "[": "]", "{": "}", "<": ">"}
+
+
+def _string_end(text: str, start: int, quotes: str) -> int:
+    """Index of the quote closing the string literal opened at ``start``, or
+    the last index when it is not closed. A ``\\`` escapes the next character
+    in a ``"`` or ``'`` string; a backtick string has no escapes."""
+    quote = text[start]
+    i = start + 1
+    while i < len(text):
+        if text[i] == "\\" and quote != "`":
+            i += 2
+            continue
+        if text[i] == quote:
+            return i
+        i += 1
+    return len(text) - 1
+
+
+def _opens_type_arguments(text: str, i: int) -> bool:
+    """Whether the ``<`` at ``text[i]`` opens a type-argument list (see
+    :func:`split_params_top_level`)."""
+    prev = text[i - 1] if i else ""
+    if prev.isalnum() or prev in "_$*]":
+        return True
+    before = text[:i].rstrip()
+    after = text[i + 1:i + 2]
+    return (not before or before[-1] in ":(,=|&") and (after.isalpha() or after in "_$")
+
+
+def split_params_top_level(params_str: str, *, quotes: str = SIGNATURE_QUOTES) -> list[str]:
+    """Split a parameter list at its top-level commas.
+
+    ``"Map<String, Integer>, int"`` -> ``["Map<String, Integer>", "int"]``.
+    Leading/trailing whitespace on each part is stripped.
+
+    A comma is top-level outside every ``()``, ``[]``, ``{}`` and ``<>`` pair
+    and outside a string literal (opened by a character of ``quotes``). A
+    closer ends only the bracket it matches, so the ``>`` of ``->`` or ``=>``
+    and a comparison's ``>`` end nothing, and an unmatched closer is text.
+
+    A ``<`` opens a type-argument list (:func:`_opens_type_arguments`) right
+    after a name character (``List<``), a ``*`` or a ``]`` (C#'s
+    ``delegate*<int, void>`` and ``delegate* unmanaged[Cdecl]<int, void>``),
+    and where a type starts, after ``:``, ``(``, ``,``, ``=``, ``|`` or ``&``
+    and before a name (TypeScript's generic function type
+    ``f: <T, U>(a: T) => U``). So Go's ``<-chan`` and a comparison ``a < b``
+    open none; one that does open and is never closed (``f(a<b, c)``)
+    closes with the bracket around it. An empty part between two commas is
+    kept and an empty last part is not. A ``{`` that starts a parameter is a
+    group bracket (Dart's ``{int a, int b}`` named parameters), whose commas
+    still split: only a brace inside a parameter (``opts: {a: A, b: B}``)
+    holds its commas.
+
+    The naive split (every ``<`` opens, every closer closes, braces and
+    strings are text) cuts ``a: ((Int) -> Int, (Int) -> Int)`` at its inner
+    comma, loses ``b:`` from ``opts: {a: A, b: B}``, and leaves a Scala
+    implicit clause holding ``<:<`` unsplit, hashing its parameter names.
     """
     parts: list[str] = []
-    depth = 0
-    current: list[str] = []
-    for ch in params_str:
-        if ch in ("<", "[", "("):
-            depth += 1
-            current.append(ch)
-        elif ch in (">", "]", ")"):
-            depth = max(0, depth - 1)
-            current.append(ch)
-        elif ch == "," and depth == 0:
-            parts.append("".join(current).strip())
-            current = []
-        else:
-            current.append(ch)
-    tail = "".join(current).strip()
-    if tail:
-        parts.append(tail)
-    return parts
+    stack: list[str] = []
+    start = 0
+    i = 0
+    while i < len(params_str):
+        ch = params_str[i]
+        prev = params_str[i - 1] if i else ""
+        if ch in quotes:
+            i = _string_end(params_str, i, quotes)
+        elif ch == "{" and not stack and not params_str[start:i].strip():
+            pass  # a group bracket: its commas split
+        elif ch in "([{" or (ch == "<" and _opens_type_arguments(params_str, i)):
+            stack.append(ch)
+        elif ch == ">" and stack and stack[-1] == "<" and prev not in "-=":
+            stack.pop()
+        elif ch in ")]}" and ch in (_CLOSER_OF[o] for o in stack):
+            # A ``<`` still open here was a comparison (``f(a<b, c)``): it
+            # closes with the bracket around it.
+            while stack[-1] == "<" and _CLOSER_OF[stack[-1]] != ch:
+                stack.pop()
+            if _CLOSER_OF[stack[-1]] == ch:
+                stack.pop()
+        elif ch == "," and not stack:
+            parts.append(params_str[start:i].strip())
+            start = i + 1
+        i += 1
+    tail = params_str[start:].strip()
+    return [*parts, tail] if tail else parts
 
 
-def _normalize_type(raw_type: str, type_params: list[str] | None) -> str:
-    """Apply FQN stripping and generic-param normalization to a single type."""
-    t = strip_fqn_prefix(raw_type.strip())
+# ---------------------------------------------------------------------------
+# Type names written through the file's imports (WI-palus)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class FileTypeNames:
+    """What one file's imports make a type name mean, for a typed stable id.
+
+    One type has several spellings in one file: ``String`` and
+    ``java.lang.String``, ``Callable`` (imported) and
+    ``java.util.concurrent.Callable``, Rust's ``fmt::Display`` (``use
+    std::fmt``) and ``std::fmt::Display``. Hashed as written, a type inside
+    a compound type (a generic argument, a function type, a tuple, an array)
+    would make two spellings of one declaration hash apart, so a name is
+    rewritten through the file's imports, with local information only, and
+    both spellings hash alike.
+
+    :meth:`canonical` reads every name chain of a type text (identifiers
+    joined by :attr:`separator`) and writes it as:
+
+    - a chain whose first name the file BINDS by an import (``bound``, the
+      bound name -> the path it names; an alias binds its alias) -> that path
+      and the rest of the chain: ``Callable`` -> ``java.util.concurrent.Callable``,
+      ``fmt::Display`` -> ``std::fmt::Display``;
+    - then, a path that is a qualified spelling of a type the language imports
+      into every file (``defaults``, spelling -> simple name:
+      ``java.lang.String`` -> ``String``) -> that simple name, so a default
+      type is hashed by the name it is written with everywhere and only its
+      rarer qualified spelling is rewritten. This is the one place the rule does not
+      write a full path: the default imports are the same for every file, so
+      the simple name names the same type in every file that does not declare
+      its own, and writing the full path instead would move every id whose
+      type mentions ``String`` without telling any two types apart;
+    - any other chain as written: a name the file does not import, or one a
+      star / glob import brings in (it names no type), or one the file
+      declares itself (:attr:`declared`: a local declaration shadows an
+      import), or a type parameter (``skip``).
+
+    So distinct types stay distinct: ``a.Foo`` and ``b.Foo`` are two paths,
+    and a name imported from two places in one file is bound to neither
+    (:func:`file_type_names`). Reordering imports or adding one that changes
+    no name's meaning changes no text.
+
+    A chain right after a ``.``, ``#``, ``'`` or ``:`` (a member, a Scala type
+    projection, a Rust lifetime) or right before a label's ``:`` (``a: T`` in
+    a TypeScript object type) is not a type name and is left alone, and so is
+    a string literal (opened by a character of :attr:`quotes`).
+
+    A chain written after :attr:`root`, the language's name for its root
+    namespace (C#'s ``global::``), is resolved from that root: no import binds
+    it, and a default does, so ``global::System.String`` is the default
+    ``System.String``; any other one is kept as written, the root included,
+    unless :attr:`root_optional` (Rust): then a rooted chain whose head the
+    file neither declares nor binds to another path is written without the
+    root (``::std::fmt::Display`` is ``std::fmt::Display``). A root right
+    after ``>``, ``)`` or ``]`` is a qualified path's ``::``, no root.
+    Without :attr:`labels` (Swift) a name before ``:`` is a type like any
+    other: Swift's ``[K: V]`` is a dictionary whose key is a type.
+    """
+
+    #: A name the file binds by an import -> the path it names.
+    bound: Dict[str, str]
+    #: A qualified spelling of a default-imported type -> its simple name.
+    defaults: Dict[str, str] = field(default_factory=dict)
+    #: The type names the file declares (they shadow imports and defaults).
+    declared: frozenset[str] = frozenset()
+    separator: str = "."  # axis: bounded-enum
+    quotes: str = SIGNATURE_QUOTES  # axis: bounded-enum
+    #: The prefix naming the root namespace (C# ``global::``), or none.
+    root: str = ""  # axis: bounded-enum
+    #: Whether a name right before ``:`` is a label (not a type name).
+    labels: bool = True
+    #: Whether the root may be left out where the file does not shadow the head.
+    root_optional: bool = False
+
+    def canonical(
+        self, text: str, *, skip: Container[str] = (), keep_head: bool = False,
+    ) -> str:
+        """``text`` with each name chain written through the imports.
+
+        ``skip``: names left alone (the declaration's type parameters).
+        ``keep_head``: the head type name (after any annotations) is left
+        alone: a normalizer that already cut the head's qualifier
+        (:func:`strip_fqn_prefix`) hashes the head by its simple name, which
+        this rule does not change. That strip cuts only a dotted qualifier, so
+        a ``::`` language's head (Rust) is written through the imports anyway.
+        """
+        if not (self.bound or self.defaults or self.root_optional) or not text:
+            return text
+        head = -1
+        if keep_head and self.separator == ".":
+            match = _TYPE_NAME_HEAD_RE.match(text)
+            if match is not None:
+                head = match.start("name")
+        pattern = _chain_pattern(self.separator, self.quotes, self.root, self.labels)
+
+        def rewrite(m: "_re.Match[str]") -> str:
+            chain = m.group("chain")
+            if chain is None or m.start() == head:
+                return m.group(0)
+            return self.resolve(chain, skip)
+
+        return pattern.sub(rewrite, text)
+
+    def resolve(self, chain: str, skip: Container[str] = ()) -> str:
+        """One name chain written through the imports (see the class)."""
+        sep = self.separator
+        if self.root and chain.startswith(self.root):
+            rest = chain[len(self.root):]
+            head = rest.split(sep)[0]
+            unshadowed = self.bound.get(head, head) == head and head not in self.declared
+            return self._default(rest) or (rest if self.root_optional and unshadowed else chain)
+        segments = chain.split(sep)
+        if segments[0] in skip or segments[0] in self.declared:
+            return chain
+        path = self.bound.get(segments[0])
+        full = chain if path is None else sep.join([path, *segments[1:]])
+        return self._default(full) or full
+
+    def _default(self, full: str) -> Optional[str]:
+        """``full`` with its longest prefix that spells a default written as
+        that default's simple name, or None when no prefix does."""
+        sep = self.separator
+        parts = full.split(sep)
+        for k in range(len(parts), 1, -1):
+            name = self.defaults.get(sep.join(parts[:k]))
+            if name is not None and name not in self.declared:
+                return sep.join([name, *parts[k:]])
+        return None
+
+
+@functools.lru_cache(maxsize=None)
+def _chain_pattern(
+    separator: str, quotes: str, root: str = "", labels: bool = True,
+) -> "_re.Pattern[str]":
+    """A string literal (group ``string``) or a name chain (group ``chain``),
+    which may open with ``root``, and is not a label (before ``:``) when
+    ``labels``.
+
+    Cached with ``lru_cache`` rather than a module dict: a handful of
+    separator/quote pairs exist, and the kept-work recorder accounts for
+    functools caches itself (``kept_work_guard``).
+    """
+    strings = "|".join(
+        rf"{_re.escape(q)}(?:\\.|[^{_re.escape(q)}\\])*{_re.escape(q)}" for q in quotes
+    )
+    sep = _re.escape(separator)
+    rooted = f"(?:(?<![>)\\]]){_re.escape(root)})?" if root else ""
+    chain = (
+        rf"(?<![\w$.#':])(?P<chain>{rooted}{_SIG_IDENT}(?:{sep}{_SIG_IDENT})*)"
+        rf"(?![\w$])" + (r"(?!\??:(?!:))" if labels else "")
+    )
+    return _re.compile(rf"(?P<string>{strings})|{chain}" if strings else chain)
+
+
+def file_type_names(
+    bindings: Iterable[tuple[str, str]],
+    *,
+    declared: Iterable[str] = (),
+    defaults: Optional[Dict[str, str]] = None,
+    separator: str = ".",
+    quotes: str = SIGNATURE_QUOTES,
+    root: str = "",
+    labels: bool = True,
+    root_optional: bool = False,
+) -> FileTypeNames:
+    """A file's :class:`FileTypeNames` from its import bindings.
+
+    ``bindings`` are ``(bound name, path)`` pairs in any order: what each
+    import binds (``import a.b.Foo`` -> ``("Foo", "a.b.Foo")``; an alias
+    ``import a.b.Foo as Bar`` -> ``("Bar", "a.b.Foo")``). A name bound to two
+    different paths in one file (two scopes' imports, a conditional import)
+    is bound to neither: which one a use means is not decided by the file's
+    text alone, and it stays as written. A name the file ``declared`` is
+    never bound. ``defaults`` maps a qualified spelling of a type the
+    language imports into every file to its simple name. ``root`` is the
+    language's root-namespace prefix (:attr:`FileTypeNames.root`);
+    ``labels``, whether its type texts have labels (:attr:`FileTypeNames.labels`);
+    ``root_optional``, :attr:`FileTypeNames.root_optional`.
+    """
+    declared_names = frozenset(declared)
+    bound: Dict[str, str] = {}
+    ambiguous: set[str] = set()
+    for name, path in bindings:
+        if name in declared_names or not name or not path:
+            continue
+        if bound.get(name, path) != path:
+            ambiguous.add(name)
+        bound[name] = path
+    for name in ambiguous:
+        del bound[name]
+    return FileTypeNames(
+        bound=bound, defaults=dict(defaults or {}), declared=declared_names,
+        separator=separator, quotes=quotes, root=root, labels=labels,
+        root_optional=root_optional,
+    )
+
+
+_FILE_TYPE_NAMES: "ContextVar[Optional[FileTypeNames]]" = ContextVar(
+    "hypergumbo_file_type_names", default=None)
+
+
+@contextmanager
+def resolving_type_names(names: Optional[FileTypeNames]) -> Iterator[None]:
+    """Hash the types of the file being read through ``names`` (WI-palus).
+
+    An analyzer wraps the code that mints one file's typed stable ids in this
+    block; every hashed type text written inside it by the shared normalizers
+    (:func:`canonical_type_names`) is then rewritten through the file's
+    imports. Outside any block (``None``) every text is hashed as written.
+    """
+    token = _FILE_TYPE_NAMES.set(names)
+    try:
+        yield
+    finally:
+        _FILE_TYPE_NAMES.reset(token)
+
+
+def current_type_names() -> Optional[FileTypeNames]:
+    """The names of the file being read (:func:`resolving_type_names`), or
+    None outside any block: for an analyzer whose rewrite is not a name chain
+    (Go's ``interface{}``) and must know what the file declares."""
+    return _FILE_TYPE_NAMES.get()
+
+
+def canonical_type_names(
+    text: str, *, skip: Container[str] = (), keep_head: bool = False,
+) -> str:
+    """``text`` written through the current file's imports
+    (:meth:`FileTypeNames.canonical`), or as it is outside
+    :func:`resolving_type_names`."""
+    names = _FILE_TYPE_NAMES.get()
+    if names is None:
+        return text
+    return names.canonical(text, skip=skip, keep_head=keep_head)
+
+
+def _strip_governs_head(text: str, *, keep_type_path: bool) -> bool:
+    """Whether :func:`strip_fqn_prefix` cuts the qualifier of ``text``'s head
+    type name, had it one: it does for ``List<x.Y>`` and ``Foo | null``, and
+    not for a receiver function type (``String.() -> Unit``), an annotated
+    type or a union whose last qualified name is not the head's. Probed by
+    qualifying the head with one segment and asking the strip."""
+    match = _TYPE_NAME_HEAD_RE.match(text)
+    if match is None:
+        return False
+    at = match.start("name")
+    probe = f"{text[:at]}q.{text[at:]}"
+    return strip_fqn_prefix(probe, keep_type_path=keep_type_path) != probe
+
+
+def normalize_type(
+    raw_type: str, type_params: list[str] | None = None, *, keep_type_path: bool = False,
+    keep_qualifier: bool = False,
+) -> str:
+    """Apply FQN stripping, import canonicalization and generic-param
+    normalization to a single type: the hashed text of one type.
+
+    ``keep_qualifier`` (C#): no FQN strip, the type is hashed as written, each
+    name through the file's imports (:func:`canonical_type_names`). Otherwise
+    the head's qualifier is cut (:func:`strip_fqn_prefix`), so the head is
+    hashed by its simple name (or its type path), and every other name is
+    written through the imports; a head the strip does not govern
+    (:func:`_strip_governs_head`) is written through them too.
+    """
+    if keep_qualifier:
+        t = canonical_type_names(raw_type.strip(), skip=type_params or ())
+    else:
+        t = strip_fqn_prefix(raw_type.strip(), keep_type_path=keep_type_path)
+        t = canonical_type_names(
+            t, skip=type_params or (),
+            keep_head=_strip_governs_head(t, keep_type_path=keep_type_path))
     if type_params:
         t = normalize_generic_params(t, type_params)
     return t
+
+
+_normalize_type = normalize_type
 
 
 def normalize_signature_types_first(
@@ -2787,6 +3954,9 @@ def normalize_signature_types_first(
     *,
     skip_void_return: bool = True,
     return_sep: str = "",
+    keep_type_path: bool = False,
+    keep_qualifier: bool = False,
+    quotes: str = SIGNATURE_QUOTES,
 ) -> str | None:
     """Normalize a signature where params are ``Type name`` (Java, C#, Dart, Groovy).
 
@@ -2796,12 +3966,18 @@ def normalize_signature_types_first(
 
     Strips parameter names, FQN prefixes, and normalizes generic type
     parameters by position.  Used by Java, C#, Dart, Groovy, Objective-C.
+    ``keep_type_path`` and ``quotes`` are passed to :func:`strip_fqn_prefix`
+    and to :func:`split_params_top_level` / :func:`find_matching_paren`.
+    ``keep_qualifier`` (C#) skips the FQN strip: each type is hashed as
+    written, its qualifier included (``A.B`` and ``C.B`` hash apart;
+    WI-ririg), then through the file's names (:func:`normalize_type`).
     """
     if not signature:
         return None
+    signature = without_comments(signature)  # a comment holds no , or : to split at
 
     # Split into params part and return type
-    paren_close = _find_matching_paren(signature, 0)
+    paren_close = find_matching_paren(signature, 0, quotes=quotes)
     if paren_close < 0:
         return None
 
@@ -2815,7 +3991,7 @@ def normalize_signature_types_first(
         return_str = rest
 
     # Parse params: "Type name" → extract Type
-    raw_params = split_params_top_level(params_str)
+    raw_params = split_params_top_level(params_str, quotes=quotes)
     types: list[str] = []
     for p in raw_params:
         p = p.strip()
@@ -2829,17 +4005,44 @@ def normalize_signature_types_first(
         # For most languages, split on last space
         parts = p.rsplit(None, 1)
         if len(parts) == 2:
-            types.append(_normalize_type(parts[0], type_params))
+            types.append(_normalize_type(parts[0], type_params, keep_type_path=keep_type_path,
+                                        keep_qualifier=keep_qualifier))
         else:
             # Single token — it's either just a type or just a name
-            types.append(_normalize_type(parts[0], type_params))
+            types.append(_normalize_type(parts[0], type_params, keep_type_path=keep_type_path,
+                                        keep_qualifier=keep_qualifier))
 
     norm_params = ",".join(types)
 
     if return_str and not (skip_void_return and return_str.lower() == "void"):
-        norm_return = _normalize_type(return_str, type_params)
+        norm_return = _normalize_type(return_str, type_params, keep_type_path=keep_type_path,
+                                        keep_qualifier=keep_qualifier)
         return f"({norm_params}){norm_return}"
     return f"({norm_params})"
+
+
+#: What stands between a caller-visible parameter name and the parameter's
+#: hashed type in a typed stable_id's signature slot.
+LABEL_SEPARATOR = ":"
+
+
+def labelled_parameter(label: Optional[str], hashed_type: str) -> str:
+    """One parameter's text in a hashed signature, with the name a CALLER
+    writes for it: ``label:Type``, or ``Type`` when callers write none.
+
+    A parameter name is left out of a typed stable_id (renaming it is not a
+    change of identity), except the name a call has to spell: a Swift
+    argument label (``f(from: 1)`` calls ``func f(from x: Int)``, which is not
+    ``func f(to x: Int)``) and a Dart named parameter (``f(a: 1)``). Two
+    declarations that differ only there are two callables, and without the
+    name they would share an id. ``label`` is that caller-side name as the
+    language spells it in a call (a Swift ``_``, a positional parameter:
+    ``None``), so a parameter with no label hashes exactly its type. The
+    separator cannot occur at the top level of
+    a hashed type text (a dictionary's ``[K: V]`` is bracketed), so
+    ``a:T`` is not some type's spelling.
+    """
+    return f"{label}{LABEL_SEPARATOR}{hashed_type}" if label else hashed_type
 
 
 def normalize_signature_names_first(
@@ -2848,6 +4051,8 @@ def normalize_signature_names_first(
     *,
     return_sep: str = ":",
     skip_self: bool = False,
+    keep_type_path: bool = False,
+    quotes: str = SIGNATURE_QUOTES,
 ) -> str | None:
     """Normalize a signature where params are ``name: Type`` (Kotlin, Scala, TS, Swift, Rust, Python).
 
@@ -2860,12 +4065,18 @@ def normalize_signature_names_first(
         type_params: Declared generic type parameter names.
         return_sep: Separator before return type (``":"`` or ``"->"``)
         skip_self: If True, skip ``self``/``cls`` parameters (Python/Rust).
+            Rust's receiver forms are told apart by ``normalize_rust_signature``
+            before this skip sees them.
+        keep_type_path: Passed to :func:`strip_fqn_prefix` (Kotlin, Scala).
+        quotes: The string-literal quotes of :func:`split_params_top_level`
+            and :func:`find_matching_paren` (Rust and Scala drop ``'``).
     """
     if not signature:
         return None
+    signature = without_comments(signature)  # a comment holds no , or : to split at
 
     # Split into params part and return type
-    paren_close = _find_matching_paren(signature, 0)
+    paren_close = find_matching_paren(signature, 0, quotes=quotes)
     if paren_close < 0:
         return None
 
@@ -2882,7 +4093,7 @@ def normalize_signature_names_first(
         return_str = rest.strip()
 
     # Parse params: "name: Type" → extract Type
-    raw_params = split_params_top_level(params_str)
+    raw_params = split_params_top_level(params_str, quotes=quotes)
     types: list[str] = []
     for p in raw_params:
         p = p.strip()
@@ -2895,7 +4106,7 @@ def normalize_signature_names_first(
         colon_idx = p.find(":")
         if colon_idx >= 0:
             type_part = p[colon_idx + 1:].strip()
-            types.append(_normalize_type(type_part, type_params))
+            types.append(_normalize_type(type_part, type_params, keep_type_path=keep_type_path))
         else:
             # No type annotation (e.g., bare name in Python)
             # Include as-is for untyped params
@@ -2904,7 +4115,7 @@ def normalize_signature_names_first(
     norm_params = ",".join(types)
 
     if return_str:
-        norm_return = _normalize_type(return_str, type_params)
+        norm_return = _normalize_type(return_str, type_params, keep_type_path=keep_type_path)
         return f"({norm_params}){norm_return}"
     return f"({norm_params})"
 
@@ -2919,8 +4130,9 @@ def normalize_signature_php(
     """
     if not signature:
         return None
+    signature = without_comments(signature)  # a comment holds no , or : to split at
 
-    paren_close = _find_matching_paren(signature, 0)
+    paren_close = find_matching_paren(signature, 0)
     if paren_close < 0:
         return None
 
@@ -2972,37 +4184,51 @@ def normalize_signature_go(
     and ``T`` hash alike), and every leading ``*`` from a tuple result
     element; a package qualifier at the head of a type is stripped
     (``*http.Request`` -> ``Request``, ``pkg.List[int]`` -> ``List[int]``)
-    by :func:`strip_fqn_prefix`, which leaves a qualifier inside a type
-    alone (``[]pkg.T``). Historical rewrites, kept because changing them
-    would move identities that lose nothing: in a grouped ``a, b int`` the
-    first name is hashed as written (``(a,int)``); a tuple result element
-    keeps its name (``(n int,err error)``) unless a qualifier was cut, when
-    the name goes with it (``r *http.Response`` -> ``Response``); a tuple
-    result is split by :func:`split_params_top_level`, which does not see
-    braces.
+    by :func:`strip_at_last_dot` (which the Go rules below are written
+    against), which leaves a qualifier inside a type
+    alone (``[]pkg.T``). No name is hashed: a grouped ``a, b int`` is
+    ``int,int`` and a named result list ``(n int, err error)`` is
+    ``(int,error)`` (:func:`_go_without_parameter_names`, the rule a function
+    type's lists take): Go has no overloading, so a parameter name never has
+    to tell two declarations apart, and hashing one would let a rename move
+    the id (history: WI-ruduh). A named result list is split by
+    :func:`_go_split_top_level`; an unnamed one by
+    :func:`_go_split_tuple_result`, because switching it would move ids that
+    lose nothing: it does not see braces or strings and reads ``<-`` as a
+    bracket, but the elements it makes are written whole, so it loses no
+    type.
 
-    What was lost by accident, and is now written: a parameter's type was
-    its LAST whitespace token, so ``chan int``, ``<-chan int``, ``chan<-
-    int`` and ``int`` hashed alike, ``func(int) error`` hashed as
-    ``error``, ``map[string] int`` as ``int``, ``pkg.List[int, string]`` as
-    ``string]``, and ``struct{ a int }`` / ``interface{ A() }`` as ``}``;
-    and ``strip_fqn_prefix`` cuts at the last dot of a type with no ``[``,
-    so ``chan pkg.T`` hashed as ``T`` and ``func(x pkg.A) error`` as ``A)
-    error``, in a result as well as a parameter. A variadic ``...T`` (which
-    the analyzer used to drop) is ``...`` followed by ``T`` normalized as a
-    parameter type. A type whose old text lost nothing hashes as before, so
-    only declarations that had a hole move: :func:`_go_param_type`,
-    :func:`_go_result_type` and :func:`_go_tuple_result_element` each
-    compute the old text and keep it when :func:`_go_fqn_cut_is_deliberate`
-    says the only cut was a qualifier.
+    Everything else in a type is written. Reducing a parameter's type to its
+    last whitespace token would make ``chan int``, ``<-chan int``, ``chan<-
+    int`` and ``int`` hash alike, ``func(int) error`` hash as ``error``,
+    ``map[string] int`` as ``int``, ``pkg.List[int, string]`` as
+    ``string]``, and ``struct{ a int }`` / ``interface{ A() }`` as ``}``; an
+    FQN cut at the last dot of a type with no ``[`` would hash ``chan
+    pkg.T`` as ``T`` and ``func(x pkg.A) error`` as ``A) error``, in a
+    result as well as a parameter. A variadic ``...T`` is ``...`` followed by
+    ``T`` normalized as a parameter type. :func:`_go_param_type`,
+    :func:`_go_result_type` and :func:`_go_tuple_result_element` each try the
+    bare cut first (the leading ``*`` stripped as above, then
+    :func:`strip_at_last_dot`; for a parameter, only on a one-token type) and
+    keep it when :func:`_go_fqn_cut_is_deliberate` says the only cut was a
+    qualifier; otherwise the type is written whole (a parameter or single
+    result through :func:`_go_type`). Writing every type whole instead would
+    move ids that lose nothing.
+
+    A function type's parameter and result names are left out first, at any
+    depth (:func:`drop_go_function_type_parameter_names`):
+    ``(cb func(x int) error)`` hashes ``(func(int) error)``.
     """
     if not signature:
         return None
+    signature = without_comments(signature)  # a comment holds no , or : to split at
 
-    paren_close = _find_matching_paren(signature, 0)
+    paren_close = find_matching_paren(signature, 0)
     if paren_close < 0:
         return None
 
+    signature = drop_go_function_type_parameter_names(signature)
+    paren_close = find_matching_paren(signature, 0)
     params_str = signature[1:paren_close]
     rest = signature[paren_close + 1:].strip()
 
@@ -3011,8 +4237,8 @@ def normalize_signature_go(
 
     types = [
         _go_param_type(p, type_params)
-        for p in _go_split_top_level(params_str)
-        if p.strip()
+        for p in _go_without_parameter_names(
+            [p.strip() for p in _go_split_top_level(params_str) if p.strip()])
     ]
     norm_params = ",".join(types)
 
@@ -3022,7 +4248,7 @@ def normalize_signature_go(
             # Tuple return: "(int, error)" → normalize each
             norm_ret = "(" + ",".join(
                 _go_tuple_result_element(r, type_params)
-                for r in split_params_top_level(ret[1:-1])
+                for r in _go_result_elements(ret[1:-1])
             ) + ")"
             return f"({norm_params}){norm_ret}"
         return f"({norm_params}){_go_result_type(ret, type_params)}"
@@ -3046,15 +4272,87 @@ _GO_ELEMENT_CUT_RE = _re.compile(
 _GO_CUT_REST_RE = _re.compile(rf"{_GO_IDENT}(?:\[.*\])?", _re.DOTALL)
 
 
+#: A ``func`` keyword right before a group: the group is a function type's
+#: parameter list (``func(x int) error``), not a declaration's.
+_GO_FUNC_KEYWORD_BEFORE_RE = _re.compile(r"\bfunc\s*$")
+#: A Go parameter that names itself: a name, then its type (``x int``,
+#: ``xs ...int``, ``cb func(int)``).
+_GO_NAMED_PARAMETER_RE = _re.compile(rf"(?P<name>{_GO_IDENT})\s+(?=\S)")
+
+
+def _go_without_parameter_names(parts: list[str]) -> list[str]:
+    """A Go parameter or result list's parts with their names left out.
+
+    Go names all of a list's parameters or none: when one part is ``name
+    Type``, a part that is a lone identifier is a name that shares the type
+    of the next named part (``a, b int`` -> ``int, int``); when none is, a
+    lone identifier is a type (``func(int, error)``) and nothing changes."""
+    def name_end(part: str) -> int:
+        match = _GO_NAMED_PARAMETER_RE.match(part)
+        if match is None or _GO_TYPE_KEYWORD_RE.fullmatch(match.group("name")):
+            return -1
+        return match.end()
+
+    ends = [name_end(p) for p in parts]
+    if all(end < 0 for end in ends):
+        return parts
+    out: list[str] = []
+    for index, part in enumerate(parts):
+        if ends[index] >= 0:
+            out.append(part[ends[index]:])
+            continue
+        shared = next((j for j in range(index + 1, len(parts)) if ends[j] >= 0), None)
+        lone = _re.fullmatch(_GO_IDENT, part) is not None
+        out.append(parts[shared][ends[shared]:] if lone and shared is not None else part)
+    return out
+
+
+#: The ``interface`` keyword right before a brace: an interface literal.
+_GO_INTERFACE_KEYWORD_BEFORE_RE = _re.compile(r"\binterface\s*$")
+
+
+def _go_is_function_type_list(text: str, open_at: int, _close: int) -> bool:
+    """Whether the group opening at ``text[open_at]`` is a function type's
+    parameter list: the ``func`` keyword stands before it, or it stands
+    directly inside an interface literal's braces (``interface{ M(x int) }``,
+    a method spec; the only other group there is a method's result list,
+    which is rewritten alike)."""
+    if _GO_FUNC_KEYWORD_BEFORE_RE.search(text, 0, open_at) is not None:
+        return True
+    brace = innermost_open_bracket(text, open_at)
+    return (brace >= 0 and text[brace] == "{"
+            and _GO_INTERFACE_KEYWORD_BEFORE_RE.search(text, 0, brace) is not None)
+
+
+def drop_go_function_type_parameter_names(text: str) -> str:
+    """``text`` (a Go type or signature) with the parameter and result names
+    of each function type in it left out: ``func(x int) error`` reads
+    ``func(int) error``, ``func(a, b int) (n int, err error)`` reads
+    ``func(int, int) (int, error)``, at any depth
+    (:func:`drop_function_type_parameter_names`). A function type's list is
+    a group the ``func`` keyword stands before, or an interface literal's
+    method spec (``interface{ M(x int) (n int) }`` reads ``interface{
+    M(int) (int) }``), and its result list the group right after
+    it; a declaration's own lists are not (its result names stay as
+    :func:`normalize_signature_go` writes them)."""
+    return drop_function_type_parameter_names(
+        text,
+        _go_is_function_type_list,
+        _go_without_parameter_names,
+        results_follow=True,
+        split=_go_split_top_level,
+    )
+
+
 def _go_fqn_cut_is_deliberate(text: str, *, element: bool = False) -> bool:
-    """Whether ``strip_fqn_prefix(text)`` loses only what Go means to lose.
+    """Whether :func:`strip_at_last_dot` on ``text`` loses only what Go means to lose.
 
     True when it changes nothing, or when it removes a package qualifier
     (for a tuple result ``element``, also a name and pointer stars) and
     leaves a bare type name. False when the cut is through a type:
     ``chan pkg.T`` -> ``T``, ``func(pkg.T)`` -> ``T)``.
     """
-    out = strip_fqn_prefix(text)
+    out = strip_at_last_dot(text)
     if out == text:
         return True
     cut = text[: len(text) - len(out)]
@@ -3063,6 +4361,12 @@ def _go_fqn_cut_is_deliberate(text: str, *, element: bool = False) -> bool:
     if match is None or not _GO_CUT_REST_RE.fullmatch(out):
         return False
     return _GO_TYPE_KEYWORD_RE.fullmatch(match.groupdict().get("name") or "") is None
+
+
+def _go_cut_type(text: str, type_params: list[str] | None) -> str:
+    """A type whose cut :func:`_go_fqn_cut_is_deliberate` accepted, cut so."""
+    t = strip_at_last_dot(text.strip())
+    return normalize_generic_params(t, type_params) if type_params else t
 
 
 def _go_strip_one_star(text: str) -> str:
@@ -3081,22 +4385,18 @@ def _go_type(text: str, type_params: list[str] | None) -> str:
         return "..." + _go_type(t[3:], type_params)
     t = _go_strip_one_star(t)
     if _GO_QUALIFIED_HEAD_RE.fullmatch(t):
-        t = strip_fqn_prefix(t)
+        t = strip_at_last_dot(t)
     return normalize_generic_params(t, type_params) if type_params else t
 
 
 def _go_param_type(part: str, type_params: list[str] | None) -> str:
-    """The hashed type of one parameter part (``name Type`` or ``Type``)."""
-    part = part.strip()
-    head = part.split(None, 1)
-    if len(head) == 2 and head[0].isidentifier() and _GO_TYPE_KEYWORD_RE.fullmatch(head[0]) is None:
-        typ = head[1]
-    else:
-        typ = part
-    # The old text: the last whitespace token, one "*" off, qualifier cut.
-    old = _go_strip_one_star(part.split()[-1])
+    """The hashed type of one parameter part, its name already left out
+    (:func:`_go_without_parameter_names`)."""
+    typ = part.strip()
+    # The bare cut, tried on a one-token type: one "*" off, qualifier cut.
+    old = _go_strip_one_star(typ.split()[-1])
     if len(typ.split()) == 1 and _go_fqn_cut_is_deliberate(old):
-        return _normalize_type(old, type_params)
+        return _go_cut_type(old, type_params)
     return _go_type(typ, type_params)
 
 
@@ -3104,7 +4404,7 @@ def _go_result_type(ret: str, type_params: list[str] | None) -> str:
     """The hashed text of a single (unparenthesized) result type."""
     old = _go_strip_one_star(ret)
     if _go_fqn_cut_is_deliberate(old):
-        return _normalize_type(old, type_params)
+        return _go_cut_type(old, type_params)
     return _go_type(ret, type_params)
 
 
@@ -3112,9 +4412,51 @@ def _go_tuple_result_element(element: str, type_params: list[str] | None) -> str
     """The hashed text of one element of a parenthesized result list."""
     old = element.strip().lstrip("*")
     if _go_fqn_cut_is_deliberate(old, element=True):
-        return _normalize_type(old, type_params)
+        return _go_cut_type(old, type_params)
     t = " ".join(old.split())
     return normalize_generic_params(t, type_params) if type_params else t
+
+
+def _go_result_elements(results: str) -> list[str]:
+    """The elements of a parenthesized Go result list, as hashed: a named
+    list (``n int, err error``) split by :func:`_go_split_top_level` with its
+    names left out (``int``, ``error``; :func:`_go_without_parameter_names`),
+    an unnamed one split by :func:`_go_split_tuple_result`
+    (:func:`normalize_signature_go` says why)."""
+    parts = [p.strip() for p in _go_split_top_level(results) if p.strip()]
+    unnamed = _go_without_parameter_names(parts)
+    if unnamed == parts:
+        return _go_split_tuple_result(results)
+    return unnamed
+
+
+def _go_split_tuple_result(params_str: str) -> list[str]:
+    """Split a Go tuple result ``(a, b)`` at its commas, the naive way:
+    each of ``<``, ``[`` and ``(`` opens a level and each of ``>``, ``]`` and
+    ``)`` closes one, braces and strings are text. Go keeps it for its tuple
+    results only: each element it makes is written whole, so it loses no
+    type, and splitting there with :func:`split_params_top_level` would move
+    ids that lose nothing (``(<-chan int, error)`` would lose a space).
+    """
+    parts: list[str] = []
+    depth = 0
+    current: list[str] = []
+    for ch in params_str:
+        if ch in ("<", "[", "("):
+            depth += 1
+            current.append(ch)
+        elif ch in (">", "]", ")"):
+            depth = max(0, depth - 1)
+            current.append(ch)
+        elif ch == "," and depth == 0:
+            parts.append("".join(current).strip())
+            current = []
+        else:
+            current.append(ch)
+    tail = "".join(current).strip()
+    if tail:
+        parts.append(tail)
+    return parts
 
 
 def _go_split_top_level(params: str) -> list[str]:
@@ -3124,7 +4466,7 @@ def _go_split_top_level(params: str) -> list[str]:
     ``struct{ a, b int }`` parameter type) or a string literal (a struct
     tag); ``<`` is not a bracket (in Go it is only the channel arrow, which
     ``split_params_top_level`` takes for one, so ``(c <-chan int, d int)``
-    was one part). Parts are not stripped and empty parts are kept.
+    would be one part). Parts are not stripped and empty parts are kept.
     """
     parts: list[str] = []
     depth = 0
@@ -3147,22 +4489,175 @@ def _go_split_top_level(params: str) -> list[str]:
     return parts
 
 
-def _find_matching_paren(s: str, start: int) -> int:
-    """Find the index of the closing paren matching the opening paren at *start*.
+def find_matching_paren(s: str, start: int, *, quotes: str = SIGNATURE_QUOTES) -> int:
+    """Index of the ``)`` closing the ``(`` at ``start``, or -1 when there is
+    none or ``s[start]`` is not ``(``.
 
-    Returns -1 if not found or *s[start]* is not ``(``.
+    A parenthesis inside a string literal (opened by a character of ``quotes``,
+    as in :func:`split_params_top_level`) is text: ``(@A(")") String x)``
+    closes at its last ``)``; a scan blind to strings would close it inside
+    the string and read the rest as the return type.
     """
     if start >= len(s) or s[start] != "(":
         return -1
     depth = 0
-    for i in range(start, len(s)):
-        if s[i] == "(":
+    i = start
+    while i < len(s):
+        ch = s[i]
+        if ch in quotes:
+            i = _string_end(s, i, quotes)
+        elif ch == "(":
             depth += 1
-        elif s[i] == ")":
+        elif ch == ")":
             depth -= 1
             if depth == 0:
                 return i
+        i += 1
     return -1
+
+
+def innermost_open_bracket(text: str, at: int, *, quotes: str = SIGNATURE_QUOTES) -> int:
+    """The index of the innermost ``(``, ``[`` or ``{`` of ``text`` still open
+    at index ``at``, or -1 when none is. A string literal (opened by a
+    character of ``quotes``) is text; ``<`` is no bracket here (a comparison
+    or Go's channel arrow would read as one). The function-type rules ask it
+    whether a group stands directly in an object type's or an interface
+    literal's braces."""
+    stack: list[int] = []
+    i = 0
+    while i < at:
+        ch = text[i]
+        if ch in quotes:
+            i = _string_end(text, i, quotes) + 1
+            continue
+        if ch in "([{":
+            stack.append(i)
+        elif ch in ")]}" and stack:
+            stack.pop()
+        i += 1
+    return stack[-1] if stack else -1
+
+
+def drop_function_type_parameter_names(
+    text: str,
+    is_parameter_list: Callable[[str, int, int], bool],
+    drop_names: Callable[[list[str]], list[str]],
+    *,
+    declaration: bool = False,
+    results_follow: bool = False,
+    split: Callable[[str], list[str]] = split_params_top_level,
+    quotes: str = SIGNATURE_QUOTES,
+) -> str:
+    """``text`` with the parameter names of every function type in it left
+    out, at any depth; every other character as written.
+
+    A function type's parameter names are for the reader: a value of the type
+    is called positionally, so Kotlin ``(x: Int) -> Unit`` and ``(y: Int) ->
+    Unit`` are one type, as are Swift ``(_ x: Int) -> Void``, Go ``func(x
+    int)`` and TypeScript ``(x: number) => void`` with another name. A typed
+    stable_id hashes types, so it hashes none of them: hashed as written,
+    renaming a callback's inner parameter would move every id that mentions
+    it.
+
+    Each ``(...)`` group of ``text`` (strings skipped) for which
+    ``is_parameter_list(text, open, close)`` holds is a function type's
+    parameter list: it is split into parameters (``split``), ``drop_names``
+    takes the list and gives each parameter back without its name (the
+    language's rule: its spelling of a name, Go's ``a, b int`` sharing one
+    type), and each is rewritten again, for the function types inside it.
+    Any other group is rewritten inside. A parameter ``drop_names`` gives
+    back unchanged is written as it was, with the separators between
+    parameters, so a text with no named function-type parameter comes back
+    byte for byte and its id does not move.
+
+    ``declaration``: ``text`` is a declaration's signature, whose first
+    group is its own parameter list (Swift writes it ``(...) -> R``, which
+    reads as a function type), so that group is never a function type's.
+    ``results_follow`` (Go): a group right after a function type's parameter
+    list is its result list (``func() (n int, err error)``), rewritten the
+    same way.
+    """
+    def rewrite(t: str, first_is_declaration: bool) -> str:
+        if "(" not in t:
+            return t
+        out: list[str] = []
+        i = 0
+        result_list_at = -1
+        while i < len(t):
+            ch = t[i]
+            if ch in quotes:
+                end = _string_end(t, i, quotes)
+                out.append(t[i:end + 1])
+                i = end + 1
+                continue
+            if ch != "(":
+                out.append(ch)
+                i += 1
+                continue
+            close = find_matching_paren(t, i, quotes=quotes)
+            if close < 0:
+                out.append(t[i:])  # an unclosed group: the rest as written
+                break
+            inner = t[i + 1:close]
+            own = first_is_declaration and i == 0
+            if not own and (i == result_list_at or is_parameter_list(t, i, close)):
+                inner = _rewrite_parameters(inner)
+                after = close + 1
+                while after < len(t) and t[after].isspace():
+                    after += 1
+                result_list_at = after if results_follow and i != result_list_at else -1
+            else:
+                inner = rewrite(inner, False)
+            out.append(f"({inner})")
+            i = close + 1
+        return "".join(out)
+
+    def _rewrite_parameters(inner: str) -> str:
+        parts = split(inner)
+        stripped = [p.strip() for p in parts]
+        dropped = drop_names(stripped)
+        out: list[str] = []
+        pos = 0
+        for part, new in zip(stripped, dropped, strict=True):
+            start = inner.find(part, pos)
+            out += [inner[pos:start], rewrite(new, False)]
+            pos = start + len(part)
+        out.append(inner[pos:])
+        return "".join(out)
+
+    return rewrite(text, declaration and text.startswith("("))
+
+
+def drop_arrow_function_type_parameter_names(
+    text: str,
+    arrow: "_re.Pattern[str]",
+    without_name: "Callable[[str], str] | _re.Pattern[str]",
+    *,
+    declaration: bool = False,
+    split: Callable[[str], list[str]] = split_params_top_level,
+    also: Optional[Callable[[str, int, int], bool]] = None,
+) -> str:
+    """:func:`drop_function_type_parameter_names` for a language whose
+    function type is a parameter list its ``arrow`` follows (Kotlin and Swift
+    ``->``, TypeScript ``=>``), each parameter's name dropped on its own:
+    ``without_name`` gives a parameter back without it, or is the pattern of
+    the name prefix to cut from the parameter's start (``x: ``). ``also``
+    names more groups that are such a list (TypeScript: an object type's
+    method, call and construct signatures, written without the arrow)."""
+    def cut_prefix(part: str) -> str:
+        match = prefix.match(part) if prefix is not None else None
+        return part[match.end():] if match else part
+
+    prefix = without_name if isinstance(without_name, _re.Pattern) else None
+    rule = cut_prefix if isinstance(without_name, _re.Pattern) else without_name
+    return drop_function_type_parameter_names(
+        text,
+        lambda t, open_at, close: arrow.match(t, close + 1) is not None or (
+            also is not None and also(t, open_at, close)),
+        lambda parts: [rule(p) for p in parts],
+        declaration=declaration,
+        split=split,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -3732,9 +5227,20 @@ def emit_module_attribute_refs(
             carrier_receiver_fields, carrier_arguments_field,
             carrier_argument_wrapper_kinds,
         )
+        # Through the factory (ADR-0036 Ruling 1). A scoped path names its
+        # last component alone: ``std::env::consts::OS`` in the name slot
+        # would hold ``::`` and not parse, while the path slot already carries
+        # ``std::env::consts`` -- and the last component is exactly the name
+        # finalize gives the boundary node when it parses the qualified
+        # spelling from the right (``std::numbers::pi`` under module ``std``
+        # -> ``pi``), so the boundary node's name is the same either way
+        # (history: WI-tatop R1; rust and cpp are the scoped_path languages).
         edges_out.append(Edge.create(
             src=(owner.id if owner is not None else caller_symbol.id),
-            dst=f"{lang}:{real_module}:0-0:{qname}:attribute",
+            dst=make_symbol_id(
+                lang, real_module, 0, 0,
+                qname.rsplit(sep, 1)[-1] if scoped_path else qname, "attribute",
+            ),
             edge_type="module_attr_ref",
             line=line_no,
             origin=pass_id,
@@ -4150,9 +5656,12 @@ class TreeSitterAnalyzer:
         1. **The rewrite must preserve byte length**, so every span the analyzer
            reports still points at the real file. Substituting one character for
            another is fine; deleting or inserting is not.
-        2. **The returned tree must be the tree of the returned bytes.** Pass 1
-           stores the source it was given and Pass 2 re-parses THAT, so returning
-           rewritten bytes with the original tree would desynchronise the passes.
+        2. **The hook must be idempotent on its own output.** Pass 1 stores the
+           returned bytes and Pass 2 re-parses THEM through this hook, so
+           ``parse_source(parser, returned_bytes)`` must give the returned tree
+           again. The tree may be the parse of a respelling of the returned
+           bytes that the analyzer never reads text from (Swift parses ``_$foo``
+           spelled ``__foo`` and reads the name from the real bytes; WI-jujog).
 
         Returns:
             The bytes to record for this file, and their parse tree.
@@ -4445,6 +5954,13 @@ class TreeSitterAnalyzer:
         ``"Diff::compute"``) so individual analyzers should NOT register
         short names — doing so causes false exact matches when multiple
         types share a method name.
+
+        The registry ``analyze()`` passes is a ``HolderRegistry``: a second
+        symbol written under a name replaces the dict's value but is kept
+        beside the first in ``holders``, and the shared lookup reads every
+        holder, so two declarations of one name are a tie rather than the one
+        registered last (WI-gizon). An override that writes into the dict
+        under any key gets the same.
 
         Override for language-specific indexing (e.g., Go stores lists).
 
@@ -4776,6 +6292,7 @@ class TreeSitterAnalyzer:
             qualified_name,
             occurrence_index,
             is_async=declares_async(node),
+            names_are_content=self.lang in CONTENT_NAME_LANGUAGES,
         )
 
     def _find_params_node(
@@ -5001,7 +6518,7 @@ class TreeSitterAnalyzer:
 
             # Auto-compute shape_id and docstring for symbols with nodes (spec §6 shape_id)
             if analysis.node_for_symbol:
-                sym_by_id = {s.id: s for s in analysis.symbols}
+                sym_by_id: dict[str, Symbol] = {s.id: s for s in analysis.symbols}
                 for sym_id, ts_node in analysis.node_for_symbol.items():
                     sym = sym_by_id.get(sym_id)
                     if sym is not None:
@@ -5021,8 +6538,11 @@ class TreeSitterAnalyzer:
             file_analyses[source_file] = (analysis, import_aliases, source)
             files_analyzed += 1
 
-        # 4. Build global symbol registry
-        global_symbols: dict[str, Symbol] = {}
+        # 4. Build global symbol registry. A HolderRegistry answers as a plain
+        # dict (the last symbol written under a name) and also keeps every
+        # holder, so the shared lookup sees a name two declarations hold as a
+        # tie rather than the survivor of an overwrite (WI-gizon).
+        global_symbols: dict[str, Symbol] = HolderRegistry()
         for analysis, _, _source in file_analyses.values():
             for symbol in analysis.symbols:
                 self.register_symbol(symbol, global_symbols)
@@ -5071,10 +6591,14 @@ class TreeSitterAnalyzer:
             _check_memory_pressure()  # Between-file memory safety check
             all_symbols.extend(analysis.symbols)
 
-            tree = parser.parse(source)
+            _, tree = self.parse_source(parser, source)
             rel_path = str(source_file.relative_to(repo_root))
 
             self._current_file_symbols = analysis.symbols
+            if isinstance(resolver, NameResolver):
+                # The own-file step of the shared lookup (WI-gizon): every
+                # form a symbol's path takes while analyzers run.
+                resolver.current_file = (str(source_file), rel_path)
             edges = self.extract_edges_from_file(
                 tree, source, source_file, rel_path,
                 analysis.symbol_by_name, global_symbols, run,

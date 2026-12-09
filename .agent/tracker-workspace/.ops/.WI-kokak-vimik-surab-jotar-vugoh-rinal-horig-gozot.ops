@@ -1,0 +1,28 @@
+- op: create  # b88e
+  at: '2026-11-28T15:51:53Z'  # b88e
+  by: agent  # b88e
+  actor: jgstern_agent  # b88e
+  clock: 1  # b88e
+  nonce: b88e  # b88e
+  data:  # b88e
+    kind: work_item  # b88e
+    title: "clojure: calls inside defmethod / defmacro / deftest bodies make nothing, re-exports written with a macro are not read, and there is no clojure.core screen"  # b88e
+    status: todo_hard  # b88e
+    priority: 3  # b88e
+    parent:  # b88e
+    tags:  # b88e
+    - shared_call_resolution  # b88e
+    - analysis_quality  # b88e
+    isbefore: []  # b88e
+    duplicate_of: []  # b88e
+    not_duplicate_of: []  # b88e
+    pr_ref:  # b88e
+    description: "What the Clojure adapter of ADR-0064 batch 5e (PR #2438) leaves, on metabase's query processor (88 files) and lib + util + legacy_mbql (215 files); counts are the adapter's author's unless said.\n\n1. NO EDGE AND NO STUB for calls inside `defmethod`, `defmacro`, `defrecord`, `deftype`, `extend-*`, `reify`, `proxy`, `deftest` and `comment` bodies (707 + 3,119 forms), for a head that is not a symbol (`#(f %)`, `(:k m)`, `((f) x)`), and for a function passed as a value.\n2. RE-EXPORTS WRITTEN WITH A MACRO: metabase's `shared.ns/import-fns` and potemkin's `import-vars` (242 lost edges; 2 of the 3 right losses a blind judge found). The table has `add_reexport`; the analyzer does not read the forms.\n3. A macro that the ClojureScript side takes through `:require-macros` of a `.clj` file (1 right loss judged: `log/debug`).\n4. NO SCREEN of clojure.core: 1,142 calls of a core name are now open stubs (right: they had been bound to a repository namesake; `fn` alone 360 times to a library's macro). With a screen they would carry stdlib_member_name and the name step could be measured.\n5. `->Rec` / `map->Rec` constructors are bare stubs, not bound to the record; `qualified_name` is not set for a defmethod; `in-ns`, `load`, `alias`, `refer`, `:refer-clojure :rename`, `:use :exclude` are not read; match-DSL patterns become stubs that are not calls.\n6. NOT CHECKED: a binding that exists in one reader-conditional branch only; a `.bb`-only or `.cljs`-only tree; route detection on a tree that has routes.\n\nRELATED: the .cljc platform question and the variable-as-callee gap are items of their own."  # b88e
+    fields: {}  # b88e
+- op: discuss  # e236
+  at: '2026-11-29T15:09:38Z'  # e236
+  by: agent  # e236
+  actor: jgstern_agent  # e236
+  clock: 2  # e236
+  nonce: e236  # e236
+  message: "2026-11-29, documentation check (clojure.org, clojurescript.org; report ~/hypergumbo_lab_notebook/rulings_11292026/dolut/clj_ex_tcl_pas_nasm.md section 1):\n- _SPECIAL_FORMS (clojure.py:617): 8 names are on no page read (let* fn* loop* letfn* case* deftype* reify* import*: compiler primitives, harmless as not-calls); letfn is MISSING, so (letfn ...) makes a stub.\n- in-ns is not tracked.\n- ClojureScript takes macros from Clojure files: a .cljs file's :require-macros is looked up in ClojureScript's load order (.cljs, .cljc), so a macro namespace that is foo/core.clj is not found and the call stays a stub (run: _namespace_file returns None). The per-build tables of 2026-11-29 (WI-pazil) do not change this: a .cljs file has one build.\n- A var defined later in the file is bound: (defn f [] (str 1)) (defn str ...) binds the file's own str; the documentation does not say.\nMATCHES: special form, then local, then the namespace's var; ns/f; .clj before .cljc on the JVM (clojure.org/reference/libs); the reader-conditional rule (branches in order, :default always matches). NOT STATED on the pages read: that ClojureScript loads x.cljs before x.cljc."  # e236

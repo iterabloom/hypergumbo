@@ -1,0 +1,37 @@
+- op: create  # 143e
+  at: '2026-12-06T20:43:17Z'  # 143e
+  by: agent  # 143e
+  actor: jgstern_agent  # 143e
+  clock: 1  # 143e
+  nonce: 143e  # 143e
+  data:  # 143e
+    kind: work_item  # 143e
+    title: "merge-pr does not pin the commit it polled: a head pushed during the poll can be read stale, or merged unchecked"  # 143e
+    status: todo_hard  # 143e
+    priority: 1  # 143e
+    parent:  # 143e
+    tags:  # 143e
+    - ci_infrastructure  # 143e
+    - process_guards_12062026  # 143e
+    isbefore: []  # 143e
+    duplicate_of: []  # 143e
+    not_duplicate_of: []  # 143e
+    pr_ref:  # 143e
+    description: "REPRO (2026-12-06, PR #2582): a fix commit was pushed to an open pull request and `merge-pr 2582 --wait-for-ci` started 19 seconds later. It read the pull request's head from the API once (scripts/merge-pr line 267), got the OLD head (the forge had not registered the push), and returned that commit's failed status at once.\nMECHANISM: merge-pr polls the head the API reported at one instant, and the merge request names no commit (scripts/lib/github-api.sh, _github_do_merge: the payload is the merge method alone). So the commit whose CI was read and the commit that is merged need not be the same: had the stale head been GREEN, merge-pr would have merged the newly pushed head, which no CI run had checked.\nEXTENT: merge-pr with and without --wait-for-ci, and every caller of _github_do_merge (auto-pr's merge: not read for this item). The dormant Forgejo backend not checked.\nCLOSE WHEN: the merge request carries the commit that was polled (the forge refuses a moved head), merge-pr --wait-for-ci waits a bounded time until the API's head equals the branch's head on the remote and says which commit it polls, and a test with a moved head shows no merge."  # 143e
+    fields: {}  # 143e
+- op: update  # c1f0
+  at: '2026-12-06T22:52:20Z'  # c1f0
+  by: agent  # c1f0
+  actor: jgstern_agent  # c1f0
+  clock: 2  # c1f0
+  nonce: c1f0  # c1f0
+  set:  # c1f0
+    priority: 3  # c1f0
+    title: "merge-pr reads the pull request's head once: started seconds after a push it polls the previous head and returns its stale status"  # c1f0
+- op: discuss  # e90b
+  at: '2026-12-06T22:52:20Z'  # e90b
+  by: agent  # e90b
+  actor: jgstern_agent  # e90b
+  clock: 3  # e90b
+  nonce: e90b  # e90b
+  message: "RE-SCOPED 2026-12-06 after PR #2588 (dev 9bcd8fef4). Title was: \"merge-pr does not pin the commit it polled: a head pushed during the poll can be read stale, or merged unchecked\".\nFIXED, the unsafe half: a merge is pinned to the commit its CI poll passed on. poll_ci records that commit (CI_PASSED_SHA; emptied when the lib is sourced and by a poll that does not pass), the GitHub merge request carries it as `sha`, and the forge answers 409 for a pull request whose head is another commit: nothing is merged and the run says the head is not the commit CI passed on. merge-pr without --wait-for-ci records it for a status it read green, and now REFUSES when it cannot read the status or does not know its state (it used to \"proceed with caution\": a merge with no verdict). Its gate-job reader takes GitHub's `state` key as well as Forgejo's `status`.\nEVIDENCE: tests/test_merge_pr_github_pin.py drives the real scripts/merge-pr and the real lib against the harness's fake curl: a green status and a passed --wait-for-ci poll each send {\"merge_method\": \"rebase\", \"sha\": <the polled commit>}; a 409 ends exit 1 with the message; an unreadable status and an unknown state send no merge request; 11 mutations each turn a test red. An independent review traced every auto-pr merge site on the GitHub backend (first poll, exit-2 retry, flush, the rebase path with the push succeeded and failed) and found the pinned commit to be the pull request's head at each. PR #2588 itself was merged by auto-pr through this code (\"Merged via rebase\"); the request it sent is not in the log, so that run shows the pinned path merges, not what the payload held.\nNOT ASSERTED: GitHub's behaviour in the seconds before it registers a push on the pull request (not tested against the live forge); that a 409 with a pin is always a moved head (a conflict and a disallowed method are 405 by the reviewer's reading, from memory, not checked); the dormant Forgejo merge path, which is not pinned.\nWHAT IS LEFT, and is this item now: merge-pr reads the pull request's head once. Started within seconds of a push made by hand, it can read the previous head and return that commit's failed status at once (seen on PR #2582: 19 seconds after the push). It no longer merges anything wrong in that case; it wastes a round. The CI protocol routes a fix through re-running auto-pr, which polls the commit it pushed. CLOSE WHEN: merge-pr --wait-for-ci given the commit the caller pushed (or reading the branch's head from the remote) waits a bounded time until the API reports that head, says which commit it polls, and a test with a stale first answer shows it polls the new one.\nRESIDUAL filed apart: the tracker's auto-sync merges with code of its own, unpinned."  # e90b

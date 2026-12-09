@@ -70,6 +70,7 @@ iterate over the returned list instead.
 
 from __future__ import annotations
 
+import os
 import shlex
 import sys
 from dataclasses import dataclass
@@ -83,6 +84,7 @@ if TYPE_CHECKING:
     from .linkers.registry import LinkerContext
 from .profile import RepoProfile
 from .rust_analyzer_install import is_rust_analyzer_available
+from .tool_path import found_only_inside
 
 # =============================================================================
 # Language -> Package Mapping (ADR-0010)
@@ -330,8 +332,17 @@ def check_rust_analyzer_disclosure(
     available: bool,
     enabled: bool = False,
     repo_root: "Path | None" = None,
+    refused: "str | None" = None,
 ) -> list[PartialInstallWarning]:
     """Tell the user the Rust backend exists — and what enabling it costs.
+
+    ``refused`` is :func:`hypergumbo_core.tool_path.found_only_inside`'s
+    sentence when the only ``rust-analyzer`` found is the analysed
+    repository's. The message then says that, not "not installed" with
+    install steps. And "ACTIVE" is said only when the backend's gate runs it:
+    the opt-in resolved on AND the binary is available. An opt-in without a
+    usable binary says the backend did not run, and why. (The map's
+    skipped pass for it still reads "backend not enabled".)
 
     WHY THIS IS A DISCLOSURE AND NOT AN ADVERT. ``rust-analyzer scip
     <workspace>`` **executes that workspace's ``build.rs`` and expands its
@@ -395,7 +406,14 @@ def check_rust_analyzer_disclosure(
         f"  Not wanted here: hypergumbo trust-backend rust_analyzer{target} "
         "--revoke  (records the answer; this notice stops)"
     )
-    if enabled:
+    if enabled and not available:
+        message = (
+            "rust-analyzer backend requested for this run but NOT running: "
+            f"{refused or 'rust-analyzer is not installed, or does not answer --version'}. "
+            "Rust is analysed by the built-in tree-sitter analyzer, and no "
+            "build script runs."
+        )
+    elif enabled:
         # WI-dojud: the backend is already running for THIS invocation, so the
         # "here is how to turn it on" arm would be false. The trust caveat is
         # still owed — it describes what is happening right now, not what would
@@ -414,6 +432,13 @@ def check_rust_analyzer_disclosure(
             "tree-sitter analyzer.\n"
             "  Enable per run:  --backend rust-analyzer\n"
             "  Or by env:       HYPERGUMBO_RUST_ANALYZER=1\n"
+            f"{caveat}\n{decline}"
+        )
+    elif refused:
+        message = (
+            f"rust-analyzer is not used: {refused}. Installed outside it, "
+            "rust-analyzer gives hypergumbo far more precise Rust type and "
+            "call-target resolution (--backend rust-analyzer).\n"
             f"{caveat}\n{decline}"
         )
     else:
@@ -631,12 +656,15 @@ def check_partial_install_warnings(
     # Disclose the opt-in Rust backend and what enabling it means. Availability
     # is resolved here rather than inside the check so the check stays pure and
     # testable in both states without shelling out.
+    available = is_rust_analyzer_available(repo_root=repo_root)
     all_warnings.extend(
         check_rust_analyzer_disclosure(
             profile,
-            available=is_rust_analyzer_available(),
+            available=available,
             enabled=rust_analyzer_backend_enabled(repo_root=repo_root),
             repo_root=repo_root,
+            refused=None if available else found_only_inside(
+                "rust-analyzer", repo_root, os.environ),
         ),
     )
 

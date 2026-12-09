@@ -10,10 +10,11 @@ How It Works
 Uses TreeSitterAnalyzer base class for grammar checking. Overrides
 _create_parser() to build the parser directly from the standalone
 tree_sitter_robot grammar, and overrides analyze() because Robot Framework
-needs cross-file state for keyword registry resolution.
+needs cross-file state: each file's keywords and resource imports.
 
 1. Pass 1: Extract keywords, test cases, variables, and library/resource imports
-2. Pass 2: Extract keyword invocation edges with registry lookup for resolution
+   (each file's keywords by the name Robot compares, its suites, its resources)
+2. Pass 2: Extract keyword invocation edges, bound on Robot's namespace rule
 
 Symbols Extracted
 -----------------
@@ -25,18 +26,36 @@ Symbols Extracted
 
 Edges Extracted
 ---------------
-- **calls**: Keyword invocations from test cases and keywords. Invocations
-  of names in ``_RobotExtractor.BUILTIN_KEYWORDS`` (keywords of the BuiltIn,
-  Collections and String libraries, such as ``Log``) emit no edge. An
-  invocation outside any keyword or test case uses the file-level
-  ``robot:<path>`` id as its source. The target is looked up by exact name
-  in the cross-file keyword/test registry; a name not found there gets the
-  synthetic ``robot:unresolved:<keyword>`` dst. The analyzer sets no
-  confidence itself: ``Edge.create`` derives it from
+- **calls**: Keyword invocations from test cases and keywords. The source
+  is the keyword or test whose definition holds the invocation, found by
+  position (a test ``Example`` in two files sent one's calls to the other
+  while a name table found it), else the file's node (``make_file_id``; it
+  was ``robot:<path>``, no id). The target is the user keyword Robot's own
+  rule finds (``_RobotExtractor._keyword_meant``, ADR-0064): the caller's
+  file, then the namespace of the suite that runs it (the suite's keywords,
+  then its resource files, imported directly or through others), names
+  compared with case, spaces and underscores ignored and a behaviour-driven
+  prefix dropped when the whole name misses; marked ``same_file`` or
+  ``import``. Two keywords at one level, or suites that run a resource file
+  and find different keywords: unresolved. With no user keyword of the name,
+  a keyword of BuiltIn, Collections or String
+  (``_RobotExtractor.BUILTIN_KEYWORDS``, such as ``Log``) emits no edge; any
+  other name is an unresolved stub (``make_unresolved_edge``; it was
+  ``robot:unresolved:<keyword>``, no id: every unresolved keyword folded into
+  one node). A test case is not a keyword and is never a target. This
+  replaced one run-wide table of every keyword and test case keyed by the
+  exact text, the last one registered winning, marked ``name``. No import
+  table is handed over: the shared linkers compare names exactly. The
+  analyzer sets no confidence itself: ``Edge.create`` derives it from
   ``evidence_type="ast_call_direct"`` and ``is_resolved`` (0.85 resolved,
   0.5 unresolved)
-- **imports**: Resource settings only (file -> resource); Library settings
-  create a ``library`` symbol but no edge
+- **imports**: Resource settings only, from the file's node to the resource
+  file of the tree, ``.robot`` or ``.resource`` (relative to the importing
+  file, then the root;
+  ``${CURDIR}`` is the file's directory), else to
+  ``make_module_import_dst("robot", <path as written>)``; it was
+  ``robot:resource:<path>``, no id (WI-tatop). Library settings create a
+  ``library`` symbol but no edge
 
 Why This Design
 ---------------
@@ -49,19 +68,27 @@ Why This Design
 
 from __future__ import annotations
 
+import posixpath
 import time
-import uuid
 from pathlib import Path
 from typing import Any, TYPE_CHECKING, ClassVar
 
 from hypergumbo_core.discovery import find_files
-from hypergumbo_core.ir import AnalysisRun, Edge, PASS_VERSION, Span, Symbol, _get_python_toolchain, make_pass_id
+from hypergumbo_core.ir import new_execution_id
+from hypergumbo_core.ir import AnalysisRun, Edge, NodeId, PASS_VERSION, Span, Symbol, _get_python_toolchain, make_pass_id
+from hypergumbo_core import resolved_by
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
     TreeSitterAnalyzer,
+    make_doc_stable_id,
     make_doc_symbol_ids,
+    make_file_id,
+    make_module_import_dst,
+    make_symbol_id,
+    make_unresolved_edge,
     populate_docstrings_from_tree,
 )
+from hypergumbo_core.analyze.edge_target import in_tree_file_id
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.analyze.base import node_own_text as _get_node_text
 from hypergumbo_core.pass_silence import DEPENDENCY_UNAVAILABLE
@@ -73,23 +100,46 @@ if TYPE_CHECKING:
 PASS_ID = make_pass_id("robot")
 
 
+#: The endings of Robot Framework files: suites and resource files are
+#: ``.robot``; a resource file may also be ``.resource`` (User Guide, "Resource
+#: files", from memory).
+ROBOT_SUFFIXES = (".robot", ".resource")
+
+
 def find_robot_files(repo_root: Path) -> list[Path]:
     """Find all Robot Framework files in the repository."""
     files: list[Path] = []
-    for pattern in ["**/*.robot"]:
+    for pattern in ["**/*.robot", "**/*.resource"]:
         files.extend(find_files(repo_root, [pattern]))
-    return sorted(files)
+    return sorted(set(files))
 
+
+def normalized_keyword_name(name: str) -> str:
+    """A keyword name as Robot compares it: case, spaces and underscores
+    ignored (``Push Image`` = ``push_image`` = ``PushImage``)."""
+    return name.lower().replace(" ", "").replace("_", "")
+
+
+#: The prefixes Robot drops from a keyword name that matches nothing whole
+#: (behaviour-driven style: ``Given a user``).
+_BDD_PREFIXES = ("given ", "when ", "then ", "and ", "but ")
+
+
+
+#: ``_RobotExtractor._keyword_meant``'s three answers.
+_ONE, _UNDECIDED, _NONE = "one", "undecided", "none"
 
 
 class _RobotExtractor:
     """Extraction logic for Robot Framework files.
 
-    Maintains cross-file state: symbol registry for keyword resolution,
+    Maintains cross-file state: keywords, suites and resources per file,
     and current container tracking for edge source attribution.
     """
 
-    # Built-in Robot Framework keywords that should not create edges
+    # Keywords of the BuiltIn, Collections and String libraries: a call of
+    # one of these names that no user keyword of the namespace takes is the
+    # library's and creates no edge (compared as Robot compares names).
     BUILTIN_KEYWORDS = frozenset({
         # BuiltIn library
         "Call Method", "Catenate", "Comment", "Continue For Loop",
@@ -161,12 +211,30 @@ class _RobotExtractor:
         "Split String To Characters", "Split To Lines", "Strip String",
     })
 
+    #: ``BUILTIN_KEYWORDS`` as Robot compares names.
+    _BUILTIN_KEYS = frozenset(normalized_keyword_name(k) for k in BUILTIN_KEYWORDS)
+
     def __init__(self, repo_root: Path, execution_id: str) -> None:
         self.repo_root = repo_root
         self._symbols: list[Symbol] = []
         self._edges: list[Edge] = []
-        self._symbol_registry: dict[str, str] = {}  # name -> symbol_id
-        self._current_container: str | None = None
+        # Per file: its keywords by the name Robot compares
+        # (``normalized_keyword_name``), in definition order; the files that
+        # hold test cases (suites); the tree files its ``Resource`` settings
+        # name, in order. Read by ``_keyword_meant``.
+        self._keywords: dict[str, dict[str, list[Symbol]]] = {}
+        self._suites: set[str] = set()
+        self._resources: dict[str, list[str]] = {}
+        #: A tree file's node id -> its path (``_resource_dst`` answers ids).
+        self._file_of_id: dict[str, str] = {}
+        self._closures: dict[str, list[str]] = {}
+        self._executing: dict[str, list[str]] = {}
+        self._current_container: NodeId | None = None
+        # The keyword or test each definition declares, by (file, first line):
+        # a call is drawn from the definition that holds it. The name table
+        # below is global, so a test ``Example`` in two files sent every
+        # call of one to the other's symbol (WI-tatop).
+        self._declared_at: dict[tuple[str, int], NodeId] = {}
         self._execution_id = execution_id
         self._files_analyzed = 0
 
@@ -268,7 +336,10 @@ class _RobotExtractor:
             meta=meta,
         )
         self._symbols.append(symbol)
-        self._symbol_registry[name] = symbol_id
+        self._keywords.setdefault(rel_path.as_posix(), {}).setdefault(
+            normalized_keyword_name(name), [],
+        ).append(symbol)
+        self._declared_at[(rel_path.as_posix(), span.start_line)] = symbol_id
 
     def _extract_test_case(self, node: "tree_sitter.Node", path: Path) -> None:
         """Extract a test case definition."""
@@ -342,7 +413,10 @@ class _RobotExtractor:
             meta=meta,
         )
         self._symbols.append(symbol)
-        self._symbol_registry[name] = symbol_id
+        # A test case is not a keyword: nothing calls it by name. Its file is
+        # a suite, whose namespace its own and its resources' keywords form.
+        self._suites.add(rel_path.as_posix())
+        self._declared_at[(rel_path.as_posix(), span.start_line)] = symbol_id
 
     def _extract_variable(self, node: "tree_sitter.Node", path: Path) -> None:
         """Extract a suite-level variable definition."""
@@ -371,18 +445,24 @@ class _RobotExtractor:
             end_col=node.end_point[1],
         )
 
-        # node.id and canonical stable_id are minted together from one arg set
-        # (make_doc_symbol_ids) so they can never drift (INV-dulah). node.id
-        # carries the start_line, disambiguating same-name siblings.
-        symbol_id, stable_id = make_doc_symbol_ids(
-            "robot", rel_path, "variable", var_name,
-            span.start_line, span.end_line,
+        # ADR-0036 Ruling 1: the id's name slot is the Symbol's name,
+        # ``${NAME}`` (it held the bare ``NAME``). The stable id still hashes
+        # the bare name: make_doc_stable_id with the arguments
+        # make_doc_symbol_ids passed it, so the two cannot drift and no
+        # identity moves. node.id carries the start_line, disambiguating
+        # same-name siblings.
+        name = f"${{{var_name}}}"  # Include ${} for clarity
+        symbol_id = make_symbol_id(
+            "robot", str(rel_path), span.start_line, span.end_line, name, "variable",
+        )
+        stable_id = make_doc_stable_id(
+            "robot", str(rel_path), "variable", var_name, span.start_line, span.end_line,
         )
 
         symbol = Symbol(
             id=symbol_id,
             stable_id=stable_id,
-            name=f"${{{var_name}}}",  # Include ${} for clarity
+            name=name,
             kind="variable",
             language="robot",
             path=str(rel_path),
@@ -470,10 +550,17 @@ class _RobotExtractor:
             )
             self._symbols.append(symbol)
 
-            # Add import edge
+            # The resource file of the tree it names, else a stand-in for
+            # the path as written (WI-tatop: ``robot:<path>`` ->
+            # ``robot:resource:<file>`` was no id at either end).
+            dst, in_tree = self._resource_dst(path, setting_value)
+            imported = self._file_of_id.get(dst) if in_tree else None
+            if imported is not None:
+                self._resources.setdefault(rel_path.as_posix(), []).append(imported)
             edge = Edge.create(
-                src=f"robot:{rel_path}",
-                dst=f"robot:resource:{setting_value}",
+                src=make_file_id("robot", rel_path.as_posix()),
+                dst=dst,
+                is_resolved=in_tree,
                 edge_type="imports",
                 line=node.start_point[0] + 1,
                 origin=PASS_ID,
@@ -483,25 +570,32 @@ class _RobotExtractor:
             )
             self._edges.append(edge)
 
+    def _resource_dst(self, path: Path, written: str) -> tuple[str, bool]:
+        """The dst of ``Resource  <written>`` and whether it is a file of the tree.
+
+        Robot looks a resource up relative to the importing file's directory,
+        then on its module search path (taken here as the repository root).
+        ``${CURDIR}`` is the importing file's directory.
+        """
+        rel = path.relative_to(self.repo_root).as_posix()
+        here = posixpath.dirname(rel)
+        name = written.replace("${CURDIR}/", "./")
+        found = in_tree_file_id(
+            path, rel, [posixpath.join(here, name), name],
+            own_lang="robot", own_suffixes=ROBOT_SUFFIXES,
+        )
+        if found is not None:
+            return found, True
+        return make_module_import_dst("robot", written), False
+
     def extract_edges(self, node: "tree_sitter.Node", path: Path) -> None:
         """Extract call edges from the syntax tree."""
         # Track current container for source attribution
-        if node.type == "keyword_definition":
-            for child in node.children:
-                if child.type == "name":
-                    name = _get_node_text(child).strip()
-                    self._current_container = self._symbol_registry.get(name)
-                    break
-            self._extract_edges_from_children(node, path)
-            self._current_container = None
-            return
-
-        elif node.type == "test_case_definition":
-            for child in node.children:
-                if child.type == "name":
-                    name = _get_node_text(child).strip()
-                    self._current_container = self._symbol_registry.get(name)
-                    break
+        if node.type in ("keyword_definition", "test_case_definition"):
+            rel = path.relative_to(self.repo_root).as_posix()
+            self._current_container = self._declared_at.get(
+                (rel, node.start_point[0] + 1),
+            )
             self._extract_edges_from_children(node, path)
             self._current_container = None
             return
@@ -530,37 +624,138 @@ class _RobotExtractor:
         if not keyword_name:
             return  # pragma: no cover
 
-        # Skip built-in keywords
-        if keyword_name in self.BUILTIN_KEYWORDS:
+        # The definition holding the call, else the file's node.
+        src = self._current_container or make_file_id("robot", rel_path.as_posix())
+        line = node.start_point[0] + 1
+
+        found, target, scoped_by = self._keyword_meant(rel_path.as_posix(), keyword_name)
+        if target is None:
+            # A user keyword wins over a library's of the same name; with
+            # none, a keyword of BuiltIn, Collections or String is the
+            # library's, and makes no edge (as before, now as Robot compares).
+            if found == _NONE and any(
+                key in self._BUILTIN_KEYS for key in self._keys_tried(keyword_name)
+            ):
+                return
+            # A library's keyword, or one no namespace of the tree settles.
+            self._edges.append(make_unresolved_edge(
+                "robot", src, keyword_name, line, PASS_ID, self._execution_id,
+            ))
             return
 
-        # Determine source
-        src = self._current_container or f"robot:{rel_path}"
-
-        # Try to resolve the target
-        resolved_id = self._symbol_registry.get(keyword_name)
-
-        # A keyword invocation is a direct call (ast_call_direct). A registry
-        # hit is resolved and a miss is unresolved; Edge.create derives the
-        # confidence from that, so none is set here (ADR-0039, ADR-0037).
-        if resolved_id:
-            dst = resolved_id
-        else:
-            # Unresolved - could be from library or imported resource
-            dst = f"robot:unresolved:{keyword_name}"
-
-        edge = Edge.create(
+        # A keyword invocation is a direct call (ast_call_direct); Edge.create
+        # derives the confidence (ADR-0039, ADR-0037).
+        self._edges.append(Edge.create(
             src=src,
-            dst=dst,
+            dst=target.id,
             edge_type="calls",
-            line=node.start_point[0] + 1,
+            line=line,
             origin=PASS_ID,
             origin_run_id=self._execution_id,
             evidence_type="ast_call_direct",
-            is_resolved=bool(resolved_id),
+            is_resolved=True,
             evidence_lang="robot",
+            resolved_by=scoped_by,
+        ))
+
+    @staticmethod
+    def _keys_tried(name: str) -> list[str]:
+        """The names a call is looked up by, in Robot's order: the name
+        whole, then without a behaviour-driven prefix."""
+        keys = [normalized_keyword_name(name)]
+        lowered = name.lower()
+        for prefix in _BDD_PREFIXES:
+            if lowered.startswith(prefix):
+                keys.append(normalized_keyword_name(name[len(prefix):]))
+                break
+        return keys
+
+    def _closure(self, rel: str) -> list[str]:
+        """The resource files ``rel`` imports, directly or through the ones
+        it imports (Robot's imports are recursive), first import first."""
+        if rel not in self._closures:
+            seen: list[str] = []
+            stack = list(reversed(self._resources.get(rel, [])))
+            while stack:
+                resource = stack.pop()
+                if resource in seen or resource == rel:
+                    continue
+                seen.append(resource)
+                stack.extend(reversed(self._resources.get(resource, [])))
+            self._closures[rel] = seen
+        return self._closures[rel]
+
+    def index_executing_suites(self) -> None:
+        """Record, for every resource file, the suites whose namespace holds
+        it. Called once, after every file's symbols and imports are read and
+        before any call is bound: a plain step of the run, not a fill on
+        first use."""
+        executing: dict[str, list[str]] = {}
+        for suite in sorted(self._suites):
+            for resource in self._closure(suite):
+                executing.setdefault(resource, []).append(suite)
+        self._executing = executing
+
+    def _executing_suites(self, rel: str) -> list[str]:
+        """The suites of the tree whose namespace holds the resource file
+        ``rel``: the ones that run its keywords."""
+        return self._executing.get(rel, [])
+
+    def _in_namespace(self, root: str, key: str) -> tuple[Symbol, ...]:
+        """The keywords named ``key`` in the namespace of the file ``root``:
+        its own, else those of its resource closure (all one level)."""
+        own = self._keywords.get(root, {}).get(key, [])
+        if own:
+            return tuple(own)
+        return tuple(
+            keyword for resource in self._closure(root)
+            for keyword in self._keywords.get(resource, {}).get(key, [])
         )
-        self._edges.append(edge)
+
+    def _keyword_meant(
+        self, rel: str, name: str,
+    ) -> tuple[str, Symbol | None, str | None]:
+        """The user keyword a call of ``name`` in the file ``rel`` runs, on
+        Robot's rule ("Keyword namespaces" in the User Guide, from memory;
+        not re-read here): a keyword of the caller's own file first; then the
+        namespace of the suite that runs it: the suite file's own keywords,
+        then the keywords of every resource file the suite imports, directly
+        or not. Two at one level is an error in Robot, and unresolved here.
+
+        A call in a SUITE is looked up in its own namespace. A call in a
+        RESOURCE file runs in the namespace of each suite that imports it:
+        bound only when every such suite whose namespace holds a keyword of
+        the name gives the same one (a suite that holds none runs a library's
+        keyword of the name, or fails: harbor's ``API_DB.robot`` imports
+        ``Docker-Util.robot`` without the ``Util.robot`` whose keywords it
+        calls, which every other suite imports); a resource file no suite of
+        the tree imports is looked up in its own closure.
+
+        Returns ``(found, target, resolved_by)``: ``found`` is ``_ONE``,
+        ``_UNDECIDED`` (several keywords, or suites that disagree) or
+        ``_NONE``; ``target`` and ``resolved_by`` only for ``_ONE``
+        (``same_file`` for the caller's own file, ``import`` for a keyword
+        reached through ``Resource`` settings)."""
+        for key in self._keys_tried(name):
+            own = self._keywords.get(rel, {}).get(key, [])
+            if len(own) == 1:
+                return _ONE, own[0], resolved_by.SAME_FILE
+            if own:
+                return _UNDECIDED, None, None
+            roots = [rel] if rel in self._suites else (self._executing_suites(rel) or [rel])
+            # Each suite's answer, keyed by the ids it holds (a Symbol is no
+            # set member); a suite that holds no keyword of the name is left out.
+            answers = {
+                tuple(k.id for k in found): found
+                for found in (self._in_namespace(root, key) for root in roots) if found
+            }
+            if not answers:
+                continue
+            only = next(iter(answers.values())) if len(answers) == 1 else ()
+            if len(only) == 1:
+                return _ONE, only[0], resolved_by.IMPORT
+            return _UNDECIDED, None, None
+        return _NONE, None, None
 
 
 class RobotAnalyzer(TreeSitterAnalyzer):
@@ -571,7 +766,7 @@ class RobotAnalyzer(TreeSitterAnalyzer):
     """
 
     lang = "robot"
-    file_patterns: ClassVar[list[str]] = ["**/*.robot"]
+    file_patterns: ClassVar[list[str]] = ["**/*.robot", "**/*.resource"]
     grammar_module = "tree_sitter_robot"
 
     def _create_parser(self) -> "tree_sitter.Parser":
@@ -582,7 +777,7 @@ class RobotAnalyzer(TreeSitterAnalyzer):
         return tree_sitter.Parser(tree_sitter.Language(language()))
 
     def analyze(self, repo_root: Path, max_files: int | None = None) -> AnalysisResult:
-        """Run Robot Framework analysis with cross-file keyword registry."""
+        """Run Robot Framework analysis with each file's keywords and resources."""
         if not self._check_grammar_available():
             import warnings
             warnings.warn(
@@ -608,8 +803,11 @@ class RobotAnalyzer(TreeSitterAnalyzer):
             )
 
         parser = self._create_parser()
-        execution_id = f"uuid:{uuid.uuid4()}"
+        execution_id = new_execution_id()
         extractor = _RobotExtractor(repo_root, execution_id)
+        for path in files:
+            rel = path.relative_to(repo_root).as_posix()
+            extractor._file_of_id[make_file_id("robot", rel)] = rel
 
         # Pass 1: Extract symbols
         for path in files:
@@ -622,6 +820,8 @@ class RobotAnalyzer(TreeSitterAnalyzer):
                 extractor._files_analyzed += 1
             except Exception:  # pragma: no cover  # noqa: S112  # nosec B112
                 continue
+
+        extractor.index_executing_suites()
 
         # Pass 2: Extract edges
         for path in files:

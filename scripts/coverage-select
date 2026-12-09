@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""CLI for coverage-directed test selection (shadow phase).
+"""CLI for coverage-directed test selection.
 
 DELIBERATELY THIN. Every decision lives in hypergumbo_core.{block_hash,
 selection_index,selection_shadow,selection_log,prose_only,import_closure},
@@ -19,39 +19,79 @@ catches broadly and exits 0 — see `main`.
     shadow  report what coverage WOULD have selected, without acting on it
     select  print the selection, for a caller that intends to ACT on it
     narrow  print a run set with provably-irrelevant test files REMOVED
+    statement-narrow  write the tests of a local run set the by-statement
+                      selector leaves out, and print one line saying how many
     prose-select  write the changed files that differ only in comments or
                   docstrings, and the tests recorded evidence says they need
     readers  print the test files recorded reading a changed file as data
     import-closure  print the test files whose imports reach a source file
                     whose import-time code changed
     report  print the accrued shadow evidence and its verdict
-    stale-pick  print the newest older graph a fresh slice can be compared with
-    stale-record  store what a fresh walk and a walk on an older graph named
+    stale-record  store what a fresh walk named beside what the stored graph
+                  would have selected, and keep the fresh graph as rows
     stale-report  print the accrued stale-graph evidence and its verdict
+    run-begin  write what a run starts on (the tree by content, the
+               environment), for run-record to keep
     run-record  store what one test run ran against and which tests failed
+    pass-plan  name the selected test files an earlier run's record vouches
+               for, so that they need not run again (pass_cache.py)
+    pass-merge  write a copy of a run's coverage data with the lines the
+                skipped files are known to run, for the coverage gate
+    statement-bar  count the by-statement selector's bar from the run records
+    wall-report  print a run's wall time against the 60 s local target
+    graph-store  store a survey's graph as rows in the index
+    graph-walk  write the files that depend on the changed files, walking a
+                STORED graph (exit 3: no stored graph to walk; 4: it failed)
+    graph-select  what smart-test selects from: graph-walk for a tree that is
+                  LATER than the graph's (exit 3: no usable stored graph;
+                  4: it failed; 5: an added file needs a fresh analysis;
+                  6: the graph is too far behind this tree)
+    graph-list  print the stored graphs, newest first
+    graph-rebuild  analyse one COMMIT in a checkout of its own and store its
+                   graph; started detached by smart-test, stops for a test run
     line-tests  print which tests the index records running FILE:LINE
     line-records  print how many pairs of the index have statement records
+    budget-report  for one commit's test manifest: the cheapest covering tests,
+                   the at-risk statements and the inferred coverage (a report;
+                   nothing is cut)
 """
 from __future__ import annotations
 
 import argparse
+import collections
+import contextlib
+import fcntl
 import json
 import os
 import re
+import shutil
+import signal
+import sqlite3
 import subprocess
 import sys
+import time
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Iterable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent
                       / "packages" / "hypergumbo-core" / "src"))
+# The test gate's Python side (scripts/lib is no package).
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+import prepr_gate  # noqa: E402
 
-from hypergumbo_core.import_closure import build as build_import_graph
+from hypergumbo_core import graph_rows, graph_select
+from hypergumbo_core import budget_report, pass_cache
+from hypergumbo_core.import_closure import build as build_import_graph, module_name
 from hypergumbo_core.prose_only import (
-    fold_run, global_refusal, select_for_prose, tests_reading,
+    fold_run, global_refusal, select_for_prose, shared_work_used, tests_reading,
+    unwrapped_caches,
 )
 from hypergumbo_core.selection_index import (
-    Narrowing, droppable_test_files, import_time_changed_sources,
+    CoverageBlind, Narrowing, coverage_cannot_speak_for, droppable_test_files,
+    functions_run_at_import,
+    import_time_changed_sources,
     narrow_run_set, narrowing_blockers,
     open_index, rebase_to_repo, record_counts, selectable_test_files,
     select_tests, speakable_test_files, tests_of_line, touching_test_files,
@@ -59,10 +99,15 @@ from hypergumbo_core.selection_index import (
 )
 from hypergumbo_core.selection_log import (
     append_observation, append_run_record, append_stale_graph_observation,
-    evaluate, evaluate_stale_graph, load_observations, newest_older_graph,
-    register_graph, sliceable_sources, sliced_test_files, stale_graph_row,
-    store_snapshot,
+    evaluate, evaluate_stale_graph, evaluate_statement_bar, load_kept,
+    load_observations, order_facts, outcome_facts, sliceable_sources, sliced_test_files,
+    stale_graph_row, store_kept, store_snapshot,
 )
+from hypergumbo_core.run_order import file_seconds, ordered
+from hypergumbo_core.run_state import TreeState, environment_id, state_id
+from hypergumbo_core.statement_narrow import is_judged_source, narrow_by_statement
+from hypergumbo_core.statement_select import select_by_statement
+from hypergumbo_core.wall_time import junit_times, report as wall_report
 from hypergumbo_core.selection_shadow import (
     compare, failed_tests_from_junit, ran_tests_from_junit,
 )
@@ -86,13 +131,13 @@ DEFAULT_LOG = Path(
 
 _NOTEBOOK = Path.home() / "hypergumbo_lab_notebook"
 
-#: The stale-graph shadow's observations, the graphs it can compare against,
-#: and the run records. Out-of-repo and append-only, like DEFAULT_LOG.
+#: The stale-graph shadow's observations and the run records. Out-of-repo and append-only, like DEFAULT_LOG.
 DEFAULT_STALE_LOG = Path(os.environ.get(
     "HG_STALE_GRAPH_LOG", _NOTEBOOK / "stale_graph_observations.jsonl"))
-DEFAULT_GRAPHS = Path(os.environ.get(
-    "HG_SLICE_GRAPHS", _NOTEBOOK / "slice_graphs.jsonl"))
 DEFAULT_RUNS = Path(os.environ.get("HG_RUN_RECORDS", _NOTEBOOK / "run_records.jsonl"))
+
+#: A package source file, as the reverse slice is seeded with one.
+_SLICED_SOURCE_PATH = re.compile(r"^packages/.*/src/.*\.py$")
 
 #: Untracked files that count as part of a change: the surfaces smart-test's
 #: own change detection reads (INV-kinin). Pending tracker ops never do.
@@ -111,11 +156,43 @@ def cmd_update(args: argparse.Namespace) -> int:
     if args.junit and Path(args.junit).exists():
         ran = ran_tests_from_junit(Path(args.junit), root)
     conn = open_index(Path(args.index))
-    update_from_run(
+    count = "SELECT COUNT(*) FROM unmeasured_test"
+    before = conn.execute(count).fetchone()[0]
+    # Which tests used which shared fixture or cached function: read before
+    # fold_run (below) removes the record. No record directory leaves it
+    # None, and the fold then stores shared-work rows as code run under no
+    # test.
+    reads = Path(args.source_reads) if args.source_reads else None
+    recorded = reads is not None and reads.is_dir()
+    shared = update_from_run(
         conn, Path(args.coverage_db),
         ran_tests=ran, git_sha=args.sha, full_run=args.full, repo_root=root,
         scope_complete=args.scope_complete,
+        shared_users=shared_work_used(reads) if recorded else None,
+        unlabelled_caches=unwrapped_caches(reads) if recorded else (),
     )
+    held_back = shared.unused or shared.unlabelled
+    if (shared.contexts and (args.full or args.verbose)) or held_back:
+        # Said whenever a context went unused or a cache could not be
+        # wrapped: that code is then held back from narrowing, and a run
+        # where that happens to all of it looks like any other.
+        kinds = " and ".join(f"{count} {kind}" for kind, count in sorted(
+            shared.by_kind.items(), key=lambda item: (item[0] != "fixture", item[0])))
+        print(f"[coverage-select] shared work: {kinds or 0} context(s) "
+              f"with measured code; {shared.inheriting_tests} test(s) given their rows; "
+              f"{len(shared.unused)} context(s) no test is recorded using"
+              + _some(shared.unused)
+              + (f"; {len(shared.unlabelled)} cached function(s) made before the recorder "
+                 f"loaded, held back from narrowing{_some(shared.unlabelled)}"
+                 if shared.unlabelled else ""),
+              file=sys.stderr)
+    if args.full:
+        # Said on every full run, the only run that rewrites the list: it is
+        # what keeps narrowing from dropping a test coverage cannot see into,
+        # and without this line a collapse of the list goes unseen.
+        print(f"[coverage-select] full run: coverage cannot speak for "
+              f"{conn.execute(count).fetchone()[0]} test(s) (their own call ran no "
+              f"measured code); {before} before this run", file=sys.stderr)
     # After the coverage fold, not before: a full run resets both, and the
     # prose-only rule reads the two together.
     if args.source_reads and Path(args.source_reads).is_dir():
@@ -125,10 +202,35 @@ def cmd_update(args: argparse.Namespace) -> int:
         if args.verbose:
             print(f"[coverage-select] stored source reads for {stored} tests",
                   file=sys.stderr)
+    if args.full or args.verbose:
+        print(_held_line(coverage_cannot_speak_for(conn, root)), file=sys.stderr)
     conn.close()
     if args.verbose:
         print(f"[coverage-select] indexed {len(ran or ())} ran tests", file=sys.stderr)
     return 0
+
+
+def _held_line(blind: CoverageBlind) -> str:
+    """How many tests no narrowing may drop, and for what: a child process
+    that can run Python (by program), or no read record. The unmeasured
+    tests are held already and have their own line; they are not counted
+    again here."""
+    started = {test: programs for test, programs in blind.started.items()
+               if test not in blind.unmeasured}
+    by_program = collections.Counter(
+        program for programs in started.values() for program in programs)
+    named = ", ".join(f"{program} {count}" for program, count in sorted(
+        by_program.items(), key=lambda item: (-item[1], item[0])))
+    return (f"[coverage-select] never narrowed, besides the unmeasured: {len(started)} "
+            f"test(s) start a program that can run Python{f' ({named})' if named else ''}; "
+            f"{len(blind.unrecorded - blind.unmeasured)} test(s) have no read record")
+
+
+def _some(names: tuple[str, ...]) -> str:
+    """`` (a, b, c, ...)``: the first three of a list, or nothing."""
+    if not names:
+        return ""
+    return f" ({', '.join(names[:3])}{', ...' if len(names) > 3 else ''})"
 
 
 def _failed(args: argparse.Namespace, root: Path) -> set[str]:
@@ -339,6 +441,41 @@ def cmd_narrow(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_statement_narrow(args: argparse.Namespace) -> int:
+    """Write to ``--out`` the node ids of the local run set the by-statement
+    selector leaves out (``statement_narrow.narrow_by_statement``), one per
+    line, and print ONE line saying how many, or why none.
+
+    THE FILE IS WRITTEN WHATEVER HAPPENS, empty when nothing is left out, so
+    a caller that passes it to the deselect plugin never runs on a stale one.
+    """
+    out = Path(args.out)
+    out.write_text("")
+    root = Path(args.repo_root).resolve()
+    changed = _lines(args.changed_files)
+    run_files = _lines(args.run_set)
+    if not changed or not run_files:
+        print("by-statement: nothing to judge")
+        return 0
+    base_sources = {str(root / c): _base_source(root, args.base, c)
+                    for c in changed if is_judged_source(c)}
+    started = time.monotonic()
+    with contextlib.closing(open_index(Path(args.index))) as conn:
+        result = narrow_by_statement(conn, root, base_sources, changed, run_files,
+                                     _lines(args.whole))
+    seconds = time.monotonic() - started
+    if result.refusal is not None:
+        print(f"by-statement: left out nothing ({result.refusal})")
+        return 0
+    out.write_text("".join(f"{t}\n" for t in sorted(result.left_out)))
+    files = {t.split("::")[0] for t in result.left_out}
+    print(f"by-statement: left out {len(result.left_out)} of the {result.candidates} "
+          f"indexed test(s) it could judge, in {len(files)} file(s); "
+          f"{len(result.kept_for_coverage)} kept to cover the changed files "
+          f"({seconds:.1f} s)")
+    return 0
+
+
 def _read(path: Path) -> str | None:
     try:
         return path.read_text(encoding="utf-8")
@@ -428,25 +565,39 @@ def cmd_readers(args: argparse.Namespace) -> int:
 
 def cmd_import_closure(args: argparse.Namespace) -> int:
     """Print the test FILES whose imports reach a changed source file whose
-    IMPORT-TIME code changed (a module or class body), one per line.
+    IMPORT-TIME code changed (a module or class body, or a function the index
+    saw run under no test's context), one per line.
 
     The call-edge slice lists a module that imports the changed file but
     reaches a test of that module only through a call into the changed file.
     A constant read, a module attribute read and a value computed at import
-    are not calls, so such a test was left out of the manifest
+    are not calls, so the slice alone leaves such a test out of the manifest
     (:mod:`hypergumbo_core.import_closure` has the case and the cost).
     smart-test unions this answer in.
 
     The graph is read from the working tree: every Python file git tracks or
-    would track. A changed function body is not a trigger; the slice and the
-    coverage record select for it. An empty answer prints nothing.
+    would track. A changed body of a function that runs only inside tests is
+    not a trigger; the slice and the coverage record select for it. An empty
+    answer prints nothing.
     """
     root = Path(args.repo_root).resolve()
     changed = [c for c in _lines(args.changed_files) if c.endswith(".py")]
     if not changed:
         return 0
     base_sources = {str(root / c): _base_source(root, args.base, c) for c in changed}
-    hit = import_time_changed_sources(base_sources, root)
+    # With the index: a changed function it saw run at import is import-time
+    # code too, and an import inside such a function is an edge of the graph.
+    # Without one, the kinds of block and the import statements alone decide.
+    at_import: dict[str, frozenset[str]] = {}
+    if Path(args.index).exists():
+        with contextlib.closing(open_index(Path(args.index))) as conn:
+            hit = import_time_changed_sources(base_sources, root, conn)
+            prefix = f"{root}/"
+            at_import = {path[len(prefix):]: names
+                         for path, names in functions_run_at_import(conn).items()
+                         if path.startswith(prefix)}
+    else:
+        hit = import_time_changed_sources(base_sources, root)
     if not hit:
         return 0
     listed = subprocess.run(
@@ -455,7 +606,8 @@ def cmd_import_closure(args: argparse.Namespace) -> int:
         capture_output=True, text=True, check=True).stdout
     sources = {rel: text for rel in listed.split("\0")
                if rel and (text := _read(root / rel)) is not None}
-    graph = build_import_graph(sources, gone=[h for h in hit if h not in sources])
+    graph = build_import_graph(sources, gone=[h for h in hit if h not in sources],
+                               at_import=at_import)
     tests = sorted(f for f in graph.dependents(hit) if re.match(_TEST_FILE, f))
     for f in tests:
         print(f)
@@ -508,52 +660,650 @@ def _uncommitted(root: Path) -> tuple[list[str], list[str]]:
     return tracked, untracked
 
 
-def cmd_stale_pick(args: argparse.Namespace) -> int:
-    row = newest_older_graph(Path(args.graphs), args.fresh_survey)
-    if row is not None:
-        print(row["survey"])
-    return 0
-
-
 def cmd_stale_record(args: argparse.Namespace) -> int:
+    """Store one row of the stale-graph log and keep the fresh graph.
+
+    The comparison is with what ``graph-select`` WOULD have answered from the
+    graphs stored before this one (same analyzer build, another tree): the
+    selection smart-test acts on when it does not analyse. A test file the
+    fresh walk names, that selection lacks and the change did not edit is a
+    miss of the stored graph, and one is enough to disqualify it.
+    """
     root = Path(args.repo_root).resolve()
     changed = _lines(args.changed_files)
     head = _head(root)
-    tracked, untracked = _uncommitted(root)
-    graph = None
-    if args.older_survey:
-        graph = dict(newest_older_graph(Path(args.graphs), args.fresh_survey or "") or {})
-        if graph.get("survey") != args.older_survey:
-            graph = {"survey": args.older_survey}
-        count = _git_lines(root, "rev-list", "--count", f"{graph.get('head')}..{head}")
-        graph["age_commits"] = int(count[0]) if count else None
+    fresh_survey = Path(args.fresh_survey) if args.fresh_survey else None
+    graph: dict[str, object] | None = None
+    stale: frozenset[str] | None = None
+    why = args.why
+    stale_seconds: float | None = None
+    if fresh_survey is not None:
+        started = time.monotonic()
+        try:
+            stored = _select_from_stored(
+                root, Path(args.index), changed, build=fresh_survey.parent.name,
+                exclude_tree=fresh_survey.parent.parent.name,
+                max_age=args.max_age, max_extra_tests=args.max_extra_tests)
+        except Exception as exc:
+            why = f"the selection from the stored graph failed: {type(exc).__name__}: {exc}"
+        else:
+            if stored.selection is not None and stored.code == 0:
+                stale = sliced_test_files(stored.selection.files, str(root))
+                stale_seconds = round(time.monotonic() - started, 1)
+                graph = _graph_facts(stored)
+            else:
+                why = stored.reason
     row = stale_graph_row(
         fresh=sliced_test_files(_lines(args.fresh_out), str(root)),
-        stale=(sliced_test_files(_lines(args.stale_out), str(root))
-               if args.older_survey else None),
+        stale=stale,
         edited_tests=sliced_test_files(changed, str(root)),
         head=head, at=_now(),
         changed_source=sliceable_sources(changed),
-        graph=graph, why_no_comparison=args.why,
-        fresh_seconds=args.fresh_seconds, stale_seconds=args.stale_seconds,
+        graph=graph, why_no_comparison=why,
+        fresh_seconds=args.fresh_seconds, stale_seconds=stale_seconds,
     )
     append_stale_graph_observation(Path(args.stale_log), row)
-    if args.fresh_survey:
-        register_graph(Path(args.graphs), survey=args.fresh_survey, head=head,
-                       dirty=bool(tracked or untracked), at=_now())
+    if fresh_survey is not None:
+        # The survey is evicted from the cache within hours; its rows stay.
+        # Stored AFTER the comparison, which must not meet its own graph.
+        _report_stored(_store_graph_rows(
+            Path(args.index), fresh_survey, head=head,
+            git_tree=_tree_of(root, head), dirty_files=_dirty_files(root)))
     lost = row["fresh_only_unedited"]
     if row["stale"] is None:
-        print(f"[coverage-select] stale-graph shadow: no comparison ({args.why})",
+        print(f"[coverage-select] stale-graph shadow: no comparison ({why})",
               file=sys.stderr)
     elif lost:
-        print(f"[coverage-select] STALE GRAPH LOST {len(lost)} TEST FILE(S) the fresh "
+        print(f"[coverage-select] STORED GRAPH LOST {len(lost)} TEST FILE(S) the fresh "
               f"walk names and this change did not edit: {', '.join(lost[:5])}",
               file=sys.stderr)
     else:
-        print(f"[coverage-select] stale-graph shadow: a graph {graph['age_commits']} "
-              f"commit(s) old named every unedited test file the fresh walk named "
-              f"({len(row['fresh'])} fresh, {len(row['stale'])} stale)", file=sys.stderr)
+        print(f"[coverage-select] stale-graph shadow: a stored graph "
+              f"{graph['age_commits'] if graph else '?'} commit(s) old named every unedited "
+              f"test file the fresh walk named ({len(row['fresh'])} fresh, "
+              f"{len(row['stale'])} from the stored graph)", file=sys.stderr)
     return 0
+
+
+#: graph-walk's exit codes. A caller ACTS on this command's output, so "there
+#: was nothing to walk" and "the walk failed" must never look like "the walk
+#: found nothing": 0 is the only code that comes with an answer.
+WALK_NO_GRAPH = 3
+WALK_FAILED = 4
+#: graph-select's two more: a stored graph exists and may not answer.
+SELECT_ADDED_FILE = 5
+SELECT_TOO_FAR_BEHIND = 6
+
+#: The oldest stored graph smart-test selects from, in commits: the largest
+#: age at which a stored graph was compared with a fresh one and lost no test
+#: file. Set by the owner; raise it only on that comparison's evidence.
+MAX_GRAPH_AGE = 93
+#: Test files that only OTHER people's changes since the graph reach. Past
+#: this many, a fresh analysis is the cheaper answer: each such file runs in
+#: the pull request's CI as well as here.
+MAX_EXTRA_TESTS = 150
+#: How far back HEAD's history is read for a commit with a graph's tree.
+_HISTORY = 500
+
+
+def _git_z(root: Path, *argv: str) -> list[str]:
+    """The NUL-separated names a git command prints; a failed command raises:
+    a list git could not give must not read as an empty list."""
+    done = subprocess.run(["git", "-C", str(root), *argv],  # noqa: S603, S607
+                          capture_output=True)
+    if done.returncode != 0:
+        raise RuntimeError(f"git {' '.join(argv[:2])} failed: "
+                           f"{done.stderr.decode('utf-8', 'replace').strip()[:200]}")
+    # surrogateescape: a name that is not UTF-8 stays the path it is. Read
+    # with "replace" it would name no file, and a file that is there would
+    # read as absent.
+    return [name for name in done.stdout.decode("utf-8", "surrogateescape").split("\0") if name]
+
+
+def _git_knows(root: Path, name: str) -> bool:
+    return _git(root, "cat-file", "-e", name) is not None
+
+
+def _graph_age(root: Path, graph: graph_rows.StoredGraph) -> int | None:
+    """Commits HEAD has since the graph's commit. When that commit is gone (a
+    branch commit rewritten by a rebase merge), the distance back to the commit
+    of HEAD's history that has the graph's TREE. None when neither is found."""
+    if _git_knows(root, f"{graph.head}^{{commit}}"):
+        count = _git_lines(root, "rev-list", "--count", f"{graph.head}..HEAD")
+        return int(count[0]) if count and count[0].isdigit() else None
+    trees = _git_lines(root, "log", f"-n{_HISTORY}", "--format=%T", "HEAD")
+    return trees.index(graph.git_tree) if graph.git_tree in trees else None
+
+
+def _added_lines(root: Path, tree: str, tracked: list[str],
+                 untracked: list[str]) -> dict[str, str]:
+    """For each changed file, the text of the lines added to it since ``tree``
+    (the whole text of a file that is not tracked)."""
+    lines: dict[str, list[str]] = {}
+    if tracked:
+        diff = _git(root, "diff", "-U0", "--no-color", "--no-renames", tree, "--", *tracked)
+        current = None
+        for line in (diff or b"").decode("utf-8", "replace").splitlines():
+            if line.startswith("+++ "):
+                current = line[6:] if line.startswith("+++ b/") else None
+            elif line.startswith("+") and current is not None:
+                lines.setdefault(current, []).append(line[1:])
+    out = {name: "\n".join(body) for name, body in lines.items()}
+    for name in untracked:
+        text = _read(root / name)
+        if text is not None:
+            out[name] = text
+    return out
+
+
+@dataclass(frozen=True)
+class _FromStored:
+    """What the stored graphs answer for this tree. ``code`` is graph-select's
+    exit code; only 0 comes with a selection to act on."""
+
+    code: int
+    reason: str | None
+    graph: graph_rows.StoredGraph | None = None
+    age: int | None = None
+    selection: graph_select.Selection | None = None
+
+
+def _select_from_stored(
+    root: Path, index: Path, changed: list[str], *, build: str | None,
+    max_age: int, max_extra_tests: int, exclude_tree: str | None = None,
+) -> _FromStored:
+    """Pick the newest usable stored graph and select from it for the current
+    tree (hypergumbo_core/graph_select.py says what is seeded and why).
+
+    Usable: of ``build`` when one is given, not of ``exclude_tree``, with a
+    tree git still has, and at most ``max_age`` commits old.
+    """
+    if not index.exists():
+        return _FromStored(WALK_NO_GRAPH, "no index, so no stored graph")
+    with contextlib.closing(open_index(index)) as conn:
+        graph_rows.ensure_schema(conn)
+        passed_over: list[str] = []
+        chosen: graph_rows.StoredGraph | None = None
+        age: int | None = None
+        for graph in graph_rows.stored_graphs(conn):
+            if build is not None and graph.build != build:
+                passed_over.append(f"graph {graph.id} is from another analyzer build")
+            elif exclude_tree is not None and graph.tree == exclude_tree:
+                passed_over.append(f"graph {graph.id} is of this very tree")
+            elif graph.git_tree is None or not _git_knows(root, f"{graph.git_tree}^{{tree}}"):
+                passed_over.append(f"graph {graph.id}: git does not have its tree")
+            else:
+                age = _graph_age(root, graph)
+                if age is None:
+                    passed_over.append(f"graph {graph.id}: its age is not known")
+                elif age > max_age:
+                    passed_over.append(f"graph {graph.id} is {age} commits old (limit {max_age})")
+                else:
+                    chosen = graph
+                    break
+        if chosen is None or chosen.git_tree is None:
+            return _FromStored(WALK_NO_GRAPH, "no usable stored graph"
+                               + (": " + "; ".join(passed_over) if passed_over else ""))
+        tracked = [name for name in _git_z(root, "diff", "--name-only", "--no-renames", "-z",
+                                           chosen.git_tree) if not name.endswith(".ops")]
+        untracked = [name for name in _git_z(root, "ls-files", "--others",
+                                             "--exclude-standard", "-z")
+                     if not name.endswith(".ops")]
+        differing = sorted({*tracked, *untracked, *chosen.dirty_files})
+        in_tree = set(_git_z(root, "ls-tree", "-r", "--name-only", "-z", chosen.git_tree))
+        # Added since the graph: not in its tree, not among the files that were
+        # uncommitted when it was made (the analysis saw those), and here now.
+        added = [name for name in sorted({*differing, *changed})
+                 if name not in in_tree and name not in chosen.dirty_files
+                 and (root / name).is_file()]
+        lines = (_added_lines(root, chosen.git_tree, tracked, untracked)
+                 if any(not graph_select.is_test_file(name) for name in added) else {})
+        # Deleted since the graph: in its tree, or uncommitted when it was
+        # made, and not here now. Seeds still; never files to run.
+        deleted = [name for name in sorted({*differing, *changed})
+                   if (name in in_tree or name in chosen.dirty_files)
+                   and not (root / name).exists()]
+        selection = graph_select.select(
+            conn, chosen.id, changed=changed, differing=differing,
+            added=graph_select.judge_added(added, lines), deleted=deleted)
+    verdict, why = graph_select.verdict(selection, max_extra_tests=max_extra_tests)
+    code = {graph_select.Verdict.USE: 0,
+            graph_select.Verdict.ADDED_FILE: SELECT_ADDED_FILE,
+            graph_select.Verdict.TOO_FAR_BEHIND: SELECT_TOO_FAR_BEHIND}[verdict]
+    return _FromStored(code, why, chosen, age, selection)
+
+
+def _graph_facts(stored: _FromStored) -> dict[str, object]:
+    """What a log row or a report says about the graph a selection came from."""
+    graph, selection = stored.graph, stored.selection
+    return {
+        "id": graph.id if graph else None,
+        "head": graph.head if graph else None,
+        "git_tree": graph.git_tree if graph else None,
+        "build": graph.build if graph else None,
+        "age_commits": stored.age,
+        "dirty": bool(graph.dirty_files) if graph else None,
+        "seeds": len(selection.seeds) if selection else None,
+        "extra_seeds": len(selection.extra_seeds) if selection else None,
+        "extra_test_files": len(selection.extra_test_files) if selection else None,
+        "added_tests": list(selection.added.run_themselves) if selection else None,
+        "added_mentioned": [list(pair) for pair in selection.added.mentioned] if selection else None,
+    }
+
+
+def _selection_line(stored: _FromStored) -> str:
+    """One line saying which graph answered and what its age cost."""
+    graph, selection = stored.graph, stored.selection
+    if graph is None or selection is None:
+        return "no stored graph answered"
+    return (f"stored graph {graph.id} of {graph.head[:9]}, {stored.age} commit(s) old: "
+            f"{len(selection.seeds)} seed file(s), {len(selection.extra_seeds)} of them not "
+            f"this change's, reaching {len(selection.extra_test_files)} test file(s) this "
+            f"change does not; {len(selection.files)} file(s) named")
+
+
+def cmd_graph_select(args: argparse.Namespace) -> int:
+    """Exit 0 with ``--output`` written and one line about the graph on
+    stdout; any other code with nothing written and the reason on stderr. Like
+    graph-walk it never degrades to exit 0."""
+    root = Path(args.repo_root).resolve()
+    try:
+        changed = [ln.strip() for ln in Path(args.changed_files).read_text(
+            encoding="utf-8").splitlines()
+            if ln.strip() and not ln.strip().startswith("#")]
+        stored = _select_from_stored(
+            root, Path(args.index), changed, build=args.build, max_age=args.max_age,
+            max_extra_tests=args.max_extra_tests)
+        if args.report:
+            Path(args.report).write_text(json.dumps(
+                {"code": stored.code, "reason": stored.reason, **_graph_facts(stored)},
+                sort_keys=True) + "\n", encoding="utf-8")
+        if stored.code != 0 or stored.selection is None:
+            print(f"[coverage-select] graph-select: {stored.reason}", file=sys.stderr)
+            return stored.code or WALK_FAILED
+        Path(args.output).write_text(
+            "".join(f"{name}\n" for name in stored.selection.files), encoding="utf-8")
+        print(_selection_line(stored))
+        return 0
+    except Exception as exc:
+        print(f"[coverage-select] graph-select FAILED: {type(exc).__name__}: {exc}",
+              file=sys.stderr)
+        return WALK_FAILED
+
+
+
+
+def _dirty_files(root: Path) -> list[str]:
+    """Every file of the working tree that differs from HEAD: changed and not
+    committed, or not tracked (and not ignored). Pending tracker ops excepted.
+    Unlike :func:`_uncommitted` this does not stop at the surfaces a change is
+    read from: it says which TREE an analysis saw."""
+    names = set(_git_lines(root, "diff", "--name-only", "HEAD"))
+    names.update(_git_lines(root, "ls-files", "--others", "--exclude-standard"))
+    return sorted(name for name in names if not name.endswith(".ops"))
+
+
+def _tree_of(root: Path, commit: str) -> str | None:
+    """The id of ``commit``'s tree; None when git does not know the commit."""
+    out = _git_lines(root, "rev-parse", "--verify", "--quiet", f"{commit}^{{tree}}")
+    return out[0] if out else None
+
+
+#: How long a store waits for another process that is writing the index.
+STORE_WAIT_SECONDS = 120.0
+
+
+def _store_graph_rows(index: Path, survey: Path, *, head: str, git_tree: str | None,
+                      dirty_files: list[str]) -> graph_rows.StoredGraph | None:
+    """Store ``survey``'s graph as rows in ``index``. None when the file holds
+    no graph (no node and edge lists): the index is then not opened at all.
+
+    The graph is named as the survey cache names it: the survey sits in
+    ``.../<tree state>/<analyzer identity>/survey.json``."""
+    loaded = json.loads(survey.read_text(encoding="utf-8"))
+    if not (isinstance(loaded, dict) and isinstance(loaded.get("nodes"), list)
+            and isinstance(loaded.get("edges"), list)):
+        return None
+    nodes, edges = graph_rows.survey_graph(loaded)
+    # Another checkout's run, or a rebuild, may be storing a graph at this
+    # moment, and a store holds the write lock for seconds: wait for it. The
+    # wait has to start with the connection, whose opening already writes.
+    with contextlib.closing(open_index(index, timeout=STORE_WAIT_SECONDS)) as conn:
+        graph_rows.ensure_schema(conn)
+        stored = graph_rows.store_graph(
+            conn, nodes=nodes, edges=edges, tree=survey.parent.parent.name,
+            build=survey.parent.name, head=head, git_tree=git_tree,
+            dirty_files=dirty_files, at=_now())
+        conn.commit()
+    return stored
+
+
+def _report_stored(stored: graph_rows.StoredGraph | None) -> None:
+    if stored is None:
+        print("[coverage-select] graph rows: the survey holds no node and edge lists; "
+              "nothing stored", file=sys.stderr)
+    else:
+        print(f"[coverage-select] graph rows: stored graph {stored.id} "
+              f"({stored.nodes} nodes, {stored.edges} edges, head {stored.head[:9]}"
+              f"{_dirt(stored)})", file=sys.stderr)
+
+
+def _dirt(graph: graph_rows.StoredGraph) -> str:
+    count = len(graph.dirty_files)
+    return f", and {count} file(s) not in that commit" if count else ""
+
+
+def _described(root: Path, graph: graph_rows.StoredGraph) -> str:
+    age = _graph_age(root, graph)
+    return (f"graph {graph.id}: head {graph.head[:9]}{_dirt(graph)}, "
+            f"{'age not known' if age is None else f'{age} commit(s) old'}, "
+            f"build {graph.build}, {graph.nodes} nodes, {graph.edges} edges, stored {graph.at}")
+
+
+def cmd_graph_store(args: argparse.Namespace) -> int:
+    root = Path(args.repo_root).resolve()
+    head = args.head or _head(root)
+    stored = _store_graph_rows(
+        Path(args.index), Path(args.survey), head=head, git_tree=_tree_of(root, head),
+        dirty_files=_dirty_files(root) if args.head is None else _lines(args.dirty_files))
+    _report_stored(stored)
+    return 0 if stored is not None else 1
+
+
+def cmd_graph_walk(args: argparse.Namespace) -> int:
+    """Exit 0 with ``--output`` written, WALK_NO_GRAPH with nothing written,
+    or WALK_FAILED. It never falls through to main()'s "degrade to silence":
+    silence here would read as "no test depends on this change"."""
+    root = Path(args.repo_root).resolve()
+    try:
+        # Read here and not with _lines(): that helper reads a missing list as
+        # an empty one, and "no list" must not become "nothing changed".
+        changed = [ln.strip() for ln in Path(args.changed_files).read_text(
+            encoding="utf-8").splitlines()
+            if ln.strip() and not ln.strip().startswith("#")]  # as `slice --files` reads it
+        if not Path(args.index).exists():
+            print("[coverage-select] graph-walk: no index, so no stored graph",
+                  file=sys.stderr)
+            return WALK_NO_GRAPH
+        with contextlib.closing(open_index(Path(args.index))) as conn:
+            graph_rows.ensure_schema(conn)
+            if args.graph is not None:
+                graph = next((g for g in graph_rows.stored_graphs(conn)
+                              if g.id == args.graph), None)
+            else:
+                graph = graph_rows.newest_graph(conn, build=args.build)
+            if graph is None:
+                print("[coverage-select] graph-walk: no stored graph"
+                      + (f" with id {args.graph}" if args.graph is not None else "")
+                      + (f" from build {args.build}" if args.build else ""),
+                      file=sys.stderr)
+                return WALK_NO_GRAPH
+            files = graph_rows.walk(conn, graph.id, changed, max_hops=args.max_hops)
+        Path(args.output).write_text("".join(f"{name}\n" for name in files), encoding="utf-8")
+        print(f"[coverage-select] graph-walk: {len(files)} file(s) from "
+              f"{_described(root, graph)}", file=sys.stderr)
+        return 0
+    except Exception as exc:
+        print(f"[coverage-select] graph-walk FAILED: {type(exc).__name__}: {exc}",
+              file=sys.stderr)
+        return WALK_FAILED
+
+
+#: Where a rebuild keeps its checkout, its private survey cache, its lock, its
+#: pid and its log. Real disk on purpose: /tmp is memory on some machines, and
+#: the survey alone is some 350 MB beside an analysis that needs 4 GB.
+DEFAULT_REBUILD_DIR = Path(os.environ.get(
+    "HG_GRAPH_REBUILD_DIR",
+    Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "hypergumbo-graph-rebuild"))
+#: The analysis peaks near 4.2 GB; below this much free memory it is not started.
+REBUILD_MIN_FREE_MB = 6000
+
+
+def _free_mb() -> int | None:
+    """MemAvailable in MB; None where /proc/meminfo does not say."""
+    try:
+        for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
+            if line.startswith("MemAvailable:"):
+                return int(line.split()[1]) // 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
+def _test_run_pid(root: Path) -> int | None:
+    """The pid of a smart-test running in ``root``, from the pid file it keeps
+    beside its lock; None when there is none or the process is gone. Read, not
+    locked: taking smart-test's own lock to look would refuse a run that
+    starts in that instant."""
+    try:
+        pid = int((root / ".ci" / ".smart-test.lock.pid").read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return None
+    return pid if _alive(pid) else None
+
+
+def _alive(pid: int) -> bool:
+    """Whether process ``pid`` is still running. A process that has ended and
+    not yet been collected by its parent (a zombie) still answers a signal;
+    it is over, and waiting for it could last as long as its parent does."""
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    try:
+        # The field after the parenthesised command name is the state.
+        state = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()[0]
+    except (OSError, IndexError):
+        return True
+    return state != "Z"
+
+
+def _terminated(_signum: int, _frame: object) -> None:
+    raise SystemExit(143)
+
+
+def cmd_graph_rebuild(args: argparse.Namespace) -> int:
+    """:func:`_graph_rebuild`, with every failure it did not foresee written to
+    its log and returned as exit 1. Left to main(), which turns any exception
+    into exit 0 for the commands that ride on a test run, a rebuild that
+    stored nothing would look like one that had."""
+    work = Path(args.work_dir)
+    work.mkdir(parents=True, exist_ok=True)
+
+    def say(message: str) -> None:
+        with open(work / "rebuild.log", "a", encoding="utf-8") as log:
+            log.write(f"{_now()} {message}\n")
+        print(f"[coverage-select] graph-rebuild: {message}", file=sys.stderr)
+
+    try:
+        return _graph_rebuild(args, work, say)
+    except Exception as exc:
+        say(f"failed: {type(exc).__name__}: {exc}")
+        return 1
+
+
+def _graph_rebuild(args: argparse.Namespace, work: Path, say) -> int:
+    """Analyse ``--commit`` and store its graph, unless that graph is stored.
+
+    WHY A COMMIT AND NOT THE WORKING TREE. smart-test selects from a stored
+    graph by seeding every file that differs between the graph's tree and the
+    current one, so a graph of the branch's BASELINE commit (its merge-base
+    with dev) differs from the branch by the branch's own change and nothing
+    else: the selection is exact. A graph of an edited working tree is of a
+    tree nobody will be on again.
+
+    HOW. A detached checkout of the commit (``git worktree``, hooks off) in
+    the rebuild directory; the installed hypergumbo's slice there, with a
+    survey cache of its own so that its one survey is found and removed; the
+    rows stored under the commit, with no uncommitted files.
+
+    IT GIVES WAY. One rebuild at a time (a lock). It waits for the process
+    ``--after-pid`` to be gone (the smart-test that started it) and ``--settle``
+    seconds more, then does not start while a smart-test run holds the checkout, a
+    pre-PR run of the repository is going (any checkout's: scripts/lib/prepr_gate.py;
+    the rebuild beside the typed self-map is how that map was killed for memory) or
+    memory is short, and smart-test (and a pre-PR run) stops it when a run starts: SIGTERM ends
+    the analysis and removes the checkout. Nothing is lost but the time; the
+    next run starts it again.
+
+    Exit 0 when the graph is stored or was already, 1 when it could not be
+    made, 2 when it gave way or was stopped. Every outcome is one line in
+    ``rebuild.log`` in the rebuild directory.
+    """
+    root = Path(args.repo_root).resolve()
+    resolved = _git_lines(root, "rev-parse", "--verify", "--quiet", f"{args.commit}^{{commit}}")
+    tree = _tree_of(root, resolved[0]) if resolved else None
+    if not resolved or tree is None:
+        say(f"git does not know the commit {args.commit}")
+        return 1
+    commit = resolved[0]
+    if Path(args.index).exists():
+        with contextlib.closing(open_index(Path(args.index))) as conn:
+            graph_rows.ensure_schema(conn)
+            have = next((g for g in graph_rows.stored_graphs(conn)
+                         if g.git_tree == tree and not g.dirty_files
+                         and (args.build is None or g.build == args.build)), None)
+        if have is not None:
+            say(f"the graph of {commit[:9]} is stored already (graph {have.id})")
+            return 0
+
+    lock = os.open(work / "rebuild.lock", os.O_CREAT | os.O_RDWR, 0o644)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(lock)
+        say("another rebuild is running")
+        return 2
+    pid_file = work / "rebuild.pid"
+    checkout, cache = work / "tree", work / "cache"
+    child: subprocess.Popen[bytes] | None = None
+
+    def clear() -> None:
+        """Remove the checkout and the private cache, whoever left them.
+
+        No ``git worktree prune``: that drops the registration of EVERY
+        worktree whose directory is missing at that moment, and the
+        repository's other worktrees are not this command's to judge.
+        ``worktree remove`` drops this checkout's own registration whether
+        or not its directory is still there (git 2.43)."""
+        _git(root, "worktree", "remove", "--force", str(checkout))
+        shutil.rmtree(checkout, ignore_errors=True)
+        shutil.rmtree(cache, ignore_errors=True)
+
+    signal.signal(signal.SIGTERM, _terminated)
+    started = time.monotonic()
+    try:
+        pid_file.write_text(f"{os.getpid()}\n", encoding="utf-8")
+        while args.after_pid is not None and _alive(args.after_pid):
+            time.sleep(1.0)
+        time.sleep(args.settle)
+        running = _test_run_pid(root)
+        if running is not None:
+            say(f"not started: a test run (pid {running}) has the checkout")
+            return 2
+        pre_pr = prepr_gate.pre_pr_run(root)
+        if pre_pr is not None:
+            say(f"not started: {pre_pr} has the machine")
+            return 2
+        free = _free_mb()
+        if free is not None and free < args.min_free_mb:
+            say(f"not started: {free} MB of memory free, {args.min_free_mb} needed")
+            return 2
+        clear()
+        added = subprocess.run(  # noqa: S603
+            ["git", "-C", str(root), "-c", "core.hooksPath=/dev/null",  # noqa: S607
+             "worktree", "add", "--detach", "--quiet", str(checkout), commit],
+            capture_output=True)
+        if added.returncode != 0:
+            say(f"no checkout of {commit[:9]}: "
+                f"{added.stderr.decode('utf-8', 'replace').strip()[:200]}")
+            return 1
+        tracked = _git_z(root, "ls-tree", "-r", "--name-only", "-z", commit)
+        seed = next((name for name in tracked if _SLICED_SOURCE_PATH.match(name)),
+                    tracked[0] if tracked else None)
+        if seed is None:
+            say(f"the commit {commit[:9]} holds no file")
+            return 1
+        (work / "seed.txt").write_text(f"{seed}\n", encoding="utf-8")
+        # The installed hypergumbo must run its OWN code. A run in a worktree
+        # pins PYTHONPATH to the worktree's sources, the installed command
+        # inherits it, and it then analyses with the code under test under
+        # another analyzer build's name.
+        environment = {
+            **os.environ, "XDG_CACHE_HOME": str(cache), "HF_HUB_OFFLINE": "1",
+            "HF_HOME": os.environ.get("HF_HOME") or str(Path(os.environ.get(
+                "XDG_CACHE_HOME", Path.home() / ".cache")) / "huggingface")}
+        environment.pop("PYTHONPATH", None)
+        minimal = ["--minimal"] if "--minimal" in subprocess.run(  # noqa: S603
+            [args.hg, "slice", "--help"], capture_output=True, text=True,
+            env=environment).stdout else []
+        with open(work / "analysis.log", "wb") as analysis_log:
+            child = subprocess.Popen(  # noqa: S603
+                [args.hg, "slice", "--files", str(work / "seed.txt"), *minimal,
+                 "--output", str(work / "slice.out")],
+                cwd=str(checkout), env=environment, stdout=analysis_log,
+                stderr=subprocess.STDOUT)
+            code = child.wait()
+        child = None
+        if code != 0:
+            say(f"the analysis of {commit[:9]} failed (exit {code}); see {work / 'analysis.log'}")
+            return 1
+        surveys = sorted(cache.glob("hypergumbo/*/results/*/*/survey.json"))
+        if len(surveys) != 1:
+            say(f"the analysis of {commit[:9]} left {len(surveys)} surveys; exactly 1 is its graph")
+            return 1
+        stored = _store_graph_rows(Path(args.index), surveys[0], head=commit, git_tree=tree,
+                                   dirty_files=[])
+        if stored is None:
+            say(f"the survey of {commit[:9]} holds no node and edge lists")
+            return 1
+        say(f"stored graph {stored.id} of {commit[:9]} ({stored.nodes} nodes, {stored.edges} "
+            f"edges, build {stored.build}) in {time.monotonic() - started:.0f} s")
+        return 0
+    except SystemExit:
+        say(f"stopped after {time.monotonic() - started:.0f} s: a test run has the machine")
+        return 2
+    finally:
+        if child is not None and child.poll() is None:
+            child.terminate()
+            child.wait()
+        clear()
+        pid_file.unlink(missing_ok=True)
+        os.close(lock)
+
+
+def cmd_graph_list(args: argparse.Namespace) -> int:
+    root = Path(args.repo_root).resolve()
+    if not Path(args.index).exists():
+        print("no index: no stored graph")
+        return 0
+    with contextlib.closing(open_index(Path(args.index))) as conn:
+        graph_rows.ensure_schema(conn)
+        graphs = graph_rows.stored_graphs(conn)
+    for graph in graphs:
+        print(_described(root, graph))
+    if not graphs:
+        print("no stored graph")
+    return 0
+
+
+def cmd_wall_report(args: argparse.Namespace) -> int:
+    """Print the run's wall time against the local target (wall_time.py).
+    smart-test hands in the seconds it timed around its own steps."""
+    parts = {"the type gate": args.gate, args.selection_name: args.selection,
+             "the tests": args.tests}
+    times = junit_times(Path(args.junit)) if args.junit else None
+    print(wall_report(total=args.total, parts=parts, tests=times))
+    return 0
+
+
+def cmd_statement_bar(args: argparse.Namespace) -> int:
+    """Print the by-statement selector's bar, counted from the run records.
+    Exit 0 when it is met, 1 when it is not (yet, or because of a miss)."""
+    bar = evaluate_statement_bar(load_observations(Path(args.runs)))
+    print(f"[coverage-select] the by-statement selector's bar, from {args.runs}")
+    print(bar.summary())
+    return 0 if bar.verdict == "met" else 1
 
 
 def cmd_stale_report(args: argparse.Namespace) -> int:
@@ -564,10 +1314,112 @@ def cmd_stale_report(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_run_record(args: argparse.Namespace) -> int:
-    root = Path(args.repo_root).resolve()
+def _by_statement_facts(root: Path, index: Path, base: str, changed: list[str],
+                        failed: set[str] | None) -> dict[str, object] | None:
+    """What the by-statement selector would have selected for this change,
+    from the index as it stands NOW (the caller has not folded this run into
+    it yet), and what that would have cost the run's failed tests.
+
+    ``failed_not_selected`` is the result that counts against the selector: a
+    test that reached a changed function, FAILED, and would have been left
+    out. A failed test that reached no changed function is no business of a
+    selector that only narrows "reached a changed function". It is the
+    selector's answer ALONE: what acts on it runs a changed test file whole,
+    so the bar (``selection_log.evaluate_statement_bar``) sets aside a failed
+    test whose own file is among ``changed``.
+
+    A change with no package source (a YAML catalogue, a script, nothing at
+    all) gets the same facts, for no changed block: the row names every file
+    the selector has no rule for (``files_not_judged``) instead of holding
+    nothing, and a reader counts it as an answer that left no test out. With
+    no index at all the selector was not asked, and the row says ``None``.
+    """
+    if not index.exists():
+        return None
+    sources = [name for name in changed if _SLICED_SOURCE_PATH.match(name)]
+    base_sources = {str(root / name): _base_source(root, base, name) for name in sources}
+    with contextlib.closing(open_index(index)) as conn:
+        # With no source the selector answers no block, and still names the
+        # tests coverage cannot speak for.
+        chosen = select_by_statement(conn, base_sources, root)
+    tests = rebase_to_repo(chosen.tests, root)
+    by_block = rebase_to_repo(chosen.by_block, root)
+    facts: dict[str, object] = {
+        "changed_blocks": len(chosen.answers),
+        "answers": dict(sorted(collections.Counter(chosen.answers.values()).items())),
+        "import_time_blocks": len(chosen.import_time),
+        # Not zero: the index has never seen that many of the changed blocks,
+        # and "tests" is then not every test the change needs.
+        "unknown_blocks": len(chosen.unknown),
+        "tests": len(tests),
+        "by_block": len(by_block),
+        "failed_reaching_a_changed_block": None,
+        # The failed tests the selector could have left out: they reached a
+        # function it narrowed. A run counts toward the selector's bar only
+        # when this is not empty (coverage-select statement-bar).
+        "failed_reaching_a_narrowed_block": None,
+        "failed_not_selected": None,
+        # Failed tests coverage cannot speak for (their own call ran no
+        # measured code, they start a program that can run Python, or they
+        # have no read record): the selector narrowed none of them, and one
+        # outside "tests" is a test it says nothing about.
+        "failed_coverage_cannot_speak_for": None,
+        # Changed files the selector has no rule for (anything that is not
+        # package source): it says nothing about the tests they need.
+        "files_not_judged": sorted(set(changed) - set(sources)),
+    }
+    if failed is not None:
+        narrowed = rebase_to_repo(chosen.narrowed, root)
+        facts["failed_reaching_a_changed_block"] = sorted(failed & by_block)
+        facts["failed_reaching_a_narrowed_block"] = sorted(failed & narrowed)
+        facts["failed_not_selected"] = sorted((failed & by_block) - tests)
+        facts["failed_coverage_cannot_speak_for"] = sorted(
+            failed & rebase_to_repo(chosen.cannot_speak, root))
+    return facts
+
+
+def _tree_tokens(root: Path, paths: set[str]) -> dict[str, str | None]:
+    """``"<mode> <blob>"`` of each path as the working tree holds it, spelled
+    as ``git ls-tree`` spells a committed one; ``None`` for a path that is no
+    file there.
+
+    ``None`` means ABSENT and nothing else. A file that is there and cannot
+    be hashed (unreadable, gone between the listing and the read, a name the
+    path list cannot carry) raises: read as absent, it would compare equal to
+    the same failure on another day and a changed file would go unseen."""
+    tokens: dict[str, str | None] = dict.fromkeys(paths)
+    regular = sorted(p for p in paths if (root / p).is_file() and not (root / p).is_symlink())
+    if any("\n" in path for path in regular):
+        raise RuntimeError("a differing path holds a newline: the tree cannot be named")
+    done = subprocess.run(["git", "-C", str(root), "hash-object", "--stdin-paths"],  # noqa: S603, S607
+                          input="".join(f"{path}\n" for path in regular),
+                          capture_output=True, text=True)
+    blobs = done.stdout.split()
+    if done.returncode != 0 or len(blobs) != len(regular):
+        raise RuntimeError("git could not hash the differing files: " + done.stderr.strip()[:200])
+    for path, blob in zip(regular, blobs, strict=True):
+        mode = "100755" if (root / path).stat().st_mode & 0o100 else "100644"
+        tokens[path] = f"{mode} {blob}"
+    for path in paths:
+        if (root / path).is_symlink():
+            tokens[path] = f"120000 {os.readlink(root / path)}"
+    return tokens
+
+
+def _environment() -> str:
+    """The interpreter running this script and what is installed for it:
+    under smart-test, the one on PATH that pytest runs under too."""
+    from importlib import metadata
+
+    return environment_id(sys.version, [
+        (dist.metadata["Name"] or "", dist.version) for dist in metadata.distributions()])
+
+
+def _begin(root: Path, runs: Path, base_branch: str) -> dict[str, object]:
+    """What a run is against, read now: the commit, the baseline, the change
+    (and its patch, stored), the tree by content and the environment."""
     head = _head(root)
-    base = "".join(_git_lines(root, "merge-base", "HEAD", args.base_branch)) or "unknown"
+    base = "".join(_git_lines(root, "merge-base", "HEAD", base_branch)) or "unknown"
     tracked, untracked = _uncommitted(root)
     committed = [f for f in _git_lines(root, "diff", "--name-only", f"{base}..HEAD")
                  if not f.endswith(".ops")]
@@ -578,19 +1430,427 @@ def cmd_run_record(args: argparse.Namespace) -> int:
         # rc 1 is git's "the two differ", which a new file always does.
         patch += _git(root, "diff", "--binary", "--no-index", "--", "/dev/null", path,
                       ok=(0, 1)) or b""
-    snapshot = store_snapshot(Path(args.runs).with_suffix(".d"), patch) if patch else None
+    # The state takes EVERY path that differs, tracker data and files outside
+    # the change surface included: what counts as a change is a reader's
+    # question, and a path left out here cannot be asked about later.
+    # -z: without it git quotes a name that is not plain ASCII, and the quoted
+    # spelling is no path.
+    differing = _tree_tokens(root, {
+        *_git_z(root, "diff", "--name-only", "--no-renames", "-z", "HEAD"),
+        *_git_z(root, "ls-files", "--others", "--exclude-standard", "-z")})
+    return {
+        "at": _now(), "head": head, "base": base,
+        "changed_files": sorted({*committed, *tracked, *untracked}),
+        "snapshot": store_snapshot(runs.with_suffix(".d"), patch) if patch else None,
+        # A detached HEAD has no branch: symbolic-ref fails and that is None.
+        "branch": "".join(_git_lines(root, "symbolic-ref", "--short", "-q", "HEAD")) or None,
+        "differing": differing,
+        "state": state_id(TreeState(head, differing)),
+        "environment": _environment(),
+        "root": str(root),
+    }
+
+
+def cmd_run_begin(args: argparse.Namespace) -> int:
+    """Write what the run about to start is against (``--out``), for
+    ``run-record --begun`` to keep. Read BEFORE the tests: afterwards the tree
+    holds whatever the run rewrote (the manifest) or the caller edited
+    meanwhile, and that is not what the tests ran against."""
+    root = Path(args.repo_root).resolve()
+    Path(args.out).write_text(json.dumps(_begin(root, Path(args.runs), args.base_branch)))
+    return 0
+
+
+def _json_file(path: str | None) -> dict[str, object] | None:
+    """The object in ``path``; None for no path, no file, or no object."""
+    if not path or not Path(path).exists():
+        return None
+    try:
+        loaded = json.loads(Path(path).read_text())
+    except ValueError:
+        return None
+    return loaded if isinstance(loaded, dict) else None
+
+
+def cmd_run_record(args: argparse.Namespace) -> int:
+    """Append the run's record. With ``--begun`` (what ``run-begin`` wrote
+    when the run started) the record is of that tree; without it the tree is
+    read now, as it stands after the run, and that is what the record says
+    (``state`` and ``differing`` are then null: the tree the tests ran against
+    was not read)."""
+    root = Path(args.repo_root).resolve()
+    begun = _json_file(args.begun)
+    at_start = begun is not None
+    if begun is None:
+        begun = _begin(root, Path(args.runs), args.base_branch)
+    base = str(begun["base"])
+    changed_files = [str(f) for f in begun["changed_files"]]
     ran = failed = None
     if args.junit and Path(args.junit).exists():
         ran = ran_tests_from_junit(Path(args.junit), root)
         failed = failed_tests_from_junit(Path(args.junit), root)
+    try:
+        by_statement = _by_statement_facts(root, Path(args.index), base, changed_files, failed)
+    except Exception as exc:
+        # The record of the run matters more than this one field of it.
+        by_statement = {"error": f"{type(exc).__name__}: {exc}"}
+    kept, skipped = _kept_part(args, root, begun) if at_start else (None, None)
     append_run_record(
-        Path(args.runs), at=_now(), kind=args.kind, head=head, base=base,
-        changed_files=sorted({*committed, *tracked, *untracked}),
-        snapshot=snapshot,
+        Path(args.runs), at=_now(), kind=args.kind, head=str(begun["head"]), base=base,
+        changed_files=changed_files,
+        snapshot=begun["snapshot"],
         ran_files=None if ran is None else {t.split("::")[0] for t in ran},
         tests_ran=None if ran is None else len(ran),
-        failed=failed, exit_code=args.exit,
+        failed=failed, exit_code=args.exit, by_statement=by_statement,
+        branch=begun["branch"],
+        wall_s=args.wall_s, tests_s=args.tests_s,
+        state=begun["state"] if at_start else None,
+        differing=begun["differing"] if at_start else None,
+        environment=begun["environment"],
+        outcome=outcome_facts(_json_file(args.outcome)),
+        root=begun.get("root"), kept=kept, skipped=skipped,
+        order=order_facts(_lines(args.order), _front(args.order_front), failed),
     )
+    return 0
+
+
+#: The test-timing store ``scripts/test-leaderboard`` keeps (every run's junit
+#: is ingested into it).
+DEFAULT_TIMINGS = Path.home() / "hypergumbo_lab_notebook" / "test_timings.json"
+
+
+def cmd_run_order(args: argparse.Namespace) -> int:
+    """Print the run set in the order to hand it to pytest: the cheapest file
+    first, a file the front names counted as cheaper (``run_order.ordered``
+    holds the rule and why).
+
+    PRINTS NOTHING when there is no timing store to read or it holds no time
+    for any file of the run set: the caller then keeps the order it has. An
+    order made up without costs would be the caller's order shuffled by
+    nothing."""
+    run_set = _lines(args.run_set)
+    timings = _json_file(args.timings)
+    seconds = file_seconds(timings) if isinstance(timings, dict) else {}
+    if not any(name in seconds for name in run_set):
+        return 0
+    for name in ordered(run_set, seconds, set(_front(args.front))):
+        print(name)
+    return 0
+
+
+def _front(path: str | None) -> dict[str, str]:
+    """``target -> group`` from smart-test's front file: one ``group<TAB>target``
+    line for each target a rule put ahead of the rest. No file: no group."""
+    front: dict[str, str] = {}
+    for line in _lines(path):
+        group, _, target = line.partition("\t")
+        if target:
+            front.setdefault(target, group)
+    return front
+
+
+def _coverage_files(db: Path, since: float) -> list[Path]:
+    """The files that hold a run's coverage data: ``db`` when the run wrote
+    it. A run that was STOPPED (the early stop, an interrupt) leaves no
+    combined file, only one part per xdist worker beside it (``<db>.<host>.
+    pid…``); those are read instead, and only the ones written since the run
+    began (``since``, seconds), so a part an earlier run left is never taken
+    for this run's. A worker that wrote no part loses its lines here: a kept
+    line can be missing, never invented."""
+    if db.exists():
+        return [db]
+    return sorted(part for part in db.parent.glob(db.name + ".*")
+                  if part.is_file() and part.stat().st_mtime >= since)
+
+
+def _coverage_rows(db: Path, root: Path, gated: set[str]) -> list[tuple[str, str, list[int]]]:
+    """``(source file, context, lines)`` for the ``gated`` files, as the
+    coverage data at ``db`` holds them. Files are stored by absolute path."""
+    from coverage.numbits import numbits_to_nums
+
+    rows: list[tuple[str, str, list[int]]] = []
+    with contextlib.closing(sqlite3.connect(f"file:{db}?mode=ro", uri=True)) as conn:
+        wanted = {str(root / rel): rel for rel in gated}
+        for file_id, path in conn.execute("SELECT id, path FROM file").fetchall():
+            if path in wanted:
+                rows.extend(
+                    (wanted[path], context, numbits_to_nums(numbits))
+                    for context, numbits in conn.execute(
+                        "SELECT c.context, lb.numbits FROM line_bits lb "
+                        "JOIN context c ON c.id = lb.context_id WHERE lb.file_id = ?",
+                        (file_id,)))
+    return rows
+
+
+def _kept_part(
+    args: argparse.Namespace, root: Path, begun: dict[str, object],
+) -> tuple[str | None, dict[str, object] | None]:
+    """Store the coverage part this run's record keeps (``--keep-coverage``,
+    ``--gated``) and return its digest, with what the run skipped on an
+    earlier record (``--plan``). (None, None) when nothing was asked or the
+    coverage data is not there."""
+    if not args.keep_coverage or not args.gated:
+        return None, None
+    began = datetime.fromisoformat(str(begun["at"])).timestamp()
+    files = _coverage_files(Path(args.keep_coverage), began)
+    if not files:
+        return None, None
+    store = Path(args.runs).with_suffix(".d")
+    gated = set(_lines(args.gated))
+    users = _shared_users(Path(args.source_reads), began) if args.source_reads else None
+    kept = pass_cache.keep(
+        [row for db in files for row in _coverage_rows(db, root, gated)], gated, users)
+    plan = _json_file(args.plan)
+    skipped: dict[str, object] | None = None
+    if plan is not None and plan.get("skipped"):
+        if plan.get("state") != begun["state"]:
+            # The plan was made for another tree than the run started on: its
+            # skips are not this record's to pass on, and neither is anything
+            # else the run concluded with them missing.
+            return None, None
+        names = [str(f) for f in plan["skipped"]]
+        old = pass_cache.from_json(load_kept(store, str(plan.get("kept"))) or {})
+        kept = pass_cache.merged(kept, old, set(names))
+        skipped = {"files": names, "state": plan.get("from_state"), "at": plan.get("from_at")}
+    return store_kept(store, pass_cache.to_json(kept)), skipped
+
+
+def _shared_users(reads: Path, since: float) -> dict[str, frozenset[str]] | None:
+    """``shared context -> test files`` from the recorder's files of THIS run
+    (``pytest_source_reads``), or None when there are none or one of them is
+    older than the run (``since``, seconds): a file another run left names
+    users that are not this run's, and too few users would lend a line."""
+    parts = sorted(reads.glob("*.json")) if reads.is_dir() else []
+    if not parts or any(part.stat().st_mtime < since for part in parts):
+        return None
+    return pass_cache.users_by_context(shared_work_used(reads))
+
+
+#: Run by :func:`_lines_run_by_import` in a fresh interpreter: import the
+#: modules under coverage, print the lines each measured file ran. An import
+#: that raises ends it non-zero and nothing is taken from it.
+_IMPORT_PROBE = """
+import importlib, json, sys
+import coverage
+spec = json.loads(sys.argv[1])
+if sys.path and sys.path[0] == "":
+    del sys.path[0]
+sys.path[:0] = spec["paths"]
+cov = coverage.Coverage(data_file=None, include=spec["include"], config_file=False)
+cov.start()
+try:
+    for name in spec["modules"]:
+        importlib.import_module(name)
+finally:
+    cov.stop()
+data = cov.get_data()
+print(json.dumps({path: sorted(data.lines(path) or []) for path in spec["include"]}))
+"""
+
+#: Seconds an import probe may take before it is given up (nothing is lent).
+_IMPORT_PROBE_TIMEOUT = 300
+
+
+def _lines_run_by_import(
+    root: Path, sources: list[str], measured: Iterable[str],
+) -> dict[str, frozenset[int]]:
+    """The lines of the ``measured`` files that importing ``sources`` runs in
+    the tree as it stands, in this interpreter's environment: a fresh
+    interpreter imports each (by the dotted name its source root gives it)
+    under coverage. Empty when none of them has such a name, or the probe
+    fails or overruns: then only what the text shows is lent."""
+    named = [(source, module_name(source)) for source in sources]
+    modules = [name for _source, name in named if name]
+    if not modules:
+        return {}
+    paths = sorted({str(root.joinpath(*Path(source).parts[:3])) for source, name in named if name})
+    include = {str(root / source): source for source in measured}
+    spec = {"paths": paths, "modules": modules, "include": sorted(include)}
+    try:
+        done = subprocess.run(
+            [sys.executable, "-c", _IMPORT_PROBE, json.dumps(spec)], cwd=str(root),
+            capture_output=True, text=True, timeout=_IMPORT_PROBE_TIMEOUT)
+        if done.returncode != 0:
+            return {}
+        found = json.loads(done.stdout)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return {}
+    return {include[path]: frozenset(int(n) for n in lines)
+            for path, lines in found.items() if path in include and lines}
+
+
+def _token_at(root: Path, commit: str, path: str) -> str | None:
+    """``"<mode> <blob>"`` of ``path`` in ``commit``; None when it has none."""
+    out = _git_lines(root, "ls-tree", commit, "--", path)
+    fields = out[0].split(None, 3) if out else []
+    return f"{fields[0]} {fields[2]}" if len(fields) == 4 and fields[1] == "blob" else None
+
+
+def _reached(root: Path, index: Path, modified: tuple[str, ...]) -> set[str] | None:
+    """The test files a change to the ``modified`` test files reaches, or None
+    when no stored graph can be asked.
+
+    Three sources: the files the newest stored graph says depend on a
+    modified file (a test file another imports is an edge of the graph); the
+    test files that differ from that graph's tree and mention a modified
+    file, which covers an import the graph is too old to hold; and the tests
+    recorded reading a modified file as data.
+    """
+    if not modified:
+        return set()
+    if not index.exists():
+        return None
+    with contextlib.closing(open_index(index)) as conn:
+        graph_rows.ensure_schema(conn)
+        graph = next((g for g in graph_rows.stored_graphs(conn)
+                      if g.git_tree and _git_knows(root, f"{g.git_tree}^{{tree}}")), None)
+        if graph is None or graph.git_tree is None:
+            return None
+        loaded = graph_rows.load_graph(conn, graph.id)
+        reached = set(graph_rows.dependent_files(sorted(modified), loaded.nodes, loaded.reverse))
+        since = {*_git_z(root, "diff", "--name-only", "--no-renames", "-z", graph.git_tree),
+                 *_git_z(root, "ls-files", "--others", "--exclude-standard", "-z"),
+                 *graph.dirty_files}
+        for name in sorted(since):
+            if graph_select.is_test_file(name) and (root / name).is_file():
+                text = (root / name).read_text(errors="replace")
+                if any(graph_select.mentions(test, text) for test in modified):
+                    reached.add(name)
+        reached.update(tests_reading(conn, modified))
+    return reached
+
+
+def cmd_pass_plan(args: argparse.Namespace) -> int:
+    """Name the selected test files (``--run-set``) that need not run: the
+    newest record of a self-selected run in this checkout that kept coverage
+    vouches for them (``pass_cache.py`` holds every rule).
+
+    Writes what the run starts on to ``--begun-out`` (``run-begin``'s file:
+    the plan and the run's record are of ONE reading of the tree), the files
+    to skip to ``--out-skip`` and, when there are any, the plan to
+    ``--out-plan``: the record it rests on and the lines of the gated files
+    the skipped files are known to run. Prints one line when a record was
+    used or turned down; nothing when there is none to ask.
+    """
+    root = Path(args.repo_root).resolve()
+    runs = Path(args.runs)
+    # Whatever an earlier run left goes first: if reading the tree fails, no
+    # file must stand in for this run's reading, plan or skip list.
+    for stale in (args.begun_out, args.out_plan):
+        Path(stale).unlink(missing_ok=True)
+    Path(args.out_skip).write_text("")
+    begun = _begin(root, runs, args.base_branch)
+    Path(args.begun_out).write_text(json.dumps(begun))
+    selected = _lines(args.run_set)
+    row = next((r for r in reversed(load_observations(runs))
+                if r.get("kind") == "selected" and r.get("kept")
+                and r.get("root") == str(root)), None)
+    if row is None or not selected:
+        return 0
+    why = pass_cache.refusal(row, environment=str(begun["environment"]), root=str(root))
+    if why is None and not _git_knows(root, f"{row['head']}^{{commit}}"):
+        why = "git no longer has its commit"
+    stored = None if why else load_kept(runs.with_suffix(".d"), str(row["kept"]))
+    if why is None and stored is None:
+        why = "its kept coverage is gone"
+    kept = pass_cache.from_json(stored or {})
+    if why is None:
+        why = pass_cache.gate_refusal(kept, _lines(args.gated))
+    skip: list[str] = []
+    if why is None:
+        differences = pass_cache.delta(
+            TreeState(str(row["head"]), row["differing"]),
+            TreeState(str(begun["head"]), begun["differing"]),
+            token_at=lambda commit, path: _token_at(root, commit, path),
+            committed=lambda a, b: _git_z(root, "diff", "--name-only", "--no-renames", "-z", a, b))
+        verdict = pass_cache.judge(differences, is_test_file=graph_select.is_test_file)
+        reached = _reached(root, Path(args.index), verdict.modified_tests) if verdict.usable else None
+        if not verdict.usable:
+            why = verdict.why
+        elif reached is None:
+            why = "no stored graph says what depends on the modified test files"
+        else:
+            skip = pass_cache.skippable(selected, pass_cache.passed_whole(row),
+                                        reached | set(verdict.modified_tests))
+    if why is not None:
+        print(f"Pass cache not used: the run recorded at {row['at']} cannot vouch ({why})")
+        return 0
+    if not skip:
+        return 0
+    # The sources are as the record's run saw them: the delta holds test
+    # files only. What their text shows to run at import is lent without a
+    # run; a line run under no test beyond that (a decorator's body, a cached
+    # function called at top level) only if importing the module now runs it.
+    at_import = {source: pass_cache.import_time_lines(_text(root / source))
+                 for source in kept.at_import}
+    wanted = pass_cache.to_import(kept, set(skip), at_import)
+    imported = _lines_run_by_import(root, wanted, kept.at_import) if wanted else {}
+    for source, ran in imported.items():
+        at_import[source] = at_import.get(source, frozenset()) | ran
+    lines = pass_cache.carried(kept, set(skip), at_import)
+    Path(args.out_plan).write_text(json.dumps({
+        "state": begun["state"], "from_state": row["state"], "from_at": row["at"],
+        "kept": row["kept"], "skipped": skip,
+        "carried": pass_cache.to_json(pass_cache.KeptLines(at_import=lines))["at_import"],
+        "measured": sorted(kept.measured),
+    }))
+    # LAST: the skip list is what the caller acts on, and it must not exist
+    # without the plan that justifies it.
+    Path(args.out_skip).write_text("".join(f"{path}\n" for path in skip))
+    print(f"Pass cache skipped {len(skip)} of {len(selected)} test file(s): each passed in "
+          f"the run recorded at {row['at']} (state {str(row['state'])[:12]}), and nothing "
+          "that differs since reaches it (--no-pass-cache runs them)")
+    return 0
+
+
+def _text(path: Path) -> str:
+    """The file's text; empty when it cannot be read (nothing is then claimed
+    about it)."""
+    try:
+        return path.read_text()
+    except (OSError, ValueError):
+        return ""
+
+
+#: The coverage context the carried lines are stored under in a merged copy.
+_PASS_CONTEXT = "|pass-cache|"
+
+
+def cmd_pass_merge(args: argparse.Namespace) -> int:
+    """Write ``--out``: a copy of this run's coverage data (``--coverage-db``,
+    when the run left one) plus the lines the plan (``--plan``) says the
+    skipped files run. The copy is for the coverage gate alone: the run's own
+    data stays as measured, which is what the selection index is told."""
+    import coverage
+
+    root = Path(args.repo_root).resolve()
+    out = Path(args.out)
+    out.unlink(missing_ok=True)
+    # EXIT 1 ON ANY FAILURE, unlike this script's other commands: the caller
+    # gates on the copy, and a copy that is missing or half made reads as "no
+    # data", which a gate passes.
+    try:
+        plan = _json_file(args.plan)
+        if plan is None:
+            raise RuntimeError(f"no plan at {args.plan}")
+        carried = pass_cache.from_json(
+            {"by_test": {}, "at_import": plan.get("carried") or {}}).at_import
+        if args.coverage_db and Path(args.coverage_db).exists():
+            shutil.copyfile(args.coverage_db, out)
+        data = coverage.CoverageData(basename=str(out))
+        data.read()
+        data.set_context(_PASS_CONTEXT)
+        # Every file the record's run measured is named, with no line when
+        # none is carried: a report leaves out a file it has no data for, and
+        # a file left out cannot fail the gate.
+        named = {str(root / source): [] for source in plan.get("measured") or []}
+        named.update({str(root / source): sorted(lines) for source, lines in carried.items()})
+        data.add_lines(named)
+        data.write()
+    except Exception as exc:
+        out.unlink(missing_ok=True)
+        print(f"[coverage-select] pass-merge failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -614,6 +1874,45 @@ def cmd_line_records(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_budget_report(args: argparse.Namespace) -> int:
+    """Print the budget report for the manifest committed at ``--at``: its
+    baseline to ``--at`` is the change, its selected files minus its
+    ``#-`` lines are the run (``budget_report`` holds every rule)."""
+    root = Path(args.repo_root).resolve()
+    text = _base_source(root, args.at, ".ci/affected-tests.txt")
+    manifest = budget_report.parse_manifest(text or "")
+    if manifest.baseline is None:
+        print(f"budget-report: no manifest with a baseline at {args.at}")
+        return 0
+    diff = subprocess.run(["git", "-C", str(root), "diff", "--name-only", manifest.baseline,
+                           args.at], capture_output=True, text=True, check=True).stdout
+    changed = [rel for rel in diff.splitlines() if budget_report.is_package_source(rel)]
+    versions = {str(root / rel): (_base_source(root, manifest.baseline, rel),
+                                  _base_source(root, args.at, rel)) for rel in changed}
+    verdict = _base_source(root, args.verdict_ref, "scheduled/full-suite.json")
+    measured = json.loads(verdict).get("coverage") if verdict else None
+    timings = budget_report.load_timings(Path(args.timings))
+    with contextlib.closing(open_index(Path(args.index))) as conn:
+        found = budget_report.changed_statements(conn, versions)
+        selected = budget_report.tests_of_files(conn, manifest.files)
+        ran = selected - manifest.deselected
+        ranking = budget_report.rank_cheapest_cover(
+            {t: s for t, s in found.covers.items() if t in ran}, timings)
+        def counts(path: str) -> bool:
+            return budget_report.is_package_source(budget_report.relative(path, root))
+
+        risk = budget_report.at_risk(conn, set(found.covers), ran, counts)
+        # What a cut to the ranking alone would leave unmeasured.
+        cut = budget_report.at_risk(conn, set(found.covers),
+                                    {step.test for step in ranking.steps}, counts)
+    print(f"budget-report: {args.at} against its baseline {manifest.baseline[:12]}; "
+          f"{len(changed)} package source file(s) changed")
+    print(budget_report.render(ranking, risk, measured, root, selected=len(selected),
+                               selected_seconds=sum(timings.get(t, 0.0) for t in selected),
+                               ran=len(ran), unrecorded=found.unrecorded, cut=cut))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo-root", default=".")
@@ -622,7 +1921,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--verbose", action="store_true")
     parser.add_argument("--log", default=str(DEFAULT_LOG))
     parser.add_argument("--stale-log", default=str(DEFAULT_STALE_LOG))
-    parser.add_argument("--graphs", default=str(DEFAULT_GRAPHS))
     parser.add_argument("--runs", default=str(DEFAULT_RUNS))
     sub = parser.add_subparsers(dest="cmd", required=True)
 
@@ -668,6 +1966,19 @@ def main(argv: list[str] | None = None) -> int:
                     help="git ref the working tree is diffed against")
     nw.set_defaults(func=cmd_narrow)
 
+    sn = sub.add_parser("statement-narrow")
+    sn.add_argument("--changed-files", default=None,
+                    help="every changed path, repo-relative, one per line")
+    sn.add_argument("--run-set", default=None,
+                    help="the test files the local run runs, one per line")
+    sn.add_argument("--whole", default=None,
+                    help="test files that run every test, one per line")
+    sn.add_argument("--base", default="HEAD",
+                    help="git ref the working tree is diffed against")
+    sn.add_argument("--out", required=True,
+                    help="file the left-out node ids are written to")
+    sn.set_defaults(func=cmd_statement_narrow)
+
     ps = sub.add_parser("prose-select")
     ps.add_argument("--changed-files", default=None)
     ps.add_argument("--base", default="HEAD",
@@ -689,33 +2000,154 @@ def main(argv: list[str] | None = None) -> int:
     rp = sub.add_parser("report")
     rp.set_defaults(func=cmd_report)
 
-    sp = sub.add_parser("stale-pick")
-    sp.add_argument("--fresh-survey", required=True)
-    sp.set_defaults(func=cmd_stale_pick)
-
     sr = sub.add_parser("stale-record")
     sr.add_argument("--changed-files", default=None)
     sr.add_argument("--fresh-out", required=True,
                     help="the fresh slice's output file")
     sr.add_argument("--fresh-survey", default=None,
                     help="the survey the fresh slice wrote; registered as a graph")
-    sr.add_argument("--older-survey", default=None)
-    sr.add_argument("--stale-out", default=None,
-                    help="the output of the same slice on --older-survey")
     sr.add_argument("--fresh-seconds", type=float, default=None)
-    sr.add_argument("--stale-seconds", type=float, default=None)
+    sr.add_argument("--max-age", type=int, default=MAX_GRAPH_AGE)
+    sr.add_argument("--max-extra-tests", type=int, default=MAX_EXTRA_TESTS)
     sr.add_argument("--why", default=None,
                     help="why no comparison was made, when none was")
     sr.set_defaults(func=cmd_stale_record)
 
     sub.add_parser("stale-report").set_defaults(func=cmd_stale_report)
+    br = sub.add_parser("budget-report")
+    br.add_argument("--at", default="HEAD",
+                    help="commit whose .ci/affected-tests.txt is reported on")
+    br.add_argument("--verdict-ref", default="origin/badges",
+                    help="ref holding scheduled/full-suite.json (the measured figure)")
+    br.add_argument("--timings", default=str(Path.home() / "hypergumbo_lab_notebook"
+                                             / "test_timings.json"))
+    br.set_defaults(func=cmd_budget_report)
+    sub.add_parser("statement-bar").set_defaults(func=cmd_statement_bar)
+    wr = sub.add_parser("wall-report")
+    wr.add_argument("--total", type=float, required=True, help="wall seconds since the run began")
+    wr.add_argument("--gate", type=float, default=0.0, help="seconds in the type gate")
+    wr.add_argument("--selection", type=float, default=0.0,
+                    help="seconds in the analysis or the walk of a stored graph")
+    wr.add_argument("--selection-name", default="the analysis",
+                    help="what --selection timed, as the line should call it")
+    wr.add_argument("--tests", type=float, default=0.0, help="wall seconds pytest took")
+    wr.set_defaults(func=cmd_wall_report)
+
+    ro = sub.add_parser("run-order")
+    ro.add_argument("--run-set", required=True,
+                    help="a file listing the test files to run, in the caller's order")
+    ro.add_argument("--front", default=None,
+                    help="a file of group<TAB>file lines: the files a rule expects to fail")
+    ro.add_argument("--timings", default=str(DEFAULT_TIMINGS),
+                    help="the test-timing store (scripts/test-leaderboard)")
+    ro.set_defaults(func=cmd_run_order)
 
     rr = sub.add_parser("run-record")
     rr.add_argument("--kind", required=True,
                     help="how the tests were chosen: selected, explicit or full")
     rr.add_argument("--exit", type=int, default=None)
     rr.add_argument("--base-branch", default="origin/dev")
+    rr.add_argument("--wall-s", type=float, default=None,
+                    help="the run's wall seconds to the end of its tests (absent: not measured)")
+    rr.add_argument("--tests-s", type=float, default=None,
+                    help="the tests' part of --wall-s (absent: not measured)")
+    rr.add_argument("--begun", default=None,
+                    help="the file run-begin wrote when the run started (absent or "
+                         "unreadable: the tree is read now, after the run)")
+    rr.add_argument("--outcome", default=None,
+                    help="the file the pytest_run_outcome plugin wrote (absent: the "
+                         "record's outcome is null, not known)")
+    rr.add_argument("--order", default=None,
+                    help="a file listing the run's targets in the order pytest was given them")
+    rr.add_argument("--order-front", default=None,
+                    help="a file of group<TAB>target lines: the targets a rule put ahead")
     rr.set_defaults(func=cmd_run_record)
+
+    rr.add_argument("--keep-coverage", default=None,
+                    help="the run's coverage data: keep, for the --gated files, the lines "
+                         "each test file ran (pass_cache.py)")
+    rr.add_argument("--gated", default=None,
+                    help="a file naming the source files the coverage gate reads")
+    rr.add_argument("--plan", default=None,
+                    help="the plan pass-plan wrote for this run, when it skipped files")
+    rr.add_argument("--source-reads", default=None,
+                    help="the recorder's directory (pytest_source_reads): which tests "
+                         "used each shared fixture or cached function")
+
+    pp = sub.add_parser("pass-plan")
+    pp.add_argument("--run-set", required=True, help="the selected test files, one per line")
+    pp.add_argument("--begun-out", required=True)
+    pp.add_argument("--out-skip", required=True)
+    pp.add_argument("--out-plan", required=True)
+    pp.add_argument("--gated", default=None,
+                    help="a file naming the source files the coverage gate reads")
+    pp.add_argument("--base-branch", default="origin/dev")
+    pp.set_defaults(func=cmd_pass_plan)
+
+    pm = sub.add_parser("pass-merge")
+    pm.add_argument("--coverage-db", default=None,
+                    help="the run's coverage data (absent: no test ran)")
+    pm.add_argument("--plan", required=True)
+    pm.add_argument("--out", required=True)
+    pm.set_defaults(func=cmd_pass_merge)
+
+    rb = sub.add_parser("run-begin")
+    rb.add_argument("--out", required=True)
+    rb.add_argument("--base-branch", default="origin/dev")
+    rb.set_defaults(func=cmd_run_begin)
+
+    gs = sub.add_parser("graph-store")
+    gs.add_argument("--survey", required=True,
+                    help="a survey.json as the cache files it: "
+                         ".../<tree state>/<analyzer identity>/survey.json")
+    gs.add_argument("--head", default=None,
+                    help="the commit the survey was made from (default: HEAD, and "
+                         "the working tree says which files differed from it)")
+    gs.add_argument("--dirty-files", default=None,
+                    help="with --head: a list of the files that differed from that "
+                         "commit when the survey was made (default: none did)")
+    gs.set_defaults(func=cmd_graph_store)
+
+    gw = sub.add_parser("graph-walk")
+    gw.add_argument("--changed-files", required=True)
+    gw.add_argument("--output", required=True)
+    gw.add_argument("--graph", type=int, default=None,
+                    help="the id of the stored graph to walk (default: the newest)")
+    gw.add_argument("--build", default=None,
+                    help="walk the newest graph of this analyzer build only")
+    gw.add_argument("--max-hops", type=int, default=graph_rows.MAX_HOPS)
+    gw.set_defaults(func=cmd_graph_walk)
+
+    gsel = sub.add_parser("graph-select")
+    gsel.add_argument("--changed-files", required=True,
+                      help="the change's own files, one per line")
+    gsel.add_argument("--output", required=True)
+    gsel.add_argument("--build", default=None,
+                      help="select from graphs of this analyzer build only")
+    gsel.add_argument("--max-age", type=int, default=MAX_GRAPH_AGE,
+                      help="the oldest graph to select from, in commits")
+    gsel.add_argument("--max-extra-tests", type=int, default=MAX_EXTRA_TESTS,
+                      help="refuse a graph whose age adds more test files than this")
+    gsel.add_argument("--report", default=None,
+                      help="write what was decided, as JSON, whatever the exit code")
+    gsel.set_defaults(func=cmd_graph_select)
+
+    sub.add_parser("graph-list").set_defaults(func=cmd_graph_list)
+
+    gr = sub.add_parser("graph-rebuild")
+    gr.add_argument("--commit", required=True, help="the commit to analyse")
+    gr.add_argument("--hg", required=True, help="the installed hypergumbo to analyse with")
+    gr.add_argument("--build", default=None,
+                    help="that hypergumbo's analyzer build: a stored graph of the "
+                         "commit from another build does not count as stored")
+    gr.add_argument("--work-dir", default=str(DEFAULT_REBUILD_DIR))
+    gr.add_argument("--settle", type=float, default=60.0,
+                    help="seconds to wait before starting, so runs that follow "
+                         "one another do not each start an analysis")
+    gr.add_argument("--after-pid", type=int, default=None,
+                    help="wait for this process to be gone first")
+    gr.add_argument("--min-free-mb", type=int, default=REBUILD_MIN_FREE_MB)
+    gr.set_defaults(func=cmd_graph_rebuild)
 
     lt = sub.add_parser("line-tests")
     lt.add_argument("where", metavar="FILE:LINE")

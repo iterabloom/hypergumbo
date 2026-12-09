@@ -123,7 +123,7 @@ class TestShouldUseBackend:
         that resolver when neither is_available nor environ is injected.
         """
         monkeypatch.setenv(ENV_VAR_NAME, "1")
-        monkeypatch.setattr("shutil.which", lambda _name: None)
+        monkeypatch.setattr("shutil.which", lambda _name, **_kw: None)
         assert should_use_rust_analyzer_backend() is False
 
 

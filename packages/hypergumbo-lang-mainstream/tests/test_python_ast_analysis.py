@@ -13,6 +13,7 @@ from hypergumbo_lang_mainstream.py import (
     _compute_line_span,
 )
 import ast
+from hypergumbo_core.identity_schemes import STABLE_ID_PREFIX
 
 
 def test_run_detects_python_function(tmp_path: Path) -> None:
@@ -646,7 +647,8 @@ def test_run_extends_dotted_unimported_root_emitted_by_chokepoint(
     """WI-jubag Approach C: a dotted base whose root NO import binds (here a
     module-level variable standing in for a namespace) is still deferred by
     py.py and recovered by the core inheritance-linker chokepoint as an
-    unresolved-external ``extends`` edge on the last segment."""
+    unresolved-external ``extends`` edge on the last segment, with the written
+    qualifier as its module."""
     (tmp_path / "m.py").write_text(
         "vendor = object()\n"
         "class C(vendor.Widget):\n    pass\n"
@@ -660,7 +662,7 @@ def test_run_extends_dotted_unimported_root_emitted_by_chokepoint(
         if e["type"] == "extends" and not e["is_resolved"]
     ]
     assert len(ext) == 1, [e for e in data["edges"] if e["type"] == "extends"]
-    assert ext[0]["dst"] == "python:external:0-0:Widget:external_symbol", ext[0]
+    assert ext[0]["dst"] == "python:vendor:0-0:Widget:external_symbol", ext[0]
 
 
 def test_run_extends_self_referential_base_emits_no_edge(tmp_path: Path) -> None:
@@ -1505,7 +1507,7 @@ def test_fastapi_get_decorator_metadata(tmp_path: Path) -> None:
     func = functions[0]
     assert func["name"] == "get_users"
     # stable_id is always a hash
-    assert func["stable_id"].startswith("hgstableid15:")
+    assert func["stable_id"].startswith(STABLE_ID_PREFIX)
     # Decorator metadata should be extracted
     decorators = func.get("meta", {}).get("decorators", [])
     assert len(decorators) == 1
@@ -1647,8 +1649,8 @@ def test_non_route_function_keeps_hash_stable_id(tmp_path: Path) -> None:
     assert len(functions) == 1
 
     func = functions[0]
-    # Non-route functions should still have hgstableid15:... stable_id
-    assert func["stable_id"].startswith("hgstableid15:")
+    # Non-route functions should still have hgstableid<N>:... stable_id
+    assert func["stable_id"].startswith(STABLE_ID_PREFIX)
 
 
 def test_containing_module_differentiates_stable_id(tmp_path: Path) -> None:
@@ -1685,8 +1687,8 @@ def test_containing_module_differentiates_stable_id(tmp_path: Path) -> None:
     bar_process = next(m for m in methods if m["name"] == "Bar.process")
 
     # Both should have sha256-based stable_ids
-    assert foo_process["stable_id"].startswith("hgstableid15:")
-    assert bar_process["stable_id"].startswith("hgstableid15:")
+    assert foo_process["stable_id"].startswith(STABLE_ID_PREFIX)
+    assert bar_process["stable_id"].startswith(STABLE_ID_PREFIX)
 
     # They must differ because containing classes have different stable_ids
     # (Bar has @my_decorator, Foo does not)
@@ -2609,8 +2611,8 @@ def test_django_cbv_http_methods(tmp_path: Path) -> None:
     assert "UserView.post" in method_by_name
     get_sid = method_by_name["UserView.get"]["stable_id"]
     post_sid = method_by_name["UserView.post"]["stable_id"]
-    assert len(get_sid) == 29  # hgstableid15:<16hex> canonical form (Phase 6 PR1)
-    assert len(post_sid) == 29
+    assert len(get_sid) == len(STABLE_ID_PREFIX) + 16  # hgstableid<N>:<16hex> canonical form (Phase 6 PR1)
+    assert len(post_sid) == len(STABLE_ID_PREFIX) + 16
     assert get_sid != post_sid  # Different methods must not collide
 
 
@@ -2635,7 +2637,7 @@ def test_drf_api_view_no_args_fallback(tmp_path: Path) -> None:
 
     func = functions[0]
     # Without HTTP methods, should fall back to hash-based stable_id
-    assert func["stable_id"].startswith("hgstableid15:")
+    assert func["stable_id"].startswith(STABLE_ID_PREFIX)
 
 
 def test_django_path_urlpattern(tmp_path: Path) -> None:
@@ -2686,8 +2688,8 @@ def test_django_route_stable_id_no_collision(tmp_path: Path) -> None:
     assert len(routes) == 2
     stable_ids = [r["stable_id"] for r in routes]
     assert stable_ids[0] != stable_ids[1], f"stable_id collision: {stable_ids}"
-    # Both should be hgstableid15:<16hex> values
-    assert all(len(sid) == 29 for sid in stable_ids)
+    # Both should be hgstableid<N>:<16hex> values
+    assert all(len(sid) == len(STABLE_ID_PREFIX) + 16 for sid in stable_ids)
 
 
 def test_django_path_empty_string_root_route(tmp_path: Path) -> None:
@@ -4005,7 +4007,7 @@ class TestPythonSignatureExtraction:
         assert "param_f: str" in method["signature"]
         # …while the stable_id is the untyped fallback (identity signature
         # is max_len=60 → truncated → normalize returns None).
-        assert method["stable_id"].startswith("hgstableid15:")
+        assert method["stable_id"].startswith(STABLE_ID_PREFIX)
 
     def test_signature_graceful_truncation_preserves_return_type(self) -> None:
         """WI-hopiz: a signature still over the display cap truncates the parameter
@@ -4629,7 +4631,7 @@ class TestVariableMethodCalls:
         )
         assert send_request_edge is not None, "Should emit unresolved edge for stub.send_request()"
         assert "external_symbol" in send_request_edge["dst"]
-        assert send_request_edge["confidence"] == 0.40
+        assert send_request_edge["confidence"] == 0.50  # every stub is make_unresolved_edge's (ADR-0064): ast_call_direct, 0.50
 
     def test_return_type_generic_not_tracked(self, tmp_path: Path) -> None:
         """Generic return types like Optional[X] are not tracked."""
@@ -4666,7 +4668,7 @@ class TestVariableMethodCalls:
         )
         assert send_request_edge is not None, "Should emit unresolved edge for stub.send_request()"
         assert "external_symbol" in send_request_edge["dst"]
-        assert send_request_edge["confidence"] == 0.40
+        assert send_request_edge["confidence"] == 0.50  # every stub is make_unresolved_edge's (ADR-0064): ast_call_direct, 0.50
 
     def test_return_type_local_class(self, tmp_path: Path) -> None:
         """Return type resolved from same file as caller."""
@@ -4761,7 +4763,7 @@ class TestVariableMethodCalls:
         )
         assert process_edge is not None, "Should emit unresolved edge for t.process()"
         assert "external_symbol" in process_edge["dst"]
-        assert process_edge["confidence"] == 0.40
+        assert process_edge["confidence"] == 0.50  # every stub is make_unresolved_edge's (ADR-0064): ast_call_direct, 0.50
 
     def test_module_level_module_qualified_call(self, tmp_path: Path) -> None:
         """Module-level code with module.func() calls should emit edges
@@ -4855,7 +4857,7 @@ class TestVariableMethodCalls:
         assert len(call_edges) == 1, "Should have 1 unresolved call edge"
         assert "unknown_method" in call_edges[0]["dst"]
         assert "external_symbol" in call_edges[0]["dst"]
-        assert call_edges[0]["confidence"] == 0.40
+        assert call_edges[0]["confidence"] == 0.50  # every stub is make_unresolved_edge's (ADR-0064): ast_call_direct, 0.50
 
     def test_unresolved_constructor_no_type_tracking(self, tmp_path: Path) -> None:
         """Unresolved constructor calls with subsequent method calls emit edges."""
@@ -5862,10 +5864,10 @@ class TestUnresolvedEdgeEmission:
         edge = unresolved[0]
 
         # Verify the edge properties
-        assert edge["meta"]["evidence_type"] == "ast_call"
+        assert edge["meta"]["evidence_type"] == "ast_call_direct"  # every stub is make_unresolved_edge's (ADR-0064): ast_call_direct, 0.50
         assert edge["meta"]["call_construct"] == "method"
         assert edge["is_resolved"] is False
-        assert edge["confidence"] == 0.40
+        assert edge["confidence"] == 0.50  # every stub is make_unresolved_edge's (ADR-0064): ast_call_direct, 0.50
 
     def test_unresolved_edge_for_imported_class_method(self, tmp_path: Path) -> None:
         """Calls to methods on imported classes emit unresolved edges."""
@@ -7607,7 +7609,7 @@ class TestExternalConstructorReceiverTypeInference:
         edge = self._calls_edge(result, "frobnicate:unresolved")
         assert edge.dst == "python:external:0-0:frobnicate:unresolved"
         assert edge.dst_ref is None
-        assert edge.confidence == 0.40
+        assert edge.confidence == 0.50  # every stub is make_unresolved_edge's (ADR-0064): ast_call_direct, 0.50
 
     def test_assignment_from_unrecognized_call_stays_external(
         self, tmp_path: Path
@@ -8427,20 +8429,17 @@ def test_run_module_attr_ref_function_local_import_resolves(
 def test_run_module_attr_ref_coreferent_from_import_alias_resolves(
     tmp_path: Path,
 ) -> None:
-    """INV-nuzas / INV-fahub: a function-local ``from pkg import sub as m`` that
-    binds the SAME in-tree submodule already recorded as a module alias in the
-    FILE-scoped ``module_imports`` (via a SIBLING scope's plain ``import pkg.sub
-    as m``) is a CO-REFERENT module alias, not a value shadow. The read
-    ``m.CONST`` must retarget to the real in-tree variable via a ``references``
-    edge, not mint a workspace-prefixed phantom ``external_symbol``.
+    """INV-nuzas / INV-fahub: a function-local ``from pkg import sub as m`` of an
+    in-tree submodule is a module alias in its function. The read ``m.CONST``
+    must retarget to the real in-tree variable via a ``references`` edge, not
+    mint a workspace-prefixed phantom ``external_symbol``.
 
-    ``module_imports`` is FILE-scoped (built by an ``ast.walk`` over the whole
-    tree), so a plain ``import authpkg.config as cfg`` in ``pollute()`` makes
-    ``cfg`` a resolvable module alias in ``read()`` too. ``_collect_local_bindings``
-    therefore excludes ``read()``'s own co-referent ``from authpkg import config
-    as cfg`` from the INV-fahub shadow set; adding it unconditionally would make
-    the retarget guard suppress the correct resolution and emit
-    ``python:authpkg.config:0-0:authpkg.config.CONFIG:attribute`` (remapped to a
+    A sibling function's plain ``import authpkg.config as cfg`` binds ``cfg``
+    in that function only; in ``read()`` the binding in force is ``read()``'s
+    own from-import, which ``_collect_local_bindings`` must not count as a
+    shadow of itself (counted, the retarget guard would suppress the correct
+    resolution and emit
+    ``python:authpkg.config:0-0:authpkg.config.CONFIG:attribute``, remapped to a
     workspace-prefixed ``external_symbol``). The shape arises when a test method
     plain-imports an analyzer module while a sibling method from-imports it."""
     _build_nuzas_monorepo(tmp_path)

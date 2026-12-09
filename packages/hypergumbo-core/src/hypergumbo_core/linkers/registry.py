@@ -59,7 +59,11 @@ How It Works
    unset) and stamps ``silence_reason`` on a run the body left
    unexplained: ``PREREQUISITE_ABSENT`` when a ``depends_on`` clause
    was blocked by a skipped analyzer (``skipped_pass_codes``), else
-   the answer from ``derive_silence_reason``.
+   the answer from ``derive_silence_reason``. It also stamps
+   ``non_id_edge_endpoints``, the count of the linker's edge endpoints
+   that are not in the node-id grammar
+   (``analyze.edge_target.stamp_non_id_edge_endpoints``, the same call the
+   analyzer chokepoint makes).
    A linker that raises is contained (§17 fail-open):
    ``_record_linker_crash`` records it via
    ``limits.record_crashed_pass`` and dispatch continues.
@@ -141,17 +145,20 @@ In cli.py:
 from __future__ import annotations
 
 import os
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from itertools import groupby
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, Collection, Iterator
+from typing import TYPE_CHECKING, Any, Callable, Collection, Iterable, Iterator
 
+from ..candidates import listed
 from ..pass_clock import PassClock
 from ..pass_silence import silence_reason_for_candidates
 from ..run_status import worker_pass
 
 if TYPE_CHECKING:
+    from ..import_scope import ImportScope
+    from ..scip.sites import SiteTable
     from ..ir import AnalysisRun, Edge, Symbol
     from ..limits import Limits
 
@@ -189,6 +196,18 @@ class LinkerContext:
     symbols: list[Symbol] = field(default_factory=list)
     edges: list[Edge] = field(default_factory=list)
     captured_symbols: dict[str, list[Symbol]] = field(default_factory=dict)
+
+    # What each file's imports bind, by the file's repo-relative path: the
+    # tables the analyzers handed over (``AnalysisResult.import_scopes``,
+    # ADR-0064 piece b). With ``site_references`` below, what a linker knows
+    # about a file that is neither a symbol nor an edge. Every linker of a run
+    # reads the same dict.
+    import_scopes: dict[str, "ImportScope"] = field(default_factory=dict)
+
+    # What a semantic backend's index references at each token, by file
+    # (``AnalysisResult.site_references``, :mod:`..scip.sites`). Read by the
+    # site-resolution linker; empty when no backend handed one over.
+    site_references: "SiteTable" = field(default_factory=dict)
 
     # Framework and language detection results (for linker filtering)
     detected_frameworks: set[str] = field(default_factory=set)
@@ -473,11 +492,97 @@ class LinkerResult:
         symbols: New symbols created by the linker
         edges: New edges created by the linker
         run: AnalysisRun metadata (optional)
+        consumed: (stub edge id, target symbol id) for each unresolved stub
+            the linker resolved to a target that a resolved edge of the same
+            caller already reaches, so it minted no edge of its own. The
+            registry states it on the stub (:func:`stamp_consumed`), where
+            ADR-0057 §14.1 reads it as it reads a ``derived_from``.
+        refused: (stub edge id, candidate symbol ids) for each unresolved
+            stub on which the linker refused to choose among several
+            declarations. The registry states the candidates on the stub
+            (:func:`stamp_refused`; :mod:`hypergumbo_core.candidates`).
     """
 
     symbols: list[Symbol] = field(default_factory=list)
     edges: list[Edge] = field(default_factory=list)
     run: AnalysisRun | None = None
+    consumed: list[tuple[str, str]] = field(default_factory=list)
+    refused: list[tuple[str, list[str]]] = field(default_factory=list)
+
+
+#: The ``Edge.meta`` key the registry stamps on a stub from
+#: ``LinkerResult.consumed``: pass id -> the target that pass resolved it to.
+CONSUMED_BY_KEY = "consumed_by"
+
+
+def stamp_consumed(result: LinkerResult, pass_id: str, edges: Iterable[Edge]) -> None:
+    """State on each stub ``result.consumed`` names that ``pass_id`` resolved
+    it to its target, where a resolved edge already reached that target.
+
+    Applied by the registry after the linker returned, so a linker that raises
+    states nothing, and a linker never writes an input edge itself. The write
+    is copy-on-write (a meta dict shared with another record is not changed);
+    the first target a pass names for a stub stands; an id that names no
+    unresolved edge of the run is ignored.
+    """
+    if not result.consumed:
+        return
+    by_id = {edge.id: edge for edge in edges}
+    for stub_id, target_id in result.consumed:
+        stub = by_id.get(stub_id)
+        if stub is None or stub.is_resolved:
+            continue
+        stated = dict((stub.meta or {}).get(CONSUMED_BY_KEY) or {})
+        if pass_id in stated:
+            continue
+        stated[pass_id] = target_id
+        stub.meta = {**(stub.meta or {}), CONSUMED_BY_KEY: stated}
+
+
+def stamp_refused(
+    result: LinkerResult, edges: Iterable[Edge], stated_by_a_linker: set[str],
+) -> None:
+    """State on each stub ``result.refused`` names the declarations the
+    linker refused to choose among (``meta["candidates"]``).
+
+    Applied by the registry after the linker returned, as
+    :func:`stamp_consumed` is: a linker that raises states nothing and no
+    linker writes an input edge. A linker's list replaces one the analyzer
+    wrote; the first linker to state a stub's candidates stands
+    (``stated_by_a_linker`` holds the stub ids stated so far in the run, and
+    is added to). Copy-on-write; an id that names no unresolved edge of the
+    run, and a list of fewer than two candidates, are ignored.
+    """
+    if not result.refused:
+        return
+    by_id = {edge.id: edge for edge in edges}
+    for stub_id, candidate_ids in result.refused:
+        stub = by_id.get(stub_id)
+        if stub is None or stub.is_resolved or stub_id in stated_by_a_linker:
+            continue
+        tied, cut = listed(candidate_ids)
+        if not tied:
+            continue
+        meta = {**(stub.meta or {}), "candidates": tied}
+        if cut:
+            meta["candidates_cut"] = cut
+        else:
+            meta.pop("candidates_cut", None)
+        stub.meta = meta
+        stated_by_a_linker.add(stub_id)
+
+
+def _pass_id_of(linker: "RegisteredLinker") -> str:
+    """The pass id a linker emits under, as ``_passes_that_may_supersede``
+    reads it (imported here: ``pass_metadata`` imports this module)."""
+    from ..pass_metadata import _resolve_linker_pass_id
+
+    return _resolve_linker_pass_id(linker)
+
+
+def stated_as_consumed(edge: Edge) -> bool:
+    """Whether a linker stated this stub answered (:func:`stamp_consumed`)."""
+    return bool((edge.meta or {}).get(CONSUMED_BY_KEY))
 
 
 # Type alias for linker functions
@@ -751,12 +856,19 @@ def get_linker(name: str) -> RegisteredLinker | None:
 
 
 def get_all_linkers() -> Iterator[RegisteredLinker]:
-    """Get all registered linkers in priority order.
+    """Get all registered linkers in priority order, then by name.
+
+    The name closes the order: registration order among equal priorities is
+    module import order. ``run_all_linkers`` collects one priority group's
+    results in this order, so it decides the order later groups (and the
+    output) see symbols and edges in.
 
     Yields:
-        RegisteredLinker objects, sorted by priority (ascending).
+        RegisteredLinker objects, sorted by (priority, name) ascending.
     """
-    for linker in sorted(_LINKER_REGISTRY.values(), key=lambda lnk: lnk.priority):
+    for linker in sorted(
+        _LINKER_REGISTRY.values(), key=lambda lnk: (lnk.priority, lnk.name),
+    ):
         yield linker
 
 
@@ -770,6 +882,7 @@ def _run_linker_with_cache(
     ``linkers/_text_filters`` can read/write ``ctx.parsed_trees`` without
     every linker passing the cache explicitly.
     """
+    from ..analyze.edge_target import stamp_non_id_edge_endpoints
     from ..pass_silence import PREREQUISITE_ABSENT, derive_silence_reason
     from ._text_filters import (
         reset_active_parse_cache,
@@ -793,9 +906,9 @@ def _run_linker_with_cache(
         reset_active_parse_cache(token)
     # Every linker invocation flows through this wrapper (serial dispatch,
     # parallel-pool submit, and run_linker by-name), so it is the one locus
-    # that can time EACH linker individually — the parallel pool's
-    # out-of-order as_completed makes per-linker wall-clock impossible at the
-    # post-dispatch sites. Stamp the per-pass productivity counters here too
+    # that can time EACH linker individually — the parallel pool's linkers
+    # overlap, so per-linker wall-clock cannot be read at the post-dispatch
+    # sites. Stamp the per-pass productivity counters here too
     # (result.symbols/result.edges are this pass's direct output, before any
     # accumulation); the counters are derived facts, always set.
     # (INV-gizik / INV-pitab)
@@ -868,6 +981,10 @@ def _run_linker_with_cache(
                 if _blocked_prerequisite_clauses(ctx)
                 else _derived
             )
+        # The same endpoint count the analyzer chokepoint stamps. It asks
+        # only whether each endpoint is in the id grammar, so a linker edge
+        # that ends on another pass's node, as linker edges do, passes.
+        stamp_non_id_edge_endpoints(result.run, result.symbols, result.edges)
     return result
 
 
@@ -1002,6 +1119,9 @@ def run_all_linkers(
     # We copy so that extending these doesn't mutate the caller's lists.
     accum_symbols = list(ctx.symbols)
     accum_edges = list(ctx.edges)
+    # Stub ids whose candidates a linker of this run has stated: the first
+    # linker to refuse a choice on a stub stands (``stamp_refused``).
+    stubs_with_stated_candidates: set[str] = set()
 
     # Filter to active linkers (already sorted by priority from get_all_linkers)
     active_linkers = [
@@ -1047,6 +1167,8 @@ def run_all_linkers(
             symbols=accum_symbols,
             edges=accum_edges,
             captured_symbols=ctx.captured_symbols,
+            import_scopes=ctx.import_scopes,
+            site_references=ctx.site_references,
             detected_frameworks=ctx.detected_frameworks,
             detected_languages=ctx.detected_languages,
             parsed_trees=ctx.parsed_trees,
@@ -1068,6 +1190,8 @@ def run_all_linkers(
             _stamp_pass_version(result, linker)
             _stamp_config_fingerprint(result, linker)
             results.append((linker.name, result))
+            stamp_consumed(result, _pass_id_of(linker), accum_edges)
+            stamp_refused(result, accum_edges, stubs_with_stated_candidates)
             all_linker_symbols.extend(result.symbols)
             if result.edges:
                 accum_edges.extend(result.edges)
@@ -1088,6 +1212,8 @@ def run_all_linkers(
                         symbols=accum_symbols,
                         edges=accum_edges,
                         captured_symbols=ctx.captured_symbols,
+                        import_scopes=ctx.import_scopes,
+                        site_references=ctx.site_references,
                         detected_frameworks=ctx.detected_frameworks,
                         detected_languages=ctx.detected_languages,
                         parsed_trees=ctx.parsed_trees,
@@ -1098,8 +1224,10 @@ def run_all_linkers(
                     future_to_linker[
                         pool.submit(_run_linker_with_cache, linker.func, lctx)
                     ] = linker
-                for future in as_completed(future_to_linker):
-                    linker = future_to_linker[future]
+                # Collected in SUBMISSION order (the registry's), never in
+                # the order the threads finish: the accumulated lists are
+                # what later priority groups and the output read (WI-sadod).
+                for future, linker in future_to_linker.items():
                     try:
                         result = future.result()
                     except Exception as exc:
@@ -1110,6 +1238,8 @@ def run_all_linkers(
                     _stamp_pass_version(result, linker)
                     _stamp_config_fingerprint(result, linker)
                     results.append((linker.name, result))
+                    stamp_consumed(result, _pass_id_of(linker), accum_edges)
+                    stamp_refused(result, accum_edges, stubs_with_stated_candidates)
                     all_linker_symbols.extend(result.symbols)
                     if result.edges:
                         accum_edges.extend(result.edges)

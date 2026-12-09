@@ -13,6 +13,7 @@ from hypergumbo_lang_extended1.hack import (
     find_hack_files,
     is_hack_tree_sitter_available,
 )
+from hypergumbo_core.identity_schemes import STABLE_ID_PREFIX
 
 
 def make_hack_file(tmp_path: Path, name: str, content: str) -> Path:
@@ -288,7 +289,7 @@ function myFunc(): void {}
         assert func is not None
         assert func.id != func.stable_id
         assert func.id.startswith("hack:test.hack:")
-        assert func.stable_id.startswith("hgstableid15:")
+        assert func.stable_id.startswith(STABLE_ID_PREFIX)
 
     def test_span_info(self, tmp_path: Path) -> None:
         make_hack_file(tmp_path, "test.hack", """<?hh
@@ -580,3 +581,56 @@ class Greeter {
     assert kinds == ["class", "function", "method", "namespace"], kinds
     wrong = [(s.id, s.kind) for s in result.symbols if s.id.rsplit(":", 1)[1] != s.kind]
     assert wrong == []
+
+
+class TestHackResolvedBy:
+    """``meta["resolved_by"]`` per route of ``_resolve_call`` (audit 0030)."""
+
+    def test_each_route_carries_its_value(self, tmp_path: Path) -> None:
+        make_hack_file(tmp_path, "app.hack", r"""<?hh
+namespace App;
+
+class Svc {
+  public function run(): void {
+    $this->go();
+    helper();
+    Svc::make();
+    glob();
+    missing();
+  }
+  public function go(): void {}
+  public static function make(): void {}
+}
+
+function helper(): int {
+  return 42;
+}
+""")
+        make_hack_file(tmp_path, "g.hack", r"""<?hh
+function glob(): void {}
+class Top {
+  public static function st(): void {}
+}
+function user(): void {
+  Top::st();
+  App\helper();
+}
+""")
+        result = analyze_hack(tmp_path)
+        marks = {
+            (e.src.split(":")[-2], e.dst.split(":")[-2]): e.resolved_by
+            for e in result.edges if e.edge_type == "calls"
+        }
+        # $this->go(): the key is built from the enclosing class.
+        assert marks[("App\\Svc..run", "App\\Svc..go")] == "own_type"
+        # helper(): Hack reads an unqualified name in the current namespace.
+        assert marks[("App\\Svc..run", "App\\helper")] == "same_module"
+        # Svc::make() in namespace App: the call names its owner.
+        assert marks[("App\\Svc..run", "App\\Svc..make")] == "qualified"
+        # glob(): the global namespace's function, found by its name.
+        assert marks[("App\\Svc..run", "glob")] == "name"
+        # Top::st() and App\helper() as written are registry keys.
+        assert marks[("user", "Top..st")] == "qualified"
+        assert marks[("user", "App\\helper")] == "qualified"
+        # No target, no mark.
+        assert marks[("App\\Svc..run", "missing")] is None

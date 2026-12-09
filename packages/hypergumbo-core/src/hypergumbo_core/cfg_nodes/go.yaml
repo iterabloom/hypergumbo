@@ -80,6 +80,15 @@ try_catch: []
 call_node_types:
   - call_expression
 
+# Statements that run the call they hold LATER than where they are written,
+# besides the `deferred` construct above (WI-tivok): `go f()` starts f on
+# another goroutine. Its arguments are evaluated where it is written, as a
+# `defer`'s are. Read by cfg._invoked_in_place: a func_literal a `go` statement
+# calls is not invoked in place, so a sink inside it is not ordered by its
+# line.
+later_call:
+  - go_statement
+
 atomic_statement:
   - short_var_declaration
   - var_declaration
@@ -98,3 +107,53 @@ atomic_statement:
 nested_function:
   - node_type: func_literal
     body_child: "field:body"
+
+# In-place stores and address-of (WI-buzup). Read ONLY by
+# cfg.exposed_definitions, for the ADR-0017 §7b withhold rule: a §3a walk that
+# relied on a definition written INTO a referent (an element, field or
+# dereference target of one of these assignment forms), or on a variable whose
+# address is taken, may not refute a flow, because another name may reach the
+# value. The def/use records are not affected. Every entry has its own test in
+# test_definition_exposure.py, and the wiring gate requires both keys.
+store_target:
+  assignment:
+    - node_type: assignment_statement
+      target_field: left
+  target:
+    - node_type: index_expression
+    - node_type: selector_expression
+    - node_type: unary_expression
+      operator: "*"
+address_of:
+  - node_type: unary_expression
+    operator: "&"
+
+# Address-of with no `&` written (WI-bamuj). `t.Get`, where Get is declared
+# with a POINTER receiver (`func (b *Box) Get()`) and t is a Box, is
+# `(&t).Get` (Go spec, Method values / Calls): the bound method value, or the
+# call, holds &t, so `get := t.Get; t = Box{v: secret}; get()` returns the
+# secret. The selector is the same node as a field read, so the method's
+# declaration decides; names are collected over every Go file of the repo,
+# matched by name only (no types: errs toward withholding). A VALUE receiver
+# (`func (b Box) Get()`) copies t when the selector is evaluated and is not
+# listed. Read ONLY by cfg.exposed_definitions; row in
+# test_definition_exposure.py.
+receiver_address_of:
+  selector: selector_expression
+  operand_field: operand
+  member_field: field
+  method: method_declaration
+  name_field: name
+  receiver_field: receiver
+  receiver_type_field: type
+  pointer_type: pointer_type
+
+# Late-evaluation capture forms (WI-buzup), read ONLY by
+# cfg.exposed_definitions and unioned there with nested_function: a form that
+# reads enclosing names when it RUNS, later than where it is written, but
+# that the CFG builder must not treat as a nested function. A name mentioned
+# inside one is "captured". Required by the wiring gate in every language with
+# a def/use extractor; an empty list is the declared answer. Forms checked and
+# not added are listed, with the observed verdict, in
+# test_definition_exposure.py (_CAPTURE_FORMS_NOT_ADDED).
+capture_scope: []

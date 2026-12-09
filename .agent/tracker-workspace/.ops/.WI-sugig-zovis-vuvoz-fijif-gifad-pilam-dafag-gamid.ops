@@ -1,0 +1,37 @@
+- op: create  # e813
+  at: '2026-12-02T12:38:27Z'  # e813
+  by: agent  # e813
+  actor: jgstern_agent  # e813
+  clock: 1  # e813
+  nonce: e813  # e813
+  data:  # e813
+    kind: work_item  # e813
+    title: "bash: a reserved word (do, done, while) recovered as a command_name is reported as a launched program; spring-petclinic's mvnw/gradlew list do, done, while"  # e813
+    status: todo_hard  # e813
+    priority: 2  # e813
+    parent:  # e813
+    tags:  # e813
+    - io_boundary  # e813
+    - bash  # e813
+    - analysis_quality  # e813
+    isbefore: []  # e813
+    duplicate_of: []  # e813
+    not_duplicate_of: []  # e813
+    pr_ref:  # e813
+    description: "FOUND 2026-12-02 during demo prep (Java worker's io-boundaries run on spring-petclinic, a likely demo repo), reproduced on dev 39cc283d1: io-boundaries on a copy of spring-petclinic's mvnw + gradlew lists command_launch primitives 'do', 'done' and 'while' beside curl/tar/ls. Shapes: 'for arg do ... done' (the POSIX loop over \"$@\" with no in list, gradlew:178) and a while whose condition spans lines (gradlew:73-83); tree-sitter-bash recovers them with a command_name on the reserved word, and bash.py's launch gate (SHELL_BUILTINS + _plausible_command_name) let it through. Invariant: a launched program's name is never a shell reserved word (in command position the shell reads it as syntax). Fix built on branch jgstern-agent/fix/demo-batch3: SHELL_RESERVED_WORDS refused by _plausible_command_name; test test_bash_reserved_word_not_launched.py (red before, green after); petclinic scripts: do/done/while gone, 21 real programs kept. Fixture ~/hg_wt_scratch/dodone2 (mvnw+gradlew copies)."  # e813
+    fields: {}  # e813
+- op: update  # 986e
+  at: '2026-12-02T16:13:26Z'  # 986e
+  by: agent  # 986e
+  actor: jgstern_agent  # 986e
+  clock: 2  # 986e
+  nonce: 986e  # 986e
+  set:  # 986e
+    status: done  # 986e
+- op: discuss  # b18e
+  at: '2026-12-02T16:13:26Z'  # b18e
+  by: agent  # b18e
+  actor: jgstern_agent  # b18e
+  clock: 3  # b18e
+  nonce: b18e  # b18e
+  message: "Fixed in PR #2519 (merged, dev f8685555e): _plausible_command_name refuses SHELL_RESERVED_WORDS (POSIX 2.4 + select, function). BEHAVIORAL EVIDENCE re-run on merged dev: io-boundaries ~/hg_wt_scratch/dodone2 (copies of spring-petclinic's mvnw and gradlew) lists command_launch basename cat curl cygpath dirname ls mkdir mktemp mv rm sed sha256sum shasum tar tr ulimit uname unzip wget xargs: no do, done or while (dev 39cc283d1 listed all three). Test test_bash_reserved_word_not_launched.py was red before the fix. Not checked: other misparse shapes that surface a non-reserved token as a command name."  # b18e

@@ -1,0 +1,70 @@
+- op: create  # 2f91
+  at: '2026-11-19T15:09:55Z'  # 2f91
+  by: agent  # 2f91
+  actor: jgstern_agent  # 2f91
+  clock: 1  # 2f91
+  nonce: 2f91  # 2f91
+  data:  # 2f91
+    kind: work_item  # 2f91
+    title: "typed ids: a qualified type inside a compound type is hashed as written (spelling-sensitive)"  # 2f91
+    status: todo_hard  # 2f91
+    priority: 4  # 2f91
+    parent:  # 2f91
+    tags:  # 2f91
+    - stable_id  # 2f91
+    isbefore: []  # 2f91
+    duplicate_of: []  # 2f91
+    not_duplicate_of: []  # 2f91
+    pr_ref:  # 2f91
+    description: "Typed stable ids: a qualified type inside a compound type is hashed as written, so (java.lang.String) -> Unit and (String) -> Unit hash apart.\n\nSpelling sensitivity, not a collapse: the same declaration written with a qualified or an imported name gets a different typed id. Same choice the C# tuple and Dart function-type rules made in PR #2276. REPRO and context: /home/jgstern_agent/hypergumbo_lab_notebook/fast_smart_test_build_11172026/pr3/tojov/RESULTS.md residual 4 (PR 3 commit 4e0163454). Not measured on real trees."  # 2f91
+    fields: {}  # 2f91
+- op: discuss  # 2bce
+  at: '2026-11-19T16:42:59Z'  # 2bce
+  by: agent  # 2bce
+  actor: jgstern_agent  # 2bce
+  clock: 2  # 2bce
+  nonce: 2bce  # 2bce
+  message: "OWNER RULING 2026-11-19 (in session): goes in an additional stable-id PR at the end of the plan (a second bump after v16), with WI-lonoh's argument-label and static-vs-instance parts."  # 2bce
+- op: discuss  # 9927
+  at: '2026-11-19T18:48:18Z'  # 9927
+  by: agent  # 9927
+  actor: jgstern_agent  # 9927
+  clock: 3  # 9927
+  nonce: '9927'  # 9927
+  message: "Same class found in Rust impl headers by PR 3 agent 6 (commit 68fa21b7e hashes a non-plain impl's header): fmt::Display vs std::fmt::Display in an impl header hash apart. Evidence: ~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/pr3/agent6/RESULTS.md residual 5."  # 9927
+- op: discuss  # da27
+  at: '2026-11-20T18:35:26Z'  # da27
+  by: agent  # da27
+  actor: jgstern_agent  # da27
+  clock: 4  # da27
+  nonce: da27  # da27
+  message: "OWNER RULING 2026-11-20 (in session): canonicalize via imports. Per file, using local information only: a type name the file imports (import x.y.Foo, use std::fmt) or a language-implicit one (java.lang, Kotlin/Scala default imports) is rewritten to its full path before hashing, so both spellings hash alike. Names that cannot be resolved locally stay as written; distinct same-named types stay distinct. Rejected: last segment only (collapses a.Foo and b.Foo); keep as written and close."  # da27
+- op: discuss  # a11d
+  at: '2026-11-20T20:03:47Z'  # a11d
+  by: agent  # a11d
+  actor: jgstern_agent  # a11d
+  clock: 5  # a11d
+  nonce: a11d  # a11d
+  message: "Built in 12b988cb5 (PR 5 branch). Choice made under the canonicalize-via-imports ruling: a qualified spelling of a language-default name (java.lang.String, Kotlin/Scala defaults, Rust prelude) is written as its simple name, rather than the bare name being written in full; same equivalence classes, lower churn (jedis 10.60% vs 26.83%, diesel 28.56% vs 39.29%). Switch point: FileTypeNames.resolve in analyze/base.py. Known limits kept as designed: a file that writes java.lang.X because a same-package X shadows it now ties with bare X (one file cannot decide this); Rust/Python imports in nested scopes are read file-wide, and a name two scopes bind differently is left as written. Residuals filed: WI-lubap, WI-korur, WI-bonof, WI-jogih, WI-bujit, WI-juzom, WI-rafis. Evidence: pr5/palus/RESULTS.md."  # a11d
+- op: update  # 6837
+  at: '2026-11-20T21:54:41Z'  # 6837
+  by: agent  # 6837
+  actor: jgstern_agent  # 6837
+  clock: 6  # 6837
+  nonce: '6837'  # 6837
+  set:  # 6837
+    status: done  # 6837
+- op: discuss  # 0ab3
+  at: '2026-11-20T21:54:41Z'  # 0ab3
+  by: agent  # 0ab3
+  actor: jgstern_agent  # 0ab3
+  clock: 7  # 0ab3
+  nonce: 0ab3  # 0ab3
+  message: "Fixed in PR #2304 (merged to dev at ca820c2cc, scheme hypergumbo-stableid-v17). Type names are hashed through the file's imports. Repro: Java f(List<Callable<String>>) under import java.util.concurrent.Callable vs f(List<java.util.concurrent.Callable<java.lang.String>>) -> A.f ac476291c9169b1d in both (before: different). Residuals WI-lubap, WI-korur, WI-bonof, WI-jogih, WI-bujit, WI-juzom, WI-rafis. Live repro on dev ca820c2cc: hypergumbo run <fixture> --out x.json, fixtures and outputs in the session scratchpad pr5_repro/; evidence ~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/pr5/palus/RESULTS.md."  # 0ab3
+- op: discuss  # 6ac0
+  at: '2026-11-20T21:55:43Z'  # 6ac0
+  by: agent  # 6ac0
+  actor: jgstern_agent  # 6ac0
+  clock: 8  # 6ac0
+  nonce: 6ac0  # 6ac0
+  message: "Repro fixtures and outputs copied to ~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/pr5/live_repro/ (same for the other PR 5 closures: podor, haloz_a/b, jufuk/jufuk2, fupus, hamuk, kosug, lonoh)."  # 6ac0

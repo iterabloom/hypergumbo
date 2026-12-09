@@ -55,9 +55,9 @@ def test_no_strict_producer_violations_for_evidence_type():
 
 
 def test_ast_call_method_not_emitted_after_cluster_d_fold():
-    """No producer emits the folded-out ``ast_call_method`` evidence type: a
-    method call is ``ast_call`` + ``meta['call_construct']='method'`` per
-    audit-findings 0012 (Cluster 28D apex/peer collapse; WI-nibis)."""
+    """No producer emits ``ast_call_method``, which is not an evidence type:
+    a method call is ``ast_call`` + ``meta['call_construct']='method'``
+    (history: audit-findings 0012, WI-nibis)."""
     emitted = find_emitted_evidence_types(REPO_ROOT)
     assert "ast_call_method" not in emitted
 
@@ -365,6 +365,40 @@ def test_unknown_dict_name_subscript_is_silently_skipped(tmp_path: Path):
     )
     assert result.strict_violations == ()
     assert result.advisory_dynamic_emits == ()
+
+
+def test_function_local_non_dict_shadows_module_dict(tmp_path: Path):
+    """A function that rebinds the name to something that is not a dict
+    literal does not fall through to the module dict of the same name:
+    the local never holds the module dict's values, so reporting them
+    would be a false positive. The control beside it reads the module
+    dict from a function that does not rebind the name, and is flagged."""
+    _write(
+        tmp_path / "packages" / "demo" / "src" / "demo.py",
+        '_MAP = {"cast": "otp_cast"}\n'
+        'def emit(kind, other):\n'
+        '    _MAP = other\n'
+        '    et = _MAP[kind]\n'
+        '    return Edge.create(src="a", dst="b", edge_type=et, line=1, '
+        'evidence_type="ast_call_direct", origin="test", origin_run_id="test")\n',
+    )
+    _write(
+        tmp_path / "packages" / "demo" / "src" / "control.py",
+        '_MAP = {"cast": "otp_cast"}\n'
+        'def emit(kind):\n'
+        '    et = _MAP[kind]\n'
+        '    return Edge.create(src="a", dst="b", edge_type=et, line=1, '
+        'evidence_type="ast_call_direct", origin="test", origin_run_id="test")\n',
+    )
+    result = find_producer_coherence_violations(
+        tmp_path,
+        constructor_names=frozenset({"Edge", "Edge.create"}),
+        keyword_arg="edge_type",
+        registry_names=frozenset({"calls"}),
+    )
+    assert len(result.strict_violations) == 1
+    assert "control.py" in result.strict_violations[0]
+    assert "'otp_cast'" in result.strict_violations[0]
 
 
 def test_function_local_dict_shadows_module_dict(tmp_path: Path):
@@ -1172,7 +1206,7 @@ def test_helper_constructor_without_sink_kwarg_is_not_a_sink(tmp_path: Path):
 def test_helper_nested_closure_is_discovered(tmp_path: Path):
     """The dominant emit-helper shape across analyzers is a NESTED closure
     (``def make_symbol(...)`` inside ``analyze(...)``) — thrift, ocaml, dart,
-    haskell, solidity, and ~half a dozen more. The fixpoint must descend into
+    haskell and solidity among them. The fixpoint must descend into
     nested function defs, not just module-level ones, or the census silently
     undercounts (the INV-numat trap)."""
     _write(
@@ -1260,7 +1294,22 @@ def test_ratchet_diff_clean():
     assert stale == []
 
 
-def test_live_tree_producer_axis_ratchet():
+#: One test per axis, not one loop: each finder reads every source file of the
+#: repository, so the four as one test would be the slowest test of most
+#: selections, and the slowest test bounds a run's wall time whatever the
+#: worker count.
+@pytest.mark.parametrize(
+    ("axis", "finder"),
+    [
+        ("Symbol.kind", unregistered_symbol_kinds),
+        ("Edge.evidence_type", unregistered_evidence_types),
+        ("Edge.edge_type", unregistered_edge_types),
+        # The meta KEY axis (hypergumbo_core.meta_key_coherence; WI-lijaz).
+        ("Edge.meta key", unregistered_edge_meta_keys),
+    ],
+    ids=["symbol_kind", "evidence_type", "edge_type", "edge_meta_key"],
+)
+def test_live_tree_producer_axis_ratchet(axis, finder):
     """THE producer-side closure gate for INV-numat: the live tree's
     unregistered helper-descend emitted values, per axis, must exactly
     equal the committed baseline. A NEW unregistered value fails
@@ -1269,23 +1318,16 @@ def test_live_tree_producer_axis_ratchet():
     baseline = json.loads(
         (REPO_ROOT / ".ci" / "producer-axis-coherence-baseline.json").read_text()
     )
-    for axis, finder in (
-        ("Symbol.kind", unregistered_symbol_kinds),
-        ("Edge.evidence_type", unregistered_evidence_types),
-        ("Edge.edge_type", unregistered_edge_types),
-        # The meta KEY axis (hypergumbo_core.meta_key_coherence; WI-lijaz).
-        ("Edge.meta key", unregistered_edge_meta_keys),
-    ):
-        live = set(finder(REPO_ROOT))
-        new_leaks, stale = ratchet_diff(live, set(baseline.get(axis, [])))
-        assert not new_leaks, (
-            f"{axis}: NEW unregistered producer value(s) {new_leaks} — "
-            f"register the value (ADR-0027) or fold the producer (WI-zipis)."
-        )
-        assert not stale, (
-            f"{axis}: baselined value(s) {stale} no longer emitted — remove "
-            f"from .ci/producer-axis-coherence-baseline.json (shrink-only)."
-        )
+    live = set(finder(REPO_ROOT))
+    new_leaks, stale = ratchet_diff(live, set(baseline.get(axis, [])))
+    assert not new_leaks, (
+        f"{axis}: NEW unregistered producer value(s) {new_leaks} — "
+        f"register the value (ADR-0027) or fold the producer (WI-zipis)."
+    )
+    assert not stale, (
+        f"{axis}: baselined value(s) {stale} no longer emitted — remove "
+        f"from .ci/producer-axis-coherence-baseline.json (shrink-only)."
+    )
 
 
 def test_assignment_form_annassign_without_value_is_skipped(tmp_path: Path):

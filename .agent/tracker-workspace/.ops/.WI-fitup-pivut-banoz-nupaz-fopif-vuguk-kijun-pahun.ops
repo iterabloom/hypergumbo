@@ -1,0 +1,99 @@
+- op: create  # 9f2d
+  at: '2026-12-02T19:06:19Z'  # 9f2d
+  by: agent  # 9f2d
+  actor: jgstern_agent  # 9f2d
+  clock: 1  # 9f2d
+  nonce: 9f2d  # 9f2d
+  data:  # 9f2d
+    kind: work_item  # 9f2d
+    title: "An import alias written inside a function applies file-wide, the later one winning: Python, Scala and Elixir name a call after a module the calling function never imported (json.dumps named pickle.dumps)"  # 9f2d
+    status: todo_hard  # 9f2d
+    priority: 2  # 9f2d
+    parent:  # 9f2d
+    tags:  # 9f2d
+    - call_graph  # 9f2d
+    - analysis_quality  # 9f2d
+    isbefore: []  # 9f2d
+    duplicate_of: []  # 9f2d
+    not_duplicate_of: []  # 9f2d
+    pr_ref:  # 9f2d
+    description: "WHAT\nAn import alias written inside a function (or block) is applied file-wide, and the later one in the file wins. Python, Scala and Elixir name a call after a module the calling function never imported. Rust had the same bug (fixed: a `use` inside a function holds in that function only).\n\nREPROS (dev 2f2315215; fixtures ~/hg_wt_scratch/sib/)\n- Python sib/py/m.py: `def context(): from json import dumps as enc; enc({})` and `def field(): from pickle import dumps as enc; enc({})` -> BOTH calls named `pickle:dumps`. `import os.path as p` in one function, `import posixpath as p` in another -> both `posixpath:join`. py.py `_extract_imports` walks `ast.walk(tree)` into one dict per file. This feeds I/O and taint catalogue matching (json.dumps vs pickle.dumps).\n- Scala sib/scala/M.scala: block `import scala.util.Random.{nextInt => pick}` vs `import scala.math.{abs => pick}` -> both `scala.math.abs`.\n- Elixir sib/elixir/m.ex: `alias Jason, as: Enc` in one def, `alias Poison, as: Enc` in another -> both `Poison`.\n\nSIBLINGS CHECKED, NOT THIS BUG (other gaps, not fixed here)\n- C++ (sib/cpp): namespace aliases and block `using` are not expanded at all, and the call's module slot is the file's `#include` (`cstdio`) -- a wrong module hint, separate defect.\n- C# (namespace-block `using X = ...`), PHP (braced namespaces with `use ... as`), Fortran (`use m, only: go => run`): the alias is not expanded at all (`Enc`, `external`, `go`).\n- Not checked: OCaml (`let open`), Perl (lexical `use`), Lua, Julia.\n\nFIX SHAPE\nAs for Rust: the module-scope table holds module-level imports only; a scoped table (ScopedVarTypes, remember=True) adds each function's/block's imports in that scope; call sites read the aliases their node sees."  # 9f2d
+    fields: {}  # 9f2d
+- op: update  # 9550
+  at: '2026-12-02T19:06:50Z'  # 9550
+  by: agent  # 9550
+  actor: jgstern_agent  # 9550
+  clock: 2  # 9550
+  nonce: '9550'  # 9550
+  set: {}  # 9550
+  add:  # 9550
+    isbefore: [WI-hugir-fumih-lusiv-jizit-nojam-miban-bafaz-dasit]  # 9550
+- op: update  # 985e
+  at: '2026-12-02T19:06:50Z'  # 985e
+  by: agent  # 985e
+  actor: jgstern_agent  # 985e
+  clock: 3  # 985e
+  nonce: 985e  # 985e
+  set: {}  # 985e
+  add:  # 985e
+    isbefore: [WI-tosut-puvag-povov-virot-hazum-likag-tomag-rizug]  # 985e
+- op: update  # a5a7
+  at: '2026-12-02T19:06:51Z'  # a5a7
+  by: agent  # a5a7
+  actor: jgstern_agent  # a5a7
+  clock: 4  # a5a7
+  nonce: a5a7  # a5a7
+  set: {}  # a5a7
+  add:  # a5a7
+    isbefore: [INV-jutog-zatah-satun-bibin-tamiv-hatiz-vovur-sakar]  # a5a7
+- op: update  # 6840
+  at: '2026-12-02T19:06:51Z'  # 6840
+  by: agent  # 6840
+  actor: jgstern_agent  # 6840
+  clock: 5  # 6840
+  nonce: '6840'  # 6840
+  set: {}  # 6840
+  add:  # 6840
+    isbefore: [WI-bajik-dupif-radas-zufof-kizup-sifug-vulig-rohil]  # 6840
+- op: update  # e6dd
+  at: '2026-12-02T19:06:51Z'  # e6dd
+  by: agent  # e6dd
+  actor: jgstern_agent  # e6dd
+  clock: 6  # e6dd
+  nonce: e6dd  # e6dd
+  set: {}  # e6dd
+  add:  # e6dd
+    isbefore: [WI-jubag-nopor-dojar-ludah-rorim-nuguv-vosoj-finuk]  # e6dd
+- op: update  # 1e84
+  at: '2026-12-02T19:06:51Z'  # 1e84
+  by: agent  # 1e84
+  actor: jgstern_agent  # 1e84
+  clock: 7  # 1e84
+  nonce: '1e84'  # 1e84
+  set: {}  # 1e84
+  add:  # 1e84
+    isbefore: [WI-figag-jovis-johul-vihom-kohut-tisut-somil-zijim]  # 1e84
+- op: update  # 5e8c
+  at: '2026-12-02T19:06:52Z'  # 5e8c
+  by: agent  # 5e8c
+  actor: jgstern_agent  # 5e8c
+  clock: 8  # 5e8c
+  nonce: 5e8c  # 5e8c
+  set: {}  # 5e8c
+  add:  # 5e8c
+    isbefore: [WI-sopab-pafoh-ruvin-bilus-vunas-sasap-dabov-famol]  # 5e8c
+- op: update  # 59fd
+  at: '2026-12-02T20:23:21Z'  # 59fd
+  by: agent  # 59fd
+  actor: jgstern_agent  # 59fd
+  clock: 9  # 59fd
+  nonce: 59fd  # 59fd
+  set:  # 59fd
+    status: done  # 59fd
+- op: discuss  # 16c0
+  at: '2026-12-02T20:23:21Z'  # 16c0
+  by: agent  # 16c0
+  actor: jgstern_agent  # 16c0
+  clock: 10  # 16c0
+  nonce: 16c0  # 16c0
+  message: "Fixed in PR #2523 (merged, dev 3a8921849). Root cause: Python, Scala and Elixir each kept one import table per file filled in walk order, so a function-local import leaked into every other function. Fix: each analyzer reads the imports in force at the call (Python: per-function tables swapped in the edge pass; Scala: block spans with paths; Elixir: def-body spans); the per-file tables the linkers read keep a name only when the file gives it one meaning. Behavioral evidence, re-run on merged dev against the original sibling fixtures (~/hg_wt_scratch/sib): py context->python:json:dumps (was pickle), field->pickle, plain->python:os.path:join (was posixpath), other->posixpath; scala M.context->scala.util.Random.nextInt (was scala.math.abs), M.field->scala.math.abs; elixir M.context->elixir:Jason:encode (was Poison), M.field->Poison. Production-path tests: test_py_function_scoped_imports.py, test_scala_block_scoped_imports.py, test_elixir_function_scoped_aliases.py (each red under a mutation that restores the file-wide reading). Side effect: a function-local 'from pkg import mod; mod.X' now yields a references edge, so smart-test's slice from this build reaches tests it used to miss (smart-test bed updated)."  # 16c0

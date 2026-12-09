@@ -16,8 +16,11 @@ Uses TreeSitterAnalyzer base class for grammar checking and parser creation.
 Symbols Extracted
 -----------------
 - **Slots**: Named and default slot definitions
-- **Blocks**: Control flow blocks (if, each, await)
-- **Events**: Event handlers on elements
+- **Blocks**: Control flow blocks (if, each, await), named by block type and
+  the first 20 characters of the expression (``if:count > 0``); the
+  ``{#if ...}`` form is the signature
+- **Events**: Event handlers on elements, named by element and event
+  (``button:click``); ``on:click`` is the signature
 
 Edges Extracted
 ---------------
@@ -32,9 +35,12 @@ Edges Extracted
 
 Identity
 --------
-Every symbol mints ``make_doc_symbol_ids`` with the chain of elements and
-control-flow blocks around it (``div/if:x``; the element by its tag name, the
-block by the name its own symbol hashes), so ``{#if x}`` in a ``<div>`` and
+Every symbol mints ``make_doc_symbol_ids`` from its own name, so the
+id's name slot is the sanitized name (ADR-0036 Ruling 1), and with the chain
+of elements and control-flow blocks around it (``div/if:x``; the element by its tag name, the
+block by its type and expression as its own name is, but with the expression
+in canonical spacing, ``layout_free``, since scheme v19; the block's own name
+keeps the expression as written), so ``{#if x}`` in a ``<div>`` and
 the same block in a ``<section>`` are two identities and deleting the first
 moves nothing (they tied, and the per-file split pass numbered them, before
 INV-punig; ADR-0035 §1, scheme v9). Two identical blocks in one chain are a
@@ -60,6 +66,7 @@ from hypergumbo_core.analyze.base import (
     AnalysisResult,
     ancestor_labels,
     html_element_tag,
+    layout_free,
     make_doc_symbol_ids,
     make_file_id,
     make_module_import_dst,
@@ -171,10 +178,16 @@ def _block_expression(node: "tree_sitter.Node") -> str:
 
 def _scope_label(node: "tree_sitter.Node") -> Optional[str]:
     """The scope an ancestor opens (see the module docstring): an element its
-    tag name, a control-flow block the name its own symbol hashes."""
+    tag name, a control-flow block its type and the first 20 characters of
+    its expression in canonical spacing (``if:count > 0``; WI-radim).
+
+    The expression is code, so its layout is not an id input of what the
+    block holds: ``{#if count  >\n 0}`` labels as ``{#if count > 0}`` does.
+    (The block's own name keeps its expression as written: whether a doc
+    symbol's name is hashed layout-free is open.)"""
     block_type = _BLOCK_TYPES.get(node.type)
     if block_type is not None:
-        return f"{block_type}:{_block_expression(node)[:20]}"
+        return f"{block_type}:{layout_free(_block_expression(node))[:20]}"
     return html_element_tag(node)
 
 
@@ -355,9 +368,12 @@ def _process_tag(
         )
         symbols.append(symbol)
 
-    # Record event handlers
+    # Record event handlers: one symbol per event of the element. Two
+    # handlers of one event on one element (``on:click={a} on:click={b}``,
+    # valid Svelte) are one subscription; the symbol records no handler, so
+    # a second one carried the same facts under the same id (WI-supar).
     if events:
-        for event in events:
+        for event in dict.fromkeys(events):
             span = Span(
                 start_line=line,
                 start_col=node.start_point[1],
@@ -367,15 +383,19 @@ def _process_tag(
             # node.id and stable_id are now minted together from one arg set by
             # make_doc_symbol_ids so they can never drift (INV-dulah). node.id is
             # byte-identical to the old composite (zero-change migration).
+            # The name is the string both ids are minted from, the element
+            # and the event (``button:click``), so the id's name slot is the
+            # sanitized name (ADR-0036 Ruling 1; WI-funip).
+            event_symbol_name = f"{tag_name}:{event}"
             symbol_id, stable_id = make_doc_symbol_ids(
-                "svelte", str(rel_path), "event", f"{tag_name}:{event}",
+                "svelte", str(rel_path), "event", event_symbol_name,
                 span.start_line, span.end_line, scope=_enclosing_scopes(node.parent),
             )
 
             symbol = Symbol(
                 id=symbol_id,
                 stable_id=stable_id,
-                name=event,
+                name=event_symbol_name,
                 kind="event",
                 language="svelte",
                 path=str(rel_path),
@@ -409,8 +429,13 @@ def _extract_control_block(
     # node.id and stable_id are now minted together from one arg set by
     # make_doc_symbol_ids so they can never drift (INV-dulah). node.id is
     # byte-identical to the old composite (zero-change migration).
+    # The name is the string both ids are minted from: the block type and
+    # the first 20 characters of its expression (``if:count > 0``), so the
+    # id's name slot is the sanitized name (ADR-0036 Ruling 1; WI-funip). The
+    # ``{#if ...}`` form is the signature.
+    block_symbol_name = f"{block_type}:{expression[:20]}"
     symbol_id, stable_id = make_doc_symbol_ids(
-        "svelte", str(rel_path), "block", f"{block_type}:{expression[:20]}",
+        "svelte", str(rel_path), "block", block_symbol_name,
         span.start_line, span.end_line, scope=_enclosing_scopes(node),
     )
 
@@ -423,7 +448,7 @@ def _extract_control_block(
     symbol = Symbol(
         id=symbol_id,
         stable_id=stable_id,
-        name=f"#{block_type}",
+        name=block_symbol_name,
         kind="block",
         language="svelte",
         path=str(rel_path),

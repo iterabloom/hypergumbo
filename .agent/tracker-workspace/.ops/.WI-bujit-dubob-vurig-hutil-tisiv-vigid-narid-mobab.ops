@@ -1,0 +1,35 @@
+- op: create  # b85b
+  at: '2026-11-20T20:03:20Z'  # b85b
+  by: agent  # b85b
+  actor: jgstern_agent  # b85b
+  clock: 1  # b85b
+  nonce: b85b  # b85b
+  data:  # b85b
+    kind: work_item  # b85b
+    title: "Kotlin, Scala and Dart call-resolution import readers misread star imports and aliases."  # b85b
+    status: todo_soft  # b85b
+    priority: 3  # b85b
+    parent:  # b85b
+    tags:  # b85b
+    - stable_id  # b85b
+    isbefore: []  # b85b
+    duplicate_of: []  # b85b
+    not_duplicate_of: []  # b85b
+    pr_ref:  # b85b
+    description: "Kotlin, Scala and Dart call-resolution import readers misread star imports and aliases.\n\nWI-palus added separate small file-level readers for type canonicalization in these three languages because the existing call-resolution readers bind a star import as if it were a name, and mis-key aliases (import a.b.C as D). Call resolution still uses the old readers. Check the effect on call edges, then share one correct reader per language. Found by PR 5 agent 4 (stable-id v17 branch, 2026-11-20) while building WI-palus (type names hashed through the file's imports): ~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/pr5/palus/RESULTS.md section 6; repros in pr5/palus/residual_probe/."  # b85b
+    fields: {}  # b85b
+- op: update  # 4fe9
+  at: '2026-12-02T01:47:24Z'  # 4fe9
+  by: agent  # 4fe9
+  actor: jgstern_agent  # 4fe9
+  clock: 2  # 4fe9
+  nonce: 4fe9  # 4fe9
+  set:  # 4fe9
+    title: "Kotlin and Scala call-resolution import readers misread star imports and aliases."  # 4fe9
+- op: discuss  # 80c9
+  at: '2026-12-02T01:47:24Z'  # 80c9
+  by: agent  # 80c9
+  actor: jgstern_agent  # 80c9
+  clock: 3  # 80c9
+  nonce: 80c9  # 80c9
+  message: "RE-SCOPED 2026-12-02: the Dart half is done, Kotlin and Scala stand. PR #2500 replaced Dart's call-resolution import reading with one directive reader shared by the call tables and the stable-id type names (commit 'one directive reader for call tables and stable-id type names'). Repro on dev 4b0af5b22 through the CLI (fixture prb/closure/dart): `import 'util.dart' as u;` then `u.helper(1)` gives calls main -> util.dart helper (resolved_by import, through the prefix); `import 'util.dart' show Tool;` then `Tool().use()` gives instantiates main -> Tool (import) and calls main -> Tool.use. Two imports under one prefix are one namespace. Dart has no star import: an unprefixed import makes the library's public names visible, which the reader models. NOT READ, stated in ADR-0064: `hide`, a `show` behind a prefix, conditional imports. Title changed to drop Dart."  # 80c9

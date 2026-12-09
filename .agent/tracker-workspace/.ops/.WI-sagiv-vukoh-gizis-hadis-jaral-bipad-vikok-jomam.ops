@@ -1,0 +1,203 @@
+- op: create  # f600
+  at: '2026-12-01T20:11:52Z'  # f600
+  by: agent  # f600
+  actor: jgstern_agent  # f600
+  clock: 1  # f600
+  nonce: f600  # f600
+  data:  # f600
+    kind: work_item  # f600
+    title: "Triage for open items probably already fixed (done and never closed): score five cheap signals, verify by repro, calibrate precision and a miss bound"  # f600
+    status: todo_hard  # f600
+    priority: 2  # f600
+    parent:  # f600
+    tags:  # f600
+    - tracker  # f600
+    - triage  # f600
+    isbefore: []  # f600
+    duplicate_of: []  # f600
+    not_duplicate_of: []  # f600
+    pr_ref:  # f600
+    description: "PURPOSE\nA triage method that finds open items probably already fixed (\"done and never closed\"; LIVE rule 2) rapidly, with a measured accuracy the owner sets the tolerance for. Owner request, 2026-12-01.\n\nFIRST MEASUREMENT (signal a only; dev 7a37bdae7; commit messages of dev, tracker .ops excluded; 1,000 open items = todo_hard + todo_soft + violated; data: ~/hypergumbo_lab_notebook/done_never_closed_12012026/addresses_49.json)\n- 215 open items are named by a commit made after the item was created.\n- 49 are named in an Addresses / Fixes / Closes sentence (34 todo_hard, 11 todo_soft, 4 violated).\n- 43 of the 49 were updated after that commit (someone looked and left it open); 6 were not, and those 6 already show three false-positive kinds: a short-id collision (WI-tavir names two items; the commit addressed the other), a mention that is not a fix (a playbook commit naming WI-mahif in \"WI-mahif asks for them\"), a list match by a loose regex. So every signal is noisy, and the method must verify and measure itself.\n\nMETHOD\nStage 1, score every open item (cheap):\n a. a later commit or PR names it (full id, or a short id checked for collisions);\n b. the code it cites (file:line, a function) changed after its last update;\n c. its nearest resolved relative was closed after it was created (the WI-jumum view);\n d. a PR merged after its creation is similar to it in TF-IDF (the PR A case: \"binds the last-declared same-named function\" against PR A's description; catches fixes that never named the item);\n e. the file or symbol it cites no longer exists (fixed, or made obsolete by a rewrite).\nStage 2, verify: Opus-or-weaker agents re-run each candidate's own filed repro on dev; verdict FIXED / PARTLY / NOT FIXED / CANNOT TELL with the command and output. That output, never the score, is the closing evidence (closure-evidence discipline); owner-ruled closure bars stand.\nStage 3, calibrate: verify the top K by score AND a random sample of the rest (zero scores included): precision of the flags, and an upper bound on what the scoring misses (0 fixed in 50 random tail items bounds the tail rate below about 6% at 95%). History gives labels for free: for items already closed with a PR reference, did each signal fire before the closure, and how long before? Weight the signals on that before spending agent time.\n\nTOLERANCE (owner's to set)\nSuggested pair: what is closed is repro-verified, so near 100% by construction; the rate that matters is the flag precision (agent time spent), and the miss bound (for example at most 5% of unflagged items done-never-closed, at 95% confidence).\n\nPILOT (first step, after plan 1 PR B merges)\nVerify: the six items of tracker-clusters cluster #2 (INV-jutog and the C#, PHP, JavaScript, Ruby, Java \"binds the last same-named\" items; plan 1 PR A probably fixed them); the 49 Addresses items; about 30 random open items. Score the five signals against those verdicts and report precision and the miss bound with intervals.\n\nNOT CHECKED\nSignals b to e are not built; none of the 49 has been verified; the short-id collision rate over all items is not counted.\n\nRelated: WI-jumum (nearest resolved relative), WI-vumil, scripts/audit-closure-evidence (the other direction: closed and never done)."  # f600
+    fields: {}  # f600
+- op: update  # 6cab
+  at: '2026-12-01T20:12:11Z'  # 6cab
+  by: agent  # 6cab
+  actor: jgstern_agent  # 6cab
+  clock: 2  # 6cab
+  nonce: 6cab  # 6cab
+  set: {}  # 6cab
+  add:  # 6cab
+    not_duplicate_of: [INV-kunot-hozal-radip-tumol-higap-dozob-visur-pukud]  # 6cab
+- op: update  # 330f
+  at: '2026-12-01T20:12:11Z'  # 330f
+  by: agent  # 330f
+  actor: jgstern_agent  # 330f
+  clock: 3  # 330f
+  nonce: 330f  # 330f
+  set: {}  # 330f
+  add:  # 330f
+    not_duplicate_of: [INV-virat-nofob-potin-timof-rutuf-hosom-bihof-jasal]  # 330f
+- op: update  # d028
+  at: '2026-12-01T20:12:11Z'  # d028
+  by: agent  # d028
+  actor: jgstern_agent  # d028
+  clock: 4  # d028
+  nonce: d028  # d028
+  set: {}  # d028
+  add:  # d028
+    not_duplicate_of: [INV-zuvib-murip-jifun-bapos-gotif-kitos-kisoj-likiv]  # d028
+- op: update  # 438a
+  at: '2026-12-01T20:12:12Z'  # 438a
+  by: agent  # 438a
+  actor: jgstern_agent  # 438a
+  clock: 5  # 438a
+  nonce: 438a  # 438a
+  set: {}  # 438a
+  add:  # 438a
+    not_duplicate_of: [WI-borap-tovad-kabol-nokis-vonog-musaf-dubam-patom]  # 438a
+- op: update  # afac
+  at: '2026-12-01T20:12:12Z'  # afac
+  by: agent  # afac
+  actor: jgstern_agent  # afac
+  clock: 6  # afac
+  nonce: afac  # afac
+  set: {}  # afac
+  add:  # afac
+    not_duplicate_of: [WI-hajak-kunih-tumuj-zasos-sisug-hafuh-nalar-paluv]  # afac
+- op: update  # 8cd9
+  at: '2026-12-01T20:12:12Z'  # 8cd9
+  by: agent  # 8cd9
+  actor: jgstern_agent  # 8cd9
+  clock: 7  # 8cd9
+  nonce: 8cd9  # 8cd9
+  set: {}  # 8cd9
+  add:  # 8cd9
+    not_duplicate_of: [WI-lipis-jisiz-bokul-nusah-kuduk-nahav-mofuf-gimuk]  # 8cd9
+- op: update  # 1f8d
+  at: '2026-12-01T20:12:13Z'  # 1f8d
+  by: agent  # 1f8d
+  actor: jgstern_agent  # 1f8d
+  clock: 8  # 1f8d
+  nonce: 1f8d  # 1f8d
+  set: {}  # 1f8d
+  add:  # 1f8d
+    not_duplicate_of: [WI-lofas-bihim-lurit-palij-guson-zizal-tipad-luhav]  # 1f8d
+- op: update  # ba39
+  at: '2026-12-01T20:12:13Z'  # ba39
+  by: agent  # ba39
+  actor: jgstern_agent  # ba39
+  clock: 9  # ba39
+  nonce: ba39  # ba39
+  set: {}  # ba39
+  add:  # ba39
+    not_duplicate_of: [WI-natir-pogiv-jifas-zadaf-livur-pozud-ninih-zihag]  # ba39
+- op: update  # 905f
+  at: '2026-12-01T20:12:13Z'  # 905f
+  by: agent  # 905f
+  actor: jgstern_agent  # 905f
+  clock: 10  # 905f
+  nonce: 905f  # 905f
+  set: {}  # 905f
+  add:  # 905f
+    not_duplicate_of: [WI-pokam-mukom-halif-puhuv-fasuj-zavok-hohus-jiros]  # 905f
+- op: update  # cdea
+  at: '2026-12-01T20:12:13Z'  # cdea
+  by: agent  # cdea
+  actor: jgstern_agent  # cdea
+  clock: 11  # cdea
+  nonce: cdea  # cdea
+  set: {}  # cdea
+  add:  # cdea
+    not_duplicate_of: [WI-rimip-buduh-dugol-sasod-lohag-rukov-lafab-monib]  # cdea
+- op: update  # 5ed6
+  at: '2026-12-01T20:12:14Z'  # 5ed6
+  by: agent  # 5ed6
+  actor: jgstern_agent  # 5ed6
+  clock: 12  # 5ed6
+  nonce: 5ed6  # 5ed6
+  set: {}  # 5ed6
+  add:  # 5ed6
+    not_duplicate_of: [WI-roluz-vogil-hozal-ripob-jadol-povuj-fofoh-padop]  # 5ed6
+- op: update  # 005a
+  at: '2026-12-01T20:12:14Z'  # 005a
+  by: agent  # 005a
+  actor: jgstern_agent  # 005a
+  clock: 13  # 005a
+  nonce: 005a  # 005a
+  set: {}  # 005a
+  add:  # 005a
+    not_duplicate_of: [WI-sidot-matod-gapif-jupup-muvut-tatok-gobor-hofun]  # 005a
+- op: update  # cc04
+  at: '2026-12-01T20:12:14Z'  # cc04
+  by: agent  # cc04
+  actor: jgstern_agent  # cc04
+  clock: 14  # cc04
+  nonce: cc04  # cc04
+  set: {}  # cc04
+  add:  # cc04
+    not_duplicate_of: [WI-siror-bupaz-zofiz-jomam-jimim-komoh-vavad-sirar]  # cc04
+- op: update  # c0a2
+  at: '2026-12-01T20:12:14Z'  # c0a2
+  by: agent  # c0a2
+  actor: jgstern_agent  # c0a2
+  clock: 15  # c0a2
+  nonce: c0a2  # c0a2
+  set: {}  # c0a2
+  add:  # c0a2
+    not_duplicate_of: [WI-sivuz-bahuv-halug-jitaf-jubuj-fokug-livaf-dupod]  # c0a2
+- op: update  # 8988
+  at: '2026-12-01T20:12:15Z'  # 8988
+  by: agent  # 8988
+  actor: jgstern_agent  # 8988
+  clock: 16  # 8988
+  nonce: '8988'  # 8988
+  set: {}  # 8988
+  add:  # 8988
+    not_duplicate_of: [WI-sobig-hutih-luziv-bokag-hiruz-zahot-gahog-gizap]  # 8988
+- op: update  # 49f1
+  at: '2026-12-01T20:12:15Z'  # 49f1
+  by: agent  # 49f1
+  actor: jgstern_agent  # 49f1
+  clock: 17  # 49f1
+  nonce: 49f1  # 49f1
+  set: {}  # 49f1
+  add:  # 49f1
+    not_duplicate_of: [WI-vafad-vatos-fozos-pugol-fivak-hopif-bisoh-mijur]  # 49f1
+- op: update  # 0618
+  at: '2026-12-01T20:12:15Z'  # 0618
+  by: agent  # 0618
+  actor: jgstern_agent  # 0618
+  clock: 18  # 0618
+  nonce: '0618'  # 0618
+  set: {}  # 0618
+  add:  # 0618
+    not_duplicate_of: [WI-vopub-nopuh-hufub-fimif-mulim-paham-molub-ruzup]  # 0618
+- op: discuss  # 85fd
+  at: '2026-12-01T20:12:15Z'  # 85fd
+  by: agent  # 85fd
+  actor: jgstern_agent  # 85fd
+  clock: 19  # 85fd
+  nonce: 85fd  # 85fd
+  message: "Similarity warnings at creation (17 items: SimHash on shared vocabulary such as closure, sweep, signal, verify) checked by title: none is this method; all marked not-duplicate. Nearest real relative: scripts/audit-closure-evidence, the opposite direction (closed and never done)."  # 85fd
+- op: discuss  # ef67
+  at: '2026-12-02T07:31:21Z'  # ef67
+  by: agent  # ef67
+  actor: jgstern_agent  # ef67
+  clock: 20  # ef67
+  nonce: ef67  # ef67
+  message: "Owner 2026-12-02: run the pilot (6 + 49 + 30 items, repros re-run); tolerance approved: at most 5% of unflagged items done-never-closed at 95% confidence. RUN on dev 4e6dfd869, pre-registered before signals or verdicts (PREREG.md), 9 blind Opus verifiers, each item decided by a run with reach shown. VERDICTS: S1 cluster #2 (6): 6 FIXED. S2 named in a later commit (49): 0 FIXED, 32 PARTLY, 15 NOT_FIXED, 2 CANNOT_TELL. S3 random (30): 0 FIXED, 2 PARTLY, 27 NOT_FIXED, 1 CANNOT_TELL. BAR NOT MET (stated in advance): 0 FIXED in 11 decided unflagged random items, upper bound 23.8%; 59 needed (about 245 random draws). Whole population from S3: 0 of 29, upper bound 9.8%. SIGNALS: none separates fixed from open; every FIXED item came from the cluster of a known broad fix (PR #2493); a_strong (Addresses/Fixes line) gave 0 FIXED of 33, 25 PARTLY. (b) and (c) flag 547 and 384 of 996. READING: the method the data supports is a fix-anchored sweep (after a mechanism-changing PR, verify its cluster), not whole-tracker scoring; the larger cleanup is re-scoping the 34 PARTLY items. Nothing closed or re-scoped: proposals await the owner. Files: ~/hypergumbo_lab_notebook/done_never_closed_pilot_12022026/ (RESULT.md, TABLES.md, ORCHESTRATOR_NOTES.md, verify/b1..b9/verdicts.jsonl)."  # ef67
+- op: update  # e80d
+  at: '2026-12-02T07:45:17Z'  # e80d
+  by: agent  # e80d
+  actor: jgstern_agent  # e80d
+  clock: 21  # e80d
+  nonce: e80d  # e80d
+  set:  # e80d
+    title: "Fix-anchored sweep: after a PR that changes how a mechanism works, verify by repro the open items around it (its cluster and nearest relatives)"  # e80d
+- op: discuss  # c610
+  at: '2026-12-02T07:45:17Z'  # c610
+  by: agent  # c610
+  actor: jgstern_agent  # c610
+  clock: 22  # c610
+  nonce: c610  # c610
+  message: "OWNER RULING 2026-12-02, on 'Method: use the fix-anchored sweep (after a PR that changes how something works, verify the items around it) instead of scoring the whole tracker?': 'yes'. Title was: Triage for open items probably already fixed (done and never closed): score five cheap signals, verify by repro, calibrate precision and a miss bound. Whole-tracker scoring is dropped: in the pilot no signal separated fixed from open (every FIXED item came from the cluster of a known fix, PR #2493), and the miss bar could not be reached without about 245 random draws (signals.py and the tables are kept as the record). Pilot outcome, also ruled by the owner on 2026-12-02: closed WI-dovoz, WI-jafiz, WI-lizis, WI-madab, WI-mugon, WI-rosog; INV-jutog kept open (candidates not carried on unresolved edges, noted there); 33 partly-fixed items re-scoped (new titles on 26, notes on all; tracker sync PR #2512). OPEN, the owner's call: how the sweep is triggered (a step after a mechanism-changing PR merges, or a playbook entry); either touches AGENTS.md or a hook, which are governance files. Related: WI-jumum (nearest resolved relative view) serves the 'nearest relatives' half."  # c610

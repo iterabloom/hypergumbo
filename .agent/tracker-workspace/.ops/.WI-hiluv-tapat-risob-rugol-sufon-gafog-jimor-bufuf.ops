@@ -1,0 +1,38 @@
+- op: create  # 410d
+  at: '2026-12-01T04:46:06Z'  # 410d
+  by: agent  # 410d
+  actor: jgstern_agent  # 410d
+  clock: 1  # 410d
+  nonce: 410d  # 410d
+  data:  # 410d
+    kind: work_item  # 410d
+    title: "cmake: no calls edge for a repo function() or macro(), and none for include() / add_subdirectory() (fluent-bit 1,206 call sites)"  # 410d
+    status: todo_hard  # 410d
+    priority: 2  # 410d
+    parent:  # 410d
+    tags:  # 410d
+    - analyzer_call_edges  # 410d
+    - call_graph  # 410d
+    - call_graph_plan1  # 410d
+    isbefore: []  # 410d
+    duplicate_of: []  # 410d
+    not_duplicate_of: []  # 410d
+    pr_ref:  # 410d
+    description: "The CMake analyzer emits `function` and `macro` symbols and never a `calls` edge, so a repository's own CMake functions have no callers in the graph, and `include()` / `add_subdirectory()` make no edge either.\n\nRepro on dev 9f176cd29 (analyze_cmake_files called directly): a CMakeLists.txt defining `function(add_thing name)` and `macro(setup)`, calling `add_thing(core)` and `setup()`, with `include(cmake/extra.cmake)` and `add_subdirectory(sub)` whose CMakeLists.txt calls `add_thing(sub)`. Observed: symbols function 2, macro 1, subdirectory 1; edges none.\n\nMeasured on local repositories (call sites of repo-defined functions and macros, counted by the measuring script, none judged): fluent-bit 1,206, ClickHouse 840, pytorch 434.\n\nExpected: a `calls` edge from the calling file or enclosing function to the repo function or macro, resolved through the shared pass (include / add_subdirectory give the file scope), unresolved when no declaration is visible. The Starlark analyzer is the nearest template. Size: medium.\n\nEvidence: ~/hypergumbo_lab_notebook/call_graph_plan_11302026/nocall/ (step0_repro.py and its output at dev 9f176cd29; the measuring scripts and per-language fixtures). Plan: ~/hypergumbo_lab_notebook/call_graph_completeness_plan_11302026.md, section 3.7 and step 5 (PR B). Before adding an edge or a symbol, check whether an existing id moves: every stable-id bump is owner-ruled."  # 410d
+    fields: {}  # 410d
+- op: update  # 3bd9
+  at: '2026-12-02T01:46:48Z'  # 3bd9
+  by: agent  # 3bd9
+  actor: jgstern_agent  # 3bd9
+  clock: 2  # 3bd9
+  nonce: 3bd9  # 3bd9
+  set:  # 3bd9
+    status: done  # 3bd9
+    pr_ref: '2500'  # 3bd9
+- op: discuss  # ec56
+  at: '2026-12-02T01:46:48Z'  # ec56
+  by: agent  # ec56
+  actor: jgstern_agent  # ec56
+  clock: 3  # ec56
+  nonce: ec56  # ec56
+  message: "FIXED in PR #2500. Repro re-run 2026-12-02 on dev 4b0af5b22 (PR #2500 merged) through the CLI: `hypergumbo run <fixture> --out m.json`, fixtures under the session scratchpad closure/ (copied to ~/hypergumbo_lab_notebook/call_graph_plan1_12012026/prb/closure/). Observed on the filed repro: includes CMakeLists.txt -> cmake/extra.cmake (line 9) and -> sub/CMakeLists.txt (line 10); calls file -> add_thing (line 11) and -> setup (line 12), same_file; sub/CMakeLists.txt `add_thing(sub)` -> the parent's add_thing (import: the CMakeLists.txt that processes it). Corpus measure (55 trees, before plan1 after3 / after PR B tip df2f8ddac, blind judge 15/15 per language, ADR-0064 section 'The missing call edges'): CMake resolved calls +810, 15/15 judged right; includes edges +872, 10/10 judged right. Not read: the order commands are processed in."  # ec56

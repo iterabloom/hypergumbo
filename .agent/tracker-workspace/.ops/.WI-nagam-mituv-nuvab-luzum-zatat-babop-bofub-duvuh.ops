@@ -1,0 +1,21 @@
+- op: create  # 888e
+  at: '2026-12-03T19:35:33Z'  # 888e
+  by: agent  # 888e
+  actor: jgstern_agent  # 888e
+  clock: 1  # 888e
+  nonce: 888e  # 888e
+  data:  # 888e
+    kind: work_item  # 888e
+    title: "C# overload choice: implicit-operator rule too wide (79 Polly pairs), enum-member and lambda-return facts missing, constructions bind the class, serilog bogus constructor symbols"  # 888e
+    status: todo_hard  # 888e
+    priority: 3  # 888e
+    parent:  # 888e
+    tags:  # 888e
+    - analysis_quality  # 888e
+    - shared_call_resolution  # 888e
+    isbefore: []  # 888e
+    duplicate_of: []  # 888e
+    not_duplicate_of: []  # 888e
+    pr_ref:  # 888e
+    description: "STATEMENT: C# overload choice uses what the map can state definitely. OBSERVED, each read on Polly: (1) argument_fit answers UNKNOWN for every repository-type rule in C# because a type may declare an implicit operator. The map records conversion operators (kind method, name 'Owner.operator X', source type in meta[parameters]) but not whether one is implicit or explicit; Polly has 6 on 3 types. Turning the flag off adds 79 pairs and decides 44 more ties: the upper bound of a rule 'UNKNOWN only when the argument's or the parameter's type declares or is the target of an operator'. (2) An enum member as an argument states no type (about 12 of 45 remaining ties read). (3) A label no parameter has is judged UNKNOWN; in C# it makes the candidate inapplicable. (4) A builtin or an enum against Func / Action is not judged a mismatch. (5) A lambda's return type and a method group's arity are not stated (HandleResult(Func<TResult,bool>) against HandleResult(TResult): about 10). (6) params object?[]? and C# 13 params IEnumerable<T> / ReadOnlySpan<T> give no element type. (7) A C# construction handed to the shared pass binds the class, not a constructor (C# is not in _CHOSEN_INITIALIZER_LANGUAGES). (8) serilog ILogger.cs:226 and :339 yield 51 bogus constructor symbols named Write and if (a parse problem in a file with #if in parameter lists). Evidence: ~/hypergumbo_lab_notebook/demo_prep_12022026/args_pr3_results/ (RESULTS_core.md, RESULTS_java.md, RESULTS_kotlin.md, RESULTS_csharp.md with file:line and samples; the blind judges' items, verdicts and key); maps ~/hg_wt_scratch/args/tip/*.tip.json against ~/hg_wt_scratch/origins/jedis.tip3.json, okhttp.tip3.json and ~/hg_wt_scratch/args/base/polly.base.json. Found while building overload choice by argument type (PR #2541, ADR-0064 step 1)."  # 888e
+    fields: {}  # 888e

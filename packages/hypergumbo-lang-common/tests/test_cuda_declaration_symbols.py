@@ -23,9 +23,15 @@ from hypergumbo_core.analyze.edge_source import SRC_STANDS_IN_FOR, unemitted_edg
 from hypergumbo_lang_common.cuda import analyze_cuda_files
 
 
+def _meta_and_mark(edge) -> dict:
+    """The edge's meta with its ``resolved_by`` field beside it, when it has one."""
+    mark = {"resolved_by": edge.resolved_by} if edge.resolved_by else {}
+    return {**(edge.meta or {}), **mark}
+
+
 def _calls(result) -> dict[int, tuple[str, dict]]:
-    """line -> (src name or "file", meta) for every call edge; asserts no src
-    dangles and a symbol src's span holds the line."""
+    """line -> (src name or "file", meta and mark) for every call edge; asserts
+    no src dangles and a symbol src's span holds the line."""
     assert unemitted_edge_sources(result.symbols, result.edges) == []
     by_id = {s.id: s for s in result.symbols}
     out: dict[int, tuple[str, dict]] = {}
@@ -34,10 +40,10 @@ def _calls(result) -> dict[int, tuple[str, dict]]:
             continue
         src = by_id.get(e.src)
         if src is None:
-            out[e.line] = ("file", e.meta or {})
+            out[e.line] = ("file", _meta_and_mark(e))
             continue
         assert src.span.start_line <= e.line <= src.span.end_line, (e.line, src.name)
-        out[e.line] = (src.name, e.meta or {})
+        out[e.line] = (src.name, _meta_and_mark(e))
     return out
 
 
@@ -122,7 +128,54 @@ int g = helper(9);
     result = analyze_cuda_files(tmp_path)
     assert not {s.name for s in result.symbols} & {"PFX", "MAC", "cpu_test", "inner"}
     calls = _calls(result)
-    assert calls[2] == ("file", {SRC_STANDS_IN_FOR: "unnamed_definition"})
-    assert calls[4] == ("outer", {SRC_STANDS_IN_FOR: "unnamed_definition"})
+    assert calls[2] == ("file", {SRC_STANDS_IN_FOR: "unnamed_definition", "resolved_by": "same_file"})
+    assert calls[4] == ("outer", {SRC_STANDS_IN_FOR: "unnamed_definition", "resolved_by": "same_file"})
     assert calls[5][0] == "outer" and SRC_STANDS_IN_FOR not in calls[5][1]
     assert 7 not in calls
+
+
+
+#: Each file alone: parse recovery of one bleeds into the next.
+_MACRO_CALL_FILES = {
+    "index.cu": """\
+void k(int a, int b) {
+  if (a) {
+    SMALL(scalar_t, index_t, unsigned int, 1, 1, -2);
+  } else if (b) {
+    SMALL(scalar_t, index_t, unsigned int, 2, 2, -2);
+  } else {
+    SMALL(scalar_t, index_t, unsigned int, -1, -1, -1);
+  }
+}
+""",
+    "reduce.cu": """\
+template <int nt, typename R>
+C10_LAUNCH_BOUNDS_2(nt, 4)
+__global__ void reduce_kernel(R reduction) {
+  reduction.run();
+}
+""",
+    "plain.cu": """\
+__device__ int helper(int x) { return x; }
+__global__ void plain_kernel(float* out, int n) { helper(2); }
+""",
+}
+
+
+def test_a_macro_call_read_as_a_definition_mints_no_function(tmp_path: Path) -> None:
+    """WI-nokuh: pytorch's Indexing.cu calls ``SMALL_INDEX(scalar_t, index_t,
+    unsigned int, 2, 2, -2);`` in a function body, and tree-sitter-cuda reads it
+    as a definition named ``SMALL_INDEX`` whose "parameter list" holds the
+    literals and whose "signature" was the rest of the body (hashed). An
+    argument list with a literal where a parameter must be names no function
+    (``c_family_is_macro_argument_list``). ``C10_LAUNCH_BOUNDS_2(nt, 4)``
+    before a kernel is the same shape, read as a function of that name. A
+    kernel that parses is minted, and its call drawn from it."""
+    for name, text in _MACRO_CALL_FILES.items():
+        (tmp_path / name).write_text(text)
+    result = analyze_cuda_files(tmp_path)
+    names = [s.name for s in result.symbols if s.kind == "function"]
+    assert "SMALL" not in names
+    assert "C10_LAUNCH_BOUNDS_2" not in names
+    assert {"helper", "plain_kernel"} <= set(names)
+    assert _calls(result)[2][0] == "plain_kernel"

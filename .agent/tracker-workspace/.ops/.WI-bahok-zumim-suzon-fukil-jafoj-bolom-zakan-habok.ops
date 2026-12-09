@@ -1,0 +1,22 @@
+- op: create  # 3d94
+  at: '2026-12-08T07:34:28Z'  # 3d94
+  by: agent  # 3d94
+  actor: jgstern_agent  # 3d94
+  clock: 1  # 3d94
+  nonce: 3d94  # 3d94
+  data:  # 3d94
+    kind: work_item  # 3d94
+    title: "scala: a companion-apply tie lists as candidates the case class and apply of a package the caller does not import"  # 3d94
+    status: todo_hard  # 3d94
+    priority: 4  # 3d94
+    parent:  # 3d94
+    tags:  # 3d94
+    - docstring_audit  # 3d94
+    - scala  # 3d94
+    - analysis_quality  # 3d94
+    isbefore: []  # 3d94
+    duplicate_of: []  # 3d94
+    not_duplicate_of: []  # 3d94
+    pr_ref:  # 3d94
+    description: "Found by the 2026-12-08 docstring staleness audit (dev 8632743a1): a reviewer flagged it and a default-REJECT verifier re-reproduced it on a fixture of its own (reports under ~/hypergumbo_lab_notebook/staleness_audit_12082026/review, blind and verify). Corpus impact not measured. REPRO: `package a; case class Foo(x: Int); object Foo { def apply(x: Int) = ... }` and in package b, with no import, `Foo(1)`: the stub's candidates are a.Foo and a.Foo.apply; after hypergumbo run the call stays external. MECHANISM: companion_tie (scala.py ~3800-3808, via _declared ~3834 and _case_applies ~3795) reads the run-wide _symbols_by_name and, when the file places no Foo, keeps every declaration of the name. EXTENT: candidates lists only; no output found that it changes (dead-code-maybe's tied_overload_hops does not read a list mixing a class and a method). Not WI-kasof. CLOSE WHEN: a companion tie lists only declarations the call can mean under Scala scoping (same package or imported). r07, v08."  # 3d94
+    fields: {}  # 3d94

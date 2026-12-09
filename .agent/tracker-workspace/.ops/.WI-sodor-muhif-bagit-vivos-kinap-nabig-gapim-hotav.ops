@@ -33,3 +33,34 @@
   clock: 3  # aa06
   nonce: aa06  # aa06
   message: "P3 REVIEW 2026-11-01 (dev 100b6fbb6e; owner-requested re-check of open P3 items last modified before 2026-10-20; fixtures under ~/hypergumbo_lab_notebook/p3_review_11012026/graph1/). VERDICT: CURRENT. Reviewed 2026-11-01 at dev 100b6fbb6e: Kid.go calls inherited self.helper() on lines 5,7,8; the analyzer stub carries call_lines [5,7,8] but the inherited-calls-linker edge Kid.go -> Base.helper carries only line 5 and no call_lines (in-class control self.local() carries call_lines [9,10]). inherited_calls.py:976/1039 dedup unchanged. Premise holds. MECHANISM: inherited_calls dedups by (src,dst) via existing_call_pairs and does not copy the stub edge's call_lines."  # aa06
+- op: discuss  # 0e8a
+  at: '2026-11-28T12:06:53Z'  # 0e8a
+  by: agent  # 0e8a
+  actor: jgstern_agent  # 0e8a
+  clock: 4  # 0e8a
+  nonce: 0e8a  # 0e8a
+  message: "Same mechanism on the stub side, found in ADR-0064 batch 5d (PR #2431): an analyzer merges every call of one NAME in one caller into one stub (call_lines) and the stub carries the FIRST site's facts. (1) Swift: `return .send(.finished)` (an implicit member of Effect) and `store.send(..)` (a TestStore) share a stub; the recovery linker's bind carries the first line, and a blind judge reading that line called 10 of 10 wrong. (2) C++, live repro 2026-11-28: `T* n = new T(1); T a; T b(1);` in one function give ONE instantiates stub with call_lines [12, 13, 14] and argument_count 1; without the `new` line the stub carries argument_count 0 while line 13 passes one argument. Calls with different receivers or different argument counts need their own stub, or the facts must be per line."  # 0e8a
+- op: discuss  # 1361
+  at: '2026-11-28T15:50:29Z'  # 1361
+  by: agent  # 1361
+  actor: jgstern_agent  # 1361
+  clock: 5  # 1361
+  nonce: '1361'  # 1361
+  message: "More instances from batch 5e (PR #2438), each reported by an adapter's author and not worked around: Elixir 74 merged stubs whose call sites write different argument counts (the stub carries the first site's); R 1 group mixing a bare call and `o$run()` of one name in one caller (call_construct of the first); Clojure 19 groups whose sites differ in qualifier, and two stubs of one name on ONE line share an edge id so that only one reaches the linkers (pinned by test_clojure_call_facts.py::test_end_to_end_two_qualifiers_of_one_name_in_one_caller_are_one_stub, written so that the fix shows). The Clojure adapter states NO argument count on a merged stub whose sites differ.\n"  # 1361
+- op: update  # fdfc
+  at: '2026-12-02T09:07:27Z'  # fdfc
+  by: agent  # fdfc
+  actor: jgstern_agent  # fdfc
+  clock: 6  # fdfc
+  nonce: fdfc  # fdfc
+  set:  # fdfc
+    status: wont_do  # fdfc
+  add:  # fdfc
+    duplicate_of: [WI-madom-jimag-misif-pabah-bubud-hasig-bomaz-zihos]  # fdfc
+- op: discuss  # e078
+  at: '2026-12-02T09:07:27Z'  # e078
+  by: agent  # e078
+  actor: jgstern_agent  # e078
+  clock: 7  # e078
+  nonce: e078  # e078
+  message: "Fold 2026-12-02 (owner: fold the cross-priority duplicates found from the WI-sagiv cleanup). Folded into WI-madom-jimag-misif-pabah-bubud-hasig-bomaz-zihos: the edge's first-line-only call_lines is part of madom's expectation; this item's stub-side instances (Swift, C++, Elixir, R, Clojure; the clojure.py and dart.py comments) moved to WI-dabav. NOT FIXED: closed as a duplicate, not on evidence that the defect is gone; this item's text and thread stay here as the record."  # e078

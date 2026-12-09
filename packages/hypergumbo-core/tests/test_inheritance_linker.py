@@ -1349,10 +1349,11 @@ class TestExternalBaseFallbackApproachC:
     it to Kotlin/Ruby/Java/... and to Python dotted bases that py.py defers:
     since WI-ratid, only those whose root no import binds).
 
-    External targets use the ``external`` sentinel module —
+    A BARE external base's target uses the ``external`` sentinel module —
     ``{lang}:external:0-0:{name}:unresolved`` with ``dst_ref=None`` (the
     sanctioned WI-huzuv "unidentified reference" shape) — which is INV-nuzas-safe
-    by construction (never a workspace-prefixed phantom).
+    by construction (never a workspace-prefixed phantom). A QUALIFIED one keeps
+    its written qualifier as the module, with an ``ExternalRef`` (WI-fivor).
     """
 
     @staticmethod
@@ -1409,23 +1410,26 @@ class TestExternalBaseFallbackApproachC:
         assert result.edges[0].confidence == 0.95
         assert result.edges[0].confidence_source == "evidence_derived"
 
-    def test_dotted_external_base_uses_last_segment(self) -> None:
+    def test_dotted_external_base_keeps_its_qualifier(self) -> None:
         """A dotted external base (``argparse.ArgumentParser``) that no analyzer
-        classified emits an external edge keyed on the last segment. (py.py
-        now classifies a dotted base whose root is an import itself, WI-ratid;
-        this is the shape left for a root no import binds, and for languages
-        whose analyzers emit no external edge.)"""
+        classified emits an external edge whose module is the written
+        qualifier (WI-fivor). (py.py classifies a dotted base whose root is an
+        import itself, WI-ratid; this is the shape left for a root no import
+        binds, and for languages whose analyzers emit no external edge.)"""
         klass = self._cls("p:MyParser", "MyParser", ["argparse.ArgumentParser"])
         ctx = LinkerContext(repo_root=Path("/"), symbols=[klass], edges=[])
         result = link_inheritance(ctx)
 
         assert len(result.edges) == 1
-        assert result.edges[0].dst == "python:external:0-0:ArgumentParser:unresolved"
-        assert result.edges[0].edge_type == "extends"
+        e = result.edges[0]
+        assert e.dst == "python:argparse:0-0:ArgumentParser:unresolved"
+        assert e.edge_type == "extends"
+        assert (e.dst_ref.module_path, e.dst_ref.name) == ("argparse", "ArgumentParser")
 
-    def test_scoped_external_base_uses_last_segment(self) -> None:
-        """A Ruby scoped external base (``ActiveRecord::Base``) emits an
-        external edge on the last segment."""
+    def test_scoped_external_base_keeps_its_qualifier(self) -> None:
+        """A Ruby scoped external base (``ActiveRecord::Base``) keeps its
+        namespace: the edge's module is ``ActiveRecord`` (WI-fivor). Before,
+        it was ``ruby:external:0-0:Base``, the node every ``X::Base`` shared."""
         klass = self._cls(
             "r:User", "User", ["ActiveRecord::Base"], language="ruby", path="/u.rb",
         )
@@ -1433,17 +1437,101 @@ class TestExternalBaseFallbackApproachC:
         result = link_inheritance(ctx)
 
         assert len(result.edges) == 1
-        assert result.edges[0].dst == "ruby:external:0-0:Base:unresolved"
+        e = result.edges[0]
+        assert e.dst == "ruby:ActiveRecord:0-0:Base:unresolved"
+        assert (e.dst_ref.lang, e.dst_ref.module_path, e.dst_ref.name) == (
+            "ruby", "ActiveRecord", "Base",
+        )
+
+    def test_two_namespaces_base_are_two_externals(self) -> None:
+        """``ActiveRecord::Base`` and ``ActiveJob::Base`` are different library
+        classes and get different external targets; the bare ``Base`` control
+        keeps the ``external`` sentinel module."""
+        rec = self._cls("r:Rec", "Rec", ["ActiveRecord::Base"], language="ruby", path="/a.rb")
+        job = self._cls("r:Job", "Job", ["ActiveJob::Base"], language="ruby", path="/a.rb")
+        bare = self._cls("r:B", "B", ["Base"], language="ruby", path="/a.rb")
+        ctx = LinkerContext(repo_root=Path("/"), symbols=[rec, job, bare], edges=[])
+        out = {e.src: e.dst for e in link_inheritance(ctx).edges}
+
+        assert out == {
+            "r:Rec": "ruby:ActiveRecord:0-0:Base:unresolved",
+            "r:Job": "ruby:ActiveJob:0-0:Base:unresolved",
+            "r:B": "ruby:external:0-0:Base:unresolved",
+        }
+
+    def test_a_global_rooted_base_has_no_module_to_keep(self) -> None:
+        """Ruby ``::Base`` and PHP ``\\Exception`` are rooted at the global
+        namespace and name no module, so the sentinel module stands rather
+        than an empty path slot (``ruby::0-0:Base``)."""
+        rb = self._cls("r:A", "A", ["::Base"], language="ruby", path="/a.rb")
+        php = self._cls("php:E", "E", ["\\Exception"], language="php", path="/e.php")
+        ctx = LinkerContext(repo_root=Path("/"), symbols=[rb, php], edges=[])
+        out = {e.src: (e.dst, e.dst_ref) for e in link_inheritance(ctx).edges}
+
+        assert out == {
+            "r:A": ("ruby:external:0-0:Base:unresolved", None),
+            "php:E": ("php:external:0-0:Exception:unresolved", None),
+        }
+
+    def test_a_global_root_is_not_part_of_the_module(self) -> None:
+        """``::ActiveRecord::Base`` and ``ActiveRecord::Base`` are one class,
+        and PHP's ``\\Illuminate\\Database\\Eloquent\\Model`` is the class
+        ``use Illuminate\\Database\\Eloquent\\Model`` names: one target each."""
+        rooted = self._cls("r:A", "A", ["::ActiveRecord::Base"], language="ruby", path="/a.rb")
+        plain = self._cls("r:B", "B", ["ActiveRecord::Base"], language="ruby", path="/a.rb")
+        php = self._cls(
+            "php:P", "P", ["\\Illuminate\\Database\\Eloquent\\Model"],
+            language="php", path="/p.php",
+        )
+        cs = self._cls("cs:E", "E", ["global::System.Exception"], language="csharp", path="/e.cs")
+        ctx = LinkerContext(repo_root=Path("/"), symbols=[rooted, plain, php, cs], edges=[])
+        out = {e.src: e.dst for e in link_inheritance(ctx).edges}
+
+        assert out == {
+            "r:A": "ruby:ActiveRecord:0-0:Base:unresolved",
+            "r:B": "ruby:ActiveRecord:0-0:Base:unresolved",
+            "php:P": "php:Illuminate\\Database\\Eloquent:0-0:Model:unresolved",
+            "cs:E": "csharp:System:0-0:Exception:unresolved",
+        }
+
+    def test_the_target_does_not_depend_on_an_unrelated_namesake(self) -> None:
+        """The written qualifier names the target whether or not some in-tree
+        class shares the last segment. With an in-tree ``Admin::Base`` (which
+        ``ActiveRecord::Base`` does not fit) the linker already wrote
+        ``ruby:ActiveRecord:0-0:Base``; without one it wrote
+        ``ruby:external:0-0:Base``. One written base, one target."""
+        klass = self._cls(
+            "r:User", "User", ["ActiveRecord::Base"], language="ruby", path="/u.rb",
+        )
+        namesake = Symbol(
+            id="r:AdminBase", name="Base", kind="class", language="ruby",
+            path="/admin.rb", qualified_name="Admin::Base",
+            span=Span(start_line=1, end_line=2, start_col=0, end_col=0),
+            origin="test", origin_run_id="test-run", meta=None,
+        )
+        alone = link_inheritance(
+            LinkerContext(repo_root=Path("/"), symbols=[klass], edges=[]),
+        ).edges
+        beside = link_inheritance(
+            LinkerContext(repo_root=Path("/"), symbols=[klass, namesake], edges=[]),
+        ).edges
+
+        assert [e.dst for e in beside] == ["ruby:ActiveRecord:0-0:Base:unresolved"]
+        assert [e.dst for e in alone] == [e.dst for e in beside]
 
     def test_generic_external_base_strips_brackets(self) -> None:
         """Python-style generic externals (``Protocol[T]``) strip the ``[...]``
-        before externalizing, so the canonical name is clean."""
+        before externalizing, so the canonical name is clean; a qualified one
+        (``typing.Generic[T]``) keeps its qualifier and drops the brackets."""
         klass = self._cls("p:P", "P", ["Protocol[T]"])
-        ctx = LinkerContext(repo_root=Path("/"), symbols=[klass], edges=[])
-        result = link_inheritance(ctx)
+        gen = self._cls("p:G", "G", ["typing.Generic[T]"])
+        ctx = LinkerContext(repo_root=Path("/"), symbols=[klass, gen], edges=[])
+        out = {e.src: e.dst for e in link_inheritance(ctx).edges}
 
-        assert len(result.edges) == 1
-        assert result.edges[0].dst == "python:external:0-0:Protocol:unresolved"
+        assert out == {
+            "p:P": "python:external:0-0:Protocol:unresolved",
+            "p:G": "python:typing:0-0:Generic:unresolved",
+        }
 
     def test_in_tree_namesake_base_is_not_externalized(self) -> None:
         """INV-nuzas guard: if the base's simple name matches ANY in-tree symbol
@@ -1523,17 +1611,27 @@ class TestExternalBaseFallbackApproachC:
 
         # Only the dotted base is added; the bare Enum stays analyzer-owned.
         assert len(result.edges) == 1
-        assert result.edges[0].dst == "python:external:0-0:Widget:unresolved"
+        assert result.edges[0].dst == "python:vendor:0-0:Widget:unresolved"
 
-    def test_duplicate_external_base_same_name_emits_once(self) -> None:
-        """Two external bases whose last segment is the same name collapse to a
-        single external edge (they are indistinguishable at the sentinel level)."""
-        klass = self._cls("p:Foo", "Foo", ["a.Widget", "b.Widget"])
+    def test_two_qualified_bases_sharing_a_last_segment_are_two_edges(self) -> None:
+        """``a.Widget`` and ``b.Widget`` name two classes, and with their
+        qualifiers kept they are two targets (WI-fivor); the same written base
+        twice is still one edge."""
+        klass = self._cls("p:Foo", "Foo", ["a.Widget", "b.Widget", "a.Widget"])
         ctx = LinkerContext(repo_root=Path("/"), symbols=[klass], edges=[])
         result = link_inheritance(ctx)
 
-        assert len(result.edges) == 1
-        assert result.edges[0].dst == "python:external:0-0:Widget:unresolved"
+        assert sorted(e.dst for e in result.edges) == [
+            "python:a:0-0:Widget:unresolved", "python:b:0-0:Widget:unresolved",
+        ]
+
+    def test_duplicate_bare_external_base_emits_once(self) -> None:
+        """Two bare bases of one name collapse to one sentinel edge."""
+        klass = self._cls("p:Foo", "Foo", ["Widget", "Widget"])
+        ctx = LinkerContext(repo_root=Path("/"), symbols=[klass], edges=[])
+        result = link_inheritance(ctx)
+
+        assert [e.dst for e in result.edges] == ["python:external:0-0:Widget:unresolved"]
 
     def test_garbage_base_name_not_externalized(self) -> None:
         """Ruby dynamic superclass (``class Foo < Struct.new(:a)``) records the
@@ -1711,6 +1809,24 @@ class TestQualifiedBaseMustMatchItsQualifier:
         out = self._run([bare, e])
         assert [(x.src, x.dst, x.is_resolved) for x in out] == [("cs:E", "cs:Exc", True)]
 
+    def test_the_deepest_fit_binds_within_the_language(self) -> None:
+        """``Outer.Inner`` fits a nested ``Outer.Inner`` and a package-less
+        top-level ``Inner`` (the written name ends with it); the nested one,
+        matching both segments, is the type written. A deeper fit in ANOTHER
+        language does not displace it (the binding is same-language)."""
+        nested = self._sym("s:N", "Inner", "scala", kind="trait", qualified="Outer.Inner")
+        top = self._sym("s:T", "Inner", "scala", kind="trait", qualified="Inner")
+        java = self._sym("j:I", "Inner", "java", kind="interface", qualified="a.Outer.Inner")
+        impl = self._sym("s:I", "Impl", "scala", qualified="Impl", bases=["Outer.Inner"])
+        solo = self._sym("s:S", "Solo", "scala", qualified="Solo", bases=["x.Inner"])
+        out = {e.src: e for e in self._run([top, nested, java, impl, solo])}
+        assert (out["s:I"].dst, out["s:I"].confidence) == ("s:N", 0.95)
+        assert out["s:S"].dst == "s:T", "a single fitting candidate still binds"
+        # Without the nested scala type, the java ``a.Outer.Inner`` fits
+        # deeper than the scala ``Inner``, and the scala one still binds.
+        out = {e.src: e for e in self._run([top, java, impl])}
+        assert out["s:I"].dst == "s:T"
+
 
 def test_cpp_std_exception_is_not_the_in_repo_namesake(tmp_path: Path) -> None:
     """End to end: the cpp analyzer records a class's namespace-qualified name
@@ -1766,7 +1882,9 @@ class TestBareImportedBases:
         ext = self._sym("php:X", "X", "php", qualified="App\\X", bases=["\\Vendor\\Bar"])
         out = {e.src: e for e in self._run([mine, k, ext])}
         assert out["php:K"].dst == "php:B"
-        assert out["php:X"].dst == "php:\\Vendor:0-0:Bar:unresolved"
+        # The global root is not part of the module (WI-fivor): spelled as
+        # ``use Vendor\\Bar`` spells it.
+        assert out["php:X"].dst == "php:Vendor:0-0:Bar:unresolved"
 
     def test_a_csharp_bare_base_is_checked_against_visible_namespaces(self) -> None:
         mine = self._sym("cs:Exc", "Exception", "csharp", qualified="MyApp.Errors.Exception")

@@ -1,0 +1,41 @@
+{
+  "counts": {
+    "packages/hypergumbo-core/src/hypergumbo_core/linkers/method_call_recovery.py": {
+      "resolution_quality=recovery": 1
+    },
+    "packages/hypergumbo-core/src/hypergumbo_core/receiver_blind_magnets.py": {
+      "resolution_quality=ambiguous": 1
+    },
+    "packages/hypergumbo-lang-common/src/hypergumbo_lang_common/fsharp.py": {
+      "resolution_quality=ambiguous": 1
+    },
+    "packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/nim.py": {
+      "resolution_quality=ambiguous": 1
+    },
+    "packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/solidity.py": {
+      "receiver=qualified": 1
+    },
+    "packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/csharp.py": {
+      "resolution_quality=type_inferred": 1
+    },
+    "packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/go.py": {
+      "resolution_quality=typed_receiver": 1
+    },
+    "packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/lua.py": {
+      "resolution_quality=typed": 1
+    },
+    "packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/py.py": {
+      "resolution_quality=type_inferred": 10
+    },
+    "packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/ruby.py": {
+      "receiver=self": 1,
+      "resolution_quality=typed_receiver": 1
+    },
+    "packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/rust.py": {
+      "receiver=qualified": 1,
+      "receiver=typed_field": 1,
+      "receiver=typed_var": 1
+    }
+  },
+  "description": "Shrink-only pins for scripts/check-resolved-by-sites (audit-findings 0030, WI-gilip): how many places each source file writes an old spelling of 'how a call target was chosen'. A count may only go down."
+}

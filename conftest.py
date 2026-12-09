@@ -23,6 +23,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import Iterator
 
 import pytest
 
@@ -58,6 +59,48 @@ def _hg_discover_analyzers_before_any_test() -> None:
     except Exception:  # pragma: no cover - hypergumbo_core is always importable here
         return
     ensure_discovered()
+
+
+@pytest.fixture(autouse=True)
+def _hg_environment_restored_after_test() -> Iterator[None]:
+    """Hand the next test the environment this one was given (WI-holuj).
+
+    ``hypergumbo_core.cli`` writes ``--backend`` into ``os.environ``
+    (``HYPERGUMBO_RUST_ANALYZER`` / ``HYPERGUMBO_SCIP_PYTHON``) for the rest
+    of the process, and ``monkeypatch.delenv(name, raising=False)`` records
+    nothing to undo for a variable that was absent. A test calling ``main``
+    in-process therefore switched a backend on or off for every later test of
+    its xdist worker, and 21 tests of three files failed whenever the
+    scip-python opt-in reached them, depending on how xdist spread the tests.
+    Function-scoped and autouse: it takes its copy after every wider-scoped
+    fixture has set up, so a module or session fixture's variables are kept;
+    ``tests/test_environment_restored_after_each_test.py`` proves it is
+    needed and works.
+    """
+    before = dict(os.environ)
+    yield
+    if os.environ != before:
+        os.environ.clear()
+        os.environ.update(before)
+
+
+@pytest.fixture(autouse=True)
+def _hg_scip_typescript_backend_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the scip-typescript backend out of every test that does not ask for it.
+
+    The backend is on by default whenever its binary is installed, so a test
+    that surveys a TypeScript or JavaScript fixture would measure the merged
+    map of both arms on a machine that has the binary and the syntax arm
+    alone on one (CI) that does not: whether it passed would depend on what
+    is installed where it ran. Turned off here by its environment variable,
+    the backend's documented off-switch. A test about the backend sets the
+    variable itself (``monkeypatch.setenv(..., "1")``, or ``delenv`` to
+    test the default) or injects its gate; the recorded indexes stand in for
+    the binary. Set up after ``_hg_environment_restored_after_test`` (defined
+    above it), so that fixture's copy is taken before this one writes, and
+    ``monkeypatch`` has undone the write when it compares.
+    """
+    monkeypatch.setenv("HYPERGUMBO_SCIP_TYPESCRIPT", "0")
 
 
 def _find_venv_dir() -> Path | None:
@@ -104,6 +147,27 @@ def _repair_wrapper() -> bool:
         return result.returncode == 0
     except Exception:
         return False
+
+
+@pytest.fixture(autouse=True)
+def _hg_no_declared_test_inputs_after_test() -> Iterator[None]:
+    """Leave no declared test-input directories behind (ADR-0004 point 10).
+
+    ``declared_test_inputs`` holds ONE process-wide declaration that every
+    test predicate consults. A test that installs one -- by
+    ``install_declaration``, or by a code path that installs and does not
+    restore -- would otherwise reclassify files in every later test this
+    xdist worker runs, and the failure would surface as a random
+    misclassification in an unrelated test.
+    ``test_declared_test_inputs_isolation.py`` proves this fixture is needed
+    and works.
+    """
+    yield
+    try:
+        from hypergumbo_core.declared_test_inputs import install_declaration
+    except ImportError:  # pragma: no cover - a tree run without hypergumbo_core (the tracker's)
+        return
+    install_declaration(None)
 
 
 def pytest_configure(config):

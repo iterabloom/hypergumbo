@@ -1,0 +1,22 @@
+- op: create  # 3d72
+  at: '2026-11-30T14:34:01Z'  # 3d72
+  by: agent  # 3d72
+  actor: jgstern_agent  # 3d72
+  clock: 1  # 3d72
+  nonce: 3d72  # 3d72
+  data:  # 3d72
+    kind: work_item  # 3d72
+    title: "D: a field or module variable inside a braced version / static if / debug block emits no symbol"  # 3d72
+    status: todo_soft  # 3d72
+    priority: 3  # 3d72
+    parent:  # 3d72
+    tags:  # 3d72
+    - analysis_quality  # 3d72
+    - stable_id  # 3d72
+    - v21_residual  # 3d72
+    isbefore: []  # 3d72
+    duplicate_of: []  # 3d72
+    not_duplicate_of: []  # 3d72
+    pr_ref:  # 3d72
+    description: "d_lang.py's value-declaration branch wants an aggregate body or the module as the parent, so a declaration inside a braced conditional block is skipped. Repro (closure/dg/probes/misc/dver and dver2): `module a; version (Windows) { int counter = 0; } else { int counter = 1; } static if (true) { int w = 0; } int plain = 2;` and `struct S { version (Windows) { int h; } else { long h; } int k; }`; `python -m hypergumbo_core run <dir>` emits `plain` and S.k only. Expected: counter x2, w, S.h x2, each with the branch label 119eb2feb gives callables. The colon form `version (X):` is read (builder: dub's 387 moved fields sit under it). Source: the dotnet builder's B5 residual, confirmed here; no corpus count of the braced form. New nodes only: no existing hash input changes. Not checked: `debug` blocks, enum members inside conditionals."  # 3d72
+    fields: {}  # 3d72

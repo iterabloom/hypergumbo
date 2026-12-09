@@ -27,3 +27,17 @@
   clock: 2  # ff89
   nonce: ff89  # ff89
   message: "P3 REVIEW 2026-11-01 (dev 100b6fbb6e; owner-requested re-check of open P3 items last modified before 2026-10-20; fixtures under ~/hypergumbo_lab_notebook/p3_review_11012026/langs1/). VERDICT: CURRENT. Reviewed 2026-11-01 at dev 100b6fbb6e: fixture with MyApp.CodeReloader `defdelegate sync(), to: ...Server` and a caller of MyApp.CodeReloader.sync(). analyze_elixir emits no MyApp.CodeReloader.sync symbol and the call goes to elixir:MyApp.CodeReloader:0-0:sync:unresolved (conf 0.5). elixir.py has no defdelegate handling (_DEF_KEYWORDS is still def/defp/defmacro/defmacrop). Premise unchanged. MECHANISM: producer has no extraction branch for the defdelegate declaration form, so the delegating module owns no function symbol. SHARES MECHANISM WITH: WI-kajoh,WI-volus,WI-sisuv."  # ff89
+- op: discuss  # be23
+  at: '2026-11-30T14:37:30Z'  # be23
+  by: agent  # be23
+  actor: jgstern_agent  # be23
+  clock: 3  # be23
+  nonce: be23  # be23
+  message: "PR #2473 (the v21 pull request) (commit 4e807b799) left defdelegate emission unchanged on purpose and says so in `_ELIXIR_LANGUAGE_FORMS`' comment; Kernel's defdelegate/2 entry, read by the WI-dolut reader, documents it as defining a function that delegates (rulings_11292026/dolut/elixir.md section 2)."  # be23
+- op: discuss  # fc6b
+  at: '2026-12-01T04:44:15Z'  # fc6b
+  by: agent  # fc6b
+  actor: jgstern_agent  # fc6b
+  clock: 4  # fc6b
+  nonce: fc6b  # fc6b
+  message: "Still reproduces on dev 9f176cd29 (archaeology round 3, reviewer group G10). `defmodule M do / defdelegate size(x), to: Enum, as: :count / def f(x), do: size(x) / end` through analyze_elixir: symbols are M and M.f only; M.f's call goes to `elixir:external:0-0:size:unresolved`; and the defdelegate HEAD itself is emitted as a call from the module M to the same stub at line 2 (a call edge for a declaration). Script: ~/hypergumbo_lab_notebook/archaeology_round3_12012026/repros/java_and_elixir.py. Priority left as it is."  # fc6b

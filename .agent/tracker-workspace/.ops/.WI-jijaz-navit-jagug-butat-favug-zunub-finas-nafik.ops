@@ -1,0 +1,28 @@
+- op: create  # 22ba
+  at: '2026-12-05T23:30:35Z'  # 22ba
+  by: agent  # 22ba
+  actor: jgstern_agent  # 22ba
+  clock: 1  # 22ba
+  nonce: 22ba  # 22ba
+  data:  # 22ba
+    kind: work_item  # 22ba
+    title: "swift analyzer: no construction edge is emitted, so no member can run with its type, seen on vapor"  # 22ba
+    status: todo_hard  # 22ba
+    priority: 3  # 22ba
+    parent:  # 22ba
+    tags:  # 22ba
+    - swift  # 22ba
+    - jatob_followup  # 22ba
+    isbefore: []  # 22ba
+    duplicate_of: []  # 22ba
+    not_duplicate_of: []  # 22ba
+    pr_ref:  # 22ba
+    description: "REPRO: survey vapor: 0 `instantiates` edges; `Foo()` lands as `calls` onto the class where it binds at all. `ServeCommand.deinit`, `Application.deinit`, `HTTPServer.deinit` and three more are dead candidates (6 deinit, 1 operator).\nMECHANISM: the Swift analyzer writes no runs_with_type fact (deinit, operator functions inside a type) and draws a construction as a call.\nEXTENT: Swift. 7 candidates on vapor; other trees not measured.\nCLOSE WHEN: a Swift construction is an `instantiates` edge onto the type, `deinit` and operator members carry runs_with_type, and vapor's six `deinit` of constructed classes leave the list.\n\nFound while building WI-jatob's type-used hop (2026-12-05). Not queued."  # 22ba
+    fields: {}  # 22ba
+- op: discuss  # 3b8f
+  at: '2026-12-07T15:53:02Z'  # 3b8f
+  by: agent  # 3b8f
+  actor: jgstern_agent  # 3b8f
+  clock: 2  # 3b8f
+  nonce: 3b8f  # 3b8f
+  message: "PARTLY MET 2026-12-07 by PR #2598 (dev 68b6c6ee4): the first clause of CLOSE WHEN holds: a Swift construction of a repository type is an `instantiates` edge onto the type (fixtures ~/hg_wt_scratch/step8/postmerge_2598/; on three trees 2,231 / 4,637 / 12,286 instantiates sites where there were none). NOT MET: `deinit` and operator members carry no runs_with_type fact (see also WI-datad-bifon-dotok-funof-zivip-vosip-gubuk-johuh: `deinit` is listed as a dead-code candidate), and vapor was not re-surveyed, so its six `deinit` candidates were not re-checked. Item stays open for those two clauses."  # 3b8f

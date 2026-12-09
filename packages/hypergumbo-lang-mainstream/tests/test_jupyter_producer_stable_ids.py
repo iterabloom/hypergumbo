@@ -31,7 +31,7 @@ from hypergumbo_core.analyze.base import (
 )
 from hypergumbo_core.ir import Symbol
 from hypergumbo_lang_mainstream.jupyter import analyze_jupyter
-from hypergumbo_lang_mainstream.py import _compute_stable_id
+from hypergumbo_lang_mainstream.py import _compute_stable_id, python_callable_stable_id
 
 NB = "nb/demo.ipynb"
 
@@ -52,7 +52,7 @@ def _notebook(root: Path, cells: list[str]) -> None:
 
 def _functions(root: Path, cells: list[str]) -> list[Symbol]:
     _notebook(root, cells)
-    return [s for s in analyze_jupyter(root).symbols if s.kind == "function"]
+    return [s for s in analyze_jupyter(root).symbols if s.kind in ("function", "method")]
 
 
 def _at(symbols: list[Symbol]) -> dict[tuple[int, int], Symbol]:
@@ -95,9 +95,17 @@ def test_methods_are_emitted_once_with_the_class_in_the_chain(tmp_path: Path) ->
     assert sorted((s.name, pos) for pos, s in by_pos.items()) == [
         ("A.predict", (2, 4)), ("B.predict", (7, 4)),
         ("outer", (10, 0)), ("predict", (11, 4))]
-    assert by_pos[(2, 4)].stable_id == _typed("(x)", "predict", "A.predict")
-    assert by_pos[(7, 4)].stable_id == _typed(
-        "(x)", "predict", "B.predict", decorators="staticmethod")
+    # A method is py.py's method (owner ruling 2026-11-30): kind ``method``,
+    # its class's id as the owner, ``Class.name`` hashed.
+    classes = {s.name: s.stable_id for s in analyze_jupyter(tmp_path).symbols
+               if s.kind == "class"}
+    assert {by_pos[(2, 4)].kind, by_pos[(7, 4)].kind} == {"method"}
+    assert by_pos[(2, 4)].stable_id == make_typed_stable_id(
+        "method", "(x)", visibility_from_modifiers([]), classes["A"], "",
+        name="predict", qualified_name="A.predict")
+    assert by_pos[(7, 4)].stable_id == make_typed_stable_id(
+        "method", "(x)", visibility_from_modifiers([]), classes["B"], "staticmethod",
+        name="predict", qualified_name="B.predict")
     assert by_pos[(11, 4)].stable_id == _typed("()", "predict", "outer.predict")
     assert len({s.stable_id for s in funcs}) == len(funcs)
 
@@ -116,9 +124,10 @@ def test_bare_name_call_still_reaches_the_method(tmp_path: Path) -> None:
     ])
 
 
-def test_long_signature_takes_the_untyped_fallback(tmp_path: Path) -> None:
-    """A signature past the identity cap does not normalize; the Python
-    producer then hashes the parameter count and flags instead."""
+def test_long_signature_is_hashed_whole(tmp_path: Path) -> None:
+    """A long signature is hashed whole on the typed tier, as a module's is
+    (scheme v21, WI-gikif); until then a signature past 60 characters did
+    not normalize and the parameter count and flags were hashed instead."""
     src = (
         "def wide(param_a, param_b, param_c, param_d, param_e, param_f, "
         "param_g, param_h):\n    return 1\n"
@@ -127,8 +136,12 @@ def test_long_signature_takes_the_untyped_fallback(tmp_path: Path) -> None:
     import ast
     node = ast.parse(src).body[0]
     assert isinstance(node, ast.FunctionDef)
-    assert sym.stable_id == _compute_stable_id(
+    assert sym.stable_id != _compute_stable_id(
         node, containing_stable_id=make_file_stable_id("jupyter", NB),
+        name="wide", qualified_name="wide",
+    )
+    assert sym.stable_id == python_callable_stable_id(
+        node, "function", make_file_stable_id("jupyter", NB), [],
         name="wide", qualified_name="wide",
     )
 

@@ -154,9 +154,10 @@ end
     assert _callees_at(analyze_elixir(tmp_path), 5) == []
 
 
-def test_a_spliced_argument_list_reaches_every_arity(tmp_path: Path) -> None:
+def test_a_spliced_argument_list_is_a_tie(tmp_path: Path) -> None:
     """``unquote_splicing`` passes an unknown number of arguments: arity cannot
-    exclude a function, so the fan-out is what it was."""
+    exclude a function, and two candidates are a tie (ADR-0064: an edge to
+    each was a guess). The call is a stub with no argument count."""
     _write(tmp_path, """\
 defmodule Q do
   def f(a), do: a
@@ -169,7 +170,12 @@ defmodule Q do
   end
 end
 """)
-    assert _callees_at(analyze_elixir(tmp_path), 7) == [("Q.f", 2), ("Q.f", 3)]
+    result = analyze_elixir(tmp_path)
+    assert _callees_at(result, 7) == []
+    stubs = [e for e in result.edges if e.edge_type == "calls" and e.line == 7]
+    assert [(e.dst, "argument_count" in e.meta) for e in stubs] == [
+        ("elixir:external:0-0:f:unresolved", False),
+    ]
 
 
 def test_functions_carry_their_parameters(tmp_path: Path) -> None:

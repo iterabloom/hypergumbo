@@ -468,7 +468,7 @@ class TestCatalogStaticConsistency:
         """Pins the AIM: a floor can be met by the wrong population."""
         catalog = self._full_catalog()
         by_id = {p.id: p for p in catalog.passes}
-        assert by_id["tauri-ipc-linker"].depends_on == [["javascript"], ["rust", "rust_analyzer"]]
+        assert by_id["tauri-ipc-linker"].depends_on == [["javascript", "scip_typescript"], ["rust", "rust_analyzer"]]
 
     def test_every_depends_on_declarer_is_a_linker(self) -> None:
         """The premise ``find_falsified_dependencies`` keys falsification on.
@@ -597,7 +597,7 @@ class TestBridgeLinkerDependsOnPopulated:
 
     def test_jni_linker_cnf(self) -> None:
         p = self._pass_by_id("jni-linker")
-        assert p.depends_on == [["java"], ["c", "cpp", "rust", "rust_analyzer"]]  # WI-juzig
+        assert p.depends_on == [["java", "scip_java"], ["c", "cpp", "rust", "rust_analyzer"]]  # WI-juzig
 
     def test_cgo_linker_cnf(self) -> None:
         p = self._pass_by_id("cgo-linker")
@@ -606,15 +606,15 @@ class TestBridgeLinkerDependsOnPopulated:
     def test_napi_linker_cnf(self) -> None:
         # JS analyzer also handles TypeScript (single 'javascript' pass id).
         p = self._pass_by_id("napi-linker")
-        assert p.depends_on == [["javascript"], ["c", "cpp"]]
+        assert p.depends_on == [["javascript", "scip_typescript"], ["c", "cpp"]]
 
     def test_tauri_ipc_linker_cnf(self) -> None:
         p = self._pass_by_id("tauri-ipc-linker")
-        assert p.depends_on == [["javascript"], ["rust", "rust_analyzer"]]  # WI-juzig
+        assert p.depends_on == [["javascript", "scip_typescript"], ["rust", "rust_analyzer"]]  # WI-juzig
 
     def test_wasm_bindgen_linker_cnf(self) -> None:
         p = self._pass_by_id("wasm-bindgen-linker")
-        assert p.depends_on == [["javascript"], ["rust", "rust_analyzer"]]  # WI-juzig
+        assert p.depends_on == [["javascript", "scip_typescript"], ["rust", "rust_analyzer"]]  # WI-juzig
 
     def test_pyffi_linker_cnf(self) -> None:
         p = self._pass_by_id("pyffi-linker")
@@ -630,7 +630,7 @@ class TestBridgeLinkerDependsOnPopulated:
 
     def test_solidity_abi_linker_cnf(self) -> None:
         p = self._pass_by_id("solidity-abi-linker")
-        assert p.depends_on == [["javascript"], ["solidity"]]
+        assert p.depends_on == [["javascript", "scip_typescript"], ["solidity"]]
 
     def test_swift_objc_linker_cnf(self) -> None:
         p = self._pass_by_id("swift-objc-linker")

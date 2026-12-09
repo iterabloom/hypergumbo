@@ -7,25 +7,37 @@ behavior-map node-level accounting).
 
 Submodules
 ----------
-filters : Path classification and symbol-kind / framework-role filtering
+filters : Path classification, symbol-kind / framework-role filtering, and
+    the key-symbol population
     - is_test_path: detect test files across many languages
     - is_example_path: detect example/demo directories
     - is_excluded_kind: dual-shape predicate matching either
-      ``Symbol.kind in EXCLUDED_KINDS`` or
+      ``Symbol.kind in EXCLUDED_KINDS`` (a ``section`` of a known language
+      only in the document languages) or, for a ``function`` / ``method``,
       ``Symbol.meta["framework_role"] in EXCLUDED_FRAMEWORK_ROLES``
       (ADR-0027 Phase-4b axis split)
     - EXCLUDED_KINDS / EXCLUDED_FRAMEWORK_ROLES: the two filter sets
     - EXAMPLE_PATH_PATTERNS: directory-pattern regexes
+    - KEY_SYMBOL_KINDS / is_key_symbol / key_symbols: the declaration kinds
+      and the predicate that pick the symbols a reader is shown (not test
+      code, not named like a test, not tier 4); sketch and compact both
+      rank this one population
+    - production_edges: drop edges that originate in test code; applied
+      together with key_symbols
 
 language_proportional : Language-stratified symbol selection
     - group_symbols_by_language: group symbols by source language
     - group_files_by_language: group files by dominant language
     - allocate_language_budget: proportional budget allocation
     - select_proportionally: convenience function for proportional selection
+    - find_underrepresented_language_seeds: seeds for languages the BFS
+      frontier cannot reach
 
 token_budget : Token estimation and budget management
     - estimate_tokens: estimate token count for text
     - estimate_json_tokens: estimate tokens for JSON data
+    - written_json_text / estimate_written_json_tokens: the text a survey
+      artifact is written as, and its token estimate
     - truncate_to_tokens: truncate text to fit token budget
     - parse_tier_spec: parse tier specs like "4k", "16k"
     - CHARS_PER_TOKEN: the ~4 chars/token heuristic constant

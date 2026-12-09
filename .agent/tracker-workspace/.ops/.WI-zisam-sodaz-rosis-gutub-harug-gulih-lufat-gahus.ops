@@ -1,0 +1,51 @@
+- op: create  # e632
+  at: '2026-11-24T05:39:22Z'  # e632
+  by: agent  # e632
+  actor: jgstern_agent  # e632
+  clock: 1  # e632
+  nonce: e632  # e632
+  data:  # e632
+    kind: work_item  # e632
+    title: "C# #if/#else alternatives tie in the stable id; D, Nim, Pascal, Fortran/Haskell CPP and .mm guards were not checked"  # e632
+    status: todo_soft  # e632
+    priority: 4  # e632
+    parent:  # e632
+    tags:  # e632
+    - stable_id  # e632
+    - csharp  # e632
+    - needs_decision  # e632
+    isbefore: []  # e632
+    duplicate_of: []  # e632
+    not_duplicate_of: []  # e632
+    pr_ref:  # e632
+    description: "WHAT\nConditional-compilation alternatives enter the stable id in Rust (#[cfg], and since PR #2354 inner #![cfg] and cfg_attr), Swift (#if), and since PR #2354 C, C++, CUDA, HLSL, GLSL and Objective-C (#if/#ifdef/#elif/#else). C# is not covered: two declarations of one name and signature in the #if and #else branches tie and are split only by occurrence order. The owner's WI-sifar ruling covered C and C++ (\"yes to A\"); C# is outside it, so building C# needs the same ruling for C#.\nThe same mechanism exists in languages nobody checked: D `version (...)` / `static if`, Nim `when`, Pascal `{$IFDEF}`, Fortran and Haskell sources run through CPP, and Objective-C++ (.mm).\n\nREPRO\n~/hypergumbo_lab_notebook/v19_11232026/residuals/probes/csharp_if/c.cs (copy of the guards agent's sibling fixture /tmp/v19_guards/sib/c.cs):\n  class K {\n  #if FAST\n    int Run(int x) { return x; }\n  #else\n    int Run(int x) { return -x; }\n  #endif\n  }\nObserved by the guards agent: K.Run x2 tie (one pre-split stable id). Not re-run by the drafting agent.\n\nMEASURED\nC#: fixture only (guards agent). No C# corpus tree was searched for #if around declarations (the coordinator's 49 trees include csharp_tflite_unity and csharp_sherpa_dotnet_examples; not searched).\n\nNOT CHECKED\nD, Nim, Pascal, Fortran, Haskell CPP, Objective-C++ (.mm): not checked at all (guards/RESULTS.md, STATUS.md line 155). For each, a fixture with two same-signature alternatives decides whether the tie exists.\n\nA fix adds the branch label to the hashed scope chain: guarded symbols' stable ids move. Needs a scheme bump and an owner ruling per language (the WI-sifar ruling named C and C++ only).\n\nFound 2026-11-23/24 while building PR #2354 (stable-id v19). Detail: ~/hypergumbo_lab_notebook/v19_11232026/guards/RESULTS.md (\"Open point and residuals\"), ~/hypergumbo_lab_notebook/v19_11232026/STATUS.md lines 78 and 155"  # e632
+    fields: {}  # e632
+- op: discuss  # 9cac
+  at: '2026-11-29T22:52:11Z'  # 9cac
+  by: agent  # 9cac
+  actor: jgstern_agent  # 9cac
+  clock: 2  # 9cac
+  nonce: 9cac  # 9cac
+  message: "OWNER RULING 2026-11-29 (in session) on the stable-id packet (~/hypergumbo_lab_notebook/bump_packet_11292026/PACKET.md). Owner: \"suppose we include all of A and B, and include C while following your recommendation for each item, and also address everything in E, plus everything remaining in WI-rosog, WI-juzit, WI-zopan, WI-tadam, WI-dokos, WI-fanup, WI-nugod, and WI-gikif. what is the minimum number of PRs ...\", then: \"go ahead with the one PR, as you suggest\". So ONE pull request carries scheme v21 and the no-bump parts. FOR THIS ITEM: decision C2 = YES: the compile-time branch label that C and C++ hash extends to C#, D, Nim and Pascal."  # 9cac
+- op: discuss  # 8ddc
+  at: '2026-11-30T14:38:58Z'  # 8ddc
+  by: agent  # 8ddc
+  actor: jgstern_agent  # 8ddc
+  clock: 3  # 8ddc
+  nonce: 8ddc  # 8ddc
+  message: "Partly fixed in PR #2473 (the v21 pull request) by 119eb2feb (v21, owner ruling C2): C# reads `#if` / `#elif` / `#else` through the C family's guard reader, Pascal's `{$IFDEF}` tokens go through the same stack, and D (`version`, `static if`, `debug`) and Nim (`when`) name the branch in their scope labels. Re-run at 576d876dd: fixture WI-zisam_b5 gives two distinct ids, with no occurrence split, for K.Run (C#), run and w (D), run (Nim) and Run (Pascal); the item's C# repro gives K.Run 736cf829f07539ee and 7ab44e9ba0f727ab. From the builder's arm, not re-run: dub 1,265 of 4,867 D ids moved, chronos 1,092 of 4,552 Nim, grpc C# 11. I checked the three languages the item names as unchecked, on fixtures of my own: Objective-C++ (.mm) does not tie (the v19 guard reader covers it); Fortran through CPP ties (run, second one an occurrence re-mint); Haskell through CPP emits one symbol for two alternatives (the #else one is dropped). What is left on this item: the Fortran tie (needs an owner ruling, as C2 did for four languages) and the dropped Haskell alternative. Residuals: \"D: fields and variables inside version / static if / debug blocks emit no symbol\", \"Pascal: (*$IFDEF*) directives are not read\", \"Pascal: include guards in .inc files are hashed as branches\", \"Pascal: grammar recovery drops an outer routine\". Evidence commit 576d876dd is the pull request's branch one test-only commit before its tip; dev after the merge is eb63adae8.\n\nResidual items filed: WI-ravof-rapob-gobur-hoboz-lakub-lupin-linur-jadat (D: a field or module variable inside a braced version / static if / debug block emits no symbol); WI-jupab-nubuk-rotul-gakat-tibas-gavaf-likuz-busam (Pascal: (*$IFDEF X*) directives are not read, so alternatives written with them still tie); WI-zagod-hurab-pujar-hibup-kamor-nodot-rinur-fusat (Pascal: an include guard in a .inc file ({$IFNDEF X}{$DEFINE X}) is hashed as a branch label); WI-pokul-gidav-bivin-lozaj-rosif-pirah-vonuj-kutif (Pascal: two same-named nested routines under {$IFDEF}/{$ELSE} make tree-sitter-pascal lose their outer routine)."  # 8ddc
+- op: update  # ecad
+  at: '2026-12-02T07:44:04Z'  # ecad
+  by: agent  # ecad
+  actor: jgstern_agent  # ecad
+  clock: 4  # ecad
+  nonce: ecad  # ecad
+  set:  # ecad
+    title: "Fortran and Haskell through CPP: #if/#else alternatives tie (Fortran) or the #else alternative is dropped (Haskell)"  # ecad
+- op: discuss  # 2c54
+  at: '2026-12-02T07:44:04Z'  # 2c54
+  by: agent  # 2c54
+  actor: jgstern_agent  # 2c54
+  clock: 5  # 2c54
+  nonce: 2c54  # 2c54
+  message: "Re-scoped 2026-12-02 (owner: re-scope the partly-fixed items of the WI-sagiv pilot). Title was: C# #if/#else alternatives tie in the stable id; D, Nim, Pascal, Fortran/Haskell CPP and .mm guards were not checked. Run at dev 4e6dfd869 by a blind verifier: fixtures under verify/b7/zisam/fx/: item's C# repro c.cs, WI-zisam_b5 pas/d/nim copies, own a.F90 (#ifdef FAST/#else subroutine run), own A.hs (CPP #ifdef/#else run), own a.mm, plus unguarded controls fortran_plain/cs_plain/haskell_plain; .venv/bin/hypergumbo survey fx/<d> --out <d>.json --no-sketch-fan-out --no-handler-slices; compared stable_id of the alternatives and of the unguarded control Observed: cs K.Run 736cf829f07539ee / 7ab44e9ba0f727ab (unguarded 035bf91cf86c6d94); pas Run, d run+w, nim run, mm Foo.run each two distinct ids; fortran run line4 ead516b6f1cf9ed6 == unguarded control ead516b6f1cf9ed6, line9 b5de6dab40457cdb (occurrence re-mint); haskell: only one run (line 6), id a51bbe37ccbdd90d == unguarded control Parts: No longer holds: C# tie (branch label hashed), D, Nim, Pascal ({$IFDEF}), Objective-C++ .mm. Still holds: Fortran through CPP ties (first alternative's id equals the unguarded id, second split by occurrence); Haskell through CPP drops the #else alternative (one symbol for two). Verifier's note: Matches the 2026-11-30 discussion's account of what is left (Fortran tie needs an owner ruling; Haskell dropped alternative). Evidence: ~/hypergumbo_lab_notebook/done_never_closed_pilot_12022026/verify/b7/ (this item's row and work files)."  # 2c54

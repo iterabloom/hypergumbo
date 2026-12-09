@@ -23,6 +23,10 @@ Key constructs extracted:
 - (local name value) - variable definitions
 - (name args) - function calls (lists)
 
+Identity: the stable id hashes the kind the Symbol reports (``function``,
+``variable``), the word the node id's kind slot carries; until stable-id
+scheme v19 it hashed the role words ``fn`` and ``var`` (WI-lilab).
+
 Call edges
 ----------
 - Lists whose head is in ``_SPECIAL_FORMS`` (``let``, ``if``, ``each``,
@@ -31,8 +35,13 @@ Call edges
 - The caller is the nearest enclosing named ``fn`` (anonymous ``fn`` forms
   are skipped over); a call with no named ``fn`` around it, e.g. at module
   top level, is dropped.
-- The callee is looked up by its exact head text among the cross-file
-  symbols (evidence ``ast_call_direct``); a call not found there becomes an
+- The callee is looked up by its exact head text through the shared
+  lookup (``NameResolver.lookup``, evidence ``ast_call_direct``): one
+  declaration of the name in the run binds it (``resolved_by`` ``name``);
+  several bind only the one in the caller's own file (``same_file``), else
+  the call is a refused tie (ADR-0064: an unresolved call beats a guess).
+  The analyzer reads no ``require`` here, so a name two other files declare
+  stays unresolved. A refused tie and a name nothing declares both become an
   unresolved edge via ``make_unresolved_edge``.
 """
 from __future__ import annotations
@@ -40,13 +49,16 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Iterator, Optional
 
-from hypergumbo_core.ir import Edge, Span, Symbol, make_pass_id
+from hypergumbo_core.ir import Edge, NodeId, Span, Symbol, make_pass_id
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
     FileAnalysis,
     TreeSitterAnalyzer,
     make_symbol_id,
     make_unresolved_edge,
+    SymbolsAt,
+    symbol_declared_by,
+    symbols_at,
 )
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.analyze.cyclomatic import compute_cyclomatic_complexity
@@ -114,15 +126,18 @@ def _get_call_name(node: "tree_sitter.Node") -> Optional[str]:
 
 
 def _find_enclosing_function(
-    node: "tree_sitter.Node", rel_path: str
-) -> Optional[str]:
-    """Find the enclosing function for a node."""
+    node: "tree_sitter.Node", functions_at: SymbolsAt,
+) -> Optional[NodeId]:
+    """The id of the enclosing function: the symbol its declaration node
+    declares, found by POSITION (two functions of one name on one line are
+    two symbols, ``@<column>`` on the later)."""
     current = node.parent
     while current is not None:
         if current.type == "fn":
             name = _get_function_name(current)
             if name:
-                return make_symbol_id("fennel", rel_path, current.start_point[0]+1, current.end_point[0]+1, name, "function")
+                sym = symbol_declared_by(current, functions_at)
+                return sym.id if sym is not None else None
         current = current.parent
     return None  # pragma: no cover
 
@@ -198,7 +213,7 @@ class FennelAnalyzer(TreeSitterAnalyzer):
                 sym = Symbol(
                     id=make_symbol_id("fennel", rel_path, node.start_point[0]+1, node.end_point[0]+1, name, "function"),
                     stable_id=self.compute_stable_id(
-                        node, kind="fn", name=name,
+                        node, kind="function", name=name,
                         file_stable_id=file_stable_id,
                     ),
                     name=name,
@@ -221,8 +236,7 @@ class FennelAnalyzer(TreeSitterAnalyzer):
                     ),
                     line_span=node.end_point[0] - node.start_point[0] + 1,
                 )
-                analysis.symbols.append(sym)
-                analysis.node_for_symbol[sym.id] = node
+                analysis.add_symbol(sym, node)
                 analysis.symbol_by_name[name] = sym
             return  # Don't process children of function definitions
 
@@ -232,7 +246,7 @@ class FennelAnalyzer(TreeSitterAnalyzer):
                 sym = Symbol(
                     id=make_symbol_id("fennel", rel_path, node.start_point[0]+1, node.end_point[0]+1, name, "variable"),
                     stable_id=self.compute_stable_id(
-                        node, kind="var", name=name,
+                        node, kind="variable", name=name,
                         file_stable_id=file_stable_id,
                     ),
                     name=name,
@@ -247,8 +261,7 @@ class FennelAnalyzer(TreeSitterAnalyzer):
                     ),
                     origin=PASS_ID,
                 )
-                analysis.symbols.append(sym)
-                analysis.node_for_symbol[sym.id] = node
+                analysis.add_symbol(sym, node)
             return  # Don't process children of variable definitions
 
         # Recursively process children
@@ -266,33 +279,44 @@ class FennelAnalyzer(TreeSitterAnalyzer):
     ) -> list[Edge]:
         """Extract call edges from Fennel list expressions."""
         edges: list[Edge] = []
+        # Callers by declaration POSITION (:func:`symbols_at`), not a rebuilt id.
+        functions_at = symbols_at([
+            s for s in self.file_symbols(local_symbols) if s.kind in ("function",)
+        ])
         self._extract_edges_recursive(
-            tree.root_node, rel_path, run.execution_id, global_symbols, edges,
+            tree.root_node, rel_path, run.execution_id, resolver, edges,
+            functions_at,
         )
         return edges
 
     def _extract_edges_recursive(
         self, node: "tree_sitter.Node", rel_path: str, run_id: str,
-        global_symbols: dict[str, Symbol], edges: list[Edge],
+        resolver: "NameResolver", edges: list[Edge],
+        functions_at: SymbolsAt,
     ) -> None:
         """Recursively extract call edges from list expressions."""
         if node.type == "list":
             call_name = _get_call_name(node)
             if call_name:
                 if call_name not in _SPECIAL_FORMS and call_name not in _BUILTINS:
-                    caller_id = _find_enclosing_function(node, rel_path)
+                    caller_id = _find_enclosing_function(node, functions_at)
                     if caller_id:
-                        callee_sym = global_symbols.get(call_name)
-                        if isinstance(callee_sym, Symbol):
+                        # The shared lookup: a name several files declare
+                        # binds only the caller's own (ADR-0064).
+                        lookup = resolver.lookup(
+                            call_name, allow_suffix=False, caller_path=rel_path,
+                        )
+                        if lookup.symbol is not None:
                             edge = Edge.create(
                                 src=caller_id,
-                                dst=callee_sym.id,
+                                dst=lookup.symbol.id,
                                 edge_type="calls",
                                 line=node.start_point[0] + 1,
                                 origin=PASS_ID,
                                 origin_run_id=run_id,
                                 evidence_type="ast_call_direct",
                                 evidence_lang="fennel",
+                                resolved_by=lookup.resolved_by,
                             )
                         else:
                             edge = make_unresolved_edge(
@@ -304,7 +328,7 @@ class FennelAnalyzer(TreeSitterAnalyzer):
 
         # Recursively process children
         for child in node.children:
-            self._extract_edges_recursive(child, rel_path, run_id, global_symbols, edges)
+            self._extract_edges_recursive(child, rel_path, run_id, resolver, edges, functions_at)
 
 
 _analyzer = FennelAnalyzer()

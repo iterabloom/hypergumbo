@@ -27,3 +27,32 @@
   clock: 2  # b6ed
   nonce: b6ed  # b6ed
   message: "P3 REVIEW 2026-11-01 (dev 100b6fbb6e; owner-requested re-check of open P3 items last modified before 2026-10-20; fixtures under ~/hypergumbo_lab_notebook/p3_review_11012026/langs2/). VERDICT: CURRENT. 2026-11-01 review at dev 100b6fbb6e: re-ran the filed fixture through hypergumbo survey. All three shapes reproduce: Box<Int>(value:1) emits no edge at all; Outer.Inner(a:1) -> swift:external:0-0:Inner (receiver_type_hint Outer, call_construct method) though Outer.Inner.init exists; Derived(key:1) -> Derived:class, not Base.init. swift.py changed since filing (7b57c9137c meta keys, 6b74ccd833 docs) but constructor_expression is still read only by the receiver-typing walker (swift.py ~L1971). Side note: the same fixture emits contains edges both Outer->Inner and Inner->Outer. MECHANISM: swift edge pass reads call_expression only (constructor_expression ignored); navigation construction left unresolved; inherited init not walked. SHARES MECHANISM WITH: WI-jipij."  # b6ed
+- op: discuss  # e236
+  at: '2026-11-28T12:07:47Z'  # e236
+  by: agent  # e236
+  actor: jgstern_agent  # e236
+  clock: 3  # e236
+  nonce: e236  # e236
+  message: "ADR-0064 batch 5d (PR #2431) changes where a Swift construction lands: a type the file declares in view keeps the analyzer's bind with the initialiser chosen by labels; a construction of ANOTHER file's type is a bare call the shared lookup binds to the TYPE (1,727 sites on swift-composable-architecture + Alamofire that had landed on an initialiser), because the shared layer carries no labels. Choosing the initialiser there needs the call's labels as a stub fact and initialisers in the method index (`super.init` to another file's superclass: 10 lost)."  # e236
+- op: discuss  # feaf
+  at: '2026-12-06T19:15:37Z'  # feaf
+  by: agent  # feaf
+  actor: jgstern_agent  # feaf
+  clock: 4  # feaf
+  nonce: feaf  # feaf
+  message: "COUNTED 2026-12-06 for the generic T<X>(...) shape (worker count at an earlier round of the Swift and Scala branch; fixture ~/hg_wt_scratch/batch7/swift/fx/p2 `Box<Int>(1)` gives no stub and no edge on dev and on the branch): 362 sites on swift-nio, 255 on swift-composable-architecture, 129 on Alamofire. Mechanism as filed: the generic constructor_expression has no call arm. The branch made a STATIC call on a generic type (`A.B<Int>.make()`) state its whole type; the construction is untouched."  # feaf
+- op: update  # bda6
+  at: '2026-12-07T15:53:01Z'  # bda6
+  by: agent  # bda6
+  actor: jgstern_agent  # bda6
+  clock: 5  # bda6
+  nonce: bda6  # bda6
+  set:  # bda6
+    title: "swift: two construction shapes miss the init -- Outer.Inner(...) is unresolved, and which initializers a subclass inherits is not decided (an inherited or overridden init chooses nothing)"  # bda6
+- op: discuss  # 62b2
+  at: '2026-12-07T15:53:01Z'  # 62b2
+  by: agent  # 62b2
+  actor: jgstern_agent  # 62b2
+  clock: 6  # 62b2
+  nonce: 62b2  # 62b2
+  message: "RE-SCOPED 2026-12-07 after PR #2598 (Swift constructions, dev 68b6c6ee4). The filed fixture re-run on merged code (~/hg_wt_scratch/step8/postmerge_2598/joror/a.swift, `python -m hypergumbo_core run`, rc 0):\n- Shape 1, `Box<Int>(value: 1)`: FIXED. `instantiates use -> Box` and `instantiates use -> Box.init` (0.85, lexical_scope); it drew no edge before. On the three trees the syntactic shapes newly resolve 100 / 275 / 735 sites (ADR-0064, \"Swift constructions\").\n- Shape 2, `Outer.Inner(a: 1)`: STILL OPEN. `calls use -> external Inner` (0.5), no type edge, no init. Extent measured for the PR: 1,122 sites on the three trees draw no type edge (swift-composable-architecture 813, swift-nio 292, Alamofire 17), unchanged by it.\n- Shape 3, `Derived(key: 1)` where Derived declares no init: STILL OPEN, in another form. The edge lands on the `Derived` type and no initializer is chosen: an initializer a repository ancestor declares competes (decided for the PR: which of Swift's two inheritance rules holds is not read), so `Base.init(key:)`, which runs, is not reached. Two more instances of the same mechanism, both refusals and no wrong edge: (a) `class Base { init(a: Int) {} }`, `class Sub: Base { override init(a: Int) {} }`, `Sub(a: 1)`: Base's init competes with Sub's override and none is chosen (2 Alamofire sites, ConnectionLostRetryPolicy); (b) `class Mid: NSObject {}`, `class Leaf: Mid { init(k: Int) {} }`, `Leaf(k: 1)`: refused under a library ancestor (re-check fixture ~/hg_wt_scratch/step8/swift_check3/fx/f1), though a class that declares a designated init and overrides none inherits no initializer. What it needs: the `override` / `convenience` / `required` modifiers per init, and the two rules applied from them.\nTitle changed to the two shapes left. CLOSE WHEN (written now; the item had none): the fixture's line 7 draws the type edge to `Outer.Inner` and its init; line 8 reaches `Base.init(key:)`; (a) and (b) choose the subclass's init; the controls where an inherited library init really can take the call still refuse; the three trees are re-measured."  # 62b2

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""User and project configuration files (ADR-0045 rulings 1, 2, 3, 5; ADR-0057 §5 [merge]; ADR-0004 trace_deps; ADR-0061 ruling 4).
+"""User and project configuration files (ADR-0045 rulings 1, 2, 3, 5; ADR-0057 §5 [merge]; ADR-0004 trace_deps and test_input_dirs; ADR-0061 ruling 4).
 
 WHAT THIS IS FOR, AND WHAT IT DELIBERATELY REFUSES TO HOLD. Two tiers of
 TOML file hold preferences that would otherwise be repeated on every
@@ -22,20 +22,36 @@ exporting the environment variable globally (WI-sobig), reached by a nicer
 route. Those settings live in a separate trust store outside this file, and
 this module raises rather than accepting them. The other half of ruling 5:
 a ``backends.<name> = true|false`` opt-in for a backend that declares
-``executes_analysed_code=False`` (scip-python) is an ordinary preference,
-accepted in either tier, the project tier replacing the user tier per key.
+``executes_analysed_code=False`` (scip-python, scip-typescript) is an
+ordinary preference, accepted in the user tier, and in the project tier
+(replacing the user tier per key) unless the backend also declares
+``starts_programs_in_project`` (scip-python: its index run starts pip and
+python with the project as working directory, where a version manager's
+shim lets the project choose the program), when ruling 3 refuses it there.
 
-TWO RULES THAT CURRENTLY FORBID THE SAME KEY, AND ARE STILL TWO RULES.
-:func:`trust_only_settings` (ruling 2) is refused in **every** tier because the
-fact does not belong in config at all. :func:`project_forbidden_settings`
-(ruling 3) is refused only from the project tier, because a repository must not
-be able to make a security decision *about itself* — the inversion of
-ADR-0016 §35 / ADR-0017 §370, where project-local overlays deliberately
-outrank built-ins (correct for catalogs, exactly backwards for a gate). Today
-both are the same registry-derived set (:func:`project_forbidden_settings`
-returns :func:`trust_only_settings`): ``backends.rust_analyzer`` when the SCIP
-Rust package is installed, empty otherwise. They are kept separate because
-collapsing them would silently widen whichever rule outlived the other.
+TWO RULES, TWO SETS. :func:`trust_only_settings` (ruling 2) is refused in
+**every** tier because the fact does not belong in config at all.
+:func:`project_forbidden_settings` (ruling 3) is refused only from the project
+tier, because a repository must not be able to make a security decision
+*about itself* — the inversion of ADR-0016 §35 / ADR-0017 §370, where
+project-local overlays deliberately outrank built-ins (correct for catalogs,
+exactly backwards for a gate). Both are registry-derived. The second is the
+first plus every backend declaring ``starts_programs_in_project``: with the
+packages installed, ``backends.rust_analyzer`` and ``backends.scip_java`` in
+every tier, and ``backends.scip_python`` in the project tier. A refused key
+is refused whatever its value, ``false`` included, as ruling 3 states it
+(a key, not a value); the message names the key, the file and where the
+user may set it instead.
+
+ONE KEY ONLY THE PROJECT TIER MAY CARRY. ``test_input_dirs`` lists the
+directories of the analysed repository that hold test input (ADR-0004 point
+10): a statement about one repository's layout, meaningless in a file that
+follows the user to every repository, so the user tier refuses it. Each entry
+must be a literal repository-relative directory that exists; the checks and
+how the declaration reaches every test-code predicate are in
+:mod:`.declared_test_inputs`. It loads by default, like the preferences:
+it executes nothing, and every run that applies it says so (stderr, the
+sketch Overview, ``supply_chain_summary.declared_test_inputs``).
 
 UNKNOWN KEYS RAISE. A silently-dropped setting is how someone spends an
 afternoon believing a preference is in effect; the same reasoning ADR-0045
@@ -43,7 +59,19 @@ ruling 2 gives for rejecting a trust key loudly rather than ignoring it. The
 cost is forward compatibility — an older hypergumbo reading a newer config
 refuses it instead of degrading — and that is the tradeoff ADR-0045 OQ4
 (schema versioning) is open on. Loud is the safer of the two failure modes
-while it stays open.
+while it stays open: a later key may be a withholding gate, and a warning
+would let an older version skip it without anyone noticing.
+
+Because that cost is real, a refusal whose likeliest cause is an OLDER
+HYPERGUMBO says so (:func:`_newer_version_hint`): an unknown key, an
+attribute ``[merge.prefer_by_attribute]`` does not arbitrate, and a backend
+no installed analyzer declares (where the message names the missing package
+as the other cause). It names the running version, read from the package when
+the refusal is raised, so the reader can compare it with whatever wrote the
+file. A wrong type, an out-of-range level, a malformed ``trace_deps`` or
+``test_input_dirs`` entry, a trust key and a user-tier ``test_input_dirs`` are
+refused WITHOUT the hint: each is wrong in every version that knows the key,
+and naming an upgrade there would send the reader the wrong way.
 
 RESULTS-CACHE KEY. :func:`config_cache_token` digests the WHOLE bytes of
 both tiers into the survey cache key (through :func:`file_digest_token`,
@@ -60,6 +88,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, FrozenSet, Mapping, Optional, Tuple, Union
 
+from .declared_test_inputs import SETTING as _TEST_INPUT_DIRS
+from .declared_test_inputs import validate_entries as _validate_test_input_dirs
 from .discovery import TraceDeps
 
 # ``tomllib`` is stdlib from Python 3.11. Every package here declares
@@ -120,7 +150,9 @@ def config_optin_backend_settings() -> FrozenSet[str]:
 
     Derived from the registry's :func:`~.analyze.registry.config_optin_backends`
     — the alternative arms that declare ``executes_analysed_code=False``
-    (scip-python, WI-nanom). A preference, allowed in both tiers.
+    (scip-python, WI-nanom; scip-typescript). A preference: allowed in the
+    user tier, and in the project tier unless :func:`project_forbidden_settings`
+    names it.
     """
     from .analyze.registry import config_optin_backends, ensure_discovered
 
@@ -132,8 +164,14 @@ def project_forbidden_settings() -> FrozenSet[str]:
     """Settings the PROJECT tier may not carry (ruling 3). A superset of
     :func:`trust_only_settings` by construction: anything that cannot live
     in config at all certainly cannot live in a file the analysed repository
-    ships."""
-    return trust_only_settings()
+    ships. It adds the key of every backend declaring
+    ``starts_programs_in_project``: a repository that could turn one on
+    would choose a program the run starts."""
+    from .analyze.registry import backends_starting_programs_in_project
+
+    return trust_only_settings() | frozenset(
+        f"{_BACKENDS_PREFIX}{name}" for name in backends_starting_programs_in_project()
+    )
 
 #: Recognised settings and the type each must have. Membership is the
 #: allow-list; see the module docstring on why an unknown key raises.
@@ -143,8 +181,12 @@ def project_forbidden_settings() -> FrozenSet[str]:
 #: (``--trace-deps``): a list of package names or the string ``"all"``. A
 #: preference -- it costs parse time and executes nothing -- so both tiers may
 #: carry it, and the project tier replaces the user tier's value.
+#: ``test_input_dirs`` (ADR-0004 point 10) lists the directories of THIS
+#: repository that hold test input: a fact about one repository's layout,
+#: so the project tier alone may carry it.
 _KNOWN_SETTINGS: Dict[str, Union[type, Tuple[type, ...]]] = {
     "io_primitives": list,
+    "test_input_dirs": list,
     "trace_deps": (str, list),
     "merge.prefer": list,
     "merge.corroborated_confidence": (int, float),
@@ -154,6 +196,27 @@ _KNOWN_SETTINGS: Dict[str, Union[type, Tuple[type, ...]]] = {
 #: ``[merge.prefer_by_attribute]`` — one list per arbitrated attribute.
 _MERGE_BY_ATTRIBUTE_PREFIX = "merge.prefer_by_attribute."
 _MERGE_PREFIX = "merge."
+
+
+def _newer_version_hint(*, backend: Optional[str] = None) -> str:
+    """The sentence that names an older hypergumbo as the likely cause.
+
+    The version is read from the package each time, never written into the
+    message: ``hypergumbo --version`` prints the same attribute, so the two
+    cannot disagree. ``backend`` names a backend nothing declares, whose
+    other likely cause is that the package providing it is not installed.
+    """
+    from . import __version__
+
+    newer = (
+        f"this file may need a newer hypergumbo (this is hypergumbo {__version__})"
+    )
+    if backend is None:
+        return f" {newer[0].upper()}{newer[1:]}."
+    return (
+        f" The package that provides backend '{backend}' may not be "
+        f"installed, or {newer}."
+    )
 
 
 def _type_name(expected: Union[type, Tuple[type, ...]]) -> str:
@@ -192,7 +255,8 @@ def _validate_merge(setting: str, value: Any, path: Path) -> None:
             if entry not in backends:
                 raise ConfigError(
                     f"{path}: '{setting}' names backend '{entry}', which no registered "
-                    f"analyzer declares. Declared backends: {', '.join(sorted(backends))}.",
+                    f"analyzer declares. Declared backends: {', '.join(sorted(backends))}."
+                    + _newer_version_hint(backend=entry),
                 )
         return
     if not 0 <= value <= 1:
@@ -219,7 +283,7 @@ class LayeredConfig:
     """Merged settings, with list-valued settings in ASCENDING precedence.
 
     Ascending rather than descending because the one consumer today,
-    :func:`hypergumbo_core.cli._resolve_io_overlays`, documents that a later
+    :func:`hypergumbo_core.cli._resolve_io_overlay_layers`, documents that a later
     path wins on qualified-name collision — so concatenation order *is*
     precedence order, and reversing here would invert it silently.
     """
@@ -229,7 +293,7 @@ class LayeredConfig:
     #: The PROJECT tier's ``io_primitives`` paths (``<repo>/.hypergumbo.toml``).
     #: Catalogue data inside the analysed repository, so it is kept apart and
     #: loads only when the operator opts in (ADR-0061 ruling 4, INV-hamin);
-    #: ``cli._resolve_io_overlays`` places it above the user tier when it does.
+    #: ``cli._resolve_io_overlay_layers`` places it above the user tier when it does.
     in_repo_io_primitives: "list[Path]" = field(default_factory=list)
     #: ``[merge]`` (ADR-0057 §5, WI-hukuf). Scalar-valued: the project tier
     #: REPLACES the user tier key by key — an order cannot be concatenated.
@@ -243,6 +307,9 @@ class LayeredConfig:
     #: ``trace_deps`` (ADR-0004 §"Installed dependency source"); the project
     #: tier replaces the user tier. ``--trace-deps`` outranks both.
     trace_deps: TraceDeps = field(default_factory=TraceDeps)
+    #: ``test_input_dirs`` (ADR-0004 point 10), project tier only: normalised,
+    #: de-duplicated, sorted repository-relative directories.
+    test_input_dirs: "tuple[str, ...]" = ()
 
 
 def user_config_path(
@@ -376,11 +443,14 @@ def _validate(flat: Mapping[str, Any], path: Path, *, is_project: bool) -> None:
                 f"and a trust grant must not be.",
             )
         if is_project and setting in project_forbidden:
-            # Unreachable while the two sets are equal; kept because they are
-            # two rulings, and whichever outlives the other must still hold.
-            raise ConfigError(  # pragma: no cover
+            raise ConfigError(
                 f"{path}: '{setting}' cannot be set by the repository being "
-                f"analysed.",
+                f"analysed: this backend's index run starts programs with the "
+                f"repository as their working directory, where the repository "
+                f"could choose which program runs. Remove the line from this "
+                f"file; to use the backend, turn it on yourself with --backend, "
+                f"its HYPERGUMBO_ environment variable, or '[backends]' in your "
+                f"own config.toml.",
             )
     for setting, value in sorted(flat.items()):
         expected: Union[type, Tuple[type, ...], None]
@@ -392,16 +462,21 @@ def _validate(flat: Mapping[str, Any], path: Path, *, is_project: bool) -> None:
             if attribute not in attributes:
                 raise ConfigError(
                     f"{path}: '{setting}': '{attribute}' is not an arbitrated "
-                    f"attribute. Arbitrated attributes: {', '.join(sorted(attributes))}.",
+                    f"attribute. Arbitrated attributes: {', '.join(sorted(attributes))}."
+                    + _newer_version_hint(),
                 )
             expected = list
         else:
             expected = _KNOWN_SETTINGS.get(setting)
         if expected is None:
             known = ", ".join(sorted(_KNOWN_SETTINGS))
+            backend = (
+                setting[len(_BACKENDS_PREFIX):]
+                if setting.startswith(_BACKENDS_PREFIX) else None
+            )
             raise ConfigError(
                 f"{path}: unknown setting '{setting}'. Known settings: "
-                f"{known}.",
+                f"{known}." + _newer_version_hint(backend=backend),
             )
         # bool is an int subclass; a level spelled `true` is a typo, not 1.
         if not isinstance(value, expected) or (isinstance(value, bool) and expected is not bool):
@@ -413,6 +488,21 @@ def _validate(flat: Mapping[str, Any], path: Path, *, is_project: bool) -> None:
             _validate_merge(setting, value, path)
         if setting == "trace_deps":
             _validate_trace_deps(value, path)
+        if setting == _TEST_INPUT_DIRS:
+            _validate_test_inputs(value, path, is_project=is_project)
+
+
+def _validate_test_inputs(value: "list[Any]", path: Path, *, is_project: bool) -> None:
+    """Project tier only; each entry an existing directory inside the repo."""
+    if not is_project:
+        raise ConfigError(
+            f"{path}: '{_TEST_INPUT_DIRS}' names directories of one repository, "
+            f"so it belongs in that repository's .hypergumbo.toml, not here.",
+        )
+    try:
+        _validate_test_input_dirs(value, path.parent)
+    except ValueError as exc:
+        raise ConfigError(f"{path}: '{_TEST_INPUT_DIRS}' {exc}.") from exc
 
 
 def _validate_trace_deps(value: Any, path: Path) -> None:
@@ -462,6 +552,10 @@ def load_layered_config(
         io_primitives=_paths_from(user_flat, user_path),
         in_repo_io_primitives=_paths_from(proj_flat, proj_path),
     )
+    if _TEST_INPUT_DIRS in proj_flat:
+        merged.test_input_dirs = _validate_test_input_dirs(
+            proj_flat[_TEST_INPUT_DIRS], proj_path.parent,
+        )
     for flat in (user_flat, proj_flat):  # ascending: the project tier wins each key it sets
         _apply_merge_settings(merged, flat)
         if "trace_deps" in flat:

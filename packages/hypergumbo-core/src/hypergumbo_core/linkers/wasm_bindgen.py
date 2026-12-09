@@ -52,6 +52,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .. import resolved_by
 from ..analyze.base import make_file_id, make_symbol_id
 from ..ir import AnalysisRun, Edge, PASS_VERSION, Span, Symbol, make_pass_id
 from .registry import (
@@ -272,11 +273,13 @@ def link_wasm_bindgen(
             # WI-dovog: the importing file's language, not a literal.
             host_language = js_ts_language_from_path(Path(rel_path))
             # The kind slot is the node's kind, ``import`` (ADR-0036 Ruling 2,
-            # WI-vojur); the ``-wasm_import`` role suffix on the name segment
-            # (the websocket linker's INV-dulah shape) keeps the stand-in from
-            # colliding with an analyzer ``import`` node of the same name.
+            # WI-vojur); the NAME carries the role, ``wasm_import:<name>``, and
+            # is the name slot (Ruling 1), which keeps the stand-in from
+            # colliding with an analyzer ``import`` node of the same name. The
+            # bare export is ``meta["wasm_export"]``.
+            stand_in_name = f"wasm_import:{import_name}"
             src_id = make_symbol_id(
-                host_language, rel_path, 0, 0, f"{import_name}-wasm_import", "import",
+                host_language, rel_path, 0, 0, stand_in_name, "import",
             )
 
             # Create synthetic Symbol node for the wasm import so the
@@ -295,7 +298,7 @@ def link_wasm_bindgen(
                     display_label=f"import {{ {import_name} }}",  # ADR-0032
                     # ADR-0032: no producer-side fingerprint; the central post-pass stamps Format 2.
                     kind="import",
-                    name=import_name,
+                    name=stand_in_name,
                     path=rel_path,
                     language=None,
                     discovery_language=host_language,
@@ -330,6 +333,7 @@ def link_wasm_bindgen(
                 # derived-from endpoints: the import node is minted here; the export is joined by
                 #   name
                 derived_from=[target_sym.id],
+                resolved_by=resolved_by.KEY_MATCH,
             ))
 
     run.silence_reason = silence_reason_for_candidates(all_imports)
@@ -432,11 +436,12 @@ def _create_wasm_load_edges(
             seen_wasm_refs.add(dedup_key)
 
             # Create synthetic WASM module symbol
-            # Kind slot = node.kind (ADR-0036 Ruling 2, WI-vojur). The ``wasm``
-            # language slot stays: the module has no host discovery language,
-            # and the slot of a host-less synthetic is ADR-0036's deferred
-            # chokepoint question (make_synthetic_symbol_identity, 5b).
-            wasm_module_id = f"wasm:{wasm_ref}:0-0:module:module"
+            # Kind slot = node.kind (ADR-0036 Ruling 2, WI-vojur); name slot =
+            # the Symbol's name, the module reference (Ruling 1; it held the
+            # word ``module``). The ``wasm`` language slot stays: the module
+            # has no host discovery language, and the owner ruled the literal
+            # accepted (ADR-0034, amendment of 2026-11-23).
+            wasm_module_id = make_symbol_id("wasm", wasm_ref, 0, 0, wasm_ref, "module")
 
             if wasm_module_id not in {s.id for s in symbols}:
                 # ADR-0031 Class B: WASM module synthetic — has no host
@@ -550,7 +555,7 @@ WASM_BINDGEN_REQUIREMENTS = [
     # CNF: javascript (JS/TS share the analyzer pass id) AND rust — both
     # required for wasm-bindgen's import ↔ #[wasm_bindgen] bridge.
     # WI-juzig: rust has two producers (tree-sitter ``rust``, SCIP ``rust_analyzer``).
-    depends_on=[["javascript"], ["rust", "rust_analyzer"]],
+    depends_on=[["javascript", "scip_typescript"], ["rust", "rust_analyzer"]],
 )
 def wasm_bindgen_linker(ctx: LinkerContext) -> LinkerResult:
     """wasm_bindgen linker for registry-based dispatch.

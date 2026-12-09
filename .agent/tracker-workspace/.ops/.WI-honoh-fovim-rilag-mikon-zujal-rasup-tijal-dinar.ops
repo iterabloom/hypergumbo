@@ -1,0 +1,61 @@
+- op: create  # e98b
+  at: '2026-11-28T20:12:23Z'  # e98b
+  by: agent  # e98b
+  actor: jgstern_agent  # e98b
+  clock: 1  # e98b
+  nonce: e98b  # e98b
+  data:  # e98b
+    kind: work_item  # e98b
+    title: "dart: most call shapes make neither an edge nor a stub (sherpa-onnx: 365 functions and methods, 9 construction edges, 0 resolved calls); the shared call resolution rollout left Dart as it was"  # e98b
+    status: todo_hard  # e98b
+    priority: 3  # e98b
+    parent:  # e98b
+    tags:  # e98b
+    - shared_call_resolution  # e98b
+    - analysis_quality  # e98b
+    - dart  # e98b
+    - call_graph  # e98b
+    isbefore: []  # e98b
+    duplicate_of: []  # e98b
+    not_duplicate_of: []  # e98b
+    pr_ref:  # e98b
+    description: "PURPOSE\nWhy Dart was not moved by the rollout of ADR-0064 (shared call resolution): what its analyzer drops, measured on every Dart file of the local corpora.\n\nSTATEMENT\nA Dart call or construction makes a calls / instantiates edge, or an unresolved one with the facts the shared linker reads (callee name, receiver, enclosing class, argument count).\n\nMEASURED (dev b2a160f7e, 2026-11-28; sherpa-onnx's flutter/, dart-api-examples/ and flutter-examples/: 116 files, the only Dart of ~/whole_bunch_of_repos and ~/curriculum_repos apart from one vscode test file)\n365 functions and methods, 50 constructors. Edges from Dart callers: 9 `instantiates` (all marked `name`), 3 unresolved `calls`, 0 resolved `calls`. dart-api-examples: 76 functions, no call edge at all.\n\nWHAT IS DROPPED (inventory with a probe line per shape: ~/hypergumbo_lab_notebook/batch5e_11262026/dart.md, sections 5 and 5b, written at dev 755d8fcfe; dart.py was not changed since by the rollout)\n- A call that is not the head of an expression statement: `var r = f()`, `x = f()`, `return f()`, `=> f()`, `await f()`, a call in an argument, a condition, an interpolation or a collection literal.\n- A method call on a receiver with no recorded type (an untyped local, a field, an import prefix, a class, a named constructor); on a typed receiver whose method is inherited, an extension's or a library type's; `this.m()`, `super.m()`; cascades; a call whose head is not an identifier.\n- A bare call no declaration of the run holds (`print`), or that three or more methods hold.\n- Any call in a function whose `{` is on a later line than its signature; any call outside a function.\n- `new p.C()` through an import prefix. `x?.m()` is read as a bare call of `x`.\n- Two of the nine edge routes are dead under the bundled grammar (the selector route and the `primary` route, both `# pragma: no cover`): `.m` and `(..)` are separate `selector` nodes.\nFiled apart and not repeated here: constructor bodies and `Widget(..)` without `new` (WI-sujon), the inherited-call walker (WI-riroz), variable types per file (WI-donoz), import readers (WI-bujit).\n\nWHY THE ROLLOUT LEFT IT\nThe two live routes that guess (a bare call and a `new` / `const` construction, both by a name looked up among everything, the last file read winning) produce 9 edges on all of that code. A refusal there is a few lines (`own_file_first`), and nothing local would measure it; the analyzer keeps the mark `name`, which says what it does. The work is the walk: every call shape handed to one reader that emits the edge or the stub, then a file scope (imports, `show` / `hide`, `part`) for the shared linker, as OCaml and Clojure got in batch 5e.\n\nNOT CHECKED\nA Dart repository with application code (none is local; the network allowlist decides whether one may be cloned). Whether `hide`, `part` and `part of` matter in volume."  # e98b
+    fields: {}  # e98b
+- op: discuss  # c68d
+  at: '2026-11-30T14:34:54Z'  # c68d
+  by: agent  # c68d
+  actor: jgstern_agent  # c68d
+  clock: 2  # c68d
+  nonce: c68d  # c68d
+  message: "Measured in PR #2473 (the v21 pull request)'s consumer comparison (consumers/RESULT.md addendum, second arm at 491c3b220; from that arm, not re-run): the Dart analyzer emits 2 call edges for 223 callables on sherpa-onnx/flutter, and the one call the same pull request recovered (tts.dart:861, caller found by position) was enough to open dead-code's one-edge call-evidence gate for Dart methods, so withheld candidates went 221 -> 8 and candidates 0 -> 211, none judged and almost all false on that evidence. That makes the missing call shapes a P2 (dead-code output a consumer acts on). Re-confirmed at 576d876dd on a probe (closure/dg/probes/dartcalls): of `int a() => helper();`, `var r = helper();`, `return helper();` and `helper();` only the last makes an edge (d -> helper 0.7). The gate's own weakness is filed by another group."  # c68d
+- op: update  # 09b9
+  at: '2026-11-30T14:34:54Z'  # 09b9
+  by: agent  # 09b9
+  actor: jgstern_agent  # 09b9
+  clock: 3  # 09b9
+  nonce: 09b9  # 09b9
+  set:  # 09b9
+    priority: 2  # 09b9
+- op: discuss  # f07e
+  at: '2026-12-01T03:00:28Z'  # f07e
+  by: agent  # f07e
+  actor: jgstern_agent  # f07e
+  clock: 4  # f07e
+  nonce: f07e  # f07e
+  message: "A Dart repository with application code is now local, cloned on the owner's instruction (2026-12-01): dart-lang/pub at ~/whole_bunch_of_repos/dart-pub, shallow clone at fe19066 (2026-11-04). 547 .dart files: 138 under lib/ and bin/ (36,559 lines), 402 under test/. This answers the first NOT CHECKED line of the description, and the sentence \"nothing local would measure it\" under WHY THE ROLLOUT LEFT IT no longer holds.\n\nBaseline at dev ab5148c87 (one run of hypergumbo run, 16 s; nothing judged): 1,687 Dart functions and methods, 473 of them with at least one outgoing calls edge (28%). Resolved calls from Dart callers: 519 = 415 marked name, 95 own_type, 9 receiver_type. Unresolved calls: 191. instantiates: 3, all marked name. Of the 415 by-name binds, 326 reach another file and 25 are on a short name more than one callable holds (message 6, chmod 6, _saveCredentials 4, _error 4).\n\nSo this tree exercises the by-name route (sherpa-onnx gave 9 such edges) and gives the adapter a before/after. NOT DONE: a count of call sites in the source, so how many calls are dropped on this tree is not known; no edge was read against the source.\n\nMap and counts: ~/hypergumbo_lab_notebook/call_graph_plan_11302026/dart_baseline/. Plan: ~/hypergumbo_lab_notebook/call_graph_completeness_plan_11302026.md, step 4b (the owner agreed on 2026-12-01 that this item is fixed, with the adapters of that step)."  # f07e
+- op: update  # 3c1f
+  at: '2026-12-02T01:46:44Z'  # 3c1f
+  by: agent  # 3c1f
+  actor: jgstern_agent  # 3c1f
+  clock: 5  # 3c1f
+  nonce: 3c1f  # 3c1f
+  set:  # 3c1f
+    status: done  # 3c1f
+    pr_ref: '2500'  # 3c1f
+- op: discuss  # 2152
+  at: '2026-12-02T01:46:44Z'  # 2152
+  by: agent  # 2152
+  actor: jgstern_agent  # 2152
+  clock: 6  # 2152
+  nonce: '2152'  # 2152
+  message: "FIXED in PR #2500 (call-graph plan 1 part B: the Dart adapter, one reader for every call position). Repro re-run 2026-12-02 on dev 4b0af5b22 (PR #2500 merged) through the CLI: `hypergumbo run <fixture> --out m.json`, fixtures under the session scratchpad closure/ (copied to ~/hypergumbo_lab_notebook/call_graph_plan1_12012026/prb/closure/). Observed on lib/main.dart + lib/util.dart: calls main->a, main->b (same_module), Widget.go->Widget.setup (own_type), main->Widget.go, a->Decoy.query, b->Db.query, main->Tool.use (receiver_type), main->util.dart helper (import, through the `as u` prefix); instantiates main->Widget, a->Decoy, b->Db (same_module), main->Tool (import). Corpus measure (55 trees, before plan1 after3 / after PR B tip df2f8ddac, blind judge 15/15 per language, ADR-0064 section 'The missing call edges'): Dart resolved calls +5,146 (dart_flutter, dart_api_examples, dart_pub); Dart new binds judged 15/15 right; retargets after 13/13 right, before 3/13; 15 sites (6 caller-target pairs) lost on dart_pub, owner ruled accept and state."  # 2152

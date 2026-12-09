@@ -1,0 +1,75 @@
+- op: create  # 5316
+  at: '2026-11-21T06:17:23Z'  # 5316
+  by: agent  # 5316
+  actor: jgstern_agent  # 5316
+  clock: 1  # 5316
+  nonce: '5316'  # 5316
+  data:  # 5316
+    kind: work_item  # 5316
+    title: "Make entrypoint-kind a full axis: one registry declares each kind's role, and the five kind sets derive from it."  # 5316
+    status: todo_hard  # 5316
+    priority: 2  # 5316
+    parent:  # 5316
+    tags:  # 5316
+    - entrypoints  # 5316
+    isbefore: []  # 5316
+    duplicate_of: []  # 5316
+    not_duplicate_of: []  # 5316
+    pr_ref:  # 5316
+    description: "Make entrypoint-kind a full axis: one registry declares each kind's role, and the five kind sets derive from it.\n\nEntrypoint kind is a lightweight catalog-derived axis today (WI-pupiz), but five readers branch on hand-written sets that disagree: the tie order (PROGRAM_START_KINDS), slice --entry auto's 2x boost, sketch groups (9 kinds fall to Other; electron_main is a program start only there), request-ingress kinds, and the main/guard dedup. ADR-0024: readers branching on groups of values need the registry, by-axis view (docs/concept-axes.md), drift check and property test. Roles: program start, hosted application, request ingress, scheduled, reflective, library API, test, fallback. OWNER RULING 2026-11-21: program start = manifest bin, convention main (main_function), main_guard, electron_main, and nothing else; shell_script and script_module stay fallback; android_application and the Verilog top module are hosted application. A manifest bin gets the program-start treatment in slice --entry auto too. The drift test replaces the audit's grep-based keep triggers (main_function x main_guard; mechanism-named kinds). Repro: audit/kind_sets.py prints the five sets and their disagreements. Source: concept audit docs/audits/0027-entry-point-kinds.md (2026-11-20/21) and its review against ADR-0024/0027/0028/0039/0056; evidence ~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/audit/RESULTS.md. OWNER RULING 2026-11-21 approves this change; it ships in one PR with the other two entry-kind items and one schema bump to 0.22.0."  # 5316
+    fields: {}  # 5316
+- op: discuss  # 7afd
+  at: '2026-11-21T20:55:15Z'  # 7afd
+  by: agent  # 7afd
+  actor: jgstern_agent  # 7afd
+  clock: 2  # 7afd
+  nonce: 7afd  # 7afd
+  message: "OWNER RULINGS 2026-11-21 (asked with the role table and a before/after of the sketch): (a) Sketch headings: 'Keep today's headings' — HTTP Routes, Controllers, GraphQL and WebSocket Handlers stay; middleware and error handlers get a heading of their own; the registry stores a heading per kind. The merged 'Request Handlers' heading built first is not shipped. (b) Roles of spa_bootstrap, electron_preload, android_activity: 'Accept as proposed' = hosted application; the measured effect (mitmproxy: 22 web-UI exports leave the capped list, 22 Python exports enter; vite: 5 .d.ts exports swapped for 5 node API exports) is accepted. Not asked, reported to the owner: the ninth role 'command' for cli_command, the kind name package_executable for manifest executables, ADR-0063, main_guard counting again for the library-export demotion."  # 7afd
+- op: discuss  # 64b3
+  at: '2026-11-22T00:36:42Z'  # 64b3
+  by: agent  # 64b3
+  actor: jgstern_agent  # 64b3
+  clock: 3  # 64b3
+  nonce: 64b3  # 64b3
+  message: "Merged as PR #2318, dev SHA 9d1ebb229e9e."  # 64b3
+- op: update  # 77cc
+  at: '2026-11-22T00:46:27Z'  # 77cc
+  by: agent  # 77cc
+  actor: jgstern_agent  # 77cc
+  clock: 4  # 77cc
+  nonce: 77cc  # 77cc
+  set:  # 77cc
+    status: done  # 77cc
+    pr_ref: '2318'  # 77cc
+  add:  # 77cc
+    tags: [awaits_bakeoff_validation]  # 77cc
+- op: discuss  # 77e3
+  at: '2026-11-22T00:46:27Z'  # 77e3
+  by: agent  # 77e3
+  actor: jgstern_agent  # 77e3
+  clock: 5  # 77e3
+  nonce: '77e3'  # 77e3
+  message: "Done in PR #2318 (ADR-0063, entrypoint_kinds.py). Live on dev: kinds_with_role('program_start') = electron_main, main_function, main_guard, package_executable; hosted_application role = android_activity, android_application, electron_preload, hosted_application, spa_bootstrap; scripts/check-symbol-kind-drift rc=0 (it fails on a hand-written kind set; mutation-checked on the branch). The item's own repro (audit/kind_sets.py) read the five hand-written sets, which no longer exist: the readers call the registry. 'hypergumbo run' on the fixture lists package_executable for the npm bin and the pyproject script. Sketch: dev's headings kept per owner ruling, heading declared per kind; 'hypergumbo sketch' on the Flask fixture shows HTTP Routes, Middleware & Error Handlers, Hosted Applications, Framework-Reflected Classes. Ninth role 'command' (cli_command) added. Tagged awaits_bakeoff_validation because the PR states corpus deltas: entry list changed on kamaraflow (Electron main.js duplicates 4 to 0), mitmproxy (22 web-UI TS exports out, 22 Python exports in), vite (5 .d.ts out, 5 node API in); slice auto pick changed on kamaraflow and httpx; mitmproxy compact swaps 35 of 102 ids; 7 of 94 sketch groups gain a line for a starved kind. Leftovers filed: WI-rifad, WI-ratav, WI-janot, WI-kamot, WI-kozur, WI-lijov; go_handler's role is WI-hamiz. Evidence file: ~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/pr7/live_repro/dev_after_merge.txt (dev 9d1ebb229, 2026-11-22)."  # 77e3
+- op: discuss  # 71cb
+  at: '2026-11-22T02:28:42Z'  # 71cb
+  by: agent  # 71cb
+  actor: jgstern_agent  # 71cb
+  clock: 6  # 71cb
+  nonce: 71cb  # 71cb
+  message: "Merged as PR #2321, dev SHA 935fbace1dfb."  # 71cb
+- op: discuss  # 079d
+  at: '2026-11-22T02:58:27Z'  # 079d
+  by: agent  # 079d
+  actor: jgstern_agent  # 079d
+  clock: 7  # 079d
+  nonce: 079d  # 079d
+  message: "PR #2318 turned the scheduled full suite red at c53ea871d (pipeline 6753, step self-tree-validation): its test-only-reachability gate reported find_watched_kind_reads, unused_not_a_role_question_keys and kind_heading as reachable only from their own tests. Fixed forward in PR #2321: scripts/check-symbol-kind-drift now runs the allow-list's shrink-only check and the keep-trigger watcher beside find_kind_set_drift (only a test ran them before), and kind_heading, which had no reader, is removed. Verified with the gate run locally on a fresh 'hypergumbo run .': dev c53ea871d exit 1 with the same three keys, the fix branch exit 0 (~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/pr7/redfix/verify.txt). Methods were not judged locally (no scip-python typing in the local map). The next scheduled full suite is the first on the fix."  # 079d
+- op: update  # 789f
+  at: '2026-12-08T21:56:28Z'  # 789f
+  by: agent  # 789f
+  actor: jgstern_agent  # 789f
+  clock: 8  # 789f
+  nonce: 789f  # 789f
+  set: {}  # 789f
+  add:  # 789f
+    tags: [concept_audit, concept_audit_20261121]  # 789f

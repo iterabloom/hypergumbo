@@ -1,0 +1,22 @@
+- op: create  # 3c57
+  at: '2026-12-07T15:51:00Z'  # 3c57
+  by: agent  # 3c57
+  actor: jgstern_agent  # 3c57
+  clock: 1  # 3c57
+  nonce: 3c57  # 3c57
+  data:  # 3c57
+    kind: work_item  # 3c57
+    title: "swift: an implicit .init(..) whose type comes from a return type, a parameter default or a static let draws no construction"  # 3c57
+    status: todo_hard  # 3c57
+    priority: 3  # 3c57
+    parent:  # 3c57
+    tags:  # 3c57
+    - swift  # 3c57
+    - analysis_quality  # 3c57
+    - step8_followup  # 3c57
+    isbefore: []  # 3c57
+    duplicate_of: []  # 3c57
+    not_duplicate_of: []  # 3c57
+    pr_ref:  # 3c57
+    description: "REPRO: `static let x: T = .init(..)`, `func f(c: T.Configuration = .init())`, `func g() -> T { return .init(..) }`: no instantiates edge (swift-nio ByteBuffer-lengthPrefix.swift:26 is an instance). `let x: T = .init(..)` in a function body IS drawn since PR #2598.\nMECHANISM: the analyzer reads the type of an implicit member expression only from a local declaration's written type annotation. The contextual type from a return type, a parameter's declared type or a static/stored property declaration is not carried to the `.init`.\nEXTENT: 15 of a seeded 30 remaining ceiling disagreements on the three trees were this shape or the dotted one (worker, p2/ceiling/sample30.txt); not counted separately. Before PR #2598 the recovery linker bound some of these `.init()` calls to the nearest construction's type: 11 of 17 read were wrong, which is why that bind was removed.\nCLOSE WHEN: each of the three contexts above draws the instantiates edge to the written type (and the chosen init where one is decided) on a fixture, a context with no written type draws nothing, and the three trees are re-measured.\nEvidence: worker reports and maps under ~/hg_wt_scratch/step8/swift/ (p2/, r3/), the independent review ~/hg_wt_scratch/step8/swift_review2/REVIEW.md (fixtures fx/), the re-check ~/hg_wt_scratch/step8/swift_check3/CHECK.md. Found while building PR #2598 (Swift constructions, SCHEMA 0.28.0); not fixed there."  # 3c57
+    fields: {}  # 3c57

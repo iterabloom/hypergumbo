@@ -1,0 +1,22 @@
+- op: create  # 4073
+  at: '2026-12-08T02:08:04Z'  # 4073
+  by: agent  # 4073
+  actor: jgstern_agent  # 4073
+  clock: 1  # 4073
+  nonce: '4073'  # 4073
+  data:  # 4073
+    kind: work_item  # 4073
+    title: "swift: a requirement and its default written with two spellings of one type are not paired"  # 4073
+    status: todo_hard  # 4073
+    priority: 3  # 4073
+    parent:  # 4073
+    tags:  # 4073
+    - swift  # 4073
+    - shared_call_resolution  # 4073
+    - step11_followup  # 4073
+    isbefore: []  # 4073
+    duplicate_of: []  # 4073
+    not_duplicate_of: []  # 4073
+    pr_ref:  # 4073
+    description: "REPRO (re-check fixture ~/hg_wt_scratch/step11/check3/fx/p_rt; pinned control in test_swift_protocol_defaults.py): a requirement `func f() -> [Int]` with a default written `-> Array<Int>` (or `Int?` against `Optional<Int>`, or a typealias on one side) is not paired: no `dispatches_to` edge, and a call on the protocol stays tied between the two.\nMECHANISM: hypergumbo_core/protocol_defaults.py compares parameter and return types AS WRITTEN (whitespace, a leading `Self.`, and `Void` / `()` / no arrow aside). No fact resolves a written Swift type to the type it names, and the analyzer makes no symbol for a typealias.\nEXTENT: real instances on the measured trees: swift-composable-architecture `Reducer._reduce` (a conditional default spelled `Body.State`), swift-nio `SocketOptionProvider` (two pairs spelled through a typealias; not decided whether they are defaults). 30 of the 32 same-label pairs with differing written types on the three trees are distinct overloads, so comparing less strictly would draw wrong edges. A lost edge, never a wrong one.\nCLOSE WHEN: the fixture's three spellings pair, the 30 distinct overloads still do not, and `_reduce` gets its edge."  # 4073
+    fields: {}  # 4073

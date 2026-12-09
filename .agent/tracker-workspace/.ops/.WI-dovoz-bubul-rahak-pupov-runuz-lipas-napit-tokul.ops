@@ -1,0 +1,52 @@
+- op: create  # a3e6
+  at: '2026-11-24T20:43:02Z'  # a3e6
+  by: agent  # a3e6
+  actor: jgstern_agent  # a3e6
+  clock: 1  # a3e6
+  nonce: a3e6  # a3e6
+  data:  # a3e6
+    kind: work_item  # a3e6
+    title: "csharp: when the receiver's type has no such method or is unknown, the call binds the last-declared same-named method at 0.85"  # a3e6
+    status: todo_hard  # a3e6
+    priority: 2  # a3e6
+    parent:  # a3e6
+    tags:  # a3e6
+    - call_graph  # a3e6
+    - analysis_quality  # a3e6
+    - call_matrix  # a3e6
+    - csharp  # a3e6
+    isbefore: []  # a3e6
+    duplicate_of: []  # a3e6
+    not_duplicate_of: []  # a3e6
+    pr_ref:  # a3e6
+    description: "WHAT\ncsharp types `var db = get_db()` and `var c = new Conn()` correctly in both declaration orders. When that typed lookup has no answer it binds by method name to the LAST-declared class, at 0.85:\n  var ch = new Child(); ch.ping();       (Child : Base; an unrelated Stray also declares ping()) -> Stray.ping when Stray is declared last\n  var x = Factory.make(); x.execute();   (Factory is not in the repository) -> the last-declared execute()\nand `using UtilNs; Util.helper()` binds the helper of whichever class named Util is in the later-sorting directory, at 0.78.\nThe chain get_db().execute() is unresolved in both orders.\nEXPECTED: ping() reaches Base.ping; the external-bound call stays unresolved; Util.helper() reaches UtilNs.Util.helper.\n\nHOW IT WAS MEASURED (2026-11-24, dev 44a858dbb): the call-resolution fixture of WI-tazuk. One program per language: classes R and D both declare execute(); B declares ping(), Child inherits B, an unrelated S also declares ping(); get_db() returns an R; a second file declares helper() and a decoy file declares another helper(). Four arms per language: the decoy declared after / before the right one (dl1 / dl0), and the class names swapped (sw0 / sw1). Every right method returns 1 and every decoy returns 2, so a destination is judged by what its declaration returns, not by its name.\n  generate:  python3 ~/hypergumbo_lab_notebook/call_matrix_11242026/gen.py <dir>\n  survey:    hypergumbo survey <dir>/csharp__dl1_sw0 --out x.json --no-sketch-fan-out --no-handler-slices\n  read:      python3 ~/hypergumbo_lab_notebook/call_matrix_11242026/classify.py --raw csharp\nStored maps and the whole matrix: ~/hypergumbo_lab_notebook/call_matrix_11242026/{out,matrix_run2.md,matrix_run2_raw.txt}.\nIn all 17 languages the class-name swap changed nothing; only declaration order did.\nNOT DONE: the code path was not read; no real repository was measured, so the number of edges this affects outside the fixture is not known."  # a3e6
+    fields: {}  # a3e6
+- op: discuss  # 4dc2
+  at: '2026-11-25T07:33:07Z'  # 4dc2
+  by: agent  # 4dc2
+  actor: jgstern_agent  # 4dc2
+  clock: 2  # 4dc2
+  nonce: 4dc2  # 4dc2
+  message: "Code site, read while stamping resolved_by (PR #2389): csharp.py ~2297, the arity pick runs over global_ctors[X.X], which mixes constructors of same-named classes from different namespaces; overloads[0] is a first-match pick. local_symbols / global_symbols Type.Type are last-declaration tables."  # 4dc2
+- op: discuss  # 787f
+  at: '2026-11-25T09:25:05Z'  # 787f
+  by: agent  # 787f
+  actor: jgstern_agent  # 787f
+  clock: 3  # 787f
+  nonce: 787f  # 787f
+  message: "Fixture, PR #2394, second layout (one class per file): the inherited, amb_ext and scope_ext guesses of this item are unresolved across files; only the import guess remains in both layouts. With a third same-named candidate the one-file guesses also go to unresolved. The guesses are real and a one-class-per-file tree mostly does not reach them."  # 787f
+- op: update  # 1665
+  at: '2026-12-02T07:38:14Z'  # 1665
+  by: agent  # 1665
+  actor: jgstern_agent  # 1665
+  clock: 4  # 1665
+  nonce: '1665'  # 1665
+  set:  # 1665
+    status: done  # 1665
+- op: discuss  # eaec
+  at: '2026-12-02T07:38:14Z'  # eaec
+  by: agent  # eaec
+  actor: jgstern_agent  # eaec
+  clock: 5  # eaec
+  nonce: eaec  # eaec
+  message: "Closed by the owner 2026-12-02 on a re-run of the item's own repro at dev 4e6dfd869 (WI-sagiv pilot, blind verifier). Command: the item's gen.py, then hypergumbo survey on csharp arms dl1_sw0 dl1_sw1 dl0_sw0 dl0_sw1, then its classify.py --raw csharp. Observed in all 4 arms: var, chain and ctor RIGHT 0.9; inherited RIGHT 0.7 (Base.ping, or Stray.ping when Stray is the base, resolved_by receiver_type); amb_ext unresolved 0.5 (csharp:external:0-0:execute); import RIGHT 0.85 (UtilNs/Util.cs Util.helper, resolved_by qualified). Reach: both the right and the decoy declarations are symbols in every map. Not re-run: the one-class-per-file layout and a third same-named candidate. Evidence: ~/hypergumbo_lab_notebook/done_never_closed_pilot_12022026/verify/b9/dovoz."  # eaec

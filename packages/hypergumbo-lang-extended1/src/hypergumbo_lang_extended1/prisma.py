@@ -24,12 +24,21 @@ Key constructs extracted:
 
 Symbol kinds: a model is ``kind="class"`` with ``meta["is_model"]``, an enum is
 ``kind="enum"``, and a datasource or generator is ``kind="block"`` with the
-construct kept in ``meta["block_type"]``. Each ``@relation`` field yields a
+construct kept in ``meta["block_type"]``. Every stable id hashes the
+Symbol's kind; until stable-id scheme v19 a model hashed the role word
+``model`` and a block its ``datasource`` / ``generator`` keyword (WI-lilab).
+Since v21 a block also hashes its block type, as the namespace of its name
+(``datasource.client`` in the qualified-name slot of the hash; the Symbol's
+``qualified_name`` is not set): a ``datasource client`` and a ``generator
+client`` in one schema hashed alike in v19 and v20 and were numbered only by
+the occurrence split, in source order (WI-lorit).
+Each ``@relation`` field yields a
 ``references`` edge from its model to the target model. The source model is
 the ``model_block`` containing the field, found by POSITION
 (``symbol_declared_by``; WI-jusah, the WI-kosar family); the target is looked
 up by name in THIS schema first, then the repo-wide registry: a hit is
-confidence 1.0, a miss goes to ``prisma:unresolved:<Target>`` at 0.6. Before,
+confidence 1.0, a miss goes to an ``edge_target.external_target`` stand-in at
+0.6 (it was ``prisma:unresolved:<Target>``, no id, WI-tatop). Before,
 both were repo-wide name lookups, which keep one symbol per name, so two
 apps' schemas each declaring ``model User`` crossed their relations.
 """
@@ -39,7 +48,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Iterator, Optional
 
-from hypergumbo_core.ir import Edge, Span, Symbol, make_pass_id
+from hypergumbo_core.ir import Edge, NodeId, Span, Symbol, make_pass_id
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
     FileAnalysis,
@@ -49,6 +58,7 @@ from hypergumbo_core.analyze.base import (
     symbol_declared_by,
     symbols_at,
 )
+from hypergumbo_core.analyze.edge_target import external_target
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.analyze.base import node_own_text as _get_node_text
 
@@ -140,7 +150,7 @@ class PrismaAnalyzer(TreeSitterAnalyzer):
                 sym = Symbol(
                     id=make_symbol_id("prisma", rel_path, node.start_point[0] + 1, node.end_point[0] + 1, name, "class"),
                     stable_id=self.compute_stable_id(
-                        node, kind="model", name=name,
+                        node, kind="class", name=name,
                         file_stable_id=file_stable_id,
                     ),
                     name=name,
@@ -157,8 +167,7 @@ class PrismaAnalyzer(TreeSitterAnalyzer):
                     origin_run_id=run.execution_id,
                     meta={"field_count": field_count, "is_model": True},
                 )
-                analysis.symbols.append(sym)
-                analysis.node_for_symbol[sym.id] = node
+                analysis.add_symbol(sym, node)
                 analysis.symbol_by_name[name] = sym
 
         elif node.type == "enum_block":
@@ -186,8 +195,7 @@ class PrismaAnalyzer(TreeSitterAnalyzer):
                     origin_run_id=run.execution_id,
                     meta={"variant_count": variant_count},
                 )
-                analysis.symbols.append(sym)
-                analysis.node_for_symbol[sym.id] = node
+                analysis.add_symbol(sym, node)
                 analysis.symbol_by_name[name] = sym
 
         elif node.type == "key_value_block":
@@ -204,13 +212,18 @@ class PrismaAnalyzer(TreeSitterAnalyzer):
                     # the kind="config" specialisation is redundant — the real
                     # construct (``datasource`` / ``generator``) lives in
                     # ``meta["block_type"]``. Emit ``kind="block"`` (canonical
-                    # AXIS_LANGUAGE_CONSTRUCT) instead. The stable id still
-                    # hashes ``block_type``; the node id's kind slot is the
-                    # Symbol's kind (ADR-0036 Ruling 2).
+                    # AXIS_LANGUAGE_CONSTRUCT) instead. The node id's kind slot
+                    # (ADR-0036 Ruling 2) and the stable id (WI-lilab) both
+                    # carry the Symbol's kind. The block type is the
+                    # namespace the name is declared in (a ``datasource
+                    # client`` and a ``generator client`` coexist), so it
+                    # leads the hashed qualified name (WI-lorit);
+                    # Symbol.qualified_name stays unset.
                     sym = Symbol(
                         id=make_symbol_id("prisma", rel_path, node.start_point[0] + 1, node.end_point[0] + 1, name, "block"),
                         stable_id=self.compute_stable_id(
-                            node, kind=block_type, name=name,
+                            node, kind="block", name=name,
+                            qualified_name=f"{block_type}.{name}",
                             file_stable_id=file_stable_id,
                         ),
                         name=name,
@@ -227,8 +240,7 @@ class PrismaAnalyzer(TreeSitterAnalyzer):
                         origin_run_id=run.execution_id,
                         meta={"block_type": block_type},
                     )
-                    analysis.symbols.append(sym)
-                    analysis.node_for_symbol[sym.id] = node
+                    analysis.add_symbol(sym, node)
 
         # Recursively process children
         for child in node.children:
@@ -286,7 +298,7 @@ class PrismaAnalyzer(TreeSitterAnalyzer):
             )
 
     def _process_field_relation(
-        self, field_node: "tree_sitter.Node", source_model_id: str,
+        self, field_node: "tree_sitter.Node", source_model_id: NodeId,
         path: Path, repo_root: Path,
         targets: dict[str, Symbol], run: "AnalysisRun", edges: list[Edge],
     ) -> None:
@@ -306,10 +318,10 @@ class PrismaAnalyzer(TreeSitterAnalyzer):
             target_model = _get_relation_target(field_node)
             if target_model:
                 target_sym = targets.get(target_model)
-                target_id = target_sym.id if target_sym else None
+                target_id: Optional[str] = target_sym.id if target_sym else None
                 confidence = 1.0 if target_id else 0.6
                 if target_id is None:
-                    target_id = f"prisma:unresolved:{target_model}"
+                    target_id = external_target("prisma", target_model)[0]
 
                 line = field_node.start_point[0] + 1
                 edge = Edge.create(

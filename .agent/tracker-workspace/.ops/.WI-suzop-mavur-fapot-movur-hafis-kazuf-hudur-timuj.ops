@@ -33,3 +33,10 @@
   clock: 3  # accc
   nonce: accc  # accc
   message: "2026-10-31 docstring audit re-reproduced this: .SUFFIXES realtarget: dep gives realtarget special_target (make.py:235-240). No new item filed."  # accc
+- op: discuss  # 040c
+  at: '2026-12-08T07:34:35Z'  # 040c
+  by: agent  # 040c
+  actor: jgstern_agent  # 040c
+  clock: 4  # 040c
+  nonce: 040c  # 040c
+  message: "2026-12-08 docstring audit (dev 8632743a1), r24/v06: re-reproduced (`.x y: z` gives special_target y). A consequence the description does not list: only kind == target enters the prerequisite registry (make.py ~691), so `all: .x y` leaves y as a dangling 0.70 edge (makefile:y:0-0:y:target) although the file declares y."  # 040c

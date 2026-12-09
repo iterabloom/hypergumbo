@@ -298,11 +298,15 @@ class TestClojureAnalyzer:
         edges = result.edges
         call_edges = [e for e in edges if e.edge_type == "calls"]
 
-        # quadruple should call double
+        # quadruple calls double, a var core.clj refers from myapp.utils: the
+        # analyzer reports the call and its file's table binds the name to
+        # utils.clj (ADR-0064); the shared linker makes the edge
+        # (test_clojure_call_facts.py runs the whole pipeline).
         quad = next(s for s in result.symbols if s.name == "quadruple")
-        dbl = next(s for s in result.symbols if s.name == "double")
-        edge_pairs = [(e.src, e.dst) for e in call_edges]
-        assert (quad.id, dbl.id) in edge_pairs
+        stubs = [e for e in call_edges if e.src == quad.id and not e.is_resolved]
+        assert {e.meta["callee_name"] for e in stubs} == {"double"}
+        referred = result.import_scopes["core.clj"].named("double")
+        assert referred is not None and (referred.module, referred.name) == ("utils.clj", "double")
 
     def test_simple_require_syntax(self, tmp_path: Path) -> None:
         """Handle simple require syntax without vector brackets."""

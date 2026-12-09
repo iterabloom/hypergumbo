@@ -46,7 +46,10 @@ CI ratchet holds those counts shrink-only):
    ADR-0037 ``is_resolved ↔ dst`` FK, ``origin_run_id`` FK integrity,
    dangling-endpoint detection, edge ``confidence`` range, route-marker
    single-home, one file pseudo-symbol per path
-   (``_check_one_file_node_per_path``), the receiver-blind-magnet gate, the
+   (``_check_one_file_node_per_path``), one node per node id
+   (``_check_node_id_uniqueness``), a resolved call-family edge carries its
+   resolution mark (``_check_resolved_call_carries_mark``), the
+   receiver-blind-magnet gate, the
    ADR-0035 §5 per-file
    ``stable_id`` uniqueness error (``_check_stable_id_per_file_uniqueness``),
    and the Class-B identity-stamp canary (a synthetic stand-in missing
@@ -71,8 +74,11 @@ CI ratchet holds those counts shrink-only):
    ``<unknown>`` path slot, finalize's fallback for a dst that is not an
    id, is flagged at ``warning``. The class
    also pins ``Edge.id`` to ``edge:sha256:<16hex>``
-   (``_check_edge_id_format``) and requires the ``hgfp2:`` prefix on every
-   non-null real-source ``Symbol.fingerprint`` (``_check_fingerprint_format``).
+   (``_check_edge_id_format``) and requires, on every non-null
+   ``Symbol.fingerprint``, the label of its shape's scheme: the subtree
+   walk's ``hgfp<N>:`` on a real source node, the stand-in scheme's
+   ``hgstandinfp<N>:`` on a ``language=None`` stand-in
+   (``_check_fingerprint_format``).
 
 Besides ``violations`` and ``violations_by_class``, the
 ``validation_report`` that ``build_validation_report`` emits carries a
@@ -82,12 +88,13 @@ named checks found nothing", not "no defects"), ``stable_id_stats``
 (``compute_stable_id_stats``: the ALL-Symbols stable_id population,
 collision rate, None cohort and backstop floor cohort) and
 ``name_slot_stats`` (``compute_name_slot_stats``: how many node ids have a
-name slot that is not the sanitized ``Symbol.name``, ADR-0036 Ruling 1, by
-producer). The last two are measurements, not checks: they emit no
-``ValidationViolation`` and are not in ``_WIRED_CHECKS``. The name-slot
-round-trip is measured rather than checked because its mismatches number in
-the thousands on a JavaScript repository; the count by producer is what each
-family is driven to zero against before it becomes a check.
+name slot that is neither the sanitized ``Symbol.name`` nor that name with
+``@<the node's start column>``, ADR-0036 Ruling 1 as amended, by producer;
+and how many carry the suffix). The last two are measurements: they emit no
+``ValidationViolation``. The name-slot round-trip is ALSO a check,
+``_check_name_slot_roundtrip``: a mismatch is an ``id_format`` error unless
+its (producer, kind) is a declared hole in ``KNOWN_NAME_SLOT_HOLES``. That
+table is empty and only shrinks.
 
 One output shape
 ----------------
@@ -99,7 +106,8 @@ output path of its own.
 
 Default failure behavior
 ------------------------
-The validator does NOT fail ``hypergumbo run`` by default. Violations are:
+The validator does NOT fail ``hypergumbo survey`` (or its deprecated alias
+``run``) by default. Violations are:
 
 * Written into the artifact's ``validation_report`` section.
 * Summarized to stderr, one line per non-empty validator class
@@ -154,9 +162,15 @@ from .ir import (
     VALID_CONFIDENCE_SOURCES,
     sanitize_id_name_segment,
 )
-from .schema import SCIP_STABLE_ID_PREFIX, SHAPE_ID_PREFIX, STABLE_ID_PREFIX
+from .identity_schemes import (
+    SCIP_STABLE_ID_PREFIX,
+    SHAPE_ID_PREFIX,
+    STABLE_ID_PREFIX,
+    STAND_IN_FINGERPRINT_PREFIX,
+    SYMBOL_FINGERPRINT_PREFIX,
+)
 
-VALIDATION_REPORT_SCHEMA_VERSION = "0.5"  # 0.5: name_slot_stats (ADR-0036 Ruling 1 round-trip, additive); 0.4: WI-motiz added stable_id_stats.floor_cohort / floor_abstained (additive); 0.3: validator:F2 (WI-moriz) added wired_checks disclosure; 0.2: ADR-0035 §5 added stable_id_stats
+VALIDATION_REPORT_SCHEMA_VERSION = "0.6"  # 0.6: name_slot_stats.column_suffixed (the @<column> form of ADR-0036 Ruling 1, additive); 0.5: name_slot_stats (ADR-0036 Ruling 1 round-trip, additive); 0.4: WI-motiz added stable_id_stats.floor_cohort / floor_abstained (additive); 0.3: validator:F2 (WI-moriz) added wired_checks disclosure; 0.2: ADR-0035 §5 added stable_id_stats
 
 # Stable enum-like sets. Mirrored in the ADR-0033 §"Output format" table
 # and in `ValidationViolation.severity` / `validator_class` axis annotations.
@@ -213,6 +227,12 @@ _WIRED_CHECKS: tuple[dict[str, str], ...] = (
     {"check": "id_roundtrip", "validator_class": "id_format",
      "description": "Symbol.id kind-slot matches Symbol.kind and is a "
                     "registered kind; span/name well-formed."},
+    {"check": "name_slot_roundtrip", "validator_class": "id_format",
+     "description": "Symbol.id name slot is the sanitized Symbol.name, or "
+                    "that name with @<the node's start column> "
+                    "(ADR-0036 Ruling 1) unless the node's (producer, kind) "
+                    "is a declared hole in KNOWN_NAME_SLOT_HOLES (content-gated "
+                    "on a non-empty run set)."},
     {"check": "origin_run_id_fk", "validator_class": "cross_field",
      "description": "Symbol/Edge.origin_run_id is non-empty and references an "
                     "existing AnalysisRun.execution_id (content-gated on a "
@@ -224,11 +244,14 @@ _WIRED_CHECKS: tuple[dict[str, str], ...] = (
                     "run set; WI-mujor endpoint-integrity guard — the dst-absent "
                     "half deferred from the ADR-0037 is_resolved<->dst FK)."},
     {"check": "fingerprint_format", "validator_class": "id_format",
-     "description": "Every non-null Symbol.fingerprint on a real source node "
-                    "(language is not None) carries the canonical hgfp2: scheme "
-                    "prefix (content-gated on a non-empty run set; WI-vudul "
-                    "output-boundary format guard — Class-B language=None "
-                    "identity-hash stand-ins are exempt)."},
+     "description": "Every non-null Symbol.fingerprint carries the label of "
+                    "the scheme that computes its shape: "
+                    f"{SYMBOL_FINGERPRINT_PREFIX} on a real source node "
+                    "(language is not None), "
+                    f"{STAND_IN_FINGERPRINT_PREFIX} on a Class-B "
+                    "language=None identity-hash stand-in (content-gated on a "
+                    "non-empty run set; WI-vudul output-boundary format "
+                    "guard)."},
     {"check": "confidence_range", "validator_class": "cross_field",
      "description": "Edge.confidence sits within the derived [low, "
                     "base_confidence] band for its evidence_type — a WI-nurun "
@@ -247,6 +270,16 @@ _WIRED_CHECKS: tuple[dict[str, str], ...] = (
                     "path, each in its own language slot, split the file's "
                     "edges between them. Manifest entries of kind 'file' "
                     "(meta.entry_role) are not file pseudo-symbols."},
+    {"check": "node_id_uniqueness", "validator_class": "cross_field",
+     "description": "No node id is held by two nodes (WI-supar): an edge "
+                    "names its endpoints by id, so two nodes under one id are "
+                    "two records no edge can tell apart. File pseudo-symbols "
+                    "are one_file_node_per_path's."},
+    {"check": "resolved_call_carries_mark", "validator_class": "cross_field",
+     "description": "A resolved calls / instantiates edge carries resolved_by, "
+                    "or resolved_by_values when its call sites disagreed "
+                    "(WI-pitok). The static site check reads that a site passes "
+                    "the keyword; this reads the edges finalize resolved."},
     {"check": "no_harmful_receiver_blind_magnets", "validator_class": "cross_field",
      "description": "No un-demoted CLEANLY-harmful receiver-blind method magnet "
                     "survives finalization (INV-fahub): a high-confidence calls "
@@ -310,12 +343,15 @@ def validate_ir(
     violations.extend(_check_edge_id_format(edges))
     violations.extend(_check_stable_id_format(symbols))
     violations.extend(_check_id_roundtrip(symbols))
+    violations.extend(_check_name_slot_roundtrip(symbols, analysis_runs))
     violations.extend(_check_origin_run_id_fk(symbols, edges, analysis_runs))
     violations.extend(_check_dangling_endpoint(symbols, edges, analysis_runs))
     violations.extend(_check_fingerprint_format(symbols, edges, analysis_runs))
     violations.extend(_check_confidence_range(edges))
     violations.extend(_check_route_marker_single_home(symbols))
     violations.extend(_check_one_file_node_per_path(symbols))
+    violations.extend(_check_node_id_uniqueness(symbols))
+    violations.extend(_check_resolved_call_carries_mark(edges))
     violations.extend(_check_no_harmful_receiver_blind_magnets(symbols, edges))
     return violations
 
@@ -419,6 +455,102 @@ def _check_one_file_node_per_path(
     ]
 
 
+def _check_node_id_uniqueness(symbols: Iterable[Any]) -> list[ValidationViolation]:
+    """WI-supar: no node id is held by two nodes. One violation per shared id.
+
+    A node id is the location key edges name their endpoints by (ADR-0036),
+    so two records under one id are indistinguishable to every edge: either
+    one thing emitted twice (Vue's nested ``<template>`` walk) or two things a
+    producer could not tell apart (two ``<span v-if>`` on one line). Like the
+    other uniqueness checks of this class
+    (``_check_stable_id_per_file_uniqueness``,
+    ``_check_one_file_node_per_path``) it is an ``error``, not a measured
+    statistic: no producer is expected to emit a shared id, so each one is
+    a producer defect. The file
+    pseudo-symbol is skipped, because ``_check_one_file_node_per_path``
+    already counts two records of one file id. Ordered by id.
+    """
+    from .analyze.file_records import is_file_pseudo_symbol
+
+    held: dict[str, list[Any]] = {}
+    for sym in symbols:
+        sym_id = getattr(sym, "id", None)
+        if not isinstance(sym_id, str) or not sym_id:
+            continue
+        held.setdefault(sym_id, []).append(sym)
+    violations: list[ValidationViolation] = []
+    for sym_id, group in sorted(held.items()):
+        if len(group) < 2 or is_file_pseudo_symbol(group[0]):
+            continue
+        producers = sorted({_name_slot_producer(s) for s in group})
+        violations.append(ValidationViolation(
+            severity="error",
+            validator_class="cross_field",
+            field_name="Symbol.id",
+            record_id=sym_id,
+            observed=f"{len(group)} nodes; producers: {', '.join(producers)}",
+            expected="one node per node id",
+            message=(
+                f"node id {sym_id!r} is held by {len(group)} nodes; an edge "
+                "cannot tell them apart (WI-supar)"
+            ),
+        ))
+    return violations
+
+
+def _check_resolved_call_carries_mark(edges: Iterable[Any]) -> list[ValidationViolation]:
+    """WI-pitok: a resolved call-family edge says what scoped its target.
+
+    ``Edge.resolved_by`` is present if and only if the edge is resolved
+    (:mod:`hypergumbo_core.resolved_by`). Finalize's edge-resolution verdict
+    keeps the "only if" half by removing the mark from an edge that leaves
+    the repository. The "if" half rests on every producer: the static site
+    check (``scripts/check-resolved-by-sites``) reads that a creation site
+    passes the keyword, so a site that passes ``None``, or that claims
+    ``is_resolved=False`` for a target the verdict finds in the repository,
+    gets past it (the Lua FFI linker's second phase did, 565 edges on one
+    tree). This reads the edges themselves, after the verdict: a resolved
+    ``calls`` / ``instantiates`` edge with neither ``resolved_by`` nor
+    ``meta["resolved_by_values"]`` (call sites that collapsed and disagreed)
+    is an error. One violation per (producer, edge type), counting its
+    edges and naming the first by id, so a producer that loses the mark on
+    every edge it makes is one finding, not thousands. Ordered by producer.
+    """
+    from .axis_meta_keys import call_family_edge_types
+    from .resolved_by import RESOLVED_BY_VALUES_KEY
+
+    family = call_family_edge_types()
+    unmarked: dict[tuple[str, str], list[str]] = {}
+    for edge in edges:
+        if getattr(edge, "edge_type", None) not in family or not getattr(edge, "is_resolved", False):
+            continue
+        if getattr(edge, "resolved_by", None) is not None:
+            continue
+        if RESOLVED_BY_VALUES_KEY in (getattr(edge, "meta", None) or {}):
+            continue
+        origin = getattr(edge, "origin", None)
+        producers = ",".join(sorted(origin)) if isinstance(origin, (list, tuple)) else str(origin or "")
+        key = (producers or "?", edge.edge_type)
+        unmarked.setdefault(key, []).append(str(getattr(edge, "id", "") or ""))
+    violations: list[ValidationViolation] = []
+    for (origin, edge_type), ids in sorted(unmarked.items()):
+        first = min(ids)
+        violations.append(ValidationViolation(
+            severity="error",
+            validator_class="cross_field",
+            field_name="Edge.resolved_by",
+            record_id=first,
+            observed=f"origin {origin}, edge type {edge_type}",
+            expected="resolved_by on every resolved call-family edge",
+            message=(
+                f"{len(ids)} resolved {edge_type} edge(s) from {origin} carry no "
+                "resolved_by; the producer passed None or claimed the target "
+                "leaves the repository (WI-pitok)"
+            ),
+        ))
+    return violations
+
+
 def _check_no_harmful_receiver_blind_magnets(
     symbols: Iterable[Any], edges: Iterable[Any],
 ) -> list[ValidationViolation]:
@@ -487,8 +619,8 @@ def _check_confidence_range(edges: Iterable[Any]) -> list[ValidationViolation]:
     from hypergumbo_core.confidence import (
         LINKER_CONFIDENCE_RANGE,
         confidence_within_band,
+        pathway_band,
     )
-    from hypergumbo_core.evidence_types import find_evidence_type
 
     linker_ids = all_linker_pass_ids()
     violations: list[ValidationViolation] = []
@@ -519,30 +651,29 @@ def _check_confidence_range(edges: Iterable[Any]) -> list[ValidationViolation]:
                 expected=f"[{low_l}, {high_l}]",
             ))
             continue
-        if confidence_within_band(ev, conf):
+        # A bare call pathway's band tops at its resolution mark's base
+        # (``confidence.MARK_BASE``), so the mark is part of the question.
+        mark = getattr(edge, "resolved_by", None)
+        if confidence_within_band(ev, conf, resolved_by=mark):
             continue
-        spec = find_evidence_type(ev)
-        # find_evidence_type is non-None here: confidence_within_band only
-        # returns False for a seeded (hence registered) pathway.
-        assert spec is not None
-        low = (
-            spec.base_confidence_unresolved
-            if spec.base_confidence_unresolved is not None
-            else 0.30
-        )
+        band = pathway_band(ev, resolved_by=mark)
+        # Non-None here: confidence_within_band only returns False for a
+        # seeded (hence registered) pathway.
+        assert band is not None
+        low, high = band
         violations.append(ValidationViolation(
             severity="info",
             validator_class="cross_field",
             message=(
                 f"Edge.confidence {conf} for evidence_type '{ev}' is outside "
-                f"the derived band [{low}, {spec.base_confidence}] — the "
+                f"the derived band [{low}, {high}] — the "
                 f"per-emitter value no longer tracks the inference pathway "
                 f"(WI-nurun range validation)."
             ),
             field_name="confidence",
             record_id=getattr(edge, "id", None),
             observed=str(conf),
-            expected=f"[{low}, {spec.base_confidence}]",
+            expected=f"[{low}, {high}]",
         ))
     return violations
 
@@ -1968,7 +2099,7 @@ def _check_id_format(symbols: Iterable[Any]) -> list[ValidationViolation]:
 
 #: ``Edge.id``'s canonical shape — a content digest, NOT the five-slot node
 #: grammar. Minted at ``ir.py``'s ``edge:sha256:{edge_hash}`` and copied into
-#: roughly fifteen per-language ``_make_edge_id`` helpers.
+#: the per-language ``_make_edge_id`` helpers.
 _CANONICAL_EDGE_ID_PATTERN = re.compile(r"^edge:sha256:[0-9a-f]{16}$")
 
 
@@ -2275,16 +2406,33 @@ def _check_id_roundtrip(symbols: Iterable[Any]) -> list[ValidationViolation]:
 
 
 # ----------------------------------------------------------------------
-# Name-slot round-trip measurement (ADR-0036 Ruling 1)
+# Name-slot round-trip (ADR-0036 Ruling 1): a statistic and a check
 # ----------------------------------------------------------------------
 #
-# Ruling 1: the id's name slot is ``sanitize_id_name_segment(Symbol.name)``.
-# Producers that mint ids outside ``make_symbol_id`` still break it by the
-# thousand (a JavaScript anonymous callback's slot carries an ``@<col>``
-# suffix its name does not), so a violation per node would bury the report.
-# The round-trip is therefore a per-run STATISTIC in
-# ``validation_report.name_slot_stats`` -- no ValidationViolation, no entry in
-# ``_WIRED_CHECKS`` -- until its count reaches zero and it can become a check.
+# Ruling 1: the id's name slot is ``sanitize_id_name_segment(Symbol.name)``,
+# or that name followed by ``@<column>``, the
+# node's start column: what tells two nodes of one file with one name, one
+# kind and one line apart. JavaScript anonymous callbacks always carry it
+# (``_cb_forEach@33``); a same-line twin of a declared name gets it from
+# ``analyze.base.distinguish_same_line_id``. The suffix is legal only when it
+# IS ``Symbol.span.start_col``; any other suffix is a mismatch.
+# Two readings of one comparison (``_name_slot_mismatch``):
+#
+# * ``validation_report.name_slot_stats`` counts every mismatch, by producer,
+#   on every run, and the ids in the suffixed form (``column_suffixed``).
+# * ``_check_name_slot_roundtrip`` reports a mismatch as an ``id_format``
+#   ERROR, the severity of Ruling 2's kind-slot checks, unless its
+#   (producer, kind) is a DECLARED HOLE in ``KNOWN_NAME_SLOT_HOLES``. A
+#   producer nobody has measured that breaks the ruled grammar is reported
+#   the first time it runs; it does not fail the run (the validator never
+#   does, see "Default failure behavior").
+#
+# The holes table follows ``check_id_construction.KNOWN_KIND_SLOT_HOLES``:
+# each entry names why it stands and the tracker item that removes it, and
+# it is SHRINK-ONLY. ``tests/test_name_slot_holes.py`` runs each declared
+# producer on a fixture that mints the mismatch: an entry with no fixture, an
+# entry whose fixture no longer mismatches (the producer was fixed: remove
+# it), and a table longer than the test's ceiling all fail.
 
 #: How many producers ``name_slot_stats.by_producer`` lists; the rest are
 #: counted in ``producers_cut``, never dropped silently.
@@ -2302,6 +2450,108 @@ def _name_slot_producer(sym: Any) -> str:
     return language if isinstance(language, str) and language else "<none>"
 
 
+#: ``(producer, Symbol.kind) -> (why it stands, tracker item)``. A name-slot
+#: mismatch from a listed pair is a declared hole, counted in
+#: ``name_slot_stats`` and not reported as a violation. The producer is
+#: ``_name_slot_producer``'s: the originating pass id. Shrink-only (see above).
+#: Currently EMPTY: a column suffix such as the JavaScript anonymous
+#: callback's ``_cb_<callee>@<col>`` is legal grammar
+#: (``_expected_name_slots``), not a hole.
+KNOWN_NAME_SLOT_HOLES: dict[tuple[str, str], tuple[str, str]] = {}
+
+
+def _expected_name_slots(sym: Any) -> tuple[str, Optional[str]]:
+    """The two legal name slots of ``sym``: its sanitized name, and that name
+    with ``@<start column>`` (``None`` when the node has no span).
+
+    ADR-0036 Ruling 1 (as amended): the suffix tells two nodes of one
+    file with one name, one kind and one line apart, and it must BE the
+    node's start column, so a slot cannot carry an arbitrary number.
+    """
+    name = getattr(sym, "name", None)
+    plain = sanitize_id_name_segment(name if isinstance(name, str) else "")
+    column = getattr(getattr(sym, "span", None), "start_col", None)
+    if isinstance(column, int) and not isinstance(column, bool) and column >= 0:
+        return plain, f"{plain}@{column}"
+    return plain, None
+
+
+def _judged_name_slot(sym: Any) -> Optional[str]:
+    """The id's name slot, read from the right as Ruling 1 prescribes, or
+    ``None`` for what the round-trip does not judge: a non-string id, an id
+    with fewer than five slots (``_check_id_format`` reports it) and the file
+    pseudo-symbol (exempt, see ``compute_name_slot_stats``)."""
+    from .analyze.file_records import is_file_pseudo_symbol
+
+    sym_id = getattr(sym, "id", None)
+    if not isinstance(sym_id, str) or sym_id.count(":") < 4 or is_file_pseudo_symbol(sym):
+        return None
+    return sym_id.rsplit(":", 2)[1]
+
+
+def _name_slot_mismatch(sym: Any) -> Optional[tuple[str, str]]:
+    """The node's ``(producer, kind)`` when its id's name slot is neither its
+    sanitized name nor that name with ``@<its start column>``, else ``None``.
+
+    ``None`` too for what the round-trip does not judge
+    (:func:`_judged_name_slot`).
+    """
+    slot = _judged_name_slot(sym)
+    if slot is None or slot in _expected_name_slots(sym):
+        return None
+    return _name_slot_producer(sym), str(getattr(sym, "kind", None))
+
+
+def _has_column_suffix(sym: Any) -> bool:
+    """True when the id's name slot is the name with ``@<start column>`` and
+    not the name itself (a name that ends in ``@7`` round-trips as itself)."""
+    slot = _judged_name_slot(sym)
+    plain, suffixed = _expected_name_slots(sym)
+    return slot is not None and slot != plain and slot == suffixed
+
+
+def _check_name_slot_roundtrip(
+    symbols: Iterable[Any],
+    analysis_runs: Iterable[Any],
+    holes: Optional[dict[tuple[str, str], tuple[str, str]]] = None,
+) -> list[ValidationViolation]:
+    """ADR-0036 Ruling 1 as a check: an undeclared name-slot mismatch is an
+    ``id_format`` error.
+
+    ``holes`` defaults to :data:`KNOWN_NAME_SLOT_HOLES`. CONTENT-GATED on a
+    non-empty run set, like the FK and endpoint predicates: isolated unit
+    fixtures call ``validate_ir`` with ``analysis_runs=[]`` and hand-write ids
+    whose name slot is not their name.
+    """
+    if not list(analysis_runs):
+        return []
+    declared = KNOWN_NAME_SLOT_HOLES if holes is None else holes
+    violations: list[ValidationViolation] = []
+    for sym in symbols:
+        pair = _name_slot_mismatch(sym)
+        if pair is None or pair in declared:
+            continue
+        sym_id = sym.id
+        plain, suffixed = _expected_name_slots(sym)
+        expected = plain if suffixed is None else f"{plain} or {suffixed}"
+        violations.append(ValidationViolation(
+            severity=_ID_ROUNDTRIP_SEVERITY,
+            validator_class="id_format",
+            field_name="Symbol.id",
+            record_id=sym_id,
+            observed=sym_id.rsplit(":", 2)[1],
+            expected=expected,
+            message=(
+                f"Symbol.id name slot {sym_id.rsplit(':', 2)[1]!r} is not the "
+                f"sanitized Symbol.name {plain!r}, nor that name with "
+                "@<the node's start column> (ADR-0036 Ruling 1; "
+                f"producer {pair[0]!r}, kind {pair[1]!r}). Mint the id with "
+                "make_symbol_id(..., name, ...) from the Symbol's own name."
+            ),
+        ))
+    return violations
+
+
 def compute_name_slot_stats(symbols: Iterable[Any]) -> dict[str, Any]:
     """ADR-0036 Ruling 1 round-trip, measured: name slot == sanitized name.
 
@@ -2316,6 +2566,10 @@ def compute_name_slot_stats(symbols: Iterable[Any]) -> dict[str, Any]:
     the name slot to the literal ``file`` (Ruling 3's ``1-1:file:file``) while
     ``Symbol.name`` holds the path. No other sentinel defines a name slot.
 
+    ``column_suffixed`` counts the checked ids whose slot is the name with
+    ``@<start column>`` (the amended Ruling 1's second legal form): they are
+    not mismatches, and the count says how many ids lean on the suffix.
+
     ``by_producer`` groups the mismatches by the node's originating pass id
     (its language when ``origin`` is empty): mismatches, ids checked for that
     producer, and the lexicographically smallest mismatching id with its name.
@@ -2328,6 +2582,7 @@ def compute_name_slot_stats(symbols: Iterable[Any]) -> dict[str, Any]:
     checked = 0
     exempt = 0
     not_parsed = 0
+    column_suffixed = 0
     checked_by: dict[str, int] = {}
     mismatched_by: dict[str, int] = {}
     example_by: dict[str, tuple[str, str]] = {}
@@ -2344,10 +2599,12 @@ def compute_name_slot_stats(symbols: Iterable[Any]) -> dict[str, Any]:
         checked += 1
         producer = _name_slot_producer(sym)
         checked_by[producer] = checked_by.get(producer, 0) + 1
+        if _name_slot_mismatch(sym) is None:
+            if _has_column_suffix(sym):
+                column_suffixed += 1
+            continue
         name = getattr(sym, "name", None)
         name = name if isinstance(name, str) else ""
-        if sym_id.rsplit(":", 2)[1] == sanitize_id_name_segment(name):
-            continue
         mismatched_by[producer] = mismatched_by.get(producer, 0) + 1
         example = example_by.get(producer)
         if example is None or (sym_id, name) < example:
@@ -2358,6 +2615,7 @@ def compute_name_slot_stats(symbols: Iterable[Any]) -> dict[str, Any]:
         "exempt_file_nodes": exempt,
         "not_parsed": not_parsed,
         "mismatched": sum(mismatched_by.values()),
+        "column_suffixed": column_suffixed,
         "by_producer": [
             {
                 "producer": p,
@@ -2531,8 +2789,9 @@ def _check_dangling_endpoint(
 # Fingerprint output-boundary format guard (WI-vudul)
 # ----------------------------------------------------------------------
 #
-# Symbol.fingerprint is contractually the canonical ``hgfp2:<16hex>`` scheme on
-# real source nodes (a whitespace/comment-invariant structural-subtree hash).
+# Symbol.fingerprint is contractually the canonical ``SYMBOL_FINGERPRINT_PREFIX
+# <16hex>`` scheme on real source nodes (a whitespace/comment-invariant
+# structural-subtree hash).
 # The central post-pass (``stamp_symbol_fingerprints``) NORMALIZES
 # producer-side non-canonical values (WI-lisog). This is the matching
 # OUTPUT-boundary guard: it asserts the contract holds on the emitted
@@ -2541,8 +2800,10 @@ def _check_dangling_endpoint(
 # trips CI instead of silently shipping a non-canonical identity value
 # (INV-kurup's "fields emit non-canonical formats" class, at the fingerprint
 # field). Class-B synthetic stand-ins (``language is None``) carry an
-# identity-hash second shape (ADR-0031 / WI-lisog) and are EXEMPT; a ``None``
-# fingerprint (synthetic external_symbol / file nulls) is skipped.
+# identity-hash second shape (ADR-0031 / WI-lisog) under its own label,
+# ``STAND_IN_FINGERPRINT_PREFIX`` (ADR-0035 "Value labels"), and are held to
+# that label; a ``None`` fingerprint (synthetic external_symbol / file nulls)
+# is skipped.
 #
 # CONTENT-GATED on a non-empty run set, like the sibling FK/endpoint predicates:
 # isolated unit fixtures call ``validate_ir`` with ``analysis_runs=[]`` and some
@@ -2557,14 +2818,15 @@ def _check_fingerprint_format(
     edges: Iterable[Any],
     analysis_runs: Iterable[Any],
 ) -> list[ValidationViolation]:
-    """Output-boundary guard: every non-null Symbol.fingerprint on a real
-    source node (``language is not None``) carries the canonical ``hgfp2:``
-    prefix. Content-gated on ``analysis_runs`` (WI-vudul; WI-lisog single-shape
+    """Output-boundary guard: every non-null Symbol.fingerprint carries the
+    label of its shape's scheme: ``SYMBOL_FINGERPRINT_PREFIX`` on a real
+    source node (``language is not None``), ``STAND_IN_FINGERPRINT_PREFIX`` on
+    a Class-B ``language=None`` stand-in (ADR-0031; ADR-0035 "Value labels").
+    Content-gated on ``analysis_runs`` (WI-vudul; WI-lisog single-shape
     contract)."""
     runs = list(analysis_runs)
     if not runs:
         return []
-    from .fingerprint import _SCHEME_PREFIX
 
     violations: list[ValidationViolation] = []
     for sym in symbols:
@@ -2572,8 +2834,12 @@ def _check_fingerprint_format(
         if fingerprint is None:
             continue
         if _read(sym, "language", None) is None:
-            continue  # Class-B identity-hash second shape (ADR-0031)
-        if str(fingerprint).startswith(_SCHEME_PREFIX):
+            label, shape = STAND_IN_FINGERPRINT_PREFIX, (
+                "a language=None stand-in's identity-derived fingerprint")
+        else:
+            label, shape = SYMBOL_FINGERPRINT_PREFIX, (
+                "a source-node fingerprint (the canonical structural-subtree hash)")
+        if str(fingerprint).startswith(label):
             continue
         violations.append(ValidationViolation(
             severity="error",
@@ -2581,14 +2847,11 @@ def _check_fingerprint_format(
             field_name="Symbol.fingerprint",
             record_id=_read(sym, "id", None),
             observed=repr(fingerprint),
-            expected=(
-                f"a source-node fingerprint carrying the {_SCHEME_PREFIX!r} "
-                "scheme prefix (the canonical structural-subtree hash)."
-            ),
+            expected=f"{shape} carrying the {label!r} scheme label.",
             message=(
                 f"Symbol {_read(sym, 'id', None)!r} has a non-canonical "
-                f"fingerprint {fingerprint!r} (no {_SCHEME_PREFIX!r} prefix) on "
-                "a real source node — a producer bare-hex leak survived to "
+                f"fingerprint {fingerprint!r} (no {label!r} label) — a value "
+                "no fingerprint factory mints for this shape survived to "
                 "output (WI-vudul / WI-lisog single-shape contract)."
             ),
         ))

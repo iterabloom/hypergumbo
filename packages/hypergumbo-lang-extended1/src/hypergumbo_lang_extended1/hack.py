@@ -42,6 +42,11 @@ Edge Types
   ``Owner::member`` the owner goes in the path slot
   (``hack:<Owner>:0-0:<member>:unresolved``), since a colon in the name slot
   is no id.
+
+Identity (WI-lilab, stable-id scheme v19): every stable id hashes the kind
+its Symbol reports. A standalone function hashed the role word ``fn``; it
+hashes ``function`` now. Classes, interfaces, traits, methods and namespaces
+already hashed their own kind.
 """
 
 from __future__ import annotations
@@ -50,6 +55,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Iterator, Optional
 
 from hypergumbo_core.discovery import classify_dot_php_file, find_files
+from hypergumbo_core import resolved_by
 from hypergumbo_core.ir import Edge, ExternalRef, Span, Symbol, make_pass_id
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
@@ -214,8 +220,7 @@ def _extract_members(
         if child.type == "method_declaration":
             sym = _extract_method_symbol(child, rel_path, current_class, analyzer)
             if sym:
-                analysis.symbols.append(sym)
-                analysis.node_for_symbol[sym.id] = child
+                analysis.add_symbol(sym, child)
                 analysis.symbol_by_name[sym.name] = sym
 
 
@@ -252,8 +257,7 @@ def _extract_class_like(
             ),
             origin=PASS_ID,
         )
-        analysis.symbols.append(sym)
-        analysis.node_for_symbol[sym.id] = node
+        analysis.add_symbol(sym, node)
         analysis.symbol_by_name[sym.name] = sym
 
         # Extract methods
@@ -290,8 +294,7 @@ def _extract_symbols_recursive(
                     ),
                     origin=PASS_ID,
                 )
-                analysis.symbols.append(sym)
-                analysis.node_for_symbol[sym.id] = node
+                analysis.add_symbol(sym, node)
                 analysis.symbol_by_name[sym.name] = sym
                 # Update namespace for children - store in import_aliases as context
                 analysis.import_aliases["__namespace__"] = ns_name
@@ -332,7 +335,7 @@ def _extract_symbols_recursive(
             sym = Symbol(
                 id=make_symbol_id("hack", rel_path, node.start_point[0] + 1, node.end_point[0] + 1, qualified_name, "function"),
                 stable_id=analyzer.compute_stable_id(
-                    node, kind="fn", name=qualified_name,
+                    node, kind="function", name=qualified_name,
                     file_stable_id=analyzer._file_anchor(rel_path),
                 ),
                 name=qualified_name,
@@ -351,8 +354,7 @@ def _extract_symbols_recursive(
                 cyclomatic_complexity=compute_cyclomatic_complexity(node, "hack"),
                 line_span=node.end_point[0] - node.start_point[0] + 1,
             )
-            analysis.symbols.append(sym)
-            analysis.node_for_symbol[sym.id] = node
+            analysis.add_symbol(sym, node)
             analysis.symbol_by_name[sym.name] = sym
 
     for child in node.children:
@@ -367,32 +369,39 @@ _CALLER_NODE_TYPES = frozenset({"method_declaration", "function_declaration"})
 def _resolve_call(
     call_name: str, symbol_registry: dict[str, str],
     current_class: Optional[str], current_namespace: Optional[str],
-) -> Optional[str]:
-    """Resolve a call name to a symbol ID."""
+) -> tuple[Optional[str], Optional[str]]:
+    """Resolve a call name to a symbol ID and what scoped the choice
+    (a ``resolved_by`` value); ``(None, None)`` when nothing matches."""
     if call_name in symbol_registry:
-        return symbol_registry[call_name]
+        # The name as written: ``Foo::bar`` / ``ns\\f`` name their owner, a bare
+        # ``f`` is the global namespace's, found by its name.
+        written = "::" in call_name or "\\" in call_name
+        return symbol_registry[call_name], (
+            resolved_by.QUALIFIED if written else resolved_by.NAME
+        )
 
     if call_name.startswith("$this->"):
         method_name = call_name.split("->")[-1]
         if current_class:
             qualified = f"{current_class}::{method_name}"
             if qualified in symbol_registry:
-                return symbol_registry[qualified]
+                return symbol_registry[qualified], resolved_by.OWN_TYPE
 
     if "::" in call_name:
         if current_namespace:
             qualified = f"{current_namespace}\\{call_name}"
             if qualified in symbol_registry:
-                return symbol_registry[qualified]
+                return symbol_registry[qualified], resolved_by.QUALIFIED
         if call_name in symbol_registry:  # pragma: no cover
-            return symbol_registry[call_name]  # pragma: no cover
+            return symbol_registry[call_name], resolved_by.QUALIFIED  # pragma: no cover
 
     if current_namespace and "\\" not in call_name:
         qualified = f"{current_namespace}\\{call_name}"
         if qualified in symbol_registry:
-            return symbol_registry[qualified]
+            # Hack resolves an unqualified name in the current namespace.
+            return symbol_registry[qualified], resolved_by.SAME_MODULE
 
-    return None
+    return None, None
 
 
 def _extract_edges_recursive(
@@ -443,7 +452,9 @@ def _extract_edges_recursive(
                 break
 
         if call_name and not _is_builtin(call_name):
-            callee_id = _resolve_call(call_name, symbol_registry, current_class, current_namespace)
+            callee_id, _by = _resolve_call(
+                call_name, symbol_registry, current_class, current_namespace,
+            )
 
             dst_ref: Optional[ExternalRef] = None
             if callee_id:
@@ -479,6 +490,7 @@ def _extract_edges_recursive(
                 evidence_lang="hack",
                 is_resolved=callee_id is not None,
                 dst_ref=dst_ref,
+                resolved_by=_by,
             )
             edges.append(edge)
 

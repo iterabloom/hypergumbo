@@ -28,7 +28,7 @@ Each claim in ``claims`` specifies:
   **Boundary constraint** (ADR-0016):
   - ``boundary``: Which I/O boundary type to check (e.g., "net_send")
   - ``must_not_exist``: If true, the boundary must have zero chains
-  - ``max_chains``: Maximum allowed chain count for the boundary
+  - ``max_chains``: Maximum allowed chain count for the boundary (0 or more)
 
   **Taint-flow constraint** (ADR-0017):
   - ``taint_flow``: Sub-object with taint-flow verification parameters
@@ -68,9 +68,11 @@ Exit codes
 :func:`exit_code_for_verdicts` applies
 ``VERDICT_EXIT_PRECEDENCE``: any ``violated`` wins, then ``inconclusive``,
 then ``confirmed_with_caveats``. Bad input -- a claims file that is missing,
-unreadable or invalid, a ``--input`` map that is missing or not a usable
-behavior map, a catalogue that does not load -- exits 2 before any verdict is
-computed, so it never combines with a verdict code.
+unreadable, invalid or holds no claims, a ``--input`` map that is missing or
+not a usable behavior map, a catalogue that does not load -- exits 2 before
+any verdict is computed, so it never combines with a verdict code. Two codes
+are ``cli.main``'s, for every command: 70 for an internal error and 141 for a
+broken pipe (WI-nidun), so 1 means a violated claim and nothing else.
 
 For taint-flow claims the adjudication travels with the verdict rather than
 being asserted by this module. Structural analysis produces ``approximate``
@@ -92,8 +94,11 @@ rather than tracebacking or silently producing a degraded verdict stream. So
 does a field of the wrong type (``boundary``, ``source_taint`` and
 ``prohibited_sink_zone`` must be strings, ``must_not_exist`` a boolean,
 ``max_chains`` an integer): each used to crash past the loader into the CLI's
-internal-error net, which exits 1, the code for ``violated``, or -- for a
-string ``must_not_exist`` -- to be read as a flag.
+internal-error net, which then exited 1, the code for ``violated``, or -- for
+a string ``must_not_exist`` -- to be read as a flag. A claim's ``id`` and
+``text`` must be strings and ``max_chains`` 0 or more (WI-nidun): a negative
+limit read every boundary as violated. A file with no claims loads to ``[]``
+here; the CLI refuses it (exit 2).
 ``validate_taint_flow_vocabulary`` extends the same discipline to the taint
 half (INV-todas): an unresolvable ``source_taint`` or ``prohibited_sink_zone``
 raises rather than producing a claim that can never match anything and would
@@ -190,7 +195,9 @@ How It Works
    returning a ``ClaimVerdict``; both thin wrappers stamp
    ``coverage.analysis_fidelity`` onto the verdict. The taint arm counts only
    production-sourced flows by default: flows sourced in test, mock,
-   fixture, benchmark, test-support or migration code are left out of
+   fixture, benchmark, test-support or migration code, or in a directory
+   the analysed repository's ``.hypergumbo.toml`` declares as test input
+   (``test_input_dirs``), are left out of
    ``evidence_count`` and counted per rule in ``excluded_flows`` (restored by
    ``include_non_production``). Four further exclusions are disclosed the
    same way: ``sanitized_flows`` (a sanitizer lies on every route),
@@ -217,15 +224,22 @@ How It Works
    For a taint claim whose source label only a project catalogue declares,
    ``blind_by_source_taint`` substitutes a per-label ``ScopedBlindness``
    that ignores no-catalogue languages the label cannot start in (WI-rusil).
-   Straight after the gate, a taint claim over one of ``taint_sinks/``'s
-   non-boundary zones (ADR-0060) passes through ``_apply_sink_zone_gap``:
-   a present language with no sink in the zone withholds a clean verdict, and
-   declared unreached shapes qualify it with ``CAVEAT_UNREACHED_SINK_SHAPES``
-   (INV-pivam). Next, a clean taint verdict whose label a source value
+   Straight after the gate, a taint claim over any built-in sink zone
+   (``taint.builtin_sink_zones``: the I/O-derived zones such as
+   ``database`` and ``subprocess``, plus ``taint_sinks/``'s non-boundary
+   zones, ADR-0060) passes through ``_apply_sink_zone_gap``: a present
+   language with no sink in the zone, or with only community rows there
+   (ADR-0061 ruling 2), withholds a clean verdict, and declared unreached
+   shapes qualify it with ``CAVEAT_UNREACHED_SINK_SHAPES`` (INV-pivam). A
+   zone only a project catalogue declares is not judged. Next, a clean taint verdict whose label a source value
    was seen leaving through an ``unfollowed_construct`` call site
    (``taint.find_unfollowed_escapes``) is withheld by
    ``_withhold_for_unfollowed_escapes`` (INV-nohob), so when both fire the
-   withheld reason is the sink-zone gap's. After those,
+   withheld reason is the sink-zone gap's. Then a clean taint verdict whose
+   (source label, sink zone) has a flow the §3a walk WITHHELD -- it relied on a
+   definition another name may reach (``taint.WithheldFlow``, ADR-0017 §7b)
+   -- is withheld by ``_withhold_for_unmodeled_alias``, which also records the
+   per-verdict ``withheld_flows`` count. After those,
    :func:`_withhold_for_unseeded_ingress` states the request handlers whose
    arrival nothing represents (WI-fuzik, ADR-0049 ruling 3): a clean verdict
    is withheld, and an already-inconclusive one (such as one the sink-zone
@@ -279,7 +293,7 @@ How It Works
 from __future__ import annotations
 
 from collections.abc import (
-    Iterable, Iterator, Mapping, Sequence, Set as AbstractSet,
+    Callable, Iterable, Iterator, Mapping, Sequence, Set as AbstractSet,
 )
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -291,7 +305,7 @@ if TYPE_CHECKING:
 import yaml
 
 from .axis_meta_keys import call_family_edge_types
-from .call_constructs import reached_row_kind
+from .call_constructs import is_method_call_at_some_site, reached_row_kind, site_constructs
 from .edge_types import is_grpc_rpc_implementation
 from .io_primitive_kinds import (
     called_on_a_named_owner,
@@ -303,10 +317,12 @@ from .io_boundary import (
     BoundaryMap,
     IoBoundaryCatalog,
     boundaries_of,
+    analyzed_modules,
+    catalog_for_call,
     classify_call,
-    is_definitionally_first_party,
-    module_hint_disjuncts,
+    is_first_party_module,
     normalize_module_separators,
+    unenumerated_disjuncts,
 )
 from .ir import callee_name_of, symbol_name_slot, symbol_path_slot
 from .paths import classify_test_file, is_migration_file
@@ -461,7 +477,14 @@ from .paths import classify_test_file, is_migration_file
 # reasoning: an added key, and the flows it counts -- untrusted_input from the
 # program's own command line -- are not in ``evidence_count`` unless the claim
 # sets ``include_command_line: true``.
-VERIFY_CLAIMS_SCHEMA_VERSION = "3.1"
+# 3.2 adds ``dataflow_coverage.flows_withheld_by_walk``, the
+# ``dataflow_coverage.walk_verdicts.withheld`` key and the per-verdict
+# ``withheld_flows`` count (WI-buzup, ADR-0017 §7b), on 2.4's reasoning: added
+# keys, and the flows they count are in neither ``evidence_count`` nor
+# ``flows_removed_by_walk``. A §3a walk that relied on a definition another
+# name may reach no longer removes its flow; the flow is counted here and a
+# confirming verdict on its (source label, sink zone) reads ``inconclusive``.
+VERIFY_CLAIMS_SCHEMA_VERSION = "3.2"
 
 #: The source boundary of argv's untrusted_input half (WI-zidam). A flow from
 #: it is set aside and counted in ``command_line_flows`` unless the claim sets
@@ -1002,7 +1025,9 @@ def _withhold_for_unfollowed_escapes(
         return verdict
     lost = sorted({
         f"{e.construct} at {_symbol_path_slot(e.source_symbol)}:{e.site_line} "
-        f"({e.source})"
+        f"({e.source}"
+        + (f", if a name the walk does not follow holds `{e.alias}`" if e.alias else "")
+        + ")"
         for e in escapes
         if e.taint_label == label and (
             include_non_production
@@ -1017,6 +1042,63 @@ def _withhold_for_unfollowed_escapes(
         f"was never examined"
     ))
 
+
+
+#: How each exposure kind reads in a withheld verdict's ``details``
+#: (``cfg.EXPOSURES``).
+_EXPOSURE_WORDING = {
+    "in_place_store": "stored into",
+    "self_reference": "rebuilt from itself in",
+    "address_taken": "held by address-taken",
+    "captured": "held by closure-captured",
+}
+
+
+def _withhold_for_unmodeled_alias(
+    verdict: ClaimVerdict,
+    label: str,
+    zone: str,
+    flows: Sequence[Any],
+    include_non_production: bool,
+) -> ClaimVerdict:
+    """Withhold a clean taint verdict the §3a walk could not earn (WI-buzup).
+
+    ``flows`` are :class:`taint.WithheldFlow` records: the walk exhausted every
+    route it could follow from a source of ``label`` to a sink in ``zone``, but
+    relied on a definition another name may reach (ADR-0017 §7b) -- so the
+    flow was neither removed nor reported. A claim on that (label, zone) may
+    not read clean on that walk's word: a confirming verdict becomes
+    ``inconclusive``. Scoped by SINK ZONE as well as label, unlike
+    :func:`_withhold_for_unfollowed_escapes`, because here the walk knows the
+    sink. Non-production sources count only under ``include_non_production``,
+    as flows do. Every verdict records the count (``withheld_flows``); only a
+    confirming one changes.
+    """
+    matching = [
+        f for f in flows
+        if f.taint_label == label and f.sink_zone == zone and (
+            include_non_production
+            or symbol_source_scope(f.source_symbol) == SOURCE_SCOPE_PRODUCTION
+        )
+    ]
+    if not matching:
+        return verdict
+    verdict = replace(verdict, withheld_flows=len(matching))
+    if verdict.verdict not in CONFIRMING_VERDICTS:
+        return verdict
+    sites = sorted({
+        f"{label} from {f.source} {_EXPOSURE_WORDING.get(f.site.exposure, f.site.exposure)}"
+        f" `{f.site.variable}` at {_symbol_path_slot(f.function)}:{f.site.line}"
+        + (f", so {symbol_name_slot(f.function)} returns it only if "
+           f"another name holds it" if f.returned else "")
+        for f in matching
+    })
+    return _require_coverage_to_confirm(verdict, (
+        f"the taint walk found no route to {zone} it could follow for "
+        f"{len(matching)} flow(s), but each relied on a value another name may "
+        f"reach ({_render_capped_names(sites)}), and the walk does not follow "
+        f"aliases, so it was not established that the value never reaches {zone}"
+    ))
 
 
 #: The boundary a request handler's ingress belongs to, and so the scope the
@@ -1547,26 +1629,40 @@ def _scope_clause(scope: tuple[int, int]) -> str:
     )
 
 
+def method_kind_count(catalog: IoBoundaryCatalog) -> tuple[int, int]:
+    """``(method-kind primitives, all primitives)`` of one resolved catalogue."""
+    prims = catalog.primitives
+    return (
+        sum(1 for p in prims if reached_through_an_instance(getattr(p, "kind", ""))),
+        len(prims),
+    )
+
+
 def _analyzer_method_call_blind_caveat(
     languages: list[str],
+    counts: Mapping[str, tuple[int, int]],
 ) -> dict[str, Any]:
     """The one place the declared-blindness disclosure is built.
 
     NAMES THE LANGUAGE AND THE SCALE, because "some calls were not seen" is
     unactionable while "<language>: N of M catalogued primitives are
     method-kind" tells a reader whether this verdict is worth anything for
-    their repository. The count comes from the shipped catalogue rather than
-    from a literal here, so it cannot go stale against the catalogue it
-    describes.
+    their repository. The count is the catalogue THIS RUN resolved
+    (``counts``, :attr:`BoundaryCoverage.method_kind_counts`), never a fresh
+    load: the run's catalogue is the one whose rows were matched, so
+    ``--no-default-overlays`` drops the community rows from the count and a
+    user overlay adds its own (WI-tobit). A language with no count (none was
+    resolved for it) is named without one.
     """
     from .analyzer_disclosure import DECLARATIONS
-    from .io_boundary import load_catalog
 
     parts = []
     for lang in languages:
-        prims = load_catalog(lang).primitives
-        methods = sum(1 for p in prims if reached_through_an_instance(getattr(p, "kind", "")))
-        parts.append(f"{lang} ({methods} of {len(prims)} catalogued primitives "
+        if lang not in counts:
+            parts.append(lang)
+            continue
+        methods, total = counts[lang]
+        parts.append(f"{lang} ({methods} of {total} catalogued primitives "
                      f"are method-kind)")
     measured = sorted({
         DECLARATIONS[lang].measured for lang in languages
@@ -1799,7 +1895,11 @@ class ClaimVerdict:
             count later reads as a mystery regression. Keys are ``migration_sourced`` plus one per rule that
             ``paths.classify_test_file`` can fire: ``test_sourced``,
             ``mock_sourced``, ``fixture_sourced``, ``benchmark_sourced``,
-            ``test_support_sourced``. The split exists because
+            ``test_support_sourced``, and ``declared_test_input_sourced`` for
+            a source in a directory the analysed repository's own
+            ``.hypergumbo.toml`` declares as test input (``test_input_dirs``,
+            ADR-0004 point 10): a repository-supplied exclusion, so it is
+            named apart from the path rules. The split exists because
             ``is_test_file`` is deliberately broad and reporting a ``benches/``
             path as ``test_sourced`` sends the reader looking for a test that
             does not exist. The split changes only the key, not which flows
@@ -1885,6 +1985,12 @@ class ClaimVerdict:
     ``include_command_line: true``, which counts them as evidence instead.
     """
     sanitized_flows: int = 0
+    withheld_flows: int = 0
+    """Flows the §3a walk WITHHELD for this claim's (source label, sink zone)
+    (WI-buzup, ADR-0017 §7b): the walk found no route it could follow, but it
+    relied on a definition another name may reach. Not evidence and not
+    removed; a confirming verdict with one reads ``inconclusive``
+    (:func:`_withhold_for_unmodeled_alias`)."""
     caveats: list[dict[str, Any]] = field(default_factory=list)
     #: Language -> the pass IDs that produced the call edges this verdict rests
     #: on (WI-lagod). A clean verdict must name what it could not examine AND
@@ -1907,6 +2013,7 @@ class ClaimVerdict:
             "resource_naming_flows": self.resource_naming_flows,
             "trusted_sink_flows": self.trusted_sink_flows,
             "command_line_flows": self.command_line_flows,
+            "withheld_flows": self.withheld_flows,
             "caveats": self.caveats,
             "analysis_fidelity": self.analysis_fidelity,
         }
@@ -2048,6 +2155,12 @@ class BoundaryCoverage:
     #: so its value comes from a declaration rather than a measurement of the
     #: run.
     method_call_blind_languages: list[str] = field(default_factory=list)
+    #: Language -> ``(method-kind primitives, all primitives)`` of the catalogue
+    #: this run resolved, for each of :attr:`method_call_blind_languages`
+    #: (:func:`method_kind_count`). The scale the blindness caveat states, read
+    #: from the run's own catalogues so it counts the rows that were matched
+    #: (WI-tobit).
+    method_kind_counts: dict[str, tuple[int, int]] = field(default_factory=dict)
     #: Language -> the method names its analyzer declines to model that the
     #: language's own I/O catalogue declares as METHOD-kind sinks (INV-polad).
     #:
@@ -3252,7 +3365,13 @@ def _parse_claim(entry: object, index: int) -> Claim:
             f"claim #{index + 1} must be a mapping, "
             f"got {type(entry).__name__}.",
         )
+    # A claim's ``id`` and ``text`` are strings (WI-nidun, owner ruling of
+    # 2026-11-19): ``id: 5`` was emitted as an int ``claim_id`` in the JSON
+    # envelope. The id is checked before ``claim_id`` is built from it, so
+    # its message names the claim by position.
+    _require_field_type(entry, "id", str, "a string", f"#{index + 1}")
     claim_id = entry.get("id") or f"#{index + 1}"
+    _require_field_type(entry, "text", str, "a string", claim_id)
     _reject_unknown_keys(
         entry.keys(), _ALLOWED_CLAIM_KEYS, where=f"claim '{claim_id}'",
     )
@@ -3281,6 +3400,14 @@ def _parse_claim(entry: object, index: int) -> Claim:
     _require_field_type(
         constraint, "must_not_exist", bool, "true or false", claim_id)
     _require_field_type(constraint, "max_chains", int, "an integer", claim_id)
+    max_chains = constraint.get("max_chains")
+    if max_chains is not None and max_chains < 0:
+        # A negative limit read every boundary as violated, a chain count of
+        # 0 included (WI-nidun, owner ruling of 2026-11-19).
+        raise ClaimsFileError(
+            f"'max_chains' in claim '{claim_id}' must be 0 or more, got "
+            f"{max_chains}.",
+        )
     boundary = constraint.get("boundary", "") or ""
     if boundary and boundary not in KNOWN_IO_BOUNDARIES:
         raise ClaimsFileError(
@@ -3296,7 +3423,7 @@ def _parse_claim(entry: object, index: int) -> Claim:
         text=entry.get("text", ""),
         constraint_boundary=boundary,
         constraint_must_not_exist=constraint.get("must_not_exist", False),
-        constraint_max_chains=constraint.get("max_chains"),
+        constraint_max_chains=max_chains,
         constraint_taint_flow=taint_flow,
     )
 
@@ -3361,7 +3488,9 @@ def load_claims(path: Path) -> list[Claim]:
        directory), decode as UTF-8 text, and parse to a top-level mapping
        with a list-valued ``claims:`` key. An empty file, ``{}``,
        ``claims: []``, ``claims: null`` / ``~``, and an absent ``claims:``
-       key all mean "no claims" and load to ``[]``.
+       key all mean "no claims" and load to ``[]``. Such a file is well
+       formed; refusing it is the command's decision, not the loader's:
+       ``verify-claims`` exits 2 on it (WI-nidun).
     2. **YAML well-formedness** (INV-zurih): ``yaml.YAMLError`` is caught
        and re-raised naming the file and reason.
     3. **Field names** (WI-bopoz): every top-level, claim, constraint, and
@@ -3392,7 +3521,7 @@ def load_claims(path: Path) -> list[Claim]:
         ) from exc
     except OSError as exc:
         # A permission refusal reached the CLI's internal-error net, which
-        # exits 1 -- the code for ``violated`` (WI-tajup).
+        # then exited 1 -- the code for ``violated`` (WI-tajup).
         raise ClaimsFileError(
             f"could not read claims file {path}: {exc.strerror or exc}",
         ) from exc
@@ -3547,191 +3676,6 @@ _EXTERNAL_DST_TERMINAL_SLOTS: frozenset[str] = frozenset({
 _CALL_SITE_EDGE_TYPES: frozenset[str] = call_family_edge_types() | frozenset({
     "module_attr_ref",
 })
-
-
-def _analyzed_modules(raw_edges: list[dict[str, Any]]) -> set[str]:
-    """Module-shaped names whose SOURCE this analysis actually read.
-
-    Derived from the ``src`` side, which always names an in-repo symbol and so
-    always carries a file path (``python:app/config.py:3-9:load:function``);
-    the separator is normalised so ``app/config`` compares against a dotted
-    ``app.config``. Nodes are not consulted — every analyzed file that
-    participates in any edge appears here, and the function's callers already
-    hold the edges.
-
-    THE NORMALISATION MUST BE TWO-SIDED (INV-juvul). :func:`_is_analyzed_module`
-    folds the callee side too; otherwise express's own ``lib/utils`` could not
-    match its own analyzed ``lib.utils`` and the repo's own module would be
-    reported as an unexamined third-party one. Both sides route through
-    :func:`io_boundary.normalize_module_separators`, which is the single home
-    for the fold.
-    """
-    analyzed: set[str] = set()
-    from .taint import _module_from_symbol_path
-
-    for edge in raw_edges:
-        module = _module_from_symbol_path(edge.get("src", ""))
-        if module:
-            analyzed.add(normalize_module_separators(module))
-    return analyzed
-
-
-def _is_analyzed_module(module: str, analyzed: set[str]) -> bool:
-    """Whether ``module`` names source this analysis read.
-
-    Tests the WHOLE spelling, then ONE shortening step, because the module slot
-    may carry a trailing class name — ``app.config.Loader`` for a callee defined
-    in ``app/config.py``. It does NOT test every dotted prefix down to a single
-    component: that would also license ``os.path`` → ``os``, so a repo owning
-    ``myapp/os/helpers.py`` would vouch for the standard library ``os`` and the
-    disclosure would go silent over an unexamined module (INV-lakom). The
-    bounds and the reasoning for each are at the call site below.
-
-    EACH PREFIX IS MATCHED AS A COMPONENT-BOUNDED SUFFIX of an analyzed path,
-    not by set membership (INV-liloh). ``analyzed`` derives from SRC file paths
-    — ``packages.hypergumbo-core.src.hypergumbo_core.cli`` — while an
-    unresolved callee slot carries the IMPORT name — ``hypergumbo_core.scip``
-    — and exact membership can never bridge the packaging prefix, so every
-    src-layout repo's own modules would read as catalogue gaps in a gate whose
-    whole purpose is to exclude them. This is the relation
-    :func:`_module_from_symbol_path`'s docstring states ("suffix-matches
-    hypergumbo_core.cli").
-
-    The relation is a component-bounded INFIX, not a suffix: an analyzed
-    entry keeps its file stem (``….hypergumbo_core.scip.loader``), so the
-    callee package ``hypergumbo_core.scip`` appears INSIDE it, dot-bounded on
-    both sides. Bounding at components is load-bearing — ``hypergumbo_core``
-    ends with ``core`` while sharing no component, and bare string
-    containment misfires in several languages.
-
-    BOTH SIDES ARE SEPARATOR-NORMALISED (INV-juvul). Folding only ``analyzed``
-    would leave the comparison unable to see a match in any language that
-    spells a module with ``/`` or ``::`` — express's ``lib/utils``, and every
-    Go import path.
-
-    WHAT THAT WIDENS: the folded spelling is tested WHOLE, so the only
-    suppression it adds is a module whose ENTIRE path is a component-bounded
-    infix of a path this analysis read. ``github.com/other/modules/caddyhttp``
-    is NOT suppressed by a repo owning ``modules/caddyhttp`` — the folded
-    module is longer than the analyzed entry and the infix runs the other way.
-    Pinned in both directions by
-    ``test_a_repos_own_slash_spelled_package_IS_suppressed`` and
-    ``test_normalisation_alone_does_not_vouch_for_an_unread_module``.
-
-    WHAT THIS FUNCTION CANNOT ANSWER, and why it is not the only test: a callee slot carrying a RESERVED KEYWORD (``crate::``, ``super::``)
-    or a RELATIVE PATH (``../post``) names first-party code under no
-    normalisation at all, because a keyword is not a name and a relative
-    specifier is meaningless until resolved against the importing file. That
-    question belongs to the language, and
-    :func:`io_boundary.is_definitionally_first_party` answers it.
-    """
-    parts = module.split(".")
-    if _component_infix_of_any(module, analyzed):
-        return True
-    # SHORTENING IS BOUNDED BY ITS OWN PURPOSE (INV-lakom). It exists to strip
-    # a trailing TYPE name off a callee slot -- ``app.config.Loader`` for a
-    # callee defined in ``app/config.py`` -- and that is ONE component.
-    # Unbounded, walking every prefix down to a single component, it would
-    # equally license ``os.path`` -> ``os`` and ``crypto.tls`` -> ``crypto``: a
-    # repo owning ``myapp/os/helpers.py`` and calling ``os.path.join`` would
-    # report coverage COMPLETE over the standard library ``os`` -- a clean
-    # verdict over a module nothing examined, produced by a directory-name
-    # collision.
-    #
-    # TWO BOUNDS, EACH FOR ITS OWN REASON.
-    #   ONE STEP, because that is the length of a type name. A nested class
-    #     (``app.config.Loader.Inner``) would need two and is NOT licensed;
-    #     it reports a gap, which is the safe direction.
-    #   NEVER TO A SINGLE COMPONENT, because a bare ``os`` / ``crypto`` /
-    #     ``json`` / ``time`` is precisely the spelling that collides with an
-    #     ordinary directory name -- and the analyzed set is matched as a
-    #     component-bounded INFIX (it has to be, to tolerate packaging
-    #     prefixes), which makes a one-component needle match almost anywhere.
-    #
-    # NOT "match the shortened form as a SUFFIX instead": the src-layout callee
-    # ``hypergumbo_core.scip._generated`` shortens to ``hypergumbo_core.scip``,
-    # which sits INSIDE
-    # ``packages.hypergumbo-core.src.hypergumbo_core.scip.loader`` and is not a
-    # suffix of it (INV-liloh).
-    if len(parts) >= 3 and _component_infix_of_any(
-        ".".join(parts[:-1]), analyzed,
-    ):
-        return True
-    # THE SEPARATOR FOLD IS TESTED WHOLE, NEVER SHORTENED, and the asymmetry is
-    # the whole point (INV-juvul). Folding first and then shortening as above
-    # would be wrong: with ``/`` folded, ``os/exec`` becomes two components,
-    # shortening gives ``os``, and caddy's own ``internal/filesystems/os.go``
-    # matches — suppressing the SUBPROCESS module from the disclosure, along
-    # with ``crypto/tls``, ``crypto/x509`` and more of Go's stdlib, because the
-    # repo happens to own a file called ``crypto.go``, all in the false-clean
-    # direction.
-    #
-    # Shortening is for stripping a trailing TYPE off a dotted callee slot
-    # (``app.config.Loader`` → ``app.config``); it is not licensed by a change
-    # of separator. So the folded spelling gets exactly one question — does the
-    # WHOLE module name a path this analysis read — which is what express's
-    # ``lib/utils`` vs ``lib.utils`` needed and all it needed.
-    folded = normalize_module_separators(module)
-    if folded != module and _component_infix_of_any(folded, analyzed):
-        return True
-    return False
-
-
-def _is_first_party_package(module: str, packages: frozenset[str]) -> bool:
-    """Whether ``module`` is a name THIS REPOSITORY PUBLISHES ITSELF UNDER, or a
-    subpackage of one (INV-vivok).
-
-    THE THIRD FIRST-PARTY MECHANISM, asked last because it is the only one that
-    needs a fact from outside the edge set. ``_is_analyzed_module`` derives
-    first-party-ness from SRC FILE PATHS and ``is_definitionally_first_party``
-    from the language's own path grammar; neither can bridge a manifest name to
-    a directory layout. caddy shows the gap: its RELATIVE spellings
-    (``modules/caddyhttp``) are suppressed by the path test, while without this
-    one ``github.com/caddyserver/caddy/v2/modules/caddyhttp`` would be
-    reported, judging ONE package two ways by how the importing file spelled it.
-
-    A SUBPACKAGE IS FIRST-PARTY TOO. That is what a Go module path means — every
-    import under ``github.com/caddyserver/caddy/v2/`` is code in this
-    repository — and it is what a Rust crate name means when the callee slot
-    carries a trailing type (``bellman.VerificationError``).
-
-    COMPONENT-BOUNDED, and this is the load-bearing half. Suppression here can
-    only ever HIDE a genuine third-party module, so ``caddy`` must not swallow
-    a dependency named ``caddyserver`` and ``bellman`` must not swallow
-    ``bellmanx``. The bound is the same one ``_is_analyzed_module`` uses and for
-    the same reason: a bare ``startswith`` misfires on names that merely share
-    a prefix.
-
-    Both sides route through :func:`io_boundary.normalize_module_separators` —
-    the single home for the fold (WI-ribuz) — so a Go path's ``/`` and a Rust
-    path's ``::`` compare against the dotted callee spelling. Unlike
-    ``_is_analyzed_module`` the fold is safe to apply WHOLE here without a
-    shortening step, because nothing is shortened: the comparison is against a
-    declared name, not against a set of file paths that might collide with a
-    stdlib module after truncation.
-    """
-    if not packages:
-        return False
-    folded = normalize_module_separators(module)
-    for package in packages:
-        own = normalize_module_separators(package)
-        if folded == own or folded.startswith(own + "."):
-            return True
-    return False
-
-
-def _component_infix_of_any(name: str, analyzed: set[str]) -> bool:
-    """Whether ``name`` sits inside any analyzed path, bounded at components.
-
-    Bounding is load-bearing: ``hypergumbo_core`` ends with ``core`` while
-    sharing no component, so bare string containment matches paths that name
-    unrelated code.
-    """
-    needle = "." + name + "."
-    for a in analyzed:
-        if a == name or needle in "." + a + ".":
-            return True
-    return False
 
 
 def _edge_dst_ref(edge: dict[str, Any]) -> Any:
@@ -4170,9 +4114,9 @@ def load_bearing_grants(
     load-bearing and is not listed; a call a row classified was examined by the
     row and is not listed either.
     """
-    _unknown, vouched, _evaluations, _untraced = _adjudicate_external_modules(
+    vouched = _adjudicate_external_modules(
         raw_edges, catalogs, first_party_packages,
-    )
+    ).vouched
     return {lang: sorted(mods) for lang, mods in sorted(vouched.items()) if mods}
 
 
@@ -4207,23 +4151,47 @@ def untraced_vouched_grants(
     return out
 
 
-class _ExternalAdjudication(NamedTuple):
-    """The four populations of :func:`_adjudicate_external_modules`, by name.
+def ecosystem_stamp_lookup(
+    nodes: Iterable[Mapping[str, Any]],
+) -> "Callable[[str], Optional[str]]":
+    """``dst id -> meta.ecosystem`` over a map's nodes, for the untraced clause.
 
-    A tuple so production can unpack all four in one statement; named so a
+    The boundary-node stamp (``"stdlib"`` / ``"third_party"``, ADR-0041 §3)
+    is the one answer to "is this module a dependency": it is what
+    io-boundaries groups its untraced modules by, and it carries the
+    manifest fallback (a ``go.mod`` / ``package.json`` declaration) that
+    :func:`io_boundary.module_ecosystem` alone cannot see (WI-tobit).
+    """
+    stamps = {
+        str(n.get("id")): (n.get("meta") or {}).get("ecosystem") for n in nodes
+    }
+    return stamps.get
+
+
+class _ExternalAdjudication(NamedTuple):
+    """The populations of :func:`_adjudicate_external_modules`, by name.
+
+    A tuple so production can unpack them in one statement; named so a
     caller after one set reads ``.unknown`` rather than an index.
+    ``unvouched_only`` is the subset of ``unknown`` every call into which a
+    COMMUNITY row classified (ADR-0047): a row named it, and the row is one
+    hypergumbo does not vouch for, so the call is still unexamined. The
+    rest of ``unknown`` is where no row classifies a call at all. Two
+    different errands, so the reason names them apart (WI-tobit).
     """
 
     unknown: set[str]
     vouched: dict[str, set[str]]
     evaluations: set[str]
     untraced: set[str]
+    unvouched_only: set[str]
 
 
 def _adjudicate_external_modules(
     raw_edges: list[dict[str, Any]],
     catalogs: dict[str, IoBoundaryCatalog],
     first_party_packages: frozenset[str] = frozenset(),
+    ecosystem_of: "Callable[[str], Optional[str]] | None" = None,
 ) -> _ExternalAdjudication:
     """``(unknown, vouched, evaluations, untraced)`` over one walk of the external call sites.
 
@@ -4237,13 +4205,17 @@ def _adjudicate_external_modules(
     is INV-motos's shape (two callers, one predicate, different populations),
     so the split point is inside the loop, not beside it.
 
-    ``untraced`` (WI-pogar) is the subset of ``unknown`` that
-    :func:`io_boundary.module_ecosystem` calls ``third_party`` under the call's
-    own catalogue: UNTRACED DEPENDENCY SOURCE, whose I/O is unknown because it
-    was never read (ADR-0016 §7). It only ever changes wording -- every member
-    is already in ``unknown`` and already withholds the verdict -- and it is
-    empty for a language that enumerates no standard library, where a
-    dependency and a runtime module cannot be told apart.
+    ``untraced`` (WI-pogar) is the subset of ``unknown`` that is a
+    DEPENDENCY: UNTRACED DEPENDENCY SOURCE, whose I/O is unknown because it was
+    never read (ADR-0016 §7). It only ever changes wording -- every member is
+    already in ``unknown`` and already withholds the verdict. "Is M a
+    dependency" has one answer, the call's dst node's ``meta.ecosystem`` stamp
+    (``ecosystem_of``, :func:`ecosystem_stamp_lookup`), which io-boundaries'
+    untraced disclosure reads too: it carries the manifest fallback, so a Go or
+    JavaScript dependency the manifest declares is named here as there
+    (WI-tobit). With no stamp (no nodes, or an unstamped node) it falls back
+    to :func:`io_boundary.module_ecosystem` under the call's own catalogue,
+    which is ``None`` for a language that enumerates no standard library.
 
     ``evaluations`` (INV-dudal) is the third population of the same walk: call
     sites that are EXACTLY a shipped non-I/O taint sink (``eval``,
@@ -4315,7 +4287,7 @@ def _adjudicate_external_modules(
     from .io_boundary import ECOSYSTEM_THIRD_PARTY, module_ecosystem
     from .taint import _module_from_symbol_path, shipped_non_boundary_sink_sites
 
-    analyzed = _analyzed_modules(raw_edges)
+    analyzed = analyzed_modules(edge.get("src", "") for edge in raw_edges)
     examined_reads = _classified_scoped_reads(raw_edges, catalogs)
     sink_sites = shipped_non_boundary_sink_sites()
     unknown: set[str] = set()
@@ -4323,12 +4295,24 @@ def _adjudicate_external_modules(
     evaluations: set[str] = set()
     untraced: set[str] = set()
 
-    def _unknown(name: str, catalog: IoBoundaryCatalog) -> None:
+    # Per module: did some call into it match NO row, and did some call into
+    # it match only a community row. ``unvouched_only`` is the second minus
+    # the first.
+    no_row: set[str] = set()
+    community_row: set[str] = set()
+
+    def _unknown(
+        name: str, catalog: IoBoundaryCatalog, dst: str, *, community: bool,
+    ) -> None:
         unknown.add(name)
-        if module_ecosystem(catalog, name) == ECOSYSTEM_THIRD_PARTY:
+        (community_row if community else no_row).add(name)
+        stamp = ecosystem_of(dst) if ecosystem_of is not None else None
+        if (stamp or module_ecosystem(catalog, name)) == ECOSYSTEM_THIRD_PARTY:
             untraced.add(name)
     for edge, dst, catalog in _external_call_sites(raw_edges, catalogs):
-        module = _module_from_symbol_path(dst)
+        # The module the EDGE states first: a C / C++ call's headers are on its
+        # dst_ref, its external node is the name's (INV-mujov, ruling C4).
+        module = _module_from_symbol_path(dst, edge.get("dst_ref"))
         if not module:
             continue  # the placeholder — the disclosed residual above
         # (0) A LAUNCH IS AN EXAMINED CALL, NOT A BLIND ONE (INV-vokog). We
@@ -4416,29 +4400,26 @@ def _adjudicate_external_modules(
         #
         # AND THE UNKNOWN IS REPORTED PER DISJUNCT, not as the joined string.
         # ``string,sys/socket.h,ws2tcpip.h`` names nothing a reader can act on;
-        # ``sys/socket`` does.
-        disjuncts = module_hint_disjuncts(module, catalog.language)
-        unenumerated = [
-            spellings for spellings in disjuncts
-            if not any(
-                catalog.module_io_is_enumerated(s) for s in spellings
-            )
-        ]
-        if disjuncts and not unenumerated:
+        # ``sys/socket`` does. The rule is io_boundary's
+        # ``unenumerated_disjuncts``, which io-boundaries' external_potential
+        # bucket asks too, so the two name one call's modules alike (WI-tobit).
+        slot = unenumerated_disjuncts(catalog, module)
+        if slot.all_enumerated:
             # WI-lavut: a grant just declared this call an examined negative.
             # Record the spelling the catalogue matched, under the catalogue's
             # own language (an alias resolves to its target here, as it does
             # for the rows).
-            for spellings in disjuncts:
+            for spellings in slot.disjuncts:
                 matched = next(
                     (s for s in spellings if catalog.module_io_is_enumerated(s)),
                     spellings[-1],
                 )
                 vouched.setdefault(catalog.language, set()).add(matched)
             continue
-        if len(disjuncts) > 1:
-            for spellings in unenumerated:
-                _unknown(spellings[-1], catalog)
+        if len(slot.disjuncts) > 1:
+            for spellings in slot.unenumerated:
+                _unknown(spellings[-1], catalog, dst,
+                         community=_hit is not None)
             continue
         # (3) A SHIPPED NON-I/O SINK IS AN EXAMINED CALL, AND AN OPAQUE ONE
         # (INV-dudal). ``taint_sinks/`` (ADR-0060) rows ``eval``,
@@ -4474,40 +4455,35 @@ def _adjudicate_external_modules(
         # is not a leaf this analysis cannot see past. Counting it would send a
         # repo with no third-party dependency at all to ``inconclusive`` on one
         # unresolved internal call.
-        if _is_analyzed_module(module, analyzed):
-            continue
-        # A MODULE THE LANGUAGE ITSELF MARKS AS FIRST-PARTY IS NOT A CATALOGUE
-        # GAP EITHER, and the path-derived test above cannot see it (INV-juvul).
-        # ``analyzed`` is built from SRC FILE PATHS — bellman yields
-        # ``src.gadgets.boolean`` — while the callee slot carries a RESERVED
-        # KEYWORD (``crate::``, ``super::``) or a RELATIVE PATH (``../post``).
-        # A keyword is not a name and a relative specifier is meaningless until
-        # resolved against the importing file, so no amount of suffix matching
-        # bridges either one; the rule has to come from the language.
         #
-        # ASKED AFTER the path-derived test, so the cheap and general
-        # answer runs first and this one only sees what it could not explain.
+        # Three mechanisms answer it, in io_boundary's
+        # ``is_first_party_module`` (WI-tobit), which io-boundaries asks too
+        # for its ``untraced_modules["first_party"]`` group:
+        #  * the path-derived test (source this analysis read);
+        #  * A MODULE THE LANGUAGE ITSELF MARKS AS FIRST-PARTY (INV-juvul):
+        #    ``analyzed`` is built from SRC FILE PATHS — bellman yields
+        #    ``src.gadgets.boolean`` — while the callee slot carries a RESERVED
+        #    KEYWORD (``crate::``, ``super::``) or a RELATIVE PATH
+        #    (``../post``), which no suffix matching bridges. The importing
+        #    file goes with it, so a relative path that climbs out of the
+        #    analysed root is not taken for the repo's own;
+        #  * A MODULE THIS REPOSITORY PUBLISHES UNDER ITS OWN NAME (INV-vivok),
+        #    asked last because it is the only one needing a fact from outside
+        #    the edge set — the name comes from a manifest, threaded in by the
+        #    caller. Empty by default, so a caller that does not supply it gets
+        #    only the two edge-derived tests.
         # Because ``qualifying_only`` is ``not unknown``, a handful of such
-        # modules alone would withhold every claim in a repository. The
-        # importing file goes with it,
-        # so a relative path that climbs out of the analysed root is not taken
-        # for the repo's own (INV-juvul).
-        if is_definitionally_first_party(
+        # modules alone would withhold every claim in a repository.
+        if is_first_party_module(
             dst.split(":", 1)[0], module,
             importer=symbol_path_slot(edge.get("src", "")),
+            analyzed=analyzed, packages=first_party_packages,
         ):
             continue
-        # A MODULE THIS REPOSITORY PUBLISHES UNDER ITS OWN NAME IS NOT A
-        # CATALOGUE GAP EITHER (INV-vivok). Asked last of the three because it
-        # is the only one needing a fact from outside the edge set — the name
-        # comes from a manifest, threaded in by the caller — so the two free
-        # answers run first and this one sees only what they could not explain.
-        # Empty by default, so a caller that does not supply it gets only the
-        # two edge-derived tests.
-        if _is_first_party_package(module, first_party_packages):
-            continue
-        _unknown(module, catalog)
-    return _ExternalAdjudication(unknown, vouched, evaluations, untraced)
+        _unknown(module, catalog, dst, community=_hit is not None)
+    return _ExternalAdjudication(
+        unknown, vouched, evaluations, untraced, community_row - no_row,
+    )
 
 
 def _non_boundary_sink_site(
@@ -4698,7 +4674,7 @@ def _untyped_receiver_call_sites(
         if _module_from_symbol_path(dst):
             continue  # a named module — adjudicated by the coverage gate
         meta = edge.get("meta") or {}
-        if meta.get("call_construct") != "method":
+        if not is_method_call_at_some_site(meta):
             continue
         # A LAUNCH IS AN EXAMINED CALL (INV-vokog), reported by NAME through
         # CAVEAT_OPAQUE_BOUNDARY. Saying "and its receiver was untyped" about the
@@ -4757,7 +4733,7 @@ def accessor_name_receiver_sites(
         meta = edge.get("meta") or {}
         if meta.get("resolution_quality") != "accessor_name":
             continue
-        if meta.get("call_construct") != "method":
+        if not is_method_call_at_some_site(meta):
             continue
         name = symbol_name_slot(dst)
         for boundary in {
@@ -4850,7 +4826,7 @@ def unknown_receiver_scope(
     for edge in raw_edges:
         if edge.get("type") not in _CALL_SITE_EDGE_TYPES:
             continue
-        if (edge.get("meta") or {}).get("call_construct") != "method":
+        if not is_method_call_at_some_site(edge.get("meta")):
             continue
         dst = edge.get("dst", "")
         parts = dst.split(":")
@@ -4896,7 +4872,7 @@ def accessor_name_receiver_scope(
         if edge.get("type") not in _CALL_SITE_EDGE_TYPES:
             continue
         meta = edge.get("meta") or {}
-        if meta.get("call_construct") != "method":
+        if not is_method_call_at_some_site(meta):
             continue
         parts = edge.get("dst", "").split(":")
         if len(parts) < 5 or catalogs.get(parts[0]) is None:
@@ -5051,24 +5027,29 @@ def method_starved_modules(
     # per KIND; keying satisfaction on ``method`` alone would make a mixed
     # module unsatisfiable by a function-construct call the catalogue matched
     # exactly.
-    module_kinds: dict[str, dict[str, set[str]]] = {}
+    #
+    # Keyed by the CATALOGUE (its identity: an alias key shares its target's
+    # object), because the catalogue that speaks for a call is the callee's
+    # (:func:`io_boundary.catalog_for_call`, the tagger's own answer), not the
+    # caller's language (WI-tobit).
+    module_kinds: dict[int, dict[str, set[str]]] = {}
     # The FUNCTION-kind names per module. A call to one of these is matchable by
     # the catalogue whatever the construct stamp says — see the satisfaction
     # test below for why that second route is needed at all.
-    module_function_names: dict[str, dict[str, set[str]]] = {}
-    for language, catalog in catalogs.items():
+    module_function_names: dict[int, dict[str, set[str]]] = {}
+    for catalog in catalogs.values():
         kinds: dict[str, set[str]] = {}
         fnames: dict[str, set[str]] = {}
         for prim in catalog.primitives:
             kinds.setdefault(prim.module, set()).add(prim.kind)
             if called_on_a_named_owner(prim.kind):
                 fnames.setdefault(prim.module, set()).add(prim.name)
-        module_kinds[language] = kinds
-        module_function_names[language] = fnames
-    method_modules: dict[str, set[str]] = {
-        language: {m for m, k in kinds.items()
-                   if any(reached_through_an_instance(x) for x in k)}
-        for language, kinds in module_kinds.items()
+        module_kinds[id(catalog)] = kinds
+        module_function_names[id(catalog)] = fnames
+    method_modules: dict[int, set[str]] = {
+        key: {m for m, k in kinds.items()
+              if any(reached_through_an_instance(x) for x in k)}
+        for key, kinds in module_kinds.items()
     }
     # ABSTAIN FOR ANY LANGUAGE THAT DOES NOT POPULATE ``call_construct`` IN THIS
     # RUN. For an analyzer that stamps nothing, the field carries no
@@ -5083,7 +5064,7 @@ def method_starved_modules(
     languages_with_construct_evidence: set[str] = {
         edge.get("src", "").split(":", 1)[0]
         for edge in raw_edges
-        if (edge.get("meta") or {}).get("call_construct") and ":" in edge.get("src", "")
+        if any(site_constructs(edge.get("meta"))) and ":" in edge.get("src", "")
     }
     called: set[str] = set()
     satisfied: set[str] = set()
@@ -5096,10 +5077,18 @@ def method_starved_modules(
         language = src.split(":", 1)[0]
         if language not in languages_with_construct_evidence:
             continue
-        modules = method_modules.get(language)
+        # Whether the analyzer stamps constructs is the CALLER's analyzer's
+        # property (above); which rows the call could match is the callee's
+        # catalogue's. The slot the analyzer emitted is the module, unless
+        # the FFI redirect says it names none (a cgo ``go:C:`` call).
+        dst = edge.get("dst", "")
+        callee_catalog, hint = catalog_for_call(catalogs, dst)
+        if callee_catalog is None or hint is None:
+            continue
+        modules = method_modules[id(callee_catalog)]
         if not modules:
             continue
-        module = symbol_path_slot(edge.get("dst", ""))
+        module = symbol_path_slot(dst)
         if not module or module not in modules:
             continue
         called.add(module)
@@ -5122,8 +5111,9 @@ def method_starved_modules(
         # function-construct call, because "function" is not among its kinds.
         # That is the blind-analyzer case (java.io.File, java.net.Socket) and
         # the INV-nular miskinding case, and both still starve.
-        reached = reached_row_kind((edge.get("meta") or {}).get("call_construct"))
-        if reached is not None and reached in module_kinds[language].get(module, set()):
+        # Per call site: the edge is satisfied when any site it stands for is.
+        reached_kinds = {reached_row_kind(c) for c in site_constructs(edge.get("meta"))} - {None}
+        if reached_kinds & module_kinds[id(callee_catalog)].get(module, set()):
             satisfied.add(module)
             continue
         # SECOND ROUTE: THE CALLED NAME MATCHES A FUNCTION-KIND PRIMITIVE.
@@ -5143,8 +5133,8 @@ def method_starved_modules(
         # I/O and is correctly absent — and neither does Kotlin/Scala's
         # ``java.io.File`` CONSTRUCTOR, which is the blind-language signal this
         # predicate exists for. Both of those still starve.
-        if symbol_name_slot(edge.get("dst", "")) in (
-            module_function_names[language].get(module, frozenset())
+        if symbol_name_slot(dst) in (
+            module_function_names[id(callee_catalog)].get(module, frozenset())
         ):
             satisfied.add(module)
     return sorted(called - satisfied)
@@ -5197,9 +5187,14 @@ def compute_boundary_coverage(
     *,
     higher_fidelity_available: Optional[dict[str, str]] = None,
     first_party_packages: Optional[set[str]] = None,
+    ecosystem_of: "Callable[[str], Optional[str]] | None" = None,
 ) -> BoundaryCoverage:
     """Decide whether the boundary analysis can support a clean verdict, and what
     such a verdict must disclose.
+
+    ``ecosystem_of`` (:func:`ecosystem_stamp_lookup`) names which unclassified
+    modules are dependencies; without it the untraced clause falls back to
+    :func:`io_boundary.module_ecosystem`.
 
     TWO SIGNALS, ONE RESULT, AND THEY ARE NOT THE SAME KIND OF THING.
     :func:`_call_production_coverage` answers "could the analysis have seen this
@@ -5215,7 +5210,7 @@ def compute_boundary_coverage(
     """
     coverage = _call_production_coverage(
         raw_edges, supported_languages, catalogs,
-        frozenset(first_party_packages or ()),
+        frozenset(first_party_packages or ()), ecosystem_of,
     )
     coverage.untyped_receiver_sites = untyped_receiver_sites(raw_edges, catalogs)
     coverage.untyped_receiver_collisions = untyped_receiver_known_collisions(
@@ -5287,6 +5282,10 @@ def compute_boundary_coverage(
                    for p in catalog.primitives)
         },
     )
+    coverage.method_kind_counts = {
+        lang: method_kind_count(catalogs[lang])
+        for lang in coverage.method_call_blind_languages
+    }
     return coverage
 
 
@@ -5344,6 +5343,7 @@ def _call_production_coverage(
     supported_languages: set[str],
     catalogs: dict[str, IoBoundaryCatalog],
     first_party_packages: frozenset[str] = frozenset(),
+    ecosystem_of: "Callable[[str], Optional[str]] | None" = None,
 ) -> BoundaryCoverage:
     """Decide whether the I/O boundary analysis can support a clean verdict.
 
@@ -5491,11 +5491,15 @@ def _call_production_coverage(
     # ONE WALK for both answers the gate needs from it (INV-dudal): the modules
     # no grant examined, and the shipped non-I/O sink sites that are examined
     # but opaque.
-    unknown_set, _vouched, evaluations, untraced = _adjudicate_external_modules(
-        raw_edges, catalogs, first_party_packages,
+    adjudication = _adjudicate_external_modules(
+        raw_edges, catalogs, first_party_packages, ecosystem_of,
     )
-    unknown = sorted(unknown_set)
-    untraced_clause = _untraced_dependency_clause(untraced, catalogs)
+    unknown = sorted(adjudication.unknown)
+    evaluations = adjudication.evaluations
+    unclassified = _unclassified_modules_clause(
+        adjudication.unknown, adjudication.unvouched_only, catalogs,
+    )
+    untraced_clause = _untraced_dependency_clause(adjudication.untraced, catalogs)
     # Launches first, then evaluations: one channel, because both are total
     # opacity and every consumer of ``opaque_sites`` already handles it.
     opaque = launches + sorted(evaluations)
@@ -5524,9 +5528,7 @@ def _call_production_coverage(
         withheld_by = ""
         if unknown:
             withheld_by = (
-                f"; and it makes calls into {len(unknown)} module(s) that the "
-                f"I/O catalog could not classify "
-                f"({_render_capped_names(_rank_modules_for_disclosure(unknown, catalogs))})"
+                f"; and it makes calls into {unclassified}"
                 f", which is what withholds the qualified verdict the "
                 f"{'launches' if not evaluations else 'sites above'} "
                 f"alone would have earned{untraced_clause}"
@@ -5547,8 +5549,6 @@ def _call_production_coverage(
         )
 
     if unknown:
-        shown = _render_capped_names(
-            _rank_modules_for_disclosure(unknown, catalogs))
         # THE WORDING IS LOAD-BEARING. The gate blames a module for the CALLS
         # it could not classify, and those modules often have extensive
         # coverage — ``os`` carries many rows — so "module(s) with no I/O
@@ -5557,12 +5557,13 @@ def _call_production_coverage(
         # (builtins, json)" directly above "2 fs_write chain(s) found", i.e.
         # found THROUGH those very modules. Naming the calls rather than the
         # modules is also what makes the reason actionable — it says what to
-        # catalogue.
+        # catalogue. And it says which errand: a module no row classifies
+        # needs a row; one only community rows classify needs someone to
+        # vouch for them (WI-tobit).
         return BoundaryCoverage(
             complete=False,
             reason=(
-                f"the analysis makes calls into {len(unknown)} module(s) that "
-                f"the I/O catalog could not classify ({shown}), so "
+                f"the analysis makes calls into {unclassified}, so "
                 f"whether those calls perform this I/O was never examined"
                 f"{untraced_clause}"
             ),
@@ -5571,12 +5572,41 @@ def _call_production_coverage(
     return BoundaryCoverage(complete=True)
 
 
+def _unclassified_modules_clause(
+    unknown: "AbstractSet[str]", unvouched_only: "AbstractSet[str]",
+    catalogs: dict[str, IoBoundaryCatalog],
+) -> str:
+    """``N module(s) that no catalogue row classifies (...)``, and/or the
+    modules only community rows classify, for the coverage reason.
+
+    Two questions, each output naming its own (WI-tobit). io-boundaries
+    lists a call a community row classified as a detection; here it is still
+    unexamined (ADR-0047: an unvouched row never makes a verdict cleaner), so
+    the reason says why rather than calling the module unclassifiable.
+    """
+    no_row = set(unknown) - set(unvouched_only)
+    parts = []
+    if no_row:
+        parts.append(
+            f"{len(no_row)} module(s) that no catalogue row classifies "
+            f"({_render_capped_names(_rank_modules_for_disclosure(no_row, catalogs))})"
+        )
+    if unvouched_only:
+        names = _render_capped_names(
+            _rank_modules_for_disclosure(unvouched_only, catalogs))
+        parts.append(
+            f"{len(unvouched_only)} module(s) classified only by community "
+            f"rows hypergumbo does not vouch for ({names})"
+        )
+    return " and ".join(parts)
+
+
 def _untraced_dependency_clause(
     untraced: "AbstractSet[str]", catalogs: dict[str, IoBoundaryCatalog],
 ) -> str:
     """``; N of them are untraced dependency source (...)`` or ``""`` (WI-pogar).
 
-    APPENDED, never substituted: the "could not classify" sentence stays true
+    APPENDED, never substituted: the unclassified-modules sentence stays true
     and stays first, because it names the errand that works for every module
     (catalogue the call). This adds the CAUSE for the ones that are installed
     dependency source -- the analysis never read them, which ADR-0016 §7
@@ -5750,6 +5780,7 @@ def _verify_claim_uncredited(
                 out,
                 _analyzer_method_call_blind_caveat(
                     coverage.method_call_blind_languages,
+                    coverage.method_kind_counts,
                 ),
             )
         if coverage.suppressed_sink_methods:
@@ -6057,7 +6088,12 @@ def _flow_evidence_dict(v: "TaintFlowFinding") -> dict[str, Any]:
 #: that as ``test_sourced`` would tell the reader something false about, say, a
 #: benchmark directory. So the breadth is KEPT and the rule that fired is
 #: DISCLOSED: the bucket key carries the reason ``paths.classify_test_file``
-#: returned. ``test_sourced`` means genuine test code only.
+#: returned. ``test_sourced`` means genuine test code only, and
+#: ``declared_test_input_sourced`` means the analysed repository's own
+#: ``.hypergumbo.toml`` (``test_input_dirs``) put the source out of scope
+#: (ADR-0004 point 10). A new key in this open-keyed dict is not an envelope
+#: change, for the caveat-kind paragraph's reason, so it does not bump
+#: ``VERIFY_CLAIMS_SCHEMA_VERSION``.
 SOURCE_SCOPE_PRODUCTION = "production"
 SOURCE_SCOPE_TEST = "test_sourced"
 SOURCE_SCOPE_MIGRATION = "migration_sourced"
@@ -6636,6 +6672,7 @@ def _verify_taint_claim_uncredited(
                     caveats,
                     _analyzer_method_call_blind_caveat(
                         coverage.method_call_blind_languages,
+                        coverage.method_kind_counts,
                     ),
                 )
             if coverage.suppressed_sink_methods:
@@ -7118,6 +7155,7 @@ def verify_claims(
     unfollowed_escapes: Sequence[Any] = (),
     unseeded_ingress: Sequence[str] = (),
     unseeded_ingress_boundary: Sequence[str] | None = None,
+    withheld_flows: Sequence[Any] = (),
 ) -> list[ClaimVerdict]:
     """Verify all claims against boundary map and/or taint-flow findings.
 
@@ -7150,6 +7188,10 @@ def verify_claims(
             :func:`taint.find_unfollowed_escapes`; a clean taint verdict whose
             label has one is withheld (INV-nohob,
             :func:`_withhold_for_unfollowed_escapes`).
+        withheld_flows: :class:`taint.WithheldFlow` records -- flows the §3a
+            walk withheld (WI-buzup); a clean taint verdict whose source label
+            and sink zone match one is withheld
+            (:func:`_withhold_for_unmodeled_alias`).
         unseeded_ingress: :func:`unseeded_ingress_handlers` of the run's
             entrypoints; a ``net_recv`` boundary verdict and an
             ``untrusted_input`` taint verdict state it, and a clean one is
@@ -7202,6 +7244,11 @@ def verify_claims(
         if tf is not None and unfollowed_escapes:
             verdict = _withhold_for_unfollowed_escapes(
                 verdict, tf.source_taint, unfollowed_escapes, include_non_production,
+            )
+        if tf is not None and withheld_flows:
+            verdict = _withhold_for_unmodeled_alias(
+                verdict, tf.source_taint, tf.prohibited_sink_zone, withheld_flows,
+                include_non_production,
             )
         # BOTH ARMS (INV-fogum): the taint arm by its label, the
         # boundary arm by its boundary -- each with ITS list (WI-sosov): a

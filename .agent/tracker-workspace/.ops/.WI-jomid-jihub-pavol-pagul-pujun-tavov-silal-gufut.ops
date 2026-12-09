@@ -19,3 +19,90 @@
     pr_ref:  # 9f8c
     description: "DEFERRED BY THE OWNER 2026-10-20 -- the decision below is theirs.\n\nWHAT HAPPENED TO THE OLD BADGE. #442 (2026-01-18) added a shields.io endpoint badge reading coverage.json from a `badges` branch, written by a CI step after each green full run. That step is still in .github/workflows/full-suite.yml (\"Update coverage badge and marker\"), but that workflow is workflow_dispatch-only since its schedule went off around 07-23. The full suite moved to .woodpecker/full-suite.yml, whose port dropped the badge step without listing it among the drops. 791a0fb30c (07-26) removed the dead Codeberg badge from README. The `badges` branch still exists on GitHub, frozen at 2026-06-28 (\"100%\"); its last-green-sha.txt is no longer read by smart-test (WI-kalub). No Woodpecker pipeline uses a secret today, so a CI step has no credential to push with.\n\nOPTION 1 (dynamic). A step in .woodpecker/full-suite.yml after test-all-packages, running on success or failure, writes the measured percentage (red \"failing\" on failure) to badges/coverage.json; README badge: https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/iterabloom/hypergumbo/badges/coverage.json. NEEDS FROM THE OWNER: a push credential as a Woodpecker secret restricted to cron events -- narrowest is a repo deploy key with write, or a fine-grained token with Contents: write on this repo only.\n\nOPTION 2 (static). \"coverage 100% (enforced)\" linking to the full-suite config. No infra; cannot show a red run.\n\nEither way the badge tracks only the coverage step: on 2026-10-20 the full-suite cron was red on test-agent-infra (since fixed, #1781) while coverage stayed 100%."  # 9f8c
     fields: {}  # 9f8c
+- op: discuss  # 8a00
+  at: '2026-11-17T06:07:27Z'  # 8a00
+  by: agent  # 8a00
+  actor: jgstern_agent  # 8a00
+  clock: 2  # 8a00
+  nonce: 8a00  # 8a00
+  message: "OWNER RULING 2026-11-17: option 1, widened, built together with WI-zutub. The scheduled run writes its whole verdict (commit, each step's result, the coverage figure) to the badges branch, not only a coverage percentage; the README badge reads it. The owner supplies the credential: a deploy key with write access, its private half stored as the Woodpecker repository secret badges_deploy_key, available to the cron event only. Measured constraint (Woodpecker compiler source, convert.go and compiler.go on its main branch): a step that names a secret which does not exist, or is not allowed for the pipeline's event, is a compile error for the workflow. So the workflow change merges only after the secret exists with the cron event enabled; before that it would stop every scheduled run. Plan: fast_smart_test_plan_11152026.md, backstop stage, step B1."  # 8a00
+- op: update  # be4d
+  at: '2026-11-17T06:07:27Z'  # be4d
+  by: agent  # be4d
+  actor: jgstern_agent  # be4d
+  clock: 3  # be4d
+  nonce: be4d  # be4d
+  set:  # be4d
+    status: todo_hard  # be4d
+- op: discuss  # e125
+  at: '2026-11-17T07:40:17Z'  # e125
+  by: agent  # e125
+  actor: jgstern_agent  # e125
+  clock: 4  # e125
+  nonce: e125  # e125
+  message: "Built and merged in PR #2219 (dev 26f51346b): scripts/publish-scheduled-verdict, a publish-verdict step in both scheduled workflows, README coverage and full-suite badges reading scheduled/*-badge.json on the badges branch. The owner confirmed on 2026-11-17 that the deploy key and the Woodpecker secret badges_deploy_key (cron event) are in place. STAYS OPEN until a scheduled run has published: the SSH push with the real key and the Woodpecker step are not verifiable before the first run after the merge (13:00 UTC 2026-11-17). Close when `git show origin/badges:scheduled/full-suite.json` names that run's own commit and the two badge files exist; if publish-verdict is red, its log holds a one-line reason."  # e125
+- op: discuss  # 767f
+  at: '2026-11-17T13:53:57Z'  # 767f
+  by: agent  # 767f
+  actor: jgstern_agent  # 767f
+  clock: 5  # 767f
+  nonce: 767f  # 767f
+  message: "FIRST SCHEDULED RUN AFTER THE MERGE, 2026-11-17 13:00 UTC, pipeline 6512 on dev fd5448d1 (ci-debug cron-status at 13:52 UTC): the workflow STARTED, so the secret badges_deploy_key exists and is allowed for the cron event. Every other step passed: git, prepare-git, build-grammars, io-allowlist, allowlist-commands-trace, test-all-packages, self-claims-gate, test-agent-infra, self-tree-validation (the two steps that were red in 6480 are green after PR #2217 and the test-id fix of PR #2223). publish-verdict FAILED (exit 1); its whole log is one line: 'publish-scheduled-verdict: git timed out after 120 s' (ci-debug logs publish-verdict fd5448d1; kept in ~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/jomid/). origin/badges at 13:52 UTC still holds only coverage.json and last-green-sha.txt (last commit 2026-06-28). SO THE CLOSE CONDITION IS NOT MET and this item stays open. WHAT THE LINE DOES NOT SAY: which git command hung (the message does not name it) or why. The ssh command the script builds has no BatchMode and no ConnectTimeout, so a blocked port 22 from the runner, or ssh waiting for input, would both look like this. NEXT: find out from the runner (a probe of github.com:22 in a PR pipeline needs no secret), make the step fail fast with ssh's own reason, fix, and read the 01:00 UTC run. Until then the scheduled full suite shows FAIL although every test step passed."  # 767f
+- op: update  # ab50
+  at: '2026-11-17T14:19:28Z'  # ab50
+  by: agent  # ab50
+  actor: jgstern_agent  # ab50
+  clock: 6  # ab50
+  nonce: ab50  # ab50
+  set:  # ab50
+    status: needs_human_review  # ab50
+- op: discuss  # b88c
+  at: '2026-11-17T14:19:28Z'  # b88c
+  by: agent  # b88c
+  actor: jgstern_agent  # b88c
+  clock: 7  # b88c
+  nonce: b88c  # b88c
+  message: "DIAGNOSED 2026-11-17 14:25 UTC: THE RUNNER CANNOT REACH github.com ON PORT 22. A diagnostic pull request (#2228, closed without merging) ran one step in the per-PR pipeline on the same runner image (python:3.11-bookworm): 'TCP github.com:22 IPv4 140.82.113.4: NOT REACHABLE after 15.0 s (timed out)'; 'TCP github.com:443 IPv4 140.82.113.4: OPEN in 0.0 s'; 'ssh: connect to host github.com port 22: Connection timed out' (OpenSSH 9.2 is in the image; only an IPv4 address resolved). Log: ~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/jomid/probe_step.log. So the publish step's `git ls-remote` over SSH hung until the script's own 120 s limit. The deploy key and the secret are not shown to be wrong: the connection never got as far as a key. THE DECISION IS THE OWNER'S, three ways through: (1) SSH OVER PORT 443, GitHub's ssh.github.com endpoint: the same deploy key, one line in the ssh command, and one host to add to ALLOWED_WEBSITES.md (ssh.github.com is not listed; I did not probe it for that reason, so whether the runner reaches it is NOT KNOWN). My recommendation: no new credential. (2) PUSH OVER HTTPS with a fine-grained token (Contents: write on this repository) as a new secret; github.com:443 is reachable and already allowed. (3) open outbound port 22 on the runner's network; nothing changes in the repository. WHAT I AM DOING WITHOUT A RULING: making the step fail in seconds with ssh's own reason and name the git command that failed (no change of transport). UNTIL ONE OF THE THREE: every scheduled run ends FAIL at publish-verdict although its test steps pass, no verdict reaches origin/badges, and the session-start reader has nothing to read. The stop rule (WI-kidop-falih) and the ledger (WI-taguj-nisos) read published verdicts and wait on this."  # b88c
+- op: discuss  # 5d19
+  at: '2026-11-17T14:44:48Z'  # 5d19
+  by: agent  # 5d19
+  actor: jgstern_agent  # 5d19
+  clock: 8  # 5d19
+  nonce: 5d19  # 5d19
+  message: "PR #2230 merged (dev 5a38b95bb): the publish step now FAILS FAST AND SAYS WHY. ssh runs with BatchMode=yes and ConnectTimeout=20, so the runner's unreachable port 22 will read 'ssh: connect to host github.com port 22: Connection timed out' after 20 s; a git command that still outlasts 120 s names what it was doing and the remote. Tests: tests/test_publish_scheduled_verdict.py (a stand-in ssh that never answers; four mutations red). THIS DOES NOT PUBLISH ANYTHING: the transport is unchanged and the item still waits on the owner's choice among the three ways recorded above. Expect the 01:00 UTC run of 2026-11-18 to end red at publish-verdict with that ssh line; if it says anything else, the diagnosis is incomplete."  # 5d19
+- op: discuss  # aec0
+  at: '2026-11-17T20:19:05Z'  # aec0
+  by: agent  # aec0
+  actor: jgstern_agent  # aec0
+  clock: 9  # aec0
+  nonce: aec0  # aec0
+  message: "OWNER DECISION, 2026-11-17 ~20:45 UTC (interview answer in the session): the verdict push goes by SSH over port 443 (ssh.github.com), reusing the deploy key already in place (public key in the repo's Deploy keys, private key in Woodpecker as secret badges_deploy_key with cron and push permissions). The owner approved adding ssh.github.com to ALLOWED_WEBSITES.md (a governance file) for this. The owner first leaned to HTTPS with a token 'since you already had me create a deploy key'; I pointed out that a deploy key is an SSH key and cannot authenticate over HTTPS, and asked again; the answer was SSH over 443. PLAN: one PR that adds the allowlist line and a temporary CI step probing ssh.github.com:443 from the runner (TCP connect, SSH banner, host keys against the pinned ones). Nothing merges until the probe passes; then the probe step is replaced by the change to scripts/publish-scheduled-verdict in the same PR. If the probe fails the PR is closed, the allowlist line never lands, and I ask the owner for a token (the HTTPS fallback). The authenticated push itself cannot be tried from a PR (the secret is for cron and push events): the first scheduled run after the merge is that test. THE ITEM STAYS at needs_human_review until a verdict is read from origin/badges."  # aec0
+- op: discuss  # 0756
+  at: '2026-11-17T21:24:16Z'  # 0756
+  by: agent  # 0756
+  actor: jgstern_agent  # 0756
+  clock: 10  # 0756
+  nonce: '0756'  # 0756
+  message: "Merged as PR #2239, dev SHA d20786f6f6ed."  # 0756
+- op: discuss  # 85e1
+  at: '2026-11-17T21:25:02Z'  # 85e1
+  by: agent  # 85e1
+  actor: jgstern_agent  # 85e1
+  clock: 11  # 85e1
+  nonce: '85e1'  # 85e1
+  message: "PR #2239 merged (dev d20786f6f): the verdict push goes to ssh://git@ssh.github.com:443/<repo>.git with the same deploy key and pinned host keys; ALLOWED_WEBSITES.md lists ssh.github.com (owner-approved 2026-11-17). PROBE RESULT, from the CI runner, pipeline 6540 (the push pipeline at d20786f6f), step verdict-transport-probe, read with 'ci-debug logs verdict-transport-probe d20786f6': '+ scripts/publish-scheduled-verdict probe' then 'publish-scheduled-verdict: reached ssh://git@ssh.github.com:443/iterabloom/hypergumbo.git: host key verified (no key was offered; the push itself needs BADGES_DEPLOY_KEY)'. So the runner reaches GitHub's SSH service on 443 and what answers holds a pinned host key. NOT YET SHOWN: that the deploy key is accepted and the push lands. The first scheduled run after this merge (01:00 UTC, 2026-11-18) is that test; the close condition is a verdict file read from origin/badges. If the key is refused the step will say 'Permission denied (publickey)'; the probe command run with the key set distinguishes 'refused' from 'unreachable'. Item stays at needs_human_review."  # 85e1
+- op: update  # f269
+  at: '2026-11-18T01:39:05Z'  # f269
+  by: agent  # f269
+  actor: jgstern_agent  # f269
+  clock: 12  # f269
+  nonce: f269  # f269
+  set:  # f269
+    status: done  # f269
+- op: discuss  # c135
+  at: '2026-11-18T01:39:05Z'  # c135
+  by: agent  # c135
+  actor: jgstern_agent  # c135
+  clock: 13  # c135
+  nonce: c135  # c135
+  message: "CLOSED on its close condition: the first scheduled verdict, read from origin/badges on 2026-11-18 01:38 UTC. Commit 143b27145 on origin/badges, author 'CI Bot <ci@iterabloom.com>', subject 'scheduled verdict: full-suite passed at fc2d2d8a', 2026-11-18 01:26 UTC. scheduled/full-suite.json: schema 1, workflow full-suite, commit fc2d2d8a9c82da61490a27cd083bd20cf57482bc, pipeline 6550, finished_at 2026-11-18T01:26:33Z, status passed, every named step passed. scheduled/full-suite-badge.json: 'passing' / brightgreen. scheduled/coverage-badge.json: '100%'. 'ci-debug cron-status' shows pipeline 6550's publish-verdict step OK. The push went by ssh to ssh.github.com:443 with the deploy key already in place (PR #2239; owner's decision of 2026-11-17), so the key is accepted and the transport works from the runner. The run before it (pipeline 6512, 2026-11-17 13:00 UTC) had published nothing: github.com:22 is unreachable from the runner. NOT YET SEEN: a verdict from the nightly workflow (cron-status: 'nightly: NO VERDICT in the last 40 commits'), which publishes through the same script and has not run since the change; and a FAILED scheduled run publishing its verdict, which is the case the stop rule (WI-kidop) will read. This unblocks WI-kidop and WI-taguj."  # c135

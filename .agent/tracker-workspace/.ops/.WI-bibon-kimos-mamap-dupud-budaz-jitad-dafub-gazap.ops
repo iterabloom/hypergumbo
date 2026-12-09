@@ -1,0 +1,23 @@
+- op: create  # 26ce
+  at: '2026-12-05T05:03:15Z'  # 26ce
+  by: agent  # 26ce
+  actor: jgstern_agent  # 26ce
+  clock: 1  # 26ce
+  nonce: 26ce  # 26ce
+  data:  # 26ce
+    kind: work_item  # 26ce
+    title: "hypergumbo-social (post-MVP): proof-of-work for new identities at the mailbox, plus Tor's onion-service PoW defense against floods"  # 26ce
+    status: todo_soft  # 26ce
+    priority: 4  # 26ce
+    parent:  # 26ce
+    tags:  # 26ce
+    - hypergumbo_social  # 26ce
+    - someday  # 26ce
+    - security  # 26ce
+    - network  # 26ce
+    isbefore: []  # 26ce
+    duplicate_of: []  # 26ce
+    not_duplicate_of: []  # 26ce
+    pr_ref:  # 26ce
+    description: "CONTEXT: hypergumbo-social is a proposed optional package (packages/hypergumbo-social, NOT core) for anonymously sharing hypergumbo catalogue overlays between users over Tor. Design rule: Tor carries only writes (clients upload signed envelopes over ordinary 3-hop circuits to one mailbox onion service); all reads come from a clearnet git mirror that readers fetch whole, so Tor load grows with writers, not readers. Full plan: ~/hypergumbo_lab_notebook/notebookjournal_12042026_2354.md (§3 principle 6, §13).\n\nThe MVP's only abuse control is the per-key daily cap, which free identities route around. Add a PoW cost to a key's first submission at the mailbox, and enable Tor's onion-service proof-of-work defense on the mailbox service.\n\nCLOSE WHEN: a fresh key's first submission requires PoW (tested), and the mailbox's torrc enables the onion-service PoW defense (documented)."  # 26ce
+    fields: {}  # 26ce

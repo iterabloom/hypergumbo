@@ -9,6 +9,7 @@ Tests verify that the analyzer correctly extracts:
 - Always blocks
 """
 
+from hypergumbo_core.analyze.edge_target import external_target
 from hypergumbo_core.analyze.base import AnalysisResult
 from hypergumbo_core.ir import PASS_VERSION
 from hypergumbo_core import __version__
@@ -17,6 +18,7 @@ from hypergumbo_lang_extended1.verilog import (
     analyze_verilog_files,
     find_verilog_files,
 )
+from hypergumbo_core.identity_schemes import STABLE_ID_PREFIX
 
 
 def test_pass_metadata():
@@ -300,7 +302,7 @@ def test_task_function_and_net_in_a_module_are_symbols(tmp_path):
     for kind, name in (("task", "run"), ("function", "f"), ("signal", "w")):
         sym = _one(result, kind, name, "a")
         assert sym.language == "verilog"
-        assert sym.stable_id and sym.stable_id.startswith("hgstableid15:")
+        assert sym.stable_id and sym.stable_id.startswith(STABLE_ID_PREFIX)
 
 
 def test_same_named_members_of_two_modules_hold_different_ids(tmp_path):
@@ -486,7 +488,9 @@ endmodule
 """})
 
     targets = sorted(e.dst for e in result.edges if e.edge_type == "instantiates")
-    assert targets == ["verilog:external:other:module", "verilog:external:sub:module"]
+    assert targets == [
+        external_target("verilog", "other")[0], external_target("verilog", "sub")[0],
+    ]
 
 
 def test_a_member_lies_inside_its_module_and_spans_its_own_declaration(tmp_path):
@@ -695,10 +699,10 @@ endmodule
 """})
 
     assert _instantiations(result) == [
-        ("top", "verilog:external:vendor_two:module", 3),
-        ("top", "verilog:external:vendor_one:module", 4),
-        ("top", "verilog:external:vendor_none:module", 5),
-        ("top", "verilog:external:vendor_pos:module", 6),
+        ("top", external_target("verilog", "vendor_two")[0], 3),
+        ("top", external_target("verilog", "vendor_one")[0], 4),
+        ("top", external_target("verilog", "vendor_none")[0], 5),
+        ("top", external_target("verilog", "vendor_pos")[0], 6),
     ]
     assert {e.confidence for e in result.edges if e.edge_type == "instantiates"} == {0.70}
 
@@ -1020,7 +1024,9 @@ function int uf(int x); return x; endfunction
 def test_a_module_nothing_instantiates_is_an_entrypoint(tmp_path):
     """A module no instantiation statement names is a top-level module
     (IEEE 1800 §23.3.1), elaborated without being instantiated: it carries the
-    ``entrypoint`` concept. An instantiated module and an interface do not."""
+    ``top_module`` concept, which the entry detector files as a hosted
+    application (audit 0027 ruling 1). An instantiated module and an interface
+    do not."""
     result = _analyze(tmp_path, {"rtl/top.sv": """\
 interface bus_if; logic v; endinterface
 module leaf(input x); endmodule
@@ -1039,10 +1045,32 @@ module spare; endmodule
         s.name: (s.meta or {}).get("concepts")
         for s in result.symbols if s.kind in ("module", "interface")
     }
-    entry = [{"concept": "entrypoint", "framework": "verilog"}]
+    entry = [{"concept": "top_module", "framework": "verilog"}]
     assert concepts == {
         "bus_if": None, "leaf": None, "mid": None, "top": entry, "spare": entry,
     }
+
+
+def test_the_top_module_is_a_hosted_application_entry(tmp_path):
+    """End to end (``run_behavior_map``): the top module's entry is kind
+    ``hosted_application``, not the program-start ``main_function`` it was
+    filed under before (OWNER RULING 2026-11-21, audit 0027 ruling 1: "the
+    Verilog top module [is] hosted application")."""
+    import json
+
+    from hypergumbo_core.cli import run_behavior_map
+
+    (tmp_path / "rtl").mkdir()
+    (tmp_path / "rtl/top.sv").write_text(
+        "module leaf(input x); endmodule\n"
+        "module top; wire w; leaf u_leaf(.x(w)); endmodule\n")
+    map_file = tmp_path / "map.json"
+    run_behavior_map(repo_root=tmp_path, out_path=map_file, include_sketch_precomputed=False)
+    bm = json.loads(map_file.read_text())
+    names = {n["id"]: n["name"] for n in bm["nodes"]}
+    entries = {names[ep["symbol_id"]]: (ep["kind"], ep["label"]) for ep in bm["entrypoints"]}
+    assert entries == {"top": ("hosted_application", "Verilog top module")}, (
+        "OWNER RULING 2026-11-21 (audit 0027): the Verilog top module is hosted application")
 
 
 def _dead_code(repo, files: dict[str, str]) -> tuple[dict, set[str]]:
@@ -1108,3 +1136,59 @@ endmodule
     assert summary["dead_candidates"] == 2
     # ``top`` and the two exported package functions.
     assert summary["seed_count"] == 3
+
+
+def test_resolved_by_names_each_route_of_the_call_lookup(tmp_path):
+    """``meta["resolved_by"]`` per route of ``_resolve_call`` and on a module
+    instantiation (audit 0030)."""
+    result = _analyze(tmp_path, {
+        "rtl/pkg.sv": """\
+package pkg;
+  function automatic int add(int a, int b); return a + b; endfunction
+  function automatic int twice(int a); return add(a, a); endfunction
+  function automatic int zero(); return 0; endfunction
+endpackage
+class C;
+  static function int m(int x); return x; endfunction
+  function int helper(int x); return x; endfunction
+  function int run(int x); return this.helper(x); endfunction
+endclass
+""",
+        "rtl/use.sv": """\
+module q(input int a, output int y);
+  assign y = pkg::add(a, 1) + C::m(a);
+endmodule
+module hdr import pkg::add; (input int a, output int y);
+  assign y = add(a, 1);
+endmodule
+module body(input int a, output int y);
+  import pkg::*;
+  function int twice(int x); return x; endfunction
+  assign y = twice(a) + zero();
+endmodule
+module top(input int a, output int y);
+  q u0(.a(a), .y(y));
+  nothere u1(.a(a));
+endmodule
+""",
+    })
+    by_id = {s.id: s for s in result.symbols}
+
+    def mark(edge_type, src, dst):
+        found = [
+            e for e in result.edges if e.edge_type == edge_type
+            and by_id.get(e.src) is not None and by_id[e.src].name == src
+            and (by_id[e.dst].name if e.dst in by_id else e.dst.split(":")[-2]) == dst
+        ]
+        assert len(found) == 1, (src, dst, found)
+        return found[0].resolved_by
+
+    assert mark("calls", "q", "add") == "qualified"
+    assert mark("calls", "q", "m") == "qualified"
+    assert mark("calls", "run", "helper") == "own_type"
+    assert mark("calls", "twice", "add") == "lexical_scope"
+    assert mark("calls", "body", "twice") == "lexical_scope"
+    assert mark("calls", "hdr", "add") == "import"
+    assert mark("calls", "body", "zero") == "import"
+    assert mark("instantiates", "top", "q") == "name"
+    assert mark("instantiates", "top", "nothere") is None

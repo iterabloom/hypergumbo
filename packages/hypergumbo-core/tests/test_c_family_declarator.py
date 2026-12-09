@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import tree_sitter_language_pack as tlp
 
+from hypergumbo_core.analyze.base import iter_tree
 from hypergumbo_core.analyze.c_family import (
     c_family_declarator, c_family_parameter_list, c_family_parameter_name,
     c_family_parameters, c_family_scope_chain,
@@ -93,11 +94,14 @@ int d(int, ...) { return 0; }
 """)
     assert got[0] == []  # ``(void)`` is the C spelling of no parameter
     assert got[1] == [
-        {"name": "s", "type": "const char", "default": False},
-        {"name": "n", "type": "int", "default": False},
+        {"name": "s", "type": "const char", "default": False, "declarator": "*"},
+        {"name": "n", "type": "int", "default": False, "declarator": "&"},
         {"name": "y", "type": "int", "default": True},
     ]
-    assert got[2] == [{"name": "args", "type": "Args", "default": False, "variadic": True}]
+    assert got[2] == [{
+        "name": "args", "type": "Args", "default": False, "variadic": True,
+        "declarator": "&&...",
+    }]
     assert got[3] == [
         {"name": "", "type": "int", "default": False},
         {"name": "...", "type": None, "default": False, "variadic": True},
@@ -123,7 +127,7 @@ def test_glsl_and_hlsl_qualifiers_belong_to_the_type() -> None:
     glsl = _params("glsl", "vec2 f(in vec2 x, out float y[2]) { return x; }\n")
     assert glsl == [[
         {"name": "x", "type": "in vec2", "default": False},
-        {"name": "y", "type": "out float", "default": False},
+        {"name": "y", "type": "out float", "default": False, "declarator": "[2]"},
     ]]
     hlsl = _params(
         "hlsl", "float2 f(float2 x : TEXCOORD0, uniform float y = 1.0) { return x; }\n",
@@ -186,3 +190,107 @@ def test_scope_chain_adds_enclosing_functions_on_request() -> None:
     assert c_family_scope_chain(
         _first("c", macro, "struct_specifier"), macro.encode(), types=False, functions=True,
     ) == []
+    assert c_family_scope_chain(
+        _first("c", macro, "struct_specifier"), macro.encode(), types=False, functions=True,
+        signatures=True,
+    ) == []
+
+
+def test_scope_chain_labels_functions_by_signature_on_request() -> None:
+    """WI-finam: with ``signatures``, an enclosing function is labelled by its
+    name and the parameter types its own id hashes (``f(float)``), so the
+    locals of two overloads do not tie; one hashing no type keeps its bare
+    name. A lambda bound to a variable is labelled by it (``a = []``); an
+    unbound one adds nothing. Without ``signatures`` the label is the name.
+    The types are the ones the function's own id hashes, a pointer or
+    reference mark included (``const X &``; WI-pohom-turot)."""
+    hlsl = "float f(float x) {\n  float y = x;\n  return y;\n}\nfloat g() {\n  float y = 1;\n  return y;\n}\n"
+    tree = tlp.get_parser("hlsl").parse(hlsl.encode())
+    locals_ = [n for n in iter_tree(tree.root_node) if n.type == "declaration"]
+    assert [c_family_scope_chain(n, hlsl.encode(), functions=True, signatures=True) for n in locals_] == [
+        ["f(float)"], ["g"],
+    ]
+    assert c_family_scope_chain(locals_[0], hlsl.encode(), functions=True) == ["f"]
+    cpp = (
+        "auto a = [](int k) { struct L {}; };\n"
+        "void h() { call([]() { struct M {}; }); }\n"
+        "bool operator==(const X& l, int r) { struct N {}; return true; }\n"
+    )
+    tree = tlp.get_parser("cpp").parse(cpp.encode())
+    tags = [n for n in iter_tree(tree.root_node) if n.type == "struct_specifier"]
+    assert [c_family_scope_chain(n, cpp.encode(), functions=True, signatures=True) for n in tags] == [
+        ["a = []"], ["h"], ["operator==(const X &,int)"],
+    ]
+    misparse = "class C FINAL : public B\n{\n  struct P { int a; };\n};\n"
+    tag = _first("cpp", misparse, "struct_specifier")
+    assert c_family_scope_chain(tag, misparse.encode(), functions=True, signatures=True) == []
+
+
+def test_a_type_declared_in_a_parameter_list_is_no_local_of_the_function() -> None:
+    """Only what a function's BODY declares is local to it: a tag declared
+    in its parameter list gets no callable label in its chain."""
+    code = "void f(struct P { int a; } *p) { struct R { int b; } r; }\n"
+    tree = tlp.get_parser("cpp").parse(code.encode())
+    tags = [n for n in iter_tree(tree.root_node) if n.type == "struct_specifier"]
+    assert [c_family_scope_chain(n, code.encode(), functions=True, signatures=True)
+            for n in tags] == [[], ["f(struct P{ int a; }*)"]]
+
+
+def _parameter_lists(lang: str, code: str) -> dict[str, object]:
+    """Each function declarator's parameter list, by the declarator's name."""
+    tree = tlp.get_parser(lang).parse(code.encode())
+    found = {}
+    for node in iter_tree(tree.root_node):
+        if node.type == "function_declarator":
+            name = node.child_by_field_name("declarator")
+            params = next((c for c in node.children if c.type == "parameter_list"), None)
+            found.setdefault(_text(name), params)
+    return found
+
+
+#: zstd lib/compress/zstd_opt.c, cut down: three code-generating macro calls,
+#: then a macro whose body lists ``FN(d, 3)``, then a function.
+_ZSTD_SHAPE = r"""GEN(noDict)
+GEN(extDict)
+GEN(dictMatchState)
+
+#define ARRAY(d) \
+  { \
+    FN(d, 3), \
+    FN(d, 4) \
+  }
+
+static fn_t
+sel(int const d)
+{
+  fn_t const fns[2] = { ARRAY(noDict) };
+}
+"""
+
+
+def test_a_macro_argument_list_holds_a_literal() -> None:
+    """WI-virir form 3 / WI-nokuh: ``FN(dictMode, 3)`` and ``SMALL(t, 2, -2)``
+    read as declarators are argument lists (a literal stands where a parameter
+    must be); a real list, and one whose ERROR holds a name, are not."""
+    from hypergumbo_core.analyze.c_family import c_family_is_macro_argument_list
+    lists = _parameter_lists("c", _ZSTD_SHAPE)
+    lists.update(_parameter_lists("c", (
+        "void f(int a, char *s);\n"
+        "void g(void* RESTRICT acc, int n);\n"
+    )))
+    cuda = _parameter_lists("cuda", (
+        "void k() {\n"
+        "  if (a) {\n"
+        "    SMALL(scalar_t, index_t, unsigned int, 1, 1, -2);\n"
+        "  } else if (b) {\n"
+        "    SMALL(scalar_t, index_t, unsigned int, 2, 2, -2);\n"
+        "  } else {\n"
+        "    SMALL(scalar_t, index_t, unsigned int, -1, -1, -1);\n"
+        "  }\n"
+        "}\n"
+    ))
+    assert c_family_is_macro_argument_list(lists["FN"]) is True
+    assert c_family_is_macro_argument_list(cuda["SMALL"]) is True
+    assert c_family_is_macro_argument_list(lists["f"]) is False
+    assert c_family_is_macro_argument_list(lists["g"]) is False
+    assert c_family_is_macro_argument_list(None) is False

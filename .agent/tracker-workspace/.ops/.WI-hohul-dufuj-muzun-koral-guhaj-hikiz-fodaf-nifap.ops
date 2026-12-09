@@ -26,3 +26,20 @@
   clock: 2  # cc1b
   nonce: cc1b  # cc1b
   message: "The same lstrip idiom sits at six producer sites, filed 2026-11-01 as WI-hubir: analyze/base.py:689 and json_config.py:359, 415, 482, 600, 661. Live repro: package.json bin ./.bin/cli.js yields a dst of javascript:bin/cli.js. Fix all seven sites in one PR."  # cc1b
+- op: update  # 9379
+  at: '2026-12-02T09:33:23Z'  # 9379
+  by: agent  # 9379
+  actor: jgstern_agent  # 9379
+  clock: 3  # 9379
+  nonce: '9379'  # 9379
+  set:  # 9379
+    status: wont_do  # 9379
+  add:  # 9379
+    duplicate_of: [WI-hubir-kotub-pubof-javil-morap-zalud-ziton-gusaf]  # 9379
+- op: discuss  # 5899
+  at: '2026-12-02T09:33:23Z'  # 5899
+  by: agent  # 5899
+  actor: jgstern_agent  # 5899
+  clock: 4  # 5899
+  nonce: '5899'  # 5899
+  message: "Fold 2026-12-02, second pass (owner: fold same-issue items at any priority among the multi-language items). Folded into WI-hubir-kotub-pubof-javil-morap-zalud-ziton-gusaf: build_target.py is the seventh site of the same lstrip('./') idiom. NOT FIXED: closed as a duplicate, not on evidence that the defect is gone; this item's text and thread stay here as the record."  # 5899

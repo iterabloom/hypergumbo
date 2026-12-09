@@ -32,6 +32,15 @@ Electron IPC (receive side — main and renderer):
                                               relationship, and slice walks reverse
                                               direction natively)
 
+Electron IPC handler dispatch (WI-pahom, WI-movur):
+- A receive node dispatches to the function its call hands over:
+  ``ipcMain.handle('ch', h)`` -> ``dispatches_to ipc:receive:ch -> h``
+  (meta ``dispatch_kind="listener"``, ``channel_kind="ipc"``), read from the
+  analyzer's ``callback_argument_reference`` at the site's line
+  (``_registration_sites``). No concept is stamped here: the handler's
+  ``ipc_handler`` concept and entry come from electron.yaml's registration
+  rows, which also cover a channel no sender in the repository joins.
+
 Electron contextBridge (preload → renderer):
 - contextBridge.exposeInMainWorld('ns', { method: () => ipcRenderer.invoke('ch') })
   Detects bridge definitions, then scans for window.ns.method() calls in renderer
@@ -137,10 +146,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterator
 
+from .. import resolved_by
 from ..analyze.base import make_symbol_id
 from ..discovery import find_non_test_files
-from ..ir import AnalysisRun, Edge, PASS_VERSION, Span, Symbol, make_pass_id
+from ..ir import AnalysisRun, Edge, NodeId, PASS_VERSION, Span, Symbol, make_pass_id
 from ..taxonomy import JS_TS_LANGUAGES, extension_globs
+from ._registration_sites import site_dispatch_edges
 from ._text_filters import js_ts_language_from_path, read_source_bytes
 from ._name_args import (
     KIND_LITERAL,
@@ -794,6 +805,12 @@ def _find_js_files(repo_root: Path) -> Iterator[Path]:
     yield from find_non_test_files(repo_root, extension_globs(*JS_TS_LANGUAGES))  # WI-hizon
 
 
+def _site_name(pattern: IpcPattern, channel: str) -> str:
+    """A send / receive stand-in's ``Symbol.name``, ``ipc:<type>:<channel>``,
+    and so (sanitized) its id's name slot (ADR-0036 Ruling 1)."""
+    return f"ipc:{pattern.type}:{channel}"
+
+
 def _get_language(file_path: Path) -> str:
     """Get language from file extension (INV-tofun: analyzer-parity JS/TS tag).
 
@@ -895,19 +912,22 @@ def link_ipc(repo_root: Path) -> IpcLinkResult:
     symbols: list[Symbol] = []
     created_symbol_ids: set[str] = set()
 
-    def _make_symbol_id(pattern: IpcPattern, channel: str) -> str:
+    def _make_symbol_id(pattern: IpcPattern, channel: str) -> NodeId:
         # ADR-0036 Ruling 2: the kind slot is the Symbol's kind. The id used
         # to end in the CHANNEL (``ipc:<file>:<l>-<l>:send:<channel>``), so
         # its kind slot held a channel name, and a channel with a colon
-        # (``user:login``) shifted every slot. The role rides as a
-        # name-segment suffix, as in the websocket and grpc linkers; the
-        # factory sanitizes the name.
+        # (``user:login``) shifted every slot. Ruling 1: the name slot is the
+        # Symbol's name, ``ipc:<type>:<channel>``, sanitized by the factory
+        # (``ipc.send.user.login``); it carries the role, so a send and a
+        # receive of one channel on one line keep distinct ids. ADR-0034:
+        # the language slot is the stand-in's discovery language, the
+        # file's; it read ``ipc``, which is no language.
         return make_symbol_id(
-            "ipc", pattern.file_path, pattern.line, pattern.line,
-            f"{channel}-{pattern.type}", "function",
+            _get_language(Path(pattern.file_path)), pattern.file_path,
+            pattern.line, pattern.line, _site_name(pattern, channel), "function",
         )
 
-    def _ensure_symbol(pattern: IpcPattern, channel: str) -> str:
+    def _ensure_symbol(pattern: IpcPattern, channel: str) -> NodeId:
         """Create symbol for IPC endpoint if not already created."""
         sym_id = _make_symbol_id(pattern, channel)
         if sym_id not in created_symbol_ids:
@@ -919,7 +939,7 @@ def link_ipc(repo_root: Path) -> IpcLinkResult:
             # site; its host language derives from the file extension.
             symbols.append(Symbol(
                 id=sym_id,
-                name=f"ipc:{pattern.type}:{channel}",
+                name=_site_name(pattern, channel),
                 kind="function",
                 language=None,
                 discovery_language=_get_language(Path(pattern.file_path)),
@@ -955,7 +975,7 @@ def link_ipc(repo_root: Path) -> IpcLinkResult:
     # receivers.
     sender_ids = {_make_symbol_id(s, s.channel) for s in senders}
 
-    def _bridge_send_id(preload_file: str, send: _BridgeSend) -> str:
+    def _bridge_send_id(preload_file: str, send: _BridgeSend) -> NodeId:
         site = IpcPattern(
             type="send",
             channel=send.channel,
@@ -1073,9 +1093,10 @@ def link_ipc(repo_root: Path) -> IpcLinkResult:
                     pass
 
                 # Create synthetic bridge caller symbol
+                # Ruling 1: the name slot is the Symbol's name.
                 caller_id = make_symbol_id(
-                    "ipc", rel_path, call_line, call_line,
-                    f"{namespace}.{method_name}-bridge_caller", "function",
+                    _get_language(Path(file_str)), rel_path, call_line, call_line,
+                    f"window.{namespace}.{method_name}", "function",
                 )
                 if caller_id not in created_symbol_ids:
                     # The bridge-caller role is carried in
@@ -1134,6 +1155,7 @@ def link_ipc(repo_root: Path) -> IpcLinkResult:
                     # derived-from consumed-none: both ends are minted from a file scan and joined
                     #   on namespace/method
                     derived_from=[],
+                    resolved_by=resolved_by.KEY_MATCH,
                 )
                 edges.append(edge)
 
@@ -1160,9 +1182,10 @@ def link_ipc(repo_root: Path) -> IpcLinkResult:
                 except ValueError:  # pragma: no cover
                     pass
 
+                # Ruling 1: the name slot is the Symbol's name.
                 caller_id = make_symbol_id(
-                    "ipc", rel_path, call_line, call_line,
-                    f"{func_name}-bridge_caller", "function",
+                    _get_language(Path(file_str)), rel_path, call_line, call_line,
+                    f"window.{func_name}", "function",
                 )
                 if caller_id not in created_symbol_ids:
                     # The bridge-caller role is carried in
@@ -1215,6 +1238,7 @@ def link_ipc(repo_root: Path) -> IpcLinkResult:
                     # derived-from consumed-none: both ends are minted from a file scan and joined
                     #   on the function name
                     derived_from=[],
+                    resolved_by=resolved_by.KEY_MATCH,
                 )
                 edges.append(edge)
 
@@ -1285,9 +1309,21 @@ def ipc_linker(ctx: LinkerContext) -> LinkerResult:
     This wraps link_ipc() to use the LinkerContext/LinkerResult interface.
     """
     result = link_ipc(ctx.repo_root)
+    # WI-pahom: a receive site dispatches to the function its call hands
+    # over (``ipcMain.handle('ch', h)`` -> ``h``), read from the analyzer's
+    # callback reference at the site's line (_registration_sites).
+    receivers = [
+        s for s in result.symbols
+        if (s.meta or {}).get("framework_role") == IPC_FRAMEWORK_ROLES["receive"]
+    ]
+    run_id = result.run.execution_id if result.run is not None else ""
+    dispatch = site_dispatch_edges(
+        receivers, ctx.symbols, ctx.edges, "ipc_handler", ctx.repo_root,
+        "ipc", PASS_ID, run_id,
+    )
 
     return LinkerResult(
         symbols=result.symbols,
-        edges=result.edges,
+        edges=result.edges + dispatch,
         run=result.run,
     )

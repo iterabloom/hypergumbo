@@ -1,0 +1,63 @@
+- op: create  # a4cd
+  at: '2026-12-05T05:03:56Z'  # a4cd
+  by: agent  # a4cd
+  actor: jgstern_agent  # a4cd
+  clock: 1  # a4cd
+  nonce: a4cd  # a4cd
+  data:  # a4cd
+    kind: work_item  # a4cd
+    title: "hypergumbo-social: governance approval for live network use -- real Tor network, the mailbox onion service, and the mirror's git host"  # a4cd
+    status: needs_human_review  # a4cd
+    priority: 3  # a4cd
+    parent:  # a4cd
+    tags:  # a4cd
+    - hypergumbo_social  # a4cd
+    - someday  # a4cd
+    - governance  # a4cd
+    - network  # a4cd
+    isbefore:  # a4cd
+    - WI-nagot-tipig-rudid-bimam-tijud-marud-pobag-vugot  # a4cd
+    duplicate_of: []  # a4cd
+    not_duplicate_of: []  # a4cd
+    pr_ref:  # a4cd
+    description: "CONTEXT: hypergumbo-social is a proposed optional package (packages/hypergumbo-social, NOT core) for anonymously sharing hypergumbo catalogue overlays between users over Tor. Design rule: Tor carries only writes (clients upload signed envelopes over ordinary 3-hop circuits to one mailbox onion service); all reads come from a clearnet git mirror that readers fetch whole, so Tor load grows with writers, not readers. Full plan: ~/hypergumbo_lab_notebook/notebookjournal_12042026_2354.md (§8).\n\nAGENTS.md permits network access only for listed use-cases to domains in ALLOWED_WEBSITES.md. Live use needs: (1) the Tor daemon talking to the real Tor network -- relays are IP addresses, not domains, so this needs a new allowed use-case in AGENTS.md, not just an allowlist row; (2) the mailbox's .onion address; (3) the mirror's git host (decided by the hosting item). Both files are governance files: owner approval required, no self-merge, no PR before approval.\n\nCLOSE WHEN: an owner-approved change to AGENTS.md / ALLOWED_WEBSITES.md permits these three."  # a4cd
+    fields: {}  # a4cd
+- op: update  # 4d19
+  at: '2026-12-05T05:24:25Z'  # 4d19
+  by: agent  # 4d19
+  actor: jgstern_agent  # 4d19
+  clock: 2  # 4d19
+  nonce: 4d19  # 4d19
+  set: {}  # 4d19
+  remove:  # 4d19
+    tags: [someday]  # 4d19
+- op: update  # c972
+  at: '2026-12-05T05:35:08Z'  # c972
+  by: agent  # c972
+  actor: jgstern_agent  # c972
+  clock: 3  # c972
+  nonce: c972  # c972
+  set:  # c972
+    title: "hypergumbo-social: governance approval for agent sessions to use the live Tor network and the relays and relay mirrors used in testing"  # c972
+- op: discuss  # ba8d
+  at: '2026-12-05T05:35:09Z'  # ba8d
+  by: agent  # ba8d
+  actor: jgstern_agent  # ba8d
+  clock: 4  # ba8d
+  nonce: ba8d  # ba8d
+  message: "Reframed by the topology ruling: relays are run by anyone, so allowlisting every relay is unworkable. AGENTS.md governs agent sessions, not end users' clients. What agents need for go-live testing: (1) a new allowed use-case for the Tor daemon reaching the real Tor network (relays are IPs, not domains); (2) the specific relays and mirror hosts used in go-live testing. Users' own installations are outside AGENTS.md."  # ba8d
+- op: discuss  # 4f9b
+  at: '2026-12-05T06:22:20Z'  # 4f9b
+  by: agent  # 4f9b
+  actor: jgstern_agent  # 4f9b
+  clock: 5  # 4f9b
+  nonce: 4f9b  # 4f9b
+  message: "Owner ruling (2026-12-05, planning conversation): agent sessions stay OFF the live Tor network, permanently for this project. No AGENTS.md use-case and no ALLOWED_WEBSITES.md entries for Tor relays, test relays or their mirrors. Agents build everything against chutney (private Tor network on localhost) and write the go-live round-trip as a script; the owner runs the real-Tor round trip by hand. Closing: no governance change is needed, so this no longer gates go-live."  # 4f9b
+- op: update  # 2e74
+  at: '2026-12-05T06:22:20Z'  # 2e74
+  by: agent  # 2e74
+  actor: jgstern_agent  # 2e74
+  clock: 6  # 2e74
+  nonce: '2e74'  # 2e74
+  set:  # 2e74
+    status: done  # 2e74

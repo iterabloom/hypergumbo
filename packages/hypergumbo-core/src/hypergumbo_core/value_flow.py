@@ -61,7 +61,13 @@ produced was resolved. That is what lets a gate trust a ``frozenset``:
   or called from another module, has callers this walk cannot enumerate;
 - a record field resolves only for a module-local ``@dataclass`` /
   ``NamedTuple`` whose constructions are all direct calls, and never when the
-  module assigns to an attribute of that name.
+  module assigns to an attribute of that name;
+- a collection held inside another collection (iterating the list stored
+  under a dict key, a list element read as a list) is unresolvable, since
+  the inner collection can be filled through an alias
+  (``index.setdefault(k, []).append(v)``) that a walk of the outer name's
+  uses never sees. A tuple position is exempt: a tuple cannot gain an
+  element.
 
 Two caller overrides relax these rules, as claims the CALLER makes rather
 than this module: ``readers`` names callees that add nothing to a collection
@@ -85,9 +91,12 @@ What it deliberately does NOT do
 - Typing the object of an attribute read, beyond its own declaration.
   ``ref.edge_type`` resolves against every module-local record class that
   declares ``edge_type``, whatever ``ref`` is, with one narrowing: when
-  ``ref`` is a name whose ONLY binding in its scope is a parameter or an
-  annotated assignment annotated with one of those classes (``key:
-  _FunctionKey``, or the string form), only that class is read. Without it,
+  every binding of ``ref`` in its scope declares the same one of those
+  classes, only that class is read. A binding declares a class when it is a
+  parameter or an assignment annotated with it (``key: _FunctionKey``, or
+  the string form), or a single plain ``for ref in xs`` over a parameter
+  annotated as a collection of it (``list[C]``, ``Sequence["C"]``, ...).
+  Without it,
   a module holding two records with a same-named field (Elixir's
   ``_FunctionKey.kind`` and ``_Directive.kind``) attributed one record's
   values to reads of the other (WI-firog). An object of an IMPORTED class
@@ -102,6 +111,8 @@ import ast
 from dataclasses import dataclass
 from itertools import pairwise
 from typing import Callable, Final, Iterator, Optional
+
+from . import kept_work
 
 Step = tuple[object, ...]
 """One projection: ``("pos", i)``, ``("elem",)``, ``("key",)``, ``("val",)``,
@@ -1529,12 +1540,14 @@ def flow_for(tree: ast.Module) -> ModuleValueFlow:
     Producer scans visit every site of one parsed module before moving to the
     next, so one cached entry is enough; holding the tree keeps ``id`` stable.
     """
+    kept_work.used(flow_for, id(tree))
     cached = _CACHE.get(id(tree))
     if cached is not None and cached[0] is tree:
         return cached[1]
-    _CACHE.clear()
-    flow = ModuleValueFlow(tree)
-    _CACHE[id(tree)] = (tree, flow)
+    with kept_work.filling(flow_for, id(tree)):
+        _CACHE.clear()
+        flow = ModuleValueFlow(tree)
+        _CACHE[id(tree)] = (tree, flow)
     return flow
 
 

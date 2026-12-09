@@ -4,7 +4,11 @@
      Sources of truth:
        packages/hypergumbo-core/src/hypergumbo_core/edge_types.py
        packages/hypergumbo-core/src/hypergumbo_core/symbol_kinds.py
-       packages/hypergumbo-core/src/hypergumbo_core/evidence_types.py -->
+       packages/hypergumbo-core/src/hypergumbo_core/evidence_types.py
+       packages/hypergumbo-core/src/hypergumbo_core/io_boundary_types.py
+       packages/hypergumbo-core/src/hypergumbo_core/module_key_axis.py
+       packages/hypergumbo-core/src/hypergumbo_core/signature_axis.py
+       packages/hypergumbo-core/src/hypergumbo_core/entrypoint_kinds.py -->
 
 # Concept Axes
 
@@ -15,9 +19,11 @@ declaration template (axis name, axiom, consumer pattern, enforcement);
 ADR-0023 (Edge.type) is the worked example, and ADR-0027 (Symbol.kind)
 is the second instantiation.
 
-The current axes apply to `Edge.type`, `Symbol.kind`, and
-`Edge.evidence_type`. Other multi-value fields (`supply_chain.tier`,
-etc.) will be added here as their axes are formally declared.
+The current axes apply to `Edge.type`, `Symbol.kind`,
+`Edge.evidence_type`, the I/O boundary, the module key, the callable
+signature and `Entrypoint.kind`. Other multi-value fields
+(`supply_chain.tier`, etc.) will be added here as their axes are
+formally declared.
 
 ## Why this doc exists
 
@@ -72,7 +78,7 @@ Values that name the relationship the edge expresses between src and dst. Per AD
 - **`imports`** — Module imports another module or symbol.
 - **`includes`** — File or class includes / sources / mixes-in another unit's content (LaTeX \include, RST .. include::, Meson subdir, Ruby `include`/`extend` mixin — WI-hatip, Dart `with` mixin — WI-lahub).
 - **`inherits`** — Class/contract inherits from a parent (used by languages where 'inherits' reads more naturally than 'extends').
-- **`instantiates`** — Constructor or factory creates an instance.
+- **`instantiates`** — Src creates a value of type dst (an HDL design-unit instance included). Dst is a type, or an external stand-in naming one, never a callable: the initializer a construction selects is a `calls` edge from the same src at the same line, marked `call_construct="constructor"`.
 - **`links`** — Generic linkage relationship.
 - **`module_attr_ref`** — Reads an attribute on an imported module (e.g., os.environ).
 - **`module_exports`** — Module exposes a symbol as part of its public surface (JS export, Python __all__, Rust pub, etc.).
@@ -297,15 +303,6 @@ Values that name the inference pathway by which the analyzer concluded this edge
 - **`ast_attribute`** — Edge inferred from an attribute access in source AST. _(derived confidence 0.95)_
 - **`ast_call`** — Edge inferred from a generic call expression in source AST. _(derived confidence 0.85; 0.40 when unresolved)_
 - **`ast_call_direct`** — Edge inferred from a direct (non-method) call site. _(derived confidence 0.85; 0.50 when unresolved)_
-- **`ast_call_extension`** — Edge inferred from an extension-method call (Kotlin / Swift / C#). _(derived confidence 0.80)_
-- **`ast_call_inherited`** — Edge inferred from a call on an inherited member.
-- **`ast_call_inherited_field`** — Edge inferred from access to an inherited field.
-- **`ast_call_inherited_method`** — Edge inferred from a call on an inherited method.
-- **`ast_call_static`** — Edge inferred from a static (class-level) method call. _(derived confidence 0.95)_
-- **`ast_call_this`** — Edge inferred from a `this`/`self` receiver call. _(derived confidence 0.90)_
-- **`ast_call_this_property`** — Edge inferred from a `this.property` / `self.attr` resolved access. _(derived confidence 0.85)_
-- **`ast_call_type_inferred`** — Edge inferred from a call site where the receiver type was inferred. _(derived confidence 0.85)_
-- **`ast_call_ufcs`** — Edge inferred from a UFCS free-function call written with method syntax (x.foo() resolving to foo(x); D / Nim). _(derived confidence 0.80)_
 - **`ast_cite`** — Edge inferred from a citation/cross-reference link in source.
 - **`ast_decorator`** — Edge inferred from a decorator/annotation node in source AST. _(derived confidence 0.95)_
 - **`ast_extends`** — Edge inferred from an `extends` clause in source AST. _(derived confidence 0.95)_
@@ -313,16 +310,11 @@ Values that name the inference pathway by which the analyzer concluded this edge
 - **`ast_import`** — Edge inferred from an import statement in source AST. _(derived confidence 0.95)_
 - **`ast_include`** — Edge inferred from an include directive in source AST (C/C++).
 - **`ast_includes`** — Edge inferred from a runtime mixin declaration (Ruby `include`/`extend`, etc.) — WI-hatip.
-- **`ast_method_inferred`** — Edge inferred from a method call where dispatch was inferred. _(derived confidence 0.70)_
-- **`ast_method_this`** — Edge inferred from a `this`/`self` method call. _(derived confidence 0.95)_
-- **`ast_method_this_property`** — Edge inferred from a `this.prop` / `self.attr` reference. _(derived confidence 0.90)_
-- **`ast_method_type_inferred`** — Edge inferred from a method call with type-inferred receiver. _(derived confidence 0.85)_
 - **`ast_name_read`** — Edge inferred from a bare-name read of a module-level variable (WI-jagus). _(derived confidence 0.85)_
 - **`ast_new`** — Edge inferred from a `new` constructor expression. _(derived confidence 0.95)_
 - **`ast_package`** — Edge inferred from a package declaration.
 - **`ast_perform`** — Edge inferred from a `perform`/effect-handler invocation (OCaml/Eff). _(derived confidence 0.85)_
 - **`ast_ref`** — Edge inferred from a generic name reference in source AST.
-- **`ast_static_call`** — Edge inferred from a static method call (qualifier-resolved). _(derived confidence 0.95)_
 - **`ast_type_ref`** — Edge inferred from a type reference (annotation, generic, etc.). _(derived confidence 0.85)_
 - **`async_spawn`** — Edge inferred from an async spawn / task-creation construct. _(derived confidence 0.85)_
 - **`behaviour`** — Edge inferred from an Erlang `-behaviour(...)` attribute. _(derived confidence 0.95)_
@@ -415,7 +407,6 @@ Values that name the inference pathway by which the analyzer concluded this edge
 Values deferred to per-cluster audit-findings docs at `docs/audits/<NN>-<topic>.md`. Each cluster's audit decides between fold-to-Cluster-A vs separate-axis declaration vs producer-side drop.
 
 - **`alias_resolution`** — JS module-resolution pathway via path alias (linkers/js_module.py). Pending cluster-A audit (could promote to AXIS_INFERENCE_PATHWAY canonical).
-- **`ast_call_namespace`** — JS/TS namespace-import call inference (hypergumbo-lang-mainstream/js_ts.py:3858; ``import * as obj; obj.method()``). Sibling of the canonical `ast_call_direct` / `ast_new` peers; emitted from the inline ternary ``'ast_new' if is_class else 'ast_call_namespace'``. At-risk Cluster D call-construct: fold candidate to `ast_call_direct` + `meta['call_construct']='namespace'`. Pending cluster-D audit.
 - **`cffi_call`** — Python cffi FFI call (linkers/pyffi.py). At-risk Cluster C: fold candidate to canonical inference + `meta['ffi_mechanism']='cffi'`. Pending cluster-C audit.
 - **`cffi_stdlib_call`** — Python cffi FFI call against the stdlib variant (linkers/pyffi.py; same dict-subscript-target leak shape as `ctypes_stdlib_call`). At-risk Cluster C peer: fold candidate to `cffi_call` + `meta['ffi_scope']='stdlib'`. Pending cluster-C audit.
 - **`ctypes_call`** — Python ctypes FFI call (linkers/pyffi.py). At-risk Cluster C: fold candidate to canonical inference + `meta['ffi_mechanism']='ctypes'`. Pending cluster-C audit.
@@ -433,16 +424,16 @@ Values deferred to per-cluster audit-findings docs at `docs/audits/<NN>-<topic>.
 
 `Edge.create` derives `Edge.confidence` from the edge's `evidence_type` via `derive_confidence(evidence_type, is_resolved)` — detection *reliability*, not ranking prominence (that lives on `rank_score`). Values sit in the analyzer/linker band **0.30–0.95**; 1.0 is a reserved ceiling, since no detection method is certain. See [spec §12](hypergumbo-spec.md#12-confidence-scoring) for the model and [ADR-0039](adr/0039-confidence-separation.md) for the ruling.
 
-**93 of 130 pathways are seeded.** Each base is the edge-weighted modal confidence that pathway's producers historically hardcoded, so the migration off literal `confidence=` sites preserved the dominant cohort and collapsed per-emitter outliers onto one canonical value.
+**82 of 115 pathways are seeded.** Each base is the edge-weighted modal confidence that pathway's producers historically hardcoded, so the migration off literal `confidence=` sites preserved the dominant cohort and collapsed per-emitter outliers onto one canonical value.
 
 | Derived confidence | Pathways |
 |---|---|
-| **0.95** | `ast_attribute`, `ast_call_static`, `ast_decorator`, `ast_extends`, `ast_implements`, `ast_import`, `ast_method_this`, `ast_new`, `ast_static_call`, `behaviour`, `bridging_header_import`, `build_dependency`, `build_target_main`, `canonical_name`, `dockerfile_copy_from`, `dockerfile_from`, `extends`, `hg_annotation`, `import`, `import_declaration`, `import_directive`, `import_statement`, `import_static`, `include`, `include_directive`, `link`, `module_source`, `open`, `open_import`, `reference`, `require`, `require_statement`, `source_statement`, `static`, `subdir_include`, `trait_impl`, `use`, `use-package`, `use_declaration`, `use_directive`, `using_directive` |
-| **0.90** | `ast_call_this`, `ast_method_this_property`, `behaviour_callback`, `enclosing_scope`, `import_to_manifest`, `instance`, `message_send`, `notify`, `require_static`, `span_overlap`, `sql_foreign_key`, `typeclass_instance` |
-| **0.85** | `ast_call`, `ast_call_direct`, `ast_call_this_property`, `ast_call_type_inferred`, `ast_method_type_inferred`, `ast_name_read`, `ast_perform`, `ast_type_ref`, `async_spawn`, `closure_wrapper`, `designated_init_fptr`, `dispatch_table_reference`, `eta_expansion`, `function_pointer`, `method_reference`, `module_attribute_reference`, `module_identifier_reference`, `naming_convention`, `signal_constraint`, `stack_construction`, `type_hierarchy` |
-| **0.80** | `ast_call_extension`, `ast_call_ufcs`, `callable_reference`, `constructor_reference`, `dispatch_table_initializer`, `function_pointer_arg`, `function_reference`, `hash_field_reference`, `macro_expansion`, `object_field_reference` |
+| **0.95** | `ast_attribute`, `ast_decorator`, `ast_extends`, `ast_implements`, `ast_import`, `ast_new`, `behaviour`, `bridging_header_import`, `build_dependency`, `build_target_main`, `canonical_name`, `dockerfile_copy_from`, `dockerfile_from`, `extends`, `hg_annotation`, `import`, `import_declaration`, `import_directive`, `import_statement`, `import_static`, `include`, `include_directive`, `link`, `module_source`, `open`, `open_import`, `reference`, `require`, `require_statement`, `source_statement`, `static`, `subdir_include`, `trait_impl`, `use`, `use-package`, `use_declaration`, `use_directive`, `using_directive` |
+| **0.90** | `behaviour_callback`, `enclosing_scope`, `import_to_manifest`, `instance`, `message_send`, `notify`, `require_static`, `span_overlap`, `sql_foreign_key`, `typeclass_instance` |
+| **0.85** | `ast_call`, `ast_call_direct`, `ast_name_read`, `ast_perform`, `ast_type_ref`, `async_spawn`, `closure_wrapper`, `designated_init_fptr`, `dispatch_table_reference`, `eta_expansion`, `function_pointer`, `method_reference`, `module_attribute_reference`, `module_identifier_reference`, `naming_convention`, `signal_constraint`, `stack_construction`, `type_hierarchy` |
+| **0.80** | `callable_reference`, `constructor_reference`, `dispatch_table_initializer`, `function_pointer_arg`, `function_reference`, `hash_field_reference`, `macro_expansion`, `object_field_reference` |
 | **0.75** | `callback_argument_reference`, `grpc_stub_resolution`, `module_export_heuristic` |
-| **0.70** | `ast_method_inferred`, `dispatch_pattern`, `function_reference_arg`, `struct_field_reference` |
+| **0.70** | `dispatch_pattern`, `function_reference_arg`, `struct_field_reference` |
 | **0.50** | `ast_annotation` |
 | **0.40** | `require_dynamic` |
 
@@ -454,11 +445,19 @@ Values deferred to per-cluster audit-findings docs at `docs/audits/<NN>-<topic>.
 | `ast_call_direct` | 0.85 | 0.50 |
 | `macro_expansion` | 0.80 | 0.40 |
 
-**Unseeded (37).** `derive_confidence` returns `None` for these, so the producer keeps whatever literal it emits and `confidence_source` stays `emitter_constant`. That is the honest state, not a gap to paper over: an unseeded pathway has no measured modal cohort to seed from. Seeding one is a producer-side migration (the ADR-0039 ruling-1 shape), not a documentation change.
+**The resolution mark on the bare call pathways (`ast_call`, `ast_call_direct`).** These pathways say only that a call was read; `resolved_by` says what scoped the choice of its target, and a RESOLVED edge takes its base from the mark. A mark not listed, or none, keeps the pathway's resolved base above; a confidence a producer states is not replaced.
+
+| `resolved_by` | Resolved base |
+|---|---|
+| `own_type` | 0.95 |
+| `receiver_type` | 0.90 |
+| `name` | 0.70 |
+
+**Unseeded (33).** `derive_confidence` returns `None` for these, so the producer keeps whatever literal it emits and `confidence_source` stays `emitter_constant`. That is the honest state, not a gap to paper over: an unseeded pathway has no measured modal cohort to seed from. Seeding one is a producer-side migration (the ADR-0039 ruling-1 shape), not a documentation change.
 
 <details><summary>Unseeded pathways</summary>
 
-`alias_resolution`, `ast_call_inherited`, `ast_call_inherited_field`, `ast_call_inherited_method`, `ast_call_namespace`, `ast_cite`, `ast_include`, `ast_includes`, `ast_package`, `ast_ref`, `cffi_call`, `cffi_stdlib_call`, `cgo_call`, `cmake_target_link`, `ctypes_call`, `ctypes_stdlib_call`, `import_resolution`, `interface_dispatch`, `ipc_channel_match`, `jsx_element`, `luajit_ffi_c`, `luajit_ffi_load`, `luajit_ffi_lookup`, `make_prerequisite`, `napi_addon_api`, `napi_create_function`, `qualified_call`, `recipe_dependency`, `require_alias_call`, `schema_relation`, `scip_occurrence_ref`, `scip_relationship`, `topic_match`, `tree_sitter`, `variable_match`, `verilog_instantiation`, `vhdl_architecture`
+`alias_resolution`, `ast_cite`, `ast_include`, `ast_includes`, `ast_package`, `ast_ref`, `cffi_call`, `cffi_stdlib_call`, `cgo_call`, `cmake_target_link`, `ctypes_call`, `ctypes_stdlib_call`, `import_resolution`, `interface_dispatch`, `ipc_channel_match`, `jsx_element`, `luajit_ffi_c`, `luajit_ffi_load`, `luajit_ffi_lookup`, `make_prerequisite`, `napi_addon_api`, `napi_create_function`, `qualified_call`, `recipe_dependency`, `require_alias_call`, `schema_relation`, `scip_occurrence_ref`, `scip_relationship`, `topic_match`, `tree_sitter`, `variable_match`, `verilog_instantiation`, `vhdl_architecture`
 
 </details>
 
@@ -629,4 +628,132 @@ A consumer needing one of these reads its home. The nine that parse the string i
 | `parameter_arity` | `Symbol.meta["parameters"] / Symbol.meta["params"]` | 34 analyzers, including py.py, cpp, elixir, go and nim |
 | `value_type` | `FileAnalysis.class_field_types` | csharp, cpp, go, rust, swift |
 
-**Closed parser set.** 8 consumers parse the value and are grandfathered by the 2026-09-21 owner ruling; `signature_axis.find_undeclared_value_parsers` fails on any site not among them. Adding one is a decision, and that gate is where it gets made. The count may only go DOWN — it was 9 at declaration and each drop is one language reading its declared home instead.
+**Closed parser set.** 5 consumers parse the value and are grandfathered by the 2026-09-21 owner ruling; `signature_axis.find_undeclared_value_parsers` fails on any site not among them. Adding one is a decision, and that gate is where it gets made. The count may only go DOWN — it was 9 at declaration and each drop is one language reading its declared home instead.
+
+
+---
+
+## `Entrypoint.kind` — the entrypoint-kind axis (ADR-0063)
+
+**Axiom.** An entrypoint's kind names what the entry IS; the framework that
+registered it and the mechanism that found it go in `meta`. Every kind has
+exactly one **role** (what starts or dispatches the code at that entry), and a
+reader that treats a group of kinds alike asks for a role
+(`entrypoint_kinds.kinds_with_role`), never for a list of kinds.
+
+Six readers branch on groups of kinds: the tie order among entries of equal
+`rank_score`, `slice --entry auto`'s 2x boost (and its Go module-binary pick),
+`request_ingress` (and with it verify-claims' unseeded-ingress withhold and
+taint's parameter seeds), the sketch's Entry Points groups, the INV-hosuh main
+dedup and the library-export demotion. Before the registry each held its own
+set, and they disagreed (audit 0027). The sections below are the roles; the
+table after them records, per kind, the sketch heading it declares (the owner
+ruled on 2026-11-21 that the headings stay those the sketch showed before the
+registry, so a role's kinds may show under several), whether its role was ruled
+by the owner (2026-11-21) or proposed, and its ADR-0024 verdict.
+
+### `program_start` — sketch group "CLI & Scripts"
+
+The operating system or a language runtime starts a process here. Ruled closed (2026-11-21): the package's declared executable, the convention main, the `__main__` guard and Electron's main-process script, and nothing else. Ranks first among ties and gets `slice --entry auto`'s 2x boost.
+
+- **`electron_main`** — Electron's main-process script (electron.yaml `app.whenReady` / `app.on`).
+- **`main_function`** — A language's convention `main` (main-functions.yaml), and a framework type the runtime starts as the program (`IOApp`, `ZIOApp`, SwiftUI `App`, an app delegate: the `entrypoint` concept).
+- **`main_guard`** — A module run as a script through its main guard, no main() (Python `if __name__ == '__main__':`, Babashka `(when (= *file* (System/getProperty "babashka.file")) ...)`).
+- **`package_executable`** — An executable the package's manifest declares (package.json `bin`, Cargo `[[bin]]`, pyproject `[project.scripts]`); the entry is the manifest record.
+
+### `command` — sketch group "CLI & Scripts"
+
+A subcommand a running program's command-line framework dispatches to from its arguments. Not one of audit 0027's eight roles: a subcommand is not a program start and receives no request.
+
+- **`cli_command`** — A subcommand a CLI framework registers (click, cobra, oclif, ...) or a C `cmd_<name>` dispatch-table function.
+
+### `hosted_application` — sketch group "Hosted Applications"
+
+An application object or component a server, platform or runtime instantiates and drives; the process starts elsewhere.
+
+- **`android_activity`** — An Android `Activity` subclass's lifecycle hook: a component the platform instantiates and drives.
+- **`android_application`** — An Android `Application` subclass's lifecycle hook.
+- **`electron_preload`** — The script Electron loads into a window before its page (a contextBridge exposure, or the file a `webPreferences.preload` names).
+- **`hosted_application`** — An application object a server or runtime hosts (Flask, FastAPI, Tornado, aiohttp, Roda, Padrino, Hummingbird, ...: the `application` concept), or a Verilog top module (`top_module`). Ranks with routes, not with program starts.
+- **`spa_bootstrap`** — The call that mounts a single-page application into the page (`createRoot`, `ReactDOM.render`, `hydrateRoot`): the browser hosts it.
+
+### `request_ingress` — sketch groups "HTTP Routes", "Controllers", "GraphQL", "WebSocket Handlers", "Middleware & Error Handlers"
+
+Receives an external request, handed over as a parameter or a framework global: listed in `request_ingress`, never a taint source by itself, and verify-claims withholds a clean `untrusted_input` / `net_recv` verdict while one exists (ADR-0049 ruling 3).
+
+- **`controller`** — A request-handling controller class or action (also Android services, receivers and fragments; servlets; by-name handlers).
+- **`error_handler`** — An HTTP / middleware exception handler the framework calls when a handler raises.
+- **`go_handler`** — A Go `http.Handler` (`ServeHTTP`), reached through the interface per request.
+- **`graphql_server`** — A GraphQL resolver or schema definition.
+- **`http_route`** — An HTTP route handler or route marker, the framework in `meta`.
+- **`middleware_handler`** — HTTP middleware the framework runs on every request.
+- **`websocket_handler`** — A WebSocket endpoint: a gateway / channel handler or a `WS` route.
+
+### `scheduled` — sketch group "Event & Background Tasks"
+
+Runs when a scheduler, a task queue or an event bus dispatches it, not on an external request.
+
+- **`background_task`** — A task a queue runs (Celery, Laravel jobs, Rails jobs, ...).
+- **`event_handler`** — A handler an event bus, a signal or an IPC channel dispatches to (Django signals, CDI observers, Tauri commands, ...).
+- **`scheduled_task`** — A cron / periodic job.
+
+### `reflective` — sketch group "Framework-Reflected Classes"
+
+A class the framework instantiates and calls by reflection (`is_valid`, `to_representation`); reachable only through that dispatch, and not on its own a sign that the language hosts an application.
+
+- **`form`** — A form class the framework builds from request data and validates by reflection.
+- **`serializer`** — A serializer / DTO class the framework calls by reflection.
+
+### `library_api` — sketch group "Library API"
+
+Part of the package's public API, entered by a caller outside the repository. Demoted when its language hosts an application.
+
+- **`library_export`** — A public export (and a Go encoding callback the library dispatches to).
+
+### `test` — not in Entry Points
+
+Run by a test or benchmark runner. The sketch shows these in its Tests section, not under Entry Points.
+
+- **`test_function`** — A test, benchmark or example function.
+
+### `fallback` — sketch group "Other"
+
+Found by its shape alone (a shell script, a standalone script file, an `index.html`, the most-connected callable), with no evidence of what starts it.
+
+- **`connectivity_based`** — The most-connected callables, when no other entry was found.
+- **`html_entry`** — A convention-named `index.html`.
+- **`script_module`** — A TS/JS file with top-level calls that nothing imports.
+- **`shell_script`** — A bash / sh file (shebang or extension).
+
+### Entrypoint kinds — role rulings and verdicts
+
+| Kind | Role | Sketch heading | Role ruled? | ADR-0024 verdict | Why a framework or mechanism name stays |
+|---|---|---|---|---|---|
+| `android_activity` | `hosted_application` | Hosted Applications | proposed | CANONICAL | the name carries the platform (audit 0027: CANONICAL, not ruled) |
+| `android_application` | `hosted_application` | Hosted Applications | ruled 2026-11-21 | CANONICAL | the name carries the platform; no platform-neutral kind exists (audit 0027) |
+| `background_task` | `scheduled` | Event & Background Tasks | proposed | CANONICAL | — |
+| `cli_command` | `command` | CLI & Scripts | proposed | CANONICAL | `cli` names the interface the command is entered through, not a framework (cli.yaml is the file of Python CLI frameworks) |
+| `connectivity_based` | `fallback` | Other | proposed | CANONICAL, kept under a trigger | restates evidence_type = connectivity_heuristic (audit 0027 keep trigger) |
+| `controller` | `request_ingress` | Controllers | proposed | CANONICAL | — |
+| `electron_main` | `program_start` | CLI & Scripts | ruled 2026-11-21 | CANONICAL | no framework-neutral kind names Electron's main-process start (audit 0027) |
+| `electron_preload` | `hosted_application` | Hosted Applications | proposed | CANONICAL | the name carries the framework; kept with a producer (audit 0027 ruling) |
+| `error_handler` | `request_ingress` | Middleware & Error Handlers | proposed | CANONICAL | — |
+| `event_handler` | `scheduled` | Event & Background Tasks | proposed | CANONICAL | — |
+| `form` | `reflective` | Framework-Reflected Classes | proposed | CANONICAL | — |
+| `go_handler` | `request_ingress` | HTTP Routes | not ruled (WI-hamiz) | not ruled | language-named with a live producer; a FOLD candidate with no target decided (audit 0027, WI-hamiz) |
+| `graphql_server` | `request_ingress` | GraphQL | proposed | CANONICAL | named by protocol, as http_route is (audit 0027) |
+| `hosted_application` | `hosted_application` | Hosted Applications | ruled 2026-11-21 | CANONICAL | — |
+| `html_entry` | `fallback` | Other | proposed | CANONICAL, kept under a trigger | named by how it is found (audit 0027 keep trigger) |
+| `http_route` | `request_ingress` | HTTP Routes | proposed | CANONICAL | named by protocol, as graphql_server is (audit 0027) |
+| `library_export` | `library_api` | Library API | proposed | CANONICAL | — |
+| `main_function` | `program_start` | CLI & Scripts | ruled 2026-11-21 | CANONICAL | — |
+| `main_guard` | `program_start` | CLI & Scripts | ruled 2026-11-21 | CANONICAL, kept under a trigger | the guard is how the start is recognised; kept beside main_function while no reader branches on one without the other (audit 0027 keep trigger) |
+| `middleware_handler` | `request_ingress` | Middleware & Error Handlers | proposed | CANONICAL | — |
+| `package_executable` | `program_start` | CLI & Scripts | ruled 2026-11-21 | CANONICAL | — |
+| `scheduled_task` | `scheduled` | Event & Background Tasks | proposed | CANONICAL | — |
+| `script_module` | `fallback` | Other | ruled 2026-11-21 | CANONICAL, kept under a trigger | named by how it is found; ruled fallback (audit 0027 keep trigger) |
+| `serializer` | `reflective` | Framework-Reflected Classes | proposed | CANONICAL | — |
+| `shell_script` | `fallback` | Other | ruled 2026-11-21 | CANONICAL, kept under a trigger | named by how it is found; ruled fallback (audit 0027 keep trigger) |
+| `spa_bootstrap` | `hosted_application` | Hosted Applications | proposed | CANONICAL | — |
+| `test_function` | `test` | (Tests section) | proposed | CANONICAL | — |
+| `websocket_handler` | `request_ingress` | WebSocket Handlers | proposed | CANONICAL | — |

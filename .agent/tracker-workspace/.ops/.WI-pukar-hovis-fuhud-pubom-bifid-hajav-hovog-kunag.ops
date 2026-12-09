@@ -1,0 +1,51 @@
+- op: create  # 030c
+  at: '2026-11-24T05:33:29Z'  # 030c
+  by: agent  # 030c
+  actor: jgstern_agent  # 030c
+  clock: 1  # 030c
+  nonce: 030c  # 030c
+  data:  # 030c
+    kind: work_item  # 030c
+    title: "SCIP: edges into a moniker several records share (scip-python nested defs) are dropped; the records share one stable id"  # 030c
+    status: todo_hard  # 030c
+    priority: 3  # 030c
+    parent:  # 030c
+    tags:  # 030c
+    - scip  # 030c
+    - call_graph  # 030c
+    - stable_id  # 030c
+    isbefore: []  # 030c
+    duplicate_of: []  # 030c
+    not_duplicate_of: []  # 030c
+    pr_ref:  # 030c
+    description: "WHAT\nscip-python gives a `def` nested in a method a moniker of the class and the def alone (`...TestGate#fake().`), so two methods of one class that each define a local `fake` produce one Document with two SymbolInformation records under ONE symbol string, and one Definition occurrence per def. PR #2354 (2bbf5d946, trailer Fixes-scheduled-run: self-tree-validation) places the nth record at the moniker's nth Definition occurrence, so the N records are N nodes with N spans and N node ids. Two parts remain (module docstring of packages/hypergumbo-core/src/hypergumbo_core/scip/index.py, section \"Several records under one moniker\": \"that is not decided here\"):\n1. Edges: an edge endpoint that names such a moniker is ambiguous to resolve.MonikerResolver (scip/resolve.py; used by lang-scip-python translate.py): rule 2 \"a record in the occurrence's own Document\" finds several records in one Document, scip-python supplies no same_unit, so rule 4 returns None, \"the builders drop the edge\", and MonikerResolver.ambiguous counts it per moniker. Every call to a nested local def whose moniker is shared is lost from the SCIP call graph (read from code, not run).\n2. Stable ids: the N records share one stable_id until the per-file occurrence split, so they are told apart only by occurrence order.\nAlso from the same docstring: a single record with several Definitions keeps the first; a record beyond the Definitions is skipped (no node).\n\nREPRO\nhypergumbo's own tree with the SCIP python backend: test_stop_hook.py:868 `fake` x6 (one moniker, six records). Before 2bbf5d946: 29 node ids each held by several nodes, all node_id_uniqueness errors on SCIP nodes in test files (coordinator, ~/hypergumbo_lab_notebook/v19_11232026/selftree/violations_dev2.txt). On the PR tip c8816598b with SCIP: violation matrix {} and 0 ids held by more than one node (selftree/stv_tip.txt, violations_tip.txt).\n\nMEASURED\n- Nodes: 29 shared node ids -> 0 on hypergumbo's own tree (coordinator).\n- Edges dropped because of a shared moniker: not counted. MonikerResolver.ambiguity_report() writes the per-moniker count to the run log when one is passed; no such line is in selftree/run_tip.log, and whether the self-tree step passes a log was not checked. Stable-id ties among such records: not counted.\n\nNOT CHECKED\n- Other SCIP producers (scip-typescript, rust-analyzer) emitting several records under one symbol.\n- What a correct resolution of an ambiguous moniker is: the call site's enclosing method could select the record whose Definition lies inside the same method, which a fix must decide.\n\nA fix to part 1 adds edges and moves no id. A fix to part 2 (giving each record a distinguishing hashed input, e.g. the enclosing method) moves SCIP stable ids: needs a scheme bump (owner-ruled).\n\nFound 2026-11-23/24 while building PR #2354 (stable-id v19). Detail: ~/hypergumbo_lab_notebook/v19_11232026/STATUS.md lines 173-186 and 197-200; packages/hypergumbo-core/src/hypergumbo_core/scip/index.py module docstring"  # 030c
+    fields: {}  # 030c
+- op: discuss  # 9a3e
+  at: '2026-11-30T14:39:03Z'  # 9a3e
+  by: agent  # 9a3e
+  actor: jgstern_agent  # 9a3e
+  clock: 2  # 9a3e
+  nonce: 9a3e  # 9a3e
+  message: "PR #2473 (the v21 pull request) builds part 1 for calls; the item stays open. Commit 2ce568f07: when a Document defines a moniker more than once, the SCIP builder passes the Definition's position, the resolver returns the record placed there, the source of a call is its own enclosing Definition, and the destination is the definition lexically visible from the call (two visible from one scope stay ambiguous and are counted). Re-run on the branch tip 576d876dd with hypergumbo run --backend scip-python (scip-python 0.6.6) on the closure fixture (two methods of TestGate, each with a nested fake): no dropped-endpoint warning (the base dropped 6), and both TestGate.test_x -> test_x.fake calls carry origin [python, scip]. Builder's figures, not re-run: h5py dropped endpoints 56 to 0, 10 new calls, 0 stable ids moved. LEFT on this item: part 2 (records under one moniker share a stable id until the occurrence split), not ruled by the owner and not built; a relationship DESTINATION naming a multiply-defined moniker carries no position and stays ambiguous; a record with several Definitions keeps the first, and a record beyond the Definitions is skipped. Not checked: hypergumbo's own tree with SCIP (the item's repro), scip-typescript and rust-analyzer output with shared monikers. Evidence commit 576d876dd is the pull request's branch one test-only commit before its tip; dev after the merge is eb63adae8.\n\nResidual items filed: WI-pudid-tihak-fogas-vukuh-vuliv-zusav-vorus-pavor (SCIP emits `calls` for a function passed as a value (h5py `Group.visit -> visit.proxy`))."  # 9a3e
+- op: discuss  # f536
+  at: '2026-11-30T19:05:54Z'  # f536
+  by: agent  # f536
+  actor: jgstern_agent  # f536
+  clock: 3  # f536
+  nonce: f536  # f536
+  message: "OWNER RULING 2026-11-30 (in session), verbatim: \"ok let's do that\". It answers my recommendation on the four things still unruled after the stable-id v21 pull request (PR #2473) and its follow-up (PR #2476): (1) fold the C++ edge pairs that share an edge_key into one edge; (2) WI-lubap, (3) WI-bonof and (4) WI-pukar part 2 are queued for the next relevant scheme bump and not declined. FOR THIS ITEM: part 2 is NOT DECLINED. CONDITIONAL ON THE NEXT BUMP OF THE SCIP STABLE-ID SCHEME (`scip_stable_id_scheme`; build with it, do not bump that scheme for this alone): records under one moniker get a distinguishing hashed input, the enclosing method, so that reordering two methods does not swap the ids of their same-named nested functions. What I told the owner: a declared fact tells the records apart, so this is not the no-declared-fact case; a bump relabels every SCIP id; the backend is opt-in; the only measured instance is six nested `fake` functions in one test file of this repository."  # f536
+- op: update  # 47bc
+  at: '2026-12-02T07:43:58Z'  # 47bc
+  by: agent  # 47bc
+  actor: jgstern_agent  # 47bc
+  clock: 4  # 47bc
+  nonce: 47bc  # 47bc
+  set:  # 47bc
+    title: "SCIP: records under one moniker (scip-python nested defs) share one SCIP stable id; edges other than calls into such a moniker not re-checked"  # 47bc
+- op: discuss  # a7cd
+  at: '2026-12-02T07:43:58Z'  # a7cd
+  by: agent  # a7cd
+  actor: jgstern_agent  # a7cd
+  clock: 5  # a7cd
+  nonce: a7cd  # a7cd
+  message: "Re-scoped 2026-12-02 (owner: re-scope the partly-fixed items of the WI-sagiv pilot). Title was: SCIP: edges into a moniker several records share (scip-python nested defs) are dropped; the records share one stable id. Run at dev 4e6dfd869 by a blind verifier: PATH=~/.local/npm-scip/bin:$PATH hypergumbo run pukar/r_{ab,ba}/proj --backend scip-python --out pukar/r_{ab,ba}.json (class TestGate with test_a and test_b each defining a nested fake() and calling it; ba swaps method order); read calls edges and the scip_python stable_id alternative of each node Observed: calls: TestGate.test_a -> test_a.fake ['python','scip']; TestGate.test_b -> test_b.fake ['python','scip']; no dropped/ambiguous line in the log. Both fake records: scip_symbol 'scip-python python proj 0 test_gate/TestGate#fake().', SCIP stable_id hgscipid1:9ec6477570511154 for both, in both method orders Parts: NO LONGER HOLDS: part 1 for calls (calls into the shared moniker are kept, each to the lexically visible fake, with scip origin). STILL HOLDS: part 2, the records under one moniker share one SCIP stable id (hgscipid1:9ec6477570511154). NOT CHECKED: relationship destinations naming a shared moniker; a record with several Definitions / a record beyond the Definitions; hypergumbo's own tree. Verifier's note: Part 2 is owner-ruled to wait for the next scip_stable_id_scheme bump. The node's primary stable_id is the tree-sitter one (hgstableid21, distinct per fake); the SCIP id is under alternatives.stable_id. Evidence: ~/hypergumbo_lab_notebook/done_never_closed_pilot_12022026/verify/b1/ (this item's row and work files)."  # a7cd

@@ -26,3 +26,10 @@
   clock: 2  # 86bd
   nonce: 86bd  # 86bd
   message: "The network half is closed by PR #2110: backend_index_scip_python sets PIP_DISABLE_PIP_VERSION_CHECK=1. Evidence: under strace, upstream pip 24.0's 'pip3 list --format=json' made 1 connect to a closed-port index launched bare and 0 through the wrapper. pip 26.2.2 (exempts list) and Debian's pip 24.0 (check off by default) made 0 either way. This item still covers the pip/python launches themselves."  # 86bd
+- op: discuss  # 4be6
+  at: '2026-12-06T12:27:19Z'  # 4be6
+  by: agent  # 4be6
+  actor: jgstern_agent  # 4be6
+  clock: 3  # 4be6
+  nonce: 4be6  # 4be6
+  message: "MEASURED 2026-12-06 (two adversarial reviews of the git and probe hardening, ~/hg_wt_scratch/sec9/review/REVIEW_sec9.md and review2/REVIEW2_sec9.md): with scip-python turned on BY THE USER (flag, HYPERGUMBO_SCIP_PYTHON=1 or the user's config.toml) and a version-manager shim (asdf layout) on PATH, each survey writes 3 marker lines: scip-python 0.6.6 changes into the project and starts pip3 / python3 / python, and the shim picks them from the project's .tool-versions. Nothing warns the user who sets the preference. The hardening branch stops the REPOSITORY from turning the backend on (its own .hypergumbo.toml key is refused, ADR-0045 ruling 5 as amended) and resolves the scip-python binary outside the repository; the launches scip-python itself makes are this item. ADR-0045 now names this item's fix as the condition for re-admitting the project-tier key: --environment generated from an interpreter pinned and run from a neutral directory, a shim trap test with no marker, then `starts_programs_in_project` set to False. Also seen: an activated in-project virtual environment is silently not used by the user-enabled run."  # 4be6

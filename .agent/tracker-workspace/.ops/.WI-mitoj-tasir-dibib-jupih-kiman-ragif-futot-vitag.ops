@@ -1,0 +1,51 @@
+- op: create  # 6f33
+  at: '2026-11-30T14:38:11Z'  # 6f33
+  by: agent  # 6f33
+  actor: jgstern_agent  # 6f33
+  clock: 1  # 6f33
+  nonce: 6f33  # 6f33
+  data:  # 6f33
+    kind: work_item  # 6f33
+    title: "The entry-point cap counts stand-in nodes, and dead-code-maybe seeds from that capped display list"  # 6f33
+    status: todo_hard  # 6f33
+    priority: 2  # 6f33
+    parent:  # 6f33
+    tags:  # 6f33
+    - entrypoints  # 6f33
+    - dead_code  # 6f33
+    - v21_residual  # 6f33
+    isbefore: []  # 6f33
+    duplicate_of: []  # 6f33
+    not_duplicate_of: []  # 6f33
+    pr_ref:  # 6f33
+    description: "`compute_entrypoint_cap(len(nodes))` (entrypoints.py 279) sets the entry list's size to 1% of ALL nodes, external stand-ins included, and `cmd_dead_code_maybe` seeds its walk from `detect_entrypoints` (the floored, capped ranking) rather than from the uncapped candidates (`detect_entrypoint_candidates`, which WI-vumig added for verify-claims' ingress list). So a change that only merges stand-ins shrinks the cap and turns live code into dead-code candidates. Seen on sherpa csrc in PR #2473 (the v21 pull request) (orchestrator's arms, not re-run): one node per C/C++ external took the map from 12,620 to 9,541 nodes, the cap from 126 to 95 (entries 125 to 95), 30 of 88 TEST entries fell off, seed_count 212 to 182, and 30 TEST functions became candidates; nodes and concepts of the 30 are identical in both maps. Two questions for the owner: do stand-ins count toward the cap, and does a display cap seed a reachability consumer at all. Moves no id. Not checked: other consumers of the capped list besides dead-code."  # 6f33
+    fields: {}  # 6f33
+- op: discuss  # 2d13
+  at: '2026-11-30T18:23:12Z'  # 2d13
+  by: agent  # 2d13
+  actor: jgstern_agent  # 2d13
+  clock: 2  # 2d13
+  nonce: 2d13  # 2d13
+  message: "An instance from PR #2476: adding 678 nodes to vault `ui` (454 component stand-ins, 224 file nodes) raised the entry cap node_count // 100 from 254 to 260, which admitted 6 more script-module seeds and removed one dead-code candidate (`keyForAttribute` in app/serializers/ssh.js, an Ember Data hook: the new answer is right, for a reason unrelated to the change). A dead-code answer that depends on how many stand-ins the map holds."  # 2d13
+- op: discuss  # 846c
+  at: '2026-12-02T01:47:35Z'  # 846c
+  by: agent  # 846c
+  actor: jgstern_agent  # 846c
+  clock: 3  # 846c
+  nonce: 846c  # 846c
+  message: "Another instance, from PR #2500 (call-graph plan 1 part B, merged 2026-12-02), measured for its bar 6 with dead-code-maybe --input on the saved maps. sherpa-onnx/dart-api-examples: candidates 0 -> 30. The map's entrypoints list holds 50 entries (after: 30 main_function, 20 shell_script; before: 20 main_function, 30 shell_script); the tree has 60 Dart `main` functions, one per bin/ program. The 30 candidates are exactly the 30 mains outside the capped list (0 of the 30 candidates are in it); 15 sampled, all false (each the entry of a bin/ program). Before the PR the same mains were outside the list too but withheld for lack of Dart call evidence (56 withheld, 0 candidates); the new call edges lift the withholding and the cap shows. Which mains make the list is decided by the rank order among equals, so the 30 are an artefact of the cap, not of the code. Data: ~/hypergumbo_lab_notebook/call_graph_plan1_12012026/prb/deadcode/ (summary.txt, sample15.json). The other two Dart trees fell (sherpa-onnx/flutter 210 -> 180, dart-lang/pub 1,017 -> 707); none of their candidates were judged."  # 846c
+- op: update  # 69d8
+  at: '2026-12-02T14:15:57Z'  # 69d8
+  by: agent  # 69d8
+  actor: jgstern_agent  # 69d8
+  clock: 4  # 69d8
+  nonce: 69d8  # 69d8
+  set:  # 69d8
+    status: done  # 69d8
+- op: discuss  # 1328
+  at: '2026-12-02T14:15:57Z'  # 1328
+  by: agent  # 1328
+  actor: jgstern_agent  # 1328
+  clock: 5  # 1328
+  nonce: '1328'  # 1328
+  message: "Fixed in PR #2518: dead-code-maybe seeds from every floored entry (no cap); the entry cap counts non-stand-in nodes. BEHAVIORAL EVIDENCE: Re-run on merged dev 4f00dca1a (PR #2518), table: ~/hypergumbo_lab_notebook/demo_prep_12022026/CLOSURE_PR2.md. dead-code-maybe on sherpa-onnx dart-api-examples (the item's map) -> seed_count 122, dead_candidates 0, reachable 76/76 (base 50 seeds, 30 candidates). NOT CHANGED: io-boundary / verify-claims reverse traces still seed from the capped list (cli.py ~6292, ~7572); how much the stand-in exclusion shrinks entry lists on large repos not measured."  # 1328

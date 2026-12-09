@@ -1,0 +1,41 @@
+- op: create  # 6e9e
+  at: '2026-11-20T09:00:44Z'  # 6e9e
+  by: agent  # 6e9e
+  actor: jgstern_agent  # 6e9e
+  clock: 1  # 6e9e
+  nonce: 6e9e  # 6e9e
+  data:  # 6e9e
+    kind: work_item  # 6e9e
+    title: "node-http createServer: aliased import, receiver-text match, require form; alias detection re-demotes vite's API"  # 6e9e
+    status: todo_soft  # 6e9e
+    priority: 3  # 6e9e
+    parent:  # 6e9e
+    tags:  # 6e9e
+    - entrypoints  # 6e9e
+    isbefore: []  # 6e9e
+    duplicate_of: []  # 6e9e
+    not_duplicate_of: []  # 6e9e
+    pr_ref:  # 6e9e
+    description: "Node HTTP server detection (frameworks/node-http.yaml and js_ts._NODE_HTTP_MODULES) has four gaps left after PR 4. PR 4 (WI-fupap) now requires a bare `createServer(...)` to be imported from http, https or http2. Before that, vite's own dev-server factory in packages/vite/src/node/cli.ts minted a false `HTTP ALL /` route.\n\n1. **Aliased import not detected.** `import { createServer as createHttpServer } from 'node:http'` is not followed. This was built and held back on purpose. In vite it finds the real server in packages/vite/src/node/server/ws.ts (production TypeScript). The library-export demotion then fires on TypeScript and vite loses all 61 exports from the entry list again. vite is the only one of the 23 measured repositories with this import form.\n   - Taking the alias form first needs an answer to whether a library that runs a real server in its production code should lose its export list. Today it does: any production semantic entry demotes every export of that language ×0.1.\n   - A test in test_entrypoints pins the current behaviour.\n2. **Receiver matched by text.** `http.createServer` is matched on the receiver's text, not on where `http` was imported from.\n3. **`require('http').createServer(...)` not detected.** It was not detected before PR 4 either.\n4. **Apollo function names matched by name alone.**\n\nEvidence: ~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/pr4/fupap/RESULTS.md, section 2026-11-20, and ~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/pr4/fupap/out/probe/."  # 6e9e
+    fields: {}  # 6e9e
+- op: discuss  # 3ee9
+  at: '2026-11-20T17:22:21Z'  # 3ee9
+  by: agent  # 3ee9
+  actor: jgstern_agent  # 3ee9
+  clock: 2  # 3ee9
+  nonce: 3ee9  # 3ee9
+  message: "OWNER RULING 2026-11-20: joins the fast-smart-test plan as part of PR 6 (after PR 5), with WI-dufuz, WI-jalom, WI-nihov (its export-list question), WI-lubig and WI-gigir, plus WI-havob. Record: ~/hypergumbo_lab_notebook/after_fast_smart_test_grouping.md amendment 6."  # 3ee9
+- op: discuss  # b6b3
+  at: '2026-11-21T02:17:17Z'  # b6b3
+  by: agent  # b6b3
+  actor: jgstern_agent  # b6b3
+  clock: 3  # b6b3
+  nonce: b6b3  # b6b3
+  message: "OWNER RULING 2026-11-20 (export-list question): option C3. A package.json exports map keeps that package's own JS/TS exports from the library-export demotion when a production server entry exists. Measured on the 23 PR 4 repos: vite keeps its 61 exports once the alias form is detected; ripgrep and web-app rulings hold; elsewhere only 4 gemini-cli devtools exports change, entry list unchanged. C3 is built in PR 6; the aliased createServer import (part 1) follows in a later PR. Options table: ~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/pr6/nihov/RESULTS.md."  # b6b3
+- op: discuss  # 5329
+  at: '2026-11-21T04:35:36Z'  # 5329
+  by: agent  # 5329
+  actor: jgstern_agent  # 5329
+  clock: 4  # 5329
+  nonce: '5329'  # 5329
+  message: "Export-list question answered and built: option C3 shipped in PR #2309 (dev eaa18ee23). A JS/TS export whose nearest package.json declares a non-empty exports is not demoted; detect_entrypoints takes repo_root. 23 repos: 22 identical, gemini-cli 4 devtools exports undemoted; vite with the alias simulated keeps 61 exports. Item stays open for parts 1-4 (aliased createServer import, receiver import-based match, require form, Apollo names). Evidence: pr6/nihov/BUILD.md. Residual: WI-lozib."  # 5329

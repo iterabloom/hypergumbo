@@ -5,9 +5,10 @@ WHY THIS MODULE EXISTS. A multi-fidelity backend (ADR-0012) can be selected
 from several places — a CLI flag, an environment variable, a project config
 file and a user config file (ADR-0045 ruling 4 fixes the order:
 **flag > env > project config > user config > built-in default**). The config
-tiers exist for non-executing backends (scip_python, WI-nanom); for
-rust_analyzer, whose indexing executes code, a per-repository trust store
-fills that role instead. Before this module there was no single place that
+tiers exist for non-executing backends (scip_python, scip_typescript; the
+project tier may not carry scip_python's key, ADR-0045 ruling 3); for
+rust_analyzer and scip_java, whose indexing executes code, a per-repository
+trust store fills that role instead. Before this module there was no single place that
 owned that ordering, and the CLI expressed the flag by *writing the
 environment variable*, which erased the distinction between the two highest
 tiers entirely. The observable consequence was not theoretical:
@@ -19,15 +20,24 @@ in its own warning was inert — and for the SCIP backend that warning is a
 variable (then the only durable opt-in hypergumbo offered) and then deliberately
 opted out for one untrusted repo executed its build scripts anyway.
 
-THE TWO BACKENDS. Each has its vocabulary here (``RUST_ANALYZER_*``,
-``SCIP_PYTHON_*``; ``--backend tree-sitter`` turns both off) and a bound
-resolver. :func:`resolve_scip_python_optin` consults flag > env >
-``[backends] scip_python`` in the config tiers (:func:`_config_tier`, project
-over user). :func:`resolve_rust_analyzer_optin` consults flag > env > the
-per-repository trust grant (``backend_trust.read_decision``).
-:func:`resolved_backend_set` combines both into the names of the backends
+THE FOUR BACKENDS. Each has its vocabulary here (``RUST_ANALYZER_*``,
+``SCIP_PYTHON_*``, ``SCIP_TYPESCRIPT_*``, ``SCIP_JAVA_*``; ``--backend
+tree-sitter`` turns all of them off) and a bound resolver.
+:func:`resolve_scip_python_optin` and :func:`resolve_scip_typescript_optin`
+consult flag > env > ``[backends] <name>`` in the config tiers
+(:func:`_config_tier`, project over user): neither indexer executes the
+analysed code. :func:`resolve_rust_analyzer_optin` and
+:func:`resolve_scip_java_optin` consult flag > env > the per-repository
+trust grant (``backend_trust.read_decision``): rust-analyzer runs the crate's
+``build.rs`` and proc macros, scip-java runs the project's Maven or Gradle
+build.
+:func:`resolved_backend_set` combines them into the names of the backends
 that will actually run (opted in AND installed), the run configuration the
-results-cache key is built from.
+results-cache key is built from. The built-in default, the tier below all of
+them, is off for rust_analyzer, scip_python and scip_java and ON for
+scip_typescript (``SCIP_TYPESCRIPT_DEFAULT``, read through
+:func:`scip_typescript_enabled`): with nothing said, every run probes for the
+scip-typescript binary.
 
 THE THREE-VALUED RETURN IS THE POINT. :func:`resolve_optin` returns
 ``True`` / ``False`` / ``None``, where ``None`` means *no tier consulted so far
@@ -87,6 +97,25 @@ SCIP_PYTHON_ON_FLAGS: FrozenSet[str] = frozenset(
 #: ``--backend tree-sitter`` turns EVERY opt-in backend off: one flag, one
 #: meaning. (``ast`` is the Python incumbent's backend name; accepted too.)
 SCIP_PYTHON_OFF_FLAGS: FrozenSet[str] = RUST_ANALYZER_OFF_FLAGS | frozenset({"ast"})
+
+#: The scip-typescript backend: the TypeScript compiler through
+#: scip-typescript, for TypeScript and JavaScript. It executes nothing either,
+#: so it has the same tiers as scip-python (``[backends] scip_typescript``).
+SCIP_TYPESCRIPT_ENV_VAR = "HYPERGUMBO_SCIP_TYPESCRIPT"
+SCIP_TYPESCRIPT_ON_FLAGS: FrozenSet[str] = frozenset(
+    {"scip-typescript", "scip_typescript"},
+)
+SCIP_TYPESCRIPT_OFF_FLAGS: FrozenSet[str] = RUST_ANALYZER_OFF_FLAGS
+
+#: The scip-java backend: the Java and Kotlin compilers through scip-java
+#: (Scala is not claimed). Indexing RUNS THE PROJECT'S OWN BUILD (Maven or
+#: Gradle, with a compiler plugin), and the build executes the repository's
+#: build scripts, so this backend has the rust-analyzer backend's tiers:
+#: flag > environment > per-repository trust grant, never a config file
+#: (ADR-0045 rulings 2 and 5).
+SCIP_JAVA_ENV_VAR = "HYPERGUMBO_SCIP_JAVA"
+SCIP_JAVA_ON_FLAGS: FrozenSet[str] = frozenset({"scip-java", "scip_java"})
+SCIP_JAVA_OFF_FLAGS: FrozenSet[str] = RUST_ANALYZER_OFF_FLAGS
 
 #: Environment-variable values meaning "yes, opt in" (case-insensitive,
 #: surrounding whitespace ignored). Matches the set the shipped
@@ -183,31 +212,135 @@ def _config_tier(
     return config.backends.get(backend_name)
 
 
+def _resolve_preference_optin(
+    backend_name: str,
+    env_var: str,
+    on_flag_values: FrozenSet[str],
+    off_flag_values: FrozenSet[str],
+    *,
+    flag_choice: Optional[str],
+    environ: Optional[Mapping[str, str]],
+    repo_root: Optional["Path"],
+) -> Optional[bool]:
+    """:func:`resolve_optin` for a backend whose opt-in is a PREFERENCE.
+
+    Flag > environment > CONFIG tiers > built-in. The config tiers are
+    consulted only with a ``repo_root`` in hand — they are the durable
+    per-project / per-user opt-in a backend is allowed to have when its
+    indexer executes nothing of the analysed repository (ADR-0045 ruling 5),
+    where the Rust backend gets a trust store instead.
+    """
+    import os
+
+    env = os.environ if environ is None else environ
+    config_decision = None if repo_root is None else _config_tier(backend_name, repo_root, environ)
+    return resolve_optin(
+        flag_choice=flag_choice,
+        environ=env,
+        env_var=env_var,
+        on_flag_values=on_flag_values,
+        off_flag_values=off_flag_values,
+        config_decision=config_decision,
+    )
+
+
 def resolve_scip_python_optin(
     *,
     flag_choice: Optional[str] = None,
     environ: Optional[Mapping[str, str]] = None,
     repo_root: Optional["Path"] = None,
 ) -> Optional[bool]:
-    """:func:`resolve_optin` bound to the scip-python backend's vocabulary.
+    """The scip-python backend's opt-in (pyright executes nothing: a preference)."""
+    return _resolve_preference_optin(
+        "scip_python", SCIP_PYTHON_ENV_VAR, SCIP_PYTHON_ON_FLAGS, SCIP_PYTHON_OFF_FLAGS,
+        flag_choice=flag_choice, environ=environ, repo_root=repo_root,
+    )
 
-    Flag > environment > CONFIG tiers > built-in (WI-nanom). The config tiers
-    are consulted only with a ``repo_root`` in hand — they are the durable
-    per-project / per-user opt-in this backend is allowed to have because
-    pyright executes nothing (ADR-0045 ruling 5), where the Rust backend gets
-    a trust store instead.
+
+def resolve_scip_typescript_optin(
+    *,
+    flag_choice: Optional[str] = None,
+    environ: Optional[Mapping[str, str]] = None,
+    repo_root: Optional["Path"] = None,
+) -> Optional[bool]:
+    """The scip-typescript backend's opt-in (the compiler executes nothing: a preference)."""
+    return _resolve_preference_optin(
+        "scip_typescript", SCIP_TYPESCRIPT_ENV_VAR,
+        SCIP_TYPESCRIPT_ON_FLAGS, SCIP_TYPESCRIPT_OFF_FLAGS,
+        flag_choice=flag_choice, environ=environ, repo_root=repo_root,
+    )
+
+
+#: The scip-typescript backend's built-in default, the tier below all the
+#: others: ON. The TypeScript compiler executes nothing of the analysed
+#: repository, and its probe and launch find no program the repository
+#: supplies (``tool_path``), so with the binary installed a run uses it. The
+#: other backends' default stays off. Read through :func:`scip_typescript_enabled`;
+#: :func:`resolve_scip_typescript_optin` keeps answering ``None`` for "no tier
+#: said", which the CLI's flag transport needs (``--backend rust-analyzer``
+#: says nothing about this backend and must not require its binary).
+SCIP_TYPESCRIPT_DEFAULT = True
+
+
+def scip_typescript_enabled(
+    *,
+    flag_choice: Optional[str] = None,
+    environ: Optional[Mapping[str, str]] = None,
+    repo_root: Optional["Path"] = None,
+) -> bool:
+    """Whether the scip-typescript backend is on: the chain's answer, else the default."""
+    decision = resolve_scip_typescript_optin(
+        flag_choice=flag_choice, environ=environ, repo_root=repo_root,
+    )
+    return SCIP_TYPESCRIPT_DEFAULT if decision is None else decision
+
+
+def _resolve_trust_optin(
+    backend_name: str,
+    env_var: str,
+    on_flag_values: FrozenSet[str],
+    off_flag_values: FrozenSet[str],
+    *,
+    flag_choice: Optional[str],
+    environ: Optional[Mapping[str, str]],
+    repo_root: Optional["Path"],
+) -> Optional[bool]:
+    """:func:`resolve_optin` for a backend whose opt-in is a TRUST GRANT.
+
+    Flag > environment > the per-repository trust store > built-in. The
+    store is consulted only when the flag and the environment are both
+    silent, and only with a ``repo_root`` in hand. No config tier: enabling
+    something that executes the analysed repository's code is a trust grant,
+    and ADR-0045 ruling 2 keeps it out of config entirely.
     """
     import os
 
-    env = os.environ if environ is None else environ
-    config_decision = None if repo_root is None else _config_tier("scip_python", repo_root, environ)
-    return resolve_optin(
+    decision = resolve_optin(
         flag_choice=flag_choice,
-        environ=env,
-        env_var=SCIP_PYTHON_ENV_VAR,
-        on_flag_values=SCIP_PYTHON_ON_FLAGS,
-        off_flag_values=SCIP_PYTHON_OFF_FLAGS,
-        config_decision=config_decision,
+        environ=os.environ if environ is None else environ,
+        env_var=env_var,
+        on_flag_values=on_flag_values,
+        off_flag_values=off_flag_values,
+    )
+    if decision is not None or repo_root is None:
+        return decision
+
+    from .backend_trust import read_decision
+
+    recorded = read_decision(repo_root, backend_name, environ=environ)
+    return None if recorded is None else recorded.granted
+
+
+def resolve_scip_java_optin(
+    *,
+    flag_choice: Optional[str] = None,
+    environ: Optional[Mapping[str, str]] = None,
+    repo_root: Optional["Path"] = None,
+) -> Optional[bool]:
+    """The scip-java backend's opt-in: the build it runs executes code, so a trust grant."""
+    return _resolve_trust_optin(
+        "scip_java", SCIP_JAVA_ENV_VAR, SCIP_JAVA_ON_FLAGS, SCIP_JAVA_OFF_FLAGS,
+        flag_choice=flag_choice, environ=environ, repo_root=repo_root,
     )
 
 
@@ -236,22 +369,10 @@ def resolve_rust_analyzer_optin(
     caller analysing a cached map with no repository in hand simply gets the
     higher tiers.
     """
-    import os
-
-    decision = resolve_optin(
-        flag_choice=flag_choice,
-        environ=os.environ if environ is None else environ,
-        env_var=RUST_ANALYZER_ENV_VAR,
-        on_flag_values=RUST_ANALYZER_ON_FLAGS,
-        off_flag_values=RUST_ANALYZER_OFF_FLAGS,
+    return _resolve_trust_optin(
+        "rust_analyzer", RUST_ANALYZER_ENV_VAR, RUST_ANALYZER_ON_FLAGS, RUST_ANALYZER_OFF_FLAGS,
+        flag_choice=flag_choice, environ=environ, repo_root=repo_root,
     )
-    if decision is not None or repo_root is None:
-        return decision
-
-    from .backend_trust import read_decision
-
-    recorded = read_decision(repo_root, "rust_analyzer", environ=environ)
-    return None if recorded is None else recorded.granted
 
 
 def resolved_backend_set(
@@ -261,6 +382,8 @@ def resolved_backend_set(
     flag_choice: Optional[str] = None,
     is_available: Optional[Callable[[], bool]] = None,
     is_scip_python_available: Optional[Callable[[], bool]] = None,
+    is_scip_typescript_available: Optional[Callable[[], bool]] = None,
+    is_scip_java_available: Optional[Callable[[], bool]] = None,
 ) -> "tuple[str, ...]":
     """The opt-in backends that WILL RUN for ``repo_root``, as registration names.
 
@@ -285,8 +408,8 @@ def resolved_backend_set(
 
     The vocabulary is owned here for the reason the module docstring gives —
     the CLI must resolve the same choice and cannot import the optional
-    backend package. A second opt-in backend (WI-nanom) adds its own clause
-    beside this one.
+    backend package. Each further opt-in backend adds its own clause beside
+    this one.
     """
     names: "list[str]" = []
     if resolve_rust_analyzer_optin(
@@ -295,8 +418,11 @@ def resolved_backend_set(
         if is_available is None:
             from .rust_analyzer_install import is_rust_analyzer_available
 
-            is_available = is_rust_analyzer_available
-        if is_available():
+            # The probe finds the binary outside the analysed repository.
+            ra_available = is_rust_analyzer_available(repo_root=repo_root)
+        else:
+            ra_available = is_available()
+        if ra_available:
             names.append("rust_analyzer")
     if resolve_scip_python_optin(
         flag_choice=flag_choice, environ=environ, repo_root=repo_root,
@@ -304,7 +430,33 @@ def resolved_backend_set(
         if is_scip_python_available is None:
             from .scip_python_install import is_scip_python_available as _probe
 
-            is_scip_python_available = _probe
-        if is_scip_python_available():
+            py_available = _probe(repo_root=repo_root)
+        else:
+            py_available = is_scip_python_available()
+        if py_available:
             names.append("scip_python")
+    if scip_typescript_enabled(
+        flag_choice=flag_choice, environ=environ, repo_root=repo_root,
+    ):
+        if is_scip_typescript_available is not None:
+            ts_available = is_scip_typescript_available()
+        else:
+            from . import scip_typescript_install
+
+            # The probe finds the binary outside the analysed repository.
+            ts_available = scip_typescript_install.is_scip_typescript_available(
+                repo_root=repo_root)
+        if ts_available:
+            names.append("scip_typescript")
+    if resolve_scip_java_optin(
+        flag_choice=flag_choice, environ=environ, repo_root=repo_root,
+    ) is True:
+        if is_scip_java_available is None:
+            from .scip_java_install import is_scip_java_available as _java_probe
+
+            java_available = _java_probe(repo_root=repo_root)
+        else:
+            java_available = is_scip_java_available()
+        if java_available:
+            names.append("scip_java")
     return tuple(names)

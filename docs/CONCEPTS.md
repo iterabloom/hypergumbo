@@ -8,7 +8,7 @@ This file enumerates every concept string that the framework-YAML pattern layer 
 - **inert** — producers exist but no consumer reads the concept. Candidates for either removing the producer pattern or writing a Framework-subcategory linker that consumes it.
 - **ghost** — a consumer mentions the concept by name but no YAML emits it. Likely dead code or a leftover reference to a removed pattern; investigate.
 
-Total concepts: **320** (live: 45, inert: 275, ghost: 0).
+Total concepts: **322** (live: 48, inert: 274, ghost: 0).
 
 ## Inventory
 
@@ -19,7 +19,7 @@ Total concepts: **320** (live: 45, inert: 275, ghost: 0).
 | `admin` | inert | django, padrino | _(none)_ |
 | `android_component` | inert | config-conventions | _(none)_ |
 | `android_permission` | inert | config-conventions | _(none)_ |
-| `api_bridge` | inert | electron | _(none)_ |
+| `api_bridge` | live | electron | `entrypoints.py` |
 | `api_contract` | inert | vertx | _(none)_ |
 | `api_doc` | inert | javalin, scalatra | _(none)_ |
 | `api_handler` | inert | nextjs, nuxt | _(none)_ |
@@ -28,7 +28,7 @@ Total concepts: **320** (live: 45, inert: 275, ghost: 0).
 | `api_route` | inert | nextjs | _(none)_ |
 | `api_view` | inert | flask-appbuilder | _(none)_ |
 | `app_bootstrap` | live | react, solid | `entrypoints.py` |
-| `application` | live | aiohttp, fastapi, flask, giraffe, http4s, hummingbird, javalin, openresty, padrino, plumber, qt, roda, scotty, servant, shiny, swiftui, tornado, yesod, zio | `entrypoints.py` |
+| `application` | live | aiohttp, fastapi, flask, giraffe, hummingbird, ktor, openresty, padrino, plumber, roda, servant, shiny, tornado, yesod | `entrypoints.py` |
 | `argument` | inert | cli, cli-js, cli-ruby, cli-rust | _(none)_ |
 | `asset` | inert | yii | _(none)_ |
 | `async` | inert | jax-rs, quarkus, remix, spring-boot, tornado | _(none)_ |
@@ -70,7 +70,7 @@ Total concepts: **320** (live: 45, inert: 275, ghost: 0).
 | `circuit_breaker` | inert | vertx | _(none)_ |
 | `client` | inert | http4k, http4s, quarkus, restify, vertx | _(none)_ |
 | `code_section` | inert | language-conventions | _(none)_ |
-| `command` | live | adonisjs, cakephp, cli, cli-go, cli-js, cli-ruby, cli-rust, codeigniter, django, flask, fuelphp, laminas, laravel, lumen, masonite, symfony, vapor, yii | `entrypoints.py`, `linkers/subprocess_cli.py` |
+| `command` | live | adonisjs, cakephp, cli, cli-go, cli-js, cli-ruby, cli-rust, codeigniter, django, flask, fuelphp, laminas, laravel, lumen, masonite, swift-argument-parser, symfony, vapor, yii | `entrypoints.py`, `linkers/subprocess_cli.py` |
 | `command_by_name` | live | naming-conventions | `entrypoints.py` |
 | `component` | inert | cakephp, jakarta-cdi, laravel, lit, nuxt, phoenix, react, spring-boot, yesod, yii | _(none)_ |
 | `composer_dependency` | inert | config-conventions | _(none)_ |
@@ -83,7 +83,7 @@ Total concepts: **320** (live: 45, inert: 275, ghost: 0).
 | `contract` | inert | http4k | _(none)_ |
 | `contract_route` | inert | http4k | _(none)_ |
 | `control_flow` | inert | scotty | _(none)_ |
-| `controller` | live | adonisjs, aiohttp, aspnet, cakephp, codeigniter, controller_routes.py, django, falcon, fuelphp, giraffe, grape, hanami, kafka-connect, ktor, laminas, laravel, litestar, lumen, masonite, micronaut, nestjs, padrino, phoenix, play, plug, pyramid, rails, slim, spring-boot, stapler, swiftui, symfony, tornado, vapor, yii | `entrypoints.py`, `linkers/controller_routes.py` |
+| `controller` | live | adonisjs, aiohttp, aspnet, cakephp, codeigniter, controller_routes.py, django, falcon, fuelphp, giraffe, grape, hanami, kafka-connect, laminas, laravel, litestar, lumen, masonite, micronaut, nestjs, padrino, phoenix, play, pyramid, rails, slim, spring-boot, stapler, swiftui, symfony, tornado, vapor, yii | `entrypoints.py`, `linkers/controller_routes.py` |
 | `controller_by_name` | live | naming-conventions | `entrypoints.py` |
 | `cors` | inert | aspnet, scalatra | _(none)_ |
 | `crud_handler` | inert | javalin | _(none)_ |
@@ -104,13 +104,13 @@ Total concepts: **320** (live: 45, inert: 275, ghost: 0).
 | `effect` | inert | solid | _(none)_ |
 | `encoder` | inert | http4s | _(none)_ |
 | `entity` | live | cakephp, codeigniter | `datamodels.py` |
-| `entrypoint` | live | akka-http, cli, cli-go, cli-ruby, electron, verilog.py | `entrypoints.py` |
+| `entrypoint` | live | electron, http4s, swiftui, zio | `entrypoints.py` |
 | `error` | inert | cli | _(none)_ |
-| `error_handler` | live | adonisjs, akka-http, bottle, fastapi, fastify, feathers, flask, flask-restful, giraffe, grape, hapi, javalin, jax-rs, ktor, laravel, litestar, lumen, micronaut, nuxt, openresty, padrino, plug, pyramid, quart, remix, restify, ring-compojure, sanic, scalatra, scotty, servant, sinatra, slim, spring-boot, sveltekit, tornado, vertx | `entrypoints.py` |
+| `error_handler` | live | adonisjs, bottle, fastapi, fastify, feathers, flask, flask-restful, go-web, grape, javalin, jax-rs, laravel, litestar, lumen, micronaut, nuxt, openresty, padrino, play, plug, pyramid, quart, rails, remix, restify, ring-compojure, sanic, scalatra, scotty, servant, slim, spring-boot, sveltekit, tornado, vertx | `entrypoints.py` |
 | `event` | inert | adonisjs, fuelphp, laravel, masonite | _(none)_ |
 | `event_config` | inert | lit | _(none)_ |
 | `event_consumer` | inert | vertx | _(none)_ |
-| `event_handler` | live | celery, django, guice, hapi, jakarta-cdi, laravel, micronaut, nestjs, openresty, pyramid, qt, quarkus, rails, sanic, spring-boot, symfony, yii | `entrypoints.py` |
+| `event_handler` | live | aiohttp, celery, django, electron, guice, hapi, jakarta-cdi, laravel, micronaut, nestjs, openresty, pyramid, qt, quarkus, rails, sanic, spring-boot, symfony, yii | `entrypoints.py` |
 | `event_listener` | inert | cakephp, fuelphp, laminas, lumen | _(none)_ |
 | `event_publisher` | inert | quarkus, rails, vertx | _(none)_ |
 | `event_source` | inert | play | _(none)_ |
@@ -129,8 +129,8 @@ Total concepts: **320** (live: 45, inert: 275, ghost: 0).
 | `go_http_handler` | live | go-net-http | `entrypoints.py` |
 | `gpu_function` | inert | language-conventions | _(none)_ |
 | `gpu_kernel` | inert | language-conventions | _(none)_ |
-| `graphql_resolver` | live | graphql, graphql-python, graphql-ruby, phoenix | `entrypoints.py` |
-| `graphql_schema` | live | graphql, graphql-python, graphql-ruby, phoenix | `entrypoints.py` |
+| `graphql_resolver` | live | absinthe, graphql, graphql-python, graphql-ruby | `entrypoints.py` |
+| `graphql_schema` | live | absinthe, graphql, graphql-python, graphql-ruby | `entrypoints.py` |
 | `grpc_client` | inert | go-web | _(none)_ |
 | `grpc_service` | inert | go-web, micronaut | _(none)_ |
 | `guard` | inert | nestjs | _(none)_ |
@@ -158,7 +158,7 @@ Total concepts: **320** (live: 45, inert: 275, ghost: 0).
 | `lens` | inert | http4k | _(none)_ |
 | `library` | inert | codeigniter | _(none)_ |
 | `library_export` | live | library-exports | `entrypoints.py` |
-| `lifecycle` | inert | aiohttp, electron, fastapi, hapi, restify, ring-compojure, solid | _(none)_ |
+| `lifecycle` | inert | electron, fastapi, hapi, restify, ring-compojure, solid | _(none)_ |
 | `lifecycle_hook` | live | android, cocoa, lit, nex, quart, sanic | `entrypoints.py` |
 | `listener` | inert | adonisjs | _(none)_ |
 | `liveview` | live | phoenix | `entrypoints.py` |
@@ -169,7 +169,7 @@ Total concepts: **320** (live: 45, inert: 275, ghost: 0).
 | `mailable` | inert | adonisjs, masonite | _(none)_ |
 | `mailer` | inert | cakephp, fuelphp, hanami, laminas, laravel, padrino, rails | _(none)_ |
 | `main_function` | live | main-functions | `entrypoints.py` |
-| `main_guard` | live | py.py | `entrypoints.py` |
+| `main_guard` | live | clojure.py, py.py | `entrypoints.py` |
 | `main_window` | inert | qt | _(none)_ |
 | `marshalling` | inert | http4k | _(none)_ |
 | `maven_dependency` | inert | config-conventions | _(none)_ |
@@ -181,9 +181,9 @@ Total concepts: **320** (live: 45, inert: 275, ghost: 0).
 | `menu` | inert | electron | _(none)_ |
 | `message_handler` | inert | micronaut | _(none)_ |
 | `metadata_generator` | inert | nextjs, nuxt, remix | _(none)_ |
-| `middleware` | live | adonisjs, aiohttp, akka-http, aspnet, bottle, cakephp, cli-go, codeigniter, django, express, falcon, fastapi, fastify, feathers, flask, flask-appbuilder, giraffe, go-web, grape, graphql, hanami, hapi, http4k, http4s, hummingbird, jakarta-cdi, javalin, koa, ktor, laminas, laravel, litestar, lumen, masonite, micronaut, middleware_chain.py, nextjs, nuxt, openresty, padrino, pedestal, phoenix, play, plug, plumber, quart, restify, ring-compojure, rust-web, sanic, scalatra, scotty, servant, sinatra, slim, sveltekit, tornado, vapor, vertx, yii | `entrypoints.py`, `linkers/middleware_chain.py` |
+| `middleware` | live | adonisjs, aiohttp, aspnet, bottle, cakephp, codeigniter, django, express, falcon, fastapi, fastify, feathers, flask, flask-appbuilder, go-web, grape, graphql, hanami, hapi, http4k, http4s, hummingbird, jakarta-cdi, javalin, koa, laminas, laravel, litestar, lumen, masonite, micronaut, middleware_chain.py, nextjs, nuxt, openresty, padrino, pedestal, phoenix, plug, plumber, quart, restify, ring-compojure, rust-web, sanic, scalatra, scotty, servant, slim, sveltekit, tornado, vapor, vertx, yii | `entrypoints.py`, `linkers/middleware_chain.py` |
 | `migration` | inert | cakephp, codeigniter, fuelphp, vapor, yii | _(none)_ |
-| `model` | live | adonisjs, aspnet, cakephp, codeigniter, django, fastapi, flask, fuelphp, go-web, hanami, jakarta-cdi, laminas, laravel, litestar, lumen, masonite, padrino, phoenix, plug, pyramid, qt, quarkus, quart, rails, rust-web, spring-boot, sveltekit, vapor, yesod, yii | `datamodels.py`, `linkers/orm.py` |
+| `model` | live | adonisjs, aspnet, cakephp, codeigniter, django, fastapi, flask, fuelphp, go-web, hanami, jakarta-cdi, laminas, laravel, litestar, lumen, masonite, padrino, phoenix, pyramid, qt, quarkus, quart, rails, rust-web, spring-boot, sveltekit, vapor, yesod, yii | `datamodels.py`, `linkers/orm.py` |
 | `model_binding` | inert | adonisjs | _(none)_ |
 | `module` | inert | fuelphp, laminas, nestjs, shiny, yii | _(none)_ |
 | `mutation` | inert | remix, sveltekit | _(none)_ |
@@ -209,6 +209,7 @@ Total concepts: **320** (live: 45, inert: 275, ghost: 0).
 | `poetry_dependency` | inert | config-conventions | _(none)_ |
 | `poetry_dev_dependency` | inert | config-conventions | _(none)_ |
 | `policy` | inert | laravel, rails | _(none)_ |
+| `preload_script` | live | electron | `entrypoints.py` |
 | `program_entrypoint` | inert | language-conventions | _(none)_ |
 | `prompt_handler` | inert | mcp, mcp-python | _(none)_ |
 | `property` | inert | qt | _(none)_ |
@@ -234,7 +235,7 @@ Total concepts: **320** (live: 45, inert: 275, ghost: 0).
 | `response` | inert | akka-http, cowboy, giraffe, openresty, pedestal, ring-compojure, roda, scotty, servant, slim | _(none)_ |
 | `response_type` | inert | aspnet | _(none)_ |
 | `rest_callback` | inert | cowboy | _(none)_ |
-| `route` | live | adonisjs, aiohttp, akka-http, aspnet, bottle, cakephp, codeigniter, controller_routes.py, django, express, fastapi, fastify, flask, flask-appbuilder, flask-restful, giraffe, go-web, grape, graphql, hapi, http4k, hummingbird, javalin, jax-rs, koa, ktor, laravel, litestar, lumen, masonite, micronaut, nestjs, nextjs, node-http, nuxt, openresty, padrino, phoenix, play, plug, plumber, pyramid, quart, rails, restify, ring-compojure, roda, router_routes.py, rust-web, sanic, scalatra, scotty, servant, sinatra, slim, solid, spring-boot, stapler, starlette, tornado, vapor, vertx, yesod, yii | `axis_meta_keys.py`, `cli.py`, `entrypoints.py`, `framework_patterns.py`, `linkers/controller_routes.py`, `linkers/http.py`, `linkers/openapi.py`, `linkers/router_routes.py`, `routes.py`, `spec_validator.py`, `tier_filter.py` |
+| `route` | live | adonisjs, aiohttp, akka-http, aspnet, bottle, cakephp, codeigniter, controller_routes.py, django, express, fastapi, fastify, flask, flask-appbuilder, flask-restful, giraffe, go-web, grape, hapi, http4k, hummingbird, javalin, jax-rs, ktor, laravel, litestar, lumen, masonite, micronaut, nestjs, nextjs, node-http, nuxt, openresty, padrino, phoenix, play, plug, plumber, pyramid, quart, rails, restify, ring-compojure, roda, router_routes.py, rust-web, sanic, scalatra, scotty, servant, sinatra, slim, spring-boot, stapler, starlette, tornado, vapor, vertx, yesod, yii | `axis_meta_keys.py`, `cli.py`, `entrypoints.py`, `framework_patterns.py`, `linkers/controller_routes.py`, `linkers/http.py`, `linkers/openapi.py`, `linkers/router_routes.py`, `routes.py`, `spec_validator.py`, `tier_filter.py` |
 | `route_config` | inert | remix, sveltekit | _(none)_ |
 | `route_definition` | inert | roda | _(none)_ |
 | `route_group` | inert | adonisjs, cakephp, codeigniter, giraffe, javalin, lumen, masonite, ring-compojure | _(none)_ |
@@ -247,7 +248,7 @@ Total concepts: **320** (live: 45, inert: 275, ghost: 0).
 | `router` | live | cowboy, fastapi, flask, giraffe, http4k, http4s, laminas, nuxt, pedestal, phoenix, plumber, remix, ring-compojure, router_routes.py, sveltekit, vertx, yesod | `linkers/router_routes.py` |
 | `runtime` | inert | tornado | _(none)_ |
 | `scheduled` | inert | micronaut | _(none)_ |
-| `scheduled_task` | live | celery, go-web, rails | `entrypoints.py` |
+| `scheduled_task` | live | celery, go-cron, rails | `entrypoints.py` |
 | `schema` | live | cli-rust, fastify | `datamodels.py` |
 | `search` | inert | yii | _(none)_ |
 | `security` | inert | fastapi, flask-appbuilder | _(none)_ |
@@ -283,9 +284,9 @@ Total concepts: **320** (live: 45, inert: 275, ghost: 0).
 | `streaming` | inert | akka-http, play | _(none)_ |
 | `stylesheet` | inert | remix | _(none)_ |
 | `subrequest` | inert | openresty | _(none)_ |
-| `supervisor` | inert | phoenix | _(none)_ |
+| `supervisor` | inert | otp | _(none)_ |
 | `system` | inert | electron | _(none)_ |
-| `task` | live | celery, django, go-web, laravel, phoenix, quarkus, rails, rust-web, spring-boot, symfony | `entrypoints.py` |
+| `task` | live | broadway, celery, django, laravel, oban, otp, quarkus, rails, rust-web, spring-boot, symfony | `entrypoints.py` |
 | `telemetry` | inert | electron | _(none)_ |
 | `template` | inert | fuelphp | _(none)_ |
 | `template_filter` | inert | django, flask | _(none)_ |
@@ -294,7 +295,7 @@ Total concepts: **320** (live: 45, inert: 275, ghost: 0).
 | `template_tag` | inert | django | _(none)_ |
 | `template_test` | inert | flask | _(none)_ |
 | `test` | inert | aiohttp, cakephp, laminas, quarkus, tornado, yii | _(none)_ |
-| `test_class` | inert | swiftui | _(none)_ |
+| `test_class` | inert | test-frameworks | _(none)_ |
 | `test_fixture` | inert | test-frameworks | _(none)_ |
 | `test_function` | live | test-frameworks | `entrypoints.py` |
 | `test_lifecycle` | inert | test-frameworks | _(none)_ |
@@ -302,6 +303,7 @@ Total concepts: **320** (live: 45, inert: 275, ghost: 0).
 | `theme` | inert | electron | _(none)_ |
 | `timer` | inert | openresty | _(none)_ |
 | `tool_handler` | inert | mcp, mcp-python | _(none)_ |
+| `top_module` | live | verilog.py | `entrypoints.py` |
 | `transformer` | inert | servant | _(none)_ |
 | `tray` | inert | electron | _(none)_ |
 | `typescript_config` | inert | config-conventions | _(none)_ |
@@ -328,7 +330,7 @@ Total concepts: **320** (live: 45, inert: 275, ghost: 0).
 | `websocket_connection` | inert | rails | _(none)_ |
 | `websocket_emitter` | inert | express | _(none)_ |
 | `websocket_gateway` | live | nestjs | `entrypoints.py` |
-| `websocket_handler` | live | aiohttp, akka-http, cowboy, express, falcon, fastify, feathers, flask, graphql, ktor, laravel, litestar, micronaut, nestjs, phoenix, play, quart, rails, sanic, starlette, tornado, vapor | `entrypoints.py` |
+| `websocket_handler` | live | aiohttp, cowboy, falcon, feathers, flask, graphql, laravel, litestar, micronaut, nestjs, phoenix, quart, rails, sanic, socketio, starlette, tornado, vapor | `entrypoints.py` |
 | `websocket_hub` | inert | aspnet | _(none)_ |
 | `websocket_middleware` | inert | javalin | _(none)_ |
 | `websocket_namespace` | inert | express | _(none)_ |

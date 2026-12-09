@@ -5,6 +5,7 @@ from pathlib import Path
 
 from hypergumbo_core.analyze.base import find_child_by_type
 from unittest.mock import patch, MagicMock
+from hypergumbo_core.identity_schemes import SHAPE_ID_PREFIX
 
 class TestFindKotlinFiles:
     """Tests for Kotlin file discovery."""
@@ -192,7 +193,7 @@ class TestKotlinExtensionFunctions:
 
         # WI-lodij: the analyzer now emits the call as unresolved + a
         # receiver_type_hint; the shared receiver_type_dispatch linker emits the
-        # resolved ast_call_extension edge.
+        # resolved ast_call edge, marked receiver_type.
         unresolved = [
             e for e in result.edges
             if e.edge_type == "calls" and not e.is_resolved
@@ -215,7 +216,8 @@ class TestKotlinExtensionFunctions:
         calls_to_configure = [
             e for e in linked.edges
             if e.edge_type == "calls" and e.dst == configure_sym.id
-            and e.is_resolved and e.evidence_type == "ast_call_extension"
+            and e.is_resolved and e.evidence_type == "ast_call"
+            and e.resolved_by == "receiver_type"
         ]
         assert len(calls_to_configure) >= 1, (
             f"expected a linker-resolved calls→configure edge, got "
@@ -270,7 +272,8 @@ class TestKotlinExtensionFunctions:
         calls_to_sum_safe = [
             e for e in linked.edges
             if e.edge_type == "calls" and e.dst == sum_safe.id
-            and e.is_resolved and e.evidence_type == "ast_call_extension"
+            and e.is_resolved and e.evidence_type == "ast_call"
+            and e.resolved_by == "receiver_type"
         ]
         assert len(calls_to_sum_safe) >= 1, (
             f"expected a linker-resolved calls→sumSafe edge, got "
@@ -911,7 +914,7 @@ class TestKotlinFileReadErrors:
         with patch.object(Path, "read_bytes", side_effect=OSError("Read failed")):
             result = _extract_symbols_from_file(kt_file, parser, run, rel_path="test.kt")
 
-        assert result.symbols == []
+        assert result is None
 
     def test_edge_extraction_handles_read_error(self, tmp_path: Path) -> None:
         """Edge extraction handles file read errors gracefully."""
@@ -991,7 +994,7 @@ class TestKotlinObjectMethodCalls:
 
     def test_object_method_call_resolved(self, tmp_path: Path) -> None:
         """Object method calls are resolved to target symbols."""
-        from hypergumbo_lang_mainstream.kotlin import analyze_kotlin
+        from _kotlin_linked import analyze_and_link
 
         kt_file = tmp_path / "Service.kt"
         kt_file.write_text("""
@@ -1006,7 +1009,7 @@ fun main() {
 }
 """)
 
-        result = analyze_kotlin(tmp_path)
+        result = analyze_and_link(tmp_path)
 
         assert result.run is not None
 
@@ -1033,8 +1036,10 @@ fun main() {
             None,
         )
         assert call_edge is not None
-        assert call_edge.evidence_type == "ast_call_static"
-        assert call_edge.confidence == 0.95
+        # ``Helper.greet()`` names its owner: the analyzer hands the call over
+        # with ``qualifier``, and the linker binds it on that type (ADR-0064).
+        assert (call_edge.evidence_type, call_edge.resolved_by, call_edge.confidence) == ("ast_call", "qualified", 0.85)
+        assert call_edge.confidence == 0.85
 
 class TestKotlinVariableTypeInference:
     """Tests for type inference from constructor assignments."""
@@ -1043,7 +1048,7 @@ class TestKotlinVariableTypeInference:
         self, tmp_path: Path
     ) -> None:
         """Variable method calls resolved via constructor-based type inference."""
-        from hypergumbo_lang_mainstream.kotlin import analyze_kotlin
+        from _kotlin_linked import analyze_and_link
 
         kt_file = tmp_path / "App.kt"
         kt_file.write_text("""
@@ -1059,7 +1064,7 @@ fun main() {
 }
 """)
 
-        result = analyze_kotlin(tmp_path)
+        result = analyze_and_link(tmp_path)
 
         assert result.run is not None
 
@@ -1086,12 +1091,12 @@ fun main() {
             None,
         )
         assert call_edge is not None
-        assert call_edge.evidence_type == "ast_call_type_inferred"
+        assert (call_edge.evidence_type, call_edge.resolved_by, call_edge.confidence) == ("ast_call", "receiver_type", 0.85)
         assert call_edge.confidence == 0.85
 
     def test_parameter_type_inference(self, tmp_path: Path) -> None:
         """Function parameter types should enable method call resolution."""
-        from hypergumbo_lang_mainstream.kotlin import analyze_kotlin
+        from _kotlin_linked import analyze_and_link
 
         kt_file = tmp_path / "App.kt"
         kt_file.write_text("""
@@ -1106,7 +1111,7 @@ fun process(db: Database, data: String) {
 }
 """)
 
-        result = analyze_kotlin(tmp_path)
+        result = analyze_and_link(tmp_path)
 
         assert result.run is not None
 
@@ -1149,8 +1154,8 @@ fun process(db: Database, data: String) {
 
         assert save_edge is not None, "Expected call edge for db.save() via param type inference"
         assert commit_edge is not None, "Expected call edge for db.commit() via param type inference"
-        assert save_edge.evidence_type == "ast_call_type_inferred"
-        assert commit_edge.evidence_type == "ast_call_type_inferred"
+        assert (save_edge.evidence_type, save_edge.resolved_by, save_edge.confidence) == ("ast_call", "receiver_type", 0.85)
+        assert (commit_edge.evidence_type, commit_edge.resolved_by, commit_edge.confidence) == ("ast_call", "receiver_type", 0.85)
 
 class TestKotlinReturnTypeInference:
     """Tests for return type tracking from function return type annotations."""
@@ -1159,7 +1164,7 @@ class TestKotlinReturnTypeInference:
         self, tmp_path: Path
     ) -> None:
         """Functions with return type annotations enable variable type inference."""
-        from hypergumbo_lang_mainstream.kotlin import analyze_kotlin
+        from _kotlin_linked import analyze_and_link
 
         kt_file = tmp_path / "App.kt"
         kt_file.write_text("""
@@ -1177,7 +1182,7 @@ fun main() {
 }
 """)
 
-        result = analyze_kotlin(tmp_path)
+        result = analyze_and_link(tmp_path)
 
         assert result.run is not None
 
@@ -1206,7 +1211,7 @@ fun main() {
             "Expected call edge for client.fetch() via return type inference. "
             f"Edges from main: {[e for e in result.edges if e.src == main_func.id]}"
         )
-        assert call_edge.evidence_type == "ast_call_type_inferred"
+        assert (call_edge.evidence_type, call_edge.resolved_by, call_edge.confidence) == ("ast_call", "receiver_type", 0.85)
 
     def test_type_inference_no_annotation_no_resolution(
         self, tmp_path: Path
@@ -1261,7 +1266,7 @@ fun main() {
         self, tmp_path: Path
     ) -> None:
         """Navigation calls (factory.create()) also track return types."""
-        from hypergumbo_lang_mainstream.kotlin import analyze_kotlin
+        from _kotlin_linked import analyze_and_link
 
         kt_file = tmp_path / "App.kt"
         kt_file.write_text("""
@@ -1282,7 +1287,7 @@ fun main() {
 }
 """)
 
-        result = analyze_kotlin(tmp_path)
+        result = analyze_and_link(tmp_path)
 
         assert result.run is not None
 
@@ -1311,59 +1316,7 @@ fun main() {
             "Expected call edge for client.fetch() via navigation return type inference. "
             f"Edges from main: {[e for e in result.edges if e.src == main_func.id]}"
         )
-        assert call_edge.evidence_type == "ast_call_type_inferred"
-
-class TestKotlinReturnTypeExtraction:
-    """Unit tests for _extract_kotlin_return_type_name helper."""
-
-    def test_simple_return_type(self) -> None:
-        """Extracts simple return type from Kotlin signature."""
-        from hypergumbo_lang_mainstream.kotlin import _extract_kotlin_return_type_name
-
-        assert _extract_kotlin_return_type_name("(): ServiceClient") == "ServiceClient"
-
-    def test_with_params(self) -> None:
-        """Extracts return type with parameters."""
-        from hypergumbo_lang_mainstream.kotlin import _extract_kotlin_return_type_name
-
-        assert _extract_kotlin_return_type_name("(name: String, age: Int): User") == "User"
-
-    def test_no_return_type(self) -> None:
-        """Returns None when no return type annotation."""
-        from hypergumbo_lang_mainstream.kotlin import _extract_kotlin_return_type_name
-
-        assert _extract_kotlin_return_type_name("()") is None
-
-    def test_none_signature(self) -> None:
-        """Returns None for None signature."""
-        from hypergumbo_lang_mainstream.kotlin import _extract_kotlin_return_type_name
-
-        assert _extract_kotlin_return_type_name(None) is None
-
-    def test_generic_return_type(self) -> None:
-        """Returns None for generic return types (not simple identifier)."""
-        from hypergumbo_lang_mainstream.kotlin import _extract_kotlin_return_type_name
-
-        assert _extract_kotlin_return_type_name("(): List<String>") is None
-
-    def test_nullable_return_type_strips_question_mark(self) -> None:
-        """WI-jujup Tier 2: nullable suffix is stripped so the underlying
-        type still drives var_types inference. Pre-WI-jujup this returned
-        None, dropping the receiver type for any user-class return that
-        happened to be declared nullable.
-        """
-        from hypergumbo_lang_mainstream.kotlin import _extract_kotlin_return_type_name
-
-        # Nullable user class: ``Foo?`` → ``Foo`` (downstream var_types
-        # tracks the non-null type; null-handling is a separate concern).
-        assert _extract_kotlin_return_type_name("(): User?") == "User"
-
-        # Nullable still ignores primitive-looking lowercase names because
-        # those wouldn't appear in class_symbols anyway, but we should
-        # still strip the suffix so the value is at least an identifier.
-        # Kotlin convention: type names start with uppercase, so a
-        # lowercase result is filtered out via isidentifier()+title-check.
-        assert _extract_kotlin_return_type_name("(): Result?") == "Result"
+        assert (call_edge.evidence_type, call_edge.resolved_by, call_edge.confidence) == ("ast_call", "receiver_type", 0.85)
 
 class TestKotlinThisMethodCalls:
     """Tests for this.method() call resolution."""
@@ -1412,8 +1365,9 @@ class Service {
             None,
         )
         assert call_edge is not None
-        assert call_edge.evidence_type == "ast_call_this"
-        assert call_edge.confidence == 0.90
+        assert call_edge.evidence_type == "ast_call"
+        assert call_edge.resolved_by == "own_type"
+        assert call_edge.confidence == 0.95
 
     def test_this_property_method_call_resolved(self, tmp_path: Path) -> None:
         """this.property.method() calls resolve via constructor parameter types.
@@ -1424,7 +1378,7 @@ class Service {
             }
         The call this.svc.process() should resolve to Service.process.
         """
-        from hypergumbo_lang_mainstream.kotlin import analyze_kotlin
+        from _kotlin_linked import analyze_and_link
 
         svc_file = tmp_path / "Service.kt"
         svc_file.write_text("""
@@ -1444,7 +1398,7 @@ class Controller(private val svc: Service) {
 }
 """)
 
-        result = analyze_kotlin(tmp_path)
+        result = analyze_and_link(tmp_path)
 
         assert result.run is not None
 
@@ -1482,7 +1436,7 @@ class Controller(private val svc: Service) {
         Generic type parameters (e.g., Repository<User>) are stripped to the
         base type (Repository) for method call resolution.
         """
-        from hypergumbo_lang_mainstream.kotlin import analyze_kotlin
+        from _kotlin_linked import analyze_and_link
 
         repo_file = tmp_path / "Repository.kt"
         repo_file.write_text("""
@@ -1502,7 +1456,7 @@ class Controller(private val repo: Repository<String>) {
 }
 """)
 
-        result = analyze_kotlin(tmp_path)
+        result = analyze_and_link(tmp_path)
 
         list_method = next(
             (s for s in result.symbols if "list" in s.name
@@ -1645,7 +1599,7 @@ class TestKotlinLambdaCallAttribution:
 
         The call to helper() should be attributed to main, not lost.
         """
-        from hypergumbo_lang_mainstream.kotlin import analyze_kotlin
+        from _kotlin_linked import analyze_and_link
 
         kt_file = tmp_path / "App.kt"
         kt_file.write_text("""
@@ -1661,7 +1615,7 @@ fun main() {
 }
 """)
 
-        result = analyze_kotlin(tmp_path)
+        result = analyze_and_link(tmp_path)
 
         # Find symbols
         main_func = next((s for s in result.symbols if s.name == "main"), None)
@@ -1692,7 +1646,7 @@ fun main() {
 
         The call to doWork() should be attributed to caller.
         """
-        from hypergumbo_lang_mainstream.kotlin import analyze_kotlin
+        from _kotlin_linked import analyze_and_link
 
         kt_file = tmp_path / "Callback.kt"
         kt_file.write_text("""
@@ -1709,7 +1663,7 @@ fun caller() {
 }
 """)
 
-        result = analyze_kotlin(tmp_path)
+        result = analyze_and_link(tmp_path)
 
         # Find symbols
         caller_func = next((s for s in result.symbols if s.name == "caller"), None)
@@ -1742,7 +1696,7 @@ fun caller() {
                 }
             }
         """
-        from hypergumbo_lang_mainstream.kotlin import analyze_kotlin
+        from _kotlin_linked import analyze_and_link
 
         kt_file = tmp_path / "Nested.kt"
         kt_file.write_text("""
@@ -1760,7 +1714,7 @@ fun outer() {
 }
 """)
 
-        result = analyze_kotlin(tmp_path)
+        result = analyze_and_link(tmp_path)
 
         # Find symbols
         outer_func = next((s for s in result.symbols if s.name == "outer"), None)
@@ -1811,9 +1765,11 @@ val result = helper()
         helper_func = next((s for s in result.symbols if s.name == "helper"), None)
         assert helper_func is not None
 
+        # The call is reported for the shared linkers (ADR-0064); its caller
+        # is the file anchor either way.
         call_edges = [
             e for e in result.edges
-            if e.dst == helper_func.id and e.edge_type == "calls"
+            if (e.meta or {}).get("callee_name") == "helper" and e.edge_type == "calls"
         ]
         assert len(call_edges) == 1, [e.src for e in call_edges]
         assert call_edges[0].src.endswith(":1-1:file:file"), call_edges[0].src
@@ -2412,7 +2368,7 @@ class TestKotlinShapeId:
         result = analyze_kotlin(tmp_path)
         func = next(s for s in result.symbols if s.kind == "function")
         assert func.shape_id is not None
-        assert func.shape_id.startswith("hgshapeid4:")
+        assert func.shape_id.startswith(SHAPE_ID_PREFIX)
 
     def test_class_has_shape_id(self, tmp_path: Path) -> None:
         from hypergumbo_lang_mainstream.kotlin import analyze_kotlin
@@ -2423,7 +2379,7 @@ class TestKotlinShapeId:
         result = analyze_kotlin(tmp_path)
         cls = next(s for s in result.symbols if s.kind == "class")
         assert cls.shape_id is not None
-        assert cls.shape_id.startswith("hgshapeid4:")
+        assert cls.shape_id.startswith(SHAPE_ID_PREFIX)
 
 
 class TestKotlinLinesOfCode:
@@ -2603,11 +2559,11 @@ class TestBareCallsStayInTheirType:
     """
 
     def _calls(self, tmp_path: Path, files: dict[str, str]):
-        from hypergumbo_lang_mainstream.kotlin import analyze_kotlin
+        from _kotlin_linked import analyze_and_link
 
         for name, code in files.items():
             (tmp_path / name).write_text(code)
-        result = analyze_kotlin(tmp_path)
+        result = analyze_and_link(tmp_path)
         names = {s.id: s.name for s in result.symbols}
         calls = [e for e in result.edges if e.edge_type == "calls"]
         return {(names.get(e.src), names.get(e.dst)) for e in calls}, calls

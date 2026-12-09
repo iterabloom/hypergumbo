@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from hypergumbo_core import resolved_by
 from hypergumbo_core.ir import AnalysisRun, Edge, Span, Symbol
 from hypergumbo_core.linkers.registry import LinkerContext
 
@@ -103,6 +104,7 @@ class TestCgoLinkerBasic:
         assert edge.edge_type == "calls"
         assert edge.src == go_func.id
         assert edge.dst == c_func.id
+        assert edge.resolved_by == resolved_by.KEY_MATCH
 
     def test_links_multiple_cgo_calls(self) -> None:
         """Links multiple Go cgo calls to their C implementations."""

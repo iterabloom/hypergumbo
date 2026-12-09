@@ -82,7 +82,9 @@ def test_seam_is_inactive_when_env_unset(tmp_path: Path) -> None:
             "bash",
             "-c",
             f"source '{FORGEJO_LIB}' >/dev/null 2>&1; "
-            "declare -f poll_ci | head -20",
+            # poll_ci records the commit a passed poll ran on and hands the
+            # polling itself to _poll_ci_verdict, where the seam lives.
+            "declare -f _poll_ci_verdict | head -20",
         ],
         env={"PATH": "/usr/bin:/bin"},
         capture_output=True,
@@ -90,7 +92,7 @@ def test_seam_is_inactive_when_env_unset(tmp_path: Path) -> None:
         timeout=5,
     )
     assert "AUTOPR_TEST_POLL_EXITS" in result.stdout, (
-        "seam should be declared in the poll_ci function body"
+        "seam should be declared in the body of the function that polls"
     )
 
 

@@ -1,0 +1,87 @@
+- op: create  # b9d2
+  at: '2026-11-17T08:58:22Z'  # b9d2
+  by: agent  # b9d2
+  actor: jgstern_agent  # b9d2
+  clock: 1  # b9d2
+  nonce: b9d2  # b9d2
+  data:  # b9d2
+    kind: work_item  # b9d2
+    title: "By-statement selector: count its bar from the run records (30 runs with a failed test, none outside the selection) and switch it on at 30 clean"  # b9d2
+    status: todo_hard  # b9d2
+    priority: 3  # b9d2
+    parent:  # b9d2
+    tags:  # b9d2
+    - smart_test  # b9d2
+    - fast_smart_test_plan  # b9d2
+    isbefore: []  # b9d2
+    duplicate_of: []  # b9d2
+    not_duplicate_of: []  # b9d2
+    pr_ref:  # b9d2
+    description: "WHAT (owner rulings of 2026-11-17). The by-statement selector goes live when 30 runs that had a failed test show no failed test outside what the selector picked. Logged PAST runs count: any row of ~/hypergumbo_lab_notebook/run_records.jsonl that names the changed files and a failed test (about 600 rows with a failure on 2026-11-17, most of them deliberate mutation controls and work in progress). The agent switches the selector on itself at 30 with zero misses and tells the owner. ONE MISS: it stays off and the miss is filed.\n\nSTATE THE WEAKNESS WITH THE COUNT. Explicit-path runs only tried tests someone had already chosen, so they cannot show a failure in a test nobody ran. Count selected runs and explicit-path runs separately. Zero misses in 30 bounds the miss rate near 10% (95%), not at zero; the twice-daily full run is what catches the rest.\n\nWHAT TO BUILD. A command that replays the selector over the run records and prints: rows usable, rows with a failed test, failed tests inside and outside the selection, by run kind. Then the switch: smart-test selects by statement by default, with an opt-out flag, and every selected test runs.\n\nCLOSE CONDITION. The command's output at the moment of the switch, kept in the notebook; the switch merged; a live selected run under the new default with its test count and wall time.\n\nSOURCE. ~/hypergumbo_lab_notebook/fast_smart_test_plan_11152026.md; the owner's rulings of 2026-11-17 are its second 'Made' table. Measurements: ~/hypergumbo_lab_notebook/fast_smart_test_followup_11172026/README.md, slice_graph_11152026/README.md, stale_graph_1a_11152026/README.md, fast_smart_test_11152026/README.md (the 37-PR replay)."  # b9d2
+    fields: {}  # b9d2
+- op: discuss  # 40e2
+  at: '2026-11-17T20:47:53Z'  # 40e2
+  by: agent  # 40e2
+  actor: jgstern_agent  # 40e2
+  clock: 2  # 40e2
+  nonce: '40e2'  # 40e2
+  message: "Merged as PR #2238, dev SHA 1aa0f82728b8."  # 40e2
+- op: discuss  # 0ddd
+  at: '2026-11-18T01:01:43Z'  # 0ddd
+  by: agent  # 0ddd
+  actor: jgstern_agent  # 0ddd
+  clock: 3  # 0ddd
+  nonce: 0ddd  # 0ddd
+  message: "THE COUNT, 2026-11-18 01:00 UTC, and why the selector is NOT switched on. (1) The command (PR #2238) and a planted-fault campaign: 210 faults, one statement each, in functions of package source outside the selector's files; 106 were stopped by the type gate before any test ran; 104 ran the test files of every test that reached the function; 93 failed a test (653 failed tests). 'coverage-select statement-bar' prints: 88 informative runs / 30, 0 runs with a failed test left out, verdict MET. (2) That definition is too generous: in most of those runs the selector chose every test that reached the function, so nothing could be missed. Stricter count, runs in which it LEFT TESTS OUT: 40 (39 distinct faults), 781 of 1,423 reaching tests left out, none of them failed. The command still prints the generous number; changing it is owed. (3) THE MISS. 13 failed tests in 3 runs are tests coverage can speak for that the index does not pair with the changed function at all: a memoised function, a module-shared fixture, a test that also works through a subprocess (INV-kahit, filed with the cases). The run record does not count them (it counts only tests that reached the function), but a selector applied test by test would have left all 13 out. I count that as a miss: per the owner's ruling it stays off. (4) WHAT IS LEFT OF THE IDEA. Applied file by file, with files holding an unmeasured test kept as narrowing already requires, 0 of the 93 runs lose a failing test file, and it keeps 480 test files where 571 hold a test that reached the function. That is a smaller saving than the plan's test-level figures, and it is an observation over 93 runs, not a guarantee (a cache filled by a test in another file is not held). NOT BUILT, NOT DECIDED: a file-level switch. It needs its saving measured against today's narrowing (which keeps every file that touched the changed FILE) before it is worth building. Evidence: ~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/bar/ (campaign_*_summary.txt, file_level_summary.txt). ITEM STAYS OPEN."  # 0ddd
+- op: discuss  # 616a
+  at: '2026-11-18T01:07:28Z'  # 616a
+  by: agent  # 616a
+  actor: jgstern_agent  # 616a
+  clock: 4  # 616a
+  nonce: 616a  # 616a
+  message: "MEASURED 2026-11-18 01:10 UTC: what a FILE-level by-statement keep set would save over today's narrowing, on the campaign's faults with no test run (~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/bar/saving.py, saving_summary.txt, saving.json). For each of 209 single-statement faults (one more broke the graph walk itself and is left out): G = the test files the stored graph names for the changed file; today = the real 'coverage-select narrow' over G; by statement = the same droppable set with the keep set replaced by the files holding a test the selector selects. Summed over the faults: G 50,937 test files; today keeps 28,440 (55.8%); by statement keeps 15,972 (31.4%), i.e. 12,468 fewer than today (44%). It keeps fewer files in 164 of the 209, never a file today drops; median per fault 107 -> 79 files. Today's narrowing refused none of these (they are function-body changes; it refuses about 4 in 5 real commits, where neither selector narrows). UNITS: test FILES, not test time; the timing store was not joined. WHAT THIS DOES NOT ANSWER: whether the 44% is safe. Over the 93 faults that failed a test the file-level set lost no failing file, but INV-kahit's shapes (a cache filled by a test in another file) are not excluded by anything. MY RECOMMENDATION, not a decision: do not build the switch until INV-kahit has a rule (at least: a function under a cache decorator, and a function reached only in fixture setup, fall back to today's keep set), then shadow the FILE-level answer in the run record and count it the way the test-level one was counted."  # 616a
+- op: discuss  # 7946
+  at: '2026-11-18T01:38:24Z'  # 7946
+  by: agent  # 7946
+  actor: jgstern_agent  # 7946
+  clock: 5  # 7946
+  nonce: '7946'  # 7946
+  message: "Merged as PR #2244, dev SHA a88164ee646a."  # 7946
+- op: update  # 1bce
+  at: '2026-11-18T03:03:40Z'  # 1bce
+  by: agent  # 1bce
+  actor: jgstern_agent  # 1bce
+  clock: 6  # 1bce
+  nonce: 1bce  # 1bce
+  set: {}  # 1bce
+  add:  # 1bce
+    isbefore: [WI-kunah-rahuv-batab-bakar-vikat-jogig-fadit-durun]  # 1bce
+- op: discuss  # c674
+  at: '2026-11-18T21:34:40Z'  # c674
+  by: agent  # c674
+  actor: jgstern_agent  # c674
+  clock: 7  # c674
+  nonce: c674  # c674
+  message: "Merged as PR #2260, dev SHA 61b03763f00b."  # c674
+- op: discuss  # b769
+  at: '2026-11-18T21:35:25Z'  # b769
+  by: agent  # b769
+  actor: jgstern_agent  # b769
+  clock: 8  # b769
+  nonce: b769  # b769
+  message: "Merged as PR #2260 (dev 61b03763f): the switch. Bar: campaign 5 (WI-sadus), 42 runs that failed a test, 0 real misses; 0/42 bounds the per-run miss rate below about 7% (95%), not at zero. Pre-merge end-to-end (BASE_BRANCH=HEAD, one equivalent edit in limits.py): 217 files, 2,554 tests ran, 1,581 left out (0.4 s to decide), coverage gate 100%; the 2 failures were kept readers. STILL OWED for the close condition: a live selected run on dev under the new default, with test count and wall time."  # b769
+- op: update  # 4804
+  at: '2026-11-18T22:18:49Z'  # 4804
+  by: agent  # 4804
+  actor: jgstern_agent  # 4804
+  clock: 9  # 4804
+  nonce: '4804'  # 4804
+  set:  # 4804
+    status: done  # 4804
+- op: discuss  # 5062
+  at: '2026-11-18T22:18:49Z'  # 5062
+  by: agent  # 5062
+  actor: jgstern_agent  # 5062
+  clock: 10  # 5062
+  nonce: '5062'  # 5062
+  message: "CLOSE CONDITION MET. (1) The count at the switch: campaign 5 (bar/campaign5_summary.txt): 42 runs that failed a test, 35 narrowed, 0 failed tests outside the selection that fail alone with the fault (278 order-dependent from one test-only cleanup fault; gap filed WI-kihah). 0/42 bounds the per-run miss rate below about 7% (95%), not at zero. (2) The switch merged: PR #2260 (dev 61b03763f). (3) Live selected run under the new default, dev 3852addf6, one equivalent edit in graph_select.mentions on a throwaway branch, plain 'scripts/smart-test': stored graph 30; 100 test files; 'by-statement: left out 12 of the 19 indexed test(s) it could judge, in 1 file(s); 2 kept to cover the changed files (0.3 s)'; 2,559 passed, 4 skipped; coverage gate 100%; 251 s to the end of the tests (tests 242 s), 4m28s wall. The saving there is small: 34 of the 100 files were the read-record union's, which run whole. Pre-merge e2e on limits.py: 2,554 ran, 1,581 left out. The CI manifest still lists files (WI-kunah next)."  # 5062

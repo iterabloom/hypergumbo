@@ -138,3 +138,44 @@ def test_re_adding_named_overwrites() -> None:
     scope.add_named("first.module", "foo")
     scope.add_named("second.module", "foo")
     assert scope.resolve("foo") == CanonicalName(module="second.module", name="foo")
+
+
+# --- what the shared call-resolution pass reads (ADR-0064, piece b) ---
+
+
+def test_an_open_wildcard_names_a_module_whose_exports_are_not_listed() -> None:
+    """``using System.Text;`` / ``use crate::m::*;``: every name of the module
+    is in scope and the analyzer does not know which ones exist. The scope
+    keeps the MODULE; who declares what is the declaration index's business."""
+    scope = ImportScope()
+    scope.add_open_wildcard("System.Text")
+    scope.add_open_wildcard("MyApp.Util")
+    scope.add_open_wildcard("System.Text")
+    assert scope.wildcard_modules == ("System.Text", "MyApp.Util")
+    assert scope.resolve("StringBuilder") is None
+
+
+def test_an_explicit_binding_can_be_read_on_its_own() -> None:
+    """``resolve`` answers for a named binding or a namespace alias; a resolver
+    that asks "is this local name an alias of a declaration" reads ``named``."""
+    scope = ImportScope()
+    scope.add_named("MyApp.Util", "Helper", alias="H")
+    scope.add_namespace("MyApp.Util", "U")
+    assert scope.named("H") == CanonicalName("MyApp.Util", "Helper")
+    assert scope.named("U") is None
+
+
+def test_a_namespace_group_names_every_module_of_one_prefix() -> None:
+    """Dart: two imports under one prefix make ONE namespace, the union of
+    what both provide. ``namespaces`` lists the modules; ``namespace`` answers
+    only for a prefix that names one module, so a reader that knows no
+    groups binds nothing through it."""
+    group = ImportScope()
+    for module in ("a.dart", "b.dart", "a.dart"):
+        group.add_namespace_group(module, "p")
+    assert group.namespaces("p") == ("a.dart", "b.dart")
+    assert group.namespace("p") is None
+    single = ImportScope()
+    single.add_namespace("a.dart", "p")
+    assert single.namespaces("p") == ("a.dart",)
+    assert single.namespaces("q") == ()

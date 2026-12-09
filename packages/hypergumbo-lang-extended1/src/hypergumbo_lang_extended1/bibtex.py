@@ -32,13 +32,14 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar
 
-from hypergumbo_core.ir import Span, Symbol, make_pass_id
+from hypergumbo_core.ir import NodeId, Span, Symbol, make_pass_id
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
     FileAnalysis,
     TreeSitterAnalyzer,
     iter_tree,
     make_doc_stable_id,
+    make_symbol_id,
 )
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.analyze.base import node_own_text as _get_node_text
@@ -65,9 +66,14 @@ def is_bibtex_tree_sitter_available() -> bool:
 
 
 
-def _make_symbol_id(path: Path, key: str, kind: str, line: int) -> str:
-    """Create a stable symbol ID."""
-    return f"bibtex:{path}:{line}-{line}:{key}:{kind}"
+def _make_symbol_id(path: Path, key: str, kind: str, line: int) -> NodeId:
+    """The entry's node id, through the factory.
+
+    A citation key may hold a ':' (``knuth:1984``), which the name slot folds
+    to '.' so the id parses back into its five slots (ADR-0036 Ruling 1);
+    Symbol.name keeps the key.
+    """
+    return make_symbol_id("bibtex", str(path), line, line, key, kind)
 
 
 def _extract_entry(
@@ -157,7 +163,7 @@ class BibtexAnalyzer(TreeSitterAnalyzer):
             if node.type == "entry":
                 sym = _extract_entry(node, rel_path, run.execution_id)
                 if sym:
-                    analysis.symbols.append(sym)
+                    analysis.add_symbol(sym)
 
         return analysis
 

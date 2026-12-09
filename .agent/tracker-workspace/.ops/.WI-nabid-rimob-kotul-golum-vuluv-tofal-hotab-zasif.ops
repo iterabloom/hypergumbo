@@ -1,0 +1,37 @@
+- op: create  # 97be
+  at: '2026-12-05T04:42:09Z'  # 97be
+  by: agent  # 97be
+  actor: jgstern_agent  # 97be
+  clock: 1  # 97be
+  nonce: 97be  # 97be
+  data:  # 97be
+    kind: work_item  # 97be
+    title: "hypergumbo jank: package lineage keeps one row per package through moves, splits, merges and re-roots (fixtures first)"  # 97be
+    status: todo_hard  # 97be
+    priority: 2  # 97be
+    parent:  # 97be
+    tags:  # 97be
+    - jank  # 97be
+    - developer_experience  # 97be
+    isbefore: []  # 97be
+    duplicate_of: []  # 97be
+    not_duplicate_of: []  # 97be
+    pr_ref:  # 97be
+    description: "Package lineage for `hypergumbo jank`: keep one heatmap row per package through moves, splits, merges and re-roots, following the rule the jank ADR sets. This is the plan's top risk (§7.1): rows keyed by today's paths make reorganized history vanish or show as a dead package beside a new one. Plan: ~/hypergumbo_lab_notebook/notebookjournal_12042026_2310.md §5.1.\n\n- A row is a Python package directory (holds __init__.py), falling back to a directory at configurable depth.\n- When one commit moves most of a package's files from A to B (threshold set from data), record A -> B and join the history into one row labeled with both names.\n- A split or merge shows its lineage in the drill-down; history is never silently attributed to one side.\n\nFixtures first: synthetic git repos for package move, rename-with-edits, split into two, merge of two, re-root of the whole tree (src/ layout change), and a move spread over several commits.\n\nCLOSE WHEN: each fixture yields the lineage the ADR specifies, and on this repo's history the rule's output is listed in the item thread for owner review."  # 97be
+    fields: {}  # 97be
+- op: update  # d100
+  at: '2026-12-05T04:45:34Z'  # d100
+  by: agent  # d100
+  actor: jgstern_agent  # d100
+  clock: 2  # d100
+  nonce: d100  # d100
+  set: {}  # d100
+  add:  # d100
+    isbefore: [WI-fuzad-burat-mizis-punap-saduf-nodih-nanid-sanah]  # d100
+- op: discuss  # 4c0e
+  at: '2026-12-05T11:58:19Z'  # 4c0e
+  by: agent  # 4c0e
+  actor: jgstern_agent  # 4c0e
+  clock: 3  # 4c0e
+  nonce: 4c0e  # 4c0e
+  message: "PROGRESS, NOT CLOSED. Merged in PR #2571 (jank/space.py). Fixtures present, by test name in test_jank_space.py: a whole package moving to a new name (one row), a split (both edges, joins neither), a merge into an existing package, two packages merging into a new one, a small move (no edge) with a reused name, an __init__.py arriving or leaving. I found no fixture for a re-root of the whole tree, a rename with edits, or a move spread over several commits (read by test name, not by body).\nRun on this repository at dev after PR #2571 (9,182 first-parent commits; outputs in ~/hg_wt_scratch/jank_dogfood/; the survey read is the behavior map of the PR branch, one test-only commit before the merge).\nTHE RULE'S OUTPUT ON THIS REPOSITORY, FOR OWNER REVIEW (73 package rows, 10 with lineage, 11 distinct edges; commit, from -> to, share of the source's lines, joined):\n4f65e3c65 src/hypergumbo -> packages/hypergumbo-core/src/hypergumbo_core share 1.0 joined True\n4f65e3c65 src/hypergumbo/analyze -> packages/hypergumbo-lang-common/src/hypergumbo_lang_common share 0.3176 joined False\n4f65e3c65 src/hypergumbo/analyze -> packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1 share 0.2666 joined False\n4f65e3c65 src/hypergumbo/analyze -> packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream share 0.4027 joined False\n4f65e3c65 src/hypergumbo/linkers -> packages/hypergumbo-core/src/hypergumbo_core/linkers share 1.0 joined True\n4f65e3c65 src/hypergumbo/selection -> packages/hypergumbo-core/src/hypergumbo_core/selection share 1.0 joined True\nc20e85312 tests -> packages/hypergumbo-core share 0.4986 joined False\nc20e85312 tests -> packages/hypergumbo-lang-mainstream share 0.2692 joined False\nd68a14fb8 vendor/tree-sitter-circom -> packages/hypergumbo-core/src/hypergumbo_core share 1.0 joined False\nd68a14fb8 vendor/tree-sitter-lean -> packages/hypergumbo-core/src/hypergumbo_core share 1.0 joined False\nd68a14fb8 vendor/tree-sitter-wolfram -> packages/hypergumbo-core/src/hypergumbo_core share 1.0 joined False\nTo look at: the three vendor/tree-sitter-* rows each record an unjoined edge into hypergumbo_core with share 1.0.\nLEFT TO CLOSE: the three fixtures above, and the owner's review of this list."  # 4c0e

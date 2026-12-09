@@ -1,0 +1,57 @@
+- op: create  # 82d1
+  at: '2026-12-05T04:24:54Z'  # 82d1
+  by: agent  # 82d1
+  actor: jgstern_agent  # 82d1
+  clock: 1  # 82d1
+  nonce: 82d1  # 82d1
+  data:  # 82d1
+    kind: work_item  # 82d1
+    title: "git launches outside discovery: sketch runs git without GIT_NO_LAZY_FETCH, so a shipped partial-clone .git runs its configured upload-pack, seen on sketch (repo-planted uploadpack ran 12 times)"  # 82d1
+    status: todo_hard  # 82d1
+    priority: 1  # 82d1
+    parent:  # 82d1
+    tags:  # 82d1
+    - security  # 82d1
+    isbefore: []  # 82d1
+    duplicate_of: []  # 82d1
+    not_duplicate_of: []  # 82d1
+    pr_ref:  # 82d1
+    description: "REPRO (verification workflow, 2026-12-05; artifacts ~/hg_wt_scratch/scipts_exec/refute_*/): an analysed tree that ships its own .git (copied or unpacked, not freshly cloned) configured as a partial clone (extensions.partialClone, remote.origin.promisor=true, remote.origin.uploadpack=<repo script>) with the HEAD commit object missing. `hypergumbo sketch .` (with --backend tree-sitter too) runs the repo script: 12 times per sketch.\n\nMECHANISM: sketch_embeddings._get_repo_fingerprint (sketch_embeddings.py:1301; git at :1325, :1332 through _run_git_command :1273) runs `git rev-list` without GIT_NO_LAZY_FETCH=1 and without stripping GIT_* variables, unlike discovery.py:1520-1549, so git lazy-fetches and runs the configured upload-pack.\n\nEXTENT: sketch_embeddings reproduced. Not audited: in_repo_catalogues._git (in_repo_catalogues.py:116-131, ls-files/status read the index so core.fsmonitor could fire), repo_fingerprint._run_git (repo_fingerprint.py:142-163), and git calls in verify-claims, slice, search.\n\nCLOSE WHEN: every git process hypergumbo starts goes through one helper with discovery's environment (GIT_NO_LAZY_FETCH=1, GIT_* stripped) and options that keep fsmonitor/hooks off (e.g. -c core.fsmonitor=false), and a trap .git test (promisor uploadpack, fsmonitor, hooks) shows no marker for survey, sketch and the other subcommands that run git."  # 82d1
+    fields: {}  # 82d1
+- op: discuss  # e02c
+  at: '2026-12-05T23:43:28Z'  # e02c
+  by: agent  # e02c
+  actor: jgstern_agent  # e02c
+  clock: 2  # e02c
+  nonce: e02c  # e02c
+  message: "QUEUED (owner 2026-12-05, in session: \"please tackle WI-nofog and WI-robip by adding them to the end of the queue. any uncertainties, just decide by careful investigation of the docs, ADRs, spec, etc in the hypergumbo spirit\"). Place: step 9, the last of the queue, after the WI-jatob validation, the batch (what the backends leave; Swift; Rust last) and WI-bajik + WI-jubag. WI-nofog and WI-robip are built together. Open questions are the agent's to decide from the docs, the ADRs and the spec, and are recorded on the item as agent decisions. The queue as a whole: LIVE.md section 4 of the lab notebook."  # e02c
+- op: discuss  # cdf0
+  at: '2026-12-06T04:54:45Z'  # cdf0
+  by: agent  # cdf0
+  actor: jgstern_agent  # cdf0
+  clock: 3  # cdf0
+  nonce: cdf0  # cdf0
+  message: "STARTED 2026-12-06 (a worker in its own worktree, built beside queue step 7 because the files do not overlap; its pull request comes when the main checkout is free). AGENT DECISIONS (the owner's instruction of 12-05: decide from the docs, the ADRs and the spec; these are the agent's, not owner rulings). Brief: ~/hg_wt/SEC9_BRIEF.md.\n1. The wrapper owns the hardening, not each caller: repo_inspect_git applies the environment scrub (discovery._repo_git's moves into it; GIT_NO_LAZY_FETCH=1, the redirecting GIT_* dropped) and the options that beat a shipped .git/config (core.fsmonitor=false, core.hooksPath=/dev/null, protocol.allow=never, ...). Basis: safety_zones.py keys the repo_inspection zone on the wrapper functions; a scrub each caller must remember is how sketch_embeddings came to lack it.\n2. Sweep by subcommand, not by instance: for each git subcommand hypergumbo runs, which config keys can start a program (fsmonitor, hooks, lazy fetch, external diff / textconv, clean / smudge filters, alternateRefsCommand, includes); a key that cannot be overridden (free filter names) is closed by not running that subcommand. Each closed by a trap test whose control arm shows the trap is real.\n3. A probe resolves and runs outside the repository, as the scip-typescript probe already does (tool_path.resolve_outside, outside_environment, a scratch working directory), through one shared helper for the four install modules.\n4. Cost accepted: from a neutral directory the rustup proxy answers for the user's default toolchain, so a repository whose pinned toolchain alone has rust-analyzer probes as unavailable. The indexing run of an opted-in backend (a trust grant) is not changed.\n5. SECURITY.md and the two wrapper docstrings are rewritten to what is true after the change, what is not closed included."  # cdf0
+- op: discuss  # b56f
+  at: '2026-12-06T08:36:15Z'  # b56f
+  by: agent  # b56f
+  actor: jgstern_agent  # b56f
+  clock: 4  # b56f
+  nonce: b56f  # b56f
+  message: "PROGRESS 2026-12-06. Built by a worker (6 commits, ~/hg_wt/sec9; integrated on a branch, not pushed). Both filed repros re-run by the orchestrator on the integrated branch: no marker (dev: 1 line for the rust-analyzer probe, 12 runs of the planted upload-pack on sketch). An independent adversarial review with its own trap repositories (~/hg_wt_scratch/sec9/review/REVIEW_sec9.md) then found 1 HIGH, 3 MEDIUM, 7 LOW; an all-keys trap wrote no marker across 14 default subcommands. AGENT DECISIONS on the findings (the agent's, under the owner's instruction for these items; not owner rulings), now being built:\n1. git runs from a neutral working directory and names the repository with -C: a version-manager shim for git otherwise lets the repository's .tool-versions pick the git binary (7 marker lines on survey on the hardened branch).\n2. verify-claims hands the probe the repository root it has.\n3. Every backend's INDEX run resolves its program outside the repository too (reverses the brief's decision 3 for the resolution step only).\n4. The analysed repository's own .hypergumbo.toml may no longer switch scip-python on. Basis: ADR-0045 ruling 3 (project config may not set security-gated keys); ruling 5 admitted the key on the premise that the run starts nothing the repository chooses, and the review showed that false: scip-python changes into the project and runs pip3 / python3 from PATH, so with a version-manager shim the repository's .tool-versions chooses the program, on a default survey. The user's own tiers still enable it. To be recorded in ADR-0045; re-admitted when scip-python is run so that it launches nothing in the project (to be filed).\n5. jank on a partial clone the user made: the fetch stays refused (the wrapper cannot tell it from a shipped one); the refusal says so in hypergumbo's words.\n6. Accepted costs, stated in the docs: the rust-analyzer probe answers for the user's default toolchain; a catalogue file that differs from its blob only by an LFS or end-of-line conversion reads modified."  # b56f
+- op: update  # aa75
+  at: '2026-12-06T17:34:36Z'  # aa75
+  by: agent  # aa75
+  actor: jgstern_agent  # aa75
+  clock: 5  # aa75
+  nonce: aa75  # aa75
+  set:  # aa75
+    status: done  # aa75
+    title: "A git process an analysing subcommand starts cannot be made to run a program by the analysed repository's own .git (lazy fetch, fsmonitor, hooks, filters)"  # aa75
+- op: discuss  # 9e06
+  at: '2026-12-06T17:34:36Z'  # 9e06
+  by: agent  # 9e06
+  actor: jgstern_agent  # 9e06
+  clock: 6  # 9e06
+  nonce: '9e06'  # 9e06
+  message: "DONE for the git processes an analysing subcommand starts, in PR #2582 (merged, dev aeb9c4f55); RETITLED to that scope, because the item's close condition says \"every git process hypergumbo starts\" and two dev-tool modules still start git directly (residual below).\nWHAT IS TRUE NOW: safety_zones.repo_inspect_git is the one launcher and owns the hardening (callers pass no environment of their own): git is found outside the analysed repository, started in the filesystem root and pointed at the repository with one absolute -C, stdin closed; GIT_NO_LAZY_FETCH=1, GIT_TERMINAL_PROMPT=0, GIT_OPTIONAL_LOCKS=0; the GIT_* variables that redirect git or name a program dropped; -c overrides for fsmonitor, hooksPath, pager, credential helper, signature programs, protocol.allow=never; --no-ext-diff --no-textconv on log and show. `git status` is no longer run (its clean filter is named by the repository): in-repo catalogue state comes from ls-files -s, ls-tree HEAD and a blob hash.\nEVIDENCE, the filed repro re-run by the orchestrator on merged dev (2026-12-06; fixture ~/hg_wt_scratch/sec9/repro/tar_analysed: a shipped .git configured as a partial clone with remote.origin.uploadpack = a marker-writing script, HEAD object missing): `hypergumbo sketch .` rc 0, `hypergumbo survey .` rc 0, `hypergumbo jank .` rc 2 (git's \"bad object HEAD\", then the fixed advice): the upload-pack marker file stays empty (dev before the PR: 12 runs per sketch). The close condition's trap (.git with promisor uploadpack, fsmonitor, hooks) is packages/hypergumbo-core/tests/test_repo_inspect_git_traps.py, each trap with a control arm that fires without the hardening. Beyond it: a repository whose config sets every key the sweep found that can start a program, run through 14 default subcommands (survey, sketch, jank, dead-code-maybe, io-boundaries, search, slice, verify-claims plain and --in-repo-catalogues, symbols, routes, test-coverage, repeat-finder, explain) by the worker and independently by two adversarial reviewers: 0 marker lines, no child program started by git.\nCOSTS ACCEPTED (agent decisions, in the changelog and SECURITY.md): a git chosen per project by a version manager with no global version is not used, and the run says ignore rules were not applied; git_state differs from git status for conversions, mode-only changes and submodules (WI-kiluh).\nNOT ASSERTED: git versions other than 2.43.0 (the config-key sweep was made against its documentation and binary); safe.directory is the user's and was not changed; core.worktree can change answers but starts nothing; real asdf / mise installs (the shim was imitated).\nRESIDUAL: WI-habap (cycle_log._git and cycle_mentions start git and scripts/tracker without the wrapper: dev tooling on hypergumbo's own checkout; the tracker package's and install-* launches not swept), WI-faluk (the \"ignore rules were not applied\" reason is not in the map), WI-jizot (a refused bare repository reads as no remote), WI-notib (subdirectory analysis)."  # 9e06

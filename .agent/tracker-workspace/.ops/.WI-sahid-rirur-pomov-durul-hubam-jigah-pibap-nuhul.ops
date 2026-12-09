@@ -1,0 +1,22 @@
+- op: create  # 6dc5
+  at: '2026-12-07T15:51:37Z'  # 6dc5
+  by: agent  # 6dc5
+  actor: jgstern_agent  # 6dc5
+  clock: 1  # 6dc5
+  nonce: 6dc5  # 6dc5
+  data:  # 6dc5
+    kind: work_item  # 6dc5
+    title: "swift: a local function named like a type shadows it, and the in-file declared-name rule still answers with the type"  # 6dc5
+    status: todo_hard  # 6dc5
+    priority: 4  # 6dc5
+    parent:  # 6dc5
+    tags:  # 6dc5
+    - swift  # 6dc5
+    - analysis_quality  # 6dc5
+    - step8_followup  # 6dc5
+    isbefore: []  # 6dc5
+    duplicate_of: []  # 6dc5
+    not_duplicate_of: []  # 6dc5
+    pr_ref:  # 6dc5
+    description: "REPRO (worker D6, pinned): a file declares `struct Foo {}`; inside a function, `func Foo() -> Int { 1 }` then `Foo()`: the call is drawn as a construction of the struct.\nMECHANISM: the analyzer's in-file bind looks a bare uppercase call up among the file's declared type names before the enclosing function's local functions.\nEXTENT: fixture only; expected rare in real code.\nCLOSE WHEN: a local function in scope answers the call (a `calls` edge to it), with the control that the type is still constructed outside that scope.\nEvidence: worker reports and maps under ~/hg_wt_scratch/step8/swift/ (p2/, r3/), the independent review ~/hg_wt_scratch/step8/swift_review2/REVIEW.md (fixtures fx/), the re-check ~/hg_wt_scratch/step8/swift_check3/CHECK.md. Found while building PR #2598 (Swift constructions, SCHEMA 0.28.0); not fixed there."  # 6dc5
+    fields: {}  # 6dc5

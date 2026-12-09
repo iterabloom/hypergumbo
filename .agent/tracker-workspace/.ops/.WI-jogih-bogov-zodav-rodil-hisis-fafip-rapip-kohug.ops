@@ -1,0 +1,56 @@
+- op: create  # 4100
+  at: '2026-11-20T20:02:28Z'  # 4100
+  by: agent  # 4100
+  actor: jgstern_agent  # 4100
+  clock: 1  # 4100
+  nonce: '4100'  # 4100
+  data:  # 4100
+    kind: work_item  # 4100
+    title: "Scala: the _root_. prefix on a type name is not stripped before hashing, and SCALA_SHADOWED_JAVA_LANG omits StringBuilder."  # 4100
+    status: todo_soft  # 4100
+    priority: 4  # 4100
+    parent:  # 4100
+    tags:  # 4100
+    - stable_id  # 4100
+    isbefore: []  # 4100
+    duplicate_of: []  # 4100
+    not_duplicate_of: []  # 4100
+    pr_ref:  # 4100
+    description: "Scala: the _root_. prefix on a type name is not stripped before hashing, and SCALA_SHADOWED_JAVA_LANG omits StringBuilder.\n\nREPRO: def f(x: _root_.scala.collection.Seq[Int]) vs def f(x: scala.collection.Seq[Int]) hash apart. Separately, SCALA_SHADOWED_JAVA_LANG (feeds call-owner hints) lacks StringBuilder, which scala.StringBuilder shadows. Found by PR 5 agent 4 (stable-id v17 branch, 2026-11-20) while building WI-palus (type names hashed through the file's imports): ~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/pr5/palus/RESULTS.md section 6; repros in pr5/palus/residual_probe/."  # 4100
+    fields: {}  # 4100
+- op: discuss  # 3bf5
+  at: '2026-11-24T05:40:49Z'  # 3bf5
+  by: agent  # 3bf5
+  actor: jgstern_agent  # 3bf5
+  clock: 2  # 3bf5
+  nonce: 3bf5  # 3bf5
+  message: "PR #2354 (stable-id v19, 2026-11-23/24), types agent: the same mechanism in C#. `global::App.Model` and `App.Model` hash apart (types/RESULTS.md residual 12, \"like the Scala _root_ residual\"). The PR added FileTypeNames.root (C# `global::`, applied only before a built-in alias) and a root_optional flag (Rust: a leading `::` is dropped unless the head is declared/bound; diesel 6 ids moved). Either is the hook for Scala `_root_.` and for C# `global::` on a non-built-in path. Fixing moves ids: next scheme bump."  # 3bf5
+- op: discuss  # bb9a
+  at: '2026-11-24T09:38:27Z'  # bb9a
+  by: agent  # bb9a
+  actor: jgstern_agent  # bb9a
+  clock: 3  # bb9a
+  nonce: bb9a  # bb9a
+  message: "RE-RUN 2026-11-24 on dev fc8c8cb19 (analyze_scala run directly, pre-split). The REPRO line of this item is wrong: f(x: _root_.scala.collection.Seq[Int]) and f(x: scala.collection.Seq[Int]) hash ALIKE (so do other.pkg.Seq[Int] and bare Seq[Int]; Seq[String] is apart, so the type is hashed). The defect is real on the original probe, ~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/pr5/palus/residual_probe/{a,b}/S.scala: Option[_root_.scala.Int] and Option[Int] hash APART, while Option[scala.Int] hashes like Option[Int]. So the _root_. prefix defeats the built-in fold, not the prefix strip. StringBuilder: SCALA_SHADOWED_JAVA_LANG still omits it; a second set SCALA_SHADOWED_JAVA_LANG_TYPES (jvm_implicit_imports.py) adds it for the typed id only. Status unchanged."  # bb9a
+- op: discuss  # 29fd
+  at: '2026-11-30T14:38:50Z'  # 29fd
+  by: agent  # 29fd
+  actor: jgstern_agent  # 29fd
+  clock: 4  # 29fd
+  nonce: 29fd  # 29fd
+  message: "PR #2473 (the v21 pull request) built the `_root_.` part of this item and its C# sibling. Scala's type-name reader now treats a leading `_root_.` as a root (commit ba1a9764a), so `Option[_root_.scala.Int]` hashes like `Option[Int]`; the C# reader drops `global::` unless the file declares the head (commit b863c9ee4). Re-run on 576d876dd: the three Scala spellings and the item's own probe (pr5/palus/residual_probe a, b) all give S.f caf9097ef5c4deea; the filed REPRO line's Seq pair gives one id; the C# fixture gives C.F 954af3acba284a95 for `global::App.Model` and `App.Model`. Builder's arms, not re-run: cats and scala3 library 0 Scala ids moved; lwip 8 C# ids moved. LEFT OPEN on this item: `SCALA_SHADOWED_JAVA_LANG` still omits `StringBuilder` (jvm_implicit_imports.py line 162), and the effect is visible: `new StringBuilder(); sb.append(\"x\")` in Scala gives a call stub keyed `java.lang.StringBuilder.append`, while Scala's `StringBuilder` is `scala.collection.mutable.StringBuilder`. That part was not in the v21 ruling's table and is not built. Not checked: how many Scala call stubs carry that wrong module on a corpus. Evidence commit 576d876dd is the pull request's branch one test-only commit before its tip; dev after the merge is eb63adae8."  # 29fd
+- op: update  # 1141
+  at: '2026-12-02T07:43:59Z'  # 1141
+  by: agent  # 1141
+  actor: jgstern_agent  # 1141
+  clock: 5  # 1141
+  nonce: '1141'  # 1141
+  set:  # 1141
+    title: "Scala: SCALA_SHADOWED_JAVA_LANG omits StringBuilder, so a Scala StringBuilder call stub is keyed java.lang.StringBuilder"  # 1141
+- op: discuss  # d988
+  at: '2026-12-02T07:43:59Z'  # d988
+  by: agent  # d988
+  actor: jgstern_agent  # d988
+  clock: 6  # d988
+  nonce: d988  # d988
+  message: "Re-scoped 2026-12-02 (owner: re-scope the partly-fixed items of the WI-sagiv pilot). Title was: Scala: the _root_. prefix on a type name is not stripped before hashing, and SCALA_SHADOWED_JAVA_LANG omits StringBuilder.. Run at dev 4e6dfd869 by a blind verifier: hypergumbo run on jogih/a (item's probe: f(xs: Option[_root_.scala.Int])), b (Option[Int]), c (Option[scala.Int]), d control (Option[String]), sb (val sb = new StringBuilder(); sb.append(\"x\")); compare stable_id of S.f; print sb edges; read jvm_implicit_imports.py:156-159 Observed: a, b, c: S.f 'hgstableid21:caf9097ef5c4deea' (all equal); d: 'hgstableid21:f21e590928089f92'. sb: 'calls T.g -> scala:java.lang.StringBuilder:0-0:append:external_symbol receiver_type_hint StringBuilder'. SCALA_SHADOWED_JAVA_LANG = {Boolean, Byte, Cloneable, Double, Float, Iterable, Long, Short} (no StringBuilder) Parts: NO LONGER HOLDS: the _root_. prefix defeating the hash fold (Option[_root_.scala.Int] now hashes like Option[Int]). STILL HOLDS: SCALA_SHADOWED_JAVA_LANG omits StringBuilder, and a Scala StringBuilder call stub is keyed java.lang.StringBuilder.append. Verifier's note: C# global:: sibling (from the discussion) not re-run. Corpus count of wrongly-moduled Scala stubs not measured. Evidence: ~/hypergumbo_lab_notebook/done_never_closed_pilot_12022026/verify/b2/ (this item's row and work files)."  # d988

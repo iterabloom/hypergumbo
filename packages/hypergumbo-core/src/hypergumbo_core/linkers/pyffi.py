@@ -55,6 +55,8 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .. import resolved_by
+from ..analyze.base import make_symbol_id
 from ..ir import AnalysisRun, Edge, PASS_VERSION, Symbol, make_pass_id
 from ..paths import is_test_node
 from .registry import (
@@ -330,7 +332,10 @@ def link_pyffi(
     # only PAIRING edges, so a call whose C symbol is missing leaves it
     # silent while the construct is plainly present.
     all_ffi_calls: list[tuple[str, str, int]] = []
-    for py_path_str in python_files:
+    # Sorted: the order of the files is the order of the edges, which the
+    # behavior map keeps; a set's order follows the per-process hash salt
+    # (three seeds gave three edge orders, WI-supar).
+    for py_path_str in sorted(python_files):
         py_path = Path(py_path_str)
         if not py_path.is_absolute():
             py_path = repo_root / py_path
@@ -370,7 +375,7 @@ def link_pyffi(
             if src_sym is None:  # pragma: no cover - defensive (path in set implies symbol exists)
                 continue
 
-            dedup_key = (src_sym.id, func_name)
+            dedup_key: tuple[str, str] = (src_sym.id, func_name)
             if dedup_key in seen_edges:
                 continue
             seen_edges.add(dedup_key)
@@ -407,10 +412,14 @@ def link_pyffi(
                     # derived-from endpoints: a ctypes/cffi call-name string joined on the C
                     #   symbol's name
                     derived_from=[src_sym.id, c_sym.id],
+                    resolved_by=resolved_by.KEY_MATCH,
                 ))
             elif is_stdlib:
                 # Stdlib call with no repo-local match — emit unresolved edge
-                dst = f"{PYFFI_STDLIB_PREFIX}{func_name}:unresolved"
+                # ``PYFFI_STDLIB_PREFIX`` + name + ``:unresolved``, built by the
+                # id factory so the name slot is sanitized and the static
+                # id check can read it.
+                dst = make_symbol_id("python", "C_stdlib", 0, 0, func_name, "unresolved")
                 result_edges.append(Edge.create(
                     src=src_sym.id,
                     dst=dst,
@@ -424,6 +433,9 @@ def link_pyffi(
                     meta={"bridge_kind": "ffi"},
                     # derived-from endpoints: the dst is a minted stdlib placeholder
                     derived_from=[src_sym.id],
+                    # A minted stdlib placeholder: no in-repository target
+                    # was chosen.
+                    resolved_by=None,
                 ))
             else:
                 # Non-stdlib call with repo-local C symbol. INV-zuhub: multi-value
@@ -451,6 +463,7 @@ def link_pyffi(
                     # derived-from endpoints: a ctypes/cffi call-name string joined on the C
                     #   symbol's name
                     derived_from=[src_sym.id, c_sym.id],
+                    resolved_by=resolved_by.KEY_MATCH,
                 ))
 
     # --- Phase 2: Match PyO3 Rust symbols to Python unresolved calls ---
@@ -507,6 +520,7 @@ def link_pyffi(
                 data_direction="src_to_dst",
                 meta=pyo3_meta,
                 derived_from=[edge.src, rust_sym.id, edge.id],
+                resolved_by=resolved_by.KEY_MATCH,
             ))
 
     run.duration_ms = int((time.time() - start_time) * 1000)

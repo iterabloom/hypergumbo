@@ -11,6 +11,8 @@ and extract:
 - Target link dependencies
 - Subdirectory includes
 - External package dependencies (find_package)
+- Calls to the repository's own functions and macros (``calls``), and
+  ``include()`` / ``add_subdirectory()`` as ``includes`` edges
 
 If tree-sitter-cmake is not installed, the analyzer
 gracefully degrades and returns an empty result.
@@ -19,10 +21,66 @@ How It Works
 ------------
 1. Check if tree-sitter-cmake is available
 2. If not available, return skipped result (not an error)
-3. Single-pass, file-by-file analysis: for each file, a single tree traversal
-   extracts target/function/macro definitions into a shared target registry
-   and resolves target_link_libraries into edges in the same pass
+3. Pass 1, file by file: a single tree traversal extracts target/function/
+   macro definitions into a shared target registry and resolves
+   target_link_libraries into edges in the same pass
 4. Create links edges for library dependencies
+5. Pass 2, once every file is read: the include scopes, then the calls
+   (below)
+
+Calls and include scope (ADR-0064)
+----------------------------------
+CMake keeps one table of commands, filled as files are processed: a
+definition is visible to a call processed after it. Command names are
+case-insensitive (cmake-commands(7), ``function`` and ``macro``, section
+"Invocation"), so they are looked up lower-cased and the symbol keeps the
+name as written. What a file sees, read from the forms the
+language writes: its own definitions; those of each file it ``include()``s,
+transitively (cmake-commands(7) ``include``: a file, or a module name,
+``<name>.cmake`` in a directory of CMAKE_MODULE_PATH as ``set()`` /
+``list(APPEND|PREPEND)`` write it); and everything the files that include
+it, or ``add_subdirectory()`` its directory, see (cmake-commands(7)
+``add_subdirectory``: the child's CMakeLists.txt "will be processed
+immediately ... before processing in the current input file continues").
+
+Where a written path leads. The ``include`` page gives NO rule for a
+relative file path; the narrowest reading is taken: the current source
+directory, the directory of the CMakeLists.txt being processed, which for an
+included ``.cmake`` file is that of each CMakeLists.txt that includes it
+(through includes). No directory above is tried. A file read under two such
+directories whose paths differ, or under none (included by no
+CMakeLists.txt), gives no target. ``add_subdirectory``'s relative
+``source_dir`` "will be evaluated with respect to the current directory",
+read the same way. ``${CMAKE_CURRENT_LIST_DIR}`` is the file's own
+directory, ``${CMAKE_CURRENT_SOURCE_DIR}`` the current source directory,
+``${CMAKE_SOURCE_DIR}`` / ``${PROJECT_SOURCE_DIR}`` the tree's top (these
+variables' own pages are not among the sources this was checked against);
+any other variable leaves the path unread. The
+order of commands within those files is not read: a call before the include
+that makes its target visible still binds.
+
+A call is looked up among the definitions its file sees, through a
+``NameResolver`` over a ``HolderRegistry``: one is bound (``same_file`` for
+the caller's file's own, ``import`` for one an include or a parent makes
+visible); several are a tie, which the one in the caller's own file settles
+and nothing else does. A refused tie, or a name some file defines that the
+caller's file cannot see (a function of a sibling directory, a definition
+order would decide), is an unresolved edge
+(``cmake:external:0-0:<name>:unresolved``). CMake is NOT treated as one
+namespace for the name: the definition a call reaches depends on processing
+order, which is not modelled, and no manual section states the table global
+in words this pass could cite, so a single holder elsewhere in the
+repository is not bound. A name no file of the repository defines is CMake's own
+command (``message``, ``add_library``) or one a module outside the tree
+defines, and makes no edge; a repository definition of such a name is bound
+like any other. ``cmake_language(CALL name)`` is not read.
+
+The caller is the enclosing ``function()`` / ``macro()``, else the file's
+node. ``include()`` and ``add_subdirectory()`` are ``includes`` edges from
+the file's node (evidence ``include`` / ``subdir_include``, as the Makefile
+and Meson analyzers write them) to the node of the file read when the run
+holds it, else to the ``make_module_import_dst`` stand-in for the argument as
+written (a CMake-shipped module such as ``GNUInstallDirs``).
 
 Why This Design
 ---------------
@@ -70,18 +128,24 @@ name)`` alone would tie and null. Two ``find_package(X)`` in one block remain a 
 from __future__ import annotations
 
 import hashlib
+import posixpath
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Iterator, Optional
 
+from hypergumbo_core import resolved_by
 from hypergumbo_core.discovery import find_files
 from hypergumbo_core.ir import (
-    AnalysisRun, Edge, ExternalRef, PASS_VERSION, Span, StableId, Symbol,
-    make_pass_id,
+    AnalysisRun, Edge, ExternalRef, NodeId, PASS_VERSION, Span, StableId,
+    Symbol, make_pass_id,
 )
 from hypergumbo_core.analyze.base import (
-    AnalysisResult, TreeSitterAnalyzer, ancestor_labels, iter_tree, make_symbol_id, node_text,
+    AnalysisResult, TreeSitterAnalyzer, ancestor_labels, iter_tree, make_file_id,
+    make_module_import_dst, make_symbol_id, make_unresolved_edge, node_text,
+    FileAnalysis,
 )
 from hypergumbo_core.analyze.edge_target import external_target
+from hypergumbo_core.symbol_resolution import MATCH_EXACT, HolderRegistry, NameResolver
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.analyze.cyclomatic import compute_cyclomatic_complexity
 from hypergumbo_core.overload_arity import (
@@ -211,9 +275,9 @@ def _process_cmake_tree(
     root_node: "tree_sitter.Node",
     source: bytes,
     rel_path: str,
-    symbols: list[Symbol],
+    declared: FileAnalysis,
     edges: list[Edge],
-    target_registry: dict[str, str],
+    target_registry: dict[str, NodeId],
     *,
     run_id: str,
 ) -> None:
@@ -223,7 +287,9 @@ def _process_cmake_tree(
         root_node: Root tree-sitter node to process
         source: Source file bytes
         rel_path: Relative path to file
-        symbols: List to append symbols to
+        declared: The file's symbols; each goes through ``add_symbol`` (two
+            same-name declarations on one line get two ids, ADR-0036 Ruling 1),
+            so ``target_registry`` records the id each symbol holds after it.
         edges: List to append edges to
         target_registry: Registry mapping target names to symbol IDs
     """
@@ -256,8 +322,8 @@ def _process_cmake_tree(
                     ),
                     origin=PASS_ID,
                 )
-                symbols.append(sym)
-                target_registry[project_name.lower()] = symbol_id
+                declared.add_symbol(sym)
+                target_registry[project_name.lower()] = sym.id
 
             elif cmd_name == "add_library" and args:
                 # Library target
@@ -283,8 +349,8 @@ def _process_cmake_tree(
                     ),
                     origin=PASS_ID,
                 )
-                symbols.append(sym)
-                target_registry[lib_name.lower()] = symbol_id
+                declared.add_symbol(sym)
+                target_registry[lib_name.lower()] = sym.id
 
             elif cmd_name == "add_executable" and args:
                 # Executable target
@@ -310,8 +376,8 @@ def _process_cmake_tree(
                     ),
                     origin=PASS_ID,
                 )
-                symbols.append(sym)
-                target_registry[exe_name.lower()] = symbol_id
+                declared.add_symbol(sym)
+                target_registry[exe_name.lower()] = sym.id
 
             elif cmd_name == "target_link_libraries" and len(args) >= 2:
                 # Link dependency edges
@@ -330,7 +396,7 @@ def _process_cmake_tree(
                         dst_ref: Optional[ExternalRef] = None
                         resolved = dep.lower() in target_registry
                         if resolved:
-                            dst_id = target_registry[dep.lower()]
+                            dst_id: str = target_registry[dep.lower()]
                             confidence = 0.90
                         else:
                             # A library no file read so far defines: a
@@ -384,7 +450,7 @@ def _process_cmake_tree(
                     ),
                     origin=PASS_ID,
                 )
-                symbols.append(sym)
+                declared.add_symbol(sym)
 
             elif cmd_name == "find_package" and args:
                 # External package dependency
@@ -410,7 +476,7 @@ def _process_cmake_tree(
                     ),
                     origin=PASS_ID,
                 )
-                symbols.append(sym)
+                declared.add_symbol(sym)
 
         elif node.type == "function_def":
             # Function definition
@@ -451,8 +517,8 @@ def _process_cmake_tree(
                             ),
                             line_span=end_line - start_line + 1,
                         )
-                        symbols.append(sym)
-                        target_registry[func_name.lower()] = symbol_id
+                        declared.add_symbol(sym)
+                        target_registry[func_name.lower()] = sym.id
                     break
 
         elif node.type == "macro_def":
@@ -493,9 +559,340 @@ def _process_cmake_tree(
                             ),
                             line_span=end_line - start_line + 1,
                         )
-                        symbols.append(sym)
-                        target_registry[macro_name.lower()] = symbol_id
+                        declared.add_symbol(sym)
+                        target_registry[macro_name.lower()] = sym.id
                     break
+
+
+#: The variable naming the directory of the file being read itself.
+_LIST_DIR_VARIABLE = "${CMAKE_CURRENT_LIST_DIR}"
+#: The variable naming the current source directory: that of the
+#: CMakeLists.txt being processed (an included module's includer's).
+_SOURCE_DIR_VARIABLE = "${CMAKE_CURRENT_SOURCE_DIR}"
+#: Variables that name the top of the source tree.
+_ROOT_VARIABLES = ("${CMAKE_SOURCE_DIR}", "${PROJECT_SOURCE_DIR}")
+#: ``list()`` operations that add directories to a list variable.
+_LIST_ADDS = frozenset({"append", "prepend"})
+#: What a written path is read from (``_written_path``).
+_ROOT, _LIST_DIR, _SOURCE_DIR = "root", "list_dir", "source_dir"
+
+
+@dataclass
+class _CMakeFile:
+    """One file's facts for the scope and call pass (pass 2)."""
+
+    rel_path: str
+    source: bytes
+    root: "tree_sitter.Node"
+    symbols: list[Symbol]
+    #: ``include()`` arguments as written (quotes off), with their lines.
+    includes: list[tuple[str, int]] = field(default_factory=list)
+    #: ``add_subdirectory()`` source-directory arguments, with their lines.
+    subdirs: list[tuple[str, int]] = field(default_factory=list)
+    #: The directories this file adds to CMAKE_MODULE_PATH, as written.
+    module_paths: list[str] = field(default_factory=list)
+
+
+def _written_path(arg: str) -> Optional[tuple[str, str]]:
+    """``(path, base)`` an include / subdirectory / module-path argument names.
+
+    ``base`` says what the path is read from: the source tree's top
+    (``${CMAKE_SOURCE_DIR}/x``), the file's own directory
+    (``${CMAKE_CURRENT_LIST_DIR}/x``), or the current source directory
+    (``${CMAKE_CURRENT_SOURCE_DIR}/x`` and a relative path). ``None`` when a
+    variable or generator expression this pass does not evaluate is left in
+    it.
+    """
+    text = arg.strip('"')
+    for prefix, base in (*((v, _ROOT) for v in _ROOT_VARIABLES),
+                         (_LIST_DIR_VARIABLE, _LIST_DIR), (_SOURCE_DIR_VARIABLE, _SOURCE_DIR)):
+        if text.startswith(prefix):
+            return text[len(prefix):].lstrip("/") or ".", base
+    if "${" in text or "$<" in text or "$ENV{" in text:
+        return None
+    return text, _SOURCE_DIR
+
+
+def _resolved_paths(written: str, rel_path: str, source_dirs: set[str]) -> set[str]:
+    """Every repository-relative path ``written`` names in the file at
+    ``rel_path``: one per current source directory the file is read under
+    (``_source_dirs``), one for a rooted or own-directory path, none for a
+    path with a variable left in it."""
+    parsed = _written_path(written)
+    if parsed is None:
+        return set()
+    path, base = parsed
+    if base == _ROOT:
+        bases = {""}
+    elif base == _LIST_DIR:
+        bases = {posixpath.dirname(rel_path)}
+    else:
+        bases = source_dirs
+    return {posixpath.normpath(posixpath.join(b, path)) for b in bases}
+
+
+def _scan_cmake_scope(info: _CMakeFile) -> None:
+    """Fill ``info``'s include / add_subdirectory / module-path facts."""
+    for node in iter_tree(info.root):
+        if node.type != "normal_command":
+            continue
+        cmd = _get_command_name(node, info.source)
+        args = [a.strip('"') for a in _get_arguments(node, info.source)]
+        line = node.start_point[0] + 1
+        if cmd == "include" and args:
+            info.includes.append((args[0], line))
+        elif cmd == "add_subdirectory" and args:
+            info.subdirs.append((args[0], line))
+        elif cmd in ("set", "list") and args:
+            if cmd == "set" and args[0] == "CMAKE_MODULE_PATH":
+                info.module_paths.extend(args[1:])
+            elif cmd == "list" and args[0].lower() in _LIST_ADDS and args[1:2] == ["CMAKE_MODULE_PATH"]:
+                info.module_paths.extend(args[2:])
+
+
+def _unique_in(paths: set[str], files: set[str]) -> Optional[str]:
+    """The one path, when ``paths`` is one path and the run holds it."""
+    return next(iter(paths)) if len(paths) == 1 and paths <= files else None
+
+
+def _include_target(
+    written: str, rel_path: str, files: set[str], module_dirs: set[str],
+    source_dirs: set[str],
+) -> Optional[str]:
+    """The file of the run an ``include(<file|module>)`` reads, else None.
+
+    A module name (no ``/``, no ``.cmake``) is ``<name>.cmake`` in a directory
+    of CMAKE_MODULE_PATH (cmake-commands(7), ``include``); the order of that
+    list is not kept here, so a module two of its directories hold is None.
+    The ``include`` page gives no rule for a relative FILE path: it is read
+    from the current source directory (the narrowest reading; no directory
+    above it is tried), and a module read under two directories that give
+    two different paths is None.
+    """
+    parsed = _written_path(written)
+    if parsed is None:
+        return None
+    path, base = parsed
+    if base == _SOURCE_DIR and "/" not in path and not path.endswith(".cmake"):
+        found = {
+            posixpath.normpath(posixpath.join(d, f"{path}.cmake")) for d in module_dirs
+        } & files
+        return found.pop() if len(found) == 1 else None
+    return _unique_in(_resolved_paths(written, rel_path, source_dirs), files)
+
+
+def _subdirectory_target(
+    written: str, rel_path: str, files: set[str], source_dirs: set[str],
+) -> Optional[str]:
+    """The ``CMakeLists.txt`` of the run an ``add_subdirectory(<dir>)`` enters,
+    else None. A relative ``source_dir`` "will be evaluated with respect to
+    the current directory" (cmake-commands(7), ``add_subdirectory``)."""
+    dirs = _resolved_paths(written, rel_path, source_dirs)
+    return _unique_in(
+        {posixpath.normpath(posixpath.join(d, "CMakeLists.txt")) for d in dirs}, files,
+    )
+
+
+def _closure(start: str, links: dict[str, set[str]]) -> set[str]:
+    """``start`` and every file reachable from it through ``links``."""
+    seen = {start}
+    todo = [start]
+    while todo:
+        for nxt in links.get(todo.pop(), ()):
+            if nxt not in seen:
+                seen.add(nxt)
+                todo.append(nxt)
+    return seen
+
+
+def _source_dirs(files: dict[str, _CMakeFile], downs: dict[str, set[str]]) -> dict[str, set[str]]:
+    """The current source directories each file is read under.
+
+    A ``CMakeLists.txt`` is read in its own directory. Any other file is read
+    in the directory of each ``CMakeLists.txt`` that includes it, through
+    includes; a file no ``CMakeLists.txt`` includes has none.
+    """
+    out: dict[str, set[str]] = {rel: set() for rel in files}
+    for rel in files:
+        if posixpath.basename(rel) == "CMakeLists.txt":
+            here = posixpath.dirname(rel)
+            for reached in _closure(rel, downs):
+                if reached == rel or posixpath.basename(reached) != "CMakeLists.txt":
+                    out[reached].add(here)
+    return out
+
+
+def _cmake_scopes(files: dict[str, _CMakeFile]) -> tuple[
+    dict[str, set[str]], dict[str, list[tuple[str, int, Optional[str], str]]],
+]:
+    """Which files' commands each file sees, and where its include forms go.
+
+    A file sees (cmake-language(7), cmake-commands(7) ``include``,
+    ``add_subdirectory``): its own definitions; those of every file it
+    includes, transitively; and everything the files that include it or
+    ``add_subdirectory()`` it see. Where an include or a subdirectory
+    leads depends on the directory the file is read under (its includers')
+    and on CMAKE_MODULE_PATH, which a file inherits the same way, so the
+    resolution runs to a fixed point. Returns ``(visible, forms)``;
+    ``forms[file]`` lists ``(written, line, target file or None,
+    evidence_type)``.
+    """
+    names = set(files)
+    included: dict[tuple[str, int], Optional[str]] = {}
+    entered: dict[tuple[str, int], Optional[str]] = {}
+    upper: dict[str, set[str]] = {}
+    downs: dict[str, set[str]] = {}
+    # Each round can only add what a newly read include brings; the bound
+    # stops a cycle of includes that keeps changing its mind.
+    for _round in range(len(files) + 1):
+        downs = {}
+        ups: dict[str, set[str]] = {}
+        for (rel, _i), target in included.items():
+            if target is not None:
+                downs.setdefault(rel, set()).add(target)
+                ups.setdefault(target, set()).add(rel)
+        for (rel, _i), target in entered.items():
+            if target is not None:
+                ups.setdefault(target, set()).add(rel)
+        upper = {rel: _closure(rel, ups) for rel in files}
+        source_dirs = _source_dirs(files, downs)
+        changed = False
+        for rel, info in files.items():
+            module_dirs = {
+                d for u in upper[rel] for written in files[u].module_paths
+                for d in _resolved_paths(written, u, source_dirs[u])
+            }
+            for i, (written, _line) in enumerate(info.includes):
+                target = _include_target(written, rel, names, module_dirs, source_dirs[rel])
+                if (rel, i) not in included or included[(rel, i)] != target:
+                    included[(rel, i)] = target
+                    changed = True
+            for i, (written, _line) in enumerate(info.subdirs):
+                target = _subdirectory_target(written, rel, names, source_dirs[rel])
+                if (rel, i) not in entered or entered[(rel, i)] != target:
+                    entered[(rel, i)] = target
+                    changed = True
+        if not changed:
+            break
+    visible = {
+        rel: {seen for u in upper[rel] for seen in _closure(u, downs)} for rel in files
+    }
+    forms: dict[str, list[tuple[str, int, Optional[str], str]]] = {}
+    for rel, info in files.items():
+        out = forms.setdefault(rel, [])
+        out.extend(
+            (written, line, included.get((rel, i)), "include")
+            for i, (written, line) in enumerate(info.includes)
+        )
+        out.extend(
+            (written, line, entered.get((rel, i)), "subdir_include")
+            for i, (written, line) in enumerate(info.subdirs)
+        )
+    return visible, forms
+
+
+def _cmake_include_edges(
+    rel_path: str, forms: list[tuple[str, int, Optional[str], str]], run_id: str,
+) -> list[Edge]:
+    """One ``includes`` edge per ``include()`` / ``add_subdirectory()``.
+
+    It ends on the file node of the file read when the run holds it, else on
+    the ``make_module_import_dst`` stand-in for the argument as written (a
+    CMake-shipped module such as ``GNUInstallDirs``, a generated file). An
+    argument with a ``:`` (a generator expression) names no id and makes no
+    edge.
+    """
+    edges: list[Edge] = []
+    for written, line, target, evidence in forms:
+        if ":" in written:
+            continue
+        edges.append(Edge.create(
+            src=make_file_id("cmake", rel_path),
+            dst=(make_file_id("cmake", target) if target is not None
+                 else make_module_import_dst("cmake", written)),
+            edge_type="includes",
+            line=line,
+            is_resolved=target is not None,
+            origin=PASS_ID,
+            evidence_type=evidence,
+            meta={"include_file": written},
+            origin_run_id=run_id,
+        ))
+    return edges
+
+
+def _enclosing_definition(
+    node: "tree_sitter.Node", definitions: dict[tuple[int, int], Symbol],
+) -> Optional[Symbol]:
+    """The function / macro symbol whose body holds ``node``, else None."""
+    current = node.parent
+    while current is not None:
+        if current.type in ("function_def", "macro_def"):
+            return definitions.get(current.start_point)
+        current = current.parent
+    return None
+
+
+def _cmake_call_edges(
+    info: _CMakeFile, visible: set[str], resolver: NameResolver, run_id: str,
+) -> list[Edge]:
+    """A ``calls`` edge per command invocation naming a repository command.
+
+    The caller is the enclosing ``function()`` / ``macro()``, else the file.
+    The name is looked up lower-cased (command names are case-insensitive)
+    among the definitions ``visible`` holds: one is bound (``same_file`` when
+    it is the caller's file's, ``import`` when an include or a parent
+    directory makes it visible); several are a tie the lookup refuses (the
+    one in the caller's own file wins, when there is exactly one). A name
+    some file defines but none visible does, or a refused tie, is an
+    unresolved edge. A name no file defines is CMake's own command (or one a
+    module outside the tree defines): no edge.
+    """
+    definitions = {
+        (s.span.start_line - 1, s.span.start_col): s
+        for s in info.symbols if s.kind in ("function", "macro") and s.span is not None
+    }
+    file_id = make_file_id("cmake", info.rel_path)
+    edges: list[Edge] = []
+    for node in iter_tree(info.root):
+        if node.type != "normal_command":
+            continue
+        name = _get_command_name(node, info.source)
+        if name is None or not resolver.holders(name):
+            continue
+        caller = _enclosing_definition(node, definitions)
+        src = caller.id if caller is not None else file_id
+        line = node.start_point[0] + 1
+        found = resolver.lookup(
+            name, allow_suffix=False, caller_path=info.rel_path,
+            admit=lambda s: s.path in visible,
+        )
+        if found.symbol is not None:
+            mark = found.resolved_by
+            if found.match_type == MATCH_EXACT:
+                mark = (resolved_by.SAME_FILE if found.symbol.path == info.rel_path
+                        else resolved_by.IMPORT)
+            edges.append(Edge.create(
+                src=src,
+                dst=found.symbol.id,
+                edge_type="calls",
+                evidence_type="ast_call",
+                line=line,
+                resolution_score=found.confidence,
+                is_resolved=True,
+                origin=PASS_ID,
+                origin_run_id=run_id,
+                resolved_by=mark,
+            ))
+        else:
+            # A refused tie (``refused_tie``), or a definition no include
+            # form makes visible: the call is in the repository, its target
+            # undecided.
+            written = node_text(node.children[0], info.source)
+            edges.append(make_unresolved_edge(
+                "cmake", src, written, line, PASS_ID, run_id,
+            ))
+    return edges
 
 
 class CMakeAnalyzer(TreeSitterAnalyzer):
@@ -508,6 +905,8 @@ class CMakeAnalyzer(TreeSitterAnalyzer):
     Overrides ``analyze`` because CMake uses a single-pass approach: both
     symbols and ``links`` edges (target_link_libraries) are extracted together since
     target link references need the target registry built during the same pass.
+    A second pass, after every file is read, builds the include scopes and the
+    ``calls`` / ``includes`` edges (module docstring).
     """
 
     lang = "cmake"
@@ -554,7 +953,12 @@ class CMakeAnalyzer(TreeSitterAnalyzer):
 
         symbols: list[Symbol] = []
         edges: list[Edge] = []
-        target_registry: dict[str, str] = {}
+        target_registry: dict[str, NodeId] = {}
+        # Every function / macro under its lower-cased name (command names
+        # are case-insensitive), so a name two files define is a tie the
+        # lookup sees (ADR-0064).
+        commands: dict[str, Symbol] = HolderRegistry()
+        parsed: dict[str, _CMakeFile] = {}
 
         cmake_files = list(find_cmake_files(repo_root))
 
@@ -568,21 +972,36 @@ class CMakeAnalyzer(TreeSitterAnalyzer):
                 tree = parser.parse(source)
                 files_analyzed += 1
 
+                declared = FileAnalysis()
                 _process_cmake_tree(
                     tree.root_node,
                     source,
                     rel_path,
-                    symbols,
+                    declared,
                     edges,
                     target_registry,
 
                     run_id=run.execution_id,
                 )
+                symbols.extend(declared.symbols)
+                for sym in declared.symbols:
+                    if sym.kind in ("function", "macro"):
+                        commands[sym.name.lower()] = sym
+                parsed[rel_path] = _CMakeFile(rel_path, source, tree.root_node, declared.symbols)
 
             except Exception as e:  # pragma: no cover
                 files_skipped += 1  # pragma: no cover
                 warnings_list.append(f"Failed to parse {cmake_path}: {e}")  # pragma: no cover
                 run.record_failed_file(str(cmake_path.relative_to(repo_root)), f"{type(e).__name__}: {e}")  # pragma: no cover
+
+        # Pass 2: include scopes, then calls (every definition is known).
+        for info in parsed.values():
+            _scan_cmake_scope(info)
+        visible, forms = _cmake_scopes(parsed)
+        resolver = NameResolver(commands)
+        for rel_path, info in parsed.items():
+            edges.extend(_cmake_include_edges(rel_path, forms[rel_path], run.execution_id))
+            edges.extend(_cmake_call_edges(info, visible[rel_path], resolver, run.execution_id))
 
         run.files_analyzed = files_analyzed
         run.files_skipped = files_skipped

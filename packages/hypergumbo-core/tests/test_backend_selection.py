@@ -21,6 +21,10 @@ import pytest
 from hypergumbo_core.backend_selection import resolve_optin, resolved_backend_set
 
 ENV = "HYPERGUMBO_RUST_ANALYZER"
+#: The scip-typescript backend is on by default and this machine may have
+#: its binary: the tests of the other arms' resolved set turn it off, so that
+#: what they assert does not depend on what is installed where they run.
+TS_OFF = {"HYPERGUMBO_SCIP_TYPESCRIPT": "0"}
 ON = frozenset({"rust-analyzer", "rust_analyzer", "scip"})
 OFF = frozenset({"tree-sitter", "tree_sitter", "default"})
 
@@ -124,18 +128,18 @@ class TestTheResolvedBackendSet:
 
     def test_opted_in_and_installed_names_the_scip_arm(self, tmp_path) -> None:
         got = resolved_backend_set(
-            repo_root=tmp_path, environ={ENV: "1"}, is_available=lambda: True,
+            repo_root=tmp_path, environ={ENV: "1", **TS_OFF}, is_available=lambda: True,
         )
         assert got == ("rust_analyzer",)
 
     def test_opted_in_but_not_installed_is_tree_sitter_only(self, tmp_path) -> None:
         got = resolved_backend_set(
-            repo_root=tmp_path, environ={ENV: "1"}, is_available=lambda: False,
+            repo_root=tmp_path, environ={ENV: "1", **TS_OFF}, is_available=lambda: False,
         )
         assert got == ()
 
     def test_silent_tiers_are_tree_sitter_only(self, tmp_path) -> None:
-        assert resolved_backend_set(repo_root=tmp_path, environ={}, is_available=lambda: True) == ()
+        assert resolved_backend_set(repo_root=tmp_path, environ=TS_OFF, is_available=lambda: True) == ()
 
     def test_an_explicit_off_beats_env_on(self, tmp_path) -> None:
         got = resolved_backend_set(
@@ -149,7 +153,7 @@ class TestTheResolvedBackendSet:
         from hypergumbo_core.analyze.registry import ensure_discovered
 
         ensure_discovered()
-        environ = {"XDG_STATE_HOME": str(tmp_path / "state")}
+        environ = {"XDG_STATE_HOME": str(tmp_path / "state"), **TS_OFF}
         repo = tmp_path / "repo"
         repo.mkdir()
         record_decision(repo, "rust_analyzer", True, environ=environ)
@@ -162,7 +166,7 @@ class TestTheResolvedBackendSet:
             calls.append(1)
             return True
 
-        assert resolved_backend_set(repo_root=tmp_path, environ={ENV: "0"}, is_available=probe) == ()
+        assert resolved_backend_set(repo_root=tmp_path, environ={ENV: "0", **TS_OFF}, is_available=probe) == ()
         assert calls == []
 
 
@@ -189,6 +193,7 @@ class TestTheScipPythonOptin:
         reg._ANALYZER_REGISTRY.clear()
         reg._discovered = True
         register_analyzer("scip_python", languages=["python"], backend="scip", priority=45,
+                          starts_programs_in_project=True,
                           merge=MergeAnchor(name_key=as_emitted, span_role=SPAN_ROLE_TOKEN))(
             lambda root: AnalysisResult(symbols=[], edges=[], run=None))
         yield
@@ -208,22 +213,23 @@ class TestTheScipPythonOptin:
         from hypergumbo_core.backend_selection import SCIP_PYTHON_ENV_VAR, resolve_scip_python_optin
 
         repo = tmp_path / "repo"
-        self._write(repo / ".hypergumbo.toml", "[backends]\nscip_python = true\n")
+        repo.mkdir()
+        self._write(tmp_path / "xdg" / "hypergumbo" / "config.toml", "[backends]\nscip_python = true\n")
         env = {"XDG_CONFIG_HOME": str(tmp_path / "xdg")}
         assert resolve_scip_python_optin(environ=env, repo_root=repo) is True
         assert resolve_scip_python_optin(environ={**env, SCIP_PYTHON_ENV_VAR: "0"}, repo_root=repo) is False
         assert resolve_scip_python_optin(environ=env) is None  # no repo, no config tier
 
-    def test_the_project_tier_outranks_the_user_tier(self, tmp_path) -> None:
+    def test_the_analysed_repository_cannot_turn_it_on(self, tmp_path) -> None:
+        """ADR-0045 ruling 3: scip-python's index run starts pip and python in
+        the project, so the project tier may not carry its key. The file is
+        refused (``run_survey`` reports it at exit 2); here the tier abstains."""
         from hypergumbo_core.backend_selection import resolve_scip_python_optin
 
         repo = tmp_path / "repo"
-        repo.mkdir()
-        self._write(tmp_path / "xdg" / "hypergumbo" / "config.toml", "[backends]\nscip_python = true\n")
         env = {"XDG_CONFIG_HOME": str(tmp_path / "xdg")}
-        assert resolve_scip_python_optin(environ=env, repo_root=repo) is True
-        self._write(repo / ".hypergumbo.toml", "[backends]\nscip_python = false\n")
-        assert resolve_scip_python_optin(environ=env, repo_root=repo) is False
+        self._write(repo / ".hypergumbo.toml", "[backends]\nscip_python = true\n")
+        assert resolve_scip_python_optin(environ=env, repo_root=repo) is None
 
     def test_a_bad_config_file_is_no_opinion_here_the_cli_reports_it(self, tmp_path) -> None:
         """The gate runs deep inside the registry; run_survey validates the
@@ -240,7 +246,7 @@ class TestTheScipPythonOptin:
             RUST_ANALYZER_ENV_VAR, SCIP_PYTHON_ENV_VAR, resolved_backend_set,
         )
 
-        env = {RUST_ANALYZER_ENV_VAR: "1", SCIP_PYTHON_ENV_VAR: "1"}
+        env = {RUST_ANALYZER_ENV_VAR: "1", SCIP_PYTHON_ENV_VAR: "1", **TS_OFF}
         both = resolved_backend_set(repo_root=tmp_path, environ=env,
                                     is_available=lambda: True, is_scip_python_available=lambda: True)
         assert both == ("rust_analyzer", "scip_python")
@@ -259,16 +265,17 @@ class TestTheScipPythonOptin:
         that depends on test order."""
         import hypergumbo_core.rust_analyzer_install as install
 
-        monkeypatch.setattr(install, "is_rust_analyzer_available", lambda: True)
-        assert resolved_backend_set(repo_root=tmp_path, environ={ENV: "1"}) == ("rust_analyzer",)
-        monkeypatch.setattr(install, "is_rust_analyzer_available", lambda: False)
-        assert resolved_backend_set(repo_root=tmp_path, environ={ENV: "1"}) == ()
+        monkeypatch.setattr(install, "is_rust_analyzer_available", lambda **_: True)
+        assert resolved_backend_set(repo_root=tmp_path, environ={ENV: "1", **TS_OFF}) == ("rust_analyzer",)
+        monkeypatch.setattr(install, "is_rust_analyzer_available", lambda **_: False)
+        assert resolved_backend_set(repo_root=tmp_path, environ={ENV: "1", **TS_OFF}) == ()
 
     def test_the_default_python_probe_is_the_real_one(self, tmp_path, monkeypatch) -> None:
         import hypergumbo_core.scip_python_install as install
         from hypergumbo_core.backend_selection import SCIP_PYTHON_ENV_VAR, resolved_backend_set
 
-        monkeypatch.setattr(install, "is_scip_python_available", lambda: True)
-        assert resolved_backend_set(repo_root=tmp_path, environ={SCIP_PYTHON_ENV_VAR: "1"}) == ("scip_python",)
-        monkeypatch.setattr(install, "is_scip_python_available", lambda: False)
-        assert resolved_backend_set(repo_root=tmp_path, environ={SCIP_PYTHON_ENV_VAR: "1"}) == ()
+        monkeypatch.setattr(install, "is_scip_python_available", lambda **_: True)
+        assert resolved_backend_set(
+            repo_root=tmp_path, environ={SCIP_PYTHON_ENV_VAR: "1", **TS_OFF}) == ("scip_python",)
+        monkeypatch.setattr(install, "is_scip_python_available", lambda **_: False)
+        assert resolved_backend_set(repo_root=tmp_path, environ={SCIP_PYTHON_ENV_VAR: "1", **TS_OFF}) == ()

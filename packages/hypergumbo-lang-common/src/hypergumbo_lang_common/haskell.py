@@ -3,9 +3,12 @@
 
 This analyzer uses tree-sitter to parse Haskell files and extract:
 - Function declarations (with and without type signatures)
-- Data type definitions (including records)
+- Data type definitions (including records), and ``newtype`` declarations as
+  the same kind ``data``
 - Type class definitions
-- Instance declarations
+- Instance declarations, and standalone ``deriving instance`` declarations as
+  the same kind ``instance``, each named by its class and its type
+  (``Yesod Foo``, ``Yesod (App a)``: :func:`_instance_head`)
 - Import statements, and the module's export list — parsed into a tri-state
   that drives ``is_exported`` (an explicit list, an open module, or absent),
   with an instance following the visibility of its class
@@ -16,6 +19,16 @@ This analyzer uses tree-sitter to parse Haskell files and extract:
   graph with false resolutions. External calls take the ast_call unresolved
   base
 - ``implements`` edges from a typeclass instance to its class
+- ``meta["base_classes"]`` on an instance symbol: the class it is an instance
+  of, as written (``Yesod``, ``Y.Yesod``). Haskell has no inheritance; ``instance
+  Yesod App`` is how a program says "App is a Yesod", so this is what a
+  framework row's ``base_class:`` reads (yesod.yaml's application rows). It sits
+  on the instance, not on ``data App``: the instance is where the membership is
+  declared, the symbol the ``implements`` edge leaves from, and always in the
+  file being read, while the type may live in another module or package. Only
+  the instance HEAD's class counts: context constraints (``Yesod m =>``), a
+  class's superclasses and ``deriving`` clauses are not recorded (a standalone
+  ``deriving instance`` is an instance, so it records its class)
 
 If tree-sitter with Haskell support is not installed, the analyzer
 gracefully degrades and returns an empty result.
@@ -25,6 +38,20 @@ How It Works
 Uses TreeSitterAnalyzer base class for two-pass orchestration:
 1. Pass 1: Extract functions, data types, type classes, instances with signatures
 2. Pass 2: Extract call edges and import edges using NameResolver
+
+Which declaration a call means (ADR-0064). The shared lookup reads every
+declaration of the name; the evidence handed to it is a FILE PATH, because its
+hints match holders' paths: module ``A.B.C`` is ``A/B/C.hs``
+(``_hs_module_file``). A qualified call (``M.f``, ``Data.Map.f``) passes the
+module its qualifier names, through an ``as`` alias, as the single
+``path_hint``: the call site naming where its target is, which the caller's
+own file never overrules. A bare call to a name several declarations hold
+passes the file's import scope for that name as ``path_hints``: the module of
+an unqualified import list naming it, and every module imported unqualified
+with no list or with a ``hiding`` list that does not name it
+(``_HsImports.scope``). A name one declaration holds binds to it as before,
+whatever the imports say. The unresolved stand-in's module hint below stays
+the alias's module NAME: the I/O catalogue rows modules by name, not by file.
 
 Unresolved calls (especially to Prelude and stdlib functions like readFile,
 writeFile, putStrLn) produce external edges in the format
@@ -76,14 +103,29 @@ same number; a ``bind`` such as ``g = \\x -> x`` has none), recorded as
 ``meta["arity"]``: patterns are not parameter names, so there is no
 ``meta["parameters"]`` list. Functions, data types and instances mint the
 ADR-0035 producer stable_id through ``overload_arity.declared_arity_stable_id``
-(data types and instances with no arity; an instance's name, ``Shape Int``,
-already carries the type that tells it from another instance of the class).
+(data types and instances with no arity; an instance's name, ``Shape Int`` or
+``Shape (Maybe a)``, carries the type that tells it from another instance of
+the class).
 Classes keep their table-formula ids. (history: WI-tusad)
+
+``Symbol.qualified_name`` is ``<Module>.<name>`` for every named top-level
+declaration (function, data, class, instance), the module as the file's
+``module X.Y where`` header writes it, ``Main`` for a file with no header
+(Haskell 2010 report §5.1), ``None`` when a damaged header leaves it unknown.
+It is what tells ``Main.main``, the program start, from a ``main`` defined in
+any other module. The stable-id formula's ``qualified_name`` input stays the
+bare name, so no id moved when the field was filled. Instances and classes
+carry one too, although nothing refers to an instance by name: the
+containment linker reads a qualified name's prefix (here the MODULE) as an
+owner in the same file whose own qualified name is that prefix or absent, and
+a class or class-named instance spelled like its module would otherwise be
+taken for it. (history: WI-mulaj)
 """
 from __future__ import annotations
 
+from itertools import pairwise
 from pathlib import Path
-from typing import TYPE_CHECKING, ClassVar, Iterator, Optional
+from typing import TYPE_CHECKING, ClassVar, Iterator, NamedTuple, Optional
 
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
@@ -102,6 +144,7 @@ from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.overload_arity import (
     ARITY_KEY, declared_arity, declared_arity_stable_id,
 )
+from hypergumbo_core.qualified_name_axis import separator_for_language
 
 if TYPE_CHECKING:
     import tree_sitter
@@ -188,6 +231,34 @@ def _extract_haskell_signature(
     return None  # pragma: no cover - defensive, called only when signature exists
 
 
+#: The module a file with no ``module`` header is (Haskell 2010 report §5.1:
+#: the header is then ``module Main (main) where``). Not ``_HS_IMPLICIT_MODULE``,
+#: which is the module every file IMPORTS implicitly (Prelude).
+_HS_HEADERLESS_MODULE = "Main"
+
+
+def _file_module_name(tree: "tree_sitter.Tree", source: bytes) -> Optional[str]:
+    """The module this file is, as its header writes it, or ``None``.
+
+    The header is a top-level node; pragmas, comments and a ``#!`` line
+    (``runghc`` / ``stack`` scripts) before it are sibling nodes, and an export
+    list split over lines is a child of it, so none of them is in the way.
+    A file with no header is ``Main``. FAIL CLOSED when there is no header but
+    the parser could not read what precedes the first import or declaration
+    (a damaged ``module ... where``): the module is then unknown, and calling
+    it ``Main`` would make its ``main`` a program start.
+    """
+    for child in tree.root_node.children:
+        if child.type == "header":
+            module_node = child.child_by_field_name("module")
+            return node_text(module_node, source) if module_node else None
+        if child.type in ("imports", "declarations"):
+            break
+        if child.type == "ERROR":
+            return None
+    return _HS_HEADERLESS_MODULE
+
+
 def _extract_module_exports(tree: "tree_sitter.Tree", source: bytes) -> Optional[set[str]]:
     """Parse the module header's optional export list.
 
@@ -224,6 +295,93 @@ def _extract_module_exports(tree: "tree_sitter.Tree", source: bytes) -> Optional
     return None  # pragma: no cover - every Haskell file has a header
 
 
+def _instance_head(
+    node: "tree_sitter.Node", source: bytes,
+) -> Optional[tuple[str, str]]:
+    """``(class as written, instance type name)`` of an ``instance`` node.
+
+    ONE READER FOR BOTH PASSES: the symbol pass names the instance symbol from
+    this, and the edge pass finds that symbol again by the same name, so the
+    two cannot disagree about which instances exist.
+
+    The class is the HEAD's class: the ``name`` (``instance Yesod App``) or
+    ``qualified`` (``instance Y.Yesod App``) child of the node itself. A
+    context (``Yesod m => YesodSubDispatch Sub m``) is a child node of its own,
+    so its constraint classes are never read as the instance's class.
+
+    The type name is the first BARE type name of the head's type patterns
+    (``Yesod Foo``, ``RenderMessage App FormMessage`` -> ``App``), the name an
+    instance has always had. When the patterns hold no bare type name
+    (``(App a)``, ``[T]``, ``s (StateT s m)``) it is the type patterns, each
+    layout-free (:func:`_hs_layout_free_text`), one space apart: ``Yesod (App
+    a)``, ``MonadState s (StateT s m)``. Before
+    stable-id scheme v21 such an instance was named by the class alone, so a
+    second one of the class in the file was dropped as a duplicate name, and
+    with the class declared in the same file none was emitted (the class
+    holds that name). (history: WI-kovoj-lurit)
+    """
+    class_node = find_child_by_type(node, "name") or find_child_by_type(
+        node, "qualified",
+    )
+    if class_node is None:
+        return None  # pragma: no cover - the grammar always gives a head class
+    type_name = ""
+    type_patterns = find_child_by_type(node, "type_patterns")
+    if type_patterns:
+        inner_name = find_child_by_type(type_patterns, "name")
+        type_name = node_text(inner_name, source) if inner_name else " ".join(
+            _hs_layout_free_text(pattern, source)
+            for pattern in type_patterns.named_children if not pattern.is_extra
+        )
+    return node_text(class_node, source), type_name
+
+
+def _hs_layout_free_text(node: "tree_sitter.Node", source: bytes) -> str:
+    """*node*'s tokens in one spacing: no comment, no layout, nothing merged.
+
+    The tokens are the parser's leaves; a comment (``{- -}``, ``--``) is a
+    tree-sitter EXTRA and is left out. They are joined by one space, except
+    after ``(``, ``[`` and a promotion tick ``'`` and before ``)``, ``]`` and
+    ``,``: ``( App   a )`` and ``(App a)`` are both ``(App a)``, ``'[ ]`` is
+    ``'[]``. A bracket, a comma and a lone tick are tokens of their own, so
+    dropping a space beside one never joins two other tokens, and two
+    different heads stay two names. (The stable id writes the name through
+    core's ``layout_free``, which does join a tick to its neighbour, so
+    ``Context '[]`` and ``Context' []`` share a stable id before the
+    occurrence split.)
+
+    The NAME is not written through :func:`hypergumbo_core.analyze.base.layout_free`:
+    its spacing is the C family's, and it would show Haskell's promoted
+    ``Context '[]`` and the primed ``Context' []`` alike (``Context'[]``) and
+    cut ``:<|>`` into ``: <|>``. Not the PureScript / Lean sibling's ``" ".join(text.split())``
+    either: that keeps ``( App a )`` apart from ``(App a)`` and keeps
+    comments.
+    """
+    leaves: list[str] = []
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        if current.is_extra:
+            continue
+        if current.child_count == 0:
+            leaves.append(node_text(current, source))
+        stack.extend(reversed(current.children))
+    text = leaves[0] if leaves else ""
+    for previous, leaf in pairwise(leaves):
+        glued = previous in ("(", "[", "'") or leaf in (")", "]", ",")
+        text += leaf if glued else f" {leaf}"
+    return text
+
+
+#: Declarations of a type, kind ``data``. A ``newtype`` is a ``data`` with one
+#: constructor of one field, so it is the same kind of symbol.
+_HS_DATA_DECLARATIONS = frozenset({"data_type", "newtype"})
+
+#: Declarations of an instance, kind ``instance``. A standalone ``deriving
+#: instance Eq Foo`` declares the same instance ``instance Eq Foo where`` does,
+#: with a body the compiler writes; its head is read by ``_instance_head``.
+_HS_INSTANCE_DECLARATIONS = frozenset({"instance", "deriving_instance"})
+
 #: Kinds minted here with the producer formula (``class`` takes its table
 #: formula downstream).
 _HS_PRODUCER_KINDS = frozenset({"function", "data", "instance"})
@@ -250,6 +408,13 @@ def _extract_symbols_from_file(
     # is_exported correctly; the `exports` and `tests` seed sets for
     # `dead-code-maybe` depend on it. (history: WI-buvun)
     exported_names = _extract_module_exports(tree, source)
+    # Every named top-level declaration is ``<Module>.<name>`` (WI-mulaj): the
+    # module is what tells ``Main.main``, a program start, from a ``main`` of
+    # any other module. ``None`` when the module is unknown.
+    module_name = _file_module_name(tree, source)
+    qualifier = (
+        f"{module_name}{separator_for_language('haskell')}" if module_name else None
+    )
 
     # First pass: collect type signatures
     type_signatures: dict[str, str] = {}
@@ -285,8 +450,13 @@ def _extract_symbols_from_file(
         name: str,
         kind: str,
         signature: Optional[str] = None,
+        instance_class: Optional[str] = None,
     ) -> None:
-        """Add a symbol if not already seen."""
+        """Add a symbol if not already seen.
+
+        *instance_class* is an instance's class as written; it becomes the
+        symbol's ``base_classes``.
+        """
         if not name or name in seen_names:
             return  # pragma: no cover - skip empty/duplicate names
         seen_names.add(name)
@@ -325,6 +495,11 @@ def _extract_symbols_from_file(
             if kind == "function":
                 patterns = find_child_by_type(node, "patterns")
                 meta = {ARITY_KEY: patterns.named_child_count if patterns else 0}
+            elif instance_class:
+                # ``instance Yesod App`` is Haskell's "App is a Yesod": the
+                # class membership a framework row's ``base_class:`` reads,
+                # on the symbol the ``implements`` edge already leaves from.
+                meta = {"base_classes": [instance_class]}
             stable_id = declared_arity_stable_id(
                 kind=kind, lang="haskell", path=file_path, name=name,
                 qualified_name=name, arity=declared_arity(meta),
@@ -343,6 +518,9 @@ def _extract_symbols_from_file(
             origin_run_id=run_id,
             signature=signature,
             is_exported=is_exported,
+            # The Symbol field only: the stable id above keeps the bare name
+            # as its ``qualified_name`` input, so no id moves.
+            qualified_name=f"{qualifier}{name}" if qualifier else None,
             # INV-loguk: CC gated to the callable kind so data/class/instance
             # subtrees don't aggregate; LOC likewise only for callables.
             cyclomatic_complexity=(
@@ -376,8 +554,9 @@ def _extract_symbols_from_file(
                 sig = type_signatures.get(name)
                 add_symbol(node, name, "function", signature=sig)
 
-        elif node.type == "data_type":
-            # Data type definition
+        elif node.type in _HS_DATA_DECLARATIONS:
+            # Data type definition (``data``, or a ``newtype``: one
+            # constructor with one field, a type all the same)
             name_node = find_child_by_type(node, "name")
             if name_node:
                 name = node_text(name_node, source)
@@ -390,20 +569,15 @@ def _extract_symbols_from_file(
                 name = node_text(name_node, source)
                 add_symbol(node, name, "class")
 
-        elif node.type == "instance":
+        elif node.type in _HS_INSTANCE_DECLARATIONS:
             # Instance declaration
-            name_node = find_child_by_type(node, "name")
-            type_patterns = find_child_by_type(node, "type_patterns")
-            if name_node:
-                class_name = node_text(name_node, source)
-                type_name = ""
-                if type_patterns:
-                    # Get the type being instantiated
-                    inner_name = find_child_by_type(type_patterns, "name")
-                    if inner_name:
-                        type_name = node_text(inner_name, source)
+            head = _instance_head(node, source)
+            if head:
+                class_name, type_name = head
                 instance_name = f"{class_name} {type_name}".strip()
-                add_symbol(node, instance_name, "instance")
+                add_symbol(
+                    node, instance_name, "instance", instance_class=class_name,
+                )
 
     return symbols
 
@@ -600,9 +774,10 @@ _HS_PATTERN_TYPES: frozenset[str] = frozenset({"patterns"})
 def _hs_bare_identifier(
     node: "tree_sitter.Node", source: bytes,
 ) -> Optional[tuple[str, Optional[str]]]:
-    """``(name, module_alias)`` if *node* is a bare identifier, else ``None``.
+    """``(name, qualifier)`` if *node* is a bare identifier, else ``None``.
 
-    A ``qualified`` node keeps its alias separate rather than folded into the
+    A ``qualified`` node keeps its qualifier (an alias, or a module name)
+    separate rather than folded into the
     name, because the catalogue rows ``Data.Text.IO``'s ``getLine`` under a
     DIFFERENT boundary note from Prelude's and the alias is what tells them
     apart. Folding would produce ``T.getLine``, a module-qualified name in the
@@ -615,13 +790,19 @@ def _hs_bare_identifier(
         var_node = find_child_by_type(node, "variable")
         if var_node is None:
             return None  # pragma: no cover - the grammar always pairs them
-        module_alias: Optional[str] = None
-        if module_node is not None:
-            module_id_node = find_child_by_type(module_node, "module_id")
-            if module_id_node is not None:
-                module_alias = node_text(module_id_node, source)
-        return node_text(var_node, source), module_alias
+        return node_text(var_node, source), _hs_qualifier(module_node, source)
     return None
+
+
+def _hs_qualifier(
+    module_node: Optional["tree_sitter.Node"], source: bytes,
+) -> Optional[str]:
+    """The qualifier a ``qualified`` node writes, every part joined
+    (``M``, ``Data.Map``), or ``None`` when it writes none."""
+    if module_node is None:
+        return None  # pragma: no cover - the grammar always pairs them
+    parts = [node_text(c, source) for c in module_node.children if c.type == "module_id"]
+    return ".".join(parts) or None
 
 
 def _hs_collect_variables(node: "tree_sitter.Node", source: bytes) -> set[str]:
@@ -741,6 +922,40 @@ HASKELL_GATED_NAMES: frozenset[str] = _derive_haskell_gated_names()
 _HS_IMPLICIT_MODULE = "Prelude"
 
 
+def _hs_unqualified_import_decls(
+    tree: "tree_sitter.Tree",
+    source: bytes,
+) -> Iterator[tuple[str, Optional[str], list[str]]]:
+    """Each import that is not ``qualified``: ``(module, list kind, names)``.
+
+    The list kind is ``None`` for an import with no list (every export comes
+    into scope), ``"hiding"`` for ``import M hiding (...)`` and ``"only"`` for
+    ``import M (...)``; ``names`` are the names the list writes. A
+    ``qualified`` import puts no bare name in scope, so it is not yielded.
+    """
+    for node in iter_tree(tree.root_node):
+        if node.type != "import":
+            continue
+        kinds = [c.type for c in node.children]
+        if "qualified" in kinds:
+            continue
+        module_node = next(
+            (c for c in node.children if c.type == "module"), None,
+        )
+        if module_node is None:  # pragma: no cover - defensive: a damaged import line
+            continue
+        import_list = next(
+            (c for c in node.children if c.type == "import_list"), None,
+        )
+        names = [] if import_list is None else [
+            node_text(c, source)
+            for c in import_list.children
+            if c.type == "import_name"
+        ]
+        kind = None if import_list is None else ("hiding" if "hiding" in kinds else "only")
+        yield node_text(module_node, source), kind, names
+
+
 def _extract_unqualified_imports(
     tree: "tree_sitter.Tree",
     source: bytes,
@@ -762,33 +977,57 @@ def _extract_unqualified_imports(
     explicit: dict[str, str] = {}
     prelude_hidden: set[str] = set()
 
-    for node in iter_tree(tree.root_node):
-        if node.type != "import":
-            continue
-        kinds = [c.type for c in node.children]
-        if "qualified" in kinds:
-            continue
-        module_node = next(
-            (c for c in node.children if c.type == "module"), None,
-        )
-        import_list = next(
-            (c for c in node.children if c.type == "import_list"), None,
-        )
-        if module_node is None or import_list is None:
-            continue
-        names = [
-            node_text(c, source)
-            for c in import_list.children
-            if c.type == "import_name"
-        ]
-        module_name = node_text(module_node, source)
-        if "hiding" in kinds:
+    for module_name, kind, names in _hs_unqualified_import_decls(tree, source):
+        if kind == "hiding":
             if module_name == _HS_IMPLICIT_MODULE:
                 prelude_hidden.update(names)
-            continue
-        for name in names:
-            explicit[name] = module_name
+        elif kind == "only":
+            for name in names:
+                explicit[name] = module_name
     return explicit, prelude_hidden
+
+
+def _extract_open_imports(
+    tree: "tree_sitter.Tree",
+    source: bytes,
+) -> dict[str, frozenset[str]]:
+    """Each module imported unqualified with no list or a ``hiding`` list,
+    mapped to the names it hides: every other export of it is in scope."""
+    return {
+        module_name: frozenset(names)
+        for module_name, kind, names in _hs_unqualified_import_decls(tree, source)
+        if kind != "only"
+    }
+
+
+def _hs_module_file(module: str) -> str:
+    """The file a module lives in, as the shared lookup's hints match a
+    holder's path: ``A.B.C`` is ``A/B/C.hs`` (the Haskell convention)."""
+    return module.replace(".", "/") + ".hs"
+
+
+class _HsImports(NamedTuple):
+    """One file's import context, read once per file (scoping is file-wide)."""
+
+    #: ``import ... as A``: alias -> module name.
+    aliases: dict[str, str]
+    #: A name an unqualified import list writes -> that import's module.
+    explicit: dict[str, str]
+    #: The names ``import Prelude hiding (...)`` hides.
+    prelude_hidden: set[str]
+    #: :func:`_extract_open_imports`.
+    open_modules: dict[str, frozenset[str]]
+
+    def module_of(self, qualifier: str) -> str:
+        """The module a written qualifier names: an alias's, else itself."""
+        return self.aliases.get(qualifier, qualifier)
+
+    def scope(self, name: str) -> list[str]:
+        """The files of the modules that can bring bare ``name`` into scope."""
+        modules = [m for m, hidden in self.open_modules.items() if name not in hidden]
+        if name in self.explicit:
+            modules.append(self.explicit[name])
+        return [_hs_module_file(m) for m in modules]
 
 
 def _hs_bare_call_module(
@@ -855,12 +1094,12 @@ def _hs_emit_call_edge(
     node: "tree_sitter.Node",
     source: bytes,
     callee_name: str,
-    path_hint: Optional[str],
+    qualifier: Optional[str],
     meta: dict[str, str],
     local_symbols: dict[str, Symbol],
     resolver: NameResolver,
     run_id: str,
-    unqualified_imports: tuple[dict[str, str], set[str]] = ({}, set()),
+    imports: _HsImports,
 ) -> Optional[Edge]:
     """One ``calls`` edge from *node*, resolved when the resolver knows it.
 
@@ -870,16 +1109,26 @@ def _hs_emit_call_edge(
     split, the confidence numbers and the ``is_resolved`` flag (WI-nurun)
     drift apart between them -- the same reasoning ``_hs_call_meta`` records
     for its two arms.
+
+    The evidence is a file (module docstring): the qualifier's module as the
+    one ``path_hint``; for a bare name several declarations hold, the file's
+    import scope for it as ``path_hints``.
     """
     caller = _find_enclosing_function_haskell(node, source, local_symbols)
     if caller is None:
         return None
-    lookup_result = resolver.lookup(callee_name, path_hint=path_hint)
+    if qualifier:
+        lookup_result = resolver.lookup(
+            callee_name, path_hint=_hs_module_file(imports.module_of(qualifier)),
+        )
+    else:
+        scope = imports.scope(callee_name) if len(resolver.holders(callee_name)) > 1 else []
+        lookup_result = resolver.lookup(callee_name, path_hints=scope or None)
     # ADR-0039 ruling 6: a resolved callee's match quality (the resolver's
     # grade times the short-name penalty) interpolates in the ast_call band.
     resolution_score: float | None = None
     if lookup_result.found and lookup_result.symbol:
-        dst = lookup_result.symbol.id
+        dst: str = lookup_result.symbol.id
         resolution_score = (
             lookup_result.confidence * _short_name_penalty(callee_name)
         )
@@ -895,10 +1144,10 @@ def _hs_emit_call_edge(
         # fine. Only that population is stamped, and only from the file's own
         # import context; everything else keeps `external` and the permissive
         # short-name path it exists to enable. (history: WI-lokun)
-        module_hint = path_hint
+        module_hint = imports.aliases.get(qualifier) if qualifier else None
         if not module_hint and callee_name in HASKELL_GATED_NAMES:
             module_hint = _hs_bare_call_module(
-                callee_name, unqualified_imports[0], unqualified_imports[1],
+                callee_name, imports.explicit, imports.prelude_hidden,
                 HASKELL_PRELUDE_EXPORTS,
             )
         dst = f"haskell:{module_hint if module_hint else 'external'}:0-0:{callee_name}:function"
@@ -915,6 +1164,9 @@ def _hs_emit_call_edge(
         resolution_score=resolution_score,
         is_resolved=resolution_score is not None,
         meta=meta,
+        resolved_by=(
+            lookup_result.resolved_by if resolution_score is not None else None
+        ),
     )
 
 
@@ -996,7 +1248,10 @@ def _extract_edges_from_file(
     #: Which module brings each UNQUALIFIED name into scope, per file. Computed
     #: once here rather than per call site: it is a property of the file's
     #: import block, and Haskell's scoping is file-wide (WI-lokun).
-    unqualified_imports = _extract_unqualified_imports(tree, source)
+    imports = _HsImports(
+        import_aliases, *_extract_unqualified_imports(tree, source),
+        _extract_open_imports(tree, source),
+    )
     edges: list[Edge] = []
     file_id = make_file_id("haskell", file_path)
 
@@ -1022,23 +1277,24 @@ def _extract_edges_from_file(
                 )
                 edges.append(edge)
 
-        elif node.type == "instance":
+        elif node.type in _HS_INSTANCE_DECLARATIONS:
             # Typeclass instance → typeclass 'implements' edge
-            name_node = find_child_by_type(node, "name")
-            if name_node:
-                class_name = node_text(name_node, source)
+            head = _instance_head(node, source)
+            if head:
+                class_name, type_name = head
                 # Build instance symbol name to find the src symbol
-                type_patterns = find_child_by_type(node, "type_patterns")
-                type_name = ""
-                if type_patterns:
-                    inner_name = find_child_by_type(type_patterns, "name")
-                    if inner_name:
-                        type_name = node_text(inner_name, source)
                 instance_name = f"{class_name} {type_name}".strip()
                 instance_sym = local_symbols.get(instance_name)
                 if instance_sym:
-                    # Try to resolve the typeclass
-                    class_lookup = resolver.lookup(class_name)
+                    # Try to resolve the typeclass. A qualified class
+                    # (``S.Shape``) is looked up by its own name, with the
+                    # alias's module as the hint, as a qualified call is.
+                    # An unqualified class has no alias and so no hint.
+                    alias, _, bare_class = class_name.rpartition(".")
+                    class_lookup = resolver.lookup(
+                        bare_class,
+                        path_hint=_hs_module_file(imports.module_of(alias)) if alias else None,
+                    )
                     if class_lookup.found and class_lookup.symbol:
                         class_sym = class_lookup.symbol
                     else:
@@ -1062,7 +1318,7 @@ def _extract_edges_from_file(
             if node.children:
                 first_child = node.children[0]
                 callee_name = None
-                path_hint: Optional[str] = None
+                qualifier: Optional[str] = None
 
                 if first_child.type == "variable":
                     callee_name = node_text(first_child, source)
@@ -1071,11 +1327,7 @@ def _extract_edges_from_file(
                     module_node = find_child_by_type(first_child, "module")
                     var_node = find_child_by_type(first_child, "variable")
                     if module_node and var_node:
-                        # Get module alias (M) from module_id
-                        module_id_node = find_child_by_type(module_node, "module_id")
-                        if module_id_node:
-                            alias = node_text(module_id_node, source)
-                            path_hint = import_aliases.get(alias)
+                        qualifier = _hs_qualifier(module_node, source)
                         callee_name = node_text(var_node, source)
                 elif first_child.type == "apply":  # pragma: no cover - curried application
                     # Curried application - get innermost function
@@ -1090,10 +1342,9 @@ def _extract_edges_from_file(
                 # so they produce edges matchable by the I/O boundary catalog.
                 if callee_name and callee_name != "return":
                     call_edge = _hs_emit_call_edge(
-                        node, source, callee_name, path_hint,
+                        node, source, callee_name, qualifier,
                         _hs_call_meta(node, source, callee_name),
-                        local_symbols, resolver, run_id,
-                        unqualified_imports,
+                        local_symbols, resolver, run_id, imports,
                     )
                     if call_edge is not None:
                         edges.append(call_edge)
@@ -1109,7 +1360,7 @@ def _extract_edges_from_file(
             identifier = _hs_bare_identifier(operand, source)
             if identifier is None:
                 continue
-            action_name, action_alias = identifier
+            action_name, action_qualifier = identifier
             if action_name == "return":
                 continue
             definition = _hs_enclosing_definition(operand)
@@ -1123,11 +1374,9 @@ def _extract_edges_from_file(
             if action_name in bound_name_cache[key]:
                 continue
             action_edge = _hs_emit_call_edge(
-                operand, source, action_name,
-                import_aliases.get(action_alias) if action_alias else None,
+                operand, source, action_name, action_qualifier,
                 {"call_construct": "monadic_action"},
-                local_symbols, resolver, run_id,
-                unqualified_imports,
+                local_symbols, resolver, run_id, imports,
             )
             if action_edge is not None:
                 edges.append(action_edge)

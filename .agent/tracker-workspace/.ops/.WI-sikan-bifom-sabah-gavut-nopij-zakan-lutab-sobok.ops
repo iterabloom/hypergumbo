@@ -1,0 +1,22 @@
+- op: create  # 4056
+  at: '2026-11-30T14:31:09Z'  # 4056
+  by: agent  # 4056
+  actor: jgstern_agent  # 4056
+  clock: 1  # 4056
+  nonce: '4056'  # 4056
+  data:  # 4056
+    kind: work_item  # 4056
+    title: "kotlin: a nested type named `companion` gets the companion label, so its members tie with companion members"  # 4056
+    status: todo_soft  # 4056
+    priority: 4  # 4056
+    parent:  # 4056
+    tags:  # 4056
+    - stable_id  # 4056
+    - kotlin  # 4056
+    - v21_residual  # 4056
+    isbefore: []  # 4056
+    duplicate_of: []  # 4056
+    not_duplicate_of: []  # 4056
+    pr_ref:  # 4056
+    description: "Since PR #2473 (the v21 pull request) (commit caa052b8f) a Kotlin companion object is the scope label `companion` in its members' stable-id chain, named or not. `companion` is a soft keyword, so a nested type may carry that name, and its members get the same chain. Repro (closure/jvm/fx/ktcomp/p/A.kt): `class K { object companion { fun f(): Int = 1 }; companion object { fun f(): Int = 2 } }`, then `python probe.py kotlin fx/ktcomp` on 576d876dd: `companion.f` and `K.f` share hgstableid21:32a31ef1a7f4b5b0 (occurrence-split in the map). Expected: two ids, for example a label that cannot be spelled as an identifier. Seen on the fixture only; the builder found no such type and no corpus was searched. Fixing it changes the companion label, a stable-id hash input: a stable-id bump, owner-ruled. Not checked: whether the display name `companion.f` (without `K`) is right."  # 4056
+    fields: {}  # 4056

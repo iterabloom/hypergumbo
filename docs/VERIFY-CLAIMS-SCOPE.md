@@ -26,7 +26,7 @@ Exit codes, in precedence order — the first that applies wins:
 
 | code | condition |
 |---:|---|
-| `2` | **bad input**, before any verdict: a claims file that is missing, unreadable or fails validation, a `--input` map that is missing or not a usable behavior map, a catalogue that does not load, a bad argument |
+| `2` | **bad input**, before any verdict: a claims file that is missing, unreadable, fails validation or holds no claims, a `--input` map that is missing, a directory or not a usable behavior map (a record field of the wrong type included), a catalogue that does not load, a bad argument |
 | `1` | any `violated` |
 | `4` | any `inconclusive` (and no violation) |
 | `3` | any `confirmed_with_caveats` (and none of the above) |
@@ -41,10 +41,17 @@ mistaken for success in a shell pipeline.
 **A gate written `verify-claims … || exit 1` fails on exit 3.** That is
 deliberate and fail-closed. If you want caveated verdicts to pass, accept `3`
 explicitly — do not widen the gate to "anything non-zero is fine", which would
-also swallow `1`, `2` and `4`.
+also swallow `1`, `2`, `4` and `70`.
 
-A crash inside hypergumbo itself (`hypergumbo: internal error: …`, "This is a
-bug") exits `1`, the same code as `violated`.
+Two codes are not verdicts and are the same for every hypergumbo command:
+
+| code | condition |
+|---:|---|
+| `70` | a crash inside hypergumbo itself (`hypergumbo: internal error: …`, "This is a bug") |
+| `141` | broken pipe: the reader of stdout or stderr went away (`… \| head`, `… 2>&1 \| head`) |
+
+So `1` means a violated claim and nothing else; a crash and a broken pipe both
+exited `1` until hypergumbo gave them codes of their own.
 
 ## The caveat vocabulary
 
@@ -62,6 +69,7 @@ each with a `kind`. These are the kinds the tool can emit:
 | `analyzer_suppressed_methods` | The verdict rests on a language whose analyzer deliberately declines to model some method names, and the catalogue declares some of those names as I/O sinks. |
 | `analyzer_construct_blind` | The verdict rests on a language whose catalogue declares rows that source reaches by a construct which is **not a call**, so the analyzer emits no edge for them at all. Declared and dated, and derived against the shipped catalogue at render time, so the rows named are the ones your catalogue actually carries. **No language declares one as of 2026-09-10** — the only entry there has ever been was javascript's handler assignment (`ws.onmessage = handler`), retired by WI-dosuh when the analyzer learned to emit the registration edge — so this caveat cannot currently appear on any verdict. It is documented because the shape recurs: the next analyzer to meet a catalogued row reached only by a construct it does not model declares it here rather than leaving the verdict silently closed-world. |
 | `unreached_sink_shapes` | The claim's sink zone is `code_execution` or `dom_injection`, and in a language present in the repository some shapes of that zone emit no call edge — `new Function(s)`, a string `setTimeout`, an `innerHTML` assignment. The verdict holds for the sinks the analysis could see and names each shape it could not. (A language with **no** sink in the zone withholds the verdict instead: `inconclusive`.) |
+| `sink_before_source_only` | Every flow found for the claim has each sink call on an earlier line than its source in the same function, so the walk did not run and the flows are reported without carrying the verdict. See "A sink written before its source is ordered by its line, unless it runs later". |
 | `higher_fidelity_available` | A higher-fidelity analyzer for a language in this repository is **installed on this machine and was not used** (e.g. rust-analyzer without `--backend rust-analyzer`). |
 
 ## What a clean verdict does not mean
@@ -215,6 +223,201 @@ Following the value through each construct is separate work (out-parameter
 summaries, cross-function global state, macro expansion, variadic tails).
 When one lands, its construct stops withholding.
 
+### A walk over a value another name may reach withholds the verdict
+
+The §3a walk follows a value through the names that reaching definitions
+connect; it does not know which other names refer to the same object. So in
+
+```go
+s := []string{""}
+t := s
+t[0] = os.Getenv("API_KEY")
+fmt.Println(len(t))
+os.WriteFile("o.txt", []byte(s[0]), 0o600)
+```
+
+the walk follows `t`, finds it only in `fmt.Println`, and cannot see `s[0]`.
+Such a walk does not remove the flow. When the walk exhausts every route it
+can follow but relied on a definition another name may reach, the flow is
+**withheld**: neither removed nor reported, and a `confirmed` or
+`confirmed_with_caveats` verdict on a claim with the same source label **and
+sink zone** reads `inconclusive` (exit 4). A definition counts when it is
+
+- an in-place store into the variable: an element, field or dereference
+  target (`t[0] = …`, `b.f = …`, `*p = …`, `t[0] += …`), read from the
+  assignment's target node;
+- a definition that also reads the variable (`s = append(s, k)`, `s += k`);
+- a variable whose address the function takes anywhere (`&buf`), including
+  a Go method value or call through a pointer receiver: `get := t.Get` or
+  `t.Get()`, where `Get` is declared `func (b *Box) Get()`, takes `&t`, so
+  `get := t.Get; t = Box{v: secret}; write(get())` reads `inconclusive` (exit
+  4), not `confirmed`. A value receiver (`func (b Box) Get()`) copies `t` when
+  `t.Get` is evaluated and keeps the refutation. Method names are matched by
+  name over the repository's own declarations, so a pointer-receiver method
+  of a type declared outside the repository (`u.String` on a `url.URL`) is
+  not seen;
+- a variable mentioned by a form that reads it later than where it is
+  written: a closure, arrow function, local function or method, a Python
+  `lambda` or generator expression, a JavaScript / TypeScript class field
+  initialiser.
+
+A closure is read when it RUNS, so a definition placed after it reaches its
+read: `const get = () => x; x = process.env.K; console.log(x);
+fs.writeFileSync("o.txt", get())` reads `violated` (exit 1), not withheld. The
+same holds for a block body, a TypeScript arrow and a Python `lambda`, measured
+on that shape. A Rust `|| x` and a Java `() -> x` gain the same read; their
+verdict on that shape was already `violated`, because the walk escapes at the
+print call.
+
+The same walk earns no `sanitized` credit when a sanitizer sits in the
+source's own function: `t[0] = decrypt(ct); write(encrypt(t[0])); write(s[0])`
+reads `violated`, not sanitized. A non-production source counts only under
+`--include-non-production-sources`, as a flow from it would.
+
+Where it shows: the verdict's `details` ("… each relied on a value another
+name may reach (host_secret from os.Getenv stored into `t` at main.go:11), and
+the walk does not follow aliases …"), the per-verdict `withheld_flows` count,
+`dataflow_coverage.flows_withheld_by_walk`, `dataflow_coverage.walk_verdicts.withheld`,
+and the text footer line "Flows WITHHELD by the walk this run: N."
+
+Known limits, measured on the shapes they name:
+
+- **A real copy the syntax cannot tell from an alias is withheld too.**
+  Python `t = s[:]; t[0] = secret; send(s[0])` (a slice copies) and a Go struct
+  value copy `b := a; b.F = secret; write(a.F)` both read `inconclusive`
+  (exit 4, `withheld_flows: 1`) where they read `confirmed_with_caveats` (exit
+  3) and `confirmed` (exit 0) before; the value never reaches the sink in
+  either.
+- **Every in-place store withholds, alias or not.** A function that stores the
+  secret into a fresh local container and only prints it withholds the same
+  way: the rule asks whether the walk relied on an exposed definition, not
+  whether a second name was found.
+- **Not seen:** a store made by a call the walk treats as terminating:
+  `buf = io.StringIO(); print(x, file=buf); sock.sendall(buf.getvalue().encode())`
+  reads `confirmed_with_caveats` (exit 3) with the flow removed, because the
+  `builtins.print` summary terminates whatever `file=` names.
+- **A JavaScript / TypeScript `static` field initialiser counts as a capture
+  scope** although it runs where it is written: `class K { static v = x; }`
+  followed by `x = secret` and a write of `K.v` reads `inconclusive` (exit 4)
+  where the same function with `static v = ""` reads `confirmed` (exit 0).
+- **A value a helper returns through an alias is withheld, not reported.**
+  The walk that decides whether a source's value reaches a function's
+  `return` (and so is lifted into its callers) follows names too. In
+  `def load(): s = [""]; t = s; t[0] = os.getenv("K"); print(len(t)); return s`,
+  with a caller that writes `load()[0]` to a file, it follows `t` and never
+  reaches `return s`. When that walk relied on an exposed definition and
+  reached no return, the lift is TENTATIVE: it is made only into a return
+  statement that names a variable of the exposed one's alias group (the names
+  a call-free statement of the function connects it to: `t = s`,
+  `t := obj.items`, `p := &buf`), callers are seeded as usual, and every flow
+  that descends from it is withheld: a `confirmed` or `confirmed_with_caveats`
+  verdict on its (label, sink zone) reads `inconclusive` (exit 4), and the
+  details say "… stored into `t` at app.py:7, so load returns it only if
+  another name holds it". The Python and Go versions read `confirmed` (exit 0)
+  before; the control that stores into `s` itself (`s[0] = os.getenv("K")`)
+  reads `violated`, as before. A tentative flow is never reported as a
+  violation, because the analysis did not find that the returned object holds
+  the value. Not seen: a name that gets the object from a call (`s :=
+  wrap(t)`), since a call is not followed into the group; a return that names
+  no variable of the group (`return 0`) is not lifted. The group is
+  flow-insensitive and also joins the right-hand side of a field store
+  (`cmd.Dir = tmpDir` puts `tmpDir` in `cmd`'s group), so some tentative lifts
+  return an unrelated value. Measured on 39 repositories with the generic
+  claims: 879 functions read a source, rely on an exposed definition and reach
+  no return; 107 helpers lift tentatively; no verdict moved (none was
+  confirming); `flows_withheld_by_walk` rises by 156,524, counted per
+  source/sink pair without collapsing (141,401 of them in nats-server).
+- **The value comes back in every result position it was stored into.** A Go
+  helper that stores the secret into the object it returns first and returns
+  the secret second (`a.key = k; return a, k`), called as `mApp, _ :=
+  NewApp()` and followed by a write of `mApp.key`, read `confirmed` (exit 0)
+  with the flow removed, because the lift recorded only the second slot. The
+  lift now records the positions that name the walk's reaching variable AND
+  any variable the value was stored into on its way (an exposed definition on
+  its route), and that caller reads `violated`. An heir that is not a store
+  target (`v, err := f(secret)` makes `err` one) still adds no position.
+- **A value that reaches an unfollowed construct through an alias withholds
+  the verdict.** The pass behind "A value the walk loses through an unfollowed
+  construct withholds the verdict" applies the same rule: when its walk relied
+  on an exposed definition and did not see the value reach a construct, each
+  construct whose statement uses a name of that variable's alias group is an
+  escape. C's `char **t = box; t[0] = getenv("PASS"); set_pass(box[0],
+  &g_conf)` and `char **pp = &p; *pp = getenv("PASS"); set_pass(p, &g_conf)`
+  read `confirmed` (exit 0) before and `inconclusive` (exit 4) now, naming the
+  site "(stdlib.getenv, if a name the walk does not follow holds `t`)".
+- Java, C and Rust carry the same rule, but none of the measured alias shapes
+  produced a refutation in those languages to begin with: their walks escape
+  at the print call, which has no terminating summary.
+
+### A sink written before its source is ordered by its line, unless it runs later
+
+When every sink call of a flow sits on an earlier line than the source call in
+the same function, the walk does not run, and the flow cannot hold a claim at
+`violated`: it is reported as evidence under the caveat
+`sink_before_source_only`, and the verdict reads `confirmed_with_caveats`
+(exit 3), or `inconclusive` (exit 4) when another gate also withholds it.
+
+A sink inside a nested function (a closure, arrow function or `lambda`) is not
+ordered by its line when a definition made on or after the source's line
+reaches that function's reads: the function runs when it is called, and a
+definition placed after it reaches what it reads (see the section above). The
+walk then runs and decides. So
+
+```go
+k := ""
+defer func() { os.WriteFile("o.txt", []byte(k), 0o600) }()
+k = os.Getenv("API_KEY")
+fmt.Println(len(k))
+```
+
+reads `violated` (exit 1); it read `confirmed_with_caveats` (exit 3) before.
+Measured the same way, each `confirmed_with_caveats` or `inconclusive` before
+and `violated` (exit 1) after: Go `defer run(func() { … })` and
+`go func() { … }()`; Python `atexit.register(lambda: …)` and
+`stack.callback(lambda: …)` on a `contextlib.ExitStack`.
+
+Line order stands, measured `confirmed_with_caveats` (exit 3) before and after,
+for:
+
+- a deferred **direct** call, `defer os.WriteFile("o.txt", []byte(k), 0o600)`
+  above `k = os.Getenv("API_KEY")`. Go evaluates a deferred call's arguments
+  at the `defer` statement, so this writes the value `k` held there, not the
+  secret. A `go` statement's arguments are evaluated the same way.
+- a deferred closure that reads nothing defined on or after the source's line
+  (`m := "static"; defer func() { os.WriteFile("o.txt", []byte(m), 0o600) }()`).
+- a closure invoked where it is written: `func() { … }()`, `(() => { … })()`,
+  `(lambda: …)()`, `(|| …)()`. It has run before the assignment below it. An
+  `async` or generator function invoked that way, and a closure a `defer` or
+  `go` statement invokes, are not invoked in place.
+
+Already correct before, measured `violated` (exit 1) before and after: a
+Python `finally:` block (it is written after its `try` body, so line order is
+execution order), and JavaScript `process.on("exit", () => …)` and
+`promise.then(() => …)` (the analyzer makes each arrow function its own
+symbol, so the flow is call-graph reachability, `walk_blocked_by:
+cross_function`, not an ordered walk).
+
+Known limits, measured on the shapes they name:
+
+- **A function registered by name is not followed.** A Python local
+  `def flush(): open("o.txt", "w").write(k)` registered with
+  `atexit.register(flush)` above `k = os.environ["API_KEY"]` reads `confirmed`
+  (exit 0) with no flow, before and after. The call graph holds a `references`
+  edge from the enclosing function to `flush`, not a call, and taint
+  reachability follows calls only. This is not line order: the flow is never
+  found. Measured on Python only.
+- **Rust `Drop` is not followed.** A `Drop::drop` that writes a field the
+  function filled with the secret reads `confirmed_with_caveats` (exit 3) with
+  no flow (caveats `analyzer_suppressed_methods`, `higher_fidelity_available`):
+  the drop runs at the end of the scope through no call in the source.
+- **A closure stored and called before the assignment reads late.** The rule
+  asks whether a later definition reaches the closure, not when the closure is
+  called, so `f := func() { os.WriteFile("o.txt", []byte(k), 0o600) }; f();
+  k = os.Getenv("API_KEY")` reads `violated` (exit 1) though the write runs
+  first; it read `confirmed_with_caveats` (exit 3) before. The same closure
+  called AFTER the assignment, which does write the secret, read
+  `confirmed_with_caveats` (exit 3) before and reads `violated` (exit 1) now.
+
 ### A partially parsed file is read from the parser's error recovery, and no verdict consults it
 
 When tree-sitter cannot parse part of a file, the analysis carries on from its
@@ -262,7 +465,10 @@ real:
   "§3a walk verdicts" line) says which: `not_attempted` (a guard above the walk
   failed, so it never ran), `escaped` (it ran and lost the value), or
   `refuted` (it ran to exhaustion and found no dependence; such a flow is
-  removed, so it never survives into a report). **Most `ddg_mixed` rows never
+  removed, so it never survives into a report). A fourth outcome never
+  appears on a row either: `withheld` (it ran to exhaustion over a value
+  another name may reach; the flow is set aside and counted, see "A walk over
+  a value another name may reach withholds the verdict"). **Most `ddg_mixed` rows never
   ran a walk at all**: on measurement 0007's cohort re-run on 2026-09-22,
   `not_attempted` was 242 of 282 `ddg_mixed` rows (85.8%) by default and 551 of
   625 (88.2%) with `--include-non-production-sources`, two thirds of them

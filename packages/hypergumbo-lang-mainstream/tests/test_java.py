@@ -2,9 +2,12 @@
 """Tests for Java analyzer."""
 import sys
 from pathlib import Path
+
+import pytest
 from unittest.mock import patch, MagicMock
 
 from hypergumbo_lang_mainstream import java as java_module
+from hypergumbo_core.identity_schemes import SHAPE_ID_PREFIX
 
 
 def _run_inherited_calls_pipeline(analyzer_result):
@@ -13,9 +16,11 @@ def _run_inherited_calls_pipeline(analyzer_result):
     The Site-1 ancestor walk for a bare / ``this.method()`` call lives in
     the ``inherited_calls`` Tier-2 linker (``_walk_single_then_interfaces``
     walker), not in the Java analyzer, so a test that asserts an
-    ``ast_call_inherited`` edge composes the linker stack over
+    inherited-call edge composes the linker stack over
     ``analyze_java`` output. Mirrors the Ruby helper in ``test_ruby.py``.
-    (WI-dukog, INV-nilud)
+    (WI-dukog, INV-nilud) The files' import tables go with it: a static call
+    (``Utils.compute()``) and a ``new`` are bound there, through the table
+    of the caller's file (ADR-0064).
     """
     from hypergumbo_core.linkers.inheritance import link_inheritance
     from hypergumbo_core.linkers.inherited_calls import link_inherited_calls
@@ -32,6 +37,7 @@ def _run_inherited_calls_pipeline(analyzer_result):
         repo_root=Path("/"),
         symbols=analyzer_result.symbols,
         edges=combined,
+        import_scopes=analyzer_result.import_scopes,
     )
     call_result = link_inherited_calls(call_ctx)
     return combined + list(call_result.edges)
@@ -789,7 +795,8 @@ public class Native {
         # Native methods should be detected
         methods = [s for s in result.symbols if s.kind == "method"]
         native_methods = [m for m in methods if "native" in m.name.lower() or "processData" in m.name or "getValue" in m.name]
-        # At least verify no crash; native detection is a nice-to-have
+        # No assertion is made on ``native_methods``: this test checks only
+        # that analysis completes.
 
 
 class TestJavaAnalysisRun:
@@ -1690,47 +1697,48 @@ public class TokenEndpoint {
 
 
 class TestJavaGenericReturnTypeExtraction:
-    """Tests for extracting return_type from methods with generic return types.
-
-    Methods returning generic types like Response<T>, CompletionStage<Response>,
-    etc. should have the outer type name stored in return_type metadata.
+    """``meta["return_type"]`` is the declared return type AS WRITTEN, read
+    from the type node (ADR-0064 step 1, ruling 3): type arguments, a
+    package path, an outer type and array brackets are kept, and a reader
+    strips what it does not want (``type_visibility.without_type_arguments``).
     """
 
-    def test_generic_return_type_extracts_outer_name(self, tmp_path: Path) -> None:
-        """Response<User> should store return_type='Response'."""
+    def test_the_return_type_is_the_type_node_as_written(self, tmp_path: Path) -> None:
         from hypergumbo_lang_mainstream.java import analyze_java
 
-        java_file = tmp_path / "Service.java"
-        java_file.write_text("""
-public class Service {
+        (tmp_path / "Service.java").write_text("""
+import java.util.Map;
+public class Service<T> {
     public Response<User> getUser() { return null; }
     public CompletionStage<Response> asyncGet() { return null; }
     public Optional<String> findName() { return null; }
+    public List<String>[] pages() { return null; }
+    public java.util.List<String> names() { return null; }
+    public Map.Entry<K, V> entry() { return null; }
+    public T value() { return null; }
+    public User[] users() { return null; }
+    public int legacy()[] { return null; }
+    public Map<String,
+            Object> spread() { return null; }
 }
 """)
-
         result = analyze_java(tmp_path)
-
-        user_method = next(
-            (s for s in result.symbols if "getUser" in s.name and s.kind == "method"), None
-        )
-        assert user_method is not None
-        assert user_method.meta is not None
-        assert user_method.meta.get("return_type") == "Response"
-
-        async_method = next(
-            (s for s in result.symbols if "asyncGet" in s.name and s.kind == "method"), None
-        )
-        assert async_method is not None
-        assert async_method.meta is not None
-        assert async_method.meta.get("return_type") == "CompletionStage"
-
-        find_method = next(
-            (s for s in result.symbols if "findName" in s.name and s.kind == "method"), None
-        )
-        assert find_method is not None
-        assert find_method.meta is not None
-        assert find_method.meta.get("return_type") == "Optional"
+        written = {
+            s.name.rsplit(".", 1)[-1]: (s.meta or {}).get("return_type")
+            for s in result.symbols if s.kind == "method"
+        }
+        assert written == {
+            "getUser": "Response<User>",
+            "asyncGet": "CompletionStage<Response>",
+            "findName": "Optional<String>",
+            "pages": "List<String>[]",
+            "names": "java.util.List<String>",
+            "entry": "Map.Entry<K, V>",
+            "value": "T",
+            "users": "User[]",
+            "legacy": "int[]",
+            "spread": "Map<String, Object>",
+        }
 
 
 class TestJavaModifiersCapture:
@@ -1881,9 +1889,10 @@ class Holder {
             assert by_name[exported].is_exported is True, exported
         for hidden in ("Api.helper", "Api.Impl.work", "Holder.Inner"):
             assert by_name[hidden].is_exported is False, hidden
-        # An annotation type's members are implicitly public too (JLS 9.6). The
-        # analyzer emits no @interface symbol, so the nested class is found by
-        # its own name rather than a qualified one.
+        # An annotation type's members are implicitly public too (JLS 9.6). An
+        # annotation type is no ancestor to a class nested in it (only its
+        # elements are named on it), so the nested class is found by its own
+        # name rather than a qualified one.
         nested = [s for s in symbols if s.name.endswith("Nested")]
         assert [s.is_exported for s in nested] == [True]
 
@@ -2165,41 +2174,6 @@ public class Legacy {
         assert method.signature == "(String[] args)"
 
 
-class TestJavaReturnTypeExtraction:
-    """Unit tests for _extract_java_return_type_name helper."""
-
-    def test_simple_return_type(self) -> None:
-        from hypergumbo_lang_mainstream.java import _extract_java_return_type_name
-
-        assert _extract_java_return_type_name("(int a) Client") == "Client"
-
-    def test_void_method(self) -> None:
-        from hypergumbo_lang_mainstream.java import _extract_java_return_type_name
-
-        assert _extract_java_return_type_name("(String msg)") is None
-
-    def test_primitive_return(self) -> None:
-        from hypergumbo_lang_mainstream.java import _extract_java_return_type_name
-
-        # Primitive types start with lowercase, not tracked
-        assert _extract_java_return_type_name("(int a, int b) int") is None
-
-    def test_none_signature(self) -> None:
-        from hypergumbo_lang_mainstream.java import _extract_java_return_type_name
-
-        assert _extract_java_return_type_name(None) is None
-
-    def test_empty_signature(self) -> None:
-        from hypergumbo_lang_mainstream.java import _extract_java_return_type_name
-
-        assert _extract_java_return_type_name("") is None
-
-    def test_no_paren(self) -> None:
-        from hypergumbo_lang_mainstream.java import _extract_java_return_type_name
-
-        assert _extract_java_return_type_name("no parens") is None
-
-
 class TestJavaReturnTypeMetadata:
     """Tests for return_type in method symbol metadata."""
 
@@ -2234,22 +2208,39 @@ class TestJavaReturnTypeMetadata:
         method = next(s for s in result.symbols if s.name == "Foo.doWork")
         assert method.meta is None or "return_type" not in (method.meta or {})
 
-    def test_primitive_return_type_excluded(self, tmp_path: Path) -> None:
-        """Primitive return types (int, boolean, etc.) are not stored."""
+    def test_a_primitive_return_type_is_written(self, tmp_path: Path) -> None:
+        """A primitive is a declared return type too: written, so that "no
+        key" means only "declares none" (``void``, a constructor). No
+        declaration can be named ``int``, so no reader types a receiver
+        from it."""
         from hypergumbo_lang_mainstream.java import analyze_java
 
         java_file = tmp_path / "Foo.java"
         java_file.write_text(
             "public class Foo {\n"
             "    public int getCount() { return 0; }\n"
+            "    public boolean isEmpty() { return true; }\n"
             "}\n"
         )
         result = analyze_java(tmp_path)
-        method = next(s for s in result.symbols if s.name == "Foo.getCount")
-        assert method.meta is None or "return_type" not in (method.meta or {})
+        written = {s.name: (s.meta or {}).get("return_type") for s in result.symbols
+                   if s.kind == "method"}
+        assert written == {"Foo.getCount": "int", "Foo.isEmpty": "boolean"}
+
+    def test_an_annotation_element_writes_its_type(self, tmp_path: Path) -> None:
+        """``int v() default 1;`` in an ``@interface`` declares ``int``."""
+        from hypergumbo_lang_mainstream.java import analyze_java
+
+        (tmp_path / "A.java").write_text(
+            "public @interface A { int v() default 1; String[] names(); }\n"
+        )
+        result = analyze_java(tmp_path)
+        written = {s.name: (s.meta or {}).get("return_type") for s in result.symbols
+                   if s.kind == "method"}
+        assert written == {"A.v": "int", "A.names": "String[]"}
 
     def test_constructor_no_return_type(self, tmp_path: Path) -> None:
-        """Constructors do not have return_type metadata."""
+        """A constructor declares no return type: no key."""
         from hypergumbo_lang_mainstream.java import analyze_java
 
         java_file = tmp_path / "Foo.java"
@@ -2259,19 +2250,17 @@ class TestJavaReturnTypeMetadata:
             "}\n"
         )
         result = analyze_java(tmp_path)
-        constructor = next(
-            (s for s in result.symbols if s.kind == "method" and "Foo.Foo" in s.name),
-            None,
-        )
-        if constructor is not None:
-            assert constructor.meta is None or "return_type" not in (constructor.meta or {})
+        (constructor,) = [s for s in result.symbols if s.kind == "constructor"]
+        assert constructor.name == "Foo.Foo"
+        assert "return_type" not in (constructor.meta or {})
 
 
 class TestJavaStaticImportSkip:
     """Tests for static import handling."""
 
     def test_static_imports_skipped(self, tmp_path: Path) -> None:
-        """Static imports are skipped (we only track class imports)."""
+        """A file with ``import static`` declarations analyzes (they are read
+        by ``_extract_static_imports``, not as class imports)."""
         from hypergumbo_lang_mainstream.java import analyze_java
 
         java_file = tmp_path / "Consumer.java"
@@ -2507,7 +2496,7 @@ public class Caller {
             None,
         )
         assert call_edge is not None
-        assert call_edge.evidence_type == "ast_call_type_inferred"
+        assert (call_edge.evidence_type, call_edge.resolved_by, call_edge.confidence) == ("ast_call", "receiver_type", 0.85)
         assert call_edge.confidence == 0.85
 
 
@@ -2556,7 +2545,7 @@ public class App {
             None,
         )
         assert send_edge is not None, "Expected call edge for c.send() via return type inference"
-        assert send_edge.evidence_type == "ast_call_type_inferred"
+        assert (send_edge.evidence_type, send_edge.resolved_by, send_edge.confidence) == ("ast_call", "receiver_type", 0.85)
 
     def test_no_return_type_no_resolution(self, tmp_path: Path) -> None:
         """Void methods don't enable return type inference."""
@@ -2689,7 +2678,7 @@ public class OwnerController {
             f"All edges from controller: "
             f"{[(e.edge_type, e.dst) for e in all_edges if e.src == controller_method.id]}"
         )
-        assert call_edges[0].evidence_type == "ast_call_inherited_method"
+        assert (call_edges[0].evidence_type, call_edges[0].resolved_by, call_edges[0].confidence) == ("ast_call", None, 0.7)
         assert call_edges[0].confidence < 0.85  # Lower than direct resolution
 
     def test_jpa_declared_method_resolves_normally(self, tmp_path: Path) -> None:
@@ -2725,7 +2714,7 @@ public class OwnerController {
         assert find_method is not None
 
         # The linker's Site-2 direct lookup resolves to the method on the
-        # interface (ast_call_type_inferred at 0.85; WI-puvil).
+        # interface (a receiver_type bind at 0.85; WI-puvil).
         call_edges = [
             e for e in all_edges
             if e.src == controller_method.id
@@ -2734,7 +2723,7 @@ public class OwnerController {
             and e.is_resolved
         ]
         assert len(call_edges) == 1
-        assert call_edges[0].evidence_type == "ast_call_type_inferred"
+        assert (call_edges[0].evidence_type, call_edges[0].resolved_by, call_edges[0].confidence) == ("ast_call", "receiver_type", 0.85)
 
 
 class TestJavaImportResolution:
@@ -2785,11 +2774,13 @@ public class Main {
         assert main_method is not None
         assert compute_method is not None
 
-        # Should have edge from Main.main to Utils.compute
+        # Should have edge from Main.main to Utils.compute: the analyzer
+        # reports ``Utils.compute()`` with its qualifier and the shared pass
+        # binds it through Main's import (ADR-0064).
         call_edge = next(
             (
                 e
-                for e in result.edges
+                for e in _run_inherited_calls_pipeline(result)
                 if e.src == main_method.id
                 and e.dst == compute_method.id
                 and e.edge_type == "calls"
@@ -2797,6 +2788,7 @@ public class Main {
             None,
         )
         assert call_edge is not None
+        assert call_edge.resolved_by == "qualified"
 
 
 class TestParameterTypeInference:
@@ -2872,8 +2864,8 @@ public class Handler {
         assert save_edge is not None, "Expected call edge for db.save() via param type inference"
         assert commit_edge is not None, "Expected call edge for db.commit() via param type inference"
         # Both should use type inference evidence
-        assert save_edge.evidence_type == "ast_call_type_inferred"
-        assert commit_edge.evidence_type == "ast_call_type_inferred"
+        assert (save_edge.evidence_type, save_edge.resolved_by, save_edge.confidence) == ("ast_call", "receiver_type", 0.85)
+        assert (commit_edge.evidence_type, commit_edge.resolved_by, commit_edge.confidence) == ("ast_call", "receiver_type", 0.85)
 
 
 # ============================================================================
@@ -3694,9 +3686,9 @@ class TestJavaMethodReferences:
             "}\n"
         )
         result = analyze_java(tmp_path)
-        # Constructor references should not produce edges since
-        # StringBuilder is an external class, not in the codebase.
-        # Just verify no crash occurs.
+        # ``StringBuilder::new`` is reported as an unresolved
+        # ``instantiates`` stub (the type is outside the codebase); this
+        # test checks only that analysis completes.
         assert result.symbols  # analysis completed
 
     def test_method_reference_evidence_type(self, tmp_path: Path) -> None:
@@ -3743,7 +3735,11 @@ class TestJavaMethodReferences:
         ), f"Expected constructor reference edge, got: {inst_edges}"
 
     def test_method_reference_no_enclosing_method(self, tmp_path: Path) -> None:
-        """Method reference at class level (e.g. field initializer) is ignored gracefully."""
+        """A class with no method reference emits no ``references`` edge.
+
+        The fixture holds no method reference at all; a reference in a field
+        initializer is anchored on its type (INV-bamij), not ignored.
+        """
         from hypergumbo_lang_mainstream.java import analyze_java
 
         (tmp_path / "App.java").write_text(
@@ -3762,11 +3758,12 @@ class TestClassNameCollision:
     """Tests for INV-finak: Java class name collision dampening.
 
     When a file imports an external library class (e.g., org.slf4j.Logger)
-    and source code contains an inner class with the same simple name
-    (e.g., Config.Logger), the NameResolver's suffix matching would
-    resolve the simple name to the inner class. The analyzer checks file-level
-    imports: if the import FQN doesn't match the resolved candidate's path,
-    the edge is skipped (the developer intended the external class).
+    and the project declares a class of the same simple name (e.g.,
+    Config.Logger), a ``new`` or a call on that name must not bind the
+    project class. The analyzer reports such a call or ``new`` unresolved,
+    and the shared pass decides which declaration the name means through
+    the file's import table (ADR-0064); ``_is_import_class_mismatch`` keeps
+    the analyzer's return-type cascade off the project class's methods.
     """
 
     def test_instantiation_skipped_when_import_mismatches(self, tmp_path: Path) -> None:
@@ -3856,8 +3853,10 @@ class TestClassNameCollision:
         )
         assert app_run is not None
 
+        # The ``new`` is reported; the shared pass binds it through App's
+        # import (ADR-0064).
         inst_edges = [
-            e for e in result.edges
+            e for e in _run_inherited_calls_pipeline(result)
             if e.edge_type == "instantiates"
             and e.src == app_run.id
             and e.dst == logger_sym.id
@@ -3909,8 +3908,10 @@ class TestClassNameCollision:
         )
         assert app_run is not None
 
+        # The ``new`` is reported; the shared pass binds it through App's
+        # import (ADR-0064).
         inst_edges = [
-            e for e in result.edges
+            e for e in _run_inherited_calls_pipeline(result)
             if e.edge_type == "instantiates"
             and e.src == app_run.id
             and e.dst == logger_sym.id
@@ -4032,6 +4033,7 @@ class TestClassNameCollision:
         """new Properties() SHOULD resolve to nested Properties when in the same file.
 
         Inside the outer class's file, bare inner class names are valid Java.
+        The ``new`` is reported and bound by the shared pass (ADR-0064).
         """
         from hypergumbo_lang_mainstream.java import analyze_java
 
@@ -4063,7 +4065,7 @@ class TestClassNameCollision:
         assert configure is not None
 
         edges = [
-            e for e in result.edges
+            e for e in _run_inherited_calls_pipeline(result)
             if e.edge_type == "instantiates"
             and e.src == configure.id
             and e.dst == nested_props.id
@@ -4079,12 +4081,13 @@ class TestClassNameCollision:
         """WI-fuhaj Case 2: Logger.info() as a static call should NOT resolve
         to a local Logger.info when the file imports org.slf4j.Logger.
 
-        Covers `_process_java_method_calls` Case 2 (``ClassName.method()``
-        static call). Case 2 consults file imports before emitting an
-        ``ast_call_static`` edge; otherwise any file with a local class named
-        ``Logger`` would absorb every ``Logger.xxx(...)`` static call across
-        the repo regardless of whether the caller imported slf4j's ``Logger``
-        or the local one.
+        Otherwise any file with a local class named ``Logger`` would absorb
+        every ``Logger.xxx(...)`` static call across the repo regardless of
+        whether the caller imported slf4j's ``Logger`` or the local one.
+        ``_extract_edges`` Case 2 (``ClassName.method()``) binds nothing: it
+        reports the call with its ``qualifier``, and the shared pass binds it
+        through the caller's import table (ADR-0064). This test runs the
+        analyzer alone.
         """
         from hypergumbo_lang_mainstream.java import analyze_java
 
@@ -4139,11 +4142,10 @@ class TestClassNameCollision:
         Pins the false-positive pattern where a local POJO named ``Logger``
         (e.g. Jackson config class) would absorb every ``log.trace/
         log.error/log.warn`` call in every file that imports ``org.slf4j.
-        Logger``: ``resolver.lookup("Logger.trace")`` fails (the POJO has no
-        trace method), Case 3 falls through to its ``class_symbols.get
-        ("Logger")`` fallback, and without an import check would emit a calls
-        edge to the wrong Logger class symbol. The fallback therefore also
-        consults ``_is_import_class_mismatch``.
+        Logger``, as a calls edge to the wrong Logger class symbol. The
+        analyzer reports the call unresolved with its ``receiver_type_hint``
+        (``_extract_edges`` Case 3) and binds no edge to a type symbol; this
+        test runs the analyzer alone.
         """
         from hypergumbo_lang_mainstream.java import analyze_java
 
@@ -4199,9 +4201,8 @@ class TestClassNameCollision:
 class TestJavaAmbiguousMethodGuard:
     """Tests for AMB-METHOD invariant in Java.
 
-    When a method name appears in 3+ classes and the resolver falls back
-    to suffix matching, the analyzer must not create false-positive edges
-    to an arbitrary class's implementation.
+    When a method name appears in 3+ classes, the analyzer must not create
+    false-positive edges to an arbitrary class's implementation.
     """
 
     def test_ambiguous_method_via_suffix_not_resolved(
@@ -4209,11 +4210,11 @@ class TestJavaAmbiguousMethodGuard:
     ) -> None:
         """Bare process() with 3 classes defining process() → no false edge.
 
-        In Java, method calls are always class-qualified by the analyzer.
-        But when the qualified name doesn't exist (e.g., inherited method),
-        the NameResolver falls back to suffix matching. This test verifies
-        that when 3+ classes define the same method, the ambiguity guard
-        prevents false resolution.
+        A bare call binds only a member the enclosing class declares; one it
+        does not declare (e.g., an inherited method) is reported unresolved
+        with an ``enclosing_class`` hint for the linker. This test verifies
+        that when 3+ other classes define the same method, none of them is
+        picked.
         """
         from hypergumbo_lang_mainstream.java import analyze_java
 
@@ -4232,10 +4233,9 @@ public class Worker {
     public void process() { }
 }
 """)
-        # Orchestrator calls process() which is NOT defined in its own class.
-        # Without a receiver, lookup becomes "Orchestrator.process" which
-        # doesn't exist → falls to suffix matching → finds "process" in
-        # Server/Client/Worker → should NOT pick one.
+        # Orchestrator calls process(), which its own class does NOT declare:
+        # the call is reported for the linker and must NOT be bound to
+        # Server/Client/Worker.process.
         (tmp_path / "Orchestrator.java").write_text("""
 public class Orchestrator {
     public void run() {
@@ -4486,7 +4486,7 @@ public class AccountResource extends BaseResource {
             f"All edges from createAccount: "
             f"{[(e.edge_type, e.dst, e.evidence_type) for e in all_edges if e.src == create_method.id]}"
         )
-        assert call_edges[0].evidence_type == "ast_call_inherited"
+        assert (call_edges[0].evidence_type, call_edges[0].resolved_by, call_edges[0].confidence) == ("ast_call", "own_type", 0.9)
         assert call_edges[0].confidence <= 0.90  # Slightly lower than direct
 
     def test_this_call_to_parent_method_resolves(self, tmp_path: Path) -> None:
@@ -4628,7 +4628,7 @@ public class Child extends Parent {
         self, tmp_path: Path
     ) -> None:
         """INV-zatug: a resolved direct call must sit inside the ADR-0039
-        band for ``ast_call_direct``.
+        band for ``ast_call_direct`` and its resolution mark.
 
         The producer scales the registry seed for the pathway by the resolver
         multiplier, not a hardcoded per-emitter base (which can sit above the
@@ -4654,8 +4654,11 @@ public class Child extends Parent {
         ]
         assert direct, "expected a resolved direct call edge"
         for edge in direct:
-            assert confidence_within_band("ast_call_direct", edge.confidence), (
-                f"{edge.confidence} outside the ast_call_direct band"
+            assert confidence_within_band(
+                "ast_call_direct", edge.confidence, resolved_by=edge.resolved_by,
+            ), (
+                f"{edge.confidence} outside the ast_call_direct band "
+                f"for {edge.resolved_by}"
             )
 
     def test_inherited_field_method_call(self, tmp_path: Path) -> None:
@@ -4711,7 +4714,7 @@ public class AccountResource extends BaseResource {
             f"All edges from create: "
             f"{[(e.edge_type, e.dst, e.evidence_type) for e in all_edges if e.src == create.id]}"
         )
-        assert call_edges[0].evidence_type == "ast_call_inherited_field"
+        assert (call_edges[0].evidence_type, call_edges[0].resolved_by, call_edges[0].confidence) == ("ast_call", "receiver_type", 0.8)
         assert call_edges[0].confidence <= 0.85
 
     def test_inherited_field_from_grandparent(self, tmp_path: Path) -> None:
@@ -4765,7 +4768,7 @@ public class Service extends MiddleBase {
             and e.is_resolved
         ]
         assert len(call_edges) == 1
-        assert call_edges[0].evidence_type == "ast_call_inherited_field"
+        assert (call_edges[0].evidence_type, call_edges[0].resolved_by, call_edges[0].confidence) == ("ast_call", "receiver_type", 0.8)
 
 
 class TestJavaTestPathPreference:
@@ -4835,7 +4838,7 @@ class TestJavaShapeId:
         result = analyze_java(tmp_path)
         method = next(s for s in result.symbols if s.kind == "method")
         assert method.shape_id is not None
-        assert method.shape_id.startswith("hgshapeid4:")
+        assert method.shape_id.startswith(SHAPE_ID_PREFIX)
 
     def test_class_has_shape_id(self, tmp_path: Path) -> None:
         from hypergumbo_lang_mainstream.java import analyze_java
@@ -4848,7 +4851,7 @@ class TestJavaShapeId:
         result = analyze_java(tmp_path)
         cls = next(s for s in result.symbols if s.kind == "class")
         assert cls.shape_id is not None
-        assert cls.shape_id.startswith("hgshapeid4:")
+        assert cls.shape_id.startswith(SHAPE_ID_PREFIX)
 
 
 class TestJavaUnresolvedExternalEdges:
@@ -4877,8 +4880,14 @@ public class IO {
         callee_names = {e.dst.split(":")[-2] for e in unresolved}
         # fis.read() and fis.close() should appear as unresolved
         assert "fis.read" in callee_names or "read" in callee_names
+        # An unresolved CALL is at 0.50. The ``new java.io.FileInputStream``
+        # is an unresolved ``instantiates`` stub too, at the ``ast_new`` band's
+        # 0.95: that pathway has no unresolved base (a registry value, not this
+        # analyzer's; giving it one also moves the floor of every graded
+        # resolved construction, so it is a decision of its own).
+        assert {e.edge_type for e in unresolved} == {"calls", "instantiates"}
         for e in unresolved:
-            assert e.confidence == 0.50
+            assert e.confidence == (0.50 if e.edge_type == "calls" else 0.95)
 
     def test_typed_local_receiver_puts_the_TYPE_in_the_module_slot(
         self, tmp_path: Path,
@@ -5277,9 +5286,11 @@ public class Sub extends Base {
         )
         # WI-gikuk: the class itself (by position) rides beside its name.
         sub_id = next(s.id for s in result.symbols if s.kind == "class" and s.name == "Sub")
+        # WI-tosut: and the number of arguments the call writes, and what
+        # each is (none here).
         assert helper_unresolved[0].meta == {
             "callee_name": "helper", "enclosing_class": "Sub",
-            "enclosing_class_id": sub_id,
+            "enclosing_class_id": sub_id, "argument_count": 0, "arguments": [],
         }
 
     def test_this_else_emits_single_unresolved_edge(
@@ -5371,7 +5382,7 @@ public class Reader {
     def test_site2_resolved_fallback_through_linker(
         self, tmp_path: Path,
     ) -> None:
-        """The ``ast_call_inherited_method`` fallback for ``var.method()``
+        """The type-use fallback for ``var.method()``
         fires from the inherited_calls linker (Site 2, Step 3 — a ``uses``
         edge, not ``calls``, to the type symbol when neither direct nor MRO
         walk resolves; WI-puvil, WI-jomik)."""
@@ -5404,7 +5415,7 @@ public class OwnerController {
 
         inherited_method_edges = [
             e for e in all_edges
-            if e.evidence_type == "ast_call_inherited_method"
+            if (e.evidence_type, e.resolved_by, e.confidence) == ("ast_call", None, 0.7)
             and e.dst == repo_iface.id
             and e.is_resolved
         ]

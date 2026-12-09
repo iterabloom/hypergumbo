@@ -3,23 +3,23 @@
 """A PHP callable's signature writes every parameter and type, and hashes them.
 
 The signature text of a function and a method is normalized and hashed into
-the typed ``stable_id``. Its renderer wrote a parameter only when it was a
-``simple_parameter``, and a parameter or return type only when its node kind
-was one of ``primitive_type``, ``named_type``, ``optional_type`` and
-``union_type``. A ``variadic_parameter`` (``int ...$xs``) and a
-``property_promotion_parameter`` (``private int $x``) were dropped whole; an
-``intersection_type`` (``A&B``) and a ``disjunctive_normal_form_type``
-(``(A&B)|null``) were dropped from a parameter (its name was kept) and from
-the return type, and so was ``never`` (a ``bottom_type``). The by-reference
-``&`` of a parameter and of a function (``function &f()``) was not written.
-Even a written ``int ...`` would have hashed as the empty string: the PHP
-normalizer runs each type through the shared FQN strip, which cuts at the
-last dot.
+the typed ``stable_id``. Beyond a ``simple_parameter`` and the four common
+type node kinds (``primitive_type``, ``named_type``, ``optional_type``,
+``union_type``), the renderer must write a ``variadic_parameter``
+(``int ...$xs``) and a ``property_promotion_parameter`` (``private int $x``)
+whole; an ``intersection_type`` (``A&B``), a ``disjunctive_normal_form_type``
+(``(A&B)|null``) and ``never`` (a ``bottom_type``) in a parameter (not only
+its name) and as the return type; and the by-reference ``&`` of a parameter
+and of a function (``function &f()``). A renderer that drops one makes two
+declarations that differ only there share an id. A written ``int ...`` must
+also survive the PHP normalizer, which runs each type through the shared
+FQN strip: cutting at the last dot, that strip would hash it as the empty
+string.
 
-Each test below fills one hole: two declarations that differ only inside it
+Each test below covers one hole: two declarations that differ only inside it
 get two stable ids, and the rendered signature contains the text. The last
 tests pin the hashed text and the id of declarations whose types use only
-the kinds that had a branch: they hash as before.
+the four common kinds, which must not move.
 """
 
 from __future__ import annotations
@@ -36,6 +36,7 @@ from hypergumbo_lang_mainstream.php import (
     analyze_php,
     normalize_php_signature,
 )
+from hypergumbo_core.identity_schemes import STABLE_ID_PREFIX
 
 
 def _named(tmp_path: Path, source: str, name: str) -> list[Symbol]:
@@ -50,7 +51,7 @@ def _named(tmp_path: Path, source: str, name: str) -> list[Symbol]:
 # or a polyfill writes one, and the analyzer reads both) and differ only
 # inside the hole.
 PAIRS = [
-    # variadic_parameter: dropped whole.
+    # variadic_parameter, written whole.
     ("f", "function f(int ...$xs) {}", "function f() {}", "(int ...$xs)"),
     ("f", "function f(int ...$xs) {}", "function f(string ...$xs) {}", "(int ...$xs)"),
     ("f", "function f(int $a, string ...$xs) {}", "function f(int $a) {}",
@@ -58,13 +59,13 @@ PAIRS = [
     ("f", "function f(...$xs) {}", "function f() {}", "(...$xs)"),
     ("f", "function f(\\Foo\\Bar ...$xs) {}", "function f(\\Foo\\Baz ...$xs) {}",
      "(\\Foo\\Bar ...$xs)"),
-    # A by-reference parameter: its & was not written.
+    # A by-reference parameter: its & is written.
     ("f", "function f(&$x) {}", "function f($x) {}", "(&$x)"),
     ("f", "function f(array &$x) {}", "function f(array $x) {}", "(array &$x)"),
     ("f", "function f(&...$xs) {}", "function f(...$xs) {}", "(&...$xs)"),
     ("f", "function f(int &...$xs) {}", "function f(int ...$xs) {}", "(int &...$xs)"),
     # intersection_type / disjunctive_normal_form_type in a parameter: the
-    # type was dropped, the name kept.
+    # type is written, not only the name.
     ("f", "function f(A&B $x) {}", "function f($x) {}", "(A&B $x)"),
     ("f", "function f(A&B $x) {}", "function f(A&C $x) {}", "(A&B $x)"),
     ("f", "function f((A&B)|null $x) {}", "function f((A&C)|null $x) {}",
@@ -76,7 +77,7 @@ PAIRS = [
     # A function returning by reference.
     ("f", "function &f() {}", "function f() {}", "&()"),
     ("f", "function &f(int $x): array {}", "function f(int $x): array {}", "&(int $x): array"),
-    # property_promotion_parameter: dropped whole.
+    # property_promotion_parameter, written whole.
     ("C.__construct",
      "class C { function __construct(private int $a) {} function __construct(private string $a) {} }",
      None, "(int $a)"),
@@ -207,9 +208,10 @@ def test_a_text_that_is_no_signature_normalizes_to_none(signature: str | None) -
     assert normalize_php_signature(signature) is None
 
 
-# Hole-free declarations: the hashed text and the stable_id are those the
-# analyzer wrote before (pinned from the base arm, fd65842b25, on this exact
-# file at the root of the analyzed tree).
+# Hole-free declarations, this exact file at the root of the analyzed tree:
+# the hashed text and the stable_id are pinned. The text is the normalizer's;
+# the id hashes it in canonical spacing, where a union is ``int | float``
+# (WI-kumoh).
 _HOLE_FREE = """namespace App;
 function plain(int $a, ?string $b, int|float $c, $d, \\Foo\\Bar $e): ?static {}
 function untyped($x, $y) {}
@@ -220,11 +222,12 @@ class K {
 }"""
 
 _PINNED = {
-    "plain": ("(int,?string,int|float,$d,\\Foo\\Bar)?static", "hgstableid15:9986f7cf938cb60d"),
-    "untyped": ("($x,$y)", "hgstableid15:37f79e237ad0871f"),
-    "returnsVoid": ("(array)", "hgstableid15:b7aa9afb515e4391"),
-    "K.m": ("(callable,iterable,mixed,object,self)\\Foo\\Bar", "hgstableid15:522d753fbb322574"),
-    "K.n": ("(?int)int|false", "hgstableid15:f66f14ed3b34a50f"),
+    # An untyped ``$d`` hashes as ``mixed``, not its name (WI-sikih).
+    "plain": ("(int,?string,int|float,mixed,\\Foo\\Bar)?static", f"{STABLE_ID_PREFIX}83e1e924d3da5c65"),
+    "untyped": ("(mixed,mixed)", f"{STABLE_ID_PREFIX}0f5f5c639d0e2119"),
+    "returnsVoid": ("(array)", f"{STABLE_ID_PREFIX}b7aa9afb515e4391"),
+    "K.m": ("(callable,iterable,mixed,object,self)\\Foo\\Bar", f"{STABLE_ID_PREFIX}522d753fbb322574"),
+    "K.n": ("(?int)int|false", f"{STABLE_ID_PREFIX}8c5428e030b851c9"),
 }
 
 
@@ -241,7 +244,6 @@ def test_hole_free_declarations_hash_as_before(tmp_path: Path, name: str) -> Non
     [
         "(int $x, int $y): int",
         "(string $msg): void",
-        "($x, $y)",
         "(?string $name): ?int",
         "(int $x,,string $y): string",
         "(int $x): VOID",
@@ -250,6 +252,8 @@ def test_hole_free_declarations_hash_as_before(tmp_path: Path, name: str) -> Non
     ],
 )
 def test_the_wrapper_writes_the_php_rule_text_without_a_new_form(signature: str) -> None:
+    # No untyped ``($x, $y)`` here: the wrapper hashes an untyped parameter
+    # as ``mixed`` (test_php_hashed_parameter_spelling.py), a form of its own.
     from hypergumbo_core.analyze.base import normalize_signature_php
 
     assert normalize_php_signature(signature) == normalize_signature_php(signature)

@@ -98,7 +98,7 @@ def test_a_chained_and_a_typed_receiver_bind_the_class_at_the_path(
     namesakes: Edges,
 ) -> None:
     """``A::X.new.go`` and ``x = A::B::X.new; x.go``. Neither class declares
-    ``initialize``, so ``.new`` stays one unresolved edge naming its class."""
+    ``initialize`` or an ancestor, so ``.new`` is the type edge alone."""
     assert "A::X::go" in namesakes["calls", "Z::chain"]
     assert "A::B::X::go" in namesakes["calls", "Z::typed"]
     assert "A::X::go" not in namesakes["calls", "Z::typed"]
@@ -132,7 +132,7 @@ def test_names_that_feed_the_stable_id_are_unchanged(tmp_path: Path) -> None:
 def test_block_and_compact_declarations_share_one_key(tmp_path: Path) -> None:
     """``class A::C`` in one file and ``module A; class C`` in another are one
     class: a reference reaches the methods of both, by either spelling, and
-    ``C.new`` names ONE class (it used to emit an unresolved edge per
+    ``C.new`` constructs ONE class (it used to emit an unresolved edge per
     spelling)."""
     edges = _edges(tmp_path, {
         "compact.rb": "class A::C\n  def self.go\n  end\nend\n",
@@ -153,7 +153,9 @@ def test_block_and_compact_declarations_share_one_key(tmp_path: Path) -> None:
     })
     work = edges["calls", "A::D::work"]
     assert "A::C::helper" in work and "A::C::go" in work
-    assert len([d for d in work if d.endswith(":initialize:unresolved")]) == 1
+    assert edges["instantiates", "A::D::work"] == ["A::C"]
+    # Neither declaration declares ``initialize`` or an ancestor: no stub.
+    assert not [d for d in work if d.endswith(":initialize:unresolved")]
     assert edges["calls", "U::one"] == ["A::C::go"]
     assert "A::C::helper" in edges["calls", "U::two"]
 
@@ -200,8 +202,8 @@ def test_the_innermost_class_decides_even_when_it_lacks_the_method(
 ) -> None:
     """Ruby resolves the constant first, then sends: inside ``A::B``, ``X`` is
     ``A::B::X``, and ``X.run`` is not answered by ``A::X.run`` when ``A::B::X``
-    declares no ``run``. The call stays unresolved with its receiver's type,
-    for the inherited-calls linker."""
+    declares no ``run``. The call stays unresolved, qualified by the class's
+    full path (ADR-0064), for the inherited-calls linker."""
     for name, text in {
         "a.rb": (
             "module A\n"
@@ -218,7 +220,8 @@ def test_the_innermost_class_decides_even_when_it_lacks_the_method(
     go = next(s for s in result.symbols if s.qualified_name == "A::B::go")
     (edge,) = [e for e in result.edges if e.src == go.id]
     assert edge.dst == "ruby:X:0-0:run:unresolved"
-    assert edge.meta["receiver_type_hint"] == "X"
+    assert edge.meta["qualifier"] == "A::B::X"
+    assert "receiver_type_hint" not in edge.meta
 
 
 def test_a_constant_is_reached_through_an_included_module_and_a_superclass(
@@ -254,12 +257,16 @@ def test_a_constant_is_reached_through_an_included_module_and_a_superclass(
             "end\n"
         ),
     })
-    assert edges["instantiates", "Builder::go"] == [
-        "Errors::Account::UserExists::initialize"]
+    assert edges["instantiates", "Builder::go"] == ["Errors::Account::UserExists"]
+    assert edges["calls", "Builder::go"] == ["Errors::Account::UserExists::initialize"]
     assert edges["calls", "Kid::go"] == ["Base::Config::load"]
-    assert "ruby:Config:0-0:initialize:unresolved" in edges["calls", "Kid::typed"]
-    assert edges["calls", "Loner::go"] == [
-        "ruby:Config:0-0:load:unresolved", "ruby:UserExists:0-0:new:unresolved"]
+    # ``Config.new`` reaches ``Base::Config`` through Kid's ancestors; it
+    # declares no ``initialize`` and no ancestor of its own.
+    assert edges["instantiates", "Kid::typed"] == ["Base::Config"]
+    assert not [d for d in edges["calls", "Kid::typed"] if d.endswith(":initialize:unresolved")]
+    assert edges["calls", "Loner::go"] == ["ruby:Config:0-0:load:unresolved"]
+    # ``UserExists.new`` on a constant Loner cannot reach: still a construction.
+    assert edges["instantiates", "Loner::go"] == ["ruby:UserExists:0-0:new:unresolved"]
 
 
 def test_lexical_scopes_come_before_ancestors_and_ancestors_before_the_top_level(

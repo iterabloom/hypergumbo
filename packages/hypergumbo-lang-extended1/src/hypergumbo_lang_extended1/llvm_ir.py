@@ -60,12 +60,16 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Iterator
 
+from hypergumbo_core import resolved_by
 from hypergumbo_core.ir import Edge, Span, StableId, Symbol, make_pass_id
 from hypergumbo_core.symbol_resolution import NameResolver
 from hypergumbo_core.overload_arity import (
     declared_arity, declared_arity_stable_id, parameter_entry,
 )
 from hypergumbo_core.analyze.base import (
+    make_unresolved_edge,
+    refused_tie,
+    tie_candidates,
     AnalysisResult,
     FileAnalysis,
     SymbolsAt,
@@ -245,7 +249,7 @@ def _extract_symbols_from_tree(
                         cyclomatic_complexity=compute_cyclomatic_complexity(node, "llvm_ir"),
                         line_span=end_line - start_line + 1,
                     )
-                    analysis.symbols.append(symbol)
+                    analysis.add_symbol(symbol)
                     analysis.symbol_by_name[name] = symbol
 
         elif node.type == "declare":
@@ -286,7 +290,7 @@ def _extract_symbols_from_tree(
                         signature=signature,
                         meta=meta,
                     )
-                    analysis.symbols.append(symbol)
+                    analysis.add_symbol(symbol)
                     analysis.symbol_by_name[name] = symbol
 
         elif node.type == "global_global":
@@ -313,7 +317,7 @@ def _extract_symbols_from_tree(
                     origin_run_id=run_id,
                     display_label=f"@{name}",
                 )
-                analysis.symbols.append(symbol)
+                analysis.add_symbol(symbol)
                 analysis.symbol_by_name[name] = symbol
 
 
@@ -335,6 +339,11 @@ def _collect_calls(tree: "tree_sitter.Tree", source: bytes) -> list[CallSite]:
                 node.start_point[1],
             ))
     return calls
+
+
+def _is_definition(symbol: Symbol) -> bool:
+    """A ``define``, not a ``declare`` (kind ``declaration``)."""
+    return symbol.kind != "declaration"
 
 
 def _resolve_calls(
@@ -361,14 +370,27 @@ def _resolve_calls(
         callee_sym = local_symbols.get(callee_name)
         if callee_sym is not None and callee_sym.kind == "function":
             resolution_score = resolver.CONFIDENCE_EXACT
+            _by = resolved_by.SAME_FILE
         else:
-            callee_result = resolver.lookup(callee_name)
+            # A define anywhere first; a declare only when no file defines the
+            # name. Several defines and no evidence for one: an unresolved
+            # call (WI-gizon), not the one registered last.
+            defined = any(_is_definition(h) for h in resolver.holders(callee_name))
+            callee_result = resolver.lookup(
+                callee_name, admit=_is_definition if defined else None,
+            )
             callee_sym = callee_result.symbol
             if callee_sym is None:
+                if refused_tie(callee_result):
+                    edges.append(make_unresolved_edge(
+                        "llvm_ir", caller_sym.id, callee_name, line, PASS_ID, run_id,
+                        candidates=tie_candidates(callee_result),
+                    ))
                 continue
             # ADR-0039 ruling 6: the resolver's grade interpolates in the
             # ast_call_direct band.
             resolution_score = callee_result.confidence
+            _by = callee_result.resolved_by
         edges.append(Edge.create(
             src=caller_sym.id,
             dst=callee_sym.id,
@@ -378,6 +400,7 @@ def _resolve_calls(
             origin=PASS_ID,
             origin_run_id=run_id,
             evidence_type="ast_call_direct",
+            resolved_by=_by,
         ))
 
     return edges

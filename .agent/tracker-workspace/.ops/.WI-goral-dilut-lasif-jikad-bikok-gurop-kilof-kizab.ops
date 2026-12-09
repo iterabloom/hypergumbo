@@ -1,0 +1,22 @@
+- op: create  # 52d7
+  at: '2026-11-30T14:31:30Z'  # 52d7
+  by: agent  # 52d7
+  actor: jgstern_agent  # 52d7
+  clock: 1  # 52d7
+  nonce: 52d7  # 52d7
+  data:  # 52d7
+    kind: work_item  # 52d7
+    title: "scala: a braced `given .. with { .. }` misparses and swallows the next given, named or anonymous"  # 52d7
+    status: todo_hard  # 52d7
+    priority: 2  # 52d7
+    parent:  # 52d7
+    tags:  # 52d7
+    - scala  # 52d7
+    - analysis_quality  # 52d7
+    - v21_residual  # 52d7
+    isbefore: []  # 52d7
+    duplicate_of: []  # 52d7
+    not_duplicate_of: []  # 52d7
+    pr_ref:  # 52d7
+    description: "tree-sitter-scala reads a braced given body as the start of the following given. Repro (closure/jvm/fx/giv2/G.scala, `python probe.py scala <dir>` on 576d876dd): `object Inst { given intOrd: Ord[Int] with { def cmp(a: Int): Int = 1 }; given after: Ordering[Long] = Ordering.Long; def tail(): Int = 1 }` on three lines gives instance intOrd and method Inst.cmp, and NO instance `after`. With an anonymous braced given first (fx/giv), the next named given `after` is reported on the braced given's line 9 instead of line 11, and the braced given's `show` gets qualified name `p.Inst.after.show`. The indentation form (`given X with` + indented members) parses right. The builder also saw Scala 3.6 `given n: [T] => ..` misparse. Expected: one instance per given on its own line. Not counted on a corpus (cats has no givens; scala3 library was not searched for the braced form). A fix adds symbols and can move the misattributed member's id: a stable-id bump, owner-ruled."  # 52d7
+    fields: {}  # 52d7

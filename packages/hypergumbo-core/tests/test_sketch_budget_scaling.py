@@ -2,15 +2,22 @@
 # covers: packages/hypergumbo-core/src/hypergumbo_core/sketch.py
 """A larger sketch budget shows more, never less (ADR-0005).
 
-With source, Entry Points was held to 2,000 tokens and Data Models to 1,500
-at every budget, converted to 57 entries and 100 models by a constant cost
-per entry. A 128k sketch showed the same 57 entry points as an 8k one (11%
-of podman's, 13% of sqlalchemy's), and Source Files Content printed the
-first files whole when they fit what was left, so two long files used up a
-128k budget and files a 32k sketch had excerpted were gone.
+Three rules make it so. With source, the Entry Points and Data Models
+limits grow with the budget above a floor (``_listing_budget``); a section
+shows as many entries as its rendered cost allows (``_largest_fitting``);
+and Source Files Content gives each ranked file a harmonic allowance
+(``_content_plan``), so a larger budget prints every file a smaller one
+printed, at no less depth.
 
-The three rules that replace this are tested on their own, then together on
-a generated repository at four budgets.
+The alternatives they exclude: a fixed limit (2,000 tokens for
+Entry Points, 1,500 for Data Models) turned into a count by a constant cost
+per entry gives 57 entries and 100 models at every budget, and printing the
+first files whole while they fit what is left lets two long files use up a
+large budget and drop files a smaller sketch excerpts. The tests below use
+57 as that fixed count.
+
+The three rules are tested on their own, then together on a generated
+repository at four budgets.
 """
 
 from __future__ import annotations
@@ -37,7 +44,7 @@ FLOOR = 500
 
 @pytest.mark.parametrize(("share", "remaining", "with_source", "expected"), [
     (2100, 6400, False, 2100),       # no source: the section's share
-    (2100, 6400, True, 2000),        # 8k with source: the floor, as before
+    (2100, 6400, True, 2000),        # 8k with source: the floor
     (1500, 4500, True, 1500),        # a small sketch: the share is under the floor
     (10000, 30000, True, 3900),      # 32k: 13% of what is left
     (40000, 120000, True, 15600),    # 128k: 13% of what is left
@@ -47,13 +54,13 @@ def test_listing_budget(share: int, remaining: int, with_source: bool, expected:
 
 
 def test_the_with_source_limit_grows_with_the_budget() -> None:
-    """The defect was a limit that did not: 2,000 tokens at 8k and at 128k."""
+    """A fixed limit would not: 2,000 tokens at 8k and at 128k alike."""
     for rule, share_pct in ((_WITH_SOURCE_ENTRY_POINTS, 33), (_WITH_SOURCE_DATA_MODELS, 20)):
         budgets = [_listing_budget(r * share_pct // 100, r, True, rule)
                    for r in (2000, 6500, 30000, 120000, 500000)]
         assert budgets == sorted(budgets)
         assert budgets[-1] > 10 * rule[1]          # far past the floor at a large budget
-        # At 8k: the old limit or the section's share, whichever is smaller.
+        # At 8k: the floor or the section's share, whichever is smaller.
         assert budgets[1] == min(6500 * share_pct // 100, rule[1])
 
 
@@ -80,7 +87,7 @@ def test_content_plan_examples() -> None:
     assert _content_plan([300, 200, 100], 10_000, FLOOR) == {0: 300, 1: 200, 2: 100}
     # One long file and a budget for half of it: cut, not dropped.
     assert _content_plan([8000], 4000, FLOOR) == {0: 4000}
-    # A long first file no longer takes the budget: it is held to its rank's
+    # A long first file does not take the budget: it is held to its rank's
     # share and the files after it are printed.
     plan = _content_plan([30_000, 9_000, 6_000, 20_000, 3_000], 20_000, FLOOR)
     assert set(plan) == {0, 1, 2, 3, 4}
@@ -95,7 +102,7 @@ def test_content_plan_examples() -> None:
 
 
 def test_a_larger_budget_prints_every_file_a_smaller_one_did_at_no_less_depth() -> None:
-    """The property the old rule broke, on 2,000 generated repositories."""
+    """Monotone in the budget, on 2,000 generated repositories."""
     rng = random.Random(7)  # noqa: S311 - a reproducible test sequence, not a secret
     grew = 0
     for _ in range(2000):
@@ -144,10 +151,10 @@ def _shown(sketch: str) -> dict[str, object]:
 @pytest.fixture(scope="module")
 def sketches(tmp_path_factory: pytest.TempPathFactory) -> dict[int, dict[str, object]]:
     repo = _repository(tmp_path_factory.mktemp("budget_scaling"))
-    # The detector keeps at most 50 entry points of a repository under
-    # 10,000 symbols, fewer than the old section limit of 57. Its cap is
+    # The detector keeps at most 50 entry points of a repository with fewer
+    # than about 5,000 symbols, fewer than the fixed count of 57. Its cap is
     # lifted so that a repository small enough to generate here has more
-    # entry points than the old limit showed.
+    # entry points than a fixed limit would show.
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(entrypoints, "compute_entrypoint_cap", lambda _nodes: 500)
         return {budget: _shown(generate_sketch(repo, max_tokens=budget, with_source=True))
@@ -155,9 +162,9 @@ def sketches(tmp_path_factory: pytest.TempPathFactory) -> dict[int, dict[str, ob
 
 
 def test_reach(sketches: dict[int, dict[str, object]]) -> None:
-    """The repository has more entry points and data models than the old
-    limits allowed (57 and 100 fit in 2,000 and 1,500 tokens), and the
-    smallest budget cannot show them all."""
+    """The repository has more entry points and data models than fixed
+    limits would show (57 and 100, from 2,000 and 1,500 tokens at a constant
+    cost per entry), and the smallest budget cannot show them all."""
     assert sketches[4000]["entries_cut"] and sketches[4000]["models_cut"]
     assert 0 < sketches[4000]["entries"] < sketches[256000]["entries"]  # type: ignore[operator]
     assert sketches[256000]["entries"] > 57  # type: ignore[operator]
@@ -171,7 +178,7 @@ def test_a_larger_budget_shows_more_entry_points_and_data_models(
         counts = [sketches[b][key] for b in budgets]
         assert counts == sorted(counts), (key, counts)  # type: ignore[type-var]
         assert counts[-1] > counts[0], (key, counts)    # type: ignore[operator]
-    # The old limits: 57 entry points at every budget.
+    # A fixed limit would show 57 entry points at every budget.
     assert sketches[64000]["entries"] > 57  # type: ignore[operator]
     # At the largest budget nothing is cut.
     assert not sketches[256000]["entries_cut"] and not sketches[256000]["models_cut"]

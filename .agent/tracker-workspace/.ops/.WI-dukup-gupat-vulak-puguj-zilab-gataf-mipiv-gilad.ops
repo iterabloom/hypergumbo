@@ -1,0 +1,41 @@
+- op: create  # 2953
+  at: '2026-12-05T05:04:26Z'  # 2953
+  by: agent  # 2953
+  actor: jgstern_agent  # 2953
+  clock: 1  # 2953
+  nonce: '2953'  # 2953
+  data:  # 2953
+    kind: work_item  # 2953
+    title: "hypergumbo-social: packaging hygiene for PyPI -- no install-time behaviour, no hard-coded onion address, README discloses all network behaviour"  # 2953
+    status: todo_soft  # 2953
+    priority: 3  # 2953
+    parent:  # 2953
+    tags:  # 2953
+    - hypergumbo_social  # 2953
+    - someday  # 2953
+    - packaging  # 2953
+    - security  # 2953
+    isbefore:  # 2953
+    - WI-nagot-tipig-rudid-bimam-tijud-marud-pobag-vugot  # 2953
+    duplicate_of: []  # 2953
+    not_duplicate_of: []  # 2953
+    pr_ref:  # 2953
+    description: "CONTEXT: hypergumbo-social is a proposed optional package (packages/hypergumbo-social, NOT core) for anonymously sharing hypergumbo catalogue overlays between users over Tor. Design rule: Tor carries only writes (clients upload signed envelopes over ordinary 3-hop circuits to one mailbox onion service); all reads come from a clearnet git mirror that readers fetch whole, so Tor load grows with writers, not readers. Full plan: ~/hypergumbo_lab_notebook/notebookjournal_12042026_2354.md (§7).\n\nSupply-chain malware scanners flag hard-coded .onion addresses, outbound connections and local-data uploads, and PyPI can quarantine a project on a report. So:\n- Installing the package does nothing beyond installing files: no network, no tor start, no key generation.\n- No .onion address or mirror URL as a code constant; defaults come from user config or a fetched directory file.\n- README section: exactly what is sent (only the overlay the user names), to where, over what, and what is never sent.\n- The PyPI release is never used to host overlays.\n\nCLOSE WHEN: a test greps the built wheel for .onion strings and finds none, a test pins that importing the package performs no I/O, and the README section exists."  # 2953
+    fields: {}  # 2953
+- op: update  # 1658
+  at: '2026-12-05T05:24:12Z'  # 1658
+  by: agent  # 1658
+  actor: jgstern_agent  # 1658
+  clock: 2  # 1658
+  nonce: '1658'  # 1658
+  set:  # 1658
+    priority: 3  # 1658
+  remove:  # 1658
+    tags: [someday]  # 1658
+- op: discuss  # 3907
+  at: '2026-12-05T05:35:12Z'  # 3907
+  by: agent  # 3907
+  actor: jgstern_agent  # 3907
+  clock: 3  # 3907
+  nonce: '3907'  # 3907
+  message: "Topology ruling adds: no default relay list ships in the package either -- a shipped list would be hard-coded onion addresses (scanner flags) and would make its author a de facto authority. Relays come only from the user's `social relays` list."  # 3907

@@ -1,0 +1,22 @@
+- op: create  # 1f22
+  at: '2026-12-01T04:43:16Z'  # 1f22
+  by: agent  # 1f22
+  actor: jgstern_agent  # 1f22
+  clock: 1  # 1f22
+  nonce: 1f22  # 1f22
+  data:  # 1f22
+    kind: invariant  # 1f22
+    title: "test_cli_verify_claims: test_a_user_supplied_zone_is_still_accepted never asserts its return code"  # 1f22
+    status: violated  # 1f22
+    priority: 3  # 1f22
+    parent:  # 1f22
+    tags:  # 1f22
+    - archaeology_round3  # 1f22
+    isbefore: []  # 1f22
+    duplicate_of: []  # 1f22
+    not_duplicate_of: []  # 1f22
+    pr_ref:  # 1f22
+    description: "Found by archaeology round 3 (reviewer group G18). Confirmed by reading on dev 9f176cd29.\n\npackages/hypergumbo-core/tests/test_cli_verify_claims.py `test_a_user_supplied_zone_is_still_accepted` (~:1565-1596) calls `cmd_verify_claims(...)` and discards the return code; it asserts only that two strings are absent from stderr. The run is inconclusive (rc 4: the fixture language has no taint sources and no I/O catalogue; the reviewer called the function directly and got 4). A refusal of the zone exits 2, so `assert rc == 4` would also pin that the vocabulary check did not refuse it. Today a change that made the run exit 2 with a differently worded message would pass.\n\nAcceptance: the test asserts the return code."  # 1f22
+    fields:  # 1f22
+      statement: "A test that a user-supplied zone is accepted asserts the run's return code, so a refusal (exit 2) fails it"  # 1f22
+      root_cause: "The test discards cmd_verify_claims' return value and asserts only on stderr text"  # 1f22

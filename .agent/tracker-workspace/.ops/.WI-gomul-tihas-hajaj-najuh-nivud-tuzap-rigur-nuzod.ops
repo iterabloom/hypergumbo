@@ -1,0 +1,23 @@
+- op: create  # d9f4
+  at: '2026-12-05T05:02:43Z'  # d9f4
+  by: agent  # d9f4
+  actor: jgstern_agent  # d9f4
+  clock: 1  # d9f4
+  nonce: d9f4  # d9f4
+  data:  # d9f4
+    kind: work_item  # d9f4
+    title: "hypergumbo-social (post-MVP): private team circles via MLS group encryption (RFC 9420) and client-authorized onion mailboxes"  # d9f4
+    status: todo_soft  # d9f4
+    priority: 4  # d9f4
+    parent:  # d9f4
+    tags:  # d9f4
+    - hypergumbo_social  # d9f4
+    - someday  # d9f4
+    - privacy  # d9f4
+    - security  # d9f4
+    isbefore: []  # d9f4
+    duplicate_of: []  # d9f4
+    not_duplicate_of: []  # d9f4
+    pr_ref:  # d9f4
+    description: "CONTEXT: hypergumbo-social is a proposed optional package (packages/hypergumbo-social, NOT core) for anonymously sharing hypergumbo catalogue overlays between users over Tor. Design rule: Tor carries only writes (clients upload signed envelopes over ordinary 3-hop circuits to one mailbox onion service); all reads come from a clearnet git mirror that readers fetch whole, so Tor load grows with writers, not readers. Full plan: ~/hypergumbo_lab_notebook/notebookjournal_12042026_2354.md (§11 item 4).\n\nTeams share overlays for internal frameworks without publishing them. Payloads are encrypted to the group with MLS (one encrypted blob per group, not one per member); the team mailbox is a client-authorized onion service, so outsiders without the x25519 key cannot even find it.\n\nCLOSE WHEN: two members exchange an encrypted overlay a non-member cannot read or locate, in a chutney test."  # d9f4
+    fields: {}  # d9f4

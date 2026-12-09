@@ -1,0 +1,22 @@
+- op: create  # f80e
+  at: '2026-11-29T01:23:32Z'  # f80e
+  by: agent  # f80e
+  actor: jgstern_agent  # f80e
+  clock: 1  # f80e
+  nonce: f80e  # f80e
+  data:  # f80e
+    kind: work_item  # f80e
+    title: "cpp: Catch2 and Boost.Test fixture test bodies have no class to ask (googletest's four macros are read)"  # f80e
+    status: todo_soft  # f80e
+    priority: 4  # f80e
+    parent:  # f80e
+    tags:  # f80e
+    - shared_call_resolution  # f80e
+    - analysis_quality  # f80e
+    - cpp  # f80e
+    isbefore: []  # f80e
+    duplicate_of: []  # f80e
+    not_duplicate_of: []  # f80e
+    pr_ref:  # f80e
+    description: "STATEMENT\nA bare call in the body of a fixture test of Catch2 (TEST_CASE_METHOD(Fixture, ..)) or Boost.Test (BOOST_FIXTURE_TEST_CASE(name, Fixture)) is asked of the fixture class and its bases.\n\nWHAT HAPPENS NOW (dev 7632a5dd7)\ncpp.py names the fixture for googletest's four macros (TEST_F, TEST_P, TYPED_TEST, TYPED_TEST_P: `_GTEST_FIXTURE_MACROS`, first macro argument; PR #2448). The other frameworks' fixture macros are read as a function with no class, so a call to a fixture method has no class to ask and stays unresolved. Boost's fixture is the SECOND argument.\n\nNOT MEASURED\nNone of the 51 repositories was searched for these macros; rocksdb's db/ (googletest) went from 13,292 to 24,585 resolved C++ calls with the googletest rule. A count on a Catch2 or Boost.Test tree comes before building it. The macro table belongs in one place (a frozenset of names today), with the argument position per framework.\nResidual of the googletest fixture item. Source: ~/hypergumbo_lab_notebook/full_arm_11282026/NOTES.md."  # f80e
+    fields: {}  # f80e

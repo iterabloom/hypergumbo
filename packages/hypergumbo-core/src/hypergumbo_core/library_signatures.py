@@ -25,7 +25,11 @@ are keyed, so they merge into the SAME dict the analyzers already read, wherever
 is built: :meth:`TreeSitterAnalyzer.analyze`, plus the go, java and objc analyzers, which
 keep their own aggregation and merge the rows there too. kotlin reads the rows directly to
 type call chains, and python looks up a qualified member's row directly and derives its
-type-preserving members from them. The merges use ``setdefault`` AFTER the analysed
+type-preserving members from them. rust is the exception to "keyed exactly the way the
+existing registries are": its rows are keyed by the receiver's FULL path
+(``std::process::Command::spawn``), which no analysed row carries, and rust.py reads them
+directly (``_rust_library_type``) only where the file's ``use`` proves the owner is std's,
+so a repository's own ``Command`` never meets them. The merges use ``setdefault`` AFTER the analysed
 rows, so an in-repo declaration always beats a catalogue guess -- a repository that vendors
 its own ``File`` is described by its own source, not by this file.
 

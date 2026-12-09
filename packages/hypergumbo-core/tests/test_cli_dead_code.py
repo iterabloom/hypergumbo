@@ -11,9 +11,41 @@ from hypergumbo_core.cli import cmd_dead_code_maybe
 from hypergumbo_core.schema import DEAD_CODE_MAYBE_SCHEMA_VERSION
 
 
+def _with_call_evidence(nodes: list, edges: list) -> list:
+    """``edges`` plus one ``calls`` edge onto each (language, kind) group of
+    callables that has none.
+
+    ``dead-code-maybe`` reports an unreached callable only where the run
+    holds a call edge onto some callable of its language and kind (the rule
+    and its own tests: ``test_dead_code_call_evidence.py``). The tests in
+    this file are about what happens AFTER that question, so their fixtures
+    answer it yes. The edge comes from a file the map has no node for: it is
+    no seed and reaches nothing, so it changes the evidence and nothing else.
+    """
+    groups: dict[tuple, str] = {}
+    for n in nodes:
+        if n.get("kind") in ("function", "method") and not n.get("protocol_origin"):
+            groups.setdefault((n.get("language") or "", n["kind"]), n["id"])
+    by_id = {n["id"]: n for n in nodes}
+    for e in edges:
+        dst = by_id.get(e.get("dst"))
+        if e.get("type") in ("calls", "instantiates") and dst is not None:
+            groups.pop((dst.get("language") or "", dst.get("kind")), None)
+    return [
+        *edges,
+        *(
+            {"type": "calls", "src": f"{lang}:evidence.src:1-1:file:file", "dst": dst}
+            for (lang, _kind), dst in groups.items()
+        ),
+    ]
+
+
 def _make_behavior_map(tmp_path: Path, nodes: list, edges: list) -> Path:
     """Write a behavior map JSON and return its path."""
-    bm = {"schema_version": "0.2.3", "nodes": nodes, "edges": edges}
+    bm = {
+        "schema_version": "0.2.3", "nodes": nodes,
+        "edges": _with_call_evidence(nodes, edges),
+    }
     p = tmp_path / "hg.json"
     p.write_text(json.dumps(bm))
     return p
@@ -209,15 +241,18 @@ class TestDeadCodeMaybe:
         assert result == 0
 
     def test_input_file_not_found(self, tmp_path: Path) -> None:
-        """Returns 1 when explicit input file doesn't exist."""
+        """A missing explicit input raises ``SubstrateError``, which ``main``
+        maps to exit 2 (WI-nidun)."""
         import argparse
+
+        from hypergumbo_core.survey_io import SubstrateError
 
         args = argparse.Namespace(
             path=str(tmp_path), input="/nonexistent/path.json", format="json",
             seeds="entrypoints", min_confidence=0.0,
         )
-        result = cmd_dead_code_maybe(args)
-        assert result == 1
+        with pytest.raises(SubstrateError, match="Input file not found"):
+            cmd_dead_code_maybe(args)
 
     def test_text_no_dead_code(self, tmp_path: Path) -> None:
         """Text format shows 'no dead functions' when everything is reachable."""
@@ -756,6 +791,69 @@ class TestDeadCodeMaybe:
         dead_names = {d["name"] for d in output["dead_candidates"]}
         assert "doWork" in dead_names
 
+    def test_exclude_annotated_a_languages_own_attribute_is_no_signal(
+        self, tmp_path: Path,
+    ) -> None:
+        """A Swift attribute the language defines (``@available``,
+        ``@usableFromInline``, ``@inlinable``, ``@_spi``) registers nothing,
+        on the candidate or on its type; a macro (``@Reducer``) may, and still
+        excludes, and so does a language attribute a runtime calls through
+        (``@IBAction``). A Python decorator of the same name is still a
+        signal: only Swift has a table."""
+        import argparse
+        import io
+        import sys
+
+        def swift(name: str, kind: str, line: int, decorators: list[str]) -> dict:
+            return {"id": f"swift:A.swift:{line}-{line + 1}:{name}:{kind}", "name": name,
+                    "kind": kind, "language": "swift", "path": "A.swift",
+                    "span": {"start_line": line, "end_line": line + 1},
+                    "meta": {"decorators": [{"name": d} for d in decorators]}}
+
+        nodes = [
+            swift("Storage", "class", 1, ["usableFromInline", "available"]),
+            swift("Storage.dump", "method", 2, []),
+            swift("Spi", "struct", 10, ["_spi"]),
+            swift("Spi.run", "method", 11, ["inlinable"]),
+            swift("Feature", "struct", 20, ["Reducer"]),
+            swift("Feature.reduce", "method", 21, []),
+            swift("Mixed", "class", 30, ["available", "Observable"]),
+            swift("Mixed.go", "method", 31, []),
+            swift("Panel", "class", 40, ["MainActor"]),
+            swift("Panel.tapped", "method", 41, ["IBAction"]),
+            swift("Env", "struct", 50, ["dynamicMemberLookup"]),
+            swift("Env.live", "method", 51, []),
+            swift("Bridge", "class", 60, ["objcMembers"]),
+            swift("Bridge.ping", "method", 61, []),
+            {"id": "py:a.py:1-5:legacy:function", "name": "legacy", "kind": "function",
+             "language": "python", "path": "a.py", "span": {"start_line": 1, "end_line": 5},
+             "meta": {"decorators": [{"name": "available"}]}},
+        ]
+        edges = [
+            {"id": f"e{i}", "src": nodes[i]["id"], "dst": nodes[i + 1]["id"],
+             "type": "contains", "line": 1, "confidence": 1.0}
+            for i in (0, 2, 4, 6, 8, 10, 12)
+        ]
+        bm_path = _make_behavior_map(tmp_path, nodes, edges)
+        args = argparse.Namespace(
+            path=str(tmp_path), input=str(bm_path), format="json",
+            seeds="entrypoints", min_confidence=0.0, exclude_annotated=True,
+        )
+        captured = io.StringIO()
+        old_stdout = sys.stdout
+        sys.stdout = captured
+        try:
+            cmd_dead_code_maybe(args)
+        finally:
+            sys.stdout = old_stdout
+        dead_names = {d["name"] for d in json.loads(captured.getvalue())["dead_candidates"]}
+        # ``@dynamicMemberLookup`` reaches one subscript, not every member.
+        assert {"Storage.dump", "Spi.run", "Env.live"} <= dead_names
+        # A runtime calls an ``@IBAction``, and every member of an
+        # ``@objcMembers`` type: the language's, and still signals.
+        assert not {"Feature.reduce", "Mixed.go", "Panel.tapped", "Bridge.ping",
+                    "legacy"} & dead_names
+
     def test_path_shape_boost_api_dir(self, tmp_path: Path) -> None:
         """Candidates in api/ dir get a path_shape_boost of 1."""
         import argparse
@@ -793,8 +891,12 @@ class TestDeadCodeMaybe:
         # api/ dir contributes 1, "handler" in name contributes 1 → boost=2
         assert by_name["userHandler"]["path_shape_boost"] == 2
         assert by_name["plainFunc"]["path_shape_boost"] == 0
-        # userHandler should rank first (higher boost)
-        assert output["dead_candidates"][0]["name"] == "userHandler"
+        # The list is shown most confident first (WI-jatob, owner
+        # 2026-12-04): a shape boost is a sign of a missed cross-language
+        # edge, so the boosted candidate comes after the plain one.
+        assert [d["name"] for d in output["dead_candidates"]] == [
+            "plainFunc", "userHandler",
+        ]
 
     def test_seeds_all_includes_tests(self, tmp_path: Path) -> None:
         """--seeds all uses both entrypoints AND test functions as seeds."""
@@ -928,8 +1030,9 @@ class TestDeadCodeMaybe:
         by_name = {c["name"]: c for c in candidates}
         assert by_name["py_wrapper"]["ffi_signature"] is True
         assert by_name["plainFn"]["ffi_signature"] is False
-        # FFI candidate ranks first (boost dominates).
-        assert candidates[0]["name"] == "py_wrapper"
+        # Most confident first (WI-jatob, owner 2026-12-04): an FFI shape
+        # is a sign of a caller in another language, so it comes last.
+        assert [c["name"] for c in candidates] == ["plainFn", "py_wrapper"]
 
     def test_ffi_signature_flag_matches_native_modifier(
         self, tmp_path: Path,
@@ -1211,6 +1314,12 @@ def _run_dead_code_maybe(tmp_path: Path, behavior_map: dict) -> dict:
     import sys
 
     bm_path = tmp_path / "hg.json"
+    behavior_map = {
+        **behavior_map,
+        "edges": _with_call_evidence(
+            behavior_map.get("nodes", []), behavior_map.get("edges", []),
+        ),
+    }
     bm_path.write_text(json.dumps(behavior_map))
     args = argparse.Namespace(
         path=str(tmp_path), input=str(bm_path), format="json",
@@ -1697,6 +1806,12 @@ def _run_dead_code_f2(
     import sys
 
     bm_path = tmp_path / "hg.json"
+    behavior_map = {
+        **behavior_map,
+        "edges": _with_call_evidence(
+            behavior_map.get("nodes", []), behavior_map.get("edges", []),
+        ),
+    }
     bm_path.write_text(json.dumps(behavior_map))
     args = argparse.Namespace(
         path=str(tmp_path), input=str(bm_path), format=fmt,
@@ -1842,9 +1957,10 @@ def _run_dead_code_clh(tmp_path: Path, nodes: list, edges: list, threshold):
     import sys
 
     bm_path = tmp_path / "hg.json"
-    bm_path.write_text(json.dumps(
-        {"schema_version": "0.2.3", "nodes": nodes, "edges": edges},
-    ))
+    bm_path.write_text(json.dumps({
+        "schema_version": "0.2.3", "nodes": nodes,
+        "edges": _with_call_evidence(nodes, edges),
+    }))
     kwargs = {
         "path": str(tmp_path), "input": str(bm_path), "format": "json",
         "seeds": "entrypoints", "min_confidence": 0.0,

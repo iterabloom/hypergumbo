@@ -4,7 +4,9 @@
 from pathlib import Path
 from textwrap import dedent
 
+from hypergumbo_core.analyze.base import make_symbol_id
 from hypergumbo_core.ir import Symbol, Span, Edge
+from hypergumbo_core.spec_validator import _check_id_format
 from hypergumbo_core.linkers.event_sourcing import (
     _create_event_symbol,
     _find_source_files,
@@ -17,6 +19,7 @@ from hypergumbo_core.linkers.event_sourcing import (
     EventPattern,
 )
 from hypergumbo_core.linkers.registry import LinkerContext
+from hypergumbo_core.identity_schemes import STABLE_ID_PREFIX
 
 
 class TestJavaScriptEventPatterns:
@@ -510,7 +513,7 @@ class TestEventSourcingLinker:
         assert (symbol.meta or {}).get("framework_role") == "event_publisher"
         assert symbol.meta["event_name"] == "user:created"
         assert symbol.meta["framework"] == "event_bus"
-        # stable_id uses the canonical ``hgstableid15:<16hex>`` shape from
+        # stable_id uses the canonical ``hgstableid<N>:<16hex>`` shape from
         # ``make_protocol_stable_id`` (INV-hunup). The event_name stays
         # addressable via ``meta["event_name"]`` (asserted above) for any
         # downstream consumer that needs the human-readable identity
@@ -519,7 +522,7 @@ class TestEventSourcingLinker:
         assert symbol.stable_id == make_protocol_stable_id(
             "event_sourcing", "event_bus", "publish", "user:created"
         )
-        assert symbol.stable_id.startswith("hgstableid15:")
+        assert symbol.stable_id.startswith(STABLE_ID_PREFIX)
 
     def test_django_signal_linking(self, tmp_path: Path):
         """Links Django signal publishers to receivers."""
@@ -784,7 +787,8 @@ class TestVariableEventPatterns:
 
         assert len(result.edges) == 1
         edge = result.edges[0]
-        assert edge.dst.endswith("sub.js:1-1:user:created:function")
+        # The id's name slot folds ':' to '.'; the edge names the event.
+        assert edge.dst.endswith("sub.js:1-1:event_subscriber.user.created:function")
         assert edge.meta["event_name"] == "user:created"
         assert edge.meta["publisher_event_type"] == "constant"
         assert edge.confidence == 0.85
@@ -802,7 +806,7 @@ class TestVariableEventPatterns:
 
         assert len(result.edges) == 1
         edge = result.edges[0]
-        assert edge.dst.endswith("signals.py:2-2:post_save:function")
+        assert edge.dst.endswith("signals.py:2-2:event_subscriber.post_save:function")
         assert edge.meta["event_name"] == "post_save"
         assert edge.meta["channel"] == "post_save"
         assert edge.confidence == 0.65
@@ -815,7 +819,10 @@ class TestVariableEventPatterns:
         result = link_events(tmp_path)
 
         pairs = sorted((e.src.split(":")[-2], e.dst.split(":")[-2]) for e in result.edges)
-        assert pairs == [("x", "x"), ("y", "y")]
+        assert pairs == [
+            ("event_publisher.x", "event_subscriber.x"),
+            ("event_publisher.y", "event_subscriber.y"),
+        ]
 
 
 class TestEventSymbolFormat:
@@ -873,6 +880,36 @@ class TestEventSymbolFormat:
         # ADR-0036 Ruling 2: kind-slot is "function"; role on meta.framework_role.
         assert sym.id.rsplit(":", 1)[-1] == "function"
         assert sym.meta["framework_role"] == "event_subscriber"
+
+    def test_event_name_with_a_colon_parses_back_into_five_slots(
+        self, tmp_path: Path,
+    ):
+        """An event string such as ``'mouse:up'`` is the symbol's NAME; the
+        ``:`` it holds is folded in the id's name slot, so the id parses back
+        into language, path, span, name and kind (fabric.js on pretix)."""
+        (tmp_path / "canvas.js").write_text(
+            "canvas.on('mouse:up', handler);\n"
+            "emitter.emit('user:created', data);\n"
+        )
+
+        result = link_events(tmp_path)
+
+        by_name = {s.name: s for s in result.symbols}
+        assert set(by_name) == {
+            "event_subscriber:mouse:up", "event_publisher:user:created",
+        }
+        assert _check_id_format(result.symbols) == []
+        for name, line in (
+            ("event_subscriber:mouse:up", 1), ("event_publisher:user:created", 2),
+        ):
+            sym = by_name[name]
+            assert sym.id == make_symbol_id(
+                "javascript", "canvas.js", line, line, name, "function",
+            )
+            assert sym.id.split(":") == [
+                "javascript", "canvas.js", f"{line}-{line}",
+                name.replace(":", "."), "function",
+            ]
 
     def test_link_events_produces_valid_symbol_ids(self, tmp_path: Path):
         """End-to-end: linked event symbols have valid IDs."""
@@ -1368,3 +1405,43 @@ class TestGoEventPipeline:
         assert len(result.edges) >= 1
         pub_edges = [e for e in result.edges if e.edge_type == "event_publishes"]
         assert len(pub_edges) >= 1
+
+
+class TestStandInNameSlotIsTheName:
+    """WI-supar / ADR-0036 Ruling 1: the stand-in's name carries its role,
+    ``event_publisher:<event>``, and the id's name slot is that name
+    sanitized. With the bare event in the slot, a one-line function the
+    analyzer declared under the event's name on that line had the stand-in's
+    id."""
+
+    def test_a_one_line_function_named_like_the_event_keeps_its_own_id(self, tmp_path: Path):
+        from hypergumbo_core.spec_validator import compute_name_slot_stats
+
+        (tmp_path / "pub.js").write_text(
+            "const bus = makeBus();\nfunction save() { bus.emit('save', 1); }\n"
+        )
+        (tmp_path / "sub.js").write_text("bus.on('save', (x) => x);\n")
+        declared = make_symbol_id("javascript", "pub.js", 2, 2, "save", "function")
+
+        result = link_events(tmp_path)
+
+        # Reach: the publisher stand-in sits on the declared function's line.
+        (pub,) = [s for s in result.symbols if s.meta["framework_role"] == "event_publisher"]
+        assert (pub.path.endswith("pub.js"), pub.span.start_line) == (True, 2)
+        assert pub.name == "event_publisher:save"
+        assert pub.meta["event_name"] == "save"
+        assert pub.id != declared and pub.id.endswith(":2-2:event_publisher.save:function")
+        assert compute_name_slot_stats(result.symbols)["mismatched"] == 0
+        assert [e.src for e in result.edges] == [pub.id]
+
+    def test_an_emit_and_a_listen_of_one_event_on_one_line_are_two_ids(self, tmp_path: Path):
+        """Control on the other collision the role resolves."""
+        (tmp_path / "relay.js").write_text("bus.on('ping', () => bus.emit('ping', 1));\n")
+        (tmp_path / "a.js").write_text("bus.emit('ping', 2);\n")
+        (tmp_path / "b.js").write_text("bus.on('ping', f);\n")
+
+        result = link_events(tmp_path)
+
+        relay = [s for s in result.symbols if s.path.endswith("relay.js")]
+        assert sorted(s.name for s in relay) == ["event_publisher:ping", "event_subscriber:ping"]
+        assert len({s.id for s in result.symbols}) == len(result.symbols)

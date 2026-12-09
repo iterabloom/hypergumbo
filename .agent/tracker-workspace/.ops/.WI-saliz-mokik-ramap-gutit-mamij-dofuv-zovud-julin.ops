@@ -1,0 +1,56 @@
+- op: create  # 38d8
+  at: '2026-11-23T22:16:47Z'  # 38d8
+  by: agent  # 38d8
+  actor: jgstern_agent  # 38d8
+  clock: 1  # 38d8
+  nonce: 38d8  # 38d8
+  data:  # 38d8
+    kind: work_item  # 38d8
+    title: "Symbol gaps seen during the id items: Vue nested-template directives, Robot list variables, CUDA names, just attributes"  # 38d8
+    status: todo_soft  # 38d8
+    priority: 4  # 38d8
+    parent:  # 38d8
+    tags:  # 38d8
+    - analysis_quality  # 38d8
+    isbefore: []  # 38d8
+    duplicate_of: []  # 38d8
+    not_duplicate_of: []  # 38d8
+    pr_ref:  # 38d8
+    description: "- Vue: directives ON a nested <template> element (<template v-if>, <template #slot>) are never emitted (its content is, once, since the duplicate walk was removed).\n- JavaScript: the file node of a Vue/Svelte component minted by the JavaScript analyzer spans the <script> block only (containment now copes; other readers of the span do not).\n- JavaScript: a hashed signature drops a destructured parameter: method({ a, b }, [c, d] = []) hashes ([c, d]=...).\n- Robot: @{LIST} and &{DICT} in *** Variables *** emit no symbol (see also WI-lagar).\n- CUDA: the name extractor reads the return type into the name for some templated declarations (pytorch Math.cuh chebyshev_coefficients_*), and conversion operators emit no symbol.\n- just: an attribute written over several lines is dropped (attributes are read line by line).\n- Ruby: \"class A :: B\" is parsed as another construct.\n- openapi: the operation node's line span is 0-0 for a document YAML cannot compose (a tab-indented JSON file).\nEvidence: ~/hypergumbo_lab_notebook/idfive_11232026/ (STATUS.md, <package>/RESULTS.md, bump/report_run2.txt). Found 2026-11-23 while building WI-funip, WI-supar, WI-sagur, WI-jozih and WI-sidus."  # 38d8
+    fields: {}  # 38d8
+- op: discuss  # 5a58
+  at: '2026-11-23T22:42:15Z'  # 5a58
+  by: agent  # 5a58
+  actor: jgstern_agent  # 5a58
+  clock: 2  # 5a58
+  nonce: 5a58  # 5a58
+  message: "2026-11-23: the JavaScript signature bullet (a destructured parameter is dropped) is now carried in full by WI-hizop-nujag-binis-fifag-jipug-nanij-fagov-lonil, together with a second defect in the same function (a destructured default is cut at its first '='). Fix it there."  # 5a58
+- op: discuss  # e748
+  at: '2026-11-29T22:52:58Z'  # e748
+  by: agent  # e748
+  actor: jgstern_agent  # e748
+  clock: 3  # e748
+  nonce: e748  # e748
+  message: "OWNER RULING 2026-11-29 (in session) on the stable-id packet (~/hypergumbo_lab_notebook/bump_packet_11292026/PACKET.md). Owner: \"suppose we include all of A and B, and include C while following your recommendation for each item, and also address everything in E, plus everything remaining in WI-rosog, WI-juzit, WI-zopan, WI-tadam, WI-dokos, WI-fanup, WI-nugod, and WI-gikif. what is the minimum number of PRs ...\", then: \"go ahead with the one PR, as you suggest\". So ONE pull request carries scheme v21 and the no-bump parts. FOR THIS ITEM: decision C7 = the return type leaves a CUDA function's name; overloads that differ only by return type stay with the occurrence split."  # e748
+- op: discuss  # 2938
+  at: '2026-11-30T14:38:47Z'  # 2938
+  by: agent  # 2938
+  actor: jgstern_agent  # 2938
+  clock: 4  # 2938
+  nonce: '2938'  # 2938
+  message: "PR #2473 (the v21 pull request) (commit 006de30fa, bump v21) builds the owner's ruling C7 for this item's CUDA name bullet: when a macro before `inline` makes the parser read the return type as a qualifier, the CUDA analyzer takes the name after it. Re-run at 576d876dd: the fixture gives coef_A, coef_B, coef_C and K::run with no return type in any name, the two enable_if overloads of coef_A as one pre-split group split by occurrence (accepted by C7); on pytorch aten/src/ATen/native/cuda the chebyshev_coefficients_* functions carry bare names (builder's arm: 22 renamed, 0 of 2,893 others moved). The Ruby `class A :: B` bullet is fixed by e68057e56 under WI-zumob (probe: class A::B). The JS signature bullet went to WI-hizop on 11-23. LEFT OPEN, so the item stays open, each re-probed today: CUDA conversion operators emit no symbol; Robot @{LIST} and &{DICT} emit no symbol; Vue directives on a nested <template> are not emitted. Not checked: the just multi-line attribute (a one-line attribute leaves no trace in the map either, so the probe cannot tell), the Vue/Svelte file-node span and the openapi 0-0 span. The CUDA name rule misses one more head shape (two macros before the return type); the same defect in the C++ analyzer is filed as a residual. Evidence commit 576d876dd is the pull request's branch one test-only commit before its tip; dev after the merge is eb63adae8.\n\nAlso recorded here: After PR #2473 (the v21 pull request)'s C7 fix (006de30fa), one CUDA head shape still puts the return type in the name: two macros before it, `FUNCAPI INLINE bool MulOp::apply(bool a, bool b)` (pytorch aten/src/ATen/native/cuda/SparseBinaryOpIntersectionKernel.cu:28) is named `INLINE bool MulOp::apply` (re-run at 576d876dd; the only such name on that tree besides two `operator<<`).\n\nResidual items filed: WI-najav-lulun-mivop-sazam-modas-piror-jidod-gohas (C++: a return type on the line before the name is glued into the name (`XXH_errorcode\\nXXH64_update`))."  # 2938
+- op: update  # f434
+  at: '2026-12-02T07:44:05Z'  # f434
+  by: agent  # f434
+  actor: jgstern_agent  # f434
+  clock: 5  # f434
+  nonce: f434  # f434
+  set:  # f434
+    title: "Symbol gaps seen during the id items: Vue nested-template directives and file span, Robot list variables, CUDA conversion operator and two-macro heads, openapi span on tab-indented JSON, just attributes"  # f434
+- op: discuss  # af94
+  at: '2026-12-02T07:44:05Z'  # af94
+  by: agent  # af94
+  actor: jgstern_agent  # af94
+  clock: 6  # af94
+  nonce: af94  # af94
+  message: "Re-scoped 2026-12-02 (owner: re-scope the partly-fixed items of the WI-sagiv pilot). Title was: Symbol gaps seen during the id items: Vue nested-template directives, Robot list variables, CUDA names, just attributes. Run at dev 4e6dfd869 by a blind verifier: hypergumbo survey saliz/fx (Comp.vue, vars.robot, k.cu, justfile, rb/a.rb, tab-indented openapi.json) and saliz/cu (templated chebyshev_coefficients_* with macro+inline heads); listed nodes with kind/name/span/signature/origin Observed: vue directives only 'p:v-if','span:v-on:click' (none for <template v-if>/<template #header>); vue file node origin javascript span 13-20 (script only); robot only '${SCALAR}' (no @{LIST}/&{DICT}); cuda names: 'INLINE bool MulOp::apply', no symbol for `operator float()` (sibling 'get' emitted), 'chebyshev_coefficients_A/_B' bare; ruby class 'A::B' 5-9; JS method signature '({ a, b }, [c, d] = ...)'; openapi listPets span 0-0 Parts: STILL HOLD: Vue nested-<template> directives absent; Vue file node (JS-minted) spans <script> only; Robot @{LIST}/&{DICT} no symbol; CUDA conversion operator no symbol; CUDA two-macro head puts return type in name ('INLINE bool MulOp::apply'); openapi op span 0-0 on tab-indented JSON. NO LONGER HOLD: Ruby `class A :: B` (now class A::B); JS destructured param no longer dropped from signature; CUDA single-macro templated chebyshev_* names bare. UNDECIDED: just multi-line attribute (no attribute appears in the map even for a one-line [private], so the probe cannot tell). Verifier's note: The JS signature bullet was moved to WI-hizop (done). Robot ${SCALAR} carries an odd span 2-6 and signature '${SCALAR} = k=v' (swallows following variable lines) - possibly a related defect, not part of this item. Evidence: ~/hypergumbo_lab_notebook/done_never_closed_pilot_12022026/verify/b8/ (this item's row and work files)."  # af94

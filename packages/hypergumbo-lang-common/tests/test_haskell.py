@@ -726,11 +726,12 @@ main = print (f 42)
         f_edges = [e for e in call_edges if e.dst.endswith(":f:function")]
         assert len(f_edges) >= 1
         # Single-letter penalty: the match grade is resolver_conf * 0.15, and
-        # ADR-0039 ruling 6 interpolates it in the ast_call band [0.40, 0.85],
-        # so the edge sits just above the floor (the old base * grade form put
-        # it at 0.13, below the band).
+        # ADR-0039 ruling 6 interpolates it in the ast_call band of the name
+        # mark, [0.40, 0.70], so the edge sits just above the floor (the old
+        # base * grade form put it at 0.13, below the band).
         for edge in f_edges:
-            assert edge.confidence == pytest.approx(0.40 + 0.45 * 0.15)
+            assert edge.resolved_by == "name"
+            assert edge.confidence == pytest.approx(0.40 + 0.30 * 0.15)
 
     def test_normal_name_call_gets_full_confidence(self, tmp_path: Path) -> None:
         """A call to a normal-length name gets no penalty."""

@@ -1,0 +1,23 @@
+- op: create  # 177d
+  at: '2026-11-30T14:30:21Z'  # 177d
+  by: agent  # 177d
+  actor: jgstern_agent  # 177d
+  clock: 1  # 177d
+  nonce: 177d  # 177d
+  data:  # 177d
+    kind: work_item  # 177d
+    title: "C: a file-scope macro invocation without `;` before a function is read as one function named after the macro"  # 177d
+    status: todo_soft  # 177d
+    priority: 3  # 177d
+    parent:  # 177d
+    tags:  # 177d
+    - c  # 177d
+    - analysis_quality  # 177d
+    - dead_code  # 177d
+    - v21_residual  # 177d
+    isbefore: []  # 177d
+    duplicate_of: []  # 177d
+    not_duplicate_of: []  # 177d
+    pr_ref:  # 177d
+    description: "Construct: `GEN_ZSTD_BT_GET_ALL_MATCHES(noDict)` lines at file scope (a macro that expands to definitions), followed by a real function. The parse reads the invocation as a function definition named GEN_ZSTD_BT_GET_ALL_MATCHES whose span runs over the next real function. Repro: `python -m hypergumbo_core run ~/curriculum_repos/zstd/lib/compress --out x.json` at 576d876dd (v21 pull request): function c:zstd_opt.c:876-934:GEN_ZSTD_BT_GET_ALL_MATCHES:function; the real static function ZSTD_selectBtGetAllMatches (zstd_opt.c:888-900) has no symbol, and its caller at 1094 reaches an external stand-in. Same on the v20 base and on the pass-1 arm. WI-tikop's rule (a definition named by an unexpandable macro mints no symbol) does not catch it, nor does the v21 literal rule. Expected: no function for the invocation; ZSTD_selectBtGetAllMatches a function. Fixing it removes one node and adds one. Not checked: other trees."  # 177d
+    fields: {}  # 177d

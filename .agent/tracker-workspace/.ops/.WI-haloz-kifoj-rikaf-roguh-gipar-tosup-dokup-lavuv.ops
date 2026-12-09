@@ -1,0 +1,42 @@
+- op: create  # c20f
+  at: '2026-11-19T22:13:45Z'  # c20f
+  by: agent  # c20f
+  actor: jgstern_agent  # c20f
+  clock: 1  # c20f
+  nonce: c20f  # c20f
+  data:  # c20f
+    kind: work_item  # c20f
+    title: "dart hashed signature: named-parameter names not hashed (owner Q); final/var/covariant and record field names are"  # c20f
+    status: todo_hard  # c20f
+    priority: 3  # c20f
+    parent:  # c20f
+    tags:  # c20f
+    - stable_id  # c20f
+    isbefore: []  # c20f
+    duplicate_of: []  # c20f
+    not_duplicate_of: []  # c20f
+    pr_ref:  # c20f
+    description: "Dart hashed signature: named-parameter names are not hashed, while non-type words are.\n\n1. OWNER DECISION. A Dart named parameter's name is visible to callers but not hashed: f({int a}) and f({int b}) share an id. Same question as Swift argument labels (WI-lonoh's labels part, owner-ruled to the final v17 PR).\n2. Words that are not types stay in the hashed text: final, var, const, covariant and annotations. f(final int x) and f(int x) hash apart; f(var x) and f(x) hash apart.\n3. Dart records keep positional field names: (int a, int b) and (int x, int y) hash apart (positional record field names are documentation only).\nState after PR 3 commit 2217d7f4a (_dart_hashed_signature renders from the syntax tree). All move ids: candidates for the final v17 PR. Evidence: ~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/pr3/agent8/RESULTS.md R2-R4."  # c20f
+    fields: {}  # c20f
+- op: discuss  # 6998
+  at: '2026-11-20T01:57:47Z'  # 6998
+  by: agent  # 6998
+  actor: jgstern_agent  # 6998
+  clock: 2  # 6998
+  nonce: '6998'  # 6998
+  message: "OWNER RULING 2026-11-20 (in session): yes, hash a Dart named parameter's name (callers write it: f(a: 1)), so f({int a}) and f({int b}) get distinct ids. Decided together with Swift argument labels (WI-lonoh's labels part) in the final v17 PR (PR 5)."  # 6998
+- op: update  # 2520
+  at: '2026-11-20T21:54:40Z'  # 2520
+  by: agent  # 2520
+  actor: jgstern_agent  # 2520
+  clock: 3  # 2520
+  nonce: '2520'  # 2520
+  set:  # 2520
+    status: done  # 2520
+- op: discuss  # 133c
+  at: '2026-11-20T21:54:40Z'  # 133c
+  by: agent  # 133c
+  actor: jgstern_agent  # 133c
+  clock: 4  # 133c
+  nonce: 133c  # 133c
+  message: "Fixed in PR #2304 (merged to dev at ca820c2cc, scheme hypergumbo-stableid-v17). A Dart named parameter's name is hashed. Repro: class C { void f({int? a}) } vs same file with {int? b} -> C.f f49a90fcb6c27b67 vs d32dc8955dc035e8 (before: equal). Live repro on dev ca820c2cc: hypergumbo run <fixture> --out x.json, fixtures and outputs in the session scratchpad pr5_repro/; evidence ~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/pr5/haloz/RESULTS.md."  # 133c

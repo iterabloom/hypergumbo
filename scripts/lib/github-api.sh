@@ -50,10 +50,25 @@ _github_delete_pr_head_branch() {
 #   desync-resync / local-rebase machinery in do_merge applies here.
 #   Drop-in for do_merge: same args, same 0/1 return, attaches the git
 #   note on success and deletes the merged head branch.
+#
+#   THE COMMIT THAT WAS CHECKED IS THE COMMIT THAT IS MERGED. When a CI
+#   poll passed in this process (poll_ci sets CI_PASSED_SHA; merge-pr sets
+#   it for a status it read green), the request carries that commit as
+#   `sha`, and GitHub answers 409 if the pull request's head is another:
+#   nothing is merged. ORIG_SHA is not used for this: it names the commit
+#   the git note belongs to, which after auto-pr's rebase is not the head
+#   that was polled. With nothing recorded the request names no commit,
+#   as before. A recorded value that is not a full commit id is a defect
+#   of the caller and asks for no merge.
 # ------------------------------------------------------------------
 _github_do_merge() {
 	local pr_num="$1" desc="$3" orig_sha="$4"
 	local force_squash="${5:-false}"
+	local pinned="${CI_PASSED_SHA:-}"
+	if [[ -n "$pinned" && ! "$pinned" =~ ^[0-9a-f]{40}$ ]]; then
+		echo "❌ The commit recorded as the one CI passed on ('$pinned') is not a commit id: nothing was merged"
+		return 1
+	fi
 
 	local -a methods
 	if [[ "$force_squash" == "--squash" || "$force_squash" == "true" ]]; then
@@ -64,11 +79,14 @@ _github_do_merge() {
 		echo "🚀 Attempting rebase merge (GitHub backend)..."
 	fi
 
-	local method payload last_code=""
+	local method payload last_code="" head_refused=false
 	for method in "${methods[@]}"; do
-		payload="{\"merge_method\": \"$method\"}"
+		payload="{\"merge_method\": \"$method\"${pinned:+, \"sha\": \"$pinned\"}}"
 		api_call PUT "$API_BASE/pulls/$pr_num/merge" "$payload" || true
 		last_code="$API_HTTP_CODE"
+		# 409 is GitHub's answer to a `sha` that is not the head; a conflict or a
+		# method the repository does not allow is a 405.
+		[[ -n "$pinned" && "$last_code" == "409" ]] && head_refused=true
 		# GitHub returns 200 {merged:true} on success; a retry after a
 		# successful merge (or a 405 "already merged") also verifies true.
 		if _check_pr_merged "$pr_num"; then
@@ -79,6 +97,11 @@ _github_do_merge() {
 		fi
 	done
 
+	if [[ "$head_refused" == "true" ]]; then
+		echo "❌ The pull request's head is not the commit CI passed on (${pinned:0:7}): nothing was merged."
+		echo "   Either a commit was pushed since, or the forge had not yet registered a push when the"
+		echo "   head was read. Let CI run on the head the pull request has now, then merge it."
+	fi
 	echo "❌ GitHub merge failed after trying: ${methods[*]} (last HTTP $last_code)"
 	echo ""
 	echo "Recovery: ./scripts/merge-pr $pr_num"
@@ -153,11 +176,13 @@ _wp_have_credentials() {
 #   curl against the Woodpecker host with the Access + API headers attached.
 #   The ONE place those headers are spelled.
 _wp_curl() {
-	curl -sS --max-time 60 \
-		-H "Authorization: Bearer $WOODPECKER_TOKEN" \
-		-H "CF-Access-Client-Id: $CF_ACCESS_CLIENT_ID" \
-		-H "CF-Access-Client-Secret: $CF_ACCESS_CLIENT_SECRET" \
-		"$@"
+	# All three go to curl on standard input, never on its command line
+	# (secret-args.sh, sourced by forgejo-api.sh before this file).
+	curl_with_secret_headers \
+		"Authorization: Bearer $WOODPECKER_TOKEN" \
+		"CF-Access-Client-Id: $CF_ACCESS_CLIENT_ID" \
+		"CF-Access-Client-Secret: $CF_ACCESS_CLIENT_SECRET" \
+		-- -sS --max-time 60 "$@"
 }
 
 # _wp_pipeline_coords TARGET_URL

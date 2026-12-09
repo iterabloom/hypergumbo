@@ -1,0 +1,21 @@
+- op: create  # 4fc7
+  at: '2026-12-08T02:08:11Z'  # 4fc7
+  by: agent  # 4fc7
+  actor: jgstern_agent  # 4fc7
+  clock: 1  # 4fc7
+  nonce: 4fc7  # 4fc7
+  data:  # 4fc7
+    kind: work_item  # 4fc7
+    title: "supply_chain.reason names a different workspace for the same file in two surveys of one commit (22 nodes on diesel)"  # 4fc7
+    status: todo_hard  # 4fc7
+    priority: 3  # 4fc7
+    parent:  # 4fc7
+    tags:  # 4fc7
+    - analysis_quality  # 4fc7
+    - step11_followup  # 4fc7
+    isbefore: []  # 4fc7
+    duplicate_of: []  # 4fc7
+    not_duplicate_of: []  # 4fc7
+    pr_ref:  # 4fc7
+    description: "REPRO (step 11 builder, 2026-12-07, not re-run by the orchestrator: two `scripts/measure-arms survey` runs of the rust_diesel tree on ONE commit, dev 8b20e37d1; maps under ~/hg_wt_scratch/step11/arms/ and measure/): 22 nodes differ between the two surveys in `supply_chain.reason`: symbols of `migrations.rs` read \"in workspace migrations_macros\" in one and \"in workspace diesel_migrations\" in the other. No call site and no edge differs.\nMECHANISM (not read in the code): the workspace a file is attributed to is chosen in an order that is not fixed when two workspace members can claim it.\nEXTENT: 22 nodes on diesel; the other 14 identity trees showed no node difference between arms; a second base survey was made for diesel only.\nCLOSE WHEN: two surveys of one commit of diesel produce identical `supply_chain` values for every node, and the rule that picks the workspace is stated where it is decided."  # 4fc7
+    fields: {}  # 4fc7

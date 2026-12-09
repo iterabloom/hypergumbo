@@ -1,0 +1,21 @@
+- op: create  # 9c92
+  at: '2026-12-08T21:11:53Z'  # 9c92
+  by: agent  # 9c92
+  actor: jgstern_agent  # 9c92
+  clock: 1  # 9c92
+  nonce: 9c92  # 9c92
+  data:  # 9c92
+    kind: work_item  # 9c92
+    title: "javascript: a script module whose top-level code is only a construction (new App()) is not a script_module entrypoint"  # 9c92
+    status: todo_hard  # 9c92
+    priority: 3  # 9c92
+    parent:  # 9c92
+    tags:  # 9c92
+    - concept_audit_20261208  # 9c92
+    - entrypoints  # 9c92
+    isbefore: []  # 9c92
+    duplicate_of: []  # 9c92
+    not_duplicate_of: []  # 9c92
+    pr_ref:  # 9c92
+    description: "REPRO (concept audit 2026-12-08, fixtures scratch/B/fx5, re-run by the orchestrator at dev c5df3da67): a JS file whose only top-level statement is `new App();` (App's constructor calls `go()`) gets no `script_module` entrypoint (only a 0.5 `connectivity_based` guess). The same file with `function boot(){ return new App(); } boot();` is a `script_module` at 0.80.\n\nMECHANISM: the JS script-module detector requires a top-level `calls` edge (entrypoints.py:1821-1823); a top-level construction is `instantiates`, so it does not count, although it runs the constructor.\n\nEXTENT: JavaScript fixture only. Not checked: TypeScript, other languages' top-level-code entry detectors (WI-pabov is Swift's, a different gap), corpus counts.\n\nCLOSE WHEN: the fx5/a fixture is a `script_module` entrypoint, decided by the call family rather than the `calls` label, and the other languages' top-level-code detectors are checked for the same label test (each found one fixed or filed)."  # 9c92
+    fields: {}  # 9c92

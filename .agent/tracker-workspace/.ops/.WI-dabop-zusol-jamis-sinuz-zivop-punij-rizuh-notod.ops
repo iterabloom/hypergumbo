@@ -1,0 +1,22 @@
+- op: create  # b01c
+  at: '2026-12-05T05:02:11Z'  # b01c
+  by: agent  # b01c
+  actor: jgstern_agent  # b01c
+  clock: 1  # b01c
+  nonce: b01c  # b01c
+  data:  # b01c
+    kind: work_item  # b01c
+    title: "hypergumbo-social (post-MVP): anonymous false-positive report content type (minimal repro, no owner identity)"  # b01c
+    status: todo_soft  # b01c
+    priority: 4  # b01c
+    parent:  # b01c
+    tags:  # b01c
+    - hypergumbo_social  # b01c
+    - someday  # b01c
+    - analysis_quality  # b01c
+    isbefore: []  # b01c
+    duplicate_of: []  # b01c
+    not_duplicate_of: []  # b01c
+    pr_ref:  # b01c
+    description: "CONTEXT: hypergumbo-social is a proposed optional package (packages/hypergumbo-social, NOT core) for anonymously sharing hypergumbo catalogue overlays between users over Tor. Design rule: Tor carries only writes (clients upload signed envelopes over ordinary 3-hop circuits to one mailbox onion service); all reads come from a clearnet git mirror that readers fetch whole, so Tor load grows with writers, not readers. Full plan: ~/hypergumbo_lab_notebook/notebookjournal_12042026_2354.md (§11 item 2).\n\nA report says \"dead-code-maybe (or another command) flagged X, which is live because Y\", with a minimal self-contained repro rather than the reporter's code. Goes through the mandatory redaction pass. Consumers: hypergumbo maintainers triaging analysis gaps, and authors of overlays that would fix them.\n\nCLOSE WHEN: the envelope kind, publish path and a viewer exist, and a report round-trips through the local flow."  # b01c
+    fields: {}  # b01c

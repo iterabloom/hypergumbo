@@ -100,8 +100,12 @@ def test_objc_self_message_leaves_dst_ref_none(tmp_path: Path) -> None:
         )
 
 
-def test_objc_nested_message_receiver_leaves_dst_ref_none(tmp_path: Path) -> None:
-    """``[[obj alloc] init]`` has a nested receiver; dst_ref stays None."""
+def test_objc_nested_alloc_receiver_names_the_allocated_class(tmp_path: Path) -> None:
+    """``[[Worker alloc] initWithName:]`` has a nested receiver whose class
+    the language states: ``+alloc`` returns an instance of the class it is
+    sent to (clang's related result types; ADR-0064, batch 5d). ``Worker`` is
+    not declared in the repository, so it is the module. The receiver was
+    untyped and the dst_ref None."""
     from hypergumbo_lang_mainstream.objc import (
         analyze_objc,
         is_objc_tree_sitter_available,
@@ -121,16 +125,12 @@ def test_objc_nested_message_receiver_leaves_dst_ref_none(tmp_path: Path) -> Non
 ''')
     result = analyze_objc(tmp_path)
 
-    # The outer ``initWithName:`` call has a nested-message receiver — the
-    # ``_extract_message_receiver`` helper returns None for that, so the
-    # outer call's dst_ref must be None.
     outer = [
         e for e in result.edges
         if e.edge_type == "calls"
         and not e.is_resolved
         and "initWithName" in e.dst
     ]
-    if outer:
-        assert outer[0].dst_ref is None, (
-            "dst_ref must be None when receiver is a nested message_expression"
-        )
+    assert len(outer) == 1
+    assert outer[0].dst_ref is not None and outer[0].dst_ref.module_path == "Worker"
+    assert outer[0].meta["receiver_type_hint"] == "Worker"

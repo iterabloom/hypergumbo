@@ -1,0 +1,42 @@
+- op: create  # d5b7
+  at: '2026-11-28T15:52:43Z'  # d5b7
+  by: agent  # d5b7
+  actor: jgstern_agent  # d5b7
+  clock: 1  # d5b7
+  nonce: d5b7  # d5b7
+  data:  # d5b7
+    kind: work_item  # d5b7
+    title: "erlang / elixir: imports injected by use, calls written in a quote, captures and defdelegate after batch 5e"  # d5b7
+    status: todo_hard  # d5b7
+    priority: 3  # d5b7
+    parent:  # d5b7
+    tags:  # d5b7
+    - shared_call_resolution  # d5b7
+    - analysis_quality  # d5b7
+    isbefore: []  # d5b7
+    duplicate_of: []  # d5b7
+    not_duplicate_of: []  # d5b7
+    pr_ref:  # d5b7
+    description: "What the Erlang and Elixir adapters of ADR-0064 batch 5e (PR #2438) leave (cowboy/src + rebar/src; phoenix/lib + livebook/lib; the adapters' author's counts).\n\nELIXIR\n1. Imports injected by `use M` (the macro's `__using__` quote) are not read (WI-gokun is the relationship side of the same thing).\n2. A call WRITTEN INSIDE `quote do .. end` runs in the module that uses the macro and is reported with the DEFINING module's scope. The 7 binds to a @callback a judge found are gone (a slot is no callee); calls the analyzer itself binds to the defining module's own function from inside a quote were not counted.\n3. Bare captures `&f/1` and `defdelegate` (WI-kokad) are not handled; `%S{}` makes no `instantiates`.\n4. `import` / `alias` in part of a module: 58 directives (on WI-norim).\n5. A merged stub carries the first site's argument count: 74 stubs whose sites differ (on WI-sodor).\nERLANG\n6. `fun g/1` as a value and the targets of `apply` / `spawn` make nothing; `-export` is not read; include paths beyond the includer's own directory are not searched.\n7. A function whose parameter list holds a comment is named with one arity too many (`f/3` for a 2-ary function). Fixing it changes the symbol's NAME, which is a stable-id input: a bump item for the owner.\n8. The analyzer keeps its own bind for 53 sites where a `-callback f/N` stands beside the function `f/N`; since the slot rule of this batch the linker would bind them too: the kept route can be deleted (re-measure: 48 edges were lost when it was first handed over).\n9. No BIF screen; `-import` is covered by a fixture only (neither tree has one).\n\nNOT CHECKED by anyone: the Erlang manual and hexdocs (no network)."  # d5b7
+    fields: {}  # d5b7
+- op: discuss  # 4bf0
+  at: '2026-11-30T14:37:30Z'  # 4bf0
+  by: agent  # 4bf0
+  actor: jgstern_agent  # 4bf0
+  clock: 2  # 4bf0
+  nonce: 4bf0  # 4bf0
+  message: "Checked against the Elixir documentation (rulings_11292026/dolut/elixir.md sections 12 and 13): an import written in `__using__`'s quote is applied to the defining file and never to the using module (fx/use9: MyApp.User's `tool(2)` stays unresolved, MyApp.Base's own `tool(1)` binds MyApp.Helpers.tool); for a bare call of the defining module's own function inside quote the pages read do not say whether it binds at definition or in the caller (fx/q1), so item 2's statement is unconfirmed by them."  # 4bf0
+- op: discuss  # 00c6
+  at: '2026-11-30T14:38:59Z'  # 00c6
+  by: agent  # 00c6
+  actor: jgstern_agent  # 00c6
+  clock: 3  # 00c6
+  nonce: 00c6  # 00c6
+  message: "Part 7 is done in PR #2473 (the v21 pull request) (commit f4368773e, carried by the v21 scheme bump). The Erlang analyzer now counts parameters with one rule that skips comments, used for function declarations, -callback declarations, the enclosing-function lookup, call sites and the signature text. So f(A, % c NEWLINE B) is f/2, a -callback with a comment between its arguments is handle/2, and f/2 and f/3 in one file stay two symbols. Re-run on tip 576d876dd with python -m hypergumbo_core run on fixture small/fixtures/WI-dirus_part7, against the merge base: dirus f/3 -> f/2, b.erl handle/3 -> handle/2, dirus3's merged f/3 (lines 3-5) splits into f/2 (3-4, new id) and f/3 (5, keeps the base id 71c2935e5740efc6); the same f/2 source at the same path hashes to the same id with or without the comment (3913e83dfe4ef12f). The builder measured 0 moved ids on cowboy and on ejabberd/src; I did not re-run those trees. Not done, still open on this item: parts 1 to 6, 8 and 9 (no commit of this pull request touches them). Residuals: none new from part 7. Evidence commit 576d876dd is the pull request's branch one test-only commit before its tip; dev after the merge is eb63adae8."  # 00c6
+- op: discuss  # 1fd6
+  at: '2026-12-02T07:43:59Z'  # 1fd6
+  by: agent  # 1fd6
+  actor: jgstern_agent  # 1fd6
+  clock: 4  # 1fd6
+  nonce: 1fd6  # 1fd6
+  message: "Pilot re-run 2026-12-02 (WI-sagiv; owner: re-scope the partly-fixed items); title kept. Run at dev 4e6dfd869 by a blind verifier: hypergumbo run --out <d>.json --no-sketch-fan-out --no-handler-slices on fixtures under dirus/: use9, q1 (copied from /tmp/dolut_elixir/fx), ex3 (defdelegate g, &helper/1, %A.Target{}), ex4 (import B.M inside def a; zz in def b), ex5 (missing(1); missing(1,2)), erl6 (fun g/1, apply/spawn(m,g,..), -export([run/0,g/1]) with unexported h/1, deep_fun() from ../include/deep.hrl), erl7 (f(A, % c NEWLINE B)), erl8 (-callback handle/1 + handle/1 + run... Observed: 1 use9: 'MyApp.User.run -> elixir:external:0-0:tool' and 'MyApp.Base.own -> MyApp.Helpers.tool resolved_by import'. 2 q1: 'Helpers.__using__ -> Helpers.helper resolved_by same_module'. 3 ex3: no edge cap->helper, callg -> external g (defdelegate not read), no instantiates edge. 4 ex4: 'B.User.b -> B.M.zz resolved_by import' (import written inside a leaks to b). 5 ex5: one stub 'call_lines [3, 4], argument_count 1'. 6 erl6: only apply/3 and spa... Parts: NO LONGER HOLDS: part 7 (comment in Erlang parameter list now gives f/2). STILL HOLD: 1 (use-injected import not applied; applied to defining module instead), 2 (quote call bound in defining module scope), 3 (capture, defdelegate, %S{} instantiates all absent), 4 (function-local import leaks module-wide), 5 (merged stub carries first site's argument count), 6 (fun g/1, apply/spawn targets, -export, include dir beyond includer), 8 (analyzer keeps its own bind beside -callback; deletion is a cleanup not done), 9 (no BIF screen). Verifier's note: Part 8 and the '-import covered by a fixture only' half of part 9 are code-route/corpus claims; my run shows the analyzer bind still emits (resolved_by same_module) but not whether the linker would produce the same edge. Whether part 2's behaviour is wrong is unconfirmed by the Elixir docs per the 2026-11-30 note. Evidence: ~/hypergumbo_lab_notebook/done_never_closed_pilot_12022026/verify/b2/ (this item's row and work files)."  # 1fd6

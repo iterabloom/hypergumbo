@@ -78,3 +78,20 @@
   nonce: eb6a  # eb6a
   set:  # eb6a
     title: "SIGINT during hypergumbo survey (or the run alias) dumps a raw KeyboardInterrupt traceback; main()'s safety net catches Exception, not KeyboardInterrupt"  # eb6a
+- op: update  # 448f
+  at: '2026-12-02T09:07:28Z'  # 448f
+  by: agent  # 448f
+  actor: jgstern_agent  # 448f
+  clock: 8  # 448f
+  nonce: 448f  # 448f
+  set:  # 448f
+    status: wont_do  # 448f
+  add:  # 448f
+    duplicate_of: [WI-huhip-hirif-dalas-dinal-sulov-rutaz-godav-zuvad]  # 448f
+- op: discuss  # fbc9
+  at: '2026-12-02T09:07:28Z'  # fbc9
+  by: agent  # fbc9
+  actor: jgstern_agent  # fbc9
+  clock: 9  # fbc9
+  nonce: fbc9  # fbc9
+  message: "Fold 2026-12-02 (owner: fold the cross-priority duplicates found from the WI-sagiv cleanup). Folded into WI-huhip-hirif-dalas-dinal-sulov-rutaz-godav-zuvad: Ctrl-C's traceback is one fix site with huhip's OSError reports: cli.main()'s safety net. NOT FIXED: closed as a duplicate, not on evidence that the defect is gone; this item's text and thread stay here as the record."  # fbc9

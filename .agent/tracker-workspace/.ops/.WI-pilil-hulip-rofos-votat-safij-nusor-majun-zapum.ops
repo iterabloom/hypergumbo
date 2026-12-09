@@ -1,0 +1,21 @@
+- op: create  # 5d83
+  at: '2026-12-03T14:33:41Z'  # 5d83
+  by: agent  # 5d83
+  actor: jgstern_agent  # 5d83
+  clock: 1  # 5d83
+  nonce: 5d83  # 5d83
+  data:  # 5d83
+    kind: work_item  # 5d83
+    title: "Java: a chain through a repository method to a library type loses its library module slot (4 java.util.Map stubs, 2 right I/O chains on jedis)"  # 5d83
+    status: todo_hard  # 5d83
+    priority: 3  # 5d83
+    parent:  # 5d83
+    tags:  # 5d83
+    - analysis_quality  # 5d83
+    - shared_call_resolution  # 5d83
+    isbefore: []  # 5d83
+    duplicate_of: []  # 5d83
+    not_duplicate_of: []  # 5d83
+    pr_ref:  # 5d83
+    description: "STATEMENT: a Java call on a library type keeps its library owner in the unresolved edge's destination whoever typed the receiver. OBSERVED: the analyzer no longer types a repository link of a chain (the shared pass does), and the pass types only repository types, so a chain through a repository method that returns a library type (`getFirstEntry().getFields().get(k)`) loses the module slot the old in-analyzer registry wrote: on jedis 4 `java.util.Map` stubs, and of the 842 `external_potential` I/O chains that disappeared 2 had a right library owner (`java.util.List`); the other 840 were wrong or had a repository class in the module slot. No concrete I/O boundary changed. WANTED: the pass, having typed a receiver as a library type it cannot bind in the repository, states that owner on the stub. Also here: untyped Java locals other than `var` (multi-catch, untyped lambda parameter, array, primitive) still get `inherited_field_receiver`. Evidence: ~/hypergumbo_lab_notebook/demo_prep_12022026/origins_pr2_results/ (RESULTS_core.md, RESULTS_kotlin.md, RESULTS_java.md; the blind judge's items.json, verdicts.json and key); maps ~/hg_wt_scratch/origins/okhttp.tip3.json and jedis.tip3.json against ~/hg_wt_scratch/rfacts/okhttp.after.json and jedis.after.json. Found while building receiver origins (PR #2538, ADR-0064 step 1)."  # 5d83
+    fields: {}  # 5d83

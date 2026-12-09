@@ -1,0 +1,20 @@
+- op: create  # ae7b
+  at: '2026-12-01T04:43:57Z'  # ae7b
+  by: agent  # ae7b
+  actor: jgstern_agent  # ae7b
+  clock: 1  # ae7b
+  nonce: ae7b  # ae7b
+  data:  # ae7b
+    kind: work_item  # ae7b
+    title: "archaeology round 3: nine reviewer observations not confirmed by the filer (elixir, rust fixture tally, overview_rank, finalize, cmake, covers header, finetune, scala, tiered cap)"  # ae7b
+    status: todo_hard  # ae7b
+    priority: 4  # ae7b
+    parent:  # ae7b
+    tags:  # ae7b
+    - archaeology_round3  # ae7b
+    isbefore: []  # ae7b
+    duplicate_of: []  # ae7b
+    not_duplicate_of: []  # ae7b
+    pr_ref:  # ae7b
+    description: "Reviewer observations from archaeology round 3 that the filer did NOT confirm. Each is a claim to check, not a defect.\n\n1. [G10] packages/hypergumbo-lang-common/src/hypergumbo_lang_common/elixir.py: `extract_edges_from_file` (~:3683) takes `resolver` and is said never to use it; `register_symbol` (~:3650-3652) writes short-name keys into `__multi__` that no reader in elixir.py looks up (readers use qualified names).\n2. [G10] packages/hypergumbo-lang-rust-analyzer/recorded/recorded_rust_analyzer_1_94_0.py ~:275: \"68 SCIP calls whose tree-sitter counterpart is such a stub\" against the pinned tallies calls=130, twins_calls_calls=61 (130 - 61 = 69).\n3. [G16] packages/hypergumbo-core/src/hypergumbo_core/overview_rank.py ~:351: a file outside `repo_root` is keyed by its absolute path's depth. The docstring used to say such files order \"as the deepest\"; the round corrected the docstring to the code. Which was intended?\n4. [G13] the finalize R2 ordering test guards an order that cannot change the output (the stamp before sub-step 3 only backfills `pass_version`, which `_compute_run_signature` does not hash).\n5. [G13] spec_validator.py ~:2312 says \"the cmake producer still emits\" the `<unknown>` path slot: unverified.\n6. [G06] packages/hypergumbo-lang-mainstream/tests/test_cpp_in_class_members.py has no `# covers:` line; its sibling C++ test files have one. Whether anything depends on it there was not checked.\n7. [G20] scripts/finetune-transcript-model :53-55 says the same SYSTEM_PROMPTS \"must be prepended in on_transcript_change.py\"; that hook has no local-model path.\n8. [G08] scala.py `_SCALA_IMPLICIT_IMPORT_TYPES`: not verified end to end that a project `Map` no longer captures a standard-library `Map[K, V]` receiver's calls.\n9. [G16] compact.py `format_tiered_behavior_map`: the `max_forced` cap counts entrypoints that the later `eligible_symbols` filter drops, and the function uses two per-node token estimates (75 at ~:1935, 80 at ~:1967). In the filer's fixture (60 test-path entries ahead of 30 production ones, 4k tier) the output was identical with and without the test entries, so no effect is shown.\n\nReports: ~/hypergumbo_lab_notebook/archaeology_round3_12012026/reports/G*.md."  # ae7b
+    fields: {}  # ae7b

@@ -22,7 +22,9 @@ respecting exclude patterns. Also provides:
   a map-scoped ``FileIndex.from_paths`` for the ``--input`` / warm-map case
   (INV-jumim), so ``find_files`` then yields only the map's files. With no
   index installed, ``find_files`` falls back to ``rglob`` per pattern. The two
-  paths return the same files for any pattern: the index matches a pattern
+  paths return the same files for any pattern, in the same (sorted) order --
+  the fallback sorts, so a direct analyzer call reads files in one order on
+  every machine (WI-kavod): the index matches a pattern
   with a directory segment (``requirements/*.txt``) against the path, not the
   bare name, and both match a pure ``*.ext`` pattern case-insensitively
   (INV-kalaj).
@@ -63,6 +65,14 @@ respecting exclude patterns. Also provides:
   - ``.php`` files: shared by PHP and Hack. ``classify_dot_php_file`` reads
     the header: a file whose first line (after an optional shebang) opens with
     ``<?hh`` is Hack, so the Hack analyzer reads it and PHP skips it.
+  - ``.bb`` files: shared by BitBake recipes and Babashka (Clojure) scripts.
+    ``classify_dot_bb_file`` reads the first statement: a ``bb`` shebang, a
+    ``;`` comment or a form is Clojure, so the Clojure analyzer reads it and
+    BitBake skips it (metabase's ``bin/*.bb`` were parsed as recipes).
+  - ``.inc`` files: shared by BitBake includes and C, PHP, assembler and
+    documentation includes. ``classify_dot_inc_file`` reads the first
+    statement; only a BitBake one keeps the file BitBake's (no other
+    analyzer reads ``.inc``).
 
 - **Content-conditioned virtualenv exclusion:** ``venv`` / ``.venv`` / ``env``
   are deliberately NOT in ``DEFAULT_EXCLUDES``. A directory is a virtualenv
@@ -203,6 +213,7 @@ from fnmatch import fnmatch
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator
 
+from . import kept_work
 from .paths import is_test_file
 
 # Global file size limit. Set via set_max_file_bytes() before running
@@ -592,6 +603,94 @@ def classify_dot_php_file(path: Path) -> str:
     if head.startswith(b"#!"):
         head = head.partition(b"\n")[2]
     return "hack" if head.startswith(b"<?hh") else "php"
+
+
+#: A ``.bb`` shebang naming the Babashka interpreter (``#!/usr/bin/env bb``).
+_BABASHKA_SHEBANG = re.compile(r"\b(?:bb|babashka)\b")
+
+
+def classify_dot_bb_file(path: Path) -> str:
+    """Classify a .bb file as 'bitbake' (a recipe) or 'clojure' (a Babashka script).
+
+    A shebang naming ``bb`` or ``babashka`` decides alone. Otherwise the first
+    line that is neither blank nor a ``#`` comment does: BitBake has no
+    statement that opens with ``(`` or ``;`` (an assignment, ``inherit``,
+    ``require``, ``include``, a task or ``python`` / ``def`` function), and a
+    Clojure file's first one is a form or a ``;`` comment. ``#`` lines are
+    BitBake comments, and in Clojure a reader macro (``#_``) that the next
+    line settles. An empty or unreadable file is BitBake, which used to read
+    every ``.bb``. Reads the first 8 KB.
+
+    Args:
+        path: Path to a .bb file.
+
+    Returns:
+        One of 'bitbake' or 'clojure'.
+    """
+    try:
+        content = path.read_bytes()[:_CLASSIFY_READ_LIMIT].decode("utf-8", errors="replace")
+    except OSError:
+        return "bitbake"
+    lines = content.splitlines()
+    if lines and lines[0].startswith("#!"):
+        if _BABASHKA_SHEBANG.search(lines[0]):
+            return "clojure"
+        lines = lines[1:]
+    for line in lines:
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#"):
+            return "clojure" if stripped[0] in "(;" else "bitbake"
+    return "bitbake"
+
+
+#: A BitBake statement that can open a ``.inc`` file: an assignment (with
+#: overrides, flags and the BitBake operators), a directive, a shell or
+#: python task, a python ``def``.
+_BITBAKE_STATEMENT = re.compile(
+    r"^(?:"
+    r"[A-Za-z_${][\w${}:\-./+\[\]]*\s*(?:\?\?=|\?=|:=|\+=|=\+|\.=|=\.|=)"
+    r"|(?:inherit|inherit_defer|require|include|addtask|deltask|addhandler"
+    r"|export|unset|EXPORT_FUNCTIONS)\b"
+    r"|(?:python\s+|fakeroot\s+)?[\w${}:\-]+\s*\(\)\s*\{"
+    r"|def\s+\w+\s*\("
+    r")"
+)
+#: C preprocessor directives: a ``#`` line that is not a BitBake comment.
+_C_DIRECTIVE = re.compile(r"^#\s*(?:include|define|undef|if|ifdef|ifndef|elif|else|endif|pragma|error)\b")
+
+
+def classify_dot_inc_file(path: Path) -> str:
+    """Classify a .inc file as 'bitbake' (a BitBake include) or 'other'.
+
+    ``.inc`` is BitBake's include extension and also C's (qemu's
+    ``trans_*.c.inc``), PHP's, the assemblers' and documentation's (an
+    rst fragment). The BitBake analyzer read every ``.inc``, and on qemu's
+    C includes it emitted ``task`` symbols named ``default`` and
+    ``defined``. A file is BitBake when its first line that is neither
+    blank nor a ``#`` comment is a BitBake statement
+    (:data:`_BITBAKE_STATEMENT`); a C preprocessor line (``#include``,
+    ``#define``, ...) is not a comment and says C. Anything else, an empty
+    or an unreadable file, is 'other': no other analyzer reads ``.inc``, so
+    such a file is simply not analysed. Reads the first 8 KB.
+
+    Args:
+        path: Path to a .inc file.
+
+    Returns:
+        One of 'bitbake' or 'other'.
+    """
+    try:
+        content = path.read_bytes()[:_CLASSIFY_READ_LIMIT].decode("utf-8", errors="replace")
+    except OSError:
+        return "other"
+    for line in content.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if stripped.startswith("#") and not _C_DIRECTIVE.match(stripped):
+            continue
+        return "bitbake" if _BITBAKE_STATEMENT.match(stripped) else "other"
+    return "other"
 
 
 # Default exclude patterns (gitignore-style)
@@ -1403,10 +1502,12 @@ def _head_entries(directory: str) -> tuple[str, ...] | None:
     ``None`` (no git binary, not a work tree, no commits yet, or any git
     error) is read by :func:`_is_committed_dir` as "not committed" (markers
     then decide) and by :func:`_is_untracked_dir` as "not known to be
-    untracked" (no evidence either way). ``GIT_DIR`` and friends are
-    dropped from the child environment so an ambient hook environment cannot
-    point the query at a different repository; ``GIT_NO_LAZY_FETCH`` keeps a
-    partial clone from fetching over the network.
+    untracked" (no evidence either way). What git is started with -- the
+    ``GIT_DIR`` family dropped so an ambient hook environment cannot point the
+    query at a different repository, ``GIT_NO_LAZY_FETCH`` and a closed
+    transport so a partial clone cannot fetch or run its promisor's
+    upload-pack, ``core.fsmonitor`` and hooks off -- is
+    :func:`hypergumbo_core.safety_zones.repo_inspect_git`'s.
     """
     d = Path(directory)
     out = _ls_tree_head(d.parent, ["--name-only", f"{d.name}/"])
@@ -1423,29 +1524,20 @@ def _repo_git(
 ) -> tuple[int, bytes] | None:
     """``git <args...>`` run in ``cwd``: ``(returncode, stdout)``, or ``None``
     when git could not be run at all. The one place a discovery query to git
-    is launched; the hazards and the environment scrubbing are
-    :func:`_head_entries`'s. No caller may pass a command that reads the
-    INDEX (see there)."""
-    import shutil
+    is launched. No caller may pass a command that reads the INDEX (see
+    :func:`_head_entries`). The environment, the options and the git binary
+    are :func:`hypergumbo_core.safety_zones.repo_inspect_git`'s to choose,
+    not this function's."""
     import subprocess  # nosec B404 - only for SubprocessError; the call goes through repo_inspect_git
 
     from .safety_zones import repo_inspect_git
 
-    git = shutil.which("git")
-    if git is None:  # pragma: no cover - git is installed wherever the suite runs
-        return None
-    env = {
-        k: v for k, v in os.environ.items()
-        if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE",
-                     "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR")
-    }
-    env["GIT_NO_LAZY_FETCH"] = "1"
     try:
         proc = repo_inspect_git(
-            [git, *args], cwd=cwd, input=stdin, capture_output=True,
-            check=False, env=env, timeout=30,
+            ["git", *args], cwd=cwd, input=stdin, capture_output=True,
+            check=False, timeout=30,
         )
-    except (OSError, subprocess.SubprocessError):  # pragma: no cover - defensive
+    except (OSError, subprocess.SubprocessError):  # pragma: no cover - no git on the machine
         return None
     return proc.returncode, bytes(proc.stdout)
 
@@ -1626,24 +1718,30 @@ def refresh_vcs_ignored(root: Path) -> "VcsIgnored | None":
       that directory as the thing to analyse, and an explicit request
       outranks the rule (as ``--trace-deps`` does for installed source).
     """
-    answer: VcsIgnored | None = None
     here = Path(os.path.abspath(root))
-    top = _work_tree_top(here)
-    if top is not None:
-        named_ignored = False
-        if here != top:
-            asked = _repo_git(
-                top, [*_CHECK_IGNORE, "-q"],
-                os.fsencode(here.relative_to(top).as_posix()) + b"\0",
-            )
-            named_ignored = asked is None or asked[0] != 1
-        scan = None if named_ignored else _scan_vcs_ignored(here)
-        if scan is not None:
-            answer = VcsIgnored(here, *scan)
-    if len(_vcs_ignored_cache) >= 256:
-        _vcs_ignored_cache.clear()
-    _vcs_ignored_cache[str(here)] = answer
+    kept_work.used(refresh_vcs_ignored, str(here))
+    with kept_work.filling(refresh_vcs_ignored, str(here)):
+        answer = _ask_vcs_what_it_ignores(here)
+        if len(_vcs_ignored_cache) >= 256:
+            _vcs_ignored_cache.clear()
+        _vcs_ignored_cache[str(here)] = answer
     return answer
+
+
+def _ask_vcs_what_it_ignores(here: Path) -> "VcsIgnored | None":
+    """The answer :func:`refresh_vcs_ignored` remembers for ``here``."""
+    top = _work_tree_top(here)
+    if top is None:
+        return None
+    named_ignored = False
+    if here != top:
+        asked = _repo_git(
+            top, [*_CHECK_IGNORE, "-q"],
+            os.fsencode(here.relative_to(top).as_posix()) + b"\0",
+        )
+        named_ignored = asked is None or asked[0] != 1
+    scan = None if named_ignored else _scan_vcs_ignored(here)
+    return None if scan is None else VcsIgnored(here, *scan)
 
 
 def _vcs_ignored_for(path: Path, root: Path | None = None) -> "VcsIgnored | None":
@@ -1654,13 +1752,16 @@ def _vcs_ignored_for(path: Path, root: Path | None = None) -> "VcsIgnored | None
     root's children)."""
     start = Path(os.path.abspath(path if root is None else root / "_"))
     if root is not None and str(start.parent) in _vcs_ignored_cache:
+        kept_work.used(refresh_vcs_ignored, str(start.parent))
         return _vcs_ignored_cache[str(start.parent)]
     for anc in start.parents:
         known = _vcs_ignored_cache.get(str(anc))
         if known is not None:
+            kept_work.used(refresh_vcs_ignored, str(anc))
             return known
     # An ancestor with no answer says nothing about a work tree below it.
     if root is None and str(start.parent) in _vcs_ignored_cache:
+        kept_work.used(refresh_vcs_ignored, str(start.parent))
         return None
     return refresh_vcs_ignored(start.parent)
 
@@ -1724,6 +1825,53 @@ def format_vcs_ignored_disclosure(summary: "dict[str, Any] | None") -> str | Non
     return (
         "Not analysed, because git ignores them and does not track them: "
         f"{', '.join(parts)} (ADR-0004)."
+    )
+
+
+def vcs_unanswered(root: Path) -> str | None:
+    """Why git could not say what ``root``'s work tree ignores, or ``None``.
+
+    :func:`refresh_vcs_ignored` answers ``None`` -- nothing is excluded --
+    both when there is nothing to ask (no ``.git`` above ``root``, or a root
+    its work tree ignores) and when git cannot be started or fails. The
+    second is not "no repository", and analysing the ignored files as if it
+    were is silent. So when there is a work tree, git is asked once more
+    (``rev-parse --is-inside-work-tree``, which starts nothing) and its
+    failure is the answer: ``git could not be started (...)`` or ``git
+    exited N: <its first line>``, shown with control characters escaped. A
+    git that answers here leaves the ``None`` as it was. The case that made
+    this needed: git on ``PATH`` is a version manager's shim, git starts in
+    the filesystem root (``safety_zones.repo_inspect_git``), so a version
+    pinned only in the project's ``.tool-versions`` is not seen and the
+    shim refuses every call.
+    """
+    import subprocess  # nosec B404 - only for SubprocessError; the call goes through repo_inspect_git
+
+    from .safety_zones import repo_inspect_git
+    from .terminal_text import visible
+
+    top = _work_tree_top(Path(os.path.abspath(root)))
+    if top is None:
+        return None
+    try:
+        proc = repo_inspect_git(["git", "rev-parse", "--is-inside-work-tree"], cwd=top,
+                                capture_output=True, check=False, timeout=30)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return f"git could not be started ({visible(str(exc))})"
+    if proc.returncode == 0:
+        return None
+    said = bytes(proc.stderr).decode("utf-8", "replace").strip().splitlines()
+    return f"git exited {proc.returncode}" + (f": {visible(said[0])}" if said else "")
+
+
+def format_vcs_unanswered_disclosure(reason: str | None) -> str | None:
+    """The one-line disclosure that ignore rules were not applied, or ``None``."""
+    if reason is None:
+        return None
+    return (
+        f"Ignore rules were not applied, so files git ignores are analysed: {reason}. "
+        "A git chosen per project by a version manager is not used (git starts in the "
+        "filesystem root); set a global version or put a real git on PATH."
     )
 
 
@@ -2591,7 +2739,7 @@ class FileIndex:
     __slots__ = (
         "_all_files", "_by_ext", "_by_name", "_children",
         "_generated_output_roots", "_installed_dep_roots", "_repo_root",
-        "_vcs_ignored_skipped",
+        "_vcs_ignored_skipped", "_vcs_unanswered",
     )
 
     def __init__(
@@ -2603,6 +2751,7 @@ class FileIndex:
         installed_dep_roots: "list[tuple[Path, ContentRule]] | None" = None,
         generated_output_roots: "list[tuple[Path, ContentRule]] | None" = None,
         vcs_ignored_skipped: "list[tuple[Path, bool]] | None" = None,
+        vcs_unanswered: str | None = None,
     ) -> None:
         self._repo_root = repo_root
         self._by_ext = by_ext
@@ -2611,6 +2760,7 @@ class FileIndex:
         self._installed_dep_roots = installed_dep_roots or []
         self._generated_output_roots = generated_output_roots or []
         self._vcs_ignored_skipped = vcs_ignored_skipped or []
+        self._vcs_unanswered = vcs_unanswered
         self._children: "dict[Path, dict[str, bool]] | None" = None
 
     def children(self, dir_path: Path) -> "dict[str, bool] | None":
@@ -2663,6 +2813,13 @@ class FileIndex:
         :func:`vcs_ignored_summary`."""
         return self._vcs_ignored_skipped
 
+    @property
+    def vcs_unanswered(self) -> str | None:
+        """Why the root's work tree gave no ignore answer when git could not
+        start or failed there (:func:`vcs_unanswered`), else ``None``: the
+        input to :func:`format_vcs_unanswered_disclosure`."""
+        return self._vcs_unanswered
+
     @classmethod
     def build(
         cls,
@@ -2698,6 +2855,7 @@ class FileIndex:
         # ADR-0004 point 9. Asked afresh for every index: a file ignored
         # since the last one must not ride in on a remembered answer.
         vcs = refresh_vcs_ignored(repo_root)
+        unanswered = vcs_unanswered(repo_root) if vcs is None else None
         if vcs is not None and not vcs.ignored:
             vcs = None
         vcs_skipped: list[tuple[Path, bool]] = []
@@ -2788,7 +2946,7 @@ class FileIndex:
 
         return cls(
             repo_root, by_ext, by_name, all_files, installed_roots, generated_roots,
-            vcs_skipped,
+            vcs_skipped, unanswered,
         )
 
     @classmethod
@@ -3020,7 +3178,13 @@ def find_files(
     walked: set[Path] = set()
     for pattern in patterns:
         ext = _pure_extension(pattern)
-        candidates = (
+        # SORTED, as the index yields each pattern's files (WI-kavod): rglob
+        # lists a directory in the filesystem's own order, which differs
+        # between machines, so a result that keeps the first of two files
+        # (a tie, a registry filled in read order) passed here and failed in
+        # CI. Sorting walks the whole tree before the first yield; this path
+        # runs only when no index is installed (a direct analyzer call).
+        candidates = sorted(
             repo_root.rglob(pattern)
             if ext is None
             # Same case-insensitive suffix rule as the index (INV-kalaj).
@@ -3087,7 +3251,15 @@ def find_non_test_files(
 
     The signature mirrors :func:`find_files` exactly and forwards every
     argument; only test-classified paths are additionally withheld.
+
+    A path is classified by where it lies INSIDE the repository, never by the
+    directories above the root. The rules read directory names (``fixtures/``,
+    ``test/``, ``testdata/``, ``mocks/`` ...), and given the absolute path they
+    called every file of a checkout under ``~/fixtures/app`` or
+    ``/srv/test/app`` a test file: 19 linkers then read no file of it and
+    reported ``no_candidate_files``, with nothing to say why.
     """
+    root = Path(repo_root)
     for path in find_files(
         repo_root,
         patterns,
@@ -3096,6 +3268,9 @@ def find_non_test_files(
         max_file_bytes=max_file_bytes,
         on_file_skipped=on_file_skipped,
     ):
-        if is_test_file(str(path)):
+        # A path the walk spells outside ``root`` (an index rooted at another
+        # spelling of the same directory) is classified as it is spelled.
+        inside = path.relative_to(root) if path.is_relative_to(root) else path
+        if is_test_file(inside.as_posix()):
             continue
         yield path

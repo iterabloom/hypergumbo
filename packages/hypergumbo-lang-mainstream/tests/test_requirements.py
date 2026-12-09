@@ -14,6 +14,7 @@ from hypergumbo_lang_mainstream.requirements import (
     find_requirements_files,
     is_requirements_tree_sitter_available,
 )
+from hypergumbo_core.identity_schemes import STABLE_ID_PREFIX
 
 def make_requirements_file(tmp_path: Path, name: str, content: str) -> Path:
     """Create a requirements file in the temp directory."""
@@ -176,6 +177,9 @@ git+https://github.com/user/repo.git@main
         make_requirements_file(tmp_path, "requirements.txt", """
 -r base-requirements.txt
 """)
+        # The included file is in the tree (an absent one is a stand-in:
+        # test_requirements_include_targets.py).
+        make_requirements_file(tmp_path, "base-requirements.txt", "flask\n")
         result = analyze_requirements(tmp_path)
         include_edges = [e for e in result.edges if e.edge_type == "includes"]
         assert len(include_edges) == 1
@@ -186,6 +190,7 @@ git+https://github.com/user/repo.git@main
         make_requirements_file(tmp_path, "requirements.txt", """
 -c constraints.txt
 """)
+        make_requirements_file(tmp_path, "constraints.txt", "flask<3\n")
         result = analyze_requirements(tmp_path)
         constraint_edges = [e for e in result.edges if e.edge_type == "constrains"]
         assert len(constraint_edges) == 1
@@ -229,9 +234,9 @@ git+https://github.com/user/repo.git@main
         result = analyze_requirements(tmp_path)
         req = next((s for s in result.symbols if s.kind == "requirement"), None)
         assert req is not None
-        # WI-banod: stable_id is now the canonical hgstableid15:<16hex> (not the
+        # WI-banod: stable_id is now the canonical hgstableid<N>:<16hex> (not the
         # composite node.id); node.id remains the location key.
-        assert req.stable_id.startswith("hgstableid15:")
+        assert req.stable_id.startswith(STABLE_ID_PREFIX)
         assert req.id != req.stable_id
         assert "requirements:" in req.id
         assert "requirements.txt" in req.id
@@ -366,6 +371,8 @@ class TestEdgeEndpointsAreIds:
 
     def test_an_include_resolves_against_the_including_file(self, tmp_path: Path) -> None:
         make_requirements_file(tmp_path / "reqs", "dev.txt", "-r ../requirements.txt\n-c ./pins.txt\n")
+        make_requirements_file(tmp_path, "requirements.txt", "flask\n")
+        make_requirements_file(tmp_path / "reqs", "pins.txt", "flask<3\n")
         result = analyze_requirements(tmp_path)
         (inc,) = [e for e in result.edges if e.edge_type == "includes"]
         (con,) = [e for e in result.edges if e.edge_type == "constrains"]

@@ -1,0 +1,36 @@
+- op: create  # c0fb
+  at: '2026-11-24T05:40:00Z'  # c0fb
+  by: agent  # c0fb
+  actor: jgstern_agent  # c0fb
+  clock: 1  # c0fb
+  nonce: c0fb  # c0fb
+  data:  # c0fb
+    kind: work_item  # c0fb
+    title: "Rust struct-pattern parameter hashes its bound names: `Point { x: px, y }: Point` and `{ x: qx, y }` get two stable ids"  # c0fb
+    status: todo_soft  # c0fb
+    priority: 4  # c0fb
+    parent:  # c0fb
+    tags:  # c0fb
+    - rust  # c0fb
+    - stable_id  # c0fb
+    isbefore: []  # c0fb
+    duplicate_of: []  # c0fb
+    not_duplicate_of: []  # c0fb
+    pr_ref:  # c0fb
+    description: "WHAT\nA Rust function parameter written as a struct pattern hashes the names it binds: `fn f(Point { x: px, y }: Point)` and `fn f(Point { x: qx, y }: Point)` get two stable ids, while a typed parameter `p: Point` hashes its type alone. The jsts agent read the cause from code: the shared names-first signature normalizer splits a parameter at its first `:`, which inside a struct pattern is the field separator `x: px`, not the parameter's type annotation. PR #2354 fixed the same cut for JS/TS patterns (0f5db7682: a typed pattern hashes its type alone, an untyped pattern is hashed whole); Rust patterns were not touched.\n\nREPRO\n~/hypergumbo_lab_notebook/v19_11232026/residuals/probes/rust_pattern/{a,b,c}/lib.rs, PR tip 3269081cf (drafting agent, 2026-11-24):\n  a: fn f(Point { x: px, y }: Point) -> i32   hgstableid19:597d560f7513baca\n  b: fn f(Point { x: qx, y }: Point) -> i32   hgstableid19:147001cdd5c83ee1\n  c: fn f(p: Point) -> i32                    hgstableid19:0f0ba73db7a3d482\na and b differ only in a bound name and hash apart.\n\nMEASURED\nFixture only. The jsts agent's statement was \"read from code, NOT run\"; the probe above is the first run. No corpus count of struct-pattern or tuple-struct-pattern parameters.\n\nNOT CHECKED\n- Tuple-struct patterns `Wrapper(inner): Wrapper`, tuple patterns `(a, b): (i32, i32)`, slice patterns, closures.\n- Which string the hash receives for a/b (the hashed text was not printed).\n- Other languages through the same normalizer (Kotlin, Scala, Swift take no pattern parameters; not checked for others).\n\nA fix changes the hashed text of every Rust callable with a pattern parameter: needs a scheme bump (owner-ruled).\n\nFound 2026-11-23/24 while building PR #2354 (stable-id v19). Detail: ~/hypergumbo_lab_notebook/v19_11232026/STATUS.md line 119 (jsts agent's final message)"  # c0fb
+    fields: {}  # c0fb
+- op: discuss  # f3ca
+  at: '2026-11-30T14:38:58Z'  # f3ca
+  by: agent  # f3ca
+  actor: jgstern_agent  # f3ca
+  clock: 2  # f3ca
+  nonce: f3ca  # f3ca
+  message: "Fixed in PR #2473 (the v21 pull request) by 7d86fa6ea (v21): Rust signature normalization finds the parameter's own type separator, so a parameter written as a pattern hashes its type alone, like `p: Point`. Only a parameter whose pattern holds a `:` of its own is rewritten, so no other hashed text changes. Re-run at 576d876dd: fixture WI-dufoj_B5 and the item's own repro (v19 rust_pattern a, b, c) give f 0f0ba73db7a3d482 in all three trees, the value the typed form `p: Point` had before. The item's NOT CHECKED shapes, probed with the bound names renamed between two trees: tuple-struct `W(inner): W`, tuple `(a, b): (i32, i32)`, slice `[a, b]: [i32; 2]`, path-qualified `crate::W(inner): crate::W` and reference `&(a, b)` keep one id each. From the builder's arm, not re-run: wasmtime crates/wasi 8 of 1,834 moved, nextjs crates/napi 1 of 438, mini-redis 0. Not checked: closure parameters (closures are not symbols here), and other languages that use the names-first normalizer. Residuals: none. Evidence commit 576d876dd is the pull request's branch one test-only commit before its tip; dev after the merge is eb63adae8."  # f3ca
+- op: update  # cd1d
+  at: '2026-11-30T14:38:58Z'  # cd1d
+  by: agent  # cd1d
+  actor: jgstern_agent  # cd1d
+  clock: 3  # cd1d
+  nonce: cd1d  # cd1d
+  set:  # cd1d
+    status: done  # cd1d

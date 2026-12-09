@@ -1,0 +1,52 @@
+- op: create  # 1590
+  at: '2026-11-24T20:44:19Z'  # 1590
+  by: agent  # 1590
+  actor: jgstern_agent  # 1590
+  clock: 1  # 1590
+  nonce: '1590'  # 1590
+  data:  # 1590
+    kind: work_item  # 1590
+    title: "cpp: an unqualified call binds a static function of another .cpp file when that file sorts first"  # 1590
+    status: todo_hard  # 1590
+    priority: 3  # 1590
+    parent:  # 1590
+    tags:  # 1590
+    - call_graph  # 1590
+    - analysis_quality  # 1590
+    - call_matrix  # 1590
+    - cpp  # 1590
+    isbefore: []  # 1590
+    duplicate_of: []  # 1590
+    not_duplicate_of: []  # 1590
+    pr_ref:  # 1590
+    description: "WHAT\nmain.cpp includes \"util.h\" (declares `int helper();`, defined in util.cpp) and calls helper(). A third file declares `static int helper()`, which has internal linkage and cannot be the callee. When that file sorts FIRST (a_decoy.cpp) the call is bound to its static helper at 0.85; when it sorts last (z_decoy.cpp) the call reaches util.cpp's.\nEXPECTED: util.cpp's helper in both orders.\nThis is the one language where the earlier candidate wins.\nNOT CHECKED: C; a helper in an anonymous namespace; a helper in a named namespace.\n\nHOW IT WAS MEASURED (2026-11-24, dev 44a858dbb): the call-resolution fixture of WI-tazuk. One program per language: classes R and D both declare execute(); B declares ping(), Child inherits B, an unrelated S also declares ping(); get_db() returns an R; a second file declares helper() and a decoy file declares another helper(). Four arms per language: the decoy declared after / before the right one (dl1 / dl0), and the class names swapped (sw0 / sw1). Every right method returns 1 and every decoy returns 2, so a destination is judged by what its declaration returns, not by its name.\n  generate:  python3 ~/hypergumbo_lab_notebook/call_matrix_11242026/gen.py <dir>\n  survey:    hypergumbo survey <dir>/cpp__dl1_sw0 --out x.json --no-sketch-fan-out --no-handler-slices\n  read:      python3 ~/hypergumbo_lab_notebook/call_matrix_11242026/classify.py --raw cpp\nStored maps and the whole matrix: ~/hypergumbo_lab_notebook/call_matrix_11242026/{out,matrix_run2.md,matrix_run2_raw.txt}.\nIn all 17 languages the class-name swap changed nothing; only declaration order did.\nNOT DONE: the code path was not read; no real repository was measured, so the number of edges this affects outside the fixture is not known."  # 1590
+    fields: {}  # 1590
+- op: discuss  # 34ec
+  at: '2026-11-25T07:33:09Z'  # 34ec
+  by: agent  # 34ec
+  actor: jgstern_agent  # 34ec
+  clock: 2  # 34ec
+  nonce: 34ec  # 34ec
+  message: "The C analyzer has the same defect, filed as WI-zibis (c.py builds its resolver over a one-function-per-name table; on tmux 4 of 12 resolved calls to a multiply-defined name land in another file although the caller's own file defines it)."  # 34ec
+- op: discuss  # c58d
+  at: '2026-11-25T09:25:04Z'  # c58d
+  by: agent  # c58d
+  actor: jgstern_agent  # c58d
+  clock: 3  # c58d
+  nonce: c58d  # c58d
+  message: "Fixture, PR #2394: a new cell of this item. The qualified call ::helper() (column qual) is order:right/decoy, mark name, in both layouts: the decoy it can bind is a static function of another .cpp file. GUESSES maps (cpp, qual) to this item."  # c58d
+- op: update  # 6916
+  at: '2026-11-28T12:07:47Z'  # 6916
+  by: agent  # 6916
+  actor: jgstern_agent  # 6916
+  clock: 4  # 6916
+  nonce: '6916'  # 6916
+  set:  # 6916
+    status: done  # 6916
+- op: discuss  # ef32
+  at: '2026-11-28T12:07:47Z'  # ef32
+  by: agent  # ef32
+  actor: jgstern_agent  # ef32
+  clock: 5  # ef32
+  nonce: ef32  # ef32
+  message: "Fixed in PR #2431 (ADR-0064 batch 5d, C++ adapter). Root cause: the analyzer bound a bare call by a run-wide name table, first candidate wins. Now a function with internal linkage is named after its file (a static function, an unnamed namespace) and the shared lookup binds a bare call through the caller's namespaces, its own file first.\nEVIDENCE (the item's own measurement, the call-resolution fixture, re-run 2026-11-28 on dev b36cfb7a8): test_call_resolution_matrix.py, C++ row in BOTH layouts: import = right, qual = right (it was order:right/decoy); the test runs every arm (decoy declared before and after, names swapped) and passes; the table GUESSES holds no C++ entry.\nNOT ASSERTED: the general claim. The item's own NOT CHECKED list stands unread: C, a helper in an anonymous namespace, a helper in a named namespace (the adapter's tests cover an unnamed namespace and a namespace-scope static; C shares the code and tmux did not move in any node or edge)."  # ef32

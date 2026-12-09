@@ -10,7 +10,7 @@ edge types, reachability) rather than exact "golden" output.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 from unittest.mock import MagicMock
 
 import pytest
@@ -18,6 +18,7 @@ import tree_sitter
 from tree_sitter_language_pack import get_language
 
 from hypergumbo_core.taint import TaintFlowFinding
+from hypergumbo_core.dataflow_scope import ensure_def_use_extractors_registered
 from hypergumbo_core.cfg import (
     populate_def_use_for_cfg,
     unaccounted_names,
@@ -2317,6 +2318,14 @@ class TestSelectDdgTargets:
 
 class TestDefUseExtractorRegistry:
     """Test the def/use extractor protocol and registry."""
+
+    @pytest.fixture(autouse=True)
+    def _registry_put_back(self) -> Iterator[None]:
+        # These tests empty a process-wide registry that other test files of
+        # the same worker read; each leaves it as the language packages fill it.
+        yield
+        clear_def_use_extractors()
+        ensure_def_use_extractors_registered()
 
     def test_def_use_result_defaults(self) -> None:
         r = DefUseResult()

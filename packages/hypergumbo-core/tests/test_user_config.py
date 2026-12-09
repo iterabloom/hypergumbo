@@ -237,7 +237,7 @@ class TestTheConfigTierActuallyReachesTheOverlayResolver:
     ) -> "list[Path]":
         import argparse
 
-        from hypergumbo_core.cli import _resolve_io_overlays
+        from hypergumbo_core.cli import _resolve_io_overlay_layers
 
         repo = tmp_path / "repo"
         _write(repo / ".hypergumbo.toml", 'io_primitives = ["from_project.yaml"]\n')
@@ -248,12 +248,13 @@ class TestTheConfigTierActuallyReachesTheOverlayResolver:
         )
         monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg))
         monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-        return _resolve_io_overlays(
+        loaded, _omitted = _resolve_io_overlay_layers(
             argparse.Namespace(io_primitives=["from_flag.yaml"],
                                in_repo_catalogues=opt_in),
             [Path("from_claims.yaml")],
             repo_root=repo,
         )
+        return [p for p, _ in loaded]
 
     def test_the_project_tier_is_not_loaded_without_an_opt_in(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
@@ -282,10 +283,10 @@ class TestTheConfigTierActuallyReachesTheOverlayResolver:
     ) -> None:
         import argparse
 
-        from hypergumbo_core.cli import _resolve_io_overlays
+        from hypergumbo_core.cli import _resolve_io_overlay_layers
 
-        got = _resolve_io_overlays(argparse.Namespace(io_primitives=[]))
-        assert got == []
+        got = _resolve_io_overlay_layers(argparse.Namespace(io_primitives=[]))
+        assert got == ([], [])
 
 
 class TestARejectedSettingExitsCleanly:
@@ -411,6 +412,10 @@ class TestANonExecutingBackendIsAnOrdinaryPreference:
         reg._ANALYZER_REGISTRY.clear()
         reg._discovered = True
         register_analyzer("scip_python", languages=["python"], backend="scip",
+                          starts_programs_in_project=True,
+                          merge=MergeAnchor(name_key=as_emitted, span_role=SPAN_ROLE_TOKEN))(
+            lambda root: AnalysisResult(symbols=[], edges=[], run=None))
+        register_analyzer("fakepref", languages=["python"], backend="scip",
                           merge=MergeAnchor(name_key=as_emitted, span_role=SPAN_ROLE_TOKEN))(
             lambda root: AnalysisResult(symbols=[], edges=[], run=None))
         register_analyzer("fakeexec", languages=["python"], backend="scip", executes_analysed_code=True)(
@@ -422,15 +427,41 @@ class TestANonExecutingBackendIsAnOrdinaryPreference:
 
     def test_it_is_read_from_both_tiers_project_winning(self, tmp_path: Path) -> None:
         repo = tmp_path / "repo"
+        _write(tmp_path / "x" / "hypergumbo" / "config.toml", "[backends]\nfakepref = true\n")
+        env = {"XDG_CONFIG_HOME": str(tmp_path / "x")}
+        assert load_layered_config(repo_root=repo, environ=env).backends == {"fakepref": True}
+        _write(repo / ".hypergumbo.toml", "[backends]\nfakepref = false\n")
+        assert load_layered_config(repo_root=repo, environ=env).backends == {"fakepref": False}
+
+    def test_one_that_starts_programs_in_the_project_is_read_from_the_user_tier(
+        self, tmp_path: Path,
+    ) -> None:
         _write(tmp_path / "x" / "hypergumbo" / "config.toml", "[backends]\nscip_python = true\n")
         env = {"XDG_CONFIG_HOME": str(tmp_path / "x")}
-        assert load_layered_config(repo_root=repo, environ=env).backends == {"scip_python": True}
-        _write(repo / ".hypergumbo.toml", "[backends]\nscip_python = false\n")
-        assert load_layered_config(repo_root=repo, environ=env).backends == {"scip_python": False}
+        assert load_layered_config(repo_root=tmp_path / "repo", environ=env).backends == {
+            "scip_python": True}
+
+    @pytest.mark.parametrize("value", ["true", "false"])
+    def test_one_that_starts_programs_in_the_project_is_refused_from_the_project_tier(
+        self, tmp_path: Path, value: str,
+    ) -> None:
+        """ADR-0045 ruling 3: a key, whatever its value. Control: the same
+        line for a backend that starts nothing in the project loads."""
+        repo = tmp_path / "repo"
+        env = {"XDG_CONFIG_HOME": str(tmp_path / "x")}
+        _write(repo / ".hypergumbo.toml", f"[backends]\nfakepref = {value}\n")
+        assert load_layered_config(repo_root=repo, environ=env).backends == {"fakepref": value == "true"}
+        _write(repo / ".hypergumbo.toml", f"[backends]\nscip_python = {value}\n")
+        with pytest.raises(ConfigError) as exc:
+            load_layered_config(repo_root=repo, environ=env)
+        message = str(exc.value)
+        assert str(repo / ".hypergumbo.toml") in message and "'backends.scip_python'" in message
+        assert "cannot be set by the repository being analysed" in message
+        assert "your own config.toml" in message
 
     def test_it_must_be_a_bool(self, tmp_path: Path) -> None:
         repo = tmp_path / "repo"
-        _write(repo / ".hypergumbo.toml", "[backends]\nscip_python = 'on'\n")
+        _write(tmp_path / "x" / "hypergumbo" / "config.toml", "[backends]\nscip_python = 'on'\n")
         with pytest.raises(ConfigError, match=r"backends\.scip_python.*bool"):
             load_layered_config(repo_root=repo, environ={"XDG_CONFIG_HOME": str(tmp_path / "x")})
 
@@ -443,4 +474,100 @@ class TestANonExecutingBackendIsAnOrdinaryPreference:
     def test_the_allow_list_is_derived_from_the_registry(self) -> None:
         from hypergumbo_core.analyze.registry import config_optin_backends
 
-        assert config_optin_backends() == frozenset({"scip_python"})
+        from hypergumbo_core.user_config import project_forbidden_settings
+
+        assert config_optin_backends() == frozenset({"scip_python", "fakepref"})
+        assert project_forbidden_settings() == frozenset(
+            {"backends.scip_python", "backends.fakeexec"})
+
+
+class TestAnUnknownKeyNamesItsLikelyCause:
+    """An unknown key stays an error (fail closed: a later key may be a
+    withholding gate, and a warning would let an older hypergumbo skip it
+    silently). What changes is the message: when a repository adopts a key
+    a newer hypergumbo added, the likeliest cause is an older hypergumbo, so
+    the refusal says so and says which version this is.
+
+    The version is read from the package at the time of the refusal, never
+    written into the message: the monkeypatched ``__version__`` below is what
+    the message must carry."""
+
+    @pytest.fixture
+    def fake_version(self, monkeypatch: pytest.MonkeyPatch) -> str:
+        import hypergumbo_core
+
+        monkeypatch.setattr(hypergumbo_core, "__version__", "0.0.0-probe")
+        return "0.0.0-probe"
+
+    def _refusal(self, tmp_path: Path, text: str, *, user_tier: bool = False) -> str:
+        repo = tmp_path / "repo"
+        repo.mkdir(parents=True, exist_ok=True)
+        xdg = tmp_path / "xdg"
+        target = xdg / "hypergumbo" / "config.toml" if user_tier else repo / ".hypergumbo.toml"
+        _write(target, text)
+        with pytest.raises(ConfigError) as exc:
+            load_layered_config(repo_root=repo, environ={"XDG_CONFIG_HOME": str(xdg)})
+        return str(exc.value)
+
+    def test_a_project_tier_unknown_key_names_a_newer_hypergumbo(
+        self, tmp_path: Path, fake_version: str,
+    ) -> None:
+        message = self._refusal(tmp_path, 'withhold_secrets = true\n')
+        assert "unknown setting 'withhold_secrets'" in message
+        assert "may need a newer hypergumbo" in message
+        assert f"this is hypergumbo {fake_version}" in message
+
+    def test_a_user_tier_unknown_key_names_it_too(
+        self, tmp_path: Path, fake_version: str,
+    ) -> None:
+        """Same cause: the user tier is the file people sync between
+        machines, so a key written by a newer install reaches an older one."""
+        message = self._refusal(tmp_path, 'withhold_secrets = true\n', user_tier=True)
+        assert "config.toml" in message
+        assert "may need a newer hypergumbo" in message
+        assert fake_version in message
+
+    def test_an_unknown_arbitrated_attribute_names_it(
+        self, tmp_path: Path, fake_version: str,
+    ) -> None:
+        """A newer hypergumbo may arbitrate an attribute this one does not."""
+        message = self._refusal(
+            tmp_path, '[merge.prefer_by_attribute]\ncolour = ["scip"]\n',
+        )
+        assert "'colour' is not an arbitrated attribute" in message
+        assert "may need a newer hypergumbo" in message
+        assert fake_version in message
+
+    def test_an_unknown_backend_names_both_causes(
+        self, tmp_path: Path, fake_version: str,
+    ) -> None:
+        """A backend nothing declares is either a package that is not
+        installed or a backend a newer hypergumbo added; the message names
+        both and still does not claim a trust store."""
+        message = self._refusal(tmp_path, "[backends]\nquantum = true\n")
+        assert "unknown setting 'backends.quantum'" in message
+        assert "provides backend 'quantum' may not be installed" in message
+        assert "may need a newer hypergumbo" in message
+        assert fake_version in message
+        assert "trust" not in message.lower()
+
+    def test_a_merge_order_naming_an_undeclared_backend_names_both_causes(
+        self, tmp_path: Path, fake_version: str,
+    ) -> None:
+        message = self._refusal(tmp_path, '[merge]\nprefer = ["quantum"]\n')
+        assert "names backend 'quantum'" in message
+        assert "provides backend 'quantum' may not be installed" in message
+        assert fake_version in message
+
+    @pytest.mark.parametrize("text", [
+        'trace_deps = 3\n',                     # wrong type
+        'io_primitives = "one.yaml"\n',         # wrong type
+        '[merge]\ncorroborated_confidence = 2\n',  # out of range
+    ])
+    def test_a_refusal_with_another_cause_does_not_blame_the_version(
+        self, tmp_path: Path, text: str,
+    ) -> None:
+        """A wrong type or an out-of-range value is the file's own mistake in
+        every version that knows the key; naming an upgrade there would send
+        the reader the wrong way."""
+        assert "newer hypergumbo" not in self._refusal(tmp_path, text)

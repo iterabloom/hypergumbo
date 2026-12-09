@@ -151,9 +151,12 @@ def test_every_member_call_lies_inside_its_src(tmp_path: Path) -> None:
 
 def test_an_object_creation_in_an_accessor_is_emitted(tmp_path: Path) -> None:
     """``new B()`` in a getter: the instantiates arm needs an enclosing member
-    and found none, so the edge was dropped."""
-    made = _edges_by_line(_analyze(tmp_path), "instantiates")
-    assert made[15] == [("property", "A.Made", "B.B")], made
+    and found none, so the edge was dropped. It lands on the type ``B``, and
+    its one constructor is a ``calls`` edge from the same accessor."""
+    result = _analyze(tmp_path)
+    made = _edges_by_line(result, "instantiates")
+    assert made[15] == [("property", "A.Made", "B")], made
+    assert ("property", "A.Made", "B.B") in _edges_by_line(result, "calls")[15]
 
 
 def test_a_method_group_in_an_accessor_is_emitted(tmp_path: Path) -> None:
@@ -161,8 +164,11 @@ def test_a_method_group_in_an_accessor_is_emitted(tmp_path: Path) -> None:
     assert refs[16] == [("property", "A.Grouped", "A.Consume")], refs
 
 
-def test_a_local_function_is_walked_past_to_its_method(tmp_path: Path) -> None:
-    """A local function has no symbol: its body's call stays on the method
-    that declares it, not on the class (the walk passes a symbol-less node)."""
+def test_a_local_function_owns_its_body_and_its_method_calls_it(tmp_path: Path) -> None:
+    """A local function is a symbol (WI-lusof): its body's call is its own,
+    and the method that declares and calls it reaches it, so the call is
+    still reached from the method and never credited to the class."""
     calls = _edges_by_line(_analyze(tmp_path), "calls")
-    assert ("method", "A.Run", "A.Helper") in calls[17], calls
+    assert sorted(calls[17]) == [
+        ("function", "A.Run.Loc", "A.Helper"), ("method", "A.Run", "A.Run.Loc"),
+    ], calls

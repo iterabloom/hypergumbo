@@ -4,7 +4,7 @@
 
 THE THIRD FIRST-PARTY MECHANISM. ``_adjudicate_external_modules`` already
 asks two questions before reporting a module as unexamined:
-:func:`_is_analyzed_module` (path-derived — did I read a file at this path)
+:func:`io_boundary.is_analyzed_module` (path-derived — did I read a file at this path)
 and :func:`is_definitionally_first_party` (language-derived — is this
 ``crate::``/``./`` and therefore unable to name a dependency). Neither can see
 a repo that refers to itself by the name it PUBLISHES, because that name lives

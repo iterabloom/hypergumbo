@@ -25,6 +25,18 @@ def make_dart_file(tmp_path: Path, name: str, content: str) -> Path:
     return file_path
 
 
+def _receiver_hint(result, caller: str, callee: str) -> str | None:
+    """The ``receiver_type_hint`` of the one unresolved call ``caller`` makes
+    to ``callee``: the analyzer reports a call on a typed receiver for the
+    shared linkers (ADR-0064), which bind it through the file's table."""
+    caller_ids = {s.id for s in result.symbols if s.name == caller}
+    stubs = [e for e in result.edges if e.edge_type == "calls" and e.src in caller_ids
+             and not e.is_resolved and (e.meta or {}).get("callee_name") == callee]
+    assert len(stubs) == 1, stubs
+    assert stubs[0].meta.get("call_construct") == "method"
+    return stubs[0].meta.get("receiver_type_hint")
+
+
 class TestDartAnalyzerAvailability:
     """Tests for Dart tree-sitter availability detection."""
 
@@ -753,15 +765,9 @@ void processData(Database db) {
 """)
         result = analyze_dart(tmp_path)
 
-        # Find the type-inferred call edge
-        call_edges = [e for e in result.edges if e.edge_type == "calls"]
-        inferred_edges = [e for e in call_edges if (e.evidence_type == "ast_call" and e.meta.get("call_construct") == "method" and e.meta.get("resolution_quality") == "type_inferred")]
-
-        # Should have an edge from processData to Database.save
-        assert len(inferred_edges) >= 1
-        edge = inferred_edges[0]
-        assert "processData" in edge.src
-        assert "Database.save" in edge.dst
+        # The receiver's type is reported; the shared linkers bind the method
+        # (ADR-0064; ``test_dart_call_facts.py`` pins the bind end to end).
+        assert _receiver_hint(result, "processData", "save") == "Database"
 
     def test_constructor_type_inference(self, tmp_path: Path) -> None:
         """Method calls on constructor-assigned variables are resolved."""
@@ -781,15 +787,9 @@ void main() {
 """)
         result = analyze_dart(tmp_path)
 
-        # Find the type-inferred call edge
-        call_edges = [e for e in result.edges if e.edge_type == "calls"]
-        inferred_edges = [e for e in call_edges if (e.evidence_type == "ast_call" and e.meta.get("call_construct") == "method" and e.meta.get("resolution_quality") == "type_inferred")]
-
-        # Should have an edge from main to HttpClient.send
-        assert len(inferred_edges) >= 1
-        edge = inferred_edges[0]
-        assert "main" in edge.src
-        assert "HttpClient.send" in edge.dst
+        # The receiver's type is reported; the shared linkers bind the method
+        # (ADR-0064; ``test_dart_call_facts.py`` pins the bind end to end).
+        assert _receiver_hint(result, "main", "send") == "HttpClient"
 
     def test_optional_param_type_inference(self, tmp_path: Path) -> None:
         """Method calls on optional typed parameters are resolved."""
@@ -808,16 +808,9 @@ void process({Logger logger}) {
 """)
         result = analyze_dart(tmp_path)
 
-        # Find the type-inferred call edge
-        call_edges = [e for e in result.edges if e.edge_type == "calls"]
-        inferred_edges = [e for e in call_edges if (e.evidence_type == "ast_call" and e.meta.get("call_construct") == "method" and e.meta.get("resolution_quality") == "type_inferred")]
-
-        # Should have an edge from process to Logger.log
-        assert len(inferred_edges) >= 1
-        edge = inferred_edges[0]
-        assert "process" in edge.src
-        assert "Logger.log" in edge.dst
-
+        # The receiver's type is reported; the shared linkers bind the method
+        # (ADR-0064; ``test_dart_call_facts.py`` pins the bind end to end).
+        assert _receiver_hint(result, "process", "log") == "Logger"
 
 class TestDartReturnTypeInference:
     """Tests for return type tracking from function return type annotations."""
@@ -844,34 +837,9 @@ void main() {
 """)
         result = analyze_dart(tmp_path)
 
-        assert result.run is not None
-
-        main_func = next(
-            (s for s in result.symbols if s.name == "main"), None
-        )
-        fetch_method = next(
-            (s for s in result.symbols if "fetch" in s.name), None
-        )
-
-        assert main_func is not None
-        assert fetch_method is not None
-
-        # Should have edge from main to ServiceClient.fetch via return type inference
-        call_edge = next(
-            (
-                e
-                for e in result.edges
-                if e.src == main_func.id
-                and e.dst == fetch_method.id
-                and e.edge_type == "calls"
-            ),
-            None,
-        )
-        assert call_edge is not None, (
-            "Expected call edge for client.fetch() via return type inference. "
-            f"Edges from main: {[e for e in result.edges if e.src == main_func.id]}"
-        )
-        assert (call_edge.evidence_type == "ast_call" and call_edge.meta.get("call_construct") == "method" and call_edge.meta.get("resolution_quality") == "type_inferred")
+        # The declared return type types ``client``; the call is reported with
+        # it for the shared linkers (ADR-0064).
+        assert _receiver_hint(result, "main", "fetch") == "ServiceClient"
 
     def test_type_inference_no_annotation_no_resolution(
         self, tmp_path: Path
@@ -907,19 +875,8 @@ void main() {
         assert main_func is not None
         assert fetch_method is not None
 
-        # Should NOT resolve via type inference (no return type annotation)
-        type_inferred_edge = next(
-            (
-                e
-                for e in result.edges
-                if e.src == main_func.id
-                and e.dst == fetch_method.id
-                and e.edge_type == "calls"
-                and (e.evidence_type == "ast_call" and e.meta.get("call_construct") == "method" and e.meta.get("resolution_quality") == "type_inferred")
-            ),
-            None,
-        )
-        assert type_inferred_edge is None
+        # No return type: ``client`` is untyped, and the call carries no type.
+        assert _receiver_hint(result, "main", "fetch") is None
 
     def test_navigation_call_return_type_inference(
         self, tmp_path: Path
@@ -946,35 +903,9 @@ void main() {
 """)
         result = analyze_dart(tmp_path)
 
-        assert result.run is not None
-
-        main_func = next(
-            (s for s in result.symbols if s.name == "main"), None
-        )
-        fetch_method = next(
-            (s for s in result.symbols if "fetch" in s.name), None
-        )
-
-        assert main_func is not None
-        assert fetch_method is not None
-
-        # Should have edge from main to ServiceClient.fetch via return type inference
-        call_edge = next(
-            (
-                e
-                for e in result.edges
-                if e.src == main_func.id
-                and e.dst == fetch_method.id
-                and e.edge_type == "calls"
-            ),
-            None,
-        )
-        assert call_edge is not None, (
-            "Expected call edge for client.fetch() via navigation return type inference. "
-            f"Edges from main: {[e for e in result.edges if e.src == main_func.id]}"
-        )
-        assert (call_edge.evidence_type == "ast_call" and call_edge.meta.get("call_construct") == "method" and call_edge.meta.get("resolution_quality") == "type_inferred")
-
+        # The declared return type types ``client``; the call is reported with
+        # it for the shared linkers (ADR-0064).
+        assert _receiver_hint(result, "main", "fetch") == "ServiceClient"
 
 class TestDartReturnTypeExtraction:
     """Unit tests for _extract_dart_return_type_name helper."""
@@ -1018,66 +949,76 @@ class TestDartReturnTypeExtraction:
         assert _extract_dart_return_type_name("() List<String>") == "List"
 
 
-class TestDartImportHintsExtraction:
-    """Tests for import hints extraction for disambiguation."""
+class TestDartImportDirectives:
+    """The one reader of a file's directives (``_dart_directives``) and the
+    table built from it (``_dart_import_scope``)."""
 
-    def test_extracts_as_prefix(self, tmp_path: Path) -> None:
-        """Extracts import prefix from 'as' clause."""
-        from hypergumbo_lang_common.dart import _extract_import_hints
-
+    @staticmethod
+    def _directives(source: str):
         import tree_sitter
         from tree_sitter_language_pack import get_language
 
-        lang = get_language("dart")
-        parser = tree_sitter.Parser(lang)
+        from hypergumbo_lang_common.dart import _dart_directives
 
-        dart_file = tmp_path / "main.dart"
-        dart_file.write_text("""
-import 'package:http/http.dart' as http;
+        data = source.encode()
+        return _dart_directives(tree_sitter.Parser(get_language("dart")).parse(data), data)
 
-void main() {
-  http.get('url');
-}
-""")
+    def test_reads_prefix_show_hide_and_conditions(self) -> None:
+        directives = self._directives(
+            "library a.b;\n"
+            "import 'package:http/http.dart' as http;\n"
+            "import 'm.dart' show User, Account;\n"
+            "import 'h.dart' hide X;\n"
+            "import 'd.dart' deferred as d;\n"
+            "import 'y.dart' if (dart.library.io) 'y_io.dart';\n"
+            "export 'e.dart' show P;\n"
+            "part 'p.dart';\n"
+        )
+        by_uri = {d.uri: d for d in directives}
+        assert directives[0].kind == "library" and directives[0].name == "a.b"
+        assert by_uri["package:http/http.dart"].prefix == "http"
+        assert by_uri["m.dart"].show == ("User", "Account")
+        assert by_uri["h.dart"].hide == ("X",)
+        assert by_uri["d.dart"].prefix == "d"
+        assert by_uri["y.dart"].conditional and not by_uri["m.dart"].conditional
+        assert by_uri["e.dart"].kind == "export" and by_uri["e.dart"].show == ("P",)
+        assert by_uri["p.dart"].kind == "part"
 
-        source = dart_file.read_bytes()
-        tree = parser.parse(source)
+    def test_part_of_by_uri_and_by_name(self) -> None:
+        (by_uri,) = self._directives("part of 'lib.dart';\n")
+        (by_name,) = self._directives("part of my.lib;\n")
+        assert (by_uri.kind, by_uri.uri, by_name.uri, by_name.name) == (
+            "part_of", "lib.dart", None, "my.lib")
 
-        hints = _extract_import_hints(tree, source)
+    def test_the_table(self) -> None:
+        from hypergumbo_lang_common.dart import _dart_import_scope
 
-        # 'http' prefix should map to the import path
-        assert "http" in hints
-        assert hints["http"] == "package:http/http.dart"
+        directives = self._directives(
+            "import 'dart:io';\n"
+            "import 'package:app/src/a.dart';\n"
+            "import 'package:other/o.dart';\n"
+            "import '../up/b.dart' show B;\n"
+            "import 'c.dart' as c;\n"
+            "import 'x1.dart' as x;\n"
+            "import 'x2.dart' as x;\n"
+            "export 'e.dart' show P;\n"
+            "export 'f.dart';\n"
+            "part 'part.dart';\n"
+        )
+        scope = _dart_import_scope(directives, "pkg/lib/main.dart", {"app": "pkg"})
+        assert scope.wildcard_modules == ("pkg/lib/src/a.dart", "pkg/lib/part.dart")
+        assert scope.named("B").module == "pkg/up/b.dart"
+        assert scope.namespace("c") == "pkg/lib/c.dart"
+        # Two imports under one prefix: the table holds one file per prefix.
+        assert scope.namespace("x") is None
+        assert scope.exported("P").module == "pkg/lib/e.dart"
+        assert scope.passed_on_modules[0] == "pkg/lib/f.dart"
 
-    def test_extracts_show_names(self, tmp_path: Path) -> None:
-        """Extracts names from 'show' combinator."""
-        from hypergumbo_lang_common.dart import _extract_import_hints
+    def test_a_uri_above_the_tree_names_no_file(self) -> None:
+        from hypergumbo_lang_common.dart import _dart_uri_file
 
-        import tree_sitter
-        from tree_sitter_language_pack import get_language
-
-        lang = get_language("dart")
-        parser = tree_sitter.Parser(lang)
-
-        dart_file = tmp_path / "main.dart"
-        dart_file.write_text("""
-import 'package:models/models.dart' show User, Account;
-
-void main() {
-  var user = User();
-}
-""")
-
-        source = dart_file.read_bytes()
-        tree = parser.parse(source)
-
-        hints = _extract_import_hints(tree, source)
-
-        # Both shown names should map to the import path
-        assert "User" in hints
-        assert hints["User"] == "package:models/models.dart"
-        assert "Account" in hints
-        assert hints["Account"] == "package:models/models.dart"
+        assert _dart_uri_file("../../x.dart", "lib/a.dart", {}) is None
+        assert _dart_uri_file("package:app", "lib/a.dart", {"app": ""}) is None
 
 
 class TestDartAmbiguousMethodGuard:
@@ -1210,19 +1151,25 @@ void publicFunc() {}
 
 
 class TestNormalizeDartSignature:
-    """Tests for Dart signature normalization (spec §6 typed tier)."""
+    """Tests for Dart signature normalization (spec §6 typed tier): the
+    hashed text is read from the ``function_signature`` node."""
+
+    @staticmethod
+    def _hashed(decl: str) -> str:
+        from tree_sitter_language_pack import get_parser
+
+        from hypergumbo_core.analyze.base import iter_tree
+        from hypergumbo_lang_common.dart import _dart_hashed_signature
+        source = decl.encode()
+        tree = get_parser("dart").parse(source)
+        [sig] = [n for n in iter_tree(tree.root_node) if n.type == "function_signature"]
+        return _dart_hashed_signature(sig, source)
 
     def test_basic_function(self) -> None:
-        from hypergumbo_lang_common.dart import normalize_dart_signature
-        assert normalize_dart_signature("(int a, int b) int") == "(int,int)int"
+        assert self._hashed("int f(int a, int b) => a;") == "(int,int)int"
 
     def test_void_function(self) -> None:
-        from hypergumbo_lang_common.dart import normalize_dart_signature
-        assert normalize_dart_signature("(String name)") == "(String)"
-
-    def test_none(self) -> None:
-        from hypergumbo_lang_common.dart import normalize_dart_signature
-        assert normalize_dart_signature(None) is None
+        assert self._hashed("void f(String name) {}") == "(String)"
 
 
 class TestDartCyclomaticComplexity:

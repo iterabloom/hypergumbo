@@ -6,12 +6,17 @@
 #
 # Entrypoint detection uses USAGE-BASED patterns (v1.1.x) because
 # app.whenReady() and app.on('ready') are call expressions, not decorators.
-# The JS/TS analyzer emits UsageContext records for these calls.
+# The JS/TS analyzer emits UsageContext records for these calls, and for the
+# two facts that name a preload script (a contextBridge exposure, a literal
+# webPreferences.preload path).
+
+# Rows that keyed a call on `decorator:` were deleted (audit 0027): the matcher
+# reads decorator / annotation syntax only, so a call never matched them.
 
 # ADR-0061: shipped, not maintained by hypergumbo. `retrieved` is the date these
 # rows were last edited, the latest date they can have been checked upstream.
 provenance: community
-retrieved: 2026-06-18
+retrieved: 2026-11-22
 id: electron
 language: javascript
 
@@ -34,18 +39,30 @@ patterns:
       name: "^app\\.(on|once)$"
       position: "^caller$"
 
-  # ==================== DEFINITION-BASED PATTERNS (v1.0.x) ====================
-  # Electron main process IPC handlers
-  - concept: ipc_handler
-    decorator: "^ipcMain\\.(on|handle|handleOnce)$"
+  # Electron preload script: a file that exposes an API to the page through
+  # contextBridge. The JS/TS analyzer emits a caller-position UsageContext on
+  # the FILE for the call (contextBridge.<method> or <x>.contextBridge.<method>),
+  # so the concept lands on the preload file -> electron_preload entry.
+  - concept: api_bridge
+    usage:
+      kind: "^call$"
+      name: "^contextBridge\\.(exposeInMainWorld|exposeInIsolatedWorld)$"
+      position: "^caller$"
 
+  # Electron preload script: the file a window's webPreferences.preload names,
+  # where the path is a literal off __dirname that resolves to an analysed file
+  # (path.join / path.resolve / join / resolve, __dirname + '...', or a
+  # template). The UsageContext's symbol_ref is that file -> electron_preload.
+  - concept: preload_script
+    usage:
+      kind: "^call$"
+      name: "^webPreferences\\.preload$"
+      position: "^webPreferences\\.preload$"
+
+  # ==================== DEFINITION-BASED PATTERNS (v1.0.x) ====================
   # Electron renderer process IPC
   - concept: ipc_sender
     decorator: "^ipcRenderer\\.(send|invoke|sendSync)$"
-
-  # Electron contextBridge exposure
-  - concept: api_bridge
-    decorator: "^contextBridge\\.exposeInMainWorld$"
 
   # Electron BrowserWindow creation
   - concept: window
@@ -83,10 +100,6 @@ patterns:
   - concept: session
     decorator: "^session\\.(defaultSession|fromPartition)$"
 
-  # Electron webContents events
-  - concept: ipc_handler
-    decorator: "^webContents\\.(on|send)$"
-
   # Electron protocol handlers
   - concept: protocol
     decorator: "^protocol\\.(registerFileProtocol|registerHttpProtocol|registerSchemeAsPrivileged)$"
@@ -110,3 +123,34 @@ patterns:
   # Electron nativeTheme
   - concept: theme
     decorator: "^nativeTheme\\.(on|shouldUseDarkColors)$"
+
+  # ==================== REGISTRATION ROWS (WI-movur) ====================
+  # These match the registration UsageContext the JS/TS analyzer records when
+  # a call hands a LOCAL function to a library call: ``position`` is
+  # ``args[i]`` for the i-th argument, ``args[i].<key>`` for a function in an
+  # option object, ``[j]`` for an array element. A chained receiver is written
+  # with its calls collapsed (``program.command('x').action(f)`` ->
+  # ``program.action``); a bare callee as its import (``koa-mount``).
+
+  # Electron main-process IPC handler - ipcMain.handle('ch', fn), ipcMain.on('ch', fn)
+  - concept: ipc_handler
+    usage:
+      kind: "^call$"
+      name: "^([\\w$]+\\.)*ipcMain\\.(on|once|handle|handleOnce)$"
+      position: "^args\\[1\\]$"
+
+  # Electron renderer IPC listener - ipcRenderer.on('ch', fn), the receive
+  # side of webContents.send
+  - concept: ipc_handler
+    usage:
+      kind: "^call$"
+      name: "^([\\w$]+\\.)*ipcRenderer\\.(on|once)$"
+      position: "^args\\[1\\]$"
+
+  # Electron webContents event - win.webContents.on('did-finish-load', fn).
+  # These are lifecycle events of a page, not IPC.
+  - concept: event_handler
+    usage:
+      kind: "^call$"
+      name: "^[\\w$.]+\\.webContents\\.(on|once)$"
+      position: "^args\\[1\\]$"

@@ -1,0 +1,47 @@
+- op: create  # 0e5f
+  at: '2026-11-30T20:47:04Z'  # 0e5f
+  by: agent  # 0e5f
+  actor: jgstern_agent  # 0e5f
+  clock: 1  # 0e5f
+  nonce: 0e5f  # 0e5f
+  data:  # 0e5f
+    kind: work_item  # 0e5f
+    title: "c: a call binds to another file's static function through a header prototype"  # 0e5f
+    status: todo_hard  # 0e5f
+    priority: 3  # 0e5f
+    parent:  # 0e5f
+    tags:  # 0e5f
+    - docstring_audit  # 0e5f
+    - c  # 0e5f
+    - call_graph  # 0e5f
+    - analysis_quality  # 0e5f
+    isbefore: []  # 0e5f
+    duplicate_of: []  # 0e5f
+    not_duplicate_of: []  # 0e5f
+    pr_ref:  # 0e5f
+    description: "Found by the 2026-11-30 docstring staleness audit (dev 050d43832): a reviewer flagged it and a default-REJECT verifier re-reproduced it on a fixture of its own (reports under ~/hypergumbo_lab_notebook/staleness_audit_11302026/review and verify; fixtures under the session scratchpad audit/). Corpus impact not measured. a.c `static int helper(int x)`, lib.h `int helper(int);`, c.c includes lib.h and calls helper(2): c.c use_c -> a.c helper, resolved_by=import. Without the header the same call stays unresolved. _CNames._ask falls back to the prototype key when only another file's static defines the name (c.py ~1008, 1019-1023; a static is recorded without its bare key), and declaration dedup then remaps the prototype to definition_by_name[name], here the static (c.py ~2311-2327). The module docstring (L41-42) says a static function of another file is not one a call can link to. Found by the blind re-review b01; re-run by the orchestrator (scratchpad audit/orch_c1)."  # 0e5f
+    fields: {}  # 0e5f
+- op: discuss  # c063
+  at: '2026-12-02T08:05:17Z'  # c063
+  by: agent  # c063
+  actor: jgstern_agent  # c063
+  clock: 2  # c063
+  nonce: c063  # c063
+  message: "Re-run 2026-12-02 (fix-anchored sweep, WI-sagiv; found again by the WI-togug verifier, reproduced by the orchestrator) at dev 4e6dfd869 code: still holds, and the pick among several such statics goes by file path. Fixture: a.c and b.c each 'static int f(void)' with a caller in their own file; h.h 'int f(void);'; c.c includes h.h and has 'int caller(void) { return f(); }' and 'int (*gp)(void) = f;'. hypergumbo run: calls c.c caller -> c:b.c:1-1:f:function 0.85 resolved_by import, and references c.c file -> the same b.c static at 0.8. With the two files' contents swapped the edges still go to b.c's f: the choice is by path (the last definition in analysis order, the dedup step's rule in c.py's module docstring item 6), and neither candidate is visible to c.c. Evidence: ~/hypergumbo_lab_notebook/done_never_closed_pilot_12022026/sweep_verify/s5/togug/p6b and the orchestrator's re-run in this session's scratchpad (c_static/repo, repo2)."  # c063
+- op: update  # e448
+  at: '2026-12-02T09:54:47Z'  # e448
+  by: agent  # e448
+  actor: jgstern_agent  # e448
+  clock: 3  # e448
+  nonce: e448  # e448
+  set:  # e448
+    status: wont_do  # e448
+  add:  # e448
+    duplicate_of: [WI-zibis-luvuj-nivuh-lutol-vilil-havud-fimab-vuhuz]  # e448
+- op: discuss  # 5abc
+  at: '2026-12-02T09:54:47Z'  # 5abc
+  by: agent  # 5abc
+  actor: jgstern_agent  # 5abc
+  clock: 4  # 5abc
+  nonce: 5abc  # 5abc
+  message: "Fold 2026-12-02, third pass (owner: fold same-issue items at any priority among the single-language items). Folded into WI-zibis-luvuj-nivuh-lutol-vilil-havud-fimab-vuhuz: another file's static reached through a header prototype breaks the same static-linkage rule, now zibis's widened statement. NOT FIXED: closed as a duplicate, not on evidence that the defect is gone; this item's text and thread stay here as the record."  # 5abc

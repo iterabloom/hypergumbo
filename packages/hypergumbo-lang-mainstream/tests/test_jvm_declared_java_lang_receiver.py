@@ -72,11 +72,12 @@ _EXT = {"kotlin": "A.kt", "scala": "A.scala"}
 
 
 def _edges(tmp_path: Path, lang: str, source: str) -> dict[str, object]:
-    """``{method name: edge}`` for the calls edges of one fixture."""
+    """``{method name: edge}`` for the calls edges of one fixture, with the
+    call linkers its stubs are bound by (ADR-0064: Kotlin, Scala)."""
     if lang == "kotlin":
-        from hypergumbo_lang_mainstream.kotlin import analyze_kotlin as analyze
+        from _kotlin_linked import analyze_and_link as analyze
     else:
-        from hypergumbo_lang_mainstream.scala import analyze_scala as analyze
+        from _scala_linked import analyze_and_link as analyze
     (tmp_path / _EXT[lang]).write_text(source)
     return {edge.dst.split(":")[-2]: edge
             for edge in analyze(tmp_path).edges if edge.edge_type == "calls"}

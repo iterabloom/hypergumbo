@@ -3,6 +3,8 @@
 
 [![PyPI](https://img.shields.io/pypi/v/hypergumbo.svg)](https://pypi.org/project/hypergumbo/)
 [![License](https://img.shields.io/pypi/l/hypergumbo.svg)](https://pypi.org/project/hypergumbo/)
+[![Coverage](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/iterabloom/hypergumbo/badges/scheduled/coverage-badge.json)](https://github.com/iterabloom/hypergumbo/blob/badges/scheduled/full-suite.json)
+[![Full suite](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/iterabloom/hypergumbo/badges/scheduled/full-suite-badge.json)](https://github.com/iterabloom/hypergumbo/blob/badges/scheduled/full-suite.json)
 
 hypergumbo is a local-first CLI that generates surveys and sketches from source code. The goal of this project is to efficiently help developers and LLMs understand a codebase.
 
@@ -130,7 +132,9 @@ Finding the risky calls is mechanical. Deciding which kinds of call count as ris
 **Before you point it at code you don't trust:**
 
 - `--backend rust-analyzer` **runs the analysed repository's `build.rs` and proc macros as you.** It is off unless you turn it on, and nothing inside the repository can turn it on. Exporting `HYPERGUMBO_RUST_ANALYZER=1` turns it on for every repository.
-- The analysed repository's own `.hypergumbo.toml` *can* switch on the scip-python backend, which analyses statically and executes nothing from the repository.
+- `--backend scip-java` **runs the analysed repository's Maven or Gradle build as you** (its build scripts, the plugins it declares, the build tool its wrapper names), and the build downloads what it declares. The same rules hold: off unless you turn it on, nothing inside the repository can turn it on, and `hypergumbo trust-backend scip-java <repo>` is a grant for one repository that a change to any of its build files, anywhere in the tree (every `pom.xml` and Gradle script, `buildSrc`, included builds, version catalogs, `gradle.properties`, the wrappers, `.mvn`), revokes.
+- The scip-typescript backend is on by default when `scip-typescript` is installed. It analyses statically and executes nothing from the repository: it finds `scip-typescript` and `node` only outside the repository on your `PATH`, and runs them from a scratch directory. The analysed repository's own `.hypergumbo.toml` *can* switch it on or off; `HYPERGUMBO_SCIP_TYPESCRIPT=0` turns it off everywhere. It cannot switch on the scip-python backend, which starts `pip` and `python` in the repository: hypergumbo refuses such a file and exits 2.
+- It *can* also declare its own directories as test input (`test_input_dirs`). Code there is then treated as test code: it leaves the entry points, the dead-code candidates and the sources `verify-claims` checks. Every run that applies the declaration names it.
 - hypergumbo has no sandbox of its own: a file crafted to exploit a parser bug would run with your permissions.
 - A sketch quotes the repository's text (its README, docstrings, names and, with source, whole files), and some of that text may be written as instructions to a language model. hypergumbo neither detects nor removes such text; the line under the sketch's title says that quoted text is data from the repository, not instructions to the reader.
 
@@ -161,6 +165,7 @@ hypergumbo search <query>      # Search symbols
 hypergumbo symbols [path]      # Browse symbols with connectivity
 hypergumbo explain <symbol>    # Detailed symbol info
 hypergumbo test-coverage       # Analyze test coverage (transitive)
+hypergumbo jank [path]         # Churn over history, by package and quarter
 hypergumbo catalog             # List analysis passes
 ```
 
@@ -246,6 +251,8 @@ packages/
 ├── hypergumbo-lang-extended1/   # Zig, Solidity, Agda, etc.
 ├── hypergumbo-lang-rust-analyzer/ # SCIP-backed Rust backend (extra: hypergumbo[rust-analyzer])
 ├── hypergumbo-lang-scip-python/   # SCIP-backed Python backend (extra: hypergumbo[scip-python])
+├── hypergumbo-lang-scip-typescript/ # SCIP-backed TypeScript and JavaScript backend (extra: hypergumbo[scip-typescript])
+├── hypergumbo-lang-scip-java/      # SCIP-backed Java and Kotlin backend; runs the build (extra: hypergumbo[scip-java])
 ├── hypergumbo-tracker/           # Structured work tracker for agent governance (MPL-2.0)
 └── hypergumbo/                  # Meta-package (installs core + the three language packs; not the tracker or the SCIP backends)
 ```
@@ -275,7 +282,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for PR workflow (including fork-based wor
 
 - [docs/USE-CASES.md](https://github.com/iterabloom/hypergumbo/blob/dev/docs/USE-CASES.md) — Practical workflows and examples
 - [docs/VERIFY-CLAIMS-SCOPE.md](https://github.com/iterabloom/hypergumbo/blob/dev/docs/VERIFY-CLAIMS-SCOPE.md) — What `verify-claims` can and cannot see: the verdict ladder and exit-code contract, the caveat vocabulary, and what a clean verdict does **not** mean. Read this before gating CI on it.
-- [docs/RELEASE-NOTES-10.X.md](https://github.com/iterabloom/hypergumbo/blob/dev/docs/RELEASE-NOTES-10.X.md) — User-facing release notes for the current (10.x) line; earlier lines are [9.x](https://github.com/iterabloom/hypergumbo/blob/dev/docs/RELEASE-NOTES-9.X.md), [8.x](https://github.com/iterabloom/hypergumbo/blob/dev/docs/RELEASE-NOTES-8.X.md), [7.x](https://github.com/iterabloom/hypergumbo/blob/dev/docs/RELEASE-NOTES-7.X.md), [6.x](https://github.com/iterabloom/hypergumbo/blob/dev/docs/RELEASE-NOTES-6.X.md), [5.x](https://github.com/iterabloom/hypergumbo/blob/dev/docs/RELEASE-NOTES-5.X.md)
+- [docs/RELEASE-NOTES-11.X.md](https://github.com/iterabloom/hypergumbo/blob/dev/docs/RELEASE-NOTES-11.X.md) — User-facing release notes for the current (11.x) line; earlier lines are [10.x](https://github.com/iterabloom/hypergumbo/blob/dev/docs/RELEASE-NOTES-10.X.md), [9.x](https://github.com/iterabloom/hypergumbo/blob/dev/docs/RELEASE-NOTES-9.X.md), [8.x](https://github.com/iterabloom/hypergumbo/blob/dev/docs/RELEASE-NOTES-8.X.md), [7.x](https://github.com/iterabloom/hypergumbo/blob/dev/docs/RELEASE-NOTES-7.X.md), [6.x](https://github.com/iterabloom/hypergumbo/blob/dev/docs/RELEASE-NOTES-6.X.md), [5.x](https://github.com/iterabloom/hypergumbo/blob/dev/docs/RELEASE-NOTES-5.X.md)
 - [CHANGELOG.md](https://github.com/iterabloom/hypergumbo/blob/dev/CHANGELOG.md) — Implementation history
 - [docs/LANGUAGES.md](https://github.com/iterabloom/hypergumbo/blob/dev/docs/LANGUAGES.md) — Supported languages
 - [docs/LINKERS.md](https://github.com/iterabloom/hypergumbo/blob/dev/docs/LINKERS.md) — Linkers catalogue (Protocol / Bridge / Framework / Infrastructure)

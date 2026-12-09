@@ -13,6 +13,7 @@ from hypergumbo_core.linkers.graphql_resolver import (
 )
 from hypergumbo_core.linkers.registry import LinkerContext
 from hypergumbo_core.ir import Symbol, Span
+from hypergumbo_core.identity_schemes import STABLE_ID_PREFIX
 
 
 class TestJavaScriptResolverPatterns:
@@ -528,13 +529,13 @@ class TestGraphQLResolverLinker:
         assert symbol.meta["type_name"] == "Query"
         assert symbol.meta["field_name"] == "users"
         # Phase 6 PR1 (INV-hunup): stable_id now uses the canonical
-        # ``hgstableid15:<16hex>`` shape from ``make_protocol_stable_id``. The
+        # ``hgstableid<N>:<16hex>`` shape from ``make_protocol_stable_id``. The
         # type_name/field_name remain in ``meta`` for downstream consumers.
         from hypergumbo_core.analyze.base import make_protocol_stable_id
         assert symbol.stable_id == make_protocol_stable_id(
             "graphql_resolver", "Query", "users"
         )
-        assert symbol.stable_id.startswith("hgstableid15:")
+        assert symbol.stable_id.startswith(STABLE_ID_PREFIX)
 
 
 class TestGraphQLResolverLinkerRegistry:

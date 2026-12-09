@@ -457,3 +457,84 @@ def test_findings_documents_accepts_a_naive_cutoff(tmp_path: Path):
         notebook_root=nb, newer_than=naive,
     )
     assert got == [new]
+
+
+# --- --archaeology: the archaeology round's record, read by the same
+#     cadence hook (its ARCHAEOLOGY cadence). Same refusal: a round with no
+#     write-up does not advance the cadence.
+
+def _arch_setup(tmp_path: Path) -> tuple[Path, Path, Path]:
+    _init_repo(tmp_path)
+    _commit(tmp_path, "a.txt", "1", "first")
+    concept = tmp_path / ".agent" / ".last_concept_audit.json"
+    arch = tmp_path / ".agent" / ".last_archaeology_round.json"
+    return concept, arch, tmp_path / "nb"
+
+
+def _run_arch(tmp_path: Path, concept: Path, arch: Path, nb: Path,
+              *args: str) -> int:
+    with patch.object(record, "STATE_FILE", concept), \
+         patch.object(record, "ARCHAEOLOGY_STATE_FILE", arch), \
+         patch.object(record, "REPO_ROOT", tmp_path), \
+         patch.object(record, "NOTEBOOK_ROOT", nb):
+        return record.main(["concept-audit-record", *args])
+
+
+def test_archaeology_records_its_own_state_file(tmp_path: Path, capsys):
+    concept, arch, nb = _arch_setup(tmp_path)
+    _writeup(nb / "archaeology_round4_12052026", "README.md")
+    arch.parent.mkdir(parents=True)
+    arch.write_text(json.dumps({"round": "round-3", "audits_run": 3}))
+    rc = _run_arch(tmp_path, concept, arch, nb, "--archaeology", "round-4")
+    assert rc == 0
+    state = json.loads(arch.read_text())
+    assert state["round"] == "round-4"
+    assert state["audits_run"] == 4
+    assert "suspect_domain" not in state
+    assert len(state["last_audit_sha"]) == 40
+    assert not concept.exists()
+    out = capsys.readouterr().out
+    assert "archaeology round 'round-4'" in out
+    assert "archaeology_round4_12052026/README.md" in out
+
+
+def test_archaeology_refuses_without_a_writeup(tmp_path: Path, capsys):
+    concept, arch, nb = _arch_setup(tmp_path)
+    _writeup(nb, "concept-audit-round-4.md")  # not an archaeology write-up
+    rc = _run_arch(tmp_path, concept, arch, nb, "--archaeology", "round-4")
+    assert rc == 2
+    assert not arch.exists()
+    err = capsys.readouterr().err
+    assert "archaeology" in err and "refusing" in err
+
+
+def test_archaeology_force_records_without_a_writeup(tmp_path: Path, capsys):
+    concept, arch, nb = _arch_setup(tmp_path)
+    rc = _run_arch(tmp_path, concept, arch, nb, "--archaeology", "--force",
+                   "round-4")
+    assert rc == 0
+    assert json.loads(arch.read_text())["round"] == "round-4"
+    assert "--force" in capsys.readouterr().err
+
+
+def test_archaeology_documents_need_the_word_and_recency(tmp_path: Path):
+    nb = tmp_path / "nb"
+    old = _writeup(nb / "archaeology_round3_12012026", "README.md")
+    _age(old, "2026-12-01T00:00:00+00:00")
+    new = _writeup(nb / "archaeology_round4_12052026", "README.md")
+    _age(new, "2026-12-05T00:00:00+00:00")
+    top = _writeup(nb, "Archaeology-notes.md")
+    _age(top, "2026-12-05T00:00:00+00:00")
+    _writeup(nb / "other_12052026", "README.md")
+    deep = _writeup(nb / "archaeology_x" / "a" / "b", "deep.md")
+    _age(deep, "2026-12-05T00:00:00+00:00")
+    import datetime as _dt
+    cutoff = _dt.datetime.fromisoformat("2026-12-02T00:00:00+00:00")
+    got = record.archaeology_documents(notebook_root=nb, newer_than=cutoff)
+    assert got == [top, new]
+    assert record.archaeology_documents(notebook_root=tmp_path / "none") == []
+
+
+def test_archaeology_with_two_labels_is_a_usage_error(capsys):
+    assert record.main(["concept-audit-record", "--archaeology", "a", "b"]) == 2
+    assert "--archaeology" in capsys.readouterr().err

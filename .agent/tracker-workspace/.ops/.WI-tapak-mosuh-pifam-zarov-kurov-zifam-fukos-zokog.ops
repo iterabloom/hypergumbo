@@ -59,3 +59,32 @@
   clock: 6  # 6888
   nonce: '6888'  # 6888
   message: "OWNER RULING 2026-11-16: NodeId alone gets the NewType treatment, as its own PR after the release (after PR 3 and the release, beside PR 4 = WI-buzup). The other four types named here (EdgeId, RunId, EdgeKey, SymbolFingerprint) stay filed on this item, unscheduled. No status change."  # 6888
+- op: discuss  # 9b4b
+  at: '2026-11-17T03:54:37Z'  # 9b4b
+  by: agent  # 9b4b
+  actor: jgstern_agent  # 9b4b
+  clock: 7  # 9b4b
+  nonce: 9b4b  # 9b4b
+  message: "NodeId SHIPPED in PR #2214 (dev 6a90d10faf: e34ee538bc, f8fa9b8408, f30ae62914, 0592b0ff29), 2026-11-16. NodeId is a NewType over str; the id factories return it; Symbol.id, UsageContext.symbol_ref and DataModel.symbol_id are typed, so a hand-built id in those slots is a mypy error the strict ratchet counts. Maps equal node-for-node and edge-for-edge on a 70-file fixture (297 / 233), meson (23,602 / 62,664) and mitmproxy (14,310 / 44,777); 0 stable ids moved; mypy strict the same count before and after. Tables in packages/hypergumbo-core/tests/test_id_newtypes.py pin 11 mint sites, 6 hand-built wraps, 1 boundary read; dropping any of the 18 fails a test. LEFT AS str: Edge.dst (a node id OR an unresolved reference) and Edge.src (RCT-pinned; 11 non-id producer sites). OWNER 2026-11-16: yes to typing Edge.src and yes to fixing the six wrapped producers, as follow-ups: both filed in this batch. THIS ITEM STAYS OPEN for the four other types it names (EdgeId, RunId, EdgeKey, SymbolFingerprint), unscheduled."  # 9b4b
+- op: discuss  # e3ee
+  at: '2026-11-19T04:31:27Z'  # e3ee
+  by: agent  # e3ee
+  actor: jgstern_agent  # e3ee
+  clock: 8  # e3ee
+  nonce: e3ee  # e3ee
+  message: "OWNER RULING 2026-11-19 (in session): the owner adopted all recommendations of the 11-19 review (three read-only research passes over the ADRs, the spec and the code; record ~/hypergumbo_lab_notebook/after_fast_smart_test_grouping.md). For this item:\nEdgeId, RunId, EdgeKey and SymbolFingerprint stay OUT of the identity PR (no change to the 11-16 'unscheduled'). EdgeId and EdgeKey: one factory each, already checked by check-id-construction. RunId: ~890 sites; its defect (empty or dangling run ids) is caught at run time by the origin_run_id_fk validator. SymbolFingerprint: a NewType would wrap and ratify 15 inline sha256(id)[:16] sites that bypass the chokepoint; that family is filed as its own item."  # e3ee
+- op: update  # e073
+  at: '2026-12-02T07:44:02Z'  # e073
+  by: agent  # e073
+  actor: jgstern_agent  # e073
+  clock: 9  # e073
+  nonce: e073  # e073
+  set:  # e073
+    title: "mypy: identifier types still plain str: EdgeId, ConfigFingerprint, RunId, EdgeKey, SymbolFingerprint (StableId and NodeId are NewTypes)"  # e073
+- op: discuss  # 2d5d
+  at: '2026-12-02T07:44:02Z'  # 2d5d
+  by: agent  # 2d5d
+  actor: jgstern_agent  # 2d5d
+  clock: 10  # 2d5d
+  nonce: 2d5d  # 2d5d
+  message: "Re-scoped 2026-12-02 (owner: re-scope the partly-fixed items of the WI-sagiv pilot). Title was: mypy: adopt NewType for identifier types (StableId, NodeId, EdgeId, ConfigFingerprint). Run at dev 4e6dfd869 by a blind verifier: .venv/bin/python: enumerate NewTypes in hypergumbo_core.ir (objects with __supertype__) and typing.get_type_hints() of Symbol, Edge, AnalysisRun for id/src/dst/stable_id/fingerprint/config_fingerprint/run_id/edge_key fields; grep 'NewType(' in packages/*/src Observed: NewType NodeId, RepoFingerprint, ShapeId, StableId (all over str). Symbol.id NodeId, Symbol.stable_id Optional[StableId], Symbol.fingerprint Optional[str], origin_run_id str; Edge.id str, Edge.src NodeId, Edge.dst str, Edge.edge_key Optional[str]; AnalysisRun.config_fingerprint str. Only 4 NewType definitions in src (ir.py:140-167). Parts: FIXED: StableId, NodeId (also ShapeId, RepoFingerprint) are NewTypes on their fields. STILL HOLDS: no EdgeId (Edge.id str), no ConfigFingerprint (AnalysisRun.config_fingerprint str), and the four the thread keeps open (EdgeId, RunId, EdgeKey, SymbolFingerprint) are plain str. Verifier's note: Owner ruling 2026-11-19 left EdgeId/RunId/EdgeKey/SymbolFingerprint unscheduled; ConfigFingerprint's original rationale (INV-lidul) is void per the item's review. Evidence: ~/hypergumbo_lab_notebook/done_never_closed_pilot_12022026/verify/b5/ (this item's row and work files)."  # 2d5d

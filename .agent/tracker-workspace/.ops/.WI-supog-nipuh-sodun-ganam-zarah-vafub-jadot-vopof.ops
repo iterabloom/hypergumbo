@@ -1,0 +1,21 @@
+- op: create  # 789b
+  at: '2026-12-08T23:43:03Z'  # 789b
+  by: agent  # 789b
+  actor: jgstern_agent  # 789b
+  clock: 1  # 789b
+  nonce: 789b  # 789b
+  data:  # 789b
+    kind: work_item  # 789b
+    title: "C# target-typed new() draws no construction edge, seen on Polly CircuitStateController.cs:11"  # 789b
+    status: todo_hard  # 789b
+    priority: 3  # 789b
+    parent:  # 789b
+    tags:  # 789b
+    - cshape_followup  # 789b
+    - analysis_quality  # 789b
+    isbefore: []  # 789b
+    duplicate_of: []  # 789b
+    not_duplicate_of: []  # 789b
+    pr_ref:  # 789b
+    description: "REPRO: Polly src/Polly/CircuitBreaker/Controller/CircuitStateController.cs:11 `private readonly ScheduledTaskExecutor _executor = new();` draws no `instantiates` edge (survey /home/jgstern_agent/hg_wt_scratch/cshape/analyzers/S/after2/csharp_polly.json.gz).\nMECHANISM: the C# analyzer has no arm for tree-sitter's `implicit_object_creation_expression` (a target-typed `new()`), whose type is the declared type of the field, local, parameter or return it is assigned to.\nEXTENT: Polly holds 319 lines matching `[=(,] *new\\(`, 135 under src/ (a rough count, not every match a construction). Other C# trees not counted. Effect seen: ScheduledTaskExecutor.StartProcessingAsync is reached only through a test's construction.\nCLOSE WHEN: a target-typed `new()` whose target type is written (field, local, property, return) draws `instantiates` to that type on a fixture and on CircuitStateController.cs:11."  # 789b
+    fields: {}  # 789b

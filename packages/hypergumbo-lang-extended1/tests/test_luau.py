@@ -13,6 +13,7 @@ from hypergumbo_lang_extended1.luau import (
     find_luau_files,
     is_luau_tree_sitter_available,
 )
+from hypergumbo_core.identity_schemes import STABLE_ID_PREFIX
 
 
 def make_luau_file(tmp_path: Path, name: str, content: str) -> Path:
@@ -324,7 +325,7 @@ end
         assert func is not None
         assert func.id != func.stable_id
         assert func.id.startswith("luau:test.luau:")
-        assert func.stable_id.startswith("hgstableid15:")
+        assert func.stable_id.startswith(STABLE_ID_PREFIX)
 
     def test_span_info(self, tmp_path: Path) -> None:
         make_luau_file(tmp_path, "test.luau", """
@@ -545,3 +546,127 @@ class TestLuauCallerAndCalleeByFile:
         by_id = {s.id: s for s in result.symbols}
         (edge,) = self._calls(result)
         assert (by_id[edge.src].name, by_id[edge.dst].name) == ("run", "make")
+
+
+class TestLuauResolvedBy:
+    """``meta["resolved_by"]`` per route of ``_resolve_callee`` (audit 0030)."""
+
+    def test_each_route_carries_its_value(self, tmp_path: Path) -> None:
+        make_luau_file(tmp_path, "lib.luau", """local Mod = {}
+function Mod.run()
+end
+function common()
+end
+return Mod
+""")
+        make_luau_file(tmp_path, "main.luau", """local function helper()
+end
+local function main()
+    helper()
+    Mod.run()
+    common()
+    obj.common()
+    missing()
+end
+""")
+        result = analyze_luau(tmp_path)
+        calls = {
+            (e.line, e.dst.split(":")[-2]): e.resolved_by
+            for e in result.edges if e.edge_type == "calls"
+        }
+        # A local function of this file.
+        assert calls[(4, "helper")] == "same_file"
+        # ``Mod.run`` as written names its owner.
+        assert calls[(5, "Mod.run")] == "qualified"
+        # A short name found in the run-wide registry.
+        assert calls[(6, "common")] == "name"
+        # ``obj.common`` is no key; its last segment is.
+        assert calls[(7, "common")] == "name"
+        # No target, no mark.
+        assert calls[(8, "missing")] is None
+
+    def test_a_name_two_files_declare_is_unresolved(self, tmp_path: Path) -> None:
+        """Nothing chooses between two declarations: the call is a refused
+        tie, unresolved, never the one registered last (ADR-0064)."""
+        for name, n in (("a.luau", 1), ("b.luau", 2)):
+            make_luau_file(tmp_path, name, f"function helper()\n    return {n}\nend\n")
+        make_luau_file(tmp_path, "main.luau", "local function main()\n    helper()\nend\n")
+        result = analyze_luau(tmp_path)
+        (edge,) = [e for e in result.edges if e.edge_type == "calls"]
+        assert ":unresolved" in edge.dst
+        assert edge.resolved_by is None
+
+    def test_a_tied_qualified_name_is_not_retried_by_its_short_name(
+        self, tmp_path: Path,
+    ) -> None:
+        """``M.make`` two modules declare is a refused tie; the search stops
+        there and does not bind the one plain ``make`` of the run instead."""
+        for name in ("a.luau", "b.luau"):
+            make_luau_file(tmp_path, name, "local M = {}\nfunction M.make()\nend\nreturn M\n")
+        make_luau_file(tmp_path, "c.luau", "function make()\nend\n")
+        make_luau_file(tmp_path, "main.luau", "local function main()\n    M.make()\nend\n")
+        result = analyze_luau(tmp_path)
+        (edge,) = [e for e in result.edges if e.edge_type == "calls"]
+        assert ":unresolved" in edge.dst
+
+
+class TestLuauTieCandidates:
+    """A refused tie says what it was among (``meta["candidates"]``, ADR-0064
+    ruling 5), as the analyzers that emit through ``make_unresolved_edge``."""
+
+    def test_a_tie_lists_the_declarations_it_was_among(self, tmp_path: Path) -> None:
+        for name, n in (("a.luau", 1), ("b.luau", 2)):
+            make_luau_file(tmp_path, name, f"function helper()\n    return {n}\nend\n")
+        make_luau_file(tmp_path, "main.luau", "local function main()\n    helper()\nend\n")
+        result = analyze_luau(tmp_path)
+        helpers = sorted(s.id for s in result.symbols if s.name == "helper")
+        (edge,) = [e for e in result.edges if e.edge_type == "calls"]
+        # Reach first: the call is still unresolved, no target chosen.
+        assert ":unresolved" in edge.dst
+        assert len(helpers) == 2
+        assert edge.meta["candidates"] == helpers
+        assert "candidates_cut" not in edge.meta
+
+    def test_a_tied_qualified_name_lists_its_holders_not_the_short_name(
+        self, tmp_path: Path,
+    ) -> None:
+        """The search stops at the tied ``M.make``: its list is the two
+        ``M.make`` declarations, never the plain ``make`` a shorter key finds."""
+        for name in ("a.luau", "b.luau"):
+            make_luau_file(tmp_path, name, "local M = {}\nfunction M.make()\nend\nreturn M\n")
+        make_luau_file(tmp_path, "c.luau", "function make()\nend\n")
+        make_luau_file(tmp_path, "main.luau", "local function main()\n    M.make()\nend\n")
+        result = analyze_luau(tmp_path)
+        tied = sorted(s.id for s in result.symbols if s.name == "M.make")
+        (edge,) = [e for e in result.edges if e.edge_type == "calls"]
+        assert ":unresolved" in edge.dst
+        assert edge.meta["candidates"] == tied
+
+    def test_a_name_nothing_declares_lists_nothing(self, tmp_path: Path) -> None:
+        """Control: no lookup refused a choice, so the stub states none."""
+        make_luau_file(tmp_path, "main.luau", "local function main()\n    missing()\nend\n")
+        result = analyze_luau(tmp_path)
+        (edge,) = [e for e in result.edges if e.edge_type == "calls"]
+        assert ":unresolved" in edge.dst
+        assert "candidates" not in (edge.meta or {})
+
+    def test_a_resolved_call_lists_nothing(self, tmp_path: Path) -> None:
+        """Control: one declaration binds; the edge carries no list."""
+        make_luau_file(tmp_path, "a.luau", "function helper()\nend\n")
+        make_luau_file(tmp_path, "main.luau", "local function main()\n    helper()\nend\n")
+        result = analyze_luau(tmp_path)
+        (edge,) = [e for e in result.edges if e.edge_type == "calls"]
+        assert ":unresolved" not in edge.dst
+        assert "candidates" not in (edge.meta or {})
+
+    def test_a_long_tie_is_cut_and_says_so(self, tmp_path: Path) -> None:
+        """Ten holders: eight listed, the two left out counted."""
+        for n in range(10):
+            make_luau_file(tmp_path, f"m{n}.luau", "function helper()\nend\n")
+        make_luau_file(tmp_path, "main.luau", "local function main()\n    helper()\nend\n")
+        result = analyze_luau(tmp_path)
+        helpers = sorted(s.id for s in result.symbols if s.name == "helper")
+        (edge,) = [e for e in result.edges if e.edge_type == "calls"]
+        assert ":unresolved" in edge.dst
+        assert edge.meta["candidates"] == helpers[:8]
+        assert edge.meta["candidates_cut"] == 2

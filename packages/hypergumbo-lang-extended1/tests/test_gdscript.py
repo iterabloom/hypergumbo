@@ -190,7 +190,7 @@ func initialize_health():
         ready_call = next(e for e in call_edges if "setup" in e.dst)
         assert "_ready" in ready_call.src
         # Resolved calls should have higher confidence
-        assert ready_call.confidence > 0.70
+        assert ready_call.confidence == 0.70
 
     def test_cross_file_call_resolution(self, temp_repo: Path) -> None:
         """Resolves calls across files."""
@@ -215,7 +215,7 @@ func _ready():
         helper_call = next(e for e in call_edges if "helper" in e.dst)
         # Should resolve to actual symbol, not external
         assert "external" not in helper_call.dst
-        assert helper_call.confidence > 0.70
+        assert helper_call.confidence == 0.70
 
     def test_external_call_confidence(self, temp_repo: Path) -> None:
         """External calls have lower confidence."""
@@ -381,3 +381,22 @@ class TestPreloadEdgeEndpoints:
             make_file_id("gdscript", "scripts/b.gd"),
             True,
         )]
+
+
+class TestGDScriptResolvedBy:
+    """``meta["resolved_by"]`` takes the resolver's own value (audit 0030)."""
+
+    def test_function_found_by_name_is_name(self, temp_repo: Path) -> None:
+        (temp_repo / "player.gd").write_text('''extends Node
+
+func _ready():
+    setup()
+
+func setup():
+    pass
+''')
+        result = analyze_gdscript(temp_repo)
+        calls = [e for e in result.edges if e.edge_type == "calls" and e.is_resolved]
+        assert len(calls) == 1
+        assert "setup" in calls[0].dst
+        assert calls[0].resolved_by == "name"

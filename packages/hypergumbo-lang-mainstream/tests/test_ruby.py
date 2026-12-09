@@ -5,13 +5,14 @@ from pathlib import Path
 
 from hypergumbo_core.analyze.base import find_child_by_type
 from unittest.mock import patch, MagicMock
+from hypergumbo_core.identity_schemes import SHAPE_ID_PREFIX, STABLE_ID_PREFIX
 
 
 def _run_inherited_calls_pipeline(analyzer_result):
     """Run inheritance + inherited_calls linkers on top of analyzer output.
 
     `analyze_ruby` does not walk ancestors itself: resolved
-    `ast_call_inherited` edges come from the `inherited_calls` Tier-2
+    inherited-call edges come from the `inherited_calls` Tier-2
     linker, so a test asserting on them must run the linker stack. This
     helper composes the two passes (inheritance for
     `extends`/`implements`/`includes`, then `inherited_calls` for
@@ -29,10 +30,14 @@ def _run_inherited_calls_pipeline(analyzer_result):
     )
     inh_result = link_inheritance(inh_ctx)
     combined = list(analyzer_result.edges) + list(inh_result.edges)
+    # The files' import tables, as the real pipeline hands them over: a stub
+    # that names its class by ``qualifier`` is read only for a file with one
+    # (ADR-0064).
     call_ctx = LinkerContext(
         repo_root=Path("/"),
         symbols=analyzer_result.symbols,
         edges=combined,
+        import_scopes=analyzer_result.import_scopes,
     )
     call_result = link_inherited_calls(call_ctx)
     return combined + list(call_result.edges)
@@ -4547,7 +4552,10 @@ end
         assert edge.confidence >= 0.75
 
     def test_find_factory_type_tracking(self, tmp_path: Path) -> None:
-        """var = ClassName.find(id) resolves var.method to ClassName#method."""
+        """``var = ClassName.find(id)`` does NOT type ``var``: what ``find``
+        returns is ActiveRecord's convention, not the source's (ADR-0064:
+        unresolved beats a guess). Only a construction types a variable. The
+        call goes out with no type and no bind."""
         from hypergumbo_lang_mainstream.ruby import analyze_ruby
 
         (tmp_path / "app.rb").write_text("""
@@ -4572,14 +4580,12 @@ end
         assert show is not None
         assert email is not None
 
-        edge = next(
-            (e for e in result.edges if e.src == show.id and e.dst == email.id),
-            None,
-        )
-        assert edge is not None, (
-            "Expected edge from UsersController#show to User#email"
-        )
-        assert (edge.evidence_type == "ast_call" and edge.meta.get("call_construct") == "method" and edge.meta.get("resolution_quality") == "typed_receiver")
+        assert not [e for e in result.edges if e.src == show.id and e.dst == email.id]
+        (stub,) = [
+            e for e in result.edges
+            if e.src == show.id and e.dst == "ruby:external:0-0:email:unresolved"
+        ]
+        assert "receiver_type_hint" not in stub.meta
 
     def test_variable_receiver_without_type_no_false_edge(self, tmp_path: Path) -> None:
         """Variable calls without tracked type still don't create false edges."""
@@ -5191,9 +5197,9 @@ class TestRubyStableShapeId:
         result = analyze_ruby(tmp_path)
         method = next(s for s in result.symbols if s.kind == "method")
         assert method.stable_id is not None
-        assert method.stable_id.startswith("hgstableid15:")
+        assert method.stable_id.startswith(STABLE_ID_PREFIX)
         assert method.shape_id is not None
-        assert method.shape_id.startswith("hgshapeid4:")
+        assert method.shape_id.startswith(SHAPE_ID_PREFIX)
 
     def test_class_has_stable_and_shape_id(self, tmp_path: Path) -> None:
         from hypergumbo_lang_mainstream.ruby import analyze_ruby
@@ -5204,9 +5210,9 @@ class TestRubyStableShapeId:
         result = analyze_ruby(tmp_path)
         cls = next(s for s in result.symbols if s.kind == "class")
         assert cls.stable_id is not None
-        assert cls.stable_id.startswith("hgstableid15:")
+        assert cls.stable_id.startswith(STABLE_ID_PREFIX)
         assert cls.shape_id is not None
-        assert cls.shape_id.startswith("hgshapeid4:")
+        assert cls.shape_id.startswith(SHAPE_ID_PREFIX)
 
 
 class TestRubyLinesOfCode:

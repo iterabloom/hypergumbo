@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Re-index the scip-java samples with the REAL tool and hold the result to the recording.
+
+Every pull request tests the scip-java backend on RECORDED indexes
+(``packages/hypergumbo-lang-scip-java/recorded/``): a Maven sample and a
+Gradle sample, indexed once by scip-java 0.14.2 and committed. Nothing on a
+pull request runs a JDK. This script is the other half: on a machine with a
+JDK, Maven, Gradle and the ``scip-java`` launcher on PATH, it copies each
+sample to a scratch directory, indexes it through the backend's own launch
+code (``run_scip_java_index``: the build tool flag, the goals, the proxy
+handling), translates the index, and compares the records and the ``calls``
+edges with what the recording module says, which was written from the
+samples' source. A difference exits 1 and is printed by sample.
+
+``--write`` additionally replaces each committed ``index.scip`` with the new
+bytes (``metadata.project_root`` set to ``file:///<sample>``, as the
+recording module says). Use it when the producer's version changes, then
+re-read every expectation in the recording module against the source.
+
+Run by ``.woodpecker/scip-java.yml`` (weekly, and when the backend's files
+change); locally::
+
+    PATH=<jdk>/bin:<maven>/bin:<gradle>/bin:<dir with scip-java>:$PATH \\
+        scripts/check-scip-java-recording
+"""
+from __future__ import annotations
+
+import argparse
+import shutil
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+RECORDED = REPO_ROOT / "packages" / "hypergumbo-lang-scip-java" / "recorded"
+
+
+def _calls(symbols, edges):
+    by_id = {s.id: s for s in symbols}
+    return sorted(
+        (by_id[e.src].path, by_id[e.src].name, by_id[e.dst].path, by_id[e.dst].name,
+         by_id[e.dst].span.start_line, e.line)
+        for e in edges if e.edge_type == "calls")
+
+
+def check(name: str, scratch: Path, *, write: bool) -> list[str]:
+    from hypergumbo_core.scip._generated import scip_pb2
+    from hypergumbo_lang_scip_java.invoke import run_scip_java_index
+    from hypergumbo_lang_scip_java.translate import translate_scip_java_to_hg
+    import recorded_scip_java_0_14_2 as recording
+
+    work = scratch / name
+    shutil.copytree(RECORDED / name, work, ignore=shutil.ignore_patterns("index.scip"))
+    out = scratch / f"{name}-out"
+    out.mkdir()
+    started = time.monotonic()
+    data = run_scip_java_index(work, scratch=out, log=lambda line: print(f"  {line}"))
+    print(f"{name}: indexed in {time.monotonic() - started:.1f} s, {len(data)} bytes")
+    index = scip_pb2.Index()
+    index.ParseFromString(data)
+    index.metadata.project_root = f"file:///{name}"
+    data = index.SerializeToString()
+    problems = []
+    if index.metadata.tool_info.version != recording.PRODUCER_VERSION:
+        problems.append(f"producer version {index.metadata.tool_info.version!r}, "
+                        f"recorded {recording.PRODUCER_VERSION!r}")
+    symbols, edges = translate_scip_java_to_hg(data, run_id="check")
+    got = sorted((s.path, s.span.start_line, s.kind, s.name) for s in symbols)
+    if got != sorted(recording.SYMBOLS[name]):
+        problems.append(f"records differ: only now {sorted(set(got) - set(recording.SYMBOLS[name]))}, "
+                        f"only recorded {sorted(set(recording.SYMBOLS[name]) - set(got))}")
+    calls = _calls(symbols, edges)
+    if calls != sorted(recording.CALLS[name]):
+        problems.append(f"calls differ: only now {sorted(set(calls) - set(recording.CALLS[name]))}, "
+                        f"only recorded {sorted(set(recording.CALLS[name]) - set(calls))}")
+    if write:
+        (RECORDED / name / "index.scip").write_bytes(data)
+        print(f"{name}: wrote {RECORDED / name / 'index.scip'}")
+    return problems
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
+    ap.add_argument("--write", action="store_true", help="replace the committed indexes")
+    ap.add_argument("samples", nargs="*", help="default: every sample")
+    args = ap.parse_args(argv)
+    sys.path.insert(0, str(RECORDED))
+    import recorded_scip_java_0_14_2 as recording
+
+    failed = False
+    with tempfile.TemporaryDirectory(prefix="hg-scip-java-check-") as scratch:
+        for name in args.samples or recording.SAMPLES:
+            problems = check(name, Path(scratch), write=args.write)
+            for problem in problems:
+                print(f"{name}: {problem}")
+            print(f"{name}: {'DIFFERS' if problems else 'OK'}")
+            failed |= bool(problems)
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

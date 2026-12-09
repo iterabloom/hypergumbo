@@ -1,0 +1,35 @@
+- op: create  # 1c8a
+  at: '2026-11-19T18:48:12Z'  # 1c8a
+  by: agent  # 1c8a
+  actor: jgstern_agent  # 1c8a
+  clock: 1  # 1c8a
+  nonce: 1c8a  # 1c8a
+  data:  # 1c8a
+    kind: work_item  # 1c8a
+    title: "swift: same-named local types in two overloads of one generic function tie (function labelled by name only)"  # 1c8a
+    status: todo_hard  # 1c8a
+    priority: 3  # 1c8a
+    parent:  # 1c8a
+    tags:  # 1c8a
+    - stable_id  # 1c8a
+    isbefore: []  # 1c8a
+    duplicate_of: []  # 1c8a
+    not_duplicate_of: []  # 1c8a
+    pr_ref:  # 1c8a
+    description: "Swift: same-named local types inside two overloads of one generic function tie, because a function is labelled in the scope chain by name only.\n\nSibling shape of INV-fabih (nearest-owner hashing). Found by PR 3 agent 6 while building the extension where-clause hash (d2a883697). Related, by design per ADR-0035 (no stability across a type-parameter rename): renaming an in-repo type's parameter (struct Box<T> -> <U>) moves the ids of members of its constrained extensions, since the extension clause is hashed as written. Evidence: ~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/pr3/agent6/RESULTS.md residual 6."  # 1c8a
+    fields: {}  # 1c8a
+- op: update  # e520
+  at: '2026-11-29T22:42:00Z'  # e520
+  by: agent  # e520
+  actor: jgstern_agent  # e520
+  clock: 2  # e520
+  nonce: e520  # e520
+  set:  # e520
+    status: done  # e520
+- op: discuss  # 699d
+  at: '2026-11-29T22:42:00Z'  # 699d
+  by: agent  # 699d
+  actor: jgstern_agent  # 699d
+  clock: 3  # 699d
+  nonce: 699d  # 699d
+  message: "Owner ruling 2026-11-29 on the stable-id packet's section F (\"for F please close and rescope as you suggest\"). Re-run 2026-11-29 on dev c11796ace (scheme hypergumbo-stableid-v20), fixture copies under /tmp/packet_f_rerun (sources kept in ~/hypergumbo_lab_notebook/bump_packet_11292026/fixtures/).\nCLOSED: the filed tie no longer reproduces. Fixture a.swift: `protocol P {}`, `protocol Q {}`, `func g<T: P>() { struct I { func m() {} } }`, `func g<T: Q>() { struct I { func m() {} } }`. `python -m hypergumbo_core run .` exit 0: the two structs I are hgstableid20 e58e328dfbc0216d (line 3) and 120425f6b85e4934 (line 4); the two I.m are 9cab9c4cf257d700 and f1baa376e5fac170. Four distinct ids, no tie.\nTHE FIX: commit 2a83243d3 \"fix(swift): scope local declarations by their enclosing callable\" (PR #2304, v17). The packet's reader ran the same fixture on the source one commit before it (both I one id, both I.m one id) and at it (today's four ids): bump_packet_11292026/g4.md.\nNOT CHECKED: generic functions that differ by something other than a bound on one type parameter."  # 699d

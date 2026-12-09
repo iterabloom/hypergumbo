@@ -1,0 +1,28 @@
+- op: create  # 2c78
+  at: '2026-12-03T14:32:28Z'  # 2c78
+  by: agent  # 2c78
+  actor: jgstern_agent  # 2c78
+  clock: 1  # 2c78
+  nonce: 2c78  # 2c78
+  data:  # 2c78
+    kind: work_item  # 2c78
+    title: "An extension function is not found for a receiver typed from its origin, nor resolved as a producing call (receiver_type_dispatch reads only the hint)"  # 2c78
+    status: todo_hard  # 2c78
+    priority: 2  # 2c78
+    parent:  # 2c78
+    tags:  # 2c78
+    - analysis_quality  # 2c78
+    - shared_call_resolution  # 2c78
+    isbefore: []  # 2c78
+    duplicate_of: []  # 2c78
+    not_duplicate_of: []  # 2c78
+    pr_ref:  # 2c78
+    description: "STATEMENT: an extension function is found for a receiver whatever typed the receiver, and its declared return type types a call on its result. OBSERVED: `receiver_type_dispatch` reads only `receiver_type_hint`, so a receiver the shared pass typed from a `receiver_origin` is never matched to an extension declared on that type; and a producing call that IS an extension (`clientTls.clientSocket(..)`, extension `FakeTls.clientSocket(): FakeSslSocket`, FakeNetworkTesting.kt:58) does not resolve inside the pass, so `clientSslSocket.startHandshake()` and `.close()` in FakeTlsTest.kt lost their (right) targets. Second route to the same end, not built: the analyzer states a literal's type (`String`, `Int`) as the receiver's type, so `\"..\".toHttpUrl()` is bound by its receiver type; today it is bound by name, only when the extension is the name's one holder among callables that declare a receiver. Evidence: ~/hypergumbo_lab_notebook/demo_prep_12022026/origins_pr2_results/ (RESULTS_core.md, RESULTS_kotlin.md, RESULTS_java.md; the blind judge's items.json, verdicts.json and key); maps ~/hg_wt_scratch/origins/okhttp.tip3.json and jedis.tip3.json against ~/hg_wt_scratch/rfacts/okhttp.after.json and jedis.after.json. Found while building receiver origins (PR #2538, ADR-0064 step 1)."  # 2c78
+    fields: {}  # 2c78
+- op: discuss  # 787e
+  at: '2026-12-06T11:23:49Z'  # 787e
+  by: agent  # 787e
+  actor: jgstern_agent  # 787e
+  clock: 2  # 787e
+  nonce: 787e  # 787e
+  message: "SAME MECHANISM MEASURED FOR C# (PR #2580, 2026-12-06): an extension method is never reached from a receiver the pass typed from an origin (inherited_calls looks up the type and its ancestors; receiver_type_dispatch reads only the stub's own receiver_type_hint). Polly: 1,653 of 10,005 open untyped method sites land on a typed repository receiver whose method is only an extension (inventory ~/hg_wt_scratch/batch7/inventory/csharp/); test/Polly.Specs/PolicyKeySpecs.cs:18 `Policy.Handle<Exception>().Retry()`. It is why the C# analyzer keeps its own typing of a call result: handing it to the pass lost 14 right Polly pairs (GetRateLimiter(..) then rateLimiter.ShouldPermitNExecutions(), an extension of IRateLimiter) and gained none. Producing calls that are themselves extension methods stay unbound too (6 of 20 unbound Polly origins read)."  # 787e

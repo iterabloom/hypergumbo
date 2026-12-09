@@ -4,10 +4,13 @@
 # Flask-RESTful is a Flask extension for building REST APIs with Resource classes.
 # Routes are registered via api.add_resource(ResourceClass, '/path').
 
+# Rows that keyed a call on `decorator:` were deleted (audit 0027): the matcher
+# reads decorator / annotation syntax only, so a call never matched them.
+
 # ADR-0061: shipped, not maintained by hypergumbo. `retrieved` is the date these
 # rows were last edited, the latest date they can have been checked upstream.
 provenance: community
-retrieved: 2026-06-18
+retrieved: 2026-11-22
 id: flask-restful
 language: python
 
@@ -45,6 +48,8 @@ patterns:
   - concept: request_parser
     base_class: "^reqparse\\.RequestParser$"
 
-  # Flask-RESTful abort helper
+  # The Api's error hook overridden in a subclass: class JsonErrorApi(Api):
+  # def handle_error(self, e). The Api calls it when a resource raises.
   - concept: error_handler
-    decorator: "^abort$"
+    method_name: "^handle_error$"
+    parent_base_class: "^(flask_restful\\.)?Api$"

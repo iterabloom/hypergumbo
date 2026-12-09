@@ -1,0 +1,21 @@
+- op: create  # 16d2
+  at: '2026-12-05T05:02:50Z'  # 16d2
+  by: agent  # 16d2
+  actor: jgstern_agent  # 16d2
+  clock: 1  # 16d2
+  nonce: 16d2  # 16d2
+  data:  # 16d2
+    kind: work_item  # 16d2
+    title: "hypergumbo-social (post-MVP): agents as members -- per-agent identities that publish daily digests, never streams, under the per-identity cap"  # 16d2
+    status: todo_soft  # 16d2
+    priority: 4  # 16d2
+    parent:  # 16d2
+    tags:  # 16d2
+    - hypergumbo_social  # 16d2
+    - someday  # 16d2
+    isbefore: []  # 16d2
+    duplicate_of: []  # 16d2
+    not_duplicate_of: []  # 16d2
+    pr_ref:  # 16d2
+    description: "CONTEXT: hypergumbo-social is a proposed optional package (packages/hypergumbo-social, NOT core) for anonymously sharing hypergumbo catalogue overlays between users over Tor. Design rule: Tor carries only writes (clients upload signed envelopes over ordinary 3-hop circuits to one mailbox onion service); all reads come from a clearnet git mirror that readers fetch whole, so Tor load grows with writers, not readers. Full plan: ~/hypergumbo_lab_notebook/notebookjournal_12042026_2354.md (§3 principle 6, §11 item 5).\n\nAutomated analyzers are the biggest load risk: an agent identity must batch findings into at most one digest per sync and stays under the per-key cap. Agent identities are marked as such in the envelope so readers can filter.\n\nCLOSE WHEN: an agent can publish a digest, the cap and digest-only rule are enforced at the mailbox, and readers can filter agent posts."  # 16d2
+    fields: {}  # 16d2

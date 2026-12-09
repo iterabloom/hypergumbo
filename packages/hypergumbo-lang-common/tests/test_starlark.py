@@ -7,6 +7,7 @@ Tests verify that the Starlark analyzer correctly extracts:
 - Load statements
 - Variable assignments
 """
+import re
 from pathlib import Path
 from unittest.mock import patch
 
@@ -173,6 +174,33 @@ DEFAULT_VISIBILITY = ["//visibility:public"]
         assert "COMMON_COPTS" in var_names
         assert "DEFAULT_VISIBILITY" in var_names
 
+    def test_a_label_name_with_a_colon_is_a_node_id(self, temp_repo: Path) -> None:
+        """``//x:a:b`` names target ``a:b``; its stand-in dst is minted by
+        ``ir.format_legacy_dst``, which spelled the name slot raw, so the
+        endpoint was no id (ADR-0036 Ruling 1). The ref keeps the name as
+        written. Control: ``@ext//p:q`` is spelled as before."""
+        from hypergumbo_core.analyze.edge_target import non_id_edge_endpoints
+
+        (temp_repo / "BUILD").write_text('''
+cc_library(
+    name = "lib",
+    srcs = ["lib.cc"],
+    deps = ["//x:a:b", "@ext//p:q"],
+)
+''')
+        result = analyze_starlark(temp_repo)
+        deps = sorted(
+            (e.dst, e.dst_ref.name if e.dst_ref else None)
+            for e in result.edges if e.edge_type == "depends_on"
+        )
+        assert deps == [
+            ("starlark://x:0-0:a.b:unresolved", "a:b"),
+            ("starlark:@ext//p:0-0:q:unresolved", "q"),
+        ]
+        assert non_id_edge_endpoints(
+            result.symbols, result.edges, grammar_only=True,
+        ) == []
+
     def test_analyzes_target_deps_edges(self, temp_repo: Path) -> None:
         """Creates dependency edges between targets."""
         (temp_repo / "BUILD").write_text('''
@@ -226,6 +254,20 @@ py_binary(name = "app", srcs = ["app.py"])
         assert result.run is not None
         assert result.run.pass_id == "starlark"
         assert result.run.files_analyzed >= 1
+
+    def test_run_id_is_minted_with_the_uuid_prefix(self, temp_repo: Path) -> None:
+        """The run id is ``uuid:<UUID v4>`` like every other producer's
+        (``ir.new_execution_id``); it was a bare UUID. Each symbol and edge
+        names that run."""
+        (temp_repo / "BUILD").write_text(
+            'load("//:defs.bzl", "x")\npy_binary(name = "app", srcs = ["app.py"])\n'
+        )
+        result = analyze_starlark(temp_repo)
+        run_id = result.run.execution_id
+        assert re.fullmatch(r"uuid:[0-9a-f-]{36}", run_id)
+        assert result.symbols and result.edges  # reach
+        assert {s.origin_run_id for s in result.symbols} == {run_id}
+        assert {e.origin_run_id for e in result.edges} == {run_id}
 
     def test_analysis_run_has_config_fingerprint(self, temp_repo: Path) -> None:
         """INV-kotiz: starlark run must have non-empty config_fingerprint."""
@@ -342,8 +384,9 @@ def caller():
         resolved_call = next((e for e in call_edges if "internal_helper" in e.dst and "external" not in e.dst), None)
         assert resolved_call is not None
         # A resolved call's confidence is the ast_call pathway graded by the
-        # lookup's resolution score (Edge.create's resolution_score)
-        assert resolved_call.confidence > 0.70
+        # lookup's resolution score (Edge.create's resolution_score), in the
+        # band of its mark: bound by name at a full match, the name mark's base
+        assert resolved_call.confidence == 0.70
 
 
 class TestDependencyLabelsResolve:

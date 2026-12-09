@@ -169,7 +169,9 @@ class TestTheVerdict:
         cav = next(c for c in verdict.caveats
                    if c["kind"] == CAVEAT_ANALYZER_METHOD_CALL_BLIND)
         assert cav["entries"] == ["kotlin"]
-        assert "kotlin" in cav["detail"]
+        # The scale is the catalogue the coverage was computed over, not a
+        # fresh load of the shipped one (WI-tobit).
+        assert "kotlin (1 of 1 catalogued primitives" in cav["detail"]
 
     def test_a_sighted_language_keeps_a_bare_confirmed(self) -> None:
         """FALSIFIABILITY CONTROL. Without this the test above is satisfied by
@@ -216,13 +218,14 @@ class TestTheCaveatSentence:
     def test_it_names_the_language_and_the_scale(self, blind_kotlin: None) -> None:
         """"Some calls were not seen" is unactionable; "kotlin, 181 of 186
         catalogued primitives are method-kind" tells a reader whether this
-        verdict is worth anything for their repository. The counts come from
-        the SHIPPED catalogue, so they cannot go stale against it."""
+        verdict is worth anything for their repository. The counts are the
+        run's resolved catalogue's (``BoundaryCoverage.method_kind_counts``),
+        so they cannot go stale against it."""
         from hypergumbo_core.verify_claims import (
             _analyzer_method_call_blind_caveat,
         )
-        cav = _analyzer_method_call_blind_caveat(["kotlin"])
-        assert "kotlin (" in cav["detail"]
+        cav = _analyzer_method_call_blind_caveat(["kotlin"], {"kotlin": (3, 4)})
+        assert "kotlin (3 of 4 catalogued primitives" in cav["detail"]
         assert "method-kind" in cav["detail"]
         assert "Declared 2026-08-23" in cav["detail"]
 
@@ -230,7 +233,7 @@ class TestTheCaveatSentence:
         from hypergumbo_core.verify_claims import (
             _analyzer_method_call_blind_caveat,
         )
-        cav = _analyzer_method_call_blind_caveat(["javascript", "kotlin"])
+        cav = _analyzer_method_call_blind_caveat(["javascript", "kotlin"], {})
         assert "languages whose analyzer" in cav["detail"]
         assert cav["entries"] == ["javascript", "kotlin"]
 
@@ -242,6 +245,7 @@ class TestTheCaveatSentence:
         from hypergumbo_core.verify_claims import (
             _analyzer_method_call_blind_caveat,
         )
-        cav = _analyzer_method_call_blind_caveat(["a-language-nobody-measured"])
+        cav = _analyzer_method_call_blind_caveat(["a-language-nobody-measured"], {})
         assert "Declared" not in cav["detail"]
-        assert "a-language-nobody-measured" in cav["detail"]
+        # No resolved catalogue, no count: the language is named bare.
+        assert "a-language-nobody-measured." in cav["detail"]

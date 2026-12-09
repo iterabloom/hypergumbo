@@ -25,7 +25,9 @@ How It Works
 1. Check if tree-sitter with PowerShell grammar is available
 2. If not available, return skipped result (not an error)
 3. Parse all PowerShell files and extract symbols
-4. Detect Import-Module and using statements for import edges
+4. Detect Import-Module and using statements for import edges (file node ->
+   ``make_module_import_dst("powershell", <module>)``; it was
+   ``powershell:?:?:<module>:module``, ``?`` in the span slot, WI-tatop)
 5. Detect command invocations for call edges
 
 Why This Design
@@ -57,6 +59,7 @@ from hypergumbo_core.analyze.base import (
     find_child_by_type,
     iter_tree,
     make_file_id,
+    make_module_import_dst,
     make_symbol_id,
     make_unresolved_edge,
     node_text,
@@ -220,7 +223,7 @@ def _process_import_module(
                 if module_text and not module_text.startswith("-"):
                     edges.append(Edge.create(
                         src=make_file_id("powershell", file_path),
-                        dst=f"powershell:?:?:{module_text}:module",
+                        dst=make_module_import_dst("powershell", module_text),
                         edge_type="imports",
                         evidence_type="import",
                         line=node.start_point[0] + 1,
@@ -250,7 +253,7 @@ def _process_using_command(
             module_name = tokens[1]
             edges.append(Edge.create(
                 src=make_file_id("powershell", file_path),
-                dst=f"powershell:?:?:{module_name}:module",
+                dst=make_module_import_dst("powershell", module_name),
                 edge_type="imports",
                 evidence_type="import",
                 line=node.start_point[0] + 1,
@@ -264,14 +267,14 @@ def _extract_powershell_symbols(
     source: bytes,
     file_path: str,
     run_id: str,
-    symbols: list[Symbol],
+    analysis: FileAnalysis,
     symbol_registry: dict[str, Symbol],
-    node_for_symbol: dict[str, "tree_sitter.Node"] | None = None,
 ) -> None:
     """Extract symbols from a parsed PowerShell file (pass 1).
 
-    Optionally populates *node_for_symbol* to enable base-class shape_id
-    auto-wiring (spec §6 shape_id).
+    Each symbol goes through ``analysis.add_symbol`` with its node (base-class
+    shape_id auto-wiring, spec §6 shape_id): two same-name functions on one
+    line get two ids, the later with its ``@<column>`` (ADR-0036 Ruling 1).
     """
     # WI-bokab (v7): file-identity anchor for this file's symbols. ``file_path``
     # is the repo-relative path here — the ``extract_symbols_from_file`` override
@@ -314,9 +317,7 @@ def _extract_powershell_symbols(
                     qualified_name=nested_qualified_name(enclosing, func_name),
                     file_stable_id=file_stable_id,
                 )
-                symbols.append(sym)
-                if node_for_symbol is not None:
-                    node_for_symbol[sym.id] = node
+                analysis.add_symbol(sym, node)
                 # Register functions for call resolution
                 if kind in ("function", "filter", "workflow"):
                     symbol_registry[func_name] = sym
@@ -360,6 +361,7 @@ def _extract_powershell_edges(
                                 resolution_score=lookup_result.confidence,
                                 origin=PASS_ID,
                                 origin_run_id=run_id,
+                                resolved_by=lookup_result.resolved_by,
                             ))
                         else:
                             # External cmdlet or function. WI-nigah Tier 2:
@@ -437,8 +439,7 @@ class PowerShellAnalyzer(TreeSitterAnalyzer):
 
         _extract_powershell_symbols(
             tree, source, rel_path, run.execution_id,
-            analysis.symbols, symbol_registry,
-            node_for_symbol=analysis.node_for_symbol,
+            analysis, symbol_registry,
         )
 
         # Populate symbol_by_name for edge resolution (functions/filters/workflows)

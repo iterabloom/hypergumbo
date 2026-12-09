@@ -17,7 +17,10 @@ How It Works
 Uses TreeSitterAnalyzer base class for two-pass orchestration:
 1. Pass 1: parse all .capnp files and extract symbols
 2. Pass 2: create import edges and interface-to-method ``contains`` edges,
-   both built by one shared helper
+   both built by one shared helper. An import ends on the imported file's
+   node when the tree holds it (:func:`_import_candidates`: a name opening
+   with ``/`` is read along the import path, any other next to the
+   importing file), else on the ``make_module_import_dst`` stand-in
 
 The base class handles grammar checking, parser creation, file discovery,
 and result assembly. This module provides only the Cap'n Proto-specific
@@ -54,6 +57,7 @@ interfaces and enums keep the table formula, over the same chain
 """
 from __future__ import annotations
 
+import posixpath
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Iterator, Optional
 
@@ -66,8 +70,10 @@ from hypergumbo_core.analyze.base import (
     iter_tree,
     make_symbol_id,
     make_file_id,
+    make_module_import_dst,
     node_text,
 )
+from hypergumbo_core.analyze.edge_target import in_tree_file_id, search_path_candidates
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.overload_arity import declared_arity_stable_id, scoped_table_stable_id
 
@@ -165,14 +171,37 @@ def _get_interface_name_for_method(node: "tree_sitter.Node", source: bytes) -> O
     return None  # pragma: no cover - defensive
 
 
+def _import_candidates(rel_path: str, written: str) -> list[str]:
+    """Where ``import "<written>"`` in the file at ``rel_path`` may be.
+
+    Cap'n Proto reads a name that opens with ``/`` along its import path
+    (``-I``), whose roots are not known here but one of which holds the
+    importing file, so each directory above it is tried
+    (``search_path_candidates``); any other name is relative to the
+    importing file's directory, and only there.
+    """
+    if written.startswith("/"):
+        return search_path_candidates(rel_path, written.lstrip("/"))
+    return [posixpath.join(posixpath.dirname(rel_path), written)]
+
+
 def _extract_symbols_and_edges(
     tree: "tree_sitter.Tree",
     source: bytes,
     file_path: str,
     run_id: str,
+    abs_path: Path,
 ) -> tuple[list[Symbol], list[Edge]]:
-    """Extract all symbols and edges from a parsed Cap'n Proto file."""
-    symbols: list[Symbol] = []
+    """Extract all symbols and edges from a parsed Cap'n Proto file.
+
+    ``file_path`` is the repository-relative path, ``abs_path`` the file on
+    disk (the import lookup derives the repository root from the two).
+    """
+    # Every symbol goes through ``add_symbol``: two same-name declarations on
+    # one line are two symbols with one location id, and the later takes its
+    # ``@<column>`` (ADR-0036 Ruling 1) before an edge below copies its id.
+    declared = FileAnalysis()
+    symbols = declared.symbols
     edges: list[Edge] = []
 
     # Track interface symbols for creating contains edges
@@ -234,14 +263,14 @@ def _extract_symbols_and_edges(
             if name_node:
                 struct_name = node_text(name_node, source).strip()
                 prefix = _get_struct_prefix(node, source)
-                symbols.append(make_symbol(node, struct_name, "struct", prefix=prefix))
+                declared.add_symbol(make_symbol(node, struct_name, "struct", prefix=prefix))
 
         elif node.type == "interface":
             name_node = find_child_by_type(node, "type_identifier")
             if name_node:
                 interface_name = node_text(name_node, source).strip()
                 interface_sym = make_symbol(node, interface_name, "interface")
-                symbols.append(interface_sym)
+                declared.add_symbol(interface_sym)
                 interface_symbols[interface_name] = interface_sym
 
         elif node.type == "method":
@@ -255,7 +284,7 @@ def _extract_symbols_and_edges(
                     prefix=_scope_chain(node, source),
                     signature=method_sig
                 )
-                symbols.append(method_sym)
+                declared.add_symbol(method_sym)
 
                 # Create contains edge from interface to method
                 if interface_name and interface_name in interface_symbols:
@@ -276,13 +305,13 @@ def _extract_symbols_and_edges(
             name_node = find_child_by_type(node, "enum_identifier")
             if name_node:
                 enum_name = node_text(name_node, source).strip()
-                symbols.append(make_symbol(node, enum_name, "enum"))
+                declared.add_symbol(make_symbol(node, enum_name, "enum"))
 
         elif node.type == "const":
             name_node = find_child_by_type(node, "const_identifier")
             if name_node:
                 const_name = node_text(name_node, source).strip()
-                symbols.append(make_symbol(
+                declared.add_symbol(make_symbol(
                     node, const_name, "const", prefix=_scope_chain(node, source),
                 ))
 
@@ -295,12 +324,17 @@ def _extract_symbols_and_edges(
                             for path_child in import_child.children:
                                 if path_child.type == "string_fragment":
                                     import_path = node_text(path_child, source).strip()
+                                    found = in_tree_file_id(
+                                        abs_path, file_path,
+                                        _import_candidates(file_path, import_path),
+                                    )
                                     edges.append(Edge.create(
                                         src=make_file_id("capnp", file_path),
-                                        dst=f"capnp:{import_path}:1-1:file:file",
+                                        dst=found or make_module_import_dst("capnp", import_path),
                                         edge_type="imports",
                                         evidence_type="ast_import",
                                         line=node.start_point[0] + 1,
+                                        is_resolved=found is not None,
                                         origin=PASS_ID,
                                         origin_run_id=run_id,
                                     ))
@@ -321,7 +355,9 @@ class CapnpAnalyzer(TreeSitterAnalyzer):
     ) -> FileAnalysis:
         """Extract Cap'n Proto symbols (structs, interfaces, methods, etc.)."""
         analysis = FileAnalysis()
-        symbols, edges = _extract_symbols_and_edges(tree, source, rel_path, run.execution_id)
+        symbols, edges = _extract_symbols_and_edges(
+            tree, source, rel_path, run.execution_id, file_path,
+        )
         analysis.symbols.extend(symbols)
         # Store edge data for Pass 2 retrieval via import_aliases
         for i, edge in enumerate(edges):
@@ -342,7 +378,9 @@ class CapnpAnalyzer(TreeSitterAnalyzer):
         resolver: "NameResolver",
     ) -> list[Edge]:
         """Re-extract edges from Cap'n Proto file during Pass 2."""
-        _, edges = _extract_symbols_and_edges(tree, source, rel_path, run.execution_id)
+        _, edges = _extract_symbols_and_edges(
+            tree, source, rel_path, run.execution_id, file_path,
+        )
         return edges
 
 

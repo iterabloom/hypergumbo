@@ -1,6 +1,6 @@
 {
-  "last_audit_sha": "1f54c7e4925fe4459f8e6ce70254f6178378c9a4",
-  "last_audit_iso_date": "2026-10-30T17:54:53.581411-04:00",
-  "suspect_domain": "consumer-agreement",
-  "audits_run": 21
+  "last_audit_sha": "1cf7b563320e961990fa2ff74a72e4761d4e31e1",
+  "last_audit_iso_date": "2026-12-08T16:20:14.776554-05:00",
+  "suspect_domain": "instantiates",
+  "audits_run": 25
 }

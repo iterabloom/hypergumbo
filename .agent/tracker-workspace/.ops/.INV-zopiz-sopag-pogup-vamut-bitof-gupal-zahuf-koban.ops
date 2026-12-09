@@ -53,3 +53,18 @@
   clock: 5  # 115e
   nonce: 115e  # 115e
   message: "P2 REVIEW 2026-11-01 (dev 24d0b860ee; owner-requested re-check of the 51 open P2 violated/todo_hard/todo_soft items; fixtures and outputs under ~/hypergumbo_lab_notebook/p2_review_11012026/A1/). VERDICT: CURRENT. Gates still read `if analysis.symbols:` at csharp.py:2370, go.py:6703, kotlin.py:2958, ruby.py:3634 (lines drifted, text unchanged). Fixtures: top.rb and spec/foo_spec.rb -> no file node, no edges, while with_def.rb -> imports json + calls file -> puts, Foo.bar; Imports.kt -> nothing vs Decl.kt -> imports + 2 calls; go reg.go (`var _ = lib.Register()`) -> nothing; C# Program.cs -> nothing vs Helper.cs -> imports System + call. ROOT-CAUSE GROUP: analyzer has no arm for the construct / early exit (with WI-kavam, WI-gokun, WI-zihuf). Status unchanged."  # 115e
+- op: update  # 64da
+  at: '2026-12-02T12:29:51Z'  # 64da
+  by: agent  # 64da
+  actor: jgstern_agent  # 64da
+  clock: 6  # 64da
+  nonce: 64da  # 64da
+  set:  # 64da
+    status: satisfied  # 64da
+- op: discuss  # 5d94
+  at: '2026-12-02T12:29:52Z'  # 5d94
+  by: agent  # 5d94
+  actor: jgstern_agent  # 5d94
+  clock: 7  # 5d94
+  nonce: 5d94  # 5d94
+  message: "Fixed in PR #2517 (merged to dev 39cc283d1). Ruby, Go, Kotlin and C# no longer drop a file whose pass 1 found no symbols: only an unreadable file is skipped; top-level calls and imports anchor on the file node; a read file with nothing to emit states no_candidate_construct. BEHAVIORAL EVIDENCE re-run on merged dev: closure fixture ~/hg_wt_scratch/zopiz/{rb,go,kt,cs} (RSpec spec, Go imports + var _ = register(), import-only .kt, C# top-level Program.cs) -> 'rb=11 go=4 kt=2 cs=9 skipped=0' (base 5ca22ed53: all 0, skipped=5). The filed repro shape (require json; puts(1); Foo.bar(2)) is in the Ruby fixture. Tests: test_symbolless_file_edges.py (edges equal with/without a declaration; silence stated), mutation-checked. postal (Rails): +5060 edges, 0 lost (mostly unresolved RSpec/Rails DSL calls). Sweep: only these four analyzers had the gate; meson.py:374 has a related gate (subdir() include only with a project() symbol), not fixed, not measured. .kts/Rakefile/bin discovery is WI-pogad, untouched."  # 5d94

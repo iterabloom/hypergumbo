@@ -79,3 +79,18 @@
   clock: 9  # d039
   nonce: d039  # d039
   message: "Amendment 2026-11-03 (PR #2033): the 10-25 'SOURCE half FIXED' repro ('a tier-4-filtered gen_pb2.py's srcs come out as python:src/gen_pb2.py:0-0:file:external_symbol placeholders') no longer describes dev. Owner ruling on INV-saruf: ADR-0043 s4 mints boundary nodes only for endpoints that survive filtering, so a tier-filtered file's edges are now removed with it and no placeholder is minted for them (zero dangling edges still holds). The source half stays FIXED in the sense that matters here, no dangling src; the instantiates half is unaffected."  # d039
+- op: discuss  # 768e
+  at: '2026-12-02T09:07:24Z'  # 768e
+  by: agent  # 768e
+  actor: jgstern_agent  # 768e
+  clock: 10  # 768e
+  nonce: 768e  # 768e
+  message: "Fold 2026-12-02 (owner: fold the cross-priority duplicates found from the WI-sagiv cleanup). This family's only open member is WI-jubag-nopor-dojar-ludah-rorim-nuguv-vosoj-finuk (INV-jukok satisfied, WI-mujor and WI-ninuv done, WI-josik folded into WI-jubag 2026-11-01), and the live statement above is that item's scope. WI-jubag now carries priority 2 and a header saying so. An agent cannot close this item (a meta_invariant has no wont_do; deleted is human-only): it stays violated until WI-jubag is done, or the owner deletes it."  # 768e
+- op: update  # 0663
+  at: '2026-12-02T09:10:59Z'  # 0663
+  by: human  # 0663
+  actor: jgstern  # 0663
+  clock: 11  # 0663
+  nonce: '0663'  # 0663
+  set:  # 0663
+    status: deleted  # 0663

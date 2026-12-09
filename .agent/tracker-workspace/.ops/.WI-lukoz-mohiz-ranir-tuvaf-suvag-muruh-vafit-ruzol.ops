@@ -42,3 +42,12 @@
   clock: 4  # 7929
   nonce: '7929'  # 7929
   message: "DONE in PR #1280 (merged), discharge (a) IMPLEMENT, as this row recommended. TaintFlowFinding gains trusted_sink, carried from its sink's trust_level == \"trusted\" (taint.TRUST_LEVEL_TRUSTED) at the three construction sites. verify-claims excludes those flows from evidence_count and counts them in a new per-verdict trusted_sink_flows (the resource_naming_flows shape), and a clean verdict names them in details. Asked of the FINDING, never the zone, so one trusted sink does not clear its zone. Only \"trusted\" has an effect; \"semi-trusted\" and every other value are carried and inert, and the TaintSink docstring now says so. Schema 2.4 -> 2.5 (the 2.4 carve-out: an added key whose flows leave evidence_count). The spec's two promises and the cmd_verify_claims docstring now describe the behaviour and name the field.\n\nBEHAVIOURAL EVIDENCE, this row's own before/after test re-run on merged dev (claim host_secret -> subprocess; os.environ['CMD'] -> subprocess.run):\n  no override                        violated, evidence 1, trusted_sink_flows 0\n  --taint-sinks ... trust_level trusted     CONFIRMED_WITH_CAVEATS, evidence 0, trusted_sink_flows 1; details: '1 flow(s) reach that zone through a sink the project's catalogue declares trusted (trust_level: trusted); they are excluded on that declaration, not absent.'\n  --taint-sinks ... trust_level untrusted   violated, evidence 1, trusted_sink_flows 0\nTests: packages/hypergumbo-core/tests/test_trusted_sink_is_disclosed.py (4, including semi-trusted as a control).\n\nALSO IN #1280: WI-dojuh's coverage gap. The docstring edit made cli.py a changed file, so the PR added the missing core test (test_scoped_blindness_skips_repeats.py); check-package-coverage core passed after it."  # 7929
+- op: update  # 8ed7
+  at: '2026-12-08T21:56:21Z'  # 8ed7
+  by: agent  # 8ed7
+  actor: jgstern_agent  # 8ed7
+  clock: 5  # 8ed7
+  nonce: 8ed7  # 8ed7
+  set: {}  # 8ed7
+  add:  # 8ed7
+    tags: [concept_audit, concept_audit_20260906]  # 8ed7

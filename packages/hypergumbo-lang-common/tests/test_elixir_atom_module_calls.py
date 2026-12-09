@@ -189,15 +189,10 @@ class TestKnownGapsStayGaps:
     @pytest.mark.parametrize(
         ("call", "why"),
         [
-            ("mod.fun(1)", "receiver is a variable: no module evidence"),
-            ("@attr.thing(1)", "module attribute: needs attribute tracking"),
             ("f.(1)", "anonymous call: there is no named callee at all"),
             ('   :"Elixir.Foo".bar(1)', "quoted atom: 0 corpus sites, and the "
                                         ":\"Elixir.Foo\" <-> Foo normalisation "
                                         "has no evidence to decide it"),
-            ("__MODULE__.helper(1)", "enclosing-module receiver: a different "
-                                     "mechanism, and it targets first-party "
-                                     "code, so it cannot reach a catalogue row"),
         ],
     )
     def test_shape_emits_no_unresolved_call_edge(
@@ -208,6 +203,34 @@ class TestKnownGapsStayGaps:
         assert not [
             d for d in _call_dsts(result) if d.endswith(":unresolved")
         ], f"expected no edge ({why})"
+
+    @pytest.mark.parametrize(
+        ("call", "callee"),
+        [("mod.fun(1)", "fun"), ("@attr.thing(1)", "thing")],
+    )
+    def test_a_receiver_that_is_a_value_is_a_stub_on_a_receiver(
+        self, tmp_path: Path, call: str, callee: str,
+    ) -> None:
+        """ADR-0064 (batch 5e): a call on a variable or a module attribute was
+        dropped; it is now reported, named after the FUNCTION, with no module
+        and ``call_construct="method"`` (no import and no name binds it)."""
+        result = _analyze(tmp_path, MODULE % f"    {call}")
+        stubs = [e for e in result.edges if e.edge_type == "calls" and not e.is_resolved]
+        assert [(e.dst, e.meta["call_construct"], e.meta["argument_count"]) for e in stubs] == [
+            (f"elixir:external:0-0:{callee}:unresolved", "method", 1),
+        ]
+
+    def test_the_enclosing_module_receiver_is_the_modules_own_function(
+        self, tmp_path: Path,
+    ) -> None:
+        """ADR-0064 (batch 5e): ``__MODULE__.helper(1)`` is the enclosing
+        module's public ``helper/1``; when the module has none it is reported
+        with the module as its qualifier."""
+        result = _analyze(tmp_path, MODULE % "    __MODULE__.helper(1)")
+        stubs = [e for e in result.edges if e.edge_type == "calls" and not e.is_resolved]
+        assert [(e.dst, e.meta["qualifier"]) for e in stubs] == [
+            ("elixir:Probe:0-0:helper:unresolved", "Probe"),
+        ]
 
     @pytest.mark.parametrize(
         ("call", "why"),
@@ -234,8 +257,11 @@ class TestKnownGapsStayGaps:
         """
         result = _analyze(tmp_path, MODULE % f"    {call}")
 
+        # ``foo()`` inside ``foo().(3)`` is a bare call of its own (a stub
+        # since ADR-0064); the dot call names no function and makes nothing.
         assert not [
-            d for d in _call_dsts(result) if d.endswith(":unresolved")
+            d for d in _call_dsts(result)
+            if d.endswith(":unresolved") and d != "elixir:external:0-0:foo:unresolved"
         ], f"expected no edge ({why})"
 
     def test_a_variable_receiver_never_becomes_the_callee_name(

@@ -1,0 +1,44 @@
+- op: create  # 5604
+  at: '2026-11-28T20:37:01Z'  # 5604
+  by: agent  # 5604
+  actor: jgstern_agent  # 5604
+  clock: 1  # 5604
+  nonce: '5604'  # 5604
+  data:  # 5604
+    kind: work_item  # 5604
+    title: "go: only the root go.mod is read, so a module below the root binds no import (harbor: 9,507 of 15,079 resolved calls lost since the shared call resolution rollout)"  # 5604
+    status: todo_hard  # 5604
+    priority: 1  # 5604
+    parent:  # 5604
+    tags:  # 5604
+    - shared_call_resolution  # 5604
+    - analysis_quality  # 5604
+    - go  # 5604
+    isbefore: []  # 5604
+    duplicate_of: []  # 5604
+    not_duplicate_of: []  # 5604
+    pr_ref:  # 5604
+    description: "STATEMENT\nA Go import path that a go.mod of the analysed tree names is bound to its directory, wherever in the tree that go.mod sits.\n\nWHAT HAPPENS NOW (dev b2a160f7e)\ngo.py reads the ROOT go.mod only (`_read_go_module_path`, `_GoTree.package_dir`; the module docstring says \"no nested module\"). A repository whose module is below the root has no module to the analyzer, every import is left out as \"no go.mod\", and every call through an import, and every receiver typed through one, is unresolved.\n\nMEASURED (the full 51-repository arm at the end of the ADR-0064 rollout, 2026-11-28; before = dev c71f73df8)\nharbor (its only go.mod is src/go.mod): 15,079 resolved Go calls before, 6,105 after; 9,507 lost (5,503 marked import, 2,063 receiver_type, 1,938 name). 12 read: calls like `log.Debugf` to src/lib/log/logger.go, right before. caddy and alertmanager (go.mod at the root) lost 6% and 8.7%, as batch 5b's pared pass measured. No pared pass held a tree with a nested go.mod.\n\nANALOGUES NOT CHECKED\nSeveral go.mod files in one tree (a multi-module repository), `replace` directives that point into the tree, go.work. Rust reads every Cargo target (9fffaaeba); Swift finds its modules from Package.swift; other languages' manifests below the root were not looked at.\nSource: ~/hypergumbo_lab_notebook/full_arm_11282026/NOTES.md, compare.md."  # 5604
+    fields: {}  # 5604
+- op: update  # 5629
+  at: '2026-11-29T01:29:32Z'  # 5629
+  by: agent  # 5629
+  actor: jgstern_agent  # 5629
+  clock: 2  # 5629
+  nonce: '5629'  # 5629
+  set:  # 5629
+    status: done  # 5629
+- op: discuss  # 1fd2
+  at: '2026-11-29T01:29:32Z'  # 1fd2
+  by: agent  # 1fd2
+  actor: jgstern_agent  # 1fd2
+  clock: 3  # 1fd2
+  nonce: 1fd2  # 1fd2
+  message: "Fixed in PR #2448 (dev 7632a5dd7). Root cause: go.py read the root go.mod only. Fix: every go.mod of the tree is a module; an import path belongs to the module whose path is its longest prefix, a directory to the nearest go.mod above it. Filed repro re-run on dev's head (harbor, whose one go.mod is src/go.mod; map full_arm_11282026/final/robot_go_harbor.json): resolved Go call-family edges 13,812 (15,079 at the start c71f73df8, 6,105 when filed); 5,375 of them marked import (5,503 at the start); the filed example, calls to Debugf of src/lib/log/logger.go: 182 marked import. The 1,267 below the start are other, intended causes: the name mark is gone (2,126 to 0) and 309 binds through a guessed embedded type are refused (same PR). Production-path test: tests/test_go_nested_module.py runs the whole pipeline with go.mod at the root, in src/ and in services/api/, each with a same-named decoy; two modules side by side and one nested in another are unit-tested. Three mutations of the rule went red. NOT asserted: replace directives into the tree and go.work are not read (residual WI-dorol); manifests below the root in other languages were not tested."  # 1fd2
+- op: discuss  # 0805
+  at: '2026-11-29T01:29:55Z'  # 0805
+  by: agent  # 0805
+  actor: jgstern_agent  # 0805
+  clock: 4  # 0805
+  nonce: '0805'  # 0805
+  message: "Correction to the closing note: six mutations of the Go rule went red, not three (every go.mod read as the root's; shortest module path asked first; a nested module's directory given to the outer module; a type spelled by the last module's path; the last go.mod deciding direct or indirect; a path outside unless every module holds it)."  # 0805

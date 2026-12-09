@@ -1,0 +1,42 @@
+- op: create  # f87f
+  at: '2026-12-05T05:05:20Z'  # f87f
+  by: agent  # f87f
+  actor: jgstern_agent  # f87f
+  clock: 1  # f87f
+  nonce: f87f  # f87f
+  data:  # f87f
+    kind: work_item  # f87f
+    title: "hypergumbo-social: `social pull --from-dir D` installs followed authors' verified overlays and forces provenance: community on every file it writes"  # f87f
+    status: todo_soft  # f87f
+    priority: 3  # f87f
+    parent:  # f87f
+    tags:  # f87f
+    - hypergumbo_social  # f87f
+    - someday  # f87f
+    - catalogue  # f87f
+    - security  # f87f
+    isbefore:  # f87f
+    - WI-vatoh-mutij-lonij-lokog-vujiv-vadap-momoh-bunuv  # f87f
+    - WI-hisab-zulod-mufum-sobuj-nojap-pifub-jazig-jimos  # f87f
+    duplicate_of: []  # f87f
+    not_duplicate_of: []  # f87f
+    pr_ref:  # f87f
+    description: "CONTEXT: hypergumbo-social is a proposed optional package (packages/hypergumbo-social, NOT core) for anonymously sharing hypergumbo catalogue overlays between users over Tor. Design rule: Tor carries only writes (clients upload signed envelopes over ordinary 3-hop circuits to one mailbox onion service); all reads come from a clearnet git mirror that readers fetch whole, so Tor load grows with writers, not readers. Full plan: ~/hypergumbo_lab_notebook/notebookjournal_12042026_2354.md (§5, §9 step 2).\n\n- Reads every envelope in D, verifies it, keeps only followed authors, and installs the payload where the landing-location decision says.\n- SECURITY REQUIREMENT: hypergumbo takes a catalogue file's trust tier from its `provenance:` line (ADR-0061 ruling 3): `community` rows can add detections but never count as examined; a file with NO provenance line counts as vouched for by the user. So every file pull writes must carry provenance: community. An incoming payload that says builtin, or has no provenance line, is rewritten to community (or refused -- choose one and document it). A network peer must never vouch on the user's behalf; the user vouches by deleting the line by hand.\n- Explicit command only; analysis never triggers it. analysis_channel_token already puts channel files into the cache key, so a pull invalidates stale surveys -- add a test that proves it.\n- Decide and document what unfollow + pull does to previously installed files (remove vs keep).\n\nCLOSE WHEN: tests show (1) a pulled overlay changes analysis output, (2) its rows are reported as community tier, (3) a hostile provenance: builtin payload and a provenance-less payload are both installed as community or refused, (4) a tampered envelope and an unfollowed author's envelope install nothing, (5) the survey cache is invalidated by a pull."  # f87f
+    fields: {}  # f87f
+- op: update  # 9d2d
+  at: '2026-12-05T05:24:04Z'  # 9d2d
+  by: agent  # 9d2d
+  actor: jgstern_agent  # 9d2d
+  clock: 2  # 9d2d
+  nonce: 9d2d  # 9d2d
+  set:  # 9d2d
+    priority: 3  # 9d2d
+  remove:  # 9d2d
+    tags: [someday]  # 9d2d
+- op: discuss  # 61ca
+  at: '2026-12-05T05:27:46Z'  # 61ca
+  by: agent  # 61ca
+  actor: jgstern_agent  # 61ca
+  clock: 3  # 61ca
+  nonce: 61ca  # 61ca
+  message: "Landing location decided (owner, 2026-12-05): option A -- write `00-social--<author8>--<sha8>.yaml` directly into $XDG_CONFIG_HOME/hypergumbo/<family>.d/. Extra test required by the ruling: not every loader's clash behaviour between two files in the same <family>.d/ (one community-tier, one user-written) was checked when the ruling was made, so add a test per user-extensible family showing that when a pulled file and a user-written file define the same row, the user's row is the one used. If any loader resolves it the other way, file that as its own item instead of changing the prefix scheme silently. Unfollow cleanup works by the `00-social--<author8>--` prefix."  # 61ca

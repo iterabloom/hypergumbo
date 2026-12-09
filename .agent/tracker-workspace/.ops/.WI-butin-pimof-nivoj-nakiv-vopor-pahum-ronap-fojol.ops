@@ -1,0 +1,23 @@
+- op: create  # af90
+  at: '2026-12-06T13:55:25Z'  # af90
+  by: agent  # af90
+  actor: jgstern_agent  # af90
+  clock: 1  # af90
+  nonce: af90  # af90
+  data:  # af90
+    kind: work_item  # af90
+    title: "scala: call stubs state no arguments, so a string literal cannot drop an overload that takes a Seq or an Int, seen on http4s withQueryParam and Writer.append"  # af90
+    status: todo_hard  # af90
+    priority: 3  # af90
+    parent:  # af90
+    tags:  # af90
+    - scala  # af90
+    - shared_call_resolution  # af90
+    - call_graph  # af90
+    - batch7_followup  # af90
+    isbefore: []  # af90
+    duplicate_of: []  # af90
+    not_duplicate_of: []  # af90
+    pr_ref:  # af90
+    description: "REPRO (worker count on the Swift and Scala branch, 2026-12-06): http4s `withQueryParam(\"q\", \"v\")` ties with the overload taking collection.Seq[T]; Writer.append(',') and append(\";q=\") tie among 8 overloads. About 78 of http4s's 331 tie call sites write a string or char literal as the argument (a regex over the source lines); cats 0.\n\nMECHANISM: the Scala analyzer writes no meta arguments, and Scala's argument_fit table judges nothing, so every call the count leaves among several overloads is a tie.\n\nWHAT IT TAKES IN CORE FIRST: (a) argument_fit reads type arguments written with `<`; Scala writes Seq[T]. (b) Function types are read by `->`; Scala writes A => B, and a by-name parameter `=> T` must read as T. (c) A repeated parameter T* must be stripped before the element is judged. (d) \"A lambda against a repository class is a mismatch\" is wrong in Scala (SAM conversion): a table flag, or lambdas not stated. (e) Seq, List, Vector, Iterable count as arrays. (f) Scala resolves first without implicit views: a mismatch may drop a candidate only where it means \"not applicable without views\" (String against Seq or Int). Integer literals are not stated (they narrow and widen).\n\nEXTENT: Scala only. http4s and cats measured.\n\nCLOSE WHEN: the Scala analyzer states literal, labelled and construction arguments, the table judges them, the http4s withQueryParam site binds the String overload, and the bar of the batch (27 of 30 gained right; no more than a third of lost right before) is reported per tree."  # af90
+    fields: {}  # af90

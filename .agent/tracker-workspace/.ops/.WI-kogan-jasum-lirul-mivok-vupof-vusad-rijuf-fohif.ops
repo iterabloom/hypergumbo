@@ -1,0 +1,21 @@
+- op: create  # 5ba7
+  at: '2026-11-28T12:11:35Z'  # 5ba7
+  by: agent  # 5ba7
+  actor: jgstern_agent  # 5ba7
+  clock: 1  # 5ba7
+  nonce: 5ba7  # 5ba7
+  data:  # 5ba7
+    kind: work_item  # 5ba7
+    title: "cpp: defaults on a prototype are not read, a class declared outside the tree has no symbol, and four construction forms are still unreported"  # 5ba7
+    status: todo_hard  # 5ba7
+    priority: 3  # 5ba7
+    parent:  # 5ba7
+    tags:  # 5ba7
+    - shared_call_resolution  # 5ba7
+    - analysis_quality  # 5ba7
+    isbefore: []  # 5ba7
+    duplicate_of: []  # 5ba7
+    not_duplicate_of: []  # 5ba7
+    pr_ref:  # 5ba7
+    description: "What the C++ adapter of ADR-0064 batch 5d (PR #2431) leaves, counts on libzmq + grpc/src/cpp (the adapter's author's unless said):\n\n1. DEFAULTS ON A PROTOTYPE. A default argument declared on the prototype in a header and not repeated on the definition is not in the definition's meta parameters: no overload takes the call's count and the call is open. 22 sites lost against the base. Also: a call under one preprocessor branch with a count the other branch's definition takes (atomic_ptr.hpp `atomic_xchg_ptr`, judged right before).\n2. A CLASS DECLARED OUTSIDE THE ANALYSED TREE whose members are defined inside it (grpc `Server`: declared in include/, defined in src/cpp/server): the methods belong to no class symbol and a receiver typed `grpc::Server` binds nothing (judged right-before loss: `server->Start(..)`).\n3. CONSTRUCTIONS STILL UNREPORTED: 4 direct initialisations whose arguments are calls or sizeof (router.cpp:410, router.cpp:481, stream_listener_base.cpp:75, ws_listener.cpp:278: the grammar gives the arguments a declarator and the declaration reads as a prototype). A file-scope compound literal of a type inside a namespace is reported and stays unresolved: the file anchor has no declared name to look from (grpc metadata_exchange.cc:170 `RemoteAttribute{..}`). By decision not reported: a copy-initialisation `T x = f();` (a blind judge called 3 such base edges right).\n4. WOULD MISREAD: a local prototype `T f(Name);` whose parameter is a class name with no declarator reads as a construction. None on the two trees.\n5. A template specialisation: `dbuffer.check_read ()` on a `dbuffer_t<T>` whose only definition is the specialisation `dbuffer_t<msg_t>` is open (judged right before).\n6. 82 libzmq methods still belong to no class: namespace functions defined by their qualified name (kind method) and owners the grammar misreads.\n\nEXPECTED. Each bound on a fixture; (1) counted again on a tree with out-of-line definitions (22 here).\n\nRELATED: WI-divus (class heads with a macro misparse), WI-jutur (same-arity overloads), WI-tosut."  # 5ba7
+    fields: {}  # 5ba7

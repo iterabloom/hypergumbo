@@ -146,7 +146,7 @@ steps:
       - path: *code_paths
     commands:
       - pip install --upgrade pip
-      - pip install -e packages/hypergumbo-core -e packages/hypergumbo-lang-mainstream -e packages/hypergumbo-lang-common -e packages/hypergumbo-lang-extended1 -e packages/hypergumbo-lang-rust-analyzer -e packages/hypergumbo-lang-scip-python -e "packages/hypergumbo-tracker[dev,tui]"
+      - pip install -e packages/hypergumbo-core -e packages/hypergumbo-lang-mainstream -e packages/hypergumbo-lang-common -e packages/hypergumbo-lang-extended1 -e packages/hypergumbo-lang-rust-analyzer -e packages/hypergumbo-lang-scip-python -e packages/hypergumbo-lang-scip-typescript -e packages/hypergumbo-lang-scip-java -e "packages/hypergumbo-tracker[dev,tui]"
       - pip install "mypy~=2.1.0" "types-PyYAML~=6.0.12"
       - scripts/check-mypy-ratchet --mode=strict
 
@@ -174,7 +174,7 @@ steps:
     commands:
       - pip install --upgrade pip
       - pip install pytest pytest-cov pytest-xdist ruff bandit pip-audit jsonschema yamllint
-      - pip install -e packages/hypergumbo-core -e packages/hypergumbo-lang-mainstream -e packages/hypergumbo-lang-common -e packages/hypergumbo-lang-extended1 -e packages/hypergumbo-lang-rust-analyzer -e packages/hypergumbo-lang-scip-python -e "packages/hypergumbo-tracker[dev]"
+      - pip install -e packages/hypergumbo-core -e packages/hypergumbo-lang-mainstream -e packages/hypergumbo-lang-common -e packages/hypergumbo-lang-extended1 -e packages/hypergumbo-lang-rust-analyzer -e packages/hypergumbo-lang-scip-python -e packages/hypergumbo-lang-scip-typescript -e packages/hypergumbo-lang-scip-java -e "packages/hypergumbo-tracker[dev]"
       - ./scripts/generate-schema --check
       - ./scripts/generate-architecture --check
       - ./scripts/generate-security-md --check
@@ -223,7 +223,8 @@ steps:
       SMART_TEST_ACTIVE: "1"       # suppress conftest.py's smart-test re-exec
     commands:
       - apt-get update && apt-get install -y jq
-      - pip install --upgrade pip && pip install pytest
+      # pytest pinned to the dev extras' spec (tests/test_ci_pytest_pin.py).
+      - pip install --upgrade pip && pip install "pytest~=9.0.2"
       # -o addopts="" drops the repo's --cov addopts (pytest-cov is not installed
       # here); the *github* glob also catches test_hg_github_token_documented.py.
       - >
@@ -377,6 +378,25 @@ steps:
       - pip install -e packages/hypergumbo-tracker
       - scripts/tracker validate
 
+  # ── the scheduled verdict's transport, checked on the runner that uses it ──
+  # scripts/publish-scheduled-verdict pushes the scheduled runs' verdicts from
+  # THIS runner by ssh on port 443 (ssh.github.com: the runner cannot reach
+  # port 22, and the first scheduled run published nothing for that reason).
+  # The push itself happens only in the scheduled workflows, so a change that
+  # breaks its transport would otherwise be found at the next 01:00 UTC run.
+  # `probe` makes the connection and checks GitHub's host key against the
+  # pinned ones. It offers no key: the deploy-key secret is not given to pull
+  # requests. Runs only when the publisher changes.
+  - name: verdict-transport-probe
+    image: python:3.11-bookworm
+    depends_on: []
+    when:
+      - path:
+          include:
+            - "scripts/publish-scheduled-verdict"
+    commands:
+      - scripts/publish-scheduled-verdict probe
+
   # ── build the 3 vendored grammars ONCE into a workspace dir ────────────────
   # Written to $CI_WORKSPACE/.grammar-wheels (shared across steps in this run),
   # so the pytest step installs from them instead of rebuilding. This is the
@@ -391,7 +411,7 @@ steps:
       - ./scripts/build-source-grammars --wheels-dir "$CI_WORKSPACE/.grammar-wheels"
 
   # ── self-claim drift gate: REMOVED FROM THIS PIPELINE (owner decision,
-  #    2026-08-30). It now runs ONLY on the twice-daily full-suite cron.
+  #    2026-08-30). It now runs ONLY on the scheduled full-suite cron.
   #
   # The history matters because this reverses a reversal. The gate was moved
   # INTO this pipeline under INV-bobor, after a self-claim regression
@@ -462,7 +482,7 @@ steps:
       # step was the only one that did not, so any PR whose manifest happened
       # to select a test that shells out to `python -m hypergumbo` failed with
       # "No module named hypergumbo" — and stayed invisible until one did.
-      - pip install -e packages/hypergumbo-core -e packages/hypergumbo-lang-mainstream -e packages/hypergumbo-lang-common -e packages/hypergumbo-lang-extended1 -e packages/hypergumbo-lang-rust-analyzer -e packages/hypergumbo-lang-scip-python -e "packages/hypergumbo-tracker[dev,tui]" -e packages/hypergumbo
+      - pip install -e packages/hypergumbo-core -e packages/hypergumbo-lang-mainstream -e packages/hypergumbo-lang-common -e packages/hypergumbo-lang-extended1 -e packages/hypergumbo-lang-rust-analyzer -e packages/hypergumbo-lang-scip-python -e packages/hypergumbo-lang-scip-typescript -e packages/hypergumbo-lang-scip-java -e "packages/hypergumbo-tracker[dev,tui]" -e packages/hypergumbo
       - ./scripts/build-source-grammars --wheels-dir "$CI_WORKSPACE/.grammar-wheels"
       - |
         set -e
@@ -647,6 +667,19 @@ steps:
           exit 1
         fi
 
+        # WI-kunah: the tests of the selected files that the by-statement
+        # selector left out, as the manifest's "#- <id>" lines (its
+        # DESELECTED_TESTS section; a comment to every older reader, which
+        # then runs whole files). The plugin deselects exactly those ids; a
+        # test the list does not name runs. No list, no plugin.
+        DESELECT_FILE="$(mktemp)"
+        sed -n 's/^#- //p' "$MANIFEST_SRC" > "$DESELECT_FILE"
+        DESELECT_ARGS=""
+        if [ -s "$DESELECT_FILE" ]; then
+          DESELECT_ARGS="-p pytest_statement_deselect --statement-deselect=$DESELECT_FILE"
+          echo "=== by statement: $(wc -l < "$DESELECT_FILE") test(s) of the selected files deselected ==="
+        fi
+
         echo "=== pytest ($(echo "$SELECTED_TESTS" | wc -w) selected files, -n $WORKERS) ==="
         # `|| TEST_EXIT=$?` rather than a bare call: `set -e` is active, so a
         # bare failing pytest aborts the block before the coverage gate and the
@@ -666,7 +699,7 @@ steps:
         # plus the old value, leaving a trailing colon (= the repo root) on
         # the path. Nothing else in this step sets PYTHONPATH.
         PYTHONPATH="scripts/pytest_plugins" \
-          pytest --rootdir=. -p pytest_fail_grace --fail-grace=15 -n "$WORKERS" --dist=loadgroup --tb=short --junit-xml="$JUNIT" $COV_PATHS $SELECTED_TESTS || TEST_EXIT=$?
+          pytest --rootdir=. -p pytest_fail_grace --fail-grace=15 $DESELECT_ARGS -n "$WORKERS" --dist=loadgroup --tb=short --junit-xml="$JUNIT" $COV_PATHS $SELECTED_TESTS || TEST_EXIT=$?
         # INV-tazur: exit 5 is "collected nothing". It already fails the step;
         # say so in words, because pytest's own line ("no tests ran") reads like
         # a skip rather than a failure of the selection.
@@ -755,7 +788,7 @@ steps:
 #                   before Phase-4 release (the multi-Python verification the
 #                   release path relies on). Woodpecker crons are configured in
 #                   repo settings, NOT here — the human creates crons named
-#                   "full-suite" (0 1,13 * * *) and "nightly" (30 5 * * *).
+#                   "full-suite" (0 1,9,21 * * *) and "nightly" (30 5 * * *).
 # STILL DEFERRED:
 # tracker-ci.yml  → fold into the `tracker-validate` step above or a small sibling.
 # release.yml     → STAYS on GitHub Actions (locked decision: minimal tag-gated

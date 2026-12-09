@@ -21,22 +21,53 @@ on the first module (``normalizeNameOrVersion``). Nothing downstream reads
 it -- translation keys on the descriptors -- and a constant keeps symbol
 strings identical from one commit to the next.
 
-:func:`run_scip_python_index` confirms the binary resolves, runs it with
+:func:`run_scip_python_index` confirms the binary resolves OUTSIDE the
+project (``hypergumbo_core.tool_path.resolve_outside``: no relative
+``PATH`` entry, no entry inside the project, and an answer that resolves
+inside it is refused with :class:`ScipPythonRefused`), runs it with the
+environment whose ``PATH`` has those entries removed (so the ``node``,
+``pip`` and ``python`` it starts are not found inside the project either,
+save in the virtual environment the user activated, below), and with
 stdout/stderr captured and a timeout, and returns the index bytes. Failure
 modes map to three exceptions the analyzer turns into pass-silence codes:
 not installed (``dependency_unavailable``), non-zero exit or timeout
 (``pass_crashed``), and exit-0-with-no-index (``unreported``). ``which`` and
 ``runner`` are injectable so tests never touch ``PATH`` or shell out.
+
+THE VIRTUAL ENVIRONMENT THE USER ACTIVATED IS KEPT (:func:`index_environment`).
+scip-python reads the project's installed packages by running pip and
+python, and pyright types a call into a dependency only when that
+dependency is installed where that python looks. An in-project ``.venv`` is
+the ordinary Python layout, and dropping its ``bin`` with every other entry
+inside the project left the index run with the system python, which has none
+of the project's packages: on hypergumbo's own tree the share of method calls
+typed fell from 98.6% to 54.5%. So the child's ``PATH`` is the outside
+``PATH`` with, in front, the ``bin`` directory of the active virtual
+environment, when ``VIRTUAL_ENV`` is set in the caller's environment, names
+an existing directory, and that ``bin`` directory is itself on the caller's
+``PATH`` -- the marks of an environment the user's own shell activated. A
+``.venv`` the repository merely ships is not kept, and no other entry inside
+the repository comes back. Why this is the user's decision and not the
+repository's: the backend is ``starts_programs_in_project`` and only the user
+can turn it on, and activating a repository's virtual environment is already
+the decision to run its programs (every program the index run starts by
+name -- pip, python, and the ``node`` of scip-python's own ``#!/usr/bin/env
+node`` line -- may then come from that directory). The ``scip-python``
+program itself is still found outside the repository. A virtual environment
+outside the repository was never dropped. A conda environment
+(``CONDA_PREFIX``) inside the repository is not kept by this rule: only
+``VIRTUAL_ENV`` is read.
 """
 from __future__ import annotations
 
-import shutil
+import os
 import subprocess  # nosec B404 — required for the scip-python invocation
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Dict, Mapping, Optional
 
 from hypergumbo_core.safety_zones import backend_index_scip_python
 from hypergumbo_core.scip_python_install import SCIP_PYTHON_BINARY
+from hypergumbo_core.tool_path import Which, outside_environment, resolve_outside
 
 
 #: V8's fatal-error text when the heap limit is reached. The default limit
@@ -53,6 +84,10 @@ class ScipPythonError(Exception):
 
 class ScipPythonNotInstalled(ScipPythonError):
     """The ``scip-python`` binary is not resolvable."""
+
+
+class ScipPythonRefused(ScipPythonNotInstalled):
+    """The binary resolves inside the analysed project; the message says where."""
 
 
 class ScipPythonInvocationFailed(ScipPythonError):
@@ -72,25 +107,47 @@ class ScipPythonNoOutput(ScipPythonError):
         self.stderr = stderr
 
 
+def index_environment(project: Path, environ: Mapping[str, str]) -> Dict[str, str]:
+    """The index run's environment: the ``PATH`` outside ``project``, with the
+    ``bin`` of the virtual environment the user activated in front when it was
+    left out (the module docstring says when, and why)."""
+    child = outside_environment(project, environ)
+    venv = environ.get("VIRTUAL_ENV", "")
+    if not (os.path.isabs(venv) and os.path.isdir(venv)):
+        return child
+    activated = os.path.realpath(os.path.join(venv, "bin"))
+    kept = child["PATH"].split(os.pathsep) if child["PATH"] else []
+    for entry in environ.get("PATH", "").split(os.pathsep):
+        if os.path.isabs(entry) and os.path.realpath(entry) == activated:
+            if entry not in kept:
+                child["PATH"] = os.pathsep.join([entry, *kept])
+            break
+    return child
+
+
 def run_scip_python_index(
     project: Path,
     *,
     cwd: Path,
     project_name: str = "hypergumbo-target",
     scip_python_bin: str = SCIP_PYTHON_BINARY,
-    timeout_sec: float = 900.0,
-    which: Optional[Callable[[str], Optional[str]]] = None,
+    timeout_sec: float = 1500.0,
+    which: Optional[Which] = None,
     runner: Optional[Callable[..., Any]] = None,
+    environ: Optional[Mapping[str, str]] = None,
 ) -> bytes:
     """Run ``scip-python index`` on ``project`` and return the SCIP bytes.
 
     ``cwd`` is a caller-owned scratch directory that receives ``index.scip``;
-    the project itself is never written to. The timeout defaults to 15
-    minutes: ample for an ordinary project, short enough that a large
-    monorepo fails visibly rather than hanging the pipeline.
+    the project itself is never written to. The timeout defaults to 25
+    minutes: a tree of 2,600 Python files (this repository) takes about 22
+    on a six-core machine with a 9 GB heap, and a larger monorepo still
+    fails visibly rather than hanging the pipeline.
     """
-    resolve = which if which is not None else shutil.which
-    resolved = resolve(scip_python_bin)
+    env = os.environ if environ is None else environ
+    resolved, refused = resolve_outside(scip_python_bin, project, env, which=which)
+    if refused is not None:
+        raise ScipPythonRefused(refused)
     if resolved is None:
         # The install steps live in the analyzer's warning, not here: this
         # message becomes the pass's skip_reason in the emitted map.
@@ -109,6 +166,7 @@ def run_scip_python_index(
     try:
         completed = run(  # nosec B603 — argv is built here from a resolved binary
             argv, cwd=str(cwd), capture_output=True, timeout=timeout_sec, check=False,
+            env=index_environment(project, env),
         )
     except subprocess.TimeoutExpired as exc:
         stderr = exc.stderr if isinstance(exc.stderr, bytes) else b""

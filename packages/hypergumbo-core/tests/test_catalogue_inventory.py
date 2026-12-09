@@ -124,7 +124,7 @@ def test_the_wired_channel_really_is_wired(tmp_path, monkeypatch) -> None:
     """PINNED BEHAVIOURALLY, not by agreement between two constants. If the
     io_primitives scan is ever removed, this fails rather than the inventory
     continuing to advertise it."""
-    from hypergumbo_core.cli import _resolve_io_overlays
+    from hypergumbo_core.cli import _resolve_io_overlay_layers
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     channel = tmp_path / "hypergumbo" / "io_primitives.d"
     channel.mkdir(parents=True)
@@ -133,7 +133,7 @@ def test_the_wired_channel_really_is_wired(tmp_path, monkeypatch) -> None:
     class _A:
         io_primitives: ClassVar[list[str]] = []
 
-    assert channel / "mine.yaml" in _resolve_io_overlays(_A())
+    assert channel / "mine.yaml" in [p for p, _ in _resolve_io_overlay_layers(_A())[0]]
 
 
 # ------------------------------------------------------------------ languages

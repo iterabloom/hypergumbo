@@ -38,6 +38,22 @@ Analysis proceeds in two passes for cross-file resolution:
   (``_collect_django_property_managers``, a monotone fixed point, WI-valav),
   then type ``setUp`` fixture fields (``self.x = Model.objects.create(...)``)
 
+- Map every dotted module to the ONE file it names (``_ModuleFiles``: the
+  importer's own ``sys.path`` directory and pytest's configured
+  ``pythonpath`` first, then the source roots, every ``src`` directory and
+  the repository root, with each directory the importer's own module-level
+  code adds (``_sys_path_edits``) placed where that statement puts it:
+  ``sys.path.insert(n, d)`` at index ``n``, so ``insert(0, d)`` comes
+  before everything, and ``sys.path.append(d)`` last (a file's edits apply
+  to its own imports only); several files are a tie, none is a library; a
+  module none of them holds, that is neither the standard library's nor a
+  declared dependency, is asked of the importer's own and ancestor
+  directories). A file's calls look an import up there
+  (``_ImportedFileResolver``), never by a
+  dotted-suffix match over every module of the run (ADR-0064)
+- Hand each file's imports to the shared call resolution as a table of files
+  (``_import_scope``, ``AnalysisResult.import_scopes``)
+
 **Pass 2 - Edge Extraction:**
 - Walk AST to find function/method call sites. Three kinds of block are
   walked: each function body (under its symbol), module code (under the file
@@ -56,7 +72,11 @@ Analysis proceeds in two passes for cross-file resolution:
   same-named methods and let a nested ``Outer.LoginView`` answer for a
   module-level ``LoginView`` (WI-barip, WI-hahud). Inside a function, the
   function's own nested defs and local classes are its frame's bindings
-  (``_lexical_def``); a member is reached from its class (``_class_member``)
+  (``_lexical_def``); a member is reached from its class (``_class_member``).
+  A name holding a function is a call of that function: a module-level
+  ``f = g`` (``function_aliases``), and a local the body binds exactly once,
+  by ``h = g`` (``_function_local_aliases``; any other binding of the name
+  in the body, a parameter included, refuses it)
 - Detect ``self.method()`` calls from the OWN body of the class ``self``
   denotes, found by POSITION per code block -- the innermost frame binding
   ``self`` must be a non-static method (``_self_receiver_class_id`` over
@@ -87,8 +107,11 @@ Analysis proceeds in two passes for cross-file resolution:
 - Create import edges from files to imported symbols
 - Annotate call edges with dataflow access modes (``annotate_dataflow_ast``)
 
-After both passes, every ``pyproject.toml`` under the repo is parsed
-(``py_deps.parse_python_dependencies``) into the ``AnalysisResult.dependency_manifest``,
+Between the passes, every ``pyproject.toml`` under the repo is parsed once
+(``py_deps.parse_python_dependencies``). The module lookup reads it, so a module
+whose top-level name is a declared dependency is never taken for a file near the
+importer (``_ModuleFiles``). It is also returned as the
+``AnalysisResult.dependency_manifest``,
 which ``ir.create_boundary_nodes`` uses to stamp boundary nodes for declared
 dependencies with ``meta["directness"]``; every boundary node stays tier 3 (ADR-0041).
 
@@ -112,7 +135,19 @@ Detected Patterns
 - Builtin and unknown callees: bare calls to builtins (``print``, ``open``) emit
   unresolved ``calls`` edges whose dst module is ``builtins``, and bare names
   that are not imported or locally bound emit ``external`` unresolved edges;
-  names bound in an enclosing scope are skipped
+  names bound in an enclosing scope are skipped (no stub fact says "a local
+  value": the shared pass would read the name through the file's table)
+- Every unresolved call goes out through ``make_unresolved_edge``
+  (``_call_stub``) with the facts of its site: ``qualifier`` for
+  ``mod.f()`` / ``name.m()`` / ``root.a.m()`` on an import,
+  ``enclosing_class`` (+ ``super_receiver`` for ``super().m()``),
+  ``receiver_type_hint``, ``inherited_field_receiver``, and, for a method
+  called on an untyped receiver, what the code says its value is
+  (``_receiver_value_facts``): ``receiver_builtin_value`` when every value
+  it can hold is a builtin value (a literal, ``[]``, ``dict()``), or
+  ``receiver_produced_by`` naming the one callee whose result it holds
+  (``F.col(c).max()`` -> ``col``), facts the method-call-recovery linker
+  may refuse a guess on; a bare call carries none (ADR-0064)
 - External receiver typing: a receiver built by a catalogued or imported
   constructor (``f = open(p)``, ``s = socket.socket()``, ``Path(raw)``), an
   annotated parameter, or an allowlisted derivation of one (``d / "f"``) makes
@@ -132,11 +167,18 @@ Detected Patterns
   import-anchored path (``flask.request.args``), as it is under ``import
   flask``; a binding of the project gets no path and keeps the ``external``
   placeholder (``_from_import_receiver_path``)
-- Scope of an import: ``imports`` / ``module_imports`` are file-scoped maps, so
-  each call site reads them narrowed by ``ScopeStack.value_shadowed()`` -- a
-  parameter or local named like an import (``def f(socket): socket.socket(h)``)
-  or like a builtin constructor is a value and types nothing, while a
-  function-local ``import`` stays live (INV-dulum). A lambda or comprehension
+- Scope of an import: an ``import`` inside a function binds only in that
+  function and the functions nested in it (``_extract_scoped_imports``).
+  While the edge pass walks a function, ``imports`` / ``module_imports`` hold
+  the file's tables with that function's own imports, and its enclosing
+  functions' imports, layered over them (``_function_import_tables``), so two
+  functions that bind one name to different modules each read their own. The
+  file tables keep a function-local name only when it has one meaning in the
+  file. Each call site also reads the maps narrowed by
+  ``ScopeStack.value_shadowed()`` -- a parameter or local named like an
+  import (``def f(socket): socket.socket(h)``) or like a builtin constructor
+  is a value and types nothing, while a function-local ``import`` stays live
+  (INV-dulum). A lambda or comprehension
   body extends the caller's frame (``ScopeStack.enter_subscope``), so its
   parameters shadow builtins like any other binding (WI-safit)
 - Call-edge tags: ``io_mode`` records a literal mode argument (``open(p, "w")``),
@@ -207,16 +249,51 @@ are created from the UsageContext metadata at the callsite. This avoids duplicat
 the AST-walking logic while preserving both outputs. Go and JS/TS analyzers follow
 the same dual-output pattern.
 
+Registration Usage Contexts
+---------------------------
+A call that hands a library a callable of the repository is recorded too:
+``app.on_startup.append(open_pool)``, ``fire.Fire(Calculator)``,
+``app.install(AuthPlugin())``, ``app.register_error_handler(404, on_404)``,
+``app.command()(download)``. The library calls the callable later and
+nothing in the tree does, so without a record it has only a ``references``
+edge. ``_extract_registration_usage_contexts`` writes one UsageContext per
+argument (positional, keyword, or an element of a list / dict literal given
+as one) that names, or constructs, a function, method or class of the tree:
+kind ``call``, the callee as written, position ``args[i]`` /
+``kwargs[name]`` (with ``[i]`` / ``[key]`` for an element), ``symbol_ref``
+the callable, metadata ``receiver``, ``method``, the leading string-literal
+arguments (``args``) and ``instance``. It records an argument only when a
+shipped ``usage:`` row could match the callee's name at that position
+(``framework_patterns.usage_row_names_call``): the framework files are the
+only list of call names. A callee of the tree is an ordinary call and is not
+recorded; a call a route extractor above owns (``DJANGO_URL_FUNCTIONS``,
+``FLASK_URL_FUNCTIONS``) is left to it; a handler or callee bound by an
+import is settled between the passes (``_settle_registrations``).
+
 ID Schemes
 ----------
 - **stable_id**: sha256 over the v6 tuple, anchored on the file-anchored
-  ``containing_stable_id`` (ADR-0035 §1). Functions and methods with a normalizable
-  signature use the typed tier (``make_typed_stable_id``: kind, normalized signature,
-  visibility, decorators, ``name``, ``qualified_name``); the untyped fallback hashes
-  kind, param count, arity flags, decorators, ``name``, ``qualified_name`` and
-  ``occurrence_index``. Both tiers are chosen in one place,
+  ``containing_stable_id`` (ADR-0035 §1). Functions and methods use the typed tier
+  (``make_typed_stable_id``: kind, normalized signature, visibility, decorators,
+  ``name``, ``qualified_name``, plus an ``:async`` marker for an ``async def``);
+  the hashed signature text is never cut, so every ``def`` normalizes. The
+  untyped formula (``_compute_stable_id``: kind, param count, arity flags,
+  decorators, ``name``, ``qualified_name``, ``occurrence_index`` and the
+  same ``:async`` marker) is the one a class takes; for a ``def`` it is only a
+  defensive fallback. The tier of a ``def`` is chosen in one place,
   ``python_callable_stable_id``, which ``jupyter.py`` also calls for a notebook's
-  functions. It does NOT survive a rename or a move (ADR-0035 §2): both the name and
+  functions. The ``qualified_name`` hashed is the chain of enclosing classes and
+  functions, each ``def`` labelled by its name, hashed signature, decorators and
+  ``async`` (``python_scope_labels``), so the locals of a ``@property`` getter and its
+  setter, or of two redefinitions of ``def f``, do not tie (history: WI-finam).
+  The chain also has each branch arm between two scopes, by its keyword
+  (``if`` / ``else`` / ``try`` / ``except`` / ``finally``; ``python_scope_labels(..., arms=True)``), so the two ``def f`` of a
+  ``try`` / ``except`` do not tie either; two arms of one keyword in one scope
+  still do. A method hashes its class's name, the arms between the class and the
+  ``def``, and its own name (``python_method_stable_id``); the rest of the chain
+  reaches it through its ``containing_stable_id``, the class's id. The chain is
+  identity only: the ``Symbol.qualified_name`` field keeps the in-module names.
+  It does NOT survive a rename or a move (ADR-0035 §2): both the name and
   the containing file feed the hash. Use ``fingerprint`` to join a symbol across a
   rename (INV-zudob).
 - **shape_id**: sha256 of AST structure (control flow, nesting).
@@ -228,7 +305,9 @@ Symbols include structured metadata in `meta` dict:
 - **decorators**: List of decorator info with name, args, kwargs.
   Example: `[{"name": "app.get", "args": ["/users"], "kwargs": {"tags": ["api"]}}]`
 - **base_classes**: List of base class names for classes.
-  Example: `["BaseModel", "Generic[T]"]`
+  Example: `["BaseModel", "Generic[T]"]`. A base that is not a dotted name
+  (a call such as ``namedtuple("P", "x y")``) names no class and is not
+  listed (WI-bosor).
 - **parent_base_classes**: on a method, its class's ``base_classes`` list
   (absent for a baseless class), so a framework rule keyed on a method name
   plus a parent base class can fire (flask-restful's ``get`` on a
@@ -240,6 +319,15 @@ Symbols include structured metadata in `meta` dict:
 - **nesting_parent**: the immediately enclosing function's name, on nested defs.
 - **constructed_from**: on a ``variable`` bound from a call, the callee's dotted
   name (``declarative_base``), constructor and factory alike.
+- **decorator_receivers**: on a function or method whose decorator is a
+  method of a module-level name a library made, what made it plus the rest of
+  the decorator, spelled through the imports: ``typer.Typer.command`` for
+  ``@users_app.command()`` after ``users_app = typer.Typer()``,
+  ``click.group.command`` under a ``@click.group()`` function,
+  ``ariadne.ObjectType.field``; space-separated, one per such decorator
+  (``_scan_receiver_makers``). Rows read it with ``meta_match``, so a
+  framework's decorator is matched by what its receiver IS, not by the
+  variable's name.
 - **router_prefix**: on a function or method decorated through a FastAPI
   ``APIRouter(prefix=...)`` variable (``@v2_router.get``), the resolved prefix
   (``_scan_router_prefixes``).
@@ -259,27 +347,43 @@ Why This Design
   ``__all__``, when present, overrides the leading-underscore rule there
 - Import resolution handles both absolute and relative imports
 - Rich metadata feeds YAML-driven framework pattern enrichment (ADR-3aaa)
+
+IMPORTED TYPE NAMES (WI-palus). Every type a typed
+stable id hashes is written through the file's ``from ... import`` and ``import ... as`` bindings
+(``python_type_names``, read once per file and set with ``resolving_type_names``), so an
+imported and a qualified spelling of one type hash alike; a name nothing
+binds, or the file declares, is hashed as written.
 """
 import ast
 import builtins
+import functools
+import os
 import warnings
 from collections import Counter
 from dataclasses import dataclass, field
-from pathlib import Path
-from typing import TYPE_CHECKING, Callable, Iterator, NamedTuple, Sequence, TypeVar
+from pathlib import Path, PurePath
+from typing import Callable, Iterable, Iterator, Mapping, NamedTuple, Sequence, TypeVar, cast
 
 from hypergumbo_core.axis_meta_keys import call_family_edge_types
 from hypergumbo_core.dataflow import annotate_dataflow_ast, get_dataflow_config
 from hypergumbo_core.discovery import find_files
-from hypergumbo_core.ir import AnalysisRun, Edge, ExternalRef, PASS_VERSION, ShapeId, Span, StableId, Symbol, UsageContext, make_pass_id
+from hypergumbo_core.ir import AnalysisRun, Edge, ExternalRef, NodeId, PASS_VERSION, ShapeId, Span, StableId, Symbol, UsageContext, make_pass_id
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
     assemble_stable_id,
+    distinguish_same_line_ids,
+    make_file_id,
     make_file_stable_id,
+    make_symbol_id,
+    make_unresolved_edge,
     mint_shape_id,
     make_route_symbol,
     make_typed_stable_id,
+    layout_free,
     visibility_from_modifiers,
+    FileTypeNames,
+    file_type_names,
+    resolving_type_names,
 )
 from hypergumbo_core.analyze.registry import (
     SPAN_ROLE_ITEM,
@@ -287,12 +391,12 @@ from hypergumbo_core.analyze.registry import (
     last_segment,
     register_analyzer,
 )
+from hypergumbo_core.import_scope import MODULES_ARE_FILES, ImportScope
 from hypergumbo_core.library_signatures import load_library_member_types, load_library_tuple_returns
 from hypergumbo_core.qualified_name_axis import QUALIFIED_NAME_SEPARATORS
+from hypergumbo_core import resolved_by
+from hypergumbo_core.symbol_resolution import LookupResult, SymbolResolver
 from hypergumbo_lang_mainstream._pyscope import NestedDef, Scope, ScopeStack
-
-if TYPE_CHECKING:
-    from hypergumbo_core.symbol_resolution import SymbolResolver
 
 
 def find_python_files(
@@ -400,16 +504,49 @@ def normalize_python_signature(
     signature: str | None,
     type_params: list[str] | None = None,
 ) -> str | None:
-    """Normalize a Python signature for typed stable_id (spec §6 typed tier)."""
-    from hypergumbo_core.analyze.base import normalize_signature_names_first
-    return normalize_signature_names_first(
+    """Normalize a Python signature for typed stable_id (spec §6 typed tier).
+
+    The shared names-first normalizer keeps each parameter's text after its
+    first ``:``, so it would drop the stars of an annotated ``*args: int`` /
+    ``**kw: str``. When such a parameter is present, each parameter is
+    normalized on its own by that same normalizer and the starred one is
+    written ``*<Type>`` / ``**<Type>`` (WI-gikif), as Kotlin writes
+    ``vararg <Type>`` (``normalize_kotlin_signature``):
+    ``(x: int, *a: str, **k: bytes)`` -> ``(int,*str,**bytes)``. A signature
+    with no annotated star parameter takes the shared result unchanged (an
+    unannotated ``*args`` keeps its name, as any unannotated parameter does).
+    """
+    from hypergumbo_core.analyze.base import (
+        find_matching_paren,
+        normalize_signature_names_first,
+        split_params_top_level,
+    )
+    norm = normalize_signature_names_first(
         signature, type_params, return_sep="->", skip_self=True,
     )
+    if norm is None or signature is None:
+        return norm
+    close = find_matching_paren(signature, 0)
+    params = [p.strip() for p in split_params_top_level(signature[1:close])]
+    if not any(p.startswith("*") and ":" in p for p in params):
+        return norm
+    types: list[str] = []
+    for p in params:
+        stars = len(p) - len(p.lstrip("*")) if ":" in p else 0
+        one = normalize_signature_names_first(
+            f"({p[stars:]})", type_params, return_sep="->", skip_self=True,
+        )
+        if one is not None and one != "()":  # ``self`` / ``cls`` hash nothing
+            types.append("*" * stars + one[1:-1])
+    tail = normalize_signature_names_first(
+        "()" + signature[close + 1:], type_params, return_sep="->", skip_self=True,
+    )
+    return f"({','.join(types)}){(tail or '()')[2:]}"
 
 
-def _make_symbol_id(path: str, line: int, end_line: int, name: str, kind: str) -> str:
+def _make_symbol_id(path: str, line: int, end_line: int, name: str, kind: str) -> NodeId:
     """Generate location-based ID in format {lang}:{file}:{start}-{end}:{name}:{kind}."""
-    return f"python:{path}:{line}-{end_line}:{name}:{kind}"
+    return make_symbol_id("python", path, line, end_line, name, kind)
 
 
 def _class_key(class_symbol: Symbol) -> str:
@@ -518,7 +655,7 @@ def _local_ref_id(
     at: ast.AST,
     symbol_by_name: dict[str, Symbol],
     scopes_at: _ScopesAt | None,
-) -> str | None:
+) -> NodeId | None:
     """:func:`_resolve_local_ref`, as the symbol id a UsageContext carries."""
     found = _resolve_local_ref(expr, at, symbol_by_name, scopes_at)
     return found.id if found is not None else None
@@ -649,9 +786,9 @@ def _constructed_from(node: ast.AST) -> "str | None":
     return _callee_dotted_name(value.func)
 
 
-def _make_file_id(path: str) -> str:
+def _make_file_id(path: str) -> NodeId:
     """Generate ID for a Python file node (used as import edge source)."""
-    return f"python:{path}:1-1:file:file"
+    return make_file_id("python", path)
 
 
 def _make_module_id(module_name: str) -> str:
@@ -1261,21 +1398,14 @@ def _extract_decorator_info(dec: ast.expr) -> dict[str, object]:
     args: list[object] = []
     kwargs: dict[str, object] = {}
 
-    if isinstance(dec, ast.Name):
-        # @decorator
-        name = dec.id
-    elif isinstance(dec, ast.Attribute):
-        # @module.decorator (without call)
-        name = _format_annotation(dec)
-    elif isinstance(dec, ast.Call):
-        # @decorator(...) or @module.decorator(...)
-        if isinstance(dec.func, ast.Name):
-            name = dec.func.id
-        elif isinstance(dec.func, ast.Attribute):
-            name = _format_annotation(dec.func)
-        else:
-            name = "<unknown>"  # pragma: no cover - defensive for unusual decorator forms
-
+    # The name is the decorator's whole head (the callee of a call), written
+    # with its holes filled: ``@a().b`` is ``a().b``, not its tail ``.b``,
+    # and ``@registry[0]`` is ``registry[0]`` (WI-bosor). A plain or dotted
+    # name is written as it reads. Not a stable-id input: the id hashes
+    # ``_extract_py_decorator_names``.
+    head = dec.func if isinstance(dec, ast.Call) else dec
+    name = _format_annotation(head, fill_holes=True)
+    if isinstance(dec, ast.Call):
         # Extract positional arguments
         for arg in dec.args:
             args.append(_ast_value_to_python(arg))
@@ -1286,6 +1416,51 @@ def _extract_decorator_info(dec: ast.expr) -> dict[str, object]:
                 kwargs[kw.arg] = _ast_value_to_python(kw.value)
 
     return {"name": name, "args": args, "kwargs": kwargs}
+
+
+def _base_class_names(bases: list[ast.expr]) -> list[str]:
+    """A class's ``meta["base_classes"]``: each base that NAMES a class, a
+    dotted name (``Base``, ``pkg.mod.Base``), subscripted or not
+    (``Generic[T]``), written with the holes of its subscript filled
+    (``Generic[Callable[[int], None]]``, WI-bosor).
+
+    A base whose head is not a dotted name -- a call
+    (``namedtuple("P", "x y")``), a starred list (``*bases``), an attribute
+    of a call (``make().Inner``) -- names no class: it is left out rather
+    than written as ``""``, a base named nothing (history: WI-pusan). Every
+    consumer of the list (the inheritance passes, framework rules on a base
+    or a parent base) reads its entries as class names."""
+    names: list[str] = []
+    for base in bases:
+        head = base.value if isinstance(base, ast.Subscript) else base
+        if _dotted_parts(head) is not None:
+            names.append(_format_annotation(base, fill_holes=True))
+    return names
+
+
+def _class_body_defs(cls: ast.ClassDef) -> list[ast.FunctionDef | ast.AsyncFunctionDef]:
+    """The ``def`` statements of a class body's own scope, in source order:
+    its direct items and those under a compound statement of the body (the
+    arms of an ``if`` / ``try`` / ``match``, a ``with``, a loop's body and
+    ``else``). Each binds a name in the class namespace, as a direct
+    ``def`` does, so each is a method of the class; reading the direct items
+    alone would emit one under ``if`` / ``try`` as a file-owned ``function``
+    with a bare name (history: WI-sinoz-mafid). A nested ``class`` and a
+    ``def``'s own body are other scopes and are not entered."""
+    found: list[ast.FunctionDef | ast.AsyncFunctionDef] = []
+
+    def walk(nodes: Iterable[ast.AST]) -> None:
+        for stmt in nodes:
+            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                found.append(stmt)
+            elif not isinstance(stmt, ast.ClassDef):
+                walk(
+                    child for child in ast.iter_child_nodes(stmt)
+                    if isinstance(child, (ast.stmt, ast.excepthandler, ast.match_case))
+                )
+
+    walk(cls.body)
+    return found
 
 
 def _extract_parameters_info(
@@ -1345,16 +1520,18 @@ def _format_annotation(node: ast.expr, fill_holes: bool = False) -> str:
     f()]``), a starred name, a slice, a lambda, a dict or set, an f-string,
     a conditional, any other operator -- is a HOLE.
 
-    ``fill_holes=False`` (the default) writes a hole as ``""``. Its callers
-    are base classes (a call-expression base reads ``""``, kept by WI-pusan),
-    decorator names and decorator-argument values, which read the empty
-    result as "not a plain name" and are left as they were.
+    ``fill_holes=False`` (the default) writes a hole as ``""``. Its one
+    caller is a decorator-argument value (``_ast_value_to_python``), which
+    reads the empty result as "not a plain value" and writes a placeholder
+    (``<complex>``). Base classes and decorator names are written with
+    ``fill_holes=True`` (``_base_class_names``, ``_extract_decorator_info``;
+    WI-bosor).
 
     ``fill_holes=True`` writes the hole's whole sub-tree with ``ast.unparse``
     and keeps the six cases everywhere else. This is the text hashed into a
     function's ``stable_id`` (``_format_function_signature``'s default call):
-    an annotation with no hole renders byte-for-byte as before, and two
-    annotations that differ only inside a hole no longer render alike.
+    an annotation with no hole renders by the six cases alone, and two
+    annotations that differ only inside a hole render differently.
     """
     if isinstance(node, ast.Name):
         return node.id
@@ -1388,18 +1565,19 @@ def _display_annotation(node: ast.expr) -> str:
     """A type annotation as the source wrote it, for display and metadata.
 
     ``ast.unparse`` writes every node a valid tree can hold, so the text has
-    no holes. :func:`_format_annotation` has a case for six node kinds and
-    returns ``""`` for the rest, which printed ``Callable[[int], None]`` as
-    ``Callable[, None]``, ``Literal[-1, 1]`` as ``Literal[, 1]`` and
-    ``Annotated[int, Field(gt=0)]`` as ``Annotated[int, ]``, in the displayed
-    signature and in ``meta["parameters"]`` alike.
+    no holes. :func:`_format_annotation` has a case for six node kinds and,
+    without ``fill_holes``, returns ``""`` for the rest, which would print
+    ``Callable[[int], None]`` as ``Callable[, None]``, ``Literal[-1, 1]`` as
+    ``Literal[, 1]`` and ``Annotated[int, Field(gt=0)]`` as
+    ``Annotated[int, ]``, in the displayed signature and in
+    ``meta["parameters"]`` alike.
 
     The signature hashed into a function's ``stable_id`` does not come from
     here: it keeps the six-case rendering, with its holes filled
-    (``_format_annotation(..., fill_holes=True)``), so the identity of a
-    function whose annotations had no hole did not move when the holes were
-    filled (a stable-id scheme bump). Everything a reader or a consumer sees
-    comes from here.
+    (``_format_annotation(..., fill_holes=True)``), because a change to the
+    hashed text moves the identity of every function it touches (a
+    stable-id scheme bump). Everything a reader or a consumer sees comes
+    from here.
     """
     return ast.unparse(node)
 
@@ -1417,9 +1595,8 @@ def _format_arg(arg: ast.arg, display: bool = False) -> str:
 
 
 # The DISPLAY Symbol.signature uses real default values and this generous
-# cap; the stable_id / typed-normalize input keeps the fixed max_len=60 +
-# "=…" form (default args of _format_function_signature) so identities do
-# not churn (WI-hopiz).
+# cap; the stable_id / typed-normalize input keeps the "=…" default form and
+# is never cut (WI-gikif).
 _DISPLAY_SIGNATURE_MAX_LEN = 240
 
 
@@ -1440,23 +1617,23 @@ def _format_default(node: ast.expr, max_len: int = 32) -> str:
 
 def _format_function_signature(
     node: ast.FunctionDef | ast.AsyncFunctionDef,
-    max_len: int = 60,
+    max_len: int = _DISPLAY_SIGNATURE_MAX_LEN,
     render_defaults: bool = False,
 ) -> str:
     """Format a function signature from an AST node.
 
     Serves two callers with opposite needs (WI-hopiz):
 
-    * **stable_id / typed-normalize input** — the default call (``max_len=60``,
-      ``render_defaults=False``). Its output feeds ``normalize_python_signature``
+    * **stable_id / typed-normalize input** — the default call
+      (``render_defaults=False``). Its output feeds ``normalize_python_signature``
       → ``make_typed_stable_id``, so it MUST stay byte-stable: any change here
-      churns Python identities. Defaults render as a bare ``=…`` and the
-      over-length cut is deliberately blind (it drops the closing paren, so
-      ``normalize_python_signature`` returns ``None`` and the symbol falls back
-      to the untyped stable_id — an established behavior). Annotations are
-      the six-case rendering with holes filled
-      (``_format_annotation(..., fill_holes=True)``); ``*args`` / ``**kwargs``
-      are written by name alone, without their annotations.
+      churns Python identities. Defaults render as a bare ``=…``; the text is
+      never cut, whatever ``max_len`` says: a cut drops the closing paren,
+      so the def falls to the untyped stable_id, where two long
+      ``@overload`` stubs tie (WI-gikif). Annotations are the six-case
+      rendering with holes filled (``_format_annotation(...,
+      fill_holes=True)``); the ``/`` and bare ``*`` markers are written, and
+      ``*args`` / ``**kwargs`` with their annotations (WI-gikif).
     * **display ``Symbol.signature``** — called with ``render_defaults=True`` and
       a wide ``max_len``. Renders real default values and, when still over
       length, truncates the parameter list while PRESERVING the return type
@@ -1464,7 +1641,8 @@ def _format_function_signature(
 
     Args:
         node: AST FunctionDef or AsyncFunctionDef node.
-        max_len: Maximum length of the rendered signature.
+        max_len: Maximum length of the DISPLAY signature (the hashed text is
+            not cut).
         render_defaults: When True, unparse real default values (display mode).
 
     Returns:
@@ -1473,9 +1651,12 @@ def _format_function_signature(
     args = node.args
     all_args: list[str] = []
 
-    # Positional-only args (before /)
+    # Positional-only args (before /). The hashed text writes the ``/``
+    # marker (WI-gikif): ``f(a, /, b)`` and ``f(a, b)`` are two callables.
     for arg in args.posonlyargs:
         all_args.append(_format_arg(arg, display=render_defaults))
+    if args.posonlyargs and not render_defaults:
+        all_args.append("/")
 
     # Regular args
     for i, arg in enumerate(args.args):
@@ -1492,9 +1673,16 @@ def _format_function_signature(
             )
         all_args.append(arg_str)
 
-    # *args
+    # *args. The hashed text writes its annotation (``*args: int``) and,
+    # without one, the bare ``*`` that opens keyword-only parameters
+    # (WI-gikif).
     if args.vararg:
-        all_args.append(f"*{args.vararg.arg}")
+        all_args.append(
+            "*" + _format_arg(args.vararg) if not render_defaults
+            else f"*{args.vararg.arg}"
+        )
+    elif args.kwonlyargs and not render_defaults:
+        all_args.append("*")
 
     # Keyword-only args
     for i, arg in enumerate(args.kwonlyargs):
@@ -1507,9 +1695,12 @@ def _format_function_signature(
             )
         all_args.append(arg_str)
 
-    # **kwargs
+    # **kwargs (annotated in the hashed text, as ``*args``)
     if args.kwarg:
-        all_args.append(f"**{args.kwarg.arg}")
+        all_args.append(
+            "**" + _format_arg(args.kwarg) if not render_defaults
+            else f"**{args.kwarg.arg}"
+        )
 
     args_str = "(" + ", ".join(all_args) + ")"
 
@@ -1522,15 +1713,13 @@ def _format_function_signature(
             ret_str = f" -> {ret_type}"
     sig = args_str + ret_str
 
-    # Truncate if too long
-    if len(sig) > max_len:
-        if render_defaults:
-            # Display mode: keep the return type and mark the elision instead of
-            # a blind cut that would drop it (WI-hopiz).
-            keep = max(max_len - len(ret_str) - 2, 1)
-            sig = args_str[:keep] + "…)" + ret_str
-        else:
-            sig = sig[:max_len - 1] + "…"
+    # Display mode only: over ``max_len``, keep the return type and mark the
+    # elision (WI-hopiz). The hashed text is never cut (WI-gikif): a cut
+    # drops the closing paren, so the signature does not normalize and the
+    # def falls to the untyped tier, where two long ``@overload`` stubs tie.
+    if render_defaults and len(sig) > max_len:
+        keep = max(max_len - len(ret_str) - 2, 1)
+        sig = args_str[:keep] + "…)" + ret_str
 
     return sig
 
@@ -1907,6 +2096,64 @@ def _scan_router_prefixes(
             prefixes[var_name] = prefix_value
 
     return prefixes
+
+
+def _scan_receiver_makers(tree: ast.Module) -> dict[str, str]:
+    """What made each module-level name a decorator can be a method of.
+
+    ``users_app = typer.Typer()`` -> ``typer.Typer``; a function decorated
+    ``@click.group()`` -> ``click.group``; one decorated ``@cli.group()``
+    under that -> ``click.group.group``; ``user_type = ObjectType("User")``
+    after ``from ariadne import ObjectType`` -> ``ariadne.ObjectType``. The
+    maker is spelled through the import that binds its root (an alias is
+    undone, a from-import is expanded) or through an earlier name of this
+    table, in source order; a maker rooted elsewhere (a class of the file,
+    an unbound name) gives no entry. A def's maker is its first decorator
+    that has one.
+    """
+    imported = dict(_py_import_bindings(tree))
+    makers: dict[str, str] = {}
+
+    def spelled(expr: ast.expr) -> str | None:
+        parts = _dotted_parts(expr.func if isinstance(expr, ast.Call) else expr)
+        if parts is None:
+            return None
+        if parts[0] in makers:
+            return ".".join([makers[parts[0]], *parts[1:]])
+        if parts[0] in imported and not imported[parts[0]].startswith("."):
+            return ".".join([imported[parts[0]], *parts[1:]])
+        return None
+
+    for statement in tree.body:
+        if isinstance(statement, ast.Assign) and isinstance(statement.value, ast.Call):
+            maker = spelled(statement.value)
+            for target in statement.targets:
+                if isinstance(target, ast.Name) and maker is not None:
+                    makers[target.id] = maker
+        elif isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            for decorator in statement.decorator_list:
+                maker = spelled(decorator)
+                if maker is not None:
+                    makers[statement.name] = maker
+                    break
+    return makers
+
+
+def _decorator_receivers(
+    decorators: list[ast.expr], makers: dict[str, str],
+) -> str | None:
+    """``meta["decorator_receivers"]``: for each decorator that is a method
+    of a name :func:`_scan_receiver_makers` knows, the maker and the rest of
+    the decorator (``typer.Typer.command`` for ``@users_app.command()``),
+    space-separated in decorator order; ``None`` when there is none."""
+    spelled: list[str] = []
+    for decorator in decorators:
+        parts = _dotted_parts(
+            decorator.func if isinstance(decorator, ast.Call) else decorator,
+        )
+        if parts is not None and len(parts) > 1 and parts[0] in makers:
+            spelled.append(".".join([makers[parts[0]], *parts[1:]]))
+    return " ".join(spelled) or None
 
 
 def _resolve_imported_string_constant(
@@ -2393,6 +2640,170 @@ def _extract_starlette_usage_contexts(
     return contexts
 
 
+#: The calls the Django and Flask route extractors own, recorded or not:
+#: their rows read the ``route_path`` those extractors write.
+_ROUTE_EXTRACTOR_CALLS = frozenset(DJANGO_URL_FUNCTIONS | FLASK_URL_FUNCTIONS)
+
+
+#: Registrations still open after the file's own pass: the context, the
+#: handler's dotted parts when this file does not declare it (else ``None``),
+#: and the callee's dotted parts when an import binds its root (else
+#: ``None``). ``_settle_registrations`` decides both once every file's
+#: symbols are known.
+_DeferredRegistrations = list[
+    tuple[UsageContext, "tuple[str, ...] | None", "tuple[str, ...] | None"]
+]
+
+
+def _registration_callee_name(func: ast.expr) -> tuple[str | None, list[str] | None]:
+    """The callee as written, and its dotted parts, for a registration.
+
+    ``app.on_startup.append`` for ``app.on_startup.append(f)``; for a curried
+    call ``app.command()(f)`` the inner callee with ``()`` appended,
+    ``app.command()``. A computed callee has no name.
+    """
+    curried = isinstance(func, ast.Call)
+    parts = _dotted_parts(func.func if isinstance(func, ast.Call) else func)
+    if parts is None:
+        return None, None
+    return ".".join(parts) + ("()" if curried else ""), parts
+
+
+def _registration_values(
+    value: ast.expr, position: str,
+) -> Iterator[tuple[str, ast.expr]]:
+    """``(position, expression)`` for an argument, or for each element of a
+    list, tuple or set literal (``[i]``) or each value of a dict literal
+    (``[key]``, ``[*]`` for a key that is not a string) given as one."""
+    if isinstance(value, (ast.List, ast.Tuple, ast.Set)):
+        for index, element in enumerate(value.elts):
+            yield f"{position}[{index}]", element
+    elif isinstance(value, ast.Dict):
+        for key, element in zip(value.keys, value.values, strict=True):
+            label = (
+                key.value
+                if isinstance(key, ast.Constant) and isinstance(key.value, str)
+                else "*"
+            )
+            yield f"{position}[{label}]", element
+    else:
+        yield position, value
+
+
+def _extract_registration_usage_contexts(
+    tree: ast.AST,
+    file_path: str,
+    symbol_by_name: dict[str, Symbol],
+    scopes_at: _ScopesAt,
+    import_roots: frozenset[str],
+    deferred: _DeferredRegistrations,
+) -> list[UsageContext]:
+    """UsageContext records for calls that hand a library a local callable.
+
+    ``app.on_startup.append(open_pool)``, ``fire.Fire(Calculator)``,
+    ``app.install(AuthPlugin())``, ``aiohttp_jinja2.setup(app,
+    context_processors=[proc])``: an argument (positional or keyword, or an
+    element of a list / dict literal given as one) names a function, method
+    or class of the repository, or constructs a class of it, and the thing
+    called is a library's. The library calls the callable later; nothing in
+    the repository does. One context per such argument: kind ``call``, the
+    callee as written (:func:`_registration_callee_name`), position
+    ``args[i]`` / ``kwargs[name]`` (plus ``[i]`` / ``[key]`` for an element),
+    ``symbol_ref`` the callable, metadata ``receiver`` / ``method`` and the
+    string-literal positional arguments (``args``, for a row that reads a
+    path).
+
+    THE GATE IS THE ROWS. An argument is recorded only when a shipped
+    ``usage:`` row could match the call's name AT that argument's position
+    (``usage_row_names_call(name, "python", position)``; a row without a
+    position takes any), so this function holds no list of framework calls,
+    and a row added to a framework file is enough for its calls to be
+    recorded.
+
+    NOT RECORDED: a callee that is code of the repository (a local function
+    taking a callback is an ordinary call with an ordinary edge; one imported
+    from another file of the tree is dropped by ``_settle_registrations``),
+    a call the route extractors above own (``DJANGO_URL_FUNCTIONS``,
+    ``FLASK_URL_FUNCTIONS``: their rows read a ``route_path`` only those
+    extractors write, so a context from here would make a route with no
+    path), an argument that is a variable, a parameter, a lambda or a
+    library object, and ``self.x`` (a bound method is not resolved here).
+    A handler imported from another file is resolved there too.
+    """
+    from hypergumbo_core.framework_patterns import usage_row_names_call
+
+    contexts: list[UsageContext] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        name, callee_parts = _registration_callee_name(node.func)
+        if name is None or callee_parts is None:
+            continue
+        if callee_parts[-1] in _ROUTE_EXTRACTOR_CALLS:
+            continue
+        if not usage_row_names_call(name, "python"):
+            continue
+        callee_expr = node.func.func if isinstance(node.func, ast.Call) else node.func
+        local_callee = _resolve_local_ref(callee_expr, node, symbol_by_name, scopes_at)
+        if local_callee is not None and local_callee.kind in _ROUTE_HANDLER_KINDS:
+            continue
+        callee_deferred = (
+            tuple(callee_parts) if callee_parts[0] in import_roots else None
+        )
+        arguments = [(f"args[{i}]", a) for i, a in enumerate(node.args)] + [
+            (f"kwargs[{kw.arg}]", kw.value) for kw in node.keywords if kw.arg
+        ]
+        # The string-literal positional arguments up to the first other
+        # one, so ``args[i]`` of the metadata is ``args[i]`` of the call.
+        literal_args: list[str] = []
+        for argument in node.args:
+            if not (isinstance(argument, ast.Constant) and isinstance(argument.value, str)):
+                break
+            literal_args.append(argument.value)
+        for top_position, top_value in arguments:
+            for position, value in _registration_values(top_value, top_position):
+                if not usage_row_names_call(name, "python", position):
+                    continue
+                expr = value.func if isinstance(value, ast.Call) else value
+                handler = _resolve_local_ref(expr, node, symbol_by_name, scopes_at)
+                handler_parts: tuple[str, ...] | None = None
+                if handler is not None:
+                    if handler.kind not in _ROUTE_HANDLER_KINDS:
+                        continue
+                    if isinstance(value, ast.Call) and handler.kind != "class":
+                        continue
+                else:
+                    parts = _dotted_parts(expr)
+                    if parts is None or parts[0] not in import_roots:
+                        continue
+                    handler_parts = tuple(parts)
+                ctx = UsageContext.create(
+                    kind="call",
+                    context_name=name,
+                    position=position,
+                    path=file_path,
+                    span=Span(
+                        start_line=node.lineno,
+                        end_line=getattr(node, "end_lineno", node.lineno),
+                        start_col=node.col_offset,
+                        end_col=getattr(node, "end_col_offset", 0),
+                    ),
+                    symbol_ref=handler.id if handler is not None else None,
+                    metadata={
+                        "receiver": ".".join(callee_parts[:-1]),
+                        "method": callee_parts[-1],
+                        "args": literal_args,
+                        # The argument constructs the class: only a class
+                        # may settle it (``_settle_registrations``).
+                        "instance": isinstance(value, ast.Call),
+                    },
+                )
+                contexts.append(ctx)
+                if handler_parts is not None or callee_deferred is not None:
+                    deferred.append((ctx, handler_parts, callee_deferred))
+    return contexts
+
+
 def _extract_py_decorator_names(
     node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef,
 ) -> str:
@@ -2453,12 +2864,7 @@ def _compute_stable_id(
     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
         # isinstance (not the is_function bool) so mypy narrows node to the
         # function types that actually carry .args (ClassDef does not).
-        args = node.args
-        param_count = len(args.args) + len(args.posonlyargs) + len(args.kwonlyargs)
-        has_defaults = len(args.defaults) > 0 or len(args.kw_defaults) > 0
-        has_varargs = args.vararg is not None
-        has_kwargs = args.kwarg is not None
-        arity_flags = f"{has_defaults},{has_varargs},{has_kwargs}"
+        param_count, arity_flags = _python_untyped_arity(node)
     else:
         # Classes don't carry parameters in the same way.
         param_count = 0
@@ -2476,6 +2882,60 @@ def _compute_stable_id(
         occurrence_index,
         is_async=isinstance(node, ast.AsyncFunctionDef),
     )
+
+
+def _python_untyped_arity(node: ast.FunctionDef | ast.AsyncFunctionDef) -> tuple[int, str]:
+    """``(parameter count, arity flags)`` of a ``def``: what its untyped-tier
+    stable_id hashes (:func:`_compute_stable_id`) and, for a ``def`` whose
+    signature does not normalize, its label in the scope chain
+    (:func:`python_callable_label`)."""
+    args = node.args
+    param_count = len(args.args) + len(args.posonlyargs) + len(args.kwonlyargs)
+    has_defaults = len(args.defaults) > 0 or len(args.kw_defaults) > 0
+    has_varargs = args.vararg is not None
+    has_kwargs = args.kwarg is not None
+    return param_count, f"{has_defaults},{has_varargs},{has_kwargs}"
+
+
+def _py_import_bindings(tree: ast.AST) -> list[tuple[str, str]]:
+    """What each import binds, for a typed stable id (WI-palus): ``from a.b
+    import C`` binds ``C`` to ``a.b.C``, ``from . import m`` binds ``m`` to
+    ``.m`` (a relative import keeps its dots: the file's own module path is
+    not read), ``import a.b as c`` binds ``c`` to ``a.b``, and ``import a.b``
+    binds ``a`` to itself; ``from a import *`` binds nothing. Every import in
+    the file is read, at any depth (``if TYPE_CHECKING:``, a function body)."""
+    bindings: list[tuple[str, str]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            module = "." * node.level + (node.module or "")
+            for alias in node.names:
+                if alias.name == "*":
+                    continue
+                path = f"{module}.{alias.name}" if node.module else f"{module}{alias.name}"
+                bindings.append((alias.asname or alias.name, path))
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.asname:
+                    bindings.append((alias.asname, alias.name))
+                else:
+                    top = alias.name.split(".", 1)[0]
+                    bindings.append((top, top))
+    return bindings
+
+
+def python_type_names(tree: ast.AST) -> FileTypeNames:
+    """What the file's imports make a name in an annotation mean (WI-palus):
+    ``Optional[List[int]]`` under ``from typing import List``
+    and ``Optional[typing.List[int]]`` hash alike, as ``typing.List``.
+
+    Bound: :func:`_py_import_bindings`. Declared: every class the file
+    declares, which keeps its name (a type alias is an assignment, not read). No defaults: a builtin
+    (``int``, ``list``) is not written ``builtins.int``, so there is no second
+    spelling to fold. A string annotation (``"Foo"``) is a string and is left
+    as written. The head of each annotation keeps the name it is cut to
+    (``normalize_type``)."""
+    declared = {node.name for node in ast.walk(tree) if isinstance(node, ast.ClassDef)}
+    return file_type_names(_py_import_bindings(tree), declared=declared)
 
 
 def python_callable_stable_id(
@@ -2501,18 +2961,193 @@ def python_callable_stable_id(
     functions and methods, and the code cells of a notebook (``jupyter.py``),
     so a notebook's functions take the same formula as a module's.
     """
-    norm_sig = normalize_python_signature(_format_function_signature(node))
+    norm_sig, decorators = _python_callable_hashed(node)
     if norm_sig:
         return make_typed_stable_id(
             kind, norm_sig, visibility_from_modifiers(modifiers),
-            containing_stable_id, _extract_py_decorator_names(node),
+            containing_stable_id, decorators,
             name=name, qualified_name=qualified_name,
             is_async=isinstance(node, ast.AsyncFunctionDef),
         )
-    return _compute_stable_id(
+    # Defensive: the hashed text is never cut, so it always has its closing
+    # paren and normalizes (WI-gikif).
+    return _compute_stable_id(  # pragma: no cover
         node, containing_stable_id=containing_stable_id,
         name=name, qualified_name=qualified_name,
     )
+
+
+def python_method_stable_id(
+    item: ast.FunctionDef | ast.AsyncFunctionDef,
+    cls: ast.ClassDef,
+    class_stable_id: str,
+    parent_of: Mapping[int, ast.AST],
+) -> StableId:
+    """The stable_id of ``item``, a ``def`` of ``cls``'s body
+    (:func:`_class_body_defs`): kind ``method``, the class's id as the
+    owner, and the class's name, the branch arms between the class and the
+    ``def`` (decision C1, WI-vijov: ``C.if.g``; a direct method has none) and
+    the method's name hashed as its qualified name. The one method formula
+    for ``py.py`` and ``jupyter.py`` (a notebook method is a method of its
+    class; history: WI-sinoz-mafid)."""
+    arms = python_scope_labels(item, parent_of, arms=True)[
+        len(python_scope_labels(cls, parent_of, arms=True)) + 1:
+    ]
+    return python_callable_stable_id(
+        item, "method", class_stable_id,
+        _python_visibility_modifiers(f"{cls.name}.{item.name}"),
+        name=item.name, qualified_name=".".join([cls.name, *arms, item.name]),
+    )
+
+
+def _python_callable_hashed(
+    node: ast.FunctionDef | ast.AsyncFunctionDef,
+) -> tuple[str | None, str]:
+    """What a ``def``'s typed stable_id hashes beside its name and scope: its
+    normalized signature (``None`` when the signature does not normalize) and
+    its decorator names. The one reader for the ``def``'s own id
+    (:func:`python_callable_stable_id`) and for its label in the scope chain of
+    what it declares (:func:`python_callable_label`), so the two cannot
+    disagree."""
+    names, clause = _python_type_parameters(node)
+    norm = normalize_python_signature(_format_function_signature(node), names or None)
+    if norm is not None and clause:
+        norm = clause + norm
+    return norm, _extract_py_decorator_names(node)
+
+
+def _python_type_parameters(
+    node: ast.FunctionDef | ast.AsyncFunctionDef,
+) -> tuple[list[str], str]:
+    """A ``def``'s own PEP 695 type parameters and their clause, renamed by
+    position: ``def f[T: int, *Ts, **P]`` -> ``(["T", "Ts", "P"],
+    "[$0: int, *$1, **$2]")``; ``([], "")`` without a clause (and on a
+    Python whose ``ast`` has no ``type_params``).
+
+    The steps of ``analyze.base.declared_type_parameters``, the tree-sitter
+    languages' reader (Kotlin ``fun <T : Number>``): the clause text, every
+    other name written through the file's imports (``canonical_type_names``)
+    and each type parameter as its position (``normalize_generic_params``),
+    so a bound or the number of type parameters is hashed and renaming ``T``
+    moves no id (WI-gikif). ``ast.unparse`` writes each parameter as Python
+    spells it, whatever the layout.
+    """
+    from hypergumbo_core.analyze.base import canonical_type_names, normalize_generic_params
+
+    params = getattr(node, "type_params", None) or []
+    if not params:
+        return [], ""
+    names = [p.name for p in params]
+    clause = canonical_type_names(
+        "[" + ", ".join(ast.unparse(p) for p in params) + "]", skip=names,
+    )
+    return names, normalize_generic_params(clause, names)
+
+
+def python_callable_label(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
+    """A ``def``'s label in the scope chain (:func:`python_scope_labels`): its
+    name and what its own id hashes beside it (:func:`_python_callable_hashed`),
+    canonically spaced (``layout_free``), its decorator names and ``async``
+    first: ``f(int)``, ``f(x,y)``, ``property p``, ``setter p(v)``,
+    ``staticmethod f``, ``async f``. A ``def`` whose signature does not
+    normalize is labelled by what its untyped id hashes instead
+    (:func:`_python_untyped_arity`): ``f 3:False,False,False``.
+
+    A name alone is shared by a ``@property`` getter and its ``@p.setter``, by
+    a ``@staticmethod`` and a method of one name, and by two redefinitions of
+    ``def f``, so a name-only label would tie the declarations local to them
+    (history: WI-finam; Swift's counterpart: WI-podor). A ``def`` whose
+    hashed text is ``()`` with no decorator and no ``async`` keeps its bare
+    name, so what it declares hashes as under a name-only chain; a name
+    followed by ``(`` or a space is never a bare name, so the spellings
+    cannot meet. Two redefinitions with the same signature and
+    decorators get one label: nothing they declare tells them apart.
+    """
+    norm_sig, decorators = _python_callable_hashed(node)
+    if norm_sig is None:  # pragma: no cover - defensive, as in python_callable_stable_id
+        count, flags = _python_untyped_arity(node)
+        label = f"{node.name} {count}:{flags}"
+    else:
+        text = layout_free(norm_sig, separators=True)
+        label = node.name if text in ("", "()") else node.name + text
+    words = [decorators] if decorators else []
+    if isinstance(node, ast.AsyncFunctionDef):
+        words.append("async")
+    return " ".join((*words, label))
+
+
+#: The statements a branch arm label is read from: ``try`` and, on Python
+#: 3.11+, ``try`` with ``except*`` (:func:`_branch_arm_label`).
+_TRY_STATEMENTS: tuple[type[ast.stmt], ...] = tuple(
+    t for t in (ast.Try, getattr(ast, "TryStar", None)) if t is not None
+)
+
+
+def _branch_arm_label(statement: ast.AST, child: ast.AST) -> str | None:
+    """The keyword of the branch arm of ``statement`` that holds ``child``,
+    or ``None`` when ``statement`` is no branch (decision C1, WI-vijov):
+    ``if`` / ``else`` of an ``if`` (an ``elif`` is an ``if`` in an ``else``),
+    ``try`` / ``else`` / ``finally`` of a ``try``, and ``except`` for an
+    exception handler (the handler holds its body; the ``try`` holds the
+    handler and labels nothing for it). The keyword only: never the
+    condition or the exception type, never an ordinal. A keyword cannot be
+    a class or ``def`` name, so the label meets no declared name."""
+    if isinstance(statement, ast.ExceptHandler):
+        return "except"
+    arms: tuple[tuple[str, list[ast.stmt]], ...] = ()
+    if isinstance(statement, ast.If):
+        arms = (("if", statement.body), ("else", statement.orelse))
+    elif isinstance(statement, _TRY_STATEMENTS):
+        try_statement = cast(ast.Try, statement)  # ast.TryStar has the same fields
+        arms = (
+            ("try", try_statement.body), ("else", try_statement.orelse),
+            ("finally", try_statement.finalbody),
+        )
+    for keyword, stmts in arms:
+        if any(stmt is child for stmt in stmts):
+            return keyword
+    return None
+
+
+def python_scope_labels(
+    node: ast.AST, parent_of: Mapping[int, ast.AST], *, arms: bool = False,
+) -> list[str]:
+    """The labels of the classes and functions enclosing ``node``, outermost
+    first: the chain a Python stable_id hashes beside the symbol's own name
+    (ADR-0035 §1, WI-gitun). ``parent_of`` maps ``id(child)`` to its parent.
+
+    A class is labelled by its name, a ``def`` by :func:`python_callable_label`
+    (its name, hashed signature, decorators, ``async``): labelled by its bare
+    name, two same-named locals of a getter and its setter, or of two
+    redefinitions of ``def f``, would tie (history: WI-finam). These labels
+    are the identity chain only: the in-module name a Symbol's
+    ``qualified_name`` field and the name registries carry does not use
+    them. Used by ``py.py`` and ``jupyter.py``.
+
+    ``arms`` (the stable ids of ``py.py`` and ``jupyter.py``): each branch
+    arm between two scopes is a label too, by its keyword
+    (:func:`_branch_arm_label`), so the two ``def f`` of a ``try`` /
+    ``except`` or of an ``if`` / ``else`` do not tie (decision C1,
+    WI-vijov). Two arms of one keyword
+    in one scope (two ``if`` statements) still tie. Without ``arms`` the
+    chain is the one the name registry is keyed by.
+    """
+    chain: list[str] = []
+    child = node
+    current = parent_of.get(id(node))
+    while current is not None:
+        if isinstance(current, ast.ClassDef):
+            chain.append(current.name)
+        elif isinstance(current, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            chain.append(python_callable_label(current))
+        elif arms:
+            keyword = _branch_arm_label(current, child)
+            if keyword is not None:
+                chain.append(keyword)
+        child = current
+        current = parent_of.get(id(current))
+    chain.reverse()
+    return chain
 
 
 def _ast_structure(node: ast.AST) -> str:
@@ -2697,6 +3332,13 @@ class FileAnalysis:
     # binds locally (params/assignments/imports/global, minus nonlocal) — the
     # LEGB "L" shadow set consulted by ScopeStack.lookup_enclosing.
     local_names_by_func_id: dict[str, frozenset[str]] = field(default_factory=dict)
+    # A function/method Symbol.id -> the imports written in that function's own
+    # body, ``(symbol_imports, module_imports)``: locals of the function and of
+    # the functions nested in it (:func:`_extract_scoped_imports`). ``imports``
+    # and ``module_imports`` above are the file's tables.
+    own_imports_by_func_id: dict[
+        str, tuple[dict[str, tuple[str, str]], dict[str, str]]
+    ] = field(default_factory=dict)
     # WI-supat: AUTHORITATIVE method Symbol.id -> enclosing class Symbol.id.
     # Built where both symbols are lexically in hand, so it is immune to the
     # bare-name last-write-wins clobber a symbol_by_name lookup would suffer on
@@ -2723,6 +3365,10 @@ class FileAnalysis:
     deferred_route_refs: list[
         tuple[UsageContext, tuple[str, ...], "Symbol | None"]
     ] = field(default_factory=list)
+    # Registrations (``_extract_registration_usage_contexts``) whose handler
+    # or callee goes through an import; ``_settle_registrations`` resolves
+    # the handler and drops a context whose callee is the repository's.
+    deferred_registrations: _DeferredRegistrations = field(default_factory=list)
 
 
 _PYTHON_PROJECT_MANIFESTS = frozenset({"pyproject.toml", "setup.py", "setup.cfg"})
@@ -2942,36 +3588,139 @@ def _extract_imports(
         - module_imports: dict mapping local alias -> module_name
           For 'import demo_pb2_grpc', returns {'demo_pb2_grpc': 'demo_pb2_grpc'}.
           For 'import numpy as np', returns {'np': 'numpy'}.
+
+    These are the FILE's tables (:func:`_extract_scoped_imports`): an import
+    inside a function is in them only when its name means the same thing
+    everywhere in the file.
     """
+    symbol_imports, module_imports, _ = _extract_scoped_imports(tree, importing_module)
+    return symbol_imports, module_imports
+
+
+def _add_import_bindings(
+    node: "ast.Import | ast.ImportFrom", importing_module: str,
+    symbol_imports: dict[str, tuple[str, str]], module_imports: dict[str, str],
+) -> None:
+    """Add the names one ``import`` / ``from ... import`` statement binds."""
+    if isinstance(node, ast.ImportFrom):
+        resolved_module = _resolve_relative_import(
+            node.module, node.level, importing_module
+        )
+        if resolved_module:  # Skip if we couldn't resolve
+            for alias in node.names:
+                local_name = alias.asname if alias.asname else alias.name
+                symbol_imports[local_name] = (resolved_module, alias.name)
+        return
+    # Handle 'import X' and 'import X as Y'
+    for alias in node.names:
+        module_name = alias.name
+        local_name = alias.asname if alias.asname else alias.name
+        module_imports[local_name] = module_name
+        # WI-zigah: for `import pkg.subpkg` with no alias, Python binds
+        # only the top-level `pkg` name. Call sites see
+        # `pkg.subpkg.func(...)` where `pkg` is the AST root — so the
+        # full dotted `local_name` is dead data no downstream lookup
+        # reaches. Record the top-level binding so the chain walker
+        # in _process_call can canonicalize the qualified path.
+        if alias.asname is None and "." in module_name:
+            top_level = module_name.split(".", 1)[0]
+            module_imports.setdefault(top_level, top_level)
+
+
+#: One scope's import bindings: ``(symbol_imports, module_imports)``.
+_ImportTables = tuple[dict[str, tuple[str, str]], dict[str, str]]
+
+
+def _extract_scoped_imports(
+    tree: ast.AST, importing_module: str,
+) -> tuple[dict[str, tuple[str, str]], dict[str, str], dict[int, _ImportTables]]:
+    """The file's import tables, and each function's own imports.
+
+    An import statement inside a ``def`` binds a local of that function, seen
+    by the functions nested in it and by nothing else. One table per file,
+    filled in walk order, made two functions that bind one name to different
+    modules share whichever came last: a ``json.dumps`` call was named
+    ``pickle.dumps``.
+
+    Returns ``(symbol_imports, module_imports, own)``:
+
+    - the FILE tables: every import outside a function (a class body's
+      included, as before), plus each function-local binding whose name has
+      exactly one meaning in the file. A name bound to two different things
+      is left to the module-level binding, or out: an unresolved name beats a
+      guess. Readers that see no function (cross-file lookups, class-field
+      typing) keep reading these;
+    - ``own``: ``id(FunctionDef node) -> (symbol_imports, module_imports)``
+      for each function with imports of its own (not its nested functions');
+      the edge pass layers them over the file tables for the function and the
+      functions nested in it.
+    """
+    parent: dict[int, ast.AST] = {}
+    for node in ast.walk(tree):
+        for child in ast.iter_child_nodes(node):
+            parent[id(child)] = node
+
+    def _owner(node: ast.AST) -> "ast.AST | None":
+        cur = parent.get(id(node))
+        while cur is not None:
+            if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                return cur
+            if isinstance(cur, ast.ClassDef):
+                return None  # a class body binds class attributes, as before
+            cur = parent.get(id(cur))
+        return None
+
     symbol_imports: dict[str, tuple[str, str]] = {}
     module_imports: dict[str, str] = {}
-
+    own: dict[int, _ImportTables] = {}
     for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom):
-            resolved_module = _resolve_relative_import(
-                node.module, node.level, importing_module
-            )
-            if resolved_module:  # Skip if we couldn't resolve
-                for alias in node.names:
-                    local_name = alias.asname if alias.asname else alias.name
-                    symbol_imports[local_name] = (resolved_module, alias.name)
+        if not isinstance(node, (ast.Import, ast.ImportFrom)):
+            continue
+        owner = _owner(node)
+        if owner is None:
+            _add_import_bindings(node, importing_module, symbol_imports, module_imports)
+        else:
+            tables = own.setdefault(id(owner), ({}, {}))
+            _add_import_bindings(node, importing_module, tables[0], tables[1])
 
-        elif isinstance(node, ast.Import):
-            # Handle 'import X' and 'import X as Y'
-            for alias in node.names:
-                module_name = alias.name
-                local_name = alias.asname if alias.asname else alias.name
-                module_imports[local_name] = module_name
-                # WI-zigah: for `import pkg.subpkg` with no alias, Python binds
-                # only the top-level `pkg` name. Call sites see
-                # `pkg.subpkg.func(...)` where `pkg` is the AST root — so the
-                # full dotted `local_name` is dead data no downstream lookup
-                # reaches. Record the top-level binding so the chain walker
-                # in _process_call can canonicalize the qualified path.
-                if alias.asname is None and "." in module_name:
-                    top_level = module_name.split(".", 1)[0]
-                    module_imports.setdefault(top_level, top_level)
+    # A function-local name whose every binding in the file agrees is the
+    # same import wherever it is read: keep it in the file tables, as before.
+    # The two tables are one namespace (``from x import y as n`` in one
+    # function, ``import z as n`` in another is a disagreement).
+    seen_symbols: dict[str, set[tuple[str, str]]] = {}
+    seen_modules: dict[str, set[str]] = {}
+    for own_symbols, own_modules in own.values():
+        for name, symbol_value in own_symbols.items():
+            seen_symbols.setdefault(name, set()).add(symbol_value)
+        for name, module_value in own_modules.items():
+            seen_modules.setdefault(name, set()).add(module_value)
+    for name in (*seen_symbols, *seen_modules):
+        if name in symbol_imports or name in module_imports:
+            continue
+        symbol_values = seen_symbols.get(name, set())
+        module_values = seen_modules.get(name, set())
+        if len(symbol_values) + len(module_values) != 1:
+            continue
+        if symbol_values:
+            symbol_imports[name] = next(iter(symbol_values))
+        else:
+            module_imports[name] = next(iter(module_values))
+    return symbol_imports, module_imports, own
 
+
+def _function_import_tables(
+    file_tables: _ImportTables, chain: "list[_ImportTables]",
+) -> _ImportTables:
+    """The import tables a function reads: the file's, then each enclosing
+    function's own imports outermost first, then its own. A name a scope
+    binds replaces the name in BOTH tables, since one name has one meaning."""
+    symbol_imports, module_imports = dict(file_tables[0]), dict(file_tables[1])
+    for own_symbols, own_modules in chain:
+        for name in (*own_symbols, *own_modules):
+            symbol_imports.pop(name, None)
+            module_imports.pop(name, None)
+        symbol_imports.update(own_symbols)
+        module_imports.update(own_modules)
     return symbol_imports, module_imports
 
 
@@ -3016,6 +3765,613 @@ def _importer_sys_path_dir(
     ):
         return None
     return ".".join(dirs) or None
+
+
+#: How many files a name is followed through when a module passes on a name
+#: it imports (``from .impl import Thing`` in a package ``__init__.py``): a
+#: chain longer than this is not code a person wrote.
+_REEXPORT_DEPTH = 8
+
+
+def _in_test_tree(py_file: Path, repo_root: Path) -> bool:
+    """Is ``py_file`` a file pytest collects or a module of a test directory
+    (the test tree of ``_importer_sys_path_dir``)?"""
+    name = py_file.stem
+    try:
+        dirs = py_file.relative_to(repo_root).parts[:-1]
+    except ValueError:  # pragma: no cover - every analysed file is under the root
+        dirs = ()
+    return (
+        name.startswith("test_") or name.endswith("_test") or name == "conftest"
+        or any(d in ("tests", "test") for d in dirs)
+    )
+
+
+#: The calls whose value the path evaluator computes, by the canonical name the
+#: file's imports give them (``from pathlib import Path`` makes ``Path``
+#: ``pathlib.Path``; ``import os`` makes ``os.path.join`` itself).
+_PATH_CONSTRUCTORS = frozenset({"pathlib.Path", "pathlib.PurePath", "pathlib.PosixPath"})
+_PATH_STRING_CALLS = frozenset({"str", "os.fspath"})
+_OS_PATH_SAME = frozenset({"os.path.abspath", "os.path.realpath", "os.path.normpath"})
+
+
+class _SysPathEdit(NamedTuple):
+    """One ``sys.path.insert(position, directory)`` (``position`` an int) or
+    ``sys.path.append(directory)`` (``position`` ``None``) a file's own
+    module-level code makes, the directory absolute and inside the tree."""
+
+    position: int | None
+    directory: Path
+
+
+def _sys_path_edits(
+    tree: ast.AST,
+    py_file: Path,
+    repo_root: Path,
+    imports: dict[str, tuple[str, str]],
+    module_imports: dict[str, str],
+    unread: "Counter[str] | None" = None,
+) -> list[_SysPathEdit]:
+    """The directories ``py_file``'s own module-level code puts on
+    ``sys.path``, in the order the statements run (ADR-0064: a path the file
+    itself adds is the language's own evidence of where its imports load).
+
+    A statement is read when it is ``sys.path.insert(<int>, X)`` or
+    ``sys.path.append(X)`` at module level (also inside a module-level ``if``,
+    ``try``, ``with`` or ``for``, which run with the module), and ``X`` is a
+    STATIC path expression: one this small evaluator computes from the file's
+    own location and constants, with no call it cannot evaluate:
+
+    - ``__file__`` (the file's absolute path) and string constants;
+    - ``Path(x)`` / ``pathlib.Path(x)`` (named as the file's imports bind them),
+      ``.parent``, ``.parents[n]``, ``.resolve()``, ``.absolute()``, ``p / "a"``
+      and ``p / "a/b"``;
+    - ``str(x)``, ``os.fspath(x)``, ``os.path.join(...)``, ``os.path.dirname``,
+      ``os.path.abspath`` / ``realpath`` / ``normpath`` (``import os``);
+    - a module-level NAME assigned exactly once, from such an expression, before
+      the statement that reads it.
+
+    The result must be an absolute directory inside the repository. Not read,
+    and counted in ``unread`` by form (a measurement passes it): an insert in a
+    function or class body (it runs only if called), a position that is not an
+    integer constant, a name assigned more than once or from something else, any
+    other call (``spec["src"]``, ``sys.argv[1]``, an environment variable), a
+    relative string (its meaning is the working directory's), a directory
+    outside the tree. ``.resolve()`` is taken as normalising the path, not
+    following links: the tree is read as its files are found.
+    """
+    if unread is None:
+        unread = Counter()
+    canonical: dict[str, str] = {
+        local: f"{module}.{original}" for local, (module, original) in imports.items()
+    }
+    canonical.update(module_imports)
+
+    def dotted_name(node: ast.expr) -> str | None:
+        parts: list[str] = []
+        while isinstance(node, ast.Attribute):
+            parts.append(node.attr)
+            node = node.value
+        if not isinstance(node, ast.Name):
+            return None
+        head = canonical.get(node.id, node.id)
+        return ".".join([head, *reversed(parts)])
+
+    env: dict[str, "PurePath | str"] = {}
+
+    def value(node: ast.expr) -> "PurePath | str | None":
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return node.value
+        if isinstance(node, ast.Name):
+            return str(py_file) if node.id == "__file__" else env.get(node.id)
+        if isinstance(node, ast.Attribute) and node.attr == "parent":
+            base = value(node.value)
+            return base.parent if isinstance(base, PurePath) else None
+        if (
+            isinstance(node, ast.Subscript) and isinstance(node.value, ast.Attribute)
+            and node.value.attr == "parents" and isinstance(node.slice, ast.Constant)
+            and isinstance(node.slice.value, int)
+        ):
+            base = value(node.value.value)
+            if isinstance(base, PurePath) and 0 <= node.slice.value < len(base.parents):
+                return base.parents[node.slice.value]
+            return None
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+            left, right = value(node.left), value(node.right)
+            if isinstance(left, PurePath) and right is not None:
+                return left / right
+            return None
+        if isinstance(node, ast.Call) and not node.keywords:
+            return call_value(node)
+        return None
+
+    def call_value(node: ast.Call) -> "PurePath | str | None":
+        func = node.func
+        if (
+            isinstance(func, ast.Attribute) and func.attr in ("resolve", "absolute")
+            and not node.args
+        ):
+            base = value(func.value)
+            return PurePath(os.path.normpath(base)) if isinstance(base, PurePath) else None
+        name = dotted_name(func)
+        args = [value(a) for a in node.args]
+        if name is None or any(a is None for a in args):
+            return None
+        if name in _PATH_CONSTRUCTORS and len(args) == 1:
+            return PurePath(args[0])
+        if name in _PATH_STRING_CALLS and len(args) == 1:
+            return str(args[0])
+        if name == "os.path.join" and args:
+            return os.path.join(*(str(a) for a in args))
+        if name == "os.path.dirname" and len(args) == 1:
+            return os.path.dirname(str(args[0]))
+        if name in _OS_PATH_SAME and len(args) == 1:
+            return os.path.normpath(str(args[0]))
+        return None
+
+    module_level: list[ast.stmt] = []
+
+    def collect(body: list[ast.stmt]) -> None:
+        for stmt in body:
+            module_level.append(stmt)
+            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                continue
+            for field_name in ("body", "orelse", "finalbody"):
+                collect(getattr(stmt, field_name, None) or [])
+            for handler in getattr(stmt, "handlers", None) or []:
+                collect(handler.body)
+
+    collect(tree.body if isinstance(tree, ast.Module) else [])
+    assigned: Counter[str] = Counter()
+    for stmt in module_level:
+        targets = (
+            stmt.targets if isinstance(stmt, ast.Assign)
+            else [stmt.target] if isinstance(stmt, (ast.AnnAssign, ast.AugAssign))
+            else []
+        )
+        for target in targets:
+            for name_node in ast.walk(target):
+                if isinstance(name_node, ast.Name):
+                    assigned[name_node.id] += 1
+
+    def sys_path_call(node: ast.AST) -> ast.Call | None:
+        if (
+            isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+            and node.func.attr in ("insert", "append")
+            and dotted_name(node.func.value) == "sys.path"
+        ):
+            return node
+        return None
+
+    edits: list[_SysPathEdit] = []
+    top_calls: set[int] = set()
+    for stmt in module_level:
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        if (
+            isinstance(stmt, (ast.Assign, ast.AnnAssign)) and stmt.value is not None
+        ):
+            targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
+            if len(targets) == 1 and isinstance(targets[0], ast.Name):
+                name = targets[0].id
+                found = value(stmt.value) if assigned[name] == 1 else None
+                if found is not None:
+                    env[name] = found
+            continue
+        call = sys_path_call(stmt.value) if isinstance(stmt, ast.Expr) else None
+        if call is None:
+            continue
+        top_calls.add(id(call))
+        position: int | None = None
+        assert isinstance(call.func, ast.Attribute)
+        if call.func.attr == "insert":
+            first = call.args[0] if len(call.args) == 2 else None
+            if not (isinstance(first, ast.Constant) and isinstance(first.value, int)):
+                unread["position not an integer constant"] += 1
+                continue
+            position = first.value
+        elif len(call.args) != 1:
+            unread["not a static path expression"] += 1
+            continue
+        written = call.args[-1]
+        found = value(written)
+        if found is None:
+            names = {n.id for n in ast.walk(written) if isinstance(n, ast.Name)}
+            unread[
+                "a name assigned more than once" if any(assigned[n] > 1 for n in names)
+                else "not a static path expression"
+            ] += 1
+            continue
+        directory = Path(os.path.normpath(str(found)))
+        if not directory.is_absolute():
+            unread["a relative string (the working directory's)"] += 1
+        elif directory != repo_root and repo_root not in directory.parents:
+            unread["outside the tree"] += 1
+        else:
+            edits.append(_SysPathEdit(position, directory))
+    for node in ast.walk(tree):
+        if sys_path_call(node) is not None and id(node) not in top_calls:
+            unread["in a function or class body, or inside an expression"] += 1
+    return edits
+
+
+class _ModuleFiles:
+    """Which file of the tree a dotted module names, by Python's own rule
+    (ADR-0064: an import names a FILE, exactly, or nothing of the tree).
+
+    Python takes a module from the first entry of ``sys.path`` that holds it.
+    The analyzer models the entries it can know, and only those:
+
+    1. the directory the importer's own run puts first
+       (``_importer_sys_path_dir``: pytest's ``prepend`` basedir for a test
+       file, a script's own directory);
+    2. for a file of a test tree, the directories pytest is configured to
+       put on the path (``[tool.pytest.ini_options] pythonpath`` of each
+       ``pyproject.toml`` from the file's directory up to the root), nearest
+       first;
+    3. the module roots, one entry: the deepest source root that covers the
+       file (``_module_name_from_path``), every directory named ``src`` above
+       it (a namespace package under ``src/`` is not detected as a source
+       root there), and the repository root. ``pkg/__init__.py`` is also
+       ``pkg``;
+    4. the directories the importer's OWN module-level code adds
+       (``_sys_path_edits``), applied to the list 1-3 in the order its
+       statements run, as Python applies them: ``sys.path.insert(n, d)``
+       puts ``d`` at index ``n`` of that list (``insert(0, ..)`` before the
+       script's own directory), ``sys.path.append(d)`` after every entry.
+
+    5. when NO entry above holds the module: the importer's own directory and
+       each directory above it up to the repository root, nearest first
+       (ADR-0064, open question 4). This entry is not Python's: it stands
+       for a path the files do not state. A program started with
+       ``PYTHONPATH`` set (API tests in a package whose files ``import
+       base``, their sibling), or a script run from
+       inside a directory that is also a package (``from utils.misc import
+       x`` under the script's directory) imports a neighbour by a name no
+       modelled entry gives. The evidence is that the file is there and
+       nothing else can answer; so a standard-library module and a
+       dependency the project declares (``py_deps``: the ``pyproject.toml``
+       tables; ``requirements.txt`` and ``setup.py`` are not read) are never
+       asked of it. The hazard that remains is an UNDECLARED library whose
+       name a nearby file shares.
+
+    A module is the file the FIRST entry holding one gives, as Python takes
+    it: in a directory entry ``d/m/__init__.py`` before ``d/m.py``. Only the
+    roots entry can hold two files of one module name (two ``src``
+    directories each holding ``pkg/util.py``): a TIE, the module names no
+    file and nothing is bound through it. A file's own ``sys.path`` edits
+    apply to its own imports only, not to the modules it imports, although
+    they run in the same interpreter: a module imported by two scripts that
+    add different directories has no one load path, and the edits of the
+    file that imported it first are not known here. A module that names no
+    file is a library's, and nothing in the tree is bound to it, however
+    many in-tree modules END with its name: a dotted-suffix match would bind
+    ``from app.crud import X`` to ``backend.app.crud`` and ``from json import
+    dumps`` to an in-tree ``pkg/json.py`` alike.
+
+    A name asked of a module is the declaration the file makes of it (its
+    module-level registry key), else the name the file itself imports under
+    that name, followed to where it is declared (``from .impl import Thing``
+    in ``pkg/__init__.py``; a facade module's ``from .tier import parse``).
+    The run-wide ``global_symbols`` registry (last file registered wins) is
+    not read for a bind. Not modelled: ``sys.path`` changed by code the
+    evaluator does not read (``_sys_path_edits``), ``.pth`` files,
+    ``PYTHONPATH`` itself (rule 5 answers for it without reading it),
+    ``setup.cfg`` / ``pytest.ini`` pytest settings.
+    """
+
+    def __init__(
+        self,
+        analyses: "dict[Path, FileAnalysis]",
+        repo_root: Path,
+        source_roots: list[Path],
+        module_to_file_id: dict[str, str],
+        declared_modules: frozenset[str] = frozenset(),
+    ) -> None:
+        self.analyses = analyses
+        self.repo_root = repo_root
+        self._declared_modules = declared_modules
+        self.module_of: dict[Path, str] = {}
+        self._files_by_module: dict[str, list[Path]] = {}
+        self._sys_dir: dict[Path, str | None] = {}
+        self._pytest_dirs: dict[Path, tuple[Path, ...]] = {}
+        self._edits: dict[Path, list[_SysPathEdit]] = {}
+        self._entries: dict[Path, list[tuple[str, Path | None]]] = {}
+        for py_file, analysis in analyses.items():
+            module_name = _module_name_from_path(py_file, repo_root, source_roots)
+            self.module_of[py_file] = module_name
+            names = [module_name]
+            # A ``src`` directory is a root whether or not what it holds is a
+            # regular package: ``src/poetry/`` with no ``__init__.py`` is the
+            # namespace package ``poetry`` once ``src`` is installed.
+            try:
+                rel_parts = py_file.relative_to(repo_root).parts
+            except ValueError:  # pragma: no cover - every analysed file is under the root
+                rel_parts = ()
+            names += [
+                ".".join(rel_parts[i + 1:]).removesuffix(".py")
+                for i, part in enumerate(rel_parts[:-1]) if part == "src"
+            ]
+            names.append(".".join(rel_parts).removesuffix(".py"))
+            for name in list(names):
+                if name.endswith(".__init__"):
+                    names.append(name.rsplit(".__init__", 1)[0])
+            for name in dict.fromkeys(names):
+                if name:
+                    self._files_by_module.setdefault(name, []).append(py_file)
+            tree = analysis.tree if isinstance(analysis.tree, ast.Module) else None
+            self._sys_dir[py_file] = (
+                _importer_sys_path_dir(module_name, tree, module_to_file_id)
+                if tree is not None else None
+            )
+            if tree is not None:
+                self._edits[py_file] = _sys_path_edits(
+                    tree, py_file, repo_root, analysis.imports, analysis.module_imports,
+                )
+
+    def rel(self, py_file: Path) -> str:
+        """``py_file`` spelled as its symbols' ``path`` is once the run
+        relativises it: the name a table binding gives a module."""
+        try:
+            return py_file.relative_to(self.repo_root).as_posix()
+        except ValueError:  # pragma: no cover - every analysed file is under the root
+            return py_file.as_posix()
+
+    def _pytest_pythonpath(self, directory: Path) -> tuple[Path, ...]:
+        """The ``pythonpath`` entries of the pytest settings in the
+        ``pyproject.toml`` files of ``directory`` and of every directory above
+        it up to the root, nearest first."""
+        if directory in self._pytest_dirs:
+            return self._pytest_dirs[directory]
+        from hypergumbo_lang_mainstream.py_deps import _load_pyproject
+
+        found: list[Path] = []
+        config = _load_pyproject(directory / "pyproject.toml") or {}
+        entries = config.get("tool", {}).get("pytest", {}).get("ini_options", {}).get("pythonpath", [])
+        if isinstance(entries, str):
+            entries = [entries]
+        found += [directory / entry for entry in entries if isinstance(entry, str)]
+        if directory != self.repo_root and self.repo_root in directory.parents:
+            found += self._pytest_pythonpath(directory.parent)
+        self._pytest_dirs[directory] = tuple(found)
+        return self._pytest_dirs[directory]
+
+    def entries(self, importer: Path) -> list[tuple[str, Path | None]]:
+        """``importer``'s modelled ``sys.path``, first entry first: ``("sys_dir",
+        None)``, ``("dir", d)``, ``("roots", None)`` (see the class docstring)."""
+        if importer in self._entries:
+            return self._entries[importer]
+        entries: list[tuple[str, Path | None]] = []
+        if self._sys_dir.get(importer):
+            entries.append(("sys_dir", None))
+        if _in_test_tree(importer, self.repo_root):
+            entries += [("dir", d) for d in self._pytest_pythonpath(importer.parent)]
+        entries.append(("roots", None))
+        for edit in self._edits.get(importer, ()):
+            if edit.position is None:
+                entries.append(("dir", edit.directory))
+            else:
+                entries.insert(edit.position, ("dir", edit.directory))
+        self._entries[importer] = entries
+        return entries
+
+    def matches(self, module: str, importer: Path) -> list[list[Path]]:
+        """The files ``module`` names under each entry of ``importer``'s path
+        that holds one, in path order; only the first counts."""
+        relative = Path(*module.split("."))
+        out: list[list[Path]] = []
+        for kind, directory in self.entries(importer):
+            if kind == "sys_dir":
+                found = list(self._files_by_module.get(f"{self._sys_dir[importer]}.{module}", ()))
+            elif kind == "roots":
+                found = list(self._files_by_module.get(module, ()))
+            else:
+                assert directory is not None
+                found = self._in_directory(directory, relative)
+            if found:
+                out.append(found)
+        if not out and self._started_from_outside(module):
+            for directory in self._ancestors(importer):
+                found = self._in_directory(directory, relative)
+                if found:
+                    return [found]
+        return out
+
+    def _in_directory(self, directory: Path, relative: Path) -> list[Path]:
+        """The file a directory on the path gives for a module: the package
+        ``relative/__init__.py`` before the module ``relative.py``."""
+        return [
+            c for c in (directory / relative / "__init__.py", directory / relative.with_suffix(".py"))
+            if c in self.analyses
+        ][:1]
+
+    def _started_from_outside(self, module: str) -> bool:
+        """May ``module``, which no modelled entry holds, be a file near the
+        importer (the class docstring's last rule)? Not when its top-level
+        name is the standard library's or a dependency the project declares:
+        that module is installed, wherever a namesake file lies."""
+        top = module.split(".", 1)[0]
+        if top in self._declared_modules:
+            return False
+        from hypergumbo_core.io_boundary import load_catalog
+        return not load_catalog("python").is_stdlib_module(top)
+
+    def _ancestors(self, importer: Path) -> list[Path]:
+        """``importer``'s directory, then each directory above it up to the
+        repository root."""
+        return [d for d in importer.parents if d == self.repo_root or self.repo_root in d.parents]
+
+    def file_for(self, module: str, importer: Path) -> Path | None:
+        """The one file ``module`` names from ``importer``, or ``None`` (a
+        library's module, or a tie)."""
+        if not module:
+            return None
+        found = self.matches(module, importer)
+        return found[0][0] if found and len(found[0]) == 1 else None
+
+    def symbol(
+        self, module: str, name: str, importer: Path, depth: int = 0,
+    ) -> Symbol | None:
+        """The declaration ``name`` of ``module`` means from ``importer``."""
+        py_file = self.file_for(module, importer)
+        if py_file is None or name == "<module>":
+            return None
+        analysis = self.analyses[py_file]
+        declared = analysis.symbol_by_name.get(name)
+        if declared is not None:
+            return declared
+        passed_on = analysis.imports.get(name)
+        if passed_on is None or depth >= _REEXPORT_DEPTH:
+            return None
+        return self.symbol(passed_on[0], passed_on[1], py_file, depth + 1)
+
+
+class _ImportedFileResolver(SymbolResolver):
+    """The module lookup of ONE importing file's calls: ``lookup`` asks
+    ``_ModuleFiles`` (the exact file the import names), never the dotted
+    suffix match of the shared resolver. ``module_in_tree`` is not a bind
+    (it decides whether a receiver path is spelled into an unresolved
+    stub) and stays the shared resolver's."""
+
+    def __init__(
+        self, modules: _ModuleFiles, importer: Path, shared: SymbolResolver,
+    ) -> None:
+        super().__init__(shared.registry)
+        self._modules = modules
+        self._importer = importer
+        self._shared = shared
+
+    def lookup(
+        self,
+        module: str,
+        name: str,
+        *,
+        path_hints: dict[str, str] | None = None,
+        allow_suffix: bool = True,
+        allow_ambiguous: bool = False,
+    ) -> LookupResult:
+        return LookupResult(symbol=self._modules.symbol(module, name, self._importer))
+
+    def module_in_tree(self, module: str) -> bool:
+        return self._shared.module_in_tree(module)
+
+
+def _import_scope(
+    py_file: Path, analysis: "FileAnalysis", modules: _ModuleFiles,
+    counts: Counter[str] | None = None,
+) -> ImportScope:
+    """What the file's imports bind, for the shared call resolution
+    (ADR-0064, piece b): a table of FILES (``module_kind=MODULES_ARE_FILES``),
+    every module spelled as the repository-relative path of the file
+    ``_ModuleFiles`` says the import names. An import of a module that names
+    no file of the tree (a library, a tie) is not recorded.
+
+    - ``import a.b`` binds ``a`` and makes ``a.b`` reachable through it:
+      ``add_namespace`` of each of ``a`` and ``a.b`` that names a file, under
+      its dotted spelling (the owner of ``a.b.f()`` is looked up whole; the
+      analyzer's map holds ``a.b`` and ``a`` for it);
+      ``import a.b as c``: ``add_namespace(<a.b>, "c")``.
+    - ``from a import f [as g]``: a module of the tree (``a/f.py``,
+      ``a/f/__init__.py``) that ``a`` itself does not declare or import as
+      ``f`` is a namespace binding of that file; otherwise
+      ``add_named(<a>, "f", "g")``. What an ``__init__.py`` imports and passes
+      on is recorded the same way: the shared lookup reads a file's own named
+      imports when it follows a name through it.
+    - ``from a import *``: ``add_wildcard`` with ``a``'s ``__all__`` when it
+      is a literal list, else ``add_open_wildcard``.
+    - Relative imports are resolved against the file's own module name
+      (``_resolve_relative_import``), as the analyzer's own maps are.
+    - The named and namespace bindings are read from the analyzer's own
+      file-wide maps (``_extract_scoped_imports``): the imports outside
+      functions, and a function-local import whose name means one thing in the
+      whole file. A name some function imports with another meaning binds
+      nothing in the table, as a library's import does.
+
+    ``counts``, when given (a measurement), is told per module looked up:
+    ``recorded``, ``library`` (names no file), ``tie`` (several files),
+    ``several_entries`` (two entries of the importer's path hold different
+    files of it; the first is taken), ``relative_unresolved`` (a relative
+    import above the top-level module).
+    """
+    scope = ImportScope(module_kind=MODULES_ARE_FILES)
+    importing_module = modules.module_of[py_file]
+    if counts is None:
+        counts = Counter()
+
+    def file_of(module: str) -> Path | None:
+        found = modules.matches(module, py_file)
+        if len({f for files in found for f in files}) > len(found[0] if found else ()):
+            counts["several_entries"] += 1
+        if found and len(found[0]) > 1:
+            counts["tie"] += 1
+        return found[0][0] if found and len(found[0]) == 1 else None
+
+    # The names: the analyzer's own file-wide maps, less every name a function
+    # imports for itself with another meaning. The table is one per file, so
+    # it never says in-tree where the analyzer says library in some function
+    # (a function-local ``from tree_sitter_language_pack import get_language``
+    # under a module-level ``from ..taxonomy import get_language``): such a
+    # name binds nothing in it, as a library's does.
+    rebound: set[str] = set()
+    for own_symbols, own_modules in analysis.own_imports_by_func_id.values():
+        rebound.update(
+            name for name, symbol_value in own_symbols.items()
+            if analysis.imports.get(name) != symbol_value
+        )
+        rebound.update(
+            name for name, module_value in own_modules.items()
+            if analysis.module_imports.get(name) != module_value
+        )
+    for alias, module in analysis.module_imports.items():
+        if alias in rebound:
+            continue
+        target = file_of(module)
+        counts["recorded" if target else "library"] += 1
+        if target is not None:
+            scope.add_namespace(modules.rel(target), alias)
+    for local, (module, original) in analysis.imports.items():
+        if original == "*" or local in rebound:
+            continue
+        target = file_of(module)
+        # ``from a import f`` is the attribute ``f`` of ``a`` when ``a`` has
+        # one, else the submodule ``a.f`` (Python's order).
+        submodule = (
+            file_of(f"{module}.{original}")
+            if target is None or modules.symbol(module, original, py_file) is None
+            else None
+        )
+        if submodule is not None:
+            scope.add_namespace(modules.rel(submodule), local)
+            counts["recorded"] += 1
+            continue
+        counts["recorded" if target else "library"] += 1
+        if target is not None:
+            scope.add_named(modules.rel(target), original, alias=local)
+    # The star imports, every one of them (the maps keep only the last ``*``).
+    tree = analysis.tree if analysis.tree is not None else ast.Module(body=[], type_ignores=[])
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.ImportFrom):
+            continue
+        module = _resolve_relative_import(node.module, node.level, importing_module)
+        if not module:
+            counts["relative_unresolved"] += 1
+            continue
+        if not any(alias.name == "*" for alias in node.names):
+            continue
+        target = file_of(module)
+        counts["recorded" if target else "library"] += 1
+        if target is None:
+            continue
+        target_tree = modules.analyses[target].tree
+        exports = (
+            _extract_module_all(target_tree)
+            if isinstance(target_tree, ast.Module) else None
+        )
+        if exports is not None:
+            scope.add_wildcard(modules.rel(target), sorted(exports))
+        else:
+            scope.add_open_wildcard(modules.rel(target))
+    return scope
 
 
 def _extract_import_edges(
@@ -3078,7 +4434,7 @@ def _extract_import_edges(
                     )
                     dst_ref: ExternalRef | None
                     if symbol:
-                        dst_id = symbol.id
+                        dst_id: str = symbol.id
                         # Internal target — Symbol ID is the canonical id; no ExternalRef.
                         dst_ref = None
                     elif (
@@ -3163,59 +4519,42 @@ def _resolve_base_class(
     child_sym: Symbol,
     class_by_name: dict[str, list[Symbol]],
     sym_file_imports: dict[str, dict[str, tuple[str, str]]],
+    module_files: "_ModuleFiles",
+    import_scopes: Mapping[str, ImportScope],
 ) -> Symbol | None:
-    """Resolve a base class name to a specific Symbol, disambiguating collisions.
+    """The class a bare base name of ``child_sym`` means, by Python's rule
+    for a name in a module's global scope, or ``None`` (ADR-0064):
 
-    When multiple classes share the same name (e.g., the many test classes
-    named 'Model' in Django), uses a priority cascade:
+    1. a class of that name declared in the child's own file (one; two are
+       a tie);
+    2. else the class the file's import of that name binds
+       (``from m import Base [as B]``): the exact file the import names
+       (``_ModuleFiles``), the name followed through what that file passes on;
+    3. else the one class of that name declared in the files the child's
+       file star-imports (``from m import *``; two are a tie).
 
-    1. Same-file match: base class defined in the same file as the child
-    2. Import match: child's file imports match a candidate's module path
-    3. First by ID: deterministic fallback (sorted by symbol ID)
-
-    Args:
-        base_name: The base class name to resolve (e.g., 'Model')
-        child_sym: The child class symbol (for file context)
-        class_by_name: Multi-value lookup: class name -> list of Symbol candidates
-        sym_file_imports: Maps symbol ID -> file-level imports dict
-            (imported_name -> (module_name, original_name))
-
-    Returns:
-        The resolved base class Symbol, or None if no match found.
+    A class elsewhere in the repository that merely has the name is not the
+    base: the name with ONE holder run-wide, the candidate whose path ends
+    with the import's module path and the first candidate by id are not
+    evidence the language reads. A base found by none of the three is left
+    to the caller (an external base, or no edge).
     """
-    candidates = class_by_name.get(base_name)
-    if not candidates:
-        return None
-
-    if len(candidates) == 1:
-        return candidates[0]
-
-    # Extract file path from child symbol ID for same-file check
+    candidates = class_by_name.get(base_name, [])
     child_path = child_sym.path or ""
-
-    # 1. Same-file match: prefer base class in the same file
     same_file = [c for c in candidates if c.path == child_path]
-    if len(same_file) == 1:
-        return same_file[0]
-
-    # 2. Import match: check if child's file imports resolve to a candidate
-    child_imports = sym_file_imports.get(child_sym.id, {})
-    if base_name in child_imports:
-        import_module, _original_name = child_imports[base_name]
-        # Match import module against candidate file paths
-        # e.g., import_module="db.models" matches candidate path "db/models.py"
-        module_as_path = import_module.replace(".", "/")
-        for cand in candidates:
-            cand_path = cand.path or ""
-            # Check if candidate path contains the module path
-            # e.g., "db/models.py" contains "db/models"
-            cand_no_ext = cand_path.rsplit(".py", 1)[0]
-            if cand_no_ext.endswith(module_as_path):
-                return cand
-
-    # 3. Deterministic fallback: first by symbol ID (sorted for stability)
-    candidates_sorted = sorted(candidates, key=lambda c: c.id)
-    return candidates_sorted[0]
+    if same_file:
+        return same_file[0] if len(same_file) == 1 else None
+    importer = Path(child_path)
+    binding = sym_file_imports.get(child_sym.id, {}).get(base_name)
+    if binding is not None:
+        found = module_files.symbol(binding[0], binding[1], importer)
+        return found if found is not None and found.kind == "class" else None
+    scope = import_scopes.get(child_path)
+    starred = set(scope.passed_on_modules) if scope is not None else set()
+    supplied = [
+        c for c in candidates if module_files.rel(Path(c.path)) in starred
+    ]
+    return supplied[0] if len(supplied) == 1 else None
 
 
 def _base_module_is_in_tree(
@@ -3235,8 +4574,8 @@ def _base_module_is_in_tree(
 
     Biases to True on any suffix hit by design: a false positive merely DROPS an
     external ``extends`` edge (a small recall loss), whereas a false negative
-    would mint a workspace-prefixed phantom ``external_symbol`` — an INV-nuzas
-    regression, the failure mode this guard exists to prevent.
+    would mint a workspace-prefixed phantom ``external_symbol`` — the
+    INV-nuzas failure this guard exists to prevent.
     """
     if module_path in intree_modules:
         return True
@@ -3367,6 +4706,8 @@ def _extract_inheritance_edges(
     run: AnalysisRun,
     module_to_file_id: dict[str, str],
     sym_file_module_imports: dict[str, dict[str, str]],
+    module_files: "_ModuleFiles",
+    import_scopes: Mapping[str, ImportScope],
 ) -> list[Edge]:
     """Extract extends edges from class inheritance.
 
@@ -3380,9 +4721,12 @@ def _extract_inheritance_edges(
     the type hierarchy honest ("what is this a subclass of" does not answer
     "nothing" for a class whose bases are all external).
 
-    When multiple classes share the same name (common in large repos like Django,
-    where many test stubs are named 'Model'), uses import-aware disambiguation
-    via ``_resolve_base_class()`` to find the correct target.
+    A bare base name means the class Python's global scope gives it: one of
+    the child's own file, the one its import binds (the exact file the import
+    names), or the one a star-import supplies (``_resolve_base_class``). A
+    namesake elsewhere in the repository is never taken for it: with two
+    candidates, or with a name nothing in the file binds, there is no edge to
+    an in-repo class (ADR-0064).
 
     A base named THROUGH AN IMPORT (bare ``TestCase`` from ``from unittest
     import TestCase``, or dotted ``unittest.TestCase`` / ``models.Model``) is
@@ -3424,13 +4768,11 @@ def _extract_inheritance_edges(
         child_imports = sym_file_imports.get(sym.id, {})
         child_module_imports = sym_file_module_imports.get(sym.id, {})
         for base_class_name in base_classes:
-            # Strip generics from base class name (e.g., "Generic[T]" -> "Generic")
+            # Strip generics from base class name (e.g., "Generic[T]" -> "Generic").
+            # A base that is a call expression (``class X(namedtuple(...))``)
+            # is not in the list (``_base_class_names``): it names no class,
+            # and an edge to it would be ``python:external:0-0::`` (WI-pusan).
             base_name = base_class_name.split("[")[0]
-            # WI-pusan: a base that is a call expression
-            # (``class X(collections.namedtuple(...))``) formats as ``""``. It
-            # names no class, and an edge to it would be ``python:external:0-0::``.
-            if not base_name:
-                continue
 
             # A base named THROUGH AN IMPORT of an out-of-tree module is
             # external, whatever in-repo class shares its last segment
@@ -3474,7 +4816,8 @@ def _extract_inheritance_edges(
 
             # Resolve to the correct base class, handling name collisions
             base_sym = _resolve_base_class(
-                base_name, sym, class_by_name, sym_file_imports
+                base_name, sym, class_by_name, sym_file_imports,
+                module_files, import_scopes,
             )
             if base_sym is not None and base_sym.id != sym.id:
                 edges.append(Edge.create(
@@ -3507,25 +4850,9 @@ def _extract_inheritance_edges(
                 continue
 
             if imported_base is not None:
-                # Import-bound to an IN-TREE module but not resolved by name.
-                # Aliased import (``from x import Base as B``): re-resolve on the
-                # ORIGINAL name so an aliased IN-TREE base binds to its real class.
-                _module_path, original_name = imported_base
-                if original_name != base_name:
-                    re_sym = _resolve_base_class(
-                        original_name, sym, class_by_name, sym_file_imports
-                    )
-                    if re_sym is not None and re_sym.id != sym.id:
-                        edges.append(Edge.create(
-                            src=sym.id,
-                            dst=re_sym.id,
-                            edge_type="extends",
-                            line=sym.span.start_line if sym.span else 0,
-                            origin=PASS_ID,
-                            origin_run_id=run.execution_id,
-                            evidence_type="ast_extends",
-                        ))
-                        continue
+                # Import-bound to an IN-TREE module but not resolved through
+                # the import (an aliased import is resolved on its original
+                # name by ``_resolve_base_class`` itself).
                 # In-tree guard (INV-nuzas): a base imported from an in-tree module
                 # that was simply not extracted as a class (a module-level
                 # variable, a failed-parse file) must be DROPPED, not minted as a
@@ -3585,7 +4912,21 @@ def _extract_file_analysis(
         # ast.parse() performs no I/O, so broadening here only newly catches
         # read errors, not anything from parsing.
         return None, f"{type(e).__name__}: {e}"
+    # WI-palus: every annotation a stable id hashes is written through the
+    # file's imports.
+    with resolving_type_names(python_type_names(tree)):
+        return _analyze_parsed_file(py_file, repo_root, source_roots, source, tree), None
 
+
+def _analyze_parsed_file(
+    py_file: Path,
+    repo_root: Path | None,
+    source_roots: list[Path] | None,
+    source: str,
+    tree: ast.Module,
+) -> FileAnalysis:
+    """The symbols and imports of one parsed Python file
+    (:func:`_extract_file_analysis`)."""
     symbols = []
     symbol_by_name: dict[str, Symbol] = {}
 
@@ -3756,6 +5097,9 @@ def _extract_file_analysis(
 
     # Scan for APIRouter prefix assignments (for route path composition)
     router_prefixes = _scan_router_prefixes(tree, repo_root, py_file)
+    # What made each module-level name a decorator is a method of
+    # (``meta["decorator_receivers"]``).
+    receiver_makers = _scan_receiver_makers(tree)
 
     for node in ast.walk(tree):
         if isinstance(node, ast.ClassDef):
@@ -3779,10 +5123,9 @@ def _extract_file_analysis(
                 ]
 
             # Extract base classes
-            if node.bases:
-                class_meta["base_classes"] = [
-                    _format_annotation(base) for base in node.bases
-                ]
+            _bases = _base_class_names(node.bases)
+            if _bases:
+                class_meta["base_classes"] = _bases
 
             _ds = ast.get_docstring(node)
             _ds_line = _ds.split("\n")[0].strip()[:80] if _ds else None
@@ -3812,9 +5155,14 @@ def _extract_file_analysis(
                 language="python",
                 path=str(py_file),
                 span=span,
+                # WI-finam: the IDENTITY chain labels each enclosing ``def``
+                # by its signature and decorators (python_scope_labels); the
+                # field keeps the in-module names.
                 stable_id=_compute_stable_id(
                     node, containing_stable_id=file_containing_id,
-                    name=node.name, qualified_name=class_scoped_name,
+                    name=node.name,
+                    qualified_name=".".join(
+                        python_scope_labels(node, parent_map, arms=True) + [node.name]),
                 ),
                 shape_id=_compute_shape_id(node, "class"),
                 cyclomatic_complexity=_compute_cyclomatic_complexity(node),
@@ -3900,164 +5248,168 @@ def _extract_file_analysis(
                     symbols.append(field_sym)
                     symbol_by_name[attr_qualified] = field_sym
 
-            # Extract methods inside the class
-            for item in node.body:
-                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    method_end_line = item.end_lineno or item.lineno
-                    method_end_col = item.end_col_offset or 0
-                    method_span = Span(
-                        start_line=item.lineno,
-                        end_line=method_end_line,
-                        start_col=item.col_offset,
-                        end_col=method_end_col,
+            # Extract methods inside the class: every ``def`` of the class
+            # body's own scope, through any ``if`` / ``try`` / ``with`` /
+            # loop / ``match`` (WI-sinoz-mafid).
+            for item in _class_body_defs(node):
+                method_end_line = item.end_lineno or item.lineno
+                method_end_col = item.end_col_offset or 0
+                method_span = Span(
+                    start_line=item.lineno,
+                    end_line=method_end_line,
+                    start_col=item.col_offset,
+                    end_col=method_end_col,
+                )
+                method_name = f"{class_name}.{item.name}"
+
+                # HTTP-verb-named methods of class-based views (get/post/...)
+                # flow through the SAME file-anchored identity path as every
+                # other method — make_typed_stable_id / _compute_stable_id with
+                # containing_stable_id=symbol.stable_id (the file-anchored
+                # parent class). A LOGICAL route id (make_route_stable_id(verb,
+                # class_scoped_name)) omits the file, so two same-named
+                # top-level CBVs' same verb method would collide cross-file
+                # (WI-bolup, INV-tazaj). The route/endpoint signal lives on the
+                # SEPARATE route-marker nodes (below), never on the method's
+                # own identity.
+                # The method's qualified name threads through
+                # name/qualified_name so two same-signature test methods in
+                # one class don't collide (INV-bazij). The hash takes the
+                # NEAREST-class form (``B.go``); the enclosing chain is
+                # already in it through the class's own id. The Symbol's
+                # ``qualified_name`` field carries the whole chain
+                # (``A.B.go``) and is not a hash input.
+                stable_id = python_method_stable_id(
+                    item, node, symbol.stable_id or "", parent_map,
+                )
+
+                # Build rich metadata for method (ADR-3aaa)
+                method_meta: dict[str, object] = {}
+
+                # WI-sorop: a method carries its class's bases, the same
+                # list the class symbol holds (java/objc pass-1.5 shape),
+                # so a ``method_name`` + ``parent_base_class`` framework
+                # rule can fire on Python (flask-restful's ``get`` on a
+                # ``Resource``, Graphene's ``resolve_*`` on an
+                # ``ObjectType``). A method of a baseless class carries
+                # no key, as in java.
+                _class_bases = class_meta.get("base_classes")
+                if isinstance(_class_bases, list):
+                    method_meta["parent_base_classes"] = list(_class_bases)
+
+                # Extract decorators with arguments
+                if item.decorator_list:
+                    method_decorators = [
+                        _extract_decorator_info(dec) for dec in item.decorator_list
+                    ]
+                    method_meta["decorators"] = method_decorators
+                    method_receivers = _decorator_receivers(
+                        item.decorator_list, receiver_makers,
                     )
-                    method_name = f"{class_name}.{item.name}"
+                    if method_receivers is not None:
+                        method_meta["decorator_receivers"] = method_receivers
+                    # Check if any decorator references a prefixed APIRouter
+                    if router_prefixes:
+                        # iterate the typed local, not the object-typed
+                        # method_meta["decorators"] lookup
+                        for dec_info in method_decorators:
+                            name_val = dec_info.get("name", "")
+                            dec_name = name_val if isinstance(name_val, str) else ""
+                            dot_idx = dec_name.find(".")
+                            if dot_idx > 0:
+                                receiver = dec_name[:dot_idx]
+                                if receiver in router_prefixes:
+                                    method_meta["router_prefix"] = router_prefixes[receiver]
+                                    break
 
-                    # HTTP-verb-named methods of class-based views (get/post/...)
-                    # flow through the SAME file-anchored identity path as every
-                    # other method — make_typed_stable_id / _compute_stable_id with
-                    # containing_stable_id=symbol.stable_id (the file-anchored
-                    # parent class). A LOGICAL route id (make_route_stable_id(verb,
-                    # class_scoped_name)) omits the file, so two same-named
-                    # top-level CBVs' same verb method would collide cross-file
-                    # (WI-bolup, INV-tazaj). The route/endpoint signal lives on the
-                    # SEPARATE route-marker nodes (below), never on the method's
-                    # own identity.
-                    # The method's qualified name threads through
-                    # name/qualified_name so two same-signature test methods in
-                    # one class don't collide (INV-bazij). The hash takes the
-                    # NEAREST-class form (``B.go``); the enclosing chain is
-                    # already in it through the class's own id. The Symbol's
-                    # ``qualified_name`` field carries the whole chain
-                    # (``A.B.go``) and is not a hash input.
-                    stable_id = python_callable_stable_id(
-                        item, "method", symbol.stable_id or "",
-                        _python_visibility_modifiers(method_name),
-                        name=item.name, qualified_name=method_name,
-                    )
+                # Extract structured parameters (excluding self/cls)
+                params = _extract_parameters_info(item.args, exclude_self=True)
+                if params:
+                    method_meta["parameters"] = params
 
-                    # Build rich metadata for method (ADR-3aaa)
-                    method_meta: dict[str, object] = {}
+                # ADR-0058 / WI-ribak: the DECLARED return type goes to its
+                # home here, where the annotation is already in the AST.
+                # Verbatim -- ``Optional[Foo]`` included; narrowing is the
+                # consumer's policy (_declared_return_type_name), not the
+                # producer's.
+                if item.returns is not None:
+                    method_meta["return_type"] = ast.unparse(item.returns)
 
-                    # WI-sorop: a method carries its class's bases, the same
-                    # list the class symbol holds (java/objc pass-1.5 shape),
-                    # so a ``method_name`` + ``parent_base_class`` framework
-                    # rule can fire on Python (flask-restful's ``get`` on a
-                    # ``Resource``, Graphene's ``resolve_*`` on an
-                    # ``ObjectType``). A method of a baseless class carries
-                    # no key, as in java.
-                    _class_bases = class_meta.get("base_classes")
-                    if isinstance(_class_bases, list):
-                        method_meta["parent_base_classes"] = list(_class_bases)
-
-                    # Extract decorators with arguments
-                    if item.decorator_list:
-                        method_decorators = [
-                            _extract_decorator_info(dec) for dec in item.decorator_list
-                        ]
-                        method_meta["decorators"] = method_decorators
-                        # Check if any decorator references a prefixed APIRouter
-                        if router_prefixes:
-                            # iterate the typed local, not the object-typed
-                            # method_meta["decorators"] lookup
-                            for dec_info in method_decorators:
-                                name_val = dec_info.get("name", "")
-                                dec_name = name_val if isinstance(name_val, str) else ""
-                                dot_idx = dec_name.find(".")
-                                if dot_idx > 0:
-                                    receiver = dec_name[:dot_idx]
-                                    if receiver in router_prefixes:
-                                        method_meta["router_prefix"] = router_prefixes[receiver]
-                                        break
-
-                    # Extract structured parameters (excluding self/cls)
-                    params = _extract_parameters_info(item.args, exclude_self=True)
-                    if params:
-                        method_meta["parameters"] = params
-
-                    # ADR-0058 / WI-ribak: the DECLARED return type goes to its
-                    # home here, where the annotation is already in the AST.
-                    # Verbatim -- ``Optional[Foo]`` included; narrowing is the
-                    # consumer's policy (_declared_return_type_name), not the
-                    # producer's.
-                    if item.returns is not None:
-                        method_meta["return_type"] = ast.unparse(item.returns)
-
-                    _mds = ast.get_docstring(item)
-                    _mds_line = _mds.split("\n")[0].strip()[:80] if _mds else None
-                    _method_modifiers = _python_visibility_modifiers(method_name)
-                    method_symbol = Symbol(
-                        id=_make_symbol_id(str(py_file), item.lineno, method_end_line, method_name, "method"),
-                        name=method_name,
-                        qualified_name=f"{class_scoped_name}.{item.name}",
-                        kind="method",
-                        language="python",
-                        path=str(py_file),
-                        span=method_span,
-                        stable_id=stable_id,
-                        shape_id=_compute_shape_id(item, "method"),
-                        cyclomatic_complexity=_compute_cyclomatic_complexity(item),
-                        line_span=_compute_line_span(item),
-                        signature=_format_function_signature(
-                            item, max_len=_DISPLAY_SIGNATURE_MAX_LEN, render_defaults=True
-                        ),
-                        docstring=_mds_line,
-                        meta=method_meta if method_meta else None,
-                        modifiers=_method_modifiers,
-                        # Methods get an explicit is_exported like every other
-                        # symbol kind here, so none is left ``null`` in the
-                        # tri-state field (WI-kohah, INV-kubup).
-                        #
-                        # THE RULE IS CONJUNCTIVE because reachability is: a
-                        # public method of an exported class is reachable from
-                        # outside the package, a public method of a PRIVATE
-                        # class is not. ``__all__`` never lists methods, so the
-                        # CLASS's membership is the authority here and
-                        # ``class_is_exported`` (computed above in this same
-                        # pass) is the left conjunct.
-                        #
-                        # The right conjunct reuses ``_method_modifiers`` — the
-                        # very list this symbol's ``modifiers`` field carries —
-                        # rather than re-deriving the leading-underscore
-                        # convention, so the two facts cannot disagree. Dunders
-                        # are deliberately NOT private there: ``__init__`` of an
-                        # exported class is reachable by constructing it.
-                        is_exported=(
-                            class_is_exported and not _method_modifiers
-                        ),
-                    )
-                    symbols.append(method_symbol)
-                    # Keyed by the class's chain plus the method name
-                    # (``Class.method``, ``A.B.go``), never the bare name
-                    # (WI-barip). A bare-name call ``open(...)`` reads
-                    # this table (Case 1), and Python scoping cannot reach a
-                    # method from a function body -- a class body is not an
-                    # enclosing scope -- so a bare key would bind builtins and
-                    # module functions to same-named methods and overwrite a
-                    # same-named module function outright. ``self.method()`` reads
-                    # ``methods_by_class_id`` (WI-kutal); member lookups read
-                    # this key (:func:`_class_member`).
-                    symbol_by_name[f"{class_scoped_name}.{item.name}"] = method_symbol
-                    # Also register the method under its AST node id
-                    # (collision-immune, mirroring the FunctionDef path below;
-                    # WI-jafat). Caller resolution in _extract_edges (the
-                    # `func_symbol_by_node_id.get(id(node))` lookup) reads this,
-                    # so same-short-name sibling methods (to_dict, __init__, ...)
-                    # each own their own call lines instead of each other's.
-                    func_symbol_by_node_id[id(item)] = method_symbol
-                    # WI-supat: record the AUTHORITATIVE method->enclosing
-                    # class link. ``symbol`` is the ClassDef's own class Symbol
-                    # (this loop iterates that class's body), so this is exact for
-                    # nested / same-short-name classes where a bare-name
-                    # symbol_by_name lookup would clobber.
-                    method_to_enclosing_class_id[method_symbol.id] = symbol.id
-                    # WI-kutal: the class's own body table.
-                    _put_class_body_def(
-                        methods_by_class_id.setdefault(symbol.id, {}),
-                        item.name, method_symbol,
-                    )
-                    # Track as processed to avoid duplicate extraction
-                    processed_functions.add((item.lineno, item.name))
+                _mds = ast.get_docstring(item)
+                _mds_line = _mds.split("\n")[0].strip()[:80] if _mds else None
+                _method_modifiers = _python_visibility_modifiers(method_name)
+                method_symbol = Symbol(
+                    id=_make_symbol_id(str(py_file), item.lineno, method_end_line, method_name, "method"),
+                    name=method_name,
+                    qualified_name=f"{class_scoped_name}.{item.name}",
+                    kind="method",
+                    language="python",
+                    path=str(py_file),
+                    span=method_span,
+                    stable_id=stable_id,
+                    shape_id=_compute_shape_id(item, "method"),
+                    cyclomatic_complexity=_compute_cyclomatic_complexity(item),
+                    line_span=_compute_line_span(item),
+                    signature=_format_function_signature(
+                        item, max_len=_DISPLAY_SIGNATURE_MAX_LEN, render_defaults=True
+                    ),
+                    docstring=_mds_line,
+                    meta=method_meta if method_meta else None,
+                    modifiers=_method_modifiers,
+                    # Methods get an explicit is_exported like every other
+                    # symbol kind here, so none is left ``null`` in the
+                    # tri-state field (WI-kohah, INV-kubup).
+                    #
+                    # THE RULE IS CONJUNCTIVE because reachability is: a
+                    # public method of an exported class is reachable from
+                    # outside the package, a public method of a PRIVATE
+                    # class is not. ``__all__`` never lists methods, so the
+                    # CLASS's membership is the authority here and
+                    # ``class_is_exported`` (computed above in this same
+                    # pass) is the left conjunct.
+                    #
+                    # The right conjunct reuses ``_method_modifiers`` — the
+                    # very list this symbol's ``modifiers`` field carries —
+                    # rather than re-deriving the leading-underscore
+                    # convention, so the two facts cannot disagree. Dunders
+                    # are deliberately NOT private there: ``__init__`` of an
+                    # exported class is reachable by constructing it.
+                    is_exported=(
+                        class_is_exported and not _method_modifiers
+                    ),
+                )
+                symbols.append(method_symbol)
+                # Keyed by the class's chain plus the method name
+                # (``Class.method``, ``A.B.go``), never the bare name
+                # (WI-barip). A bare-name call ``open(...)`` reads
+                # this table (Case 1), and Python scoping cannot reach a
+                # method from a function body -- a class body is not an
+                # enclosing scope -- so a bare key would bind builtins and
+                # module functions to same-named methods and overwrite a
+                # same-named module function outright. ``self.method()`` reads
+                # ``methods_by_class_id`` (WI-kutal); member lookups read
+                # this key (:func:`_class_member`).
+                symbol_by_name[f"{class_scoped_name}.{item.name}"] = method_symbol
+                # Also register the method under its AST node id
+                # (collision-immune, mirroring the FunctionDef path below;
+                # WI-jafat). Caller resolution in _extract_edges (the
+                # `func_symbol_by_node_id.get(id(node))` lookup) reads this,
+                # so same-short-name sibling methods (to_dict, __init__, ...)
+                # each own their own call lines instead of each other's.
+                func_symbol_by_node_id[id(item)] = method_symbol
+                # WI-supat: record the AUTHORITATIVE method->enclosing
+                # class link. ``symbol`` is the ClassDef's own class Symbol
+                # (this loop iterates that class's body), so this is exact for
+                # nested / same-short-name classes where a bare-name
+                # symbol_by_name lookup would clobber.
+                method_to_enclosing_class_id[method_symbol.id] = symbol.id
+                # WI-kutal: the class's own body table.
+                _put_class_body_def(
+                    methods_by_class_id.setdefault(symbol.id, {}),
+                    item.name, method_symbol,
+                )
+                # Track as processed to avoid duplicate extraction
+                processed_functions.add((item.lineno, item.name))
 
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             # Skip if already processed as a class method
@@ -4082,7 +5434,12 @@ def _extract_file_analysis(
             # chain (classes + functions) so a function nested in a method of distinct classes
             # (``A.t.helper`` vs ``B.t.helper``) gets distinct ids; the function-only
             # ``qualified_name`` above is left untouched (display/lookup, not identity).
-            scoped_id_name = ".".join(_enclosing_scope_chain(node) + [node.name])
+            # WI-finam: each enclosing ``def`` is labelled by its signature and
+            # decorators, so the locals of a getter and its setter differ.
+            scoped_id_name = ".".join(python_scope_labels(node, parent_map) + [node.name])
+            # The identity chain also has the branch arms (decision C1).
+            identity_name = ".".join(
+                python_scope_labels(node, parent_map, arms=True) + [node.name])
 
             if True:
                 # Track as processed
@@ -4106,6 +5463,11 @@ def _extract_file_analysis(
                         _extract_decorator_info(dec) for dec in node.decorator_list
                     ]
                     func_meta["decorators"] = func_decorators
+                    func_receivers = _decorator_receivers(
+                        node.decorator_list, receiver_makers,
+                    )
+                    if func_receivers is not None:
+                        func_meta["decorator_receivers"] = func_receivers
                     # Check if any decorator references a prefixed APIRouter
                     if router_prefixes:
                         # iterate the typed local, not the object-typed
@@ -4136,7 +5498,7 @@ def _extract_file_analysis(
                 func_modifiers = _python_visibility_modifiers(node.name)
                 func_stable_id = python_callable_stable_id(
                     node, "function", file_containing_id, func_modifiers,
-                    name=node.name, qualified_name=scoped_id_name,
+                    name=node.name, qualified_name=identity_name,
                 )
 
                 _fds = ast.get_docstring(node)
@@ -4246,6 +5608,14 @@ def _extract_file_analysis(
         deferred=deferred_refs,
     )
     usage_contexts.extend(starlette_contexts)
+    # Calls that hand a library a local callable, where a usage row names the
+    # call at that argument; a call a route extractor above owns is left to it.
+    deferred_registrations: _DeferredRegistrations = []
+    usage_contexts.extend(_extract_registration_usage_contexts(
+        tree, str(py_file), symbol_by_name, _scopes_at,
+        frozenset(local for local, _ in _py_import_bindings(tree)),
+        deferred_registrations,
+    ))
 
     # Create route symbols from Django usage contexts.
     #
@@ -4355,12 +5725,20 @@ def _extract_file_analysis(
         symbols.append(marker)
         marker_by_ctx_id[id(ctx)] = marker
 
+    # Two bindings of one name on one line (``x = 1; x = 2``,
+    # ``_, a, _ = t``, a class body's ``y = 1; y = 2``) are two symbols with
+    # one location id: the later takes its ``@<column>`` (ADR-0036 Ruling 1).
+    # Here, before the id-keyed tables below and the edge pass read an id.
+    distinguish_same_line_ids(symbols)
+
     # Compute module name for import resolution
     if repo_root is not None:
         importing_module = _module_name_from_path(py_file, repo_root, source_roots)
     else:
         importing_module = py_file.stem  # Fallback to just filename
-    symbol_imports, module_imports = _extract_imports(tree, importing_module)
+    symbol_imports, module_imports, _own_imports = _extract_scoped_imports(
+        tree, importing_module,
+    )
 
     # INV-mofav: build the per-parent inner scope map. For each emitted
     # function Symbol whose AST node has an enclosing FunctionDef ancestor,
@@ -4428,6 +5806,11 @@ def _extract_file_analysis(
         class_symbol_by_node_id=class_symbol_by_node_id,
         enclosing_func_id=enclosing_func_id,
         local_names_by_func_id=local_names_by_func_id,
+        own_imports_by_func_id={
+            func_symbol_by_node_id[node_id].id: tables
+            for node_id, tables in _own_imports.items()
+            if node_id in func_symbol_by_node_id
+        },
         method_to_enclosing_class_id=method_to_enclosing_class_id,
         methods_by_class_id=methods_by_class_id,
         local_classes_by_func_id=local_classes_by_func_id,
@@ -4435,7 +5818,8 @@ def _extract_file_analysis(
             (ctx, parts, marker_by_ctx_id.get(id(ctx)))
             for ctx, parts in deferred_refs
         ],
-    ), None
+        deferred_registrations=deferred_registrations,
+    )
 
 
 def _collect_call_func_attr_ids(block_nodes: list[ast.AST]) -> set[int]:
@@ -6001,6 +7385,43 @@ def _is_super_call(expr: ast.expr) -> bool:
     )
 
 
+def _super_call_class(
+    receiver: ast.expr,
+    caller: Symbol,
+    caller_locals: frozenset[str],
+    caller_decorators: set[str | None],
+) -> str | None:
+    """The class whose PARENTS a ``super().m()`` call is made on: the short
+    name of the class the calling method is declared in, when ``receiver`` is
+    ``super()`` or ``super(C, self)`` / ``super(C, cls)`` with ``C`` that
+    class, written directly in a method that has the instance (or class) it
+    needs. ``None`` otherwise: a ``super()`` in a nested function or a
+    ``@staticmethod`` has neither, and ``super(Other, self)`` starts its walk
+    above a class the call site names, which a stub cannot say."""
+    if not (
+        isinstance(receiver, ast.Call)
+        and isinstance(receiver.func, ast.Name)
+        and receiver.func.id == "super"
+        and "super" not in caller_locals
+        and caller.kind == "method"
+        and "staticmethod" not in caller_decorators
+        and caller.qualified_name
+        and "." in caller.qualified_name
+    ):
+        return None
+    enclosing = caller.qualified_name.split(".")[-2]
+    if not receiver.args and not receiver.keywords:
+        return enclosing
+    first = receiver.args[0] if len(receiver.args) == 2 else None
+    second = receiver.args[1] if len(receiver.args) == 2 else None
+    if (
+        isinstance(first, ast.Name) and first.id == enclosing
+        and isinstance(second, ast.Name) and second.id in caller_locals
+    ):
+        return enclosing
+    return None
+
+
 class _DjangoReceiverOracle:
     """The per-code-block half of the Django manager question.
 
@@ -6300,6 +7721,8 @@ def _extract_edges(
     ] | None = None,
     django_index: DjangoRelationIndex | None = None,
     imports_by_path: dict[str, dict[str, tuple[str, str]]] | None = None,
+    call_resolver: "SymbolResolver | None" = None,
+    own_imports_by_func_id: dict[str, _ImportTables] | None = None,
 ) -> list[Edge]:
     """Extract call and instantiation edges from an AST.
 
@@ -6333,7 +7756,20 @@ def _extract_edges(
         global_symbols: All symbols across the project
         module_imports: Module imports (import X, import X as Y)
         resolver: Optional SymbolResolver for efficient cross-file lookups
+            made by the edges that are not calls (decorators, signal
+            receivers, function references, module attribute references)
+        call_resolver: the module lookup of this file's CALLS and of the
+            typing that feeds them (``_ImportedFileResolver``: the exact file
+            an import names, ADR-0064); ``resolver`` when not given
+        own_imports_by_func_id: each function's own imports
+            (:func:`_extract_scoped_imports`). While a function's body is
+            walked, ``imports`` and ``module_imports`` are rebound to what that
+            function reads (:func:`_function_import_tables`), so every helper
+            below that reads them sees the function's view, and the file's
+            tables are restored after it.
     """
+    if call_resolver is None:
+        call_resolver = resolver
     # tree comes from ast.parse (mode="exec") → always an ast.Module; the
     # ast.AST annotation is loose (FileAnalysis.tree is ast.AST). Narrow it here
     # so the tree.body scans below type-check, without tightening the signature
@@ -6341,6 +7777,13 @@ def _extract_edges(
     assert isinstance(tree, ast.Module)
     if module_imports is None:  # pragma: no cover
         module_imports = {}
+    # The file's tables, kept apart: ``imports`` and ``module_imports`` are
+    # this pass's own copies, whose CONTENTS the walk below swaps to a
+    # function's view and back (the names are never rebound, so every helper
+    # defined below reads the current view).
+    _file_import_tables: _ImportTables = (dict(imports), dict(module_imports))
+    imports = dict(imports)
+    module_imports = dict(module_imports)
     if nested_by_parent_id is None:  # pragma: no cover
         nested_by_parent_id = {}
     if func_symbol_by_node_id is None:  # pragma: no cover
@@ -6475,12 +7918,11 @@ def _extract_edges(
         alias we want to resolve, not a shadow of it. ``from``-import value
         rebinds and param/assignment shadows are still collected either way —
         EXCEPT that on the retarget path (``include_import_aliases=False``) a
-        ``from``-import that is a *co-referent module alias* (its absolute target
-        equals the same name's ``module_imports`` binding) is excluded, since it
-        names the very in-tree module the read resolves against, not a value
-        shadowing it: a sibling method plain-imports a module and this one
-        from-imports it under the same name, and treating the from-import as a
-        shadow leaves the read a phantom (INV-nuzas).
+        ``from``-import that is the binding in force (the function's import
+        tables hold it for the name) is excluded, since it is what the read
+        resolves through, not a value shadowing it: treating
+        ``from pkg import sub as m; m.CONST`` as a shadow of itself leaves the
+        read a phantom (INV-nuzas).
         """
         names: set[str] = set()
         for arg in func_node.args.args:
@@ -6507,16 +7949,14 @@ def _extract_edges(
                 elif isinstance(node, ast.ImportFrom):
                     for alias in node.names:
                         bound = alias.asname or alias.name
-                        # INV-nuzas / INV-fahub (co-referent module alias): on
-                        # the module_attr_ref retarget path
+                        # INV-nuzas / INV-fahub (the binding in force): on the
+                        # module_attr_ref retarget path
                         # (include_import_aliases=False), a ``from pkg import sub
-                        # as m`` that binds the SAME in-tree module already
-                        # recorded as a module alias in the FILE-scoped
-                        # ``module_imports`` (via a sibling scope's plain
-                        # ``import pkg.sub as m`` — module_imports is built by an
-                        # ast.walk over the whole tree, so a sibling method's
-                        # plain import is visible here) is a co-referent alias,
-                        # NOT a value shadow. Excluding it lets the read
+                        # as m`` that IS the binding the read resolves through
+                        # -- the import tables in force in this function hold it,
+                        # as ``imports[m]``, or as ``module_imports[m]`` when a
+                        # plain ``import pkg.sub as m`` names the same module --
+                        # is the alias being read, NOT a value shadow. Excluding it lets the read
                         # ``m.attr`` retarget to the real in-tree symbol instead
                         # of a workspace-prefixed phantom external. A genuine
                         # value rebind (``from pkg import CONST as m``) does not
@@ -6529,8 +7969,12 @@ def _extract_edges(
                         if (
                             not include_import_aliases
                             and node.level == 0
-                            and module_imports.get(bound)
-                            == f"{node.module}.{alias.name}"
+                            and node.module is not None
+                            and (
+                                module_imports.get(bound)
+                                == f"{node.module}.{alias.name}"
+                                or imports.get(bound) == (node.module, alias.name)
+                            )
                         ):
                             continue
                         names.add(bound)
@@ -6926,6 +8370,14 @@ def _extract_edges(
                     f"{prefix}.{_fld}", _fsym, external_var_types, hop=False,
                 )
 
+    # WI-sisam: each function's :func:`_receiver_value_bindings`, by caller id,
+    # filled as the function loop below reaches the function and read by
+    # ``_process_call`` for the calls of its body.
+    _receiver_bindings_by_caller: dict[str, dict[str, list[ast.expr] | None]] = {}
+    _module_receiver_bindings = (
+        _receiver_value_bindings(tree) if isinstance(tree, ast.Module) else None
+    )
+
     def process_code_block(
         block_nodes: list[ast.AST],
         caller_symbol: Symbol,
@@ -7094,23 +8546,13 @@ def _extract_edges(
             )
             if hint != DJANGO_ORM_MODULE:
                 return
-            edges.append(Edge.create(
-                src=caller_symbol.id,
-                dst=f"python:{DJANGO_ORM_MODULE}:0-0:{dunder}:unresolved",
-                edge_type="calls",
-                line=lineno,
-                evidence_type="ast_call",
-                is_resolved=False,
+            edges.append(_call_stub(
+                caller_symbol, dunder, lineno, run_id,
+                module=DJANGO_ORM_MODULE, call_construct="protocol",
                 meta={
-                    "call_construct": "protocol",
                     "framework_dispatch": "django_orm",
                     "resolution_quality": "type_inferred",
                 },
-                dst_ref=ExternalRef(
-                    lang="python", module_path=DJANGO_ORM_MODULE, name=dunder
-                ),
-                origin=PASS_ID,
-                origin_run_id=run_id,
             ))
 
         for node in block_nodes:
@@ -7215,26 +8657,35 @@ def _extract_edges(
 
             # Track variable assignments for type inference
             # e.g., stub = EmailServiceStub(channel) -> var_types['stub'] = EmailServiceStub
-            if isinstance(node, ast.Assign):
+            # An annotated assignment whose annotation is a typing special form
+            # (``R: Final = Registry()``, ``x: Any = f()``) is typed from its VALUE,
+            # exactly as the same assignment without the annotation: the special
+            # form names no type (WI-pizan-botiz). Every other annotated assignment
+            # is typed by its annotation below.
+            assign = (
+                node if isinstance(node, ast.Assign)
+                else _special_form_assign_view(node, imports, module_imports)
+            )
+            if assign is not None:
                 # WI-himim: a rebinding drops the medium the old value carried
                 # (and its members'), whatever the new value is.
-                for _bound_name in _assigned_simple_names(node.targets):
+                for _bound_name in _assigned_simple_names(assign.targets):
                     for _stale in [
                         k for k in external_var_types
                         if (k == _bound_name or k.startswith(_bound_name + "."))
                         and k.endswith(_MEDIUM_SEGMENT)
                     ]:
                         del external_var_types[_stale]
-                if isinstance(node.value, ast.Await) and isinstance(node.value.value, ast.Call):
-                    _bind_awaited_producer(node.targets, node.value.value)
+                if isinstance(assign.value, ast.Await) and isinstance(assign.value.value, ast.Call):
+                    _bind_awaited_producer(assign.targets, assign.value.value)
                 # WI-gulaz: a MODEL INSTANCE returned by a manager --
                 # ``o = Order.objects.get(...)``, ``p = order.payments.create(...)``,
                 # ``obj, made = ....get_or_create(...)`` -- binds the target to the
                 # project class the way a constructor does, so its accessors are
                 # manager roots below. Before the generic Call branch, which
                 # cannot resolve a chained callee and would leave the name untyped.
-                if _oracle is not None and isinstance(node.value, ast.Call):
-                    for target in node.targets:
+                if _oracle is not None and isinstance(assign.value, ast.Call):
+                    for target in assign.targets:
                         _bound = (
                             target if isinstance(target, ast.Name)
                             else target.elts[0]
@@ -7245,7 +8696,7 @@ def _extract_edges(
                         if _bound is None:
                             continue
                         _model = _oracle.instance_from_call(
-                            node.value, unpacked=isinstance(target, ast.Tuple),
+                            assign.value, unpacked=isinstance(target, ast.Tuple),
                         )
                         if _model is not None:
                             var_types[_bound.id] = _model
@@ -7253,9 +8704,9 @@ def _extract_edges(
                             _bind_project_class_fields(
                                 _bound.id, _model, external_var_types,
                             )
-                for target in node.targets:
+                for target in assign.targets:
                     if isinstance(target, ast.Name) and not isinstance(
-                        node.value, ast.Call,
+                        assign.value, ast.Call,
                     ):
                         # A derivation whose RHS is not a call at all — ``p = d / "f"``.
                         # The Call branch below runs in-repo class resolution first and
@@ -7263,17 +8714,17 @@ def _extract_edges(
                         # target to resolve, so it needs its own entry point rather than
                         # loosening that branch's guard.
                         derived = _derived_receiver_module(
-                            node.value, external_var_types,
+                            assign.value, external_var_types,
                             _external_constructor_module, _manager_root,
                         )
                         if derived is not None:
                             _bind_project_class_fields(target.id, None, external_var_types)
                             external_var_types[target.id] = derived
-                    if isinstance(target, ast.Name) and isinstance(node.value, ast.Call):
+                    if isinstance(target, ast.Name) and isinstance(assign.value, ast.Call):
                         assigned_class = _resolve_call_target(
-                            node.value, local_symbols,
+                            assign.value, local_symbols,
                             _scope_live(imports, _value_shadow), global_symbols,
-                            _scope_live(module_imports, _value_shadow), resolver,
+                            _scope_live(module_imports, _value_shadow), call_resolver,
                             inner_scope=_frame_defs(stack),
                             sym_by_path_name=_sym_by_path_name,
                             var_types=var_types,
@@ -7294,7 +8745,7 @@ def _extract_edges(
                             # track the variable's type from that annotation.
                             ret_class = _returned_class(
                                 assigned_class, local_symbols, imports,
-                                global_symbols, resolver, _sym_by_path_name,
+                                global_symbols, call_resolver, _sym_by_path_name,
                                 imports_by_path,
                             )
                             if ret_class:
@@ -7308,14 +8759,14 @@ def _extract_edges(
                             # socket.socket()), record the inferred receiver
                             # type so method calls on this variable emit a
                             # module-qualified unresolved dst.
-                            ext_module = _external_constructor_module(node.value)
+                            ext_module = _external_constructor_module(assign.value)
                             if ext_module is None:
                                 # A derivation from an already-typed receiver is itself
                                 # typed (``p = d / "f"``). Constructor first: that answers
                                 # "does this BUILD a catalogued object", which is a
                                 # different question from "does this PRESERVE a type".
                                 ext_module = _derived_receiver_module(
-                                    node.value, external_var_types,
+                                    assign.value, external_var_types,
                                     _external_constructor_module, _manager_root,
                                 )
                             if ext_module is not None:
@@ -7372,18 +8823,23 @@ def _extract_edges(
                 _edges_before_call = len(edges)
                 _process_call(
                     node, caller_symbol, local_symbols, imports, global_symbols,
-                    module_imports, var_types, edges, resolver,
+                    module_imports, var_types, edges, call_resolver,
                     sym_by_path_name=_sym_by_path_name,
                     imports_by_path=imports_by_path,
                     run_id=run_id,
                     stack=stack,
                     external_var_types=external_var_types,
                     function_aliases=function_aliases,
+                    local_aliases=local_aliases_by_caller.get(caller_symbol.id),
                     own_field_names=_own_field_names,
                     method_to_enclosing_class_id=method_to_enclosing_class_id,
                     self_methods=_self_methods,
                     class_name_counts=class_name_counts,
                     django_oracle=_oracle,
+                    receiver_bindings=_receiver_bindings_by_caller.get(
+                        caller_symbol.id,
+                    ),
+                    module_receiver_bindings=_module_receiver_bindings,
                 )
                 _stamp_io_mode(edges, _edges_before_call, node)
                 # WI-fasap: ``list(qs)`` and its peers evaluate the QuerySet.
@@ -7447,12 +8903,12 @@ def _extract_edges(
                     local_symbols, _sym_by_path_name,
                     property_getter_by_path_name,
                 )
-                if _getter is not None:
+                if _getter is not None and not _import_shadowed(
+                    var_types[node.value.id], imports, module_imports, local_symbols,
+                ):
                     _prop_recv = var_types[node.value.id]
                     _prop_meta: dict[str, str] = {
-                        "call_construct": "method",
                         "resolution_quality": "type_inferred",
-                        "receiver_type_hint": _prop_recv.name,
                     }
                     # WI-supat: stamp the concrete receiver-type id only when
                     # trustworthy (file-unique short name AND not import-shadowed),
@@ -7464,16 +8920,10 @@ def _extract_edges(
                         local_symbols,
                     ):
                         _prop_meta["receiver_type_id"] = _prop_recv.id
-                    edges.append(Edge.create(
-                        src=caller_symbol.id,
-                        dst=f"python:external:0-0:{node.attr}:unresolved",
-                        edge_type="calls",
-                        line=node.lineno,
-                        evidence_type="ast_call",
-                        is_resolved=False,
-                        meta=_prop_meta,
-                        origin=PASS_ID,
-                        origin_run_id=run_id,
+                    edges.append(_call_stub(
+                        caller_symbol, node.attr, node.lineno, run_id,
+                        call_construct="method",
+                        receiver_type_hint=_prop_recv.name, meta=_prop_meta,
                     ))
 
             # Function references in dict values: {"GET": handle_get}
@@ -7512,7 +8962,7 @@ def _extract_edges(
         _annotation_module_hint,
         _extract_external_param_types,
     ) = _make_param_type_helpers(
-        local_symbols, imports, global_symbols, module_imports, resolver,
+        local_symbols, imports, global_symbols, module_imports, call_resolver,
         interprocedural_param_types,
     )
 
@@ -7700,7 +9150,9 @@ def _extract_edges(
                 ))
             elif isinstance(signal_node, ast.Name):
                 # Unresolved signal - emit edge anyway for visibility
-                dst_id = f"python:unresolved:0-0:{signal_node.id}:signal"
+                dst_id = make_symbol_id(
+                    "python", "unresolved", 0, 0, signal_node.id, "signal",
+                )
                 edges.append(Edge.create(
                     src=dst_id,
                     dst=decorated_symbol.id,
@@ -7719,7 +9171,7 @@ def _extract_edges(
     if class_maps is None:
         class_maps = _collect_class_field_maps(
             tree, local_symbols, imports, global_symbols, module_imports,
-            resolver, class_name_counts, interprocedural_param_types,
+            call_resolver, class_name_counts, interprocedural_param_types,
             class_symbol_by_node_id=class_symbol_by_node_id,
         )
     class_field_types, class_own_field_names, class_external_field_types = class_maps
@@ -7744,13 +9196,30 @@ def _extract_edges(
         if _alias_target is None and _rhs_name in imports:
             _mod, _orig = imports[_rhs_name]
             _alias_target = _lookup_symbol_by_module(
-                global_symbols, _mod, _orig, resolver=resolver
+                global_symbols, _mod, _orig, resolver=call_resolver
             )
         if _alias_target is None or _alias_target.kind not in ("function", "method"):
             continue
         for _al_tgt in _al_node.targets:
             if isinstance(_al_tgt, ast.Name):
                 function_aliases[_al_tgt.id] = _alias_target
+    # WI-riloj: the function-local twin, per caller id (``h = g; h()`` inside
+    # a body, ``_function_local_aliases``); filled as each function is walked.
+    local_aliases_by_caller: dict[str, dict[str, Symbol]] = {}
+
+    def _local_alias_target(rhs: str, stack: ScopeStack) -> Symbol | None:
+        """What a bare *rhs* read in the caller's body names, for an alias:
+        a def in its function scopes, else (unless a local value hides it)
+        the module's function, its module alias, or the imported function."""
+        found = _frame_defs(stack).get(rhs)
+        if found is not None or rhs in stack.value_shadowed():
+            return found
+        found = function_aliases.get(rhs) or local_symbols.get(rhs)
+        if found is None and rhs in imports:
+            found = _lookup_symbol_by_module(
+                global_symbols, *imports[rhs], resolver=call_resolver,
+            )
+        return found
 
     # WI-gubar: whole-tree set of Attribute-node ids that are a call
     # callee, so the @property-read producer inside process_code_block skips
@@ -7831,7 +9300,35 @@ def _extract_edges(
         _emit_variable_refs(body, class_symbol, local_bindings=shadow)
 
     # Process functions (including async functions)
+    _own_imports = own_imports_by_func_id or {}
+
+    def _read_imports_as(tables: _ImportTables) -> None:
+        """Make ``imports`` / ``module_imports`` hold ``tables``."""
+        imports.clear()
+        imports.update(tables[0])
+        module_imports.clear()
+        module_imports.update(tables[1])
+
+    _in_function_view = False
+
+    def _import_chain(caller_id: str) -> list[_ImportTables]:
+        """The own imports of ``caller_id`` and the functions around it,
+        outermost first."""
+        chain: list[_ImportTables] = []
+        cur: str | None = caller_id
+        while cur is not None:
+            if cur in _own_imports:
+                chain.append(_own_imports[cur])
+            cur = enclosing_func_id.get(cur)
+        chain.reverse()
+        return chain
+
     for node in ast.walk(tree):
+        # The file's tables, unless the branch below enters a function that
+        # (or whose enclosing function) imports for itself.
+        if _in_function_view:
+            _read_imports_as(_file_import_tables)
+            _in_function_view = False
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             # Every FunctionDef / AsyncFunctionDef walked here is registered in
             # func_symbol_by_node_id — plain functions (top-level and nested)
@@ -7846,6 +9343,10 @@ def _extract_edges(
             if caller_symbol:
                 # Process decorators on the function
                 _process_decorators(caller_symbol, node.decorator_list)
+                _chain = _import_chain(caller_symbol.id)
+                if _chain:
+                    _read_imports_as(_function_import_tables(_file_import_tables, _chain))
+                    _in_function_view = True
                 # Extract types from parameter annotations
                 param_types = _extract_param_types(node)
                 # INV-mumov: the DECLARED parameters, captured before the
@@ -7876,6 +9377,9 @@ def _extract_edges(
                     local_names_by_func_id, _value_names_by_func_id,
                 )
                 _emit_closure_factory_dispatch(node, caller_symbol, inner_scope)
+                local_aliases_by_caller[caller_symbol.id] = _function_local_aliases(
+                    node, functools.partial(_local_alias_target, stack=stack),
+                )
                 # WI-luhah: add the enclosing-scope binding union so a
                 # closure-captured enclosing param/local shadowing a module alias
                 # suppresses the (otherwise confidently-wrong) retarget.
@@ -7915,6 +9419,9 @@ def _extract_edges(
                 # that class's typed fields under the parameter's name.
                 for _pname, _pcls in _declared_params.items():
                     _bind_project_class_fields(_pname, _pcls, _ext_var_types)
+                _receiver_bindings_by_caller[caller_symbol.id] = (
+                    _receiver_value_bindings(node)
+                )
                 process_code_block(
                     node.body, caller_symbol, param_types, stack=stack,
                     external_var_types=_ext_var_types,
@@ -7931,6 +9438,11 @@ def _extract_edges(
                 _process_decorators(class_symbol, node.decorator_list)
                 _process_class_body(node, class_symbol)
 
+    # ``ast.walk`` visits a function's ``arguments`` after the function, and
+    # the walk's next node restores the file's view, so the walk never ends in
+    # a function's view.
+    if _in_function_view:  # pragma: no cover - defensive
+        _read_imports_as(_file_import_tables)
     # Process module-level code for <module> pseudo-nodes
     module_symbol = local_symbols.get("<module>")
     if module_symbol:
@@ -7956,6 +9468,9 @@ def _extract_edges(
             bindings={},
             local_names=_collect_module_local_names(tree),
         )])
+        # Module-level code's own scope is the module (WI-sisam).
+        if _module_receiver_bindings is not None:
+            _receiver_bindings_by_caller[module_symbol.id] = _module_receiver_bindings
         process_code_block(module_level_nodes, module_symbol, stack=module_stack)
         # WI-luhah (references sibling): a module-level import that rebinds
         # a same-named module VARIABLE shadows the bare-name read, so it must not
@@ -8040,11 +9555,14 @@ _MapValue = TypeVar("_MapValue")
 def _scope_live(
     mapping: dict[str, _MapValue], shadowed: frozenset[str],
 ) -> dict[str, _MapValue]:
-    """A file-scoped import map as seen from one scope (INV-dulum).
+    """An import map as seen from one scope (INV-dulum).
 
-    ``imports`` and ``module_imports`` are built by an ``ast.walk`` over the
-    whole file. Narrowing them by the scope's value-shadowed names here, once,
-    is what makes every consumer downstream honor the scope without each one
+    ``imports`` and ``module_imports`` hold the file's tables, plus the own
+    imports of the current function and the functions around it while the
+    edge pass walks a function (``_function_import_tables``); they do not
+    know which names a scope's parameters and locals shadow. Narrowing them
+    by the scope's value-shadowed names here, once, is what makes every
+    consumer downstream honor the scope without each one
     growing its own guard -- a per-consumer guard gets applied to one consumer
     and missed on the others (history: WI-hotug). The original map is
     returned, uncopied, when nothing in it is shadowed: the common case.
@@ -8109,6 +9627,60 @@ def _collect_bound_names(child_nodes: list[ast.AST]) -> _BoundNames:
 
     _walk(child_nodes)
     return _BoundNames(names, nonlocals, stored, imported)
+
+
+def _function_local_aliases(
+    fn_node: ast.FunctionDef | ast.AsyncFunctionDef,
+    resolve: Callable[[str], Symbol | None],
+) -> dict[str, Symbol]:
+    """``{name: function}`` for each local bound exactly once, by ``name = g``
+    with *resolve* naming a function for ``g`` (WI-riloj).
+
+    Python makes a name assigned anywhere in a body local to the WHOLE body,
+    so a name with one binding in it holds that value at every call the body
+    makes through it (``h = real_target; h()``). Every other binding form
+    counts against the name: a parameter, a second assignment, a loop or
+    ``with`` target, a lambda or comprehension parameter (a call inside the
+    lambda would otherwise see the outer ``h``), an import, a nested ``def``
+    or ``class``, an ``except`` or ``match`` capture, and a ``global`` /
+    ``nonlocal`` declaration (the name is then not this body's own).
+    """
+    counts: Counter[str] = Counter()
+    args = fn_node.args
+    for a in (*args.posonlyargs, *args.args, *args.kwonlyargs, args.vararg, args.kwarg):
+        if a is not None:
+            counts[a.arg] += 1
+    candidates: dict[str, str] = {}
+    pending: list[ast.AST] = list(fn_node.body)
+    while pending:
+        n = pending.pop()
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            counts[n.name] += 1
+            continue
+        if isinstance(n, ast.Name) and not isinstance(n.ctx, ast.Load):
+            counts[n.id] += 1
+        elif isinstance(n, ast.arg):
+            counts[n.arg] += 1
+        elif isinstance(n, ast.alias):
+            counts[(n.asname or n.name).split(".")[0]] += 1
+        elif isinstance(n, (ast.Global, ast.Nonlocal)):
+            counts.update(dict.fromkeys(n.names, 2))
+        elif isinstance(n, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)) and n.name:
+            counts[n.name] += 1
+        elif isinstance(n, ast.MatchMapping) and n.rest:
+            counts[n.rest] += 1
+        if (
+            isinstance(n, ast.Assign) and len(n.targets) == 1
+            and isinstance(n.targets[0], ast.Name) and isinstance(n.value, ast.Name)
+        ):
+            candidates[n.targets[0].id] = n.value.id
+        pending.extend(ast.iter_child_nodes(n))
+    out: dict[str, Symbol] = {}
+    for name, rhs in candidates.items():
+        target = resolve(rhs) if counts[name] == 1 else None
+        if target is not None and target.kind in ("function", "method"):
+            out[name] = target
+    return out
 
 
 def _class_enclosing_functions(
@@ -8362,10 +9934,9 @@ def _frame_defs(stack: ScopeStack | None) -> dict[str, Symbol]:
     The caller's own frame (its nested functions and local classes), and the
     local classes of the enclosing functions that no nearer plain local
     hides (:meth:`ScopeStack.lookup_enclosing`). An enclosing function's
-    class comes before the module here because that is Python's order and
-    because it is what the registry gave before it was keyed by scope chain:
-    a function-local class answered its bare name everywhere in the file,
-    its own closures included. An enclosing function's nested FUNCTION is
+    class comes before the module here because that is Python's order: a
+    closure of that function reaches the local class by its bare name before
+    anything the module binds. An enclosing function's nested FUNCTION is
     not listed: for those the enclosing lookup stays the last resort.
     Empty at a site with no scope stack.
     """
@@ -8406,8 +9977,8 @@ def _self_receiver_class_id(
 ) -> str | None:
     """The id of the class whose instance ``self`` denotes in a caller, or None.
 
-    Found by POSITION, never by name (WI-kutal; LIVE.md §3, INV-mozas /
-    INV-midag): Python resolves ``self`` like any other name, so the frame that
+    Found by POSITION, never by name (WI-kutal; INV-mozas / INV-midag):
+    Python resolves ``self`` like any other name, so the frame that
     owns it is the INNERMOST function frame that BINDS ``self`` (param or
     assignment). A closure inside a method binds none, so it reads the
     method's; a nested function that declares its own ``self`` param owns it.
@@ -8530,8 +10101,8 @@ def _walk_dotted_name(
     else its submodule (``pkg.sub.A.B`` under ``import pkg.sub``). Anything
     else -- a hop on a function or a variable, a member the class's own body
     does not declare -- is not known here and yields ``None``: there is no
-    fallback to the last segment, which is how ``A.B`` used to be answered by
-    whichever ``B`` was registered last.
+    fallback to the last segment, which would answer ``A.B`` with whichever
+    ``B`` was registered last.
     """
     for attr in attrs:
         if current is not None:
@@ -8597,6 +10168,42 @@ def _resolve_dotted_name(
 _ROUTE_HANDLER_KINDS = frozenset({"function", "method", "class"})
 
 
+def _record_handler_module(
+    ctx: UsageContext,
+    parts: Sequence[str],
+    imports: dict[str, tuple[str, str]],
+    module_imports: dict[str, str],
+) -> None:
+    """Write the module a still-unresolved handler reference names onto its
+    context, as ``metadata["module_name"]``.
+
+    ``view_name`` keeps only the last segment (``MailSettingsSetup`` for
+    ``organizer.MailSettingsSetup.as_view()``), and the name-based resolver
+    downstream (``framework_patterns.resolve_deferred_symbol_refs``) then has
+    to choose among every class of that name. The reference says which: its
+    qualifier, expanded through the import that binds its root (``from
+    pretix.control.views import organizer`` gives
+    ``pretix.control.views.organizer``). The walk above fails on exactly
+    such a reference when the tree was analysed from below its import root,
+    and the resolver compares module paths from the end, so the expanded
+    name still selects ``control/views/organizer.py``.
+
+    A bare name with no import, or a root the file binds itself, names no
+    module and writes nothing.
+    """
+    root = parts[0]
+    if root in imports:
+        origin_module, original = imports[root]
+        expanded = [origin_module, original, *parts[1:]]
+    elif root in module_imports:
+        expanded = [module_imports[root], *parts[1:]]
+    else:
+        expanded = list(parts)
+    module = ".".join(expanded[:-1])
+    if module:
+        ctx.metadata["module_name"] = module
+
+
 def _resolve_imported_route_handlers(
     analysis: FileAnalysis,
     global_symbols: dict[tuple[str, str], Symbol],
@@ -8623,10 +10230,56 @@ def _resolve_imported_route_handlers(
             analysis.module_imports, resolver, sym_by_path_name,
         )
         if found is None or found.kind not in _ROUTE_HANDLER_KINDS:
+            _record_handler_module(ctx, parts, analysis.imports, analysis.module_imports)
             continue
         ctx.symbol_ref = found.id
         if marker is not None:
             marker.meta = {**(marker.meta or {}), "handler_ref": found.id}
+
+
+def _settle_registrations(
+    analysis: FileAnalysis,
+    global_symbols: dict[tuple[str, str], Symbol],
+    resolver: "SymbolResolver | None",
+    sym_by_path_name: dict[tuple[str, str], Symbol] | None,
+) -> None:
+    """Finish the registrations of ``analysis`` that went through an import.
+
+    A callee an import binds is walked through it: one that reaches a
+    function, method or class of the tree is the repository's own code, so
+    the call is an ordinary one and its context is dropped. A handler an
+    import binds is walked the same way: a function, method or class of the
+    tree becomes ``symbol_ref`` (a class only, where the argument constructs
+    it); anything else (a library's object) drops the context.
+    """
+    dropped: set[int] = set()
+    for ctx, handler_parts, callee_parts in analysis.deferred_registrations:
+        if callee_parts is not None:
+            callee = _resolve_dotted_name(
+                callee_parts, analysis.symbol_by_name, analysis.imports,
+                global_symbols, analysis.module_imports, resolver, sym_by_path_name,
+            )
+            if callee is not None and callee.kind in _ROUTE_HANDLER_KINDS:
+                dropped.add(id(ctx))
+                continue
+        if handler_parts is None:
+            continue
+        found = _resolve_dotted_name(
+            handler_parts, analysis.symbol_by_name, analysis.imports,
+            global_symbols, analysis.module_imports, resolver, sym_by_path_name,
+        )
+        if (
+            found is None
+            or found.kind not in _ROUTE_HANDLER_KINDS
+            or (ctx.metadata.get("instance") and found.kind != "class")
+        ):
+            dropped.add(id(ctx))
+            continue
+        ctx.symbol_ref = found.id
+    if dropped:
+        analysis.usage_contexts = [
+            u for u in analysis.usage_contexts if id(u) not in dropped
+        ]
 
 
 def _returned_class(
@@ -9260,6 +10913,55 @@ def _member_return_type(owner: str, member: str) -> str | None:
     return _library_producer_type(f"{owner}.{member}")
 
 
+#: Special forms of ``typing`` that name no type a value has: ``Any`` says
+#: "unknown", a bare ``Final`` "not rebound", a bare ``ClassVar`` "a class
+#: attribute", ``TypeAlias`` "an alias". Resolved like a class, each typed its
+#: receiver as itself (``x: Any`` made ``x.get()`` a ``type_inferred`` call into
+#: ``typing.Any.get``). Abstract types (``typing.Mapping``, ``typing.IO``) are
+#: types and are not here. (WI-pizan-botiz)
+_TYPING_SPECIAL_FORMS = frozenset(
+    f"{module}.{form}"
+    for module in ("typing", "typing_extensions")
+    for form in ("Any", "Final", "ClassVar", "TypeAlias")
+)
+
+
+def _special_form_assign_view(
+    node: ast.AST,
+    imports: dict[str, tuple[str, str]],
+    module_imports: dict[str, str],
+) -> ast.Assign | None:
+    """``x: <special form> = value`` seen as ``x = value``, or ``None``.
+
+    An annotation that is a typing special form says nothing about the value's
+    type, so the assignment is typed the way the plain assignment is: from its
+    value (an in-repo constructor, a catalogued external constructor, a
+    derivation). Any other annotated assignment, and one without a value,
+    returns ``None``."""
+    if not (isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name)
+            and node.value is not None):
+        return None
+    if _annotation_dotted_name(node.annotation, imports, module_imports) not in _TYPING_SPECIAL_FORMS:
+        return None
+    return ast.copy_location(ast.Assign(targets=[node.target], value=node.value), node)
+
+
+def _annotation_dotted_name(
+    node: ast.expr,
+    imports: dict[str, tuple[str, str]],
+    module_imports: dict[str, str],
+) -> str | None:
+    """The dotted name an annotation expression resolves to through this file's
+    import bindings, special forms included (see :func:`_binding_checked_type_hint`)."""
+    if isinstance(node, ast.Name):
+        return _import_binding_for(node.id, imports, module_imports)
+    if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+        root = module_imports.get(node.value.id)
+        if root:
+            return f"{root}.{node.attr}"
+    return None
+
+
 def _binding_checked_type_hint(
     node: ast.expr,
     imports: dict[str, tuple[str, str]],
@@ -9284,19 +10986,17 @@ def _binding_checked_type_hint(
     * Everything else — ``Optional[X]``, ``X | None``, forward-reference
       strings, generics, subscripts — returns ``None``. They cannot be pinned
       to one module.
+    * A typing special form (``Any``, a bare ``Final`` / ``ClassVar``,
+      ``TypeAlias``; :data:`_TYPING_SPECIAL_FORMS`) returns ``None``: it
+      names no type the value has (WI-pizan-botiz).
 
     NOT CATALOGUE-GATED, and that is deliberate rather than an oversight:
     ``requests.Session`` has zero rows in python.yaml (INV-fotav), and
     refusing to name it would keep such an uncatalogued external receiver
     invisible to the uncovered-module disclosure (INV-fibis).
     """
-    if isinstance(node, ast.Name):
-        return _import_binding_for(node.id, imports, module_imports)
-    if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
-        root = module_imports.get(node.value.id)
-        if root:
-            return f"{root}.{node.attr}"
-    return None
+    resolved = _annotation_dotted_name(node, imports, module_imports)
+    return None if resolved in _TYPING_SPECIAL_FORMS else resolved
 
 
 def _call_site_argument_type(
@@ -9391,6 +11091,7 @@ def _collect_call_site_param_types(
     imports: dict[str, tuple[str, str]],
     module_imports: dict[str, str],
     global_symbols: dict[tuple[str, str], "Symbol"],
+    resolver: "SymbolResolver | None" = None,
 ) -> dict[tuple[str, int], set[str]]:
     """``{(callee symbol id, positional index): {external types passed}}``.
 
@@ -9439,7 +11140,7 @@ def _collect_call_site_param_types(
                 if callee is None and sub.func.id in imports:
                     module_name, original = imports[sub.func.id]
                     callee = _lookup_symbol_by_module(
-                        global_symbols, module_name, original,
+                        global_symbols, module_name, original, resolver=resolver,
                     )
                 if callee is None or callee.kind not in ("function", "class"):
                     continue
@@ -9581,15 +11282,28 @@ def _receiver_type_id_trustworthy(
     When it returns ``False`` the producer omits the id and the linker falls back
     to the safe name+ambiguity-guard path (biases to unresolved on a collision).
     """
-    name = recv_sym.name
-    if class_name_counts.get(name, 0) > 1:
+    if class_name_counts.get(recv_sym.name, 0) > 1:
         return False
-    if (
-        local_symbols.get(name) is recv_sym
-        and _import_binding_for(name, imports, module_imports) is not None
-    ):
-        return False
-    return True
+    return not _import_shadowed(recv_sym, imports, module_imports, local_symbols)
+
+
+def _import_shadowed(
+    recv_sym: Symbol,
+    imports: dict[str, tuple[str, str]],
+    module_imports: dict[str, str],
+    local_symbols: dict[str, Symbol],
+) -> bool:
+    """Is ``recv_sym`` a class of this file whose name an import of the file
+    also binds? Python's later binding wins, so the local-first typing that
+    produced ``recv_sym`` may name the wrong class; and the shared pass, asked
+    for that NAME (``receiver_type_hint``), answers with the file's own
+    declaration first (ADR-0064's rule for a table of files, where declaring
+    and importing one name is not code that compiles). Such a receiver goes
+    out with no type at all: unresolved rather than a guess."""
+    return (
+        local_symbols.get(recv_sym.name) is recv_sym
+        and _import_binding_for(recv_sym.name, imports, module_imports) is not None
+    )
 
 
 def _is_django_model_instance(
@@ -9877,6 +11591,230 @@ def _stamp_call_arg_shape(
         edge.meta = meta
 
 
+#: Builtins whose call builds a value of the builtin type they name. A receiver
+#: holding one is never an instance of a class the repository declares.
+_BUILTIN_VALUE_CONSTRUCTORS = frozenset({
+    "bool", "bytearray", "bytes", "complex", "dict", "float", "frozenset",
+    "int", "list", "set", "str", "tuple",
+})
+
+#: Expressions whose value is a builtin one by their syntax alone: a literal,
+#: an f-string, a display, a comprehension, a generator expression.
+_BUILTIN_VALUE_SYNTAX = (
+    ast.Constant, ast.JoinedStr, ast.List, ast.Tuple, ast.Dict, ast.Set,
+    ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp,
+)
+
+
+def _receiver_value_bindings(
+    scope: ast.FunctionDef | ast.AsyncFunctionDef | ast.Module,
+) -> dict[str, list[ast.expr] | None]:
+    """Every value each name of *scope*'s own namespace is assigned, or ``None``.
+
+    *scope* is a function, or a module for its global names: there a
+    ``global`` statement in any function of the module also makes the name
+    ``None``, since that function may rebind it.
+
+    A name maps to the right-hand sides of its plain assignments (``x = v``,
+    ``x: T = v``, ``x := v``) when those are ALL of its bindings in the
+    scope. Any other binding -- a parameter, a loop or comprehension
+    target, a ``with`` / ``except`` target, an augmented assignment, an
+    unpacking, an import, a ``global`` / ``nonlocal``, a nested ``def`` or
+    ``class``, a lambda parameter, a ``match`` capture -- makes it ``None``:
+    the value then comes from somewhere this table cannot read. A name the
+    scope never binds is absent (for a function: a module global or a
+    closure variable, see :func:`_receiver_values`).
+
+    FLOW-INSENSITIVE ON PURPOSE. Every assignment anywhere in the body counts,
+    whatever branch it sits in, so a receiver is described by every value it
+    can hold rather than by the one written last. Nested ``def`` / ``class``
+    bodies are other scopes and are not entered; their calls are their own.
+    """
+    table: dict[str, list[ast.expr] | None] = {}
+
+    def unknown(name: str) -> None:
+        table[name] = None
+
+    def assigned(name: str, value: ast.expr) -> None:
+        values = table.setdefault(name, [])
+        if values is not None:
+            values.append(value)
+
+    def target_names(target: ast.AST) -> list[str]:
+        """The names a target BINDS: through tuples, lists and starred
+        elements, never into a subscript or attribute (``x[i] = v`` and
+        ``x.a = v`` read ``x``, they do not rebind it)."""
+        if isinstance(target, ast.Name):
+            return [target.id]
+        if isinstance(target, (ast.Tuple, ast.List)):
+            return [name for elt in target.elts for name in target_names(elt)]
+        if isinstance(target, ast.Starred):
+            return target_names(target.value)
+        return []
+
+    if isinstance(scope, ast.Module):
+        for node in ast.walk(scope):
+            if isinstance(node, ast.Global):
+                for name in node.names:
+                    unknown(name)
+    else:
+        args = scope.args
+        for arg in (*args.posonlyargs, *args.args, *args.kwonlyargs,
+                    args.vararg, args.kwarg):
+            if arg is not None:
+                unknown(arg.arg)
+
+    def visit(node: ast.AST) -> None:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            unknown(node.name)
+            return
+        if isinstance(node, ast.Lambda):
+            for name in (a.arg for a in ast.walk(node.args) if isinstance(a, ast.arg)):
+                unknown(name)
+            return
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    assigned(target.id, node.value)
+                else:
+                    for name in target_names(target):
+                        unknown(name)
+        elif isinstance(node, ast.AnnAssign):
+            if isinstance(node.target, ast.Name) and node.value is not None:
+                assigned(node.target.id, node.value)
+        elif isinstance(node, ast.NamedExpr):
+            assigned(node.target.id, node.value)
+        elif isinstance(node, (ast.AugAssign, ast.For, ast.AsyncFor, ast.comprehension)):
+            for name in target_names(node.target):
+                unknown(name)
+        elif isinstance(node, ast.withitem) and node.optional_vars is not None:
+            for name in target_names(node.optional_vars):
+                unknown(name)
+        elif isinstance(node, ast.ExceptHandler) and node.name:
+            unknown(node.name)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            for alias in node.names:
+                unknown((alias.asname or alias.name).split(".")[0])
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            for name in node.names:
+                unknown(name)
+        elif isinstance(node, (ast.MatchAs, ast.MatchStar)) and node.name:
+            unknown(node.name)
+        elif isinstance(node, ast.MatchMapping) and node.rest:
+            unknown(node.rest)
+        for child in ast.iter_child_nodes(node):
+            visit(child)
+
+    for stmt in scope.body:
+        visit(stmt)
+    return table
+
+
+def _receiver_values(
+    name: str,
+    own: Mapping[str, list[ast.expr] | None] | None,
+    module: Mapping[str, list[ast.expr] | None] | None,
+    enclosing_bound: frozenset[str],
+) -> list[ast.expr] | None:
+    """The values a receiver ``name`` can hold at a call, or ``None``.
+
+    Read from the caller function's own table (*own*); for a name the
+    function does not bind and no enclosing function binds either
+    (*enclosing_bound*), from the module's (*module*): Python resolves such a
+    name to the module global. Module-level code's *own* table is the
+    module's.
+    """
+    if own is not None and name in own:
+        return own[name]
+    if name in enclosing_bound or module is None:
+        return None
+    return module.get(name)
+
+
+def _receiver_value_facts(
+    values: Sequence[ast.expr], shadowed: Callable[[str], bool],
+) -> dict[str, object]:
+    """What the code states about where a receiver's value comes from.
+
+    *values* is every expression the receiver can hold. Returns
+    ``{"receiver_builtin_value": True}`` when each is a builtin value (by
+    syntax, or a call of a builtin value constructor whose name *shadowed*
+    says no binding in scope rebinds), ``{"receiver_produced_by": name}`` when each
+    that is not a builtin value is the result of a call of callables of that
+    one short name (``F.col(c)`` -> ``col``, ``Cls.make()`` -> ``make``),
+    and ``{}`` otherwise -- any value of another shape (a name, an attribute,
+    a subscript, an ``await``), or calls of two different names. ``{}`` says
+    nothing; the two facts are statements the method-call-recovery linker
+    may refuse a guess on (WI-sisam).
+    """
+    callees: set[str] = set()
+    for value in values:
+        if isinstance(value, _BUILTIN_VALUE_SYNTAX):
+            continue
+        if not isinstance(value, ast.Call):
+            return {}
+        func = value.func
+        if isinstance(func, ast.Name):
+            if func.id in _BUILTIN_VALUE_CONSTRUCTORS and not shadowed(func.id):
+                continue
+            callees.add(func.id)
+        elif isinstance(func, ast.Attribute):
+            callees.add(func.attr)
+        else:
+            return {}
+    if not values or len(callees) > 1:
+        return {}
+    if not callees:
+        return {"receiver_builtin_value": True}
+    return {"receiver_produced_by": callees.pop()}
+
+
+def _call_stub(
+    caller: Symbol,
+    callee: str,
+    line: int,
+    run_id: str,
+    *,
+    module: str = "external",
+    dst_ref: ExternalRef | None = None,
+    call_construct: str | None = None,
+    instantiates: bool = False,
+    receiver_type_hint: str | None = None,
+    enclosing_class: str | None = None,
+    inherited_field_receiver: str | None = None,
+    qualifier: str | None = None,
+    super_receiver: bool = False,
+    meta: Mapping[str, object] | None = None,
+) -> Edge:
+    """A call (or construction) of a Python caller that the analyzer does not
+    bind, reported as every analyzer reports one: ``make_unresolved_edge``,
+    with the facts the shared call resolution reads (ADR-0064): the type of
+    a typed receiver, the owner the call site names (``qualifier``), the
+    class a ``self`` / ``super()`` call is made in, the field of a
+    ``self.field.m()``. ``module`` is the module slot of the stub's id (a
+    module or receiver type the call is known to leave the tree for, else
+    ``external``); ``dst_ref`` is passed only where it is not the one the
+    slot implies.
+
+    ``meta``: the keys that are this analyzer's own and no fact of the shared
+    pass: ``framework_dispatch``, ``resolution_quality``, ``io_target_kind``,
+    the class ids ``receiver_type_id`` / ``enclosing_class_id`` beside a
+    hint (WI-supat), and where an untyped receiver's value comes from
+    (``receiver_builtin_value`` / ``receiver_produced_by``,
+    :func:`_receiver_value_facts`)."""
+    edge = make_unresolved_edge(
+        "python", caller.id, callee, line, PASS_ID, run_id,
+        module_hint=module, dst_ref=dst_ref, call_construct=call_construct,
+        instantiates=instantiates, receiver_type_hint=receiver_type_hint,
+        enclosing_class=enclosing_class,
+        inherited_field_receiver=inherited_field_receiver,
+        qualifier=qualifier, super_receiver=super_receiver,
+    )
+    if meta and edge.meta is not None:
+        edge.meta.update(meta)
+    return edge
+
+
 def _process_call(
     call_node: ast.Call,
     caller_symbol: Symbol,
@@ -9893,12 +11831,15 @@ def _process_call(
     stack: ScopeStack | None = None,
     external_var_types: dict[str, str] | None = None,
     function_aliases: dict[str, Symbol] | None = None,
+    local_aliases: dict[str, Symbol] | None = None,
     own_field_names: frozenset[str] = frozenset(),
     method_to_enclosing_class_id: dict[str, str] | None = None,
     self_methods: dict[str, Symbol] | None = None,
     class_name_counts: dict[str, int] | None = None,
     django_oracle: "_DjangoReceiverOracle | None" = None,
     imports_by_path: dict[str, dict[str, tuple[str, str]]] | None = None,
+    receiver_bindings: Mapping[str, list[ast.expr] | None] | None = None,
+    module_receiver_bindings: Mapping[str, list[ast.expr] | None] | None = None,
 ) -> None:
     """Process a single call expression and emit appropriate edges.
 
@@ -9923,6 +11864,13 @@ def _process_call(
     ``self_methods`` (WI-kutal) is the OWN-body method table of the class the
     caller's ``self`` denotes (:func:`_self_receiver_class_id`), ``{}`` when
     ``self`` denotes no class. ``self.m()`` resolves only through it.
+
+    ``receiver_bindings`` is the caller function's
+    :func:`_receiver_value_bindings` table (the module's for module-level
+    code, ``None`` for a class body) and ``module_receiver_bindings`` the
+    module's. An untyped
+    ``name.m()`` reads them (:func:`_receiver_values`) to say where
+    ``name``'s value comes from (:func:`_receiver_value_facts`).
     """
     _edges_before_this_call = len(edges)
     if external_var_types is None:  # pragma: no cover - defensive default
@@ -10031,6 +11979,9 @@ def _process_call(
 
     func = call_node.func
     callee_symbol = None
+    # What scoped the choice of ``callee_symbol``, set beside it on every
+    # route (``Edge.resolved_by``, WI-hirol).
+    _by: str | None = None
     is_instantiation = False
     evidence_type = "ast_call_direct"
     call_meta: dict[str, str] | None = None
@@ -10040,16 +11991,38 @@ def _process_call(
         callee_name = func.id
         # INV-mofav: enclosing-function scope wins over module scope.
         callee_symbol = _lexical_def(callee_name, stack, local_symbols)
+        # The caller's function scopes answer first; the module-level
+        # bare-name table of this file is the fallback (last writer wins).
+        _by = (
+            resolved_by.SAME_FILE
+            if callee_symbol is local_symbols.get(callee_name)
+            else resolved_by.LEXICAL_SCOPE
+        )
         # WI-gulot: a module-level `f = g` function alias resolves as a variable;
         # chase it to the aliased function so the call reaches the real body
         # (else it dead-ends at the 0-out-degree variable node).
-        if (
-            callee_symbol is not None
+        _aliased = (
+            function_aliases.get(callee_name)
+            if callee_symbol is not None
             and callee_symbol.kind == "variable"
             and function_aliases
-            and callee_name in function_aliases
-        ):
-            callee_symbol = function_aliases[callee_name]
+            else None
+        )
+        # WI-riloj: a name the caller's body binds once, to a function
+        # (``h = g; h()``), holds that function; being local to the whole
+        # body, nothing further out answers for it.
+        if local_aliases and callee_name in local_aliases:
+            _aliased = local_aliases[callee_name]
+        if _aliased is not None:
+            callee_symbol = _aliased
+            # The alias target came from this file's table or, for an
+            # imported ``g``, through the import (only those two fill the
+            # alias maps).
+            _by = (
+                resolved_by.SAME_FILE
+                if callee_symbol.path == caller_symbol.path
+                else resolved_by.IMPORT
+            )
 
         if callee_symbol and callee_symbol.kind == "class":
             is_instantiation = True
@@ -10058,6 +12031,7 @@ def _process_call(
             callee_symbol = _lookup_symbol_by_module(
                 global_symbols, module_name, original_name, resolver=resolver
             )
+            _by = resolved_by.IMPORT
             if callee_symbol and callee_symbol.kind == "class":
                 is_instantiation = True
 
@@ -10068,6 +12042,7 @@ def _process_call(
         if callee_symbol is None and stack is not None:
             callee_symbol = stack.lookup_enclosing(callee_name)
             is_instantiation = _is_class(callee_symbol)
+            _by = resolved_by.LEXICAL_SCOPE
 
     # Case 2: Attribute calls - self.method(), module.ClassName(), variable.method()
     elif isinstance(func, ast.Attribute):
@@ -10092,6 +12067,7 @@ def _process_call(
             # gate.
             if receiver_name == "self":
                 callee_symbol = self_methods.get(attr_name)
+                _by = resolved_by.OWN_TYPE
 
             # Case 2b: module.ClassName() or module.func()
             elif receiver_name in module_imports:
@@ -10099,6 +12075,7 @@ def _process_call(
                 callee_symbol = _lookup_symbol_by_module(
                     global_symbols, module_name, attr_name, resolver=resolver
                 )
+                _by = resolved_by.IMPORT
                 if callee_symbol and callee_symbol.kind == "class":
                     is_instantiation = True
 
@@ -10111,6 +12088,7 @@ def _process_call(
                     sym_by_path_name,
                 )
                 is_instantiation = _is_class(callee_symbol)
+                _by = resolved_by.RECEIVER_TYPE
 
             # Case 2d: Imported class method calls - Item.model_validate()
             # When Item is imported via "from app.models import Item"
@@ -10128,6 +12106,8 @@ def _process_call(
                             class_symbol, attr_name, {}, sym_by_path_name,
                         )
                         is_instantiation = _is_class(callee_symbol)
+                        # The owner class is the one the import binds.
+                        _by = resolved_by.IMPORT
 
                 # Case 2e: Imported submodule calls - crud.create_user()
                 # When crud is imported via "from app import crud" (crud is a module)
@@ -10137,6 +12117,7 @@ def _process_call(
                     callee_symbol = _lookup_symbol_by_module(
                         global_symbols, submodule_name, attr_name, resolver=resolver
                     )
+                    _by = resolved_by.IMPORT
 
         # Case 2f: self.field.method() - call on injected dependency (INV-014)
         # Pattern: self.svc.process() where self.svc was assigned from a typed param
@@ -10153,6 +12134,7 @@ def _process_call(
                     sym_by_path_name,
                 )
                 is_instantiation = _is_class(callee_symbol)
+                _by = resolved_by.RECEIVER_TYPE
 
         # Case 2g: a fully dotted module call -- ``import pkg.sub.deep`` then
         # ``pkg.sub.deep.deep_fn()`` (WI-lovun). ``import pkg.sub.deep`` binds
@@ -10168,6 +12150,7 @@ def _process_call(
                 callee_symbol = _lookup_symbol_by_module(
                     global_symbols, dotted_module, attr_name, resolver=resolver
                 )
+                _by = resolved_by.IMPORT
                 if callee_symbol and callee_symbol.kind == "class":
                     is_instantiation = True
 
@@ -10197,6 +12180,14 @@ def _process_call(
                 ):
                     callee_symbol = member
                     is_instantiation = member.kind == "class"
+                    # The class a receiver CALL evaluates to is a type
+                    # established by its constructor or return type; a dotted
+                    # owner (``Outer.Inner``) is one the call site names.
+                    _by = (
+                        resolved_by.RECEIVER_TYPE
+                        if isinstance(func.value, ast.Call)
+                        else resolved_by.QUALIFIED
+                    )
 
     # Emit edge if we resolved the callee
     if callee_symbol:
@@ -10209,6 +12200,7 @@ def _process_call(
                 evidence_type="ast_new",
                 origin=PASS_ID,
                 origin_run_id=run_id,
+                resolved_by=_by,
             ))
         else:
             edges.append(Edge.create(
@@ -10220,6 +12212,7 @@ def _process_call(
                 meta=call_meta,
                 origin=PASS_ID,
                 origin_run_id=run_id,
+                resolved_by=_by,
             ))
     else:
         # Emit unresolved edge for attribute calls with known module context
@@ -10254,6 +12247,12 @@ def _process_call(
             if stack is not None and stack.frames
             else frozenset()
         )
+
+        def _builtin_rebound(name: str) -> bool:
+            """Is the builtin ``name`` rebound here (a local of any enclosing
+            frame, an import, a module-level definition)?"""
+            return name in _caller_shadow or name in imports or name in local_symbols
+
         _caller_decos = {
             d.get("name")
             for d in (caller_symbol.meta or {}).get("decorators", [])
@@ -10304,26 +12303,15 @@ def _process_call(
                 )
             )
         ):
-            _orm_method = func.attr
-            edges.append(Edge.create(
-                src=caller_symbol.id,
-                dst=f"python:{DJANGO_ORM_MODULE}:0-0:{_orm_method}:unresolved",
-                edge_type="calls",
-                line=call_node.lineno,
-                evidence_type="ast_call",
-                is_resolved=False,
+            edges.append(_call_stub(
+                caller_symbol, func.attr, call_node.lineno, run_id,
+                module=DJANGO_ORM_MODULE, call_construct="method",
                 meta={
-                    "call_construct": "method",
                     "framework_dispatch": "django_orm",
                     "resolution_quality": _orm_resolution_quality(
                         func.value, _manager_prov_here,
                     ),
                 },
-                dst_ref=ExternalRef(
-                    lang="python", module_path=DJANGO_ORM_MODULE, name=_orm_method
-                ),
-                origin=PASS_ID,
-                origin_run_id=run_id,
             ))
         elif (
             isinstance(func, ast.Attribute)
@@ -10351,24 +12339,13 @@ def _process_call(
             # method -- there the call lands on that base's override and the
             # write is typed at ITS ``super()`` call instead, so one logical
             # write is counted once.
-            _super_write = func.attr
-            edges.append(Edge.create(
-                src=caller_symbol.id,
-                dst=f"python:{DJANGO_ORM_MODULE}:0-0:{_super_write}:unresolved",
-                edge_type="calls",
-                line=call_node.lineno,
-                evidence_type="ast_call",
-                is_resolved=False,
+            edges.append(_call_stub(
+                caller_symbol, func.attr, call_node.lineno, run_id,
+                module=DJANGO_ORM_MODULE, call_construct="method",
                 meta={
-                    "call_construct": "method",
                     "framework_dispatch": "django_orm",
                     "resolution_quality": "type_inferred",
                 },
-                dst_ref=ExternalRef(
-                    lang="python", module_path=DJANGO_ORM_MODULE, name=_super_write
-                ),
-                origin=PASS_ID,
-                origin_run_id=run_id,
             ))
         elif (
             isinstance(func, ast.Attribute)
@@ -10396,7 +12373,6 @@ def _process_call(
                 func.value, external_var_types, _ctor_type_here, _manager_root_here,
             )
             _inline_meta = {
-                "call_construct": "method",
                 # Only an ORM slot can have been filled from an accessor
                 # NAME; every other module here came from a typed root, and
                 # asking otherwise would stamp a Django provenance on a
@@ -10410,19 +12386,10 @@ def _process_call(
             _dotted_recv = _dotted_receiver_name(func.value)
             if _dotted_recv is not None and _medium_key(_dotted_recv) in external_var_types:
                 _inline_meta["io_target_kind"] = external_var_types[_medium_key(_dotted_recv)]
-            edges.append(Edge.create(
-                src=caller_symbol.id,
-                dst=f"python:{ext_module}:0-0:{func.attr}:unresolved",
-                edge_type="calls",
-                line=call_node.lineno,
-                evidence_type="ast_call",
-                is_resolved=False,
+            edges.append(_call_stub(
+                caller_symbol, func.attr, call_node.lineno, run_id,
+                module=ext_module or "", call_construct="method",
                 meta=_inline_meta,
-                dst_ref=ExternalRef(
-                    lang="python", module_path=ext_module or "", name=func.attr,
-                ),
-                origin=PASS_ID,
-                origin_run_id=run_id,
             ))
         elif isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
             receiver_name = func.value.id
@@ -10430,26 +12397,18 @@ def _process_call(
 
             # Case: module.func() where module is imported but func not found
             if receiver_name in module_imports:
-                module_name = module_imports[receiver_name]
-                dst_id = f"python:{module_name}:0-0:{attr_name}:unresolved"
                 # WI-jubag (instantiates half): module.ClassName() where the member
                 # is PascalCase is an external construction (argparse.ArgumentParser,
                 # …) — type it ``instantiates`` (``ast_new``, no call_construct meta);
-                # snake_case module functions (os.getcwd) stay ``calls``.
+                # snake_case module functions (os.getcwd) stay ``calls``. The
+                # module the call names is the ``qualifier`` as written: the
+                # shared pass reads the file's table for it (ADR-0064).
                 _is_ctor = attr_name[:1].isupper()
-                edges.append(Edge.create(
-                    src=caller_symbol.id,
-                    dst=dst_id,
-                    edge_type="instantiates" if _is_ctor else "calls",
-                    line=call_node.lineno,
-                    evidence_type="ast_new" if _is_ctor else "ast_call",
-                    is_resolved=False,
-                    meta=None if _is_ctor else {"call_construct": "method"},
-                    dst_ref=ExternalRef(
-                        lang="python", module_path=module_name, name=attr_name
-                    ),
-                    origin=PASS_ID,
-                    origin_run_id=run_id,
+                edges.append(_call_stub(
+                    caller_symbol, attr_name, call_node.lineno, run_id,
+                    module=module_imports[receiver_name],
+                    call_construct=None if _is_ctor else "method",
+                    instantiates=_is_ctor, qualifier=receiver_name,
                 ))
             # Case: imported_name.method() where imported_name not resolved
             #
@@ -10508,23 +12467,13 @@ def _process_call(
                     # ``urllib``'s grant, which does not cover
                     # ``urllib.request``: a clean verdict over a real network
                     # send.
-                    owner_module = f"{module_name}.{original_name}"
-                    dst_id = f"python:{owner_module}:0-0:{attr_name}:unresolved"
-                    edges.append(Edge.create(
-                        src=caller_symbol.id,
-                        dst=dst_id,
-                        edge_type="calls",
-                        line=call_node.lineno,
-                        evidence_type="ast_call",
-                        is_resolved=False,
-                        meta={"call_construct": "method"},
-                        dst_ref=ExternalRef(
-                            lang="python",
-                            module_path=owner_module,
-                            name=attr_name,
-                        ),
-                        origin=PASS_ID,
-                        origin_run_id=run_id,
+                    # The owner as written is the ``qualifier``: the shared
+                    # pass reads which module or class the file's table binds
+                    # to it.
+                    edges.append(_call_stub(
+                        caller_symbol, attr_name, call_node.lineno, run_id,
+                        module=f"{module_name}.{original_name}",
+                        call_construct="method", qualifier=receiver_name,
                     ))
             # WI-fuvuj: local_var.method() where the receiver was typed by a
             # known I/O constructor (``f = open(p)`` / ``s = socket.socket()``,
@@ -10537,39 +12486,30 @@ def _process_call(
             # CLI consumer drops dst_ref on serialize/reload and falls back to
             # parsing the dst id.
             elif receiver_name in external_var_types:
-                ext_module = external_var_types[receiver_name]
-                dst_id = f"python:{ext_module}:0-0:{attr_name}:unresolved"
-                _typed_meta = {"call_construct": "method", "resolution_quality": "type_inferred"}
+                _typed_meta = {"resolution_quality": "type_inferred"}
                 _medium = external_var_types.get(_medium_key(receiver_name))
                 if _medium is not None:
                     _typed_meta["io_target_kind"] = _medium  # WI-himim
-                edges.append(Edge.create(
-                    src=caller_symbol.id,
-                    dst=dst_id,
-                    edge_type="calls",
-                    line=call_node.lineno,
-                    evidence_type="ast_call",
-                    is_resolved=False,
-                    meta=_typed_meta,
-                    dst_ref=ExternalRef(
-                        lang="python", module_path=ext_module, name=attr_name
-                    ),
-                    origin=PASS_ID,
-                    origin_run_id=run_id,
+                edges.append(_call_stub(
+                    caller_symbol, attr_name, call_node.lineno, run_id,
+                    module=external_var_types[receiver_name],
+                    call_construct="method", meta=_typed_meta,
                 ))
             # Case: local_var.method() where type cannot be inferred.
             # Emit unresolved edge using the attribute name so that IO
             # boundary analysis and taint-flow analysis can detect it.
             # Lower confidence since we don't know the receiver type.
             else:
-                dst_id = f"python:external:0-0:{attr_name}:unresolved"
+                _stub_module = "external"
                 # resolution_quality is NOT stamped here — it is derived AFTER
                 # the hint chain below from whether a receiver type/hint was
                 # actually established (WI-javus). Stamping ``type_inferred``
                 # unconditionally would label this give-up branch a success.
-                unresolved_meta = {
-                    "call_construct": "method",
-                }
+                # The facts of the shared pass (``enclosing_class``,
+                # ``receiver_type_hint``) go to ``make_unresolved_edge``; the
+                # analyzer's own keys ride beside them.
+                _site_facts: dict[str, str] = {}
+                unresolved_meta: dict[str, object] = {}
                 # When the receiver's type is GENUINELY
                 # inferred, stamp a receiver_type_hint so the inherited_calls
                 # linker's strict INV-fahub Site-2 mode can resolve the method
@@ -10633,7 +12573,7 @@ def _process_call(
                     and "self" in _caller_locals
                     and "staticmethod" not in _caller_decos
                 ):
-                    unresolved_meta["enclosing_class"] = (
+                    _site_facts["enclosing_class"] = (
                         caller_symbol.qualified_name.split(".")[-2]
                     )
                     # WI-supat: stamp the AUTHORITATIVE enclosing class id
@@ -10643,9 +12583,11 @@ def _process_call(
                     _encl_id = method_to_enclosing_class_id.get(caller_symbol.id)
                     if _encl_id is not None:
                         unresolved_meta["enclosing_class_id"] = _encl_id
-                elif receiver_name in var_types:
+                elif receiver_name in var_types and not _import_shadowed(
+                    var_types[receiver_name], imports, module_imports, local_symbols,
+                ):
                     _rt = var_types[receiver_name]
-                    unresolved_meta["receiver_type_hint"] = _rt.name
+                    _site_facts["receiver_type_hint"] = _rt.name
                     # WI-supat: stamp the concrete receiver-type id only when
                     # it is trustworthy (file-unique short name AND not shadowed by
                     # a same-name import); else omit and fall back to name+guard.
@@ -10657,7 +12599,7 @@ def _process_call(
                 elif receiver_name not in _caller_locals:
                     _recv_sym = _lexical_def(receiver_name, stack, local_symbols)
                     if _recv_sym is not None and _recv_sym.kind == "class":
-                        unresolved_meta["receiver_type_hint"] = receiver_name
+                        _site_facts["receiver_type_hint"] = receiver_name
                         if _receiver_type_id_trustworthy(
                             _recv_sym, class_name_counts, imports,
                             module_imports, local_symbols,
@@ -10670,11 +12612,18 @@ def _process_call(
                 # duck receiver, INV-fahub-biased to unresolved) established none, so
                 # it carries NO resolution_quality: the field names the resolution
                 # pathway (spec §903 / MetaKeySpec), and here there was none.
-                if (
-                    "enclosing_class" in unresolved_meta
-                    or "receiver_type_hint" in unresolved_meta
-                ):
+                if _site_facts:
                     unresolved_meta["resolution_quality"] = "type_inferred"
+                elif _bound := _receiver_values(
+                    receiver_name, receiver_bindings, module_receiver_bindings,
+                    _caller_shadow,
+                ):
+                    # WI-sisam: no type, but the caller's own code may say
+                    # where the value comes from (``out = []``,
+                    # ``x = other_lib.make()``). Every binding is read, or none.
+                    unresolved_meta.update(
+                        _receiver_value_facts(_bound, _builtin_rebound),
+                    )
                 # WI-sozoj: a ``self.save()``/``self.delete()`` on a django
                 # model instance is an ORM instance write — re-key the dst to
                 # ``django.db.models`` so io-boundary classifies it db_write.
@@ -10692,7 +12641,6 @@ def _process_call(
                 # non-Django class's edge is unaffected. The
                 # module-qualified dst_ref survives serialization for the
                 # io-boundary CLI consumer (which reparses the dst id).
-                _orm_dst_ref: ExternalRef | None = None
                 # And NOT when the model's project lineage overrides the
                 # method. Case 2a answers only from the class's own body
                 # (WI-kutal), so an inherited override reaches this branch, and
@@ -10707,7 +12655,7 @@ def _process_call(
                         # model), not its short name: the fallback reads the
                         # file registry.
                         caller_symbol.qualified_name.rsplit(".", 1)[0]
-                        if "enclosing_class" in unresolved_meta
+                        if "enclosing_class" in _site_facts
                         and caller_symbol.qualified_name
                         else None,
                         local_symbols,
@@ -10716,22 +12664,14 @@ def _process_call(
                         func.value, attr_name, django_oracle,
                     )
                 ):
-                    dst_id = f"python:{DJANGO_ORM_MODULE}:0-0:{attr_name}:unresolved"
+                    _stub_module = DJANGO_ORM_MODULE
                     unresolved_meta["framework_dispatch"] = "django_orm"
-                    _orm_dst_ref = ExternalRef(
-                        lang="python", module_path=DJANGO_ORM_MODULE, name=attr_name
-                    )
-                edges.append(Edge.create(
-                    src=caller_symbol.id,
-                    dst=dst_id,
-                    edge_type="calls",
-                    line=call_node.lineno,
-                    evidence_type="ast_call",
-                    is_resolved=False,
+                edges.append(_call_stub(
+                    caller_symbol, attr_name, call_node.lineno, run_id,
+                    module=_stub_module, call_construct="method",
+                    receiver_type_hint=_site_facts.get("receiver_type_hint"),
+                    enclosing_class=_site_facts.get("enclosing_class"),
                     meta=unresolved_meta,
-                    dst_ref=_orm_dst_ref,
-                    origin=PASS_ID,
-                    origin_run_id=run_id,
                 ))
         elif (
             isinstance(func, ast.Attribute)
@@ -10745,7 +12685,7 @@ def _process_call(
             # fields are), so it misses Case 2f and lands here. Stamp
             # inherited_field_receiver + enclosing_class so the inherited_calls
             # Site-3 resolver walks the enclosing class's PARENTS for the field's
-            # type and resolves the method there (ast_call_inherited_field @0.80).
+            # type and resolves the method there (a receiver_type bind at 0.80).
             # Taint-safe: is_resolved stays False, dst is an unchanged external
             # unresolved id, the linker is the sole minter. Guards mirror the
             # Site-1 branch (each load-bearing): kind=="method" (dotted
@@ -10784,21 +12724,14 @@ def _process_call(
                 # WI-kufok: a typed relation or fixture field's write. Carries
                 # no ``inherited_field_receiver``: the ORM row is the answer,
                 # and that stamp would route the call to the parent-field walk.
-                edges.append(Edge.create(
-                    src=caller_symbol.id,
-                    dst=f"python:{DJANGO_ORM_MODULE}:0-0:{method_name}:unresolved",
-                    edge_type="calls",
-                    line=call_node.lineno,
-                    evidence_type="ast_call",
-                    is_resolved=False,
+                edges.append(_call_stub(
+                    caller_symbol, method_name, call_node.lineno, run_id,
+                    module=DJANGO_ORM_MODULE, dst_ref=_orm_ref,
+                    call_construct="method",
                     meta={
-                        "call_construct": "method",
                         "framework_dispatch": "django_orm",
                         "resolution_quality": "type_inferred",
                     },
-                    dst_ref=_orm_ref,
-                    origin=PASS_ID,
-                    origin_run_id=run_id,
                 ))
             elif (
                 caller_symbol.kind == "method"
@@ -10807,12 +12740,12 @@ def _process_call(
                 and "staticmethod" not in _caller_decos
                 and f"self.{field_name}" not in var_types
             ):
-                _site3_meta: dict[str, str] = {"call_construct": "method"}
+                _site3_meta: dict[str, str] = {}
+                _inherited_field: str | None = None
+                _site3_class: str | None = None
                 if field_name not in own_field_names:
-                    _site3_meta["inherited_field_receiver"] = field_name
-                    _site3_meta["enclosing_class"] = (
-                        caller_symbol.qualified_name.split(".")[-2]
-                    )
+                    _inherited_field = field_name
+                    _site3_class = caller_symbol.qualified_name.split(".")[-2]
                     # WI-supat: the authoritative enclosing-class id (same
                     # contract as Site-1) lets the linker start the parent-field
                     # walk from exactly the caller's lexical class, skipping the
@@ -10830,16 +12763,11 @@ def _process_call(
                 # shape, an inherited field or an own field the class never
                 # typed, and per WI-javus it keeps saying nothing was inferred,
                 # because that is what happened.
-                edges.append(Edge.create(
-                    src=caller_symbol.id,
-                    dst=f"python:external:0-0:{method_name}:unresolved",
-                    edge_type="calls",
-                    line=call_node.lineno,
-                    evidence_type="ast_call",
-                    is_resolved=False,
-                    meta=_site3_meta,
-                    origin=PASS_ID,
-                    origin_run_id=run_id,
+                edges.append(_call_stub(
+                    caller_symbol, method_name, call_node.lineno, run_id,
+                    call_construct="method",
+                    inherited_field_receiver=_inherited_field,
+                    enclosing_class=_site3_class, meta=_site3_meta,
                 ))
         elif isinstance(func, ast.Attribute):
             # WI-zigah: multi-segment chain like `urllib.request.urlopen(x)`
@@ -10871,26 +12799,46 @@ def _process_call(
                 # the edge carries that class as its receiver hint, the way
                 # the assigned form ``b = A.B(); b.inherited()`` does, so the
                 # inherited-calls linker walks the MRO from it.
-                _rooted_meta = {"call_construct": "method"}
-                _inline_owner = _owner_class_here(func.value)
-                if _inline_owner is not None:
-                    _rooted_meta["receiver_type_hint"] = _inline_owner.name
+                #
+                # ``super().m()`` (and ``super(C, self).m()`` written in ``C``)
+                # is a call on the enclosing class's PARENTS: it goes out with
+                # the enclosing class and ``super_receiver``, and the
+                # inherited-calls linker starts its walk above that class.
+                _rooted_meta: dict[str, object] = {}
+                _rooted_hint: str | None = None
+                _super_class = _super_call_class(
+                    func.value, caller_symbol, _caller_locals, _caller_decos,
+                )
+                _inline_owner = (
+                    _owner_class_here(func.value) if _super_class is None else None
+                )
+                if _inline_owner is not None and not _import_shadowed(
+                    _inline_owner, imports, module_imports, local_symbols,
+                ):
+                    _rooted_hint = _inline_owner.name
                     if _receiver_type_id_trustworthy(
                         _inline_owner, class_name_counts, imports,
                         module_imports, local_symbols,
                     ):
                         _rooted_meta["receiver_type_id"] = _inline_owner.id
                     _rooted_meta["resolution_quality"] = "type_inferred"
-                edges.append(Edge.create(
-                    src=caller_symbol.id,
-                    dst=f"python:external:0-0:{func.attr}:unresolved",
-                    edge_type="calls",
-                    line=call_node.lineno,
-                    evidence_type="ast_call_direct",
-                    is_resolved=False,
+                elif _super_class is not None:
+                    _encl_id = method_to_enclosing_class_id.get(caller_symbol.id)
+                    if _encl_id is not None:
+                        _rooted_meta["enclosing_class_id"] = _encl_id
+                else:
+                    # WI-sisam: an untyped receiver written as a literal
+                    # (``f"{v:,}".replace``) or as a call's result
+                    # (``F.col(c).max()``) says where its value comes from.
+                    _rooted_meta.update(
+                        _receiver_value_facts([func.value], _builtin_rebound),
+                    )
+                edges.append(_call_stub(
+                    caller_symbol, func.attr, call_node.lineno, run_id,
+                    call_construct="method", receiver_type_hint=_rooted_hint,
+                    enclosing_class=_super_class,
+                    super_receiver=_super_class is not None,
                     meta=_rooted_meta,
-                    origin=PASS_ID,
-                    origin_run_id=run_id,
                 ))
             else:
                 root_name_node, chain_attrs = chain
@@ -10940,21 +12888,13 @@ def _process_call(
                         origin_run_id=run_id,
                     ))
                 elif _root_path is not None and len(chain_attrs) >= 2:
-                    submodule = _root_path + "." + ".".join(chain_attrs[:-1])
-                    callee = chain_attrs[-1]
-                    dst_id = f"python:{submodule}:0-0:{callee}:unresolved"
-                    edges.append(Edge.create(
-                        src=caller_symbol.id,
-                        dst=dst_id,
-                        edge_type="calls",
-                        line=call_node.lineno,
-                        evidence_type="ast_call_direct",
-                        is_resolved=False,
-                        dst_ref=ExternalRef(
-                            lang="python", module_path=submodule, name=callee
-                        ),
-                        origin=PASS_ID,
-                        origin_run_id=run_id,
+                    # The owner as written (``root.a`` of ``root.a.m()``) is
+                    # the ``qualifier``: the shared pass looks it up whole in
+                    # the file's table.
+                    edges.append(_call_stub(
+                        caller_symbol, chain_attrs[-1], call_node.lineno, run_id,
+                        module=_root_path + "." + ".".join(chain_attrs[:-1]),
+                        qualifier=".".join([root_name, *chain_attrs[:-1]]),
                     ))
                 else:
                     # A chain whose root is NOT an imported module —
@@ -10992,7 +12932,8 @@ def _process_call(
                     # is a ``Store`` — and the linker should filter on it (WI-fikoh) rather
                     # than pick ``TrackerSet.add`` by line proximity. A failed
                     # walk returns None and the plain placeholder is emitted.
-                    chain_meta = {"call_construct": "method"}
+                    chain_meta: dict[str, str] = {}
+                    chain_hint: str | None = None
                     chain_cls = (
                         _chain_receiver_class_from_return_types(
                             chain_attrs, var_types[root_name], local_symbols,
@@ -11007,8 +12948,10 @@ def _process_call(
                     # body of its own.
                     if chain_cls is None:
                         chain_cls = _owner_class_here(func.value)
-                    if chain_cls is not None:
-                        chain_meta["receiver_type_hint"] = chain_cls.name
+                    if chain_cls is not None and not _import_shadowed(
+                        chain_cls, imports, module_imports, local_symbols,
+                    ):
+                        chain_hint = chain_cls.name
                         # WI-supat: the concrete id only when it is safe —
                         # same gate as the one-hop branch, not a looser one.
                         if _receiver_type_id_trustworthy(
@@ -11023,22 +12966,16 @@ def _process_call(
                     _orm_ref = _django_orm_attribute_write(func, django_oracle)
                     if _orm_ref is not None:
                         _chain_module = DJANGO_ORM_MODULE
+                        chain_hint = None
                         chain_meta = {
-                            "call_construct": "method",
                             "framework_dispatch": "django_orm",
                             "resolution_quality": "type_inferred",
                         }
-                    edges.append(Edge.create(
-                        src=caller_symbol.id,
-                        dst=f"python:{_chain_module}:0-0:{callee}:unresolved",
-                        edge_type="calls",
-                        line=call_node.lineno,
-                        evidence_type="ast_call_direct",
-                        is_resolved=False,
+                    edges.append(_call_stub(
+                        caller_symbol, callee, call_node.lineno, run_id,
+                        module=_chain_module, dst_ref=_orm_ref,
+                        call_construct="method", receiver_type_hint=chain_hint,
                         meta=chain_meta,
-                        dst_ref=_orm_ref,
-                        origin=PASS_ID,
-                        origin_run_id=run_id,
                     ))
         elif isinstance(func, ast.Name):
             # WI-zigah: bare call like `urlopen(x)` after
@@ -11049,7 +12986,6 @@ def _process_call(
             callee_name = func.id
             if callee_name in imports:
                 module_name, original_name = imports[callee_name]
-                dst_id = f"python:{module_name}:0-0:{original_name}:unresolved"
                 # WI-jubag (instantiates half): a bare call to an imported EXTERNAL
                 # name whose original name is PascalCase (Python's strong class-
                 # naming convention: Path, MagicMock, Popen, ...) is a CONSTRUCTION,
@@ -11058,18 +12994,9 @@ def _process_call(
                 # ``calls``; snake_case/lower callables (helpers, factories) stay
                 # ``calls``. The target is external/unresolved either way.
                 _is_ctor = original_name[:1].isupper()
-                edges.append(Edge.create(
-                    src=caller_symbol.id,
-                    dst=dst_id,
-                    edge_type="instantiates" if _is_ctor else "calls",
-                    line=call_node.lineno,
-                    evidence_type="ast_new" if _is_ctor else "ast_call_direct",
-                    is_resolved=False,
-                    dst_ref=ExternalRef(
-                        lang="python", module_path=module_name, name=original_name
-                    ),
-                    origin=PASS_ID,
-                    origin_run_id=run_id,
+                edges.append(_call_stub(
+                    caller_symbol, original_name, call_node.lineno, run_id,
+                    module=module_name, instantiates=_is_ctor,
                 ))
             elif (
                 callee_name in PY_BUILTIN_CALLABLES
@@ -11106,19 +13033,9 @@ def _process_call(
                 # holding when it does. ``_external_constructor_type`` refuses
                 # the same names through its INV-kipor binding check; both
                 # consumers must agree on what membership licenses.
-                dst_id = f"python:builtins:0-0:{callee_name}:unresolved"
-                edges.append(Edge.create(
-                    src=caller_symbol.id,
-                    dst=dst_id,
-                    edge_type="calls",
-                    line=call_node.lineno,
-                    evidence_type="ast_call_direct",
-                    is_resolved=False,
-                    dst_ref=ExternalRef(
-                        lang="python", module_path="builtins", name=callee_name
-                    ),
-                    origin=PASS_ID,
-                    origin_run_id=run_id,
+                edges.append(_call_stub(
+                    caller_symbol, callee_name, call_node.lineno, run_id,
+                    module="builtins",
                 ))
             elif callee_name not in _caller_shadow:
                 # The residual arm (INV-foluz). A bare name that is not
@@ -11144,18 +13061,16 @@ def _process_call(
                 # names nothing. This refusal is what keeps
                 # `function(request, ...)` (an enclosing decorator's parameter)
                 # out of the graph. Left unemitted rather than guessed.
-                edges.append(Edge.create(
-                    src=caller_symbol.id,
-                    dst=f"python:external:0-0:{callee_name}:unresolved",
-                    edge_type="calls",
-                    line=call_node.lineno,
-                    evidence_type="ast_call_direct",
-                    is_resolved=False,
+                #
+                # The ``dst_ref`` stays stated (module ``external``): the
+                # recovery linker refuses a stub whose ``dst_ref`` states a
+                # module, and a bare call of an unknown name is not its to bind
+                # by name.
+                edges.append(_call_stub(
+                    caller_symbol, callee_name, call_node.lineno, run_id,
                     dst_ref=ExternalRef(
                         lang="python", module_path="external", name=callee_name
                     ),
-                    origin=PASS_ID,
-                    origin_run_id=run_id,
                 ))
 
     _stamp_call_arg_shape(
@@ -11369,9 +13284,31 @@ def analyze_python(
             package_name = module_name.rsplit(".__init__", 1)[0]
             module_to_file_id[package_name] = file_id
 
-    # Create resolver for efficient lookups in Pass 2 (with cached indexes)
-    from hypergumbo_core.symbol_resolution import SymbolResolver
+    # Create resolver for efficient lookups in Pass 2 (with cached indexes).
+    # It keeps the dotted-suffix match for what is not a call: ``imports``
+    # edges, decorators, route handlers, the Django relation index. A file's
+    # CALLS look a module up through ``_ModuleFiles`` (the exact file the
+    # import names; ADR-0064), one resolver per importing file.
     resolver = SymbolResolver(global_symbols)
+    # The project's declared dependencies: read once, for the lookup (a
+    # declared module is never a neighbouring file) and for the boundary
+    # nodes' ``directness`` stamp below (WI-nunuj).
+    from hypergumbo_lang_mainstream.py_deps import parse_python_dependencies
+    py_manifest = parse_python_dependencies(repo_root)
+    module_files = _ModuleFiles(
+        file_analyses, repo_root, source_roots, module_to_file_id,
+        frozenset(py_manifest.entries),
+    )
+    call_resolvers: dict[Path, SymbolResolver] = {
+        py_file: _ImportedFileResolver(module_files, py_file, resolver)
+        for py_file in file_analyses
+    }
+    # What each file's imports bind, handed to the shared call resolution
+    # (ADR-0064, piece b): every file has a table, an empty one included.
+    import_scopes: dict[str, ImportScope] = {
+        str(py_file): _import_scope(py_file, analysis, module_files)
+        for py_file, analysis in file_analyses.items()
+    }
 
     # Build (path, name) -> symbol index for O(1) lookups in typed method
     # resolution, instead of an O(n) scan of global_symbols.items() per lookup.
@@ -11403,6 +13340,9 @@ def analyze_python(
         _resolve_imported_route_handlers(
             _rr_analysis, global_symbols, resolver, _sym_by_path_name,
         )
+        _settle_registrations(
+            _rr_analysis, global_symbols, resolver, _sym_by_path_name,
+        )
 
     # Type UNANNOTATED receiver parameters from the call
     # sites that pass them. Runs BETWEEN the symbol pass and the edge pass
@@ -11425,6 +13365,7 @@ def analyze_python(
         for _cs_key, _cs_seen in _collect_call_site_param_types(
             _cs_analysis.tree, _cs_analysis.symbol_by_name,
             _cs_analysis.imports, _cs_analysis.module_imports, global_symbols,
+            call_resolvers[_cs_file],
         ).items():
             _call_site_types.setdefault(_cs_key, set()).update(_cs_seen)
     interprocedural_param_types: dict[tuple[str, int], str] = {
@@ -11452,7 +13393,8 @@ def analyze_python(
         _cm_counts = _class_name_counts(_cm_analysis.tree)
         _cm_maps = _collect_class_field_maps(
             _cm_analysis.tree, _cm_analysis.symbol_by_name, _cm_analysis.imports,
-            global_symbols, _cm_analysis.module_imports, resolver, _cm_counts,
+            global_symbols, _cm_analysis.module_imports, call_resolvers[_cm_file],
+            _cm_counts,
             interprocedural_param_types,
             class_symbol_by_node_id=_cm_analysis.class_symbol_by_node_id,
         )
@@ -11518,6 +13460,7 @@ def analyze_python(
             class_symbol_by_node_id=analysis.class_symbol_by_node_id,
             enclosing_func_id=analysis.enclosing_func_id,
             local_names_by_func_id=analysis.local_names_by_func_id,
+            own_imports_by_func_id=analysis.own_imports_by_func_id,
             method_to_enclosing_class_id=analysis.method_to_enclosing_class_id,
             methods_by_class_id=analysis.methods_by_class_id,
             local_classes_by_func_id=analysis.local_classes_by_func_id,
@@ -11528,6 +13471,7 @@ def analyze_python(
                 _field_types_by_class_id, _external_field_types_by_class_id,
             ),
             django_index=_django_index,
+            call_resolver=call_resolvers[py_file],
         )
         # ADR-0015: annotate edges with access_mode from Python AST context.
         # Pass source + python.yaml config so library_patterns (e.g. .append,
@@ -11573,7 +13517,7 @@ def analyze_python(
     # Create extends edges with import-aware disambiguation
     inheritance_edges = _extract_inheritance_edges(
         all_symbols, class_by_name, sym_file_imports, run, module_to_file_id,
-        sym_file_module_imports,
+        sym_file_module_imports, module_files, import_scopes,
     )
     all_edges.extend(inheritance_edges)
 
@@ -11582,16 +13526,14 @@ def analyze_python(
     run.files_skipped = files_skipped
     run.duration_ms = int((time.time() - start_time) * 1000)
 
-    # Parse pyproject.toml deps so boundary nodes get a ``directness``
-    # stamp (WI-nunuj). Every boundary node stays tier 3 (ADR-0041);
-    # an empty manifest → no entries → no stamp.
-    from hypergumbo_lang_mainstream.py_deps import parse_python_dependencies
-    py_manifest = parse_python_dependencies(repo_root)
-
+    # The pyproject.toml deps (``py_manifest``, read above) give boundary
+    # nodes a ``directness`` stamp (WI-nunuj). Every boundary node stays
+    # tier 3 (ADR-0041); an empty manifest → no entries → no stamp.
     return AnalysisResult(
         symbols=all_symbols,
         edges=all_edges,
         usage_contexts=all_usage_contexts,
         run=run,
         dependency_manifest=py_manifest if py_manifest.entries else None,
+        import_scopes=import_scopes,
     )

@@ -39,6 +39,7 @@ from hypergumbo_core.analyze.base import (
     FileAnalysis,
     TreeSitterAnalyzer,
     make_doc_symbol_ids,
+    distinguish_same_line_ids,
 )
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.analyze.base import node_own_text as _get_node_text
@@ -219,6 +220,10 @@ class KdlAnalyzer(TreeSitterAnalyzer):
         """Extract KDL node symbols from a KDL file."""
         analysis = FileAnalysis()
         _extract_kdl_symbols(tree.root_node, rel_path, 0, analysis.symbols)
+        # Two same-name declarations on one line are two symbols with one
+        # location id: the later takes its ``@<column>`` (ADR-0036 Ruling 1),
+        # before the edge pass reads an id off a symbol.
+        distinguish_same_line_ids(analysis.symbols)
         return analysis
 
 

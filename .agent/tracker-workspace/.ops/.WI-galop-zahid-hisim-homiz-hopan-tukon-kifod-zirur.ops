@@ -1,0 +1,19 @@
+- op: create  # 1b40
+  at: '2026-12-05T14:11:30Z'  # 1b40
+  by: agent  # 1b40
+  actor: jgstern_agent  # 1b40
+  clock: 1  # 1b40
+  nonce: 1b40  # 1b40
+  data:  # 1b40
+    kind: work_item  # 1b40
+    title: "find_files answers dir/** differently with and without a file index, seen on a file named .mvn"  # 1b40
+    status: todo_hard  # 1b40
+    priority: 3  # 1b40
+    parent:  # 1b40
+    tags: []  # 1b40
+    isbefore: []  # 1b40
+    duplicate_of: []  # 1b40
+    not_duplicate_of: []  # 1b40
+    pr_ref:  # 1b40
+    description: "REPRO: in a temp directory create a FILE named `.mvn` and another at `deep/er/.mvn`; call hypergumbo_core's find_files(root, [\".mvn/**\"]) once with a FileIndex set (set_file_index(FileIndex.build(root))) and once without.\nOBSERVED: with the index, both files are returned; without it, nothing. Same for `buildSrc/**` and `build-logic/**`.\nEXPECTED: the same answer on both paths (the guard test_file_index_path_patterns.py::test_every_source_pattern_matches_the_same_files_with_and_without_an_index exists for this).\nHOW IT WAS SEEN: a display tuple in backend_trust.py was named ..._PATTERNS and the guard picked up its three `dir/**` entries (PR #2573 renamed the tuple; it is never passed to find_files). No pattern list in the source that IS passed to find_files has the `dir/**` shape today, so the guard is green and the difference is latent.\nMECHANISM: not read. The indexed path and the walking path treat a trailing `/**` differently when the leading segment names a file.\nEXTENT: checked: the three patterns above, on files. NOT CHECKED: a real directory `.mvn/` with files under it; `a/**/b` shapes; which of the two answers is the intended one.\nCLOSE WHEN: find_files gives the same set with and without an index for `dir/**` on both a file and a directory named `dir`, and the guard's test materializes that shape itself, not only the patterns found in the source."  # 1b40
+    fields: {}  # 1b40

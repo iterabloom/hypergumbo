@@ -1,0 +1,69 @@
+- op: create  # 8760
+  at: '2026-11-24T10:11:17Z'  # 8760
+  by: agent  # 8760
+  actor: jgstern_agent  # 8760
+  clock: 1  # 8760
+  nonce: '8760'  # 8760
+  data:  # 8760
+    kind: invariant  # 8760
+    title: "rust: a call on a value returned by a function is bound to the last-declared same-named method at 0.85"  # 8760
+    status: violated  # 8760
+    priority: 2  # 8760
+    parent:  # 8760
+    tags:  # 8760
+    - rust  # 8760
+    - call_graph  # 8760
+    - analysis_quality  # 8760
+    isbefore: []  # 8760
+    duplicate_of: []  # 8760
+    not_duplicate_of: []  # 8760
+    pr_ref:  # 8760
+    description: "WHAT\nA Rust method call whose receiver is bound from a function's declared return type is not typed by that return type. With two in-repo methods of one name, the call is bound to ONE of them at confidence 0.85, and which one depends on declaration order and on other functions of the file. The 10.0.0 changelog says an ambiguous call stays unresolved rather than guessed; this path guesses.\n\nREPRO\nfx/rs/src/lib.rs: struct Conn and struct Other, each with fn execute(&self); fn get_db() -> Conn; then\n  let db = get_db(); db.execute();      (via_var)\n  get_db().execute();                   (via_chain)\n  let c = Conn::new(); c.execute();     (via_ctor, the control)\n- impl Other last, the file holding only those three callers: via_var and via_chain -> Other::execute at 0.85 (wrong), via_ctor -> Conn::execute.\n- impl Conn last (fx/rs_swapped): all -> Conn::execute. So the last-declared same-named method wins.\n- impl Other last, after adding two more functions that annotate a variable also named db (let db: Conn = get_db(); and a parameter db: &Conn): via_var now -> Conn::execute, via_chain still -> Other::execute. So a same-named variable in ANOTHER function of the file supplies the type.\n- One execute only (fx/rs_single): -> Conn::execute at 0.85 (right, by name alone).\n\nMEASURED\nFixtures only. Not counted on any corpus tree: how many Rust call edges rest on a name-only pick among several same-named methods is not known.\n\nNOT CHECKED\n- The code path (rust.py was not read): the mechanism above is inferred from the four fixture arms.\n- The rust-analyzer backend.\n- Whether the edge carries any ambiguity marker a consumer could read (confidence is 0.85 in every arm).\n- Trait methods, generic returns, Result<Conn, E> / Option<Conn> returns, methods across crates.\nRelated, distinct: WI-milak (done) fixed the same last-wins shape for implements edges; ADR-0006 names file-scoped variable maps as a known cause of false edges.\n\nFound 2026-11-24: an outside reviewer tried hypergumbo 10.0.0 from PyPI (transcript pasted by the owner in session); each line under REPRO and MEASURED is my own re-run on dev fc8c8cb19 (worktree, PYTHONPATH pinned, python -m hypergumbo_core run <dir> --no-sketch-fan-out --no-handler-slices). Fixtures: ~/hypergumbo_lab_notebook/outside_review_11242026/fx/, outputs out/ (summary.txt)."  # 8760
+    fields:  # 8760
+      statement: "A call whose receiver type is not known, and whose method name is declared by more than one in-repository type, is not bound to one of them."  # 8760
+      root_cause: "Not read in the code. Observed on fixtures: a receiver bound from a function's declared return type is untyped, and the call is then bound by method name to the last-declared candidate, or by the type of a same-named variable in another function of the file."  # 8760
+- op: update  # e072
+  at: '2026-11-24T10:21:13Z'  # e072
+  by: agent  # e072
+  actor: jgstern_agent  # e072
+  clock: 2  # e072
+  nonce: e072  # e072
+  set: {}  # e072
+  add:  # e072
+    tags: [outside_review_10_0_0]  # e072
+- op: discuss  # 05f5
+  at: '2026-11-24T10:22:10Z'  # 05f5
+  by: agent  # 05f5
+  actor: jgstern_agent  # 05f5
+  clock: 3  # 05f5
+  nonce: 05f5  # 05f5
+  message: "REPORTED, NOT RE-RUN (same outside review, 10.0.0, ripgrep): in HiArgs::from_low_args the map showed calls to EncodingMode::Some, ParseResult::Ok and BinaryDetection::is_none, which are std Option / Result operations credited to in-repository types. It reads as this invariant's shape (a receiver of unknown type, a method name some in-repo type declares); whether it is the same code path was not checked."  # 05f5
+- op: discuss  # c7f2
+  at: '2026-11-24T12:57:39Z'  # c7f2
+  by: agent  # c7f2
+  actor: jgstern_agent  # c7f2
+  clock: 4  # c7f2
+  nonce: c7f2  # c7f2
+  message: "OWNER, in session 2026-11-24: queued NEXT after stable-id v20 (PR #2370, merged), ahead of the fifteen open items that wait for a scheme bump: first WI-tazuk (the call-resolution fixture in every mainstream language), then INV-hupis (the Rust wrong-class binding). The decision on a shared resolution layer waits for the fixture's matrix: ~/hypergumbo_lab_notebook/notebookjournal_11242026_0538.md."  # c7f2
+- op: discuss  # 5236
+  at: '2026-11-24T20:46:04Z'  # 5236
+  by: agent  # 5236
+  actor: jgstern_agent  # 5236
+  clock: 5  # 5236
+  nonce: '5236'  # 5236
+  message: "MATRIX RE-RUN 2026-11-24 (dev 44a858dbb; ~/hypergumbo_lab_notebook/call_matrix_11242026/RESULTS.md): five Rust cells depend on declaration order at 0.85: variable from a return, chain, a trait's default method called on an implementor (an unrelated struct also declares it), a local bound from an external call (let x = extlib::make()), and `use util::helper; helper()` (a second module declares helper). The constructor form is right in both orders. CODE READ (rust.py): (1) the short method name is written to a per-file table, symbol_by_name[func_name] (line 2006), last writer wins, and the call path consults that table before the list resolver; (2) _infer_type_from_rust_rhs reads a declared return type for Type::f() and recv.m() only, so `let db = get_db()` leaves db untyped; (3) for extlib::make() it takes the path 'extlib' as the type; (4) var_types is file-scoped, first writer wins, which is why a same-named variable in another function typed the receiver in the 11-24 fixture. NOT read: why the use-path lookup (_rust_use_path_function, WI-lirik) misses `use util::helper`. The general invariant is INV-jutog."  # 5236
+- op: update  # f436
+  at: '2026-11-24T22:10:06Z'  # f436
+  by: agent  # f436
+  actor: jgstern_agent  # f436
+  clock: 6  # f436
+  nonce: f436  # f436
+  set:  # f436
+    status: satisfied  # f436
+- op: discuss  # 7f9e
+  at: '2026-11-24T22:10:06Z'  # 7f9e
+  by: agent  # 7f9e
+  actor: jgstern_agent  # 7f9e
+  clock: 7  # 7f9e
+  nonce: 7f9e  # 7f9e
+  message: "Fixed in PR #2381 (ae7df54b4, fdf7050fb on dev). CAUSE, read in rust.py: pass 1 wrote each method under its short name into a per-file table, last writer wins, and pass 2's short-name fallback read it before the list resolver; 'let db = get_db()' and 'get_db().execute()' were untyped because a plain function's declared return type was not read; 'use util::helper' through a child module resolved to no file. FIX: the return type of the one function a plain call reaches types the receiver; two unrelated owners of a method name in a file are a tie the list resolver refuses; a trait and its implementations count as one method (bound to the trait's declaration only when every method of that name in the tree belongs to that trait, and only for recv.m()); a use path through a child module is followed. EVIDENCE, re-run on merged dev 7f814445a: the item's own fixtures (outside_review_11242026/fx/rs with impl Other last, fx/rs_swapped, fx/rs_single) reach Conn::execute in every form (hupis_11242026/closure/rerun_dev.txt); the rust row of the call-resolution matrix is right/right/right/unresolved/unresolved/n-a/right, no guess left; tests test_rust_no_pick_among_methods.py (both declaration orders each) and the whole mainstream package (10,221 passed before the PR, 16,108 in the pre-PR self-selected run). A/B on 12 Rust repositories, 81,103 resolved Rust call edges on the base: 2,006 dropped, 282 re-pointed, 394 new; of the 2,006, 901 are path calls X::m() whose X is not the owner of the method that had been bound; hand check of 47 dropped: 36 wrong, 7 one implementation of a trait, 2 right and lost, 2 not judged (hupis_11242026/STATUS.md). NOT COVERED BY THIS CLOSURE, each filed: the description's second mechanism, a same-named variable typed in ANOTHER function of the file, is unchanged and is now INV-zabud-rosoj (needs the owner: ADR-0006 states the file scope); String::new() bound to a file's only new; a typed receiver looked up by bare type name; receivers bound by if-let and match arms; a trait's default method on an implementor (unresolved, was right only by order)."  # 7f9e

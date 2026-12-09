@@ -1,0 +1,36 @@
+- op: create  # 209d
+  at: '2026-11-28T12:10:11Z'  # 209d
+  by: agent  # 209d
+  actor: jgstern_agent  # 209d
+  clock: 1  # 209d
+  nonce: 209d  # 209d
+  data:  # 209d
+    kind: work_item  # 209d
+    title: "C++ visibility the import table does not model: a header's usings, internal linkage, and the include-set slot on a stub"  # 209d
+    status: todo_hard  # 209d
+    priority: 2  # 209d
+    parent:  # 209d
+    tags:  # 209d
+    - shared_call_resolution  # 209d
+    - infrastructure_linkers  # 209d
+    - analysis_quality  # 209d
+    isbefore: []  # 209d
+    duplicate_of: []  # 209d
+    not_duplicate_of: []  # 209d
+    pr_ref:  # 209d
+    description: "WHAT. Three parts of C++ name visibility the shared lookup has no form for (ADR-0064 batch 5d, PR #2431):\n\n1. NO INCLUDE GRAPH. A `using namespace` / `using N::f` written in a header is in force in every file that includes it. The table is per file and reads the file's own text: 81 using-declarations in 2 grpc headers reach no includer (judged right-before loss: `ServerMethodTagKey()` through grpc_plugin.h's using). `using N::f;` inside a namespace is recorded as written, not relative to that namespace.\n2. INTERNAL LINKAGE IS MODELLED BY NAMING. A static function and a member of an unnamed namespace are named after their file, so that another file cannot reach them through the lookup. It is a naming trick in the analyzer, not a visibility rule of the lookup: a qualified_name consumer sees the file in the name.\n3. THE INCLUDE-SET MODULE SLOT. A C++ stub's module slot holds an identity of the caller's #include list (INV-mujov). The single-holder name step reads a stated module as \"the producer said where the callee lives\" and refuses: with the step ON for C++ this blocked binds (the step is OFF for C++, 11 right of 15 when measured ON).\n\nEXPECTED. (1) includes resolved to files of the tree (the objc and C analyzers record them as imports edges) and a header's usings added to its includers' tables: count the binds gained on grpc. (2) and (3): a decision each.\n\nRELATED: INV-mujov (one external node per distinct #include list)."  # 209d
+    fields: {}  # 209d
+- op: discuss  # eae4
+  at: '2026-11-29T15:09:50Z'  # eae4
+  by: agent  # eae4
+  actor: jgstern_agent  # eae4
+  clock: 2  # eae4
+  nonce: eae4  # eae4
+  message: "2026-11-29, documentation check (en.cppreference.com name-lookup pages; report ~/hypergumbo_lab_notebook/rulings_11292026/dolut/swift_cpp.md). The examples were worked out from the code paths, NOT run.\n- using namespace N; its names should join the enclosing namespace's set; the code tries them only after everything else (f(1) binds ::f(long), not N::f(int)); directives are not transitive; a directive is read file-wide (the docstring says so).\n- using N::f; is consulted BEFORE the scope walk and file-wide, so A::f in an inner namespace loses to N::f. In a class body it matches.\n- argument-dependent lookup is not modelled: f(t) with t of type ns::T binds ::f(int), not ns::f.\n- inline namespaces are not modelled: lib::f() for an f inside inline namespace v1 stays unresolved.\nMATCHES: innermost scope outward; namespace alias; unnamed namespace and static; a non-template preferred over a template; a local value hides a function of its name."  # eae4
+- op: discuss  # 8987
+  at: '2026-11-29T17:55:46Z'  # 8987
+  by: agent  # 8987
+  actor: jgstern_agent  # 8987
+  clock: 3  # 8987
+  nonce: '8987'  # 8987
+  message: "2026-11-29, counted while building WI-motop (PR #2461), on zstd after that change: 1,607 calls with a C++-labelled caller are unresolved. For 69 of them the tree holds exactly one function of the callee's name and a .c file defines it (40 of the 69 are in lib/legacy/zstd_legacy.h, a header the C++ analyzer owns because the tree has .cpp files; 11 in contrib/pzstd/Pzstd.cpp); for 344 the one function of the name is C++-labelled; for 166 several functions carry the name; for 1,028 none does. \"Exactly one in the tree\" is a count of names, NOT a check that the caller's includes reach the definition (for a .c definition they reach its prototype's header, not the file). Two of the 69 are ZBUFFv07_freeDCtx and ZBUFFv04_createDCtx, which a blind judge found live in the downstream dead-code sample (WI-motop's discussion).\nWHAT WAS TRIED AND MEASURED: making C and C++ one call language in the shared linker (type_visibility._ONE_CALL_LANGUAGE) gained 0 of these and LOST 146 C++ binds on four trees (zstd 81, meson's fixtures 25, hiredis 24, libzmq 16): a C++ bare name is looked up by declared name with no include set to scope it, a C function carries no qualified name, and the static namesakes of unrelated .c files made a tie. So this direction needs this item's include-set slot on the C++ stub first (then the one-way rule of type_visibility.callable_in_a_named_file can be given its mirror), and a step from a reached prototype to its one definition. Records: ~/hypergumbo_lab_notebook/rulings_11292026/motop/ (all_after, extra_after: the symmetric run; all_after2: the merged one)."  # 8987

@@ -1,0 +1,23 @@
+- op: create  # a225
+  at: '2026-11-30T14:30:14Z'  # a225
+  by: agent  # a225
+  actor: jgstern_agent  # a225
+  clock: 1  # a225
+  nonce: a225  # a225
+  data:  # a225
+    kind: work_item  # a225
+    title: "C++: a `_Z_OF((..))` prototype in an include-guarded header is a variable named `_Z_OF` (zstd 15); 1 before PR #2473"  # a225
+    status: todo_soft  # a225
+    priority: 3  # a225
+    parent:  # a225
+    tags:  # a225
+    - cpp  # a225
+    - analysis_quality  # a225
+    - identity  # a225
+    - v21_residual  # a225
+    isbefore: []  # a225
+    duplicate_of: []  # a225
+    not_duplicate_of: []  # a225
+    pr_ref:  # a225
+    description: "Construct: a header declaration `ZEXTERN int ZEXPORT gzbuffer _Z_OF((gzFile file, unsigned size));` analyzed as C++ inside an include guard. The C++ analyzer reads it as a variable named `_Z_OF`. Since 92fa509da (v21 pull request, WI-rivin: variables under a file-scope `#if`, include guards included) these are emitted: zstd has 15 cpp variables named _Z_OF in zlibWrapper/gzguts.h and gzcompatibility.h on the final arm (arms/final2/c_make_zstd.json), 1 on the v20 base map; the same commit also emits `typedef __attribute__((aligned(1))) U16 unalign16;` (lib/common/mem.h:177) as a variable. From the builder's arm, not re-run on the whole tree (zstd's whole tree is not this item's filed repro; a run on zlibWrapper alone reads those headers as C and shows no such variable). Expected: the C++ analogue of the v21 C rule, a function named by the identifier before the macro, or no symbol. Fixing it renames or removes nodes; a rename changes a hashed name: a stable-id bump, owner-ruled. Not checked: other C++ trees."  # a225
+    fields: {}  # a225

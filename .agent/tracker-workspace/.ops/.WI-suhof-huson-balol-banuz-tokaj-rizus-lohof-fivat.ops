@@ -1,0 +1,21 @@
+- op: create  # 403d
+  at: '2026-12-07T07:36:13Z'  # 403d
+  by: agent  # 403d
+  actor: jgstern_agent  # 403d
+  clock: 1  # 403d
+  nonce: 403d  # 403d
+  data:  # 403d
+    kind: work_item  # 403d
+    title: "swift: super.f() inside an extension is looked up on the extension's first conformance, not on the class's superclass"  # 403d
+    status: todo_hard  # 403d
+    priority: 3  # 403d
+    parent:  # 403d
+    tags:  # 403d
+    - analysis_quality  # 403d
+    - step8_followup  # 403d
+    isbefore: []  # 403d
+    duplicate_of: []  # 403d
+    not_duplicate_of: []  # 403d
+    pr_ref:  # 403d
+    description: "REPRO: `class Base { func f() {} }; class Sub: Base {}; extension Sub: Hashable { func g() { super.f() } }`: the `super.f()` in the extension is looked up on `Hashable`, the extension's first conformance, not on `Base`.\nMECHANISM: `swift.py`'s super branch walks to the nearest `class_declaration` (an extension parses as one) and reads THAT node's inheritance clause for the superclass.\nEXTENT: every `super.` call written in an extension body; not counted on any tree.\nCLOSE WHEN: the fixture's call resolves against the extended class's declared superclass.\nEvidence: step 8's Swift build and its review, 2026-12-07: maps ~/hg_wt_scratch/step8/swift/arms/{base,c1a,c1b,c1c}, lists under ~/hg_wt_scratch/step8/swift/cmp/, fixtures ~/hg_wt_scratch/step8/swift_review/fx/."  # 403d
+    fields: {}  # 403d

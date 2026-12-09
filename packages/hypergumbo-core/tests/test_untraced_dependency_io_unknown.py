@@ -184,9 +184,10 @@ class TestTheBoundaryMapCarriesTheEcosystem:
 
     def test_the_envelope_groups_the_untraced_modules(self) -> None:
         out = self._bmap(_py_dependency_map()).to_dict()
-        assert out["schema_version"] == IO_BOUNDARIES_SCHEMA_VERSION == "2.5"
+        assert out["schema_version"] == IO_BOUNDARIES_SCHEMA_VERSION == "2.6"
         assert out["untraced_modules"] == {
             "third_party": ["llmkit.Chain"], "stdlib": [], "unknown": [],
+            "first_party": [],
         }
 
     def test_a_language_without_a_stdlib_list_is_grouped_unknown(self) -> None:
@@ -213,10 +214,13 @@ class TestUntracedModules:
         ]
         assert untraced_modules(chains) == {
             "third_party": ["llmkit.Chain"], "stdlib": ["tkinter"], "unknown": [],
+            "first_party": [],
         }
 
     def test_every_key_is_present_when_nothing_is_untraced(self) -> None:
-        assert untraced_modules([]) == {"third_party": [], "stdlib": [], "unknown": []}
+        assert untraced_modules([]) == {
+            "third_party": [], "stdlib": [], "unknown": [], "first_party": [],
+        }
 
 
 # ---------------------------------------------------------------------------
@@ -274,7 +278,7 @@ class TestIoBoundariesNeverSaysNoIoOverAnUntracedCall:
         cmd_io_boundaries(_args(tmp_path, _py_dependency_map(), json_output=True,
                                 boundary="net_send"))
         data = json.loads(capsys.readouterr().out)
-        assert data["schema_version"] == "2.5"
+        assert data["schema_version"] == "2.6"
         assert data["untraced_modules"]["third_party"] == ["llmkit.Chain"]
 
     def test_control_a_repo_with_no_external_calls_still_says_no_io(

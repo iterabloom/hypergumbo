@@ -104,7 +104,11 @@ EDGE_TYPES: Final[tuple[EdgeTypeSpec, ...]] = (
     ),
     EdgeTypeSpec(
         "instantiates", AXIS_RELATIONSHIP,
-        "Constructor or factory creates an instance.",
+        "Src creates a value of type dst (an HDL design-unit instance "
+        "included). Dst is a type, or an external stand-in naming one, never "
+        "a callable: the initializer a construction selects is a `calls` "
+        "edge from the same src at the same line, marked "
+        "`call_construct=\"constructor\"`.",
     ),
     EdgeTypeSpec(
         "extends", AXIS_RELATIONSHIP,

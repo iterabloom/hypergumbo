@@ -26,3 +26,10 @@
   clock: 2  # 9764
   nonce: '9764'  # 9764
   message: "RE-CHECK 2026-11-02 on dev ae02786fca (WI-jomik acceptance sweep, after PR #2004: shared resolvers no longer guess among tied candidates; PR #2006: a Rust method call never binds a free function). VERDICT: STILL_REPRODUCES. Repro run: /home/jgstern_agent/hypergumbo_lab_notebook/jomik_member_recheck_11022026/scratch_A/zurum1 (extern \"C\" { fn now(); }; println!(\"{:?}\", Instant::now()) vs plain let t = Instant::now()) and /home/jgstern_agent/hypergumbo_lab_notebook/jomik_member_recheck_11022026/scratch_A/zurum2 (src/a.rs impl A { fn helper() }; lib.rs println!(\"{}\", helper()) vs let x = helper()). Observed: calls inside_macro -> rust:src/lib.rs:1-1:now:function (0.85, the extern decl) vs outside_macro -> rust:std::time::Instant:0-0:now:external_symbol; calls in_macro -> rust:src/a.rs:2-2:A.helper:method (0.85) vs plain -> rust:external:0-0:helper:external_symbol. Note: Checked at dev ae02786fca, after 767c6ef2c2 ’fix(rust): a method call never binds a free function’; that change did not cover the macro arm. Fixtures: /home/jgstern_agent/hypergumbo_lab_notebook/jomik_member_recheck_11022026/scratch_*/."  # 9764
+- op: discuss  # 739a
+  at: '2026-11-30T20:48:10Z'  # 739a
+  by: agent  # 739a
+  actor: jgstern_agent  # 739a
+  clock: 3  # 739a
+  nonce: 739a  # 739a
+  message: "2026-11-30 docstring audit (dev 050d43832), v03: still reproduces at rust.py ~4982-4992. println!(\"{:?}\", SystemTime::now()) binds lib.rs's extern now (resolved_by=same_file); println!(\"{:?}\", write(\"p\", b\"x\")) after use std::fs::write binds ffi.rs's extern write (resolved_by=name). The same calls outside a macro stay external."  # 739a

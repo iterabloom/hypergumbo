@@ -30,7 +30,9 @@ know who wrote a file in a working tree -- that is why the tier is named by
 location -- but it can say whether the file is ``committed`` (tracked and
 unchanged since HEAD), ``modified`` (tracked, changed locally) or
 ``untracked``. A directory that is not a git work tree tracks nothing, so its
-files read ``untracked``.
+files read ``untracked``. :func:`git_state` asks git only what it can answer
+without running a program the repository names (no ``git status``), and
+hashes the file itself.
 """
 
 from __future__ import annotations
@@ -38,7 +40,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import shutil
 from pathlib import Path
 from typing import Any, Dict, Mapping, Optional
 
@@ -113,20 +114,119 @@ def is_inside(repo_root: Path, path: Path) -> bool:
     return True
 
 
-def _git(repo_root: Path, *args: str) -> "tuple[int, str]":
+def _git(repo_root: Path, *args: str) -> "tuple[int, bytes]":
+    """Run git with every path taken literally (``GIT_LITERAL_PATHSPECS``: a
+    file named ``:!x.yaml`` is that file, not pathspec magic); the output is
+    bytes, because a path need not be UTF-8."""
     proc = repo_inspect_git(
-        [shutil.which("git") or "git", *args],
-        cwd=repo_root, capture_output=True, text=True, check=False,
+        ["git", *args],
+        cwd=repo_root, capture_output=True, check=False,
+        env={**os.environ, "GIT_LITERAL_PATHSPECS": "1"},
     )
-    return proc.returncode, proc.stdout
+    out: bytes = proc.stdout
+    return proc.returncode, out
+
+
+def _listed(listing: bytes, rel: bytes, oid_field: int) -> "Optional[tuple[str, str]]":
+    """``(mode, object id)`` of ``rel`` in ``-z`` output of ``ls-files -s``
+    (``oid_field`` 1) or ``ls-tree`` (``oid_field`` 2); ``None`` when absent."""
+    for record in listing.split(b"\0"):
+        meta, _, name = record.partition(b"\t")
+        fields = meta.decode("ascii", errors="replace").split()
+        if name == rel and len(fields) > oid_field:
+            return fields[0], fields[oid_field]
+    return None
+
+
+def _blob_id(path: Path, mode: str, width: int) -> str:
+    """The object id git would give ``path``'s bytes as a blob, raw: no clean
+    filter, no end-of-line conversion. SHA-256 for a 64-digit id, else SHA-1."""
+    data = os.fsencode(os.readlink(path)) if mode == "120000" else path.read_bytes()
+    digest = hashlib.sha256() if width == 64 else hashlib.sha1(usedforsecurity=False)
+    digest.update(b"blob %d\0" % len(data))
+    digest.update(data)
+    return digest.hexdigest()
+
+
+#: Weakest first: a chain of links is as trusted as its weakest entry.
+_STATE_RANK = {GIT_UNTRACKED: 0, GIT_MODIFIED: 1, GIT_COMMITTED: 2}
+
+#: Links followed before a chain reads as a loop (the kernel's own bound).
+_MAX_HOPS = 40
 
 
 def git_state(repo_root: Path, path: Path) -> str:
-    """``committed``, ``modified`` or ``untracked`` for a file in the repo."""
+    """``committed``, ``modified`` or ``untracked`` for a file in the repo.
+
+    Tracked means in the index (``ls-files -s --error-unmatch``). Committed
+    means the index entry equals HEAD's (``ls-tree HEAD``) and the file's
+    bytes hash to that blob. NO ``git status``: it compares the work tree
+    with the index through the clean filter the repository's
+    ``.gitattributes`` names, and the repository picks the filter's name,
+    so no option keeps it from running (``safety_zones.repo_inspect_git``).
+    What that changes: the bytes are hashed raw, so a file whose working copy
+    differs from its blob only by what a filter or end-of-line conversion
+    undoes (a Git LFS pointer, ``core.autocrlf``) reads ``modified`` where
+    ``git status`` said clean; and a change of the executable bit alone reads
+    ``committed``.
+
+    THE LABEL DESCRIBES THE BYTES THAT WERE LOADED. The loader follows
+    symbolic links, so the answer is the weakest state (untracked, then
+    modified, then committed) of every entry on the way: the path named,
+    each link it passes through and the file at the end, each judged as
+    itself (a link by its own target text, against its own index entry).
+    A committed link to an untracked or modified file reads ``untracked`` or
+    ``modified``; an untracked link to a committed file reads
+    ``untracked``. A link whose target lies outside the repository, or a
+    chain that does not end (a loop, more than 40 links), reads
+    ``untracked``: nothing there is the repository's committed text. (The
+    caller, ``verify_claims.catalogue_tiers``, asks only about a catalogue
+    whose resolved path is inside the repository, so a link out of it is
+    labelled by that tier rule before this is reached.) A work-tree entry of
+    another type than the index's (a link where a file was, a directory, a
+    FIFO) is ``modified``, as git calls a typechange. A gitlink reads
+    ``modified``; git compares the submodule's commit, which this does not
+    read.
+    """
     root = Path(repo_root).resolve()
-    rel = str(Path(path).resolve().relative_to(root))
-    rc, _ = _git(root, "ls-files", "--error-unmatch", "--", rel)
+    asked = Path(path)
+    entry = asked.parent.resolve() / asked.name
+    weakest = GIT_COMMITTED
+    seen: set[Path] = set()
+    while True:
+        if entry in seen or len(seen) >= _MAX_HOPS:
+            return GIT_UNTRACKED
+        seen.add(entry)
+        try:
+            entry.relative_to(root)
+        except ValueError:
+            return GIT_UNTRACKED
+        state = _entry_state(root, entry)
+        if _STATE_RANK[state] < _STATE_RANK[weakest]:
+            weakest = state
+        if not entry.is_symlink():
+            return weakest
+        hop = entry.parent / os.readlink(entry)
+        entry = hop.parent.resolve() / hop.name
+
+
+def _entry_state(root: Path, target: Path) -> str:
+    """The state of the one entry ``target`` (a link is not followed)."""
+    rel = target.relative_to(root).as_posix()
+    rc, staged = _git(root, "ls-files", "-s", "-z", "--error-unmatch", "--", rel)
     if rc != 0:
         return GIT_UNTRACKED
-    _, status = _git(root, "status", "--porcelain", "--", rel)
-    return GIT_MODIFIED if status.strip() else GIT_COMMITTED
+    _, committed = _git(root, "ls-tree", "-z", "HEAD", "--", rel)
+    index = _listed(staged, os.fsencode(rel), 1)
+    if index is None or index != _listed(committed, os.fsencode(rel), 2):
+        return GIT_MODIFIED
+    mode, oid = index
+    link = mode == "120000"
+    if link != target.is_symlink() or not (link or target.is_file()):
+        return GIT_MODIFIED
+    try:
+        same = _blob_id(target, mode, len(oid)) == oid
+    except OSError:  # pragma: no cover - the catalogue was just read from this path
+        same = False
+    return GIT_COMMITTED if same else GIT_MODIFIED
+

@@ -59,13 +59,20 @@ A routine records its parameters in ``meta["parameters"]`` (``var`` /
 ``const`` / ``out`` kept in the type, ``_pascal_parameters``) and its
 stable_id hashes them (``overload_arity.node_declared_arity_stable_id``,
 WI-tusad): the overloads ``Run`` / ``Run(X: Integer)`` tied on
-``param_count 0``.
+``param_count 0``. A routine's open ``{$IFDEF}`` / ``{$IF}`` / ``{$ELSE}``
+branches are hashed too (WI-zisam, owner decision C2, scheme v21), read by
+the C family's directive reader (``analyze.c_family.c_family_open_guards``)
+and named as C's ``#if`` branches are (``{$IFDEF FAST}``, ``{$IFDEF FAST}
+{$ELSE}``): two alternatives of one routine tied; a routine in no branch
+keeps its value.
 """
 from __future__ import annotations
 
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Iterator, Optional
 
+from hypergumbo_core import resolved_by
+from hypergumbo_core.own_file_first import declaration_meant, record_declaration
 from hypergumbo_core.ir import Edge, Span, Symbol, make_pass_id
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
@@ -80,6 +87,7 @@ from hypergumbo_core.analyze.base import (
     symbol_declared_by,
     symbols_at,
 )
+from hypergumbo_core.analyze.c_family import c_family_open_guards, c_family_with_guards
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.analyze.cyclomatic import compute_cyclomatic_complexity
 from hypergumbo_core.analyze.base import node_own_text as _get_node_text
@@ -212,6 +220,20 @@ def _pascal_parameters(node: "tree_sitter.Node") -> list[dict[str, Any]]:
     return entries
 
 
+def _pascal_qualified_name(
+    node: "tree_sitter.Node", source: bytes, name: str,
+    enclosing: Optional[tuple[int, str]],
+) -> str:
+    """The qualified name a routine's stable id hashes: ``""`` at the top
+    level, ``Outer.name`` inside routine ``Outer``, as before; and, when
+    ``{$IFDEF}``-family branches are open at it (WI-zisam), those branches
+    and the enclosing routine in source order followed by the name
+    (``{$IFDEF FAST}.Run``; ``analyze.c_family.c_family_with_guards``)."""
+    if not c_family_open_guards(node, source):
+        return f"{enclosing[1]}.{name}" if enclosing else ""
+    return ".".join([*c_family_with_guards(node, source, [enclosing] if enclosing else []), name])
+
+
 def _get_return_type(node: "tree_sitter.Node") -> Optional[str]:
     """Get the return type of a function from a defProc node."""
     for child in node.children:
@@ -286,31 +308,39 @@ _MODULE_NODES = frozenset({"program", "unit"})
 
 def _resolve_callee(
     node: "tree_sitter.Node", call_name: str, index: SymbolsAt,
-    global_symbols: dict[str, Symbol],
-) -> Optional[Symbol]:
-    """The routine a bare call names, in Pascal's lookup order.
+    global_symbols: dict[str, Symbol], caller_path: str,
+) -> tuple[Optional[Symbol], str]:
+    """The routine a bare call names, in Pascal's lookup order, and what
+    scoped the choice (``resolved_by``).
 
     1. A procedure nested in an enclosing routine (innermost first): it is
        visible only there, so it is never registered globally and is found by
-       its declaration node's POSITION.
+       its declaration node's POSITION (``lexical_scope``).
     2. A member of the enclosing method's class: inside ``TA.Run`` a bare
-       ``Get`` is ``Self.Get`` (registered as ``ta.get``).
-    3. The run's routine of that name.
+       ``Get`` is ``Self.Get`` (registered as ``ta.get``; ``own_type``).
+    3. The routine of that name: the caller's own file's (the unit's own
+       routines are visible without a ``uses`` clause: ``same_module``);
+       else the one other file's that declares it (``name``: no ``uses``
+       clause is read, so nothing scopes it); a name SEVERAL files declare
+       and the caller's does not is unresolved (``core.own_file_first``:
+       two example programs that each declare ``Helper`` are two programs).
+       A class of one name in two files is settled the same way for step 2.
     """
     key = call_name.lower()
     owner: Optional[str] = None
     for proc in _proc_ancestors(node):
         for child in proc.children:
             if child.type == "defProc" and (_get_proc_name(child) or "").lower() == key:
-                return symbol_declared_by(child, index)
+                return symbol_declared_by(child, index), resolved_by.LEXICAL_SCOPE
         if owner is None:
             owner = _proc_owner(_get_proc_name(proc) or "")
     if owner is not None:
-        member = global_symbols.get(f"{owner}.{key}".lower())
-        if isinstance(member, Symbol):
-            return member
-    found = global_symbols.get(key)
-    return found if isinstance(found, Symbol) else None
+        member, declared = declaration_meant(global_symbols, f"{owner}.{key}".lower(), caller_path)
+        if declared:
+            return member, resolved_by.OWN_TYPE
+    found, _declared = declaration_meant(global_symbols, key, caller_path)
+    in_own_file = found is not None and found.path == caller_path
+    return found, resolved_by.SAME_MODULE if in_own_file else resolved_by.NAME
 
 
 # Pascal builtins to skip during edge extraction
@@ -364,16 +394,17 @@ class PascalAnalyzer(TreeSitterAnalyzer):
         # in different files hash distinctly.
         file_anchor = self._file_anchor(rel_path)
         self._extract_symbols_recursive(
-            tree.root_node, rel_path, analysis, file_anchor,
+            tree.root_node, rel_path, analysis, file_anchor, source,
         )
         return analysis
 
     def _extract_symbols_recursive(
         self, node: "tree_sitter.Node", rel_path: str, analysis: FileAnalysis,
-        file_anchor: str, enclosing: Optional[str] = None,
+        file_anchor: str, source: bytes, enclosing: Optional[tuple[int, str]] = None,
     ) -> None:
-        """Recursively extract symbols. ``enclosing`` is the name of the routine
-        whose declarations are being walked (None at unit / program level)."""
+        """Recursively extract symbols. ``enclosing`` is the first byte and
+        the name of the routine whose declarations are being walked (None at
+        unit / program level)."""
         if node.type == "program":
             name = _get_identifier(node)
             if name is None:
@@ -405,8 +436,7 @@ class PascalAnalyzer(TreeSitterAnalyzer):
                     ),
                     origin=PASS_ID,
                 )
-                analysis.symbols.append(sym)
-                analysis.node_for_symbol[sym.id] = node
+                analysis.add_symbol(sym, node)
 
         elif node.type == "unit":
             name = None
@@ -440,26 +470,26 @@ class PascalAnalyzer(TreeSitterAnalyzer):
                     ),
                     origin=PASS_ID,
                 )
-                analysis.symbols.append(sym)
-                analysis.node_for_symbol[sym.id] = node
+                analysis.add_symbol(sym, node)
 
         elif node.type == "defProc":
             name = _get_proc_name(node)
             if name:
-                self._emit_proc(node, name, rel_path, analysis, file_anchor, enclosing)
-                enclosing = name
+                self._emit_proc(node, name, rel_path, analysis, file_anchor, source, enclosing)
+                enclosing = (node.start_byte, name)
             # A nested procedure is a declaration of its own (WI-sigit): descend
             # with this one as its parent, so it is emitted as a local symbol.
 
         # Recursively process children
         for child in node.children:
             self._extract_symbols_recursive(
-                child, rel_path, analysis, file_anchor, enclosing,
+                child, rel_path, analysis, file_anchor, source, enclosing,
             )
 
     def _emit_proc(
         self, node: "tree_sitter.Node", name: str, rel_path: str,
-        analysis: FileAnalysis, file_anchor: str, enclosing: Optional[str],
+        analysis: FileAnalysis, file_anchor: str, source: bytes,
+        enclosing: Optional[tuple[int, str]],
     ) -> None:
         """Emit the symbol for one ``defProc``.
 
@@ -491,7 +521,7 @@ class PascalAnalyzer(TreeSitterAnalyzer):
             # so the overloads Run / Run(X) stop tying.
             stable_id=node_declared_arity_stable_id(
                 self, node, kind=kind, name=name, meta=meta,
-                qualified_name=f"{enclosing}.{name}" if enclosing else "",
+                qualified_name=_pascal_qualified_name(node, source, name, enclosing),
                 file_stable_id=file_anchor,
             ),
             name=name,
@@ -510,7 +540,7 @@ class PascalAnalyzer(TreeSitterAnalyzer):
             cyclomatic_complexity=compute_cyclomatic_complexity(node, "pascal"),
             line_span=node.end_point[0] - node.start_point[0] + 1,
         )
-        analysis.symbols.append(sym)
+        analysis.add_symbol(sym)
         if enclosing is None:
             analysis.symbol_by_name[name] = sym
         analysis.node_for_symbol[sym.id] = node
@@ -524,7 +554,7 @@ class PascalAnalyzer(TreeSitterAnalyzer):
         """
         if (symbol.meta or {}).get("is_local"):
             return
-        global_symbols[symbol.name.lower()] = symbol
+        record_declaration(global_symbols, symbol.name.lower(), symbol)
 
     def extract_edges_from_file(
         self, tree: "tree_sitter.Tree", source: bytes,
@@ -554,7 +584,7 @@ class PascalAnalyzer(TreeSitterAnalyzer):
             caller = _find_caller(node, index, file_anchor)
             if caller is None:  # pragma: no cover - every named defProc is a symbol
                 continue
-            callee = _resolve_callee(node, call_name, index, global_symbols)
+            callee, _by = _resolve_callee(node, call_name, index, global_symbols, caller.path)
             if callee is not None:
                 edges.append(Edge.create(
                     src=caller.id,
@@ -565,6 +595,7 @@ class PascalAnalyzer(TreeSitterAnalyzer):
                     origin_run_id=run.execution_id,
                     evidence_type="ast_call_direct",
                     evidence_lang="pascal",
+                    resolved_by=_by,
                 ))
             else:
                 edges.append(make_unresolved_edge(

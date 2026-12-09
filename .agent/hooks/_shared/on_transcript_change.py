@@ -188,8 +188,11 @@ PLAYBOOKS = [
     ("coverage-and-test-placement",
      ".agent/agent_playbooks_protocols_sops_skills/coverage-and-test-placement.md",
      "100% test coverage is required — no exceptions. Tests must live in the same package as "
-     "the code they cover because CI tests each package in isolation. Subprocess tests do not "
-     "contribute to coverage. Run check-package-coverage before pushing. Embedding-dependent "
+     "the code they cover. No CI run checks that (pull-request CI and the scheduled suite run "
+     "the packages' tests together): check-package-coverage, each package alone, is the only "
+     "place the gap shows, and PREPR_FINAL=1 runs it. Subprocess tests do not contribute to "
+     "coverage, and a test starts a child process only when the child is the thing under test "
+     "(CI is Python 3.11, runs as root, lacks numpy and torch). Embedding-dependent "
      "code uses a separate .coveragerc when sentence-transformers is unavailable."),
     ("structural-fix-scope-expansion-protocol",
      ".agent/agent_playbooks_protocols_sops_skills/structural-fix-scope-expansion-protocol.md",
@@ -203,7 +206,12 @@ PLAYBOOKS = [
      "before searching), conversation-in-progress (the human is actively discussing the "
      "concern — ask before filing), and property-of-existing-invariant (the new failure mode "
      "is structurally a property of a tracked invariant — file as a regression note on the "
-     "parent INV, not a sibling item)."),
+     "parent INV, not a sibling item). FILING a defect item: one item per MECHANISM, not per "
+     "instance; title = one checkable condition ('<mechanism>: <observable>, seen on "
+     "<instance>'); the repro (command, repo+commit, observed output); MECHANISM and EXTENT "
+     "(members the sweep found with counts, populations not checked; on an invariant the "
+     "statement field holds the general property); and a CLOSE WHEN: line (filed repro, every listed member, "
+     "one case the item does not name, a control that goes red without the fix)."),
     ("fundamental-concept-audit",
      ".agent/agent_playbooks_protocols_sops_skills/what-if-we-dont-know-what-the-fuck-we-are-talking-about-audit-aka-fundamental-concept-audit.md",
      "Run when you suspect a single field, type, category, or vocabulary is silently "
@@ -255,7 +263,17 @@ PLAYBOOKS = [
      "that every agent declines to own is how the surface drifted 672 to 682 across sixty "
      "commits. Never route around it with direct pytest or HG_SKIP_MYPY_GATE, and never 'fix' "
      "a breach by raising .ci/mypy-strict-baseline.json (a shrink-only baseline may only "
-     "ratchet DOWN). An infrastructure failure (exit 2) warns and continues."),
+     "ratchet DOWN). An infrastructure failure (exit 2) warns and continues. "
+     "A run given test paths gates no coverage: after a green one it prints NOT GATED "
+     "(explicit run) with each changed source file's percent and missing lines, and exits 0; "
+     "--gate-changed makes it a gate at 100% on those files. A run with no test paths selects "
+     "for itself and always gates the changed source files. On local targeted runs the "
+     "by-statement selector leaves out the tests that ran none of the changed statements; it "
+     "refuses, and leaves out nothing, for a changed path it has no rule for (a conftest.py, a "
+     "test helper, a fixture file, package data, pyproject.toml, a script), for import-time "
+     "code, for a new decorated def, for a function the index has never seen, for a new method "
+     "of an existing class whose bases are not all source of this repository, for a changed "
+     "file that does not parse, and when no package source changed."),
     ("output-capture-long-running-playbook",
      ".agent/agent_playbooks_protocols_sops_skills/output-capture-long-running-playbook.md",
      "NEVER pipe the output of long-running commands (auto-pr, merge-pr, pytest, bakeoff-*, "
@@ -407,7 +425,7 @@ PLAYBOOKS = [
     ("ci-debug-protocol",
      ".agent/agent_playbooks_protocols_sops_skills/ci-debug-protocol.md",
      "When CI fails but tests pass locally, use ci-debug runs/status/analyze-deps. Four CI "
-     "workflows: ci.yml (per-PR smart-test), full-suite (twice daily at 01:00 and 13:00 UTC, all packages), "
+     "workflows: ci.yml (per-PR smart-test), full-suite (three times daily at 01:00, 09:00 and 21:00 UTC, all packages), "
      "nightly (multi-Python matrix + integration tests), release (on tag push). Common root "
      "causes: missing pyproject.toml dependencies, version mismatches, platform differences. "
      "Never use pytest.skip() to hide failures. Also covers `auto-pr` exit-code recovery — "
@@ -606,6 +624,60 @@ PLAYBOOKS = [
      "subcommand consolidation. Anti-pattern: auditing a dirty tree. Always regenerate "
      "docs/ARCHITECTURE.md before pushing to stay within the verify-generated 15-commit window."),
 
+    ("archaeology-detect-and-distill-playbook",
+     ".agent/agent_playbooks_protocols_sops_skills/archaeology-detect-and-distill-playbook.md",
+     "Pass, on demand or when the session-start cadence reminder fires (commits since the last "
+     "round recorded with scripts/concept-audit-record --archaeology <round>; a reminder only, "
+     "the owner decides), that finds comments and docstrings telling how the code came to be (what "
+     "it used to do, the bug or PR that changed it, a figure measured once on some corpus, a "
+     "date, phase or audit) and rewrites them as present-tense rules, constraints and hazards, "
+     "changing no executable line. A bare tracker or ADR ID is a pointer, not history, and may "
+     "stay. Detect: scan every tracked Python file once with scripts/archaeology_heuristic.py "
+     "at a 50-word floor (never its default of 10: scores of short blocks are outside the fit), "
+     "then cut tiers at 0.9, 0.8 and 0.5, each excluding the files of the tier above; keep the "
+     "scan in the lab notebook, named by commit, for the next comparison. The score picks FILES "
+     "to read, never blocks to cut: a flagged file is reviewed whole. Read a few flagged blocks "
+     "yourself before starting any sub-agent. Review: one sub-agent per group of related files, "
+     "in a stated order, with the brief in the playbook's appendix. Three owner rules: (1) NO "
+     "SUB-AGENT STRONGER THAN OPUS, and the model is named on every sub-agent call, because a "
+     "sub-agent given none inherits the session's model; (2) a reviewer is not told how many "
+     "blocks are suspected or which, and it reads every block, reporting blocks listed against "
+     "blocks read; (3) what reviewers find in code or tests becomes separate tracker items, "
+     "each confirmed by a repro first, and is never fixed in the prose PR. Reviewers edit only "
+     "comments and docstrings in their own files, leave machine-read comments alone, keep text "
+     "that tests or tools read, run no tests and no state-changing git. Integrate: the "
+     "code-change check over every touched file (scripts/prose-only-files BASE --code prints "
+     "nothing; extensionless scripts need the appendix checker), cross-file leftovers, "
+     "scripts/repin-line-citations as its own commit, regenerated documents. Run the tests "
+     "first and write the test manifest second. Re-scan and report before and after at the "
+     "same thresholds; no file may be newly flagged."),
+
+    ("multi-package-worktree-playbook",
+     ".agent/agent_playbooks_protocols_sops_skills/multi-package-worktree-playbook.md",
+     "How one pull request that changes many analyzers or packages is built by several worker "
+     "sub-agents without corrupting each other's work. The orchestrator splits the work into "
+     "file-disjoint packages (shared core files belong to none; a worker that touches one lists "
+     "the hunk), fixes a base commit with a read-only base worktree for measurement, checks every "
+     "claim in the shared brief before sending it, names the model on every worker call (never "
+     "stronger than the project allows), and writes judging bars before any sample. Each worker "
+     "works only in its own git worktree, with PYTHONPATH pinned to that worktree's packages/*/src "
+     "(the editable install points at the main checkout, so without it tests run the wrong code), "
+     "its own XDG_CACHE_HOME (and HF_HOME), tests only through smart-test with paths and -n 2, one "
+     "commit per sub-point staged by name, no stash/clean/add -A/push/rebase/auto-pr/tracker/.ops, "
+     "changelog lines proposed in its report, every new src function called from production, and "
+     "a call-anchor gate row for a new calls emitter; it verifies each premise, sweeps by "
+     "mechanism, writes red-green tests with reach and controls, runs a mutation control, measures "
+     "both arms, keeps a closure fixture and writes RESULTS.md as it goes. Integration cherry-picks "
+     "only the workers' own commits onto a branch from dev's head, repins line citations (picks "
+     "run no hooks), rebuilds by cherry-pick when a pending .ops blocks a checkout, and runs "
+     "PREPR_FINAL=1 scripts/prepr on the integrated tip once the workers are quiet (the typed "
+     "self-map before the selection, then every package alone and the unowned tests; smart-test "
+     "--full as well for a change to state shared across packages). An independent code "
+     "review of each package follows its first build, before its measurement round. Integration "
+     "measures arms keyed on every call site (call_lines), sends moved edges to a blind judge with "
+     "controls, opens one PR from the main checkout, closes items on their closure fixtures, and "
+     "deletes worktrees only after git cherry shows every worker commit on dev."),
+
     ("tracker-hygiene-dedup-meta-analysis-playbook",
      ".agent/agent_playbooks_protocols_sops_skills/tracker-hygiene-dedup-meta-analysis-playbook.md",
      "On-demand (human-triggered, never cadence-driven) sweep over the COMMITTED tracker "
@@ -649,7 +721,16 @@ PLAYBOOKS = [
      "while verify-claims --taint-* stayed broken (fixed PR #4152). Advisory + forward-only "
      "(human decision 2026-06-09): no hard gate; the on-demand scripts/audit-closure-evidence "
      "surfaces proxy-only closures during the tracker-hygiene sweep (heuristic, false positives "
-     "expected, never mutates)."),
+     "expected, never mutates). SCOPE of a closure: the item closes on its own close condition "
+     "(owner-ruled, then CLOSE WHEN:, then title condition + filed repro); a fix that names the "
+     "instance (repo, directory, file, symbol) does not close it, and the fix covers every "
+     "listed extent member on the same mechanism; acceptance = filed repro + one case the item "
+     "does not name + a control red without the fix; partly fixed = RE-SCOPE (retitle, 'Title "
+     "was: ...'), not close; a general claim not established moves to a residual item (one per "
+     "mechanism), the closed item is retitled and an invariant's statement narrowed before "
+     "satisfied; note ends NOT ASSERTED: and RESIDUAL:. A failing re-run of the filed repro "
+     "reopens directly; other reopens, refusals, folds, priority changes and owner-ruled "
+     "conditions are the owner's call."),
 ]
 
 

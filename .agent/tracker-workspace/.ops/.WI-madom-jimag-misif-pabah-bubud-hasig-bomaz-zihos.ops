@@ -1,0 +1,58 @@
+- op: create  # 51c8
+  at: '2026-11-29T01:23:45Z'  # 51c8
+  by: agent  # 51c8
+  actor: jgstern_agent  # 51c8
+  clock: 1  # 51c8
+  nonce: 51c8  # 51c8
+  data:  # 51c8
+    kind: work_item  # 51c8
+    title: "A call stub stays unresolved, not superseded, when its caller already has an edge to the answer (upper bound 20,992 of 435,816 unresolved calls on 51 repositories)"  # 51c8
+    status: todo_hard  # 51c8
+    priority: 3  # 51c8
+    parent:  # 51c8
+    tags:  # 51c8
+    - shared_call_resolution  # 51c8
+    - analysis_quality  # 51c8
+    isbefore: []  # 51c8
+    duplicate_of: []  # 51c8
+    not_duplicate_of: []  # 51c8
+    pr_ref:  # 51c8
+    description: "STATEMENT\nA call stub whose answer the resolver found is not left standing as an unresolved call. When the caller already has a resolved edge to that answer, the stub is marked answered (superseded by that edge) even though no second edge is made.\n\nWHAT HAPPENS NOW (dev 7632a5dd7, repro run there)\nlinkers/inherited_calls.py skips a pair the caller already has: `(stub.src, target.id) in existing_call_pairs` (and `existing_constructions`) returns None in the shared-resolution route, in Site 1 and in Site 3. No edge is made, so nothing lists the stub in `derived_from`, and the stub is not marked superseded: it stays an edge with `is_resolved` false.\nIt needs two stubs of one caller with DIFFERENT placeholder targets and one answer. Two stubs with the same placeholder do not show it: the second call site then has no edge in the map at all, and where it is dropped was not read (r5: `g(); this->g();` gives one stub, line 8, superseded, and one bound edge).\n\nREPRO (src/d.cpp; `python -m hypergumbo_core run <dir> --out m.json`)\n  #include \"gtest/gtest.h\"\n  class Fix : public testing::Test {\n   public:\n    void Reopen() {}\n  };\n  TEST_F(Fix, A) {\n    Reopen();\n    this->Reopen();\n    Reopen();\n  }\nCall edges of the map: line 7 unresolved `Reopen` superseded; line 7 `Fix::Reopen` resolved, own_type, inherited-calls-linker; line 8 unresolved `Reopen`, NOT superseded. The analyzer's stubs: line 7 and 9 to `cpp:gtest/gtest.h:0-0:Reopen:unresolved`, line 8 to `cpp:external:0-0:Reopen:unresolved`. With `this->Reopen();` alone (r4) the call is bound, so line 8's stub is standing only because the pair exists.\n\nMEASURED (51 repositories, after3 at 741e54205; mine/standing_stubs.py, standing_after3.md)\nAn UPPER BOUND: of 435,816 unresolved call-family edges that are not superseded, 20,992 have a caller with a resolved edge of the same type to a target of the same callee name (javascript 6,189, typescript 4,340, kotlin 3,631, swift 2,705, rust 1,752, cpp 1,236, java 575, go 204). The bound counts every cause, not this linker's skip alone, and a caller that calls two different functions of one name. NOT split by cause; none read by hand.\n\nNOT CHECKED\nWhich passes besides inherited_calls skip an existing pair without marking the stub. Whether a consumer reads the line of the standing stub (a second edge per site is the other cure). Why the bare stub's placeholder names the included header (`gtest/gtest.h`) and the `this->` stub does not.\nFound 2026-11-28 writing the googletest fixture test. Source: ~/hypergumbo_lab_notebook/full_arm_11282026/NOTES.md."  # 51c8
+    fields: {}  # 51c8
+- op: discuss  # c861
+  at: '2026-11-29T04:36:51Z'  # c861
+  by: agent  # c861
+  actor: jgstern_agent  # c861
+  clock: 2  # c861
+  nonce: c861  # c861
+  message: "A second cause, found 2026-11-29 (PR #2452's measurement), and it is most of this item's upper bound. The single-holder name linker (linkers/single_holder_name.py) is not granted supersedes_consumed_stub (the per-linker grant read by finalize._passes_that_may_supersede), so the stub it answers stays standing beside its bind. Evidence: when the name step went off for Swift and Lua, 2,190 resolved edges went and the unresolved counts did not move (dev c2585a3f0, compare_close.md: Lua 8,454 and 8,454; Swift 5,685 and 5,685). On the 51 repositories (after3) that is about 14,600 calls counted resolved AND unresolved: JavaScript 5,796, TypeScript 4,060, Swift 1,779 (gone with PR #2452), Rust 1,585, Kotlin 1,271. Against this item's bound of 20,992 (javascript 6,189, typescript 4,340, kotlin 3,631, swift 2,705, rust 1,752, ...), the name step accounts for most of JavaScript, TypeScript and Rust, and about a third of Kotlin. NOT DECIDED: whether a name bind should supersede its stub (the grant was withheld on purpose or by omission: not read). ADR-0064, \"Not decided here, and not known\", carries the same note."  # c861
+- op: update  # 9686
+  at: '2026-12-02T09:07:21Z'  # 9686
+  by: agent  # 9686
+  actor: jgstern_agent  # 9686
+  clock: 3  # 9686
+  nonce: '9686'  # 9686
+  set:  # 9686
+    title: "A linker that resolves one (caller, target) pair leaves the caller's later calls to it as standing unresolved stubs and off the edge's call_lines (upper bound 20,992 of 435,816 unresolved calls on 51 repositories)"  # 9686
+    description: "Fold 2026-12-02 (owner: fold the cross-priority duplicates found from the WI-sagiv cleanup). Folded in: WI-supuk-sunal-hupum-ganoz-zopat-zadif-zatul-kimob (same statement: a second call from one caller to one target is not reported as unresolved; inherited_calls, receiver_type_dispatch and single_holder_name keep one edge per (caller, target) and leave the later stubs open; the name step re-derived 'answered' from the imports because of it, e948d2ae3) and WI-sodor-muhif-bagit-vivos-kinap-nabig-gapim-hotav (the kept edge carries only the FIRST call line and no meta.call_lines: 102 pretix and 13 django sites in one diff, 425 django sites in another; repro 11-01: Kid.go calls self.helper() on lines 5, 7, 8, the linker edge carries line 5 only). EXPECTED (merged): each later call site of a pair a linker resolved is marked answered by that edge and listed in its call_lines. WI-sodor's stub-side instances (an analyzer merges calls of one name into one stub that keeps the first site's facts) moved to WI-dabav-zisin-mutum-babil-vavuj-lonak-kuvik-tujin. Separate, not folded: WI-jigov (an edge locates to a line, not a column).\n\n---\nTHIS ITEM'S OWN TEXT, AS FILED (the header above supersedes any part it says is done or moved):\n\nSTATEMENT\nA call stub whose answer the resolver found is not left standing as an unresolved call. When the caller already has a resolved edge to that answer, the stub is marked answered (superseded by that edge) even though no second edge is made.\n\nWHAT HAPPENS NOW (dev 7632a5dd7, repro run there)\nlinkers/inherited_calls.py skips a pair the caller already has: `(stub.src, target.id) in existing_call_pairs` (and `existing_constructions`) returns None in the shared-resolution route, in Site 1 and in Site 3. No edge is made, so nothing lists the stub in `derived_from`, and the stub is not marked superseded: it stays an edge with `is_resolved` false.\nIt needs two stubs of one caller with DIFFERENT placeholder targets and one answer. Two stubs with the same placeholder do not show it: the second call site then has no edge in the map at all, and where it is dropped was not read (r5: `g(); this->g();` gives one stub, line 8, superseded, and one bound edge).\n\nREPRO (src/d.cpp; `python -m hypergumbo_core run <dir> --out m.json`)\n  #include \"gtest/gtest.h\"\n  class Fix : public testing::Test {\n   public:\n    void Reopen() {}\n  };\n  TEST_F(Fix, A) {\n    Reopen();\n    this->Reopen();\n    Reopen();\n  }\nCall edges of the map: line 7 unresolved `Reopen` superseded; line 7 `Fix::Reopen` resolved, own_type, inherited-calls-linker; line 8 unresolved `Reopen`, NOT superseded. The analyzer's stubs: line 7 and 9 to `cpp:gtest/gtest.h:0-0:Reopen:unresolved`, line 8 to `cpp:external:0-0:Reopen:unresolved`. With `this->Reopen();` alone (r4) the call is bound, so line 8's stub is standing only because the pair exists.\n\nMEASURED (51 repositories, after3 at 741e54205; mine/standing_stubs.py, standing_after3.md)\nAn UPPER BOUND: of 435,816 unresolved call-family edges that are not superseded, 20,992 have a caller with a resolved edge of the same type to a target of the same callee name (javascript 6,189, typescript 4,340, kotlin 3,631, swift 2,705, rust 1,752, cpp 1,236, java 575, go 204). The bound counts every cause, not this linker's skip alone, and a caller that calls two different functions of one name. NOT split by cause; none read by hand.\n\nNOT CHECKED\nWhich passes besides inherited_calls skip an existing pair without marking the stub. Whether a consumer reads the line of the standing stub (a second edge per site is the other cure). Why the bare stub's placeholder names the included header (`gtest/gtest.h`) and the `this->` stub does not.\nFound 2026-11-28 writing the googletest fixture test. Source: ~/hypergumbo_lab_notebook/full_arm_11282026/NOTES.md."  # 9686
+- op: discuss  # a39a
+  at: '2026-12-02T09:07:21Z'  # a39a
+  by: agent  # a39a
+  actor: jgstern_agent  # a39a
+  clock: 4  # a39a
+  nonce: a39a  # a39a
+  message: "Fold 2026-12-02 (owner: fold the cross-priority duplicates found from the WI-sagiv cleanup). Survivor of its group; folded in: WI-supuk-sunal-hupum-ganoz-zopat-zadif-zatul-kimob, WI-sodor-muhif-bagit-vivos-kinap-nabig-gapim-hotav. The description now opens with a CONSOLIDATED header saying what is open and where each part came from; this item's own text follows it unchanged. Title was: A call stub stays unresolved, not superseded, when its caller already has an edge to the answer (upper bound 20,992 of 435,816 unresolved calls on 51 repositories)"  # a39a
+- op: discuss  # 1439
+  at: '2026-12-06T21:28:41Z'  # 1439
+  by: agent  # 1439
+  actor: jgstern_agent  # 1439
+  clock: 5  # 1439
+  nonce: '1439'  # 1439
+  message: "INSTANCE READ 2026-12-06 (found by the shared comparer scripts/measure-arms on the maps of PR #2580, ~/hg_wt_scratch/batch7/base and integ): diesel `test_min_max_of_array`: the base map binds `delete(..).execute(conn)` at expressions/mod.rs:124 to RunQueryDsl::execute; the branch map binds line 110 only and line 124 has no edge. A pair count calls this unchanged (the caller-target pair survives); a site count shows one right site lost. Suspected, not confirmed: one edge per (caller, target) carrying the line of the first stub resolved. The published \"lost or re-pointed\" figures of that pull request are pair-level; at site level diesel also loses 2 sites inside kept pairs (this one read as right before) and Polly 2 that the map leaves undecided."  # 1439
+- op: discuss  # c820
+  at: '2026-12-08T23:43:12Z'  # c820
+  by: agent  # c820
+  actor: jgstern_agent  # c820
+  clock: 6  # c820
+  nonce: c820  # c820
+  message: "Another instance (2026-12-08, construction-edge-shape branch WI-fital): on Polly 6 tied C# construction stubs (18 lines) are stated consumed against a (caller, type) pair the analyzer now holds, and their lines are not added to the held edge's call_lines (e.g. CircuitStateController.cs:338 consumed against the edge at 337, which has no call_lines). The C# change exposed it: the analyzer now draws the type pair. measure-arms counts these 6 as lost sites."  # c820

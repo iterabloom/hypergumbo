@@ -73,10 +73,10 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import hashlib
 
-from ..analyze.base import make_symbol_id
-from ..ir import AnalysisRun, Edge, PASS_VERSION, Span, Symbol, make_pass_id
+from .. import resolved_by
+from ..analyze.base import make_symbol_id, mint_stand_in_fingerprint
+from ..ir import AnalysisRun, Edge, NodeId, PASS_VERSION, Span, Symbol, make_pass_id
 from .registry import (
     LinkerActivation,
     LinkerContext,
@@ -569,17 +569,25 @@ def _scan_ts_js_file_for_listen(file_path: Path) -> list[str]:
     return events
 
 
-def _stand_in_id(lang: str, path: str, name: str, role: str) -> str:
+def _stand_in_name(name: str, role: str) -> str:
+    """A stand-in's ``Symbol.name``: ``<role>:<name>`` (``ipc_publisher:greet``);
+    the bare command or event is ``meta["tauri_command"]`` /
+    ``meta["tauri_event"]``."""
+    return f"{role}:{name}"
+
+
+def _stand_in_id(lang: str, path: str, name: str, role: str) -> NodeId:
     """The node id of a stand-in this linker mints for a file.
 
     ADR-0036 Ruling 2: the kind slot is the Symbol's kind, ``function``. The
     role (``ipc_publisher`` / ``ipc_caller`` / ``event_emitter`` /
-    ``event_listener``) used to sit there, a word no symbol kind has. It rides
-    as a name-segment suffix, as in the websocket and grpc linkers: these ids
-    are keyed by file with a ``0-0`` span, so without it a file that invokes
-    command ``sync`` and listens for event ``sync`` would mint one id twice.
+    ``event_listener``) used to sit there, a word no symbol kind has. It is in
+    the NAME (:func:`_stand_in_name`), and the name is the name slot (Ruling
+    1): these ids are keyed by file with a ``0-0`` span, so without it a file
+    that invokes command ``sync`` and listens for event ``sync`` would mint one
+    id twice.
     """
-    return make_symbol_id(lang, path, 0, 0, f"{name}-{role}", "function")
+    return make_symbol_id(lang, path, 0, 0, _stand_in_name(name, role), "function")
 
 
 def link_tauri_ipc(
@@ -677,11 +685,11 @@ def link_tauri_ipc(
                     stable_id=None,
                     shape_id=None,
                     display_label=f"invoke('{cmd_name}')",  # ADR-0032
-                    fingerprint=hashlib.sha256(src_id.encode()).hexdigest()[:16],
+                    fingerprint=mint_stand_in_fingerprint(src_id),
                     # Canonical kind="function"; the role is carried in
                     # meta["framework_role"] (ADR-0027, audit-findings 0013).
                     kind="function",
-                    name=cmd_name,
+                    name=_stand_in_name(cmd_name, "ipc_publisher"),
                     path=rel_path,
                     language=None,
                     discovery_language=host_language,
@@ -722,6 +730,7 @@ def link_tauri_ipc(
                 # derived-from endpoints: the publisher node is minted here; the command is joined
                 #   by name
                 derived_from=[target_sym.id],
+                resolved_by=resolved_by.KEY_MATCH,
             ))
 
     # Phase 4: Specta wrapper resolution
@@ -802,13 +811,11 @@ def link_tauri_ipc(
                         stable_id=None,
                         shape_id=None,
                         display_label=f"{func_name}()",  # ADR-0032
-                        fingerprint=hashlib.sha256(
-                            caller_id.encode(),
-                        ).hexdigest()[:16],
+                        fingerprint=mint_stand_in_fingerprint(caller_id),
                         # Canonical kind="function"; the role is carried in
                         # meta["framework_role"] (ADR-0027, audit-findings 0013).
                         kind="function",
-                        name=func_name,
+                        name=_stand_in_name(func_name, "ipc_caller"),
                         path=rel_path,
                         language=None,
                         discovery_language=caller_language,
@@ -844,6 +851,7 @@ def link_tauri_ipc(
                     # derived-from consumed-none: both ends are minted by this pass and joined on
                     #   the command name
                     derived_from=[],
+                    resolved_by=resolved_by.KEY_MATCH,
                 ))
 
     # Phase 5: Rust→TS event emission (emit/emit_all/emit_to → listen/once)
@@ -912,11 +920,11 @@ def link_tauri_ipc(
                             stable_id=None,
                             shape_id=None,
                             display_label=f"emit('{event_name}')",  # ADR-0032
-                            fingerprint=hashlib.sha256(src_id.encode()).hexdigest()[:16],
+                            fingerprint=mint_stand_in_fingerprint(src_id),
                             # Role in meta["framework_role"], not the kind
                             # (ADR-0027, audit-findings 0013).
                             kind="function",
-                            name=event_name,
+                            name=_stand_in_name(event_name, "event_emitter"),
                             path=rust_path,
                             language=None,
                             discovery_language="rust",
@@ -941,11 +949,11 @@ def link_tauri_ipc(
                             stable_id=None,
                             shape_id=None,
                             display_label=f"listen('{event_name}')",  # ADR-0032
-                            fingerprint=hashlib.sha256(dst_id.encode()).hexdigest()[:16],
+                            fingerprint=mint_stand_in_fingerprint(dst_id),
                             # Role in meta["framework_role"], not the kind
                             # (ADR-0027, audit-findings 0013).
                             kind="function",
-                            name=event_name,
+                            name=_stand_in_name(event_name, "event_listener"),
                             path=ts_path,
                             language=None,
                             discovery_language=listener_language,
@@ -1057,7 +1065,7 @@ TAURI_IPC_REQUIREMENTS = [
     # CNF: javascript (JS/TS share the analyzer pass id) AND rust — both
     # required for Tauri's invoke() ↔ #[command] bridge.
     # rust has two producers (tree-sitter ``rust``, SCIP ``rust_analyzer``) (WI-juzig).
-    depends_on=[["javascript"], ["rust", "rust_analyzer"]],
+    depends_on=[["javascript", "scip_typescript"], ["rust", "rust_analyzer"]],
 )
 def tauri_ipc_linker(ctx: LinkerContext) -> LinkerResult:
     """Tauri IPC linker for registry-based dispatch.

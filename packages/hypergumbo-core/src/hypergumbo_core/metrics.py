@@ -275,6 +275,11 @@ def view_metrics(
     computing a view's metrics twice gives the same block.
     """
     metrics = compute_metrics(nodes, edges)
+    # The block counts the view's own arrays under the names the survey uses
+    # for the whole repository (``languages``, ``total_nodes``), so it says
+    # which it counts (WI-kojof); the survey's block has no ``scope`` and
+    # counts the repository.
+    metrics["scope"] = "view"
     del metrics["debug"]
     del metrics["framework_patterns"]
     for counts in metrics["languages"].values():

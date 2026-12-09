@@ -1,0 +1,50 @@
+- op: create  # 0660
+  at: '2026-11-25T07:14:38Z'  # 0660
+  by: agent  # 0660
+  actor: jgstern_agent  # 0660
+  clock: 1  # 0660
+  nonce: '0660'  # 0660
+  data:  # 0660
+    kind: work_item  # 0660
+    title: "lang-extended1: what each analyzer does when a name has several declarations (the probe list for batch 5f)"  # 0660
+    status: todo_hard  # 0660
+    priority: 3  # 0660
+    parent:  # 0660
+    tags:  # 0660
+    - call_graph  # 0660
+    - analysis_quality  # 0660
+    - call_matrix  # 0660
+    isbefore: []  # 0660
+    duplicate_of: []  # 0660
+    not_duplicate_of: []  # 0660
+    pr_ref:  # 0660
+    description: "PURPOSE\nThe probe result for batch 5f (lang-extended1): what each analyzer was seen to do when a name has more than one declaration, read in the code while stamping resolved_by (2026-11-25; lines at the mark PR's head). Fourteen of these languages have no real tree on this machine; fixtures only.\n\nSTATEMENT\nAfter batch 5f, each route below binds by the language's own visibility rule or leaves the call unresolved with its candidates.\n\nWRONG BY THE LANGUAGE'S RULE (reproduced on a fixture)\n- hack.py:379: the verbatim key is tried first, so a bare `f()` inside `namespace App` binds the global `f` even when `App\\f` exists. Hack resolves an unqualified function name in the current namespace first.\n- haxe.py:376: the receiver is discarded. `o.work()` with `var o = new Other()` binds `Main.work` (the enclosing class's) when one exists.\n- ada.py:537 / 567: registry keyed by simple name, last writer wins; an exact hit ignores the rename path hint (`T.Show` with `T renames Util.Text` bound util-text.adb's `Show` by registration order).\n\nRECEIVER OR QUALIFIER DROPPED\n- apex.py:784: `h.go()` (h a variable) binds a CLASS named `go` (any top-level symbol named like the method).\n- luau.py:394: `obj:fn()` / `obj.fn()` falls back to the short name and binds a free function `fn`.\n- jsonnet.py:304: `x.helper()` binds any field named `helper` in the run, the last registered.\n- zig.py:610: an exact key ignores the import-alias path hint (the core lookup item).\n\nRUN-WIDE ONE-PER-NAME TABLE, LAST WRITER WINS\nasm.py:279, fennel.py:290, janet.py:278, gleam.py:348, v_lang.py:571, odin.py:350 (gleam and odin ignore the caller's own module / package); gdscript.py:397 (ignores that a bare call is to the script's own function), wolfram.py:455; tcl.py:298 (registry fallback by the word); pony.py:612 (per file: the last declaration of a name in the file).\n\nA PICK AMONG SEVERAL\n- llvm_ir.py `_resolve_calls`: a call to a function this file only DECLARES asks the run-wide one-per-name table, which holds another file's `define` or this file's own `declare`, whichever file was read last. The module docstring says a declare does not pre-empt another file's define; under one file order it does. Seen as a PR CI failure (PR #2389): the same two-file fixture bound lib.ll's define on one machine and main.ll's declare on another. An older test of the route, test_llvm_ir.py::TestAnalyzeLlvmIr::test_cross_file_call_resolution, fails when files are read in descending name order.\n- circom.py:423 (two same-name templates in one file: the first), :426 (the first file in include-closure order), :434 (`candidates[-1]`).\n- cobol.py:386 (`program_targets.setdefault`: the first header of a name).\n- solidity.py:427 (`_ScopeIndex.member`: the last-declared overload, arguments not matched), :1294 (`declared[-1]` among one library's overloads).\n- nim: core overload_arity.py:310 picks `ordered[0]` by position among a tier's admitted candidates.\n- verilog.py:718 (`lookup_one` over all design units of the name; a multi-candidate pick sets disambiguation_fallback).\n\nRepro trees were under /tmp/mark_extended (not kept across a reboot); the fixtures are described in the report.\nSource: ~/hypergumbo_lab_notebook/resolution_mark_11252026/extended/RESULTS.md."  # 0660
+    fields: {}  # 0660
+- op: discuss  # 9f4a
+  at: '2026-11-28T17:38:32Z'  # 9f4a
+  by: agent  # 9f4a
+  actor: jgstern_agent  # 9f4a
+  clock: 2  # 9f4a
+  nonce: 9f4a  # 9f4a
+  message: "Batch 5f (PR #2442) measured this list on the 8 trees that exist here and moved three analyzers. Resolved calls marked `name`, and how many of them on a name several declarations hold: Tcl 898 of 939 (137), Jsonnet 88 of 88 (33), D 84 of 107 (34), assembly 31 of 31 (13), Pascal 10 of 10 (10), Zig 10 of 10 (0).\nMOVED: tcl, pascal, asm now ask one rule (hypergumbo_core/own_file_first.py): the caller's own file's declaration, or nothing when several files declare the name and the caller's does not. After: Tcl 832 resolved, `name` 0; Pascal 10, `name` 0; assembly 17, `name` 0. Judged blind: Tcl 15 of 15 and Pascal 8 of 8 retargets wrong before and right now; of 15 Tcl losses 8 were right before (the `source` graph: its own item). The lines this item cites for asm.py:279 and tcl.py:298 are gone.\nNOT MOVED, still open here: jsonnet (33 binds on a name several declarations hold; its targets are fields, methods and variables of objects, through its own lookup: jsonnet.py `x.helper()` above) and d (34; the shared NameResolver with path hints). Zig: 0 of its 10 name binds is on a shared name on fluent-bit's 9 files.\nPASCAL: no `uses` clause is read, so a routine one OTHER file declares keeps the mark `name`; 0 binds of that kind on sherpa-onnx's examples.\nNO TREE (fixture only, nothing measured, the mark still says `name`): apex, circom, fennel, gleam, hack, haxe, janet, luau, odin, pony, solidity, verilog, v. A refusal for several holders in the shared resolver would move them together: ADR-0064 O1, the owner's.\nNOT CHECKED: ada, gdscript, wolfram, cobol, llvm_ir, nim routes of this list were not run on a tree in 5f."  # 9f4a
+- op: discuss  # 8198
+  at: '2026-11-28T20:09:48Z'  # 8198
+  by: agent  # 8198
+  actor: jgstern_agent  # 8198
+  clock: 3  # 8198
+  nonce: '8198'  # 8198
+  message: "Batch 5g probe, D: of dub's 1,394 resolved calls only 8 are on a name several FILES define that the caller's file does not (the \"34 on a name several declarations hold\" of the 5f note counted one file's overloads). D is not guess-prone on that tree."  # 8198
+- op: discuss  # ef63
+  at: '2026-11-30T14:35:15Z'  # ef63
+  by: agent  # ef63
+  actor: jgstern_agent  # ef63
+  clock: 4  # ef63
+  nonce: ef63  # ef63
+  message: "Still seen on the v21 tip 576d876dd for V's bare calls: on `small/fixtures/WI-mokuh_selector-calls-and-names` the calls `helper(1)` / `helper(3)` of item/methods.v bind sel/m.v's `helper` (resolved_by name) although item/methods.v declares its own `helper`; the v21 V commits changed only selector calls."  # ef63
+- op: discuss  # e6d3
+  at: '2026-12-01T05:36:08Z'  # e6d3
+  by: agent  # e6d3
+  actor: jgstern_agent  # e6d3
+  clock: 5  # e6d3
+  nonce: e6d3  # e6d3
+  message: "Name fixture (plan 1 step 2a, 2026-12-01, code of dev f90f2b812; packages/hypergumbo-lang-extended1/tests/_name_matrix_fixture_extended1.py): 23 analyzers of this package have a pinned row; 32 cells are guesses and each names this item. Not covered, with the reason in the fixture: agda, lean, tlaplus (references edges, no calls), jsonnet (every call starts at the file node), cobol and wolfram (no underscore in a name).\nSeen while building it, not filed apart because the registry change (one declaration per name -> every holder kept) decides them: pascal, tcl and asm bind an imported name by run-wide name with one holder and leave it unresolved with two (uses / source / extern are not read); solidity does not read import {helper} from, so that call binds by run-wide name in file order.\nFiled apart on 2026-12-01 (recall, no guess involved): D own function with an import; hack use function; haxe static call into another class; gdscript receiver call makes no edge; ada parameterless call and expression function; odin / v package-qualified call."  # e6d3

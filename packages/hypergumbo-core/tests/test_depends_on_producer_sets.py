@@ -1,12 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Every repaired ``depends_on`` clause is an ENUMERATED producer set (WI-rasal).
+"""Every ``depends_on`` clause checked here is an ENUMERATED producer set (WI-rasal).
 
 ``depends_on`` is defined as *"passes whose output this pass reads"* — a
 statement about this tree. The easy mistake is to write *"languages where this
 concept exists"* — a statement about the world. Both readings produce a
 plausible list of language names, so the difference goes unnoticed unless
-something checks it (the falsified clauses WI-jijor's detector found were all
-this one mistake).
+something checks it (history: WI-jijor).
 
 A list copied from a registry is also only a snapshot, and the registry keeps
 moving: ``inherited-calls-linker``'s clause mirrors ``_MRO_WALKERS``, which
@@ -53,8 +52,8 @@ from hypergumbo_core.producer_coherence import FileEmits, scan_file_emits
 # Every test here runs on ONE xdist worker (smart-test and CI pass
 # --dist=loadgroup; see dist_args_for_run in scripts/smart-test). The scans
 # below read every analyzer module and are kept per process: the edge-type
-# scan alone takes 7 s, and handed out test by test it was repeated in each
-# of six workers.
+# scan alone takes seconds, and handed out test by test it would be repeated
+# in every worker.
 pytestmark = pytest.mark.xdist_group("test_depends_on_producer_sets")
 
 
@@ -97,7 +96,8 @@ def _analyzer_module_facts() -> tuple[tuple[frozenset[str], frozenset[str], tupl
 
     One parse and one walk per module, kept for the process: the scanners
     below are each called by several tests with different arguments, and
-    used to parse and walk all 119 modules on every call (2.2 s and 1.5 s).
+    parsing and walking every analyzer module on each call would dominate
+    their run time.
 
     *Data tokens* are what :func:`_pass_ids_writing` matches: every string
     constant, and every keyword-argument name except those of the stable_id
@@ -212,7 +212,7 @@ class TestTheScannerCanReturnBothAnswers:
 
     def test_edge_type_scan_ignores_the_word_outside_the_argument(self) -> None:
         """``includes`` appears in prose in most analyzers and as an
-        ``edge_type`` in seven; only the argument position counts."""
+        ``edge_type`` in only a few; only the argument position counts."""
         emitters = _pass_ids_emitting_edge_type("includes")
         assert emitters
         assert "python" not in emitters
@@ -293,19 +293,33 @@ class TestInheritedCallsDeclaresItsWalkers:
         )
         assert sorted(producers - set(clause)) == []
 
+    def test_every_analyzer_that_hands_over_an_import_table_is_declared(self) -> None:
+        """ADR-0064: a bare call or a construction is bound through the
+        caller's file's table, with no hint and no walker. An analyzer that
+        builds an ``ImportScope`` can therefore make this linker emit. (The
+        constructor call is what every adopter has in common: some return the
+        tables as a keyword argument, some assign the attribute.)"""
+        clause = _clause_containing("inherited-calls-linker", "java")
+        adopters = _pass_ids_calling("ImportScope")
+        assert {"csharp", "javascript", "rust", "perl"} <= adopters
+        assert sorted(adopters - set(clause)) == []
+
     def test_the_clause_is_exactly_this(self) -> None:
         assert _clause_containing("inherited-calls-linker", "java") == [
-            "cpp", "csharp", "d", "go", "groovy", "java", "javascript",
-            "kotlin", "objc", "php", "python", "ruby", "rust",
+            "c", "clojure", "cpp", "csharp", "d", "dart", "elixir", "erlang", "go",
+            "groovy", "java", "javascript", "kotlin", "lua", "objc", "ocaml",
+            "perl", "php", "python", "qml", "r", "ruby", "rust",
             "rust_analyzer",  # WI-juzig: rust's second producer
-            "scala", "scip_python",  # WI-nanom: python's second producer
+            "scala", "scip_java",  # java's and kotlin's second producer
+            "scip_python",  # WI-nanom: python's second producer
+            "scip_typescript",  # javascript's and typescript's second producer
             "swift",
         ]
 
     def test_the_inheritance_linker_conjunct_is_gone(self) -> None:
         """No ``inheritance-linker`` conjunct: the dependency is false, since
-        Site-2 step 1 emits ``ast_call_type_inferred`` with no inheritance
-        edges in the graph at all. The ordering fact (priority 18, after
+        Site-2 step 1 binds a method the type itself declares with no
+        inheritance edges in the graph at all. The ordering fact (priority 18, after
         inheritance's 15) is carried by ``priority``, not by this axis."""
         declared = {p.id: p for p in get_default_catalog().passes}
         clauses = declared["inherited-calls-linker"].depends_on
@@ -325,8 +339,10 @@ class TestInheritanceDeclaresItsMetadataProducers:
 
     def test_the_clause_is_exactly_this(self) -> None:
         assert _clause_containing("inheritance-linker", "java") == [
-            "apex", "cpp", "csharp", "go", "groovy", "java", "javascript",
-            "kotlin", "objc", "php", "python", "ruby", "scala", "swift",
+            "apex", "cpp", "csharp", "go", "groovy", "haskell", "java",
+            "javascript", "kotlin", "lua", "objc", "php", "python", "ruby",
+            "scala",
+            "swift",
         ]
 
     def test_rust_dart_and_elixir_are_no_longer_declared(self) -> None:
@@ -354,7 +370,7 @@ class TestTypeHierarchyDeclaresItsEdgeSources:
         assert _clause_containing("type-hierarchy-linker", "inheritance-linker") == [
             "inheritance-linker", "blade", "dart", "elixir", "haskell", "java",
             "javascript", "kotlin", "python", "ruby", "rust", "rust_analyzer",
-            "scip_python", "twig", "vhdl",
+            "scip_java", "scip_python", "scip_typescript", "twig", "vhdl",
         ]
 
     def test_kotlin_is_declared_because_it_emits_both_labels(self) -> None:
@@ -407,12 +423,12 @@ def _flatten(clauses: Iterable[Iterable[str]]) -> set[str]:
 
 
 class TestEveryRepairedLiteralResolves:
-    """A repaired clause must not introduce a literal that names no pass.
+    """A clause must not introduce a literal that names no pass.
 
     ``_MRO_WALKERS`` is keyed on ``Symbol.language``, which includes
     ``typescript`` — a language with no pass of its own. Deriving the clause
-    from the walker keys without mapping through the registry would have
-    declared a dependency on a pass that does not exist, and
+    from the walker keys without mapping through the registry would
+    declare a dependency on a pass that does not exist, and
     ``validate_pass_name_resolution`` has no production call site to catch it.
     """
 
@@ -648,9 +664,9 @@ class TestHttpDeclaresItsRouteProducers:
 
     def test_the_clause_is_exactly_this(self) -> None:
         assert _declared("http-linker") == [[
-            "clojure", "csharp", "elixir", "go", "groovy", "java", "javascript",
-            "kotlin", "php", "play-routes", "python", "ruby", "rust", "scala",
-            "swift",
+            "clojure", "csharp", "elixir", "fsharp", "go", "groovy", "java",
+            "javascript", "kotlin", "php", "play-routes", "python", "r", "ruby",
+            "rust", "scala", "swift",
         ]]
 
     def test_elm_is_no_longer_declared(self) -> None:
@@ -678,7 +694,7 @@ class TestCryptoFlowDeclaresItsFileListProducers:
         assert _declared("crypto-flow-linker") == [producers]
 
     def test_the_clause_is_exactly_this(self) -> None:
-        assert _declared("crypto-flow-linker") == [["javascript", "rust", "rust_analyzer"]]
+        assert _declared("crypto-flow-linker") == [["javascript", "rust", "rust_analyzer", "scip_typescript"]]
 
 
 class TestPythonOnlyLinkersDeclarePython:

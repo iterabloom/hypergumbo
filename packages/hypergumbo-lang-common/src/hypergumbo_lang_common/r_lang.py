@@ -8,6 +8,9 @@ This analyzer parses R source files and extracts:
   Symbol; src is the file id, dst is a 5-part dangling package id)
 - Function calls
 - Source file references
+- A ``call`` UsageContext per called name per holder (see "Usage
+  contexts" below), which the ``usage:`` rows of plumber.yaml and
+  shiny.yaml read
 
 If tree-sitter-r is not installed, the analyzer
 gracefully degrades and returns an empty result.
@@ -17,13 +20,40 @@ How It Works
 1. Check if tree-sitter with R grammar is available
 2. If not available, return skipped result (not an error)
 3. Parse all .R and .r files
-4. Pass 1: extract functions (with their docstrings) into a global symbol
-   registry, and emit library/require ``imports`` edges and ``source``
-   symbols
-5. Pass 2: create call edges, resolving callees across files through a
-   NameResolver; a ``pkg::func`` call passes the package as a path hint
-   and gets higher confidence. Calls that resolve to no repo symbol
-   target ``r:external:<pkg>::<func>`` (qualified) or ``r:builtin:<func>``
+4. Pass 1: extract functions (with their docstrings), each file's
+   top-level functions by name, and emit library/require ``imports`` edges
+   and ``source`` symbols
+5. Pass 2: create call edges on R's own scoping rules, and hand over one
+   import table per file (``AnalysisResult.import_scopes``); see "Calls"
+   below
+
+Calls (ADR-0064)
+----------------
+The analyzer binds a call only where R's rule places the callee in what it
+has in hand (``_extract_r_edges``): a function defined in an enclosing
+function (``lexical_scope``), at the top of the caller's own file
+(``same_file``), or in the one other file of the caller's package ``R/``
+directory that defines it (``same_module``: the files of ``R/`` are one
+namespace). Packages, tests and scripts are told apart by the tree's
+DESCRIPTION files (``_RTree``). Every other call is an unresolved stub made
+by ``make_unresolved_edge``, with the facts it has: ``qualifier`` for
+``pkg::f`` / ``pkg:::f`` (the package stays the stand-in's module, so the
+dst is the one it was), ``call_construct="method"`` for ``obj$m()`` /
+``obj@m()``. The table is one of FILES (``MODULES_ARE_FILES``; a module is a
+file, or a package's ``R/`` written with a trailing slash): what the file
+``source``s, the NAMESPACE exports of the tree's packages it attaches with
+``library`` / ``require``, its own package as a namespace binding (so
+``pkg::f`` binds only for the caller's own package; ``dplyr::filter`` binds
+nothing), and for a testthat file its directory's helpers and its package's
+namespace. The inherited-calls linker binds through it (``import``).
+
+What this replaced: one run-wide name -> symbol registry, the last
+definition registered winning, read through ``NameResolver`` (an exact key
+before the package hint, then a suffix match that split R's dotted names at
+``.``: a bare ``lapply()`` reached ``spark.lapply``). A call outside every
+named function made nothing; it now has the file for its caller. The name
+step of the shared pass is off for R (``library_names_screened`` is left
+``False``): the analyzer has no screen of base R's names.
 
 Why This Design
 ---------------
@@ -48,31 +78,72 @@ before this both shared the backstop floor key and were left null. Two
 definitions alike in scope, name and parameters are a same-scope tie the
 per-file occurrence pass orders. A ``source("x.R")`` symbol takes the same
 chain over the sourced path (``outer/x.R``), with no parameters.
+
+Usage contexts
+--------------
+R's framework rows are ``usage:`` rows keyed on a call's name (``shinyApp``,
+``plumb``, ``Plumber$new``, ``pr_get``, ``renderPlot``, ...), and a row stamps
+its concept on the symbol the context's ``symbol_ref`` names. Until this
+analyzer emitted contexts, none of those rows could fire, so a Shiny or
+Plumber service had no ``application`` concept and no ``hosted_application``
+entry. Every call whose callee has a name gets one ``call`` context,
+``position`` ``caller``:
+
+- ``context_name``: ``f`` for ``f()``; ``f`` for ``pkg::f()`` / ``pkg:::f()``
+  (``metadata["package"]`` keeps ``pkg``); ``obj$m`` / ``obj@m`` for a
+  method call, any ``pkg::`` before ``obj`` dropped (``plumber::Plumber$new``
+  is ``Plumber$new``). A callee that is a call (``f()()``, ``get_app()$run``),
+  a subset (``x[["f"]]``) or a string names nothing and gets no context.
+- ``symbol_ref``: the CALLER, i.e. the innermost named function
+  (``f <- function``) whose body holds the call, else the file. In R the
+  application is a value (``app <- shinyApp(ui, server)``) or no binding at
+  all (a bare ``shinyApp(ui, server)``, the last expression of ``app.R``),
+  and this analyzer makes no variable symbols, so the caller is the one
+  symbol that holds it; ``metadata["assigned_to"]`` records the bound name
+  when there is one. The JS/TS analyzer names the module the same way for a
+  module-level bootstrap call. A call inside an anonymous function
+  (``server = function(input, output) ...`` passed inline) belongs to the
+  named function or file around it. A pipe (``plumb(f) |> pr_run()``,
+  ``%>%``) is two calls with one holder.
+- One context per (holder, name): the first call of that name in the holder.
+  A row stamps a concept once per symbol; the repeats would add records and
+  nothing else.
+
+The file a context names gets its node from the orchestrator when the file
+holds a symbol or an ``imports`` edge leaves it; for a file with neither
+(``shiny::shinyApp(...)`` alone) this analyzer emits the file symbol itself.
 """
 from __future__ import annotations
 
 import hashlib
+import posixpath
+import re
 import time
 import warnings
 from pathlib import Path
-from typing import TYPE_CHECKING, ClassVar, Iterator, Optional
+from typing import TYPE_CHECKING, Callable, ClassVar, Iterator, Optional
 
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
     SymbolsAt,
+    distinguish_same_line_ids,
     TreeSitterAnalyzer,
     find_child_by_type,
     iter_tree,
     make_file_id,
     make_symbol_id,
+    make_unresolved_edge,
     node_text,
     populate_docstrings_from_tree,
     symbol_declared_by,
     symbols_at,
 )
 from hypergumbo_core.discovery import find_files
-from hypergumbo_core.ir import AnalysisRun, Edge, PASS_VERSION, Span, Symbol, make_pass_id
-from hypergumbo_core.symbol_resolution import NameResolver
+from hypergumbo_core.import_scope import MODULES_ARE_FILES, ImportScope
+from hypergumbo_core.ir import (
+    AnalysisRun, Edge, PASS_VERSION, Span, Symbol, UsageContext, make_pass_id,
+)
+from hypergumbo_core import resolved_by
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.analyze.cyclomatic import compute_cyclomatic_complexity
 from hypergumbo_core.overload_arity import (
@@ -205,6 +276,18 @@ def _r_scope_chain(
     return "/".join(reversed(chain))
 
 
+def _inside_a_function(node: "tree_sitter.Node") -> bool:
+    """Is ``node`` in the body of a function, named or not? A definition
+    there is local to that function's environment, not the file's (the scope
+    chain of the stable id passes over anonymous functions; this does not)."""
+    current = node.parent
+    while current is not None:
+        if current.type == "function_definition":
+            return True
+        current = current.parent
+    return False
+
+
 def _find_enclosing_function_r(
     node: "tree_sitter.Node",
     decl_index: SymbolsAt,
@@ -226,7 +309,113 @@ def _find_enclosing_function_r(
                 if sym is not None:
                     return sym
         current = current.parent
-    return None  # pragma: no cover - defensive
+    return None
+
+
+def _r_callee_name(
+    func_node: "tree_sitter.Node", source: bytes,
+) -> tuple[Optional[str], Optional[str]]:
+    """``(name, package)`` of a call's ``function`` node; ``(None, None)`` if unnamed.
+
+    ``f`` -> ``f``; ``pkg::f`` / ``pkg:::f`` -> ``f`` with package ``pkg``
+    (rows key on the bare name); ``obj$m`` / ``obj@m`` -> ``obj$m`` / ``obj@m``
+    with any ``pkg::`` before ``obj`` dropped, so ``plumber::Plumber$new`` is
+    ``Plumber$new``. A backquoted name loses its backquotes. A callee that is
+    itself a call, a subset (``x[["f"]]``), a string or a function literal
+    names nothing.
+    """
+    kind = func_node.type
+    if kind == "identifier":
+        return node_text(func_node, source).strip("`"), None
+    rhs = func_node.child_by_field_name("rhs")
+    if rhs is None or rhs.type != "identifier":
+        return None, None
+    rhs_name = node_text(rhs, source).strip("`")
+    lhs = func_node.child_by_field_name("lhs")
+    if kind == "namespace_operator":
+        package = node_text(lhs, source) if lhs is not None else None
+        return rhs_name, package
+    if kind == "extract_operator" and lhs is not None:
+        operator = func_node.child_by_field_name("operator")
+        owner, package = _r_callee_name(lhs, source)
+        if owner is not None and operator is not None:
+            return f"{owner}{node_text(operator, source)}{rhs_name}", package
+    return None, None
+
+
+def _r_assigned_name(call: "tree_sitter.Node", source: bytes) -> Optional[str]:
+    """The name ``call``'s value is bound to: ``x <- call`` / ``x = call`` /
+    ``x <<- call`` / ``call -> x`` / ``call ->> x``; None otherwise."""
+    parent = call.parent
+    if parent is None or parent.type != "binary_operator":
+        return None
+    operator = parent.child_by_field_name("operator")
+    op = node_text(operator, source) if operator is not None else ""
+    if op in ("<-", "=", "<<-"):
+        target, value = parent.child_by_field_name("lhs"), parent.child_by_field_name("rhs")
+    elif op in ("->", "->>"):
+        target, value = parent.child_by_field_name("rhs"), parent.child_by_field_name("lhs")
+    else:
+        return None
+    if value is None or value.id != call.id or target is None or target.type != "identifier":
+        return None
+    return node_text(target, source).strip("`")
+
+
+def _extract_r_usage_contexts(
+    root_node: "tree_sitter.Node",
+    source: bytes,
+    rel_path: str,
+    decl_index: SymbolsAt,
+) -> list[UsageContext]:
+    """One ``call`` UsageContext per (holder, called name) in an R file.
+
+    The holder, the context's ``symbol_ref``, is the innermost NAMED function
+    whose body holds the call, else the file (``make_file_id``); ``position``
+    is ``caller``. See the module docstring for why. ``metadata`` carries the
+    ``package`` of a ``pkg::f`` call and the ``assigned_to`` name of a call
+    whose value is bound (``app <- shinyApp(...)``), each only when present.
+    Only the first call of a name per holder is kept: a row stamps a concept
+    once per symbol, and every repeat would add a record and nothing else.
+    """
+    file_id = make_file_id("r", rel_path)
+    contexts: list[UsageContext] = []
+    seen: set[tuple[str, str]] = set()
+    for node in iter_tree(root_node):
+        if node.type != "call":
+            continue
+        func_node = node.child_by_field_name("function")
+        if func_node is None:  # pragma: no cover - the grammar always fills it
+            continue
+        name, package = _r_callee_name(func_node, source)
+        if not name:
+            continue
+        holder = _find_enclosing_function_r(node, decl_index)
+        holder_id = holder.id if holder is not None else file_id
+        if (holder_id, name) in seen:
+            continue
+        seen.add((holder_id, name))
+        metadata: dict[str, object] = {}
+        if package:
+            metadata["package"] = package
+        assigned = _r_assigned_name(node, source)
+        if assigned:
+            metadata["assigned_to"] = assigned
+        contexts.append(UsageContext.create(
+            kind="call",
+            context_name=name,
+            position="caller",
+            path=rel_path,
+            span=Span(
+                start_line=node.start_point[0] + 1,
+                end_line=node.end_point[0] + 1,
+                start_col=node.start_point[1],
+                end_col=node.end_point[1],
+            ),
+            symbol_ref=holder_id,
+            metadata=metadata,
+        ))
+    return contexts
 
 
 def _extract_r_symbols(
@@ -235,7 +424,7 @@ def _extract_r_symbols(
     rel_path: str,
     symbols: list[Symbol],
     edges: list[Edge],
-    symbol_registry: dict[str, Symbol],
+    top_level: dict[str, list[tuple[int, Symbol]]],
     *,
     run_id: str,
 ) -> None:
@@ -248,7 +437,9 @@ def _extract_r_symbols(
         symbols: List to append symbols to
         edges: List to append edges to (companion ``imports`` edges per
             ADR-0027 Cluster E sub-case (b) for ``library()`` / ``require()``)
-        symbol_registry: Registry mapping function names to Symbol objects
+        top_level: This file's functions defined at its top (outside every
+            function, named or anonymous), by name, with the byte offset of each definition: the
+            file's own environment, which ``_extract_r_edges`` reads
     """
     for node in iter_tree(root_node):
         # Function definitions: binary_operator with <- and function_definition on right
@@ -260,12 +451,13 @@ def _extract_r_symbols(
                 end_line = node.end_point[0] + 1
                 symbol_id = make_symbol_id("r", rel_path, start_line, end_line, func_name, "function")
                 meta = {PARAMETERS_KEY: _r_parameters(right_node, source)}
+                chain = _r_scope_chain(node, source, func_name)
 
                 sym = Symbol(
                     id=symbol_id,
                     stable_id=declared_arity_stable_id(
                         kind="function", lang="r", path=rel_path, name=func_name,
-                        qualified_name=_r_scope_chain(node, source, func_name),
+                        qualified_name=chain,
                         arity=declared_arity(meta),
                     ),
                     shape_id=None,
@@ -287,7 +479,8 @@ def _extract_r_symbols(
                     line_span=end_line - start_line + 1,
                 )
                 symbols.append(sym)
-                symbol_registry[func_name] = sym
+                if not _inside_a_function(node):
+                    top_level.setdefault(func_name, []).append((node.end_byte, sym))
 
         # Library/require imports (as ``imports`` edges) and source() calls
         # (as ``source`` symbols)
@@ -367,7 +560,7 @@ def _extract_r_symbols(
                                                     arity=None,
                                                 ),
                                                 shape_id=None,
-                                                fingerprint=hashlib.sha256(file_path.encode()).hexdigest()[:16],
+                                                fingerprint=None,  # the central stamp_symbol_fingerprints owns this (was dead bare-hex of the path)
                                                 kind="source",
                                                 name=file_path,
                                                 path=rel_path,
@@ -385,150 +578,486 @@ def _extract_r_symbols(
                                     break
 
 
+def _first_argument_name(call: "tree_sitter.Node", source: bytes) -> Optional[str]:
+    """The first argument of ``call`` when it is a plain name or a string
+    literal (``library(dplyr)``, ``library("dplyr")``, ``source("x.R")``)."""
+    args = call.child_by_field_name("arguments")
+    if args is None:  # pragma: no cover - the grammar always fills it
+        return None
+    for arg in args.children:
+        if arg.type != "argument":
+            continue
+        value = arg.child_by_field_name("value")
+        if value is None or arg.child_by_field_name("name") is not None:
+            return None
+        if value.type == "identifier":
+            return node_text(value, source).strip("`")
+        if value.type == "string":
+            return node_text(value, source).strip("\"'")
+        return None
+    return None
+
+
+def _called_name(call: "tree_sitter.Node", source: bytes) -> Optional[str]:
+    """The plain name a ``call`` calls (``f`` of ``f(x)``), else None."""
+    func = call.child_by_field_name("function")
+    if func is not None and func.type == "identifier":
+        return node_text(func, source)
+    return None
+
+
 def _extract_loaded_packages(
     root_node: "tree_sitter.Node",
     source: bytes,
-) -> set[str]:
-    """Extract package names loaded via library() or require() (ADR-0007).
+) -> list[str]:
+    """The packages ``library(pkg)`` / ``require(pkg)`` attach, in file order.
 
-    Returns a set of loaded package names for path_hint resolution.
+    Read for the file's table (``_RTree.import_scope``): an attached package's
+    exports are on the search path, the package attached LAST searched first.
     """
-    packages: set[str] = set()
+    packages: list[str] = []
     for node in iter_tree(root_node):
-        if node.type == "call":
-            func_name_node = find_child_by_type(node, "identifier")
-            if func_name_node:
-                func_name = node_text(func_name_node, source)
-                if func_name in ("library", "require"):
-                    # Extract package name from arguments
-                    args_node = find_child_by_type(node, "arguments")
-                    if args_node:
-                        for arg in args_node.children:
-                            if arg.type == "argument":
-                                # Package name could be identifier or string
-                                pkg_id = find_child_by_type(arg, "identifier")
-                                if pkg_id:
-                                    packages.add(node_text(pkg_id, source))
-                                    break
-                                pkg_str = find_child_by_type(arg, "string")
-                                if pkg_str:
-                                    packages.add(node_text(pkg_str, source).strip("\"'"))
-                                    break
+        if node.type == "call" and _called_name(node, source) in ("library", "require"):
+            name = _first_argument_name(node, source)
+            if name:
+                packages.append(name)
     return packages
+
+
+def _sourced_paths(root_node: "tree_sitter.Node", source: bytes) -> list[str]:
+    """The literal paths ``source("x.R")`` evaluates at the top of a file
+    (outside every function), in file order."""
+    paths: list[str] = []
+    for node in iter_tree(root_node):
+        if node.type != "call" or _called_name(node, source) != "source":
+            continue
+        written = None if _inside_a_function(node) else _first_argument_name(node, source)
+        if written and written.lower().endswith(".r"):
+            paths.append(written)
+    return paths
+
+
+#: POSIX bracket classes an ``exportPattern`` regex may use, in the form
+#: Python's ``re`` reads (R's regular expressions are POSIX ERE / PCRE).
+_POSIX_CLASSES = {
+    "[:alpha:]": "a-zA-Z", "[:alnum:]": "a-zA-Z0-9", "[:digit:]": "0-9",
+    "[:upper:]": "A-Z", "[:lower:]": "a-z", "[:space:]": " \\t\\n\\r\\f\\v",
+    "[:punct:]": "!-/:-@\\[-`{-~",
+}
+
+
+def _namespace_exports(
+    parser: "tree_sitter.Parser", text: bytes,
+) -> tuple[set[str], list["re.Pattern[str]"]]:
+    """The names a package's NAMESPACE file exports (``export(f, "g")``) and
+    its ``exportPattern("regex")`` patterns ("Writing R Extensions", section
+    1.5.1). NAMESPACE is R syntax, so the R grammar reads it. A pattern that
+    Python's ``re`` cannot compile exports nothing."""
+    names: set[str] = set()
+    patterns: list[re.Pattern[str]] = []
+    root = parser.parse(text).root_node
+    for node in root.children:
+        directive = _called_name(node, text) if node.type == "call" else None
+        if directive not in ("export", "exportPattern"):
+            continue
+        args = node.child_by_field_name("arguments")
+        for arg in args.children if args is not None else ():
+            value = arg.child_by_field_name("value") if arg.type == "argument" else None
+            if value is None or value.type not in ("identifier", "string"):
+                continue
+            written = node_text(value, text).strip("`\"'")
+            if directive == "export":
+                names.add(written)
+                continue
+            regex = written.replace("\\\\", "\\")
+            for posix, python in _POSIX_CLASSES.items():
+                regex = regex.replace(posix, python)
+            try:
+                patterns.append(re.compile(regex))
+            except re.error:
+                continue
+    return names, patterns
+
+
+def _description_package(text: str) -> Optional[str]:
+    """The ``Package:`` field of a DESCRIPTION file (Debian control format)."""
+    for line in text.splitlines():
+        if line.startswith("Package:"):
+            return line[len("Package:"):].strip() or None
+    return None
+
+
+def _join(directory: str, name: str) -> str:
+    """``directory/name`` with the tree's root written ``""``."""
+    return f"{directory}/{name}" if directory else name
+
+
+class _RTree:
+    """What R's own scoping rules need to know about the analysed tree.
+
+    PACKAGES. A directory holding a DESCRIPTION file with a ``Package:``
+    field is a package ("Writing R Extensions", section 1.1). The functions
+    defined at the top of its ``R/*.R`` files are ONE namespace (section 1.6:
+    the files are sourced into the namespace environment), so a function of
+    one of them is called by its bare name from any of them. Its NAMESPACE
+    file says which of them ``library(pkg)`` attaches (``export``,
+    ``exportPattern``). A file under the package's directory belongs to the
+    package; ``pkg::f`` / ``pkg:::f`` written in it names this tree's code.
+
+    TESTS. A file in a subdirectory of the package's ``tests/`` (or
+    ``inst/tests/``) is a testthat test: testthat runs it in an environment
+    whose parent is the package's namespace, after sourcing the directory's
+    ``helper*.R`` files into that parent (testthat's documentation of
+    ``test_check`` / ``test_dir``, from memory: not re-read here).
+
+    SCRIPTS. Any other file is a script: it sees its own definitions, what it
+    ``source``s, and the exports of the packages it attaches with
+    ``library`` / ``require``.
+    """
+
+    def __init__(
+        self,
+        repo_root: Path,
+        r_files: list[str],
+        top_level: dict[str, dict[str, list[tuple[int, Symbol]]]],
+        parser: "tree_sitter.Parser",
+    ) -> None:
+        self.files = set(r_files)
+        self.top_level = top_level
+        #: package directory -> package name; one entry per DESCRIPTION.
+        self.packages: dict[str, str] = {}
+        exports: dict[str, tuple[set[str], list[re.Pattern[str]]]] = {}
+        for description in find_files(repo_root, ["DESCRIPTION"]):
+            directory = description.parent.relative_to(repo_root).as_posix()
+            directory = "" if directory == "." else directory
+            name = _description_package(description.read_text(errors="replace"))
+            if name is None:
+                continue
+            self.packages[directory] = name
+            namespace = description.parent / "NAMESPACE"
+            exports[directory] = (
+                _namespace_exports(parser, namespace.read_bytes())
+                if namespace.is_file() else (set(), [])
+            )
+        #: package name -> its directory, for a name exactly one package has.
+        by_name: dict[str, list[str]] = {}
+        for directory, name in self.packages.items():
+            by_name.setdefault(name, []).append(directory)
+        self.package_named = {n: ds[0] for n, ds in by_name.items() if len(ds) == 1}
+        #: package directory -> the names ``library(pkg)`` attaches.
+        self.exports: dict[str, list[str]] = {}
+        for directory, (names, patterns) in exports.items():
+            code = self.code_dir(directory)
+            defined = {
+                name for path, table in top_level.items()
+                if path.rpartition("/")[0] == code for name in table
+            }
+            self.exports[directory] = sorted(
+                (names & defined)
+                | {n for n in defined if any(p.search(n) for p in patterns)}
+            )
+
+    @staticmethod
+    def code_dir(package: str) -> str:
+        """A package's ``R/`` directory, relative to the tree."""
+        return _join(package, "R")
+
+    def package_of(self, rel_path: str) -> Optional[str]:
+        """The directory of the package ``rel_path`` belongs to: the nearest
+        enclosing directory with a DESCRIPTION."""
+        parts = rel_path.split("/")[:-1]
+        for n in range(len(parts), -1, -1):
+            directory = "/".join(parts[:n])
+            if directory in self.packages:
+                return directory
+        return None
+
+    def role(self, rel_path: str) -> tuple[Optional[str], str]:
+        """``(package directory, role)``: role ``code`` (a file of the
+        package's ``R/``), ``test`` (testthat) or ``script``."""
+        package = self.package_of(rel_path)
+        if package is None:
+            return None, "script"
+        directory = rel_path.rpartition("/")[0]
+        if directory == self.code_dir(package):
+            return package, "code"
+        for tests in (_join(package, "tests"), _join(package, "inst/tests")):
+            if directory.startswith(tests + "/"):
+                return package, "test"
+        return package, "script"
+
+    def defined_in(self, rel_path: str, name: str) -> list[tuple[int, Symbol]]:
+        """The top-level definitions of ``name`` in the file ``rel_path``."""
+        return self.top_level.get(rel_path, {}).get(name, [])
+
+    def sourced_file(self, importer: str, written: str) -> Optional[str]:
+        """The tree file ``source(written)`` in ``importer`` evaluates: the
+        path relative to the importer's directory, else to the tree's root
+        (the working directory a script is run from is not known)."""
+        here = importer.rpartition("/")[0]
+        for candidate in (posixpath.normpath(_join(here, written)), posixpath.normpath(written)):
+            if candidate in self.files:
+                return candidate
+        return None
+
+    def import_scope(
+        self, rel_path: str, attached: list[str], sourced: list[str],
+    ) -> ImportScope:
+        """The file's table (ADR-0064): what its bare and ``pkg::`` names
+        mean beyond the file itself, which the analyzer binds.
+
+        In R's order of search: what the file ``source``s (the global
+        environment, a later ``source`` replacing an earlier binding), then
+        the exports of the packages it attaches (the last attached first),
+        each a named binding to the directory of the package's code; a test
+        sees its directory's helper files, then the whole namespace of its
+        package (a wildcard on the package's ``R/``). The file's own package
+        is a namespace binding (``pkg::f``). A package of no tree directory is
+        a library: it is not recorded."""
+        package, role = self.role(rel_path)
+        scope = ImportScope(
+            module_kind=MODULES_ARE_FILES,
+            own_namespace=self.code_dir(package) + "/" if role == "code" and package is not None else None,
+        )
+        if package is not None:
+            scope.add_namespace(self.code_dir(package) + "/", self.packages[package])
+        for written in sourced:
+            found = self.sourced_file(rel_path, written)
+            if found is not None:
+                for name in self.top_level.get(found, {}):
+                    scope.add_named(found, name)
+        for attached_name in reversed(attached):
+            directory = self.package_named.get(attached_name)
+            if directory is None:
+                continue
+            for name in self.exports.get(directory, ()):
+                if scope.named(name) is None:
+                    scope.add_named(self.code_dir(directory) + "/", name)
+        if role == "test" and package is not None:
+            here = rel_path.rpartition("/")[0]
+            for helper in sorted(self.files):
+                if (
+                    helper != rel_path and helper.rpartition("/")[0] == here
+                    and helper.rpartition("/")[2].startswith("helper")
+                ):
+                    for name in self.top_level.get(helper, {}):
+                        if scope.named(name) is None:
+                            scope.add_named(helper, name)
+            scope.add_open_wildcard(self.code_dir(package) + "/")
+        return scope
+
+
+#: What a bare name means inside the functions around a call: a function
+#: defined in one of them (``"function"``), nothing (``"none"``), or
+#: undecided (``"undecided"``): a value one of them binds (a parameter, a
+#: ``for`` variable, an assignment of anything but a function literal), or
+#: several definitions of the name where the call runs later than the
+#: definer's body (which of them is bound then depends on when the inner
+#: function is called). R skips a binding that does not
+#: hold a function when it looks a name up in call position ("R Language
+#: Definition", its section on scope, from memory: not re-read here), so a value of the name leaves two
+#: candidates, itself if it holds a function and the function further out
+#: (``writeType(con, t)`` under a logical parameter ``writeType`` calls the
+#: package's ``writeType``; ``func(i, part)`` under a parameter ``func``
+#: calls the argument): the call is reported, not bound.
+_UNDECIDED, _NESTED, _NOTHING = "undecided", "function", "none"
+
+
+def _function_scope(
+    func_def: "tree_sitter.Node", source: bytes, decl_index: SymbolsAt,
+) -> tuple[set[str], list[tuple[str, int]], dict[str, list[tuple[int, Symbol]]]]:
+    """The names ``func_def`` binds in its own environment: parameters,
+    values (assignments with ``<-`` / ``=`` / ``->`` of anything but a
+    function, ``for`` variables) with the offset where each binding is made,
+    and the functions defined in it with theirs. Nested function bodies are their own
+    environments and are not entered. ``<<-`` assigns in an enclosing
+    environment and binds nothing here."""
+    params: set[str] = set()
+    parameters = func_def.child_by_field_name("parameters")
+    for param in parameters.children if parameters is not None else ():
+        param_name = param.child_by_field_name("name") if param.type == "parameter" else None
+        if param_name is not None and param_name.type == "identifier":
+            params.add(node_text(param_name, source))
+    values: list[tuple[str, int]] = []
+    functions: dict[str, list[tuple[int, Symbol]]] = {}
+    body = func_def.child_by_field_name("body")
+    stack = [body] if body is not None else []
+    while stack:
+        node = stack.pop()
+        if node.type == "binary_operator":
+            operator = node.child_by_field_name("operator")
+            op = node_text(operator, source) if operator is not None else ""
+            target, value = (
+                (node.child_by_field_name("lhs"), node.child_by_field_name("rhs")) if op in ("<-", "=")
+                else (node.child_by_field_name("rhs"), node.child_by_field_name("lhs")) if op == "->"
+                else (None, None)
+            )
+            if target is not None and target.type == "identifier" and value is not None:
+                name = node_text(target, source)
+                defined = symbol_declared_by(node, decl_index) if value.type == "function_definition" else None
+                # The name is bound once the assignment is evaluated, after
+                # its right side: ``x <- x(y)`` calls the outer ``x``.
+                if defined is not None:
+                    functions.setdefault(name, []).append((node.end_byte, defined))
+                else:
+                    values.append((name, node.end_byte))
+        elif node.type == "for_statement":
+            variable = node.child_by_field_name("variable")
+            if variable is not None and variable.type == "identifier":
+                values.append((node_text(variable, source), variable.end_byte))
+        stack.extend(c for c in node.children if c.type != "function_definition")
+    return params, values, functions
+
+
+def _lexical_binding(
+    call: "tree_sitter.Node",
+    name: str,
+    scope_of: "Callable[[tree_sitter.Node], tuple[set[str], list[tuple[str, int]], dict[str, list[tuple[int, Symbol]]]]]",
+) -> tuple[str, Optional[Symbol], bool]:
+    """What ``name`` means in the functions around ``call``, innermost first
+    (R's lexical scoping, "R Language Definition", section 3.5): see
+    ``_UNDECIDED`` / ``_NESTED`` / ``_NOTHING``. A binding is seen when it is
+    made before the call (an assignment binds once its right side has been
+    evaluated), or anywhere in an environment the call is nested below (the
+    inner function runs after its definer's body has bound it); of several
+    made before the call, the last. The third value: whether the call sits
+    in a function at all (a call at the top of a file runs as the file is
+    read)."""
+    deferred = False
+    node = call.parent
+    while node is not None:
+        if node.type == "function_definition":
+            params, values, functions = scope_of(node)
+            if name in params:
+                return _UNDECIDED, None, True
+            seen_function = [b for b in functions.get(name, ()) if deferred or b[0] <= call.start_byte]
+            seen_value = [p for n, p in values if n == name and (deferred or p <= call.start_byte)]
+            if seen_value or (deferred and len(seen_function) > 1):
+                return _UNDECIDED, None, True
+            if seen_function:
+                return _NESTED, max(seen_function, key=lambda b: b[0])[1], True
+            deferred = True
+        node = node.parent
+    return _NOTHING, None, deferred
 
 
 def _extract_r_edges(
     root_node: "tree_sitter.Node",
     source: bytes,
+    rel_path: str,
     edges: list[Edge],
     decl_index: SymbolsAt,
-    resolver: NameResolver,
-    loaded_packages: set[str] | None = None,
+    tree: _RTree,
     *,
     run_id: str,
 ) -> None:
-    """Extract edges from R AST tree (pass 2).
+    """Extract call edges from R AST tree (pass 2), on R's own scoping rules.
 
-    Uses NameResolver for callee resolution to enable cross-file symbol lookup.
-    Handles both unqualified calls (func()) and namespace-qualified calls (pkg::func()).
-
-    Args:
-        root_node: Root tree-sitter node to process
-        source: Source file bytes
-        edges: List to append edges to
-        decl_index: This file's function declarations by position
-        resolver: NameResolver for callee resolution
-        loaded_packages: Set of package names loaded via library/require (ADR-0007)
+    A bare ``f(x)`` is bound here when R's rule finds the function in what
+    the analyzer has in hand, in R's order: a function defined in an
+    enclosing function (``lexical_scope``); a function defined at the top of
+    the caller's own file (``same_file``); for a file of a package's ``R/``,
+    the one file of that directory that defines it (``same_module``: the
+    package namespace). Where R's rule does not decide from the text
+    (``_UNDECIDED``; a script's function calling a name its file defines
+    twice at the top) the call is reported, not bound. Anything else is
+    reported as a stub with no facts, for the linkers to read the file's
+    table (sourced files, attached packages of the tree, a test's
+    package). ``pkg::f`` / ``pkg:::f`` is
+    reported with ``qualifier="pkg"``: the table binds only the caller's own
+    package, so a library's ``dplyr::filter`` binds nothing. ``obj$m()`` /
+    ``obj@m()`` is reported as a call on an untyped receiver. A call outside
+    every named function has the file for its caller.
     """
-    if loaded_packages is None:
-        loaded_packages = set()  # pragma: no cover - always passed by caller
+    file_id = make_file_id("r", rel_path)
+    package, role = tree.role(rel_path)
+    package_files = sorted(
+        f for f in tree.files
+        if role == "code" and f != rel_path and f.rpartition("/")[0] == rel_path.rpartition("/")[0]
+    )
+    scopes: dict[int, tuple[set[str], list[tuple[str, int]], dict[str, list[tuple[int, Symbol]]]]] = {}
+
+    def scope_of(func_def: "tree_sitter.Node") -> tuple[set[str], list[tuple[str, int]], dict[str, list[tuple[int, Symbol]]]]:
+        if func_def.id not in scopes:
+            scopes[func_def.id] = _function_scope(func_def, source, decl_index)
+        return scopes[func_def.id]
 
     for node in iter_tree(root_node):
-        if node.type == "call":
-            func_name = None
-            path_hint = None
-            start_line = node.start_point[0] + 1
-
-            # Check for namespace-qualified call: pkg::func()
-            ns_operator = find_child_by_type(node, "namespace_operator")
-            if ns_operator:
-                # Extract package and function names from namespace_operator
-                identifiers = [c for c in ns_operator.children if c.type == "identifier"]
-                if len(identifiers) >= 2:
-                    pkg_name = node_text(identifiers[0], source)
-                    func_name = node_text(identifiers[1], source)
-                    path_hint = pkg_name  # Use package name as path_hint for disambiguation
-            else:
-                # Unqualified call: func()
-                func_name_node = find_child_by_type(node, "identifier")
-                if func_name_node:
-                    func_name = node_text(func_name_node, source)
-
-            if not func_name:
+        if node.type != "call":
+            continue
+        func = node.child_by_field_name("function")
+        if func is None:  # pragma: no cover - the grammar always fills it
+            continue
+        line = node.start_point[0] + 1
+        caller = _find_enclosing_function_r(node, decl_index)
+        src = caller.id if caller is not None else file_id
+        if func.type == "extract_operator":
+            rhs = func.child_by_field_name("rhs")
+            if rhs is not None and _r_callee_name(func, source)[0] is not None:
+                # ``obj$m()``, ``obj@m()``: a receiver nobody types.
+                edges.append(make_unresolved_edge(
+                    "r", src, node_text(rhs, source).strip("`"), line, PASS_ID, run_id,
+                    call_construct="method",
+                ))
+            continue
+        if func.type == "namespace_operator":
+            lhs, rhs = func.child_by_field_name("lhs"), func.child_by_field_name("rhs")
+            if lhs is None or rhs is None or rhs.type != "identifier":
                 continue
-
-            # Skip library/require/source - handled in pass 1 (imports edges /
-            # source symbols)
-            if func_name in ("library", "require", "source"):
+            qualifier, name = node_text(lhs, source), node_text(rhs, source)
+            if name in ("library", "require", "source"):
                 continue
-
-            # Regular function call - create edge if inside a function
-            caller = _find_enclosing_function_r(node, decl_index)
-            if caller:
-                # Use resolver for callee resolution with path_hint
-                lookup_result = resolver.lookup(func_name, path_hint=path_hint)
-                # ADR-0039 ruling 6: a resolved plain call's match quality
-                # interpolates in the ast_call_direct band, and a builtin or
-                # external target derives the unresolved base (ADR-0037).
-                target = lookup_result.symbol if lookup_result.found else None
-                resolved = target is not None
-                if target is not None:
-                    dst_id = target.id
-                elif path_hint:
-                    dst_id = f"r:external:{path_hint}::{func_name}"
-                else:
-                    dst_id = f"r:builtin:{func_name}"
-
-                if path_hint:
-                    # ADR-0039 caller-valued: qualified_call is a pending-
-                    # classification placeholder with no seeded band (its
-                    # cluster-D audit may fold it into a call pathway), so
-                    # ``pkg::f()`` keeps its own values until then.
-                    edge = Edge.create(
-                        src=caller.id,
-                        dst=dst_id,
-                        edge_type="calls",
-                        line=start_line,
-                        confidence=(
-                            0.95 * lookup_result.confidence if resolved else 0.75
-                        ),
-                        is_resolved=resolved,
-                        origin=PASS_ID,
-                        evidence_type="qualified_call",
-                        origin_run_id=run_id,
-                    )
-                else:
-                    edge = Edge.create(
-                        src=caller.id,
-                        dst=dst_id,
-                        edge_type="calls",
-                        line=start_line,
-                        resolution_score=(
-                            lookup_result.confidence if resolved else None
-                        ),
-                        is_resolved=resolved,
-                        origin=PASS_ID,
-                        evidence_type="ast_call_direct",
-                        origin_run_id=run_id,
-                    )
-                edges.append(edge)
+            edges.append(make_unresolved_edge(
+                "r", src, name, line, PASS_ID, run_id,
+                module_hint=qualifier, qualifier=qualifier,
+            ))
+            continue
+        if func.type != "identifier":
+            continue
+        name = node_text(func, source)
+        # library/require/source: the imports edges and ``source`` symbols
+        # of pass 1, and the file's table.
+        if name in ("library", "require", "source"):
+            continue
+        meaning, nested, in_function = _lexical_binding(node, name, scope_of)
+        target, scoped_by = nested, resolved_by.LEXICAL_SCOPE
+        if meaning == _NOTHING:
+            own = [b for b in tree.defined_in(rel_path, name) if in_function or b[0] <= node.start_byte]
+            if in_function and len(own) > 1 and role != "code":
+                # A package's files are all sourced before any of its
+                # functions runs, so its last definition is the one; a
+                # script's function may run between two of them.
+                meaning = _UNDECIDED
+            elif own:
+                target = max(own, key=lambda b: b[0])[1]
+                scoped_by = resolved_by.SAME_FILE
+        if target is None and package_files and meaning == _NOTHING:
+            holders = [f for f in package_files if tree.defined_in(f, name)]
+            if len(holders) == 1:
+                target = max(tree.defined_in(holders[0], name), key=lambda b: b[0])[1]
+                scoped_by = resolved_by.SAME_MODULE
+        if target is None:
+            edges.append(make_unresolved_edge("r", src, name, line, PASS_ID, run_id))
+            continue
+        edges.append(Edge.create(
+            src=src,
+            dst=target.id,
+            edge_type="calls",
+            line=line,
+            is_resolved=True,
+            origin=PASS_ID,
+            evidence_type="ast_call_direct",
+            origin_run_id=run_id,
+            resolved_by=scoped_by,
+        ))
 
 
 class RAnalyzer(TreeSitterAnalyzer):
     """Tree-sitter-based analyzer for R source files.
 
     Extracts function definitions, library/require imports, source() calls,
-    and function call edges with NameResolver for cross-file resolution.
+    function call edges on R's scoping (module docstring, "Calls"), and a
+    ``call`` UsageContext per called name per holder (module docstring).
     Uses language_pack_name for the r grammar with fallback to standalone tree_sitter_r.
     """
 
@@ -551,7 +1080,7 @@ class RAnalyzer(TreeSitterAnalyzer):
             return tree_sitter.Parser(tree_sitter.Language(tree_sitter_r.language()))  # pragma: no cover
 
     def analyze(self, repo_root: Path, max_files: int | None = None) -> AnalysisResult:
-        """Run R analysis with cross-file NameResolver-based call resolution."""
+        """Run R analysis: symbols of every file, then calls on R's scoping."""
         if not self._check_grammar_available():  # pragma: no cover
             return AnalysisResult(  # pragma: no cover
                 skipped=True,  # pragma: no cover
@@ -567,8 +1096,8 @@ class RAnalyzer(TreeSitterAnalyzer):
         symbols: list[Symbol] = []
         edges: list[Edge] = []
 
-        # Global symbol registry for cross-file resolution: name -> Symbol
-        global_symbol_registry: dict[str, Symbol] = {}
+        # Each file's top-level functions by name (``_RTree``).
+        top_level: dict[str, dict[str, list[tuple[int, Symbol]]]] = {}
 
         try:
             parser = self._create_parser()
@@ -586,13 +1115,14 @@ class RAnalyzer(TreeSitterAnalyzer):
 
         r_files = list(find_r_files(repo_root))
 
-        # Store parsed trees for pass 2: (rel_path, source, tree, loaded_packages)
-        parsed_files: list[tuple[str, bytes, object, set[str]]] = []
+        # Store parsed trees for pass 2: (rel_path, source, tree, attached
+        # packages, sourced paths)
+        parsed_files: list[tuple[str, bytes, "tree_sitter.Tree", list[str], list[str]]] = []
 
         # Pass 1: Extract symbols from all files
         for r_path in r_files:
             try:
-                rel_path = str(r_path.relative_to(repo_root))
+                rel_path = r_path.relative_to(repo_root).as_posix()
                 source = r_path.read_bytes()
                 tree = parser.parse(source)
                 files_analyzed += 1
@@ -605,43 +1135,80 @@ class RAnalyzer(TreeSitterAnalyzer):
                     rel_path,
                     symbols,
                     edges,
-                    global_symbol_registry,
+                    top_level.setdefault(rel_path, {}),
 
                     run_id=run.execution_id,
                 )
+                # Two same-name declarations on one line are two symbols with one
+                # location id: the later takes its ``@<column>`` (ADR-0036 Ruling 1),
+                # before the edge pass reads an id off a symbol.
+                distinguish_same_line_ids(symbols[before:])
                 populate_docstrings_from_tree(tree.root_node, source, symbols[before:])
 
-                # Extract loaded packages for ADR-0007
-                loaded_packages = _extract_loaded_packages(tree.root_node, source)
-
                 # Store for pass 2
-                parsed_files.append((rel_path, source, tree, loaded_packages))
+                parsed_files.append((
+                    rel_path, source, tree,
+                    _extract_loaded_packages(tree.root_node, source),
+                    _sourced_paths(tree.root_node, source),
+                ))
 
             except Exception as e:  # pragma: no cover
                 files_skipped += 1  # pragma: no cover
                 warnings_list.append(f"Failed to parse {r_path}: {e}")  # pragma: no cover
                 failed_files_list.append({"path": str(r_path.relative_to(repo_root)), "reason": f"{type(e).__name__}: {e}"})  # pragma: no cover
 
-        # Create resolver from global registry
-        resolver = NameResolver(global_symbol_registry)
+        r_tree = _RTree(repo_root, [f[0] for f in parsed_files], top_level, parser)
+        import_scopes: dict[str, ImportScope] = {}
 
-        # Pass 2: Extract edges using resolver
-        for rel_path, source, tree, loaded_packages in parsed_files:
+        # The paths the orchestrator will give a file node of its own: one
+        # holding a symbol, or one an ``imports`` edge leaves (WI-dagif /
+        # WI-ramuv). Any other file a usage context names gets its file
+        # symbol here, or the context would name nothing.
+        anchored_paths = {s.path for s in symbols}
+        anchored_ids = {e.src for e in edges}
+        usage_contexts: list[UsageContext] = []
+
+        # Pass 2: Extract edges, and each file's table
+        for rel_path, source, tree, attached, sourced in parsed_files:
             # This file's functions by declaration position (INV-midag): a
             # name-keyed map keeps one symbol per name.
             decl_index = symbols_at(
                 [s for s in symbols if s.path == rel_path and s.kind == "function"])
 
+            file_contexts = _extract_r_usage_contexts(
+                tree.root_node, source, rel_path, decl_index)
+            usage_contexts.extend(file_contexts)
+            file_id = make_file_id("r", rel_path)
+            if (
+                rel_path not in anchored_paths and file_id not in anchored_ids
+                and any(c.symbol_ref == file_id for c in file_contexts)
+            ):
+                symbols.append(Symbol(
+                    id=file_id,
+                    name=rel_path,
+                    kind="file",
+                    language="r",
+                    path=rel_path,
+                    span=Span(
+                        start_line=1, start_col=0,
+                        end_line=tree.root_node.end_point[0] + 1,
+                        end_col=0,
+                    ),
+                    origin=PASS_ID,
+                    origin_run_id=run.execution_id,
+                ))
+
             _extract_r_edges(
                 tree.root_node,
                 source,
+                rel_path,
                 edges,
                 decl_index,
-                resolver,
-                loaded_packages,
+                r_tree,
 
                 run_id=run.execution_id,
             )
+            import_scopes[rel_path] = r_tree.import_scope(rel_path, attached, sourced)
 
         duration_ms = int((time.time() - start_time) * 1000)
 
@@ -654,7 +1221,9 @@ class RAnalyzer(TreeSitterAnalyzer):
         return AnalysisResult(
             symbols=symbols,
             edges=edges,
+            usage_contexts=usage_contexts,
             run=run,
+            import_scopes=import_scopes,
         )
 
 
@@ -672,7 +1241,7 @@ def analyze_r_files(repo_root: Path) -> AnalysisResult:
 
     Uses two-pass analysis:
     - Pass 1: Extract all symbols from all files
-    - Pass 2: Extract edges using NameResolver for cross-file resolution
+    - Pass 2: Extract call edges on R's scoping, and each file's table
 
     Args:
         repo_root: Path to the repository root

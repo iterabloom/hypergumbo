@@ -23,6 +23,33 @@ When CI fails but tests pass locally, use `./scripts/ci-debug`:
 ./scripts/ci-debug cron-status origin/dev 60
 ./scripts/ci-debug logs self-claims-gate <sha>   # one STEP's transcript; found on ANY gate reporting on <sha> (WI-ratam)
 
+# A RED SCHEDULED RUN: which commits (and PRs) to look at, per failure (WI-finat).
+# The range is the last passed scheduled commit to the red one, from the
+# verdicts on origin/badges; each failed step's log is fetched. Arms: a failed
+# test its PR's CI ran and passed ("scheduled environment": another Python, a
+# step that installs fewer packages); one its PR's manifest did not run (a
+# listed file whose test is deselected by statement counts as not run); no
+# commit touched it ("dependency": installed versions green vs red); a gate's
+# flagged callable (commits that added or removed the name); an uncovered
+# line (the commit that last changed it, else commits that changed the tests
+# the index records on it). It names commits to READ, not a verdict.
+./scripts/ci-debug trace                   # full-suite
+./scripts/ci-debug trace nightly-3.10      # one nightly leg
+# A run older than the published verdicts (before 2026-11-17): give the range and logs.
+./scripts/ci-debug trace --green <sha> --red <sha> --log test-agent-infra=red.log \
+    --green-log test-agent-infra=green.log
+./scripts/ci-debug pr-of <sha>             # the PR that merged a commit
+# The ledger (WI-taguj): one row per scheduled run, its PRs, what each PR's
+# manifest left out, and whether the run found a failure or an uncovered line
+# a PR's manifest had not run. Its last line is the selection's error rate.
+# A run with no verdict, or a red run it cannot trace, is "unknown", never clean.
+git fetch origin badges && ./scripts/ci-debug pipelines /tmp/p.jsonl 3
+./scripts/ci-debug trace --ledger full-suite --pipelines /tmp/p.jsonl   # --json too
+# Woodpecker's pipeline records (event, created, started, finished, status), 50 a
+# page, to a local file; the newest N again in full with every step's times
+# (WI-rubak: run lengths, runner idle time, a PR's setup before its first test).
+./scripts/ci-debug pipelines /tmp/p.jsonl 40 120
+
 # Analyze tree-sitter dependencies (finds missing packages)
 ./scripts/ci-debug analyze-deps
 
@@ -42,7 +69,8 @@ When CI fails but tests pass locally, use `./scripts/ci-debug`:
 **`auto-pr` exit-code recovery.** When `./scripts/auto-pr` exits non-zero:
 
 - **Exit 0:** Success — PR merged or vPR queued. If vPR queued, run `./scripts/auto-pr flush` when remote is available.
-- **Exit 1:** Failure. Run `./scripts/ci-debug status` to diagnose, fix the issue, then either re-run `./scripts/auto-pr` or `./scripts/merge-pr <PR_NUM> --wait-for-ci`.
+- **Exit 1:** Failure. Run `./scripts/ci-debug status` to diagnose, fix the issue in a new commit, then re-run `./scripts/auto-pr` (it pushes and polls the commit it pushed). `./scripts/merge-pr <PR_NUM> --wait-for-ci` after a push made by hand is the second choice: started within seconds of the push it can read the pull request's previous head and return that commit's failed status at once, so first check that `ci-debug status` shows the new commit.
+- **Exit 1 with `scheduled gate: the full suite is RED ...` and `MERGING IS STOPPED`** (recorded state `blocked_scheduled_red`): not a failure of this pull request's CI. The last scheduled full run is red and the branch names no red step. Fix or revert what the scheduled run found, in a branch whose commit carries `Fixes-scheduled-run: <step>`; once commits naming every red step are on dev, other changes merge again. Do not merge past it with `merge-pr`.
 - **Exit 2:** Timeout (CI stuck or slow). Try `./scripts/merge-pr <PR_NUM> --wait-for-ci --timeout 3600`, or if CI already passed, `./scripts/merge-pr <PR_NUM>` to merge immediately. If CI remains stuck, follow Scenario B.
 - **Exit 3:** Hung (no CI jobs started after 5 min). `auto-pr` already retried with exponential backoff (close PR, wait, repush — up to 4 times). All retries failed, meaning CI runners may be down. Follow Scenario B. Do NOT manually kill processes, clear PR_PENDING, or start new branches.
 
@@ -50,7 +78,7 @@ When CI fails but tests pass locally, use `./scripts/ci-debug`:
 
 **CI workflow topology:**
 - **`ci.yml`**: Fast per-PR check (smart-test on changed packages). Gates merge. **The self-claim drift gate is NOT here** — it was removed from the per-PR pipeline on 2026-08-30 (owner decision) once it became the critical path at ~14 min, against the 3m49s its move into that pipeline was justified on. A self-claim regression is therefore no longer merge-blocking; it surfaces on the next full-suite cron, up to ~12h later. **One shape is merge-blocking again (INV-jojog, 2026-10-17):** the `claims-coverage` step runs `scripts/check-claims-coverage` (~30 s: the python analyzer over the shipped roots, then `verify_claims`' own coverage decision) and fails a PR whose shipped code calls a module the I/O catalogue can neither row nor enumerate — the shape behind four of the five self-claims reds since 09-03. Its exit 1 prints the module and the remedy (a dated `module_completeness` entry at the exact slot); exit 2 is infrastructure.
-- **`full-suite.yml`**: Periodic validation (twice daily at 01:00 and 13:00 UTC + manual dispatch). **Now the ONLY arm of the self-claim drift gate.** Its six steps collapse into one aggregate commit status on GitHub, so a drift verdict reads as "full-suite is red" there — `ci-debug cron-status` finds the verdict wherever it landed AND names each step's own verdict beneath it (`OK` / `FAIL` / `ERR` / `SKIP`), so attribution needs no log fetch and a sibling sitting red no longer masks this gate (INV-bozid, both halves). Use `ci-debug logs <step>` for the transcript of the step it names. The per-gate workflow-file split (remedy (a)) is only needed if a gate ever wants its own GitHub check context. Runs all packages in parallel. Does NOT trigger on push to dev — with 20+ merges/day and singleton concurrency, the queue never clears. Stop-the-line fires from scheduled runs, so there may be a delay between a breaking merge and the andon cord — this is expected, not a bug.
+- **`full-suite.yml`**: Periodic validation (three times daily at 01:00, 09:00 and 21:00 UTC + manual dispatch). **Now the ONLY arm of the self-claim drift gate.** Its last step, `publish-verdict`, pushes each step's result, the commit and the coverage figure to `scheduled/full-suite.json` on the `badges` branch (each nightly leg pushes `scheduled/nightly-<version>.json`); session start reads those files from `origin/badges` and says when a run is red, too old, or could not be checked. Its steps collapse into one aggregate commit status on GitHub, so a drift verdict reads as "full-suite is red" there — `ci-debug cron-status` finds the verdict wherever it landed AND names each step's own verdict beneath it (`OK` / `FAIL` / `ERR` / `SKIP`), so attribution needs no log fetch and a sibling sitting red no longer masks this gate (INV-bozid, both halves). Use `ci-debug logs <step>` for the transcript of the step it names. The per-gate workflow-file split (remedy (a)) is only needed if a gate ever wants its own GitHub check context. Runs all packages in parallel. Does NOT trigger on push to dev — with 20+ merges/day and singleton concurrency, the queue never clears. Stop-the-line fires from scheduled runs, so there may be a delay between a breaking merge and the andon cord — this is expected, not a bug.
 - **`nightly.yml`**: Runs at 5:30 AM UTC. Multi-Python matrix (3.10–3.13) and integration tests, so release.yml can skip them when the release SHA was already covered. **It publishes ONE COMMIT STATUS PER MATRIX LEG** — `ci/woodpecker/cron/nightly/1` … `/4`, and no bare `.../nightly` context. This line previously named the contexts `nightly/test-matrix` / `nightly/integration-tests` and claimed "`ci-debug status` works for nightly runs too"; both were false and are corrected here (INV-bozid). `status` renders HEAD only, and a nightly verdict lands on whatever commit was tip at 5:30 — use **`ci-debug cron-status`**, which finds it wherever it is and names the failing leg. Measured the day that landed: leg 1 was FAILING sixteen commits back and `status` said nothing about it.
 - **`release.yml`**: Triggered by version tag push or manual dispatch. Security audit is a hard gate before publish. Test-matrix and integration-tests are deferred: if nightly already covered the SHA they're skipped, otherwise they run post-publish as verification.
 

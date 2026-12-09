@@ -5,6 +5,7 @@ from pathlib import Path
 
 from hypergumbo_core.analyze.base import find_child_by_type
 from unittest.mock import patch, MagicMock
+from hypergumbo_core.identity_schemes import SHAPE_ID_PREFIX
 
 class TestFindScalaFiles:
     """Tests for Scala file discovery."""
@@ -272,7 +273,7 @@ def helper(): Unit = {
         Scala method calls like svc.process() produce a field_expression
         AST node. The method name is the last identifier in the expression.
         """
-        from hypergumbo_lang_mainstream.scala import analyze_scala
+        from _scala_linked import analyze_and_link as analyze_scala  # ADR-0064: the linkers bind it
 
         scala_file = tmp_path / "App.scala"
         scala_file.write_text("""
@@ -1143,7 +1144,7 @@ class TestScalaParamTypeInference:
 
     def test_param_type_disambiguates_method_call(self, tmp_path: Path) -> None:
         """Type info from parameter resolves ambiguous method name."""
-        from hypergumbo_lang_mainstream.scala import analyze_scala
+        from _scala_linked import analyze_and_link as analyze_scala  # ADR-0064: the linkers bind it
 
         (tmp_path / "App.scala").write_text(
             "class Client {\n"
@@ -1163,7 +1164,7 @@ class TestScalaParamTypeInference:
         result = analyze_scala(tmp_path)
         call_edges = [
             e for e in result.edges
-            if e.edge_type == "calls" and "process" in e.src and "send" in e.dst
+            if e.edge_type == "calls" and "process" in e.src and "send" in e.dst and e.is_resolved
         ]
         assert len(call_edges) == 1
         # Should resolve to Client.send, not Server.send
@@ -1171,7 +1172,7 @@ class TestScalaParamTypeInference:
 
     def test_param_type_resolves_cross_file(self, tmp_path: Path) -> None:
         """Type info resolves method call across files via resolver."""
-        from hypergumbo_lang_mainstream.scala import analyze_scala
+        from _scala_linked import analyze_and_link as analyze_scala  # ADR-0064: the linkers bind it
 
         (tmp_path / "Client.scala").write_text(
             "class Client {\n"
@@ -1188,14 +1189,14 @@ class TestScalaParamTypeInference:
         result = analyze_scala(tmp_path)
         call_edges = [
             e for e in result.edges
-            if e.edge_type == "calls" and "process" in e.src and "send" in e.dst
+            if e.edge_type == "calls" and "process" in e.src and "send" in e.dst and e.is_resolved
         ]
         assert len(call_edges) == 1
         assert "Client" in call_edges[0].dst
 
     def test_constructor_type_disambiguates_method_call(self, tmp_path: Path) -> None:
         """Type info from val assignment resolves ambiguous method name."""
-        from hypergumbo_lang_mainstream.scala import analyze_scala
+        from _scala_linked import analyze_and_link as analyze_scala  # ADR-0064: the linkers bind it
 
         (tmp_path / "App.scala").write_text(
             "class UserRepository {\n"
@@ -1217,6 +1218,7 @@ class TestScalaParamTypeInference:
         call_edges = [
             e for e in result.edges
             if e.edge_type == "calls" and "run" in e.src and "findAll" in e.dst
+            and e.is_resolved
         ]
         assert len(call_edges) == 1
         # Should resolve to UserRepository.findAll, not OrderRepository.findAll
@@ -1278,7 +1280,7 @@ class TestScalaShapeId:
         result = analyze_scala(tmp_path)
         func = next(s for s in result.symbols if s.kind in ("function", "method"))
         assert func.shape_id is not None
-        assert func.shape_id.startswith("hgshapeid4:")
+        assert func.shape_id.startswith(SHAPE_ID_PREFIX)
 
     def test_class_has_shape_id(self, tmp_path: Path) -> None:
         from hypergumbo_lang_mainstream.scala import analyze_scala
@@ -1289,7 +1291,7 @@ class TestScalaShapeId:
         result = analyze_scala(tmp_path)
         cls = next(s for s in result.symbols if s.kind == "class")
         assert cls.shape_id is not None
-        assert cls.shape_id.startswith("hgshapeid4:")
+        assert cls.shape_id.startswith(SHAPE_ID_PREFIX)
 
 
 class TestScalaShortNameConfidencePenalty:
@@ -1298,38 +1300,10 @@ class TestScalaShortNameConfidencePenalty:
     Scala FP code idiomatically uses single-letter names (f, g, x, n) for
     lambda parameters and local defs. When these names match global symbols
     via suffix matching, the resulting edges are almost always false positives.
-    The analyzer applies a confidence penalty to make these easily filterable.
+    Since ADR-0064 no Scala call is bound by a name looked up among every
+    declaration, so no such edge is made at all (the penalty function went
+    with the last route that used it); these pin that none is low-confidence.
     """
-
-    def test_penalty_function_single_letter(self) -> None:
-        """Single-letter names get heavy penalty (0.15x)."""
-        from hypergumbo_lang_mainstream.scala import _short_name_penalty
-
-        assert _short_name_penalty("f") == 0.15
-        assert _short_name_penalty("g") == 0.15
-        assert _short_name_penalty("x") == 0.15
-        assert _short_name_penalty("n") == 0.15
-
-    def test_penalty_function_two_letter(self) -> None:
-        """Two-letter names get moderate penalty (0.50x)."""
-        from hypergumbo_lang_mainstream.scala import _short_name_penalty
-
-        assert _short_name_penalty("fn") == 0.50
-        assert _short_name_penalty("xs") == 0.50
-
-    def test_penalty_function_normal_names(self) -> None:
-        """Names with 3+ characters get no penalty (1.0x)."""
-        from hypergumbo_lang_mainstream.scala import _short_name_penalty
-
-        assert _short_name_penalty("map") == 1.0
-        assert _short_name_penalty("helper") == 1.0
-        assert _short_name_penalty("processItems") == 1.0
-
-    def test_penalty_function_empty_string(self) -> None:
-        """Empty string gets heavy penalty."""
-        from hypergumbo_lang_mainstream.scala import _short_name_penalty
-
-        assert _short_name_penalty("") == 0.15
 
     def test_single_letter_call_gets_low_confidence(self, tmp_path: Path) -> None:
         """A call to `f()` where `f` resolves to a global symbol gets low confidence."""
@@ -1536,8 +1510,9 @@ class TestScalaInvFahubReceiverGating:
         self, tmp_path: Path
     ) -> None:
         """The suppressed call emits the py.py-canonical shape: is_resolved=False,
-        dst ``scala:external:...:unresolved``, evidence_type=ast_call (→ 0.40),
-        meta ``call_construct=method``, and NO ``receiver_type_hint`` (untyped)."""
+        dst ``scala:external:...:unresolved``, meta ``call_construct=method``, and NO
+        ``receiver_type_hint`` (untyped). Since ADR-0064 every Scala stub is the
+        shared ``make_unresolved_edge``'s: evidence ``ast_call_direct`` (0.50)."""
         from hypergumbo_lang_mainstream.scala import analyze_scala
 
         (tmp_path / "models.scala").write_text(
@@ -1563,15 +1538,15 @@ class TestScalaInvFahubReceiverGating:
         e = copy_edges[0]
         assert e.is_resolved is False
         assert "external" in e.dst
-        assert e.evidence_type == "ast_call"
-        assert abs(e.confidence - 0.40) < 1e-9, e.confidence
+        assert e.evidence_type == "ast_call_direct"
+        assert abs(e.confidence - 0.50) < 1e-9, e.confidence
         assert (e.meta or {}).get("call_construct") == "method"
         assert "receiver_type_hint" not in (e.meta or {})
 
     def test_annotated_val_receiver_resolves(self, tmp_path: Path) -> None:
         """Recall recovery: a receiver typed by annotation (``val f: Foo = …``)
         resolves — the annotated-val type is threaded into the receiver map."""
-        from hypergumbo_lang_mainstream.scala import analyze_scala
+        from _scala_linked import analyze_and_link as analyze_scala  # ADR-0064: the linkers bind it
 
         (tmp_path / "App.scala").write_text(
             "class Foo {\n  def bar(): Unit = {}\n}\n"

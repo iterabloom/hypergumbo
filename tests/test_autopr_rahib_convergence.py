@@ -327,7 +327,7 @@ def test_gate_about_to_merge_returns_zero_with_merged_false(tmp_path: Path) -> N
 
 def test_gate_mergeable_but_poll_still_failing_returns_one(tmp_path: Path) -> None:
     """When mergeable=true but poll_ci still returns nonzero, the gate must
-    return 1 — caller proceeds with the close-and-repush as before."""
+    return 1 — caller proceeds with the close-and-repush."""
     rc, out = _run_gate(
         check_merged_rc=1,
         api_get_response='{"mergeable": true}',
@@ -405,8 +405,8 @@ def test_gate_mergeable_null_must_not_close_a_green_pr(tmp_path: Path) -> None:
 def test_gate_mergeable_null_then_red_ci_still_closes(tmp_path: Path) -> None:
     """Unknown mergeability with a RED CI retry still proceeds to the close.
 
-    The complement of the case above, and the one that keeps the fix from
-    being a blanket "never close". Deferring to CI only helps if CI actually
+    The complement of the case above, and the one that keeps the null
+    handling from being a blanket "never close". Deferring to CI only helps if CI actually
     gets to decide in both directions.
     """
     rc, out = _run_gate(
@@ -700,7 +700,14 @@ CONVERGED_DELIBERATE = frozenset(
     # `queued_vpr` does: the run did exactly what it set out to do. It did not
     # merge, and it did not fail to merge — it handed the poll to a watcher
     # that outlives the caller's turn, and that watcher writes its own row.
-    {"queued_vpr", "governance_pending", "noop_empty_queue", "detached_watching"}
+    #
+    # `blocked_scheduled_red` (WI-kidop): the last scheduled full run is red
+    # and the change names no red step, so the run refused to push, or left
+    # its pull request open and unmerged. That is the owner's rule applied,
+    # not a failure of auto-pr; it is here and not under CONVERGED_FAILURE so
+    # that a day of blocked runs does not read as a day of failing ones.
+    {"queued_vpr", "governance_pending", "noop_empty_queue", "detached_watching",
+     "blocked_scheduled_red"}
 )
 
 # A FOURTH bucket, deliberately not folded into any of the three above. A run

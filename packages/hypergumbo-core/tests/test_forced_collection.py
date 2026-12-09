@@ -1,20 +1,15 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The pipeline forces a garbage collection only on a large graph.
 
-``run_survey`` called ``gc.collect()`` after writing each budget tier and
-once before the final write: four full collections per run. They were put
-there to give memory back early on very large repositories. A full
-collection walks every tracked object in the process, so its cost depends on
-the size of the PROCESS, not of the run: 0.17 to 0.34 s each on five real
-repositories of 1,000 to 14,000 symbols and 1.4 to 1.6 s on one of 117,000,
-freeing nothing on any of the six (0 MB; the lists are released by reference
-counting when they are deleted), and 0.36 s each inside a loaded test worker:
-30% of the test time of the forty slowest test files
-(``~/hypergumbo_lab_notebook/slow_tests_11142026``).
-
-So nothing is forced below a graph larger than any of those, and a larger
-run behaves as before. What is pinned: the rule itself, and that BOTH sites
-go through it.
+``run_survey`` asks for ``gc.collect()`` after writing each budget tier and
+once before the final write, to give memory back early on very large
+repositories. A full collection walks every tracked object in the process,
+so its cost depends on the size of the PROCESS, not of the run, and it frees
+next to nothing: the symbol and edge lists are released by reference
+counting when they are deleted. So nothing is forced below
+``cli._FORCED_GC_MIN_GRAPH``, and a larger run still collects (the
+measurements behind the threshold: ``~/hypergumbo_lab_notebook/slow_tests_11142026``).
+What is pinned: the rule itself, and that BOTH sites go through it.
 """
 
 from __future__ import annotations

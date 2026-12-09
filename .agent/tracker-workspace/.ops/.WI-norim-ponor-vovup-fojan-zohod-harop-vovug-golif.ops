@@ -1,0 +1,36 @@
+- op: create  # 5568
+  at: '2026-11-28T12:10:04Z'  # 5568
+  by: agent  # 5568
+  actor: jgstern_agent  # 5568
+  clock: 1  # 5568
+  nonce: '5568'  # 5568
+  data:  # 5568
+    kind: work_item  # 5568
+    title: "A per-file import table cannot say an import in force over part of a file, nor the packages that chained clauses open"  # 5568
+    status: todo_hard  # 5568
+    priority: 2  # 5568
+    parent:  # 5568
+    tags:  # 5568
+    - shared_call_resolution  # 5568
+    - infrastructure_linkers  # 5568
+    - analysis_quality  # 5568
+    isbefore: []  # 5568
+    duplicate_of: []  # 5568
+    not_duplicate_of: []  # 5568
+    pr_ref:  # 5568
+    description: "WHAT. ImportScope is one table per file. Scala (and Kotlin for the first) has scopes the table cannot express:\n\n1. A BLOCK-SCOPED IMPORT. `def f = { import scala.sys.process.Process; Process(c) }` binds the name inside the block only. The Scala adapter (PR #2431) keeps such an import out of the table and withholds the module slot outside the block: a call inside the block is then unresolved where the language binds it.\n2. CHAINED PACKAGE CLAUSES. `package org.apache.pekko` / `package actor` opens both packages; one clause `package org.apache.pekko.actor` opens only the last. `own_namespace` holds one namespace: 263 of 441 files on cats core + sbt main have chained clauses and hand over `own_namespace=None`, so the same-package step is not asked for them through that route.\n3. PRECEDENCE. In Scala a wildcard import outranks a same-package member declared in ANOTHER file; in the lookup's order the caller's package is asked first. Not measured: no site on the two trees was found to depend on it.\n\nEXPECTED. A count of calls left open by (1) and (2) on a Scala tree that uses them (pekko, lila); then either scoped entries in the table (a line range on a binding) or a statement that the loss is accepted.\n\nFOUND IN ADR-0064 batch 5d (PR #2431). Detail: ~/hypergumbo_lab_notebook/batch5d_11262026/scala_RESULTS.md."  # 5568
+    fields: {}  # 5568
+- op: discuss  # f2e7
+  at: '2026-11-28T15:50:30Z'  # f2e7
+  by: agent  # f2e7
+  actor: jgstern_agent  # f2e7
+  clock: 2  # f2e7
+  nonce: f2e7  # f2e7
+  message: "Two more languages with the same gap, from batch 5e (PR #2438): OCaml `let open M in ..`, `M.(e)` and an `open` in the middle of a file: 788 opens on vpnkit/src + datakit are in no table (the adapter withholds a bind where such an open stands between the call and a file-local binding, and reports the call with that open's module as qualifier); Elixir `import` / `alias` written inside one function or one module of a file: 58 directives on phoenix/lib + livebook/lib go into the one file table. A binding with a line range would carry all three languages.\n"  # f2e7
+- op: discuss  # e934
+  at: '2026-11-30T14:37:29Z'  # e934
+  by: agent  # e934
+  actor: jgstern_agent  # e934
+  clock: 3  # e934
+  nonce: e934  # e934
+  message: "Elixir is a second language with this limit: import/2 and alias/2 are lexical (\"import/2 is lexical\"; an alias inside `plus/2` does not reach `minus/2`), and the Elixir analyzer applies one file's imports and aliases to every module and function in it (WI-dolut reader, rulings_11292026/dolut/elixir.md 9d and 10a/10b, fixtures fx/lex8, fx/al2, fx/al3: `B.b -> M.f` where Elixir binds ExternalLib.f/1)."  # e934

@@ -205,8 +205,10 @@ contract B {
         assert g.out("A.run") == ["Base.inh"]
         assert g.out("A.run", "references") == ["Base.Seen"]
         inherited = g.edge("A.run", "Base.inh")
-        assert inherited.evidence_type == "ast_call_inherited"
+        assert inherited.evidence_type == "ast_call"
+        assert inherited.resolved_by == "own_type"
         assert inherited.confidence == pytest.approx(0.90)
+        assert inherited.confidence_source == "emitter_constant"
 
     def test_base_declared_in_another_file(self, tmp_path: Path) -> None:
         _write(tmp_path, "far.sol", """
@@ -313,8 +315,10 @@ contract Bottom is Left, Right {
         g = _Graph(tmp_path)
         assert g.out("Bottom.who") == ["Right.who"]
         to_base = g.edge("Bottom.who", "Right.who")
-        assert to_base.evidence_type == "ast_call_inherited"
+        assert to_base.evidence_type == "ast_call"
+        assert to_base.resolved_by == "own_type"
         assert to_base.confidence == pytest.approx(0.90)
+        assert to_base.confidence_source == "emitter_constant"
 
     def test_super_with_no_base_member_is_unresolved(self, tmp_path: Path) -> None:
         _write(tmp_path, "t.sol", """
@@ -496,7 +500,7 @@ contract B { function who() public {} }
         assert g.out("A.who") == ["Base.who"]
         edge = g.edge("A.who", "Base.who")
         assert edge.evidence_type == "ast_call_direct"
-        assert edge.meta == {"receiver": "qualified"}
+        assert edge.meta == {"receiver": "qualified"} and edge.resolved_by == "qualified"
 
     def test_library_in_another_file(self, tmp_path: Path) -> None:
         _write(tmp_path, "lib.sol", """
@@ -570,7 +574,7 @@ contract A {
 """ + self.CALLEES)
         g = _Graph(tmp_path)
         assert g.out("A.run") == ["B.other"]
-        assert g.edge("A.run", "B.other").evidence_type == "ast_call_type_inferred"
+        assert (g.edge("A.run", "B.other").evidence_type, g.edge("A.run", "B.other").resolved_by) == ("ast_call", "receiver_type")
 
     def test_local_variable_type_names_the_contract(self, tmp_path: Path) -> None:
         _write(tmp_path, "t.sol", """
@@ -631,7 +635,7 @@ contract A {
 """ + self.CALLEES)
         g = _Graph(tmp_path)
         assert g.out("A.run") == ["C", "C.other"]
-        assert g.edge("A.run", "C.other").evidence_type == "ast_call_type_inferred"
+        assert (g.edge("A.run", "C.other").evidence_type, g.edge("A.run", "C.other").resolved_by) == ("ast_call", "receiver_type")
 
     def test_conversion_to_a_type_in_another_file(self, tmp_path: Path) -> None:
         _write(tmp_path, "i.sol", """

@@ -30,7 +30,7 @@ import pytest
 import hypergumbo_core.io_boundary as iob
 from hypergumbo_core.cli import (
     _loaded_catalogue_files,
-    _resolve_io_overlay_origins,
+    _resolve_io_overlay_layers,
     _split_community_overlays,
 )
 from hypergumbo_core.function_summaries import (
@@ -115,7 +115,7 @@ class TestTheOperatorsOverlays:
 
         def resolve(flag: bool) -> list[str]:
             args = argparse.Namespace(io_primitives=None, no_default_overlays=flag)
-            return [p.name for p, _ in _resolve_io_overlay_origins(args)]
+            return [p.name for p, _ in _resolve_io_overlay_layers(args)[0]]
 
         assert resolve(False) == [_SHIPPED_HTTP.name]
         assert resolve(True) == []

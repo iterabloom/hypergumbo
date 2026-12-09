@@ -1,0 +1,52 @@
+- op: create  # 9070
+  at: '2026-12-01T19:50:02Z'  # 9070
+  by: agent  # 9070
+  actor: jgstern_agent  # 9070
+  clock: 1  # 9070
+  nonce: '9070'  # 9070
+  data:  # 9070
+    kind: work_item  # 9070
+    title: "A refused tie's unresolved call edge drops the candidates the lookup kept; consumers rebuild a cruder set by name (reuse WI-kodag's candidate meta)"  # 9070
+    status: todo_hard  # 9070
+    priority: 3  # 9070
+    parent:  # 9070
+    tags:  # 9070
+    - call_graph  # 9070
+    - shared_call_resolution  # 9070
+    - analysis_quality  # 9070
+    isbefore: []  # 9070
+    duplicate_of: []  # 9070
+    not_duplicate_of: []  # 9070
+    pr_ref:  # 9070
+    description: "WHAT\nWhen the shared lookup refuses a tie (NameResolver.lookup: several holders, nothing in the language choosing; analyze.base.refused_tie), the LookupResult keeps the candidates, but the emitted unresolved edge does not: it carries the callee name and the call-site facts only. Consumers that need \"what may this call run\" rebuild a set by name (cli.unresolved_call_hops for dead-code-maybe: same short name, language family and argument count), which is cruder than the set the resolver already had: it also admits holders the caller's import scope excluded, and a common name (get, close) admits every holder in the tree.\n\nEXISTING MECHANISM TO REUSE (do not add a second one)\nWI-kodag: since PR #2476 a C++ call recorded as an ambiguous overload choice writes the admitted definitions in meta.overload_candidates, and dead-code-maybe reaches each (cli.overload_candidate_hops). That item covers calls WITH a pick (C++, and Swift / F# / Nim, which write none). This item covers calls with NO pick (refused ties). One meta key (or one renamed general key) should hold both; the owner may fold this item into WI-kodag.\n\nEXPECTED\nA refused tie's unresolved edge carries the ids of the candidates the lookup admitted; dead-code-maybe and slice read them (and state whether they follow them); unresolved_call_hops falls back to the by-name set only where no candidates were written.\n\nCHECK FIRST (owner rules)\n- A new meta key is a schema addition (0.x: a PATCH); check the meta-write discipline and the generated docs.\n- Whether anything the stable id or the edge id hashes would change: edge ids are what unresolved stand-ins are keyed by; measure on the 51 trees before building, and ask before any bump.\n- Size: how many unresolved edges are refused ties (PR A: 737 refused on 51 trees) versus names nothing declares (no candidates to write).\n\nRelated: the census of why calls stay unresolved, filed with this one."  # 9070
+    fields: {}  # 9070
+- op: discuss  # 868a
+  at: '2026-12-01T19:50:15Z'  # 868a
+  by: agent  # 868a
+  actor: jgstern_agent  # 868a
+  clock: 2  # 868a
+  nonce: 868a  # 868a
+  message: "Companion item filed the same day: WI-vumil-golan-duluz-vitum-vifos-mogub-molig-modak (census of why calls stay unresolved). Same mechanism as WI-kodag-tipig-jovor-nozif-gisub-kidam-vukiz-sotip (meta.overload_candidates, calls with a pick); this one covers calls with no pick. A fold into WI-kodag-tipig-jovor-nozif-gisub-kidam-vukiz-sotip is the owner's call: surfaced, not performed."  # 868a
+- op: update  # 69b8
+  at: '2026-12-02T09:07:24Z'  # 69b8
+  by: agent  # 69b8
+  actor: jgstern_agent  # 69b8
+  clock: 3  # 69b8
+  nonce: 69b8  # 69b8
+  set: {}  # 69b8
+  add:  # 69b8
+    isbefore: [INV-jutog-zatah-satun-bibin-tamiv-hatiz-vovur-sakar]  # 69b8
+- op: discuss  # b013
+  at: '2026-12-02T09:07:24Z'  # b013
+  by: agent  # b013
+  actor: jgstern_agent  # b013
+  clock: 4  # b013
+  nonce: b013  # b013
+  message: "Fold 2026-12-02 (owner: fold the cross-priority duplicates found from the WI-sagiv cleanup). Linked isbefore INV-jutog-zatah-satun-bibin-tamiv-hatiz-vovur-sakar: the owner kept INV-jutog open on 2026-12-02 because its candidates-kept half does not hold in the output, and this item is that half. Whether this item folds into WI-kodag stays the owner's open call."  # b013
+- op: discuss  # 1b3c
+  at: '2026-12-04T01:47:01Z'  # 1b3c
+  by: agent  # 1b3c
+  actor: jgstern_agent  # 1b3c
+  clock: 5  # 1b3c
+  nonce: 1b3c  # 1b3c
+  message: "State after PR #2544 (merged 2026-12-04, dev 0ba3e48dc), which added three writers of meta.candidates: a Luau refused tie; a same-name refusal of the inherited-calls linker (a class name on the stub means several classes: the method the call would run from each); a C++ own-file overload tie. Readers on dev: dead-code-maybe (cli.tied_overload_hops), method_call_recovery, the shared pass (it leaves a stub tied among one callable's overloads alone), io-boundaries (such a stub is no potential external call). slice does not read candidates.\nRefusals that still state none, read in the code on dev (linkers/inherited_calls.py): _type_meant returns _NOT_BOUND when a written type name means two visible types, with the types in hand; _imported_function returns None when the imports lead to two declarations and drops the list it found. Neither was changed: each needs more than the refusal site (the Site 2 walk per type; threading through _imported_callees).\nThe same-name refusals changed no stub on libzmq, httpx, jedis, okhttp or Polly: their files hand over import tables, which settle or refuse the type before those guards are asked.\nNOT CLOSED: this item's EXPECTED also asks that slice read the candidates, and its CHECK FIRST list was not re-run for this PR."  # 1b3c

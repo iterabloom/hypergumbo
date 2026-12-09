@@ -29,6 +29,8 @@ _CALLS = re.compile(r"""edge_type=["']calls["']""")
 CLASSIFIED: dict[str, tuple[str, str]] = {
     "d_lang": ("verified", "test_call_anchor_gate_extended1::test_d_lang_same_named_callables"),
     "fennel": ("verified", "test_call_anchor_gate_extended1::test_fennel_same_named_callables"),
+    "twig": ("verified", "test_call_anchor_gate_extended1::test_twig_macro_callers"),
+    "vhdl": ("verified", "test_call_anchor_gate_extended1::test_vhdl_same_named_callables"),
     "fish": ("verified", "test_call_anchor_gate_extended1::test_fish_same_named_callables"),
     "gdscript": ("verified", "test_call_anchor_gate_extended1::test_gdscript_same_named_callables"),
     "gleam": ("verified", "test_call_anchor_gate_extended1::test_gleam_same_named_callables"),
@@ -124,6 +126,48 @@ class B {
 }
 """)
     _assert_contained(analyze_d(tmp_path), [4, 7, 12, 18])
+
+
+def test_vhdl_same_named_callables(tmp_path: Path) -> None:
+    """Same-named shape: two overloads of one function in a package body, each
+    calling another function."""
+    from hypergumbo_lang_extended1.vhdl import analyze_vhdl_files
+
+    (tmp_path / "p.vhd").write_text(
+        "package p is\nend package;\npackage body p is\n"
+        "  function one return integer is begin return 1; end function;\n"
+        "  function two return integer is begin return 2; end function;\n"
+        "  function run(a : integer) return integer is\n  begin\n    return one;\n  end function;\n"
+        "  function run(a : integer; b : integer) return integer is\n  begin\n    return two;\n  end function;\n"
+        "end package body;\n"
+    )
+    _assert_contained(analyze_vhdl_files(tmp_path), [8, 12])
+
+
+def test_twig_macro_callers(tmp_path: Path) -> None:
+    """Same-named shape: none (a template declares a macro name once); this pins
+    which macro a call is credited to.
+
+    Not ``_assert_contained``: a Twig macro symbol spans its ``{% macro %}`` tag line
+    only, and widening a span moves the node id, so a call in the body is outside
+    every span. The caller is the innermost open macro; this pins it by name and
+    that no edge source dangles."""
+    from hypergumbo_lang_extended1.twig import analyze_twig
+
+    (tmp_path / "a.twig").write_text(
+        "{% macro one() %}1{% endmacro %}\n{% macro two() %}2{% endmacro %}\n"
+        "{% macro run() %}\n  {{ _self.one() }}\n{% endmacro %}\n"
+        "{% macro walk() %}\n  {{ _self.two() }}\n{% endmacro %}\n"
+    )
+    result = analyze_twig(tmp_path)
+    assert unemitted_edge_sources(result.symbols, result.edges) == []
+    by_id = {s.id: s for s in result.symbols}
+    callers = sorted(
+        (e.line, by_id[e.src].name, e.dst.split(":")[-2])
+        for e in result.edges
+        if e.edge_type == "calls" and e.src in by_id and by_id[e.src].kind == "macro"
+    )
+    assert callers == [(4, "run", "one"), (7, "walk", "two")], callers
 
 
 def test_fennel_same_named_callables(tmp_path: Path) -> None:

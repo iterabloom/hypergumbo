@@ -26,11 +26,14 @@ EXISTING mechanism for "a read's boundary is its handle's origin":
   is a ``pipe`` for java.py's receiver-origin stamp (WI-tusav), so the
   ``BufferedReader`` / ``InputStream`` read over it selects the ``ipc_recv`` twin.
 
+* go -- ``io.ReadAll`` / ``io.ReadFull`` / ``io.Copy`` drain a reader, so go.py
+  stamps the reader's origin exactly as it does for ``bufio.NewReader``, and
+  the drain rows are dual (WI-mamar): ``io.ReadAll`` over ``cmd.StdoutPipe()``
+  selects the ``ipc_recv`` twin.
+
 WHAT IS NOT: python's ``p.stdout.read()`` (an attribute of a typed receiver is
-not typed, so the read is ``external``), go's ``io.ReadAll(cmd.StdoutPipe())``
-(``io.ReadAll`` is a fixed ``fs_read`` row with no stream stamp). Each is
-pinned below as a control, so a later fix turns it red rather than passing
-unnoticed. (A source read inside a helper and returned to its caller is
+not typed, so the read is ``external``). It is pinned below as a control, so a
+later fix turns it red rather than passing unnoticed. (A source read inside a helper and returned to its caller is
 followed since INV-komoj; ``test_taint_return_flow.py`` pins it.)
 """
 from __future__ import annotations
@@ -249,6 +252,14 @@ class TestTheChildsOutputIsAReceive:
             "bufio.NewScanner", "bufio.Scanner.Text"}
 
 
+    def test_go_io_readall_over_a_stdout_pipe(self, tmp_path, monkeypatch) -> None:
+        """WI-mamar: the drain crosses the pipe it reads (was a pinned residual)."""
+        verdict = _verify(tmp_path, {"go.mod": _GO_GOMOD, "main.go": _GO_READALL},
+                          monkeypatch)
+        assert verdict["verdict"] == "violated", verdict["details"]
+        assert "io.ReadAll" in _source_primitives(verdict)
+
+
 class TestControls:
     def test_a_communicate_that_only_sends_mints_no_flow(
         self, tmp_path, monkeypatch,
@@ -270,11 +281,3 @@ class TestControls:
         verdict = _verify(tmp_path, {"app.py": _PY_STDOUT_ATTRIBUTE}, monkeypatch)
         assert verdict["verdict"] != "violated"
 
-    def test_residual_go_io_readall_over_a_pipe_is_not_reached(
-        self, tmp_path, monkeypatch,
-    ) -> None:
-        """RESIDUAL, pinned: ``io.ReadAll`` is a fixed ``fs_read`` row and
-        carries no stream stamp, so the pipe it drains mints nothing."""
-        verdict = _verify(tmp_path, {"go.mod": _GO_GOMOD, "main.go": _GO_READALL},
-                          monkeypatch)
-        assert verdict["verdict"] != "violated"

@@ -38,6 +38,7 @@ from hypergumbo_core.ir import Edge, ExternalRef, Span, Symbol, _compute_run_sig
 from hypergumbo_core.limits import Limits
 from hypergumbo_core.pass_metadata import PassMeta, PassMetadataLookup
 from hypergumbo_core.spec_validator import ValidationViolation, validate_ir
+from hypergumbo_core.identity_schemes import REPO_FINGERPRINT_PREFIX
 
 _TC = {"name": "python", "version": "3.11"}
 
@@ -193,12 +194,12 @@ def test_stamp_empty_metadata_pass_version_leaves_empty(tmp_path: Path) -> None:
 
 # --- Sub-step 4: repo_fingerprint -------------------------------------------------------
 def test_repo_fingerprint_stamps_none_only(tmp_path: Path) -> None:
-    runs = [_ar("a", repo_fingerprint=None), _ar("b", repo_fingerprint="hgrepofp3:preset")]
+    runs = [_ar("a", repo_fingerprint=None), _ar("b", repo_fingerprint=f"{REPO_FINGERPRINT_PREFIX}preset")]
     ctx = _ctx(tmp_path, analysis_runs=runs)
     _finalize_repo_fingerprint(ctx)
     assert ctx.repo_fingerprint  # computed and stashed for _freeze
     assert ctx.analysis_runs[0]["repo_fingerprint"] == ctx.repo_fingerprint
-    assert ctx.analysis_runs[1]["repo_fingerprint"] == "hgrepofp3:preset"
+    assert ctx.analysis_runs[1]["repo_fingerprint"] == f"{REPO_FINGERPRINT_PREFIX}preset"
 
 
 # --- Sub-step 6: skipped_into_limits ----------------------------------------------------
@@ -413,6 +414,7 @@ _SUBSTEPS = [
     "_finalize_compute_visibility",  # INV-jusot (7b, before commit)
     "_finalize_prune_repro_grammars",  # WI-fonod/WI-givad (7c, before commit)
     "_finalize_stamp_external_owner_ancestors",  # WI-gabuv (7d, after 7, before commit)
+    "_finalize_reproducible_runs",  # --reproducible (7e, after 3/4, before commit)
     "_finalize_commit_dicts",
     "_finalize_referential_integrity",
 ]
@@ -790,6 +792,33 @@ def test_finalize_keeps_is_exported_true_for_public(tmp_path: Path) -> None:
     _finalize_compute_visibility(_ctx(tmp_path, symbols=[s]))
     assert s.visibility == "public"
     assert s.is_exported is True  # public API member, kept
+
+
+def test_finalize_keeps_is_exported_where_the_producer_named_the_export_scope(
+    tmp_path: Path,
+) -> None:
+    """The one exception to "a non-public symbol is not exported": the producer
+    recorded WHERE the symbol is exported to (``meta['export_scope']``). A
+    Solidity library's ``internal`` function is the library's API, and its
+    visibility stays ``internal``."""
+    library_api = _sym_ex(
+        "MathLib.max", language="solidity", modifiers=["internal", "pure"],
+        is_exported=True, meta={"export_scope": "library"})
+    # Control: the same visibility with no scope recorded is cleared.
+    contract_internal = _sym_ex(
+        "Vault._record", language="solidity", modifiers=["internal"], is_exported=True)
+    # The scope keeps a flag, it never sets one.
+    not_exported = _sym_ex(
+        "MathLib.other", language="solidity", modifiers=["internal"],
+        is_exported=False, meta={"export_scope": "library"})
+    _finalize_compute_visibility(
+        _ctx(tmp_path, symbols=[library_api, contract_internal, not_exported]))
+    assert library_api.visibility == "internal"
+    assert library_api.is_exported is True
+    assert library_api.meta["export_scope"] == "library"
+    assert contract_internal.visibility == "internal"
+    assert contract_internal.is_exported is False
+    assert not_exported.is_exported is False
 
 
 def test_finalize_strips_visibility_modifiers_keeps_others(tmp_path: Path) -> None:

@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Objective-C analyzer using tree-sitter.
 
-This analyzer extracts classes, protocols, methods, and properties from
-Objective-C source files (.m, .mm, .h). It uses tree-sitter-objc for parsing
+This analyzer extracts classes, protocols, methods, properties and C
+functions from Objective-C source files (.m, .mm, .h). It uses tree-sitter-objc for parsing
 when available, falling back gracefully when the grammar is not installed.
 
 Node types handled:
@@ -12,6 +12,8 @@ Node types handled:
 - method_declaration: Method declarations in interfaces
 - method_definition: Method implementations
 - property_declaration: @property declarations
+- function_definition: C functions (WI-rivin), named by their function
+  declarator; a send in one is drawn from it
 - preproc_include: #import statements
 - message_expression: [receiver message] method calls
 
@@ -21,7 +23,8 @@ syntax is a syntax error to it, and its error recovery falls back to C: a
 ``@property`` under a ``NS_ASSUME_NONNULL_BEGIN`` becomes ``@`` plus a C
 ``function_declarator``, and no ``property_declaration`` node is produced at
 all. No published grammar release fixes this, so
-:func:`_objc_parse_source` retries a failing file through a
+:func:`_objc_macro_parse` (reached by both passes through
+:func:`_objc_parse`) retries a failing file through a
 byte-length-preserving rewrite of the three macro families that actually break
 the parse (``NS_ASSUME_NONNULL_BEGIN``/``_END`` in the wrapping position,
 ``NS_ENUM``/``NS_OPTIONS``/``NS_CLOSED_ENUM``, and availability/deprecation
@@ -30,16 +33,79 @@ strictly reduces ERROR nodes. **Both passes below go through it and both use the
 bytes it returns**: Pass 2 re-reads and re-parses the file, so rewriting in Pass 1
 alone would desynchronise the two passes' spans.
 
+Members under ``#ifdef`` (WI-rivin part 2): tree-sitter-objc reads the members
+of an ``@implementation`` / ``@interface`` / ``@protocol`` under ``#if`` as
+Objective-C but under ``#ifdef`` / ``#ifndef`` as C, so they were no symbols.
+:func:`_objc_parse` reparses such a file with those keywords spelled ``#if``
+(same bytes; :func:`_objc_member_branch_respelling`) and keeps the parse when
+it has less damage, while the branches are still named from the directives as
+written.
+
+Preprocessor branches in identity (WI-sifar, scheme v19): a class, protocol,
+method, property or C function hashes the ``#if`` / ``#ifdef`` / ``#else``
+branches open at it (``_objc_branch_slot`` over ``c_family_open_guards``), so
+two whole ``@implementation Foo`` under ``#ifdef A`` and its ``#else`` no
+longer tie; a declaration outside every branch, and every declaration of a
+header whose only conditional is its include guard, hashes what it did.
+
 Three-pass analysis:
-- Pass 1: Extract all symbols from all files and collect methods into a global registry
+- Pass 1: Extract all symbols from all files; per file, the methods of each class
+  by selector and side (``FileAnalysis.members``) and the declared classes of
+  properties and instance variables. The parts of one class in one file
+  (``@interface``, class extension, ``@implementation``, under the same
+  branches) are then merged into one class symbol: the first part is kept,
+  its base classes and protocols joined by the others'
+  (``_objc_merge_class_parts``). A named category hashes ``Foo(Extra)``, so
+  it merges apart from its class. A send in a merged-away part's body is
+  still drawn from the class, and where a same-name category shares the
+  file, the kept class gets ``contains`` edges to that part's members
+  (``_objc_merged_part_contains``).
 - Pass 1.5: Propagate each class's base_classes into its methods' meta['parent_base_classes'] (so .m @implementation methods inherit the .h @interface bases for framework pattern matching)
-- Pass 2: Extract edges using the global symbol registry — resolve method-call edges (local, then cross-file via NameResolver), emit #import edges, and emit unresolved calls with a module hint for PascalCase (class) receivers that the repo does not declare.
-  The cross-file registry is keyed by bare selector, which is weak evidence,
-  so a cross-file hit binds only when it is a method of the caller's own
-  class (via ``defer_bare_method_call``; history: INV-fahub). A different class's
-  method, or a tie the resolver leaves unresolved (``defer_unresolved_tie``),
-  is withheld and emitted as an unresolved edge carrying ``enclosing_class``,
-  for the ``inherited_calls`` Site-1 walker.
+- Pass 2: Emit #import edges and one call edge per message send.
+
+Which sends the analyzer binds, and what it reports (ADR-0064, batch 5d).
+Objective-C has one flat namespace of classes and no overloading: a method is
+its class, its selector (labels and colons) and its side (``-`` instance,
+``+`` class). A send is bound here only on what the language gives in hand:
+
+* ``[self sel]``: the class the send is written in, found by POSITION, and its
+  method of that selector and of the caller's side declared or defined in THIS
+  file (a definition before a declaration; two of either: not bound). Marked
+  ``own_type``. ``[[self class] sel]`` is the same with the class side.
+* ``[Foo sel]`` with ``Foo`` a class name: the class method ``+sel`` of ``Foo``
+  declared or defined in THIS file, by the same rule. Marked ``qualified``.
+
+Every other send goes out as an unresolved stub with its facts, and the shared
+linkers decide through the file's table (an empty one, of namespaces: an
+``#import`` names a file of text, ``@class`` a name, neither binds one):
+``enclosing_class`` for a send to ``self`` the file does not answer
+(``super_receiver`` for ``super``); ``qualifier`` for a class message; the
+declared class in ``receiver_type_hint`` for a receiver whose type the code
+states (a local, a parameter of a method, of a C function or of a block, a
+fast-enumeration variable, an instance variable or the ``_name`` a property
+synthesises, ``self.<property>``, a nested send whose return type is
+registered or whose selector is of the ``alloc`` / ``new`` / ``init`` family,
+which returns its receiver's class); nothing for ``id`` or any receiver nobody
+types. Deleted: the bind by selector among the methods of the caller's file
+whatever the receiver, and the bind by selector among every file's methods
+(the suffix index split a keyword selector so that ``[self y:1]`` reached
+``setX:y:``).
+
+A send in a C function is drawn from that function. A send outside every
+method and C function (a file-scope initialiser) is anchored on the class or
+protocol whose body holds it, else on the file.
+
+A keyword selector: the stub's id folds its ``:`` to ``.`` (``make_symbol_id``),
+so ``setX:y:`` is whole only in ``meta["callee_name"]``, which is where the
+inherited-calls linker reads a stub's callee (``stub_callee_name``). Of a type
+declared several times the linker asks the declarations in source files before
+those in headers, and binds the first that holds the method: a ``.m`` file's
+``@implementation`` definition before a header ``@interface``'s declaration.
+
+Declared names: Objective-C has no package or namespace. ``qualified_name`` is
+the name each kind already carries (``Foo``, ``Foo.setX:y:``, ``Foo.prop``),
+and a protocol's member is named after its protocol (``P.sel``) there only:
+``Symbol.name`` and every id stay as they were (no hash input moves).
 
 Receiver typing (history: WI-higob, WI-garar): an unresolved send whose receiver is
 lowercase still gets a class. It comes from the receiver's declaration in
@@ -55,11 +121,9 @@ it is not a class the repo declares.
 ONE GUARD, BOTH ARMS (history: WI-dason). The module slot asserts an EXTERNAL owner
 (ADR-0051), so a class the repo declares never fills it -- whichever arm found
 the class: the declared-receiver arm or the class-MESSAGE arm (``[Svc alloc]``,
-``[DDLog log:...]``). Both put a project class in ``receiver_type_hint`` only,
-which is also what lets ``inherited_calls`` Site 2 look the selector up on that
-class instead of walking the CALLER's class for it (Site 1). The exception is
-a class message to the caller's own class (``[RACSignal empty]`` inside
-RACSignal): it gets no hint and stays on Site 1, which makes the same lookup.
+``[DDLog log:...]``). A project class rides in ``receiver_type_hint`` (a typed
+receiver) or ``qualifier`` (a class message, the caller's own class included)
+only, which sends the stub to ``inherited_calls`` Site 2 on THAT class.
 
 A non-class type KEYWORD (``__auto_type``, ``instancetype``; :data:`_OBJC_NON_CLASS_TYPE_SPELLINGS`)
 is not a declared class at all: the declaration is read the way ``id x = ...``
@@ -79,24 +143,27 @@ from typing import TYPE_CHECKING, Any, ClassVar, Iterable, Optional
 from hypergumbo_core.library_signatures import load_library_signatures
 from hypergumbo_core.discovery import classify_dot_m_file, find_files
 from hypergumbo_core.ir import AnalysisRun, Edge, ExternalRef, PASS_VERSION, Span, Symbol, make_pass_id
-from hypergumbo_core.symbol_resolution import NameResolver
+from hypergumbo_core.import_scope import ImportScope
+from hypergumbo_core import resolved_by
 from hypergumbo_lang_mainstream.header_owner import headers_owned_by
 from hypergumbo_core.analyze.base import (
     record_partial_parse,
     AnalysisResult,
     TreeSitterAnalyzer,
-    defer_bare_method_call,
-    defer_unresolved_tie,
+    enclosing_declared_symbol,
     find_child_by_type,
     iter_tree,
     make_file_id,
     make_symbol_id,
     make_unresolved_edge,
     node_text,
-    SymbolsAt,
-    symbol_declared_by,
     symbols_at,
+    distinguish_same_line_ids,
 )
+from hypergumbo_core.analyze.c_family import (
+    c_family_declarator, c_family_reparse, c_family_scope_chain,
+)
+from hypergumbo_core.overload_arity import nested_qualified_name
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.analyze.cyclomatic import compute_cyclomatic_complexity
 from hypergumbo_core.pass_silence import DEPENDENCY_UNAVAILABLE, PASS_CRASHED
@@ -253,9 +320,19 @@ class FileAnalysis:
     """Intermediate analysis result for a single file."""
 
     symbols: list[Symbol] = field(default_factory=list)
-    symbol_by_name: dict[str, Symbol] = field(default_factory=dict)
-    methods_by_name: dict[str, Symbol] = field(default_factory=dict)
-    current_class: str | None = None
+    #: ``(class, selector, is a class method)`` -> the file's methods of that
+    #: class with that selector and side, each with whether it is a
+    #: DEFINITION (a ``method_definition``; else a declaration). The one table
+    #: an analyzer bind reads (:func:`_own_member`): the language's own
+    #: evidence for ``[self sel]`` and ``[Foo sel]`` is the class, which
+    #: position or the receiver names, and this file's declaration of the
+    #: method on it. ``-m`` and ``+m`` share ``Symbol.name`` (``Foo.m``); the
+    #: side is kept here, not on the symbol.
+    members: dict[tuple[str, str, bool], list[tuple[Symbol, bool]]] = field(default_factory=dict)
+    #: ``<Class>.<ivar>`` -> the class an instance variable is declared with
+    #: (``@interface Foo { NSString *_name; }``, or in the ``@implementation``'s
+    #: braces). Aggregated across files like ``property_types``.
+    ivar_types: dict[str, str] = field(default_factory=dict)
     #: ``<Class>.<selector>`` -> the bare class a method returns
     #: (``instancetype`` resolved to the class), keyed the way every other
     #: analyzer's return-type registry is, so ``load_library_signatures``
@@ -419,10 +496,7 @@ def _extract_property_type(node: "tree_sitter.Node", source: bytes) -> str | Non
     # declarator is the type.
     # ``IBInspectable`` and the ``__weak`` / ``__block`` qualifiers take the
     # same shape.
-    type_nodes = [
-        c for c in struct_decl.children if c.type == "type_identifier"
-    ]
-    return node_text(type_nodes[-1], source) if type_nodes else None
+    return _declared_member_class(struct_decl, source)
 
 
 def _self_property_type(
@@ -445,7 +519,7 @@ def _self_property_type(
     """
     if receiver is None or receiver.type != "field_expression":
         return None
-    if enclosing_class is None:  # pragma: no cover - a send sits in a method
+    if enclosing_class is None:  # a send outside every method has no ``self``
         return None
     root = next((c for c in receiver.children if c.type == "identifier"), None)
     if root is None or node_text(root, source) != "self":
@@ -458,14 +532,75 @@ def _self_property_type(
     return property_types.get(f"{enclosing_class}.{node_text(field, source)}")
 
 
-def _is_class_method(node: "tree_sitter.Node") -> bool:  # pragma: no cover - unused
-    """Check if a method is a class method (starts with +)."""
-    for child in node.children:
-        if child.type == "+":
-            return True
-        if child.type == "-":
-            return False
-    return False  # default to instance
+def _is_class_method(node: "tree_sitter.Node") -> bool:
+    """Whether a ``method_declaration`` / ``method_definition`` is a class
+    method (``+``); an instance method (``-``) otherwise. ``[self m]`` in a
+    ``+`` method sends to the class, so it means ``+m``; in a ``-`` method,
+    ``-m``. The side is not in ``Symbol.name`` (``-m`` and ``+m`` share
+    ``Foo.m``, a stable-id input that this batch does not change)."""
+    return any(child.type == "+" for child in node.children)
+
+
+def _enclosing_protocol_objc(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
+    """The ``@protocol`` a declaration is written in, or ``None``."""
+    current = node.parent
+    while current is not None:
+        if current.type == "protocol_declaration":
+            return _extract_protocol_name(current, source)
+        current = current.parent
+    return None  # pragma: no cover - the grammar parses no method outside a class or protocol
+
+
+def _declared_member_qualified_name(
+    node: "tree_sitter.Node", source: bytes, name: str, member: str,
+) -> str:
+    """The declared name of a method or property (ADR-0064, batch 5d): ``name``
+    (already ``Class.member``), or ``Protocol.member`` for a protocol's member,
+    whose ``Symbol.name`` is the bare member. Objective-C has no namespace, so
+    nothing goes in front of the class. Written to ``qualified_name`` only:
+    ``name`` is a stable-id input and stays as it was."""
+    if name != member:
+        return name
+    protocol = _enclosing_protocol_objc(node, source)
+    return f"{protocol}.{member}" if protocol else name
+
+
+def _declared_member_class(
+    struct_decl: "tree_sitter.Node", source: bytes,
+) -> str | None:
+    """The class a ``struct_declaration`` (a ``@property``'s or an instance
+    variable's) declares, or ``None``: its LAST ``type_identifier`` (a macro
+    such as ``IBOutlet`` may sit before the type), unless that is a type
+    keyword (:data:`_OBJC_NON_CLASS_TYPE_SPELLINGS`). ``id``, a block type or
+    a primitive has none."""
+    type_nodes = [c for c in struct_decl.children if c.type == "type_identifier"]
+    if not type_nodes:
+        return None
+    text = node_text(type_nodes[-1], source)
+    return None if text in _OBJC_NON_CLASS_TYPE_SPELLINGS else text
+
+
+def _ivar_types(node: "tree_sitter.Node", source: bytes, owner: str) -> dict[str, str]:
+    """``<owner>.<ivar>`` -> declared class, for the instance variables in the
+    braces of a ``class_interface`` / ``class_implementation`` ``node``."""
+    found: dict[str, str] = {}
+    block = find_child_by_type(node, "instance_variables")
+    if block is None:
+        return found
+    for ivar in block.children:
+        struct_decl = find_child_by_type(ivar, "struct_declaration")
+        if ivar.type != "instance_variable" or struct_decl is None:
+            continue
+        declared = _declared_member_class(struct_decl, source)
+        if declared is None:
+            continue
+        for declarator in struct_decl.children:
+            if declarator.type != "struct_declarator":
+                continue
+            name = _first_descendant(declarator, "identifier")
+            if name is not None:
+                found.setdefault(f"{owner}.{node_text(name, source)}", declared)
+    return found
 
 
 def _get_enclosing_class_objc(
@@ -477,7 +612,32 @@ def _get_enclosing_class_objc(
         if current.type in ("class_interface", "class_implementation"):
             return _extract_class_name(current, source)
         current = current.parent
-    return None  # pragma: no cover - defensive
+    return None
+
+
+def _objc_branch_slot(
+    node: "tree_sitter.Node", source: bytes, name: str,
+    branches: "Optional[tree_sitter.Node]" = None,
+) -> str:
+    """The qualified-name slot an Objective-C stable id hashes: the
+    preprocessor branches open at ``node`` (``c_family_open_guards``,
+    WI-sifar) and ``name``, or ``""`` outside every branch, so only a guarded
+    declaration's id differs from what it was. Two ``@implementation Foo``
+    (or ``@interface``, ``@protocol``) under ``#ifdef A`` and its ``#else``
+    tied, with their methods and properties, until scheme v19; a whole-file
+    include guard is not a branch.
+
+    ``branches`` is the root of the tree whose directives name the branches,
+    when it is not ``node``'s own (``_objc_parse``: a member-branch reparse
+    spells ``#ifdef`` as ``#if``): the branches are read at ``node``'s first
+    byte there."""
+    if branches is not None:
+        at = branches.descendant_for_byte_range(node.start_byte, node.start_byte + 1)
+        if at is not None and at.start_byte == node.start_byte:
+            node = at
+    return nested_qualified_name(
+        c_family_scope_chain(node, source, types=False, guards=True), name,
+    )
 
 
 def _extract_symbols_from_file(
@@ -510,7 +670,10 @@ def _extract_symbols_from_file(
     except (OSError, IOError):  # pragma: no cover
         return analysis
 
-    source, tree = _objc_parse_source(parser, source)
+    source, tree, branch_tree = _objc_parse(parser, source)
+    # The tree whose directives name the branches, when it is another one
+    # (a member-branch reparse, WI-rivin part 2).
+    branches = branch_tree.root_node if branch_tree is not tree else None
     # Recorded AFTER the macro-rewrite retry, so only the damage the retry
     # could not repair is reported (WI-bulaz).
     record_partial_parse(run, repo_rel_path, tree)
@@ -521,6 +684,15 @@ def _extract_symbols_from_file(
             if class_name:
                 start_line = node.start_point[0] + 1
                 end_line = node.end_point[0] + 1
+                # A named category is its own symbol, and its stable id
+                # hashes ``Foo(Extra)``: the category name, so the category
+                # no longer ties with its class or another category (WI-juzit,
+                # decision C3). Its name stays the class's (``Foo``, the
+                # category in ``meta["category"]``): a category adds methods
+                # to the class, and receivers typed by the class find them
+                # through the class's name.
+                _category = _objc_category_name(node, source)
+                hashed_name = f"{class_name}({_category})" if _category else class_name
                 symbol_id = make_symbol_id("objc", rel_path, start_line, end_line, class_name, "class")
 
                 # Extract base classes/protocols for inheritance linker
@@ -528,7 +700,6 @@ def _extract_symbols_from_file(
                 _class_meta: dict[str, Any] = {}
                 if base_classes:
                     _class_meta["base_classes"] = base_classes
-                _category = _objc_category_name(node, source)
                 if _category:
                     _class_meta["category"] = _category
                 meta = _class_meta or None
@@ -536,6 +707,7 @@ def _extract_symbols_from_file(
                 symbol = Symbol(
                     id=symbol_id,
                     name=class_name,
+                    qualified_name=class_name,
                     kind="class",
                     language="objc",
                     path=rel_path,
@@ -548,11 +720,15 @@ def _extract_symbols_from_file(
                     origin=PASS_ID,
                     origin_run_id=run.execution_id,
                     meta=meta,
-                    stable_id=_analyzer.compute_stable_id(node, kind="class", name=class_name, file_stable_id=file_stable_id),
+                    stable_id=_analyzer.compute_stable_id(
+                        node, kind="class", name=hashed_name, file_stable_id=file_stable_id,
+                        qualified_name=_objc_branch_slot(node, source, hashed_name, branches),
+                    ),
                     shape_id=_analyzer.compute_shape_id(node),
                 )
                 analysis.symbols.append(symbol)
-                analysis.symbol_by_name[class_name] = symbol
+                for _key, _ivar_class in _ivar_types(node, source, class_name).items():
+                    analysis.ivar_types.setdefault(_key, _ivar_class)
 
         elif node.type == "protocol_declaration":
             protocol_name = _extract_protocol_name(node, source)
@@ -566,6 +742,7 @@ def _extract_symbols_from_file(
                 symbol = Symbol(
                     id=symbol_id,
                     name=protocol_name,
+                    qualified_name=protocol_name,
                     kind="protocol",
                     language="objc",
                     path=rel_path,
@@ -577,11 +754,13 @@ def _extract_symbols_from_file(
                     ),
                     origin=PASS_ID,
                     origin_run_id=run.execution_id,
-                    stable_id=_analyzer.compute_stable_id(node, kind="protocol", name=protocol_name, file_stable_id=file_stable_id),
+                    stable_id=_analyzer.compute_stable_id(
+                        node, kind="protocol", name=protocol_name, file_stable_id=file_stable_id,
+                        qualified_name=_objc_branch_slot(node, source, protocol_name, branches),
+                    ),
                     shape_id=_analyzer.compute_shape_id(node),
                 )
                 analysis.symbols.append(symbol)
-                analysis.symbol_by_name[protocol_name] = symbol
 
         elif node.type in ("method_declaration", "method_definition"):
             method_name = _extract_method_name(node, source)
@@ -603,6 +782,9 @@ def _extract_symbols_from_file(
                 symbol = Symbol(
                     id=symbol_id,
                     name=full_name,
+                    qualified_name=_declared_member_qualified_name(
+                        node, source, full_name, method_name,
+                    ),
                     kind="method",
                     language="objc",
                     path=rel_path,
@@ -615,13 +797,55 @@ def _extract_symbols_from_file(
                     origin=PASS_ID,
                     origin_run_id=run.execution_id,
                     signature=signature,
-                    stable_id=_analyzer.compute_stable_id(node, kind="method", name=full_name, file_stable_id=file_stable_id),
+                    stable_id=_analyzer.compute_stable_id(
+                        node, kind="method", name=full_name, file_stable_id=file_stable_id,
+                        qualified_name=_objc_branch_slot(node, source, full_name, branches),
+                    ),
                     shape_id=_analyzer.compute_shape_id(node),
                     cyclomatic_complexity=compute_cyclomatic_complexity(node, "objc"),
                     line_span=end_line - start_line + 1,
                 )
                 analysis.symbols.append(symbol)
-                analysis.methods_by_name[method_name] = symbol
+                if current_class:
+                    analysis.members.setdefault(
+                        (current_class, method_name, _is_class_method(node)), [],
+                    ).append((symbol, node.type == "method_definition"))
+
+        elif node.type == "function_definition":
+            # A C function in an Objective-C file (WI-rivin part 3): a free
+            # function, inside an ``@implementation`` too, named by its
+            # declarator (``c_family_declarator``; a macro-call shape names
+            # nothing, and so does a recovered ``Class)aClass { .. }`` with
+            # no function declarator, the tail of a method header).
+            shape = c_family_declarator(node)
+            leaf = shape.name if shape.function_declarator is not None else None
+            if leaf is not None and leaf.type == "identifier":
+                fn_name = node_text(leaf, source)
+                start_line = node.start_point[0] + 1
+                end_line = node.end_point[0] + 1
+                analysis.symbols.append(Symbol(
+                    id=make_symbol_id("objc", rel_path, start_line, end_line, fn_name, "function"),
+                    name=fn_name,
+                    qualified_name=fn_name,
+                    kind="function",
+                    language="objc",
+                    path=rel_path,
+                    span=Span(
+                        start_line=start_line,
+                        end_line=end_line,
+                        start_col=node.start_point[1],
+                        end_col=node.end_point[1],
+                    ),
+                    origin=PASS_ID,
+                    origin_run_id=run.execution_id,
+                    stable_id=_analyzer.compute_stable_id(
+                        node, kind="function", name=fn_name, file_stable_id=file_stable_id,
+                        qualified_name=_objc_branch_slot(node, source, fn_name, branches),
+                    ),
+                    shape_id=_analyzer.compute_shape_id(node),
+                    cyclomatic_complexity=compute_cyclomatic_complexity(node, "objc"),
+                    line_span=end_line - start_line + 1,
+                ))
 
         elif node.type == "property_declaration":
             prop_name = _extract_property_name(node, source)
@@ -634,6 +858,9 @@ def _extract_symbols_from_file(
                 symbol = Symbol(
                     id=symbol_id,
                     name=full_name,
+                    qualified_name=_declared_member_qualified_name(
+                        node, source, full_name, prop_name,
+                    ),
                     kind="property",
                     language="objc",
                     path=rel_path,
@@ -645,7 +872,10 @@ def _extract_symbols_from_file(
                     ),
                     origin=PASS_ID,
                     origin_run_id=run.execution_id,
-                    stable_id=_analyzer.compute_stable_id(node, kind="property", name=full_name, file_stable_id=file_stable_id),
+                    stable_id=_analyzer.compute_stable_id(
+                        node, kind="property", name=full_name, file_stable_id=file_stable_id,
+                        qualified_name=_objc_branch_slot(node, source, full_name, branches),
+                    ),
                     shape_id=_analyzer.compute_shape_id(node),
                 )
                 analysis.symbols.append(symbol)
@@ -657,6 +887,10 @@ def _extract_symbols_from_file(
                         f"{current_class}.{prop_name}", _prop_type,
                     )
 
+    # Two same-name declarations on one line are two symbols with one location
+    # id: the later takes its ``@<column>`` (ADR-0036 Ruling 1), before the
+    # edge pass reads an id off a symbol.
+    distinguish_same_line_ids(analysis.symbols)
     return analysis
 
 
@@ -777,25 +1011,47 @@ def _extract_message_receiver(node: "tree_sitter.Node", source: bytes) -> str | 
     return None
 
 
-def _get_enclosing_method_objc(
-    node: "tree_sitter.Node",
-    decl_index: SymbolsAt,
-) -> Optional[Symbol]:
-    """The method whose definition contains ``node``.
+#: The declarations a send is anchored on, nearest first (INV-bamij, by
+#: POSITION: ``enclosing_declared_symbol``): its method or C function (a
+#: symbol since WI-rivin), else the class or protocol whose body holds it. A
+#: send in none of them has the FILE for its caller.
+_OBJC_CALLER_NODES = frozenset({
+    "method_definition", "function_definition", "class_implementation", "class_interface",
+    "protocol_declaration",
+})
 
-    Keyed by the definition's POSITION, not its selector (INV-midag, WI-mapor).
-    One selector implemented in two ``@implementation`` blocks of a file
-    (``-run`` in A and in B) shares a key in the selector map, so a
-    selector-keyed lookup returns whichever registered last.
-    """
+
+def _enclosing_method_node(node: "tree_sitter.Node") -> "tree_sitter.Node | None":
+    """The ``method_definition`` that holds ``node`` (through any block), or
+    ``None`` for a send in a C function or at file scope."""
     current = node.parent
     while current is not None:
         if current.type == "method_definition":
-            sym = symbol_declared_by(current, decl_index)
-            if sym is not None:
-                return sym
+            return current
         current = current.parent
-    return None  # pragma: no cover - defensive
+    return None
+
+
+def _own_member(
+    members: dict[tuple[str, str, bool], list[tuple[Symbol, bool]]],
+    owner: str,
+    selector: str,
+    class_side: bool,
+) -> Symbol | None:
+    """The method ``selector`` of class ``owner`` on that side (``+`` when
+    ``class_side``) that THIS file declares, or ``None``.
+
+    A class's declarations in one file (``@interface``, a class extension,
+    categories, the ``@implementation``) are one class: Objective-C has one
+    namespace of classes. A definition is preferred to a declaration of the
+    same method (they are one method; the body is what runs). Two definitions
+    (two ``#if`` branches, a category redefining a method) or, with no
+    definition, two declarations: not chosen here, the send is reported.
+    """
+    found = members.get((owner, selector, class_side), [])
+    definitions = [sym for sym, is_definition in found if is_definition]
+    candidates = definitions or [sym for sym, _ in found]
+    return candidates[0] if len(candidates) == 1 else None
 
 
 def _first_descendant(node: "tree_sitter.Node", kind: str) -> "tree_sitter.Node | None":
@@ -806,18 +1062,33 @@ def _first_descendant(node: "tree_sitter.Node", kind: str) -> "tree_sitter.Node 
     return None
 
 
+#: The method families whose result is the receiver's class (clang's
+#: "related result types", the Objective-C ARC specification's method
+#: families): ``+alloc`` / ``+new`` on a class give an instance of that class,
+#: ``-init`` an object of the receiver's type, whatever the declaration
+#: writes (``id``) or wherever it is declared (``NSObject``). A selector is in
+#: a family when its first word, leading underscores skipped, is the family's
+#: name and is not followed by a lowercase letter (``initWithURL:`` is,
+#: ``initialize`` is not).
+_OBJC_RELATED_RESULT_FAMILY = re.compile(r"_*(?:alloc|new|init)(?![a-z])")
+
+
 def _objc_send_result_class(
     msg: "tree_sitter.Node",
     source: bytes,
     types: dict[str, str],
     registry: dict[str, str],
 ) -> str | None:
-    """The registry class a ``message_expression`` RETURNS, or ``None``.
+    """The class a ``message_expression`` RETURNS, or ``None``.
 
     WI-higob. The receiver's class is the declared map's answer for a
-    lowercase receiver, the name itself for a class message, or -- for a
-    nested receiver ``[[obj make] frob]`` -- this function on the inner
-    send; the key is ``<class>.<selector>``.
+    lowercase receiver (``self`` included: the method's class), the name
+    itself for a class message, or -- for a nested receiver ``[[obj make]
+    frob]`` -- this function on the inner send. The registry, keyed
+    ``<class>.<selector>``, answers first; else a selector of the ``alloc``
+    / ``new`` / ``init`` family returns the receiver's class
+    (:data:`_OBJC_RELATED_RESULT_FAMILY`), so ``[[Foo alloc] initWithX:x]``
+    is a ``Foo``.
     """
     receiver = _extract_message_receiver(msg, source)
     if receiver is None:
@@ -830,7 +1101,10 @@ def _objc_send_result_class(
     selector = _extract_message_selector(msg, source)
     if owner is None or not selector:
         return None
-    return registry.get(f"{owner}.{selector}")
+    registered = registry.get(f"{owner}.{selector}")
+    if registered is not None or not _OBJC_RELATED_RESULT_FAMILY.match(selector):
+        return registered
+    return owner
 
 
 def _objc_declared_receiver_types(
@@ -844,7 +1118,9 @@ def _objc_declared_receiver_types(
     ``NSFileManager *x = ...`` (``declaration`` -> ``type_identifier`` +
     the identifier under its declarator), and a fast-enumeration loop
     ``for (NSString *p in paths)`` (``for_statement``, whose direct children
-    carry the same ``type_identifier`` + ``pointer_declarator`` pair).
+    carry the same ``type_identifier`` + ``pointer_declarator`` pair), and a
+    parameter of a C function or of a block, ``^(NSData *d)``
+    (``parameter_declaration``, the same pair).
     ``id obj`` has no ``type_identifier`` and stays untyped. Last declaration
     wins within a body, which is what a rebinding means in straight-line code.
     """
@@ -853,6 +1129,14 @@ def _objc_declared_receiver_types(
         if node.type not in ("method_definition", "function_definition"):
             continue
         types: dict[str, str] = {}
+        if node.type == "method_definition":
+            # ``self`` in a method is an object of the method's class (in a
+            # class method, the class itself: ``[self alloc]`` is an
+            # instance of it). Read only for a NESTED send's receiver; a send
+            # to ``self`` takes its own route in ``_extract_edges_from_file``.
+            own_class = _get_enclosing_class_objc(node, source)
+            if own_class is not None:
+                types["self"] = own_class
         for sub in iter_tree(node):
             if sub.type == "method_parameter":
                 t_cls = _objc_declared_class(
@@ -862,7 +1146,7 @@ def _objc_declared_receiver_types(
                 names = [c for c in sub.children if c.type == "identifier"]
                 if t_cls is not None and names:
                     types[node_text(names[-1], source)] = t_cls
-            elif sub.type in ("declaration", "for_statement"):
+            elif sub.type in ("declaration", "for_statement", "parameter_declaration"):
                 # WI-higob: `for (NSString *p in paths)` declares `p`'s class in
                 # exactly the shape a local declaration uses -- a direct
                 # `type_identifier` plus a `pointer_declarator` -- so it reads
@@ -917,47 +1201,145 @@ def _objc_receiver_types_at(
     return best
 
 
-def _objc_receiver_type(
-    spans: list[tuple[int, int, dict[str, str]]],
-    node: "tree_sitter.Node",
+def _receiver_declared_class(
     name: str,
+    types_here: dict[str, str],
+    enclosing_class: str | None,
+    ivar_types: dict[str, str],
+    property_types: dict[str, str],
 ) -> str | None:
-    """The declared class of receiver ``name`` in the innermost body holding ``node``."""
-    best: str | None = None
-    best_len: int | None = None
-    for start, end, types in spans:
-        if start <= node.start_byte < end and name in types:
-            if best_len is None or end - start < best_len:
-                best, best_len = types[name], end - start
-    return best
+    """The class the code declares a receiver identifier ``name`` with, or
+    ``None``: a local or parameter of the body (``types_here``), else, inside
+    a method of ``enclosing_class``, an instance variable of that class, else
+    the ``_name`` ivar a ``@property name`` synthesises (the compiler's default
+    name). Only the class itself is looked at: an ivar of a superclass, or a
+    property synthesised under another name (``@synthesize p = q;``), is not."""
+    declared = types_here.get(name)
+    if declared is not None or enclosing_class is None:
+        return declared
+    ivar = ivar_types.get(f"{enclosing_class}.{name}")
+    if ivar is not None or not name.startswith("_"):
+        return ivar
+    return property_types.get(f"{enclosing_class}.{name[1:]}")
+
+
+def _objc_merge_class_parts(symbols: list[Symbol]) -> list[tuple[Symbol, Symbol]]:
+    """Merge the parts of one class in one file into one symbol (WI-juzit,
+    decision C3), in place; return each merged-away part with the symbol
+    that holds it now.
+
+    Objective-C has one namespace of classes, and the ``@interface``, class
+    extension (``@interface Foo ()``) and ``@implementation`` of ``Foo`` in a
+    file each minted a ``class Foo``: one hashed text, so one pre-split id,
+    told apart only by order. Those parts are exactly the file's class
+    symbols that share a stable id: same name (a named category's id hashes
+    ``Foo(Extra)``, so the parts of one category merge apart from the
+    class), same branches, same file. The FIRST part in span order is kept
+    (it holds the group's id, so no id renumbers) with its span; the others'
+    base classes and protocols join its ``meta["base_classes"]``, in order.
+    """
+    groups: dict[Optional[str], list[Symbol]] = {}
+    for sym in symbols:
+        if sym.kind == "class" and sym.stable_id is not None:
+            groups.setdefault(sym.stable_id, []).append(sym)
+    merged: list[tuple[Symbol, Symbol]] = []
+    dropped: set[int] = set()
+    for parts in groups.values():
+        if len(parts) < 2:
+            continue
+        parts.sort(key=lambda p: (p.span.start_line, p.span.start_col) if p.span else (0, 0))
+        kept = parts[0]
+        bases: list[str] = []
+        for part in parts:
+            for base in (part.meta or {}).get("base_classes", []):
+                if base not in bases:
+                    bases.append(base)
+        if bases:
+            kept.meta = {**(kept.meta or {}), "base_classes": bases}
+        for part in parts[1:]:
+            dropped.add(id(part))
+            merged.append((part, kept))
+    symbols[:] = [s for s in symbols if id(s) not in dropped]
+    return merged
+
+
+def _objc_merged_part_positions(
+    merged: list[tuple[Symbol, Symbol]],
+) -> dict[tuple[int, int], Symbol]:
+    """Each merged-away part's position with the symbol that holds it now,
+    for Pass 2's position index (a send in a removed part's body)."""
+    return {
+        (part.span.start_line, part.span.start_col): kept
+        for part, kept in merged if part.span is not None
+    }
+
+
+def _objc_merged_part_contains(
+    symbols: list[Symbol], merged: list[tuple[Symbol, Symbol]], run: AnalysisRun,
+) -> list[Edge]:
+    """``contains`` edges from the kept class symbol to the members of its
+    merged-away parts, in a file that also holds a same-name class symbol
+    (a category of the class, whose name is the class's).
+
+    The kept symbol has the first part's span. With a second ``Foo`` in the
+    file, the containment linker picks among same-file containers by span,
+    and none holds a member of a merged-away part (the ``@implementation``
+    after the ``@interface``): it rooted the member at the file. The analyzer
+    knows the member's part, so it says where the member belongs; the linker
+    places only what no edge placed. With no other ``Foo`` in the file the
+    linker's name match already reaches the one class, and nothing is
+    emitted. A part is a category's when the kept symbol is (its parts merge
+    with each other), so a category's members stay the category's. A member
+    inside a part's span is that part's (a method of an ``@implementation``
+    is named by its class), so the span decides alone.
+    """
+    edges: list[Edge] = []
+    for part, kept in merged:
+        if part.span is None or not any(
+            s.kind == "class" and s.name == kept.name and s is not kept for s in symbols
+        ):
+            continue
+        for member in symbols:
+            if (
+                member.kind in ("method", "property") and member.span is not None
+                and part.span.start_line <= member.span.start_line
+                and member.span.end_line <= part.span.end_line
+            ):
+                edges.append(Edge.create(
+                    src=kept.id, dst=member.id, edge_type="contains",
+                    line=member.span.start_line, evidence_type="enclosing_scope",
+                    origin=PASS_ID, origin_run_id=run.execution_id,
+                ))
+    return edges
 
 
 def _extract_edges_from_file(
     file_path: Path,
     parser: "tree_sitter.Parser",
-    local_methods: dict[str, Symbol],
-    method_resolver: NameResolver,
+    analysis: FileAnalysis,
     run: AnalysisRun,
     project_classes: frozenset[str] = frozenset(),
     method_return_types: dict[str, str] | None = None,
     property_types: dict[str, str] | None = None,
-    file_symbols: list[Symbol] | None = None,
+    ivar_types: dict[str, str] | None = None,
+    merged_parts: dict[tuple[int, int], Symbol] | None = None,
 ) -> list[Edge]:
-    """Extract edges from a file using global symbol knowledge.
+    """The ``imports`` edges and one call edge per message send of a file.
 
-    ``file_symbols`` is every symbol of the file. ``local_methods`` keeps one
-    symbol per selector, so the enclosing method is found by position among
-    ``file_symbols`` (INV-midag).
+    A send is bound only to the method the language gives in hand: ``[self
+    sel]`` and ``[Foo sel]`` to the class's own method of that side declared
+    in this file (:func:`_own_member`). Every other send is an unresolved stub
+    with its facts (module docstring). The caller is found by POSITION
+    (``_OBJC_CALLER_NODES``), the file when no declaration holds the send.
 
     Uses iterative traversal to avoid RecursionError on deeply nested code.
     """
     edges: list[Edge] = []
-    _caller_path = str(file_path)
     rel_path = str(file_path)
     file_id = make_file_id("objc", rel_path)
-    decl_index = symbols_at(
-        file_symbols if file_symbols is not None
-        else list({s.id: s for s in local_methods.values()}.values()))
+    # A merged-away class part's body still draws its sends from its class
+    # (``_objc_merge_class_parts``).
+    decl_index = {**(merged_parts or {}), **symbols_at(analysis.symbols)}
 
     try:
         source = file_path.read_bytes()
@@ -967,7 +1349,15 @@ def _extract_edges_from_file(
     source, tree = _objc_parse_source(parser, source)
     _registry = method_return_types or {}
     _properties = property_types or {}
+    _ivars = ivar_types or {}
     _recv_spans = _objc_declared_receiver_types(tree.root_node, source, _registry)
+
+    def bound(callee: Symbol, src: str, line: int, scoped_by: str) -> Edge:
+        return Edge.create(
+            src=src, dst=callee.id, edge_type="calls", line=line,
+            evidence_type="message_send", origin=PASS_ID,
+            origin_run_id=run.execution_id, resolved_by=scoped_by,
+        )
 
     for node in iter_tree(tree.root_node):
         # Handle imports
@@ -995,173 +1385,95 @@ def _extract_edges_from_file(
                         origin=PASS_ID,
                         origin_run_id=run.execution_id,
                     ))
+            continue
+        if node.type != "message_expression":
+            continue
+        selector = _extract_message_selector(node, source)
+        if not selector:  # pragma: no cover - a send always names a selector
+            continue
+        line = node.start_point[0] + 1
+        caller = enclosing_declared_symbol(node, decl_index, _OBJC_CALLER_NODES)
+        caller_id = caller.id if caller is not None else file_id
+        method_node = _enclosing_method_node(node)
+        # The class the send is written in, by position. ``self``, ``super``
+        # and an instance variable mean something only inside its methods.
+        enclosing = _get_enclosing_class_objc(node, source)
+        in_method = method_node is not None and enclosing is not None
+        recv_node = _message_receiver_node(node)
+        receiver = _extract_message_receiver(node, source)
+        types_here = _objc_receiver_types_at(_recv_spans, node)
 
-        # Handle message expressions (method calls)
-        elif node.type == "message_expression":
-            selector = _extract_message_selector(node, source)
-            current_method = _get_enclosing_method_objc(node, decl_index)
-            if selector and current_method is not None:
-                line = node.start_point[0] + 1
+        # ``[[self class] m]``: ``-class`` (NSObject) returns the class of the
+        # receiver, so this is a class message to the method's class.
+        to_own_class = (
+            in_method and recv_node is not None and recv_node.type == "message_expression"
+            and _extract_message_receiver(recv_node, source) == "self"
+            and _extract_message_selector(recv_node, source) == "class"
+        )
+        if in_method and (receiver in ("self", "super") or to_own_class):
+            if receiver != "super":
+                own = _own_member(
+                    analysis.members, enclosing, selector,
+                    to_own_class or _is_class_method(method_node),
+                )
+                if own is not None:
+                    edges.append(bound(own, caller_id, line, resolved_by.OWN_TYPE))
+                    continue
+            edges.append(make_unresolved_edge(
+                "objc", caller_id, selector, line, PASS_ID, run.execution_id,
+                enclosing_class=enclosing,
+                super_receiver=receiver == "super",
+                call_construct="method",
+            ))
+            continue
 
-                # Try local match first (same-file, higher confidence)
-                if selector in local_methods:
-                    callee = local_methods[selector]
-                    edges.append(Edge.create(
-                        src=current_method.id,
-                        dst=callee.id,
-                        edge_type="calls",
-                        line=line,
-                        evidence_type="message_send",
-                        origin=PASS_ID,
-                        origin_run_id=run.execution_id,
-                    ))
-                else:
-                    # Try cross-file resolution via resolver.
-                    # INV-fahub: ``global_methods`` is keyed by the bare
-                    # SELECTOR (short name), so every resolver hit is an
-                    # *exact short-name* match that collapses all same-named
-                    # methods across classes to one arbitrary def — a magnet
-                    # (many receiver-blind message sends → one def). That is
-                    # weak cross-class evidence, so it is flagged ``"suffix"``
-                    # (as the Scala/Swift bare-call gate does for a short-name
-                    # hit) and run through ``defer_bare_method_call``: a
-                    # DIFFERENT class's method is WITHHELD — deferred to the
-                    # inherited_calls Site-1 walker via ``enclosing_class`` —
-                    # while a same-class implicit-``self`` hit (owner ==
-                    # enclosing) still binds directly.
-                    _enclosing_type = _get_enclosing_class_objc(node, source)
-                    lookup_result = method_resolver.lookup(selector, caller_path=_caller_path)
-                    _sym = lookup_result.symbol
-                    _defer = (_sym is not None and defer_bare_method_call(
-                        _sym.kind, _sym.name, "suffix", _enclosing_type,
-                    )) or defer_unresolved_tie(lookup_result)
-                    if lookup_result.found and _sym is not None and not _defer:
-                        edges.append(Edge.create(
-                            src=current_method.id,
-                            dst=_sym.id,
-                            edge_type="calls",
-                            line=line,
-                            evidence_type="message_send",
-                            resolution_score=lookup_result.confidence,
-                            origin=PASS_ID,
-                            origin_run_id=run.execution_id,
-                            meta={"call_locality": "cross_file"},
-                        ))
-                    else:
-                        # Not found, or a deferred cross-class magnet. Emit an
-                        # honest unresolved edge carrying ``enclosing_class`` so
-                        # the inherited_calls Site-1 walker can later recover a
-                        # genuine inherited implicit-``self`` call.
-                        # The ``module_path`` of the structured ``dst_ref`` is
-                        # the receiver's class when that class is external: a
-                        # PascalCase receiver names one directly (WI-nigah);
-                        # any other receiver is typed below from its
-                        # declaration, a nested send's return class, or a
-                        # ``self.<property>``'s declared class. An untyped
-                        # receiver gets no dst_ref.
-                        #
-                        # INV-fibis disclosure parity: BOTH branches stamp
-                        # ``call_construct="method"``. An objc message send IS a
-                        # method call by construction — there is no free-function
-                        # message — so the stamp is unconditional here, unlike
-                        # java/rust where a receiver has to be present. Without
-                        # it, objc would report a clean boundary verdict while
-                        # naming none of its catalogued method sinks (nearly
-                        # all of its catalogue).
-                        # WI-higob: a lowercase receiver the body DECLARES
-                        # (``NSFileManager *fm``, a ``(NSFileManager *)fm``
-                        # parameter) carries that class the way a class
-                        # message does -- the catalogue's objc rows key by
-                        # bare class, so the declaration is the whole match.
-                        # A PROJECT class is a symbol, not a module, and rides
-                        # in ``receiver_type_hint`` only, on the class-MESSAGE
-                        # arm too (WI-dason, below).
-                        receiver_name = _extract_message_receiver(node, source)
-                        if receiver_name is None:
-                            # WI-higob: a NESTED receiver ``[[obj make] frob]``
-                            # -- the inner send's registered return class.
-                            # WI-garar: the RECEIVER position, not "any
-                            # ``message_expression`` child". An ARGUMENT can be a
-                            # message send (``[a f:[b g]]``), and typing the
-                            # receiver from an argument's return class would be
-                            # the same desynchronisation ``_message_receiver_node``
-                            # prevents for the selector.
-                            _recv_node = _message_receiver_node(node)
-                            _inner = (
-                                _recv_node
-                                if _recv_node is not None
-                                and _recv_node.type == "message_expression"
-                                else None
-                            )
-                            if _inner is not None:
-                                _declared = _objc_send_result_class(
-                                    _inner, source,
-                                    _objc_receiver_types_at(_recv_spans, node),
-                                    _registry,
-                                )
-                            else:
-                                # WI-garar: ``self.<property>``. The
-                                # class the property declares is what the F3
-                                # gate needs, since a correct selector alone
-                                # never matches a method-kind row
-                                # (INV-tapat / INV-maluk).
-                                _declared = _self_property_type(
-                                    _recv_node, source, _enclosing_type,
-                                    _properties,
-                                )
-                        else:
-                            _declared = (
-                                _objc_receiver_type(_recv_spans, node, receiver_name)
-                                if not receiver_name[0].isupper()
-                                else None
-                            )
-                        # WI-dason: ONE ``project_classes`` guard for BOTH
-                        # arms. A class message to a class the repo declares
-                        # (``[Svc alloc]``) names a symbol, not an external
-                        # module, so the class rides in ``receiver_type_hint``
-                        # like a declared project-class receiver -- which also
-                        # sends it to inherited_calls Site 2 (the selector on
-                        # THAT class) rather than Site 1 (the CALLER's class,
-                        # where an empty hint would send it: ``[ORKTextAnswerFormat
-                        # new]`` inside ORKOrderedTask would bind
-                        # ORKOrderedTask.new).
-                        # A message to the caller's OWN class
-                        # (``[RACSignal empty]`` in a RACSignal method) is the
-                        # same lookup Site 1 already makes, so it keeps that
-                        # route and no hint: Site 2 refuses any objc class
-                        # with more than one class symbol (interface +
-                        # implementation + categories), while Site 1 resolves
-                        # this shape correctly.
-                        _module: str | None = None
-                        if receiver_name and receiver_name[0].isupper():
-                            if receiver_name not in project_classes:
-                                _module = receiver_name
-                            elif receiver_name != _enclosing_type:
-                                _declared = receiver_name
-                        elif _declared is not None and _declared not in project_classes:
-                            _module = _declared
-                        if _module is not None:
-                            edges.append(make_unresolved_edge(
-                                "objc", current_method.id, selector,
-                                line, PASS_ID, run.execution_id,
-                                module_hint=_module,
-                                dst_ref=ExternalRef(
-                                    lang="objc",
-                                    module_path=_module,
-                                    name=selector,
-                                ),
-                                enclosing_class=_enclosing_type,
-                                receiver_type_hint=_declared,
-                                call_construct="method",
-                            ))
-                        else:
-                            edges.append(make_unresolved_edge(
-                                "objc", current_method.id, selector,
-                                line, PASS_ID, run.execution_id,
-                                enclosing_class=_enclosing_type,
-                                receiver_type_hint=_declared,
-                                call_construct="method",
-                            ))
+        if receiver is not None and receiver[:1].isupper() and receiver not in types_here:
+            # A class message (``[Foo make]``, ``[Foo alloc]``): the receiver
+            # NAMES a class. Its class method in this file binds; otherwise the
+            # linker reads the name through the file's table (``qualifier``).
+            # A class the repository does not declare is also the module
+            # (WI-nigah): the IO catalogue keys its rows by class.
+            own = _own_member(analysis.members, receiver, selector, True)
+            if own is not None:
+                edges.append(bound(own, caller_id, line, resolved_by.QUALIFIED))
+                continue
+            external = receiver not in project_classes
+            edges.append(make_unresolved_edge(
+                "objc", caller_id, selector, line, PASS_ID, run.execution_id,
+                module_hint=receiver if external else "external",
+                dst_ref=ExternalRef(lang="objc", module_path=receiver, name=selector)
+                if external else None,
+                qualifier=receiver,
+                call_construct="method",
+            ))
+            continue
+
+        # A receiver whose class the code states: a declared identifier
+        # (WI-higob), a nested send's registered return class (WI-higob; the
+        # RECEIVER position only, WI-garar), a ``self.<property>`` (WI-garar).
+        # Anything else (``id``, a cast, a subscript) is untyped.
+        if receiver is not None:
+            declared = _receiver_declared_class(
+                receiver, types_here, enclosing if in_method else None,
+                _ivars, _properties,
+            )
+        elif recv_node is not None and recv_node.type == "message_expression":
+            declared = _objc_send_result_class(recv_node, source, types_here, _registry)
+        else:
+            declared = _self_property_type(
+                recv_node, source, enclosing if in_method else None, _properties,
+            )
+        # WI-dason: a project class is a symbol, not a module; only a class
+        # the repository does not declare fills the module slot.
+        external = declared is not None and declared not in project_classes
+        edges.append(make_unresolved_edge(
+            "objc", caller_id, selector, line, PASS_ID, run.execution_id,
+            module_hint=declared if external and declared else "external",
+            dst_ref=ExternalRef(lang="objc", module_path=declared, name=selector)
+            if external and declared else None,
+            receiver_type_hint=declared,
+            call_construct="method",
+        ))
 
     return edges
 
@@ -1260,7 +1572,87 @@ def _objc_count_errors(tree: "tree_sitter.Tree") -> int:
     return sum(1 for n in iter_tree(tree.root_node) if n.type == "ERROR")
 
 
+#: The Objective-C bodies whose members tree-sitter-objc reads as Objective-C
+#: under ``#if`` and as C under ``#ifdef`` / ``#ifndef`` (WI-rivin part 2).
+_OBJC_MEMBER_BODIES = frozenset({
+    "class_interface", "class_implementation", "implementation_definition",
+    "protocol_declaration",
+})
+#: The nodes of one conditional, which a member body may hold nested.
+_OBJC_CONDITIONALS = frozenset({
+    "preproc_if", "preproc_ifdef", "preproc_elif", "preproc_elifdef", "preproc_else",
+})
+
+
+def _objc_member_branch_respelling(tree: "tree_sitter.Tree", source: bytes) -> bytes:
+    """``source`` with each ``#ifdef X`` / ``#ifndef X`` that opens a
+    conditional in an Objective-C body (directly, or nested in another
+    conditional there) spelled ``#if    X`` / ``#if     X``: the same bytes
+    but the directive keyword, so every span stays where it is. The
+    condition is not kept (``#ifndef`` is not negated): the respelled parse
+    is read for its members only, and the branches are named from the parse
+    of the bytes as written (:func:`_objc_parse`).
+
+    tree-sitter-objc's ``#if`` holds Objective-C members and its ``#ifdef``
+    holds C only: ``- (int)run { .. }`` under ``#ifdef FAST`` in an
+    ``@implementation`` is an ``expression_statement`` (``-(int)run`` and a
+    MISSING ``;``) and a ``compound_statement``, ``@property int p;`` an
+    ``@`` expression, and no member is emitted (WI-rivin part 2). A
+    conditional at file scope or in a function holds C either way and is
+    left as written.
+    """
+    out = bytearray(source)
+    for node in iter_tree(tree.root_node):
+        if node.type != "preproc_ifdef" or not node.children:
+            continue
+        owner = node.parent
+        while owner is not None and owner.type in _OBJC_CONDITIONALS:
+            owner = owner.parent
+        if owner is None or owner.type not in _OBJC_MEMBER_BODIES:
+            continue
+        keyword = node.children[0]
+        out[keyword.start_byte:keyword.end_byte] = b"#if".ljust(
+            keyword.end_byte - keyword.start_byte,
+        )
+    return bytes(out)
+
+
+def _objc_parse(
+    parser: "tree_sitter.Parser", source: bytes,
+) -> "tuple[bytes, tree_sitter.Tree, tree_sitter.Tree]":
+    """:func:`_objc_parse_source`, and the tree whose directives name the
+    branches a declaration hashes (``_objc_branch_slot``).
+
+    The tree to read is, for a file whose Objective-C body holds an ``#ifdef``
+    or ``#ifndef`` the grammar reads as C, the parse of
+    :func:`_objc_member_branch_respelling`, kept only when it has strictly
+    less damage (``c_family_reparse``); the bytes returned are the
+    file's own either way (the respelling only changes directive keywords,
+    which the analyzer reads from the tree, never from the bytes). The
+    branches are still read off the parse of those bytes, so ``#ifdef FAST``
+    is hashed as ``#ifdef FAST``, and a member's id is the one it gets when
+    the same branch wraps its whole class. Every other file: the parse, and
+    the same tree twice.
+    """
+    source, tree = _objc_macro_parse(parser, source)
+    if not tree.root_node.has_error:
+        return source, tree, tree
+    respelled = _objc_member_branch_respelling(tree, source)
+    return source, c_family_reparse(parser, tree, source, respelled), tree
+
+
 def _objc_parse_source(
+    parser: "tree_sitter.Parser", source: bytes,
+) -> "tuple[bytes, tree_sitter.Tree]":
+    """The bytes to record for a file and the tree to read it from: the
+    macro retry (:func:`_objc_macro_parse`), then the member-branch reparse
+    (:func:`_objc_parse`). Both are pure functions of the bytes, so Pass 2's
+    reparse of the returned bytes gives the same tree."""
+    source, tree, _branches = _objc_parse(parser, source)
+    return source, tree
+
+
+def _objc_macro_parse(
     parser: "tree_sitter.Parser", source: bytes,
 ) -> "tuple[bytes, tree_sitter.Tree]":
     """Parse, and retry once through :func:`_objc_rewrite_unparseable`.
@@ -1272,9 +1664,9 @@ def _objc_parse_source(
     NAME inside a string, a comment or a ``#define`` from being rewritten in any
     file whose parse those bytes did not already break.
 
-    Both ObjC passes call this, and both use the bytes it returns. They must:
-    Pass 2 re-reads the file and re-parses it, so a rewrite applied in Pass 1
-    alone would desynchronise the two passes' spans.
+    Both ObjC passes call this (through :func:`_objc_parse`), and both use the
+    bytes it returns. They must: Pass 2 re-reads the file and re-parses it, so a
+    rewrite applied in Pass 1 alone would desynchronise the two passes' spans.
     """
     tree = parser.parse(source)
     if not tree.root_node.has_error:
@@ -1288,12 +1680,32 @@ def _objc_parse_source(
     return source, tree
 
 
+def _objc_import_scope() -> ImportScope:
+    """The table of one Objective-C file (ADR-0064, batch 5d): EMPTY, of
+    namespaces.
+
+    Objective-C has one flat namespace of class and protocol names and none of
+    its import forms binds a name: ``#import`` / ``#include`` paste a file's
+    text, ``@import M;`` loads a module, ``@class X;`` declares that a class
+    exists. The linkers find a written class name among the declarations by
+    the declared-name rule (``type_visibility``), every one of which is in
+    the global namespace. The table's presence says that this analyzer has
+    adopted the shared pass.
+
+    ``library_names_screened`` stays False: the analyzer has no screen of the
+    Foundation / UIKit selectors, so the single-holder name linker binds no
+    Objective-C send (before the pass, 1 send of the two trees of batch 5d was
+    bound by name).
+    """
+    return ImportScope(library_names_screened=False)
+
+
 class ObjCAnalyzer(TreeSitterAnalyzer):
     """Objective-C analyzer using tree-sitter-objc.
 
     Overrides ``analyze()`` because Objective-C uses a custom two-pass
-    structure with per-file FileAnalysis, global method registry, and
-    cross-file message-send resolution.
+    structure with per-file FileAnalysis and run-wide registries of return,
+    property and instance-variable types.
     """
 
     lang = "objc"
@@ -1348,8 +1760,8 @@ class ObjCAnalyzer(TreeSitterAnalyzer):
         # Pass 1: Extract symbols from all files
         all_symbols: list[Symbol] = []
         file_analyses: dict[Path, FileAnalysis] = {}
-        global_methods: dict[str, Symbol] = {}
 
+        merged_parts: dict[Path, list[tuple[Symbol, Symbol]]] = {}
         for objc_file in all_files:
             # Repo-relative path for the file-identity anchor (WI-bokab).
             # ``find_objc_files`` yields absolute paths, so we derive the
@@ -1360,12 +1772,10 @@ class ObjCAnalyzer(TreeSitterAnalyzer):
             analysis = _extract_symbols_from_file(
                 objc_file, parser, run, repo_rel_path
             )
+            # One class in one file is one symbol (WI-juzit, decision C3).
+            merged_parts[objc_file] = _objc_merge_class_parts(analysis.symbols)
             file_analyses[objc_file] = analysis
             all_symbols.extend(analysis.symbols)
-
-            # Collect methods globally for cross-file resolution
-            for selector, sym in analysis.methods_by_name.items():
-                global_methods[selector] = sym
 
         # Pass 1.5: Propagate parent_base_classes to methods
         # Class @interface (in .h) declares base_classes; methods in
@@ -1385,8 +1795,7 @@ class ObjCAnalyzer(TreeSitterAnalyzer):
                         sym.meta = {}
                     sym.meta["parent_base_classes"] = bases
 
-        # Pass 2: Extract edges using global symbol knowledge
-        method_resolver = NameResolver(global_methods)
+        # Pass 2: Extract edges
         all_edges: list[Edge] = []
 
         # WI-higob: a class the repo DECLARES (not merely extends with a
@@ -1409,25 +1818,34 @@ class ObjCAnalyzer(TreeSitterAnalyzer):
             _method_return_types.setdefault(_key, _ret)
         # WI-garar: the property-type map is GLOBAL for the same
         # reason `_method_return_types` is -- the declaration and the call site
-        # are routinely in different files. First writer wins.
+        # are routinely in different files. First writer wins. Instance
+        # variables likewise (declared in the header's ``@interface``).
         _property_types: dict[str, str] = {}
+        _ivar_types: dict[str, str] = {}
         for analysis in file_analyses.values():
             for _key, _ptype in analysis.property_types.items():
                 _property_types.setdefault(_key, _ptype)
+            for _key, _ptype in analysis.ivar_types.items():
+                _ivar_types.setdefault(_key, _ptype)
         for objc_file, analysis in file_analyses.items():
             edges = _extract_edges_from_file(
-                objc_file, parser, analysis.methods_by_name, method_resolver, run,
+                objc_file, parser, analysis, run,
                 project_classes=_project_classes,
                 method_return_types=_method_return_types,
                 property_types=_property_types,
-                file_symbols=analysis.symbols,
+                ivar_types=_ivar_types,
+                merged_parts=_objc_merged_part_positions(merged_parts[objc_file]),
             )
             all_edges.extend(edges)
+            all_edges.extend(_objc_merged_part_contains(
+                analysis.symbols, merged_parts[objc_file], run,
+            ))
 
         return AnalysisResult(
             symbols=all_symbols,
             edges=all_edges,
             run=run,
+            import_scopes={str(objc_file): _objc_import_scope() for objc_file in all_files},
         )
 
 

@@ -1,0 +1,23 @@
+- op: create  # ff7f
+  at: '2026-11-30T14:33:28Z'  # ff7f
+  by: agent  # ff7f
+  actor: jgstern_agent  # ff7f
+  clock: 1  # ff7f
+  nonce: ff7f  # ff7f
+  data:  # ff7f
+    kind: work_item  # ff7f
+    title: "csharp: a method-group reference binds a same-named member instead of the local function that shadows it"  # ff7f
+    status: todo_hard  # ff7f
+    priority: 2  # ff7f
+    parent:  # ff7f
+    tags:  # ff7f
+    - csharp  # ff7f
+    - call_graph  # ff7f
+    - analysis_quality  # ff7f
+    - v21_residual  # ff7f
+    isbefore: []  # ff7f
+    duplicate_of: []  # ff7f
+    not_duplicate_of: []  # ff7f
+    pr_ref:  # ff7f
+    description: "A method group passed as a value (`xs.ForEach(Helper)`, `Action<int> a = Helper;`) is bound by name across the class, not by lexical scope. Repro (closure/dg/probes/misc/cs3/a.cs): `void Other(List<int> xs) { xs.ForEach(Helper); void Helper(int y) {} }` plus a method `void Helper(int z) {}` in the same class; `python -m hypergumbo_core run <dir>` gives `references C.Other -> C.Helper:method`; expected `-> C.Other.Helper:function` (the local shadows the member). Without a same-named member the reference reaches the local function (probe cs2: `references C.Run -> C.Run.Local`, ref_construct method_group). The builder's report said the reference makes no edge at all; that does not reproduce at 576d876dd. A wrong references edge feeds dead-code and reverse slices. Seen on fixtures only; no corpus count. Fixing it changes no stable-id hash input. Not checked: lambdas and delegates created with `new Action<int>(Helper)`."  # ff7f
+    fields: {}  # ff7f

@@ -28,6 +28,7 @@ from hypergumbo_core.framework_patterns import (
     strip_test_file_only_concepts,
 )
 from hypergumbo_core.ir import Span, Symbol, UsageContext
+from hypergumbo_core.identity_schemes import STABLE_ID_PREFIX
 
 
 class TestStripTestFileOnlyConcepts:
@@ -289,8 +290,14 @@ class TestPattern:
           triplets — see ``test_decorator_bare_pattern_does_not_match_qualified_source``
           for rationale) and for structural-attribute matchers
           (``method_name``, ``symbol_name``, ``language``, ``symbol_kind``,
-          ``modifiers``, ``modifiers_exclude``, ``symbol_path``) whose
-          target values are not import-scoped.
+          ``modifiers``, ``modifiers_exclude``, ``symbol_path``,
+          ``qualified_name``) whose
+          target values are not import-scoped. ``adopts`` is here too,
+          though it asserts an is-a: the names it reads are module names
+          the analyzers write in full (Elixir ``Phoenix.LiveView``, Ruby
+          ``Sidekiq::Worker``), where a dot separates namespaces, not import
+          spellings. The terminal-segment fallback would let ``^Worker$``
+          take ``Oban.Worker`` and ``^GenServer$`` take ``MyApp.GenServer``.
 
         When adding a new matcher field, update ``EXPECTED`` and document
         the choice in the WI-pisab tracker item. This lint catches
@@ -306,6 +313,7 @@ class TestPattern:
         expected = {
             "_decorator_re": "re.compile",
             "_base_class_re": "NameMatcher",
+            "_adopts_re": "re.compile",
             "_parent_base_class_re": "NameMatcher",
             "_method_name_re": "re.compile",
             "_symbol_name_re": "re.compile",
@@ -317,6 +325,7 @@ class TestPattern:
             "_modifiers_re": "re.compile",
             "_modifiers_exclude_re": "re.compile",
             "_symbol_path_re": "re.compile",
+            "_qualified_name_re": "re.compile",
         }
 
         source = textwrap.dedent(inspect.getsource(Pattern.__post_init__))
@@ -1789,6 +1798,18 @@ patterns:
         axum_result = load_framework_patterns("axum")
         assert axum_result is not None
         assert axum_result.id == "rust-web"
+
+    def test_saturn_alias_resolves_to_giraffe(self) -> None:
+        """A Saturn-only app loads giraffe.yaml, which holds Saturn's rows."""
+        clear_pattern_cache()
+        pattern_def = load_framework_patterns("saturn")
+        assert pattern_def is not None
+        assert pattern_def.id == "giraffe"
+        assert any(
+            p.concept == "application" and p.usage is not None
+            and p.usage.name == "^application$"
+            for p in pattern_def.patterns
+        )
 
 
 class TestMatchPatterns:
@@ -4384,173 +4405,6 @@ class TestDjangoPatterns:
 class TestExpressPatterns:
     """Tests for Express.js framework pattern matching."""
 
-    def test_express_app_get_route_pattern(self) -> None:
-        """Express app.get() matches route pattern with method extraction."""
-        clear_pattern_cache()
-        pattern_def = load_framework_patterns("express")
-
-        assert pattern_def is not None, "Express patterns YAML should exist"
-
-        symbol = Symbol(
-            id="test:app.js:10:getUsers:function",
-            name="getUsers",
-            kind="function",
-            language="javascript",
-            path="app.js",
-            span=Span(10, 20, 0, 0),
-            meta={
-                "decorators": [
-                    {"name": "app.get", "args": ["/users"], "kwargs": {}},
-                ],
-            },
-        )
-
-        results = match_patterns(symbol, [pattern_def])
-
-        assert len(results) == 1
-        assert results[0]["concept"] == "route"
-        assert results[0]["matched_decorator"] == "app.get"
-        assert results[0]["method"] == "GET"
-        assert results[0]["path"] == "/users"
-
-    def test_express_router_post_route_pattern(self) -> None:
-        """Express router.post() matches route pattern with method extraction."""
-        clear_pattern_cache()
-        pattern_def = load_framework_patterns("express")
-
-        assert pattern_def is not None
-
-        symbol = Symbol(
-            id="test:routes/users.js:5:createUser:function",
-            name="createUser",
-            kind="function",
-            language="javascript",
-            path="routes/users.js",
-            span=Span(5, 15, 0, 0),
-            meta={
-                "decorators": [
-                    {"name": "router.post", "args": ["/"], "kwargs": {}},
-                ],
-            },
-        )
-
-        results = match_patterns(symbol, [pattern_def])
-
-        assert len(results) == 1
-        assert results[0]["concept"] == "route"
-        assert results[0]["matched_decorator"] == "router.post"
-        assert results[0]["method"] == "POST"
-        assert results[0]["path"] == "/"
-
-    def test_express_put_route_pattern(self) -> None:
-        """Express app.put() matches route pattern."""
-        clear_pattern_cache()
-        pattern_def = load_framework_patterns("express")
-
-        assert pattern_def is not None
-
-        symbol = Symbol(
-            id="test:app.js:20:updateUser:function",
-            name="updateUser",
-            kind="function",
-            language="javascript",
-            path="app.js",
-            span=Span(20, 30, 0, 0),
-            meta={
-                "decorators": [
-                    {"name": "app.put", "args": ["/users/:id"], "kwargs": {}},
-                ],
-            },
-        )
-
-        results = match_patterns(symbol, [pattern_def])
-
-        assert len(results) == 1
-        assert results[0]["concept"] == "route"
-        assert results[0]["method"] == "PUT"
-        assert results[0]["path"] == "/users/:id"
-
-    def test_express_delete_route_pattern(self) -> None:
-        """Express router.delete() matches route pattern."""
-        clear_pattern_cache()
-        pattern_def = load_framework_patterns("express")
-
-        assert pattern_def is not None
-
-        symbol = Symbol(
-            id="test:routes/users.js:25:deleteUser:function",
-            name="deleteUser",
-            kind="function",
-            language="javascript",
-            path="routes/users.js",
-            span=Span(25, 35, 0, 0),
-            meta={
-                "decorators": [
-                    {"name": "router.delete", "args": ["/users/:id"], "kwargs": {}},
-                ],
-            },
-        )
-
-        results = match_patterns(symbol, [pattern_def])
-
-        assert len(results) == 1
-        assert results[0]["concept"] == "route"
-        assert results[0]["method"] == "DELETE"
-
-    def test_express_middleware_pattern(self) -> None:
-        """Express app.use() matches middleware pattern."""
-        clear_pattern_cache()
-        pattern_def = load_framework_patterns("express")
-
-        assert pattern_def is not None
-
-        symbol = Symbol(
-            id="test:app.js:1:authMiddleware:function",
-            name="authMiddleware",
-            kind="function",
-            language="javascript",
-            path="app.js",
-            span=Span(1, 10, 0, 0),
-            meta={
-                "decorators": [
-                    {"name": "app.use", "args": ["/api"], "kwargs": {}},
-                ],
-            },
-        )
-
-        results = match_patterns(symbol, [pattern_def])
-
-        assert len(results) == 1
-        assert results[0]["concept"] == "middleware"
-        assert results[0]["matched_decorator"] == "app.use"
-
-    def test_express_route_method_pattern(self) -> None:
-        """Express router.route('/path') matches route pattern."""
-        clear_pattern_cache()
-        pattern_def = load_framework_patterns("express")
-
-        assert pattern_def is not None
-
-        symbol = Symbol(
-            id="test:routes/users.js:10:usersRoute:function",
-            name="usersRoute",
-            kind="function",
-            language="javascript",
-            path="routes/users.js",
-            span=Span(10, 20, 0, 0),
-            meta={
-                "decorators": [
-                    {"name": "router.route", "args": ["/users"], "kwargs": {}},
-                ],
-            },
-        )
-
-        results = match_patterns(symbol, [pattern_def])
-
-        assert len(results) == 1
-        assert results[0]["concept"] == "route"
-        assert results[0]["path"] == "/users"
-
     def test_express_passport_strategy_pattern(self) -> None:
         """Passport.js LocalStrategy matches auth_strategy pattern."""
         clear_pattern_cache()
@@ -4575,110 +4429,6 @@ class TestExpressPatterns:
         assert len(results) == 1
         assert results[0]["concept"] == "auth_strategy"
         assert results[0]["matched_base_class"] == "LocalStrategy"
-
-    def test_express_param_middleware_pattern(self) -> None:
-        """Express app.param() matches middleware pattern."""
-        clear_pattern_cache()
-        pattern_def = load_framework_patterns("express")
-
-        assert pattern_def is not None
-
-        symbol = Symbol(
-            id="test:app.js:5:idParam:function",
-            name="idParam",
-            kind="function",
-            language="javascript",
-            path="app.js",
-            span=Span(5, 15, 0, 0),
-            meta={
-                "decorators": [
-                    {"name": "app.param", "args": ["id"], "kwargs": {}},
-                ],
-            },
-        )
-
-        results = match_patterns(symbol, [pattern_def])
-
-        assert len(results) == 1
-        assert results[0]["concept"] == "middleware"
-        assert results[0]["matched_decorator"] == "app.param"
-
-    def test_express_helmet_middleware_pattern(self) -> None:
-        """Helmet security middleware matches middleware pattern."""
-        clear_pattern_cache()
-        pattern_def = load_framework_patterns("express")
-
-        assert pattern_def is not None
-
-        symbol = Symbol(
-            id="test:app.js:3:security:function",
-            name="security",
-            kind="function",
-            language="javascript",
-            path="app.js",
-            span=Span(3, 5, 0, 0),
-            meta={
-                "decorators": [
-                    {"name": "helmet", "args": [], "kwargs": {}},
-                ],
-            },
-        )
-
-        results = match_patterns(symbol, [pattern_def])
-
-        assert len(results) == 1
-        assert results[0]["concept"] == "middleware"
-        assert results[0]["matched_decorator"] == "helmet"
-
-    def test_express_enrich_symbols_integration(self) -> None:
-        """Express patterns enrich symbols with concept metadata."""
-        clear_pattern_cache()
-
-        symbols = [
-            Symbol(
-                id="test:app.js:10:getUsers:function",
-                name="getUsers",
-                kind="function",
-                language="javascript",
-                path="app.js",
-                span=Span(10, 20, 0, 0),
-                meta={"decorators": [{"name": "app.get", "args": ["/users"], "kwargs": {}}]},
-            ),
-            Symbol(
-                id="test:app.js:1:authMiddleware:function",
-                name="authMiddleware",
-                kind="function",
-                language="javascript",
-                path="app.js",
-                span=Span(1, 10, 0, 0),
-                meta={"decorators": [{"name": "app.use", "args": ["/api"], "kwargs": {}}]},
-            ),
-            Symbol(
-                id="test:config/passport.js:1:LocalAuth:class",
-                name="LocalAuth",
-                kind="class",
-                language="javascript",
-                path="config/passport.js",
-                span=Span(1, 30, 0, 0),
-                meta={"base_classes": ["LocalStrategy"]},
-            ),
-        ]
-
-        enriched = enrich_symbols(symbols, {"express"})
-
-        # Check that concepts were added
-        route = next(s for s in enriched if s.name == "getUsers")
-        assert "concepts" in route.meta
-        assert any(c["concept"] == "route" for c in route.meta["concepts"])
-        assert any(c.get("method") == "GET" for c in route.meta["concepts"])
-
-        middleware = next(s for s in enriched if s.name == "authMiddleware")
-        assert "concepts" in middleware.meta
-        assert any(c["concept"] == "middleware" for c in middleware.meta["concepts"])
-
-        auth = next(s for s in enriched if s.name == "LocalAuth")
-        assert "concepts" in auth.meta
-        assert any(c["concept"] == "auth_strategy" for c in auth.meta["concepts"])
 
     def test_axios_http_client_pattern(self) -> None:
         """Axios HTTP client calls match http_client pattern."""
@@ -5433,115 +5183,11 @@ class TestRailsPatterns:
 class TestPhoenixPatterns:
     """Tests for Phoenix (Elixir) framework pattern matching."""
 
-    def test_phoenix_controller_pattern(self) -> None:
-        """Phoenix controller macro matches controller pattern."""
-        clear_pattern_cache()
-        pattern_def = load_framework_patterns("phoenix")
-
-        assert pattern_def is not None, "Phoenix patterns YAML should exist"
-
-        symbol = Symbol(
-            id="test:user_controller.ex:1:UserController:module",
-            name="UserController",
-            kind="module",
-            language="elixir",
-            path="lib/my_app_web/controllers/user_controller.ex",
-            span=Span(1, 50, 0, 0),
-            meta={
-                "decorators": [
-                    {"name": "use Phoenix.Controller", "args": [], "kwargs": {}},
-                ],
-            },
-        )
-
-        results = match_patterns(symbol, [pattern_def])
-
-        assert len(results) == 1
-        assert results[0]["concept"] == "controller"
-        assert results[0]["matched_decorator"] == "use Phoenix.Controller"
-
-    def test_phoenix_web_controller_pattern(self) -> None:
-        """Phoenix Web controller macro matches controller pattern."""
-        clear_pattern_cache()
-        pattern_def = load_framework_patterns("phoenix")
-
-        assert pattern_def is not None
-
-        symbol = Symbol(
-            id="test:page_controller.ex:1:PageController:module",
-            name="PageController",
-            kind="module",
-            language="elixir",
-            path="lib/my_app_web/controllers/page_controller.ex",
-            span=Span(1, 30, 0, 0),
-            meta={
-                "decorators": [
-                    {"name": "use MyAppWeb, :controller", "args": [], "kwargs": {}},
-                ],
-            },
-        )
-
-        results = match_patterns(symbol, [pattern_def])
-
-        assert len(results) == 1
-        assert results[0]["concept"] == "controller"
-
-    def test_phoenix_liveview_pattern(self) -> None:
-        """Phoenix LiveView macro matches liveview pattern."""
-        clear_pattern_cache()
-        pattern_def = load_framework_patterns("phoenix")
-
-        assert pattern_def is not None
-
-        symbol = Symbol(
-            id="test:user_live.ex:1:UserLive:module",
-            name="UserLive",
-            kind="module",
-            language="elixir",
-            path="lib/my_app_web/live/user_live.ex",
-            span=Span(1, 100, 0, 0),
-            meta={
-                "decorators": [
-                    {"name": "use Phoenix.LiveView", "args": [], "kwargs": {}},
-                ],
-            },
-        )
-
-        results = match_patterns(symbol, [pattern_def])
-
-        assert len(results) == 1
-        assert results[0]["concept"] == "liveview"
-        assert results[0]["matched_decorator"] == "use Phoenix.LiveView"
-
-    def test_phoenix_channel_pattern(self) -> None:
-        """Phoenix Channel macro matches websocket_handler pattern."""
-        clear_pattern_cache()
-        pattern_def = load_framework_patterns("phoenix")
-
-        assert pattern_def is not None
-
-        symbol = Symbol(
-            id="test:room_channel.ex:1:RoomChannel:module",
-            name="RoomChannel",
-            kind="module",
-            language="elixir",
-            path="lib/my_app_web/channels/room_channel.ex",
-            span=Span(1, 50, 0, 0),
-            meta={
-                "decorators": [
-                    {"name": "use Phoenix.Channel", "args": [], "kwargs": {}},
-                ],
-            },
-        )
-
-        results = match_patterns(symbol, [pattern_def])
-
-        assert len(results) == 1
-        assert results[0]["concept"] == "websocket_handler"
-        assert results[0]["matched_decorator"] == "use Phoenix.Channel"
-
     def test_phoenix_ecto_schema_pattern(self) -> None:
-        """Ecto Schema macro matches model pattern."""
+        """A module that ``use``s Ecto.Schema matches the model pattern: the
+        row reads ``meta["adopted_modules"]``, which the Elixir analyzer
+        writes (WI-movur; the analyzer side is pinned end to end in
+        hypergumbo-lang-common's test_elixir_adopted_modules.py)."""
         clear_pattern_cache()
         pattern_def = load_framework_patterns("phoenix")
 
@@ -5554,126 +5200,14 @@ class TestPhoenixPatterns:
             language="elixir",
             path="lib/my_app/accounts/user.ex",
             span=Span(1, 40, 0, 0),
-            meta={
-                "decorators": [
-                    {"name": "use Ecto.Schema", "args": [], "kwargs": {}},
-                ],
-            },
+            meta={"adopted_modules": ["Ecto.Schema"]},
         )
 
         results = match_patterns(symbol, [pattern_def])
 
         assert len(results) == 1
         assert results[0]["concept"] == "model"
-        assert results[0]["matched_decorator"] == "use Ecto.Schema"
-
-    def test_phoenix_genserver_pattern(self) -> None:
-        """GenServer macro matches task pattern."""
-        clear_pattern_cache()
-        pattern_def = load_framework_patterns("phoenix")
-
-        assert pattern_def is not None
-
-        symbol = Symbol(
-            id="test:worker.ex:1:Worker:module",
-            name="Worker",
-            kind="module",
-            language="elixir",
-            path="lib/my_app/worker.ex",
-            span=Span(1, 60, 0, 0),
-            meta={
-                "decorators": [
-                    {"name": "use GenServer", "args": [], "kwargs": {}},
-                ],
-            },
-        )
-
-        results = match_patterns(symbol, [pattern_def])
-
-        assert len(results) == 1
-        assert results[0]["concept"] == "task"
-        assert results[0]["matched_decorator"] == "use GenServer"
-
-    def test_phoenix_oban_worker_pattern(self) -> None:
-        """Oban Worker macro matches task pattern."""
-        clear_pattern_cache()
-        pattern_def = load_framework_patterns("phoenix")
-
-        assert pattern_def is not None
-
-        symbol = Symbol(
-            id="test:email_worker.ex:1:EmailWorker:module",
-            name="EmailWorker",
-            kind="module",
-            language="elixir",
-            path="lib/my_app/workers/email_worker.ex",
-            span=Span(1, 30, 0, 0),
-            meta={
-                "decorators": [
-                    {"name": "use Oban.Worker", "args": [], "kwargs": {}},
-                ],
-            },
-        )
-
-        results = match_patterns(symbol, [pattern_def])
-
-        assert len(results) == 1
-        assert results[0]["concept"] == "task"
-        assert results[0]["matched_decorator"] == "use Oban.Worker"
-
-    def test_phoenix_absinthe_schema_pattern(self) -> None:
-        """Absinthe Schema macro matches graphql_schema pattern."""
-        clear_pattern_cache()
-        pattern_def = load_framework_patterns("phoenix")
-
-        assert pattern_def is not None
-
-        symbol = Symbol(
-            id="test:schema.ex:1:Schema:module",
-            name="Schema",
-            kind="module",
-            language="elixir",
-            path="lib/my_app_web/schema.ex",
-            span=Span(1, 100, 0, 0),
-            meta={
-                "decorators": [
-                    {"name": "use Absinthe.Schema", "args": [], "kwargs": {}},
-                ],
-            },
-        )
-
-        results = match_patterns(symbol, [pattern_def])
-
-        assert len(results) == 1
-        assert results[0]["concept"] == "graphql_schema"
-        assert results[0]["matched_decorator"] == "use Absinthe.Schema"
-
-    def test_phoenix_plug_builder_pattern(self) -> None:
-        """Plug.Builder macro matches middleware pattern."""
-        clear_pattern_cache()
-        pattern_def = load_framework_patterns("phoenix")
-
-        assert pattern_def is not None
-
-        symbol = Symbol(
-            id="test:auth_plug.ex:1:AuthPlug:module",
-            name="AuthPlug",
-            kind="module",
-            language="elixir",
-            path="lib/my_app_web/plugs/auth_plug.ex",
-            span=Span(1, 30, 0, 0),
-            meta={
-                "decorators": [
-                    {"name": "use Plug.Builder", "args": [], "kwargs": {}},
-                ],
-            },
-        )
-
-        results = match_patterns(symbol, [pattern_def])
-
-        assert len(results) == 1
-        assert results[0]["concept"] == "middleware"
-        assert results[0]["matched_decorator"] == "use Plug.Builder"
+        assert results[0]["matched_adopts"] == "Ecto.Schema"
 
     def test_phoenix_route_symbol_kind_pattern(self) -> None:
         """Phoenix route symbols (kind=route) match route pattern via symbol_kind.
@@ -5706,55 +5240,6 @@ class TestPhoenixPatterns:
         assert len(results) == 1
         assert results[0]["concept"] == "route"
         assert results[0]["matched_framework_role"] == "route"
-
-    def test_phoenix_enrich_symbols_integration(self) -> None:
-        """Phoenix patterns enrich symbols with concept metadata."""
-        clear_pattern_cache()
-
-        symbols = [
-            Symbol(
-                id="test:user_controller.ex:1:UserController:module",
-                name="UserController",
-                kind="module",
-                language="elixir",
-                path="lib/my_app_web/controllers/user_controller.ex",
-                span=Span(1, 50, 0, 0),
-                meta={"decorators": [{"name": "use Phoenix.Controller", "args": [], "kwargs": {}}]},
-            ),
-            Symbol(
-                id="test:user.ex:1:User:module",
-                name="User",
-                kind="module",
-                language="elixir",
-                path="lib/my_app/accounts/user.ex",
-                span=Span(1, 40, 0, 0),
-                meta={"decorators": [{"name": "use Ecto.Schema", "args": [], "kwargs": {}}]},
-            ),
-            Symbol(
-                id="test:room_channel.ex:1:RoomChannel:module",
-                name="RoomChannel",
-                kind="module",
-                language="elixir",
-                path="lib/my_app_web/channels/room_channel.ex",
-                span=Span(1, 50, 0, 0),
-                meta={"decorators": [{"name": "use Phoenix.Channel", "args": [], "kwargs": {}}]},
-            ),
-        ]
-
-        enriched = enrich_symbols(symbols, {"phoenix"})
-
-        # Check that concepts were added
-        controller = next(s for s in enriched if s.name == "UserController")
-        assert "concepts" in controller.meta
-        assert any(c["concept"] == "controller" for c in controller.meta["concepts"])
-
-        model = next(s for s in enriched if s.name == "User")
-        assert "concepts" in model.meta
-        assert any(c["concept"] == "model" for c in model.meta["concepts"])
-
-        channel = next(s for s in enriched if s.name == "RoomChannel")
-        assert "concepts" in channel.meta
-        assert any(c["concept"] == "websocket_handler" for c in channel.meta["concepts"])
 
 
 class TestLaravelPatterns:
@@ -6211,60 +5696,6 @@ class TestGoWebPatterns:
         assert results[0]["concept"] == "route"
         assert results[0]["method"] == "DELETE"
 
-    def test_go_http_handlefunc_pattern(self) -> None:
-        """net/http http.HandleFunc matches route pattern."""
-        clear_pattern_cache()
-        pattern_def = load_framework_patterns("go-web")
-
-        assert pattern_def is not None
-
-        symbol = Symbol(
-            id="test:main.go:5:healthHandler:function",
-            name="healthHandler",
-            kind="function",
-            language="go",
-            path="main.go",
-            span=Span(5, 15, 0, 0),
-            meta={
-                "decorators": [
-                    {"name": "http.HandleFunc", "args": ["/health"], "kwargs": {}},
-                ],
-            },
-        )
-
-        results = match_patterns(symbol, [pattern_def])
-
-        assert len(results) == 1
-        assert results[0]["concept"] == "route"
-        assert results[0]["matched_decorator"] == "http.HandleFunc"
-
-    def test_go_middleware_pattern(self) -> None:
-        """Go middleware pattern (router.Use) matches middleware pattern."""
-        clear_pattern_cache()
-        pattern_def = load_framework_patterns("go-web")
-
-        assert pattern_def is not None
-
-        symbol = Symbol(
-            id="test:middleware.go:1:authMiddleware:function",
-            name="authMiddleware",
-            kind="function",
-            language="go",
-            path="middleware.go",
-            span=Span(1, 20, 0, 0),
-            meta={
-                "decorators": [
-                    {"name": "router.Use", "args": [], "kwargs": {}},
-                ],
-            },
-        )
-
-        results = match_patterns(symbol, [pattern_def])
-
-        assert len(results) == 1
-        assert results[0]["concept"] == "middleware"
-        assert results[0]["matched_decorator"] == "router.Use"
-
     def test_go_gorm_model_pattern(self) -> None:
         """GORM gorm.Model base class matches model pattern."""
         clear_pattern_cache()
@@ -6290,85 +5721,14 @@ class TestGoWebPatterns:
         assert results[0]["concept"] == "model"
         assert results[0]["matched_base_class"] == "gorm.Model"
 
-    def test_go_enrich_symbols_integration(self) -> None:
-        """Go web patterns enrich symbols via UsageContext matching."""
-        clear_pattern_cache()
-
-        # Symbols representing handler functions
-        symbols = [
-            Symbol(
-                id="test:main.go:10:getUsers:function",
-                name="getUsers",
-                kind="function",
-                language="go",
-                path="main.go",
-                span=Span(10, 20, 0, 0),
-                meta={},
-            ),
-            Symbol(
-                id="test:middleware.go:1:authMiddleware:function",
-                name="authMiddleware",
-                kind="function",
-                language="go",
-                path="middleware.go",
-                span=Span(1, 20, 0, 0),
-                meta={"decorators": [{"name": "router.Use", "args": [], "kwargs": {}}]},
-            ),
-            Symbol(
-                id="test:models/user.go:1:User:struct",
-                name="User",
-                kind="struct",
-                language="go",
-                path="models/user.go",
-                span=Span(1, 20, 0, 0),
-                meta={"base_classes": ["gorm.Model"]},
-            ),
-        ]
-
-        # UsageContexts from route registration calls
-        usage_contexts = [
-            UsageContext.create(
-                kind="call",
-                context_name="router.GET",
-                position="args[last]",
-                path="main.go",
-                span=Span(10, 10, 0, 50),
-                symbol_ref="test:main.go:10:getUsers:function",
-                metadata={
-                    "route_path": "/users",
-                    "http_method": "GET",
-                    "handler_name": "getUsers",
-                    "receiver": "router",
-                },
-            ),
-        ]
-
-        enriched = enrich_symbols(symbols, {"go-web"}, usage_contexts=usage_contexts)
-
-        # Check that route symbol was enriched via UsageContext
-        route = next(s for s in enriched if s.name == "getUsers")
-        assert "concepts" in route.meta
-        assert any(c["concept"] == "route" for c in route.meta["concepts"])
-        # Verify route metadata was extracted
-        route_concept = next(c for c in route.meta["concepts"] if c["concept"] == "route")
-        assert route_concept.get("path") == "/users"
-        assert route_concept.get("method") == "GET"
-
-        # Middleware still works via decorator patterns
-        middleware = next(s for s in enriched if s.name == "authMiddleware")
-        assert "concepts" in middleware.meta
-        assert any(c["concept"] == "middleware" for c in middleware.meta["concepts"])
-
-        # GORM model still works via base_class patterns
-        model = next(s for s in enriched if s.name == "User")
-        assert "concepts" in model.meta
-        assert any(c["concept"] == "model" for c in model.meta["concepts"])
-
     def test_go_restful_route_pattern_via_usage_context(self) -> None:
-        """go-restful ws.GET().To(handler) matches via UsageContext pattern.
+        """go-restful ws.GET().To(handler) does NOT match yet (WI-movur).
 
         go-restful uses a fluent API: ws.Route(ws.GET("/path").To(handler))
-        The handler is specified in the .To() call.
+        The handler is specified in the .To() call. go.py records that call
+        at args[0] with no method and no path (they sit in the chain before
+        ``.To``), so the row is parked on a position no context has rather
+        than stamp a route with neither.
         """
         clear_pattern_cache()
         pattern_def = load_framework_patterns("go-web")
@@ -6391,8 +5751,7 @@ class TestGoWebPatterns:
 
         results = match_usage_patterns(ctx, [pattern_def])
 
-        assert len(results) == 1
-        assert results[0]["concept"] == "route"
+        assert results == []
 
     def test_go_restful_webservice_pattern(self) -> None:
         """go-restful WebService base class matches web_service pattern."""
@@ -6667,70 +6026,6 @@ class TestRustWebPatterns:
 class TestHapiPatterns:
     """Tests for Hapi.js framework pattern matching."""
 
-    def test_hapi_server_route_pattern(self) -> None:
-        """Hapi server.route() matches route pattern with kwargs extraction."""
-        clear_pattern_cache()
-        pattern_def = load_framework_patterns("hapi")
-
-        assert pattern_def is not None, "Hapi patterns YAML should exist"
-
-        symbol = Symbol(
-            id="test:server.js:10:getUsers:function",
-            name="getUsers",
-            kind="function",
-            language="javascript",
-            path="server.js",
-            span=Span(10, 20, 0, 0),
-            meta={
-                "decorators": [
-                    {
-                        "name": "server.route",
-                        "args": [],
-                        "kwargs": {"method": "GET", "path": "/users"},
-                    },
-                ],
-            },
-        )
-
-        results = match_patterns(symbol, [pattern_def])
-
-        assert len(results) == 1
-        assert results[0]["concept"] == "route"
-        assert results[0]["matched_decorator"] == "server.route"
-        assert results[0]["path"] == "/users"
-        assert results[0]["method"] == "GET"
-
-    def test_hapi_server_route_post(self) -> None:
-        """Hapi server.route() matches POST method."""
-        clear_pattern_cache()
-        pattern_def = load_framework_patterns("hapi")
-
-        assert pattern_def is not None
-
-        symbol = Symbol(
-            id="test:server.js:20:createUser:function",
-            name="createUser",
-            kind="function",
-            language="javascript",
-            path="server.js",
-            span=Span(20, 30, 0, 0),
-            meta={
-                "decorators": [
-                    {
-                        "name": "server.route",
-                        "args": [],
-                        "kwargs": {"method": "POST", "path": "/users"},
-                    },
-                ],
-            },
-        )
-
-        results = match_patterns(symbol, [pattern_def])
-
-        assert len(results) == 1
-        assert results[0]["method"] == "POST"
-        assert results[0]["path"] == "/users"
-
     def test_hapi_server_register_plugin(self) -> None:
         """Hapi server.register() matches plugin pattern."""
         clear_pattern_cache()
@@ -6756,32 +6051,6 @@ class TestHapiPatterns:
 
         assert len(results) == 1
         assert results[0]["concept"] == "plugin"
-
-    def test_hapi_server_ext_middleware(self) -> None:
-        """Hapi server.ext() matches middleware pattern."""
-        clear_pattern_cache()
-        pattern_def = load_framework_patterns("hapi")
-
-        assert pattern_def is not None
-
-        symbol = Symbol(
-            id="test:server.js:40:onPreHandler:function",
-            name="onPreHandler",
-            kind="function",
-            language="javascript",
-            path="server.js",
-            span=Span(40, 50, 0, 0),
-            meta={
-                "decorators": [
-                    {"name": "server.ext", "args": ["onPreHandler"], "kwargs": {}},
-                ],
-            },
-        )
-
-        results = match_patterns(symbol, [pattern_def])
-
-        assert len(results) == 1
-        assert results[0]["concept"] == "middleware"
 
     def test_hapi_auth_strategy(self) -> None:
         """Hapi server.auth.strategy() matches auth_strategy pattern."""
@@ -6835,244 +6104,9 @@ class TestHapiPatterns:
         assert len(results) == 1
         assert results[0]["concept"] == "validator"
 
-    def test_hapi_boom_error_handler(self) -> None:
-        """Hapi Boom.badRequest() matches error_handler pattern."""
-        clear_pattern_cache()
-        pattern_def = load_framework_patterns("hapi")
-
-        assert pattern_def is not None
-
-        symbol = Symbol(
-            id="test:handlers.js:10:handleError:function",
-            name="handleError",
-            kind="function",
-            language="javascript",
-            path="handlers.js",
-            span=Span(10, 20, 0, 0),
-            meta={
-                "decorators": [
-                    {"name": "Boom.badRequest", "args": [], "kwargs": {}},
-                ],
-            },
-        )
-
-        results = match_patterns(symbol, [pattern_def])
-
-        assert len(results) == 1
-        assert results[0]["concept"] == "error_handler"
-
-    def test_hapi_enrich_symbols(self) -> None:
-        """Hapi symbols are enriched with concept metadata."""
-        clear_pattern_cache()
-
-        symbols = [
-            Symbol(
-                id="test:server.js:10:getUsers:function",
-                name="getUsers",
-                kind="function",
-                language="javascript",
-                path="server.js",
-                span=Span(10, 20, 0, 0),
-                meta={
-                    "decorators": [
-                        {
-                            "name": "server.route",
-                            "args": [],
-                            "kwargs": {"method": "GET", "path": "/users"},
-                        },
-                    ],
-                },
-            ),
-            Symbol(
-                id="test:server.js:30:registerAuth:function",
-                name="registerAuth",
-                kind="function",
-                language="javascript",
-                path="server.js",
-                span=Span(30, 40, 0, 0),
-                meta={
-                    "decorators": [
-                        {"name": "server.auth.strategy", "args": [], "kwargs": {}},
-                    ],
-                },
-            ),
-        ]
-
-        enriched = enrich_symbols(symbols, {"hapi"})
-
-        route = next(s for s in enriched if s.name == "getUsers")
-        assert "concepts" in route.meta
-        assert any(c["concept"] == "route" for c in route.meta["concepts"])
-
-        auth = next(s for s in enriched if s.name == "registerAuth")
-        assert "concepts" in auth.meta
-        assert any(c["concept"] == "auth_strategy" for c in auth.meta["concepts"])
-
 
 class TestKoaPatterns:
     """Tests for Koa.js framework pattern matching."""
-
-    def test_koa_router_get_pattern(self) -> None:
-        """Koa router.get() matches route pattern with method extraction."""
-        clear_pattern_cache()
-        pattern_def = load_framework_patterns("koa")
-
-        assert pattern_def is not None, "Koa patterns YAML should exist"
-
-        symbol = Symbol(
-            id="test:routes.js:10:getUsers:function",
-            name="getUsers",
-            kind="function",
-            language="javascript",
-            path="routes.js",
-            span=Span(10, 20, 0, 0),
-            meta={
-                "decorators": [
-                    {"name": "router.get", "args": ["/users"], "kwargs": {}},
-                ],
-            },
-        )
-
-        results = match_patterns(symbol, [pattern_def])
-
-        assert len(results) == 1
-        assert results[0]["concept"] == "route"
-        assert results[0]["matched_decorator"] == "router.get"
-        assert results[0]["method"] == "GET"
-        assert results[0]["path"] == "/users"
-
-    def test_koa_router_post_pattern(self) -> None:
-        """Koa router.post() matches route pattern."""
-        clear_pattern_cache()
-        pattern_def = load_framework_patterns("koa")
-
-        assert pattern_def is not None
-
-        symbol = Symbol(
-            id="test:routes.js:20:createUser:function",
-            name="createUser",
-            kind="function",
-            language="javascript",
-            path="routes.js",
-            span=Span(20, 30, 0, 0),
-            meta={
-                "decorators": [
-                    {"name": "router.post", "args": ["/users"], "kwargs": {}},
-                ],
-            },
-        )
-
-        results = match_patterns(symbol, [pattern_def])
-
-        assert len(results) == 1
-        assert results[0]["concept"] == "route"
-        assert results[0]["method"] == "POST"
-        assert results[0]["path"] == "/users"
-
-    def test_koa_router_put_pattern(self) -> None:
-        """Koa router.put() matches route pattern."""
-        clear_pattern_cache()
-        pattern_def = load_framework_patterns("koa")
-
-        assert pattern_def is not None
-
-        symbol = Symbol(
-            id="test:routes.js:30:updateUser:function",
-            name="updateUser",
-            kind="function",
-            language="javascript",
-            path="routes.js",
-            span=Span(30, 40, 0, 0),
-            meta={
-                "decorators": [
-                    {"name": "router.put", "args": ["/users/:id"], "kwargs": {}},
-                ],
-            },
-        )
-
-        results = match_patterns(symbol, [pattern_def])
-
-        assert len(results) == 1
-        assert results[0]["method"] == "PUT"
-        assert results[0]["path"] == "/users/:id"
-
-    def test_koa_router_delete_pattern(self) -> None:
-        """Koa router.delete() matches route pattern."""
-        clear_pattern_cache()
-        pattern_def = load_framework_patterns("koa")
-
-        assert pattern_def is not None
-
-        symbol = Symbol(
-            id="test:routes.js:40:deleteUser:function",
-            name="deleteUser",
-            kind="function",
-            language="javascript",
-            path="routes.js",
-            span=Span(40, 50, 0, 0),
-            meta={
-                "decorators": [
-                    {"name": "router.delete", "args": ["/users/:id"], "kwargs": {}},
-                ],
-            },
-        )
-
-        results = match_patterns(symbol, [pattern_def])
-
-        assert len(results) == 1
-        assert results[0]["method"] == "DELETE"
-
-    def test_koa_router_use_middleware(self) -> None:
-        """Koa router.use() matches middleware pattern."""
-        clear_pattern_cache()
-        pattern_def = load_framework_patterns("koa")
-
-        assert pattern_def is not None
-
-        symbol = Symbol(
-            id="test:routes.js:50:authMiddleware:function",
-            name="authMiddleware",
-            kind="function",
-            language="javascript",
-            path="routes.js",
-            span=Span(50, 60, 0, 0),
-            meta={
-                "decorators": [
-                    {"name": "router.use", "args": [], "kwargs": {}},
-                ],
-            },
-        )
-
-        results = match_patterns(symbol, [pattern_def])
-
-        assert len(results) == 1
-        assert results[0]["concept"] == "middleware"
-
-    def test_koa_app_use_middleware(self) -> None:
-        """Koa app.use() matches middleware pattern."""
-        clear_pattern_cache()
-        pattern_def = load_framework_patterns("koa")
-
-        assert pattern_def is not None
-
-        symbol = Symbol(
-            id="test:app.js:10:globalMiddleware:function",
-            name="globalMiddleware",
-            kind="function",
-            language="javascript",
-            path="app.js",
-            span=Span(10, 20, 0, 0),
-            meta={
-                "decorators": [
-                    {"name": "app.use", "args": [], "kwargs": {}},
-                ],
-            },
-        )
-
-        results = match_patterns(symbol, [pattern_def])
-
-        assert len(results) == 1
-        assert results[0]["concept"] == "middleware"
 
     def test_koa_passport_auth(self) -> None:
         """Koa passport.authenticate() matches auth_strategy pattern."""
@@ -7125,49 +6159,6 @@ class TestKoaPatterns:
 
         assert len(results) == 1
         assert results[0]["concept"] == "auth_middleware"
-
-    def test_koa_enrich_symbols(self) -> None:
-        """Koa symbols are enriched with concept metadata."""
-        clear_pattern_cache()
-
-        symbols = [
-            Symbol(
-                id="test:routes.js:10:getUsers:function",
-                name="getUsers",
-                kind="function",
-                language="javascript",
-                path="routes.js",
-                span=Span(10, 20, 0, 0),
-                meta={
-                    "decorators": [
-                        {"name": "router.get", "args": ["/users"], "kwargs": {}},
-                    ],
-                },
-            ),
-            Symbol(
-                id="test:middleware.js:10:logger:function",
-                name="logger",
-                kind="function",
-                language="javascript",
-                path="middleware.js",
-                span=Span(10, 20, 0, 0),
-                meta={
-                    "decorators": [
-                        {"name": "logger", "args": [], "kwargs": {}},
-                    ],
-                },
-            ),
-        ]
-
-        enriched = enrich_symbols(symbols, {"koa"})
-
-        route = next(s for s in enriched if s.name == "getUsers")
-        assert "concepts" in route.meta
-        assert any(c["concept"] == "route" for c in route.meta["concepts"])
-
-        mw = next(s for s in enriched if s.name == "logger")
-        assert "concepts" in mw.meta
-        assert any(c["concept"] == "middleware" for c in mw.meta["concepts"])
 
 
 class TestAspNetPatterns:
@@ -7819,6 +6810,67 @@ class TestJaxRsPatterns:
         assert route["path"] == "/api/v1/users", (
             f"Expected /api/v1/users from 3-level chain, got: {route.get('path')}"
         )
+
+    def test_jaxrs_subresource_chain_through_generic_return_types(self) -> None:
+        """A locator's ``return_type`` is the type as the source writes it,
+        type arguments kept (``MiddleResource<String>``): the class it names
+        is read without them, at the first locator and down the chain. The
+        controls: a locator returning a type no class has
+        (``Other<MiddleResource>``), or declaring none, chains nothing."""
+        def chain(root_returns: str | None) -> str | None:
+            clear_pattern_cache()
+            symbols = [
+                Symbol(
+                    id="test:Root.java:1-100:RootResource:class",
+                    name="RootResource", kind="class", language="java",
+                    path="Root.java", span=Span(1, 100, 0, 0),
+                    meta={"decorators": [{"name": "Path", "args": ["/api"], "kwargs": {}}]},
+                ),
+                Symbol(
+                    id="test:Root.java:10-20:RootResource.getV1:method",
+                    name="RootResource.getV1", kind="method", language="java",
+                    path="Root.java", span=Span(10, 20, 0, 0),
+                    meta={
+                        "decorators": [{"name": "Path", "args": ["/v1"], "kwargs": {}}],
+                        **({"return_type": root_returns} if root_returns else {}),
+                    },
+                ),
+                Symbol(
+                    id="test:Middle.java:1-100:MiddleResource:class",
+                    name="MiddleResource", kind="class", language="java",
+                    path="Middle.java", span=Span(1, 100, 0, 0),
+                    meta={"decorators": [{"name": "Path", "args": [""], "kwargs": {}}]},
+                ),
+                Symbol(
+                    id="test:Middle.java:10-20:MiddleResource.getUsers:method",
+                    name="MiddleResource.getUsers", kind="method", language="java",
+                    path="Middle.java", span=Span(10, 20, 0, 0),
+                    meta={
+                        "decorators": [{"name": "Path", "args": ["/users"], "kwargs": {}}],
+                        "return_type": "LeafResource<User, Long>",
+                    },
+                ),
+                Symbol(
+                    id="test:Leaf.java:1-100:LeafResource:class",
+                    name="LeafResource", kind="class", language="java",
+                    path="Leaf.java", span=Span(1, 100, 0, 0), meta={},
+                ),
+                Symbol(
+                    id="test:Leaf.java:10-20:LeafResource.list:method",
+                    name="LeafResource.list", kind="method", language="java",
+                    path="Leaf.java", span=Span(10, 20, 0, 0),
+                    meta={"decorators": [{"name": "GET", "args": [], "kwargs": {}}]},
+                ),
+            ]
+            leaf = enrich_symbols(symbols, {"jax-rs"})[5]
+            route = next(
+                c for c in leaf.meta.get("concepts", []) if c.get("concept") == "route"
+            )
+            return route.get("path")
+
+        assert chain("MiddleResource<String>") == "/api/v1/users"
+        assert chain("Other<MiddleResource>") != "/api/v1/users"
+        assert chain(None) != "/api/v1/users"
 
     def test_jaxrs_subresource_with_nonempty_target_path(self) -> None:
         """Target class has non-empty @Path and Phase 2 already set a combined path."""
@@ -9879,6 +8931,9 @@ class TestMainFunctionPatterns:
         symbol = Symbol(
             id="go:main.go:1-10:main:function",
             name="main",
+            # As go.py records it: `<package>.<name>`. The row asks for
+            # package main (test_main_function_rows.py).
+            qualified_name="main.main",
             kind="function",
             language="go",
             path="main.go",
@@ -10072,6 +9127,8 @@ class TestMainFunctionPatterns:
         symbol = Symbol(
             id="haskell:app/Main.hs:5-8:main:function",
             name="main",
+            # As haskell.py records it: `<Module>.<name>`.
+            qualified_name="Main.main",
             kind="function",
             language="haskell",
             path="app/Main.hs",
@@ -10089,10 +9146,11 @@ class TestMainFunctionPatterns:
         assert concepts[0]["framework"] == "main-functions"
 
     def test_enrich_symbols_with_erlang_main_function(self) -> None:
-        """enrich_symbols enriches Erlang main/start function with main_function concept."""
+        """enrich_symbols enriches Erlang's escript entry, main/1, with
+        main_function. erlang.py names a function ``name/arity``."""
         symbol = Symbol(
-            id="erlang:src/my_app.erl:10-15:main:function",
-            name="main",
+            id="erlang:src/my_app.erl:10-15:main/1:function",
+            name="main/1",
             kind="function",
             language="erlang",
             path="src/my_app.erl",
@@ -10109,10 +9167,10 @@ class TestMainFunctionPatterns:
         assert concepts[0]["concept"] == "main_function"
 
     def test_enrich_symbols_with_erlang_start_function(self) -> None:
-        """enrich_symbols enriches Erlang start function with main_function concept."""
+        """An OTP ``start/2`` is an application callback, not a program start."""
         symbol = Symbol(
-            id="erlang:src/my_app.erl:1-5:start:function",
-            name="start",
+            id="erlang:src/my_app.erl:1-5:start/2:function",
+            name="start/2",
             kind="function",
             language="erlang",
             path="src/my_app.erl",
@@ -10123,10 +9181,10 @@ class TestMainFunctionPatterns:
         enriched = enrich_symbols([symbol], set())
 
         assert len(enriched) == 1
-        assert "concepts" in enriched[0].meta
-        concepts = enriched[0].meta["concepts"]
-        assert len(concepts) == 1
-        assert concepts[0]["concept"] == "main_function"
+        assert not any(
+            c.get("concept") == "main_function"
+            for c in (enriched[0].meta or {}).get("concepts", [])
+        )
 
     def test_symbol_name_only_pattern(self) -> None:
         """Pattern with only symbol_name (no symbol_kind or language) matches."""
@@ -11239,28 +10297,6 @@ class TestAkkaHttpPatterns:
         result = pattern.matches(symbol)
         assert result is not None
         assert result["concept"] == "auth"
-
-    def test_enrich_symbols_with_akka_http_route(self) -> None:
-        """enrich_symbols enriches Akka HTTP route with route concept."""
-        clear_pattern_cache()
-        symbol = Symbol(
-            id="scala:Routes.scala:10-15:getUsers:function",
-            name="getUsers",
-            kind="function",
-            language="scala",
-            path="src/main/scala/Routes.scala",
-            span=Span(10, 15, 0, 0),
-            meta={"decorators": [{"name": "get"}]},
-        )
-
-        enriched = enrich_symbols([symbol], {"akka-http"})
-
-        assert len(enriched) == 1
-        assert "concepts" in enriched[0].meta
-        concepts = enriched[0].meta["concepts"]
-        route_concepts = [c for c in concepts if c["concept"] == "route"]
-        assert len(route_concepts) == 1
-        assert route_concepts[0]["framework"] == "akka-http"
 
 
 class TestNamingConventionsPatterns:
@@ -14324,7 +13360,7 @@ class TestRodaPatterns:
         ctx = UsageContext.create(
             kind="call",
             context_name="route",
-            position="args[0]",
+            position="block",
             path="app.rb",
             span=Span(3, 50, 0, 0),
             symbol_ref="test:app.rb:3:route_block:other",
@@ -14335,6 +13371,16 @@ class TestRodaPatterns:
 
         assert len(results) == 1
         assert results[0]["concept"] == "route_definition"
+
+        # The row's handler is the call's block (position "block"); the
+        # first argument is a name, not the handler, so a context there
+        # matches nothing (WI-movur: the registration contexts ruby.py
+        # records would otherwise mark whatever local symbol it names).
+        at_name = UsageContext.create(
+            kind="call", context_name=ctx.context_name, position="args[0]",
+            path=ctx.path, span=ctx.span, symbol_ref=ctx.symbol_ref, metadata={},
+        )
+        assert match_usage_patterns(at_name, [pattern_def]) == []
 
     def test_roda_root_route_via_usage_context(self) -> None:
         """Roda r.root matches route pattern."""
@@ -14441,7 +13487,7 @@ class TestRodaPatterns:
         assert results[0]["concept"] == "route_terminal"
 
     def test_roda_plugin_via_usage_context(self) -> None:
-        """Roda plugin call matches plugin pattern."""
+        """A Roda plugin name is not a handler: no recorded context matches."""
         clear_pattern_cache()
         pattern_def = load_framework_patterns("roda")
 
@@ -14457,36 +13503,12 @@ class TestRodaPatterns:
             },
         )
 
-        results = match_usage_patterns(ctx, [pattern_def])
-
-        assert len(results) == 1
-        assert results[0]["concept"] == "plugin"
-
+        # ``plugin :json`` names a library plugin, not code of the
+        # repository: the row matches no recorded position (WI-movur).
+        assert match_usage_patterns(ctx, [pattern_def]) == []
 
 class TestJavalinPatterns:
     """Tests for Javalin framework pattern matching."""
-
-    def test_javalin_create_via_usage_context(self) -> None:
-        """Javalin.create() matches application pattern."""
-        clear_pattern_cache()
-        pattern_def = load_framework_patterns("javalin")
-
-        assert pattern_def is not None, "Javalin patterns YAML should exist"
-
-        ctx = UsageContext.create(
-            kind="call",
-            context_name="Javalin.create",
-            position="args[0]",
-            path="App.java",
-            span=Span(5, 5, 0, 50),
-            symbol_ref="test:App.java:5:create_app:other",
-            metadata={},
-        )
-
-        results = match_usage_patterns(ctx, [pattern_def])
-
-        assert len(results) == 1
-        assert results[0]["concept"] == "application"
 
     def test_javalin_get_route_via_usage_context(self) -> None:
         """Javalin app.get() matches route pattern with GET method."""
@@ -15016,7 +14038,7 @@ class TestHttp4sPatterns:
         assert results[0]["concept"] == "dsl"
 
     def test_http4s_ioapp_base_class(self) -> None:
-        """http4s IOApp trait matches application pattern."""
+        """http4s IOApp trait is a program start (entrypoint concept, audit 0027)."""
         clear_pattern_cache()
         pattern_def = load_framework_patterns("http4s")
 
@@ -15035,10 +14057,10 @@ class TestHttp4sPatterns:
         results = match_patterns(symbol, [pattern_def])
 
         assert len(results) == 1
-        assert results[0]["concept"] == "application"
+        assert results[0]["concept"] == "entrypoint"
 
     def test_http4s_ioapp_simple_base_class(self) -> None:
-        """http4s IOApp.Simple trait matches application pattern."""
+        """http4s IOApp.Simple trait is a program start (entrypoint concept, audit 0027)."""
         clear_pattern_cache()
         pattern_def = load_framework_patterns("http4s")
 
@@ -15057,14 +14079,14 @@ class TestHttp4sPatterns:
         results = match_patterns(symbol, [pattern_def])
 
         assert len(results) == 1
-        assert results[0]["concept"] == "application"
+        assert results[0]["concept"] == "entrypoint"
 
 
 class TestZioPatterns:
     """Tests for ZIO framework pattern matching."""
 
     def test_zio_app_default_base_class(self) -> None:
-        """ZIO ZIOAppDefault matches application pattern."""
+        """ZIO ZIOAppDefault is a program start (entrypoint concept, audit 0027)."""
         clear_pattern_cache()
         pattern_def = load_framework_patterns("zio")
 
@@ -15083,10 +14105,10 @@ class TestZioPatterns:
         results = match_patterns(symbol, [pattern_def])
 
         assert len(results) == 1
-        assert results[0]["concept"] == "application"
+        assert results[0]["concept"] == "entrypoint"
 
     def test_zio_app_base_class(self) -> None:
-        """ZIO ZIOApp matches application pattern."""
+        """ZIO ZIOApp is a program start (entrypoint concept, audit 0027)."""
         clear_pattern_cache()
         pattern_def = load_framework_patterns("zio")
 
@@ -15105,7 +14127,7 @@ class TestZioPatterns:
         results = match_patterns(symbol, [pattern_def])
 
         assert len(results) == 1
-        assert results[0]["concept"] == "application"
+        assert results[0]["concept"] == "entrypoint"
 
 
 class TestVertxPatterns:
@@ -15719,7 +14741,7 @@ class TestPadrinoPatterns:
         ctx = UsageContext.create(
             kind="call",
             context_name="controller",
-            position="args[0]",
+            position="block",
             path="app/controllers/users.rb",
             span=Span(5, 50, 0, 0),
             symbol_ref="test:users.rb:5:users_controller:other",
@@ -15731,6 +14753,16 @@ class TestPadrinoPatterns:
         assert len(results) == 1
         assert results[0]["concept"] == "controller"
 
+        # The row's handler is the call's block (position "block"); the
+        # first argument is a name, not the handler, so a context there
+        # matches nothing (WI-movur: the registration contexts ruby.py
+        # records would otherwise mark whatever local symbol it names).
+        at_name = UsageContext.create(
+            kind="call", context_name=ctx.context_name, position="args[0]",
+            path=ctx.path, span=ctx.span, symbol_ref=ctx.symbol_ref, metadata={},
+        )
+        assert match_usage_patterns(at_name, [pattern_def]) == []
+
     def test_padrino_before_filter_via_usage_context(self) -> None:
         """Padrino before filter matches middleware pattern."""
         clear_pattern_cache()
@@ -15739,7 +14771,7 @@ class TestPadrinoPatterns:
         ctx = UsageContext.create(
             kind="call",
             context_name="before",
-            position="args[0]",
+            position="block",
             path="app/app.rb",
             span=Span(8, 12, 0, 0),
             symbol_ref="test:app.rb:8:auth_filter:other",
@@ -15751,6 +14783,16 @@ class TestPadrinoPatterns:
         assert len(results) == 1
         assert results[0]["concept"] == "middleware"
 
+        # The row's handler is the call's block (position "block"); the
+        # first argument is a name, not the handler, so a context there
+        # matches nothing (WI-movur: the registration contexts ruby.py
+        # records would otherwise mark whatever local symbol it names).
+        at_name = UsageContext.create(
+            kind="call", context_name=ctx.context_name, position="args[0]",
+            path=ctx.path, span=ctx.span, symbol_ref=ctx.symbol_ref, metadata={},
+        )
+        assert match_usage_patterns(at_name, [pattern_def]) == []
+
     def test_padrino_mailer_via_usage_context(self) -> None:
         """Padrino mailer call matches mailer pattern."""
         clear_pattern_cache()
@@ -15759,7 +14801,7 @@ class TestPadrinoPatterns:
         ctx = UsageContext.create(
             kind="call",
             context_name="mailer",
-            position="args[0]",
+            position="block",
             path="app/mailers/user_mailer.rb",
             span=Span(5, 20, 0, 0),
             symbol_ref="test:user_mailer.rb:5:user_mailer:other",
@@ -15771,6 +14813,15 @@ class TestPadrinoPatterns:
         assert len(results) == 1
         assert results[0]["concept"] == "mailer"
 
+        # The row's handler is the call's block (position "block"); the
+        # first argument is a name, not the handler, so a context there
+        # matches nothing (WI-movur: the registration contexts ruby.py
+        # records would otherwise mark whatever local symbol it names).
+        at_name = UsageContext.create(
+            kind="call", context_name=ctx.context_name, position="args[0]",
+            path=ctx.path, span=ctx.span, symbol_ref=ctx.symbol_ref, metadata={},
+        )
+        assert match_usage_patterns(at_name, [pattern_def]) == []
 
 class TestCakePHPPatterns:
     """Tests for CakePHP framework pattern matching."""
@@ -16750,28 +15801,6 @@ class TestServantPatterns:
 
 class TestScottyPatterns:
     """Tests for Haskell Scotty framework pattern matching."""
-
-    def test_scotty_app_via_usage_context(self) -> None:
-        """Scotty scotty function matches application pattern."""
-        clear_pattern_cache()
-        pattern_def = load_framework_patterns("scotty")
-
-        assert pattern_def is not None, "Scotty patterns YAML should exist"
-
-        ctx = UsageContext.create(
-            kind="call",
-            context_name="scotty",
-            position="args[0]",
-            path="app/Main.hs",
-            span=Span(10, 20, 0, 0),
-            symbol_ref="test:Main.hs:10:main:other",
-            metadata={},
-        )
-
-        results = match_usage_patterns(ctx, [pattern_def])
-
-        assert len(results) == 1
-        assert results[0]["concept"] == "application"
 
     def test_scotty_get_route_via_usage_context(self) -> None:
         """Scotty get function matches route pattern."""
@@ -18662,7 +17691,7 @@ class TestRailsCallbackPatterns:
     """Tests for Rails callback and event patterns."""
 
     def test_rails_after_commit_callback(self) -> None:
-        """Rails after_commit callback matches event_handler via usage pattern."""
+        """Rails after_commit callback no longer matches event_handler via usage pattern."""
         clear_pattern_cache()
         pattern_def = load_framework_patterns("rails")
         assert pattern_def is not None
@@ -18676,12 +17705,13 @@ class TestRailsCallbackPatterns:
             metadata={},
         )
 
+        # The callback usage rows were removed (WI-movur): the targets have
+        # dispatches_to edges, and an entry per callback is an open decision.
         results = match_usage_patterns(ctx, [pattern_def])
-        assert len(results) == 1
-        assert results[0]["concept"] == "event_handler"
+        assert [r for r in results if r["concept"] == "event_handler"] == []
 
     def test_rails_before_action_callback(self) -> None:
-        """Rails before_action callback matches event_handler via usage pattern."""
+        """Rails before_action callback no longer matches event_handler via usage pattern."""
         clear_pattern_cache()
         pattern_def = load_framework_patterns("rails")
         assert pattern_def is not None
@@ -18695,12 +17725,13 @@ class TestRailsCallbackPatterns:
             metadata={},
         )
 
+        # The callback usage rows were removed (WI-movur): the targets have
+        # dispatches_to edges, and an entry per callback is an open decision.
         results = match_usage_patterns(ctx, [pattern_def])
-        assert len(results) == 1
-        assert results[0]["concept"] == "event_handler"
+        assert [r for r in results if r["concept"] == "event_handler"] == []
 
     def test_rails_after_save_callback(self) -> None:
-        """Rails after_save callback matches event_handler via usage pattern."""
+        """Rails after_save callback no longer matches event_handler via usage pattern."""
         clear_pattern_cache()
         pattern_def = load_framework_patterns("rails")
         assert pattern_def is not None
@@ -18714,12 +17745,13 @@ class TestRailsCallbackPatterns:
             metadata={},
         )
 
+        # The callback usage rows were removed (WI-movur): the targets have
+        # dispatches_to edges, and an entry per callback is an open decision.
         results = match_usage_patterns(ctx, [pattern_def])
-        assert len(results) == 1
-        assert results[0]["concept"] == "event_handler"
+        assert [r for r in results if r["concept"] == "event_handler"] == []
 
     def test_rails_after_create_commit_callback(self) -> None:
-        """Rails after_create_commit callback matches event_handler."""
+        """Rails after_create_commit callback no longer matches event_handler."""
         clear_pattern_cache()
         pattern_def = load_framework_patterns("rails")
         assert pattern_def is not None
@@ -18733,12 +17765,13 @@ class TestRailsCallbackPatterns:
             metadata={},
         )
 
+        # The callback usage rows were removed (WI-movur): the targets have
+        # dispatches_to edges, and an entry per callback is an open decision.
         results = match_usage_patterns(ctx, [pattern_def])
-        assert len(results) == 1
-        assert results[0]["concept"] == "event_handler"
+        assert [r for r in results if r["concept"] == "event_handler"] == []
 
     def test_rails_around_action_callback(self) -> None:
-        """Rails around_action callback matches event_handler."""
+        """Rails around_action callback no longer matches event_handler."""
         clear_pattern_cache()
         pattern_def = load_framework_patterns("rails")
         assert pattern_def is not None
@@ -18752,9 +17785,10 @@ class TestRailsCallbackPatterns:
             metadata={},
         )
 
+        # The callback usage rows were removed (WI-movur): the targets have
+        # dispatches_to edges, and an entry per callback is an open decision.
         results = match_usage_patterns(ctx, [pattern_def])
-        assert len(results) == 1
-        assert results[0]["concept"] == "event_handler"
+        assert [r for r in results if r["concept"] == "event_handler"] == []
 
     def test_rails_non_callback_not_matched(self) -> None:
         """Non-callback Rails call does not match event_handler pattern."""
@@ -18898,63 +17932,6 @@ class TestGrapePatterns:
         assert len(results) == 1
         assert results[0]["concept"] == "route"
 
-    def test_grape_delete_route_decorator(self) -> None:
-        """Grape delete route matches via decorator pattern."""
-        clear_pattern_cache()
-        pattern_def = load_framework_patterns("grape")
-
-        symbol = Symbol(
-            id="test:users.rb:30:destroy:method",
-            name="destroy",
-            kind="method",
-            language="ruby",
-            path="lib/api/users.rb",
-            span=Span(30, 35, 0, 0),
-            meta={"decorators": ["delete"]},
-        )
-
-        results = match_patterns(symbol, [pattern_def])
-        route_results = [r for r in results if r["concept"] == "route"]
-        assert len(route_results) >= 1
-
-    def test_grape_resource_decorator(self) -> None:
-        """Grape resource grouping matches route pattern."""
-        clear_pattern_cache()
-        pattern_def = load_framework_patterns("grape")
-
-        symbol = Symbol(
-            id="test:users.rb:5:users_resource:other",
-            name="users_resource",
-            kind="other",
-            language="ruby",
-            path="lib/api/users.rb",
-            span=Span(5, 50, 0, 0),
-            meta={"decorators": ["resource"]},
-        )
-
-        results = match_patterns(symbol, [pattern_def])
-        route_results = [r for r in results if r["concept"] == "route"]
-        assert len(route_results) >= 1
-
-    def test_grape_namespace_decorator(self) -> None:
-        """Grape namespace grouping matches route pattern."""
-        clear_pattern_cache()
-        pattern_def = load_framework_patterns("grape")
-
-        symbol = Symbol(
-            id="test:admin.rb:1:admin_ns:other",
-            name="admin_ns",
-            kind="other",
-            language="ruby",
-            path="lib/api/admin.rb",
-            span=Span(1, 40, 0, 0),
-            meta={"decorators": ["namespace"]},
-        )
-
-        results = match_patterns(symbol, [pattern_def])
-        route_results = [r for r in results if r["concept"] == "route"]
-        assert len(route_results) >= 1
-
     def test_grape_helpers_decorator(self) -> None:
         """Grape helpers matches helper pattern."""
         clear_pattern_cache()
@@ -18973,63 +17950,6 @@ class TestGrapePatterns:
         results = match_patterns(symbol, [pattern_def])
         assert len(results) == 1
         assert results[0]["concept"] == "helper"
-
-    def test_grape_before_filter(self) -> None:
-        """Grape before filter matches middleware pattern."""
-        clear_pattern_cache()
-        pattern_def = load_framework_patterns("grape")
-
-        symbol = Symbol(
-            id="test:base.rb:5:auth_filter:other",
-            name="auth_filter",
-            kind="other",
-            language="ruby",
-            path="lib/api/base.rb",
-            span=Span(5, 10, 0, 0),
-            meta={"decorators": ["before"]},
-        )
-
-        results = match_patterns(symbol, [pattern_def])
-        assert len(results) == 1
-        assert results[0]["concept"] == "middleware"
-
-    def test_grape_after_validation_filter(self) -> None:
-        """Grape after_validation filter matches middleware pattern."""
-        clear_pattern_cache()
-        pattern_def = load_framework_patterns("grape")
-
-        symbol = Symbol(
-            id="test:base.rb:12:validate_filter:other",
-            name="validate_filter",
-            kind="other",
-            language="ruby",
-            path="lib/api/base.rb",
-            span=Span(12, 18, 0, 0),
-            meta={"decorators": ["after_validation"]},
-        )
-
-        results = match_patterns(symbol, [pattern_def])
-        assert len(results) == 1
-        assert results[0]["concept"] == "middleware"
-
-    def test_grape_rescue_from(self) -> None:
-        """Grape rescue_from matches error_handler pattern."""
-        clear_pattern_cache()
-        pattern_def = load_framework_patterns("grape")
-
-        symbol = Symbol(
-            id="test:base.rb:20:error_handler:other",
-            name="error_handler",
-            kind="other",
-            language="ruby",
-            path="lib/api/base.rb",
-            span=Span(20, 25, 0, 0),
-            meta={"decorators": ["rescue_from"]},
-        )
-
-        results = match_patterns(symbol, [pattern_def])
-        assert len(results) == 1
-        assert results[0]["concept"] == "error_handler"
 
     def test_grape_params_validation(self) -> None:
         """Grape params matches validation pattern."""
@@ -19068,25 +17988,6 @@ class TestGrapePatterns:
         results = match_patterns(symbol, [pattern_def])
         assert len(results) == 1
         assert results[0]["concept"] == "documentation"
-
-    def test_grape_format_middleware(self) -> None:
-        """Grape format matches middleware pattern."""
-        clear_pattern_cache()
-        pattern_def = load_framework_patterns("grape")
-
-        symbol = Symbol(
-            id="test:base.rb:3:json_format:other",
-            name="json_format",
-            kind="other",
-            language="ruby",
-            path="lib/api/base.rb",
-            span=Span(3, 3, 0, 0),
-            meta={"decorators": ["format"]},
-        )
-
-        results = match_patterns(symbol, [pattern_def])
-        assert len(results) == 1
-        assert results[0]["concept"] == "middleware"
 
     def test_grape_http_auth(self) -> None:
         """Grape http_basic matches auth pattern."""
@@ -19580,10 +18481,23 @@ class TestMaterializeRouteSymbols:
         assert route.meta["handler_ref"] == "getUsers"
         assert route.meta["materialized_from"] == handler.id
 
+    def test_handler_transport_carried_to_marker(self) -> None:
+        """A handler that records its route's transport (``route_protocol``:
+        a fastify ``{ websocket: true }`` route, WI-rikum) hands it to the
+        marker, whose method and name stay the verb's; a handler that records
+        none gives the marker none."""
+        ws = self._make_handler("onSocket", "GET", "/ws", language="javascript", file_path="a.js")
+        ws.meta = {**(ws.meta or {}), "route_protocol": "websocket"}
+        plain = self._make_handler("getUsers", "GET", "/users", language="javascript", file_path="a.js")
+        routes = {r.name: r for r in materialize_route_symbols([ws, plain])}
+        assert routes["GET /ws"].meta["route_protocol"] == "websocket"
+        assert routes["GET /ws"].meta["http_method"] == "GET"
+        assert "route_protocol" not in routes["GET /users"].meta
+
     def test_stable_id_assigned(self) -> None:
         """Materialized route has a canonical-shape stable_id.
 
-        ``make_route_stable_id`` produces the ``hgstableid15:<16hex>`` shape
+        ``make_route_stable_id`` produces the ``hgstableid<N>:<16hex>`` shape
         (29 chars) shared by the rest of the ``make_*_stable_id``
         factory family (INV-hunup).
         """
@@ -19591,8 +18505,8 @@ class TestMaterializeRouteSymbols:
         routes = materialize_route_symbols([handler])
         assert len(routes) == 1
         assert routes[0].stable_id is not None
-        assert routes[0].stable_id.startswith("hgstableid15:")
-        assert len(routes[0].stable_id) == len("hgstableid15:") + 16
+        assert routes[0].stable_id.startswith(STABLE_ID_PREFIX)
+        assert len(routes[0].stable_id) == len(STABLE_ID_PREFIX) + 16
 
     def test_no_path_normalized_to_root(self) -> None:
         """Route with method but no path gets normalized to '/' (INV-nimik)."""
@@ -21147,7 +20061,8 @@ class TestSwiftUIPatterns:
         assert len(pattern_def.patterns) >= 5
 
     def test_swiftui_app_protocol_pattern(self) -> None:
-        """App protocol conformance enriches symbol with application concept."""
+        """App protocol conformance is the program start (entrypoint concept,
+        audit 0027: a program start by construction)."""
         symbol = Symbol(
             id="swift:Sources/App/MyApp.swift:1-10:MyApp:struct",
             name="MyApp",
@@ -21160,8 +20075,7 @@ class TestSwiftUIPatterns:
         pattern_def = load_framework_patterns("swiftui")
         assert pattern_def is not None
         results = match_patterns(symbol, [pattern_def])
-        app_concepts = [r for r in results if r["concept"] == "application"]
-        assert len(app_concepts) >= 1
+        assert [r["concept"] for r in results] == ["entrypoint"]
 
     def test_uiviewcontroller_pattern(self) -> None:
         """UIViewController subclass enriches symbol with controller concept."""
@@ -21181,7 +20095,9 @@ class TestSwiftUIPatterns:
         assert len(ctrl_concepts) >= 1
 
     def test_parsable_command_pattern(self) -> None:
-        """ParsableCommand conformance enriches with application concept."""
+        """ParsableCommand conformance is a command (audit 0027: every
+        subcommand conforms, so it is not a program start). The rows are
+        swift-argument-parser's own file, not swiftui.yaml."""
         symbol = Symbol(
             id="swift:Sources/CLI/MyCLI.swift:1-15:MyCLI:struct",
             name="MyCLI",
@@ -21191,11 +20107,13 @@ class TestSwiftUIPatterns:
             span=Span(1, 15, 0, 200),
             meta={"base_classes": ["ParsableCommand"]},
         )
-        pattern_def = load_framework_patterns("swiftui")
+        pattern_def = load_framework_patterns("swift-argument-parser")
         assert pattern_def is not None
         results = match_patterns(symbol, [pattern_def])
-        app_concepts = [r for r in results if r["concept"] == "application"]
-        assert len(app_concepts) >= 1
+        assert [r["concept"] for r in results] == ["command"]
+        swiftui = load_framework_patterns("swiftui")
+        assert swiftui is not None
+        assert match_patterns(symbol, [swiftui]) == []
 
 
 class TestHummingbirdPatterns:
@@ -21539,3 +20457,50 @@ class TestRouteMarkerIsNotALibraryExport:
         )
         enrich_symbols([sym], set())
         assert "library_export" in self._concepts(sym)
+
+
+class _IteratedAs(set):  # type: ignore[type-arg]
+    """A set that iterates in a stated order: what the hash seed of a process
+    decides for a real set of strings."""
+
+    def __init__(self, order: list[str]) -> None:
+        super().__init__(order)
+        self._order = list(order)
+
+    def __iter__(self):  # type: ignore[no-untyped-def]
+        return iter(self._order)
+
+
+class TestConceptOrderDoesNotFollowTheFrameworkSet:
+    """``detected_frameworks`` is a set. The order a process happens to iterate
+    it in must not reach the map: two surveys of one tree gave a node the same
+    concepts in a different order (nest, 25 nodes)."""
+
+    @staticmethod
+    def _enriched(order: list[str]) -> tuple[list[tuple[str, str]], list[str]]:
+        clear_pattern_cache()
+        sym = Symbol(
+            id="typescript:recipes.resolver.ts:10-20:RecipesResolver.author:method",
+            name="author", kind="method", language="typescript",
+            path="recipes.resolver.ts", span=Span(10, 20, 0, 0),
+            meta={"decorators": [
+                {"name": "UseInterceptors", "args": [], "kwargs": {}},
+                {"name": "ResolveField", "args": [], "kwargs": {}},
+            ]},
+        )
+        report: dict[str, int] = {}
+        enrich_symbols([sym], _IteratedAs(order), None, report=report)
+        concepts = [(c["framework"], c["concept"]) for c in sym.meta["concepts"]]
+        return concepts, [fw for fw in report if fw in order]
+
+    def test_the_concepts_come_in_one_order_whatever_the_set_yields(self) -> None:
+        one, _ = self._enriched(["nestjs", "graphql"])
+        other, _ = self._enriched(["graphql", "nestjs"])
+        assert {("nestjs", "interceptor"), ("graphql", "graphql_resolver")} <= set(one), (
+            "the fixture reaches both pattern files")
+        assert one == other
+
+    def test_the_report_lists_the_pattern_files_in_one_order(self) -> None:
+        _, one = self._enriched(["nestjs", "graphql"])
+        _, other = self._enriched(["graphql", "nestjs"])
+        assert one == other == ["graphql", "nestjs"]

@@ -121,6 +121,19 @@ claims:
       the local cache only, and when they are absent it runs without
       embeddings rather than fetching them (INV-gujus). Installing the
       embeddings extra with pip installs the library, not the weights.
+
+      The one stated exception is the scip-java backend, and only when it
+      is enabled (--backend scip-java, HYPERGUMBO_SCIP_JAVA=1, or a
+      trust-backend grant for the repository). Its index runs the analysed
+      project's own Maven or Gradle build, and that build tool downloads
+      what the build declares: dependencies, plugins, and the distribution
+      its wrapper names. The scip-java launcher, run for the first time,
+      fetches its own jars into Coursier's cache, as its probe may. Those
+      sends are made by the launched programs' own processes, through the
+      analyser_backend and repo_inspection zones of runtime-cli-no-subprocess;
+      hypergumbo itself sends nothing. There is no --offline default: a
+      cold dependency cache would fail every first run. A run without the
+      backend enabled starts none of these programs.
     constraint:
       taint_flow:
         source_taint: runtime_cli_entry
@@ -129,25 +142,44 @@ claims:
   - id: runtime-cli-no-subprocess
     text: |
       Runtime CLI subcommands shell out ONLY through two declared zones.
-      By default, only through repo_inspection, where every invocation is
+      By default, through repo_inspection, where every invocation is
       local, read-only, and executes no code originating in the analysed
-      repository:
+      repository, and, on a machine where scip-typescript is installed,
+      through analyser_backend for that one indexer, which is on by
+      default (below):
 
         - git, for cache-key fingerprinting and repo identity
           (rev-parse HEAD, rev-list --max-parents=0 HEAD,
           config --get remote.origin.url). No fetch, no push, no network.
+          Every git launch goes through repo_inspect_git, which accepts
+          only the subcommands swept for configuration that starts a
+          program (git status is refused: its clean filter cannot be
+          turned off), overrides that configuration with -c options,
+          refuses every transport (GIT_NO_LAZY_FETCH,
+          GIT_ALLOW_PROTOCOL empty) and drops the GIT_* variables that
+          redirect git or name a program.
         - gitleaks, for the best-effort secret scan. Reads content on
           stdin, reports findings on stdout, and runs in an empty scratch
           directory, so it reads no .gitleaks.toml or .gitleaksignore from
           the analysed repository. Runs only when the optional binary is
-          installed.
-        - rust-analyzer --version and scip-python --version, capability
-          probes that read nothing. NOT indexing requests: rust-analyzer
+          installed, found outside the analysed repository.
+        - rust-analyzer --version, scip-python --version,
+          scip-typescript --version and scip-java --version, capability
+          probes that read nothing (scip-java's launcher, run for the
+          first time, fetches its own jars into Coursier's cache; its
+          install steps run it once, so the probe finds them there). NOT indexing requests: rust-analyzer
           executes a project's build.rs and proc macros when it indexes,
-          and a default run never asks it to.
+          and a default run never asks it to. Each binary is found on the
+          PATH entries that are absolute and outside the analysed
+          repository, and asked from the filesystem root, so a
+          toolchain file of the repository (rust-toolchain.toml read by
+          the rustup proxy) cannot pick the program.
 
       When an analyser backend is ENABLED, analysis subcommands also launch
-      its indexer through the declared analyser_backend zone (INV-tusos):
+      its indexer through the declared analyser_backend zone (INV-tusos).
+      Each indexer is found only on the PATH entries that are absolute and
+      outside the analysed repository, refused when what answers resolves
+      inside it, and run with that PATH:
 
         - rust-analyzer scip <workspace>. EXECUTES the analysed project's
           build.rs and proc macros. Enabled by --backend rust-analyzer, by
@@ -155,12 +187,39 @@ claims:
           repository; any one of the three suffices.
         - scip-python index. Static inference; runs none of the
           project's code. It launches its own pip and python, found on
-          PATH and run in the project directory, to list installed
+          that PATH and run in the project directory, to list installed
           packages, with pip's upgrade check turned off so it makes no
           network request. Enabled by --backend scip-python, by
           HYPERGUMBO_SCIP_PYTHON, or by [backends] scip_python in the
-          user's config.toml or the analysed repository's own
-          .hypergumbo.toml, so a repository can turn it on for itself.
+          user's config.toml. The analysed repository's own
+          .hypergumbo.toml may not carry that key (the run refuses the
+          file), because pip and python run in the project directory,
+          where a version manager's shim lets the project pick them.
+        - scip-typescript index. Static inference by the TypeScript
+          compiler; runs none of the project's code and launches no
+          program. Its --yarn-workspaces (and --yarn-berry-workspaces)
+          and --pnpm-workspaces flags (which run yarn and pnpm in the
+          project) and --infer-tsconfig (which writes into the project)
+          are never passed. The scip-typescript binary and the node it
+          runs are found only on the PATH entries outside the analysed
+          repository, and run with that PATH from outside the repository
+          (the --version probe from the filesystem root, the index from a
+          scratch directory it writes into). ON BY DEFAULT
+          when the binary is installed; turned off by --backend
+          tree-sitter, by HYPERGUMBO_SCIP_TYPESCRIPT=0, or by
+          [backends] scip_typescript = false in the user's config.toml
+          or the analysed repository's own .hypergumbo.toml, so a
+          repository can turn it on or off for itself.
+        - scip-java index. EXECUTES the analysed project's Maven or
+          Gradle build with a compiler plugin attached: its build
+          scripts, the plugins its build declares and the build tool its
+          wrapper names all run, and the build tool downloads what the
+          build declares. Enabled by --backend scip-java, by
+          HYPERGUMBO_SCIP_JAVA=1, or by a trust-backend grant for the
+          repository; never by a config file. A change to any build
+          file anywhere in the repository (every pom.xml and Gradle
+          script, buildSrc, included builds, version catalogs,
+          gradle.properties, the wrappers, .mvn) revokes the grant.
 
       Anything else — curl, pip, rustup, or an unwrapped subprocess call —
       is prohibited. The previous wording of this claim ("Runtime CLI

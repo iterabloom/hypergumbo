@@ -4,7 +4,12 @@
 This analyzer uses tree-sitter to parse JS/TS/Svelte/Vue files and
 extract:
 - Function and class declarations (symbols), plus anonymous callbacks and
-  IIFEs so a handler passed inline is still a node
+  IIFEs so a handler passed inline is still a node. A function value bound
+  to an object-literal key, identifier or string (``{ k: function () {} }``,
+  ``{ j: (b) => b }``), is a ``function`` named after its key, and an
+  anonymous default-export function (``export default function () {}``,
+  ``export default (r) => r``) is a ``function`` named ``default``, the name
+  a default import of its file binds (``_bound_function_symbol``)
 - Class members as kind ``method``, ``getter`` or ``setter``
   (``jsts_method_kind`` reads the ``get`` / ``set`` keyword)
 - Route markers (Express-style registrations with an external handler,
@@ -15,14 +20,59 @@ extract:
 - TypeScript-only declarations as their own kinds: ``interface``, ``type``,
   ``enum``, and the members of interfaces and enums
 - stable_ids over the FULL scope chain (``_jsts_scope``: classes, TypeScript
-  namespaces/modules, named functions and methods, the variable a function or
-  object literal is bound to; INV-fabih), so two ``class Inner`` in two
+  namespaces/modules, named functions, methods by their key in any form
+  (identifier, string, number, computed or private), class fields by their
+  key, ``static {}`` blocks (``JSTS_STATIC_BLOCK_LABEL``), every variable
+  declarator that binds a single identifier, and the identifier property key
+  that holds an object literal or a callable; INV-fabih), so two ``class Inner`` in two
   namespaces or functions get distinct ids and deleting the first does not
-  move the second. Classes, interfaces, enums and type aliases mint
+  move the second. A callable labels the chain by its name and hashed
+  signature (``_jsts_callable_label``), so the locals of a getter
+  and its setter or of two redeclared functions do not tie. Classes, interfaces, enums and type aliases mint
   ``overload_arity.scoped_table_stable_id``. A top-level declaration's scope
   is empty, and a member of a top-level class has its class as its scope.
   The emitted ``qualified_name`` carries the enclosing classes and
   TypeScript namespaces (``A.B.C.go``)
+- The typed stable_id leaves a function or constructor type's parameter
+  names out of every type it hashes (``_jsts_without_function_type_names``:
+  ``(x: number) => void`` reads ``(number) => void``; a rest keeps ``...``,
+  an optional ``?``, a ``this:`` parameter stays), so renaming a callback's
+  inner parameter moves no id
+- A parameter's default value is hashed as ``...``, at any depth of the
+  parameter (``_jsts_hashed_text``): ``f(x: number = 5)`` and
+  ``f(x: number = 6)`` are one function, and ``f(x: number)`` another
+- A typed parameter's optional mark ``?`` and rest mark ``...`` are hashed
+  before its type, in a function type's spelling (``x?: T`` -> ``?T``,
+  ``...xs: T[]`` -> ``...T[]``; ``_ts_parameter_mark_edits``), so
+  ``f(x?: number)`` and ``f(x: number)`` are two functions; the names-first
+  normalizer alone would drop the marks with the name. An untyped parameter
+  (``x?``, ``...xs``) is hashed whole, marks included
+- A callable's own type-parameter clause is hashed in front of its
+  signature, each type parameter written as its position with its bound
+  (``_jsts_callable_hashed`` via ``normalize_with_type_parameters``):
+  ``f<T extends string>(x: T): T`` hashes
+  ``<$0 extends string>($0):$0``, so renaming ``T`` moves no id and two
+  overloads that differ only in a bound do not tie. A type parameter's
+  default (``<K = string>``) is hashed as ``...``, as a value parameter's
+  is. A typed parameter's decorators are left out of the hash
+  (``_ts_parameter_decorators``): ``@Up({ t: 'jpeg' }) file?: F`` hashes as
+  ``file?: F``; left in, a decorator whose arguments hold a ``:`` would leak
+  its tail and the parameter's name into the hash
+- The typed stable_id reads its texts from the syntax tree
+  (``_jsts_hashed_text``), where ``layout_free`` (language-blind) cannot tell
+  layout from code: the ``&`` or ``|`` that opens an intersection or union
+  written one member per line is left out (``x:\\n  & A\\n  & B`` hashes as
+  ``A & B``, ``() =>\\n  | A\\n  | B`` as ``() => A | B``), and a
+  hashed regex (a decorator argument on an untyped parameter) writes the
+  whitespace of its pattern as escapes
+  (``/a b/`` hashes as ``/a\\x20b/``, so ``/a  b/`` stays apart), and a
+  comment is left out. The displayed signature keeps all three
+- A static class member hashes ``static`` in the typed stable_id's
+  ``decorators`` slot (``_jsts_member_decorators``; methods, accessors and
+  fields, TypeScript and JavaScript), and a static method labels the scope
+  chain with ``static`` before its callable label (``static run(x)``); an
+  instance member hashes ``""``. So ``static error(m)`` and ``error(m)`` (and
+  the callbacks inside them) do not tie and are not split by occurrence order
 - ``field`` symbols for class properties and ``variable`` for module-level
   bindings
 - One ``file`` symbol per module, anchoring top-level calls
@@ -51,8 +101,10 @@ extract:
 - ``references`` edges for functions passed or stored rather than called:
   ``callback_argument_reference`` (a named function, or an inline anonymous
   callback, given as a call argument), ``object_field_reference``
-  (``{onClick: handleClick}`` and the shorthand ``{handleClick}``), and a
-  chain between consecutive route-handler arguments
+  (``{onClick: handleClick}``, the shorthand ``{handleClick}``, and a
+  function written inline under a key, ``{ create: function () {} }``, from
+  the code that builds the object), and a chain
+  between consecutive route-handler arguments
   (``app.post(p, auth, handler)``) tagged
   ``meta.framework_dispatch="middleware_chain"``. A function assigned to a
   property (``obj.h = fn``, ``module.exports = fn``) is an
@@ -80,10 +132,11 @@ extract:
   separate ``type_ref`` edge type.
 
 ``Edge.dst_ref`` on UNRESOLVED call edges is populated only on some
-paths. A call to a named import sets it explicitly to the canonical
-``(lang, module_path, name)`` triple resolved through the per-file import
-scope's ``named_import_originals`` map, so renamed imports
-(``import { foo as bar }``) attribute to ``foo``, not ``bar``; a bare
+paths. A call to a name imported from outside the repository sets it
+explicitly to the canonical ``(lang, module_path, name)`` triple resolved
+through the per-file ``named_import_originals`` map, so renamed imports
+(``import { foo as bar }``) attribute to ``foo``, not ``bar`` (a name
+imported from a repository file goes to the shared pass under ``bar``); a bare
 known-global call (``fetch``) sets it too. Edges built by
 ``make_unresolved_edge`` get one derived from their module hint unless
 that hint is the ``external`` placeholder, in which case ``dst_ref`` is
@@ -95,51 +148,84 @@ target.
 
 Call-Site Resolution
 --------------------
-- **Bare identifiers** (``helper()``, ``xs.map(helper)``, ``{onClick: h}``):
-  ``_ScopeBinder`` walks the scopes enclosing the identifier (parameters,
-  ``catch`` and loop bindings, each block's declarations with ``var``
-  hoisted, then the file's module scope and imports) and resolves a
-  declaration by POSITION. A declaration in scope wins outright (an exact
-  grade, ``resolution_score`` 1.0, which is the ast_call_direct ceiling); a
-  parameter or local value is a callee nothing can name and emits nothing;
-  only a name bound by an import, or by nothing in the file, reaches the
-  import, same-package and repo-wide name lookups (WI-sofuh). A name
-  imported from a module shown external (a Node core module, or a declared
-  registry dependency the repo does not define;
-  ``_bare_specifier_is_external``) skips all three and takes the named-import unresolved edge, so an in-repo
-  namesake never claims it. A called module binding
-  (``import m from 'x'; m()``) emits ``x``'s ``default``; a name nothing binds
-  and nothing in the repo carries emits the ``external`` placeholder
-  (WI-fahod).
-- **Member-call cascade** (``obj.m()``): ``this.m()`` against the enclosing
-  class; a typed ``this.prop`` receiver; a
-  namespace-import alias (an external module's alias makes no name lookup
-  and goes straight to its module's unresolved edge); a variable whose
-  ``var_types`` type is a named import from an external module, which gets an
-  unresolved edge to that module with ``receiver_type_hint`` and
-  ``call_construct="method"`` unless a catalogued constructor types it; a
-  variable typed by ``var_types``; a bare
-  ``JS_KNOWN_GLOBALS`` receiver (``console``, ``process``, ...); a receiver
-  whose catalogue module is in ``var_ctor_modules`` (filled from
-  ``new X()`` or a TypeScript-declared type when ``X`` is in
-  ``JS_CONSTRUCTOR_TYPES``, which is derived from the io-boundary
-  catalogue); a ``<mod>.promises`` chain; an inline ``new X().m()``; then a
-  low-confidence method-name match. A non-``this`` receiver none of these
-  type still gets an unresolved edge to the ``external`` placeholder with
-  ``call_construct="method"``. A computed key spelled by a literal
-  (``ws['send'](x)``) runs the same cascade; any other key (``obj[k](x)``)
-  emits that placeholder named ``<computed>`` (WI-vipos).
-- **INV-fahub deferral** (``defer_bare_method_call``): a bare ``foo()`` or
-  untyped ``obj.m()`` whose only match is a weak short-name hit on a
-  DIFFERENT class's method is not bound; an unresolved edge stamped with the
-  enclosing class is emitted instead for inherited-call recovery. A lookup
-  that ties between two or more same-named candidates, at least one of them
-  a method, binds nothing and is deferred the same way
-  (``defer_unresolved_tie``); unlike the weak-hit rule, this has no
-  same-class exemption.
+ADR-0064 (shared call resolution): the analyzer binds a call only on evidence
+JavaScript itself gives and that it has in hand, and hands every other call to
+the shared pass (the ``inherited_calls`` linker) with facts. No route looks a
+callee up by its name among the repository's declarations, by the npm package
+it sits in, or by a file's table of short names: those are guesses.
+
+- **The table** (``_import_scopes``): per file an ``ImportScope`` whose
+  modules are FILES of the repository, the file the js-module linker's own
+  ``SpecifierResolver`` says a specifier names (one resolver for both). A
+  named or destructured import is ``add_named``; ``import * as m`` and
+  ``const m = require(..)`` (the module object) are ``add_namespace``; a
+  default import is ``add_named`` of the declaration the file's
+  ``export default`` names, and ``const X = require(..)`` of a file whose
+  ``module.exports`` is a class or function it declares is ``add_named`` of
+  that declaration. What a file passes on (``export {a as b} from``,
+  ``export * from``, a local binding exported under another name) goes in
+  ITS table as a re-export, which the shared lookup follows. A binding to a
+  library, a Node core module, a path that does not exist or a file no
+  JS/TS parse produced is left out. Returned in
+  ``AnalysisResult.import_scopes``.
+- **Bare identifiers** (``helper()``): ``_ScopeBinder`` walks the scopes
+  enclosing the identifier (parameters, ``catch`` and loop bindings, each
+  block's declarations with ``var`` hoisted, then the file's module scope and
+  imports) and binds a declaration found by POSITION (``lexical_scope``); a
+  parameter or local value is a callee nothing can name and emits nothing,
+  except a ``const`` whose initializer is a bare identifier the same walk
+  binds, from the initializer's position, to a function of this file
+  (``const h = target; h()``, at any scope, through a chain of such
+  constants): the call binds that function, since a ``const`` is never
+  rebound (``_ScopeBinder.const_function``). A module-level ``const`` holding
+  anything else binds its variable node; a ``let`` / ``var`` alias is not
+  followed. A name an import of a repository file binds goes out unresolved
+  under its LOCAL name, which the table is keyed by (the shared pass binds
+  it, ``import``). A name imported from elsewhere keeps the named-import
+  unresolved edge (the original name, the module as hint, for the
+  io-boundary catalogue); a called library module binding emits the
+  module's ``default``; a name nothing binds emits the ``external``
+  placeholder (WI-fahod). JavaScript has no implicit ``this``: a bare call
+  inside a class is never a call of the class's method.
+- **Member calls** (``obj.m()``): ``this.m()`` binds the enclosing class's
+  member declared in this file (``own_type``); otherwise, and for
+  ``super.m()`` (``super_receiver``), the stub carries the enclosing class's
+  name and id for the shared pass's ancestor walk. A class EXPRESSION
+  (``ns.K = class {...}``) owns its ``this`` too: its own member, found by
+  position, is ``own_type``; there is no class symbol to start a walk at, so
+  anything else is the placeholder. A receiver typed by a member of the
+  enclosing class (``this.prop``: what ``_class_member_types`` says the
+  class declares or assigns it), a ``new``, a parameter annotation, a
+  declarator annotation (``const x: T``, which wins over its value) or a
+  declared return type binds the type's member when this
+  file declares the type (``receiver_type``), and otherwise carries
+  ``receiver_type_hint`` (``ns.K`` for ``new ns.K()`` through a repository
+  namespace binding). A namespace or default binding of a repository file
+  (``util.f()``), a class this file declares or imports by name
+  (``Util.f()``) and a namespace binding's class (``ns.Util.f()``) go out
+  with ``qualifier``. A library namespace's member, a receiver
+  typed by a named import of an external module (``receiver_type_hint`` and
+  the module), a bare ``JS_KNOWN_GLOBALS`` receiver, a catalogued
+  constructor's module (``var_ctor_modules``), a ``<mod>.promises`` chain and
+  an inline ``new X().m()`` take their module's unresolved edge. Anything
+  else takes the ``external`` placeholder with ``call_construct="method"``.
+  A computed key spelled by a literal (``ws['send'](x)``) runs the same
+  cascade; any other key (``obj[k](x)``) emits that placeholder named
+  ``<computed>`` (WI-vipos).
+- **``new``** (``instantiates``; the shared pass binds no ``instantiates``
+  stub of a table whose modules are files, so the analyzer binds these): a
+  class the call site sees in scope (``lexical_scope``), else the class the
+  table's binding names in its file, a barrel file followed to the declaring
+  one (``import``), else the run-wide class table by name. A construction no
+  class of the run matches (a library's ``new Pool()``, a global
+  ``new Map()``) is still emitted as an unresolved ``instantiates`` stub
+  with ``call_construct="constructor"``, under the module its import names,
+  written with the name the module exports (``import { Pool as P }``;
+  ``new P()`` gives ``Pool``), or under the ``external`` placeholder when no
+  import names one.
 - **Enclosing function**: ``_get_enclosing_function`` finds the caller by
   ``symbol_by_position`` (path, line, column), so duplicate names across
-  files do not collide. The function-declaration and method branches still
+  files do not collide. The function-declaration and method branches
   fall back to a name-keyed ``global_symbols`` lookup (same file only) when
   the position lookup misses.
 - **Edge annotation**: ``stamp_io_mode_from_call`` records the literal mode
@@ -150,7 +236,10 @@ Call-Site Resolution
   ``EventSource.addEventListener`` edges from the literal event argument:
   the crossing kind for an event that carries outside data, ``in_memory``
   for one that does not, ``unresolved`` for a non-literal event (rules in
-  ``_LISTENER_EVENTS``).
+  ``_LISTENER_EVENTS``). ``_stamp_callee_token`` writes ``callee_token``
+  (the line and byte column of the callee's name token) on each ``calls``
+  edge whose callee that token names: the key at which the site-resolution
+  linker joins a semantic backend's index (scip-typescript) to the stub.
 
 Rich Metadata (ADR-3aaa)
 ------------------------
@@ -185,11 +274,42 @@ How It Works
 2. If not available, return empty result with skip reason
 3. Three-pass analysis:
    - Pass 1: Parse all JS/TS files plus the <script> blocks of Svelte / Vue
-     files, and extract all symbols into the global registry
-   - Pass 2: Detect calls and resolve against global symbol registry
+     files, and extract all symbols into the global registry; then build
+     each file's import table (``_import_scopes``, ADR-0064)
+   - Pass 2: Detect calls; bind those the file's own evidence settles and
+     emit the rest with facts for the shared pass (see Call-Site
+     Resolution). A
+     call that hands a LOCAL function to a library call is also recorded
+     as a registration UsageContext (WI-movur; ``_record_registrations``):
+     kind ``call``; ``context_name`` the callee as written, a chained
+     receiver collapsed through its calls (``program.command('x')
+     .action(f)`` -> ``program.action``, ``io.of('/a').on`` -> ``io.on``,
+     ``yargs(argv).command`` -> ``yargs.command``) and a bare callee written
+     as its import (``koa-mount``, ``<module>.<export>``); ``position``
+     ``args[i]``, or ``args[i].<key>`` / ``[j]`` for a function in an
+     option object or array; ``symbol_ref`` the function (a named one
+     resolved like any value reference, or an inline one the analyzer made
+     a ``_cb_<method>`` symbol of); metadata ``receiver``, ``method``,
+     ``first_string_arg`` and, where the file shows what
+     the receiver was bound to, ``receiver_source`` / ``receiver_module``.
+     It is recorded only when a shipped ``usage:`` row names the call at
+     that argument's position (``framework_patterns.usage_row_names_call``;
+     no call name is listed here), when the call's own edges do not name
+     repository code (``_names_repository_code``: bound here to a symbol of
+     the repository, or handed to the shared pass with a fact that points
+     into it: ``enclosing_class``, ``qualifier``, a ``receiver_type_hint``
+     whose head this file's table or classes bind, or a bare non-method call
+     name its table binds), and never
+     for the positional handler of an Express-style route call (the route
+     extractor's). The shipped JavaScript rows (express, koa, fastify, hapi,
+     restify, adonisjs, socketio, cli-js and electron among them) turn them
+     into middleware, error handlers, websocket / event / IPC handlers and
+     commands.
    - Pass 3: Build framework UsageContexts straight from each file's AST
      (Express/Hapi routes, Next.js file routes, index-file library
-     exports, SPA/Electron bootstrap calls and HTTP-server handler calls)
+     exports, SPA/Electron bootstrap calls, HTTP-server handler calls, and
+     the Electron preload script: a ``contextBridge`` exposure or a literal
+     ``webPreferences.preload`` path)
 4. Post-passes over all files' symbols: ``extends`` / ``implements`` from
    ``meta.base_classes``, ``decorated_by`` from ``meta.decorators``, and
    ``references`` edges with evidence_type ``ast_type_ref`` from TypeScript
@@ -213,8 +333,8 @@ does not end the tag at its ``>``; a self-closing ``<script src=... />`` has
 no body and is skipped.
 
 A component yields ONE file symbol however many blocks it has (WI-rolub;
-``_parse_sfc_blocks``): its language is ``typescript`` when any block is
-TypeScript, else ``javascript``, and its span covers every block. Each block
+``_parse_sfc_blocks``): its language is the component's own (``vue``,
+``svelte``; WI-vavag), and its span covers every block. Each block
 is still parsed and walked on its own (its members keep their block's
 language), but all blocks fold that one file symbol's identity anchor, and
 pass 2 anchors every block's file-level edges (imports, requires) on it.
@@ -230,12 +350,21 @@ Why This Design
   RecursionError on deeply nested code; a few narrow helpers
   (``_collect_type_identifiers``, ``_extract_route_objects``,
   ``_extract_component_from_jsx``, ``_get_receiver_name``,
-  ``_ts_value_to_python``, ``_pattern_binding_names``) still recurse
+  ``_ts_value_to_python``, ``_pattern_binding_names``,
+  ``_registration_receiver``, and ``_registration_handlers``, which stops two
+  levels down) still recurse
+
+IMPORTED TYPE NAMES (history: WI-palus). Every type a typed
+stable id hashes is written through the file's named, namespace and default imports
+(``_jsts_type_names``, read once per file and set with ``resolving_type_names``), so an
+imported and a qualified spelling of one type hash alike; a name nothing
+binds, or the file declares, is hashed as written.
 """
 from __future__ import annotations
 
 import functools
 import json
+import posixpath
 import re
 import time
 import warnings
@@ -245,25 +374,30 @@ from typing import TYPE_CHECKING, Any, Callable, ClassVar, Iterator, Optional, T
 
 from hypergumbo_core.axis_meta_keys import write_meta_key
 from hypergumbo_core.discovery import find_files
+from hypergumbo_core.framework_patterns import usage_row_names_call
 from hypergumbo_core.ir import (
-    AnalysisRun, Edge, ExternalRef, PASS_VERSION, Span, Symbol, UsageContext,
-    make_pass_id,
+    AnalysisRun, Edge, ExternalRef, NodeId, PASS_VERSION, Span, Symbol, UsageContext,
+    callee_name_of, make_pass_id,
 )
 from hypergumbo_core.paths import normalize_path
 from hypergumbo_core.supply_chain import own_package_name
-from hypergumbo_core.js_package_entry import is_node_core_module, package_entry, probe_file
-from hypergumbo_core.qualified_name_axis import separator_for_language
-from hypergumbo_core.symbol_resolution import (
-    ListNameResolver,
-    LookupResult,
-    NameResolver,
+from hypergumbo_core.taxonomy import get_language
+from hypergumbo_core.js_package_entry import (
+    is_node_core_module, nearest_package_root,
 )
+from hypergumbo_core.qualified_name_axis import (
+    QUALIFIED_NAME_SEPARATORS,
+    separator_for_language,
+)
+from hypergumbo_core import resolved_by
+from hypergumbo_core.symbol_resolution import NameResolver
+from hypergumbo_core.import_scope import MODULES_ARE_FILES, ImportScope
+from hypergumbo_core.type_visibility import declaring_files, without_type_arguments
+from hypergumbo_core.linkers.js_module import SpecifierResolver
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
     TreeSitterAnalyzer,
     ancestor_labels,
-    defer_bare_method_call,
-    defer_unresolved_tie,
     emit_module_attribute_refs,
     stamp_io_mode_from_call,
     symbols_by_path_index,
@@ -280,10 +414,24 @@ from hypergumbo_core.analyze.base import (
     make_route_symbol,
     make_typed_stable_id,
     make_variable_stable_id,
+    layout_free,
     node_text as _node_text,
     declares_async,
+    distinguish_same_line_ids,
+    FileTypeNames,
+    canonical_type_names,
+    file_type_names,
+    normalize_generic_params,
+    normalize_with_type_parameters,
+    resolving_type_names,
 )
-from hypergumbo_core.analyze.registry import MergeDisjoint, register_analyzer
+from hypergumbo_core.analyze.registry import (
+    SPAN_ROLE_ITEM,
+    MergeAnchor,
+    last_segment,
+    register_analyzer,
+)
+from hypergumbo_core.analyze.var_scope import ScopedVarTypes
 from hypergumbo_core.dataflow import annotate_dataflow, get_dataflow_config
 from hypergumbo_lang_mainstream.symbol_introspection import (
     compute_cyclomatic_complexity,
@@ -424,8 +572,8 @@ class JstsTreeSitterAnalyzer(TreeSitterAnalyzer):
 
     Overrides ``analyze()`` entirely because JS/TS analysis is extremely
     complex: it handles multiple file types (JS, TS, Svelte, Vue), uses
-    three passes (symbols, edges, usage contexts), and has custom resolvers
-    (NameResolver, ListNameResolver). The base class provides grammar
+    three passes (symbols, edges, usage contexts), and resolves names
+    with its own ``NameResolver`` instances. The base class provides grammar
     availability checking via ``_check_grammar_available()``.
     """
 
@@ -437,7 +585,7 @@ class JstsTreeSitterAnalyzer(TreeSitterAnalyzer):
     grammar_module = "tree_sitter_javascript"
 
     def analyze(self, repo_root: Path, max_files: int | None = None) -> AnalysisResult:
-        """Run the JS/TS analysis using the existing analyze logic."""
+        """Run the JS/TS analysis (``_analyze_javascript_impl``)."""
         return _analyze_javascript_impl(repo_root, max_files=max_files)
 
 
@@ -467,6 +615,12 @@ class _ParsedFile:
        'net.Socket'. Read only when the in-repo lookup for the receiver
        misses, so a project class never lands a module here.
 
+    SCOPE (INV-zabud). Each of these closes with the function that binds it
+    (``ScopedVarTypes``): a type one function gives its ``db`` does not type
+    another function's ``db``. A binding made outside every function is seen
+    by all of them. A CONSTRUCTOR's typed parameters are also kept for the
+    file as the types of ``this.<name>`` receivers (``property_types``).
+
     A receiver none of these type (``obj.write(x)``) still emits the
     ``external`` placeholder with ``call_construct: method`` (WI-nasuf) —
     disclosure and walk coverage, not recall.
@@ -491,8 +645,7 @@ class _ParsedFile:
     # WI-halol: the name this file's ``export default`` declaration binds
     # (``export default function cDefault``, ``export default class X``,
     # ``export default x``), or None. In memory only; read by
-    # ``_InTreeDefaultExports`` to resolve a default import of a workspace
-    # sibling to the entry's default export, whatever the local name.
+    # ``_file_defaults`` for the table's default-import bindings.
     default_export: str | None = None
     # WI-halol: the namespace_imports aliases that ARE the module object
     # (``import * as m``, ``const m = require(...)``); see
@@ -500,15 +653,19 @@ class _ParsedFile:
     module_objects: frozenset[str] = frozenset()
 
 
-def _make_symbol_id(path: str, start_line: int, end_line: int, name: str, kind: str, lang: str) -> str:
+def _make_symbol_id(
+    path: str, start_line: int, end_line: int, name: str, kind: str, lang: str,
+    *, column: Optional[int] = None,
+) -> NodeId:
     """Generate a location-based ID via the shared ADR-0036 minter.
 
     Delegates rather than re-implementing the grammar as an f-string: a private
     copy silently opts out of the minter's name-slot sanitization (WI-sikar).
     The argument order differs from ``make_symbol_id`` (``lang`` last) because
-    every call site in this module passes it that way.
+    every call site in this module passes it that way. ``column`` is the
+    minter's: the ``@<column>`` of an anonymous callback's id.
     """
-    return make_symbol_id(lang, path, start_line, end_line, name, kind)
+    return make_symbol_id(lang, path, start_line, end_line, name, kind, column=column)
 
 
 def _get_language_for_file(file_path: Path) -> str:
@@ -613,6 +770,34 @@ def _promises_submodule(
     return f"{module}/promises"
 
 
+#: Confidence of a call to a member of a NAMED library module (an imported
+#: package, a known global, Node's ``promises`` sub-namespace). The call
+#: leaves the repository, so it is unresolved; its owner is written at the
+#: call site, which a bare unresolved call (0.40) cannot say, and the I/O
+#: catalogue reads these edges at the default 0.5 cut-off.
+_LIBRARY_MEMBER_CALL_CONFIDENCE = 0.70
+
+
+def _library_member_call(
+    lang: str, caller_id: str, module: str, member: str, line: int, run_id: str,
+) -> Edge:
+    """The unresolved ``calls`` edge for ``module.member(..)`` where ``module``
+    is a library the call site names (``_LIBRARY_MEMBER_CALL_CONFIDENCE``)."""
+    return Edge.create(
+        src=caller_id,
+        dst=f"{lang}:{module}:0-0:{member}:unresolved",
+        edge_type="calls",
+        line=line,
+        origin=PASS_ID,
+        origin_run_id=run_id,
+        evidence_type="ast_call",
+        # ADR-0039 caller-valued: the call site names the library that owns
+        # the member, which the pathway's unresolved base does not know.
+        confidence=_LIBRARY_MEMBER_CALL_CONFIDENCE,
+        is_resolved=False,
+    )
+
+
 def _normalize_import_module_hint(module: str) -> str:
     """Normalise an import path to a module hint usable in symbol IDs.
 
@@ -636,12 +821,23 @@ def _normalize_import_module_hint(module: str) -> str:
         https://cdn/x     -> cdn/x
         ./utils           -> utils
         ../helpers/git    -> helpers/git
+        ../../            -> ..
+        ./                -> .
         @scope/pkg        -> @scope/pkg (unchanged)
+        npm: / ''         -> external
+
+    The hint is an id's PATH slot, which is never empty (WI-zolat). A
+    trailing ``/`` is dropped first: ``require('../../')`` names the same
+    directory module as ``require('../..')``, which keeps its last ``..``,
+    so the repository root required from ``examples/x/index.js`` (express)
+    is ``..``, not ``''``. A specifier that names no module at all (an empty
+    string, a bare scheme) is the ``external`` sentinel.
     """
     module = _strip_import_scheme(module)
+    module = module.rstrip("/") or module
     while module.startswith("./") or module.startswith("../"):
         module = module[2:] if module.startswith("./") else module[3:]
-    return module
+    return module or "external"
 
 
 def _strip_import_scheme(module: str) -> str:
@@ -756,6 +952,22 @@ def _extract_namespace_imports(
     # calls (``fs.readFileSync()``) route through the same namespace resolution
     # (Case 2 / WI-vurop) in _extract_edges; without it CommonJS Node I/O is
     # invisible to the io-boundaries layer.
+    for alias, module in _require_bindings(tree, source).items():
+        namespace_imports[alias] = module
+        if module_objects is not None:
+            module_objects.add(alias)
+
+    return namespace_imports
+
+
+def _require_bindings(tree: "tree_sitter.Tree", source: bytes) -> dict[str, str]:
+    """``alias -> module`` of each ``const alias = require('module')``.
+
+    Destructuring (``const { x } = require(...)``) is a *named* import,
+    handled by ``_extract_named_imports``; only a plain identifier name binds
+    what ``require`` returns.
+    """
+    bound: dict[str, str] = {}
     for node in iter_tree(tree.root_node):
         if node.type != "variable_declarator":
             continue
@@ -769,17 +981,9 @@ def _extract_namespace_imports(
         if value_node is None:
             continue
         module = _require_module_string(value_node, source)
-        if module is None:
-            continue
-        # Destructuring (``const { x } = require(...)``) is a *named* import,
-        # handled by _extract_named_imports; only a plain identifier name binds
-        # the whole module as a namespace alias.
-        if name_node is not None and name_node.type == "identifier":
-            namespace_imports[_node_text(name_node, source)] = module
-            if module_objects is not None:
-                module_objects.add(_node_text(name_node, source))
-
-    return namespace_imports
+        if module is not None and name_node is not None and name_node.type == "identifier":
+            bound[_node_text(name_node, source)] = module
+    return bound
 
 
 def _extract_named_imports(
@@ -952,10 +1156,10 @@ def _in_tree_package_candidate(
     existing routes.
     """
     package = _js_package_name(specifier)
-    own_root = _find_package_root(file_path)
+    own_root = nearest_package_root(file_path)
     matches = []
     for candidate in candidates:
-        root = _find_package_root(Path(candidate.path))
+        root = nearest_package_root(Path(candidate.path))
         if root is not None and root != own_root and _package_json_name(root) == package:
             matches.append((root, candidate))
     subpath = specifier[len(package):].lstrip("/")
@@ -977,14 +1181,19 @@ def _default_export_name(tree: "tree_sitter.Tree", source: bytes) -> str | None:
     """The name a file's top-level ``export default`` binds, or None.
 
     A declaration (``export default function f`` / ``class C``) binds its own
-    name; ``export default f;`` re-exports a binding by name. An anonymous
-    default (``export default () => 1``) binds nothing nameable here.
+    name; ``export default f;`` re-exports a binding by name; an anonymous
+    function (``export default () => 1``) is the symbol named ``default``
+    (:data:`JS_DEFAULT_EXPORT_NAME`, WI-tobuf part 2). Any other anonymous
+    default (``export default 42``, ``export default class {}``) binds
+    nothing nameable here.
     """
     for node in tree.root_node.named_children:
         if node.type != "export_statement":
             continue
         if not any(child.type == "default" for child in node.children):
             continue
+        if _jsts_default_export_function(node) is not None:
+            return JS_DEFAULT_EXPORT_NAME
         for child in node.named_children:
             if child.type in (
                 "function_declaration", "generator_function_declaration",
@@ -1101,58 +1310,291 @@ def _retarget_in_tree_module_attrs(
         )
 
 
-class _InTreeDefaultExports:
-    """A default import of an in-tree package is its entry's default export (WI-halol).
+def _declared_callables(symbols: "list[Symbol]", repo_root: Path) -> dict[str, set[str]]:
+    """Per file (repo-relative path), the names of its class and function
+    symbols: what ``module.exports = X`` may name (``_file_defaults``)."""
+    declared: dict[str, set[str]] = {}
+    for sym in symbols:
+        if sym.kind in ("class", "function"):
+            path = Path(sym.path)
+            rel = str(path.relative_to(repo_root)) if path.is_absolute() else sym.path
+            declared.setdefault(rel, set()).add(sym.name)
+    return declared
 
-    ``import x from '@ws/c'; x()`` calls whatever ``@ws/c``'s entry file
-    exports as default -- the local name ``x`` says nothing about it. The
-    entry is the file Node loads (``js_package_entry.package_entry``, the same
-    rule the js_module linker resolves the import edge with), or for a subpath
-    the file it names; the callee is that file's ``export default``
-    declaration; a relative specifier names the file its path does. A package
-    the tree does not define, a package importing itself, an absolute path, or
-    an entry with no named default declaration answers None.
+
+@dataclass
+class _ExportForms:
+    """What a file's top-level statements pass on to its importers, beyond
+    the declarations it exports by their own names (``_export_forms``).
+
+    ``passed_on``: ``(specifier, name, exported_as)`` per ``export {name as
+    exported_as} from 'specifier'`` (``name`` may be ``default``).
+    ``passed_on_all``: the specifiers of ``export * from``. ``renamed``:
+    ``(local, exported_as)`` per export of a local binding under another name
+    (``export {x as y}``, ``exports.y = x``, ``module.exports = {y: x}``).
+    ``commonjs_whole``: the identifier ``module.exports = X`` assigns.
+    ``namespace_from``: how many ``export * as ns from`` the file holds.
     """
 
-    def __init__(
-        self, parsed_files: "list[_ParsedFile]", symbols_by_name: dict[str, list["Symbol"]],
-    ) -> None:
-        self._default_by_path = {
-            str(pf.path): pf.default_export for pf in parsed_files if pf.default_export
-        }
-        self._symbols_by_name = symbols_by_name
-        self._roots: dict[str, Path | None] = {}
-        for pf in parsed_files:
-            root = _find_package_root(pf.path)
-            name = _package_json_name(root) if root is not None else None
-            if name is not None:
-                # Two roots declaring one name: no way to choose.
-                self._roots[name] = root if self._roots.get(name, root) == root else None
+    passed_on: list[tuple[str, str, str]]
+    passed_on_all: list[str]
+    renamed: list[tuple[str, str]]
+    commonjs_whole: str | None = None
+    namespace_from: int = 0
 
-    def __call__(self, specifier: str, importer: Path) -> "Symbol | None":
-        entry: Path | None
-        if specifier.startswith("."):
-            # A relative default import names the file the path does.
-            entry = probe_file((importer.parent / specifier).resolve())
-        elif specifier.startswith("/"):
-            return None
-        else:
-            package = _js_package_name(specifier)
-            root = self._roots.get(package)
-            if root is None or root == _find_package_root(importer):
-                return None
-            subpath = specifier[len(package):].lstrip("/")
-            entry = (
-                (probe_file(root / subpath) or probe_file(root / "src" / subpath))
-                if subpath else package_entry(root)
-            )
-        name = self._default_by_path.get(str(entry)) if entry is not None else None
-        if name is None:
-            return None
-        return next(
-            (s for s in self._symbols_by_name.get(name, []) if s.path == str(entry)),
-            None,
+
+def _commonjs_target(stmt: "tree_sitter.Node", source: bytes) -> "tuple[str, str | None, tree_sitter.Node] | None":
+    """``("whole", None, value)`` for ``module.exports = value`` and
+    ``("named", key, value)`` for ``exports.key = value`` /
+    ``module.exports.key = value``, through a chain
+    (``exports = module.exports = value``); else None."""
+    expr = stmt.child(0)
+    found: tuple[str, str | None] | None = None
+    while expr is not None and expr.type == "assignment_expression":
+        left = expr.child_by_field_name("left")
+        if left is not None and _is_module_exports(left, source):
+            found = ("whole", None)
+        elif left is not None and left.type == "member_expression":
+            obj = left.child_by_field_name("object")
+            prop = left.child_by_field_name("property")
+            if obj is not None and prop is not None and (
+                (obj.type == "identifier" and _node_text(obj, source) == "exports")
+                or _is_module_exports(obj, source)
+            ):
+                found = ("named", _node_text(prop, source))
+        expr = expr.child_by_field_name("right")
+    return (found[0], found[1], expr) if found is not None and expr is not None else None
+
+
+def _commonjs_exported_objects(root: "tree_sitter.Node", source: bytes) -> frozenset[int]:
+    """The node ids of the object literals a top-level ``module.exports =
+    {...}`` assigns (through a chain too, :func:`_commonjs_target`): a
+    function value bound to one of their keys is exported (WI-tobuf part 2).
+
+    By position, not by name: ``module.exports = { bar: function () {} }``
+    exports that function, not a local ``function bar`` the file also
+    declares, which the name ``bar`` would mark too
+    (:func:`_mark_exported_symbols` matches names)."""
+    found: set[int] = set()
+    for stmt in root.children:
+        if stmt.type != "expression_statement":
+            continue
+        target = _commonjs_target(stmt, source)
+        if target is not None and target[0] == "whole" and target[2].type == "object":
+            found.add(target[2].id)
+    return frozenset(found)
+
+
+def _export_forms(tree: "tree_sitter.Tree", source: bytes) -> _ExportForms:
+    """The file's re-exports and renamed exports (``_ExportForms``), read off
+    its top-level statements the way ``_collect_exported_names`` reads the
+    names it exports."""
+    forms = _ExportForms(passed_on=[], passed_on_all=[], renamed=[])
+
+    def _renamed(local: str, exported_as: str) -> None:
+        if local != exported_as:
+            forms.renamed.append((local, exported_as))
+
+    for stmt in tree.root_node.children:
+        if stmt.type == "expression_statement":
+            target = _commonjs_target(stmt, source)
+            if target is None:
+                continue
+            how, key, value = target
+            if how == "whole" and value.type == "identifier":
+                forms.commonjs_whole = _node_text(value, source)
+            elif how == "whole" and value.type == "object":
+                for prop in value.children:
+                    pair_key = prop.child_by_field_name("key") if prop.type == "pair" else None
+                    pair_value = prop.child_by_field_name("value") if prop.type == "pair" else None
+                    if (
+                        pair_key is not None and pair_value is not None
+                        and pair_key.type == "property_identifier"
+                        and pair_value.type == "identifier"
+                    ):
+                        _renamed(_node_text(pair_value, source), _node_text(pair_key, source))
+            elif how == "named" and key is not None and value.type == "identifier":
+                _renamed(_node_text(value, source), key)
+            continue
+        if stmt.type != "export_statement":
+            continue
+        specifier_node = stmt.child_by_field_name("source")
+        specifier = (
+            _node_text(specifier_node, source).strip("'\"") if specifier_node is not None else None
         )
+        for child in stmt.children:
+            if child.type == "namespace_export":
+                forms.namespace_from += 1
+            elif child.type == "*" and specifier is not None:
+                forms.passed_on_all.append(specifier)
+            elif child.type == "export_clause":
+                for spec in child.children:
+                    if spec.type != "export_specifier":
+                        continue
+                    name_node = spec.child_by_field_name("name")
+                    alias_node = spec.child_by_field_name("alias")
+                    if name_node is None:  # pragma: no cover - the grammar requires a name
+                        continue
+                    name = _node_text(name_node, source)
+                    exported_as = _node_text(alias_node, source) if alias_node is not None else name
+                    if specifier is not None:
+                        forms.passed_on.append((specifier, name, exported_as))
+                    else:
+                        _renamed(name, exported_as)
+    return forms
+
+
+def _import_scopes(
+    parsed_files: "list[_ParsedFile]", repo_root: Path,
+    declarations: "dict[str, set[str]] | None" = None,
+) -> "tuple[dict[str, ImportScope], dict[str, str]]":
+    """What each file's imports bind: the table the shared call-resolution
+    pass reads (ADR-0064, piece b), keyed by the file's repo-relative path;
+    and, per such path, the absolute spelling this analyzer's symbols carry
+    until the run relativises them.
+
+    A module of the table is a FILE of the repository, spelled as its symbols'
+    ``path`` is once relativised: the file the js-module linker's own
+    ``SpecifierResolver`` says the specifier names (relative paths with
+    extension and index probing, a directory's package entry, tsconfig /
+    jsconfig and Vite aliases, workspace packages; one resolver for both
+    callers), when it is a file this analyzer read. A binding to anything
+    else (an npm package, a Node core module, a path that does not exist, a
+    file no JS/TS parse produced) is left out: a name the table does not
+    bind is, correctly, no declaration of the repository.
+
+    - ``import {a as b} from './m'``, ``const {a: b} = require('./m')``:
+      ``add_named(m, "a", alias="b")``.
+    - ``import * as m from './m'``, ``const m = require('./m')``: the module
+      object, ``add_namespace(m, "m")``.
+    - ``import d from './m'``: the default export's VALUE, which is the
+      declaration ``m``'s default names (``_file_defaults``):
+      ``add_named(m, "f", alias="d")``. An anonymous default-export function
+      is the symbol named ``default`` and is bound under that name; any other
+      anonymous default (``export default 42``, ``export default class {}``)
+      names no declaration and is left out.
+    - ``const X = require('./m')`` where ``m`` assigns ``module.exports = X``
+      a class or function it declares (``declarations``: each file's class
+      and function names): the value is that declaration,
+      ``add_named(m, "X", alias="X")``, as a default import's is. Any other
+      ``require`` of a file is its module object.
+    - What a file passes on (``_export_forms``), in ITS table:
+      ``export {a as b} from './m'`` is ``add_reexport(m, "a",
+      exported_as="b")``; ``export {default as b} from './m'`` names m's
+      default declaration the same way; ``export * from './m'`` is
+      ``add_reexport_all(m)``; a local binding exported under another name
+      (``export {x as y}``, ``exports.y = x``, ``module.exports = {y: x}``) is
+      ``add_reexport(<the file itself>, "x", exported_as="y")``. ``export * as
+      ns from './m'`` is not recorded: the table has no form for a name that
+      stands for another file's module object.
+    A binding whose file does not declare the name is recorded as written;
+    the shared lookup follows the file's re-exports from there
+    (``type_visibility.declaring_files``). Every file read gets a
+    table, an empty one too: its presence tells the linkers this analyzer
+    hands its calls over. A Svelte / Vue component's ``<script>`` blocks
+    share their file's table.
+    """
+    def relative(path: Path) -> str:
+        try:
+            return str(path.relative_to(repo_root))
+        except ValueError:  # pragma: no cover - every file is found under the root
+            return str(path)
+
+    scopes: dict[str, ImportScope] = {}
+    absolute: dict[str, str] = {}
+    by_resolved: dict[Path, str] = {}
+    forms: list[tuple[_ParsedFile, str, _ExportForms]] = []
+    for pf in parsed_files:
+        rel = relative(pf.path)
+        scopes.setdefault(rel, ImportScope(
+            module_kind=MODULES_ARE_FILES,
+            # JS_BUILTIN_METHODS names go out marked ``stdlib_member_name``.
+            library_names_screened=True,
+        ))
+        absolute[rel] = str(pf.path)
+        by_resolved[pf.path.resolve()] = rel
+        forms.append((pf, rel, _export_forms(pf.tree, pf.source)))
+    specifiers = SpecifierResolver(repo_root)
+    files: dict[tuple[Path, str], str | None] = {}
+
+    def file_of(importer: Path, specifier: str) -> str | None:
+        key = (importer.parent, specifier)
+        if key not in files:
+            resolved, _ = specifiers.resolve(str(importer), specifier)
+            files[key] = by_resolved.get(resolved) if resolved is not None else None
+        return files[key]
+
+    commonjs_by_file, default_by_file = _file_defaults(forms, declarations or {})
+    for pf, rel, exported in forms:
+        scope = scopes[rel]
+        originals = pf.named_import_originals or {}
+        for local, specifier in (pf.named_imports or {}).items():
+            module = file_of(pf.path, specifier)
+            if module is not None:
+                scope.add_named(module, originals.get(local, local), alias=local)
+        module_objects = pf.module_objects
+        if pf.path.suffix in (".svelte", ".vue"):
+            # A component's blocks are read without their module objects.
+            found: set[str] = set()
+            _extract_namespace_imports(pf.tree, pf.source, found)
+            module_objects = frozenset(found)
+        required = _require_bindings(pf.tree, pf.source)
+        for alias, specifier in (pf.namespace_imports or {}).items():
+            module = file_of(pf.path, specifier)
+            if module is None:
+                continue
+            if alias in required and module in commonjs_by_file:
+                scope.add_named(module, commonjs_by_file[module], alias=alias)
+            elif alias in module_objects:
+                scope.add_namespace(module, alias)
+            elif module in default_by_file:
+                scope.add_named(module, default_by_file[module], alias=alias)
+        for specifier, name, exported_as in exported.passed_on:
+            module = file_of(pf.path, specifier)
+            original = default_by_file.get(module or "") if name == "default" else name
+            if module is not None and original is not None:
+                scope.add_reexport(module, original, exported_as=exported_as)
+        for specifier in exported.passed_on_all:
+            module = file_of(pf.path, specifier)
+            if module is not None:
+                scope.add_reexport_all(module)
+        for local, exported_as in exported.renamed:
+            scope.add_reexport(rel, local, exported_as=exported_as)
+    return scopes, absolute
+
+
+def _file_defaults(
+    forms: "list[tuple[_ParsedFile, str, _ExportForms]]",
+    declarations: dict[str, set[str]],
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Per file (repo-relative path): the declaration ``module.exports = X``
+    assigns (a class or function the file declares), and the name its
+    default export stands for in its own table.
+
+    The default, in order: the declaration ``export default`` names
+    (``_ParsedFile.default_export``); a local binding exported ``as
+    default``; a re-exported default (``export {default} from``, ``export
+    {x as default} from``), which is the name ``default`` itself, recorded in
+    the file's table as a re-export (``_import_scopes``); the CommonJS
+    whole export, which is what an ES default import of a CommonJS module
+    receives.
+    """
+    commonjs: dict[str, str] = {}
+    defaults: dict[str, str] = {}
+    for pf, rel, exported in forms:
+        whole = exported.commonjs_whole
+        if whole is not None and whole in declarations.get(rel, ()):
+            commonjs[rel] = whole
+        own = pf.default_export or next(
+            (local for local, as_name in exported.renamed if as_name == "default"), None,
+        )
+        if own is None and any(as_name == "default" for _s, _n, as_name in exported.passed_on):
+            own = "default"
+        if own is not None:
+            defaults.setdefault(rel, own)
+    for rel, whole in commonjs.items():
+        defaults.setdefault(rel, whole)
+    return commonjs, defaults
 
 
 @functools.lru_cache(maxsize=4096)
@@ -1161,14 +1603,6 @@ def _package_json_name(root: Path) -> str | None:
     return own_package_name(root / "package.json")
 
 
-def _find_package_root(file_path: Path) -> Path | None:
-    """Walk up from *file_path* to find the nearest directory containing package.json."""
-    current = file_path.parent if file_path.is_file() else file_path
-    while current != current.parent:
-        if (current / "package.json").exists():
-            return current
-        current = current.parent
-    return None
 
 
 
@@ -1191,10 +1625,10 @@ class _JsPackageIndex:
         self._deps: dict[Path, dict[str, str]] = {}
         self.in_repo_names: set[str] = set()
         for path in file_paths:
-            root = _find_package_root(path)
+            root = nearest_package_root(path)
             while root is not None and root not in self._deps:
                 self._deps[root] = self._read(root)
-                root = _find_package_root(root.parent) if root.parent != root else None
+                root = nearest_package_root(root.parent) if root.parent != root else None
 
     def _read(self, root: Path) -> dict[str, str]:
         try:
@@ -1214,12 +1648,12 @@ class _JsPackageIndex:
 
     def declared(self, file_path: Path, package: str) -> str | None:
         """The version spec the nearest declaring package.json gives ``package``."""
-        root = _find_package_root(file_path)
+        root = nearest_package_root(file_path)
         while root is not None:
             spec = self._deps.get(root, {}).get(package)
             if spec is not None:
                 return spec
-            root = _find_package_root(root.parent) if root.parent != root else None
+            root = nearest_package_root(root.parent) if root.parent != root else None
         return None
 
 
@@ -1261,7 +1695,7 @@ def _same_package_candidate(
     if not candidates or len(candidates) < 2:
         return None
 
-    pkg_root = _find_package_root(file_path)
+    pkg_root = nearest_package_root(file_path)
     if pkg_root is None:
         return None
 
@@ -1281,24 +1715,21 @@ def _is_cross_package(file_path: Path, target_path: str) -> bool:
     ancestor (can't determine package boundary) or when both are in the
     same package.
     """
-    src_root = _find_package_root(file_path)
+    src_root = nearest_package_root(file_path)
     if src_root is None:
         return False
     target = Path(target_path)
-    dst_root = _find_package_root(target)
+    dst_root = nearest_package_root(target)
     if dst_root is None:
         return False
     return src_root != dst_root
 
 
-# JavaScript built-in constructor and global function names.
-# Calls like `Number(x)`, `String(x)`, `Boolean(x)` are type conversions,
-# not calls to user-defined functions.  Skip these during call resolution
-# to prevent false-positive edges to user-defined components that shadow
-# built-in names (e.g., a React component named `Number`).
-# Built-in method names that should not be resolved via the method name
-# fallback (Case 4).  These are methods on Array, Map, Set, Object, etc.
-# that appear on virtually every JS object.  Without this blocklist,
+# Built-in method names that must not be bound by name alone.  These are
+# methods on Array, Map, Set, Object, etc. that appear on virtually every JS
+# object.  A call of one on a receiver this analyzer cannot type is reported
+# with the stub fact ``stdlib_member_name``, which makes the shared
+# single-holder name linker (ADR-0064) leave it unresolved.  Without it,
 # `items.forEach(cb)` resolves to a user-defined class that happens to
 # define `forEach`, inflating its in-degree and corrupting centrality.
 # Analogous to Rust's _RUST_GENERIC_TRAIT_METHODS blocklist.
@@ -1311,7 +1742,7 @@ JS_BUILTIN_METHODS: frozenset[str] = frozenset({
     "fill", "copyWithin", "entries", "keys", "values",
     "forEach", "at",
     # Map/Set methods
-    "get", "set", "has", "delete", "clear",
+    "get", "set", "has", "delete", "clear", "add",
     # Object methods
     "hasOwnProperty", "toString", "valueOf", "toJSON",
     "toLocaleString",
@@ -1331,6 +1762,11 @@ JS_BUILTIN_METHODS: frozenset[str] = frozenset({
     "log", "warn", "error", "info", "debug", "trace",
 })
 
+# JavaScript built-in constructor and global function names.
+# Calls like `Number(x)`, `String(x)`, `Boolean(x)` are type conversions,
+# not calls to user-defined functions.  Skip these during call resolution
+# to prevent false-positive edges to user-defined components that shadow
+# built-in names (e.g., a React component named `Number`).
 JS_BUILTIN_NAMES: set[str] = {
     # Primitives / wrapper constructors
     "Number", "String", "Boolean", "Symbol", "BigInt",
@@ -1367,7 +1803,7 @@ JS_BUILTIN_NAMES: set[str] = {
 # THIS SET IS HAND-MAINTAINED AND CAN DRIFT FROM THE CATALOGUE. A catalogued
 # global missing here sends every ``<global>.<m>()`` call to the ``external``
 # sentinel, ADR-0051's marker for *unreachable to the catalogue* -- for
-# ``process``, 33 catalogue rows (WI-kikar). The neighbouring
+# ``process``, every one of its catalogue rows (WI-kikar). The neighbouring
 # ``_derive_js_constructor_types`` derives its set FROM the catalogue for
 # exactly this reason, and this one cannot yet do the same: the catalogue does
 # not record which of its modules are GLOBALS (``process``, ``performance``)
@@ -1387,7 +1823,7 @@ JS_KNOWN_GLOBALS: frozenset[str] = frozenset({
     # Node globals — no import required, which is what Case 3b is for (WI-kikar).
     "process",        # ipc_recv/ipc_send (on, send), host_info_read (hrtime,
                       # uptime, getuid, memoryUsage), env_write (chdir),
-                      # ipc_recv (openStdin) — 33 rows
+                      # ipc_recv (openStdin)
     "performance",    # host_info_read (now); Node 16+ and browsers
 })
 
@@ -1509,7 +1945,7 @@ def _named_receiver_module(
 # (Node 18+ and browsers); unlike the JS_KNOWN_GLOBALS member receivers it is
 # invoked directly, so it needs its own emission path. Resolution to an
 # intra-repo or imported ``fetch`` takes precedence — only a truly-global bare
-# ``fetch()`` reaches this set (WI-zavad / emission-parity F2).
+# ``fetch()`` reaches this set (history: WI-zavad).
 JS_KNOWN_GLOBAL_CALLS: frozenset[str] = frozenset({
     "fetch",          # net_send (catalog: module fetch, functions [fetch])
     # code_execution sink (taint_sinks/code_execution.yaml, module eval,
@@ -1533,8 +1969,229 @@ ROUTER_RECEIVER_NAMES = {"app", "router", "express", "server", "fastify", "koa"}
 _find_child_by_field = find_child_by_field
 
 
+def _regex_pattern_hashed(pattern: str) -> str:
+    """A regex pattern with each whitespace character, and each ``/``, written
+    as the escape that matches it (``a b`` -> ``a\\x20b``; ``\\ `` and ``\\/`` are
+    the same characters), so ``layout_free`` cannot respace it, nor read a
+    ``/*`` or ``//`` in it as a comment (see :func:`_jsts_hashed_text`)."""
+    out: list[str] = []
+    index = 0
+    while index < len(pattern):
+        ch = pattern[index]
+        if ch == "\\" and index + 1 < len(pattern):
+            index += 1
+            if not pattern[index].isspace() and pattern[index] != "/":
+                out.append(ch + pattern[index])
+                index += 1
+                continue
+            ch = pattern[index]  # an identity escape of the character after it
+        if ch.isspace() or ch == "/":
+            code = ord(ch)
+            out.append(f"\\x{code:02x}" if code < 0x100 else f"\\u{code:04x}")
+        else:
+            out.append(ch)
+        index += 1
+    return "".join(out)
+
+
+#: A type node whose first child is this operator opens with it, the one a
+#: formatter writes when it puts one member per line (see :func:`_jsts_hashed_text`).
+_LEADING_OPERATOR_TYPES = {"intersection_type": "&", "union_type": "|"}
+#: A node that can hold a parameter's default value, and the field holding it:
+#: a TypeScript parameter (``x: number = 5``), a JavaScript one or an element
+#: of a destructuring pattern (``x = 5``, ``[a = 1]``), a property of an object
+#: pattern (``{ a = 1 }``).
+_DEFAULT_VALUE_FIELDS = {
+    "required_parameter": "value",
+    "optional_parameter": "value",
+    # A type parameter's default type (``<K = string>``): hashed as its
+    # presence, as a value parameter's default is (WI-pumut).
+    "type_parameter": "value",
+    "assignment_pattern": "right",
+    "object_assignment_pattern": "right",
+}
+#: What a default value is hashed as (:func:`_jsts_hashed_text`).
+_DEFAULT_VALUE_HASHED = "..."
+#: The tokens that put a type after them: a type annotation's ``:``, an
+#: optional or mapped member's ``?:`` / ``-?:`` / ``+?:``, a conditional
+#: type's ``:``.
+_TS_TYPE_COLONS = frozenset({":", "?:", "-?:", "+?:"})
+#: The parameter kinds a type predicate's subject is counted among.
+_TS_PARAMETER_TYPES = ("required_parameter", "optional_parameter")
+
+
+def _ts_predicate_subject_position(predicate: "tree_sitter.Node", name: str) -> Optional[int]:
+    """The position, among the parameters of the function (or function type,
+    method or call signature) ``predicate`` types the result of, of the
+    parameter named ``name``: the subject of ``x is T`` / ``asserts x``.
+    None when no parameter has the name (``this`` is none)."""
+    owner = predicate.parent
+    while owner is not None and owner.child_by_field_name("parameters") is None:
+        owner = owner.parent
+    if owner is None:
+        return None  # pragma: no cover - a predicate types a callable's result
+    parameters = owner.child_by_field_name("parameters")
+    position = 0
+    for parameter in parameters.named_children if parameters is not None else []:
+        if parameter.type not in _TS_PARAMETER_TYPES:
+            continue
+        pattern = parameter.child_by_field_name("pattern")
+        if pattern is not None and pattern.type == "identifier" and pattern.text == name.encode():
+            return position
+        position += 1
+    return None
+
+
+def _ts_parameter_mark_edits(parameter: "tree_sitter.Node") -> list[tuple[int, int, str]]:
+    """The edits that write a typed outer parameter's optional mark ``?`` or
+    rest mark ``...`` before its type too: ``x?: T`` -> ``x?: ?T``,
+    ``...xs: T[]`` -> ``...xs: ...T[]``, ``{ a }?: O`` -> ``{ a }?: ?O``.
+    The mark beside the name is left: the normalizer drops it with the name.
+
+    The names-first normalizer keeps a typed parameter's text after its
+    ``:`` and drops the rest, the marks with the name, so without these
+    edits ``f(x?: number)`` would hash like ``f(x: number)`` and
+    ``f(...xs: T[])`` like ``f(xs: T[])``. Written before the type, a mark
+    is hashed in a function type's spelling, the one an interface's method
+    member hashes (:func:`_ts_function_parameter_type`), and
+    :func:`_jsts_parameter_patterns` normalizes the type behind it as an
+    unmarked one. An untyped parameter (``x?``, ``...xs``) has no type to
+    write a mark before: the normalizer hashes it whole, marks included, so
+    it gets no edit."""
+    annotation = parameter.child_by_field_name("type")
+    if annotation is None:
+        return []
+    type_node = next(c for c in annotation.children if c.is_named)
+    pattern = parameter.child_by_field_name("pattern")
+    marks = [child for child in parameter.children if child.type == "?"]
+    if pattern is not None and pattern.type == "rest_pattern":
+        marks += [child for child in pattern.children if child.type == "..."]
+    return [(type_node.start_byte, type_node.start_byte, mark.type) for mark in marks]
+
+
+def _ts_parameter_decorators(parameter: "tree_sitter.Node") -> list["tree_sitter.Node"]:
+    """The decorators of a TYPED outer parameter, which its hashed text
+    leaves out (WI-jizos): ``@Up({ t: 'jpeg' }) file?: F`` hashes as
+    ``file?: F``.
+
+    The names-first normalizer keeps a typed parameter's text after its
+    first ``:`` and drops what precedes it, which drops a decorator with
+    the name only while its arguments hold no ``:``. In
+    ``@Args({ name: 'id' })`` or ``@Up('a:b')`` the cut falls inside the
+    decorator, and the decorator's tail and the parameter's own name would
+    be hashed; so the decorators are left out first. An untyped
+    parameter is hashed whole, decorator included, and keeps it."""
+    if parameter.child_by_field_name("type") is None:
+        return []
+    return [child for child in parameter.children if child.type == "decorator"]
+
+
+def _jsts_hashed_text(
+    node: "tree_sitter.Node", source: bytes, *, outer_parameter: bool = False,
+) -> str:
+    """``node``'s text as the typed stable id hashes it: the displayed text
+    but for what is not an identity input (a default value) and for what
+    ``layout_free`` (core, language-blind) cannot tell from layout and the
+    syntax tree can.
+
+    - ``outer_parameter``: ``node`` is a parameter of the callable whose
+      signature is hashed, and its optional or rest mark is written before
+      its type (:func:`_ts_parameter_mark_edits`). A parameter
+      of a function type inside it already hashes that spelling. A typed
+      one's decorators are left out (:func:`_ts_parameter_decorators`).
+    - A parameter's default value is written ``...``, at any depth of the
+      parameter (``x: number = 5`` -> ``x: number = ...``, ``{ a = 1 } = {}``
+      -> ``{ a = ... } = ...``). A caller calls ``f(x = 5)`` and
+      ``f(x = 6)`` alike, so they are one function; that the parameter HAS
+      a default stays hashed, as Python hashes ``=…``.
+
+    - The ``&`` that opens an intersection written one member per line
+      (``x:\\n  & A\\n  & B``, an ``intersection_type`` whose first child is the
+      ``&``) is left out: it is the type ``A & B``. ``layout_free`` drops a
+      leading union ``|`` but cannot drop a ``&``: Rust's ``(\\n &self`` is a
+      reference. Likewise the ``|`` that opens a union (``union_type``):
+      ``layout_free`` drops it only after ``( < [ { , : =``, and prettier also
+      writes one after a function type's ``=>`` and a conditional type's ``?``.
+    - Whitespace inside a regex literal (a decorator's argument on an
+      untyped parameter, the one place a regex is hashed) is meaning, and
+      ``layout_free`` reads ``/`` as punctuation, so each whitespace character
+      of the pattern is written as its escape (:func:`_regex_pattern_hashed`):
+      ``/a b/`` and ``/a  b/`` stay apart, in any layout of the signature. A
+      pattern that spells the escape itself (``/a\\x20b/``) is the same regex
+      and hashes alike. A ``/`` in the pattern is written ``\\x2f`` too, so no
+      ``/*`` or ``//`` in a regex reads as a comment.
+    - A comment is not code: each ``comment`` node is written as one space.
+    - A space is written after a type's ``:`` (``{a:T}``, ``[a:T]``,
+      ``-?:T``) and before and after a conditional type's (``? C: D``) where
+      the source has none. ``layout_free`` spaces the hash
+      alike anyway; the space is for the import rewrite
+      (``canonical_type_names``), which reads a name right before a ``:``
+      as a label and one right after a ``:`` as no type name: without the
+      space it would leave ``C`` of ``A extends B ? C: D`` and ``T`` of
+      ``{a:T}`` as written in one layout and write them through the file's
+      imports in the other.
+    - A type predicate's subject (``x is T``, ``asserts x``) is written as
+      the position of the parameter it names, ``#0 is T``
+      (:func:`_ts_predicate_subject_position`): renaming the
+      parameter moves nothing, and which parameter is narrowed stays.
+      ``this is T`` is kept.
+
+    None occurs in a text that had no marked or decorated typed outer parameter, no default value, no type predicate, no
+    ``:`` without a space after it (or, in a conditional type, before it), no
+    leading ``&`` or ``|``, no comment and no whitespace or ``/`` in a regex, so every other
+    hashed text is the displayed one, byte for byte.
+    """
+    edits = _ts_parameter_mark_edits(node) if outer_parameter else []
+    dropped = _ts_parameter_decorators(node) if outer_parameter else []
+    edits += [(decorator.start_byte, decorator.end_byte, "") for decorator in dropped]
+    dropped_ids = {decorator.id for decorator in dropped}
+    pending = [node]
+    while pending:
+        current = pending.pop()
+        if current.id in dropped_ids:
+            continue
+        if current.type in ("type_predicate", "asserts"):
+            subject = (current.child_by_field_name("name") if current.type == "type_predicate"
+                       else next((c for c in current.children if c.type == "identifier"), None))
+            position = (_ts_predicate_subject_position(current, _node_text(subject, source))
+                        if subject is not None and subject.type == "identifier" else None)
+            if subject is not None and position is not None:
+                edits.append((subject.start_byte, subject.end_byte, f"#{position}"))
+        if current.type in _TS_TYPE_COLONS and current.parent is not None:
+            if current.parent.type == "conditional_type" and not source[current.start_byte - 1:current.start_byte].isspace():
+                edits.append((current.start_byte, current.start_byte, " "))
+            if not source[current.end_byte:current.end_byte + 1].isspace():
+                edits.append((current.end_byte, current.end_byte, " "))
+        default_field = _DEFAULT_VALUE_FIELDS.get(current.type)
+        default = current.child_by_field_name(default_field) if default_field else None
+        if default is not None:
+            edits.append((default.start_byte, default.end_byte, _DEFAULT_VALUE_HASHED))
+            pending.extend(c for c in current.children if c.id != default.id)
+            continue
+        if current.type == "comment":
+            edits.append((current.start_byte, current.end_byte, " "))
+            continue
+        if current.type == "regex_pattern":
+            edits.append((current.start_byte, current.end_byte,
+                          _regex_pattern_hashed(_node_text(current, source))))
+            continue
+        if current.type in _LEADING_OPERATOR_TYPES and current.children[0].type == _LEADING_OPERATOR_TYPES[current.type]:
+            lead = current.children[0]
+            edits.append((lead.start_byte, lead.end_byte, ""))
+        pending.extend(current.children)
+    if not edits:
+        return _node_text(node, source)
+    parts: list[str] = []
+    pos = node.start_byte
+    for start, end, replacement in sorted(edits):
+        parts += [source[pos:start].decode("utf-8", errors="replace"), replacement]
+        pos = end
+    parts.append(source[pos:node.end_byte].decode("utf-8", errors="replace"))
+    return "".join(parts)
+
+
 def _extract_jsts_signature(
-    node: "tree_sitter.Node", source: bytes
+    node: "tree_sitter.Node", source: bytes, *, hashed: bool = False,
 ) -> Optional[str]:
     """Extract function signature from a JS/TS function node.
 
@@ -1544,7 +2201,10 @@ def _extract_jsts_signature(
     Args:
         node: A tree-sitter function_declaration, arrow_function, or method node.
         source: Source bytes of the file.
+        hashed: The text the typed stable id hashes (:func:`_jsts_hashed_text`)
+            instead of the displayed one.
     """
+    text = _jsts_hashed_text if hashed else _node_text
     # Find parameters - node type depends on function type
     params_node = None
     return_type_node = None
@@ -1565,11 +2225,10 @@ def _extract_jsts_signature(
     ):
         # ``function`` / ``function_expression`` cover both anonymous and named
         # function expressions used as values — e.g. Express route handlers
-        # ``app.get('/x', function h(req, res) {})`` (INV-golap route-handler gap).
+        # ``app.get('/x', function h(req, res) {})`` (INV-golap).
         # ``generator_function_declaration`` (``function* g() {}``) and
-        # ``generator_function`` (``const g = function*() {}``) reach signature
-        # parity via the same ``parameters``/``return_type`` fields (WI-zavad
-        # named function-node slice).
+        # ``generator_function`` (``const g = function*() {}``) carry the same
+        # ``parameters``/``return_type`` fields (WI-zavad).
         params_node = _find_child_by_field(node, "parameters")
         return_type_node = _find_child_by_field(node, "return_type")
     else:
@@ -1583,23 +2242,28 @@ def _extract_jsts_signature(
     for child in params_node.children:
         if child.type in ("required_parameter", "optional_parameter"):
             # TypeScript: name: type or name?: type
-            param_text = _node_text(child, source)
-            param_strs.append(param_text)
+            param_strs.append(_jsts_hashed_text(child, source, outer_parameter=True)
+                              if hashed else _node_text(child, source))
         elif child.type == "identifier":
             # JavaScript: just the name
             param_strs.append(_node_text(child, source))
         elif child.type == "assignment_pattern":
-            # Default parameter: x = 5
-            pattern_text = _node_text(child, source)
-            # Simplify to show ... for default value
-            if "=" in pattern_text:
-                parts = pattern_text.split("=", 1)
-                param_strs.append(f"{parts[0].strip()} = ...")
+            # Default parameter: x = 5, {a = 1} = {}. The pattern is the left
+            # field, read whole (a cut at the text's first "=" would read
+            # {a = 1, b = 2} = {} as "{a = ..."). The default shows as
+            # "..."; the hashed text writes every default value so.
+            left = child.child_by_field_name("left")
+            if hashed or left is None:
+                param_strs.append(text(child, source))
             else:
-                param_strs.append(pattern_text)  # pragma: no cover
+                param_strs.append(f"{_node_text(left, source)} = {_DEFAULT_VALUE_HASHED}")
+        elif child.type in ("object_pattern", "array_pattern"):
+            # A JavaScript destructured parameter: {a, b}, [c, d] (dropped,
+            # {a, b} and {a, b, e} would hash alike).
+            param_strs.append(text(child, source))
         elif child.type == "rest_pattern":
             # Rest parameter: ...args
-            param_strs.append(_node_text(child, source))
+            param_strs.append(text(child, source))
 
     # Handle single parameter arrow functions (x => x without parens)
     if node.type == "arrow_function" and not param_strs and params_node.type == "identifier":  # pragma: no cover
@@ -1610,7 +2274,7 @@ def _extract_jsts_signature(
     # Add return type for TypeScript
     if return_type_node:
         # Return type includes the ": Type" or just "Type"
-        ret_text = _node_text(return_type_node, source)
+        ret_text = text(return_type_node, source)
         if not ret_text.startswith(":"):
             ret_text = f": {ret_text}"
         sig += ret_text
@@ -1618,13 +2282,251 @@ def _extract_jsts_signature(
     return sig
 
 
+#: What follows a function or constructor type's parameter list: its ``=>``.
+_TS_FUNCTION_ARROW_RE = re.compile(r"\s*=>")
+#: A function-type parameter's name and its ``:``, with the ``...`` before a
+#: rest parameter's name and the ``?`` after an optional one's.
+_TS_FUNCTION_PARAMETER_NAME_RE = re.compile(
+    r"(?P<rest>\.\.\.)?\s*(?P<name>[A-Za-z_$][\w$]*)\s*(?P<optional>\?)?\s*:\s*")
+#: What follows a destructuring pattern that stands in a parameter's name.
+_TS_AFTER_PATTERN_RE = re.compile(r"\s*(?P<optional>\?)?\s*:\s*")
+_TS_PATTERN_CLOSERS = {"{": "}", "[": "]"}
+
+
+def _ts_pattern_end(part: str) -> int:
+    """The index of the bracket closing the destructuring pattern ``part``
+    starts with (``{ a, b }: O``, ``[a = ...]``), or -1 when ``part`` starts
+    with none. A string (a quoted key) is skipped."""
+    if part[:1] not in _TS_PATTERN_CLOSERS:
+        return -1
+    depth = 0
+    index = 0
+    while index < len(part):
+        ch = part[index]
+        if ch in "\"'`":
+            close = part.find(ch, index + 1)
+            index = len(part) if close < 0 else close + 1
+            continue
+        if ch in "{[":
+            depth += 1
+        elif ch in "}]":
+            depth -= 1
+            if depth == 0:
+                return index
+        index += 1
+    return -1  # pragma: no cover - an unclosed pattern does not parse
+
+
+def _ts_function_parameter_type(part: str) -> str:
+    """One parameter of a function type without its name: ``x: number`` ->
+    ``number``, ``...xs: number[]`` -> ``...number[]``, ``x?: number`` ->
+    ``?number`` (a rest or optional parameter is another type than a plain
+    one, so the marker stays), a destructuring pattern ``{ a, b }: O`` -> ``O``.
+    ``this: W`` is kept: it types ``this`` and names no parameter."""
+    match = _TS_FUNCTION_PARAMETER_NAME_RE.match(part)
+    if match is not None:
+        if match.group("name") == "this":
+            return part
+        return (match.group("rest") or "") + (match.group("optional") or "") + part[match.end():]
+    end = _ts_pattern_end(part)
+    after = _TS_AFTER_PATTERN_RE.match(part, end + 1) if end >= 0 else None
+    return (after.group("optional") or "") + part[after.end():] if after else part
+
+
+#: Stands for an untyped destructuring pattern in a declaration's parameter
+#: list while the shared names-first normalizer splits the list at commas and
+#: a parameter at its first ``:`` (:func:`_jsts_parameter_patterns`): it holds
+#: neither, nor a bracket, a quote or a character a source text can hold.
+_TS_PATTERN_STAND_IN = "\x00{}\x00"
+#: The marks an optional or rest parameter's type opens with in a hashed
+#: signature (:func:`_ts_parameter_mark_edits`).
+_TS_PARAMETER_MARKS = ("...", "?")
+
+
+def _jsts_parameter_patterns(
+    signature: str, type_params: list[str] | None = None,
+) -> tuple[str, list[str]]:
+    """``signature`` with each destructured or marked parameter of its own list
+    made safe for :func:`~hypergumbo_core.analyze.base.normalize_signature_names_first`,
+    and the hashed texts it stood in for.
+
+    The shared normalizer splits a parameter list at its commas (a ``{`` that
+    opens a parameter is a Dart group there, whose commas split) and takes a
+    parameter's text after its first ``:`` as its type: left to it, ``{a: x}``
+    would hash ``x}`` (losing the key a caller writes) and a typed
+    ``{a, b}: O`` would hash ``{ a`` and ``O`` (its first bound names in, its
+    last out).
+
+    Each pattern is replaced by a stand-in (``_TS_PATTERN_STAND_IN``) that
+    the normalizer reads as a parameter's name, and the caller puts the
+    pattern back. So:
+
+    - a TYPED pattern (``{ a, b }: O``, ``[a]?: T``, ``...[a]: T[]``) hashes
+      its type alone (the text after the stand-in's ``:``): a typed parameter
+      hashes its type, not the names it binds, as a typed parameter's name is
+      left out and as a pattern in a function type is
+      (:func:`_ts_function_parameter_type`);
+    - an UNTYPED pattern (``{ a: x, b = ... }``, ``[c, d] = ...``) is the
+      parameter's only description, as an untyped parameter's name is, and
+      is hashed whole: keys, bound names and nesting, each default ``...``.
+
+    A parameter whose type opens with an optional or rest mark (written
+    there by :func:`_ts_parameter_mark_edits`: ``x?: ?T``, ``...xs: ...T[]``)
+    is stood in for whole by its hashed text, the mark before the type as
+    the normalizer writes the type alone (``?`` + ``normalize_type(T)``):
+    the normalizer cuts a qualifier off a type's head only, and
+    ``?ns.Foo`` would keep the ``ns.`` that ``ns.Foo`` loses.
+    """
+    from hypergumbo_core.analyze.base import find_matching_paren, normalize_type
+
+    close = find_matching_paren(signature, 0)
+    if close < 0:
+        return signature, []  # pragma: no cover - a hashed signature opens its list
+    inner = signature[1:close]
+    patterns: list[str] = []
+    out: list[str] = []
+    pos = 0
+    for parameter in _ts_split_parameters(inner):
+        start = inner.find(parameter, pos)
+        out.append(inner[pos:start])
+        pos = start + len(parameter)
+        rest = "..." if parameter.startswith("...") else ""
+        body = parameter[len(rest):].lstrip()
+        end = _ts_pattern_end(body)
+        if end >= 0:
+            parameter = rest + _TS_PATTERN_STAND_IN.format(len(patterns)) + body[end + 1:]
+            patterns.append(body[:end + 1])
+        colon = parameter.find(":")
+        typed = parameter[colon + 1:].strip() if colon >= 0 else ""
+        mark = next((m for m in _TS_PARAMETER_MARKS if typed.startswith(m)), None)
+        if mark is not None:
+            parameter = _TS_PATTERN_STAND_IN.format(len(patterns))
+            patterns.append(mark + normalize_type(typed[len(mark):], type_params))
+        out.append(parameter)
+    out.append(inner[pos:])
+    return f"({''.join(out)}){signature[close + 1:]}", patterns
+
+
+def _ts_split_parameters(inner: str) -> list[str]:
+    """A TypeScript parameter list split at its top-level commas, a brace
+    always a bracket: the shared split reads a ``{`` that starts a parameter
+    as a group bracket (Dart's named parameters) and splits a destructuring
+    pattern ``{ a, b }: O`` at its comma."""
+    from hypergumbo_core.analyze.base import split_params_top_level
+
+    masked = inner.replace("{", "(").replace("}", ")")
+    parts: list[str] = []
+    pos = 0
+    for part in split_params_top_level(masked):
+        start = masked.find(part, pos)
+        parts.append(inner[start:start + len(part)])
+        pos = start + len(part)
+    return parts
+
+
+def _ts_is_object_type_member_list(text: str, open_at: int, _close: int) -> bool:
+    """Whether the group opening at ``text[open_at]`` stands directly in an
+    object type's braces: a method, call or construct signature's parameter
+    list (``{ m(x: T): R }``, ``{ (x: T): R }``, ``{ new (x: T): R }``), a
+    function type written without ``=>``. A parenthesized
+    type there (``{ a: (A | B) }``) holds no ``name:`` part, so the
+    function-type rule writes it as it was."""
+    from hypergumbo_core.analyze.base import innermost_open_bracket
+
+    brace = innermost_open_bracket(text, open_at)
+    return brace >= 0 and text[brace] == "{"
+
+
+def _jsts_without_function_type_names(
+    text: str, *, declaration: bool = False, member: bool = False,
+) -> str:
+    """``text`` (a TypeScript type, or a signature when ``declaration``) with
+    each function or constructor type's parameter names left out:
+    ``(x: number) => void`` reads ``(number) => void``, at any depth
+    (:func:`_ts_function_parameter_type`,
+    :func:`~hypergumbo_core.analyze.base.drop_function_type_parameter_names`),
+    and so does an object type's method, call or construct signature
+    (:func:`_ts_is_object_type_member_list`). A declaration's
+    default value reaches here as ``...`` (:func:`_jsts_hashed_text`), so no
+    value is read as a type.
+
+    ``member``: the declaration is an interface's method member, whose own
+    parameters are written as a function type's are (``x?: T`` -> ``?T``):
+    it is the method signature of an object type, and callers of ``I.m``
+    write none of its names."""
+    from hypergumbo_core.analyze.base import (
+        drop_arrow_function_type_parameter_names,
+        find_matching_paren,
+    )
+
+    def drop(t: str) -> str:
+        return drop_arrow_function_type_parameter_names(
+            t, _TS_FUNCTION_ARROW_RE, _ts_function_parameter_type, split=_ts_split_parameters,
+            also=_ts_is_object_type_member_list)
+
+    close = find_matching_paren(text, 0) if declaration else -1
+    if close < 0:
+        return drop(text)
+    inner = text[1:close]
+    out: list[str] = []
+    pos = 0
+    for parameter in _ts_split_parameters(inner):
+        start = inner.find(parameter, pos)
+        out += [inner[pos:start], drop(_ts_function_parameter_type(parameter) if member else parameter)]
+        pos = start + len(parameter)
+    out.append(inner[pos:])
+    return f"({''.join(out)})" + drop(text[close + 1:])
+
+
 def normalize_jsts_signature(
     signature: str | None,
     type_params: list[str] | None = None,
 ) -> str | None:
-    """Normalize a JS/TS signature for typed stable_id (spec §6 typed tier)."""
+    """Normalize a JS/TS signature for typed stable_id (spec §6 typed tier).
+
+    A function type's parameter names are left out of every type in it
+    (:func:`_jsts_without_function_type_names`). A
+    destructured parameter is hashed as its type when it has one, else whole
+    (:func:`_jsts_parameter_patterns`). A typed parameter's
+    optional or rest mark is hashed before its type (``?T``, ``...T``;
+    :func:`_ts_parameter_mark_edits`)."""
     from hypergumbo_core.analyze.base import normalize_signature_names_first
-    return normalize_signature_names_first(signature, type_params, return_sep=":")
+    patterns: list[str] = []
+    if signature:
+        signature = _jsts_without_function_type_names(signature, declaration=True)
+        signature, patterns = _jsts_parameter_patterns(signature, type_params)
+    normalized = normalize_signature_names_first(signature, type_params, return_sep=":")
+    if normalized is None:
+        return None  # pragma: no cover - a list _jsts_parameter_patterns read is one the normalizer reads
+    for index, pattern in enumerate(patterns):
+        normalized = normalized.replace(_TS_PATTERN_STAND_IN.format(index), pattern)
+    return normalized
+
+
+
+def _jsts_callable_hashed(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
+    """What a JS/TS callable's typed stable_id hashes beside its name and
+    scope: its normalized signature (:func:`normalize_jsts_signature`), or
+    ``None`` when it does not normalize.
+
+    The callable's own type-parameter clause is hashed in front, each type
+    parameter written as its position with its bound
+    (``normalize_with_type_parameters``, the path Java, Groovy, Kotlin,
+    Scala, Swift and C# take too; WI-pumut):
+    ``f<T extends string>(x: T): T`` hashes ``<$0 extends string>($0):$0``,
+    so two overloads that differ only in a bound do not tie and renaming
+    ``T`` moves no id. A type parameter's default is hashed as its presence
+    (``<K = ...>``: the clause is read by :func:`_jsts_hashed_text`, which
+    writes a value parameter's default so). A callable without a clause
+    hashes its normalized signature alone.
+
+    The one reader for the callable's own id and for its label in the scope
+    chain of what it declares (:func:`_jsts_callable_label`), so the two
+    cannot disagree."""
+    return normalize_with_type_parameters(
+        normalize_jsts_signature, _extract_jsts_signature(node, source, hashed=True), node, source,
+        clause_text=_jsts_hashed_text,
+    )
 
 
 def _extract_jsts_return_type_name(signature: str | None) -> str | None:
@@ -2244,6 +3146,36 @@ def _detect_route_call(node: "tree_sitter.Node", source: bytes) -> tuple[str | N
 
     # Return uppercase HTTP method for consistency with other analyzers
     return method_name.upper() if method_name else None, route_path
+
+
+def _route_options_websocket(call: "tree_sitter.Node", source: bytes) -> bool:
+    """Whether a route registration's options object says ``websocket:
+    true``: ``fastify.get('/ws', { websocket: true }, handler)``, the
+    ``@fastify/websocket`` route, a WebSocket upgrade of a GET (WI-rikum
+    part 1). Read off any object argument, by an identifier or string key;
+    ``websocket: false`` and a computed value say nothing.
+
+    The route records it as its transport, ``route_protocol: websocket``,
+    and keeps its method ``GET``: the method names the marker and its
+    stable id (``make_route_stable_id``), and the transport changes
+    neither."""
+    args = call.child_by_field_name("arguments")
+    for arg in args.named_children if args is not None else ():
+        if arg.type != "object":
+            continue
+        for pair in arg.named_children:
+            if pair.type != "pair":
+                continue
+            value = pair.child_by_field_name("value")
+            if _jsts_pair_key_name(pair, source) == "websocket" and value is not None and value.type == "true":
+                return True
+    return False
+
+
+#: The meta a route registered with ``{ websocket: true }`` adds
+#: (:func:`_route_options_websocket`): the registered ``route_protocol`` key,
+#: which ``routes.route_of`` reads before the method.
+_WEBSOCKET_ROUTE_META: dict[str, str] = {"route_protocol": "websocket"}
 
 
 def _find_route_handler_in_call(
@@ -3043,10 +3975,17 @@ _HTTP_HANDLER_NAMES: frozenset[str] = frozenset({
     # Apollo Server v3 / v4 underlying HTTP-request entrypoints
     "runHttpQuery",
     "executeHTTPGraphQLRequest",
-    # Node.js HTTP server module (destructured-import shape:
-    # ``import { createServer } from 'http'`` then bare ``createServer(...)``)
-    "createServer",
 })
+
+# The Node modules whose ``createServer`` starts an HTTP server. A BARE
+# ``createServer(...)`` (destructured-import shape: ``import { createServer }
+# from 'http'``) counts only when the file imports the name from one of them:
+# the name alone also calls ``net`` / ``tls`` servers (TCP, TLS) and every
+# library's own factory. Read by name alone, a library's own
+# ``import { createServer } from './server'`` (vite's CLI) becomes an
+# ``HTTP ALL /`` route on the file, which makes TypeScript an application
+# language and demotes the library's whole exported API.
+_NODE_HTTP_MODULES: frozenset[str] = frozenset({"http", "https", "http2"})
 
 # Qualified forms for Node stdlib HTTP servers. Maps ``receiver.method`` →
 # context_name; the receiver may be ``http`` / ``https`` / ``http2`` (the
@@ -3070,8 +4009,14 @@ def _extract_http_handler_contexts(
 
     Detects module-level calls to functions like ``startStandaloneServer``
     (Apollo v4), ``runHttpQuery`` / ``executeHTTPGraphQLRequest`` (Apollo
-    v3/v4), the Node stdlib ``http.createServer`` family, and bare
-    ``createServer`` (destructured-import shape). Each emits a
+    v3/v4), the Node stdlib ``http.createServer`` family, and a bare
+    ``createServer`` (destructured-import shape) when the file imports it
+    from ``http`` / ``https`` / ``http2`` (``node:`` or not; ESM or CommonJS
+    destructuring). An ALIASED import (``createServer as createHttpServer``)
+    is not read: reading it finds, on vite, the dev server's real HTTP
+    server in ``server/ws.ts``, which makes TypeScript an application
+    language and demotes the library's exported API; whether to accept
+    that is undecided. Each emits a
     ``kind="call"`` UsageContext whose ``context_name`` matches the
     source-text callee form. ``graphql.yaml`` and ``node-http.yaml`` then
     route these UCs through ``match_usage_patterns`` to assign route
@@ -3079,6 +4024,16 @@ def _extract_http_handler_contexts(
     """
     contexts: list[UsageContext] = []
     seen_names: set[str] = set()  # dedupe repeated calls in one file
+
+    # Whether a bare ``createServer`` here is Node's: imported under that
+    # name from a Node HTTP module. Read only when the file mentions it.
+    node_create_server = False
+    if b"createServer" in source:
+        named_imports, originals = _extract_named_imports(tree, source)
+        node_create_server = (
+            originals.get("createServer") == "createServer"
+            and named_imports["createServer"].removeprefix("node:") in _NODE_HTTP_MODULES
+        )
 
     for node in iter_tree(tree.root_node):
         if node.type != "call_expression":
@@ -3093,6 +4048,8 @@ def _extract_http_handler_contexts(
         if callee.type == "identifier":
             name = _node_text(callee, source)
             if name in _HTTP_HANDLER_NAMES:
+                context_name = name
+            elif name == "createServer" and node_create_server:
                 context_name = name
         elif callee.type == "member_expression":
             qualified = _node_text(callee, source)
@@ -3124,6 +4081,192 @@ def _extract_http_handler_contexts(
         )
         contexts.append(ctx)
 
+    return contexts
+
+
+# Electron preload scripts (audit 0027, WI-jilik). ``contextBridge`` exists
+# only in the isolated world Electron gives a preload script, so a call to
+# one of these on ``contextBridge`` (or ``<x>.contextBridge``) marks its file.
+_CONTEXT_BRIDGE_EXPOSURES: frozenset[str] = frozenset({
+    "exposeInMainWorld", "exposeInIsolatedWorld",
+})
+
+# The ``path`` functions whose result, given ``__dirname`` and string
+# segments, is a path the source spells: ``path.join`` / ``path.resolve`` and
+# the destructured ``join`` / ``resolve``.
+_PATH_JOINERS: frozenset[str] = frozenset({
+    "path.join", "path.resolve", "join", "resolve",
+})
+
+
+def _js_string_value(node: "tree_sitter.Node", source: bytes) -> str | None:
+    """The text of a string literal, or of a template with no substitution."""
+    if node.type == "string":
+        return _node_text(node, source)[1:-1]
+    if node.type == "template_string" and not any(
+        c.type == "template_substitution" for c in node.children
+    ):
+        return _node_text(node, source)[1:-1]
+    return None
+
+
+def _dirname_segments(node: "tree_sitter.Node", source: bytes) -> list[str] | None:
+    """The path segments after ``__dirname`` that ``node`` spells, or None.
+
+    Decided forms: ``path.join`` / ``path.resolve`` / ``join`` / ``resolve``
+    of ``__dirname`` and string literals; ``__dirname + '/<literal>'``; a
+    template ``${__dirname}/<literal>``. Anything else (a variable, a call to
+    another function, a substitution after ``__dirname``) is not decided.
+    """
+    if node.type == "call_expression":
+        callee = node.child_by_field_name("function")
+        args = node.child_by_field_name("arguments")
+        if callee is None or args is None or _node_text(callee, source) not in _PATH_JOINERS:
+            return None
+        values = [a for a in args.named_children if a.type != "comment"]
+        if not values or _node_text(values[0], source) != "__dirname":
+            return None
+        segments = [_js_string_value(v, source) for v in values[1:]]
+        if any(seg is None for seg in segments):
+            return None
+        return [seg for seg in segments if seg is not None]
+    if node.type == "binary_expression":
+        left = node.child_by_field_name("left")
+        right = node.child_by_field_name("right")
+        if left is None or right is None or _node_text(left, source) != "__dirname":
+            return None
+        tail = _js_string_value(right, source)
+        return _concatenated_tail(tail)
+    if node.type == "template_string":
+        parts = [c for c in node.children if c.type not in ("`",)]
+        if (not parts or parts[0].type != "template_substitution"
+                or _node_text(parts[0], source) != "${__dirname}"):
+            return None
+        if any(c.type == "template_substitution" for c in parts[1:]):
+            return None
+        return _concatenated_tail("".join(_node_text(c, source) for c in parts[1:]))
+    return None
+
+
+def _concatenated_tail(tail: str | None) -> list[str] | None:
+    """The segment a string glued onto ``__dirname`` adds: ``'/x.js'`` is
+    ``x.js`` under it; text without the leading ``/`` would extend the
+    directory's own name, which names no file under it."""
+    if tail is None or not tail.startswith("/"):
+        return None
+    return [tail[1:]]
+
+
+def _join_under(directory: str, segments: list[str]) -> str | None:
+    """``segments`` joined onto the repo-relative ``directory``, normalised;
+    None for an absolute segment or a path that leaves the repository."""
+    if any(seg.startswith("/") for seg in segments):
+        return None
+    joined = posixpath.normpath(posixpath.join(directory or ".", *segments))
+    if joined == ".." or joined.startswith("../"):
+        return None
+    return joined
+
+
+def _extract_electron_preload_contexts(
+    tree: "tree_sitter.Tree",
+    source: bytes,
+    file_path: Path,
+    rel_path: str,
+    module_symbol: Symbol,
+    global_symbols: dict[str, Symbol],
+    line_offset: int = 0,
+) -> list[UsageContext]:
+    """UsageContexts that name an Electron preload script (WI-jilik).
+
+    Two facts in the source name a preload script, and each becomes a
+    ``kind="call"`` UsageContext whose ``symbol_ref`` is that script's FILE
+    symbol, for electron.yaml's usage rows (``api_bridge``,
+    ``preload_script``) and through them the ``electron_preload`` entry:
+
+    * a ``contextBridge.exposeInMainWorld`` / ``exposeInIsolatedWorld`` call
+      anywhere in this file (receiver ``contextBridge`` or
+      ``<x>.contextBridge``): ``context_name`` is
+      ``contextBridge.<method>``, ``position`` ``caller``, the ref this file;
+    * a ``preload`` property of a ``webPreferences`` object whose value is a
+      literal path off ``__dirname`` (:func:`_dirname_segments`), resolved
+      against this file's directory, naming a file of the analysis
+      (``global_symbols`` keys a file by its repo-relative path):
+      ``context_name`` and ``position`` are ``webPreferences.preload``, the
+      ref that file, ``metadata.preload_path`` its path.
+
+    A path the source does not spell (a variable, a bundler constant such as
+    ``MAIN_WINDOW_PRELOAD_WEBPACK_ENTRY``, ``app.getAppPath()``) or one that
+    names no analysed file gives nothing: the file Electron would load is not
+    decidable from the source. A path into a build output that mirrors the
+    sources (electron-vite's ``../preload/index.js`` from ``src/main``) names
+    no source file and gives nothing either.
+    """
+    contexts: list[UsageContext] = []
+    seen: set[tuple[str, str]] = set()
+    directory = posixpath.dirname(rel_path)
+
+    def span_of(node: "tree_sitter.Node") -> Span:
+        return Span(
+            start_line=node.start_point[0] + 1 + line_offset,
+            end_line=node.end_point[0] + 1 + line_offset,
+            start_col=node.start_point[1],
+            end_col=node.end_point[1],
+        )
+
+    for node in iter_tree(tree.root_node):
+        if node.type == "call_expression":
+            callee = node.child_by_field_name("function")
+            if callee is None or callee.type != "member_expression":
+                continue
+            obj = callee.child_by_field_name("object")
+            prop = callee.child_by_field_name("property")
+            if obj is None or prop is None:
+                continue  # pragma: no cover - grammar always fills both
+            method = _node_text(prop, source)
+            receiver = _node_text(obj, source)
+            if method not in _CONTEXT_BRIDGE_EXPOSURES or not (
+                receiver == "contextBridge" or receiver.endswith(".contextBridge")
+            ):
+                continue
+            name = f"contextBridge.{method}"
+            if (name, module_symbol.id) in seen:
+                continue
+            seen.add((name, module_symbol.id))
+            contexts.append(UsageContext.create(
+                kind="call", context_name=name, position="caller",
+                path=str(file_path), span=span_of(node),
+                symbol_ref=module_symbol.id,
+                metadata={"bridge_function": name},
+            ))
+        elif node.type == "pair":
+            key = node.child_by_field_name("key")
+            value = node.child_by_field_name("value")
+            if key is None or value is None:
+                continue  # pragma: no cover - grammar always fills both
+            if _node_text(key, source).strip("'\"") != "preload":
+                continue
+            holder = node.parent
+            outer = holder.parent if holder is not None else None
+            outer_key = outer.child_by_field_name("key") if (
+                outer is not None and outer.type == "pair") else None
+            if outer_key is None or _node_text(outer_key, source).strip("'\"") != "webPreferences":
+                continue
+            segments = _dirname_segments(value, source)
+            target_path = None if segments is None else _join_under(directory, segments)
+            target = global_symbols.get(target_path) if target_path else None
+            if target is None or target.kind != "file":
+                continue
+            if ("webPreferences.preload", target.id) in seen:
+                continue
+            seen.add(("webPreferences.preload", target.id))
+            contexts.append(UsageContext.create(
+                kind="call", context_name="webPreferences.preload",
+                position="webPreferences.preload",
+                path=str(file_path), span=span_of(node),
+                symbol_ref=target.id,
+                metadata={"preload_path": target_path, "declared_in": rel_path},
+            ))
     return contexts
 
 
@@ -3241,7 +4384,7 @@ def _extract_inheritance_edges(
 
     For each class or interface with base_classes metadata, creates
     extends/implements edges to base classes/interfaces that exist in the
-    analyzed codebase, and an unresolved-external edge (F4/A2) for a base that
+    analyzed codebase, and an unresolved-external edge for a base that
     resolves to none. This enables the type hierarchy linker to create
     dispatches_to edges for polymorphic dispatch. An interface source's edges
     are always ``extends`` (WI-kalug; see ``_pick_inheritance_target``).
@@ -3269,7 +4412,7 @@ def _extract_inheritance_edges(
                 interfaces_by_name[sym.name] = []
             interfaces_by_name[sym.name].append(sym)
 
-    # F4/A2 inputs for the unresolved-external fallback:
+    # Inputs for the unresolved-external fallback:
     # (1) per-(file, class) ``implements``-clause base names — gives an unresolved
     #     external base the correct edge type (``implements`` vs ``extends``);
     # (2) per-file import maps — give the external base a real module hint
@@ -3379,7 +4522,7 @@ def _extract_inheritance_edges(
             if picked is not None:
                 edges.append(_resolved_inheritance_edge(sym, *picked, run))
             elif base_sym is None and iface_sym is None:
-                # F4/A2: the base resolves to neither a project class nor a
+                # The base resolves to neither a project class nor a
                 # project interface. Before declaring it external, re-resolve an
                 # *aliased* import (``import { Base as B }``) on its canonical
                 # name — otherwise a local class imported under an alias would be
@@ -3752,6 +4895,151 @@ def _get_class_context(node: "tree_sitter.Node", source: bytes) -> Optional[str]
     return None
 
 
+#: A class: a declaration, or a class expression (``ns.K = class {...}``,
+#: ``module.exports = class K {...}``), which owns its ``this`` the same way.
+_JS_CLASS_NODES = ("class_declaration", "abstract_class_declaration", "class")
+
+#: A function that rebinds ``this``: an assignment inside it is not the
+#: class's (an arrow function keeps the class's ``this``).
+_JS_THIS_REBINDING = frozenset({
+    "function_declaration", "generator_function_declaration",
+    "function_expression", "function", "generator_function",
+})
+
+#: What ``_member_type_value`` says of ``null`` / ``undefined``: no type, and
+#: no disagreement either (``this.x = null`` before ``this.x = new T()``).
+_NO_VALUE = ""
+
+
+def _enclosing_class_node(node: "tree_sitter.Node") -> "tree_sitter.Node | None":
+    """The innermost class, declaration or expression, around ``node``."""
+    current = node.parent
+    while current is not None and current.type not in _JS_CLASS_NODES:
+        current = current.parent
+    return current
+
+
+def _annotation_type(annotation: "tree_sitter.Node | None", source: bytes) -> str | None:
+    """The type a TypeScript annotation (``: T``) writes, as written: ``T``,
+    ``ns.T``, ``T<A>``; ``T | null`` / ``T | undefined`` is ``T``. None for
+    anything else (a primitive, a union of types, an object or function
+    type)."""
+    if annotation is None or annotation.type != "type_annotation":
+        return None
+    written = [c for c in annotation.named_children if c.type != "comment"]
+    if len(written) != 1:  # pragma: no cover - the grammar gives one type
+        return None
+    typ = written[0]
+    if typ.type == "union_type":
+        named = [
+            c for c in typ.named_children
+            if _node_text(c, source) not in ("null", "undefined")
+        ]
+        if len(named) != 1 or len(typ.named_children) == 1:
+            return None
+        typ = named[0]
+    if typ.type in ("type_identifier", "nested_type_identifier", "generic_type"):
+        return _node_text(typ, source)
+    return None
+
+
+def _class_member_types(
+    cls: "tree_sitter.Node", source: bytes, is_namespace: "Callable[[str], bool]",
+) -> dict[str, str]:
+    """What type each instance member of the class ``cls`` holds, as written:
+    THE place ``this.x``'s type is decided, for every way a class gives it one.
+
+    Declared: a field annotation (``x: T``, ``private x: T``) or a parameter
+    property (``constructor(private x: T)``, ``readonly x: T``). A declared
+    type is the member's type, whatever is assigned to it.
+    Assigned: a field initializer (``x = new T()``) and every ``this.x =
+    <value>`` in an instance method (or an arrow function inside one; a
+    ``function`` rebinds ``this`` and is not read), where a value has a type
+    when it is ``new T()``, ``new ns.T()`` through a namespace binding of the
+    file (``is_namespace``), or a parameter of that method typed ``T``.
+    Without a declaration the member has a type only when every assignment
+    gives it the same one (``null`` and ``undefined`` aside); one value with
+    no type, or two types, and it has none. Static members are not read: an
+    instance's ``this`` does not reach them.
+    """
+    body = cls.child_by_field_name("body")
+    declared: dict[str, set[str]] = {}
+    assigned: dict[str, list[str | None]] = {}
+
+    def value_type(value: "tree_sitter.Node", params: dict[str, str]) -> str | None:
+        if value.type == "null" or (value.type == "undefined"):
+            return _NO_VALUE
+        if value.type == "identifier":
+            return params.get(_node_text(value, source))
+        if value.type != "new_expression":
+            return None
+        made = value.child_by_field_name("constructor")
+        if made is not None and made.type == "identifier":
+            return _node_text(made, source)
+        head = made.child_by_field_name("object") if made is not None and made.type == "member_expression" else None
+        if head is not None and head.type == "identifier" and is_namespace(_node_text(head, source)):
+            return _node_text(made, source)
+        return None
+
+    def assignments(fn_body: "tree_sitter.Node", params: dict[str, str]) -> None:
+        stack = [(fn_body, params)]
+        while stack:
+            node, in_scope = stack.pop()
+            if node.type in _JS_THIS_REBINDING or node.type in _JS_CLASS_NODES:
+                continue
+            if node.type == "arrow_function":
+                in_scope = {}
+            if node.type == "assignment_expression":
+                left = node.child_by_field_name("left")
+                right = node.child_by_field_name("right")
+                target = left.child_by_field_name("object") if left is not None and left.type == "member_expression" else None
+                prop = left.child_by_field_name("property") if target is not None else None  # type: ignore[union-attr]
+                if target is not None and target.type == "this" and prop is not None and right is not None:
+                    assigned.setdefault(_node_text(prop, source), []).append(value_type(right, in_scope))
+            stack.extend((child, in_scope) for child in node.children)
+
+    for member in body.named_children if body is not None else ():
+        if any(c.type == "static" for c in member.children):
+            continue
+        if member.type in ("public_field_definition", "field_definition"):
+            name = member.child_by_field_name("name") or member.child_by_field_name("property")
+            if name is None or name.type != "property_identifier":
+                continue
+            typ = _annotation_type(member.child_by_field_name("type"), source)
+            if typ is not None:
+                declared.setdefault(_node_text(name, source), set()).add(typ)
+            value = member.child_by_field_name("value")
+            if value is not None and value.type == "arrow_function":
+                assignments(value, {})
+            elif value is not None:
+                assigned.setdefault(_node_text(name, source), []).append(value_type(value, {}))
+        elif member.type == "method_definition":
+            fn_body = member.child_by_field_name("body")
+            params = _extract_param_types(member, source)
+            if _find_name_in_children(member, source) == "constructor":
+                for param in member.child_by_field_name("parameters").named_children:  # type: ignore[union-attr]
+                    pattern = param.child_by_field_name("pattern")
+                    typ = _annotation_type(param.child_by_field_name("type"), source)
+                    if (
+                        pattern is not None and pattern.type == "identifier" and typ is not None
+                        and any(c.type in ("accessibility_modifier", "readonly") for c in param.children)
+                    ):
+                        declared.setdefault(_node_text(pattern, source), set()).add(typ)
+            if fn_body is not None:
+                for child in fn_body.children:
+                    assignments(child, params)
+    types: dict[str, str] = {}
+    for member_name in set(declared) | set(assigned):
+        if member_name in declared:
+            if len(declared[member_name]) == 1:
+                types[member_name] = next(iter(declared[member_name]))
+            continue
+        values = {v for v in assigned[member_name] if v != _NO_VALUE}
+        if len(values) == 1 and None not in values:
+            types[member_name] = str(values.pop())
+    return types
+
+
 def jsts_method_kind(node: "tree_sitter.Node") -> str:
     """The kind slot of a ``method_definition``: ``getter``, ``setter`` or
     ``method``, from a ``get`` / ``set`` child.
@@ -3769,37 +5057,38 @@ def jsts_method_kind(node: "tree_sitter.Node") -> str:
     return "method"
 
 
+def _jsts_is_static(node: "tree_sitter.Node") -> bool:
+    """Whether a class member (``method_definition``, ``public_field_definition``
+    / ``field_definition``) is declared ``static``: a ``static`` token among its
+    own children, wherever it sits beside ``async`` / ``get`` / ``readonly`` /
+    an accessibility modifier."""
+    return any(child.type == "static" for child in node.children)
+
+
+def _jsts_member_decorators(node: "tree_sitter.Node") -> str:
+    """The ``decorators`` slot of a class member's typed stable_id: ``static``
+    for a static member, ``""`` for an instance member.
+
+    A class may declare ``static error(m)`` beside ``error(m)``, ``static get
+    x()`` beside ``get x()``, ``static count`` beside ``count``; each pair is
+    two members with one name and one signature, which without this slot
+    would tie (split only by occurrence order). The spelling is Swift's
+    (``_swift_member_decorators``). ``readonly`` / ``override`` / ``async`` / an
+    accessibility modifier are not hashed here."""
+    return "static" if _jsts_is_static(node) else ""
+
+
 def jsts_method_name(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
     """The name slot of a ``method_definition``: ``Class.method``, prefixed by
     the NEAREST enclosing ``class_declaration`` only, or the bare name outside
     one. ``None`` when the node carries no name. Shared for the reason given on
-    :func:`jsts_method_kind`."""
-    name = _find_name_in_children(node, source)
+    :func:`jsts_method_kind`. The member's own name is :func:`jsts_member_key`
+    (any key form)."""
+    name = jsts_member_key(node, source)
     if name is None:
         return None
     class_name = _get_class_context(node, source)
     return f"{class_name}.{name}" if class_name else name
-
-
-def _get_jsts_class_ancestors(
-    node: "tree_sitter.Node", source: bytes
-) -> list[str]:
-    """Walk up the tree collecting all enclosing class names.
-
-    Returns the chain from outermost to innermost (excluding the current
-    node itself). The implicit-``this`` owner of a call site is its last
-    entry (:func:`_jsts_enclosing_class`); qualified names also carry the
-    enclosing namespaces (:func:`_jsts_qualified_ancestors`).
-    """
-    chain: list[str] = []
-    current = node.parent
-    while current is not None:
-        if current.type in ("class_declaration", "abstract_class_declaration"):
-            name = _find_name_in_children(current, source)
-            if name:
-                chain.append(name)
-        current = current.parent
-    return list(reversed(chain))
 
 
 def _jsts_qualified_ancestors(
@@ -3809,9 +5098,7 @@ def _jsts_qualified_ancestors(
     of ``node``, outermost first: the chain its ``qualified_name`` carries.
 
     A ``namespace A { namespace B { class C`` is a source-level namespace, so
-    ``C``'s qualified name is ``A.B.C``, not the class chain alone
-    (:func:`_get_jsts_class_ancestors`, which serves the implicit-``this``
-    owner lookup). Functions are not namespaces and stay out, as does an
+    ``C``'s qualified name is ``A.B.C``, not the class chain alone. Functions are not namespaces and stay out, as does an
     ambient ``declare module "m"``, whose string names a module specifier.
     """
     def label(n: "tree_sitter.Node") -> Optional[str]:
@@ -3825,17 +5112,73 @@ def _jsts_qualified_ancestors(
     return ancestor_labels(node, label)
 
 
-#: Nodes whose name opens a scope a JS/TS stable_id hashes (INV-fabih).
+#: Type and namespace nodes whose name labels a scope a JS/TS stable_id
+#: hashes (INV-fabih).
 _JSTS_NAMED_SCOPES: frozenset[str] = frozenset({
-    "class_declaration", "abstract_class_declaration", "function_declaration",
-    "generator_function_declaration", "method_definition",
+    "class_declaration", "abstract_class_declaration",
+})
+#: Callable nodes, labelled by name and hashed signature
+#: (:func:`_jsts_callable_label`).
+_JSTS_CALLABLE_SCOPES: frozenset[str] = frozenset({
+    "function_declaration", "generator_function_declaration", "method_definition",
+})
+#: The label of a class ``static {}`` block (WI-dokos): a
+#: text no name can spell, so its locals leave the class's other unlabelled
+#: holders (a class decorator's argument, the ``extends`` expression). A block
+#: has no name and the contract forbids an ordinal, so two identical blocks
+#: of one class still tie.
+JSTS_STATIC_BLOCK_LABEL = "static {}"
+#: Class fields: a field labels the scope of its initializer by its key, as
+#: a variable does (:func:`_jsts_bound_value_label`), ``static`` in front of
+#: a static field (WI-dokos).
+_JSTS_FIELD_SCOPES: frozenset[str] = frozenset({
+    "public_field_definition", "field_definition",
+})
+#: A value that is a callable: the variable or property bound to it labels
+#: the scope with the callable's signature.
+_JSTS_CALLABLE_VALUES: frozenset[str] = frozenset({
+    "arrow_function", "function_expression", "function", "generator_function",
 })
 
 
+def _jsts_callable_label(name: str, callable_node: "tree_sitter.Node", source: bytes) -> str:
+    """A callable's label in the scope chain (:func:`_jsts_scope`): ``name``
+    and what the callable's own id hashes beside it
+    (:func:`_jsts_callable_hashed`), canonically spaced (``layout_free``):
+    ``r(a)``, ``m(number)void``, ``static run(x)``.
+
+    A bare name is shared by a getter and its setter, by two redeclared
+    ``function r``, by same-named consts in two sibling blocks, so labelled
+    by name alone the declarations local to them would tie (WI-finam; Swift's
+    analogue is WI-podor). A callable whose hashed text is ``()`` keeps
+    its bare name; a name followed by ``(`` is never a bare name, so the
+    spellings cannot meet. A static member's label starts with ``static``.
+    A getter and its setter need no word: a setter takes one parameter, so
+    its label always differs from its getter's (``p`` or ``p()number``
+    against ``p(v)`` / ``p(number)``)."""
+    text = layout_free(_jsts_callable_hashed(callable_node, source) or "", separators=True)
+    label = name if text in ("", "()") else name + text
+    if callable_node.type == "method_definition" and _jsts_is_static(callable_node):
+        label = f"static {label}"
+    return label
+
+
+def _jsts_bound_value_label(
+    name: str, value: Optional["tree_sitter.Node"], source: bytes,
+) -> Optional[str]:
+    """The label of a variable or property bound to ``value``: the
+    callable's label when ``value`` is a callable, else ``name``."""
+    if value is not None and value.type in _JSTS_CALLABLE_VALUES:
+        return _jsts_callable_label(name, value, source)
+    return name
+
+
 def _jsts_scope(node: "tree_sitter.Node", source: bytes) -> list[str]:
-    """The names of every scope enclosing ``node``, outermost first: classes,
+    """The labels of every scope enclosing ``node``, outermost first: classes,
     TypeScript ``namespace`` / ``module`` blocks, named functions and methods,
-    and the variable a function or object literal is bound to (INV-fabih).
+    every variable a declarator binds as a single identifier, whatever its
+    value, and the property key an object literal or a callable is bound to
+    (INV-fabih).
 
     What every JS/TS stable_id hashes beside the symbol's own name. The
     emitted ``qualified_name`` carries classes and namespaces but no
@@ -3843,13 +5186,72 @@ def _jsts_scope(node: "tree_sitter.Node", source: bytes) -> list[str]:
     functions ``a`` and ``b`` share it; hashing it alone would tie their ids,
     and deleting the first would move the second. A top-level symbol has an
     empty scope; a member of a top-level class has its class chain.
+
+    A callable (a function or method, or the variable or property a
+    function value is bound to) is labelled by :func:`_jsts_callable_label`:
+    its name and the signature its own id hashes, ``static`` in front of a
+    static member; one hashing ``()`` keeps its bare name. A property key
+    (``a: { m() {} }``, ``a: function () {}``) labels the chain when its
+    value is an object literal or a callable (a name: an identifier key; a
+    string, number or computed key names none),
+    so two ``m`` of two objects under two keys do not tie.
+
+    A declarator labels a scope only when it binds one ``identifier``, as a
+    variable-bound callable must to be named after it. Its ``name`` field is
+    a destructuring ``object_pattern`` / ``array_pattern`` in ``const { a, b }
+    = useX(cb)``, whose text is no name: hashing it would make renaming a
+    binding move every id in ``cb``, and where tree-sitter-typescript's error
+    recovery takes a callback's whole body for a "pattern" (``vi.mock(...,
+    async original => original<typeof import('m')>())`` before a
+    ``describe``), the ids of every ``it`` callback would hash that body's text.
+    Such a declarator adds nothing; same-named callbacks it would have told
+    apart are numbered by occurrence, as at file scope.
+
+    A class field labels the chain by its key (:func:`jsts_member_key`),
+    with its function value's signature when it holds one and ``static`` in
+    front of a static field, so the callbacks of two field initializers do
+    not tie; a method's key is read whatever its form (a computed, string,
+    numeric or private key), so its locals do not tie with those of every
+    other such method (WI-dokos). A ``static {}`` block labels the chain
+    ``static {}`` (:data:`JSTS_STATIC_BLOCK_LABEL`).
+
+    Left tied: two identical ``static {}`` blocks of one class, two
+    callables of one name and one signature (``function s(a)`` declared
+    twice), two members with one key, objects assigned to
+    member expressions (``x.a = { m() {} }``).
     """
     def label(n: "tree_sitter.Node") -> Optional[str]:
+        if n.type in _JSTS_CALLABLE_SCOPES:
+            member = (jsts_member_key(n, source) if n.type == "method_definition"
+                      else _find_name_in_children(n, source))
+            return None if member is None else _jsts_callable_label(member, n, source)
+        if n.type == "class_static_block":
+            return JSTS_STATIC_BLOCK_LABEL
+        if n.type in _JSTS_FIELD_SCOPES:
+            field = jsts_member_key(n, source)
+            if field is None:
+                return None
+            bound = _jsts_bound_value_label(field, n.child_by_field_name("value"), source)
+            return f"static {bound}" if _jsts_is_static(n) else bound
         if n.type in _JSTS_NAMED_SCOPES:
             return _find_name_in_children(n, source)
+        if n.type == "pair":
+            key = n.child_by_field_name("key")
+            value = n.child_by_field_name("value")
+            if (key is None or key.type != "property_identifier" or value is None
+                    or (value.type != "object" and value.type not in _JSTS_CALLABLE_VALUES)):
+                return None
+            return _jsts_bound_value_label(_node_text(key, source), value, source)
         if n.type in ("internal_module", "module", "variable_declarator"):
             name = n.child_by_field_name("name")
-            return _node_text(name, source) if name is not None else None
+            if name is None or (
+                n.type == "variable_declarator" and name.type != "identifier"
+            ):
+                return None
+            if n.type == "variable_declarator":
+                return _jsts_bound_value_label(
+                    _node_text(name, source), n.child_by_field_name("value"), source)
+            return _node_text(name, source)
         return None
     return ancestor_labels(node, label)
 
@@ -3858,22 +5260,6 @@ def _jsts_chain(node: "tree_sitter.Node", source: bytes, name: str, lang: str) -
     """``name`` qualified by :func:`_jsts_scope`: the qualified name a JS/TS
     callable or member hashes."""
     return _make_jsts_qualified_name(_jsts_scope(node, source), name, lang)
-
-
-def _jsts_enclosing_class(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
-    """The innermost enclosing class name of a call site, or None (INV-fahub).
-
-    Used by the bare-/untyped-receiver -> method magnet gate
-    (``defer_bare_method_call``) to decide whether a weak short-name resolver
-    hit is an implicit-``this`` call to the call site's OWN class (bind) or a
-    cross-class magnet (withhold + stamp ``enclosing_class`` for Site-1).
-    ``_get_jsts_class_ancestors`` returns outermost -> innermost, so the
-    innermost enclosing class (the implicit-``this`` owner) is the last entry —
-    the same short name a ``method`` Symbol carries as its ``Owner.method``
-    prefix (``full_name = f"{_get_class_context(...)}.{name}"``).
-    """
-    ancestors = _get_jsts_class_ancestors(node, source)
-    return ancestors[-1] if ancestors else None
 
 
 def _make_jsts_qualified_name(
@@ -4150,20 +5536,24 @@ def _new_expression_module(
     return _constructed_module(class_name, ns_path)
 
 
-def _extract_field_type(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
+def _extract_field_type(
+    node: "tree_sitter.Node", source: bytes, *, hashed: bool = False,
+) -> Optional[str]:
     """Return the type-annotation text (without the leading ``: ``, e.g.
     ``"string[]"``) of a class field (``public_field_definition``) or a variable
     declarator (``const x: T``), or None when untyped (every JS binding and
     untyped TS bindings). The annotation is a direct ``type_annotation`` child in
-    both shapes."""
+    both shapes. ``hashed``: the text the typed stable id hashes
+    (:func:`_jsts_hashed_text`)."""
+    text = _jsts_hashed_text if hashed else _node_text
     for child in node.children:
         if child.type == "type_annotation":
-            return _node_text(child, source).lstrip(": ").strip() or None
+            return text(child, source).lstrip(": ").strip() or None
     return None
 
 
 def _method_signature_text(
-    node: "tree_sitter.Node", source: bytes
+    node: "tree_sitter.Node", source: bytes, *, hashed: bool = False,
 ) -> Optional[str]:
     """TS-idiomatic signature of an interface ``method_signature``: ``"(): string"``.
 
@@ -4171,25 +5561,28 @@ def _method_signature_text(
     ``type_annotation``, the same two slots the class ``method_definition`` path
     reads. Returns None when there are no parameters to read, which is the
     signal the caller uses to leave ``Symbol.signature`` unset rather than
-    storing an empty string.
+    storing an empty string. ``hashed``: the text the typed stable id hashes
+    (:func:`_jsts_hashed_text`).
     """
     params = next(
         (c for c in node.children if c.type == "formal_parameters"), None
     )
     if params is None:  # pragma: no cover - a method_signature always has them
         return None
-    text = _node_text(params, source)
+    read = _jsts_hashed_text if hashed else _node_text
+    text = read(params, source)
     ret = next((c for c in node.children if c.type == "type_annotation"), None)
     if ret is not None:
-        text += ": " + _node_text(ret, source).lstrip(": ").strip()
+        text += ": " + read(ret, source).lstrip(": ").strip()
     return text
 
 
 def _container_member_specs(
     body: "tree_sitter.Node", source: bytes
-) -> list[tuple["tree_sitter.Node", str, str, Optional[str]]]:
-    """``(node, member_name, kind, signature)`` per NAMED member of a TS
-    ``enum_body`` / ``interface_body`` (WI-duguk).
+) -> list[tuple["tree_sitter.Node", str, str, Optional[str], Optional[str]]]:
+    """``(node, member_name, kind, signature, hashed signature)`` per NAMED
+    member of a TS ``enum_body`` / ``interface_body`` (WI-duguk); the hashed
+    signature is what the typed stable id reads (:func:`_jsts_hashed_text`).
 
     Kinds mirror the class-member branches so a consumer sees one vocabulary:
     a callable member is a ``method``, a value member is a ``field``. Enum
@@ -4202,29 +5595,56 @@ def _container_member_specs(
     inventing one would be a wrong-name phantom — strictly worse than the
     fails-safe recall miss of omitting them.
     """
-    specs: list[tuple["tree_sitter.Node", str, str, Optional[str]]] = []
+    specs: list[tuple["tree_sitter.Node", str, str, Optional[str], Optional[str]]] = []
     for child in body.children:
         if child.type == "enum_assignment":
             # ``Red = 'red'`` — the name is the assignment's own identifier.
             name = _find_field_name(child, source)
             if name:
-                specs.append((child, name, "field", None))
+                specs.append((child, name, "field", None, None))
         elif child.type == "property_identifier":
             # A bare ``Green`` member sits directly under the enum body.
-            specs.append((child, _node_text(child, source), "field", None))
+            specs.append((child, _node_text(child, source), "field", None, None))
         elif child.type == "method_signature":
             name = _find_field_name(child, source)
             if name:
-                specs.append(
-                    (child, name, "method", _method_signature_text(child, source))
-                )
+                specs.append((
+                    child, name, "method", _method_signature_text(child, source),
+                    _method_signature_text(child, source, hashed=True),
+                ))
         elif child.type == "property_signature":
             name = _find_field_name(child, source)
             if name:
-                specs.append(
-                    (child, name, "field", _extract_field_type(child, source))
-                )
+                specs.append((
+                    child, name, "field", _extract_field_type(child, source),
+                    _extract_field_type(child, source, hashed=True),
+                ))
     return specs
+
+
+def _jsts_member_hashed(
+    member: "tree_sitter.Node", kind: str, hashed_signature: Optional[str], source: bytes,
+) -> str:
+    """What an interface or enum member's typed stable id hashes beside its
+    name: its type, or for a method member its signature, function-type
+    names out and written through the file's imports. A method member's own
+    type-parameter clause is hashed in front, by position with its bounds
+    (``normalize_with_type_parameters``, as for every other TypeScript
+    callable, :func:`_jsts_callable_hashed`; WI-pumut): the
+    bound-only overloads ``f<T extends string>(x: T): T`` and ``f<T extends
+    number>(x: T): T`` of one interface do not tie."""
+    method = kind == "method"
+
+    def normalize(text: Optional[str], type_params: Optional[list[str]]) -> str:
+        hashed = canonical_type_names(
+            _jsts_without_function_type_names(text or "", declaration=method, member=method),
+            skip=type_params or ())
+        return normalize_generic_params(hashed, type_params or [])
+
+    if not method:
+        return normalize(hashed_signature, None)
+    return normalize_with_type_parameters(
+        normalize, hashed_signature, member, source, clause_text=_jsts_hashed_text) or ""
 
 
 def _make_container_member_symbols(
@@ -4251,7 +5671,7 @@ def _make_container_member_symbols(
     # INV-fabih: the member hashes the container's full scope chain.
     owner_scope = [*_jsts_scope(container, source), container_name]
     out: list["Symbol"] = []
-    for member, member_name, kind, signature in _container_member_specs(
+    for member, member_name, kind, signature, hashed_signature in _container_member_specs(
         body, source
     ):
         span = Span(
@@ -4281,7 +5701,8 @@ def _make_container_member_symbols(
             origin_run_id=run_id,
             signature=signature,
             stable_id=make_typed_stable_id(
-                kind, signature or "",
+                kind,
+                _jsts_member_hashed(member, kind, hashed_signature, source),
                 name=member_name,
                 qualified_name=_make_jsts_qualified_name(owner_scope, member_name, lang),
                 file_stable_id=file_stable_id,
@@ -4403,7 +5824,7 @@ def _extract_implements_names(
     ``_extract_base_classes`` flattens ``extends`` and ``implements`` bases into
     one list, which is fine for the resolved path (the target Symbol's kind
     disambiguates: class -> extends, interface -> implements). The
-    unresolved-external fallback (F4) has no target kind, so it needs the clause
+    unresolved-external fallback has no target kind, so it needs the clause
     origin to label the edge correctly — an external ``implements OnInit``
     (Angular) must not be mislabeled ``extends``. JavaScript has no
     ``implements`` clause, so this returns ``[]`` for JS classes.
@@ -4496,19 +5917,20 @@ def _classify_anon_function(
 ) -> Optional[tuple[str, str]]:
     """Classify an anonymous arrow / function-expression / generator node.
 
-    Only documented callback idioms are classified (WI-zavad,
-    emission-parity F2). Returns ``(category, name)``:
+    Only documented callback idioms are classified (WI-zavad). Returns
+    ``(category, name)``:
 
     * ``("call_arg", "_cb_<callee>")`` — the function is passed as an argument
       to a call (``arr.forEach(x => {})``, ``el.addEventListener('x', cb)``).
     * ``("iife", "_iife")`` — an immediately-invoked function expression
       ``(function () {})()`` / ``(() => {})()``.
 
-    Returns ``None`` for any other position — variable-bound (extracted by the
-    ``lexical_declaration`` path), object property, or return / ternary /
-    template-substitution position — which is not extracted here (those have
-    no call-site anchor for a companion incoming edge, so extracting them
-    would inflate dead-code false-positives).
+    Returns ``None`` for any other position. A variable-bound, an
+    object-property or an ``export default`` function is extracted by its own
+    branch, named after its binding (:func:`_bound_function_symbol`). A
+    return / ternary / template-substitution function is not extracted at all
+    (it has no call-site anchor for a companion incoming edge and no name, so
+    extracting it would inflate dead-code false-positives).
     """
     parent = node.parent
     if parent is None:  # pragma: no cover - defensive: root is always 'program'
@@ -4541,7 +5963,210 @@ def _classify_anon_function(
     return None
 
 
+#: The node types that declare a type name in a TypeScript file.
+_TS_TYPE_DECLARATION_NODES = frozenset({
+    "class_declaration", "abstract_class_declaration", "class", "interface_declaration",
+    "type_alias_declaration", "enum_declaration", "internal_module", "module",
+})
+
+
+def _jsts_type_names(tree: "tree_sitter.Tree", source: bytes) -> FileTypeNames:
+    """What the file's imports make a type name mean (WI-palus).
+
+    A TypeScript import names a module by its specifier, so a bound name is
+    written as TypeScript's own import type writes it: ``import { Foo } from
+    "./foo"`` binds ``Foo`` to ``import("./foo").Foo`` (an alias, ``Foo as
+    Bar``, binds ``Bar`` to the same), ``import * as ns from "./foo"`` (or a
+    plain ``require``) binds ``ns`` to ``import("./foo")``, so ``ns.Foo`` is
+    ``import("./foo").Foo`` too, and a default import binds its name to
+    ``import("./foo").default``. Read by the call resolver's readers
+    (:func:`_extract_named_imports`, :func:`_extract_namespace_imports`).
+    Declared: every class, interface, type alias, enum and namespace the file
+    declares, which keeps its name. No defaults: a global type (``Array``,
+    ``Promise``) has no second spelling to fold.
+    """
+    named, originals = _extract_named_imports(tree, source)
+    module_objects: set[str] = set()
+    namespaces = _extract_namespace_imports(tree, source, module_objects)
+    bindings = [
+        (local, f'import("{module}").{originals.get(local, local)}')
+        for local, module in named.items()
+    ] + [
+        (local, f'import("{module}")' if local in module_objects
+         else f'import("{module}").default')
+        for local, module in namespaces.items()
+    ]
+    declared = set()
+    for node in iter_tree(tree.root_node):
+        if node.type in _TS_TYPE_DECLARATION_NODES:
+            name = node.child_by_field_name("name")
+            if name is not None:
+                declared.add(_node_text(name, source))
+    return file_type_names(bindings, declared=declared)
+
+
+#: The function values a variable, an object-literal key or ``export
+#: default`` binds, each emitted as a ``function`` named after its binding
+#: (:func:`_bound_function_symbol`).
+_JSTS_BOUND_FUNCTION_VALUES: frozenset[str] = frozenset({
+    "arrow_function", "function_expression", "generator_function",
+})
+
+#: The name of the symbol an anonymous ``export default`` function is: the
+#: export name a default import binds (``import f from './m'`` binds ``f`` to
+#: ``m``'s ``default``), never a valid declared name.
+JS_DEFAULT_EXPORT_NAME = "default"
+
+
+def _jsts_string_key(key: "tree_sitter.Node", source: bytes) -> Optional[str]:
+    """A string key's text without its quotes (``'q-r'`` -> ``q-r``), or
+    ``None`` when it is empty."""
+    text = "".join(
+        _node_text(c, source) for c in key.named_children if c.type == "string_fragment"
+    )
+    return text or None
+
+
+def _jsts_pair_key_name(pair: "tree_sitter.Node", source: bytes) -> Optional[str]:
+    """The name an object-literal ``pair``'s key declares: an identifier key
+    (``k:``) or a non-empty string key (``'q-r':``, read without quotes).
+    ``None`` for a computed key (``[k]:``), whose text is an expression, and a
+    numeric one (``7:``), which names no member a call spells."""
+    key = pair.child_by_field_name("key")
+    if key is None:  # pragma: no cover - the grammar requires a key
+        return None
+    if key.type == "property_identifier":
+        return _node_text(key, source)
+    if key.type == "string":
+        return _jsts_string_key(key, source)
+    return None
+
+
+#: The node types a class member's or object method's key is written as: its
+#: first such child is the key (a decorator, a modifier, the parameters, a
+#: type annotation and the value are other node types or come after it).
+_JSTS_MEMBER_KEY_NODES: frozenset[str] = frozenset({
+    "property_identifier", "private_property_identifier", "string", "number",
+    "computed_property_name",
+})
+
+
+def jsts_member_key(member: "tree_sitter.Node", source: bytes) -> Optional[str]:
+    """The key a class member (``method_definition``, ``public_field_definition``
+    / ``field_definition``) or an object-literal method declares, whatever its
+    form (WI-dokos): an identifier or a private
+    name as written (``m``, ``#m``); a string or numeric key as its literal
+    text (``'s'`` -> ``s``, ``7``); a computed key whose expression is such a
+    literal as that literal (``['str']`` -> ``str``: the key ``'str'`` names
+    too); any other computed key as its expression in brackets, layout-free
+    (``[Symbol.iterator]``). ``None`` for an empty string key.
+
+    Public for the reason :func:`jsts_method_kind` is: the DDG spec keys a
+    method by :func:`jsts_method_name`, which reads its key here."""
+    key = next((c for c in member.children if c.type in _JSTS_MEMBER_KEY_NODES), None)
+    if key is None:  # pragma: no cover - the grammar requires a member's key
+        return None
+    if key.type == "computed_property_name":
+        inner = next((c for c in key.named_children if c.type != "comment"), None)
+        if inner is not None and inner.type in ("string", "number"):
+            key = inner
+        else:
+            return f"[{layout_free(_node_text(key, source)[1:-1], separators=True)}]"
+    if key.type == "string":
+        return _jsts_string_key(key, source)
+    return _node_text(key, source)
+
+
+def _jsts_default_export_function(
+    export: "tree_sitter.Node",
+) -> "tree_sitter.Node | None":
+    """The anonymous function an ``export default`` statement exports
+    (``export default function (q) {}``, ``export default (r) => r``,
+    ``export default async function* () {}``), or ``None``. A named
+    ``export default function f`` is a ``declaration`` and keeps its name."""
+    value = export.child_by_field_name("value")
+    if (
+        value is not None and value.type in _JSTS_BOUND_FUNCTION_VALUES
+        and any(child.type == "default" for child in export.children)
+    ):
+        return value
+    return None
+
+
+def _bound_function_symbol(
+    name: str,
+    value_node: "tree_sitter.Node",
+    binder: "tree_sitter.Node",
+    source: bytes,
+    file_path: Path,
+    lang: str,
+    run: AnalysisRun,
+    line_offset: int,
+    file_stable_id: str,
+) -> Symbol:
+    """The ``function`` symbol of a function VALUE bound to ``name``: by a
+    variable (``const f = () => 1``, ``binder`` the declaration), an
+    object-literal key (``{ k: function (a) {} }``, the ``pair``) or ``export
+    default`` (the ``export_statement``; WI-tobuf part 2).
+
+    Positioned at the value, so the call pass finds it where the function
+    is (``_get_enclosing_function``, ``_registration_handlers``). Its stable
+    id hashes the scope chain enclosing ``binder``, which never holds the
+    binding's own label; the doc comment is the one before ``binder``."""
+    span = Span(
+        start_line=value_node.start_point[0] + 1 + line_offset,
+        end_line=value_node.end_point[0] + 1 + line_offset,
+        start_col=value_node.start_point[1],
+        end_col=value_node.end_point[1],
+    )
+    # Typed stable_id (spec §6 typed tier)
+    norm_sig = _jsts_callable_hashed(value_node, source)
+    stable_id = make_typed_stable_id(
+        "function", norm_sig,
+        name=name,
+        qualified_name=_jsts_chain(binder, source, name, lang),
+        file_stable_id=file_stable_id,
+        is_async=declares_async(value_node),
+    ) if norm_sig else None
+    return Symbol(
+        id=_make_symbol_id(str(file_path), span.start_line, span.end_line, name, "function", lang),
+        name=name,
+        kind="function",
+        language=lang,
+        path=str(file_path),
+        span=span,
+        origin=PASS_ID,
+        origin_run_id=run.execution_id,
+        stable_id=stable_id,
+        signature=_extract_jsts_signature(value_node, source),
+        docstring=extract_preceding_doc_comment(binder, source, lang),
+        shape_id=_jsts_analyzer.compute_shape_id(value_node),
+        line_span=span.end_line - span.start_line + 1,
+        qualified_name=_make_jsts_qualified_name(
+            _jsts_qualified_ancestors(binder, source), name, lang,
+        ),
+        cyclomatic_complexity=compute_cyclomatic_complexity(value_node, lang),
+    )
+
+
 def _extract_symbols(
+    tree: "tree_sitter.Tree",
+    source: bytes,
+    file_path: Path,
+    lang: str,
+    run: AnalysisRun,
+    line_offset: int = 0,
+    repo_root: Optional[Path] = None,
+    file_lang: Optional[str] = None,
+) -> list[Symbol]:
+    """Extract symbols from a parsed tree (pass 1), each type a stable id
+    hashes written through the file's imports (:func:`_jsts_type_names`)."""
+    with resolving_type_names(_jsts_type_names(tree, source)):
+        return _extract_tree_symbols(
+            tree, source, file_path, lang, run, line_offset, repo_root, file_lang)
+
+
+def _extract_tree_symbols(
     tree: "tree_sitter.Tree",
     source: bytes,
     file_path: Path,
@@ -4567,8 +6192,8 @@ def _extract_symbols(
             path (INV-kokaj mirror of INV-vaguj). Tests calling this
             helper directly may pass ``None``.
         file_lang: Language of the FILE this tree is part of, when it differs
-            from the tree's own ``lang``: a JavaScript ``<script>`` block in a
-            component whose other block is TypeScript (WI-rolub). The file
+            from the tree's own ``lang``: a ``<script>`` block of a ``vue`` or
+            ``svelte`` component (WI-rolub, WI-vavag). The file
             pseudo-node and the members' file-identity anchor take it; the
             members keep ``lang``. Defaults to ``lang``.
     """
@@ -4622,6 +6247,9 @@ def _extract_symbols(
 
     # Track nodes we've already processed as route handlers (to avoid duplicates)
     processed_handlers: set[int] = set()
+    # ``module.exports = { k: function () {} }``: the key functions it exports.
+    commonjs_objects = _commonjs_exported_objects(tree.root_node, source)
+    commonjs_exported: list[Symbol] = []
 
     # Pre-pass: collect React.lazy(() => import('./path')) declarations.
     # Maps variable name → dynamic import path for lazy_import metadata on routes.
@@ -4644,6 +6272,7 @@ def _extract_symbols(
                 if handler_node:
                     # Mark the handler as processed to avoid extracting it again
                     processed_handlers.add(id(handler_node))
+                    websocket = _route_options_websocket(node, source)
 
                     if is_external:
                         # External handler: router.post('/path', userController.createUser)
@@ -4667,6 +6296,7 @@ def _extract_symbols(
                             origin=PASS_ID,
                             origin_run_id=run.execution_id,
                             handler_ref=handler_name,
+                            extra_meta=dict(_WEBSOCKET_ROUTE_META) if websocket else None,
                         ))
                     else:
                         # Inline handler: router.get('/path', (req, res) => {})
@@ -4702,7 +6332,10 @@ def _extract_symbols(
                             origin=PASS_ID,
                             origin_run_id=run.execution_id,
                             stable_id=make_route_stable_id(http_method, route_path) if route_path else None,
-                            meta={"route_path": route_path, "http_method": http_method} if route_path else None,
+                            meta={
+                                "route_path": route_path, "http_method": http_method,
+                                **(_WEBSOCKET_ROUTE_META if websocket else {}),
+                            } if route_path else None,
                             signature=_extract_jsts_signature(handler_node, source),
                             line_span=span.end_line - span.start_line + 1,
                         )
@@ -4721,9 +6354,9 @@ def _extract_symbols(
                 )
                 # Through the shared factory, like the router-config routes
                 # below: the marker is named for the ROUTE and carries the
-                # component in ``handler_ref``. Named after the component it
-                # was a second ``function`` of that name, and a call that
-                # reached the name without an import bound to the marker.
+                # component in ``handler_ref``. Named after the component, it
+                # would be a second ``function`` of that name, and a call that
+                # reached the name without an import would bind to the marker.
                 symbols.append(make_route_symbol(
                     language=lang,
                     path=str(file_path),
@@ -4778,7 +6411,7 @@ def _extract_symbols(
                 signature = _extract_jsts_signature(node, source)
 
                 # Typed stable_id (spec §6 typed tier)
-                norm_sig = normalize_jsts_signature(signature)
+                norm_sig = _jsts_callable_hashed(node, source)
                 stable_id = make_typed_stable_id(
                     "function", norm_sig,
                     name=name,
@@ -4841,45 +6474,10 @@ def _extract_symbols(
                                     if value_node:
                                         break
                     if name_node and value_node:
-                        name = _node_text(name_node, source)
-                        span = Span(
-                            start_line=value_node.start_point[0] + 1 + line_offset,
-                            end_line=value_node.end_point[0] + 1 + line_offset,
-                            start_col=value_node.start_point[1],
-                            end_col=value_node.end_point[1],
-                        )
-                        signature = _extract_jsts_signature(value_node, source)
-
-                        # Typed stable_id (spec §6 typed tier)
-                        norm_sig = normalize_jsts_signature(signature)
-                        stable_id = make_typed_stable_id(
-                            "function", norm_sig,
-                            name=name,
-                            qualified_name=_jsts_chain(node, source, name, lang),
-                            file_stable_id=file_stable_id,
-                            is_async=declares_async(value_node),
-                        ) if norm_sig else None
-
-                        symbol = Symbol(
-                            id=_make_symbol_id(str(file_path), span.start_line, span.end_line, name, "function", lang),
-                            name=name,
-                            kind="function",
-                            language=lang,
-                            path=str(file_path),
-                            span=span,
-                            origin=PASS_ID,
-                            origin_run_id=run.execution_id,
-                            stable_id=stable_id,
-                            signature=signature,
-                            docstring=extract_preceding_doc_comment(node, source, lang),
-                            shape_id=_jsts_analyzer.compute_shape_id(value_node),
-                            line_span=span.end_line - span.start_line + 1,
-                            qualified_name=_make_jsts_qualified_name(
-                                _jsts_qualified_ancestors(node, source), name, lang,
-                            ),
-                            cyclomatic_complexity=compute_cyclomatic_complexity(value_node, lang),
-                        )
-                        symbols.append(symbol)
+                        symbols.append(_bound_function_symbol(
+                            _node_text(name_node, source), value_node, node, source,
+                            file_path, lang, run, line_offset, file_stable_id,
+                        ))
                         # This arrow/function-expression is already extracted
                         # (named after its variable), so mark it processed to
                         # keep the bare anonymous-callback branch below from
@@ -5097,7 +6695,7 @@ def _extract_symbols(
 
         # Method definitions inside classes (including getters/setters)
         elif node.type == "method_definition":
-            name = _find_name_in_children(node, source)
+            name = jsts_member_key(node, source)
             if name:
                 kind = jsts_method_kind(node)
 
@@ -5129,10 +6727,11 @@ def _extract_symbols(
 
                 # Typed stable_id for non-route methods (spec §6 typed tier)
                 if stable_id is None:
-                    norm_sig = normalize_jsts_signature(signature)
+                    norm_sig = _jsts_callable_hashed(node, source)
                     if norm_sig:
                         stable_id = make_typed_stable_id(
                             kind, norm_sig,
+                            decorators=_jsts_member_decorators(node),
                             name=name,
                             qualified_name=_jsts_chain(node, source, name, lang),
                             file_stable_id=file_stable_id,
@@ -5161,7 +6760,7 @@ def _extract_symbols(
                 )
                 symbols.append(symbol)
 
-        # Class FIELD symbols (WI-jusus, emission-parity F5). Class fields
+        # Class FIELD symbols (WI-jusus). Class fields
         # parse as public_field_definition (TS) / field_definition (JS); the
         # symbol gives class state an anchor and gives field decorators (lit
         # @property/@state) something to attach a decorated_by edge to. Mirrors the method_definition branch (fields are class members
@@ -5193,7 +6792,9 @@ def _extract_symbols(
                 # file fold make same-named fields in different classes/files
                 # distinct even when both are untyped (empty signature slot).
                 stable_id = make_typed_stable_id(
-                    "field", field_type or "",
+                    "field", canonical_type_names(_jsts_without_function_type_names(
+                        _extract_field_type(node, source, hashed=True) or "")),
+                    decorators=_jsts_member_decorators(node),
                     name=name,
                     qualified_name=_jsts_chain(node, source, name, lang),
                     file_stable_id=file_stable_id,
@@ -5217,10 +6818,40 @@ def _extract_symbols(
                 )
                 symbols.append(symbol)
 
+        # A function value bound to an object-literal key: ``{ k: function
+        # (a) {} }``, ``{ j: (b) => b }`` (WI-tobuf part 2). Named after its
+        # key, as a variable-bound function is after its variable. No other
+        # branch emits it: a route handler and an anonymous callback are call
+        # arguments, never a key's value. ``processed_handlers`` is not
+        # consulted: it holds ``id()`` of node wrappers that may be gone, and
+        # a new wrapper can reuse one.
+        elif node.type == "pair":
+            value_node = node.child_by_field_name("value")
+            key_name = _jsts_pair_key_name(node, source)
+            if (
+                key_name is not None and value_node is not None
+                and value_node.type in _JSTS_BOUND_FUNCTION_VALUES
+            ):
+                symbols.append(_bound_function_symbol(
+                    key_name, value_node, node, source,
+                    file_path, lang, run, line_offset, file_stable_id,
+                ))
+                if node.parent is not None and node.parent.id in commonjs_objects:
+                    commonjs_exported.append(symbols[-1])
+
         # Export default function - extract the function symbol
         # (incl. ``export function* g() {}``: the direct branch above skips
         # export children, so generators must be matched here too; WI-zavad)
         elif node.type == "export_statement":
+            default_value = _jsts_default_export_function(node)
+            if default_value is not None:
+                # ``export default function (q) {}`` / ``export default (r)
+                # => r``: the function the module's ``default`` binds,
+                # named ``default`` (WI-tobuf part 2).
+                symbols.append(_bound_function_symbol(
+                    JS_DEFAULT_EXPORT_NAME, default_value, node, source,
+                    file_path, lang, run, line_offset, file_stable_id,
+                ))
             for child in node.children:
                 if child.type in ("function_declaration", "generator_function_declaration"):
                     name = _find_name_in_children(child, source)
@@ -5234,7 +6865,7 @@ def _extract_symbols(
                         signature = _extract_jsts_signature(child, source)
 
                         # Typed stable_id (spec §6 typed tier)
-                        norm_sig = normalize_jsts_signature(signature)
+                        norm_sig = _jsts_callable_hashed(child, source)
                         stable_id = make_typed_stable_id(
                             "function", norm_sig,
                             name=name,
@@ -5268,7 +6899,7 @@ def _extract_symbols(
         # Anonymous arrow / function-expression / generator callbacks passed
         # as call arguments, and IIFEs, emit function symbols so body-calls
         # attribute to them (not the file pseudo-node) and linkers anchor on a
-        # real call-site symbol (WI-zavad, emission-parity F2). Route-handler
+        # real call-site symbol (WI-zavad). Route-handler
         # and variable-bound callbacks are already extracted (and added to
         # ``processed_handlers``), so the skip at the top of this loop prevents
         # double-emission. ``_classify_anon_function`` returns ``None`` for
@@ -5286,7 +6917,7 @@ def _extract_symbols(
                     end_col=node.end_point[1],
                 )
                 signature = _extract_jsts_signature(node, source)
-                norm_sig = normalize_jsts_signature(signature)
+                norm_sig = _jsts_callable_hashed(node, source)
                 qualified_name = _make_jsts_qualified_name(
                     _jsts_qualified_ancestors(node, source), anon_name, lang,
                 )
@@ -5300,12 +6931,13 @@ def _extract_symbols(
                 symbols.append(Symbol(
                     id=_make_symbol_id(
                         str(file_path), span.start_line, span.end_line,
-                        # Fold start_col into the id name-slot so two same-callee
-                        # callbacks on ONE line (``p.then(a => a, e => e)``, two
-                        # ``_iife``s) get distinct ids; Symbol.name stays the
-                        # clean display name. The id round-trip validator only
-                        # requires the name-slot be non-empty + colon-free.
-                        f"{anon_name}@{span.start_col}", "function", lang,
+                        # The start column goes in the id's name slot as
+                        # ``@<column>`` so two same-callee callbacks on ONE
+                        # line (``p.then(a => a, e => e)``, two ``_iife``s) get
+                        # distinct ids; Symbol.name stays the clean display
+                        # name. ADR-0036 Ruling 1 allows
+                        # the suffix; the validator checks it IS the column.
+                        anon_name, "function", lang, column=span.start_col,
                     ),
                     name=anon_name,
                     kind="function",
@@ -5328,6 +6960,13 @@ def _extract_symbols(
     # Mark symbols as is_exported=True when their defining declaration sits
     # under a top-level export_statement (WI-nimug / WI-zimum).
     _mark_exported_symbols(tree.root_node, source, symbols)
+    for exported in commonjs_exported:
+        exported.is_exported = True
+    # Two functions bound to one key on one line (``[{ canActivate: () =>
+    # true }, { canActivate: () => true }]``) are two declarations with one
+    # location id; the later one takes its ``@<column>`` (ADR-0036 Ruling 1).
+    # Before any edge reads an id: the edge pass reads them off these symbols.
+    distinguish_same_line_ids(symbols)
 
     return symbols
 
@@ -5357,9 +6996,10 @@ def _collect_exported_names(
     ANOTHER module and declares nothing here, so collecting ``foo`` would mark
     an unrelated same-named local declaration (WI-sinol).
 
-    Default exports without an explicit name (e.g. ``export default
-    () => {}`` or ``export default 42``) are NOT added because there's
-    no symbol name to match against the analyzer's Symbol.name field.
+    An anonymous default-exported function (``export default () => {}``)
+    is the symbol named ``default`` and adds that name (WI-tobuf part 2).
+    Any other default without an explicit name (``export default 42``) is
+    NOT added: there is no symbol name to match.
 
     Only the *top-level* statements of the root module are considered.
     Nested re-exports inside a function body are rare and not part of the
@@ -5411,8 +7051,10 @@ def _extract_commonjs_export_names(
     ``module.exports = require('./x')`` re-exports another module and binds no
     local declaration; a computed ``exports[k] = f`` has no static name. All
     three collect nothing. Function and class EXPRESSIONS on the right-hand
-    side are not collected either: the analyzer emits no symbol for them, so
-    there is nothing for a name to match.
+    side are not collected either: ``exports.k = function () {}`` has no
+    symbol, and the symbol of ``{ k: function () {} }`` is marked by its
+    position, not by the name ``k``, which would mark a local ``function k``
+    too (:func:`_commonjs_exported_objects`).
     """
     expr = stmt.child(0)
     whole = named = False
@@ -5490,6 +7132,8 @@ def _extract_export_names_from_statement(
         elif ctype == "identifier":
             # ``export default foo`` — bare identifier after ``default``.
             out.add(_node_text(child, source))
+    if _jsts_default_export_function(node) is not None:
+        out.add(JS_DEFAULT_EXPORT_NAME)
 
 
 def _mark_exported_symbols(
@@ -5563,15 +7207,10 @@ _BOUND_SYMBOL = "symbol"
 _BOUND_LOCAL = "local"
 _BOUND_IMPORT = "import"
 
-#: ADR-0039 ruling 6 match grades for a bare call's resolution routes. A
-#: declaration the call site sees in scope, or an explicit-import match, is
-#: exact. The same-package preference is a path hint, graded as the resolver
-#: grades one (0.90). The repo-wide resolver fallback runs only after those
-#: routes failed, so its own grade is discounted by the same 0.90 and an exact
-#: fallback hit never outranks a same-package match.
+#: ADR-0039 ruling 6 match grade of a call this analyzer binds: every bind is
+#: on evidence in hand (a declaration the call site sees in scope, a member
+#: of the enclosing class), which is exact (ADR-0064).
 _JS_ROUTE_SCORE_EXACT = 1.0
-_JS_ROUTE_SCORE_SAME_PACKAGE = 0.90
-_JS_ROUTE_SCORE_RESOLVER = 0.90
 
 _JS_FUNCTION_SCOPES: frozenset[str] = frozenset({
     "function_declaration", "generator_function_declaration",
@@ -5665,6 +7304,54 @@ class _ScopeBinder:
         self, ref: "tree_sitter.Node", name: str,
     ) -> "tuple[str, Symbol | None] | None":
         """``(kind, symbol)`` for the binding *ref* sees, or None when unbound."""
+        hit = self._find(ref, name)
+        return None if hit is None else self._resolve(hit, name)
+
+    def const_function(self, ref: "tree_sitter.Node", name: str) -> Symbol | None:
+        """The function a ``const`` *name* holds, when its value names one (WI-riloj).
+
+        ``const jf = target; jf()`` calls ``target``: a ``const`` cannot be
+        rebound, so the name holds exactly what its initializer names. The
+        initializer's bare identifier is bound by this same walk FROM ITS OWN
+        POSITION (so a parameter it names is a value, not a same-named
+        function further out), and a ``const`` naming another ``const`` is
+        followed. None for a ``let`` / ``var`` (rebindable), a destructuring
+        pattern, a value that is not a bare identifier, a chain that loops,
+        or one that ends at anything but a function declared in this file.
+        """
+        seen: set[int] = set()
+        hit = self._find(ref, name)
+        while hit is not None and not isinstance(hit, str) and hit.id not in seen:
+            seen.add(hit.id)
+            name_node = hit.child_by_field_name("name")
+            value = hit.child_by_field_name("value")
+            declaration = hit.parent
+            kind = (
+                declaration.child_by_field_name("kind")
+                if declaration is not None and declaration.type == "lexical_declaration"
+                else None
+            )
+            if (
+                kind is None or _node_text(kind, self._source) != "const"
+                or name_node is None or name_node.type != "identifier"
+                or value is None or value.type != "identifier"
+            ):
+                return None
+            name = _node_text(value, self._source)
+            hit = self._find(value, name)
+            if hit is None or isinstance(hit, str):
+                return None
+            symbol = self._resolve(hit, name)[1]
+            if symbol is not None and symbol.kind == "function":
+                return symbol
+        return None
+
+    def _find(
+        self, ref: "tree_sitter.Node", name: str,
+    ) -> "tree_sitter.Node | str | None":
+        """The declaring node *ref* sees for *name*, ``_BOUND_LOCAL`` /
+        ``_BOUND_IMPORT`` for a binding with no declaring node to read, or None
+        when no scope in the file binds it."""
         current = ref.parent
         while current is not None:
             t = current.type
@@ -5676,25 +7363,25 @@ class _ScopeBinder:
                 if params is not None and name in _pattern_binding_names(
                     params, self._source,
                 ):
-                    return _BOUND_LOCAL, None
+                    return _BOUND_LOCAL
                 if t in ("function_expression", "generator_function"):
                     # A named function expression binds its own name inside.
                     own = current.child_by_field_name("name")
                     if own is not None and _node_text(own, self._source) == name:
-                        return _BOUND_LOCAL, None
+                        return _BOUND_LOCAL
             elif t == "catch_clause":
                 param = current.child_by_field_name("parameter")
                 if param is not None and name in _pattern_binding_names(
                     param, self._source,
                 ):
-                    return _BOUND_LOCAL, None
+                    return _BOUND_LOCAL
             elif t in ("for_statement", "for_in_statement"):
                 if name in self._loop_names(current):
-                    return _BOUND_LOCAL, None
+                    return _BOUND_LOCAL
             if t in _JS_STATEMENT_SCOPES:
                 hit = self._table(current).get(name)
                 if hit is not None:
-                    return self._resolve(hit, name)
+                    return hit
             current = current.parent
         return None
 
@@ -5884,6 +7571,51 @@ def _stamp_listener_event_crossing(
         write_meta_key(edge.meta, "io_target_kind", kind)
 
 
+def _callee_name_token(func_node: "tree_sitter.Node | None") -> "tree_sitter.Node | None":
+    """The token that NAMES the callee of a call whose function part is ``func_node``.
+
+    The identifier of a bare call (``helper(x)``), the property of a member
+    call (``load`` in ``store.load(k)``, the second ``foo`` in
+    ``this.foo.foo()``). A computed member (``obj['m']()``) writes no name
+    token, and neither does any other callee form: ``None``.
+    """
+    if func_node is None:
+        return None
+    if func_node.type == "identifier":
+        return func_node
+    if func_node.type == "member_expression":
+        return func_node.child_by_field_name("property")
+    return None
+
+
+def _stamp_callee_token(
+    edges: list[Edge], first_new: int, func_node: "tree_sitter.Node | None",
+    source: bytes, line_offset: int,
+) -> None:
+    """Stamp ``callee_token`` on the ``calls`` edges one call site produced.
+
+    Only an edge whose callee the token names gets it (its callee's last name
+    segment is the token's text): ``f.call(this)`` reaches ``f`` through the
+    token ``call``, and that position does not name ``f``. The meta dict is
+    replaced, not mutated: producers share dict literals across edges.
+    """
+    token = _callee_name_token(func_node)
+    if token is None:
+        return
+    text = _node_text(token, source)
+    position = [token.start_point[0] + 1 + line_offset, token.start_point[1]]
+    for edge in edges[first_new:]:
+        if edge.edge_type != "calls":
+            continue
+        name = callee_name_of(
+            edge.dst, meta=edge.meta,
+            dst_ref_name=edge.dst_ref.name if edge.dst_ref is not None else None,
+        )
+        if name.rsplit(".", 1)[-1] != text:
+            continue
+        edge.meta = {**(edge.meta or {}), "callee_token": list(position)}
+
+
 def _get_enclosing_function(
     node: "tree_sitter.Node",
     source: bytes,
@@ -5898,8 +7630,10 @@ def _get_enclosing_function(
 
     Uses symbol_by_position (keyed by file path + start position) for lookup,
     which correctly handles monorepos where multiple files define methods with
-    the same name (e.g., CatsController.create in 11 NestJS sample apps).
-    Falls back to global_symbols when symbol_by_position is unavailable.
+    the same name (e.g., CatsController.create in several NestJS sample apps).
+    Falls back to a name-keyed global_symbols lookup (same file only) when
+    symbol_by_position is unavailable, and, for a function declaration or a
+    method, when the position lookup misses.
 
     For arrow functions passed as callbacks (not assigned to variables), looks up
     the symbol by position using symbol_by_position. This enables call attribution
@@ -5956,6 +7690,16 @@ def _get_enclosing_function(
             path_fns = [current]
             parent = current.parent
             while parent is not None:
+                if parent.type == "pair" and symbol_by_position and parent.child_by_field_name(
+                    "value",
+                ) in path_fns:
+                    # ``{ k: (a) => g(a, (x) => h(x)) }``: the function bound
+                    # to the key is a symbol positioned at that function
+                    # (WI-tobuf part 2), the innermost holder a declarator
+                    # would otherwise be credited for.
+                    key = (file_path_str, path_fns[-1].start_point[0] + 1 + line_offset, path_fns[-1].start_point[1])
+                    if key in symbol_by_position:
+                        return symbol_by_position[key]
                 if parent.type == "variable_declarator":
                     # INV-midag: the declarator's symbol is positioned at the
                     # OUTERMOST function node between it and the call: the
@@ -6017,6 +7761,136 @@ def _get_enclosing_function(
     return None  # pragma: no cover
 
 
+# ---------------------------------------------------------------------------
+# Registration usage contexts (WI-movur)
+# ---------------------------------------------------------------------------
+#
+# A call that hands a LOCAL function to a library (``app.use(auth)``,
+# ``ipcMain.handle('ch', h)``, ``program.command('x').action(run)``) gives the
+# function a caller the repository does not contain. The analyzer records the
+# FACT as a ``kind="call"`` UsageContext; which calls are a middleware, a
+# command or an IPC handler is said by the ``usage:`` rows of the framework
+# files, and ``framework_patterns.usage_row_names_call`` is the emission gate,
+# so no call name is listed here.
+
+
+def _registration_receiver(node: "tree_sitter.Node", source: bytes) -> str | None:
+    """The receiver of a registration call, as written, with calls collapsed.
+
+    An identifier or ``this`` is itself; a member is its object's receiver
+    plus ``.<property>``. A CALL in the chain is collapsed: ``f(...)`` reads
+    ``f`` and ``x.m(...)`` reads ``x`` (the method dropped), so
+    ``program.command('x').description('d')`` reads ``program``,
+    ``io.of('/ns')`` reads ``io`` and ``yargs(argv)`` reads ``yargs``. Any
+    other expression (a subscript, ``new X()``, a parenthesis) reads ``None``.
+    """
+    if node.type in ("identifier", "this"):
+        return _node_text(node, source)
+    if node.type == "member_expression":
+        obj = node.child_by_field_name("object")
+        prop = node.child_by_field_name("property")
+        if obj is None or prop is None or prop.type != "property_identifier":
+            return None
+        base = _registration_receiver(obj, source)
+        return f"{base}.{_node_text(prop, source)}" if base else None
+    if node.type == "call_expression":
+        fn = node.child_by_field_name("function")
+        if fn is not None and fn.type == "identifier":
+            return _node_text(fn, source)
+        if fn is not None and fn.type == "member_expression":
+            inner = fn.child_by_field_name("object")
+            return _registration_receiver(inner, source) if inner is not None else None
+    return None
+
+
+def _registration_call_name(
+    call: "tree_sitter.Node",
+    source: bytes,
+    namespace_imports: dict[str, str],
+    named_imports: dict[str, str],
+    named_import_originals: dict[str, str],
+) -> str | None:
+    """The ``context_name`` of a registration call, or ``None``.
+
+    A member call is ``<receiver>.<method>`` (:func:`_registration_receiver`).
+    A bare callee is written as its IMPORT, so a row can anchor on the
+    library and not on a local name: a default / namespace / ``require``
+    binding as the module specifier (``const mount = require('koa-mount');
+    mount(p, f)`` -> ``koa-mount``), a named import as
+    ``<module>.<exported name>``. A bare callee bound by no import is ``None``.
+    """
+    fn = call.child_by_field_name("function")
+    if fn is None:  # pragma: no cover - defensive: a call always has a callee
+        return None
+    if fn.type == "identifier":
+        name = _node_text(fn, source)
+        if name in namespace_imports:
+            return namespace_imports[name]
+        if name in named_imports:
+            return f"{named_imports[name]}.{named_import_originals.get(name, name)}"
+        return None
+    if fn.type != "member_expression":
+        return None
+    obj = fn.child_by_field_name("object")
+    prop = fn.child_by_field_name("property")
+    if obj is None or prop is None or prop.type != "property_identifier":
+        return None
+    receiver = _registration_receiver(obj, source)
+    return f"{receiver}.{_node_text(prop, source)}" if receiver else None
+
+
+def _receiver_bindings(
+    tree_root: "tree_sitter.Node",
+    source: bytes,
+    namespace_imports: dict[str, str],
+    named_imports: dict[str, str],
+) -> dict[str, dict[str, str]]:
+    """What each name of a file was bound to, for a registration's metadata.
+
+    ``const app = express()`` -> ``{"receiver_source": "express()",
+    "receiver_module": "express"}`` when ``express`` is an import; ``new
+    Router()`` -> ``"new Router()"``; an imported name -> ``"import"``. A name
+    declared twice with different values is left out. No row reads this
+    today (a ``usage:`` row matches only kind, name and position): it is for
+    the reader of the map and for a matcher that may read metadata later.
+    """
+    imports = {**named_imports, **namespace_imports}
+    bound: dict[str, dict[str, str]] = {
+        name: {"receiver_source": "import", "receiver_module": module}
+        for name, module in imports.items()
+    }
+    conflicting: set[str] = set()
+    for node in iter_tree(tree_root):
+        if node.type != "variable_declarator":
+            continue
+        name_node = node.child_by_field_name("name")
+        value = node.child_by_field_name("value")
+        if name_node is None or name_node.type != "identifier" or value is None:
+            continue
+        name = _node_text(name_node, source)
+        if name in imports:
+            continue
+        if value.type == "call_expression":
+            callee = value.child_by_field_name("function")
+            fact = {"receiver_source": f"{_node_text(callee, source)}()"} if callee is not None else {}
+        elif value.type == "new_expression":
+            callee = value.child_by_field_name("constructor")
+            fact = {"receiver_source": f"new {_node_text(callee, source)}()"} if callee is not None else {}
+        else:
+            continue
+        if callee is not None:
+            root = _registration_receiver(callee, source)
+            module = imports.get((root or "").split(".")[0])
+            if module is not None:
+                fact["receiver_module"] = module
+        if name in bound and bound[name] != fact:
+            conflicting.add(name)
+        bound[name] = fact
+    for name in conflicting:
+        del bound[name]
+    return bound
+
+
 def _emit_anon_callback_reference_edges(
     call_node: "tree_sitter.Node",
     args_node: Optional["tree_sitter.Node"],
@@ -6028,14 +7902,15 @@ def _emit_anon_callback_reference_edges(
     edges: list[Edge],
 ) -> None:
     """Emit a companion ``references`` edge from *current_function* to each
-    inline anonymous-callback argument of *call_node* (WI-zavad anon-callback
-    slice) so the anonymous callback symbols are not dead-code false-positives.
+    inline anonymous-callback argument of *call_node* (WI-zavad) so the
+    anonymous callback symbols are not dead-code false-positives.
 
     The bare-identifier callback-reference path covers only *named* callbacks;
     inline anonymous ones (``foo(() => {})``, ``new Promise(cb)``) need this.
-    Gated on ``meta.anonymous`` so it fires ONLY for the symbols this slice
-    extracts — never for a route-handler or variable-bound arrow that happens
-    to occupy the same source position (those keep their existing edges; this
+    Gated on ``meta.anonymous`` so it fires ONLY for the anonymous-callback
+    symbols (:func:`_classify_anon_function`) — never for a route-handler or
+    variable-bound arrow that happens to occupy the same source position
+    (those have edges of their own; this
     avoids minting a spurious ``file -> route_handler`` reference that would
     shift in-degree/centrality for every Express inline route handler).
     """
@@ -6077,12 +7952,10 @@ def _extract_edges(
     lang: str,
     run: AnalysisRun,
     global_symbols: dict[str, Symbol],
-    global_methods: dict[str, list[Symbol]],
     global_classes: dict[str, Symbol],
     line_offset: int = 0,
     namespace_imports: dict[str, str] | None = None,
     resolver: NameResolver | None = None,
-    method_resolver: ListNameResolver | None = None,
     class_resolver: NameResolver | None = None,
     symbol_by_position: dict[tuple[str, int, int], Symbol] | None = None,
     named_imports: dict[str, str] | None = None,
@@ -6090,15 +7963,27 @@ def _extract_edges(
     module_symbol: Symbol | None = None,
     named_import_originals: dict[str, str] | None = None,
     file_symbols: list[Symbol] | None = None,
-    default_export_of: "Callable[[str, Path], Symbol | None] | None" = None,
     module_objects: frozenset[str] = frozenset(),
     package_index: "_JsPackageIndex | None" = None,
+    registration_contexts: list[UsageContext] | None = None,
+    import_scope: ImportScope | None = None,
+    files_by_rel: dict[str, str] | None = None,
+    import_scopes: dict[str, ImportScope] | None = None,
 ) -> list[Edge]:
     """Extract edges from a parsed tree (pass 2).
 
-    Uses global symbol registries to resolve cross-file references.
+    When ``registration_contexts`` is given, every call that hands a local
+    function to a library call a ``usage:`` row names is also recorded there
+    as a registration UsageContext (``_record_registrations``, WI-movur).
+
+    Binds a call only on this file's own evidence and emits every other
+    call unresolved with the facts the shared pass reads (ADR-0064; the
+    module docstring's Call-Site Resolution). ``import_scope`` is the file's
+    table (``_import_scopes``); ``files_by_rel`` maps a table module to the
+    path this analyzer's symbols carry, for ``new`` through an import, and
+    ``import_scopes`` is every file's table, for ``new`` of a class a barrel
+    file passes on.
     Uses iterative traversal to avoid RecursionError on deeply nested code.
-    Optionally uses NameResolver for suffix-based matching and confidence tracking.
     Uses symbol_by_position to attribute calls inside callback arrow functions.
 
     Handles:
@@ -6114,28 +7999,23 @@ def _extract_edges(
       when the in-repo callee is a function/method whose return-type
       annotation names a known class
 
-    Import-path disambiguation (INV-013):
-    When multiple files define the same class name (e.g., NestJS monorepos),
-    ``named_imports`` and ``symbols_by_name`` are used to pick the correct
-    symbol by matching the relative import path against candidate file paths.
-    This applies to Cases 1b (this.property.method()) and 3 (variable.method()).
+    Import-path disambiguation (INV-013): when several files declare one
+    class name (NestJS monorepos), the import names the file; for a call that
+    is the shared pass's to read from the table, for ``new`` the analyzer's.
 
     External bindings (WI-jomik): a callee reached through a binding of a
     module ``package_index`` positively shows external (a Node core module or a
     declared registry package, ``_bare_specifier_is_external``) is that
-    module's and never an in-repo symbol: a namespace or default import's
-    member (``path.join``), a named or destructured import (``const {resolve}
-    = require('node:path')``), and a method on a receiver whose type is a named
-    import from one (``new Subject()`` from ``rxjs``). Each gets the
-    unresolved edge with the module as hint that the module's unmatched
-    members already got. Without the index nothing is shown external.
+    module's and never an in-repo symbol: a method on a receiver whose type
+    is a named import from one (``new Subject()`` from ``rxjs``) gets the
+    unresolved edge with the module as hint. A binding of any module that is
+    no file of the repository is absent from the table, so nothing binds its
+    members in-repo either.
     """
     if namespace_imports is None:
         namespace_imports = {}
     if resolver is None:  # pragma: no cover - defensive
         resolver = NameResolver(global_symbols)
-    if method_resolver is None:  # pragma: no cover - defensive
-        method_resolver = ListNameResolver(global_methods, ambiguity_threshold=3)
     if class_resolver is None:  # pragma: no cover - defensive
         class_resolver = NameResolver(global_classes)
     _caller_path = str(file_path)
@@ -6165,6 +8045,47 @@ def _extract_edges(
         if _fs.path == _caller_path:
             _file_symbols_by_name.setdefault(_fs.name, []).append(_fs)
     binder = _ScopeBinder(source, _file_symbols_by_name, line_offset)
+    # ADR-0064: what this file's imports bind, by file (``_import_scopes``).
+    # A single-file caller hands none: no name is then bound to another file.
+    scope = (
+        import_scope if import_scope is not None
+        else ImportScope(module_kind=MODULES_ARE_FILES)
+    )
+
+    def _declares_class(file: str, name: str) -> bool:
+        """Whether the table's module ``file`` declares a class ``name``."""
+        path = (files_by_rel or {}).get(file)
+        return any(
+            s.kind == "class" and s.path == path for s in (symbols_by_name or {}).get(name, ())
+        )
+
+    def _file_classes(name: str) -> list[Symbol]:
+        return [s for s in _file_symbols_by_name.get(name, ()) if s.kind == "class"]
+
+    def _enclosing_class_symbol(name: str, line: int) -> Symbol | None:
+        """The innermost class of this file named ``name`` whose body holds
+        ``line``: the class a ``this`` / ``super`` call is written in."""
+        around = [
+            c for c in _file_classes(name)
+            if c.span is not None and c.span.start_line <= line <= c.span.end_line
+        ]
+        return max(around, key=lambda c: c.span.start_line) if around else None  # type: ignore[union-attr]
+
+    def _member_of(cls: Symbol, member: str) -> Symbol | None:
+        """The member ``member`` declared in the body of ``cls`` (this file),
+        found by position: the evidence a call on that type has in hand."""
+        span = cls.span
+        found = [
+            s for s in _file_symbols_by_name.get(f"{cls.name}.{member}", ())
+            if span is not None and s.span is not None
+            and span.start_line <= s.span.start_line <= span.end_line
+        ]
+        return found[0] if len(found) == 1 else None
+
+    def _member_of_file_type(type_name: str, member: str) -> Symbol | None:
+        """``member`` of the one class of this file named ``type_name``."""
+        classes = _file_classes(type_name)
+        return _member_of(classes[0], member) if len(classes) == 1 else None
 
     def _resolve_value_ref(ref: "tree_sitter.Node", name: str) -> Symbol | None:
         """The symbol a bare identifier used as a VALUE names (WI-sofuh).
@@ -6199,15 +8120,161 @@ def _extract_edges(
                 target = lookup_result.symbol
         return target
 
+    _bindings_memo: list[dict[str, dict[str, str]]] = []
+
+    def _registration_handlers(
+        arg: "tree_sitter.Node", position: str, depth: int = 0,
+    ) -> Iterator[tuple[str, Symbol]]:
+        """The local functions an argument hands over, with their positions.
+
+        A bare identifier naming a repository function or method (resolved
+        as every value reference is, ``_resolve_value_ref``); an inline
+        function the analyzer already made a symbol of (``_cb_<method>``,
+        found by position); and, one level into an option object or an
+        array, the same under ``<position>.<key>`` / ``<position>[<i>]``
+        (``server.ext({method: h})`` -> ``args[0].method``,
+        ``{preHandler: [a]}`` -> ``args[1].preHandler[0]``). An inline
+        function with no symbol is not recorded; one bound to an
+        object-literal key has a symbol named after the key, and is.
+        """
+        if arg.type == "identifier":
+            target = _resolve_value_ref(arg, _node_text(arg, source))
+            if (
+                target is not None
+                and target.kind in ("function", "method")
+                and not _is_cross_package(file_path, target.path)
+            ):
+                yield position, target
+        elif arg.type in ("arrow_function", "function_expression", "function", "generator_function"):
+            sym = (symbol_by_position or {}).get((
+                str(file_path), arg.start_point[0] + 1 + line_offset, arg.start_point[1],
+            ))
+            if sym is not None and sym.kind == "function":
+                yield position, sym
+        elif depth < 2 and arg.type == "array":
+            elements = [c for c in arg.children if c.is_named and c.type != "comment"]
+            for index, element in enumerate(elements):
+                yield from _registration_handlers(element, f"{position}[{index}]", depth + 1)
+        elif depth < 2 and arg.type == "object":
+            for pair in arg.children:
+                key = pair.child_by_field_name("key") if pair.type == "pair" else None
+                value = pair.child_by_field_name("value") if pair.type == "pair" else None
+                if key is None or value is None or key.type not in ("property_identifier", "string"):
+                    continue
+                key_text = _node_text(key, source).strip("'\"")
+                yield from _registration_handlers(value, f"{position}.{key_text}", depth + 1)
+
+    def _names_repository_code(edge: Edge) -> bool:
+        """Whether a call's edge says its callee is the repository's, on this
+        file's evidence: bound here (a local symbol),
+        or reported with a fact that points into the repository: the
+        enclosing class (``this.m()``), a qualifier (emitted only for a class
+        or binding of the repository), a receiver typed by a class this file
+        declares or its table binds, or a bare name its table binds."""
+        if edge.is_resolved:
+            return not edge.dst.endswith(":unresolved") and ":0-0:" not in edge.dst
+        meta = edge.meta or {}
+        if meta.get("enclosing_class") or meta.get("qualifier"):
+            return True
+        hint = meta.get("receiver_type_hint")
+        if hint:
+            head = without_type_arguments(str(hint)).partition(".")[0]
+            return bool(
+                scope.named(head) or scope.namespace(head) or _file_classes(head)
+            )
+        return (
+            meta.get("call_construct") != "method"
+            and scope.named(edge.dst.rsplit(":", 2)[-2]) is not None
+        )
+
+    def _record_registrations(
+        call: "tree_sitter.Node", args_node: "tree_sitter.Node", edges_from: int,
+    ) -> None:
+        """Record a registration UsageContext per local function ``call`` hands
+        to a LIBRARY call that a ``usage:`` row names (WI-movur).
+
+        The gate is ``usage_row_names_call``, asked for the call name and then
+        for each argument's position: no call name is listed in the analyzer,
+        so a new row is enough to make a call recorded, and only the
+        argument a row is about is. The callee
+        must not be repository code (``_names_repository_code``), which this
+        pass reads off the call's own edges whether it bound the call or
+        handed it to the shared pass: which of the two it does may change,
+        and handler detection must not change with it.
+        The positional handler of an
+        Express-style route call is the route extractor's
+        (``_extract_express_usage_contexts``) and is not recorded twice; its
+        option objects are (``{preHandler: [...]}``).
+        """
+        if registration_contexts is None:  # pragma: no cover - the caller checks
+            return
+        name = _registration_call_name(
+            call, source, namespace_imports or {}, named_imports or {},
+            named_import_originals or {},
+        )
+        if name is None or not usage_row_names_call(name, "javascript"):
+            return
+        call_line = call.start_point[0] + 1 + line_offset
+        if any(
+            e.edge_type == "calls" and e.line == call_line and _names_repository_code(e)
+            for e in edges[edges_from:]
+        ):
+            return
+        route_call = _detect_route_call(call, source)[0] is not None
+        args = [a for a in args_node.children if a.is_named and a.type != "comment"]
+        first_string = next(
+            (_node_text(a, source).strip("'\"`") for a in args if a.type == "string"), None,
+        )
+        callee = call.child_by_field_name("function")
+        if callee is not None and callee.type == "identifier":
+            receiver, method = "", _node_text(callee, source)
+        else:
+            receiver, _, method = name.rpartition(".")
+        if not _bindings_memo:
+            _bindings_memo.append(_receiver_bindings(
+                tree.root_node, source, namespace_imports or {}, named_imports or {},
+            ))
+        binding = _bindings_memo[0].get(receiver.split(".")[0], {}) if receiver else {}
+        for index, arg in enumerate(args):
+            if route_call and arg.type != "object":
+                continue
+            for position, handler in _registration_handlers(arg, f"args[{index}]"):
+                # A row names the call AT this argument (a row with no
+                # position takes any): ``yargs.command``'s builder at
+                # args[2] is not recorded when the rows are about args[3].
+                if not usage_row_names_call(name, "javascript", position):
+                    continue
+                metadata: dict[str, Any] = {
+                    "receiver": receiver or None,
+                    "method": method,
+                    "first_string_arg": first_string,
+                    **binding,
+                }
+                registration_contexts.append(UsageContext.create(
+                    kind="call",
+                    context_name=name,
+                    position=position,
+                    path=str(file_path),
+                    span=Span(
+                        start_line=call_line,
+                        end_line=call.end_point[0] + 1 + line_offset,
+                        start_col=call.start_point[1],
+                        end_col=call.end_point[1],
+                    ),
+                    symbol_ref=handler.id,
+                    metadata=metadata,
+                ))
+
     def _emit_value_reference(
         site: "tree_sitter.Node", value_node: "tree_sitter.Node", evidence: str,
     ) -> None:
         """A ``references`` edge to the function a bare identifier in value
         position names, from the enclosing function or the module.
 
-        Shared by the object-literal arms and the META-mino bindings and
-        arrays. A name that resolves to no function, to the referencing
-        function itself, or across an npm package boundary names nothing.
+        Shared by the object-literal arms and by the function values stored
+        in bindings and arrays (META-mino). A name that resolves to no
+        function, to the referencing function itself, or across an npm
+        package boundary names nothing.
         """
         target = _resolve_value_ref(value_node, _node_text(value_node, source))
         if (
@@ -6231,15 +8298,78 @@ def _extract_edges(
                 evidence_type=evidence,
             ))
 
+    def _emit_bound_value_reference(pair: "tree_sitter.Node") -> None:
+        """The ``references`` edge to the function an object-literal key
+        binds inline (``{ create: function () {} }``; WI-tobuf part 2), from
+        the enclosing function or the module: what ``{ create: make }``
+        already gets, so the function and what it calls stay reachable from
+        the code that builds the object."""
+        value = pair.child_by_field_name("value")
+        if value is None or value.type not in _JSTS_BOUND_FUNCTION_VALUES or symbol_by_position is None:
+            return
+        target = symbol_by_position.get((
+            str(file_path), value.start_point[0] + 1 + line_offset, value.start_point[1],
+        ))
+        if target is None or (target.meta or {}).get("anonymous") is True:
+            return
+        holder = _get_enclosing_function(
+            pair, source, file_path, global_symbols, symbol_by_position, line_offset,
+        ) or module_symbol
+        if holder is not None and holder.id != target.id:
+            edges.append(Edge.create(
+                src=holder.id,
+                dst=target.id,
+                edge_type="references",
+                line=pair.start_point[0] + 1 + line_offset,
+                origin=PASS_ID,
+                origin_run_id=run.execution_id,
+                evidence_type="object_field_reference",
+            ))
+
     edges: list[Edge] = []
-    # Track variable types for type inference: var_name -> class_name
-    var_types: dict[str, str] = {}
+    # Variable types for type inference: var_name -> class_name. A local or a
+    # parameter closes with the function that binds it (``ScopedVarTypes``,
+    # INV-zabud); a binding outside every function is seen by all of them.
+    var_types = ScopedVarTypes()
     # INV-misup: the catalogue module of a ``new``-constructed local, keyed by
     # variable name, beside ``var_types`` (which keeps the bare class name for
-    # in-repo resolution). Only catalogued constructors land here.
-    var_ctor_modules: dict[str, str] = {}
+    # in-repo resolution). Only catalogued constructors land here. Scoped the
+    # same way.
+    var_ctor_modules = ScopedVarTypes()
+    # ``this.<name>`` receivers: what each class says its members hold
+    # (``_class_member_types``), read once per class.
+    member_types: dict[tuple[int, int], dict[str, str]] = {}
+
+    def _this_member_type(site: "tree_sitter.Node", member: str) -> str | None:
+        cls = _enclosing_class_node(site)
+        if cls is None:
+            return None
+        key = (cls.start_byte, cls.end_byte)
+        if key not in member_types:
+            member_types[key] = _class_member_types(
+                cls, source, lambda alias: scope.namespace(alias) is not None,
+            )
+        return member_types[key].get(member)
+
+    def _class_expression_member(cls: "tree_sitter.Node", member: str) -> Symbol | None:
+        """The method ``member`` of the class expression ``cls``, found by
+        position: its symbol is named ``member`` alone (no class symbol is
+        made for a class expression)."""
+        found = [
+            (symbol_by_position or {}).get((
+                str(file_path), m.start_point[0] + 1 + line_offset, m.start_point[1],
+            ))
+            for m in cls.child_by_field_name("body").named_children  # type: ignore[union-attr]
+            if m.type == "method_definition" and _find_name_in_children(m, source) == member
+        ]
+        return found[0] if len(found) == 1 else None
 
     for node in iter_tree(tree.root_node):
+        var_types.close_scopes_before(node)
+        var_ctor_modules.close_scopes_before(node)
+        if node.type in _JS_FUNCTION_SCOPES:
+            var_types.open_scope(node)
+            var_ctor_modules.open_scope(node)
         # Import statements
         if node.type == "import_statement":
             for child in node.children:
@@ -6247,17 +8377,19 @@ def _extract_edges(
                     # WI-fiham: the call path's spelling, scheme dropped.
                     module_name = _strip_import_scheme(
                         _node_text(child, source).strip("'\""))
-                    dst_id = f"{lang}:{module_name}:0-0:module:module"
-                    edge = Edge.create(
-                        src=file_id,
-                        dst=dst_id,
-                        edge_type="imports",
-                        line=node.start_point[0] + 1 + line_offset,
-                        origin=PASS_ID,
-                        origin_run_id=run.execution_id,
-                        evidence_type="import_static",
-                    )
-                    edges.append(edge)
+                    # An empty specifier (``''``, a bare ``node:``) names no
+                    # module: no edge, rather than a dst with an empty path
+                    # slot (WI-sagur).
+                    if module_name:
+                        edges.append(Edge.create(
+                            src=file_id,
+                            dst=f"{lang}:{module_name}:0-0:module:module",
+                            edge_type="imports",
+                            line=node.start_point[0] + 1 + line_offset,
+                            origin=PASS_ID,
+                            origin_run_id=run.execution_id,
+                            evidence_type="import_static",
+                        ))
                     break
 
         # Function/method declarations - extract parameter types for type inference
@@ -6267,7 +8399,7 @@ def _extract_edges(
             "generator_function_declaration", "generator_function",
         ):
             param_types = _extract_param_types(node, source)
-            # Add parameter types to var_types for method call resolution
+            # Parameter types, for method call resolution inside the function.
             for param_name, param_type in param_types.items():
                 var_types[param_name] = param_type
 
@@ -6287,10 +8419,10 @@ def _extract_edges(
                 elif child.type == "arguments":
                     args_node = child
 
-            # WI-zavad anon-callback slice: IIFE companion edge. When a call's
+            # IIFE companion edge (WI-zavad). When a call's
             # callee is a parenthesized anonymous function ``(function(){})()``,
             # emit a ``calls`` edge from the enclosing scope to the IIFE symbol
-            # (it runs immediately at load) so the new symbol is not a dead-code
+            # (it runs immediately at load) so the IIFE symbol is not a dead-code
             # false-positive and its invocation is visible in the graph.
             iife_callee = node.child_by_field_name("function")
             if (
@@ -6322,6 +8454,7 @@ def _extract_edges(
                                     origin=PASS_ID,
                                     origin_run_id=run.execution_id,
                                     evidence_type="ast_call_direct",
+                                    resolved_by=resolved_by.LEXICAL_SCOPE,
                                 ))
                         break
 
@@ -6334,17 +8467,16 @@ def _extract_edges(
                             # WI-fiham: the call path's spelling, scheme dropped.
                             module_name = _strip_import_scheme(
                                 _node_text(arg, source).strip("'\""))
-                            dst_id = f"{lang}:{module_name}:0-0:module:module"
-                            edge = Edge.create(
-                                src=file_id,
-                                dst=dst_id,
-                                edge_type="imports",
-                                line=node.start_point[0] + 1 + line_offset,
-                                origin=PASS_ID,
-                                origin_run_id=run.execution_id,
-                                evidence_type="require_static",
-                            )
-                            edges.append(edge)
+                            if module_name:  # ``require('')``: no module (WI-sagur)
+                                edges.append(Edge.create(
+                                    src=file_id,
+                                    dst=f"{lang}:{module_name}:0-0:module:module",
+                                    edge_type="imports",
+                                    line=node.start_point[0] + 1 + line_offset,
+                                    origin=PASS_ID,
+                                    origin_run_id=run.execution_id,
+                                    evidence_type="require_static",
+                                ))
                             break
                         elif arg.type == "identifier":
                             var_name = _node_text(arg, source)
@@ -6373,6 +8505,17 @@ def _extract_edges(
                     # read ``function f(exec) { exec(c) }`` as
                     # ``child_process.exec``.
                     _binding = binder.bind(func_node, func_name)
+                    # WI-riloj: a ``const`` holding a function of this file
+                    # (``const h = target; h()``) is a call of that function;
+                    # a local such ``const`` binds as a value otherwise, a
+                    # module one as its variable node, which leads nowhere.
+                    if _binding is not None and (
+                        _binding[0] == _BOUND_LOCAL
+                        or (_binding[1] is not None and _binding[1].kind == "variable")
+                    ):
+                        _held = binder.const_function(func_node, func_name)
+                        if _held is not None:
+                            _binding = (_BOUND_SYMBOL, _held)
                     _bound_kind = _binding[0] if _binding is not None else None
                     # A module object bound by ``import m from 'x'`` /
                     # ``import * as m`` / ``const m = require('x')`` and then
@@ -6394,113 +8537,22 @@ def _extract_edges(
                         pass
                     elif (current_function := (_get_enclosing_function(node, source, file_path, global_symbols, symbol_by_position, line_offset) or module_symbol)):
                         callee = None
-                        # ADR-0039 ruling 6: each route below grades its
-                        # match, and Edge.create interpolates the grade in
-                        # the ast_call_direct band.
-                        resolution_score = _JS_ROUTE_SCORE_EXACT
                         if _binding is not None and _binding[0] == _BOUND_SYMBOL:
                             # Proven by position: the declaration this call
-                            # site sees. Stronger than every name heuristic
-                            # below, including an explicit-import match.
+                            # site sees (hoisting, nested functions, the
+                            # file's module scope).
                             callee = _binding[1]
-                        # Otherwise: import-path disambiguation first
-                        # (cross-package same-name functions, e.g. two packages
-                        # both export ``process()`` but main.js imports from one
-                        # specific module).  Falls back to resolver if no named
-                        # import exists for this function name.
-                        import_module = (named_imports or {}).get(func_name)
-                        # WI-jomik: a name imported from an external module is
-                        # that module's; no name lookup may hand it a same-named
-                        # in-repo symbol (``const {resolve} =
-                        # require('node:path')`` -> express's ``var resolve``).
-                        # It falls to the named-import unresolved edge below.
-                        _import_external = (
-                            callee is None and _external_module(import_module)
+                        # ADR-0064: a name the file imports from a file of
+                        # the repository is the shared pass's to bind: the
+                        # table (``_import_scopes``) says which file and
+                        # which name. Nothing here looks a callee up by its
+                        # name among the repository's declarations: the
+                        # same npm package, the run-wide resolver and the
+                        # import-path match are no reasons to bind.
+                        _in_table = (
+                            callee is None and _bound_kind == _BOUND_IMPORT
+                            and scope.named(func_name) is not None
                         )
-                        if (
-                            callee is None and import_module and symbols_by_name
-                            and not _import_external
-                        ):
-                            callee = _disambiguate_by_import(
-                                import_module, file_path, func_name, symbols_by_name,
-                            )
-                            if callee is not None:
-                                # An explicit-import match is exact too.
-                                resolution_score = _JS_ROUTE_SCORE_EXACT
-                        # Try same-package preference (avoids cross-package
-                        # false positives for common names like error,
-                        # resolve, reject when there's no import).
-                        if callee is None and symbols_by_name and not _import_external:
-                            callee = _same_package_candidate(
-                                file_path, func_name, symbols_by_name,
-                            )
-                            if callee is not None:
-                                resolution_score = _JS_ROUTE_SCORE_SAME_PACKAGE
-                        # INV-fahub: a bare ``foo()`` that resolves only via a
-                        # weak short-name SUFFIX to a DIFFERENT class's method is
-                        # the magnet (dozens of call sites -> one arbitrary
-                        # ``Beta.persist``). Withhold that bind and stamp the
-                        # enclosing class so the inherited_calls Site-1 walker can
-                        # recover a genuine inherited implicit-``this`` call; free
-                        # functions, same-class methods, and exact matches bind.
-                        magnet_deferred = False
-                        if callee is None and not _import_external:
-                            lookup_result = resolver.lookup(func_name, caller_path=_caller_path)
-                            if lookup_result.found and lookup_result.symbol is not None:
-                                # Cross-package guard: the resolver fallback
-                                # should not cross npm packages (import-path
-                                # and same-package checks above already had
-                                # their chance to find a valid callee).
-                                if not _is_cross_package(
-                                    file_path, lookup_result.symbol.path,
-                                ):
-                                    _sym = lookup_result.symbol
-                                    _enclosing_type = _jsts_enclosing_class(node, source)
-                                    if defer_bare_method_call(
-                                        _sym.kind, _sym.name,
-                                        lookup_result.match_type, _enclosing_type,
-                                    ):
-                                        edges.append(make_unresolved_edge(
-                                            lang, current_function.id, func_name,
-                                            node.start_point[0] + 1 + line_offset,
-                                            PASS_ID, run.execution_id,
-                                            enclosing_class=_enclosing_type,
-                                        ))
-                                        magnet_deferred = True
-                                    else:
-                                        callee = _sym
-                                        resolution_score = (
-                                            _JS_ROUTE_SCORE_RESOLVER
-                                            * lookup_result.confidence
-                                        )
-                            elif defer_unresolved_tie(lookup_result):
-                                # A tie among methods (WI-jomik: no guess) is
-                                # deferred exactly as a weak pick is.
-                                edges.append(make_unresolved_edge(
-                                    lang, current_function.id, func_name,
-                                    node.start_point[0] + 1 + line_offset,
-                                    PASS_ID, run.execution_id,
-                                    enclosing_class=_jsts_enclosing_class(node, source),
-                                ))
-                                magnet_deferred = True
-                        if (
-                            callee is not None
-                            and _called_module is not None
-                            and callee.kind == "variable"
-                        ):
-                            # The name lookup found a module-binding VARIABLE
-                            # (``const express = require('express')`` mints one)
-                            # rather than a function: that is the import
-                            # binding itself, not a callee.
-                            callee = None
-                        if (
-                            callee is None and _called_module is not None
-                            and default_export_of is not None
-                        ):
-                            # WI-halol: a called default binding of an
-                            # in-tree package is its entry's default export.
-                            callee = default_export_of(_called_module, file_path)
-                            resolution_score = _JS_ROUTE_SCORE_EXACT
                         if callee is not None:
                             edge = Edge.create(
                                 src=current_function.id,
@@ -6510,14 +8562,24 @@ def _extract_edges(
                                 origin=PASS_ID,
                                 origin_run_id=run.execution_id,
                                 evidence_type="ast_call_direct",
-                                resolution_score=resolution_score,
+                                resolution_score=_JS_ROUTE_SCORE_EXACT,
+                                resolved_by=resolved_by.LEXICAL_SCOPE,
                             )
                             edges.append(edge)
-                        elif magnet_deferred:
-                            # Deferred to Site-1 above (unresolved edge already
-                            # emitted with the enclosing_class hint); do not also
-                            # emit a named-import / known-global fallback edge.
-                            pass
+                        elif _in_table:
+                            # The LOCAL name: the table is keyed by it
+                            # (``import {helper as h}``; ``h()``), and a
+                            # default import's binding names the default
+                            # export's declaration.
+                            edges.append(make_unresolved_edge(
+                                lang, current_function.id, func_name,
+                                node.start_point[0] + 1 + line_offset,
+                                PASS_ID, run.execution_id,
+                                module_hint=_normalize_import_module_hint(
+                                    (named_imports or {}).get(func_name)
+                                    or namespace_imports[func_name]
+                                ),
+                            ))
                         elif (named_imports or {}).get(func_name):
                             # WI-banaf: when a named-imported function is
                             # called but doesn't resolve to an intra-repo
@@ -6563,7 +8625,7 @@ def _extract_edges(
                             # are the function itself, matching the catalog's
                             # ``module: fetch, functions: [fetch]`` shape so the
                             # io-boundaries layer can tag the network call
-                            # (WI-zavad / emission-parity F2).
+                            # (WI-zavad).
                             dst_id = f"{lang}:{func_name}:0-0:{func_name}:unresolved"
                             edge = Edge.create(
                                 src=current_function.id,
@@ -6598,8 +8660,9 @@ def _extract_edges(
                                 ),
                             ))
                         elif _binding is None:
-                            # A name no scope in this file binds, not imported,
-                            # and carried by no in-repo symbol (WI-fahod).
+                            # A name no scope in this file binds and nothing
+                            # imports (WI-fahod): a global, or a declaration
+                            # of another script the analyzer cannot see.
                             # Emitting nothing would make the ADR-0017 walk
                             # record an escape where a call stands (no
                             # ``callees_at`` entry). The ``external`` placeholder is python's
@@ -6619,7 +8682,11 @@ def _extract_edges(
                                 ret_name = _extract_jsts_return_type_name(
                                     callee.signature
                                 )
-                                if ret_name and node.parent and node.parent.type == "variable_declarator":
+                                if (
+                                    ret_name and node.parent
+                                    and node.parent.type == "variable_declarator"
+                                    and node.parent.child_by_field_name("type") is None
+                                ):
                                     # Check return type is a known class
                                     class_result = class_resolver.lookup(ret_name)
                                     if class_result.found:
@@ -6671,27 +8738,75 @@ def _extract_edges(
                             ))
 
                     if method_name:
-                        is_this_call = obj_node and obj_node.type == "this"
-                        current_class_name = _get_class_context(node, source)
+                        # The innermost class owns ``this``; a class
+                        # EXPRESSION has no class symbol, so its members are
+                        # found by position (``_class_expression_member``).
+                        _class_node = _enclosing_class_node(node)
+                        _in_expression = _class_node is not None and _class_node.type == "class"
+                        current_class_name = (
+                            None if _in_expression else _get_class_context(node, source)
+                        )
                         obj_name = _node_text(obj_node, source) if obj_node and obj_node.type == "identifier" else None
                         edge_added = False
 
-                        # Case 1: this.method()
-                        if is_this_call and current_class_name:
-                            full_name = f"{current_class_name}.{method_name}"
-                            lookup_result = resolver.lookup(full_name, caller_path=_caller_path)
-                            if lookup_result.found and lookup_result.symbol is not None:
-                                edge = Edge.create(
+                        _line = node.start_point[0] + 1 + line_offset
+                        # ADR-0064: a call is bound here only on evidence
+                        # JavaScript itself gives and this file holds: a
+                        # member of the enclosing class (``this.m()``) or of
+                        # the receiver's type, declared in this file. Any
+                        # other call goes out with its facts and the shared
+                        # pass (inherited_calls) decides from this file's
+                        # import table: the type's file, its ancestors.
+                        _own_class = (
+                            _enclosing_class_symbol(current_class_name, _line)
+                            if current_class_name else None
+                        )
+
+                        # Case 1: this.method(), super.method(). A class
+                        # expression's own member is found by position; one
+                        # it does not declare goes out on the placeholder
+                        # below: there is no class symbol to walk from.
+                        if (
+                            obj_node is not None and obj_node.type in ("this", "super")
+                            and (_own_class is not None or _in_expression)
+                        ):
+                            _own_member = (
+                                (
+                                    _member_of(_own_class, method_name) if _own_class is not None
+                                    else _class_expression_member(
+                                        _class_node, method_name,  # type: ignore[arg-type]
+                                    )
+                                )
+                                if obj_node.type == "this" else None
+                            )
+                            if _own_member is not None:
+                                edges.append(Edge.create(
                                     src=current_function.id,
-                                    dst=lookup_result.symbol.id,
+                                    dst=_own_member.id,
                                     edge_type="calls",
-                                    line=node.start_point[0] + 1 + line_offset,
+                                    line=_line,
                                     origin=PASS_ID,
                                     origin_run_id=run.execution_id,
-                                    evidence_type="ast_method_this",
-                                    resolution_score=lookup_result.confidence,
+                                    evidence_type="ast_call",
+                                    resolution_score=_JS_ROUTE_SCORE_EXACT,
+                                    resolved_by=resolved_by.OWN_TYPE,
+                                ))
+                                edge_added = True
+                            elif _own_class is not None:
+                                # Inherited, or written on the parent: the
+                                # walk starts at exactly this class (its id,
+                                # found by position), at its parents for
+                                # ``super``.
+                                _stub = make_unresolved_edge(
+                                    lang, current_function.id, method_name, _line,
+                                    PASS_ID, run.execution_id,
+                                    enclosing_class=_own_class.name,
+                                    super_receiver=obj_node.type == "super",
+                                    call_construct="method",
                                 )
-                                edges.append(edge)
+                                if _stub.meta is not None:
+                                    _stub.meta["enclosing_class_id"] = _own_class.id
+                                edges.append(_stub)
                                 edge_added = True
 
                         # Case 1b: this.property.method() via constructor injection
@@ -6707,129 +8822,68 @@ def _extract_edges(
                                 elif mc.type == "property_identifier":
                                     property_name = _node_text(mc, source)
                             # If we have this.propertyName and propertyName has a known type
-                            if this_node and property_name and property_name in var_types:
-                                type_class_name = var_types[property_name]
-                                full_name = f"{type_class_name}.{method_name}"
-                                # Try import-path disambiguation first (monorepo duplicate names)
-                                import_module = (named_imports or {}).get(type_class_name)
-                                callee = None
-                                if import_module and symbols_by_name:
-                                    callee = _disambiguate_by_import(
-                                        import_module, file_path, full_name, symbols_by_name,
-                                    )
-                                if callee is None:
-                                    lookup_result = resolver.lookup(full_name, caller_path=_caller_path)
-                                    if lookup_result.found and lookup_result.symbol is not None:
-                                        callee = lookup_result.symbol
+                            type_class_name = (
+                                _this_member_type(node, property_name)
+                                if this_node and property_name else None
+                            )
+                            if type_class_name is not None:
+                                callee = _member_of_file_type(
+                                    without_type_arguments(type_class_name), method_name,
+                                )
                                 if callee is not None:
-                                    edge = Edge.create(
+                                    edges.append(Edge.create(
                                         src=current_function.id,
                                         dst=callee.id,
                                         edge_type="calls",
-                                        line=node.start_point[0] + 1 + line_offset,
+                                        line=_line,
                                         origin=PASS_ID,
                                         origin_run_id=run.execution_id,
-                                        evidence_type="ast_method_this_property",
-                                    )
-                                    edges.append(edge)
-                                    edge_added = True
-
-                        # Case 2: alias.func() via namespace import
-                        elif obj_name and obj_name in namespace_imports:
-                            # This is a namespace call: alias.func() or alias.Class()
-                            # Resolve via global symbols using import path as hint
-                            # to disambiguate when same name exists in multiple modules
-                            import_path = namespace_imports[obj_name]
-                            # WI-jomik: a member of an external module is the
-                            # module's; a lone same-named in-repo symbol is a
-                            # namesake (knex ``path.join`` -> ``Builder.join``:
-                            # NameResolver applies a hint only AMONG candidates).
-                            _ns_external = _external_module(import_path)
-                            # WI-halol: a member of an in-tree package's module
-                            # object (``const b = require('@ws/b'); b.helper()``,
-                            # ``import * as C from '@ws/c'; C.shout()``) takes
-                            # the answer a named binding of it takes (WI-rilof),
-                            # before the cross-package guard below refuses it.
-                            # WI-povub: a RELATIVE one names the file, so of
-                            # several same-named functions the call is that
-                            # file's; the name-keyed table keeps only the one
-                            # enumerated last.
-                            ns_target = (
-                                _disambiguate_by_import(
-                                    import_path, file_path, method_name, symbols_by_name,
-                                )
-                                if symbols_by_name and not _ns_external
-                                and (import_path.startswith(".") or obj_name in module_objects)
-                                else None
-                            )
-                            lookup_result = (
-                                LookupResult(symbol=None) if _ns_external
-                                else resolver.lookup(
-                                    method_name, path_hint=import_path,
-                                    caller_path=_caller_path,
-                                )
-                            )
-                            if ns_target is None and lookup_result.found and lookup_result.symbol is not None:
-                                # Cross-package guard: block resolution when
-                                # the target lives in a different npm package.
-                                if not _is_cross_package(file_path, lookup_result.symbol.path):
-                                    ns_target = lookup_result.symbol
-                            if ns_target is not None:
-                                # The in-tree candidate is an exact package
-                                # match; the resolver's grade is for its own.
-                                ns_conf = (
-                                    lookup_result.confidence
-                                    if lookup_result.symbol is ns_target else 1.0
-                                )
-                                is_class = ns_target.kind == "class"
-                                edge = Edge.create(
-                                    src=current_function.id,
-                                    dst=ns_target.id,
-                                    edge_type="instantiates" if is_class else "calls",
-                                    line=node.start_point[0] + 1 + line_offset,
-                                    origin=PASS_ID,
-                                    origin_run_id=run.execution_id,
-                                    evidence_type="ast_new" if is_class else "ast_call_namespace",
-                                    resolution_score=(
-                                        ns_conf if is_class else None
-                                    ),
-                                    # ADR-0039 caller-valued: ast_call_namespace is a
-                                    # pending-classification placeholder with no seeded
-                                    # band (its cluster-D audit may fold it into
-                                    # ast_call_direct), so it keeps this value until then.
-                                    confidence=(
-                                        None if is_class
-                                        else 0.90 * ns_conf
-                                    ),
-                                )
-                                edges.append(edge)
+                                        evidence_type="ast_call",
+                                        resolved_by=resolved_by.RECEIVER_TYPE,
+                                    ))
+                                else:
+                                    edges.append(make_unresolved_edge(
+                                        lang, current_function.id, method_name, _line,
+                                        PASS_ID, run.execution_id,
+                                        receiver_type_hint=type_class_name,
+                                        call_construct="method",
+                                    ))
                                 edge_added = True
-                            if not edge_added:
-                                # WI-vurop: fall back to an unresolved-call
+
+                        # Case 2: alias.func() via a namespace or default import
+                        elif obj_name and obj_name in namespace_imports:
+                            import_path = namespace_imports[obj_name]
+                            if scope.namespace(obj_name) is not None or scope.named(obj_name) is not None:
+                                # A module object (``import * as util``) or a
+                                # default export (``import Util from``) of a
+                                # file of the repository: the call names its
+                                # owner, and the table says which file's.
+                                edges.append(make_unresolved_edge(
+                                    lang, current_function.id, method_name, _line,
+                                    PASS_ID, run.execution_id,
+                                    module_hint=_normalize_import_module_hint(import_path),
+                                    qualifier=obj_name,
+                                    call_construct="method",
+                                    stdlib_member_name=method_name in JS_BUILTIN_METHODS,
+                                ))
+                            else:
+                                # WI-vurop: a library's member: an unresolved
                                 # edge so io-boundaries can match the catalog
                                 # against Node built-ins and third-party HTTP
                                 # clients imported via ``import * as fs`` or
                                 # ``import axios from 'axios'``.
-                                module_hint = _normalize_import_module_hint(import_path)
-                                dst_id = f"{lang}:{module_hint}:0-0:{method_name}:unresolved"
-                                edge = Edge.create(
-                                    src=current_function.id,
-                                    dst=dst_id,
-                                    edge_type="calls",
-                                    line=node.start_point[0] + 1 + line_offset,
-                                    origin=PASS_ID,
-                                    origin_run_id=run.execution_id,
-                                    evidence_type="ast_method_inferred",
-                                    is_resolved=False,
-                                )
-                                edges.append(edge)
-                                edge_added = True
+                                edges.append(_library_member_call(
+                                    lang, current_function.id,
+                                    _normalize_import_module_hint(import_path),
+                                    method_name, _line, run.execution_id,
+                                ))
+                            edge_added = True
 
                         # WI-jomik: a receiver whose TYPE is a named import
                         # from an external module (``new Subject()`` from
                         # ``rxjs``, ``s: Subject``) calls that module's method,
-                        # not a same-named in-repo one (jotai: rxjs
-                        # ``subject.subscribe`` -> a test object's
+                        # not a same-named in-repo one (rxjs
+                        # ``subject.subscribe`` must not bind a test object's
                         # ``subscribe``). A catalogued constructor keeps its
                         # own route below (``_named_receiver_module``).
                         elif (
@@ -6843,7 +8897,7 @@ def _extract_edges(
                         ):
                             edges.append(make_unresolved_edge(
                                 lang, current_function.id, method_name,
-                                node.start_point[0] + 1 + line_offset,
+                                _line,
                                 PASS_ID, run.execution_id,
                                 module_hint=_normalize_import_module_hint(
                                     (named_imports or {})[var_types[obj_name]],
@@ -6853,30 +8907,23 @@ def _extract_edges(
                             ))
                             edge_added = True
 
-                        # Case 3: variable.method() via type inference
+                        # Case 3: variable.method() via type inference. A
+                        # type of another file, or a member this file's class
+                        # inherits, goes out on the terminal placeholder
+                        # below with ``receiver_type_hint`` (after the
+                        # catalogue routes have had their look).
                         elif obj_name and obj_name in var_types:
-                            type_class_name = var_types[obj_name]
-                            full_name = f"{type_class_name}.{method_name}"
-                            # Try import-path disambiguation first (monorepo duplicate names)
-                            import_module = (named_imports or {}).get(type_class_name)
-                            callee = None
-                            if import_module and symbols_by_name:
-                                callee = _disambiguate_by_import(
-                                    import_module, file_path, full_name, symbols_by_name,
-                                )
-                            if callee is None:
-                                lookup_result = resolver.lookup(full_name, caller_path=_caller_path)
-                                if lookup_result.found and lookup_result.symbol is not None:
-                                    callee = lookup_result.symbol
+                            callee = _member_of_file_type(var_types[obj_name], method_name)
                             if callee is not None:
                                 edge = Edge.create(
                                     src=current_function.id,
                                     dst=callee.id,
                                     edge_type="calls",
-                                    line=node.start_point[0] + 1 + line_offset,
+                                    line=_line,
                                     origin=PASS_ID,
                                     origin_run_id=run.execution_id,
-                                    evidence_type="ast_method_type_inferred",
+                                    evidence_type="ast_call",
+                                    resolved_by=resolved_by.RECEIVER_TYPE,
                                 )
                                 edges.append(edge)
                                 edge_added = True
@@ -6902,18 +8949,10 @@ def _extract_edges(
                             and obj_name not in (named_imports or {})
                             and obj_name not in var_types
                         ):
-                            dst_id = f"{lang}:{obj_name}:0-0:{method_name}:unresolved"
-                            edge = Edge.create(
-                                src=current_function.id,
-                                dst=dst_id,
-                                edge_type="calls",
-                                line=node.start_point[0] + 1 + line_offset,
-                                origin=PASS_ID,
-                                origin_run_id=run.execution_id,
-                                evidence_type="ast_method_inferred",
-                                is_resolved=False,
-                            )
-                            edges.append(edge)
+                            edges.append(_library_member_call(
+                                lang, current_function.id, obj_name, method_name,
+                                node.start_point[0] + 1 + line_offset, run.execution_id,
+                            ))
                             edge_added = True
 
                         # INV-misup: a receiver bound by construction whose
@@ -6970,18 +9009,9 @@ def _extract_edges(
                                 obj_node, source, namespace_imports,
                             )
                             if _prom is not None:
-                                edges.append(Edge.create(
-                                    src=current_function.id,
-                                    dst=(
-                                        f"{lang}:{_prom}:0-0:"
-                                        f"{method_name}:unresolved"
-                                    ),
-                                    edge_type="calls",
-                                    line=node.start_point[0] + 1 + line_offset,
-                                    origin=PASS_ID,
-                                    origin_run_id=run.execution_id,
-                                    evidence_type="ast_method_inferred",
-                                    is_resolved=False,
+                                edges.append(_library_member_call(
+                                    lang, current_function.id, _prom, method_name,
+                                    node.start_point[0] + 1 + line_offset, run.execution_id,
                                 ))
                                 edge_added = True
 
@@ -7005,60 +9035,41 @@ def _extract_edges(
                                 ))
                                 edge_added = True
 
-                        # Case 4: Fallback - method name match with low confidence.
-                        # Emit only one edge to the best candidate (not all
-                        # candidates) to avoid name-collision fanout where
-                        # every class with the same method name gets linked.
-                        # Skip built-in method names (get, set, forEach, etc.)
-                        # that exist on Array/Map/Set/Object — resolving these
-                        # to user-defined classes inflates in-degree.
-                        if not edge_added and method_name not in JS_BUILTIN_METHODS:
-                            lookup_result = method_resolver.lookup(method_name, caller_path=_caller_path)
-                            if lookup_result.found and lookup_result.symbol is not None:
-                                # Cross-package guard: low-confidence method
-                                # inference should not cross npm packages.
-                                if not _is_cross_package(file_path, lookup_result.symbol.path):
-                                    _sym = lookup_result.symbol
-                                    _enclosing_type = _jsts_enclosing_class(node, source)
-                                    # INV-fahub: the untyped ``obj.method()``
-                                    # fanout — an AMBIGUOUS (2-way) short-name
-                                    # match to an UNRELATED class's method is the
-                                    # magnet. Withhold it and stamp the enclosing
-                                    # class for Site-1 recovery; a single-candidate
-                                    # (``exact``) match and a same-class method
-                                    # still bind.
-                                    if defer_bare_method_call(
-                                        _sym.kind, _sym.name,
-                                        lookup_result.match_type, _enclosing_type,
-                                    ):
-                                        edges.append(make_unresolved_edge(
-                                            lang, current_function.id, method_name,
-                                            node.start_point[0] + 1 + line_offset,
-                                            PASS_ID, run.execution_id,
-                                            enclosing_class=_enclosing_type,
-                                        ))
-                                        edge_added = True
-                                    else:
-                                        edge = Edge.create(
-                                            src=current_function.id,
-                                            dst=_sym.id,
-                                            edge_type="calls",
-                                            line=node.start_point[0] + 1 + line_offset,
-                                            origin=PASS_ID,
-                                            origin_run_id=run.execution_id,
-                                            evidence_type="ast_method_inferred",
-                                            resolution_score=lookup_result.confidence,
-                                        )
-                                        edges.append(edge)
-                                        edge_added = True
-                            elif defer_unresolved_tie(lookup_result):
-                                # A tie among methods (WI-jomik: no guess) is
-                                # deferred exactly as a weak pick is.
+                        # A receiver that NAMES a type or a module: a class
+                        # this file declares or imports by name
+                        # (``Util.helper()``), or a namespace binding's member
+                        # (``ns.Util.helper()``). The owner goes out as
+                        # ``qualifier``; which declaration it is, and its
+                        # member, are the shared pass's to find. A variable
+                        # (anything ``var_types`` types, any local) is no
+                        # qualifier.
+                        if not edge_added and obj_node is not None:
+                            _qualifier: str | None = None
+                            if obj_name and obj_name not in var_types:
+                                _owner = binder.bind(obj_node, obj_name)
+                                if (
+                                    (_owner is not None and _owner[0] == _BOUND_SYMBOL
+                                     and _owner[1] is not None and _owner[1].kind == "class")
+                                    or (_owner is not None and _owner[0] == _BOUND_IMPORT
+                                        and scope.named(obj_name) is not None)
+                                ):
+                                    _qualifier = obj_name
+                            elif obj_node.type == "member_expression":
+                                _head = obj_node.child_by_field_name("object")
+                                _prop = obj_node.child_by_field_name("property")
+                                if (
+                                    _head is not None and _prop is not None
+                                    and _head.type == "identifier"
+                                    and scope.namespace(_node_text(_head, source)) is not None
+                                ):
+                                    _qualifier = _node_text(obj_node, source)
+                            if _qualifier is not None:
                                 edges.append(make_unresolved_edge(
-                                    lang, current_function.id, method_name,
-                                    node.start_point[0] + 1 + line_offset,
+                                    lang, current_function.id, method_name, _line,
                                     PASS_ID, run.execution_id,
-                                    enclosing_class=_jsts_enclosing_class(node, source),
+                                    qualifier=_qualifier,
+                                    call_construct="method",
+                                    stdlib_member_name=method_name in JS_BUILTIN_METHODS,
                                 ))
                                 edge_added = True
 
@@ -7075,15 +9086,12 @@ def _extract_edges(
                         # blind to such calls.
                         # It reaches no catalogue row (``gate_named_entry`` refuses
                         # a method-kind hit with no module hint), so it is
-                        # disclosure and walk coverage, not recall. ``this`` and a
-                        # ``this.prop`` receiver keep their Site-1 / Site-1b
-                        # paths; a typed receiver whose class the analyzer knows
-                        # still carries ``receiver_type_hint`` for the linkers.
-                        if (
-                            not edge_added
-                            and obj_node is not None
-                            and not is_this_call
-                        ):
+                        # disclosure and walk coverage, not recall. A typed
+                        # receiver carries ``receiver_type_hint`` (the type as
+                        # the analyzer knows it) for the shared pass, which
+                        # finds the type through this file's imports (ADR-0064).
+                        # ``this`` outside every class lands here too.
+                        if not edge_added and obj_node is not None:
                             edges.append(make_unresolved_edge(
                                 lang, current_function.id, method_name,
                                 node.start_point[0] + 1 + line_offset,
@@ -7092,6 +9100,7 @@ def _extract_edges(
                                     var_types.get(obj_name) if obj_name else None
                                 ),
                                 call_construct="method",
+                                stdlib_member_name=method_name in JS_BUILTIN_METHODS,
                             ))
                             edge_added = True
 
@@ -7114,18 +9123,12 @@ def _extract_edges(
                         # inside a Promise callback) names nothing and a
                         # declaration in this file wins over another file's.
                         target = _resolve_value_ref(arg, arg_name)
-                        # Route symbols can shadow function symbols in
-                        # global_symbols (last-one-wins).
-                        #
-                        # A route marker built by make_route_symbol is named
+                        # Every route marker (Express, JSX <Route>, router
+                        # configs) is built by make_route_symbol and named
                         # "{METHOD} {path}", which is never a valid identifier,
-                        # so an identifier lookup cannot return it and no
-                        # route-marker disambiguation is needed here (WI-zugob).
-                        # This does NOT hold for JSX <Route> markers: they are
-                        # hand-built in _extract_symbols and named after their
-                        # component, so a name lookup outside the binder's reach
-                        # (no import, no in-scope declaration) can return the
-                        # route marker in place of the component function.
+                        # so an identifier lookup in global_symbols cannot
+                        # return one and no route-marker disambiguation is
+                        # needed here (WI-zugob).
                         if (
                             target is not None
                             and target.kind in ("function", "method", "route")
@@ -7152,12 +9155,14 @@ def _extract_edges(
                                 origin_run_id=run.execution_id,
                                 evidence_type="callback_argument_reference",
                             ))
-                    # WI-zavad anon-callback slice: companion references edge for
-                    # inline anonymous callbacks (see helper).
+                    # Companion references edge for inline anonymous callbacks
+                    # (see helper; WI-zavad).
                     _emit_anon_callback_reference_edges(
                         node, args_node, current_function, symbol_by_position,
                         file_path, line_offset, run, edges,
                     )
+                if registration_contexts is not None:
+                    _record_registrations(node, args_node, _edges_before_call)
 
             # Middleware chain edges: for Express-style route registrations
             # with multiple middleware/handler arguments, create edges between
@@ -7218,19 +9223,29 @@ def _extract_edges(
                 edges, _edges_before_call, node, source, lang,
             )
             _stamp_listener_event_crossing(edges, _edges_before_call, node, source)
+            _stamp_callee_token(edges, _edges_before_call, func_node, source, line_offset)
 
         # new ClassName() or new namespace.ClassName()
         elif node.type == "new_expression":
             current_function = _get_enclosing_function(node, source, file_path, global_symbols, symbol_by_position, line_offset) or module_symbol
             class_name = None
             target_sym = None
+            _by = None
             lookup_confidence = 1.0  # Default for exact match
             ns_import_path: str | None = None  # Path hint for namespace imports
+            ns_alias: str | None = None
 
             for child in node.children:
                 if child.type == "identifier":
                     # new ClassName()
                     class_name = _node_text(child, source)
+                    # A class this call site sees in scope is the one meant.
+                    _seen = binder.bind(child, class_name)
+                    if (
+                        _seen is not None and _seen[0] == _BOUND_SYMBOL
+                        and _seen[1] is not None and _seen[1].kind == "class"
+                    ):
+                        target_sym, _by = _seen[1], resolved_by.LEXICAL_SCOPE
                     break
                 elif child.type == "member_expression":
                     # new namespace.ClassName()
@@ -7245,35 +9260,45 @@ def _extract_edges(
                         class_name = cls_name
                         # Track import path for disambiguation
                         ns_import_path = namespace_imports[ns_name]
+                        ns_alias = ns_name
                     break
 
-            # A RELATIVE import names the file, so of several same-named
-            # classes the instantiation is that file's: ``new ns.Client()``
-            # under a namespace import, or ``new Client()`` under a named import
-            # or destructured require (``import { Client as C }`` looks up the
-            # original name). The name-keyed class table keeps only the one
-            # enumerated last, so a path hint on it alone cannot pick the other
-            # (as for calls, WI-povub).
-            import_hint = ns_import_path
-            imported_name = class_name
-            if class_name and ns_import_path is None:
-                import_hint = (named_imports or {}).get(class_name)
-                imported_name = (named_import_originals or {}).get(class_name, class_name)
-            if (
-                imported_name and import_hint and import_hint.startswith(".")
-                and symbols_by_name
-            ):
-                target_sym = _disambiguate_by_import(
-                    import_hint, file_path, imported_name,
-                    {imported_name: [s for s in symbols_by_name.get(imported_name, ())
-                                     if s.kind == "class"]},
-                )
+            # An import names a FILE (the table, ``_import_scopes``): of
+            # several same-named classes the instantiation is the one that
+            # file declares: ``new ns.Client()`` under a namespace binding,
+            # ``new Client()`` under a named import, a destructured require
+            # (``import { Client as C }`` looks up the original name) or a
+            # default import. The shared pass reads no ``instantiates`` stub
+            # (ADR-0064's known gap), so the analyzer follows the import here.
+            if class_name and target_sym is None:
+                if ns_alias is not None:
+                    _module, _declared = scope.namespace(ns_alias), class_name
+                else:
+                    _bound = scope.named(class_name)
+                    _module, _declared = (
+                        (_bound.module, _bound.name) if _bound is not None else (None, "")
+                    )
+                # A file that passes the name on (a barrel ``index.ts``) is
+                # followed to the one that declares it, by the shared rule.
+                _classes = [
+                    s
+                    for _f, _n in (
+                        declaring_files(_module, _declared, _declares_class, import_scopes or {})
+                        if _module is not None else ()
+                    )
+                    for s in (symbols_by_name or {}).get(_n, ())
+                    if s.kind == "class" and s.path == (files_by_rel or {}).get(_f)
+                ]
+                if len(_classes) == 1:
+                    target_sym = _classes[0]
+                    _by = resolved_by.IMPORT
             # Otherwise resolve via class_resolver, using the import path as a hint
             if class_name and target_sym is None:
                 lookup_result = class_resolver.lookup(class_name, path_hint=ns_import_path)
                 if lookup_result.found and lookup_result.symbol is not None:
                     target_sym = lookup_result.symbol
                     lookup_confidence = lookup_result.confidence
+                    _by = lookup_result.resolved_by
 
             # Emit instantiates edge
             if current_function and target_sym:
@@ -7286,10 +9311,35 @@ def _extract_edges(
                     origin_run_id=run.execution_id,
                     evidence_type="ast_new",
                     resolution_score=lookup_confidence,
+                    resolved_by=_by,
                 )
                 edges.append(edge)
+            elif current_function and class_name:
+                # No class of the run is what is constructed: a library's
+                # (``new Client()`` of ``pg``), a global (``new Map()``), or a
+                # declaration the analyzer does not see as a class. The
+                # construction is still one, and is reported as the stub a
+                # call to such a name gets, under the module the import names.
+                # The name the module exports, not a local alias
+                # (``import { Pool as P }``; ``new P()`` constructs ``Pool``).
+                _from = (
+                    ns_import_path if ns_alias is not None
+                    else (named_imports or {}).get(class_name)
+                )
+                edges.append(make_unresolved_edge(
+                    lang, current_function.id,
+                    class_name if ns_alias is not None or not _from
+                    else (named_import_originals or {}).get(class_name, class_name),
+                    node.start_point[0] + 1 + line_offset,
+                    PASS_ID, run.execution_id,
+                    module_hint=(
+                        _normalize_import_module_hint(_from) if _from else "external"
+                    ),
+                    instantiates=True,
+                    call_construct="constructor",
+                ))
 
-            # WI-zavad anon-callback slice: companion references edge for an
+            # Companion references edge (WI-zavad) for an
             # inline anonymous callback passed to a constructor — the canonical
             # ``new Promise((res, rej) => {})`` / ``new Observable(cb)`` form.
             _emit_anon_callback_reference_edges(
@@ -7301,12 +9351,24 @@ def _extract_edges(
             # Check if this new_expression is part of a variable assignment
             if class_name and node.parent:
                 parent = node.parent
-                if parent.type == "variable_declarator":
+                if (
+                    parent.type == "variable_declarator"
+                    and parent.child_by_field_name("type") is None
+                ):
                     # Find variable name
                     for pc in parent.children:
                         if pc.type == "identifier":
                             var_name = _node_text(pc, source)
-                            var_types[var_name] = class_name
+                            # The type as written: ``new ns.K()`` through a
+                            # namespace binding of a repository file is
+                            # ``ns.K``, which the shared pass reads through
+                            # the table (ADR-0064); a library's keeps the
+                            # bare name the catalogue routes key on.
+                            var_types[var_name] = (
+                                f"{ns_alias}.{class_name}"
+                                if ns_alias is not None and scope.namespace(ns_alias) is not None
+                                else class_name
+                            )
                             # INV-misup: a namespace-constructed class keeps
                             # its module (``new net.Socket()`` -> ``net.Socket``)
                             # so the call site can name the row the catalogue
@@ -7477,6 +9539,8 @@ def _extract_edges(
             # cross npm package boundaries (inside the helper).
             if value_node is not None:
                 _emit_value_reference(node, value_node, "object_field_reference")
+            else:
+                _emit_bound_value_reference(node)
 
         # Shorthand property: {handleClick} — equivalent to {handleClick: handleClick}
         elif node.type == "shorthand_property_identifier":
@@ -7488,6 +9552,13 @@ def _extract_edges(
         # the assignment arm above. Not a callback registration, so taint does
         # not walk it: storing a function is not calling it.
         elif node.type == "variable_declarator":
+            # ``const x: T = ...``: the type the declaration writes is the
+            # local's type, whatever the value (``new`` and a declared return
+            # type below type only an unannotated declarator).
+            _declared = _annotation_type(node.child_by_field_name("type"), source)
+            _declared_name = node.child_by_field_name("name")
+            if _declared is not None and _declared_name is not None and _declared_name.type == "identifier":
+                var_types[_node_text(_declared_name, source)] = _declared
             value_node = node.child_by_field_name("value")
             if value_node is not None and value_node.type == "identifier":
                 _emit_value_reference(node, value_node, "function_reference")
@@ -7508,25 +9579,19 @@ def _extract_symbols_and_edges(
 ) -> tuple[list[Symbol], list[Edge]]:
     """Extract symbols and edges from a parsed tree (legacy single-file).
 
-    This function is kept for backwards compatibility with single-file analysis.
-    For cross-file resolution, use the two-pass approach in analyze_javascript.
+    For single-file analysis; for cross-file resolution, use
+    analyze_javascript.
     """
     symbols = _extract_symbols(tree, source, file_path, lang, run)
     populate_docstrings_from_tree(tree.root_node, source, symbols)
 
     # Build local symbol registry
     global_symbols: dict[str, Symbol] = {}
-    global_methods: dict[str, list[Symbol]] = {}
     global_classes: dict[str, Symbol] = {}
 
     for sym in symbols:
         global_symbols[sym.name] = sym
-        if sym.kind == "method":
-            method_name = sym.name.split(".")[-1] if "." in sym.name else sym.name
-            if method_name not in global_methods:
-                global_methods[method_name] = []
-            global_methods[method_name].append(sym)
-        elif sym.kind == "class":
+        if sym.kind == "class":
             global_classes[sym.name] = sym
 
     # INV-kokaj: find the file pseudo-node (kind="file") for top-level
@@ -7536,7 +9601,7 @@ def _extract_symbols_and_edges(
         (s for s in symbols if s.kind == "file" and s.language == lang),
         None,
     )
-    edges = _extract_edges(tree, source, file_path, lang, run, global_symbols, global_methods, global_classes,
+    edges = _extract_edges(tree, source, file_path, lang, run, global_symbols, global_classes,
                            module_symbol=mod_sym)
     return symbols, edges
 
@@ -7594,14 +9659,16 @@ def _parse_sfc_blocks(
     and a JavaScript ``context="module"`` block beside a TypeScript instance
     block a ``javascript:`` and a ``typescript:`` file node for one file.
 
-    The file symbol's language is ``typescript`` when any block is TypeScript
-    (the superset: a component with a TypeScript block is type-checked as
-    TypeScript), else ``javascript``; every block is extracted with that
-    ``file_lang`` so all blocks' copies of the pseudo-node share its id, the
-    first copy is kept, and its span is widened to cover every block. Members
-    keep their own block's language.
+    The file symbol's language is the component's own (``taxonomy.get_language``
+    of the path: ``vue``, ``svelte``), the slot the component analyzers anchor
+    on and the one ``file_records`` keeps, so a component no template edge
+    names still has its file node there and its members fold that node's
+    stable id (WI-vavag); every block is extracted with that ``file_lang`` so
+    all blocks' copies of the pseudo-node share its id, the first copy is
+    kept, and its span is widened to cover every block. Members keep their
+    own block's language.
     """
-    file_lang = (
+    file_lang = get_language(file_path) or (
         "typescript" if any(b.is_typescript for b in blocks) else "javascript"
     )
     parsed: list[_ParsedFile] = []
@@ -7672,14 +9739,10 @@ def _analyze_sfc_file(
         file_path, _extract_sfc_scripts(source_text), run,
     )
     local_symbols: dict[str, Symbol] = {}
-    local_methods: dict[str, list[Symbol]] = {}
     local_classes: dict[str, Symbol] = {}
     for sym in symbols:
         local_symbols[sym.name] = sym
-        if sym.kind == "method":
-            method_name = sym.name.split(".")[-1] if "." in sym.name else sym.name
-            local_methods.setdefault(method_name, []).append(sym)
-        elif sym.kind == "class":
+        if sym.kind == "class":
             local_classes[sym.name] = sym
     file_symbol = next((s for s in symbols if s.kind == "file"), None)
 
@@ -7687,7 +9750,7 @@ def _analyze_sfc_file(
     for pf in parsed:
         edges.extend(_extract_edges(
             pf.tree, pf.source, pf.path, pf.lang, run,
-            local_symbols, local_methods, local_classes, pf.line_offset,
+            local_symbols, local_classes, pf.line_offset,
             module_symbol=file_symbol,
         ))
     return symbols, edges, True
@@ -7715,27 +9778,45 @@ def _analyze_vue_file(
     return _analyze_sfc_file(file_path, run)
 
 
-# This analyzer shares ``vue`` and ``svelte`` with the component analyzers
-# but never a record (ADR-0057 §10, WI-hohuh) — it reads a component file's
-# <script> block (functions, classes, variables), they read its template
-# (slots, events, blocks, directives). Declared, not inferred: a rule keyed
-# on "two backends for one language" would misfire on exactly this pair.
-# ``test_registry_merge_contract`` runs both sides on a component and pins
-# that the record sets are disjoint.
+# Two relations with other producers, both declared (ADR-0057 §10).
+#
+# With the ``scip_typescript`` backend this analyzer is the INCUMBENT for
+# ``javascript`` and ``typescript``: the two emit a record each for one
+# declaration, and the anchor says how they pair. ``Symbol.name`` here is
+# qualified by the owner (``Shape.area``), so the declaration's own name is
+# the last segment, and ``Symbol.span`` is the whole item.
+#
+# With the component analyzers it shares ``vue`` and ``svelte`` but never a
+# record: it reads a component file's <script> block (functions, classes,
+# variables), they read its template (slots, events, blocks, directives).
+# That is declared on THEIR registrations (``MergeDisjoint`` naming this
+# analyzer), which is enough for the pair: a registration carries one
+# relation, and this one's is the anchor. Declared, not inferred: a rule
+# keyed on "two backends for one language" would misfire on exactly that
+# pair. ``test_registry_merge_contract`` runs both sides on a component and
+# pins that the record sets are disjoint.
 @register_analyzer(
     "javascript",
     supports_max_files=True,
     languages=["javascript", "typescript", "vue", "svelte"],
-    merge=MergeDisjoint(partners=("vue", "svelte")),
+    merge=MergeAnchor(
+        name_key=last_segment(QUALIFIED_NAME_SEPARATORS["javascript"]),
+        span_role=SPAN_ROLE_ITEM,
+        # Nothing to declare: every tracked attribute's default is absent,
+        # so each record says for itself whether this producer observed it.
+        observes=(),
+    ),
 )
 def analyze_javascript(
     repo_root: Path, max_files: int | None = None
 ) -> JsAnalysisResult:
     """Analyze all JavaScript/TypeScript/Svelte/Vue files in a repository.
 
-    Uses a two-pass approach:
+    Runs three passes (see the module docstring's How It Works):
     1. Parse all files and extract symbols into global registry
-    2. Detect calls and resolve against global symbol registry
+    2. Detect calls; bind those the file's own evidence settles and emit the
+       rest with facts for the shared pass
+    3. Build framework UsageContexts from each file's AST
 
     Returns a JsAnalysisResult with symbols, edges, and provenance.
     If tree-sitter is not available, returns empty result with skip info.
@@ -7752,8 +9833,9 @@ def _analyze_javascript_impl(
 ) -> JsAnalysisResult:
     """Internal implementation of JS/TS analysis.
 
-    Called by JstsTreeSitterAnalyzer.analyze() after grammar availability
-    has been checked by the base class.
+    Called by JstsTreeSitterAnalyzer.analyze(); it checks grammar
+    availability itself (``_check_grammar_available``) and returns a
+    skipped result when the grammar is missing.
     """
     start_time = time.time()
 
@@ -7835,7 +9917,6 @@ def _analyze_javascript_impl(
 
     # Build global symbol registries
     global_symbols: dict[str, Symbol] = {}
-    global_methods: dict[str, list[Symbol]] = {}
     global_classes: dict[str, Symbol] = {}
     # All symbols indexed by name (supports multiple with same name for disambiguation)
     # INV-fafol: path -> that file's symbols, built once. Symbols carry a
@@ -7858,21 +9939,20 @@ def _analyze_javascript_impl(
         # back to name-based lookup in global_symbols.
         if sym.span is not None:
             symbol_by_position[(sym.path, sym.span.start_line, sym.span.start_col)] = sym
-        if sym.kind == "method":
-            method_name = sym.name.split(".")[-1] if "." in sym.name else sym.name
-            if method_name not in global_methods:
-                global_methods[method_name] = []
-            global_methods[method_name].append(sym)
-        elif sym.kind == "class":
+        if sym.kind == "class":
             global_classes[sym.name] = sym
 
     # Pass 2: Extract edges using global symbol registry
     resolver = NameResolver(global_symbols)
-    method_resolver = ListNameResolver(global_methods, ambiguity_threshold=3)
     class_resolver = NameResolver(global_classes)
-    default_export_of = _InTreeDefaultExports(parsed_files, symbols_by_name)
+    import_scopes, files_by_rel = _import_scopes(
+        parsed_files, repo_root, _declared_callables(all_symbols, repo_root),
+    )
     package_index = _JsPackageIndex([pf.path for pf in parsed_files])
     all_edges: list[Edge] = []
+    # Registration usage contexts, recorded while the edges are resolved
+    # (the handler is found the way its references edge is; WI-movur).
+    registration_contexts: list[UsageContext] = []
     for pf in parsed_files:
         # Look up the file pseudo-node by its canonical name (the
         # repo-relative path the Pass 1 emitter stamped; INV-kokaj). Fall
@@ -7884,18 +9964,21 @@ def _analyze_javascript_impl(
         file_mod_sym = global_symbols.get(pf_name)
         edges = _extract_edges(
             pf.tree, pf.source, pf.path, pf.lang, run,
-            global_symbols, global_methods, global_classes, pf.line_offset,
+            global_symbols, global_classes, pf.line_offset,
             pf.namespace_imports or {},
-            resolver, method_resolver, class_resolver,
+            resolver, class_resolver,
             symbol_by_position,
             pf.named_imports or {},
             symbols_by_name,
             module_symbol=file_mod_sym,
             named_import_originals=pf.named_import_originals or {},
             file_symbols=symbols_for_path(_symbols_by_path, str(pf.path), pf_name),
-            default_export_of=default_export_of,
             module_objects=pf.module_objects,
+            import_scope=import_scopes[pf_name],
+            files_by_rel=files_by_rel,
+            import_scopes=import_scopes,
             package_index=package_index,
+            registration_contexts=registration_contexts,
         )
         # Emit module_attr_ref edges for attribute reads on imported modules
         # and well-known JS/Node globals (``process``, ``window``,
@@ -8008,6 +10091,17 @@ def _analyze_javascript_impl(
             )
             all_usage_contexts.extend(http_handler_contexts)
 
+            # Electron preload scripts: a contextBridge exposure in this
+            # file, or the file a webPreferences.preload literal names
+            # (electron.yaml api_bridge / preload_script; WI-jilik).
+            all_usage_contexts.extend(_extract_electron_preload_contexts(
+                pf.tree, pf.source, pf.path, pf_name, file_mod_sym,
+                global_symbols, pf.line_offset,
+            ))
+    # The registration contexts recorded in Pass 2 go after the framework
+    # extractors' own (route, bootstrap, preload) contexts of the same calls.
+    all_usage_contexts.extend(registration_contexts)
+
     # Extract inheritance edges (META-001: base_classes metadata -> extends/implements edges)
     # Build multi-value class lookup for disambiguation (INV-015)
     classes_by_name: dict[str, list[Symbol]] = {}
@@ -8044,4 +10138,5 @@ def _analyze_javascript_impl(
         usage_contexts=all_usage_contexts,
         run=run,
         dependency_manifest=npm_manifest if npm_manifest.scoped else None,
+        import_scopes=import_scopes,
     )

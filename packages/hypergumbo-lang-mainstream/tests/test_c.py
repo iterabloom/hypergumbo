@@ -7,6 +7,7 @@ from unittest.mock import patch, MagicMock
 import pytest
 
 import hypergumbo_lang_mainstream.c as c_module
+from hypergumbo_core.identity_schemes import SHAPE_ID_PREFIX, STABLE_ID_PREFIX
 
 
 class TestFindCFiles:
@@ -270,22 +271,33 @@ class TestCResolutionConfidence:
         assert len(calls) == 1
         [edge] = calls
         assert edge.evidence_type == "ast_call_direct"
-        assert edge.confidence == 0.85
+        assert edge.resolved_by == "name"
+        assert edge.confidence == 0.70
         assert edge.confidence_source == "evidence_derived"
-        assert confidence_within_band(edge.evidence_type, edge.confidence)
+        assert confidence_within_band(
+            edge.evidence_type, edge.confidence, resolved_by=edge.resolved_by,
+        )
 
-    def test_ambiguous_call_stays_in_band(self, tmp_path: Path) -> None:
+    def test_a_call_two_files_could_answer_is_not_bound(self, tmp_path: Path) -> None:
+        """Two files define ``helper`` and the caller's does not: which one
+        is linked with it is the build's knowledge (ADR-0064, ``_CNames``).
+        The unresolved edge is in its band like any other."""
         from hypergumbo_core.confidence import confidence_within_band
+        from hypergumbo_lang_mainstream.c import analyze_c
 
-        calls = self._helper_calls(tmp_path, {
+        for name, text in {
             "a.c": "int helper() { return 1; }\n",
             "b.c": "int helper() { return 2; }\n",
             "main.c": "int main() { return helper(); }\n",
-        })
-        assert calls, "non-vacuity: the call must bind"
-        for edge in calls:
-            assert confidence_within_band(edge.evidence_type, edge.confidence)
-            assert edge.confidence_source == "evidence_derived"
+        }.items():
+            (tmp_path / name).write_text(text)
+        calls = [e for e in analyze_c(tmp_path).edges if e.edge_type == "calls"]
+        assert len(calls) == 1, "non-vacuity: the call must be reported"
+        [edge] = calls
+        assert not edge.is_resolved
+        assert (edge.meta or {}).get("callee_name") == "helper"
+        assert confidence_within_band(edge.evidence_type, edge.confidence)
+        assert edge.confidence_source == "evidence_derived"
 
 
 class TestCJNIPatterns:
@@ -1905,7 +1917,7 @@ class TestCStableId:
         result = analyze_c(tmp_path)
         func = next(s for s in result.symbols if s.name == "add")
         assert func.stable_id is not None
-        assert func.stable_id.startswith("hgstableid15:")
+        assert func.stable_id.startswith(STABLE_ID_PREFIX)
 
     def test_struct_has_stable_id(self, tmp_path: Path) -> None:
         from hypergumbo_lang_mainstream.c import analyze_c
@@ -1914,7 +1926,7 @@ class TestCStableId:
         result = analyze_c(tmp_path)
         struct = next(s for s in result.symbols if s.name == "Point")
         assert struct.stable_id is not None
-        assert struct.stable_id.startswith("hgstableid15:")
+        assert struct.stable_id.startswith(STABLE_ID_PREFIX)
 
 
 class TestCUnresolvedExternalEdges:
@@ -2000,7 +2012,7 @@ class TestCShapeId:
         result = analyze_c(tmp_path)
         func = next(s for s in result.symbols if s.name == "add")
         assert func.shape_id is not None
-        assert func.shape_id.startswith("hgshapeid4:")
+        assert func.shape_id.startswith(SHAPE_ID_PREFIX)
 
     def test_struct_has_shape_id(self, tmp_path: Path) -> None:
         from hypergumbo_lang_mainstream.c import analyze_c
@@ -2009,7 +2021,7 @@ class TestCShapeId:
         result = analyze_c(tmp_path)
         struct = next(s for s in result.symbols if s.name == "Point")
         assert struct.shape_id is not None
-        assert struct.shape_id.startswith("hgshapeid4:")
+        assert struct.shape_id.startswith(SHAPE_ID_PREFIX)
 
 
 # WI-gotuv: bare-identifier matching for C stdio globals

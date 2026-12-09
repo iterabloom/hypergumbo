@@ -30,9 +30,10 @@ with it:
   its only reachable effect is a short-name mis-bind.
 * The NEAREST binder of a name decides. A typed ``val`` outside a lambda does
   not type the lambda's same-named parameter. When the nearest binder's type
-  cannot be said, the file-wide declared map answers (see
-  ``_ScalaReceiverTyper``): the stricter reading, which refuses the map there,
-  drops many hints that are right by naming convention.
+  cannot be said, the declared map answers with what is in scope there (see
+  ``_ScalaReceiverTyper``): the enclosing functions' parameters and ``val``s,
+  class parameters, template ``val``s. A name declared only in another
+  function is not an answer (INV-zabud).
 """
 
 from __future__ import annotations
@@ -239,24 +240,51 @@ class TestInferredReceiverIsTyped:
         assert _slot(e) == "java.io.FileWriter"
 
 
+@pytest.fixture(scope="module")
+def linked_edges(tmp_path_factory: pytest.TempPathFactory) -> list:
+    """The fixture's calls after the linkers the stubs are handed to (ADR-0064)."""
+    from _scala_linked import analyze_and_link
+
+    root = tmp_path_factory.mktemp("gokop_linked")
+    (root / "lib").mkdir()
+    (root / "lib" / "Lib.scala").write_text(_LIB)
+    (root / "Main.scala").write_text(_SOURCE)
+    return [e for e in analyze_and_link(root).edges if e.edge_type == "calls"]
+
+
+def _bound_edge(edges: list, needle: str, callee: str):
+    """The one RESOLVED edge at ``needle`` to a ``callee`` (its stub stays beside it)."""
+    line = _line_of(needle)
+    hits = [e for e in edges if e.line == line and e.is_resolved
+            and e.dst.split(":")[3].rsplit(".", 1)[-1] == callee]
+    assert len(hits) == 1, f"expected one bound {callee} at {needle!r}, got {[e.dst for e in hits]}"
+    return hits[0]
+
+
 class TestProjectReceiverResolves:
-    """A PROJECT return type takes the type-qualified path and binds the method."""
+    """A PROJECT return type types the receiver, and the call binds the
+    method: the analyzer binds ``this.helper()`` (the type's own member, by
+    position); the others it hands over with ``receiver_type_hint``, and the
+    shared linker binds them (ADR-0064)."""
 
     def test_this_receiver_binds_the_enclosing_method(self, edges: list) -> None:
         e = _edge(edges, "this.helper()", "helper")
         assert e.is_resolved and e.dst.endswith(":Svc.helper:method"), e.dst
 
-    def test_chained_project_type(self, edges: list) -> None:
-        e = _edge(edges, "repo().find(1)", "find")
-        assert e.is_resolved and e.dst.endswith(":Repo.find:method"), e.dst
+    def test_chained_project_type(self, edges: list, linked_edges: list) -> None:
+        assert _hint(_edge(edges, "repo().find(1)", "find")) == "demo.lib.Repo"
+        e = _bound_edge(linked_edges, "repo().find(1)", "find")
+        assert e.dst.endswith(":Repo.find:method"), e.dst
 
-    def test_this_type_return_is_the_owner(self, edges: list) -> None:
-        e = _edge(edges, "repo().self.find(2)", "find")
-        assert e.is_resolved and e.dst.endswith(":Repo.find:method"), e.dst
+    def test_this_type_return_is_the_owner(self, edges: list, linked_edges: list) -> None:
+        assert _hint(_edge(edges, "repo().self.find(2)", "find")) == "demo.lib.Repo"
+        e = _bound_edge(linked_edges, "repo().self.find(2)", "find")
+        assert e.dst.endswith(":Repo.find:method"), e.dst
 
-    def test_case_class_apply_types_the_val(self, edges: list) -> None:
-        e = _edge(edges, "p.norm()", "norm")
-        assert e.is_resolved and e.dst.endswith(":Point.norm:method"), e.dst
+    def test_case_class_apply_types_the_val(self, edges: list, linked_edges: list) -> None:
+        assert _hint(_edge(edges, "p.norm()", "norm")) == "Point"
+        e = _bound_edge(linked_edges, "p.norm()", "norm")
+        assert e.dst.endswith(":Point.norm:method"), e.dst
 
 
 class TestDeliberatelyNotInferred:
@@ -276,15 +304,15 @@ class TestDeliberatelyNotInferred:
         e = _edge(edges, 's => s.write("lambdaShadow")', "write")
         assert _hint(e) is None and _slot(e) == "external"
 
-    def test_an_untyped_binder_defers_to_the_file_wide_map(self, edges: list) -> None:
-        """PINNED: ``leaky`` here is an inferred val whose type cannot be said,
-        so the file-wide map answers from ``leakSource``'s annotated val
-        (ADR-0006 "Scope Handling"). The return-type registry neither widens
-        nor narrows that map."""
+    def test_an_untyped_val_is_not_typed_by_another_function(self, edges: list) -> None:
+        """``leaky`` in ``leakTarget`` is an inferred val whose type cannot be
+        said. ``leakSource`` annotates a ``leaky`` of its own, and that types
+        ``leakSource``'s call only: a file-wide map would answer for both
+        (history: INV-zabud)."""
         control = _edge(edges, "leaky.flush()", "flush")
         assert _hint(control) == "FileWriter"
         e = _edge(edges, 'leaky.write("leakTarget")', "write")
-        assert _hint(e) == "FileWriter"
+        assert _hint(e) is None and _slot(e) == "external"
 
 
 class TestNestedTypeReference:
@@ -326,20 +354,25 @@ class TestNestedTypeReference:
 
     @pytest.fixture(scope="class")
     def nested_edges(self, tmp_path_factory: pytest.TempPathFactory) -> list:
-        from hypergumbo_lang_mainstream.scala import analyze_scala
+        from _scala_linked import analyze_and_link
 
         root = tmp_path_factory.mktemp("gokop_nested")
         for rel, text in self._FILES.items():
             (root / rel).parent.mkdir(parents=True, exist_ok=True)
             (root / rel).write_text(text)
-        result = analyze_scala(root)
+        result = analyze_and_link(root)
         assert not result.skipped
         return [e for e in result.edges if e.edge_type == "calls"]
 
     def test_a_type_member_binds_through_its_leaf(self, nested_edges: list) -> None:
+        """The stub says the type its declaring file means (``Outer.Inner``,
+        written there as a member of its own package: ``demo.lib.Outer.Inner``),
+        and the linker binds the call on it (ADR-0064)."""
         pings = [e for e in nested_edges if e.dst.split(":")[3].endswith("ping")]
-        assert len(pings) == 1, [e.dst for e in nested_edges]
-        assert pings[0].is_resolved and pings[0].dst.endswith(":Inner.ping:method"), pings[0].dst
+        stub, = [e for e in pings if not e.is_resolved]
+        assert _hint(stub) == "demo.lib.Outer.Inner", stub.meta
+        bound = [e for e in pings if e.is_resolved]
+        assert len(bound) == 1 and bound[0].dst.endswith(":Inner.ping:method"), [e.dst for e in pings]
 
     def test_a_library_path_ending_in_a_project_type_name_stays_the_library(
         self, nested_edges: list,
@@ -451,30 +484,23 @@ class TestSameNamedTypesInTwoPackages:
     def test_a_bind_never_crosses_into_another_package(
         self, tmp_path_factory: pytest.TempPathFactory,
     ) -> None:
-        from hypergumbo_lang_mainstream.scala import analyze_scala
+        """The stub carries the qualified type, and the linker binds each call
+        into its own package (ADR-0064). A resolver that keeps ONE
+        ``Env.version`` per simple name could bind only one of the two calls."""
+        from _scala_linked import analyze_and_link
 
         root = tmp_path_factory.mktemp("gokop_env")
         for rel, text in self._FILES.items():
             (root / rel).parent.mkdir(parents=True, exist_ok=True)
             (root / rel).write_text(text)
-        result = analyze_scala(root)
+        result = analyze_and_link(root)
         assert not result.skipped
-        by_caller = {
-            e.src.split(":")[3]: e for e in result.edges
-            if e.edge_type == "calls" and e.dst.split(":")[3].endswith("version")
-        }
-        assert set(by_caller) == {"Ctl.tour", "Ctl.chal"}, by_caller
-        expected = {"Ctl.tour": "tournament/", "Ctl.chal": "challenge/"}
-        resolved = 0
-        for caller, edge in by_caller.items():
-            if edge.is_resolved:
-                resolved += 1
-                assert edge.dst.split(":")[1].startswith(expected[caller]), edge.dst
-            else:
-                assert _hint(edge) == "Env", edge.dst
-        # One of the two is reachable at all: the resolver keeps ONE
-        # ``Env.version``. Asserting it here keeps this a control that can fail.
-        assert resolved == 1
+        calls = [e for e in result.edges
+                 if e.edge_type == "calls" and e.dst.split(":")[3].endswith("version")]
+        hints = {e.src.split(":")[3]: _hint(e) for e in calls if not e.is_resolved}
+        assert hints == {"Ctl.tour": "lila.tournament.Env", "Ctl.chal": "lila.challenge.Env"}
+        bound = {e.src.split(":")[3]: e.dst.split(":")[1] for e in calls if e.is_resolved}
+        assert bound == {"Ctl.tour": "tournament/Env.scala", "Ctl.chal": "challenge/Env.scala"}
 
 
 class TestPassOneRegistry:
@@ -937,8 +963,8 @@ def _edge_case(edges: list, needle: str, callee: str):
 class TestRuleBoundaries:
     """Each rule's boundary, both sides. TYPED: the rule applies. UNTYPED: a
     pattern compares rather than binds, an annotation is authoritative, or the
-    expression names no single type. No name in this fixture is in the file-wide
-    declared map at a site asserted UNTYPED, so each such assertion tests the
+    expression names no single type. No name in this fixture is in the declared
+    map at a site asserted UNTYPED, so each such assertion tests the
     rule and not the map's fallback."""
 
     @pytest.mark.parametrize("needle,callee", [
@@ -976,7 +1002,11 @@ class TestRuleBoundaries:
         ('val g = _.write("placeholderNowhere")', "write"),
         ('run(_.write("placeholderNotPassing"))', "write"),
         ('ws.map(x => _.write("placeholderInLambda"))', "write"),
+        # ``mk`` is a class's ``def``, not an object whose ``apply`` takes no
+        # explicit clause: no summoner (``TestSummoner`` has the typed shape)
         ('mk[Int].write("genericNotCast")', "write"),
+        # ``mk`` declares one clause and the call writes two: ``.apply(1)`` on
+        # its result, not a curried call (``TestCurriedCall`` has the typed shape)
         ('mk()(1).write("curried")', "write"),
         ('"s".write("literal")', "write"),
         ('f().write("valueCall")', "write"),
@@ -1000,6 +1030,325 @@ class TestRuleBoundaries:
         assert _hint(e) is None and _slot(e) == "external", e.dst
 
     def test_this_receiver_of_an_element_call_is_typed(self, edge_case_edges: list) -> None:
-        """``this`` is a type for the call ON it, though it has no element."""
+        """``this`` is a type for the call ON it, though it has no element: a
+        ``this.m()`` the type does not declare is handed over with the type it
+        is written in (``enclosing_class``, ADR-0064)."""
         e = _edge_case(edge_case_edges, 'this.foreach(w => w.write("elementOfThis"))', "foreach")
-        assert _hint(e) == "Edges"
+        assert (e.meta or {}).get("enclosing_class") == "Edges"
+
+
+# The three gaps the typer closes for a CALL a receiver is the result of: a
+# case class beside its companion object, a summoner (``Show[Int]``) and a
+# curried call. Two packages, so a companion is never the only same-named
+# object of the run.
+_GAPS = """package gaps
+
+class Built { def run(): Int = 1 }
+class Other { def run(): Int = 2 }
+
+final case class Uri(path: String = "") { def withQ(v: Int): Uri = this }
+object Uri { def unsafe(s: String): Uri = Uri(s) }
+
+final case class Tpl(q: String) { def expand(): Int = 1 }
+object Tpl {
+  def apply(a: Int, b: Int): Built = ???
+}
+
+object Twice {
+  def apply(a: Int): Built = ???
+  def apply(a: String): Other = ???
+}
+
+object Lone { def unsafe(): Int = 1 }
+
+object Pair { def apply(a: Int): Other = ??? }
+
+final case class Coded(c: Int) { def code(): Int = c }
+object Coded { def apply(s: String): Option[Coded] = ??? }
+
+trait Show[A] { def show(a: A): String }
+object Show { def apply[A](implicit ev: Show[A]): Show[A] = ev }
+trait Ord[A] { def compare(a: A, b: A): Int }
+object Ord { def apply[A](using o: Ord[A]): Ord[A] = o }
+trait Eqv[A] { def eqv(a: A, b: A): Boolean }
+object Eqv { def apply[A](x: Int): Eqv[A] = ??? }
+object Ident { def apply[A](implicit a: A): A = a }
+object NoRet { def apply[A](implicit s: Show[A]) = s }
+trait Lacks[A] { def lack(): Int }
+class Picker { def pick[A]: Built = ??? }
+object Inner {
+  val inst = new Picker { def apply: Other = ??? }
+  def make(): Unit = { def apply: Other = ??? }
+}
+
+trait Client[F[_]] { def status(r: Int): Int; def expect(r: Int): Int }
+object Retry {
+  def apply[F[_]](policy: Int, redact: Boolean = false)(client: Client[F])(implicit n: Int): Client[F] = client
+}
+class Wrapper { def wrap(a: Int)(c: Client[Int]): Client[Int] = c }
+class SubWrapper extends Wrapper
+class File extends Wrapper
+def curriedTop(a: Int)(c: Client[Int]): Client[Int] = c
+
+class UseC(c: Client[Int], w: Wrapper, sw: SubWrapper) {
+  val fld = Retry[Int](1)(c)
+  def own(a: Int)(b: Int): Built = ???
+  def fn(a: Int): Client[Int] => Client[Int] = x => x
+  def run(): Unit = {
+    Retry[Int](1)(c).status(1)
+    val r = Retry[Int](1, true)(c); r.status(2)
+    fld.expect(3)
+    w.wrap(1)(c).status(4)
+    sw.wrap(2)(c).expect(5)
+    own(1)(2).run()
+    curriedTop(1)(c).status(6)
+    Retry[Int](1)(c)(7).status(8)
+    fn(1)(c).status(9)
+    Retry[Int](1).status(10)
+    Retry[Int](1)(c)(7)(8).status(12)
+    Retry[Int](1, true, 3)(c).status(13)
+  }
+  def applied(g: Int => Client[Int]): Unit = {
+    g(1)(c).status(14)
+  }
+  def shadowed(xs: Seq[Int => Int => Built]): Unit = {
+    xs.foreach(own => own(2)(3).run())
+    new java.io.File("x").wrap(1)(c).status(16)
+    (own)(3)(4).run()
+    nobody(1)(2).run()
+    (fn)(1).status(18)
+  }
+  def linkedWrap(): Unit = {
+    sw.wrap(3)(c).status(15)
+  }
+}
+
+class UseB {
+  val fieldShow = Show[Int]
+  def run(): Unit = {
+    Show[Int].show(1)
+    val s = Show[Long]; s.show(2)
+    fieldShow.show(3)
+    Ord[Int].compare(1, 2)
+    Eqv[Int].eqv(1, 2)
+    Ident[Built].run()
+    NoRet[Int].show(4)
+    Lacks[Int].lack()
+    Inner[Int].run()
+  }
+  def shadowed(xs: Seq[Int]): Unit = {
+    xs.foreach(Show => Show[Int].show(5))
+  }
+  def picked(p: Picker): Unit = {
+    p.pick[Int].run()
+  }
+}
+
+class UseA {
+  def run(): Unit = {
+    Uri().withQ(1)
+    Tpl(1, 2).run()
+    Tpl("q").expand()
+    Twice(3).run()
+    Lone().run()
+    Coded("x").code()
+    Pair(2).run()
+  }
+}
+"""
+
+_GAPS_OTHER = """package other
+
+class Built { def run(): Int = 3 }
+
+object Tpl {
+  def apply(a: Int): Built = ???
+}
+
+object Pair { def apply(a: Int): Built = ??? }
+"""
+
+# No package: a name it does not import is placed by no package of its own.
+_GAPS_LOOSE = """import other.Pair
+
+final case class Loose(a: Int) { def tighten(): Int = a }
+object Loose { def apply(a: Int, b: Int): Int = a }
+
+class UseLoose {
+  def run(): Unit = {
+    Pair(1).run()
+    Loose(1).tighten()
+  }
+}
+"""
+
+
+def _gaps_root(tmp_path_factory: pytest.TempPathFactory, name: str):
+    root = tmp_path_factory.mktemp(name)
+    (root / "gaps").mkdir()
+    (root / "gaps" / "Gaps.scala").write_text(_GAPS)
+    (root / "other").mkdir()
+    (root / "other" / "Other.scala").write_text(_GAPS_OTHER)
+    (root / "Loose.scala").write_text(_GAPS_LOOSE)
+    return root
+
+
+@pytest.fixture(scope="module")
+def gap_edges(tmp_path_factory: pytest.TempPathFactory) -> list:
+    from hypergumbo_lang_mainstream.scala import analyze_scala
+
+    result = analyze_scala(_gaps_root(tmp_path_factory, "gaps"))
+    assert not result.skipped, "scala grammar unavailable -- refusing a vacuous pass"
+    return [e for e in result.edges if e.edge_type == "calls"]
+
+
+@pytest.fixture(scope="module")
+def linked_gap_edges(tmp_path_factory: pytest.TempPathFactory) -> list:
+    from _scala_linked import analyze_and_link
+
+    return [e for e in analyze_and_link(_gaps_root(tmp_path_factory, "gaps_linked")).edges
+            if e.edge_type == "calls"]
+
+
+_GAP_FILES = {"gaps/Gaps.scala": _GAPS, "Loose.scala": _GAPS_LOOSE}
+
+
+def _gap_edge(
+    edges: list, needle: str, callee: str, *, bound: bool = False, path: str = "gaps/Gaps.scala",
+):
+    """The one ``callee`` stub at ``needle`` of ``path`` (the one bound edge
+    with ``bound``): the reach assertion every test below makes before it
+    reads the edge."""
+    lines = [i for i, line in enumerate(_GAP_FILES[path].splitlines(), start=1) if needle in line]
+    assert len(lines) == 1, f"{needle!r} must occur exactly once in {path}, found {lines}"
+    hits = [e for e in edges if e.line == lines[0] and e.is_resolved == bound
+            and e.src.split(":")[1] == path
+            and e.dst.split(":")[3].rsplit(".", 1)[-1] == callee]
+    assert len(hits) == 1, f"expected one {callee} edge at {needle!r}, got {[e.dst for e in hits]}"
+    return hits[0]
+
+
+class TestCompanionApply:
+    """``Name(..)`` where a case class ``Name`` has a companion ``object Name``.
+    The run's one-per-name table holds whichever was written last, so read
+    alone, with the object below the class, it types the call by neither. The
+    type is what the companion's ``apply`` the call can be returns (by
+    argument count), else the case class its synthesised ``apply`` constructs."""
+
+    @pytest.mark.parametrize("needle,callee,hint", [
+        ("Uri().withQ(1)", "withQ", "Uri"),               # companion, no apply: the case class
+        ("Tpl(1, 2).run()", "run", "gaps.Built"),         # the apply two arguments fit
+        ('Tpl("q").expand()', "expand", "Tpl"),           # no apply fits: the synthesised one
+        ("Pair(2).run()", "run", "gaps.Other"),          # this package's Pair, not other.Pair
+    ])
+    def test_typed(self, gap_edges: list, needle: str, callee: str, hint: str) -> None:
+        assert _hint(_gap_edge(gap_edges, needle, callee)) == hint
+
+    def test_an_imported_companion_is_the_one_asked(self, gap_edges: list) -> None:
+        """``other.Pair``'s ``apply``, which the file imports, not ``gaps.Pair``'s:
+        both take one argument, and return different types."""
+        e = _gap_edge(gap_edges, "Pair(1).run()", "run", path="Loose.scala")
+        assert _hint(e) == "other.Built"
+
+    def test_a_name_no_package_places_asks_every_declaration(self, gap_edges: list) -> None:
+        """No package and no import says which ``Loose``: the declarations of the
+        name are asked, and no ``apply`` takes one argument."""
+        assert _hint(_gap_edge(gap_edges, "Loose(1).tighten()", "tighten", path="Loose.scala")) == "Loose"
+
+    @pytest.mark.parametrize("needle,callee", [
+        ("Twice(3).run()", "run"),            # two applies take one argument: a tie
+        ("Lone().run()", "run"),              # an object with no class and no apply
+        ('Coded("x").code()', "code"),        # the apply that fits returns Option: not the class
+    ])
+    def test_untyped(self, gap_edges: list, needle: str, callee: str) -> None:
+        e = _gap_edge(gap_edges, needle, callee)
+        assert _hint(e) is None and _slot(e) == "external", e.dst
+
+    @pytest.mark.parametrize("needle,callee,owner", [
+        ("Uri().withQ(1)", "withQ", "Uri"),
+        ("Tpl(1, 2).run()", "run", "Built"),
+        ('Tpl("q").expand()', "expand", "Tpl"),
+    ])
+    def test_the_call_binds_the_typed_member(
+        self, linked_gap_edges: list, needle: str, callee: str, owner: str,
+    ) -> None:
+        e = _gap_edge(linked_gap_edges, needle, callee, bound=True)
+        assert e.dst.startswith("scala:gaps/") and e.dst.endswith(f":{owner}.{callee}:method"), e.dst
+
+
+class TestSummoner:
+    """``Name[T]`` with no argument list as a receiver is ``Name.apply[T]``
+    with its implicit arguments: typed by what the ``apply`` of ``object
+    Name`` with no explicit parameter clause returns."""
+
+    @pytest.mark.parametrize("needle,callee,hint", [
+        ("Show[Int].show(1)", "show", "gaps.Show"),        # implicit clause
+        ("s.show(2)", "show", "gaps.Show"),                 # a local bound to a summoner
+        ("fieldShow.show(3)", "show", "gaps.Show"),         # a field bound to a summoner
+        ("Ord[Int].compare(1, 2)", "compare", "gaps.Ord"),  # a Scala 3 ``using`` clause
+    ])
+    def test_typed(self, gap_edges: list, needle: str, callee: str, hint: str) -> None:
+        assert _hint(_gap_edge(gap_edges, needle, callee)) == hint
+
+    @pytest.mark.parametrize("needle,callee", [
+        ("Eqv[Int].eqv(1, 2)", "eqv"),        # the apply has an explicit clause
+        ("Ident[Built].run()", "run"),        # it returns its own type parameter
+        ("NoRet[Int].show(4)", "show"),       # its return type is not written
+        ("Lacks[Int].lack()", "lack"),        # no companion object
+        ("Show[Int].show(5)", "show"),        # ``Show`` is a lambda's parameter there
+        ("p.pick[Int].run()", "run"),         # a member with type arguments is no summoner
+        ("Inner[Int].run()", "run"),          # an anonymous class's and a local apply are not the object's
+    ])
+    def test_untyped(self, gap_edges: list, needle: str, callee: str) -> None:
+        e = _gap_edge(gap_edges, needle, callee)
+        assert _hint(e) is None and _slot(e) == "external", e.dst
+
+    def test_the_call_binds_the_type_class_member(self, linked_gap_edges: list) -> None:
+        e = _gap_edge(linked_gap_edges, "Show[Int].show(1)", "show", bound=True)
+        assert e.dst.startswith("scala:gaps/") and e.dst.endswith(":Show.show:method"), e.dst
+
+
+class TestCurriedCall:
+    """``f(a)(b)`` as a receiver or a bound value is the result of applying
+    every clause it writes: typed by what the ``def`` that takes them all
+    returns (implicit clauses filled by the compiler or passed by hand)."""
+
+    @pytest.mark.parametrize("needle,callee,hint", [
+        ("Retry[Int](1)(c).status(1)", "status", "gaps.Client"),     # a companion's apply
+        ("r.status(2)", "status", "gaps.Client"),                    # a local bound to it
+        ("fld.expect(3)", "expect", "gaps.Client"),                  # a field bound to it
+        ("w.wrap(1)(c).status(4)", "status", "gaps.Client"),         # a typed receiver's def
+        ("sw.wrap(2)(c).expect(5)", "expect", "gaps.Client"),        # inherited from its base
+        ("own(1)(2).run()", "run", "gaps.Built"),                    # the enclosing class's def
+        ("curriedTop(1)(c).status(6)", "status", "gaps.Client"),     # a top-level def
+        ("Retry[Int](1)(c)(7).status(8)", "status", "gaps.Client"),  # the implicit passed by hand
+    ])
+    def test_typed(self, gap_edges: list, needle: str, callee: str, hint: str) -> None:
+        assert _hint(_gap_edge(gap_edges, needle, callee)) == hint
+
+    @pytest.mark.parametrize("needle,callee", [
+        ("fn(1)(c).status(9)", "status"),                  # one clause, a function returned
+        ("Retry[Int](1).status(10)", "status"),            # partially applied
+        ("Retry[Int](1)(c)(7)(8).status(12)", "status"),   # more clauses than declared
+        ("Retry[Int](1, true, 3)(c).status(13)", "status"),  # no apply takes three arguments
+        ("g(1)(c).status(14)", "status"),                  # a value's apply
+        ("own => own(2)(3).run()", "run"),                 # a lambda's parameter hides the def
+        ('new java.io.File("x").wrap(1)(c).status(16)', "status"),  # a library type, not gaps.File
+        ("(own)(3)(4).run()", "run"),                      # the callee is not a name
+        ("nobody(1)(2).run()", "run"),                    # a name nothing declares
+        ("(fn)(1).status(18)", "status"),                  # one clause, the callee not a name
+    ])
+    def test_untyped(self, gap_edges: list, needle: str, callee: str) -> None:
+        e = _gap_edge(gap_edges, needle, callee)
+        assert _hint(e) is None and _slot(e) == "external", e.dst
+
+    @pytest.mark.parametrize("needle,callee,owner", [
+        ("Retry[Int](1)(c).status(1)", "status", "Client"),
+        ("sw.wrap(3)(c).status(15)", "status", "Client"),  # one bound edge per caller and target
+        ("own(1)(2).run()", "run", "Built"),
+    ])
+    def test_the_call_binds_the_typed_member(
+        self, linked_gap_edges: list, needle: str, callee: str, owner: str,
+    ) -> None:
+        e = _gap_edge(linked_gap_edges, needle, callee, bound=True)
+        assert e.dst.startswith("scala:gaps/") and e.dst.endswith(f":{owner}.{callee}:method"), e.dst

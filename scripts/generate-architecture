@@ -234,11 +234,26 @@ def run_hypergumbo_analysis() -> dict:
     if output_file.exists():
         output_file.unlink()
 
-    # Analyze all package src directories
+    # Analyze all package src and test directories.
+    #
+    # This run is nearly the whole cost of a regeneration, so it leaves out
+    # the two parts that reach nothing this script prints:
+    #   -e vendor: the vendored tree-sitter grammars (parser.c, scanner.c)
+    #     cost the C analyzer tens of seconds and yield only edges that
+    #     --first-party-only drops;
+    #   --no-sketch-fan-out --no-handler-slices: side files nobody reads.
+    # Neither changes the node ids or the (src, dst, type) edges. The tests
+    # stay in: leaving them out would roughly halve the run but change what
+    # the doc counts ("test code included"). (history: WI-lutok)
+    # --backend tree-sitter: the totals are the tree-sitter analyzers' on
+    # every machine, whether or not a default-on backend's binary
+    # (scip-typescript) is installed where the doc is regenerated.
     packages_dir = REPO_ROOT / "packages"
     run_command(
         [sys.executable, "-m", "hypergumbo_core", "run", str(packages_dir),
-         "--out", str(output_file), "--first-party-only"],
+         "--out", str(output_file), "--first-party-only",
+         "-e", "vendor", "--no-sketch-fan-out", "--no-handler-slices",
+         "--backend", "tree-sitter"],
         "hypergumbo run",
     )
 
@@ -304,6 +319,8 @@ def _package_roots() -> list[tuple[str, Path]]:
             "hypergumbo_lang_extended1",
             "hypergumbo_lang_rust_analyzer",
             "hypergumbo_lang_scip_python",
+            "hypergumbo_lang_scip_typescript",
+            "hypergumbo_lang_scip_java",
             "hypergumbo_tracker",
         )
     ]
@@ -998,10 +1015,11 @@ def generate_architecture_md() -> str:
         "",
         "## Package Architecture",
         "",
-        "The codebase is a Python monorepo with eight packages. Every language",
-        "package depends on `hypergumbo-core`; the two SCIP backends also depend",
+        "The codebase is a Python monorepo with ten packages. Every language",
+        "package depends on `hypergumbo-core`; the four SCIP backends also depend",
         "on `hypergumbo-lang-mainstream` (rust-analyzer imports its `rust_scip`",
-        "module). `hypergumbo-tracker` depends on no other hypergumbo package.",
+        "module, scip-java its JVM merge key). `hypergumbo-tracker` depends on no",
+        "other hypergumbo package.",
         "",
         "```",
         "hypergumbo (meta-package: `pip install hypergumbo`)",
@@ -1010,10 +1028,15 @@ def generate_architecture_md() -> str:
         count_lines[2],
         count_lines[3],
         "",
-        "extras: `pip install 'hypergumbo[rust-analyzer]'` / `'hypergumbo[scip-python]'`",
+        "extras: `pip install 'hypergumbo[rust-analyzer]'` / `'hypergumbo[scip-python]'`"
+        " / `'hypergumbo[scip-typescript]'` / `'hypergumbo[scip-java]'`",
         f" hypergumbo-lang-rust-analyzer     {lang_counts['rust_analyzer']} SCIP backend  "
         "-> core, lang-mainstream",
         f" hypergumbo-lang-scip-python       {lang_counts['scip_python']} SCIP backend  "
+        "-> core, lang-mainstream",
+        f" hypergumbo-lang-scip-typescript   {lang_counts['scip_typescript']} SCIP backend  "
+        "-> core, lang-mainstream",
+        f" hypergumbo-lang-scip-java         {lang_counts['scip_java']} SCIP backend  "
         "-> core, lang-mainstream",
         "",
         "separate install:",
@@ -1036,8 +1059,12 @@ def generate_architecture_md() -> str:
         "(alternative to the tree-sitter Rust analyzer in `lang-mainstream`; activates with `--backend rust-analyzer`) |",
         "| **hypergumbo-lang-scip-python** | SCIP-backed Python analyzer "
         "(pyright via scip-python, beside the ast Python analyzer in `lang-mainstream`; executes nothing; activates with `--backend scip-python` or `[backends] scip_python = true`) |",
+        "| **hypergumbo-lang-scip-typescript** | SCIP-backed TypeScript and JavaScript analyzer "
+        "(the TypeScript compiler via scip-typescript, beside the tree-sitter JS/TS analyzer in `lang-mainstream`; executes nothing; on by default when its binary is installed, off with `HYPERGUMBO_SCIP_TYPESCRIPT=0`, `[backends] scip_typescript = false` or `--backend tree-sitter`) |",
+        "| **hypergumbo-lang-scip-java** | SCIP-backed Java and Kotlin analyzer "
+        "(javac and kotlinc via scip-java, beside the tree-sitter Java and Kotlin analyzers in `lang-mainstream`; EXECUTES the repository's Maven or Gradle build; activates with `--backend scip-java`, `HYPERGUMBO_SCIP_JAVA=1` or `hypergumbo trust-backend scip-java`) |",
         "| **hypergumbo** | Meta-package: installs core and the mainstream, common and extended1 "
-        "language packages; the two SCIP backends are extras |",
+        "language packages; the four SCIP backends are extras |",
         "| **hypergumbo-tracker** | Standalone governance tool with TUI, YAML-backed op-log store, "
         "Lamport-clock ordering, and optional embedding-based dedup |",
         "",
@@ -1135,7 +1162,7 @@ def generate_architecture_md() -> str:
         "",
         "Some do not: the Python analyzer uses the standard-library `ast`; a few",
         "(handlebars, just, qml, blade, gnuplot, mermaid, …) use regular expressions;",
-        "and the two SCIP backends translate an index that an external indexer wrote.",
+        "and the four SCIP backends translate an index that an external indexer wrote.",
         "",
         "Tree-sitter grammars come from three sources:",
         "- **Per-language PyPI packages**: `tree-sitter-<lang>` dependencies",

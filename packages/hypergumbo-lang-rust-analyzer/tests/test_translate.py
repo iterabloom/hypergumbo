@@ -21,6 +21,7 @@ from hypergumbo_lang_rust_analyzer import (
     reassign_rust_stable_ids,
     translate_scip_to_hg,
 )
+from hypergumbo_core.identity_schemes import STABLE_ID_PREFIX
 
 
 DEFINITION_ROLE = 0x01
@@ -155,7 +156,7 @@ class TestReassignRustStableIds:
         sym = self._symbol(span=Span(1, 1, 0, 0))
         out = reassign_rust_stable_ids([sym], lambda _p: source)
         assert out[0].stable_id != "scip-raw-id"
-        assert out[0].stable_id.startswith("hgstableid15:")
+        assert out[0].stable_id.startswith(STABLE_ID_PREFIX)
 
     def test_production_shaped_span_keeps_the_scip_id_for_a_multi_line_function(self) -> None:
         """What production actually supplies, and what it gets (INV-dolud).
@@ -549,6 +550,25 @@ def test_a_rust_constant_is_the_registry_const_kind_and_edges_reach_it() -> None
     assert by_name["LIMIT"].id == "rust:src/lib.rs:1-1:LIMIT:const"
     by_id = {s.id: s for s in symbols}
     assert [(by_id[e.src].name, by_id[e.dst].name) for e in edges] == [("run", "LIMIT")]
+
+
+def test_the_const_refinement_mints_the_id_from_the_refined_fields() -> None:
+    """The refined record's id is ``make_symbol_id`` of its own fields, not
+    the old id with its last slot swapped: a record whose id text disagrees
+    with its fields comes out with the id its fields name (WI-rozod)."""
+    from hypergumbo_core.analyze.base import make_symbol_id
+    from hypergumbo_core.ir import NodeId
+    from hypergumbo_lang_rust_analyzer.translate import refine_rust_kinds
+
+    stale = Symbol(
+        id=NodeId("rust:old/path.rs:9-9:OLD:constant"),
+        name="LIMIT", kind="constant", language="rust", path="src/lib.rs",
+        span=Span(start_line=1, end_line=2, start_col=0, end_col=5),
+    )
+    (refined,) = refine_rust_kinds([stale])
+    assert refined.kind == "const"
+    assert refined.id == make_symbol_id("rust", "src/lib.rs", 1, 2, "LIMIT", "const")
+    assert stale.id == "rust:old/path.rs:9-9:OLD:constant"  # input not mutated
 
 
 def test_the_const_refinement_leaves_other_languages_constant() -> None:

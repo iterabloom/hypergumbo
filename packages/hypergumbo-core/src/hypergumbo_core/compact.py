@@ -17,17 +17,20 @@ between them based on the requested output mode:
   need fewer items; flat codebases need more).
 - Token-budget tier mode emits successively-larger views
   (``DEFAULT_TIERS`` = 4k / 16k / 64k by default; configurable via
-  ``--tier``). ``format_tiered_behavior_map`` + ``generate_tier_filename``
+  ``--budgets``). ``format_tiered_behavior_map`` + ``generate_tier_filename``
   materialize them, selecting each tier with ``select_by_connectivity``.
   ``select_by_tokens``, a centrality-only selector, is kept but has no
   production caller.
 - ``select_by_connectivity`` — UnionFind / frontier algorithm that
   prefers component-bridging edges, so the included subgraph is
-  connected rather than a disjoint top-N. Seeded with
-  ``CROSS_CUTTING_EDGE_TYPES`` (canonicalized via the ADR-0023 §6
-  fold so ``http_calls`` / ``grpc_calls`` / ``graphql_calls`` /
-  ``routes_to`` / ``di_resolves`` / ``message_queue`` etc. all map
-  to ``calls`` / ``dispatches_to`` / ``event_publishes``).
+  connected rather than a disjoint top-N. It starts from the seeds its
+  caller passes: the tiered path passes its forced entrypoints and the
+  under-represented-language seeds; the compact view also seeds the
+  endpoints of ``CROSS_CUTTING_EDGE_TYPES`` edges (canonicalized via
+  the ADR-0023 §6 fold so ``http_calls`` / ``grpc_calls`` /
+  ``graphql_calls`` / ``routes_to`` / ``di_resolves`` /
+  ``message_queue`` etc. all map to ``calls`` / ``dispatches_to`` /
+  ``event_publishes``).
 - Language-proportional selection (``min_per_language``) + under-
   represented-language seeding so a Rust + JS repo doesn't produce a
   Rust-only sketch when the budget is tight.
@@ -56,8 +59,14 @@ Compact entry point
 -------------------
 ``format_compact_behavior_map`` builds the ``view: "compact"`` map. Both of its
 selection paths draw seeds from one fixed, budget-independent order
-(entrypoints by confidence, then cross-cutting endpoints by edge count), which
-keeps a smaller ``--max-symbols`` budget's nodes contained in a larger one's:
+(entrypoints in the order the map's ``entrypoints`` list gives them, then
+cross-cutting endpoints by edge count), which keeps a smaller
+``--max-symbols`` budget's nodes contained in a larger one's. The entry list
+is already in the one total entry order (rank_score, then the entry's kind,
+then the tie keys; ``entrypoints.detect_entrypoint_candidates``), so compact
+does not sort it again: re-sorting by detection ``confidence`` would let a
+recalibration of one kind's confidence reshuffle compact while the entry list
+kept its order.
 
 - Centrality path (``connectivity_aware=False``, the function default;
   ``--no-connectivity`` on the CLI) narrows the population to ``key_symbols``
@@ -130,7 +139,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Sequence, Tuple
+from typing import AbstractSet, Any, Callable, Dict, List, Sequence, Tuple
 
 from .ir import Symbol, Edge, is_external_boundary
 from .ranking import (
@@ -244,14 +253,18 @@ _TIERED_STRIP_KEYS = _COMPACT_STRIP_KEYS | frozenset({
 # the full survey. The full ~24-field ``Symbol.to_dict()`` (identity hashes
 # stable_id/shape_id/fingerprint, provenance origin/origin_run_id, the
 # ~200-byte supply_chain block, meta, and other internals) costs ~250 tokens
-# per node, so at small budgets the post-selection shrink loop would trim the
+# per node, so at small budgets post-selection victim removal would trim the
 # map to about one surviving symbol: a different one at each budget (breaking
 # containment monotonicity) and holding a tiny fraction of total centrality.
 # This projection keeps only the fields a consumer needs to *understand and
 # navigate* a symbol; the identity, provenance, and supply-chain details remain
-# in the full survey. (WI-pohuf; see also WI-kolal, WI-zulij)
+# in the full survey. ``discovery_language`` is kept beside ``language``: a
+# route or stand-in node has no ``language`` and names its host language only
+# there, so without it a reader of the view cannot tell the node's language
+# (WI-kojof). Like every optional field it is omitted when null.
+# (WI-pohuf; see also WI-kolal, WI-zulij)
 _COMPACT_NODE_FIELDS: tuple[str, ...] = (
-    "id", "name", "qualified_name", "kind", "language",
+    "id", "name", "qualified_name", "kind", "language", "discovery_language",
     "path", "span", "signature", "docstring",
 )
 
@@ -827,10 +840,10 @@ def select_by_connectivity(
             emitted node stranded (a boundary artifact of truncating any
             stream), and 1:3 / 1:4 buy nothing further. Any FIXED ratio
             preserves containment, since the stream stays budget-independent;
-            the ratio is therefore a pure quality knob. It was tuned on a
-            population that included external-boundary placeholders; without
-            them the ratio alone does not prevent stranding, which the ANCHOR
-            pick (below) handles structurally (WI-fadab).
+            the ratio is therefore a pure quality knob. With external-boundary
+            placeholders excluded from the population, the ratio alone does
+            not prevent stranding; the ANCHOR pick (below) handles that
+            structurally (WI-fadab).
         interleave: When True, alternate seed / greedy-pick instead of
             preloading every seed first, making the emitted list at a smaller
             budget an ordered prefix of the list at a larger one (containment;
@@ -848,7 +861,7 @@ def select_by_connectivity(
     Returns:
         ConnectivityResult with selected symbols and induced edges.
     """
-    symbol_by_id = {s.id: s for s in symbols}
+    symbol_by_id: Dict[str, Symbol] = {s.id: s for s in symbols}
 
     # Build adjacency lists
     outgoing, incoming = _build_adjacency_list(edges)
@@ -930,11 +943,11 @@ def select_by_connectivity(
                 best_node = node_id
         return best_node
 
-    # Symbols no seed reaches, best first. A graph is rarely one component:
-    # Express assigns most of its API as ``res.send = function ...``, which
-    # no call edge ties to an entry point, and a selection that stopped when
-    # the seeds' own component was exhausted gave a 64k tier ten nodes and
-    # left forty first-party functions out with 94% of the budget unused.
+    # Symbols no seed reaches, best first. A graph is rarely one component
+    # (Express assigns most of its API as ``res.send = function ...``, which
+    # no call edge ties to an entry point), so stopping when the seeds' own
+    # component is exhausted leaves first-party functions out and most of a
+    # large budget unused.
     # The order reads centrality and id only, never the budget, so the
     # emitted list is still a prefix of the list at any larger budget.
     unreached = iter(sorted(
@@ -1175,7 +1188,7 @@ def select_by_coverage(
     # First, force-include any must-include symbols (e.g., entrypoints)
     # These are semantically important and should always be included
     if force_include_ids:
-        symbol_by_id = {s.id: s for s in symbols}
+        symbol_by_id: Dict[str, Symbol] = {s.id: s for s in symbols}
         for sid in sorted(force_include_ids):  # reproducible order (WI-nivuj)
             if sid in symbol_by_id and sid not in included_ids:
                 sym = symbol_by_id[sid]
@@ -1251,7 +1264,7 @@ def select_by_coverage(
 
 def _reproject_features(
     features: List[dict[str, Any]],
-    included_node_ids: set[str],
+    included_node_ids: AbstractSet[str],
     included_edge_ids: set[str],
 ) -> List[dict[str, Any]]:
     """Re-project feature slices onto the compacted node/edge set (INV-titid).
@@ -1405,23 +1418,24 @@ def format_compact_behavior_map(
             if not is_external_boundary(s) and not _is_test_node(s.path, s.meta)
         ]
 
-    # Extract entrypoint symbol_ids to force-include them, ranked by
-    # (-confidence, symbol_id) for a stable, budget-independent order.
+    # Entrypoint symbol_ids to force-include, in the ORDER THE MAP LISTS
+    # THEM. That list is written in the one entry order
+    # (``entrypoints.detect_entrypoint_candidates``: rank_score, then the
+    # entry's kind, detection confidence, language weight, out-degree and a
+    # total order on the symbol; then ``apply_rank_floor_and_cap``), which is
+    # total and budget-independent, so the seeds are the entry list's own
+    # first entries rather than a second ordering of them. Do not sort here
+    # by (-confidence, symbol_id): that ranks seeds by how sure detection is
+    # that a symbol IS an entry point, so a recalibration of one kind's
+    # confidence would reorder the seeds, and move many of the selected
+    # nodes, while the entry list kept its order.
     symbol_id_set = {s.id for s in symbols}
     sorted_eps: list[str] = []
     if force_include_entrypoints:
-        entrypoints_with_ids = []
         for ep in behavior_map.get("entrypoints", []):
             sid = ep.get("symbol_id")
             if sid and sid in symbol_id_set:
-                entrypoints_with_ids.append(ep)
-        sorted_eps = [
-            ep.get("symbol_id")
-            for ep in sorted(
-                entrypoints_with_ids,
-                key=lambda ep: (-ep.get("confidence", 0), ep.get("symbol_id", ""))
-            )
-        ]
+                sorted_eps.append(sid)
 
     # Cross-cutting edge endpoints, ranked by (-edge_count, id): seeded so
     # linker-produced edges survive the induced-subgraph filter.  Without
@@ -1440,7 +1454,7 @@ def format_compact_behavior_map(
     ranked_cc = sorted(cc_edge_count, key=lambda x: (-cc_edge_count[x], x))
 
     # The fixed, budget-independent seed order both policies draw from:
-    # entrypoints by (-confidence, id), then cross-cutting endpoints by
+    # entrypoints in the entry list's order, then cross-cutting endpoints by
     # (-edge_count, id). Building it once, above the branch, is what lets the
     # connectivity path hand the WHOLE order to the interleave and the
     # centrality path take a monotone prefix of it.
@@ -1467,8 +1481,8 @@ def format_compact_behavior_map(
         # The DEFAULT path's contract is --max-symbols containment
         # monotonicity (nodes(K1) ⊆ nodes(K2) for K1 <= K2).  Seeds are
         # therefore a prefix of ONE fixed-order list (seed_order, built above:
-        # entrypoints by confidence, then cross-cutting endpoints by edge
-        # count) under ONE quota that can only grow with the budget — nested
+        # entrypoints in the entry list's order, then cross-cutting endpoints
+        # by edge count) under ONE quota that can only grow with the budget — nested
         # by construction.  A cap that switches regimes with the budget, or a
         # cross-cutting allowance that shrinks as the forced set grows, would
         # let a larger budget drop seeds a smaller budget kept.  The quota of
@@ -1585,15 +1599,10 @@ def format_compact_behavior_map(
     return compact_map
 
 
-# Backwards compatibility aliases for functions that were moved
+# Backwards-compatible name for selection.token_budget.estimate_json_tokens
 def estimate_node_tokens(node_dict: dict[str, Any]) -> int:
     """Estimate tokens for a serialized node. Alias for estimate_json_tokens."""
     return estimate_json_tokens(node_dict)
-
-
-def estimate_behavior_map_tokens(behavior_map: dict[str, Any]) -> int:
-    """Estimate total tokens for a behavior map. Alias for estimate_json_tokens."""
-    return estimate_json_tokens(behavior_map)
 
 
 def select_by_tokens(
@@ -1727,10 +1736,10 @@ def select_by_tokens(
 
     # First, force-include any must-include symbols (e.g., entrypoints)
     # These are semantically important but still subject to the token budget.
-    # When there are more entrypoints than the budget allows (e.g., FastAPI
-    # with ~1400 routes), we cap them to fit.
+    # When there are more entrypoints than the budget allows (e.g. a FastAPI
+    # app with over a thousand routes), they are capped to fit.
     if force_include_ids:
-        symbol_by_id = {s.id: s for s in symbols}
+        symbol_by_id: Dict[str, Symbol] = {s.id: s for s in symbols}
         # Sort forced symbols by centrality so the most important ones
         # are included first when the budget is tight
         forced_syms = [
@@ -1816,7 +1825,7 @@ def recompute_view_summary(
     """Re-derive ``view_map["nodes_summary"]`` from the FINAL on-disk arrays (INV-pazur).
 
     The tiered projection assembles ``nodes_summary`` from the pre-shrink connectivity
-    selection, then a post-selection shrink loop prunes ``view_map["nodes"]`` /
+    selection, then post-selection victim removal prunes ``view_map["nodes"]`` /
     ``["edges"]`` to fit the token budget, which leaves the summary's ``included.count`` /
     ``included_edges_count`` and the whole ``omitted`` distribution describing arrays that
     were never written. This helper recomputes the summary block as a pure function of the
@@ -1825,7 +1834,7 @@ def recompute_view_summary(
     disagree with the arrays — by construction.
 
     It re-derives the summary ONLY; it does not touch ``view_map["nodes"]`` / ``["edges"]``
-    / ``["entrypoints"]`` (the shrink loop already produced the correct sets), so the
+    / ``["entrypoints"]`` (victim removal already produced the correct sets), so the
     emitted node/edge/entrypoint membership is provably unchanged — only the summary moves.
 
     The omitted universe (``population``) and ``centrality`` are caller-supplied rather than
@@ -1912,13 +1921,14 @@ def format_tiered_behavior_map(
         Behavior map formatted for the token tier.
     """
     # Extract entrypoint symbol_ids to force-include them.
-    # Only force-include high-confidence entrypoints (>= 0.7) to prevent
-    # test main() functions from crowding out bridge nodes that provide
-    # edges.  Test penalty (0.5x) brings test mains from 0.9 to 0.45,
-    # but the connectivity boost (up to +0.25) can push them to ~0.70.
-    # A threshold of 0.7 cleanly separates real entrypoints (0.8+) from
-    # test/utility code.  Low-confidence entrypoints still compete on
-    # centrality in the regular fill phase.
+    # Only entrypoints with detection ``confidence`` >= 0.7 are forced.
+    # ``confidence`` carries only the base detection tier (the ranking
+    # penalties and the connectivity boost live on ``rank_score``,
+    # ADR-0039), so the threshold drops the low detection tiers such as
+    # the 0.50 connectivity fallback and the 0.05 frontend route-looking
+    # handlers; it does not separate test entries from real ones (test-path
+    # symbols are kept out by the ``eligible_symbols`` filter below).
+    # Entrypoints below the threshold can still be reached as bridge picks.
     # Cap total force-includes to half the estimated node capacity so
     # bridge nodes always get budget, mirroring the default (non-connectivity)
     # seed quota in format_compact_behavior_map.
@@ -1956,7 +1966,7 @@ def format_tiered_behavior_map(
     #
     # Estimate max_additional from the token budget.  A slim ``compact_node``
     # emits at ~80 tokens; reserve 50% of budget for edges, entrypoints, and
-    # overhead.  The post-selection shrink loop (below) enforces the exact
+    # overhead.  Post-selection victim removal (below) enforces the exact
     # budget, so over-estimating here is safe.
     _AVG_TOKENS_PER_NODE = 80
     node_budget_tokens = target_tokens // 2
@@ -1992,8 +2002,8 @@ def format_tiered_behavior_map(
     # Compute the selection-time dampened centrality ONCE and reuse it for both the
     # connectivity selection and the post-shrink summary re-derive (INV-pazur), so both
     # reflect the identical centrality and we don't pay for it twice. This is the FULL
-    # canonical dampener stack — distinct from the victim-removal centrality computed in
-    # the shrink loop below, which excludes selection-time dampeners and only orders victims.
+    # canonical dampener stack — distinct from the victim-removal centrality computed
+    # below, which excludes selection-time dampeners and only orders victims.
     selection_centrality = compute_dampened_centrality(eligible_symbols, edges)
     conn_result = select_by_connectivity(
         eligible_symbols, edges, force_include_ids, max_additional,
@@ -2056,11 +2066,10 @@ def format_tiered_behavior_map(
     # last, and the answer is the smallest k whose file fits: a bisection,
     # with every probe measuring the real written size.
     #
-    # It used to be a loop that removed one node at a time against a running
-    # size. That size held the features of the selection the loop STARTED
-    # with, and features can be most of a tier and shrink with every node
-    # removed, so the loop removed nodes the finished file had room for:
-    # killbill's 16k tier kept one node with 2.2k tokens unused.
+    # Do not remove one node at a time against a running size estimate:
+    # features can be most of a tier and shrink with every node removed, so
+    # a running size that still holds the starting selection's features
+    # removes nodes the finished file has room for.
     victims: list[Symbol] = []
     remaining = list(initial_symbols)
     remaining_edges = list(initial_edges)

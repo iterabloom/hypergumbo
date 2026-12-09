@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Copy-paste install steps for the opt-in backends' external binaries.
 
-The two SCIP backends run programs hypergumbo does not ship: ``scip-python``
-(an npm package) and ``rust-analyzer`` (a rustup component). hypergumbo does
-not install either for the user — a global npm prefix and a Rust toolchain
+The SCIP backends run programs hypergumbo does not ship: ``scip-python``
+and ``scip-typescript`` (npm packages), ``rust-analyzer`` (a rustup
+component) and ``scip-java`` (a Coursier launcher). hypergumbo does not install any of them for the user — a global npm prefix and a Rust toolchain
 are machine-level choices — so when one is missing, the next best thing is
 the exact commands that install it, in order, ready to paste into a
 terminal, plus a reference page for the reader who wants the background.
@@ -22,14 +22,26 @@ The looking is lookups only (``which``, an environment read, one
 
 Choices the steps make, and why:
 
-* scip-python goes into ``~/.local`` with ``npm install -g --prefix``, which
-  needs no root and puts the binary in ``~/.local/bin`` — the folder pipx
-  already uses for hypergumbo itself, so it is usually on ``PATH`` already.
+* An npm indexer goes into ``~/.local`` with ``npm install -g --prefix``,
+  which needs no root and puts the binary in ``~/.local/bin`` — the folder
+  pipx already uses for hypergumbo itself, so it is usually on ``PATH``
+  already. Both npm indexers are rendered by one function
+  (:func:`_npm_indexer_install_steps`); what differs is the package, its
+  pinned version and the Node.js it needs.
 * Node.js, when absent, comes from nvm at a pinned release: one route that
-  needs no root on Linux and macOS and yields a Node new enough for
-  scip-python (which requires Node 16 or newer).
+  needs no root on Linux and macOS and yields a Node new enough for both
+  (scip-python requires Node 16 or newer, scip-typescript 0.4.0 Node 18).
 * rustup comes from its official installer one-liner, as the Rust book
   gives it.
+
+* scip-java comes as a launcher Coursier writes into ``~/.local/bin``
+  (``coursier bootstrap``, never ``--standalone``: :mod:`.scip_java_install`
+  says why). A missing JDK is named, not installed: which JDK a machine
+  should carry is the user's call, and the reference says how. Behind a
+  proxy (``https_proxy`` or ``http_proxy`` set) the steps end with making a
+  truststore that holds the proxy's CA and naming it in
+  ``JAVA_TOOL_OPTIONS``: by owner ruling that stays the user's to run,
+  since which certificate to trust is theirs to decide.
 
 The commands are POSIX-shell; on Windows the renderers say so and point at
 the references instead of pretending.
@@ -47,13 +59,31 @@ from .scip_python_install import (
     SCIP_PYTHON_NPM_PACKAGE,
     SCIP_PYTHON_PINNED_VERSION,
 )
+from .scip_java_install import (
+    SCIP_JAVA_ARTIFACT,
+    SCIP_JAVA_BINARY,
+    SCIP_JAVA_MAIN_CLASS,
+    SCIP_JAVA_PINNED_VERSION,
+)
+from .scip_typescript_install import (
+    SCIP_TYPESCRIPT_BINARY,
+    SCIP_TYPESCRIPT_NPM_PACKAGE,
+    SCIP_TYPESCRIPT_PINNED_VERSION,
+)
 
 #: The nvm release the Node.js steps pin (its README's install one-liner).
 NVM_VERSION = "v0.41.0"
 
 SCIP_PYTHON_REFERENCE = "https://github.com/sourcegraph/scip-python#readme"
+SCIP_TYPESCRIPT_REFERENCE = "https://github.com/sourcegraph/scip-typescript#readme"
 NVM_REFERENCE = "https://github.com/nvm-sh/nvm#install--update-script"
 RUSTUP_REFERENCE = "https://doc.rust-lang.org/book/ch01-01-installation.html"
+SCIP_JAVA_REFERENCE = "https://github.com/scip-code/scip-java#readme"
+COURSIER_REFERENCE = "https://get-coursier.io/docs/cli-installation"
+JDK_REFERENCE = "https://adoptium.net/installation/"
+
+#: The Coursier launcher's download (its own install page's Linux line).
+COURSIER_LAUNCHER_URL = "https://github.com/coursier/launchers/raw/master/coursier"
 
 Which = Callable[[str], Optional[str]]
 
@@ -81,27 +111,32 @@ def _render(intro: str, commands: list[str], references: list[str], platform: st
     return "\n".join(lines)
 
 
-def scip_python_install_steps(
+def _npm_indexer_install_steps(
+    binary: str,
+    npm_package: str,
+    version: str,
+    reference: str,
+    min_node: int,
     *,
-    which: Optional[Which] = None,
-    environ: Optional[Mapping[str, str]] = None,
-    home: Optional[Path] = None,
-    platform: Optional[str] = None,
+    which: Optional[Which],
+    environ: Optional[Mapping[str, str]],
+    home: Optional[Path],
+    platform: Optional[str],
 ) -> str:
-    """The steps that get a working ``scip-python`` onto ``PATH`` on this machine."""
+    """The steps that get a working npm-installed indexer onto ``PATH``."""
     resolve = which if which is not None else shutil.which
     env = environ if environ is not None else os.environ
     home_dir = home if home is not None else Path.home()
-    found = resolve(SCIP_PYTHON_BINARY)
-    package = f"{SCIP_PYTHON_NPM_PACKAGE}@{SCIP_PYTHON_PINNED_VERSION}"
+    found = resolve(binary)
+    package = f"{npm_package}@{version}"
 
     if found is None:
-        intro = f"scip-python {SCIP_PYTHON_PINNED_VERSION} is not installed, or not on PATH."
+        intro = f"{binary} {version} is not installed, or not on PATH."
     else:
-        intro = (f"{found} was found, but `scip-python --version` failed. It runs on "
-                 "Node.js 16 or newer; reinstalling it fixes a broken install.")
+        intro = (f"{found} was found, but `{binary} --version` failed. It runs on "
+                 f"Node.js {min_node} or newer; reinstalling it fixes a broken install.")
     commands: list[str] = []
-    references = [SCIP_PYTHON_REFERENCE]
+    references = [reference]
     if resolve("npm") is None:
         nvm_dir = "$XDG_CONFIG_HOME/nvm" if env.get("XDG_CONFIG_HOME") else "$HOME/.nvm"
         commands += [
@@ -112,7 +147,7 @@ def scip_python_install_steps(
         ]
         references.append(NVM_REFERENCE)
     commands += [
-        "# scip-python, into ~/.local/bin (no root needed):",
+        f"# {binary}, into ~/.local/bin (no root needed):",
         f'npm install -g --prefix "$HOME/.local" {package}',
     ]
     if not _on_path(home_dir / ".local" / "bin", env):
@@ -122,10 +157,40 @@ def scip_python_install_steps(
             f"echo 'export PATH=\"$HOME/.local/bin:$PATH\"' >> {_profile(env)}",
         ]
     commands += [
-        f"# check: this prints {SCIP_PYTHON_PINNED_VERSION}",
-        "scip-python --version",
+        f"# check: this prints {version}",
+        f"{binary} --version",
     ]
     return _render(intro, commands, references, platform if platform is not None else sys.platform)
+
+
+def scip_python_install_steps(
+    *,
+    which: Optional[Which] = None,
+    environ: Optional[Mapping[str, str]] = None,
+    home: Optional[Path] = None,
+    platform: Optional[str] = None,
+) -> str:
+    """The steps that get a working ``scip-python`` onto ``PATH`` on this machine."""
+    return _npm_indexer_install_steps(
+        SCIP_PYTHON_BINARY, SCIP_PYTHON_NPM_PACKAGE, SCIP_PYTHON_PINNED_VERSION,
+        SCIP_PYTHON_REFERENCE, 16,
+        which=which, environ=environ, home=home, platform=platform,
+    )
+
+
+def scip_typescript_install_steps(
+    *,
+    which: Optional[Which] = None,
+    environ: Optional[Mapping[str, str]] = None,
+    home: Optional[Path] = None,
+    platform: Optional[str] = None,
+) -> str:
+    """The steps that get a working ``scip-typescript`` onto ``PATH`` on this machine."""
+    return _npm_indexer_install_steps(
+        SCIP_TYPESCRIPT_BINARY, SCIP_TYPESCRIPT_NPM_PACKAGE, SCIP_TYPESCRIPT_PINNED_VERSION,
+        SCIP_TYPESCRIPT_REFERENCE, 18,
+        which=which, environ=environ, home=home, platform=platform,
+    )
 
 
 def rust_analyzer_install_steps(
@@ -173,3 +238,73 @@ def rust_analyzer_install_steps(
         "rust-analyzer --version",
     ]
     return _render(intro, commands, [RUSTUP_REFERENCE], platform if platform is not None else sys.platform)
+
+
+def scip_java_install_steps(
+    *,
+    which: Optional[Which] = None,
+    environ: Optional[Mapping[str, str]] = None,
+    home: Optional[Path] = None,
+    platform: Optional[str] = None,
+) -> str:
+    """The steps that get a working ``scip-java`` launcher onto ``PATH`` on this machine."""
+    resolve = which if which is not None else shutil.which
+    env = environ if environ is not None else os.environ
+    home_dir = home if home is not None else Path.home()
+    found = resolve(SCIP_JAVA_BINARY)
+
+    if found is None:
+        intro = f"{SCIP_JAVA_BINARY} {SCIP_JAVA_PINNED_VERSION} is not installed, or not on PATH."
+    else:
+        intro = (f"{found} was found, but `{SCIP_JAVA_BINARY} --version` failed. It "
+                 "starts a JVM: a missing or broken `java` does this.")
+    commands: list[str] = []
+    references = [SCIP_JAVA_REFERENCE]
+    if resolve("java") is None and not env.get("JAVA_HOME"):
+        commands += [
+            "# a JDK, 17 or newer, is needed and was not found (no java on PATH, no",
+            "# JAVA_HOME): install one with your package manager or from the reference.",
+        ]
+        references.append(JDK_REFERENCE)
+    coursier = "coursier"
+    if resolve("coursier") is None and resolve("cs") is None:
+        coursier = "~/.local/bin/coursier"
+        commands += [
+            "# Coursier, the launcher that fetches scip-java (no root needed):",
+            'mkdir -p "$HOME/.local/bin"',
+            f'curl -fL {COURSIER_LAUNCHER_URL} -o "$HOME/.local/bin/coursier"',
+            'chmod +x "$HOME/.local/bin/coursier"',
+        ]
+        references.append(COURSIER_REFERENCE)
+    elif resolve("coursier") is None:
+        coursier = "cs"
+    commands += [
+        f"# {SCIP_JAVA_BINARY}, into ~/.local/bin (never --standalone: it breaks Kotlin):",
+        f"{coursier} bootstrap {SCIP_JAVA_ARTIFACT}:{SCIP_JAVA_PINNED_VERSION} "
+        f'--main {SCIP_JAVA_MAIN_CLASS} -o "$HOME/.local/bin/{SCIP_JAVA_BINARY}"',
+    ]
+    if not _on_path(home_dir / ".local" / "bin", env):
+        commands += [
+            "# put ~/.local/bin on PATH, in this terminal and in new ones:",
+            'export PATH="$HOME/.local/bin:$PATH"',
+            f"echo 'export PATH=\"$HOME/.local/bin:$PATH\"' >> {_profile(env)}",
+        ]
+    commands += [
+        "# check: this prints a version (the first run fetches scip-java's jars)",
+        f"{SCIP_JAVA_BINARY} --version",
+    ]
+    if any(env.get(name) for name in ("https_proxy", "HTTPS_PROXY", "http_proxy", "HTTP_PROXY")):
+        # Owner ruling: the truststore stays manual. A JVM reads no system CA
+        # bundle, so a proxy that re-signs HTTPS fails every download the
+        # build makes until its certificate is in a truststore the user names.
+        store = '"$HOME/.local/share/hypergumbo-cacerts"'
+        commands += [
+            "# behind a proxy that re-signs HTTPS, the JVM must trust its certificate;",
+            "# hypergumbo does not set this up. With the proxy's CA certificate in PROXY-CA.pem:",
+            f'cp "$JAVA_HOME/lib/security/cacerts" {store}',
+            "keytool -importcert -noprompt -alias proxy-ca -file PROXY-CA.pem "
+            f"-keystore {store} -storepass changeit",
+            'export JAVA_TOOL_OPTIONS="-Djavax.net.ssl.trustStore=$HOME/.local/share/'
+            'hypergumbo-cacerts -Djavax.net.ssl.trustStorePassword=changeit"',
+        ]
+    return _render(intro, commands, references, platform if platform is not None else sys.platform)

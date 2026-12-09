@@ -1,0 +1,21 @@
+- op: create  # 8b55
+  at: '2026-11-28T12:11:22Z'  # 8b55
+  by: agent  # 8b55
+  actor: jgstern_agent  # 8b55
+  clock: 1  # 8b55
+  nonce: 8b55  # 8b55
+  data:  # 8b55
+    kind: work_item  # 8b55
+    title: "objc: receivers typed by __typeof(self), a method's return type or a class property are not typed; C calls, dot syntax and @selector make no stub"  # 8b55
+    status: todo_hard  # 8b55
+    priority: 3  # 8b55
+    parent:  # 8b55
+    tags:  # 8b55
+    - shared_call_resolution  # 8b55
+    - analysis_quality  # 8b55
+    isbefore: []  # 8b55
+    duplicate_of: []  # 8b55
+    not_duplicate_of: []  # 8b55
+    pr_ref:  # 8b55
+    description: "What the Objective-C adapter of ADR-0064 batch 5d (PR #2431) leaves, each seen on AFNetworking + CocoaLumberjack:\n\n1. UNTYPED RECEIVERS. A blind judge found 4 of 14 lost edges right before, each a receiver the adapter does not type: `__strong __typeof(self) strongSelf` / `__weak __auto_type weakSelf` (2), the result of a method with a declared return type (`[[self af_notificationObserver] setRefreshing..]`), a class property (`self.sharedInstance`). A fifth: a method declared in a category of the SUPERCLASS in a test file (`self.sessionManager serverTrustErrorForServerTrust:`).\n2. NO STUB AT ALL (the adapter's author's counts): C function calls 3,456, property dot syntax 2,783, `@selector(..)` 247. A C function defined in a .m file has no symbol (WI-rivin).\n3. A parse error in DDLog.m loses the sends of the functions after it (2 right edges lost in the round-1 sample).\n\nEXPECTED. (1) typed and bound on a fixture each; (2) a decision per form (a C call from Objective-C is a call to a C symbol: the C analyzer's functions are another language to the linkers).\n\nRELATED: WI-koful (three receiver shapes untyped), WI-gafip (a project macro breaks the parse), WI-juzit."  # 8b55
+    fields: {}  # 8b55

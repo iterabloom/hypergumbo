@@ -4,10 +4,11 @@
 
 The section's hybrid extractor adds lines an embedding scorer picked from
 each manifest under a ``[path]`` heading, minus the lines that repeat what
-the heuristic lines above already say. That test ran on every line alone.
-A heading repeats the package name and the manifest name, so headings were
-dropped and their quotes kept: quoted lines with no file named, and the
-blank separators of dropped blocks left in a pile at the end.
+the heuristic lines above already say. That test runs on quoted lines and
+keeps or drops a file's block as a unit. Run on every line alone it would
+drop the headings, since a heading repeats the package name and the
+manifest name, and keep their quotes: quoted lines with no file named, and
+the blank separators of dropped blocks left in a pile at the end.
 """
 
 from __future__ import annotations
@@ -45,9 +46,10 @@ KNOWN = {"packages/widget-core/pyproject.toml", "packages/widget/pyproject.toml"
 
 
 def test_the_semantic_block_keeps_a_heading_with_its_quotes() -> None:
-    """The defect: each line was tested alone, so every heading (which
-    repeats the package name and the manifest name) was dropped, its quotes
-    stayed with no file named, and the separators of dropped blocks piled up."""
+    """A block is kept or dropped as a unit. Tested line by line, every
+    heading (which repeats the package name and the manifest name) would be
+    dropped, its quotes would stay with no file named, and the separators of
+    dropped blocks would pile up."""
     kept = _new_semantic_blocks(SEMANTIC, KNOWN)
     assert kept == [
         "[packages/widget-core/pyproject.toml]",
@@ -100,11 +102,11 @@ def _hybrid_returns(monkeypatch: pytest.MonkeyPatch, lines: list[str]) -> None:
 def test_the_section_text_has_one_blank_line_between_files(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The lines are rebuilt once more before they are printed, a file at a
-    time, so each gets a fair share of the characters. That pass added its
-    own separator after blocks that still carried theirs (a doubled blank
-    line in 8 of 17 sketches measured), and took only a name with a dot in
-    it for a heading, so ``[Dockerfile]`` and ``[Makefile]`` were folded
-    into the file above them."""
+    time, so each gets a fair share of the characters. That pass adds its
+    own separator, so it must strip the one each block still carries or the
+    blank line doubles; and it must take any bracketed line for a heading,
+    not only a name with a dot in it, or ``[Dockerfile]`` and ``[Makefile]``
+    are folded into the file above them."""
     _hybrid_returns(monkeypatch, HYBRID_LINES)
     text = _extract_config_info(tmp_path, mode=ConfigExtractionMode.HYBRID)
     assert "\n\n\n" not in text and not text.endswith("\n")

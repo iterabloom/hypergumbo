@@ -1,0 +1,45 @@
+- op: create  # 5ef0
+  at: '2026-11-24T20:45:11Z'  # 5ef0
+  by: agent  # 5ef0
+  actor: jgstern_agent  # 5ef0
+  clock: 1  # 5ef0
+  nonce: 5ef0  # 5ef0
+  data:  # 5ef0
+    kind: work_item  # 5ef0
+    title: "java: a static call on an imported class is resolved or unresolved depending on where a same-named class of another package sorts"  # 5ef0
+    status: todo_hard  # 5ef0
+    priority: 3  # 5ef0
+    parent:  # 5ef0
+    tags:  # 5ef0
+    - call_graph  # 5ef0
+    - analysis_quality  # 5ef0
+    - call_matrix  # 5ef0
+    - java  # 5ef0
+    isbefore: []  # 5ef0
+    duplicate_of: []  # 5ef0
+    not_duplicate_of: []  # 5ef0
+    pr_ref:  # 5ef0
+    description: "WHAT\n  import util.Util;   ...   Util.helper();\nis resolved to util/Util.java's helper at 0.95 (ast_call_static) when a second class named Util, in a package the file does not import, sorts FIRST (adecoy/Util.java), and is left unresolved (dst java:util.Util:0-0:helper:external_symbol, 0.5) when it sorts LAST (zdecoy/Util.java).\nThe decoy is never bound, so no edge is wrong; the result still depends on file order, and one order loses a call the import names exactly.\nEXPECTED: util.Util.helper in both orders.\n\nHOW IT WAS MEASURED (2026-11-24, dev 44a858dbb): the call-resolution fixture of WI-tazuk. One program per language: classes R and D both declare execute(); B declares ping(), Child inherits B, an unrelated S also declares ping(); get_db() returns an R; a second file declares helper() and a decoy file declares another helper(). Four arms per language: the decoy declared after / before the right one (dl1 / dl0), and the class names swapped (sw0 / sw1). Every right method returns 1 and every decoy returns 2, so a destination is judged by what its declaration returns, not by its name.\n  generate:  python3 ~/hypergumbo_lab_notebook/call_matrix_11242026/gen.py <dir>\n  survey:    hypergumbo survey <dir>/java__dl1_sw0 --out x.json --no-sketch-fan-out --no-handler-slices\n  read:      python3 ~/hypergumbo_lab_notebook/call_matrix_11242026/classify.py --raw java\nStored maps and the whole matrix: ~/hypergumbo_lab_notebook/call_matrix_11242026/{out,matrix_run2.md,matrix_run2_raw.txt}.\nIn all 17 languages the class-name swap changed nothing; only declaration order did.\nNOT DONE: the code path was not read; no real repository was measured, so the number of edges this affects outside the fixture is not known."  # 5ef0
+    fields: {}  # 5ef0
+- op: discuss  # 5da6
+  at: '2026-11-25T09:25:04Z'  # 5da6
+  by: agent  # 5da6
+  actor: jgstern_agent  # 5da6
+  clock: 2  # 5da6
+  nonce: 5da6  # 5da6
+  message: "Fixture, PR #2394: a new cell of this item. The fully qualified util.Util.helper() (column qual) is order:unresolved/right, mark qualified, in both layouts, like the import cell: resolved or unresolved by where a same-named class of another package sorts. GUESSES maps (java, qual) to this item."  # 5da6
+- op: update  # b85c
+  at: '2026-12-02T07:38:15Z'  # b85c
+  by: agent  # b85c
+  actor: jgstern_agent  # b85c
+  clock: 3  # b85c
+  nonce: b85c  # b85c
+  set:  # b85c
+    status: done  # b85c
+- op: discuss  # 44a0
+  at: '2026-12-02T07:38:15Z'  # 44a0
+  by: agent  # 44a0
+  actor: jgstern_agent  # 44a0
+  clock: 4  # 44a0
+  nonce: 44a0  # 44a0
+  message: "Closed by the owner 2026-12-02 on a re-run of the item's own repro at dev 4e6dfd869 (WI-sagiv pilot, blind verifier). Command: the call-matrix gen.py, then hypergumbo survey on java arms dl1/dl0 x sw0/sw1, then classify.py --raw java; plus a fixture with Util.helper() and util.Util.helper(), decoy package sorting before and after. Observed in all 4 arms and both decoy orders: the call binds java:util/Util.java:4-4:Util.helper:method at 0.85 (resolved_by qualified); the analyzer's unresolved 0.5 stub carries superseded_by. Reach: both helper methods are nodes. Evidence: ~/hypergumbo_lab_notebook/done_never_closed_pilot_12022026/verify/b1 (mugon rows)."  # 44a0

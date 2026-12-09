@@ -15,6 +15,7 @@ real ``scripts/smart-test`` on the bed, and where in the script the rule sits.
 # covers: scripts/smart-test, scripts/coverage-select, scripts/smart-test-bed
 from __future__ import annotations
 
+import importlib
 import json
 import re
 import subprocess
@@ -22,6 +23,8 @@ import sys
 from pathlib import Path
 
 import pytest
+
+from hypergumbo_core.prose_only import RECORDER_VERSION
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SMART_TEST = REPO_ROOT / "scripts" / "smart-test"
@@ -171,7 +174,7 @@ def test_the_local_coverage_gate_skips_prose_only_files() -> None:
     text = _text()
     assert 'LOCAL_CHANGED_FILES="$CHANGED_FILES"' in text
     assert 'build_affected_cov_paths "$LOCAL_CHANGED_FILES"' in text
-    assert 'COVERABLE_CHANGED_FILES=$(echo "$LOCAL_CHANGED_SOURCE_FILES"' in text
+    assert 'scoped_coverage_gate "$LOCAL_CHANGED_SOURCE_FILES"' in text
 
 
 def test_a_failed_helper_leaves_the_selection_to_the_import_graph() -> None:
@@ -186,8 +189,23 @@ def test_narrowing_cannot_remove_what_the_rule_selected() -> None:
     assert '"$NARROWED" "$PROSE_TESTS" | sed' in _text()
 
 
-def test_the_recorder_is_told_the_pass_version_hash_is_not_a_read() -> None:
-    assert '"--source-reads-hash-only=hypergumbo_core.ir:compute_pass_version"' in _text()
+def _hash_only_names() -> set[str]:
+    return set(re.findall(r'"--source-reads-hash-only=([\w.]+:\w+)"', _text()))
+
+
+def test_the_recorder_is_told_which_reads_only_feed_a_hash() -> None:
+    """The pass version hashes a pass module's source; the analyzer identity
+    hashes every file of each analyzer package (read by about 1,000 tests'
+    cached fill, which made each of them a 'reader' of 414 source files)."""
+    assert _hash_only_names() == {"hypergumbo_core.ir:compute_pass_version",
+                                  "hypergumbo_core.analyzer_identity:_hash_package_py_files"}
+
+
+def test_every_hash_only_name_is_a_function_that_exists() -> None:
+    """A renamed function would turn its exemption off without a word."""
+    for name in _hash_only_names():
+        module, function = name.split(":")
+        assert callable(getattr(importlib.import_module(module), function, None)), name
 
 
 # ── a run with failures still leaves its record ─────────────────────────────
@@ -215,7 +233,7 @@ def test_fold_reads_stores_the_passed_tests_and_removes_the_record(tmp_path: Pat
     bucket = {"reads": [], "opaque": [], "docs": [], "lines": [], "fixtures": []}
     ids = [f"tests/test_x.py::{name}" for name in ("test_ok", "test_bad", "test_worse")]
     record = json.dumps({
-        "version": 2, "observed": True, "expected": {"tests/test_x.py": ids},
+        "version": RECORDER_VERSION, "observed": True, "expected": {"tests/test_x.py": ids},
         "failed": [ids[1]], "tests": dict.fromkeys(ids, bucket)})
     junit = tmp_path / "junit.xml"
     junit.write_text(

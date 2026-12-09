@@ -18,12 +18,20 @@ Now:
 * a call in an observer is credited to the stored property that owns it, as a
   computed property's accessor calls already were -- but a call in the
   property's INITIALISER stays on the type (INV-bamij);
-* a construction -- ``T(...)``, ``T.init(...)``, ``self.init(...)``,
-  ``Self.init(...)``, ``super.init(...)`` -- lands on the ``init`` whose labels
-  admit the call, an exact binding before one that needs defaults (Swift's
-  own ranking). Several that admit is an ambiguous record
-  (``resolution_quality="ambiguous"``, confidence scaled); none that admits
-  (a memberwise, inherited or library initialiser) keeps the old landing.
+* a construction of a type this file declares in view -- ``T(...)``,
+  ``T.init(...)`` -- is an ``instantiates`` edge to the type, and a ``calls``
+  edge, same caller and line, marked ``call_construct="constructor"``, to the
+  ``init`` the core's chooser selects
+  (``construction.chosen_initializer``: the competitor row, the labels'
+  screen, an exact binding before one that needs defaults where the facts
+  show it, Swift's own ranking). A closure is no value of a type the run
+  declares as a class, struct or enum. Several that admit, or none, or an
+  initializer the source does not declare that may run instead (a struct's
+  memberwise one, an inherited one, a library protocol's), leave the type
+  edge alone; no init is picked by position;
+* ``self.init(...)``, ``Self.init(...)`` and ``super.init(...)`` run an init
+  without constructing: a ``calls`` edge to the one the labels choose, else a
+  reported call.
 """
 from __future__ import annotations
 
@@ -90,10 +98,11 @@ def _analyze(tmp_path: Path, files: dict[str, str]):
 
 
 def _calls(result, by_id) -> list[tuple[int, str, str, int | None]]:
-    """``(line, src name, dst name, dst start line)`` for every ``calls`` edge."""
+    """``(line, src name, dst name, dst start line)`` for every ``calls`` edge
+    but a construction's marked one (``_built`` lists those)."""
     out = []
     for e in result.edges:
-        if e.edge_type != "calls":
+        if e.edge_type != "calls" or (e.meta or {}).get("call_construct") == "constructor":
             continue
         src = by_id.get(e.src)
         dst = by_id.get(e.dst)
@@ -104,6 +113,28 @@ def _calls(result, by_id) -> list[tuple[int, str, str, int | None]]:
             dst.span.start_line if dst else None,
         ))
     return sorted(out)
+
+
+def _built(result, by_id) -> list[tuple[int, str, str, int | None]]:
+    """``(line, src name, dst name, dst start line)`` for every construction
+    edge: an ``instantiates`` edge to the type, or the ``calls`` edge marked
+    ``call_construct="constructor"`` to the init chosen. The shape is asserted
+    on the way: no ``instantiates`` edge lands on an init, every marked
+    ``calls`` edge does."""
+    out = []
+    for e in result.edges:
+        marked = (e.meta or {}).get("call_construct") == "constructor"
+        if not (e.edge_type == "instantiates" or (e.edge_type == "calls" and marked)):
+            continue
+        src, dst = by_id[e.src], by_id[e.dst]
+        assert (dst.kind == "constructor") == (e.edge_type == "calls"), (e.edge_type, dst.name)
+        out.append((e.line, src.name, dst.name, dst.span.start_line))
+    return sorted(out)
+
+
+def _stub(name: str) -> str:
+    """The dst of the stub a reported call to ``name`` makes."""
+    return f"swift:external:0-0:{name}:unresolved"
 
 
 def _at(calls, line: int) -> list[tuple[int, str, str, int | None]]:
@@ -174,12 +205,14 @@ class TestBodiesAnchorOnTheirDeclaration:
     def test_init_deinit_and_observer_calls(self, tmp_path: Path) -> None:
         result, by_id = _analyze(tmp_path, {"A.swift": _NODE})
         calls = _calls(result, by_id)
-        assert _at(calls, 8) == [(8, "Node.init", "helper", 1)]
-        assert _at(calls, 17) == [(17, "Node.deinit", "helper2", 2)]
-        assert _at(calls, 20) == [(20, "Node.watched", "helper", 1)]
-        assert _at(calls, 21) == [(21, "Node.watched", "helper2", 2)]
+        # ADR-0064 (batch 5d): a bare call is reported (the shared linkers
+        # bind it to the module's function); what is pinned here is its SOURCE.
+        assert _at(calls, 8) == [(8, "Node.init", _stub("helper"), None)]
+        assert _at(calls, 17) == [(17, "Node.deinit", _stub("helper2"), None)]
+        assert _at(calls, 20) == [(20, "Node.watched", _stub("helper"), None)]
+        assert _at(calls, 21) == [(21, "Node.watched", _stub("helper2"), None)]
         # INV-bamij's choice stands for the property's INITIALISER.
-        assert _at(calls, 19) == [(19, "Node", "helper", 1)]
+        assert _at(calls, 19) == [(19, "Node", _stub("helper"), None)]
         # And the source really holds the call (INV-midag): containment.
         for e in result.edges:
             if e.edge_type == "calls" and e.src in by_id:
@@ -189,7 +222,7 @@ class TestBodiesAnchorOnTheirDeclaration:
     def test_no_call_is_anchored_on_the_class(self, tmp_path: Path) -> None:
         result, by_id = _analyze(tmp_path, {"A.swift": _NODE})
         on_class = [c for c in _calls(result, by_id) if c[1] in ("Node", "Sub")]
-        assert on_class == [(19, "Node", "helper", 1)]
+        assert on_class == [(19, "Node", _stub("helper"), None)]
 
     def test_top_level_observer_anchors_on_the_variable(self, tmp_path: Path) -> None:
         result, by_id = _analyze(tmp_path, {"A.swift": """\
@@ -198,7 +231,7 @@ var level: Int = 0 {
     didSet { ping() }
 }
 """})
-        assert _at(_calls(result, by_id), 3) == [(3, "level", "ping", 1)]
+        assert _at(_calls(result, by_id), 3) == [(3, "level", _stub("ping"), None)]
 
 
 class TestConstructionLandsOnTheInit:
@@ -207,19 +240,26 @@ class TestConstructionLandsOnTheInit:
         calls = _calls(result, by_id)
         assert _at(calls, 11) == [(11, "Node.init", "Node.init", 6)]   # self.init(key:)
         assert _at(calls, 31) == [(31, "Sub.init", "Node.init", 6)]    # super.init(key:)
-        assert _at(calls, 36) == [(36, "make", "Node.init", 6)]        # Node(key:)
-        assert _at(calls, 37) == [(37, "make", "Node.init", 10)]       # Node()
-        assert _at(calls, 39) == [(39, "make", "Node.init", 6)]        # Node.init(key:)
-        assert _at(calls, 40) == [(40, "make", "Node.init", 13)]       # default omitted
-        assert _at(calls, 41) == [(41, "make", "Node.init", 13)]
+        built = _built(result, by_id)
+        # A construction: the type, and the init the labels choose.
+        assert _at(built, 36) == [(36, "make", "Node", 4), (36, "make", "Node.init", 6)]
+        assert _at(built, 37) == [(37, "make", "Node", 4), (37, "make", "Node.init", 10)]
+        assert _at(built, 39) == [(39, "make", "Node", 4), (39, "make", "Node.init", 6)]
+        # A default omitted.
+        assert _at(built, 40) == [(40, "make", "Node", 4), (40, "make", "Node.init", 13)]
+        assert _at(built, 41) == [(41, "make", "Node", 4), (41, "make", "Node.init", 13)]
+        # None of them is a ``calls`` edge any more.
+        assert [c for c in calls if 36 <= c[0] <= 41] == []
 
     def test_a_type_with_no_init_keeps_the_type(self, tmp_path: Path) -> None:
         result, by_id = _analyze(tmp_path, {"A.swift": _NODE})
-        assert _at(_calls(result, by_id), 38) == [(38, "make", "Plain", 25)]
+        assert _at(_built(result, by_id), 38) == [(38, "make", "Plain", 25)]
 
     def test_no_init_admits_keeps_the_type(self, tmp_path: Path) -> None:
         # The struct's memberwise initialiser survives an init declared in an
-        # extension; ``S(a:)`` is that one, which has no symbol.
+        # extension; ``S(a:)`` is that one, which has no symbol. It competes
+        # with every declared init (the competitor row knows no property's
+        # name), so ``S(text:)`` too is left on the type.
         result, by_id = _analyze(tmp_path, {"A.swift": """\
 struct S {
     var a: Int
@@ -232,22 +272,53 @@ func use() {
     _ = S(text: "x")
 }
 """})
-        calls = _calls(result, by_id)
-        assert _at(calls, 8) == [(8, "use", "S", 1)]
-        assert _at(calls, 9) == [(9, "use", "S.init", 5)]
+        built = _built(result, by_id)
+        assert _at(built, 8) == [(8, "use", "S", 1)]
+        assert _at(built, 9) == [(9, "use", "S", 1)]
+
+    def test_control_an_init_in_the_body_takes_the_memberwise_away(self, tmp_path: Path) -> None:
+        result, by_id = _analyze(tmp_path, {"A.swift": """\
+struct S {
+    var a: Int
+    init(a: Int) { self.a = a }
+}
+extension S {
+    init(text: String) { self.a = 0 }
+}
+func use() {
+    _ = S(a: 1)
+    _ = S(text: "x")
+}
+"""})
+        built = _built(result, by_id)
+        assert _at(built, 9) == [(9, "use", "S", 1), (9, "use", "S.init", 3)]
+        assert _at(built, 10) == [(10, "use", "S", 1), (10, "use", "S.init", 6)]
 
     def test_cross_file_construction(self, tmp_path: Path) -> None:
-        result, by_id = _analyze(tmp_path, {
+        # A type of another file is no position's: the call is reported, and
+        # the shared pass binds it to the type (``instantiates``) and to the
+        # init it chooses (``calls`` marked ``call_construct="constructor"``),
+        # by the same chooser.
+        from _swift_linked import analyze_and_link
+
+        for name, text in {
             "A.swift": "class Store {\n    init(path: String) {}\n    init(url: Int) {}\n}\n",
             "B.swift": "func open() {\n    _ = Store(url: 1)\n}\n",
-        })
+        }.items():
+            (tmp_path / name).write_text(text)
+        result = analyze_and_link(tmp_path)
+        by_id = {s.id: s for s in result.symbols}
         hits = [
-            (by_id[e.src].name, by_id[e.dst].name, by_id[e.dst].span.start_line, e.confidence)
+            (e.edge_type, by_id[e.src].name, by_id[e.dst].name, by_id[e.dst].span.start_line,
+             e.resolved_by, (e.meta or {}).get("call_construct"))
             for e in result.edges
-            if e.edge_type == "calls" and e.dst in by_id and e.line == 2
+            if e.edge_type in ("instantiates", "calls") and e.dst in by_id and e.line == 2
             and by_id[e.src].path == "B.swift"
         ]
-        assert [h[:3] for h in hits] == [("open", "Store.init", 3)]
+        assert sorted(hits) == [
+            ("calls", "open", "Store.init", 3, "same_module", "constructor"),
+            ("instantiates", "open", "Store", 1, "same_module", None),
+        ]
 
     def test_trailing_closure_and_variadic(self, tmp_path: Path) -> None:
         result, by_id = _analyze(tmp_path, {"A.swift": """\
@@ -261,10 +332,10 @@ func use() {
     _ = V(count: 2) { }
 }
 """})
-        calls = _calls(result, by_id)
-        assert _at(calls, 6) == [(6, "use", "V.init", 2)]
-        assert _at(calls, 7) == [(7, "use", "V.init", 3)]
-        assert _at(calls, 8) == [(8, "use", "V.init", 3)]
+        built = _built(result, by_id)
+        assert _at(built, 6) == [(6, "use", "V", 1), (6, "use", "V.init", 2)]
+        assert _at(built, 7) == [(7, "use", "V", 1), (7, "use", "V.init", 3)]
+        assert _at(built, 8) == [(8, "use", "V", 1), (8, "use", "V.init", 3)]
 
     def test_a_labelled_further_trailing_closure_and_a_label_after_a_variadic(
         self, tmp_path: Path,
@@ -286,13 +357,17 @@ func use() {
     _ = W(1, 2, label: 3)
 }
 """})
-        calls = _calls(result, by_id)
-        assert _at(calls, 10) == [(10, "use", "V.init", 2)]
-        assert _at(calls, 11) == [(11, "use", "W.init", 6)]
+        built = _built(result, by_id)
+        assert _at(built, 10) == [(10, "use", "V", 1), (10, "use", "V.init", 2)]
+        assert _at(built, 11) == [(11, "use", "W", 5), (11, "use", "W.init", 6)]
 
-    def test_an_ambiguous_explicit_init_call_says_so(self, tmp_path: Path) -> None:
-        # ``T.init(1)`` names the init outright; two admit an unlabelled
-        # argument, so the first by position is chosen and marked ambiguous.
+    def test_an_explicit_init_call_left_with_several_is_on_the_type(
+        self, tmp_path: Path,
+    ) -> None:
+        # ``T.init(1)`` of a type this file declares is a construction, as
+        # ``T(1)`` is: two admit an unlabelled argument and nothing says
+        # which, so the type edge stands alone and no init is picked by
+        # position (ADR-0064); nothing is reported.
         result, by_id = _analyze(tmp_path, {"A.swift": """\
 struct T {
     init(_ a: Int) {}
@@ -302,11 +377,26 @@ func use() {
     _ = T.init(1)
 }
 """})
-        hits = [e for e in result.edges if e.edge_type == "calls" and e.line == 6]
-        assert [(by_id[e.dst].name, by_id[e.dst].span.start_line) for e in hits] == [
-            ("T.init", 2),
-        ]
-        assert hits[0].meta["resolution_quality"] == "ambiguous"
+        assert [e for e in result.edges if e.edge_type == "calls" and e.line == 6] == []
+        assert _at(_built(result, by_id), 6) == [(6, "use", "T", 1)]
+
+    def test_an_explicit_init_call_one_init_takes_reaches_it(self, tmp_path: Path) -> None:
+        # Control: ``T.init(z: 1)`` binds no init of ``T``: the type alone;
+        # one that one init takes reaches it too.
+        result, by_id = _analyze(tmp_path, {"A.swift": """\
+struct T {
+    init(_ a: Int) {}
+    init(_ b: String) {}
+    init(named: String) {}
+}
+func use() {
+    _ = T.init(z: 1)
+    _ = T.init(named: "x")
+}
+"""})
+        built = _built(result, by_id)
+        assert _at(built, 7) == [(7, "use", "T", 1)]
+        assert _at(built, 8) == [(8, "use", "T", 1), (8, "use", "T.init", 4)]
 
     def test_a_trailing_closure_never_binds_an_opaque_or_existential_parameter(
         self, tmp_path: Path,
@@ -326,14 +416,18 @@ func use() {
 }
 """})
         hits = [
-            e for e in result.edges if e.edge_type == "calls" and e.line == 8
+            e for e in result.edges
+            if e.edge_type in ("instantiates", "calls") and e.line == 8
         ]
-        assert [(by_id[e.dst].name, by_id[e.dst].span.start_line) for e in hits] == [
-            ("R.init", 5),
+        assert sorted((e.edge_type, by_id[e.dst].name, by_id[e.dst].span.start_line) for e in hits) == [
+            ("calls", "R.init", 5), ("instantiates", "R", 1),
         ]
-        assert "resolution_quality" not in hits[0].meta
+        assert all("resolution_quality" not in e.meta for e in hits)
 
-    def test_several_that_admit_is_ambiguous(self, tmp_path: Path) -> None:
+    def test_several_that_admit_leave_the_construction_on_the_type(self, tmp_path: Path) -> None:
+        # Two inits admit ``T(1)`` and nothing says which runs: the
+        # construction lands on the type, as one no init admits does, and no
+        # init is picked by position (ADR-0064 rulings 3, 4).
         result, by_id = _analyze(tmp_path, {"A.swift": """\
 struct T {
     init(_ a: Int) {}
@@ -345,22 +439,91 @@ func use() {
     _ = T(named: "x")
 }
 """})
-        edges = {
-            e.line: e for e in result.edges
-            if e.edge_type == "calls" and e.line in (7, 8)
-        }
-        amb = edges[7]
-        assert by_id[amb.dst].name == "T.init"
-        assert by_id[amb.dst].span.start_line == 2   # the first by position
-        assert amb.meta["resolution_quality"] == "ambiguous"
-        sure = edges[8]
-        assert by_id[sure.dst].span.start_line == 4
-        assert "resolution_quality" not in sure.meta
-        assert amb.confidence < sure.confidence
+        built = _built(result, by_id)
+        assert _at(built, 7) == [(7, "use", "T", 1)]
+        assert _at(built, 8) == [(8, "use", "T", 1), (8, "use", "T.init", 4)]
+        assert all(
+            "resolution_quality" not in e.meta for e in result.edges if e.line in (7, 8)
+        )
 
-    def test_several_that_admit_is_ambiguous_across_files(self, tmp_path: Path) -> None:
-        # The type lives in another file, so the call resolves through the
-        # resolver rather than the same-file table; the record is the same.
+    def test_a_closure_is_no_value_of_a_declared_type(self, tmp_path: Path) -> None:
+        # ``Foo { Value() }``: ``Value`` is a struct this run declares, which
+        # a closure is not; only the function-typed init takes it, trailing
+        # or in parentheses.
+        result, by_id = _analyze(tmp_path, {"A.swift": """\
+struct Value {}
+struct Foo {
+    init(_ v: Value) {}
+    init(_ build: () -> Value) {}
+}
+func use() {
+    _ = Foo { Value() }
+    _ = Foo({ Value() })
+    _ = Foo(Value())
+}
+"""})
+        built = _built(result, by_id)
+        assert [c for c in _at(built, 7) if c[2] == "Foo.init"] == [(7, "use", "Foo.init", 4)]
+        assert [c for c in _at(built, 8) if c[2] == "Foo.init"] == [(8, "use", "Foo.init", 4)]
+        # Control: a value in parentheses may be either: left on the type.
+        assert [c[2] for c in _at(built, 9) if c[2] != "Value"] == ["Foo"]
+
+    def test_a_name_the_run_does_not_declare_as_a_value_type_may_take_a_closure(
+        self, tmp_path: Path,
+    ) -> None:
+        # A generic parameter (the type's, the init's), a protocol, a
+        # typealias (declared in ANOTHER file, and naming a function type,
+        # though a struct nested elsewhere shares its name) and a type the
+        # run does not declare may each be a closure's type: the closure
+        # binds the lone init, which is chosen. Each name is also a struct of
+        # the run, in another file: the generic parameter and the typealias
+        # are what the parameter means. Control: a struct the run declares
+        # (``Solid``) takes no closure, and the construction stays on the type.
+        result, by_id = _analyze(tmp_path, {
+            "B.swift": "typealias Alias = () -> Int\n",
+            "C.swift": "enum Nested {\n    struct Alias {}\n    struct Value {}\n"
+                       "    struct V {}\n}\n",
+            "A.swift": """\
+protocol P {}
+struct G<Value> {
+    init(_ v: Value) {}
+}
+struct H {
+    init<V>(_ v: V) {}
+}
+struct K {
+    init(_ v: P) {}
+}
+struct L {
+    init(_ v: Alias) {}
+}
+struct M {
+    init(_ v: Library) {}
+}
+struct Solid {}
+struct N {
+    init(_ v: Solid) {}
+}
+func use() {
+    _ = G { 1 }
+    _ = H { 1 }
+    _ = K { 1 }
+    _ = L { 1 }
+    _ = M { 1 }
+    _ = N { 1 }
+}
+"""})
+        built = _built(result, by_id)
+        for line, owner in ((22, "G"), (23, "H"), (24, "K"), (25, "L"), (26, "M")):
+            assert [c[2] for c in _at(built, line)] == [owner, f"{owner}.init"], (line, built)
+        assert [c[2] for c in _at(built, 27)] == ["N"]
+
+    def test_a_construction_in_another_file_is_reported_with_its_count(
+        self, tmp_path: Path,
+    ) -> None:
+        # The type lives in another file: no position of this file gives it,
+        # so no init is chosen here (two admit ``T(1)`` by labels); the call
+        # is a bare stub, which the shared lookup binds to the type.
         result, by_id = _analyze(tmp_path, {
             "B.swift": """\
 struct T {
@@ -374,16 +537,13 @@ func use() {
 }
 """,
         })
-        (amb,) = [
+        (stub,) = [
             e for e in result.edges
             if e.edge_type == "calls" and e.line == 2
             and by_id.get(e.src) is not None and by_id[e.src].name == "use"
         ]
-        assert by_id[amb.dst].name == "T.init"
-        assert by_id[amb.dst].span.start_line == 2
-        assert amb.meta == {
-            "call_construct": "function", "resolution_quality": "ambiguous",
-        }
+        assert stub.is_resolved is False
+        assert stub.meta == {"callee_name": "T", "argument_count": 1, "arguments": [{}]}
 
     def test_an_unknown_super_keeps_the_old_edge(self, tmp_path: Path) -> None:
         # An EXTERNAL superclass: nothing to land on, the edge stays unresolved.
@@ -413,10 +573,98 @@ func use() {
     _ = H(x: 1)
 }
 """})
-        edges = {e.line: e for e in result.edges if e.edge_type == "calls" and e.line in (7, 8)}
-        assert by_id[edges[7].dst].span.start_line == 4
-        assert "resolution_quality" not in edges[7].meta
-        assert by_id[edges[8].dst].span.start_line == 3
+        built = _built(result, by_id)
+        assert _at(built, 7) == [(7, "use", "H", 1), (7, "use", "H.init", 4)]
+        assert _at(built, 8) == [(8, "use", "H", 1), (8, "use", "H.init", 3)]
+
+    def test_an_exact_binding_outranks_only_what_the_facts_show(self, tmp_path: Path) -> None:
+        # ``A(x)``: ``init(_: Int)`` binds exactly, ``init(_: String, b:)``
+        # only with its default; nothing says ``x`` is an ``Int``, so the
+        # rank is a guess and the construction stays on the type. Controls:
+        # the same written type in both (``B``), and a closure shown to fit
+        # its function type (``C``).
+        result, by_id = _analyze(tmp_path, {"A.swift": """\
+struct A {
+    init(_ a: Int) {}
+    init(_ s: String, b: Int = 0) {}
+}
+struct B {
+    init(_ a: Int) {}
+    init(_ a: Int, b: Int = 0) {}
+}
+struct C {
+    init(_ f: () -> Void) {}
+    init(_ f: (() -> Void)?, b: Int = 0) {}
+}
+func use(x: Int) {
+    _ = A(x)
+    _ = B(x)
+    _ = C({ })
+}
+"""})
+        built = _built(result, by_id)
+        assert _at(built, 14) == [(14, "use", "A", 1)]
+        assert _at(built, 15) == [(15, "use", "B", 5), (15, "use", "B.init", 6)]
+        assert _at(built, 16) == [(16, "use", "C", 9), (16, "use", "C.init", 10)]
+
+    def test_a_delegation_ranks_an_exact_binding_where_the_facts_show_it(
+        self, tmp_path: Path,
+    ) -> None:
+        # ``self.init(a: z)``: ``init(a:)`` binds exactly and ``init(a:b:)``
+        # only with its default. In ``S`` both write ``a: Int``, so Swift's
+        # rank holds (``_swift_not_outranked``) and the delegation runs
+        # ``init(a:)``. In ``T`` the defaulted one writes ``a: String``, and
+        # nothing states ``z``'s type: the rank is a guess, so the defaulted
+        # one stays beside the exact one and the call is reported.
+        result, by_id = _analyze(tmp_path, {"A.swift": """\
+struct S {
+    init(a: Int) {}
+    init(a: Int, b: Int = 0) {}
+    init(z: Int) { self.init(a: z) }
+}
+struct T {
+    init(a: Int) {}
+    init(a: String, b: Int = 0) {}
+    init(z: Int) { self.init(a: z) }
+}
+"""})
+        calls = _calls(result, by_id)
+        assert _at(calls, 4) == [(4, "S.init", "S.init", 2)]
+        assert _at(calls, 9) and not [c for c in _at(calls, 9) if c[3] is not None]
+
+    def test_a_delegation_whose_exact_binding_is_shown_takes_it(self, tmp_path: Path) -> None:
+        # ``self.init({ })``: the closure is shown to fit ``init(_ f: () ->
+        # Void)``, so Swift's rank holds over ``init(_:b:)``, which needs its
+        # default and writes another type: the delegation runs the exact one.
+        result, by_id = _analyze(tmp_path, {"A.swift": """\
+struct C {
+    init(_ f: () -> Void) {}
+    init(_ f: (() -> Void)?, b: Int = 0) {}
+    init(z: Int) { self.init({ }) }
+}
+"""})
+        calls = _calls(result, by_id)
+        assert _at(calls, 4) == [(4, "C.init", "C.init", 2)]
+
+    def test_a_key_path_fit_is_no_ground_for_the_rank(self, tmp_path: Path) -> None:
+        # ``P(\\.a)``: ``init(_: KeyPath<R, Int>)`` binds exactly and the
+        # literal's fit for it is read from the type's NAME, which may only
+        # keep a candidate in: it does not show the exact one takes the
+        # call, so the defaulted one stays beside it and the construction
+        # stays on the type, as with nothing stated (``Q(x)``).
+        result, by_id = _analyze(tmp_path, {"A.swift": """\
+struct P {
+    init(_ p: KeyPath<R, Int>) {}
+    init(_ v: V, b: Int = 0) {}
+}
+func use(x: Int) {
+    _ = P(\\.a)
+    _ = P(x)
+}
+"""})
+        built = _built(result, by_id)
+        assert _at(built, 6) == [(6, "use", "P", 1)]
+        assert _at(built, 7) == [(7, "use", "P", 1)]
 
     def test_an_undeclared_type_takes_only_an_exact_binding(self, tmp_path: Path) -> None:
         # Alamofire's ``extension OperationQueue``: the all-defaulted
@@ -439,6 +687,68 @@ extension OperationQueue {
         # ``init(flag:)`` admits ``()`` only through its default: not evidence.
         assert _at(calls, 3)[0][2].endswith(":init:unresolved")
         assert _at(calls, 6) == [(6, "OperationQueue.init", "OperationQueue.init", 2)]
+
+    def test_an_undeclared_types_extension_init_needs_every_argument_labelled(
+        self, tmp_path: Path,
+    ) -> None:
+        # The review's shape: ``String.init(n)`` runs the standard library's
+        # ``init(_:)``, which the run cannot see, not the extension's
+        # ``init(_ f: Foo)``; ``Self.init(0)`` in ``extension Int`` likewise.
+        # An unlabelled argument, or none, proves nothing of a library type.
+        result, by_id = _analyze(tmp_path, {"A.swift": """\
+struct Foo {}
+extension String {
+    init(_ f: Foo) { self = "foo" }
+    init(foo: Foo) { self = "x" }
+}
+extension Int {
+    init(_ f: Foo) { self = 0 }
+    static func zero() -> Int { Self.init(0) }
+}
+func use(n: Int, f: Foo) {
+    _ = String.init(n)
+    _ = String.init(foo: f)
+    _ = String.init()
+}
+"""})
+        calls = _calls(result, by_id)
+        for line in (8, 11, 13):
+            assert not [c for c in _at(calls, line) if c[3] is not None], line
+        # Control: every argument labelled, as the extension's init writes it.
+        assert _at(calls, 12) == [(12, "use", "String.init", 4)]
+
+    def test_a_library_types_call_of_no_argument_proves_nothing(self, tmp_path: Path) -> None:
+        # ``String.init()`` / ``Self.init()``: an extension's ``init()`` binds
+        # exactly, but the library type's own inits (``String``'s ``init()``)
+        # are unseen: a call of no argument labels none, and chooses nothing.
+        result, by_id = _analyze(tmp_path, {"A.swift": """\
+extension String {
+    init() { self = "s" }
+    static func make() -> String { Self.init() }
+}
+func use() {
+    _ = String.init()
+}
+"""})
+        calls = _calls(result, by_id)
+        for line in (3, 6):
+            assert not [c for c in _at(calls, line) if c[3] is not None], line
+
+    def test_a_declared_types_unlabelled_delegation_is_chosen(self, tmp_path: Path) -> None:
+        # The labelling rule is a library type's only: a type the run
+        # declares runs ``init(_ v:)`` for ``self.init(1)`` and ``Self.init(2)``.
+        result, by_id = _analyze(tmp_path, {"A.swift": """\
+struct Repo {
+    init(_ v: Int) {}
+    init(s: String) { self.init(1) }
+}
+extension Repo {
+    init(t: String) { self.init(2) }
+}
+"""})
+        calls = _calls(result, by_id)
+        assert _at(calls, 3) == [(3, "Repo.init", "Repo.init", 2)]
+        assert _at(calls, 6) == [(6, "Repo.init", "Repo.init", 2)]
 
     def test_self_init_does_not_delegate_to_itself(self, tmp_path: Path) -> None:
         result, by_id = _analyze(tmp_path, {"A.swift": """\
@@ -475,11 +785,17 @@ func b() {
 """,
         })
         hits = sorted(
-            (by_id[e.src].path, by_id[e.dst].path, e.meta.get("resolution_quality"))
+            (e.edge_type, by_id[e.src].path, by_id[e.dst].kind, by_id[e.dst].path,
+             e.meta.get("resolution_quality"))
             for e in result.edges
-            if e.edge_type == "calls" and e.line == 5 and e.dst in by_id
+            if e.edge_type in ("instantiates", "calls") and e.line == 5 and e.dst in by_id
         )
-        assert hits == [("A.swift", "A.swift", None), ("B.swift", "B.swift", None)]
+        assert hits == [
+            ("calls", "A.swift", "constructor", "A.swift", None),
+            ("calls", "B.swift", "constructor", "B.swift", None),
+            ("instantiates", "A.swift", "struct", "A.swift", None),
+            ("instantiates", "B.swift", "struct", "B.swift", None),
+        ]
 
 
 class TestExplicitInitReceivers:
@@ -500,10 +816,14 @@ func use() {
     _ = Outer.Inner.init(a: 1)
 }
 """})
-        calls = _calls(result, by_id)
-        assert _at(calls, 4) == [(4, "Inner.make", "Inner.init", 3)]
+        # ``Self.init(a: 2)`` in a static member constructs ``Inner``.
+        assert _at(_built(result, by_id), 4) == [
+            (4, "Inner.make", "Inner", 2), (4, "Inner.make", "Inner.init", 3),
+        ]
         # ``Other.Inner.init(a:)`` admits the labels too but is another type's.
-        assert _at(calls, 13) == [(13, "use", "Inner.init", 3)]
+        assert _at(_built(result, by_id), 13) == [
+            (13, "use", "Inner", 2), (13, "use", "Inner.init", 3),
+        ]
 
     def test_receivers_that_name_no_type_stay_unresolved(self, tmp_path: Path) -> None:
         result, by_id = _analyze(tmp_path, {"A.swift": """\

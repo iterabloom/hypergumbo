@@ -1,0 +1,136 @@
+- op: create  # 7319
+  at: '2026-11-25T14:29:29Z'  # 7319
+  by: agent  # 7319
+  actor: jgstern_agent  # 7319
+  clock: 1  # 7319
+  nonce: '7319'  # 7319
+  data:  # 7319
+    kind: work_item  # 7319
+    title: "Overload selection: a typed call lands on whichever overload the index kept last; the extension-dispatch linker withholds on two"  # 7319
+    status: todo_hard  # 7319
+    priority: 2  # 7319
+    parent:  # 7319
+    tags:  # 7319
+    - analysis_quality  # 7319
+    - shared_call_resolution  # 7319
+    isbefore: []  # 7319
+    duplicate_of: []  # 7319
+    not_duplicate_of: []  # 7319
+    pr_ref:  # 7319
+    description: "STATEMENT: a call bound to a type's method names the overload its arguments select, or is unresolved; the two linkers that bind a typed call follow one policy. OBSERVED: inherited_calls Site 2 builds dict(candidates) so the last overload of a name on a type wins; receiver_type_dispatch counts two overloads of one extension as ambiguity and withholds (16 of 53 extension calls on Dapper/Polly/Serilog). C#, six trees: 9 of 30 sampled moved-and-resolved edges are the right type and the wrong overload; round 4: 2 of 15. NEEDS: a call fact (argument count at least) and one rule; belongs with the batch that brings Java / Kotlin / C++.\n\nEvidence and method: ~/hypergumbo_lab_notebook/pilot_11252026/DESIGN.md and final/ (maps mine_e948 at e948d2ae3 against before/ at dev 0d3c12ff4; hand samples seed 20261125). Found during the ADR-0064 pilot (rust, csharp, javascript/typescript); not built there because fewer than two of the three pilot languages need it, or because it is the analyzer's own."  # 7319
+    fields: {}  # 7319
+- op: discuss  # b6db
+  at: '2026-11-25T19:12:35Z'  # b6db
+  by: agent  # b6db
+  actor: jgstern_agent  # b6db
+  clock: 2  # b6db
+  nonce: b6db  # b6db
+  message: "Batch 5a (java, kotlin, php) measured this gap. Kotlin: the analyzer's run-wide Type.m lookup is gone and typed calls go through the linker's method index, which keeps the last overload: 255 edges on okhttp and detekt-core keep their qualified name and change overload. A blind judge read 15 retargeted Kotlin edges: 9 wrong before and right now, 2 wrong both times, 3 RIGHT BEFORE AND WRONG NOW, all three overloads the argument count decides (server.start() now on the private start(InetSocketAddress); server.takeRequest() now on takeRequest(timeout, unit)); also wrong among gained edges: url(HttpUrl) on url(URL), addHeader(String) on addHeader(name, value). Java: 2 of 10 sampled binds through a static import are toByteArray(long) bound to toByteArray(boolean). java.py now selects among a class's OWN overloads by argument count in the analyzer (352 retargeted, 15 of 15 sampled wrong before and right now), which the shared layer does not do. Proposal: the argument count as a stub fact, the method index keeping every overload, selection by count (defaults and varargs read from the declaration), before batch 5b moves more languages onto the index. Evidence: ~/hypergumbo_lab_notebook/batch5a_11262026/judge/."  # b6db
+- op: discuss  # f393
+  at: '2026-11-25T20:36:16Z'  # f393
+  by: agent  # f393
+  actor: jgstern_agent  # f393
+  clock: 3  # f393
+  nonce: f393  # f393
+  message: "The mechanism for the choice already exists: hypergumbo_core/overload_arity.py (parameter_entry, arity_bounds, narrow_by_arity, choose_overload; the declared home is Symbol.meta[parameters], ADR-0058), used by the cpp, elixir and nim analyzers. No Java, Kotlin, C#, PHP, TypeScript or Rust callable carries the key (jedis 16,180 callables, okhttp 7,215, polly 5,122: zero), and the linkers do not call it. java.py's own-member pick by argument count (batch 5a) re-implements it from the declaration node and must move onto it. Plan: ~/hypergumbo_lab_notebook/overloads_11252026/DESIGN.md."  # f393
+- op: discuss  # 8a2f
+  at: '2026-11-26T00:07:36Z'  # 8a2f
+  by: agent  # 8a2f
+  actor: jgstern_agent  # 8a2f
+  clock: 4  # 8a2f
+  nonce: 8a2f  # 8a2f
+  message: "Built and merged in PR #2424: Java, Kotlin and C# callables write meta[parameters] and their call stubs argument_count; one choice by arity (overload_arity.best_by_arity) wherever an overload is picked. Measured on 11 repositories against dev after batch 5a: call sites whose target changed Java 5,419, Kotlin 705, C# 1,706; a blind judge read 15 per language: wrong before and right now 11 / 13 / 7, wrong both times 4 / 1 / 8, right before and wrong now 0 / 1 / 0. WHAT THIS ITEM STILL ASKS FOR is the part not built: selection by the TYPES of the arguments. Every wrong-both-times edge read needs it (String against byte[]; Func against Action; a lambda's shape; a fixed-arity overload inapplicable by type where the varargs one is called), and so do most wrong newly resolved ones (right: 9 / 8 / 6 of 15). Among three or more overloads that tie on count the pick is the last declared. Evidence and method: ~/hypergumbo_lab_notebook/overloads_11252026/ (DESIGN.md; java_RESULTS.md, kotlin_RESULTS.md, csharp_RESULTS.md; maps mine_19de against base/; blind judgments judge/judgments_<lang>.jsonl scored by judge/score.py, samples seed 20261125). Found while building overload selection by argument count for Java, Kotlin and C#."  # 8a2f
+- op: discuss  # 1d84
+  at: '2026-11-28T12:06:52Z'  # 1d84
+  by: agent  # 1d84
+  actor: jgstern_agent  # 1d84
+  clock: 5  # 1d84
+  nonce: 1d84  # 1d84
+  message: "Measured by blind judges in ADR-0064 batch 5d (PR #2431): the first-in-file choice among overloads of ONE argument count sent calls from right to wrong. C++: 4 of 15 retargeted sites (libzmq `send (s, zmtp_greeting_curve)` x3, two templates on the array's element type; `do_getsockopt`, a template against a non-template). Scala: 1 of 15 (`BuildUtil.getImports(unit)`, the parameter's type decides). Swift: of 173 retargeted `TestStore.send` / `ifLet` sites the adapter's author read 160: argument LABELS decide 0 (the argument's type and a generic constraint decide); labels do decide `viewStore.send(.dismiss, transaction:)` (1 judged gain wrong). BUILT in the batch: the caller's own file's declarations that can take the count are chosen from before any other file's (libzmq `test_pair_tcp ()`)."  # 1d84
+- op: discuss  # 8efb
+  at: '2026-11-29T04:57:39Z'  # 8efb
+  by: agent  # 8efb
+  actor: jgstern_agent  # 8efb
+  clock: 6  # 8efb
+  nonce: 8efb  # 8efb
+  message: "An instance seen 2026-11-29 (downstream measurement, verify-claims flows on jedis; judged blind): Connection.ping() calls sendCommand(Command.PING) (Connection.java:649), which Java binds to sendCommand(ProtocolCommand) at :223; the map's edge (calls, own_type, by the java analyzer) goes to sendCommand(CommandArguments) at :239. Both overloads take ONE argument, so the argument-count step cannot choose. The edge is the same at the start and at the end of ADR-0064; three taint flows of the end map run through it."  # 8efb
+- op: update  # 0576
+  at: '2026-12-02T09:07:20Z'  # 0576
+  by: agent  # 0576
+  actor: jgstern_agent  # 0576
+  clock: 7  # 0576
+  nonce: '0576'  # 0576
+  set:  # 0576
+    title: "Overload selection past argument count: by argument types, by explicit type-argument count, and in the inherited-calls MRO walk (a typed call still lands on a wrong overload of the right type)"  # 0576
+    description: "Fold 2026-12-02 (owner: fold the cross-priority duplicates found from the WI-sagiv cleanup). Folded in: WI-hafif-hinul-lofus-hojag-tovim-gohil-hojit-lumaj and WI-nolok-damir-domap-pohok-guvir-mifok-hagiz-kibof; this item's STATEMENT covers both (a call bound to a type's method names the overload its arguments select, or is unresolved). BUILT: selection by argument count for Java, Kotlin and C# (PR #2424, overload_arity.best_by_arity; meta[parameters] and argument_count). OPEN: (a) selection by the TYPES of the arguments (this item's 11-26, 11-28 and 11-29 entries: String vs byte[], Func vs Action, jedis sendCommand(Command.PING), C++ and Scala instances). (b) From WI-nolok: no symbol fact says how many type parameters a METHOD declares (meta type_arity is for types only) and no stub fact says how many type arguments a call wrote; C# Policy.Timeout<T>(..), Policy.Cache<T>(..), Policy.BulkheadAsync<T>(..) bind the non-generic overload (4 of 17 wrong C# edges judged), Kotlin tag<Any>() (1). Evidence ~/hypergumbo_lab_notebook/overloads_11252026/. (c) From WI-hafif: inherited_calls binds the first same-named method it meets on the receiver type's MRO and ignores overloads; tapir Tapir.fileBody's curried rawBinaryBody(..).map(_.file)(d => ..) binds EndpointTransput.Atom.map (one-parameter override) once PR #2329 records Scala dotted parents. Evidence ~/hypergumbo_lab_notebook/three_pr_plan_11222026/pr2/.\n\n---\nTHIS ITEM'S OWN TEXT, AS FILED (the header above supersedes any part it says is done or moved):\n\nSTATEMENT: a call bound to a type's method names the overload its arguments select, or is unresolved; the two linkers that bind a typed call follow one policy. OBSERVED: inherited_calls Site 2 builds dict(candidates) so the last overload of a name on a type wins; receiver_type_dispatch counts two overloads of one extension as ambiguity and withholds (16 of 53 extension calls on Dapper/Polly/Serilog). C#, six trees: 9 of 30 sampled moved-and-resolved edges are the right type and the wrong overload; round 4: 2 of 15. NEEDS: a call fact (argument count at least) and one rule; belongs with the batch that brings Java / Kotlin / C++.\n\nEvidence and method: ~/hypergumbo_lab_notebook/pilot_11252026/DESIGN.md and final/ (maps mine_e948 at e948d2ae3 against before/ at dev 0d3c12ff4; hand samples seed 20261125). Found during the ADR-0064 pilot (rust, csharp, javascript/typescript); not built there because fewer than two of the three pilot languages need it, or because it is the analyzer's own."  # 0576
+- op: discuss  # 9208
+  at: '2026-12-02T09:07:20Z'  # 9208
+  by: agent  # 9208
+  actor: jgstern_agent  # 9208
+  clock: 8  # 9208
+  nonce: '9208'  # 9208
+  message: "Fold 2026-12-02 (owner: fold the cross-priority duplicates found from the WI-sagiv cleanup). Survivor of its group; folded in: WI-hafif-hinul-lofus-hojag-tovim-gohil-hojit-lumaj, WI-nolok-damir-domap-pohok-guvir-mifok-hagiz-kibof. The description now opens with a CONSOLIDATED header saying what is open and where each part came from; this item's own text follows it unchanged. Title was: Overload selection: a typed call lands on whichever overload the index kept last; the extension-dispatch linker withholds on two"  # 9208
+- op: update  # 403c
+  at: '2026-12-02T09:33:21Z'  # 403c
+  by: agent  # 403c
+  actor: jgstern_agent  # 403c
+  clock: 9  # 403c
+  nonce: 403c  # 403c
+  set:  # 403c
+    description: "Fold 2026-12-02, second pass (owner: fold same-issue items at any priority among the multi-language items). Folded in: WI-bofan-golul-tadih-gutis-bijum-vakum-zufid-fujak (what the Java, Kotlin and C# overload adapters left, PR #2424; evidence ~/hypergumbo_lab_notebook/overloads_11252026/). OPEN from it, part (d) of this item: C# new T(..) still chooses its constructor with _count_signature_params, a reader of Symbol.signature listed in signature_axis.LEGACY_VALUE_PARSERS (moving it onto meta[parameters] removes that entry); C# indexers (30 on six trees) and [Optional] parameters are not read; a parameter list holding #if or a parse error writes no key (52 callables on Serilog); Kotlin classes carry no constructor parameters, so a construction is never narrowed, and _member_of keeps the first declaration of a name; Java T::new references carry no count (31 stubs); in all three, when three or more overloads tie on count the last declared is picked and no mark says it was a tie. The earlier fold header (parts a-c) follows.\n\n---\nTHE TEXT BELOW IS THIS ITEM'S OWN, KEPT AS IT WAS BEFORE THIS FOLD (the header above supersedes any part it says is moved or done):\n\nFold 2026-12-02 (owner: fold the cross-priority duplicates found from the WI-sagiv cleanup). Folded in: WI-hafif-hinul-lofus-hojag-tovim-gohil-hojit-lumaj and WI-nolok-damir-domap-pohok-guvir-mifok-hagiz-kibof; this item's STATEMENT covers both (a call bound to a type's method names the overload its arguments select, or is unresolved). BUILT: selection by argument count for Java, Kotlin and C# (PR #2424, overload_arity.best_by_arity; meta[parameters] and argument_count). OPEN: (a) selection by the TYPES of the arguments (this item's 11-26, 11-28 and 11-29 entries: String vs byte[], Func vs Action, jedis sendCommand(Command.PING), C++ and Scala instances). (b) From WI-nolok: no symbol fact says how many type parameters a METHOD declares (meta type_arity is for types only) and no stub fact says how many type arguments a call wrote; C# Policy.Timeout<T>(..), Policy.Cache<T>(..), Policy.BulkheadAsync<T>(..) bind the non-generic overload (4 of 17 wrong C# edges judged), Kotlin tag<Any>() (1). Evidence ~/hypergumbo_lab_notebook/overloads_11252026/. (c) From WI-hafif: inherited_calls binds the first same-named method it meets on the receiver type's MRO and ignores overloads; tapir Tapir.fileBody's curried rawBinaryBody(..).map(_.file)(d => ..) binds EndpointTransput.Atom.map (one-parameter override) once PR #2329 records Scala dotted parents. Evidence ~/hypergumbo_lab_notebook/three_pr_plan_11222026/pr2/.\n\n---\nTHIS ITEM'S OWN TEXT, AS FILED (the header above supersedes any part it says is done or moved):\n\nSTATEMENT: a call bound to a type's method names the overload its arguments select, or is unresolved; the two linkers that bind a typed call follow one policy. OBSERVED: inherited_calls Site 2 builds dict(candidates) so the last overload of a name on a type wins; receiver_type_dispatch counts two overloads of one extension as ambiguity and withholds (16 of 53 extension calls on Dapper/Polly/Serilog). C#, six trees: 9 of 30 sampled moved-and-resolved edges are the right type and the wrong overload; round 4: 2 of 15. NEEDS: a call fact (argument count at least) and one rule; belongs with the batch that brings Java / Kotlin / C++.\n\nEvidence and method: ~/hypergumbo_lab_notebook/pilot_11252026/DESIGN.md and final/ (maps mine_e948 at e948d2ae3 against before/ at dev 0d3c12ff4; hand samples seed 20261125). Found during the ADR-0064 pilot (rust, csharp, javascript/typescript); not built there because fewer than two of the three pilot languages need it, or because it is the analyzer's own."  # 403c
+- op: discuss  # 4f78
+  at: '2026-12-02T09:33:21Z'  # 4f78
+  by: agent  # 4f78
+  actor: jgstern_agent  # 4f78
+  clock: 10  # 4f78
+  nonce: 4f78  # 4f78
+  message: "Fold 2026-12-02, second pass (owner: fold same-issue items at any priority among the multi-language items). Survivor; folded in: WI-bofan-golul-tadih-gutis-bijum-vakum-zufid-fujak. The description opens with a header saying what came from where; this item's own text follows unchanged."  # 4f78
+- op: discuss  # 7af4
+  at: '2026-12-02T19:07:09Z'  # 7af4
+  by: agent  # 7af4
+  actor: jgstern_agent  # 7af4
+  clock: 11  # 7af4
+  nonce: 7af4  # 7af4
+  message: "QUEUED (owner 2026-12-02): after WI-fitup (import aliases scoped to their function: Python, Scala, Elixir) and WI-jimis (linker keeps the stub-to-resolution record when the edge already exists); isbefore links set. PLAN (owner-approved): build with WI-hugir as one piece: argument types at a call site come from the same shared-pass machinery that types receivers. A type-checker backend fixes this outright (each call site names the overload the compiler chose): Java and Kotlin via WI-sopab (scip-java), whose go/no-go counts this item's residual after the shared pass. TypeScript overloads are signatures over one implementation, so WI-figag does little here."  # 7af4
+- op: discuss  # f4f5
+  at: '2026-12-03T04:00:35Z'  # f4f5
+  by: agent  # f4f5
+  actor: jgstern_agent  # f4f5
+  clock: 12  # f4f5
+  nonce: f4f5  # f4f5
+  message: "OWNER RULING 2026-12-02 (in session, on ~/hypergumbo_lab_notebook/demo_prep_12022026/SHARED_PASS_STEP1_DESIGN.md, an owner-requested design review): 'I rule that we go with your recommendation'. What was put and is now ruled: (1) pilot pair Kotlin + Java; TypeScript out of step 1 (left to WI-figag); (2) two new stub facts: receiver_origin (one nested key: inline f().g(), a local bound to F's result, a same-file field whose initializer is a call), and ONE per-argument list (label, and type when known; Swift's labels ride there, which is what WI-bajik's Swift part waits on); (3) meta[return_type] recorded as written in source, type arguments kept, for every producer (changes Java's and Python's current short-name values); (4) an overload tie left after count and types is UNRESOLVED with candidates kept (today the last overload listed is picked), landed with the argument-type filter (review's estimate, not verified: ~5,900 resolved jedis edges and ~500 okhttp become unresolved); (5) one candidates key on unresolved edges, capped at 8 with the cut count recorded, folding C++ overload_candidates into it; (6) the concept audit of the receiver fact family first, and step 1 recorded as a section of ADR-0064 edited in place. PR order from the review: candidates kept; origins (shared, Kotlin, Java); argument types + tie ruling (Java, Kotlin, C#); batch (Scala, Swift, C#). NOT RULED, owner's when a PR needs it: schema/package version bumps; the WI-sopab go/no-go threshold; whether default-mode Rust joins the batch. The review's numbers are text heuristics over stored maps, not runs on current dev."  # f4f5
+- op: discuss  # d9a5
+  at: '2026-12-03T08:01:35Z'  # d9a5
+  by: agent  # d9a5
+  actor: jgstern_agent  # d9a5
+  clock: 13  # d9a5
+  nonce: d9a5  # d9a5
+  message: "PROGRESS 2026-12-03: PR #2532 merged the candidates key (meta[candidates], meta[candidates_cut], per call site; SCHEMA_VERSION 0.24.3), which the ruled tie rule of this item writes to: a tie left after count and types is UNRESOLVED with its candidates kept. That rule, and argument types at the call site, are NOT built yet (ADR-0064 step 1, the argument-types pull request: Java, Kotlin, C#, and the C++ chosen-initializer edge). Nothing in this item's observed cases changed with #2532."  # d9a5
+- op: discuss  # 283e
+  at: '2026-12-03T14:34:05Z'  # 283e
+  by: agent  # 283e
+  actor: jgstern_agent  # 283e
+  clock: 14  # 283e
+  nonce: 283e  # 283e
+  message: "From the receiver-origins measurement (PR #2538), for the argument-type and tie step: (1) a tie on the PRODUCING call whose candidates all declare one return type could still type the receiver (okhttp Request.Builder.url(HttpUrl) / url(String) / url(URL), all returning Builder): today the origin types nothing. (2) The one wrong gained call of 30 read blind was the arity tie keeping the last listed overload (jedis StandaloneClientBuilder.fromURI(URI) for a String argument)."  # 283e
+- op: discuss  # 0b55
+  at: '2026-12-03T19:36:50Z'  # 0b55
+  by: agent  # 0b55
+  actor: jgstern_agent  # 0b55
+  clock: 15  # 0b55
+  nonce: 0b55  # 0b55
+  message: "PR #2541 merged (dev b34d6e8aa; SCHEMA 0.25.1): parts (a) and (b) of this item for Java, Kotlin and C#. BUILT: meta[arguments] on call stubs (per argument: label, a type as written, shape lambda/null, or the call it came from), C# type_argument_count on stubs and type_arity on methods; argument_fit judges each argument against each candidate's parameter and a candidate is dropped only on a definite mismatch; a choice still open is UNRESOLVED with the tied declarations in candidates (ruling 4), at every shared site and in the three analyzers' own picks; dead-code-maybe reaches each tied overload. MEASURED, dev map against the branch, same tree (resolved call pairs): jedis 40,898 -> 41,717 (of 12,905 picks by declaration order 7,096 moved to another overload, 604 unresolved); okhttp 19,516 -> 19,191 (969: 483 moved, 248 unresolved); Polly 7,287 -> 5,922 (2,222: 925 moved, 1,136 unresolved). The tie rule alone, before any analyzer stated an argument, took jedis to 27,296. BLIND READ, two judges, 108 calls, 12 planted wrong targets all rejected: 42 of 42 gained right; old pick wrong in 24 of 24 moved and in 22 of 30 left unresolved (right in 7: okhttp 4, Polly 3). This item's filed instances now: jedis Connection.ping() sendCommand(Command.PING): the Java enum now records its implements clause, so the enum argument fits ProtocolCommand (the enum fix moved 34 pairs, all wrong before); Kotlin url(HttpUrl)/url(String)/url(URL) decided by the argument (judged right in the sample); C# Policy.Handle<Ex>() binds the non-generic Policy (judged right, 13 of 15 random changed targets). STILL OPEN here: (c) the inherited-calls MRO walk beyond one type's own overloads (tapir, Scala); Scala, Swift, Groovy and C++ keep the last-listed pick; a call with no stated count keeps it; C# indexers and [Optional]; Kotlin primary-constructor parameters; Java T::new. FOLLOW-UPS filed: WI-gukit (most-specific step, variadic fallback), WI-judob (Kotlin object / C# struct record no supertypes), WI-kujab (one-signature ties), WI-simid (the other linkers do not read the arguments), WI-nagam (C#), WI-giguz (Java). Evidence: ~/hypergumbo_lab_notebook/demo_prep_12022026/args_pr3_results/."  # 0b55
+- op: discuss  # f6ee
+  at: '2026-12-03T19:37:16Z'  # f6ee
+  by: agent  # f6ee
+  actor: jgstern_agent  # f6ee
+  clock: 16  # f6ee
+  nonce: f6ee  # f6ee
+  message: "Repro re-run for the 2026-11-29 instance (jedis Connection.ping() -> sendCommand(Command.PING), Connection.java:649): dev map ~/hg_wt_scratch/origins/jedis.tip3.json has the resolved edge to Connection.sendCommand(CommandArguments) at :239 (wrong); the branch map ~/hg_wt_scratch/args/tip/jedis.tip.json has it to Connection.sendCommand(ProtocolCommand) at :223 (right; the stub states arguments [{type: Command}])."  # f6ee
+- op: discuss  # e09b
+  at: '2026-12-06T13:56:01Z'  # e09b
+  by: agent  # e09b
+  actor: jgstern_agent  # e09b
+  clock: 17  # e09b
+  nonce: e09b  # e09b
+  message: "INSTANCES FOR THE MRO-WALK PART, SCALA (2026-12-06, Swift and Scala branch; code review fixture ~/hg_wt_scratch/batch7/review_b/s5 and the worker's measurement): a type's overload set should be its own overloads plus the inherited ones it does not override. `f(\"s\")` in `class B extends A` with B.f(Int) and an inherited A.f(String) binds B.f(Int): inherited_calls._admitting walks to the ancestors only when none of the type's own overloads takes the count, so A.f is never a candidate. Same mechanism in a tie's candidates: http4s Renderable.scala:48 `new StringWriter().append(t)` lists StringWriter's own 6 overloads and not the inherited Writer.append[T]@156 the call runs. Handing the Scala analyzer's own-type binds to the pass does not help until this exists (measured: 361 http4s and 724 cats edges move to the pass, 1 gained, 2 lost, s5 unchanged; not kept; patch ~/hg_wt_scratch/batch7/scala/R/J2_uncommitted.patch). Java, Kotlin, C# and Swift not checked for the same shape. CLOSE WHEN, added: s5's B.h is A.f or a tie that includes it, and the Renderable site's candidates include Writer.append."  # e09b

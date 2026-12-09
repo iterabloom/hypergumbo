@@ -2,7 +2,8 @@
 # CLI entrypoint patterns - Python (ADR-3aaa)
 #
 # Patterns for detecting command-line interface entrypoints in Python:
-# Click, Typer, Fire, argparse, and Django management commands.
+# Click, Typer and Django management commands. Fire and argparse are calls
+# (fire.Fire(), argparse.ArgumentParser()), which no row detects.
 #
 # For other languages, see:
 # - cli-js.yaml (Commander, yargs, oclif)
@@ -10,10 +11,13 @@
 # - cli-go.yaml (Cobra, urfave/cli)
 # - cli-ruby.yaml (Thor, GLI)
 
+# Rows that keyed a call on `decorator:` were deleted (audit 0027): the matcher
+# reads decorator / annotation syntax only, so a call never matched them.
+
 # ADR-0061: shipped, not maintained by hypergumbo. `retrieved` is the date these
 # rows were last edited, the latest date they can have been checked upstream.
 provenance: community
-retrieved: 2026-06-18
+retrieved: 2026-11-22
 id: cli
 language: python
 
@@ -48,19 +52,44 @@ patterns:
   - concept: command
     decorator: "^app\\.callback$"
 
-  # Typer main app
+  # A typer command on an app of any name: @users_app.command() where
+  # users_app = typer.Typer(). The analyzer writes what made the decorator's
+  # receiver (meta["decorator_receivers"], space-separated).
   - concept: command
-    decorator: "^typer\\.Typer$"
+    meta_match:
+      decorator_receivers: "(.* )?typer\\.Typer\\.(command|callback)( |$)"
+
+  # A click subcommand or subgroup: @cli.command() / @cli.group() where cli
+  # is a function decorated @click.group() (or a click.Group()), at any depth.
+  - concept: command
+    meta_match:
+      decorator_receivers: "(.* )?click\\.(group|Group)(\\.group)*\\.(command|group)( |$)"
+
+  # Typer registration as a call, app.command()(download): the decorator of
+  # the row above applied by hand (transformers registers its CLI this way).
+  - concept: command
+    usage:
+      kind: "^call$"
+      name: "^app\\.command\\(\\)$"
+      position: "^args\\[0\\]$"
+
+  # typer.run(main): the function becomes the program's single command.
+  - concept: command
+    usage:
+      kind: "^call$"
+      name: "^typer\\.run$"
+      position: "^args\\[0\\]$"
 
   # ==================== FIRE PATTERNS ====================
-  # Google Fire
-  - concept: entrypoint
-    decorator: "^fire\\.Fire$"
-
-  # ==================== ARGPARSE PATTERNS ====================
-  # argparse ArgumentParser
-  - concept: entrypoint
-    decorator: "^argparse\\.ArgumentParser$"
+  # fire.Fire(main), fire.Fire(Calculator), fire.Fire({"add": add}): Fire
+  # turns the function, the class's methods or the dict's values into
+  # commands. fire.Fire() with no argument (the module's globals) is not
+  # matched: it names no callable.
+  - concept: command
+    usage:
+      kind: "^call$"
+      name: "^(fire\\.)?Fire$"
+      position: "^args\\[0\\]"
 
   # ==================== DJANGO CLI PATTERNS ====================
   # Django management command

@@ -16,9 +16,12 @@ WHAT IT RECORDS, per pytest process, into ``--source-reads-dir``:
   from a cache without opening anything.
 * SPAWNS: every process start (``subprocess``, ``os.system``, ``fork``,
   ``exec``). A child's reads are invisible here, so a test that spawns one is
-  OPAQUE and the rule keeps it. One exception is decided here: ``git`` run
+  OPAQUE and the rule keeps it. One distinction is made here: ``git`` run
   somewhere else (its directory, arguments and ``GIT_*`` variables all point
-  outside the rootdir) cannot read a repository file and is not recorded.
+  outside the rootdir) cannot read a repository file, and is recorded as
+  ``git-elsewhere``. It is still recorded because a second reader asks
+  another question of a spawn, "could the child have run Python?", and a git
+  in any repository runs that repository's hooks.
 * DOCSTRINGS AND LINE NUMBERS READ AT RUNTIME (Python 3.12+, via
   ``sys.monitoring``): when a line holding ``x.__doc__``, ``frame.f_lineno``
   and the like runs, ``x`` is evaluated in that frame and the file (and for a
@@ -62,6 +65,25 @@ WHAT IS NOT RECORDED.
   reaches nothing else, and the hash of a module cannot differ between the two
   sides of any comparison made inside one test run.
 
+SHARED WORK ALSO GETS A COVERAGE CONTEXT OF ITS OWN. pytest-cov
+(``--cov-context=test``) labels each line with the test that was running, so
+the code a module, class or session fixture runs is labelled with whichever
+test needed the fixture first (and its post-yield half with whichever test is
+last), though every test that uses the fixture depends on it. While such a
+fixture is set up or torn down this plugin switches coverage to the context
+``|shared|fixture|<fixture key>`` and back to the test's own afterwards. The
+record lists the fixtures each test used (``tests.<id>.fixtures``) and, per
+piece of shared work, the shared work done INSIDE it (``nested``, each named
+``<kind>|<key>``, the context name without its prefix: a module fixture that
+fetches a session fixture by name), and the selection index
+gives the rows of a shared context to every test that used it
+(``hypergumbo_core.selection_index``, semantic 6). Done only when pytest-cov's
+test contexts are on, since "back to the test's own" has no meaning otherwise,
+and through pytest-cov's own coverage object (its plugin ``_cov_contexts``).
+The teardown is reached through ``FixtureDef._finalizers``, which pytest does
+not promise to keep; ``tests/test_shared_fixture_contexts.py`` fails if a
+pytest release moves it.
+
 NOT SEEN: a value cached in a module global by one test and used by another
 (neither a fixture, nor a module body, nor ``linecache``); a docstring or line
 number read by third-party code (a CLI library building help text from
@@ -76,6 +98,8 @@ conftest -- and it buffers until the option is known.
 from __future__ import annotations
 
 import ast
+import contextlib
+import functools
 import hashlib
 import json
 import linecache
@@ -85,13 +109,17 @@ import sys
 import threading
 import time
 import types
-from typing import Any, Optional
+from typing import Any, Callable, Iterator, Optional
 
 import pytest
 
 #: Bumped whenever what a record means changes. The consumer discards evidence
-#: recorded under any other version.
-VERSION = 2
+#: recorded under any other version. 3: ``git`` run elsewhere is recorded.
+VERSION = 3
+
+#: The program name recorded for a ``git`` that cannot reach the rootdir's
+#: repository (``hypergumbo_core.started_programs.GIT_ELSEWHERE``).
+GIT_ELSEWHERE = "git-elsewhere"
 
 #: Seconds between writes of the record while tests run (--source-reads-flush).
 FLUSH_SECONDS = 30.0
@@ -110,6 +138,14 @@ READ, CACHED_READ, DOC, LINE = "open", "linecache", "doc", "line"
 
 #: "It may have seen any of them."
 ANY = "*"
+
+#: The name pytest-cov registers its per-test context plugin under.
+_COV_CONTEXTS = "_cov_contexts"
+
+#: What the coverage context of shared work starts with; a test's context
+#: starts with its node id, which starts with a path.
+#: ``hypergumbo_core.selection_index.shared_context`` spells the same name.
+SHARED_CONTEXT = "|shared|"
 
 
 def pytest_addoption(parser: Any) -> None:
@@ -137,6 +173,15 @@ class _Bucket:
         self.opaque: set[str] = set()
         self.docs: set[str] = set()
         self.lines: set[str] = set()
+
+    def __bool__(self) -> bool:
+        return bool(self.reads or self.opaque or self.docs or self.lines)
+
+    def merge(self, other: "_Bucket") -> None:
+        self.reads |= other.reads
+        self.opaque |= other.opaque
+        self.docs |= other.docs
+        self.lines |= other.lines
 
     def dump(self) -> dict[str, list[str]]:
         return {"reads": sorted(self.reads), "opaque": sorted(self.opaque),
@@ -267,8 +312,29 @@ def _line_owner(obj: Any) -> str:
 
 class SourceReads:
     def __init__(self, out_dir: str, root: str, hash_only: list[str],
-                 flush_seconds: float = FLUSH_SECONDS) -> None:
+                 flush_seconds: float = FLUSH_SECONDS, *,
+                 plugins: Any = None) -> None:
         self.out_dir = out_dir
+        #: pytest's plugin manager: where pytest-cov's context plugin is found.
+        self.plugins = plugins
+        #: The context pytest-cov has set: ``<node id>|<phase>``.
+        self.phase = ""
+        #: The shared work being done, outermost first, each named
+        #: ``<kind>|<key>`` (``fixture|tests/test_x.py::built``): its coverage
+        #: context is SHARED_CONTEXT followed by that name.
+        self.building: list[str] = []
+        #: Per piece of shared work, the shared work done INSIDE it.
+        self.nested: dict[str, set[str]] = {}
+        #: The running test's node id, and the thread the tests run on.
+        self.nodeid: Optional[str] = None
+        self.thread = threading.get_ident()
+        #: Cached functions: which tests called each; per function and per
+        #: ENTRY (the arguments), what the body that filled it read or
+        #: started, kept only when it did; and the key of each function's
+        #: code (None: not repository code).
+        self.test_caches: dict[str, set[str]] = {}
+        self.cache_events: dict[str, dict[Any, _Bucket]] = {}
+        self.cache_keys: dict[Any, Optional[str]] = {}
         self.flush_seconds = flush_seconds
         self.root = os.path.realpath(root) + os.sep
         self.prefix = os.path.realpath(sys.prefix) + os.sep
@@ -445,18 +511,164 @@ class SourceReads:
         if fixturedef.scope == "function":
             yield
             return
-        bucket = self.fixtures.setdefault(self._fixture_key(fixturedef), _Bucket())
+        key = self._fixture_key(fixturedef)
+        bucket = self.fixtures.setdefault(key, _Bucket())
+        finalizers = getattr(fixturedef, "_finalizers", None)
+        before = len(finalizers) if isinstance(finalizers, list) else 0
+        try:
+            with self._shared_work(f"fixture|{key}", bucket):
+                yield
+        finally:
+            # What the fixture registered while it was set up is its own
+            # teardown (the half after ``yield``, ``request.addfinalizer``).
+            # A fixture that DEPENDS on this one registers here later, and
+            # is not this fixture's work.
+            if isinstance(finalizers, list):
+                finalizers[before:] = [self._as_shared_work(key, bucket, finalizer)
+                                       for finalizer in finalizers[before:]]
+
+    def _label(self, context: str) -> None:
+        """Label the lines that run from here on, where pytest-cov is
+        labelling lines with the running test.
+
+        Through pytest-cov's own plugin and coverage object, the way it
+        switches context itself: a test that measures something with a
+        coverage object of its own is not touched, and a run without
+        ``--cov-context=test`` has no such plugin.
+        """
+        labelling = self.plugins.getplugin(_COV_CONTEXTS) if self.plugins else None
+        controller = getattr(labelling, "cov_controller", None)
+        if controller is not None and controller.started:
+            controller.cov.switch_context(context)
+
+    @contextlib.contextmanager
+    def _shared_work(self, name: str, bucket: _Bucket) -> Iterator[None]:
+        """Run one piece of shared work (``fixture|<key>``, ``cache|<key>``)
+        under its own coverage context, and attribute what the audit hook
+        sees to it."""
+        if self.building:
+            self.nested.setdefault(self.building[-1], set()).add(name)
+        self.building.append(name)
         self.scopes.append(bucket)
+        self._label(SHARED_CONTEXT + name)
         try:
             yield
         finally:
             self.scopes.pop()
+            self.building.pop()
+            self._label(SHARED_CONTEXT + self.building[-1] if self.building else self.phase)
+
+    def _as_shared_work(self, key: str, bucket: _Bucket,
+                        finalizer: Callable[[], object]) -> Callable[[], object]:
+        def torn_down() -> object:
+            with self._shared_work(f"fixture|{key}", bucket):
+                return finalizer()
+        return torn_down
+
+    # -- cached functions --------------------------------------------------
+    def cache_key(self, code: Any, qualname: str) -> Optional[str]:
+        """``<file>::<qualified name>`` of a cached function of the
+        repository, None for any other code. Judged once per function."""
+        try:
+            return self.cache_keys[code]
+        except KeyError:
+            filename = os.path.realpath(code.co_filename)
+            key = (f"{filename[len(self.root):]}::{qualname}"
+                   if self._is_repo_code(filename) else None)
+            self.cache_keys[code] = key
+            return key
+
+    def unwrapped_caches(self) -> list[str]:
+        """Keys of the repository's cached functions this plugin did NOT
+        wrap: made by ``functools.lru_cache`` before the plugin was imported,
+        or by a reference to it taken before then. Found by looking, in every
+        loaded module of the repository and in its classes, for functools'
+        own wrapper object: a function this plugin wrapped is an ordinary
+        function there. Their bodies run under whichever test called first,
+        and the reader of this list is told so."""
+        found: set[str] = set()
+        for module in list(sys.modules.values()):
+            filename = getattr(module, "__file__", None)
+            if not isinstance(filename, str) or not self._is_repo_code(
+                    os.path.realpath(filename)):
+                continue
+            holders = [module, *(value for value in list(vars(module).values())
+                                 if isinstance(value, type)
+                                 and value.__module__ == module.__name__)]
+            for holder in holders:
+                for value in list(vars(holder).values()):
+                    value = getattr(value, "__func__", value)
+                    inner = getattr(value, "__wrapped__", None)
+                    code = getattr(inner, "__code__", None)
+                    if isinstance(value, _LRU_WRAPPER) and code is not None:
+                        key = self.cache_key(code, inner.__qualname__)
+                        if key is not None:
+                            found.add(key)
+        return sorted(found)
+
+    def used_cache(self, key: str, entry: Callable[[], Any]) -> None:
+        """A call of cached function ``key``, hit or miss: the running test
+        used it, and so did the shared work the call was made inside.
+
+        What the body that filled THIS ENTRY read or started is the caller's
+        too: a test handed a stored value depends on the file the fill read
+        and on the process it started. Per entry and not per function: one
+        test's ``git`` in its own directory is not every caller's.
+        ``entry()`` gives the cache key of the call's arguments and is asked
+        for only when some fill of this function recorded anything."""
+        if not self.active:
+            return
+        if self.building and threading.get_ident() == self.thread:
+            self.nested.setdefault(self.building[-1], set()).add(f"cache|{key}")
+        if self.nodeid is not None:
+            self.test_caches.setdefault(self.nodeid, set()).add(key)
+        fills = self.cache_events.get(key)
+        if fills:
+            try:
+                events = fills.get(entry())
+            except TypeError:  # unhashable arguments: the cache refuses them itself
+                return
+            if events is not None:
+                for target in (*self.scopes, *([self.test] if self.test is not None else [])):
+                    target.merge(events)
+
+    def labels_cache_bodies(self) -> bool:
+        """Whether a cached body gets a context of its own here. Not outside
+        every test (the code is then recorded under no test, which the index
+        treats as run at import), and not on a thread other than the one the
+        tests run on (coverage has ONE current context for the whole
+        process, and this plugin one stack)."""
+        return bool(self.active and self.phase) and threading.get_ident() == self.thread
+
+    @contextlib.contextmanager
+    def cache_body(self, key: str, entry: Any) -> Iterator[None]:
+        """Run the body that fills ``entry`` of cached function ``key`` under
+        the function's coverage context, and keep what it read or started
+        for the later callers of that entry."""
+        events = _Bucket()
+        try:
+            with self._shared_work(f"cache|{key}", events):
+                yield
+        finally:
+            if events:
+                self.cache_events.setdefault(key, {}).setdefault(entry, _Bucket()).merge(events)
+
+    @pytest.hookimpl(tryfirst=True)
+    def pytest_runtest_setup(self, item: Any) -> None:
+        self.phase = f"{item.nodeid}|setup"
+
+    @pytest.hookimpl(tryfirst=True)
+    def pytest_runtest_call(self, item: Any) -> None:
+        self.phase = f"{item.nodeid}|run"
 
     def pytest_runtest_logstart(self, nodeid: str) -> None:
         self.test = self.tests.setdefault(nodeid, _Bucket())
+        self.nodeid = nodeid
+        self.thread = threading.get_ident()
 
     @pytest.hookimpl(hookwrapper=True)
     def pytest_runtest_teardown(self, item: Any) -> Any:
+        self.phase = f"{item.nodeid}|teardown"
         used = self.test_fixtures.setdefault(item.nodeid, set())
         info = getattr(item, "_fixtureinfo", None)
         for defs in getattr(info, "name2fixturedefs", {}).values():
@@ -475,6 +687,7 @@ class SourceReads:
 
     def pytest_runtest_logfinish(self) -> None:
         self.test = None
+        self.nodeid = None
         if time.monotonic() - self.written >= self.flush_seconds:
             self.write()
 
@@ -497,12 +710,15 @@ class SourceReads:
             "failed": sorted(self.failed),
             "tests": {
                 nodeid: {**bucket.dump(),
-                         "fixtures": sorted(self.test_fixtures.get(nodeid, ()))}
+                         "fixtures": sorted(self.test_fixtures.get(nodeid, ())),
+                         "caches": sorted(self.test_caches.get(nodeid, ()))}
                 for nodeid, bucket in self.tests.items()
                 # A test still running has not made all its reads.
                 if bucket is not self.test
             },
             "fixtures": {key: b.dump() for key, b in self.fixtures.items()},
+            "unwrapped_caches": self.unwrapped_caches(),
+            "nested": {key: sorted(inner) for key, inner in self.nested.items()},
             "modules": {key: b.dump() for key, b in self.modules.items()},
             "unattributed": self.unattributed.dump(),
         }
@@ -564,7 +780,7 @@ def _hook(event: str, args: tuple[Any, ...]) -> None:
             recorder = _STATE["recorder"]
             if (program == "git" and recorder is not None
                     and recorder.git_runs_elsewhere(args[1], args[2], args[3])):
-                return
+                program = GIT_ELSEWHERE
             what = f"{event}:{program}"
         frame = sys._getframe(1)
     else:
@@ -573,6 +789,127 @@ def _hook(event: str, args: tuple[Any, ...]) -> None:
 
 
 sys.addaudithook(_hook)
+
+
+# ── cached functions ────────────────────────────────────────────────────────
+#
+# A function under ``functools.lru_cache`` (or ``functools.cache``, which
+# calls it) runs its body once per argument per process. Coverage labels the
+# body, and everything it calls, with the test that happened to call first;
+# every later caller is handed the stored value and has no row for that code.
+# So ``functools.lru_cache`` is replaced, when this module is imported and
+# before any module of the repository is, by a decorator that makes the same
+# cache and two more things: the BODY runs under a coverage context of the
+# function's own (``|shared|cache|<file>::<qualified name>``), and every
+# CALL, hit or miss, is recorded as a use by the running test. A test then
+# inherits the rows of every cached function it used (the fold does that).
+# What a body read or started is kept per ENTRY and handed to each later
+# caller of that entry, here, as the call is made.
+#
+# With no recorder (the option was not given) both wrappers pass straight
+# through. A function that is not repository code is cached as before and
+# gets no context. ``cache_info``, ``cache_clear``, ``cache_parameters`` and
+# ``__wrapped__`` are the cache's own.
+
+_REAL_LRU_CACHE = functools.lru_cache
+#: How functools turns a call's arguments into a cache key (hashable when
+#: the arguments are). Private there, and the only way to name an entry the
+#: way the cache does.
+_MAKE_KEY = functools._make_key  # type: ignore[attr-defined]
+#: Where the interpreter and its installed packages live.
+_INSTALLED = tuple({os.path.realpath(prefix) + os.sep for prefix in (sys.prefix, sys.base_prefix)}
+                   | {os.path.dirname(os.path.realpath(os.__file__)) + os.sep})
+#: The type of functools' own cache wrapper (a C type with no public name).
+_LRU_WRAPPER = type(_REAL_LRU_CACHE(maxsize=1)(lambda: None))
+
+
+def _recorded_cache(fn: Any, maxsize: Any, typed: bool) -> Any:
+    code = getattr(fn, "__code__", None)
+    # A builtin, a class or a callable object has no code to label. The
+    # standard library and installed packages are decided here, once, so that
+    # their cached functions stay exactly what functools makes. Code with no
+    # file of its own (a frozen module of the standard library, ``exec`` of a
+    # string) is not the repository's either.
+    if code is None or not os.path.isabs(code.co_filename) \
+            or code.co_filename.startswith(_INSTALLED) \
+            or "site-packages" in code.co_filename:
+        return _REAL_LRU_CACHE(maxsize=maxsize, typed=typed)(fn)
+    qualname = getattr(fn, "__qualname__", code.co_name)
+
+    @functools.wraps(fn)
+    def body(*args: Any, **kwargs: Any) -> Any:
+        recorder = _STATE["recorder"]
+        key = recorder.cache_key(code, qualname) if recorder is not None else None
+        if key is None or not recorder.labels_cache_bodies():
+            return fn(*args, **kwargs)
+        with recorder.cache_body(key, _MAKE_KEY(args, kwargs, typed)):
+            return fn(*args, **kwargs)
+
+    cached = _REAL_LRU_CACHE(maxsize=maxsize, typed=typed)(body)
+
+    @functools.wraps(fn)
+    def call(*args: Any, **kwargs: Any) -> Any:
+        recorder = _STATE["recorder"]
+        if recorder is not None:
+            key = recorder.cache_key(code, qualname)
+            if key is not None:
+                recorder.used_cache(key, lambda: _MAKE_KEY(args, kwargs, typed))
+        return cached(*args, **kwargs)
+
+    call.cache_info = cached.cache_info  # type: ignore[attr-defined]
+    call.cache_clear = cached.cache_clear  # type: ignore[attr-defined]
+    call.cache_parameters = cached.cache_parameters  # type: ignore[attr-defined]
+    return call
+
+
+def _lru_cache(maxsize: Any = 128, typed: bool = False) -> Any:
+    """``functools.lru_cache``, with the body labelled and the calls recorded
+    (see above). Both spellings: ``@lru_cache`` and ``@lru_cache(...)``."""
+    if callable(maxsize) and isinstance(typed, bool):
+        return _recorded_cache(maxsize, 128, typed)
+    return lambda fn: _recorded_cache(fn, maxsize, typed)
+
+
+functools.lru_cache = _lru_cache  # type: ignore[assignment]
+
+
+# ── Work kept by hand (hypergumbo_core.kept_work) ───────────────────────────
+#
+# A cache written by hand (a dict filled on first use, a module global, a
+# warning given once) has no decorator to replace. Such a function marks
+# itself: ``kept_work.used(fn, entry)`` on every call and ``with
+# kept_work.filling(fn, entry):`` around the work it keeps. Both are treated
+# exactly as a cached function's call and body are, under the same name
+# (``cache|<file>::<qualname>``), so the record and the fold need nothing new.
+# The module finds this object when it is imported after this plugin; this
+# plugin hands it over when the module was imported first.
+
+
+class _KeptWork:
+    """``hypergumbo_core.kept_work``'s recorder."""
+
+    @staticmethod
+    def _key(recorder: Any, fn: Any) -> Optional[str]:
+        return recorder.cache_key(fn.__code__, fn.__qualname__)
+
+    def used(self, fn: Any, entry: Any) -> None:
+        recorder = _STATE["recorder"]
+        key = self._key(recorder, fn) if recorder is not None else None
+        if key is not None:
+            recorder.used_cache(key, lambda: entry)
+
+    def filling(self, fn: Any, entry: Any) -> Any:
+        recorder = _STATE["recorder"]
+        key = self._key(recorder, fn) if recorder is not None else None
+        if key is None or not recorder.labels_cache_bodies():
+            return contextlib.nullcontext()
+        return recorder.cache_body(key, entry)
+
+
+KEPT_WORK_RECORDER = _KeptWork()
+_KEPT_WORK = sys.modules.get("hypergumbo_core.kept_work")
+if _KEPT_WORK is not None:
+    _KEPT_WORK.HOOK = KEPT_WORK_RECORDER  # type: ignore[attr-defined]
 
 _real_getlines = linecache.getlines
 
@@ -683,7 +1020,8 @@ def pytest_configure(config: Any) -> None:
         config.pluginmanager.register(
             SourceReads(out_dir, str(config.rootpath),
                         config.getoption("--source-reads-hash-only"),
-                        config.getoption("--source-reads-flush")),
+                        config.getoption("--source-reads-flush"),
+                        plugins=config.pluginmanager),
             "source-reads")
     else:
         _STATE["buffering"] = False

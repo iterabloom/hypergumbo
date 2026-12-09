@@ -16,10 +16,13 @@ The unavailability path is tested with a mock.
 from __future__ import annotations
 
 import warnings
+import re
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+
+from hypergumbo_core.analyze.edge_target import non_id_edge_endpoints
 
 from hypergumbo_lang_extended1 import circom as circom_module
 from hypergumbo_lang_extended1.circom import analyze_circom
@@ -264,6 +267,20 @@ class TestCircomSkipped:
         # Result is still a skipped result (linker context unchanged).
         assert result.skipped is True
         assert len(result.symbols) == 0
+
+    def test_skip_run_id_is_a_fresh_prefixed_uuid(self, tmp_path: Path) -> None:
+        """The skipped run's id is minted like every run id
+        (``ir.new_execution_id``); it was the constant ``skip-circom``."""
+        _make_circom_file(tmp_path, "test.circom", "template T() {}")
+        ids = []
+        for _ in range(2):
+            with patch.object(
+                circom_module, "is_circom_tree_sitter_available", return_value=False
+            ):
+                with pytest.warns(UserWarning, match="Circom analysis skipped"):
+                    ids.append(circom_module.analyze_circom(tmp_path).run.execution_id)
+        assert all(re.fullmatch(r"uuid:[0-9a-f-]{36}", i) for i in ids)
+        assert ids[0] != ids[1]
 
     def test_skip_toolchain_is_dict_not_str(self, tmp_path: Path) -> None:
         """WI-luliv: skip-path toolchain must be a ``Dict[str, str]``, not a str.
@@ -730,8 +747,13 @@ class TestCircomIncludeTargets:
             if e.edge_type == "imports" and e.src == files["test/t.circom"]
         }
         assert files["circuits/bitify.circom"] in dsts
-        # An include the repository cannot satisfy keeps its unresolved target.
-        assert "circom:missing.circom:0-0:file:file" in dsts
+        # An include the repository cannot satisfy ends on the stand-in for
+        # the path as written, in the shape every analyzer's import stand-in
+        # has (make_module_import_dst); it was ``...:0-0:file:file``.
+        assert "circom:missing.circom:0-0:module:module" in dsts
+        assert non_id_edge_endpoints(result.symbols, [
+            e for e in result.edges if e.edge_type == "imports"
+        ]) == []
 
     def test_library_include_resolves_by_path_suffix(self, tmp_path: Path) -> None:
         """``include "circomlib/circuits/x.circom"`` (a ``-l`` library path)
@@ -769,8 +791,8 @@ class TestCircomIncludeTargets:
 
 
 class TestCircomResolutionFallbacks:
-    """A name no include makes visible: the only definition, else the
-    last registered at the ambiguity confidence, else nothing (WI-loviz)."""
+    """A name no include makes visible: the only definition, else a refused
+    tie, an unresolved edge (ADR-0064), else nothing (WI-loviz)."""
 
     def test_unique_ambiguous_and_unknown_names(self, tmp_path: Path) -> None:
         (tmp_path / "lib1").mkdir()
@@ -783,6 +805,7 @@ template U() {
     signal input x;
     component s = Solo();
     component d = Dup();
+    component m = Missing();
     var z = unknown(1);
 }
 """)
@@ -796,13 +819,117 @@ template U() {
             e for e in result.edges
             if e.edge_type == "calls" and e.src == u.id
         ]
-        assert {e.dst for e in calls} <= {solo.id} | dups
         solo_edges = [e for e in calls if e.dst == solo.id]
-        dup_edges = [e for e in calls if e.dst in dups]
-        assert solo_edges and dup_edges
-        # The ambiguous pick is marked as such on the component-declaration
-        # branch (the call_expression branch keeps its fixed 0.85; see
-        # WI-volat for that duplicate edge).
-        assert min(e.confidence for e in dup_edges) < min(
-            e.confidence for e in solo_edges
-        )
+        assert solo_edges
+        assert all(e.resolved_by == "name" for e in solo_edges)
+        # Two Dup, neither here nor included: no pick, an unresolved call
+        # (on both branches; see WI-volat for that duplicate edge).
+        assert not [e for e in calls if e.dst in dups]
+        dup_edges = [e for e in calls if ":Dup:" in e.dst]
+        assert dup_edges
+        assert all(not e.is_resolved and e.resolved_by is None for e in dup_edges)
+        # A name nothing defines: no call edge.
+        assert not [e for e in calls if "unknown" in e.dst or "Missing" in e.dst]
+
+
+class TestCircomResolvedBy:
+    """``meta["resolved_by"]`` per route of ``resolve_callable`` (audit 0030)."""
+
+    @staticmethod
+    def _marks(result) -> dict[tuple[str, str], str]:
+        by_id = {s.id: s for s in result.symbols}
+        return {
+            (by_id[e.dst].name, by_id[e.dst].path): e.resolved_by
+            for e in result.edges
+            if e.edge_type == "calls" and e.dst in by_id
+        }
+
+    def test_same_file_include_and_name(self, tmp_path: Path) -> None:
+        _make_circom_file(tmp_path, "lib.circom", """\
+pragma circom 2.0.0;
+template Hasher() {
+    signal input data;
+    signal output hash;
+    hash <== data * data;
+}
+""")
+        _make_circom_file(tmp_path, "far.circom", """\
+pragma circom 2.0.0;
+template Far() {
+    signal input a;
+}
+function twice(x) {
+    return x * 2;
+}
+""")
+        _make_circom_file(tmp_path, "main.circom", """\
+pragma circom 2.0.0;
+include "lib.circom";
+template Local() {
+    signal input a;
+}
+template Verifier() {
+    signal input x;
+    signal output y;
+    component h = Hasher();
+    component l = Local();
+    component f = Far();
+    var t = twice(x);
+    h.data <== x;
+    y <== h.hash;
+}
+component main = Verifier();
+""")
+        marks = self._marks(analyze_circom(tmp_path))
+        # A template of the caller's own file.
+        assert marks[("Local", "main.circom")] == "same_file"
+        assert marks[("Verifier", "main.circom")] == "same_file"
+        # Found through the include closure.
+        assert marks[("Hasher", "lib.circom")] == "import"
+        # Neither here nor included: the only one of that name in the run.
+        assert marks[("Far", "far.circom")] == "name"
+        assert marks[("twice", "far.circom")] == "name"
+
+    def test_several_none_visible_is_a_refused_tie(self, tmp_path: Path) -> None:
+        """Two definitions, neither here nor included: nothing chooses, so
+        the call is unresolved, never the one registered last (ADR-0064).
+        This test pinned that pick (marked ``name``) before."""
+        for name in ("a.circom", "b.circom"):
+            _make_circom_file(tmp_path, name, """\
+pragma circom 2.0.0;
+function helper(x) {
+    return x;
+}
+""")
+        _make_circom_file(tmp_path, "main.circom", """\
+pragma circom 2.0.0;
+template T() {
+    signal input x;
+    var t = helper(x);
+}
+""")
+        result = analyze_circom(tmp_path)
+        calls = [e for e in result.edges if e.edge_type == "calls"]
+        assert len(calls) == 1
+        assert not calls[0].is_resolved
+        assert ":unresolved" in calls[0].dst
+        assert calls[0].resolved_by is None
+
+    def test_several_the_includes_reach_is_a_refused_tie(self, tmp_path: Path) -> None:
+        """The include closure is evidence only while it reaches one
+        definition: two included files that both define the name are a tie,
+        not the nearest-first pick."""
+        for name in ("a.circom", "b.circom"):
+            _make_circom_file(tmp_path, name, "pragma circom 2.0.0;\ntemplate Dup() {}\n")
+        _make_circom_file(tmp_path, "main.circom", """\
+pragma circom 2.0.0;
+include "a.circom";
+include "b.circom";
+template T() {
+    component d = Dup();
+}
+""")
+        result = analyze_circom(tmp_path)
+        calls = [e for e in result.edges if e.edge_type == "calls"]
+        assert calls
+        assert all(not e.is_resolved and ":Dup:" in e.dst for e in calls)

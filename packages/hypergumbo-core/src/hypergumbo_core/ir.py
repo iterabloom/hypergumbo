@@ -14,7 +14,9 @@ Key IR Classes
   provenance group is four fields, not two: ``config_fingerprint`` and
   ``pass_version`` sit alongside the run identifiers and participate in the
   same cache-key question. It also carries per-pass productivity counters
-  (``nodes_emitted`` / ``edges_emitted``) and, for a pass that emitted
+  (``nodes_emitted`` / ``edges_emitted``), ``non_id_edge_endpoints`` (how
+  many of the pass's edge endpoints are not node ids; ``None`` when nobody
+  checked) and, for a pass that emitted
   nothing, ``silence_reason`` (``unreported`` when the pass did not say why;
   empty when it emitted output). Its timing is two fields: ``duration_ms``
   is WALL time, which overlaps and inflates with contention because passes
@@ -75,7 +77,9 @@ Helpers
   ``_absorb_call_site``: the singular key survives only if every site agreed;
   otherwise it is removed and ``meta["<key>_values"]`` lists the distinct
   values, with ``None`` standing for a site that carried no value (INV-vukiv,
-  INV-rajak).
+  INV-rajak). ``Edge.resolved_by`` is per call site too and is a field: the
+  same rule runs with the field in the singular key's place, and the
+  companion ``meta["resolved_by_values"]`` is where disagreeing sites go.
 - **Symbol-id parsing**: ``symbol_path_slot`` / ``symbol_name_slot`` are the
   shared parses of ``{lang}:{path}:{span}:{name}:{kind}`` ids, anchored on
   the span so a colon-bearing path slot (``std::fs``, ``dart:io``) parses
@@ -88,7 +92,9 @@ Helpers
   edges onto the canonical boundary ids, collapsing edges that now coincide
   while unioning their ``referring_paths`` and ``call_lines`` and applying
   the same per-call-site fold.
-- **Other helpers**: ``callee_name_of``, ``stated_module_of``,
+- **Other helpers**: ``new_execution_id`` (where a run's uuid id is
+  minted) and ``deterministic_execution_id`` (the ``sha256:`` id that
+  ``survey --reproducible`` writes in its place), ``callee_name_of``, ``stated_module_of``,
   ``is_external_boundary``, ``sanitize_id_name_segment``,
   ``format_legacy_dst``, ``make_pass_id`` / ``compute_pass_version`` /
   ``compute_config_fingerprint``, and the ``VALID_ACCESS_MODES`` /
@@ -96,7 +102,9 @@ Helpers
 
 Provenance Fields
 -----------------
-- execution_id: Unique per run (uuid)
+- execution_id: Unique per run (``uuid:``); under ``survey --reproducible``
+  a ``sha256:`` digest of pass, run_signature and repo_fingerprint, so the
+  same tree gives the same id (``deterministic_execution_id``).
 - run_signature: Deterministic hash of (pass_id, version, config_fingerprint,
   toolchain). Serialized as provenance only; not read back to key a cache.
 - repo_fingerprint: Content hash of the analyzed tree (plus HEAD when .git
@@ -108,7 +116,13 @@ Provenance Fields
 ``run_signature``, ``config_fingerprint`` and ``pass_version`` keep the
 ``sha256:`` prefix: each is a content digest of its inputs, named by its field,
 with no scheme of its own (ADR-0035 §"Value labels"). Identity values carry a
-scheme label instead (``StableId`` below).
+scheme label instead (``StableId`` below). ``StableId``, ``ShapeId``,
+``RepoFingerprint`` and ``NodeId`` are ``NewType``s over ``str``: they have no
+effect at run time, but mypy refuses a plain ``str`` in their slots, so each
+is wrapped only where it is minted. ``NodeId`` types ``Symbol.id`` and
+``Edge.src`` (``Edge.dst`` stays ``str``); ``read_node_id`` is the one
+boundary that turns a ``str`` already holding a node id into one, and
+``relativize_node_id`` is finalize's one sanctioned rewrite of one.
 """
 import functools
 import hashlib
@@ -119,11 +133,12 @@ import types
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, Final, List, Literal, NewType, Optional
+from typing import Any, Callable, Dict, Final, List, Literal, Mapping, NewType, Optional
 
 from . import __version__
-from .axis_meta_keys import per_call_site_keys
-from .schema import STABLE_ID_PREFIX
+from .axis_meta_keys import call_family_edge_types, per_call_site_keys
+from .resolved_by import RESOLVED_BY_KEY, RESOLVED_BY_VALUES_KEY, require_declared
+from .identity_schemes import STABLE_ID_PREFIX
 
 StableId = NewType("StableId", str)
 """A ``Symbol.stable_id`` value (ADR-0035): ``hgstableid<N>:<16hex>``, or
@@ -151,6 +166,65 @@ ShapeId = NewType("ShapeId", str)
 
 RepoFingerprint = NewType("RepoFingerprint", str)
 """An ``AnalysisRun.repo_fingerprint`` value: ``hgrepofp<N>:<64hex>``. See StableId."""
+
+NodeId = NewType("NodeId", str)
+"""A node id: ``{lang}:{path}:{start}-{end}:{name}:{kind}`` (ADR-0036).
+
+Types ``Symbol.id``, ``UsageContext.symbol_ref``, ``DataModel.symbol_id``,
+``Edge.src`` (and ``Edge.create``'s ``src``) and ``IoChain.io_edge_src``.
+Minted (the one ``NodeId(...)`` call each) only by the factories:
+``make_symbol_id``, ``make_file_id`` and ``make_module_import_dst``
+(analyze/base.py) and ``_canonical_external_id`` (this module);
+``make_manifest_target_dst`` and ``make_doc_symbol_ids`` return a
+``make_file_id`` / ``make_symbol_id`` value. A value that already IS a node
+id but reaches the code as a plain ``str`` (an edge endpoint, a CLI argument,
+a key read out of text) becomes one through :func:`read_node_id`, the single
+boundary, never through a cast; :func:`relativize_node_id` is finalize's
+rewrite of one. Producers whose pre-existing hand-built id differs from what
+a factory would emit keep their text and wrap it at the site;
+``test_id_newtypes.py`` lists each one and why. See StableId for what a
+NewType does and does not change.
+
+``Edge.dst`` stays ``str``. A dst is a node id OR an unresolved reference
+that finalize turns into a boundary node, and dozens of producers write
+references that are not in the node-id grammar. A src is a node id at every
+producer site, so mypy refuses a hand-built one (WI-gisun): latex, nix,
+robot, gleam, odin, v and pony wrote a file reference outside the grammar at
+eleven sites until each drew it from ``make_file_id``; the SCIP edge
+builders passed a raw SCIP symbol through when no resolver was given until
+the resolver became required (WI-tatop), and the scip-python translator
+started an edge at an external stand-in when a Definition had no Symbol
+until a source could only resolve in-repo (``scip.resolve.NodeResolver``).
+``Edge``'s field types are pinned by ``tests/test_rct_public_api_pinned.py``
+for the RCT variants; ``src`` being a NewType over ``str`` leaves every
+value they see a plain ``str``.
+"""
+
+
+def read_node_id(value: str) -> NodeId:
+    """The one boundary that turns a ``str`` holding a node id into a ``NodeId``.
+
+    For a value that already IS a node id and reaches the code as a ``str``:
+    an ``Edge.dst`` (typed ``str``, see NodeId) that names a node, an id a
+    user passed on the command line, an id parsed out of text. It checks
+    nothing and changes nothing (a NewType is the identity at run time); it
+    exists so the places where an id enters the typed world are one name a
+    reader can grep, and so a hand-built id cannot hide behind it unnoticed:
+    its call sites are listed in ``test_id_newtypes.py``. Values loaded from
+    JSON arrive as ``Any`` and need no call.
+    """
+    return NodeId(value)
+
+
+def relativize_node_id(node_id: NodeId, prefix: str) -> NodeId:
+    """*node_id* with every occurrence of the absolute *prefix* removed.
+
+    Finalize's path normalisation: an analyzer handed absolute paths mints
+    ids whose path slot starts with the repo root, and the published map
+    carries repo-relative ids. The id is rewritten, not minted, so this sits
+    beside the factories as the one sanctioned rewrite of a ``NodeId``.
+    """
+    return NodeId(node_id.replace(prefix, ""))
 
 VALID_ACCESS_MODES: frozenset[str] = frozenset({"read", "write", "mutate", "delete"})
 """ADR-0015 access mode vocabulary for dataflow edges.
@@ -397,6 +471,40 @@ def compute_config_fingerprint(config: Dict[str, Any]) -> str:
     return f"sha256:{hashlib.sha256(payload.encode('utf-8')).hexdigest()[:16]}"
 
 
+def new_execution_id() -> str:
+    """A fresh ``AnalysisRun.execution_id``: ``uuid:`` and a UUID v4.
+
+    The one place a producer's run id is minted (the spec's form for it:
+    ``uuid:`` for a UUID v4, ``sha256:`` for a deterministic hash, which only
+    finalize writes, from :func:`deterministic_execution_id`, under
+    ``survey --reproducible``). ``AnalysisRun.create``
+    calls it, and so must every producer that builds its run by hand: a
+    producer that spells the f-string itself drifts from the form (a bare
+    UUID, or a constant string for a skipped run).
+    ``test_execution_id_minting`` fails on a ``uuid4()`` or a literal
+    ``execution_id=`` anywhere else.
+    """
+    return f"uuid:{uuid.uuid4()}"
+
+
+def deterministic_execution_id(
+    pass_id: str, run_signature: str, repo_fingerprint: Optional[str],
+) -> str:
+    """A content-derived ``AnalysisRun.execution_id``: ``sha256:`` and 16 hex.
+
+    The run id a ``survey --reproducible`` writes in place of
+    :func:`new_execution_id`'s uuid (``finalize._finalize_reproducible_runs``;
+    see ``reproducible``). It digests what the run IS (its pass, its final
+    ``run_signature`` and the ``repo_fingerprint`` of the tree it read) and
+    never when it ran, so the same tree gives the same id on every run. The
+    spec's form for a deterministic run id is ``sha256:``.
+    """
+    payload = json.dumps(
+        [pass_id, run_signature, repo_fingerprint], separators=(",", ":"),
+    )
+    return f"sha256:{hashlib.sha256(payload.encode('utf-8')).hexdigest()[:16]}"
+
+
 @dataclass
 class AnalysisRun:
     """Provenance tracking for an analysis pass execution.
@@ -480,6 +588,17 @@ class AnalysisRun:
     # that never makes a claim cannot appear there, so a zero measures the
     # corpus, not completion (WI-bivim).
     silence_reason: str = ""  # axis: pass-silence-reason
+    # How many of this pass's edge endpoints (src and dst counted apiece) are
+    # NOT node ids: neither a symbol the pass emitted nor a string that parses
+    # as ``lang:path:start-end:name:kind`` (ADR-0036 Ruling 1). Finalize turns
+    # such a string into a boundary node it cannot attribute to a producer,
+    # one for every edge that shares the spelling. Stamped by
+    # ``analyze.edge_target.stamp_non_id_edge_endpoints`` at the analyzer and
+    # linker chokepoints, which also add a warning naming the first few.
+    # ``None`` means NOT CHECKED (serialized null: a synthesis pass, or a run
+    # built outside those chokepoints), never a 0, which is a measured
+    # "every endpoint is an id".
+    non_id_edge_endpoints: Optional[int] = None
 
     def __post_init__(self) -> None:
         if not self.config_fingerprint:
@@ -526,7 +645,7 @@ class AnalysisRun:
         run_sig = _compute_run_signature(pass_id, version, cfg_fp, tc)
 
         return cls(
-            execution_id=f"uuid:{uuid.uuid4()}",
+            execution_id=new_execution_id(),
             pass_id=pass_id,
             version=version,
             run_signature=run_sig,
@@ -565,6 +684,9 @@ class AnalysisRun:
             "pass_version": self.pass_version,
             "nodes_emitted": self.nodes_emitted,
             "edges_emitted": self.edges_emitted,
+            # ALWAYS present, like cpu_ms: null = not checked, 0 = checked
+            # and clean; a missing key means a map written before the field.
+            "non_id_edge_endpoints": self.non_id_edge_endpoints,
         }
         # Omit-when-empty, like the reporting lists below (INV-virik). An empty
         # silence_reason is NOT APPLICABLE (this pass emitted output), and a
@@ -647,9 +769,11 @@ class Symbol:
             fingerprint (``hgrepofp<N>:``) cannot be mistaken for one
             another, and two ids from different algorithms never compare
             equal (ADR-0035 §"Value labels"). Each label is derived from its
-            scheme constant (``schema.value_label``). The labels are labels
-            only: stableid-v15 wrote the digest stableid-v14 wrote after
-            ``sha256:``.
+            scheme constant (``identity_schemes.value_label``). The label
+            and the digest are versioned together: a scheme bump relabels
+            every value and moves the digests its change touches (which
+            digests each scheme bump moved is in the spec's
+            ``stable_id_scheme`` version history).
         shape_id: Structural *skeleton* hash — the parse subtree with
             identifiers, literals, comments, and punctuation STRIPPED
             (spec §6 ``shape_id``; compute_shape_id), so two symbols with the same
@@ -664,7 +788,10 @@ class Symbol:
             comment-invariant, tagged with the scheme in
             ``symbol_fingerprint_scheme`` (``hgfp2:``). NOT a raw
             source-byte hash (ADR-0032). ``None`` for grammarless languages / parse errors /
-            synthetic spans. Producer: fingerprint.py.
+            synthetic spans. Producer: fingerprint.py. A ``language=None``
+            stand-in has no source to hash: its value is a digest of its id,
+            labelled by ``stand_in_fingerprint_scheme`` (``hgstandinfp1:``;
+            ``analyze.base.mint_stand_in_fingerprint``).
         quality: Score and reason dict for quality assessment
         meta: Optional metadata dict for language-specific information
         supply_chain_tier: Supply-chain distance, from the project, of the code
@@ -720,6 +847,8 @@ class Symbol:
         signature: Function/method signature string, e.g., "(x: int, y: str) -> bool".
             Only populated for callable symbols (functions, methods). None for classes, etc.
         docstring: First-line summary of doc comment (truncated to 80 chars).
+            Untrusted repository text, quoted as written: data, not
+            instructions (the schema description says the same).
         modifiers: List of semantic modifiers (e.g., ["native", "public", "static"]).
             Used by linkers for cross-language matching (e.g., JNI needs 'native').
         discovery_language: ADR-0031 typed sibling field. Names the host source
@@ -768,7 +897,7 @@ class Symbol:
             opt-in policy reads instead.
     """
 
-    id: str  # axis: identity
+    id: NodeId  # axis: identity
     name: str  # axis: free-text — language identifier from source; consumers display/store/lookup, never branch on the value itself.
     kind: str  # axis: symbol-kind
     language: Optional[str]  # axis: language
@@ -993,8 +1122,16 @@ def format_legacy_dst(ref: ExternalRef) -> str:
     composes its external-target legacy dst from this helper so the
     format is uniform across languages — no per-language segment count or
     class-embedded-in-module variants (WI-mafik).
+
+    The name slot is colon-free (ADR-0036 Ruling 1): a ``:`` in the name
+    folds to ``.``, as :func:`sanitize_id_name_segment` does in every id
+    factory; the ref keeps the name as written. Without the fold a Bazel
+    label ``//x:a:b`` (name ``a:b``) would make a dst that is no id.
     """
-    return f"{ref.lang}:{ref.module_path}:0-0:{ref.name}:unresolved"
+    return (
+        f"{ref.lang}:{ref.module_path}:0-0:"
+        f"{sanitize_id_name_segment(ref.name)}:unresolved"
+    )
 
 
 @functools.lru_cache(maxsize=1)
@@ -1043,18 +1180,19 @@ class Edge:
         evidence_lang: Language for confidence scoring
         is_resolved: Whether `dst` is a real, in-repo (first-party) symbol node present in the graph (ADR-0037 ruling 1 — resolution names in-repo-ness, NOT target-identification). External/stdlib targets are materialized as `external_symbol` placeholder nodes and are always `is_resolved=False` even though the dst node exists (present-but-synthetic, not absent). The producer-time value (Edge.create default True) is ADVISORY; the finalize edge-resolution sub-step's verdict is what serializes.
         dst_ref: Structured identity for the dst endpoint. Populated on every `is_resolved=False` edge after the finalize edge-resolution sub-step (`None` only for an unidentified dangling reference whose id cannot be parsed); `None` for in-repo (`is_resolved=True`) dsts. Canonical source of truth for external-target identity — the legacy `dst` string is built from the same `ExternalRef`. The fourth cell (`is_resolved=True` + populated `dst_ref`) is never produced (ADR-0037 ruling 1 table).
-        derived_from: Symbol (or Edge) IDs of the INPUT records the producer consumed to construct this Edge (INV-rukor) — the records whose presence decided it, e.g. the unresolved edge a linker resolved or the inheritance edges a dispatch walked. Ids the producer MINTED in the same run are not consumed and are left out, so a pass that builds both ends from a file scan records ``[]`` — a positive "consumed nothing", distinct from ``None``. A value naming only the endpoints is legal where the endpoints ARE the whole derivation, and every such linker site declares why in its source (``test_edge_derived_from.py``). Populated by linkers; None for analyzer-originated edges. Axis note: this is PROVENANCE (PROV wasDerivedFrom, ADR-0030), not identity-*of-this-edge*; it carries ``# axis: identity`` because it holds identity *references* to other records (the same rationale as ``src``/``dst``), and it does NOT participate in ``edge_key``/dedup.
+        derived_from: Symbol (or Edge) IDs of the INPUT records the producer consumed to construct this Edge (INV-rukor) — the records whose presence decided it, e.g. the unresolved edge a linker resolved or the inheritance edges a dispatch walked. Ids the producer MINTED in the same run are not consumed and are left out, so a pass that builds both ends from a file scan records ``[]`` — a positive "consumed nothing", distinct from ``None``. A value naming only the endpoints is legal where the endpoints ARE the whole derivation, and every such linker site declares why in its source (``test_edge_derived_from.py``). Populated by linkers; None for analyzer-originated edges. A linker that resolves a stub to a target already reached by a resolved edge mints no edge to carry this, and states the consumption on the stub instead (``meta["consumed_by"]``, ADR-0057 §14.1). Axis note: this is PROVENANCE (PROV wasDerivedFrom, ADR-0030), not identity-*of-this-edge*; it carries ``# axis: identity`` because it holds identity *references* to other records (the same rationale as ``src``/``dst``), and it does NOT participate in ``edge_key``/dedup.
         confidence: Detection-reliability score (0.0-1.0) — the producer's evidence-derived estimate that the relationship EXISTS (ADR-0039 ruling 1). NOT a ranking value; post-detection ranking boosts/penalties live in ``rank_score``.
         confidence_source: Provenance of the ``confidence`` value (ADR-0039 ruling 2), one of ``VALID_CONFIDENCE_SOURCES`` — ``evidence_derived`` / ``emitter_constant`` / ``corroborated``. See ``VALID_CONFIDENCE_SOURCES`` for the enumeration and re-evaluation trigger.
         attribution: ADR-0057 §6 provenance slot, set only by the merge pass when two producers' edges for one ``(src, dst, edge_type)`` are folded: ``{field: [pass_id, ...]}`` for ``confidence`` / ``evidence_type`` — who holds the value the scalar carries. ``None`` (and omitted from the dict form) on every other edge.
         alternatives: ADR-0057 §6 candidate set on a folded edge: ``{field: [{"value", "origin": [pass_id, ...]}]}`` for the values the scalar does not carry; under ``confidence_source="corroborated"`` both producers' original confidences are here.
         rank_score: Ranking prominence (0.0-1.0). Initializes from ``confidence`` and accumulates the ranking adjustments ADR-0039 ruling 3 relocates off ``confidence`` (e.g. the type-hierarchy fan-out dampener). Equal to ``confidence`` until a producer relocates its adjustment. Ranking consumers key on this; reliability consumers key on ``confidence``.
         meta: Optional metadata dict. Dataflow edges store access_mode (ADR-0015) and channel here; cross-boundary edges store data_direction (ADR-0038 ruling 3). An edge that survived a collapse of two or more call sites stores the union of their lines in ``call_lines`` (see :func:`deduplicate_edges`); its absence means the one call site is ``line``.
+        resolved_by: What scoped the choice of a call-family edge's in-repository target (``receiver_type``, ``import``, ``same_file``, ``name``, ...), a value declared in :mod:`hypergumbo_core.resolved_by`; ``Edge.create`` refuses any other. Set on a ``calls`` / ``instantiates`` edge if and only if ``is_resolved`` is true and every call site that collapsed into the edge agreed; when sites disagreed it is ``None`` and ``meta["resolved_by_values"]`` lists the values. Finalize's edge-resolution verdict clears it on an edge that leaves the repository. Serialized inside the JSON form's ``meta`` (as ``evidence_type`` is); an in-memory ``meta`` dict that carries the key is refused.
         resolution_score: The resolver's match grade ``Edge.create`` interpolated ``confidence`` from (ADR-0039 ruling 6), kept so finalize re-derives WITH it (WI-sakum); ``None`` on an ungraded edge, and cleared when finalize's verdict makes the edge unresolved (a grade on an unresolved edge is meaningless, ruling 6). Internal: not serialized, the published contract carries the graded ``confidence``.
     """
 
     id: str  # axis: identity
-    src: str  # axis: identity
+    src: NodeId  # axis: identity
     dst: str  # axis: identity
     edge_type: str  # axis: edge-type
     line: int
@@ -1074,9 +1212,16 @@ class Edge:
     alternatives: Optional[Dict[str, List[Dict[str, Any]]]] = None
     rank_score: Optional[float] = None
     meta: Optional[Dict[str, Any]] = None
+    resolved_by: Optional[str] = None  # axis: resolved-by
     resolution_score: Optional[float] = field(default=None, compare=False)
 
     def __post_init__(self) -> None:
+        if self.meta and RESOLVED_BY_KEY in self.meta:
+            raise ValueError(
+                "resolved_by is a field of Edge (pass resolved_by= to "
+                "Edge.create), not a meta key; Edge.from_dict moves the JSON "
+                "form's meta key onto the field"
+            )
         if isinstance(self.origin, str):
             self.origin = [self.origin] if self.origin else []
         if not self.origin:
@@ -1103,7 +1248,7 @@ class Edge:
     @classmethod
     def create(
         cls,
-        src: str,
+        src: NodeId,
         dst: str,
         edge_type: str,
         line: int,
@@ -1122,6 +1267,7 @@ class Edge:
         access_mode: Optional[str] = None,
         data_direction: Optional[str] = None,
         channel: Optional[str] = None,
+        resolved_by: Optional[str] = None,
     ) -> "Edge":
         """Create an Edge with auto-generated ID and edge_key.
 
@@ -1144,7 +1290,22 @@ class Edge:
         ``confidence``, with
         ``is_resolved=False``, or on a pathway with no seeded base raises
         ``ValueError``.
+
+        ``resolved_by`` says what scoped the choice of a call-family edge's
+        (``calls``, ``instantiates``) in-repository target, as a value
+        declared in :mod:`hypergumbo_core.resolved_by` (audit 0030); it is
+        the ``resolved_by`` field. Every site that creates a resolved
+        call-family edge passes it. An undeclared value, another edge type, or
+        ``is_resolved=False`` raises ``ValueError``: an edge that leaves the
+        repository chose no in-repository target.
         """
+        if resolved_by is not None:
+            if edge_type not in call_family_edge_types() or not is_resolved:
+                raise ValueError(
+                    "resolved_by marks a resolved call-family edge; got "
+                    f"edge_type={edge_type!r}, is_resolved={is_resolved!r}"
+                )
+            require_declared(resolved_by)
         if access_mode is not None and access_mode not in VALID_ACCESS_MODES:
             raise ValueError(
                 f"access_mode={access_mode!r} not in {sorted(VALID_ACCESS_MODES)}"
@@ -1191,11 +1352,15 @@ class Edge:
                     "with is_resolved=False has none (ADR-0039 ruling 6)"
                 )
             from hypergumbo_core.confidence import derive_resolved_confidence
-            confidence = derive_resolved_confidence(evidence_type, resolution_score)
+            confidence = derive_resolved_confidence(
+                evidence_type, resolution_score, resolved_by=resolved_by,
+            )
             confidence_derived = True
         elif confidence is None:
             from hypergumbo_core.confidence import derive_confidence
-            derived = derive_confidence(evidence_type, is_resolved=is_resolved)
+            derived = derive_confidence(
+                evidence_type, is_resolved=is_resolved, resolved_by=resolved_by,
+            )
             if derived is None:
                 confidence = 0.85
             else:
@@ -1218,8 +1383,8 @@ class Edge:
         # (ADR-0036: lang = everything up to the first colon; src is the
         # producer's own well-formed node) when the producer did not pass one,
         # so analyzer and linker edges carry it (WI-kuluh; ADR-0040).
-        # Catalog-guarded so a non-canonical src (e.g. a latex ``rel_path:file``
-        # id) yields None rather than a bogus path-segment "language". This is the
+        # Catalog-guarded so a non-canonical src (a hand-built ``<path>:file``
+        # string) yields None rather than a bogus path-segment "language". This is the
         # future ``lang`` input to the (language, evidence_type) confidence matrix
         # (ADR-0039); no consumer keys on it yet, so it changes no current value.
         if evidence_lang is None:
@@ -1248,6 +1413,7 @@ class Edge:
             confidence_source=confidence_source,
             rank_score=rank_score,
             meta=meta,
+            resolved_by=resolved_by,
             resolution_score=resolution_score,
         )
 
@@ -1261,6 +1427,10 @@ class Edge:
         # Merge any additional metadata (e.g., channel for IPC edges)
         if self.meta is not None:
             meta.update(self.meta)
+        # ``resolved_by`` is a field in memory but is written inside ``meta``,
+        # as ``evidence_type`` is, so the published JSON keeps it under meta.
+        if self.resolved_by is not None:
+            meta[RESOLVED_BY_KEY] = self.resolved_by
 
         out: Dict[str, Any] = {
             "id": self.id,
@@ -1301,6 +1471,11 @@ class Edge:
         only when reading older artifacts off disk.
         """
         meta = d.get("meta", {})
+        # The JSON form carries the mark inside ``meta``; in memory it is the
+        # field, and a meta dict that still held the key would be refused.
+        resolved_by = meta.get(RESOLVED_BY_KEY)
+        if RESOLVED_BY_KEY in meta:
+            meta = {k: v for k, v in meta.items() if k != RESOLVED_BY_KEY}
         dst_ref_raw = d.get("dst_ref")
         return cls(
             id=d.get("id", ""),
@@ -1322,6 +1497,7 @@ class Edge:
             alternatives=d.get("alternatives"),
             rank_score=d.get("rank_score"),
             meta=meta,
+            resolved_by=resolved_by,
         )
 
 
@@ -1341,12 +1517,21 @@ _CALL_LINES_CAP = 50
 def mint_edge_id(src: str, dst: str, edge_type: str, line: int) -> str:
     """The edge id, derived from the four facts that locate a relationship.
 
-    ADR-0036: an id derives from attributes, so anything that changes one of
-    these four must re-mint rather than carry the old id forward. ``line`` is
-    in the hash and ``edge_key`` is not, which is what lets two call sites of
-    one relationship be distinct edges before ``deduplicate_edges`` collapses
-    them. Extracted so the merge pass's §15 fold, which rebuilds ``dst`` from
-    the stated ``ExternalRef``, re-mints by the same rule the producer used.
+    ADR-0036: an id derives from attributes. ``line`` is in the hash and
+    ``edge_key`` is not, which is what lets two call sites of one
+    relationship be distinct edges before ``deduplicate_edges`` collapses
+    them. It is one function so the merge pass's §15 fold, which rebuilds
+    ``dst`` from the stated ``ExternalRef``, re-mints by the same rule the
+    producer used.
+
+    Not every later rewrite of the four re-mints. The boundary remap
+    (:func:`apply_external_id_remap`) and finalize's path relativize rewrite
+    ``src`` / ``dst`` and keep the id on purpose: a linker cites a stub edge
+    by its id in ``derived_from`` (cgo, lua_ffi), and finalize looks those
+    stubs up by ``edge.id`` after the remap, so a re-mint there would orphan
+    the citation. A published edge's id is therefore not always recomputable
+    from its published fields; it stays unique, because ids that were
+    distinct before a rewrite stay distinct.
     """
     digest = hashlib.sha256(f"{src}:{dst}:{edge_type}:{line}".encode()).hexdigest()[:16]
     return f"edge:sha256:{digest}"
@@ -1380,6 +1565,39 @@ def _per_site_values(meta: dict[str, Any], key: str) -> Optional[list[object]]:
         return list(values)
     single = meta.get(key, _MISSING)
     return None if single is _MISSING else [single]
+
+
+#: What an unresolved call edge states about the receiver of its call: the
+#: type, the owner the site names, the class the call is written in, the
+#: field it goes through, "written on the parent", and where an untyped
+#: receiver came from (``receiver_origin``), whether the call is written on a
+#: receiver at all (``call_construct``: ``method`` against ``function``), and
+#: the producer's class of that receiver (``receiver``). Each is declared per
+#: call site (``axis_meta_keys``), so on an edge that stands for sites which
+#: differ the singular key is gone and ``<key>_values`` holds what each said.
+RECEIVER_FACT_KEYS: tuple[str, ...] = (
+    "receiver_type_hint", "receiver_type_id", "qualifier", "enclosing_class",
+    "enclosing_class_id", "inherited_field_receiver", "super_receiver",
+    "receiver_origin", "call_construct", "receiver",
+)
+
+
+def receiver_varies_by_site(meta: Optional[Mapping[str, Any]]) -> bool:
+    """Do the call sites *meta*'s edge stands for differ about their receiver?
+
+    The readers of :data:`RECEIVER_FACT_KEYS` take a missing key as a fact
+    about the call: no type hint and no qualifier is a bare call, no
+    ``super_receiver`` is a call on the object itself. A key missing because
+    the sites DISAGREE says none of that (``get()`` folded with ``x.get()``
+    is not a bare call), so such a reader asks this first and leaves the
+    edge unbound: no one answer is true of every site it stands for.
+
+    ``argument_count`` is per call site too and is not asked about here: a
+    reader without a count narrows no overloads, which binds nothing new.
+    """
+    if not meta:
+        return False
+    return any(isinstance(meta.get(f"{key}_values"), list) for key in RECEIVER_FACT_KEYS)
 
 
 def _absorb_per_call_site_key(
@@ -1480,7 +1698,76 @@ def _absorb_call_site(kept: Edge, absorbed: Edge) -> None:
     absorbed_meta = absorbed.meta or {}
     for key in sorted(per_call_site_keys()):
         _absorb_per_call_site_key(meta, absorbed_meta, key)
+    # ``resolved_by`` is a per-call-site fact held in a FIELD: the same rule,
+    # with the field standing where a singular key would. On disagreement the
+    # field becomes ``None`` and the companion goes into ``meta``.
+    mark = _mark_view(kept.resolved_by, meta)
+    _absorb_per_call_site_key(
+        mark, _mark_view(absorbed.resolved_by, absorbed_meta), RESOLVED_BY_KEY,
+    )
+    kept.resolved_by = mark.get(RESOLVED_BY_KEY)
+    if RESOLVED_BY_VALUES_KEY in mark:
+        meta[RESOLVED_BY_VALUES_KEY] = mark[RESOLVED_BY_VALUES_KEY]
     kept.meta = meta
+
+
+def _absorb_same_site_key(
+    meta: dict[str, Any], absorbed_meta: Mapping[str, Any], key: str,
+) -> None:
+    """Fold a second account of ONE call site's value for *key* into ``meta``.
+
+    The second account is another producer's edge for the same call line, not
+    another site. An account that does not state the key did not observe it
+    and contributes no entry (ADR-0057 section 1): the other account's value
+    is the site's. Where both state it, :func:`_absorb_per_call_site_key`
+    decides: one value when they agree, both in ``<key>_values`` when they
+    differ.
+    """
+    stated = {k: absorbed_meta[k] for k in (key, f"{key}_values") if k in absorbed_meta}
+    if not stated:
+        return
+    if key in meta or f"{key}_values" in meta:
+        _absorb_per_call_site_key(meta, dict(absorbed_meta), key)
+        return
+    meta.update(stated)
+
+
+def _absorb_same_site(kept: Edge, absorbed: Edge) -> None:
+    """Fold *absorbed*, another producer's account of *kept*'s OWN call site,
+    into *kept*.
+
+    :func:`_absorb_call_site` unions two SITES, and there a site that omits a
+    per-site key disagrees with one that states it. Two producers' edges on
+    one call line are one site described twice, and a producer that states
+    less has not contradicted the one that states more: read as two sites,
+    every key only one producer computes lost its singular value on every
+    edge both producers hold. The caller decides that the two edges are one
+    site (:func:`hypergumbo_core.analyze.merge_producers._absorb_members`);
+    no line is added, because there is no second site.
+    """
+    meta = dict(kept.meta or {})
+    absorbed_meta = absorbed.meta or {}
+    for key in sorted(per_call_site_keys()):
+        _absorb_same_site_key(meta, absorbed_meta, key)
+    mark = _mark_view(kept.resolved_by, meta)
+    _absorb_same_site_key(
+        mark, _mark_view(absorbed.resolved_by, dict(absorbed_meta)), RESOLVED_BY_KEY,
+    )
+    kept.resolved_by = mark.get(RESOLVED_BY_KEY)
+    if RESOLVED_BY_VALUES_KEY in mark:
+        meta[RESOLVED_BY_VALUES_KEY] = mark[RESOLVED_BY_VALUES_KEY]
+    if meta != (kept.meta or {}):
+        kept.meta = meta
+
+
+def _mark_view(resolved_by: Optional[str], meta: Dict[str, Any]) -> dict[str, Any]:
+    """An edge's mark and its companion, as the two keys the per-site rule reads."""
+    view: dict[str, Any] = {}
+    if resolved_by is not None:
+        view[RESOLVED_BY_KEY] = resolved_by
+    if RESOLVED_BY_VALUES_KEY in meta:
+        view[RESOLVED_BY_VALUES_KEY] = meta[RESOLVED_BY_VALUES_KEY]
+    return view
 
 
 def deduplicate_edges(
@@ -1594,7 +1881,7 @@ class UsageContext:
     id: str  # axis: identity
     kind: Literal["call", "export", "library_export", "macro"]  # axis: bounded-enum
     context_name: str  # axis: free-text — name of the function call or export name from source; consumers display/lookup, never branch on the value itself.
-    symbol_ref: Optional[str]  # axis: identity  (None for inline handlers — lambdas, blocks)
+    symbol_ref: Optional[NodeId]  # axis: identity  (None for inline handlers — lambdas, blocks)
     position: str  # axis: free-text — positional descriptor like "args[1]", ":get", "default"; consumer-facing display string parsed by humans, not branched on by code.
     metadata: Dict[str, Any]
     path: str  # axis: free-text — filesystem path; consumers display/sort/group, never branch on the value itself.
@@ -1608,7 +1895,7 @@ class UsageContext:
         position: str,
         path: str,
         span: Span,
-        symbol_ref: Optional[str] = None,
+        symbol_ref: Optional[NodeId] = None,
         metadata: Optional[Dict[str, Any]] = None,
     ) -> "UsageContext":
         """Create a UsageContext with auto-generated ID."""
@@ -1679,9 +1966,9 @@ def sanitize_id_name_segment(name: str) -> str:
     sanitized ``':' -> '.'`` (the round-trip is documented-lossy — full fidelity
     lives in ``Symbol.name``), e.g. the synthetic linker stand-ins whose name
     folds a protocol address — message-queue ``kafka:publish:topic`` →
-    ``kafka.publish.topic`` (WI-vuzaf Pattern A) — and the Maven manifest
-    producers whose name folds an ecosystem coordinate,
-    ``org.springframework.boot:spring-boot-starter-web`` (INV-dulah).
+    ``kafka.publish.topic`` (WI-vuzaf Pattern A). (A Maven dependency is
+    named by its artifactId; its ``groupId:artifactId`` coordinate is its
+    ``qualified_name`` and is not in the slot.)
 
     :func:`analyze.base.make_symbol_id` applies this to every name slot
     (WI-sikar), so calling it explicitly is not required for correctness.
@@ -1697,7 +1984,13 @@ def sanitize_id_name_segment(name: str) -> str:
     return name.replace(":", ".")
 
 
-def _canonical_external_id(language: str, path: str, name: str) -> str:
+#: ADR-0036 Ruling 3's path sentinel: an external pseudo-symbol with no file
+#: anchor. A boundary node's ``Symbol.path``, and its id's path slot when the
+#: reference stated no module.
+NO_ANCHOR_PATH = "<external>"
+
+
+def _canonical_external_id(language: str, path: str, name: str) -> NodeId:
     """Canonical id for a deduplicated boundary Symbol (WI-fozoh; ADR-0036 Ruling 2).
 
     The kind slot is fixed at ``external_symbol`` — the boundary node's own
@@ -1723,9 +2016,27 @@ def _canonical_external_id(language: str, path: str, name: str) -> str:
     ``id_format`` validator correctly rejects (``double_colon_separator``,
     INV-sadiv). Full fidelity lives on ``Symbol.name``, which is
     exactly the split Ruling 1 prescribes — lossy key, lossless field.
+
+    NO SLOT IS EMPTY (WI-sagur). An empty PATH is a legitimate input: a
+    reference that states no module (an ``ExternalRef`` whose module path is
+    empty abstains, :func:`stated_module_of`). ADR-0036 Ruling 3 rules the
+    sentinel for exactly that, anchored at this factory: ``<external>``, an
+    external pseudo-symbol with no file anchor. So the slot is repaired, not
+    refused: a refusal here, in finalize, would abort the user's whole run for
+    one reference. An empty NAME names nothing and Ruling 3 rules no sentinel
+    for the name slot, so it is refused (``ValueError``); the one production
+    caller, :func:`create_boundary_nodes`, never passes one (it falls back to
+    the endpoint as written). Only the id is repaired: the stable id hashes
+    the dedupe key as it was read (:func:`_canonical_external_stable_id`), so
+    no stable id moves.
     """
-    return (
-        f"{language}:{path}:0-0:"
+    if not name:
+        raise ValueError(
+            f"boundary id for {language}:{path!r} has an empty name slot; "
+            "ADR-0036 rules no name sentinel, so the caller supplies a name"
+        )
+    return NodeId(
+        f"{language}:{path or NO_ANCHOR_PATH}:0-0:"
         f"{sanitize_id_name_segment(name)}:external_symbol"
     )
 
@@ -1804,7 +2115,9 @@ def _canonical_external_stable_id(
 
     Identity is a function of the dedupe key ``(language, path, name)``
     (``path`` is the dangling id's path slot for every kind, file-id
-    pseudo-ids included; see :func:`_dedupe_key`). Per ADR-0036
+    pseudo-ids included; see :func:`_dedupe_key`), except that a C / C++
+    external reached only by calls has ``path`` ``external``: its slot named
+    the call site's headers, not the target (INV-mujov, ruling C4). Per ADR-0036
     Ruling 2 the kind slot is uniformly ``external_symbol`` and does not
     participate in boundary identity. Two runs against equivalent code produce
     the same stable_id for the same logical boundary.
@@ -1981,6 +2294,59 @@ def stated_module_of(edge: "Edge") -> Optional["ExternalRef"]:
     return ref
 
 
+def target_module_slot(dst: str, dst_ref: Any = None) -> str:
+    """THE read of the module an edge names for its target: ``dst_ref`` first.
+
+    ``dst_ref`` is the edge's own structured target (ADR-0037), an
+    :class:`ExternalRef` or its serialized dict; the dst id's path slot
+    (:func:`symbol_path_slot`) answers only when the ref is absent or states
+    no module. Outside the C / C++ call case below the two name the same
+    module, so preferring the ref changes no answer there.
+
+    They part on purpose for a C / C++ call (INV-mujov, ruling C4): the
+    external node is keyed by (language, name), so its id says ``external``,
+    while each edge's ref keeps the headers ITS file can see. A reader of the
+    id would take every such call for one with no module.
+    """
+    if isinstance(dst_ref, ExternalRef):
+        module = dst_ref.module_path
+    elif isinstance(dst_ref, dict):
+        module = dst_ref.get("module_path")
+    else:
+        module = None
+    if isinstance(module, str) and module:
+        return module
+    return symbol_path_slot(dst)
+
+
+#: The languages whose unresolved CALL names its call site's candidate homes in
+#: the module slot, not its target's (INV-mujov, ruling C4): c.py and cpp.py
+#: stamp every header the calling file can see (the module-key axis's
+#: ``disjunction`` notion). CUDA writes the ``external`` sentinel and objc a
+#: receiver class, which name the target.
+_CALL_SITE_HOME_LANGUAGES: Final[frozenset[str]] = frozenset({"c", "cpp"})
+
+#: The module slot of a stand-in whose module is not known (ADR-0037), the
+#: value ``make_unresolved_edge`` writes and ``edge_target.UNKNOWN_MODULE``
+#: names (that module imports this one, so the value is restated here).
+_EXTERNAL_MODULE_SENTINEL: Final[str] = "external"
+
+
+def _names_call_site_homes(edge: "Edge") -> bool:
+    """Does *edge*'s module slot describe its CALL SITE rather than its target?
+
+    True for a call-family edge (``calls`` / ``instantiates``) whose dst is a
+    C or C++ id. Its module is "any header this file can see", so it is
+    evidence about the call, carried on ``dst_ref``, and no part of which
+    external the call reaches. An ``imports`` edge names the header itself and
+    a ``module_attr_ref`` its namespace: those slots ARE the target.
+    """
+    return (
+        edge.edge_type in call_family_edge_types()
+        and edge.dst.split(":", 1)[0] in _CALL_SITE_HOME_LANGUAGES
+    )
+
+
 def _extract_path_slot(symbol_id: str) -> Optional[str]:
     """Extract the ``path`` slot, or ``None`` for a malformed id.
 
@@ -2055,13 +2421,23 @@ def _dedupe_key(
     return (language, path, name)
 
 
+def _spells_its_id(key: tuple[str, str, str]) -> bool:
+    """Whether the boundary id of *key* writes its path and name unchanged.
+
+    False when :func:`_canonical_external_id` repairs or folds a slot of it:
+    an empty path (``<external>``), an empty name, or a ``:`` in the name.
+    """
+    _language, path, name = key
+    return bool(path) and bool(name) and sanitize_id_name_segment(name) == name
+
+
 def create_boundary_nodes(
     symbols: List[Symbol],
     edges: List[Edge],
     dependency_manifest: Any = None,
     origin_run_id: str = "",
     ecosystem_classifier: "Optional[Callable[[str, str], Optional[str]]]" = None,
-) -> tuple[List[Symbol], Dict[str, str]]:
+) -> tuple[List[Symbol], Dict[str, NodeId]]:
     """Create boundary nodes for dangling edge endpoints, with cross-run identity.
 
     After all analyzers and linkers have run, some edges point to IDs
@@ -2087,6 +2463,14 @@ def create_boundary_nodes(
       same exported name (e.g. ``urllib.request.urlopen`` vs
       ``urllib.parse.urlopen``) stay distinct boundaries. Only ids
       sharing one ``(language, path, name)`` merge.
+    * **A C / C++ call's headers are not its target's identity** (INV-mujov,
+      ruling C4). c.py and cpp.py write every header the calling file can see
+      into an unresolved call's module slot, so that slot describes the CALL
+      SITE. An external reached only by C / C++ ``calls`` / ``instantiates``
+      edges (:func:`_names_call_site_homes`) is keyed with the ``external``
+      sentinel, one node per (language, name); each edge keeps its headers on
+      ``dst_ref``, where :func:`target_module_slot` reads them. Imports and
+      namespace attribute references name the target and keep their path.
 
     Every boundary node is tier 3 (ADR-0041 §1/§2); the manifest's
     direct/transitive/undeclared relationship is stamped as
@@ -2136,11 +2520,19 @@ def create_boundary_nodes(
     # with ``name=''``, and every such selector in the run would collapse onto
     # that one node (INV-divuf, WI-nakut).
     dangling_callee_names: Dict[str, str] = {}
+    # INV-mujov, ruling C4: a dst reached ONLY by edges whose module slot names
+    # the call site's headers is keyed by (language, name); one reference that
+    # states the module as the target's (an import, a namespace attribute)
+    # keeps it in the key.
+    call_site_home_dsts: set[str] = set()
+    target_module_dsts: set[str] = set()
     for edge in edges:
         if edge.src not in symbol_ids:
             dangling_ids.add(edge.src)
         if edge.dst not in symbol_ids:
             dangling_ids.add(edge.dst)
+            (call_site_home_dsts if _names_call_site_homes(edge)
+             else target_module_dsts).add(edge.dst)
             if edge.dst_ref is not None:
                 # First writer wins — multiple edges can share a dst id
                 # but the ref is identity, so any consistent ref is fine.
@@ -2149,6 +2541,10 @@ def create_boundary_nodes(
             if isinstance(callee, str) and callee:
                 dangling_callee_names.setdefault(edge.dst, callee)
 
+    # An empty endpoint names nothing: no node is minted for it. Minting one
+    # would yield ``:<unknown>:0-0::external_symbol``, with empty language and
+    # name (history: WI-sagur).
+    dangling_ids.discard("")
     if not dangling_ids:
         return [], {}
 
@@ -2156,6 +2552,13 @@ def create_boundary_nodes(
     # file-id pseudo-ids included, keeps its path-slot identity.
     groups: Dict[tuple[str, str, str], List[str]] = {}
     group_ref_kinds: Dict[tuple[str, str, str], set[str]] = {}
+    # The name the id and ``Symbol.name`` carry when the key's name is empty
+    # (WI-sagur): the factory refuses an empty name slot, and ADR-0036 rules no
+    # name sentinel, so it is the next name the endpoint holds -- the written
+    # name slot under an ExternalRef without a name, else the endpoint as the
+    # producer wrote it. The KEY keeps the empty name, so the stable id does
+    # not move. Equal to the key's name whenever that is not empty.
+    group_names: Dict[tuple[str, str, str], set[str]] = {}
     for dangling_id in dangling_ids:
         ref = dangling_refs.get(dangling_id)
         if ref is not None:
@@ -2173,14 +2576,23 @@ def create_boundary_nodes(
             lossless = dangling_callee_names.get(dangling_id)
             if lossless:
                 name = lossless
+        if dangling_id in call_site_home_dsts and dangling_id not in target_module_dsts:
+            # The headers stay on each edge's dst_ref; the node is the name's.
+            path = _EXTERNAL_MODULE_SENTINEL
         key = _dedupe_key(language, path, name, kind)
         groups.setdefault(key, []).append(dangling_id)
+        group_names.setdefault(key, set()).add(
+            name
+            or dangling_callee_names.get(dangling_id)
+            or _parse_dangling_id(dangling_id)[2]
+            or dangling_id
+        )
         # ADR-0036 Ruling 2: retain the use-site reference syntax so it can be
         # stamped on ``meta.reference_syntax``; the id kind-slot is uniform.
         group_ref_kinds.setdefault(key, set()).add(kind)
 
     boundary_nodes: List[Symbol] = []
-    id_remap: Dict[str, str] = {}
+    id_remap: Dict[str, NodeId] = {}
     zero_span = Span(start_line=0, end_line=0, start_col=0, end_col=0)
 
     # The boundary ``language`` (WI-muzuf) is whatever ``_parse_dangling_id`` /
@@ -2198,8 +2610,29 @@ def create_boundary_nodes(
 
     known_languages = all_known_languages()
 
+    # One id, one node. Two keys can mint one id: the factory spells an empty
+    # path slot ``<external>`` (WI-sagur), and it folds ``:`` in a name to
+    # ``.``. The node goes to the key that spells its id as written -- so an id
+    # the run already had keeps its stable id -- and the other keys' endpoints
+    # are remapped onto it.
+    canonical_ids = {
+        key: _canonical_external_id(key[0], key[1], min(group_names[key]))
+        for key in groups
+    }
+    owners: Dict[NodeId, tuple[str, str, str]] = {}
+    for key in sorted(groups, key=lambda k: (not _spells_its_id(k), k)):
+        owners.setdefault(canonical_ids[key], key)
+
     # Iterate groups in sorted order so the output is deterministic.
     for (language, key_path, name), members in sorted(groups.items()):
+        canonical_id = canonical_ids[(language, key_path, name)]
+        if owners[canonical_id] != (language, key_path, name):
+            id_remap.update(
+                (member_id, canonical_id) for member_id in members
+                if member_id != canonical_id
+            )
+            continue
+        label = min(group_names[(language, key_path, name)])
         # ADR-0036 Ruling 2: the id kind-slot is the node's own kind
         # (external_symbol); the use-site reference syntax moves to
         # meta.reference_syntax. ``min()`` picks one deterministically; when an
@@ -2207,7 +2640,6 @@ def create_boundary_nodes(
         # one is recorded (pinned by
         # test_boundary_ids_are_unique_even_across_reference_syntaxes).
         reference_syntax = min(group_ref_kinds[(language, key_path, name)])
-        canonical_id = _canonical_external_id(language, key_path, name)
 
         # ADR-0041 §1/§2: tier names supply-chain distance only, so
         # every boundary node is tier 3 (external), and a manifest-declared
@@ -2252,14 +2684,14 @@ def create_boundary_nodes(
         sym = Symbol(
             id=canonical_id,
             stable_id=_canonical_external_stable_id(language, key_path, name),
-            display_label=f"{language}:{key_path}:{name}:{reference_syntax}",
-            name=name,
+            display_label=f"{language}:{key_path}:{label}:{reference_syntax}",
+            name=label,
             kind="external_symbol",
             # Registered language or None (never a path / build-tool label;
             # WI-muzuf). Raw ``language`` still feeds the id/stable_id/display_label
             # above (a separate id-slot concern).
             language=language if language in known_languages else None,
-            path="<external>",
+            path=NO_ANCHOR_PATH,
             span=zero_span,
             meta=boundary_meta,
             supply_chain_tier=3,
@@ -2283,7 +2715,7 @@ def create_boundary_nodes(
 
 def apply_external_id_remap(
     edges: List[Edge],
-    id_remap: Dict[str, str],
+    id_remap: Dict[str, NodeId],
 ) -> List[Edge]:
     """Rewrite edges' ``src`` / ``dst`` per the remap from
     :func:`create_boundary_nodes`, dedupe collapsed edges, and capture
@@ -2309,13 +2741,20 @@ def apply_external_id_remap(
     collapse therefore unions call sites the same way it unions referring
     paths; without that, whichever edge loses takes its call sites with it.
 
+    A C / C++ CALL FOLDS ONLY INTO ONE THAT STATED THE SAME MODULE (INV-mujov,
+    ruling C4). Its external node is keyed by (language, name), so
+    ``close(fd)`` under ``<unistd.h>`` and ``msg.close()`` from one caller
+    reach one node; folded, one site's headers, ``call_construct`` and
+    ``superseded_by`` would stand for both, by encounter order. They stay two
+    edges, each with its own ``dst_ref``, and share one ``edge_key``.
+
     Mutates edges in place. Returns the surviving edge list (subset of
     input).
     """
     if not id_remap:
         return edges
 
-    seen: Dict[str, Edge] = {}
+    seen: Dict[tuple[str, Optional[str]], Edge] = {}
     out: List[Edge] = []
     for edge in edges:
         new_src = id_remap.get(edge.src, edge.src)
@@ -2323,16 +2762,23 @@ def apply_external_id_remap(
         orig_src_path: Optional[str] = None
         if new_src != edge.src:
             orig_src_path = _extract_path_slot(edge.src)
+        # INV-mujov, ruling C4: a C / C++ call keeps the module it stated, read
+        # before the dst loses it, so two calls from one caller that stated
+        # different headers stay two edges on their one external node.
+        stated = (
+            target_module_slot(edge.dst, edge.dst_ref)
+            if _names_call_site_homes(edge) else None
+        )
         edge.src = new_src
         edge.dst = new_dst
         edge.edge_key = _compute_edge_key(new_src, new_dst, edge.edge_type)
 
-        kept = seen.get(edge.edge_key)
+        kept = seen.get((edge.edge_key, stated))
         if kept is None:
             if orig_src_path:
                 edge.meta = dict(edge.meta or {})
                 edge.meta["referring_paths"] = [orig_src_path]
-            seen[edge.edge_key] = edge
+            seen[(edge.edge_key, stated)] = edge
             out.append(edge)
             continue
 
@@ -2341,7 +2787,8 @@ def apply_external_id_remap(
         # referring_paths it does not depend on the src having been remapped
         # (a dst-only remap collapses edges just as effectively). Routed
         # through the SAME function as ``deduplicate_edges`` so the per-site
-        # rule (INV-vukiv) holds at both collapse sites, not just one —
+        # rule (INV-vukiv) holds at every collapse site (this one,
+        # ``deduplicate_edges`` and the producer-merge pass) —
         # this remap runs on the final graph, where a boundary-id rewrite
         # merges edges the analyzers kept apart.
         _absorb_call_site(kept, edge)

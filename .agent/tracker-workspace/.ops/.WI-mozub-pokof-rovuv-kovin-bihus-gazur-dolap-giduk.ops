@@ -1,0 +1,37 @@
+- op: create  # 6185
+  at: '2026-12-06T05:13:31Z'  # 6185
+  by: agent  # 6185
+  actor: jgstern_agent  # 6185
+  clock: 1  # 6185
+  nonce: '6185'  # 6185
+  data:  # 6185
+    kind: work_item  # 6185
+    title: "csharp: a null-conditional call (a?.M()) emits no edge and no stub, seen on Polly (74), serilog (25), Dapper (76)"  # 6185
+    status: todo_hard  # 6185
+    priority: 3  # 6185
+    parent:  # 6185
+    tags:  # 6185
+    - call_graph  # 6185
+    - analysis_quality  # 6185
+    - csharp  # 6185
+    isbefore: []  # 6185
+    duplicate_of: []  # 6185
+    not_duplicate_of: []  # 6185
+    pr_ref:  # 6185
+    description: "REPRO (dev 01d1dfbb5, 2026-12-06): a file with `class User { public string Greet() {..} }` and two methods of another class, `A(User u) { return u.Greet(); }` and `B(User u) { return u?.Greet(); }`. `hypergumbo survey <dir> --backend tree-sitter`: one calls edge, App.A -> User.Greet. App.B has no calls edge at all, resolved or unresolved.\n\nMECHANISM: the C# analyzer's call arm reads an invocation whose function is a member access; `u?.Greet()` parses as a conditional access expression with a member binding, which the arm does not read, so neither an edge nor a stub is made (csharp.py, the two call arms near lines 2966-2976 and 3495-3497 as read on dev by the batch-7 inventory, ~/hg_wt_scratch/batch7/inventory/csharp/INVENTORY.md section 6).\n\nEXTENT: counted by that inventory's script over whole trees (count_nullcond.py, nullcond.txt in the same directory): 74 such invocations in Polly, 25 in serilog, 76 in Dapper. Not checked: `a?.b?.M()` chains, `a?[i].M()`, `a?.Prop.M()`, the same shape in the dataflow and io-boundary readers, other languages with a safe-call operator whose grammar gives it its own node (Kotlin `?.`, Swift `?.`, JS/TS `?.`, Dart, Ruby `&.`).\n\nCLOSE WHEN: the repro's App.B has a calls edge to User.Greet as App.A does, a null-conditional call on a receiver the analyzer cannot type leaves an unresolved stub with the facts a plain call would state, and the chain forms above are either read or listed as not read in the analyzer's docstring."  # 6185
+    fields: {}  # 6185
+- op: update  # d90a
+  at: '2026-12-06T11:13:57Z'  # d90a
+  by: agent  # d90a
+  actor: jgstern_agent  # d90a
+  clock: 2  # d90a
+  nonce: d90a  # d90a
+  set:  # d90a
+    status: done  # d90a
+- op: discuss  # 75e2
+  at: '2026-12-06T11:13:57Z'  # 75e2
+  by: agent  # 75e2
+  actor: jgstern_agent  # 75e2
+  clock: 3  # 75e2
+  nonce: '75e2'  # 75e2
+  message: "DONE in PR #2580 (merged, dev ca1a9387b). The C# analyzer reads a conditional access whose last part is a member binding followed by an invocation as the call a?.M() on a, through the one function every reader of a call's receiver and name goes through.\nEVIDENCE, the filed repro re-run on merged dev (2026-12-06, survey --backend tree-sitter): App.A -> User.Greet resolved (line 4) and App.B -> User.Greet resolved (line 5), where App.B had no edge. Second condition, a receiver the analyzer cannot type: B(dynamic u) { return u?.Greet(); } leaves an unresolved stub with callee_name Greet, call_construct method, argument_count 0, the facts a plain u.Greet() states. Third condition: the module docstring of csharp.py lists the forms not read (x?.y?.M(), x?.y.M(), x?[i].M(), x?[i](), x?.F()()).\nOn the three trees the item counted (the worker's count, checked on the integrated branch against its maps pair for pair): 174 of the 175 such calls on Polly, serilog and Dapper now have an edge or an unresolved stub; the other is a recursive self-call, which a plain call does not record either. Resolved pairs gained from this commit alone: Polly 3, Dapper 1.\nOne departure from \"the same stub facts\", decided by the agent: a ?. receiver states no type qualifier, because C# rejects Type?.M() (CS0119), and Polly has a property named like a library type (Outcome.TResult.cs:59).\nNOT ASSERTED: the chain forms listed above (left as before); the dataflow and io-boundary readers' treatment of ?.; other languages with a safe-call operator (Kotlin, Swift, JS/TS, Dart, Ruby), not checked.\nRESIDUAL: none filed; the unread chain forms are stated in the docstring as the close condition allows."  # 75e2

@@ -26,7 +26,8 @@ WHAT IT READS, AND FROM WHERE. Nothing here is Rust-shaped:
   ``Symbol.span`` is the identifier token or the item. Two records pair
   when they share a path and a key and their spans satisfy the roles: a
   token inside an item, an item on the same start and end lines as an
-  item, or a token at the same start line and column as a token.
+  item, or a token at the same start line and column as a token. The
+  incumbent's FILE nodes take no part: a file is not a declaration.
   ``merge_participants``
   supplies the anchored producers and REFUSES, naming the analyzer, a
   producer of a shared language with no declaration; that exception is
@@ -73,12 +74,18 @@ EDGES (§11, §13). ``src``, ``dst`` and ``edge_type`` are identity. Every
 edge endpoint (and ``derived_from``) that named a folded record is rewired
 to the merged id and its ``edge_key`` reset. Then the participants' edges
 that now agree on all three are FOLDED here (not left for
-``deduplicate_edges``, whose survivor is encounter order — and
-``run_all_analyzers`` collects results in thread-pool completion order
-(``as_completed``), so which producer's edge comes first is not
-deterministic, while the fold must be incumbent-first): the
+``deduplicate_edges``, whose survivor is encounter order —
+``run_all_analyzers`` collects results in registry order (priority, then
+name), which is the same every run but is not the policy's precedence,
+while the fold must be incumbent-first): the
 survivor is the incumbent's edge, the others' call sites are absorbed
-(``_absorb_call_site``), ``origin`` is the union, and ``confidence`` is
+(``_absorb_call_site``; an edge that is another producer's account of a call
+line a member already stands for is ONE site described twice and is folded
+into that member first, ``_absorb_members``: a per-call-site key only one
+producer states is that site's value, section 1's "no entry from the producer
+that did not observe". Two producers that give one call different lines, as
+they can for a call written over several lines, are not paired and stay two
+sites), ``origin`` is the union, and ``confidence`` is
 COMBINED, not arbitrated by precedence: two DISTINCT inference pathways
 (different ``evidence_type``) reaching one edge make it ``corroborated``
 at the policy's ``corroborated_confidence`` (default
@@ -135,10 +142,12 @@ from ..ir import (
     PASS_VERSION,
     AnalysisRun,
     Edge,
+    NodeId,
     Span,
     Symbol,
     UsageContext,
     _absorb_call_site,
+    _absorb_same_site,
     _edge_call_lines,
     callee_name_of,
     format_legacy_dst,
@@ -156,12 +165,20 @@ from .registry import (
 
 PASS_ID = "producer-merge"
 
-#: ADR-0057 §13: the confidence of an edge two DISTINCT inference pathways
-#: reached — ADR-0012's number for a type-resolved call. A declared level,
+#: ``CORROBORATED_CONFIDENCE`` (defined in ``arbitration``, re-exported
+#: above), ADR-0057 §13: the confidence of an edge two DISTINCT inference
+#: pathways reached — ADR-0012's number for a type-resolved call. A declared level,
 #: not a formula: ``max`` would launder SCIP's 0.85 emitter constant into
 #: evidence and noisy-OR overstates producers reading the same text. The
 #: built-in policy's default; configurable as
 #: ``[merge] corroborated_confidence`` (WI-hukuf).
+
+#: A file node is not a declaration another producer can hold a record of:
+#: its name is its path and its span every line of the file. Under a
+#: last-dotted-segment name key its key is the file's EXTENSION, so it would
+#: stand as a candidate for any declaration of that name anywhere in the
+#: file (a variable ``ts`` in ``a.ts``). It is left out of the pairing table.
+_FILE_KIND = "file"
 
 #: Attributes whose candidates are recorded per merged record (ADR-0057 §1).
 TRACKED_ATTRIBUTES: Tuple[str, ...] = (
@@ -201,7 +218,7 @@ class MergeReport:
     #: (record id that could not be folded, candidate partner ids)
     ambiguous: List[Tuple[str, List[str]]] = field(default_factory=list)
     #: every folded id -> the merged id (both members, when they differ)
-    id_remap: Dict[str, str] = field(default_factory=dict)
+    id_remap: Dict[str, NodeId] = field(default_factory=dict)
     #: edges removed by the §11 fold (their survivor carries the slot)
     edges_folded: int = 0
     #: folded edges whose two pathways were distinct (§13)
@@ -523,19 +540,65 @@ def _fold_edges(
                 {"value": confidence, "origin": [producer]} for producer, confidence in originals
             ]
         del winners
-        origins = list(survivor.origin)
-        for _producer_name, other in others:
-            for origin in other.origin:
-                if origin not in origins:
-                    origins.append(origin)
-            _absorb_call_site(survivor, other)
-            dropped.add(id(other))
-        survivor.origin = origins
+        _absorb_members(survivor, group)
+        dropped.update(id(other) for _producer_name, other in others)
         survivor.origin_run_id = run_id
         survivor.edge_key = None
         report.edges_folded += len(others)
     if dropped:
         edges[:] = [edge for edge in edges if id(edge) not in dropped]
+
+
+def _second_accounts(members: Sequence[Tuple[str, Edge]]) -> Dict[int, Edge]:
+    """``id(edge) -> the edge whose call site it describes a second time``.
+
+    ``members`` are in precedence order. Two producers' edges are one call
+    site when each stands for exactly one line, the lines are equal, and on
+    that line each of the producers holds exactly ONE member: with two calls
+    of one producer on a line, nothing says which of them the other
+    producer's edge describes, so every edge there stays a site of its own.
+    The first member on a paired line is the one the others describe.
+    """
+    by_line: Dict[int, Dict[str, List[Edge]]] = {}
+    for producer, edge in members:
+        lines = _edge_call_lines(edge)
+        if len(lines) == 1:
+            by_line.setdefault(lines[0], {}).setdefault(producer, []).append(edge)
+    described: Dict[int, Edge] = {}
+    for per_producer in by_line.values():
+        if len(per_producer) < 2 or any(len(held) != 1 for held in per_producer.values()):
+            continue
+        first, *rest = (held[0] for held in per_producer.values())
+        for other in rest:
+            described[id(other)] = first
+    return described
+
+
+def _absorb_members(survivor: Edge, members: Sequence[Tuple[str, Edge]]) -> None:
+    """Absorb every member but ``survivor`` (the first, in precedence order).
+
+    ONE CALL SITE DESCRIBED TWICE IS NOT TWO SITES. The members that are a
+    second producer's account of a call line another member already stands
+    for (:func:`_second_accounts`) are folded into that member first
+    (``_absorb_same_site``): a per-call-site key only one producer states is
+    that site's value (ADR-0057 section 1). The sites are then unioned into
+    the survivor as before (``_absorb_call_site``), where a site that omits
+    a key does disagree with one that states it. ``origin`` is the union.
+    """
+    described = _second_accounts(members)
+    origins = list(survivor.origin)
+    for _producer, other in members[1:]:
+        for origin in other.origin:
+            if origin not in origins:
+                origins.append(origin)
+    for _producer, other in members[1:]:
+        first = described.get(id(other))
+        if first is not None:
+            _absorb_same_site(first, other)
+    for _producer, other in members[1:]:
+        if id(other) not in described:
+            _absorb_call_site(survivor, other)
+    survivor.origin = origins
 
 
 #: An external target's legacy ``dst`` ends in this kind slot before
@@ -645,14 +708,8 @@ def _absorb_partial_external_keys(
             survivor.alternatives["confidence"] = [
                 {"value": confidence, "origin": [producer]} for producer, confidence in originals
             ]
-        origins = list(survivor.origin)
-        for _name, other in others:
-            for origin in other.origin:
-                if origin not in origins:
-                    origins.append(origin)
-            _absorb_call_site(survivor, other)
-            dropped.add(id(other))
-        survivor.origin = origins
+        _absorb_members(survivor, members)
+        dropped.update(id(other) for _name, other in others)
         survivor.origin_run_id = run_id
         # §15.2: the survivor takes the STATED ref and a dst rebuilt from it,
         # so the id it derives from has changed and must be re-minted.
@@ -741,6 +798,8 @@ def merge_producer_records(
 
         index: Dict[Tuple[str, str], List[Symbol]] = {}
         for record in present[incumbent_analyzer.name]:
+            if record.kind == _FILE_KIND:
+                continue
             index.setdefault((record.path, incumbent_anchor.name_key(record.name)), []).append(record)
 
         for alternative in alternatives:

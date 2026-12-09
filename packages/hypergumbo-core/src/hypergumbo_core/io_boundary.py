@@ -71,8 +71,11 @@ Beyond the catalogue itself, this module owns the whole ADR-0016 pipeline:
   when there is no usable slot. ``prefer_exact_owner`` narrows the survivors to
   rows whose module IS the slot, so a receiver call on ``requests.Session`` is
   not credited to the package function ``requests.get`` (INV-vusum). A c/cpp
-  slot is the file's comma-joined ``#include`` list; ``module_hint_disjuncts``
-  splits it per header (INV-funuf) and, in c/cpp only, maps a C++ C-library
+  slot lists the headers the file can see, its own ``#include`` lines and
+  what in-repo headers include transitively (``include_closure``); two or
+  more are stored once as a ``module-set-`` handle (``module_sets``).
+  ``module_hint_disjuncts`` expands the handle and splits the list per header
+  (INV-funuf) and, in c/cpp only, maps a C++ C-library
   header to its C stem through ``_CXX_C_LIBRARY_HEADERS`` (``<cstdio>`` reaches
   the ``stdio`` rows, WI-hilot). The c/cpp analyzers ask
   ``declared_by_an_included_header`` through the same rule (WI-rimon), so a
@@ -165,14 +168,19 @@ from __future__ import annotations
 
 import posixpath
 import urllib.parse
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final, Iterable, Mapping, Optional, Sequence
+from typing import (
+    TYPE_CHECKING, Any, Final, Iterable, Mapping, NamedTuple, Optional, Sequence,
+)
 
 import yaml
 
+from . import kept_work
 from .axis_meta_keys import write_meta_key
+from .candidates import every_site_tied
 from .construction import construction_calls
 from .edge_types import is_grpc_rpc_implementation
 from .io_primitive_kinds import (
@@ -190,9 +198,11 @@ from .io_boundary_types import (
     find_io_boundary,
     opacity_names,
 )
-from .ir import symbol_name_slot, symbol_path_slot
+from .call_constructs import first_site_match
+from .ir import NodeId, symbol_name_slot, symbol_path_slot
 from .module_sets import expand_module_slot
 from .owner_ancestry import ancestor_retry_hints
+from .paths import HEADER_SUFFIXES
 from .yaml_catalogs import (
     PROVENANCE_COMMUNITY,
     CatalogueError,
@@ -231,7 +241,7 @@ if TYPE_CHECKING:
 #     (1.0 -> 2.0).
 #   - Changes to ``BoundaryMapEntry.to_dict()`` / ``IoChain.to_dict()``
 #     shape are part of this same contract — they share the version.
-IO_BOUNDARIES_SCHEMA_VERSION: str = "2.5"  # Fields by version: 2.5 ipc_listen_edges (WI-gaziv); 2.4 untraced_modules + IoChain.dst_ecosystem (WI-pogar); 2.3 db_compose_edges (WI-fasap); 2.2 net_listen_edges (WI-nosah); 2.1 command_launch_edges (WI-javoh); 2.0 total_io_edges excludes disclosed-only buckets + external_potential_edges (WI-huhit/WI-foduh).
+IO_BOUNDARIES_SCHEMA_VERSION: str = "2.6"  # Fields by version: 2.6 IoChain.unvouched + untraced_modules.first_party (WI-tobit); 2.5 ipc_listen_edges (WI-gaziv); 2.4 untraced_modules + IoChain.dst_ecosystem (WI-pogar); 2.3 db_compose_edges (WI-fasap); 2.2 net_listen_edges (WI-nosah); 2.1 command_launch_edges (WI-javoh); 2.0 total_io_edges excludes disclosed-only buckets + external_potential_edges (WI-huhit/WI-foduh).
 
 
 # ---------------------------------------------------------------------------
@@ -724,13 +734,15 @@ def gate_named_entry(hits, name, module_hint, ambiguous_names,
       and stable, so the first-declared abstention (INV-fatok) is unchanged
       among vouched rows. Hits from duck-typed callers that carry no
       ``unvouched`` attribute sort as vouched.
-
-    (Design history: ``io_boundary_f3_impl_design_06272026.md`` in the lab
-    notebook, outside the repository.)
     """
     if call_construct == "method":
         return None
     non_method = [h for h in hits if not reached_through_an_instance(h.kind)]
+    if call_construct == "constructor":
+        # A construction names a TYPE and calls it. A row that is read, not
+        # called, is not what it reaches: ``new URL(s)`` is no read of
+        # ``document.URL``, though the two share the short name.
+        non_method = [h for h in non_method if not read_not_called(h.kind)]
     if not non_method:
         return None
     if ambiguous_names and name in ambiguous_names:
@@ -1112,15 +1124,15 @@ class IoBoundaryCatalog:
     # FIRST LOOKUP (:meth:`_ensure_indices`), AND THIS OBJECT'S OWN.
     #
     # Built lazily because most catalogues are never read: ``load_catalog``
-    # constructs eleven on the way to the one it returns (the shipped file,
+    # constructs several on the way to the one it returns (the shipped file,
     # each overlay, a ``dataclasses.replace`` per restored field), and
-    # indexing in ``__post_init__`` indexed the Python catalogue's 758 rows
-    # eleven times per load, half of the load's time.
+    # indexing in ``__post_init__`` would index a large catalogue once per
+    # intermediate object on every load.
     #
     # Its own because ``dataclasses.replace`` passes every init field of the
     # old object to the new one, these dictionaries included: building in
-    # place then rebuilt the ORIGINAL's index from the copy's rows
-    # (``replace(c, primitives=[])`` left ``c.lookup`` finding nothing).
+    # place would then rebuild the ORIGINAL's index from the copy's rows
+    # (``replace(c, primitives=[])`` would leave ``c.lookup`` finding nothing).
     # ``__post_init__`` therefore gives each object fresh dictionaries.
     #
     # ``compare=False``: they say nothing ``primitives`` does not, and with
@@ -2586,8 +2598,17 @@ def load_catalog(
         # above (Kotlin / Scala call the Java servlet API through the same
         # slots), so it applies; an exact comparison would drop Java defaults
         # for both children.
-        if overlay.language and (
-            overlay.language not in overlay_languages_for(catalog.language)
+        #
+        # AND THE LANGUAGE ASKED FOR (WI-tobit). An alias has no catalogue of
+        # its own, so ``catalog.language`` is the target's (``typescript``
+        # loads ``javascript.yaml``); asked only of that, an overlay declaring
+        # ``language: typescript`` -- a language the analyzers emit and the
+        # refusal above accepts -- matched nothing and was dropped without a
+        # word. It applies to the language it names, and to that language
+        # only: a ``javascript`` load still does not take it.
+        if overlay.language and overlay.language not in (
+            overlay_languages_for(language)
+            | overlay_languages_for(catalog.language)
         ):
             continue
         # ``merge`` is self-over-argument, so the overlay is the receiver: a
@@ -3957,6 +3978,9 @@ def match_edge_to_primitive(
 ECOSYSTEM_STDLIB = "stdlib"
 ECOSYSTEM_THIRD_PARTY = "third_party"
 ECOSYSTEM_UNKNOWN = "unknown"
+#: The ``untraced_modules`` group of the repository's own modules (WI-tobit):
+#: not an ecosystem, so not an ``ecosystem`` stamp value, only a group key.
+UNTRACED_FIRST_PARTY = "first_party"
 
 
 def module_ecosystem(catalog: IoBoundaryCatalog, module: str) -> Optional[str]:
@@ -3993,24 +4017,39 @@ def untraced_modules(chains: Iterable["IoChain"]) -> dict[str, list[str]]:
     boundary is a detection -- a row classified the call -- and is not
     I/O-unknown, even when the row is a community one into a dependency.
 
-    The module is the dst id's path slot (:func:`ir.symbol_path_slot`), the
-    same slot ``verify_claims``' uncatalogued-module gate names, so the two
-    commands list one call under one spelling. Grouped under
+    The module is the one the call edge stated (``IoChain.io_module``: its
+    ``dst_ref``, else the dst id's path slot, :func:`ir.symbol_path_slot`), the
+    module ``verify_claims``' uncatalogued-module gate names, so the two
+    commands list one call under one spelling. A slot naming several modules
+    (a C / C++ ``#include`` set) is listed one module per disjunct the
+    catalogue has not enumerated (``IoChain.untraced_as``,
+    :func:`unenumerated_disjuncts`), as verify-claims lists it. A C / C++ call's headers are on
+    its edge, not in its external node's id (INV-mujov, ruling C4). Grouped under
     ``third_party`` (an untraced dependency), ``stdlib`` (a runtime module the
     catalogue has not enumerated) and ``unknown`` (no stdlib enumeration for
-    the language: either one). Every key is present, lists sorted.
+    the language: either one), and ``first_party``: a module
+    :func:`is_first_party_module` calls the repository's own, by the predicate
+    verify-claims suppresses such a call by (``IoChain.first_party``), so a
+    call the analysis did not resolve into the repository's own package is not
+    listed as a dependency (WI-tobit). Every key is present, lists sorted.
     """
     groups: dict[str, set[str]] = {
         ECOSYSTEM_THIRD_PARTY: set(), ECOSYSTEM_STDLIB: set(), ECOSYSTEM_UNKNOWN: set(),
+        UNTRACED_FIRST_PARTY: set(),
     }
     for chain in chains:
         if chain.boundary != "external_potential":
             continue
-        module = symbol_path_slot(chain.io_edge_dst)
-        if not module:  # pragma: no cover - the bucket requires a named module (F3 Filter 1)
-            continue
-        key = chain.dst_ecosystem if chain.dst_ecosystem in groups else ECOSYSTEM_UNKNOWN
-        groups[key].add(module)
+        modules = chain.untraced_as or (
+            chain.io_module or symbol_path_slot(chain.io_edge_dst),
+        )
+        key = (
+            UNTRACED_FIRST_PARTY if chain.first_party
+            else chain.dst_ecosystem if chain.dst_ecosystem in (
+                ECOSYSTEM_THIRD_PARTY, ECOSYSTEM_STDLIB)
+            else ECOSYSTEM_UNKNOWN
+        )
+        groups[key].update(modules)
     return {key: sorted(mods) for key, mods in groups.items()}
 
 
@@ -4049,11 +4088,32 @@ class IoChain:
             ``external_potential`` chain ``"third_party"`` is what makes the
             call an UNTRACED DEPENDENCY -- its source was not analysed, so its
             I/O is unknown rather than absent (WI-pogar, ADR-0016 §7).
+        io_module: The module the call EDGE stated for its target
+            (``dst_ref.module_path``, else the dst id's path slot) on an
+            ``external_potential`` chain; ``""`` on the others. Not serialized:
+            ``primitive`` already spells it. Kept because the dst id no longer
+            does for a C / C++ call, whose external node is keyed by (language,
+            name) while its headers stay on the edge (INV-mujov, ruling C4).
+        unvouched: ``True`` when the row that classified the call is a
+            COMMUNITY row hypergumbo does not vouch for (the edge's
+            ``io_unvouched`` stamp, ADR-0047). The chain is still a detection;
+            verify-claims counts the same call as unexamined, and this is what
+            tells the two answers apart (WI-tobit). Serialized; ``False`` on
+            ``external_potential`` chains, which no row classified.
+        first_party: ``True`` on an ``external_potential`` chain whose module
+            :func:`is_first_party_module` calls the repository's own (the
+            predicate verify-claims suppresses by). Not serialized: it decides
+            the :func:`untraced_modules` group the module is listed in.
+        untraced_as: The module(s) :func:`untraced_modules` lists for an
+            ``external_potential`` chain: the unenumerated disjuncts of a
+            multi-module slot, each under the catalogue's key
+            (:func:`unenumerated_disjuncts`), else the slot itself. Empty on
+            every other chain, where ``io_module`` (or the dst id) stands.
     """
 
     boundary: str  # axis: io-boundary
     primitive: str  # axis: free-text — the matched primitive's qualified name, carried for display and for the deduplicated ``primitives_used`` list; no consumer branches on it.
-    io_edge_src: str  # axis: identity
+    io_edge_src: NodeId  # axis: identity
     io_edge_dst: str  # axis: identity
     entry_points: list[str] = field(default_factory=list)
     dst_tier: Optional[int] = None
@@ -4061,6 +4121,10 @@ class IoChain:
     dst_external_boundary: bool = False
     dst_classification_unreliable: bool = False
     dst_ecosystem: Optional[str] = None  # axis: bounded-enum — "stdlib" / "third_party" / None, the ADR-0041 §3 ecosystem vocabulary (see docstring)
+    io_module: str = ""  # axis: module-key
+    untraced_as: tuple[str, ...] = ()
+    unvouched: bool = False
+    first_party: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize to JSON-friendly dict including high-risk flag."""
@@ -4078,6 +4142,7 @@ class IoChain:
                 self.dst_classification_unreliable
             ),
             "dst_ecosystem": self.dst_ecosystem,
+            "unvouched": self.unvouched,
         }
 
 
@@ -4292,11 +4357,24 @@ def _reachable_entry_points(
     return reachable_eps
 
 
+def _qualify(module_hint: Optional[str], name: str) -> str:
+    """``module.name``, without doubling a qualifier ``name`` already carries.
+
+    F3 Filter 3: when the dst's ``name`` already spells the module-qualified
+    form (``re.MULTILINE`` under module ``re``), the naive prepend would give
+    ``re.re.MULTILINE``. No module, no prefix.
+    """
+    if not module_hint or name.startswith(f"{module_hint}."):
+        return name
+    return f"{module_hint}.{name}"
+
+
 def _compute_external_potential(
     edges: list[Edge],
     catalogs: dict[str, IoBoundaryCatalog],
     nodes_by_id: dict[str, dict[str, Any]],
     ep_map: dict[str, set[str]],
+    first_party_packages: AbstractSet[str] = frozenset(),
 ) -> list[IoChain]:
     """Synthesize ``external_potential`` IoChains for unmatched boundary edges.
 
@@ -4314,20 +4392,36 @@ def _compute_external_potential(
       placeholder (``external``) is skipped (F3 Filter 1, INV-toguh).
     - The dst MUST be in ``nodes_by_id`` AND be marked
       ``meta.external_boundary``.
-    - The source language MUST have a loaded catalog
-      (``catalog.is_supported``); we don't speculate about languages
-      we can't classify at all.
-    - The composed primitive name (``module.name`` from the dst ID) MUST
-      NOT be in the catalog's ``stdlib_other`` set — those are stdlib
-      symbols we know are not IO, so they aren't catalog gaps.
+    - The CALLEE's catalogue (:func:`catalog_for_call`, the one the tagger
+      asked) MUST be loaded (``catalog.is_supported``); we don't speculate
+      about languages we can't classify at all.
+    - The composed primitive name (``module.name`` from the dst ID, in that
+      catalogue's terms) MUST NOT be in the catalog's ``stdlib_other`` set —
+      those are stdlib symbols we know are not IO, so they aren't catalog
+      gaps.
+    - The edge MUST NOT be a call its analyzer left tied among the overloads
+      of ONE callable of the repository (``candidates.every_site_tied``: a
+      ``candidates`` list of one qualified name, at EVERY call site the stub
+      stands for). Such a stub says each call runs one of those
+      declarations, so it is no call into a module that was not analysed. A
+      list of declarations of different owners says only that the owner was
+      not known, and a stub one of whose sites states no tie may still
+      leave: both are still reported.
 
     Annotation:
-    - When the source language's catalog is ``status: in_progress``,
+    - When the answering catalogue is ``status: in_progress``,
       ``dst_classification_unreliable=True`` is set on each chain.
       (Suppressing the chain entirely would silently hide data; the
       annotation lets users see them while knowing the absence-of-
       catalog-hit isn't authoritative.)
+    - ``first_party`` when :func:`is_first_party_module` (verify-claims'
+      predicate, given ``first_party_packages`` from the repository's
+      manifests) calls the single module the slot names the repository's
+      own: listed apart in :func:`untraced_modules`, never dropped.
     """
+    from .taint import _module_from_symbol_path
+
+    analyzed = analyzed_modules(edge.src for edge in edges)
     chains: list[IoChain] = []
     for edge in edges:
         meta = edge.meta
@@ -4341,10 +4435,19 @@ def _compute_external_potential(
         dst_meta = dst_node.get("meta") or {}
         if not dst_meta.get("external_boundary"):
             continue
+        if meta and every_site_tied(
+            meta, lambda i: (nodes_by_id.get(i) or {}).get("qualified_name"),
+        ):
+            continue
 
-        src_parts = edge.src.split(":")
-        src_lang = src_parts[0] if src_parts else ""
-        catalog = catalogs.get(src_lang)
+        # THE CALLEE'S CATALOGUE, the one the tagger just asked
+        # (:func:`catalog_for_call`), not the caller's (WI-tobit): a python
+        # caller's call into a C library is judged by the C catalogue, and a
+        # cgo ``go:C:`` call too. ``target_hint`` is the module in that
+        # catalogue's terms (None for a cgo call); the hint the EDGE states
+        # stays the chain's module below.
+        edge_dst_ref = getattr(edge, "dst_ref", None)
+        catalog, target_hint = catalog_for_call(catalogs, edge.dst, edge_dst_ref)
         if catalog is None or not catalog.is_supported:
             continue
 
@@ -4356,7 +4459,6 @@ def _compute_external_potential(
         # the colon-split fallback heuristic (WI-tihup). Use getattr so
         # MockEdge-style test doubles without the dst_ref attribute fall
         # through cleanly.
-        edge_dst_ref = getattr(edge, "dst_ref", None)
         if edge_dst_ref is not None:
             module_hint = edge_dst_ref.module_path
             dst_name = dst_node.get("name") or edge_dst_ref.name
@@ -4377,35 +4479,47 @@ def _compute_external_potential(
         # admits and leave the bucket empty.
         if not module_hint or module_hint == "external":
             continue
-        # F3 Filter 3: no doubled qualifier. When the dst node's ``name``
-        # field already carries the module-qualified form (e.g.
-        # ``re.MULTILINE``) and the extracted module_hint is the same
-        # module (``re``), the naive prepend produces ``re.re.MULTILINE``.
-        # ``ast.ast.Name``, ``os.os.path``, ``datetime.datetime.now`` are
-        # the most reader-visible cases. Skip the prepend when the
-        # qualified form is already present. (Filter 1 has already
-        # guaranteed a named module.)
-        if dst_name.startswith(f"{module_hint}."):
-            primitive = dst_name
-        else:
-            primitive = f"{module_hint}.{dst_name}"
+        # F3 Filter 3 (no doubled qualifier) lives in ``_qualify``. A
+        # ``module-set-`` handle is shown as the headers it names.
+        primitive = _qualify(expand_module_slot(module_hint), dst_name)
 
-        # Filter out stdlib non-IO symbols — those aren't catalog gaps.
-        if primitive in catalog.stdlib_other:
+        # Filter out stdlib non-IO symbols — those aren't catalog gaps. Asked
+        # in the answering catalogue's terms (a cgo ``C.fopen`` is C's
+        # ``fopen``).
+        if _qualify(target_hint, dst_name) in catalog.stdlib_other:
             continue
 
-        # F3 Filter 2: closed-world skip, per-module gated.
-        # When ``module_hint`` is non-empty AND the catalog has enumerated
-        # that exact module (``module_io_is_enumerated``: every I/O
-        # primitive it exposes was audited), an unmatched call into
-        # the module is provably NOT I/O — so suppress the
-        # external_potential chain. Modules not enumerated fall
-        # through: chain emitted, user can
-        # still see catalog gaps. ``module_hint`` is the structured
-        # source (``edge.dst_ref.module_path`` when available, else the
-        # colon-split fallback) computed earlier in this function.
-        if catalog.module_io_is_enumerated(module_hint):
+        # F3 Filter 2: closed-world skip, per-module gated. When the catalog
+        # has enumerated EVERY module the slot could name
+        # (:func:`unenumerated_disjuncts`, the ALL rule verify-claims uses:
+        # every I/O primitive each exposes was audited), an unmatched call is
+        # provably NOT I/O, so the external_potential chain is suppressed.
+        # Otherwise the chain is emitted and the user still sees the gap.
+        # Asked of ``target_hint``, the module in the answering catalogue's
+        # terms; a cgo call (no C module) is never suppressed by it.
+        slot = (
+            unenumerated_disjuncts(catalog, target_hint) if target_hint
+            else SlotEnumeration([], [])
+        )
+        if slot.all_enumerated:
             continue
+        # One untraced module per unenumerated disjunct of a multi-module
+        # slot, under the catalogue's key -- the module verify-claims names
+        # -- and the slot itself otherwise.
+        untraced_as = (
+            tuple(spellings[-1] for spellings in slot.unenumerated)
+            if len(slot.disjuncts) > 1 else (module_hint,)
+        )
+        # The repository's own module, in verify-claims' spelling and by its
+        # predicate (WI-tobit). A multi-module slot is never asked, as there.
+        gate_module = _module_from_symbol_path(edge.dst, edge_dst_ref)
+        first_party = len(slot.disjuncts) <= 1 and bool(gate_module) and (
+            is_first_party_module(
+                edge.dst.split(":", 1)[0], gate_module,
+                importer=symbol_path_slot(edge.src),
+                analyzed=analyzed, packages=first_party_packages,
+            )
+        )
 
         sc = dst_node.get("supply_chain") or {}
         chain = IoChain(
@@ -4419,6 +4533,9 @@ def _compute_external_potential(
             dst_external_boundary=True,
             dst_classification_unreliable=(catalog.status == "in_progress"),
             dst_ecosystem=dst_meta.get("ecosystem"),
+            io_module=module_hint,
+            untraced_as=untraced_as,
+            first_party=first_party,
         )
         chains.append(chain)
     return chains
@@ -4430,6 +4547,7 @@ def compute_boundary_map(
     *,
     entrypoint_ids: set[str] | None = None,
     nodes_by_id: dict[str, dict[str, Any]] | None = None,
+    first_party_packages: AbstractSet[str] = frozenset(),
 ) -> BoundaryMap:
     """Compute the I/O boundary map from a set of edges.
 
@@ -4452,6 +4570,10 @@ def compute_boundary_map(
             tier-3 wrapper that may reach the network." Older JSON
             files may lack boundary nodes; in that case the dst lookup yields
             ``None`` and chain.dst_tier stays ``None``.
+        first_party_packages: The names the repository publishes itself
+            under (``supply_chain.collect_first_party_package_names``), so an
+            ``external_potential`` call into one of them is listed under
+            ``untraced_modules["first_party"]`` (:func:`is_first_party_module`).
 
     Returns:
         BoundaryMap with per-boundary-type aggregation.
@@ -4530,6 +4652,7 @@ def compute_boundary_map(
                 dst_tier_name=dst_tier_name,
                 dst_external_boundary=dst_external,
                 dst_ecosystem=dst_ecosystem,
+                unvouched=meta.get("io_unvouched") is True,
             ))
 
     # external_potential second pass.  Synthesize chains
@@ -4542,7 +4665,7 @@ def compute_boundary_map(
     # surface area as a first-class signal.
     if nodes_by_id is not None:
         ext_chains = _compute_external_potential(
-            edges, catalogs, nodes_by_id, ep_map,
+            edges, catalogs, nodes_by_id, ep_map, first_party_packages,
         )
         if ext_chains:
             by_boundary["external_potential"] = ext_chains
@@ -4657,7 +4780,7 @@ def compute_leaf_rollups(
 # C++ spelling is NOT -- stripping a leading ``c`` from an arbitrary module
 # slot would maul ``crypto``, ``cmark`` and every other module that
 # legitimately starts with one -- so it is carried by the CLOSED table below.
-_HEADER_SUFFIXES = (".hpp", ".hxx", ".hh", ".h")
+_HEADER_SUFFIXES = HEADER_SUFFIXES
 
 #: The C++ standard library's own name for each C library header, mapped to
 #: the C header STEM ``c.yaml`` keys its rows under (WI-hilot). A CLOSED list,
@@ -4776,8 +4899,8 @@ def named_lookup_arm(
        hands the rows to :func:`gate_named_entry` after its own narrowing.
 
     QUALIFIED FIRST, deliberately: filtering first can refuse a real primitive
-    the qualified name identifies (pretix's ``defusedcsv`` ``csv.writer`` is a
-    real csv write that the qualified arm classifies and the filter refuses).
+    the qualified name identifies (``csv.writer`` called through
+    ``defusedcsv`` is a real csv write that the qualified arm classifies and the filter refuses).
     A refusal is the silent direction: a missed row reads ``confirmed``, a
     spurious one reads ``violated``.
 
@@ -4855,7 +4978,7 @@ def declared_by_an_included_header(
 
     The C and C++ resolvers (WI-rimon) bind a free-function call by NAME to any
     same-named in-repo definition, so a vendored platform shim re-implementing
-    ``sendto`` for another OS (WAMR's sgx/nuttx shims, mruby's Win32 shim)
+    ``sendto`` for another OS (an SGX, NuttX or Win32 shim)
     would capture every ``sendto`` in the repository -- and a resolved call is
     never classified (taint's resolved-edge gate refuses a first-party symbol
     matched by name alone, rightly), so the socket I/O would vanish and
@@ -4878,9 +5001,11 @@ def declared_by_an_included_header(
     """
     if not system_includes:
         return False
+    kept_work.used(declared_by_an_included_header, language)
     catalog = _INCLUDED_HEADER_CATALOGS.get(language)
     if catalog is None:
-        catalog = _INCLUDED_HEADER_CATALOGS[language] = load_catalog(language)
+        with kept_work.filling(declared_by_an_included_header, language):
+            catalog = _INCLUDED_HEADER_CATALOGS[language] = load_catalog(language)
     return catalog.lookup_with_module(
         callee_name, ",".join(system_includes), call_construct="function",
     ) is not None
@@ -4993,6 +5118,47 @@ def module_hint_disjuncts(
     return groups
 
 
+class SlotEnumeration(NamedTuple):
+    """:func:`unenumerated_disjuncts`'s answer: the slot's disjuncts, and those
+    the catalogue has not enumerated, each as its spellings (the last is the
+    catalogue's key, the spelling a reader is told)."""
+
+    disjuncts: list[list[str]]
+    unenumerated: list[list[str]]
+
+    @property
+    def all_enumerated(self) -> bool:
+        """Every module the call could come from was enumerated: an unmatched
+        call through this slot is an examined negative."""
+        return bool(self.disjuncts) and not self.unenumerated
+
+
+def unenumerated_disjuncts(
+    catalog: "IoBoundaryCatalog", module_hint: str,
+) -> SlotEnumeration:
+    """THE ONE ANSWER to "which module is behind this unclassified call" (WI-tobit).
+
+    The ALL rule (INV-zimud). A non-match is informative only if EVERY module
+    the call could have come from was enumerated: cpp's ``#include`` set
+    (stored as a ``module-set-`` handle) says the call could come from any
+    included header, so one unenumerated header leaves the call genuinely
+    unexamined, and an ANY answer would let a single enumerated header vouch
+    for a file that also includes twenty that are not. The whole joined slot
+    handed to ``module_io_is_enumerated`` would be a pseudo-module no
+    ``module_completeness`` entry can ever match.
+
+    Asked by verify-claims' module coverage (``_adjudicate_external_modules``)
+    and by io-boundaries' ``external_potential`` bucket, which both report an
+    unenumerated slot ONE MODULE PER UNENUMERATED DISJUNCT under the
+    catalogue's key (``sys/socket``), never the opaque handle.
+    """
+    disjuncts = module_hint_disjuncts(module_hint, catalog.language)
+    return SlotEnumeration(disjuncts, [
+        spellings for spellings in disjuncts
+        if not any(catalog.module_io_is_enumerated(s) for s in spellings)
+    ])
+
+
 def slot_names_one_owner(module_hint: str) -> bool:
     """Whether a multi-module slot lists alternative packages for ONE owner.
 
@@ -5034,8 +5200,8 @@ def normalize_module_separators(name: str) -> str:
 
     ONE HOME FOR THIS NORMALISATION (WI-ribuz, LIVE.md rule 7). Comparisons of
     module spellings fold through here, so both sides and both separators are
-    treated alike. An asymmetric fold is not cosmetic: express's own ``lib/utils``
-    would never match its own analyzed ``lib.utils``, and the repo's own module would
+    treated alike. An asymmetric fold is not cosmetic: a repository's own
+    ``lib/utils`` would never match its own analyzed ``lib.utils``, and the repo's own module would
     be reported as a third-party one whose I/O had never been examined (INV-juvul).
 
     ``::`` is folded before ``/`` deliberately — folding ``/`` first would turn a Rust
@@ -5287,6 +5453,214 @@ def is_definitionally_first_party(
     return False
 
 
+def analyzed_modules(srcs: Iterable[str]) -> set[str]:
+    """Module-shaped names whose SOURCE this analysis actually read.
+
+    Derived from the edges' ``src`` ids, which always name an in-repo symbol
+    and so always carry a file path
+    (``python:app/config.py:3-9:load:function``); the separator is normalised
+    so ``app/config`` compares against a dotted ``app.config``. Nodes are not
+    consulted — every analyzed file that participates in any edge appears
+    here, and the function's callers already hold the edges.
+
+    THE NORMALISATION MUST BE TWO-SIDED (INV-juvul). :func:`is_analyzed_module`
+    folds the callee side too; otherwise express's own ``lib/utils`` could not
+    match its own analyzed ``lib.utils`` and the repo's own module would be
+    reported as an unexamined third-party one. Both sides route through
+    :func:`normalize_module_separators`, which is the single home for the fold.
+    """
+    analyzed: set[str] = set()
+    from .taint import _module_from_symbol_path
+
+    for src in srcs:
+        module = _module_from_symbol_path(src)
+        if module:
+            analyzed.add(normalize_module_separators(module))
+    return analyzed
+
+
+def is_analyzed_module(module: str, analyzed: set[str]) -> bool:
+    """Whether ``module`` names source this analysis read.
+
+    Tests the WHOLE spelling, then ONE shortening step, because the module slot
+    may carry a trailing class name — ``app.config.Loader`` for a callee defined
+    in ``app/config.py``. It does NOT test every dotted prefix down to a single
+    component: that would also license ``os.path`` → ``os``, so a repo owning
+    ``myapp/os/helpers.py`` would vouch for the standard library ``os`` and the
+    disclosure would go silent over an unexamined module (INV-lakom). The
+    bounds and the reasoning for each are at the call site below.
+
+    EACH PREFIX IS MATCHED AS A COMPONENT-BOUNDED SUFFIX of an analyzed path,
+    not by set membership (INV-liloh). ``analyzed`` derives from SRC file paths
+    — ``packages.hypergumbo-core.src.hypergumbo_core.cli`` — while an
+    unresolved callee slot carries the IMPORT name — ``hypergumbo_core.scip``
+    — and exact membership can never bridge the packaging prefix, so every
+    src-layout repo's own modules would read as catalogue gaps in a gate whose
+    whole purpose is to exclude them. This is the relation
+    :func:`_module_from_symbol_path`'s docstring states ("suffix-matches
+    hypergumbo_core.cli").
+
+    The relation is a component-bounded INFIX, not a suffix: an analyzed
+    entry keeps its file stem (``….hypergumbo_core.scip.loader``), so the
+    callee package ``hypergumbo_core.scip`` appears INSIDE it, dot-bounded on
+    both sides. Bounding at components is load-bearing — ``hypergumbo_core``
+    ends with ``core`` while sharing no component, and bare string
+    containment misfires in several languages.
+
+    BOTH SIDES ARE SEPARATOR-NORMALISED (INV-juvul). Folding only ``analyzed``
+    would leave the comparison unable to see a match in any language that
+    spells a module with ``/`` or ``::`` — express's ``lib/utils``, and every
+    Go import path.
+
+    WHAT THAT WIDENS: the folded spelling is tested WHOLE, so the only
+    suppression it adds is a module whose ENTIRE path is a component-bounded
+    infix of a path this analysis read. ``github.com/other/modules/caddyhttp``
+    is NOT suppressed by a repo owning ``modules/caddyhttp`` — the folded
+    module is longer than the analyzed entry and the infix runs the other way.
+    Pinned in both directions by
+    ``test_a_repos_own_slash_spelled_package_IS_suppressed`` and
+    ``test_normalisation_alone_does_not_vouch_for_an_unread_module``.
+
+    WHAT THIS FUNCTION CANNOT ANSWER, and why it is not the only test: a callee slot carrying a RESERVED KEYWORD (``crate::``, ``super::``)
+    or a RELATIVE PATH (``../post``) names first-party code under no
+    normalisation at all, because a keyword is not a name and a relative
+    specifier is meaningless until resolved against the importing file. That
+    question belongs to the language, and
+    :func:`is_definitionally_first_party` answers it.
+    """
+    parts = module.split(".")
+    if _component_infix_of_any(module, analyzed):
+        return True
+    # SHORTENING IS BOUNDED BY ITS OWN PURPOSE (INV-lakom). It exists to strip
+    # a trailing TYPE name off a callee slot -- ``app.config.Loader`` for a
+    # callee defined in ``app/config.py`` -- and that is ONE component.
+    # Unbounded, walking every prefix down to a single component, it would
+    # equally license ``os.path`` -> ``os`` and ``crypto.tls`` -> ``crypto``: a
+    # repo owning ``myapp/os/helpers.py`` and calling ``os.path.join`` would
+    # report coverage COMPLETE over the standard library ``os`` -- a clean
+    # verdict over a module nothing examined, produced by a directory-name
+    # collision.
+    #
+    # TWO BOUNDS, EACH FOR ITS OWN REASON.
+    #   ONE STEP, because that is the length of a type name. A nested class
+    #     (``app.config.Loader.Inner``) would need two and is NOT licensed;
+    #     it reports a gap, which is the safe direction.
+    #   NEVER TO A SINGLE COMPONENT, because a bare ``os`` / ``crypto`` /
+    #     ``json`` / ``time`` is precisely the spelling that collides with an
+    #     ordinary directory name -- and the analyzed set is matched as a
+    #     component-bounded INFIX (it has to be, to tolerate packaging
+    #     prefixes), which makes a one-component needle match almost anywhere.
+    #
+    # NOT "match the shortened form as a SUFFIX instead": the src-layout callee
+    # ``hypergumbo_core.scip._generated`` shortens to ``hypergumbo_core.scip``,
+    # which sits INSIDE
+    # ``packages.hypergumbo-core.src.hypergumbo_core.scip.loader`` and is not a
+    # suffix of it (INV-liloh).
+    if len(parts) >= 3 and _component_infix_of_any(
+        ".".join(parts[:-1]), analyzed,
+    ):
+        return True
+    # THE SEPARATOR FOLD IS TESTED WHOLE, NEVER SHORTENED, and the asymmetry is
+    # the whole point (INV-juvul). Folding first and then shortening as above
+    # would be wrong: with ``/`` folded, ``os/exec`` becomes two components,
+    # shortening gives ``os``, and caddy's own ``internal/filesystems/os.go``
+    # matches — suppressing the SUBPROCESS module from the disclosure, along
+    # with ``crypto/tls``, ``crypto/x509`` and more of Go's stdlib, because the
+    # repo happens to own a file called ``crypto.go``, all in the false-clean
+    # direction.
+    #
+    # Shortening is for stripping a trailing TYPE off a dotted callee slot
+    # (``app.config.Loader`` → ``app.config``); it is not licensed by a change
+    # of separator. So the folded spelling gets exactly one question — does the
+    # WHOLE module name a path this analysis read — which is what express's
+    # ``lib/utils`` vs ``lib.utils`` needed and all it needed.
+    folded = normalize_module_separators(module)
+    if folded != module and _component_infix_of_any(folded, analyzed):
+        return True
+    return False
+
+
+def is_first_party_package(module: str, packages: AbstractSet[str]) -> bool:
+    """Whether ``module`` is a name THIS REPOSITORY PUBLISHES ITSELF UNDER, or a
+    subpackage of one (INV-vivok).
+
+    THE THIRD FIRST-PARTY MECHANISM, asked last because it is the only one that
+    needs a fact from outside the edge set. ``is_analyzed_module`` derives
+    first-party-ness from SRC FILE PATHS and ``is_definitionally_first_party``
+    from the language's own path grammar; neither can bridge a manifest name to
+    a directory layout. caddy shows the gap: its RELATIVE spellings
+    (``modules/caddyhttp``) are suppressed by the path test, while without this
+    one ``github.com/caddyserver/caddy/v2/modules/caddyhttp`` would be
+    reported, judging ONE package two ways by how the importing file spelled it.
+
+    A SUBPACKAGE IS FIRST-PARTY TOO. That is what a Go module path means — every
+    import under ``github.com/caddyserver/caddy/v2/`` is code in this
+    repository — and it is what a Rust crate name means when the callee slot
+    carries a trailing type (``bellman.VerificationError``).
+
+    COMPONENT-BOUNDED, and this is the load-bearing half. Suppression here can
+    only ever HIDE a genuine third-party module, so ``caddy`` must not swallow
+    a dependency named ``caddyserver`` and ``bellman`` must not swallow
+    ``bellmanx``. The bound is the same one ``is_analyzed_module`` uses and for
+    the same reason: a bare ``startswith`` misfires on names that merely share
+    a prefix.
+
+    Both sides route through :func:`normalize_module_separators` —
+    the single home for the fold (WI-ribuz) — so a Go path's ``/`` and a Rust
+    path's ``::`` compare against the dotted callee spelling. Unlike
+    ``is_analyzed_module`` the fold is safe to apply WHOLE here without a
+    shortening step, because nothing is shortened: the comparison is against a
+    declared name, not against a set of file paths that might collide with a
+    stdlib module after truncation.
+    """
+    if not packages:
+        return False
+    folded = normalize_module_separators(module)
+    for package in packages:
+        own = normalize_module_separators(package)
+        if folded == own or folded.startswith(own + "."):
+            return True
+    return False
+
+
+def _component_infix_of_any(name: str, analyzed: set[str]) -> bool:
+    """Whether ``name`` sits inside any analyzed path, bounded at components.
+
+    Bounding is load-bearing: ``hypergumbo_core`` ends with ``core`` while
+    sharing no component, so bare string containment matches paths that name
+    unrelated code.
+    """
+    needle = "." + name + "."
+    for a in analyzed:
+        if a == name or needle in "." + a + ".":
+            return True
+    return False
+
+
+def is_first_party_module(
+    language: str, module: str, *, importer: str | None,
+    analyzed: set[str], packages: AbstractSet[str] = frozenset(),
+) -> bool:
+    """THE ONE ANSWER to "is this unresolved callee the repository's own code".
+
+    Three mechanisms, cheapest and most general first (each docstring says
+    what the others cannot see): the module names source this analysis read
+    (:func:`is_analyzed_module`), the language's own grammar marks it
+    first-party (:func:`is_definitionally_first_party`, given the importing
+    file), or it is a name the repository publishes itself under
+    (:func:`is_first_party_package`, from the manifests). verify-claims
+    suppresses such a module from its coverage gate; io-boundaries lists it
+    under ``untraced_modules["first_party"]`` rather than as a dependency
+    or runtime module (WI-tobit). One predicate, so the two never disagree
+    about which modules are the repository's own.
+    """
+    return (
+        is_analyzed_module(module, analyzed)
+        or is_definitionally_first_party(language, module, importer=importer)
+        or is_first_party_package(module, packages)
+    )
+
+
 def _extra_component_names_a_type(parent_raw: str, extra_raw: str) -> bool:
     """Does the first EXTRA path component name a type inside ``parent``?
 
@@ -5303,7 +5677,7 @@ def _extra_component_names_a_type(parent_raw: str, extra_raw: str) -> bool:
     WHY NOT ``extra[:1].isupper()``. That encodes Go's "capitals mean types"
     in a predicate that takes no language and serves fifteen catalogues, and
     it is CONSTANT-TRUE wherever module names are capitalised (haskell, swift,
-    objc, much of elixir), where it names siblings as types: livebook's
+    objc, much of elixir), where it names siblings as types: elixir's
     ``IO.ANSI.format`` builds chardata and performs no I/O, and
     ``Req.Request.merge_options`` is struct manipulation. For a lowercase
     parent the two tests are identical, so every match the docstring of
@@ -5342,7 +5716,7 @@ def _module_matches(
     - Python: catalog has ``csv``, edge has ``mycsvlib.csv`` → no match
       (the HINT carries the extra leading components: a different owner)
     - TS: catalog has ``http``, edge has ``@/services/http`` → no match
-      (koel's own tsconfig path alias, not node's ``http``)
+      (a project's own tsconfig path alias, not node's ``http``)
     - Swift: catalog has ``Channel``, edge has ``channel`` → match
     - Swift: catalog has ``ChannelHandlerContext``, edge has ``context`` → match
     - Swift: catalog has ``NonBlockingFileIO``, edge has ``fileIO`` → match
@@ -5387,7 +5761,7 @@ def _module_matches(
     the hint carries LEADING components the row does not -- is a
     MORE-qualified owner path, and under ADR-0051's axiom (the slot names an
     owner path) that is a different owner: allowing it would make
-    ``mycsvlib.csv.writer`` stdlib ``csv.writer`` (fs_write) and koel's
+    ``mycsvlib.csv.writer`` stdlib ``csv.writer`` (fs_write) and a project's
     ``@/services/http`` node's ``http`` (net_send). Go rows are keyed by their
     full import path (``path/filepath``, ``google.golang.org/grpc``), which
     the go analyzer stamps, so arm 1 matches them without this direction.
@@ -5451,7 +5825,7 @@ def _module_matches(
     # trailing component may be a TYPE (rows keyed as import path + type,
     # INV-safig). With both sides casefolded,
     # `github.com/gin-gonic/gin.Context` would be reachable from a bare
-    # `context` — so sops's `context.String("input-type")`, a urfave/cli flag
+    # `context` — so `context.String("input-type")`, a urfave/cli flag
     # read on a PARAMETER named context, would classify as net_send. Many
     # catalogue rows carry a capitalised trailing component (python `Path`,
     # kotlin `File`, elixir `Repo`, haskell `ByteString`, rust `File`, go
@@ -5669,7 +6043,7 @@ def _extract_callee_name(edge_dst: str) -> str:
 def _resolve_ffi_catalog(
     lang: str,
     module_hint: str | None,
-    catalogs: dict[str, "IoBoundaryCatalog"],
+    catalogs: Mapping[str, "IoBoundaryCatalog"],
 ) -> tuple["IoBoundaryCatalog | None", str | None]:
     """Redirect FFI pseudo-namespace lookups to the actual target catalog.
 
@@ -5703,6 +6077,36 @@ def _resolve_ffi_catalog(
         return catalogs.get("c"), None
 
     return catalogs.get(lang), module_hint
+
+
+def catalog_for_call(
+    catalogs: Mapping[str, "IoBoundaryCatalog"],
+    dst: str,
+    dst_ref: Optional[ExternalRef] = None,
+) -> tuple["IoBoundaryCatalog | None", Optional[str]]:
+    """``(catalog, module_hint)``: THE ONE ANSWER to "which catalogue speaks for this call".
+
+    The CALLEE's language -- the language slot of the call's dst -- redirected
+    through :func:`_resolve_ffi_catalog`, so a cgo call into ``go:C:...`` is
+    answered by the C catalogue with no module hint (``C`` is Go's import
+    alias, not a C header). The module hint is the structured ``dst_ref``'s
+    when the edge carries one (WI-tihup), else the dst id's path slot.
+
+    Every consumer that asks a catalogue about a call asks this first: the
+    tagger (:func:`classify_call_in_catalog`), the ``external_potential``
+    bucket (:func:`_compute_external_potential`) and verify-claims'
+    starvation proxy (``method_starved_modules``). Keyed on the CALLER's
+    language instead, a python function calling into a C library would be
+    judged by the python catalogue -- which enumerates ``os`` -- and the
+    call would vanish from io-boundaries while verify-claims, keyed on the
+    callee, still reported it (WI-tobit).
+    """
+    lang = dst.split(":", 1)[0]
+    module_hint = (
+        dst_ref.module_path if dst_ref is not None
+        else _extract_module_hint(dst)
+    )
+    return _resolve_ffi_catalog(lang, module_hint, catalogs)
 
 
 def classify_call(
@@ -5828,16 +6232,8 @@ def classify_call_in_catalog(
     :func:`classify_call` is a thin wrapper over this, so the two cannot
     disagree about what was matched.
     """
-    lang = dst.split(":")[0]
-    callee: Optional[str]
-    module_hint: Optional[str]
-    if dst_ref is not None:
-        callee = dst_ref.name
-        module_hint = dst_ref.module_path
-    else:
-        callee = _extract_callee_name(dst)
-        module_hint = _extract_module_hint(dst)
-    catalog, adjusted_hint = _resolve_ffi_catalog(lang, module_hint, catalogs)
+    callee = dst_ref.name if dst_ref is not None else _extract_callee_name(dst)
+    catalog, adjusted_hint = catalog_for_call(catalogs, dst, dst_ref)
     if catalog is None:
         return None, None
     edge_meta = meta or {}
@@ -5846,13 +6242,13 @@ def classify_call_in_catalog(
     def _lookup(
         name: str, hint: Optional[str] = adjusted_hint, *, fallback: bool = fallback_allowed,
     ) -> Optional[IoPrimitive]:
-        return catalog.lookup_with_module(
+        return first_site_match(edge_meta, lambda construct: catalog.lookup_with_module(
             name, hint,
-            call_construct=edge_meta.get("call_construct"),
+            call_construct=construct,
             io_modes=call_site_modes(edge_meta),
             io_target_kinds=call_site_target_kinds(edge_meta),
             allow_short_name_fallback=fallback,
-        )
+        ))
 
     # The call is on an in-repo type that does not define the member, and
     # finalize named the type's external ancestors (``owner_ancestry``, whose
@@ -6049,6 +6445,14 @@ def tag_io_boundaries(
 
         write_meta_key(edge.meta, "io_boundary", match.boundary)
         write_meta_key(edge.meta, "io_primitive", match.qualified_name)
+        # Whether hypergumbo vouches for the row is part of the detection's
+        # answer (WI-tobit): verify-claims counts this same call as
+        # unexamined. Absent for a vouched row, so the majority pays nothing;
+        # a re-tag by a vouched row drops a stale stamp.
+        if match.unvouched:
+            write_meta_key(edge.meta, "io_unvouched", True)
+        else:
+            edge.meta.pop("io_unvouched", None)
 
         # ``io_boundaries`` stays ADDITIVE: written only when more than one
         # fact is true, so it is absent for the single-fact majority of edges

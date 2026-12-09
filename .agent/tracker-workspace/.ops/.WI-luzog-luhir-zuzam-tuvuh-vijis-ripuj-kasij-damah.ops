@@ -1,0 +1,36 @@
+- op: create  # b8bf
+  at: '2026-11-29T02:04:25Z'  # b8bf
+  by: agent  # b8bf
+  actor: jgstern_agent  # b8bf
+  clock: 1  # b8bf
+  nonce: b8bf  # b8bf
+  data:  # b8bf
+    kind: work_item  # b8bf
+    title: "Name step off for Swift and Lua: 12 of 15 right is a guess (owner ruling, ADR-0064 O1)"  # b8bf
+    status: todo_hard  # b8bf
+    priority: 2  # b8bf
+    parent:  # b8bf
+    tags:  # b8bf
+    - shared_call_resolution  # b8bf
+    - analysis_quality  # b8bf
+    isbefore: []  # b8bf
+    duplicate_of: []  # b8bf
+    not_duplicate_of: []  # b8bf
+    pr_ref:  # b8bf
+    description: "STATEMENT (owner ruling 2026-11-29, ADR-0064 O1)\nThe single-holder name step of the shared call resolution is off for Swift and for Lua: a call that no rule of the language resolves stays unresolved, although one declaration of the repository holds its name.\n\nWHY\nRead blind, 12 of 15 Swift binds and 12 of 15 Lua binds the step made were right (ADR-0064, batches 5d and 5b); Go was left off at the same 12 of 15. The owner was asked where the line is and ruled that 12 of 15 is a guess: unresolved beats a guess. The step stays on for JavaScript / TypeScript, Rust and Kotlin (14 of 15).\n\nMEASURED BEFORE THE CHANGE (51 repositories, dev 741e54205; o1_o4_11292026/name_census_after3.md)\nSwift: 1,779 resolved calls marked name, every one made by the single-holder linker. Lua: none in that set (it holds one Lua call); batch 5b's own Lua trees are the measurement.\n\nACCEPTANCE\nNo Swift or Lua call edge is marked resolved_by=name; the count of edges that become unresolved is reported per language on the trees named above; no other language's edges differ."  # b8bf
+    fields: {}  # b8bf
+- op: update  # d8ee
+  at: '2026-11-29T04:36:50Z'  # d8ee
+  by: agent  # d8ee
+  actor: jgstern_agent  # d8ee
+  clock: 2  # d8ee
+  nonce: d8ee  # d8ee
+  set:  # d8ee
+    status: done  # d8ee
+- op: discuss  # d8dc
+  at: '2026-11-29T04:36:50Z'  # d8dc
+  by: agent  # d8dc
+  actor: jgstern_agent  # d8dc
+  clock: 3  # d8dc
+  nonce: d8dc  # d8dc
+  message: "Done in PR #2452 (dev 45c4bd001; swift.py and lua.py hand the shared pass library_names_screened = False, so the single-holder name linker does not run for their files).\nRE-RUN AT DEV'S HEAD (c2585a3f0, 2026-11-29; kong, harbor and Alamofire analysed again, compared with the maps from before the change; o1_o4_11292026/compare_close.md): Lua resolved calls 3,635 to 3,224, marked name 411 to 0; Swift (Alamofire) 3,458 to 3,244, marked name 214 to 0. Go, TypeScript, Robot, JavaScript and Bash of those trees: 0 lost, 0 retargeted, 0 gained. No stable id differs.\nMEASURED ON THE BRANCH (18 trees, same change; compare_pr1.md): Swift 1,779 binds gone (swift-nio 958, swift-composable-architecture 363, vapor 244, Alamofire 214), Lua 411 (kong), every one marked name; no other mark of Swift or Lua moved. swift-nio, the composable architecture and vapor were NOT analysed again at dev's head.\nON THE ACCEPTANCE'S \"edges that become unresolved\": the unresolved counts did not rise (Lua 8,454 and 8,454, Swift 5,685 and 5,685). A name-bound call's stub was already standing beside its bind, because the single-holder linker is not granted supersedes_consumed_stub; so each of the 2,190 calls was counted resolved and unresolved before, and unresolved only now. Noted on WI-madom.\nTESTS: test_swift_call_facts.py (test_one_holder_on_an_untyped_receiver_stays_unresolved, and the control with the screen switched on), test_lua_call_facts.py (the same pair). Two mutations (each switch back to True) were red.\nNOT ASSERTED: the analyzers outside the shared pass that bind by name on their own (WI-gumip); C's single-holder binds (not ruled; a blind sample is being taken)."  # d8dc

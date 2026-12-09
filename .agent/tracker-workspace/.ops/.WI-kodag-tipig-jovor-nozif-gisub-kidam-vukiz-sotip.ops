@@ -1,0 +1,36 @@
+- op: create  # 103b
+  at: '2026-11-30T18:22:38Z'  # 103b
+  by: agent  # 103b
+  actor: jgstern_agent  # 103b
+  clock: 1  # 103b
+  nonce: 103b  # 103b
+  data:  # 103b
+    kind: work_item  # 103b
+    title: "Ambiguous-record candidates: only C++ writes `overload_candidates`, and only dead-code-maybe reads them"  # 103b
+    status: todo_soft  # 103b
+    priority: 3  # 103b
+    parent:  # 103b
+    tags:  # 103b
+    - shared_call_resolution  # 103b
+    - analysis_quality  # 103b
+    - v21_residual  # 103b
+    isbefore: []  # 103b
+    duplicate_of: []  # 103b
+    not_duplicate_of: []  # 103b
+    pr_ref:  # 103b
+    description: "Since PR #2476 a C++ call recorded as an ambiguous overload choice writes the admitted definitions in `meta.overload_candidates`, and `dead-code-maybe` reaches each (`cli.overload_candidate_hops`). Left: (1) `slice` (forward and reverse) follows the edge's pick only, so a slice from the caller misses the candidate the call really runs when the pick is another (sherpa-onnx keyword-spotter-transducer-impl.h:98: the pick is the `std::istream&` overload at 283, the callee is the template at 319). (2) Swift, F# and Nim also record ambiguous choices (`resolution_quality: ambiguous`) and write no candidates, so their records reach the pick only. Expected: every analyzer that records an ambiguous choice writes its candidates, and each reachability reader states whether it follows them. Owner ruling 2026-11-30: the C++ pick itself stays as it is. Seen on the follow-up branch of PR #2476 (lab notebook v21_followup_11302026); dev after its merge is 9117dc1f8."  # 103b
+    fields: {}  # 103b
+- op: discuss  # 3de8
+  at: '2026-12-01T19:50:16Z'  # 3de8
+  by: agent  # 3de8
+  actor: jgstern_agent  # 3de8
+  clock: 2  # 3de8
+  nonce: 3de8  # 3de8
+  message: "Related item filed 2026-12-01: WI-bupaj-higad-dizaz-fosag-jujis-kunoh-momoh-masuz: refused ties (no pick) also drop their candidates; it proposes reusing this item's meta key. A fold is the owner's call."  # 3de8
+- op: discuss  # 6e1d
+  at: '2026-12-04T01:47:00Z'  # 6e1d
+  by: agent  # 6e1d
+  actor: jgstern_agent  # 6e1d
+  clock: 3  # 6e1d
+  nonce: 6e1d  # 6e1d
+  message: "State after PR #2544 (merged 2026-12-04, dev 0ba3e48dc). The title no longer describes the code: C++ does not write overload_candidates and cli.overload_candidate_hops is gone. A C++ own-file overload tie is now an unresolved stub that lists the definitions in meta.candidates, and dead-code-maybe reaches each through cli.tied_overload_hops.\nPoint 1 (slice) changes shape: there is no pick edge for these calls any more, so a slice from the caller follows none of the candidates. Not built, not measured.\nPoint 2 stands, read in the code on dev: F# (fsharp.py:1796), Nim (nim.py:1402) and Swift (swift.py:4085, 4207) record resolution_quality ambiguous, draw the edge to the pick and write no candidates. Also found: overload_arity.choose_overload's preferred argument has no production caller.\nA new title, or a fold into WI-bupaj-higad-dizaz-fosag-jujis-kunoh-momoh-masuz, is the owner's call."  # 6e1d

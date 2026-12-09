@@ -19,3 +19,32 @@
     pr_ref:  # 4371
     description: "FOUND 2026-10-25 (premise check of META-sigap), fixture only.\n\n`class Local; def initialize; end; end` and, in the SAME file, `Local.new` -> the call resolves to ruby:Local:0-0:initialize:external_symbol (unresolved) although Local and its initialize are defined in that file. Ruby construction calls go through `.new`, which the analyzer emits as a plain calls edge to an external placeholder instead of an instantiates edge to the in-repo class (or a calls edge to its initialize).\n\nExpected: an in-repo `Local.new` binds to the in-repo Local (instantiates, matching java/cs/php/ts in-repo `new Local()`), and its initialize is reachable. Distinct from WI-jubag (EXTERNAL constructors) and INV-dosoz (nested-namespace registration). Not measured on a corpus."  # 4371
     fields: {}  # 4371
+- op: discuss  # c516
+  at: '2026-12-08T21:12:50Z'  # c516
+  by: agent  # c516
+  actor: jgstern_agent  # c516
+  clock: 2  # c516
+  nonce: c516  # c516
+  message: "Concept audit 2026-12-08 (dev c5df3da67, fixture re-run by the orchestrator): the literal repro no longer reproduces: `class Own; def initialize; ... end; end` + `Own.new` is `instantiates -> Own#initialize`, resolved. The mechanism persists in two shapes: a class with no `initialize` anywhere (`Plain.new` -> unresolved `calls -> ruby:Plain:0-0:initialize` placeholder), and a class whose `initialize` is inherited (`Child.new` with `class Child < Base` -> `calls -> Base#initialize`, resolved, no edge names Child). In both the label is `calls`, so INV-kahig's statement (one label for object creation) does not hold for them. The label depends on whether `initialize` is the class's own. Write-up: docs/audits/0033-instantiates.md."  # c516
+- op: discuss  # d35c
+  at: '2026-12-08T21:37:58Z'  # d35c
+  by: agent  # d35c
+  actor: jgstern_agent  # d35c
+  clock: 3  # d35c
+  nonce: d35c  # d35c
+  message: "Built with WI-fital (owner ruling 2026-12-08): a Ruby X.new is instantiates -> X, plus calls -> the own or inherited initialize when one is found; with none, the type edge alone, so no initialize stand-in is drawn."  # d35c
+- op: update  # c605
+  at: '2026-12-09T02:40:21Z'  # c605
+  by: agent  # c605
+  actor: jgstern_agent  # c605
+  clock: 4  # c605
+  nonce: c605  # c605
+  set:  # c605
+    status: done  # c605
+- op: discuss  # b4a0
+  at: '2026-12-09T02:40:21Z'  # b4a0
+  by: agent  # b4a0
+  actor: jgstern_agent  # b4a0
+  clock: 5  # b4a0
+  nonce: b4a0  # b4a0
+  message: "Done in PR #2614. Re-run of the filed shape: an in-repo X.new now draws instantiates -> X (the class symbol) at every site; with no initialize on X and no recorded ancestor no initialize stub is drawn at all (test_ruby_construction_shape.py::test_no_ancestor_draws_the_type_edge_alone, through the analyzer); with an ancestor the stub is answered as a marked calls to the ancestor's initialize. postal: 18 unresolved initialize stubs gone (10 Mail.new, now a call of module Mail's new; 5 classes with neither initialize nor ancestor; 3 Net::SMTP). NOT ASSERTED: a reopened library class with no recorded ancestor (Net::SMTP, 3 sites) runs the library's initialize, which no edge now says. RESIDUAL: that case, unfiled (no reach changes: nothing in the repository is reached either way)."  # b4a0

@@ -1,0 +1,22 @@
+- op: create  # 7708
+  at: '2026-12-08T02:07:42Z'  # 7708
+  by: agent  # 7708
+  actor: jgstern_agent  # 7708
+  clock: 1  # 7708
+  nonce: '7708'  # 7708
+  data:  # 7708
+    kind: work_item  # 7708
+    title: "swift: self.init across files is left unresolved under a library superclass though the class declares the only initializer that can be meant"  # 7708
+    status: todo_hard  # 7708
+    priority: 3  # 7708
+    parent:  # 7708
+    tags:  # 7708
+    - swift  # 7708
+    - shared_call_resolution  # 7708
+    - step11_followup  # 7708
+    isbefore: []  # 7708
+    duplicate_of: []  # 7708
+    not_duplicate_of: []  # 7708
+    pr_ref:  # 7708
+    description: "REPRO (pinned as a known miss: `fx/n_d9` in packages/hypergumbo-core/tests/test_swift_delegations.py; fixtures ~/hg_wt_scratch/step11/check3/fx/n_d9, n_d4 (case K4b) and review/fx/f9 (Repo)): `class K: NSObject { init(x: Int) {..} }` and, in another file, `extension K { convenience init() { self.init(x: 1) } }`. The delegation is unresolved; only `K.init(x:)` can be meant (NSObject declares no `init(x:)`).\nMECHANISM: for `self.init` the type's row of undeclared competitors is asked as for a construction: a superclass the repository does not declare makes \"an inherited initializer\" compete for any labels. A class that declares a designated initializer inherits none, which the row does not use.\nEXTENT: `self.init` delegations across files on a class under a library superclass, and the two other shapes above; none among the 47 delegations bound on Alamofire, swift-composable-architecture and swift-nio. A lost edge, never a wrong one.\nCLOSE WHEN: the three fixtures bind the declared initializer, and the wrong-edge fixtures of the re-checks (check3 b2, b3, b6, n_d6b, n_d6c) still draw nothing."  # 7708
+    fields: {}  # 7708

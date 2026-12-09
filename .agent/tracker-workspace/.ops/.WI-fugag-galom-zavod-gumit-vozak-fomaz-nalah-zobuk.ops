@@ -1,0 +1,22 @@
+- op: create  # 295d
+  at: '2026-11-30T14:37:23Z'  # 295d
+  by: agent  # 295d
+  actor: jgstern_agent  # 295d
+  clock: 1  # 295d
+  nonce: 295d  # 295d
+  data:  # 295d
+    kind: work_item  # 295d
+    title: "Elixir library rows (Logger, Phoenix, Plug, WebSock, Oban, WebSockex) unchecked against their docs"  # 295d
+    status: todo_soft  # 295d
+    priority: 4  # 295d
+    parent:  # 295d
+    tags:  # 295d
+    - elixir  # 295d
+    - analysis_quality  # 295d
+    - v21_residual  # 295d
+    isbefore: []  # 295d
+    duplicate_of: []  # 295d
+    not_duplicate_of: []  # 295d
+    pr_ref:  # 295d
+    description: "The WI-dolut documentation reader checked the Elixir standard-library lists against elixir.hexdocs.pm, and PR #2473 (the v21 pull request) corrected them (commit 4e807b799). Not checked: Logger's four entries in `_ELIXIR_IMPORTABLE_BARE_FUNCTIONS` (including `warn`), the library rows of `BEHAVIOUR_CALLBACKS` and `USE_IMPLIED_BEHAVIOURS` (Phoenix.LiveView, Phoenix.LiveComponent, Phoenix.Component, Plug, Plug.Builder, Plug.Router, WebSock, Phoenix.Channel, Phoenix.Socket, Oban.Worker, Plug.ErrorHandler, WebSockex, Ecto.Repo, HTTPoison.Base) and the Phoenix / Plug route lists. Each package's documentation lives on its own host (logger.hexdocs.pm, phoenix-live-view.hexdocs.pm, plug.hexdocs.pm, ...), which hexdocs.pm redirects to and which are not on the allowlist (reader file rulings_11292026/dolut/elixir.md, \"REDIRECTS NOT FOLLOWED\"). Needs an owner decision on those hosts (a governance change). No id moves either way. Not checked: whether any row is wrong."  # 295d
+    fields: {}  # 295d

@@ -1,0 +1,22 @@
+- op: create  # fe27
+  at: '2026-12-06T13:40:46Z'  # fe27
+  by: agent  # fe27
+  actor: jgstern_agent  # fe27
+  clock: 1  # fe27
+  nonce: fe27  # fe27
+  data:  # fe27
+    kind: work_item  # fe27
+    title: "Text output prints repository-chosen names with raw control characters in every command but jank, seen on a file name holding an OSC sequence in sketch"  # fe27
+    status: todo_hard  # fe27
+    priority: 3  # fe27
+    parent:  # fe27
+    tags:  # fe27
+    - security  # fe27
+    - robustness  # fe27
+    - sec9_followup  # fe27
+    isbefore: []  # fe27
+    duplicate_of: []  # fe27
+    not_duplicate_of: []  # fe27
+    pr_ref:  # fe27
+    description: "REPRO (worker report 2026-12-06; sketch run, the others read from the code): commit a file named src/a<ESC>]0;owned<BEL><CR>b.py and run `hypergumbo sketch .`: the terminal title changes.\n\nMECHANISM: only jank passes what it prints through terminal_text.visible (added on the hardening branch). Other text-mode prints of a path, a symbol name or git output write the bytes as they are.\n\nEXTENT: sketch, survey's stderr disclosures, verify-claims' catalogue paths, search / explain / symbols text output: swept by reading, not run one by one. JSON output escapes by construction.\n\nCLOSE WHEN: every text-mode print of a repository path, name or git output goes through one escaping function, with a test per command."  # fe27
+    fields: {}  # fe27

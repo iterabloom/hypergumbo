@@ -1,0 +1,30 @@
+- op: create  # 4bcc
+  at: '2026-12-05T04:44:50Z'  # 4bcc
+  by: agent  # 4bcc
+  actor: jgstern_agent  # 4bcc
+  clock: 1  # 4bcc
+  nonce: 4bcc  # 4bcc
+  data:  # 4bcc
+    kind: work_item  # 4bcc
+    title: "Create the hypergumbo-tui package to own Textual for the jank UI, wired into CI isolation, coverage and mypy ratchet"  # 4bcc
+    status: todo_soft  # 4bcc
+    priority: 3  # 4bcc
+    parent:  # 4bcc
+    tags:  # 4bcc
+    - jank  # 4bcc
+    - developer_experience  # 4bcc
+    isbefore: []  # 4bcc
+    duplicate_of: []  # 4bcc
+    not_duplicate_of: []  # 4bcc
+    pr_ref:  # 4bcc
+    description: "Create a new package (working name hypergumbo-tui) to own the Textual UI for `hypergumbo jank`, so hypergumbo-core never takes on Textual (owner decision, plan ~/hypergumbo_lab_notebook/notebookjournal_12042026_2310.md §9.1). hypergumbo-tracker is the precedent: it owns its textual~=7.5 dependency and uses pytest-textual-snapshot.\n\n- pyproject with textual and pytest-textual-snapshot; reads jank.json only; never imported by core.\n- Wired into CI package isolation, check-package-coverage and the mypy strict ratchet like the other packages.\n- A placeholder app with one snapshot test.\n\nCLOSE WHEN: the package installs, its tests run in isolation in CI, and coverage is 100%."  # 4bcc
+    fields: {}  # 4bcc
+- op: update  # c778
+  at: '2026-12-05T04:45:42Z'  # c778
+  by: agent  # c778
+  actor: jgstern_agent  # c778
+  clock: 2  # c778
+  nonce: c778  # c778
+  set: {}  # c778
+  add:  # c778
+    isbefore: [WI-fibif-gonad-putus-roput-sutib-numub-tosur-dodaz]  # c778

@@ -24,6 +24,13 @@ UNADJUDICATED and still withholds a clean verdict
 launch keep its opacity whatever row classifies it, is INV-larol, satisfied.
 ``test_a_clean_claim_over_an_unvouched_module_is_still_withheld`` pins that
 end to end.
+
+RUBY HERE IS RUBY WITHOUT ITS SHIPPED DEFAULT. Ruby ships a community overlay
+(``ruby-activerecord.yaml``, WI-fivor), so every load here passes
+``include_defaults=False``: the subject is a language whose ONLY rows are the
+user's overlay, which is ``--no-default-overlays`` Ruby, and any language with
+no shipped catalogue and no default. The default's own contract is
+``test_activerecord_overlay.py``.
 """
 
 from __future__ import annotations
@@ -81,7 +88,7 @@ class TestTheOverlayApplies:
 
     def test_without_an_overlay_nothing_changes(self) -> None:
         """INV-javam's signal is untouched for the ordinary case."""
-        cat = load_catalog("ruby")
+        cat = load_catalog("ruby", include_defaults=False)
         assert cat.is_supported is False
         assert cat.status == CATALOG_STATUS_UNSUPPORTED
         assert cat.primitives == []
@@ -89,7 +96,7 @@ class TestTheOverlayApplies:
 
     def test_the_overlay_rows_reach_the_catalogue(self, tmp_path: Path) -> None:
         overlay = _write(tmp_path, "rb.yaml", RUBY_OVERLAY)
-        cat = load_catalog("ruby", overlay_paths=[overlay])
+        cat = load_catalog("ruby", overlay_paths=[overlay], include_defaults=False)
         assert {(p.module, p.name, p.boundary) for p in cat.primitives} == {
             ("net/http", "get", "net_recv"),
         }
@@ -100,7 +107,7 @@ class TestTheOverlayApplies:
     ) -> None:
         """Supported for CLASSIFICATION, never read as a curated catalogue."""
         overlay = _write(tmp_path, "rb.yaml", RUBY_OVERLAY)
-        cat = load_catalog("ruby", overlay_paths=[overlay])
+        cat = load_catalog("ruby", overlay_paths=[overlay], include_defaults=False)
         assert cat.overlay_only is True
         assert cat.status == "in_progress"
         assert cat.stdlib_provenance is None
@@ -130,7 +137,7 @@ class TestTheOverlayApplies:
               - module: niquests
                 functions: [post]
             """)
-        cat = load_catalog("ruby", overlay_paths=[overlay])
+        cat = load_catalog("ruby", overlay_paths=[overlay], include_defaults=False)
         assert cat.is_supported is False
         assert cat.primitives == []
         assert cat.overlay_only is False
@@ -164,7 +171,7 @@ class TestTheVerdicts:
 
     def _coverage(self, tmp_path: Path, edges: list[dict]):
         overlay = _write(tmp_path, "rb.yaml", RUBY_OVERLAY)
-        catalogs = {"ruby": load_catalog("ruby", overlay_paths=[overlay])}
+        catalogs = {"ruby": load_catalog("ruby", overlay_paths=[overlay], include_defaults=False)}
         return catalogs, compute_boundary_coverage(edges, {"ruby"}, catalogs)
 
     def _claim(self, boundary: str) -> Claim:
@@ -230,7 +237,7 @@ class TestTheDisclosure:
         from hypergumbo_core.cli import _warn_overlay_only_catalogs
 
         overlay = _write(tmp_path, "rb.yaml", RUBY_OVERLAY)
-        ruby = load_catalog("ruby", overlay_paths=[overlay])
+        ruby = load_catalog("ruby", overlay_paths=[overlay], include_defaults=False)
         warned = _warn_overlay_only_catalogs(
             {"ruby": ruby, "ruby-alias": ruby, "python": load_catalog("python")},
         )

@@ -185,7 +185,9 @@ def _edge(sym: str, var: str, def_line: int, use_line: int) -> DdgEdge:
 
 
 def test_the_contract_tables_name_the_shapes() -> None:
-    assert REQUEST_PARAMETER_CONTRACTS["express_route"] == ("positional", 0)
+    # An Express route is an http_route (the express_route kind had no
+    # producer and is gone, SCHEMA_VERSION 0.22.0): only go_handler is keyed.
+    assert set(REQUEST_PARAMETER_CONTRACTS) == {"go_handler"}
     assert REQUEST_PARAMETER_CONTRACTS["go_handler"] == ("typed", "*http.Request")
     # The analyzers file most handlers under the generic kind (the probes'
     # _GET_save_handler and Go's HandleFunc target are http_route), contracted
@@ -219,7 +221,7 @@ def test_the_generic_route_kind_is_contracted_per_language() -> None:
 
 def test_express_seeds_the_first_parameter_only_when_it_is_used() -> None:
     seeds = parameter_seeds(
-        _ingress((_JS_SAVE, "express_route"), (_JS_PING, "express_route")),
+        _ingress((_JS_SAVE, "http_route"), (_JS_PING, "http_route")),
         {_JS_SAVE: ("req", "res"), _JS_PING: ("req", "res")},
         [_edge(_JS_SAVE, "req", 6, 7), _edge(_JS_SAVE, "res", 6, 8), _edge(_JS_PING, "res", 11, 12)],
         {}, "javascript",
@@ -250,7 +252,7 @@ def test_no_seed_without_a_contract_a_ddg_or_a_typed_request_parameter() -> None
         [_edge("python:app.py:5-9:save:function", "x", 5, 6)], {}, "python",
     ) == []
     # A handler the DDG never walked.
-    assert parameter_seeds(_ingress((_JS_SAVE, "express_route")), {}, [], {}, "javascript") == []
+    assert parameter_seeds(_ingress((_JS_SAVE, "http_route")), {}, [], {}, "javascript") == []
     # A Go handler whose recorded parameters carry no *http.Request.
     assert parameter_seeds(
         _ingress((_GO_SAVE, "go_handler")), {_GO_SAVE: ("w", "r")}, [_edge(_GO_SAVE, "r", 10, 11)],
@@ -259,13 +261,13 @@ def test_no_seed_without_a_contract_a_ddg_or_a_typed_request_parameter() -> None
     ) == []
     # Another language's entries are not this language's seeds.
     assert parameter_seeds(
-        _ingress((_JS_SAVE, "express_route")), {_JS_SAVE: ("req",)}, [_edge(_JS_SAVE, "req", 6, 7)], {}, "go",
+        _ingress((_JS_SAVE, "http_route")), {_JS_SAVE: ("req",)}, [_edge(_JS_SAVE, "req", 6, 7)], {}, "go",
     ) == []
 
 
 def test_a_seeded_handler_is_a_represented_ingress_caller() -> None:
     seeds = parameter_seeds(
-        _ingress((_JS_SAVE, "express_route")), {_JS_SAVE: ("req", "res")},
+        _ingress((_JS_SAVE, "http_route")), {_JS_SAVE: ("req", "res")},
         [_edge(_JS_SAVE, "req", 6, 7)], {}, "javascript",
     )
     assert represented_ingress_callers([], [], frozenset(), "javascript", parameter_seeds=seeds) == {_JS_SAVE}
@@ -316,6 +318,46 @@ def test_a_marker_follows_a_dispatch_only_into_its_own_file() -> None:
     ) == []
     seeds = parameter_seeds(
         _ingress((marker, "http_route")), params, edges, {}, "javascript",
+        edges=[{"src": marker, "dst": wrong, "type": "dispatches_to"},
+               {"src": marker, "dst": right, "type": "dispatches_to"}],
+    )
+    assert [(s.handler, s.parameter, s.represents) for s in seeds] == [(right, "req", marker)]
+
+
+def test_the_own_file_rule_compares_whole_paths_when_a_path_holds_a_colon() -> None:
+    """The path is the one slot of a symbol id that may hold a colon
+    (ADR-0036 D1a). Read as ``split(":")[1]``, ``routes/v1:beta/index.js`` and
+    ``routes/v1:old/index.js`` are both ``routes/v1``, so a marker in the
+    first followed a dispatch into the second and seeded ``ids`` as its
+    request."""
+    marker = "javascript:routes/v1:beta/index.js:40-40:GET /users:function"
+    wrong = "javascript:routes/v1:old/index.js:40-44:list:function"
+    right = "javascript:routes/v1:beta/index.js:60-64:list:function"
+    params = {wrong: ("ids",), right: ("req", "res")}
+    edges = [_edge(wrong, "ids", 40, 41), _edge(right, "req", 60, 61)]
+    assert parameter_seeds(
+        _ingress((marker, "http_route")), params, edges, {}, "javascript",
+        edges=[{"src": marker, "dst": wrong, "type": "dispatches_to"}],
+    ) == []
+    seeds = parameter_seeds(
+        _ingress((marker, "http_route")), params, edges, {}, "javascript",
+        edges=[{"src": marker, "dst": wrong, "type": "dispatches_to"},
+               {"src": marker, "dst": right, "type": "dispatches_to"}],
+    )
+    assert [(s.handler, s.parameter, s.represents) for s in seeds] == [(right, "req", marker)]
+
+
+def test_the_own_file_rule_holds_for_a_route_whose_name_holds_a_colon() -> None:
+    """Express names a route by its pattern, and a pattern may hold a colon
+    (``GET /users/:id``). The path is read up to the span, so the name's colon
+    moves neither path."""
+    marker = "javascript:routes/index.js:40-40:GET /users/:id:function"
+    wrong = "javascript:other/index.js:40-44:show:function"
+    right = "javascript:routes/index.js:60-64:show:function"
+    params = {wrong: ("ids",), right: ("req", "res")}
+    seeds = parameter_seeds(
+        _ingress((marker, "http_route")), params,
+        [_edge(wrong, "ids", 40, 41), _edge(right, "req", 60, 61)], {}, "javascript",
         edges=[{"src": marker, "dst": wrong, "type": "dispatches_to"},
                {"src": marker, "dst": right, "type": "dispatches_to"}],
     )

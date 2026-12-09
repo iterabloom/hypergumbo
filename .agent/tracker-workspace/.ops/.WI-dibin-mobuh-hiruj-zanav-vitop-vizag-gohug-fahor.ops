@@ -1,0 +1,106 @@
+- op: create  # 3636
+  at: '2026-11-17T08:58:17Z'  # 3636
+  by: agent  # 3636
+  actor: jgstern_agent  # 3636
+  clock: 1  # 3636
+  nonce: '3636'  # 3636
+  data:  # 3636
+    kind: work_item  # 3636
+    title: "smart-test: a by-statement test selector that runs in shadow beside today's selection (plan step 2b)"  # 3636
+    status: todo_hard  # 3636
+    priority: 2  # 3636
+    parent:  # 3636
+    tags:  # 3636
+    - smart_test  # 3636
+    - fast_smart_test_plan  # 3636
+    - developer_experience  # 3636
+    isbefore: []  # 3636
+    duplicate_of: []  # 3636
+    not_duplicate_of: []  # 3636
+    pr_ref:  # 3636
+    description: "WHY. Today's selection is many times larger than the tests that run a changed statement. Replay of 37 PRs (fast_smart_test_11152026/): the manifests ran 57,221 test-seconds; the tests that run a changed statement are 13,955. The PRs are two groups: 21 need at most 35 test-seconds, 16 need 109 or more (median 951).\n\nWHAT. A selector that reads the statement records in the selection index and names tests, in SHADOW ONLY: it changes nothing about what runs. Each run that reaches pytest logs what the selector would have picked beside what ran and what failed.\n- a changed statement -> the tests whose record has that statement;\n- an edited block with no usable record -> every test that reached the block;\n- a new block -> the tests of its changed callers;\n- import-time code -> the import-closure rule as shipped (WI-nusil), which statement records cannot improve on;\n- a changed file that is not a .py under packages/*/src (YAML catalogues, scripts, fixtures): the replay did not cover these. The selector must name the rule it applies to each kind (today's rules: the top-level map, the read records, the declared gates) and never be silent about one.\n\nLIMITS OF THE EVIDENCE TO CARRY. 206 of 1,593 changed blocks in the replay could not be looked up, so \"21 of 37\" is an upper bound. Nothing in the replay says whether a test left out would have FAILED.\n\nOWNER RULING (decision 9). When this selector goes live, a PR runs EVERY test it selects, however long that takes. There is no budget cut.\n\nCLOSE CONDITION. The shadow log exists and a real run has written a row to it; each arm above has a test with a mutation control; an unlisted kind of changed file is reported, not skipped.\n\nSOURCE. ~/hypergumbo_lab_notebook/fast_smart_test_plan_11152026.md; the owner's rulings of 2026-11-17 are its second 'Made' table. Measurements: ~/hypergumbo_lab_notebook/fast_smart_test_followup_11172026/README.md, slice_graph_11152026/README.md, stale_graph_1a_11152026/README.md, fast_smart_test_11152026/README.md (the 37-PR replay)."  # 3636
+    fields: {}  # 3636
+- op: update  # f753
+  at: '2026-11-17T09:00:37Z'  # f753
+  by: agent  # f753
+  actor: jgstern_agent  # f753
+  clock: 2  # f753
+  nonce: f753  # f753
+  set: {}  # f753
+  add:  # f753
+    isbefore: [WI-pugol-sajov-fazah-romaj-lotag-hatuj-kogap-tovor]  # f753
+- op: update  # 6f5e
+  at: '2026-11-17T09:00:37Z'  # 6f5e
+  by: agent  # 6f5e
+  actor: jgstern_agent  # 6f5e
+  clock: 3  # 6f5e
+  nonce: 6f5e  # 6f5e
+  set: {}  # 6f5e
+  add:  # 6f5e
+    isbefore: [WI-gapal-tarid-vifub-jopoh-zazud-dataz-giluz-zazih]  # 6f5e
+- op: update  # b8f3
+  at: '2026-11-17T09:00:37Z'  # b8f3
+  by: agent  # b8f3
+  actor: jgstern_agent  # b8f3
+  clock: 4  # b8f3
+  nonce: b8f3  # b8f3
+  set: {}  # b8f3
+  add:  # b8f3
+    isbefore: [WI-tunoz-vidid-zihig-vusun-mogug-bipah-galid-zudos]  # b8f3
+- op: discuss  # 863e
+  at: '2026-11-17T15:59:04Z'  # 863e
+  by: agent  # 863e
+  actor: jgstern_agent  # 863e
+  clock: 5  # 863e
+  nonce: 863e  # 863e
+  message: "MEASURED BEFORE BUILDING, 2026-11-17 (~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/stmt/replay2.py, replay2_out.txt; summary in STATUS.md). (1) THE PLAN'S EVIDENCE WAS HINDSIGHT: replay.py read 'tests that ran a changed statement' from records of the block AFTER the change (it required the index digest to equal the PR's head). Before a merge only the records of the block as it WAS exist. (2) A RULE THAT USES ONLY THOSE: edited/deleted statement -> tests that ran it; INSERTED statement -> tests that ran its anchor (the statement before it in the same list, else the one it is nested in, else the block's entry = every test that reached the block; an except clause anchors to its try; a docstring, global/nonlocal or bare annotation cannot be an anchor); digest moved with no statement changed (signature, decorator) -> every test that reached the block; a NEW function -> nothing of its own (the changed callers' tests and the change's edited test files). (3) RESULT over 45 PRs: on the 989 replayable changed blocks that existed before, that rule holds every test the hindsight rule holds (989 of 989). Cost 6,722 test-seconds against hindsight's 6,830 and block level's 10,957. Of 31 PRs with at least half their blocks replayable, 20 fit 60 test-seconds under both rules. New functions: 106 in 13 fully replayable PRs, 587 tests ran one, all held by the rule or by an edited test file. 1,047 of 2,283 changed blocks were NOT replayable (edited again since). NOT IN THE DATA: a new method overriding an inherited one, reached by unchanged callers (INV-bifih's shape); the selector needs a stated rule for it. (4) WHAT THE DESCRIPTION DID NOT SEE: selection_index drops a block's statement records when a fold stores another digest for it, so after the first local run on an edited function the records a pre-merge selector needs are gone and it would select at block level for exactly the blocks a change edits. The selector therefore needs the index to KEEP superseded records by digest and to CARRY a record FORWARD for tests the change provably does not affect. Both are index-format changes; they are part of this item's work, not optional."  # 863e
+- op: discuss  # 7a29
+  at: '2026-11-17T17:31:39Z'  # 7a29
+  by: agent  # 7a29
+  actor: jgstern_agent  # 7a29
+  clock: 6  # 7a29
+  nonce: 7a29  # 7a29
+  message: "PR #2232 merged (dev bc46260a7): FIRST PART, RECORDING ONLY. statement_diff.py (which old statements a change makes a test answer for), statement_select.py (the selector), and a `by_statement` object in every row of run_records.jsonl, computed by `coverage-select run-record` BEFORE the run is folded into the index: answers per changed function, tests it would select, by_block, unknown_blocks, failed_reaching_a_changed_block, failed_not_selected. The description's close condition for THIS part holds: a real run wrote a row (several did, 2026-11-17 16:26 UTC on); each rule has a test and a mutation (31 mutations, all red); a kind of changed file the selector has no rule for is reported, not skipped, only in this sense: non-.py changes are simply not in by_statement, and that is NOT YET SAID IN THE ROW. Still owed. THE ITEM STAYS OPEN. Owed before the selector is worth switching on: (1) the index keeps superseded statement records by digest (today an edited function reads 'no record of the block as it was' after its first test run, so every test that reached it is kept); (2) a record is carried forward for tests a change does not affect; (3) rows for the 362 functions the index has never seen (a full local fold); (4) the row names the changed files the selector has no rule for; (5) the new-method rule is a guess. Also merged with it: python.yaml completeness for difflib.SequenceMatcher (both claims gates were red without it), and a fix to my own execution test, which had switched coverage off in CI (its own item)."  # 7a29
+- op: discuss  # e3cd
+  at: '2026-11-17T18:25:52Z'  # e3cd
+  by: agent  # e3cd
+  actor: jgstern_agent  # e3cd
+  clock: 7  # e3cd
+  nonce: e3cd  # e3cd
+  message: "Merged as PR #2234, dev SHA 5e8bcbca0011."  # e3cd
+- op: discuss  # fa80
+  at: '2026-11-17T18:26:29Z'  # fa80
+  by: agent  # fa80
+  actor: jgstern_agent  # fa80
+  clock: 8  # fa80
+  nonce: fa80  # fa80
+  message: "PR #2234 merged (dev 5e8bcbca0): owed item (1) of my previous note is done. The index keeps the statement records a fold drops, under their version (kept_version / kept_record, last 8 superseded versions per function; 8 is my number), statement_records_at reads a function's records for a given digest and the selector reads through it. Behavioural evidence, live index, 2026-11-17 ~18:20 UTC: after a self-selecting run on the branch folded, statement_records_at(_forget_dead_checkouts at the digest of the branch's first commit, which that fold superseded) returned 22 tests, 22 with a record; before this change that version's records were gone. 15 mutations red. NOT evidence of narrowing at a base: on that branch the base's records were in two first-shape tables I dropped by hand when I changed the table shape, so the base read None. FOUND while checking: smart-test folds only a run that selected for itself or a full run; a run given test files by name is not folded. My runs are mostly by name, so the index's records of many functions were of versions days old (store_edges: the 11-15 version) and the selector answered 'no record of the block as it was'. A full run on dev is in progress to fold every function at dev's version; my pre-PR procedure now starts with one self-selecting run. Item (2), carry-forward, is NOT being built now: it matters only once the selector selects (until then every test that reached a changed function runs and gets a fresh record) and it is sound only for a test the whole change does not affect, i.e. exactly as sound as the selector. It belongs with the switch. Still owed here: (3) the full fold (running), (4) the row names the changed files the selector has no rule for, (5) the new-method rule is a guess. THE ITEM STAYS OPEN."  # fa80
+- op: discuss  # 1e56
+  at: '2026-11-22T11:15:30Z'  # 1e56
+  by: agent  # 1e56
+  actor: jgstern_agent  # 1e56
+  clock: 9  # 1e56
+  nonce: '1e56'  # 1e56
+  message: "PR #2334: the two owed points that were still open, and the state of the three.\n(3) rows for functions the index had never seen: DONE before this PR. Census at a5b3cca93: 6,806 functions in the six measured packages; 6,758 have a statement record; 25 are in sketch_embeddings.py (omitted from coverage); 23 have a block row and no test pair. (The tracker package is never measured.) New fact: the index spells paths per checkout, so a run from another worktree is UNKNOWN for every block and never narrowed.\n(4) the run row names the changed files the selector has no rule for: files_not_judged landed in PR #2238; its gap is closed here: a change with no package source used to give by_statement null, and now gives the full row with files_not_judged. Rows written before are unchanged.\n(5) the new-method rule is no longer a guess. A new method of an existing class also selects every test that ran the method it overrides (bases read from the class statement, followed through the file's imports to repository source: new module new_def_reach.py). A base that is not repository source answers UNRESOLVED_BASE and nothing is narrowed. A new decorated def and a second def shadowing a name are handled the same safe way. The INV-bifih shape was reproduced as a failing test first: class B(A) gains m; the test paired only with A.m was not selected and narrowing did not refuse; now it is selected. 14 mutations red.\nCLOSE CONDITION, clause by clause: (a) the log exists and a real run has written a row: holds (2,104 rows with answers). (b) each arm has a test with a mutation control: holds; the older arms' mutation tables were not re-run here. (c) an unlisted kind of changed file is reported, not skipped: holds for rows written from this PR on.\nNOT COVERED, filed: a class that gains a method which a subclass lists before another base defining the name; names reached only through getattr; the smart-test bed cannot score this selector (target mode switches it off), so INV-bifih's bed scenario is not added. The item's title still says \"in shadow\": the selector has been live since 2026-11-18, and coverage-select statement-bar today prints MISSED for one run of 2026-11-19 (a failed test left out: test_inv_vopuh_sigpipe.py::test_main_catches_broken_stdout_pipe_and_exits_quietly), which this PR does not address.\n\nFILED FROM THIS: WI-saful (what the new-def rule does not cover; the bed), WI-pikuf (playbook). The probe counted 864 run rows with by_statement null for a YAML or script change, the selector work counted 229 with changed files and no source plus 22 with no change among rows written since the field exists: not reconciled. THE ITEM IS LEFT OPEN (open by owner ruling); its three close-condition clauses hold as stated above."  # 1e56
+- op: discuss  # 72cc
+  at: '2026-11-22T19:07:02Z'  # 72cc
+  by: agent  # 72cc
+  actor: jgstern_agent  # 72cc
+  clock: 10  # 72cc
+  nonce: 72cc  # 72cc
+  message: "PR #2341 (dev 4e36a3a36): the one thing the item's record still held against the selector is resolved, and the two loose ends are measured.\n\n1. THE MISS. coverage-select statement-bar read MISSED from 2026-11-19 (one run with a failed test left out). The plan's rule for a miss is \"it stays off and is filed\"; neither was done, and my note of 11-22 only mentioned it. Looked at now: the failed test (test_inv_vopuh_sigpipe.py::test_main_catches_broken_stdout_pipe_and_exits_quietly) was edited in the same uncommitted change (snapshot cf2c1c79: its assertion went from rc == 1 to rc == 141 while the `return 1` it checks in cli.main was unchanged). A test written first and run red. The selector was right that no changed statement reached it, and the live narrowing never deselects a test of a changed test file (smart-test hands those files over as `whole`). The count did not know that rule. Fix: evaluate_statement_bar sets aside a failed test whose own file is among the row's changed files, in the miss list and the at-risk list, and prints what it set aside.\n   REPRO RE-RUN on dev 2b1c42d93, 2026-11-22 ~19:10Z: `scripts/coverage-select statement-bar` exits 0 (it exited 1 before): 3,994 rows; a failed test at risk in 191 runs; the selector left tests out in 79 of them (bar 30); RUNS WITH A FAILED TEST LEFT OUT 0; \"failed tests of a changed test file, set aside: 159 in 27 run(s)\"; verdict MET. Before the fix on the same records: 218 / 101 / 1 / MISSED. Output kept: movur_dibin_11222026/dibin/bar_on_dev.txt.\n   One row now reads \"the selector failed\": 2026-11-22T18:23:59Z, written by a mutation control of statement_diff.py (KeyError under the mutation), not by merged code.\n\n2. CLOSE CONDITION, clause (b), re-run today because its tables dated from 11-17: 42 of the older one-line mutations (statement_diff 19, statement_select / coverage-select 8, kept records 15) still apply to the text, 42 red. 9 no longer apply (the code was rewritten); 12 written against today's text, 12 red. With the 11 for this change: 65 mutations, 65 red (one first try did not type-check and was redone). Tables: movur_dibin_11222026/dibin/mutations*.tsv.\n\n3. CARRY-FORWARD (owed point 2 of 11-17, never built): measured instead. A test the narrowing leaves out gets no record of the function's new version, so the next change to that function selects it whole (statement_select: a test with no record of the base version is selected). That costs narrowing, not soundness. On the live index: 492 functions have a kept older version; of their 779,114 test pairs, 34,015 have no record, and 29,888 of those have a record of an older version (the ones a carry-forward would serve). A local `smart-test --full` resets it. Not built; filed.\n\n4. THE TWO COUNTS LEFT UNRECONCILED on 11-22 (864 against 229 + 22): different definitions. 864 = rows with no selector answer whose change names ANY YAML or scripts/ file, over all rows, including the 1,448 written before the field existed (most of them also changed source). Rows written since the field exists (2026-11-17T16:26Z) with changed files and no package source: 246 with no answer today (221 at the time of the probe, 229 a little later), plus 22 with no change at all. Since PR #2334 such a row holds an answer (11 so far).\n\nSTATE. All three clauses of the close condition hold (a: over 2,199 rows hold an answer; b: above; c: files_not_judged, since PR #2334). The selector is live (switched on 2026-11-18 under WI-pugol), so the title's \"in shadow\" describes the item as filed, not the code. NOTHING IS OWED ON THIS ITEM. It is left open only because the lab notebook listed it as \"open by ruling\" and I could not find the ruling's text: closing it is the owner's word.\nNOT COVERED: the count still cannot see the other files a run reads whole (a changed conftest, fixture, or document a gate reads); that errs toward counting a miss that could not happen. Plan step 2c is WI-gapal."  # 72cc
+- op: update  # c0b2
+  at: '2026-11-24T05:19:37Z'  # c0b2
+  by: agent  # c0b2
+  actor: jgstern_agent  # c0b2
+  clock: 11  # c0b2
+  nonce: c0b2  # c0b2
+  set:  # c0b2
+    status: done  # c0b2
+- op: discuss  # 0f2a
+  at: '2026-11-24T05:19:37Z'  # 0f2a
+  by: agent  # 0f2a
+  actor: jgstern_agent  # 0f2a
+  clock: 12  # 0f2a
+  nonce: 0f2a  # 0f2a
+  message: "CLOSED on the item's own close condition; nothing was built for it in PR #2354 (the owner's request of 2026-11-23 listed this item among thirteen \"minus any already done\": it was already done). I close it as done on that request and on the record below; reopening is the owner's word, as closing was.\nCLOSE CONDITION, re-read on dev 39bef1108, 2026-11-24:\n(a) \"the shadow log exists and a real run has written a row\": ~/hypergumbo_lab_notebook/run_records.jsonl holds 5,129 run rows; scripts/coverage-select statement-bar reads 2,841 that hold the selector's answer.\n(b) \"each arm has a test with a mutation control\": 65 mutations, 65 red, on 2026-11-22 (note of that day); NOT re-run today, and the selector's code did not change in PR #2354.\n(c) \"an unlisted kind of changed file is reported, not skipped\": the three newest rows with an answer (2026-11-24) each carry files_not_judged, listing .ci/affected-tests.txt, CHANGELOG.md, docs/ARCHITECTURE.md and the ADR files of the change.\nTHE BAR READS MISSED TODAY, AND WHY. scripts/coverage-select statement-bar on dev 39bef1108 exits 1: RUNS WITH A FAILED TEST LEFT OUT 1, verdict MISSED (v19_11232026/dibin/bar_on_dev.txt). It exited 0 with verdict MET six hours earlier (dibin/bar.txt). The one run is a pre-PR step of 2026-11-24T04:33Z that ran out of space in /tmp (2 failed and 14,853 errors, OSError 28); the same files at the same commit passed alone 15 minutes later (23,369 passed). The bar cannot tell such a run from a selection miss: filed as WI-dakog-punuz-mizik-tarif-somir-vabid-liham-zovig. The bar is not part of this item's close condition; the selector is live under WI-pugol.\nThe title's \"in shadow\" describes the item as filed: the selector has been live since 2026-11-18."  # 0f2a

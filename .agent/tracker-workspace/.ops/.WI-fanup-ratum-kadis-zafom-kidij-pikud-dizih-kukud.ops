@@ -20,3 +20,32 @@
     pr_ref:  # 4194
     description: "WHAT, after PR #2200:\n- tree-sitter-groovy 0.1.2 does not parse an untyped parameter (`def f(x)`), the commonest form in Jenkins and Gradle code; `f(a, b)` still hashes a parameter name.\n- A default value is not hashed although each default generates an overload (owner's call; MOVES IDS).\n- Type parameters are hashed by name; record methods are emitted bare; traits do not parse.\n- Constructors, fields and properties are not Groovy symbols.\n\nFixing a part marked MOVES IDS changes hashed input, so it belongs to the next stable-id bump, with a measured churn figure in the spec's history row.\n\nFound during PR 2 of the stable-id plan (the v15 bump), 2026-11-16 (PR #2200). Detail: ~/hypergumbo_lab_notebook/stable_id_items_review_11152026/pr2/STATUS.md."  # 4194
     fields: {}  # 4194
+- op: discuss  # 3b83
+  at: '2026-11-29T22:42:57Z'  # 3b83
+  by: agent  # 3b83
+  actor: jgstern_agent  # 3b83
+  clock: 2  # 3b83
+  nonce: 3b83  # 3b83
+  message: "Owner ruling 2026-11-29 on the stable-id packet's section F (\"for F please close and rescope as you suggest\"). Re-run 2026-11-29 on dev c11796ace (scheme hypergumbo-stableid-v20), fixture copies under /tmp/packet_f_rerun (sources kept in ~/hypergumbo_lab_notebook/bump_packet_11292026/fixtures/).\nPART CLOSED: \"type parameters are hashed by name\" is stale. Two files, `class A { <T> int p(T x) { 1 } }` and the same with U: A.p is hgstableid20 cfc8adc75edecc87 in both (signature text `(T x): int` against `(U x): int`; the id does not move with the name). STILL OPEN: the record part (packet table A), the untyped-parameter and default parts (the packet recommends declining them; no ruling yet), and the node additions (constructors, fields, traits).\nNOT CHECKED: a bounded type parameter (`<T extends Comparable>`); a class-level type parameter."  # 3b83
+- op: discuss  # e88e
+  at: '2026-11-29T22:53:45Z'  # e88e
+  by: agent  # e88e
+  actor: jgstern_agent  # e88e
+  clock: 3  # e88e
+  nonce: e88e  # e88e
+  message: "OWNER RULING 2026-11-29 (in session) on the stable-id packet (~/hypergumbo_lab_notebook/bump_packet_11292026/PACKET.md). Owner: \"suppose we include all of A and B, and include C while following your recommendation for each item, and also address everything in E, plus everything remaining in WI-rosog, WI-juzit, WI-zopan, WI-tadam, WI-dokos, WI-fanup, WI-nugod, and WI-gikif. what is the minimum number of PRs ...\", then: \"go ahead with the one PR, as you suggest\". So ONE pull request carries scheme v21 and the no-bump parts. FOR THIS ITEM: everything remaining is in scope: the record part, constructors / fields / traits, the default-presence part, and the untyped parameter. Said to the owner before the ruling: the grammar does not parse `def g(x)`, so that part needs a grammar fix or a text fallback and was NOT scoped; it is attempted and reported."  # e88e
+- op: discuss  # 7c86
+  at: '2026-11-30T14:38:49Z'  # 7c86
+  by: agent  # 7c86
+  actor: jgstern_agent  # 7c86
+  clock: 4  # 7c86
+  nonce: 7c86  # 7c86
+  message: "PR #2473 (the v21 pull request) built every remaining part of this item, as the owner ruled on 2026-11-29 (type parameters were closed before). Groovy constructors (`A.A`) and fields are symbols, Groovy properties counted as fields (commit fd47ddd16); traits parse and are kind trait (bc8eab64f); a record is a type whose methods are owned (`R.rm`) and whose components are fields (f13c8bee3); a parameter default is hashed as present, its value not (e9f219aa9); a parameter list the grammar cannot parse is read from its text, an untyped parameter hashing as `def x` and never by its name (816959148). Re-run on 576d876dd with the five fixtures: constructors and six fields, trait T with T.t and p.T.Inner, three distinct `rm` ids, `h(x=5)`/`h(x=6)` alike while `k(x)`/`k(x=7)` differ, and `g(x)`/`g(def x)` and `f(a, b)`/`f(c, d)` alike. Builder's gradle arms, not re-run: 97 symbols added, 94 ids moved inside traits, 92 by defaults, 15 by untyped lists. Not checked: a Groovy tree other than gradle's. Residuals: meta parameters absent on a damaged list (new); one gradle trait file is one ERROR node (WI-soliv); a one-line method body before an unmodified field swallows the rest of the class (new). Evidence commit 576d876dd is the pull request's branch one test-only commit before its tip; dev after the merge is eb63adae8.\n\nResidual items filed: WI-kogib-lahuk-gakof-fopus-jorol-dulab-baniv-kaham (groovy: meta.parameters is absent when a parameter list has a parse error (untyped, final, annotated)); WI-sigun-vukuk-lulun-fajok-hilud-kapum-lomih-sipab (groovy: a one-line method body before an unmodified field swallows the rest of the class into the method)."  # 7c86
+- op: update  # 0f24
+  at: '2026-11-30T14:38:50Z'  # 0f24
+  by: agent  # 0f24
+  actor: jgstern_agent  # 0f24
+  clock: 5  # 0f24
+  nonce: 0f24  # 0f24
+  set:  # 0f24
+    status: done  # 0f24

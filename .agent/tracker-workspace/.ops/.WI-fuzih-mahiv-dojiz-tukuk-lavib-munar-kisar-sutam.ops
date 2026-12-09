@@ -1,0 +1,21 @@
+- op: create  # 5f7f
+  at: '2026-12-07T05:06:52Z'  # 5f7f
+  by: agent  # 5f7f
+  actor: jgstern_agent  # 5f7f
+  clock: 1  # 5f7f
+  nonce: 5f7f  # 5f7f
+  data:  # 5f7f
+    kind: work_item  # 5f7f
+    title: "kotlin: constructor delegation this(..) / super(..) and a supertype call draw no edge; a secondary constructor's body calls sit on the class"  # 5f7f
+    status: todo_hard  # 5f7f
+    priority: 3  # 5f7f
+    parent:  # 5f7f
+    tags:  # 5f7f
+    - analysis_quality  # 5f7f
+    - step8_followup  # 5f7f
+    isbefore: []  # 5f7f
+    duplicate_of: []  # 5f7f
+    not_duplicate_of: []  # 5f7f
+    pr_ref:  # 5f7f
+    description: "OBSERVED: a Kotlin secondary constructor's delegation `: this(..)` / `: super(..)`, and a class header's supertype call `: Base(1)`, draw no edge (fixtures of the step 8 review, ~/hg_wt_scratch/step8/kotlin_review/fx/; same on dev). Calls in a secondary constructor's body are anchored on the class, not on the constructor symbol.\nWHAT IT COSTS after step 8: a construction that selects a secondary constructor has an edge to it, but nothing leads from the secondary to the primary it must delegate to, so a walk from the chosen constructor does not reach what the primary's defaults or the supertype's constructor run (the walk from the TYPE still reaches every constructor through `initializer_hops`). 26 sites on okhttp and 6 on detekt are delegation sites the ceiling measurement classified and the build leaves without an edge.\nPLANNED SHAPE (the step 8 design, ~/hg_wt_scratch/step8/DESIGN_constructions.md §9 \"PR D\"): delegation edges as `calls` from the constructor, chosen by the same core chooser; then the secondary's body calls drawn from its symbol.\nCLOSE WHEN: okhttp `Route.kt` (the design's instance) draws its delegation edges, the 26 + 6 sites are re-classified against the built map, and `dead-code-maybe` and test-coverage before/after are listed."  # 5f7f
+    fields: {}  # 5f7f

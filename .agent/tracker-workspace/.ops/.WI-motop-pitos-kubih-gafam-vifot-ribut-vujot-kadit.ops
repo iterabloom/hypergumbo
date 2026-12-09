@@ -1,0 +1,51 @@
+- op: create  # b5ab
+  at: '2026-11-28T20:08:32Z'  # b5ab
+  by: agent  # b5ab
+  actor: jgstern_agent  # b5ab
+  clock: 1  # b5ab
+  nonce: b5ab  # b5ab
+  data:  # b5ab
+    kind: work_item  # b5ab
+    title: "c: a call to a function in a header the C++ analyzer owns is unresolved (about 400 right edges on zstd, bound until batch 5g by the Lua FFI linker's bare-name pass)"  # b5ab
+    status: todo_hard  # b5ab
+    priority: 2  # b5ab
+    parent:  # b5ab
+    tags:  # b5ab
+    - shared_call_resolution  # b5ab
+    - analysis_quality  # b5ab
+    - c  # b5ab
+    isbefore: []  # b5ab
+    duplicate_of: []  # b5ab
+    not_duplicate_of: []  # b5ab
+    pr_ref: '#2444'  # b5ab
+    description: "PURPOSE\nThe right edges that ADR-0064 batch 5g removed when it stopped the Lua FFI linker from rebinding other languages' calls, and the route that would bind them with evidence.\n\nSTATEMENT\nA C call to a function defined in a header its file includes is bound to that function, whichever analyzer owns the header.\n\nWHAT HAPPENS NOW\nIn a tree that holds C++ files the C++ analyzer owns every header (`header_owner`), so `c.py` does not see a header's `static inline` functions, and a C call to one is an unresolved edge. Until batch 5g the Lua FFI linker bound such an edge by bare name (448 on zstd, a tree with no Lua). A blind judge read 10 of them: 9 were right, 1 wrong (`mem.h` resolved to the vendored kernel copy). So about 400 right edges on that tree are unresolved since batch 5g. Of the 51-tree set only zstd had such edges on 2026-11-25.\n\nWHAT IT NEEDS\nThe shared layer already has the mechanism: a file scope whose open wildcards are the files `include_closure.reached` lists, read by `inherited_calls` (\"a bare name no binding names is asked of the files imported wholesale\"; one function or none). Missing: `c.py` handing over that scope; `c` in the linker's declared inputs; and C and C++ being one call language there (`type_visibility._ONE_CALL_LANGUAGE`), which changes how every C++ call is asked and must be armed on the C++ trees of batch 5d and judged. An include that several repository files could answer (zstd's `mem.h` and `contrib/linux-kernel/mem.h`) reaches both, so those names would be a tie on this route: the build's `-I` order is not read.\n\nNOT CHECKED\nHow many of the 187 C++ edges the linker lost (4 of 15 read were right) this route would restore. Trees other than zstd.\nSource: ~/hypergumbo_lab_notebook/batch5g_11282026/DESIGN.md (Log), judge/judgments_c.jsonl (group lost_path_named), judgments_cpp.jsonl."  # b5ab
+    fields: {}  # b5ab
+- op: discuss  # fe42
+  at: '2026-11-29T04:57:38Z'  # fe42
+  by: agent  # fe42
+  actor: jgstern_agent  # fe42
+  clock: 2  # fe42
+  nonce: fe42  # fe42
+  message: "Seen downstream, 2026-11-29 (the dead-code sample of the downstream measurement; ~/hypergumbo_lab_notebook/downstream_11292026/cause_dead.txt): 4 of the 16 sampled functions that dead-code-maybe lists at the end of ADR-0064 and did not list at its start are zstd functions whose caller's edge was this item's (ZBUFFv07_freeDCtx and ZBUFFv04_createDCtx called from lib/legacy/zstd_legacy.h; ZSTD_cwksp_move and ZSTD_cwksp_check_available, defined in lib/compress/zstd_cwksp.h, called from zstd_compress.c). A blind judge found all four live. zstd has 360 such new candidates (91 old ones gone); how many of the 360 are this item's was not counted."  # fe42
+- op: discuss  # cd42
+  at: '2026-11-29T12:03:53Z'  # cd42
+  by: agent  # cd42
+  actor: jgstern_agent  # cd42
+  clock: 3  # cd42
+  nonce: cd42  # cd42
+  message: "OWNER RULING 2026-11-29: \"WI-motop: go\". Put with it: it is a full batch (it changes how every C++ call is asked; before/after runs and Opus judges), and an include that two repository files could answer (zstd's two mem.h) stays unbound."  # cd42
+- op: update  # 2bf0
+  at: '2026-11-29T17:55:01Z'  # 2bf0
+  by: agent  # 2bf0
+  actor: jgstern_agent  # 2bf0
+  clock: 4  # 2bf0
+  nonce: 2bf0  # 2bf0
+  set:  # 2bf0
+    status: done  # 2bf0
+- op: discuss  # be4d
+  at: '2026-11-29T17:55:02Z'  # be4d
+  by: agent  # be4d
+  actor: jgstern_agent  # be4d
+  clock: 5  # be4d
+  nonce: be4d  # be4d
+  message: "Built (owner ruling 2026-11-29: \"go\"), PR #2461 (dev 370fcb75e; the merged tree is byte-identical to the measured one). Each C file hands over a table of the files its includes reach; the shared linker binds a call the analyzer left open to the one function of the name in those files, whichever analyzer owns the file (type_visibility.callable_in_a_named_file).\n\nRE-RUN ON THE ITEM'S TREE (zstd), before and after: 616 calls edges gained from .c files to functions of headers the C++ analyzer owns (this item counted about 400 right edges lost of 448); 0 lost, 0 retargeted, 0 nodes changed. hiredis: 64 gained. The 61 other trees of the 63 measured: identical record for record (tmux and redis src, trees of C alone, among them).\nTHE FOUR FUNCTIONS OF THIS ITEM'S 2026-11-29 DISCUSSION ENTRY, incoming calls edges before -> after on zstd: ZSTD_cwksp_move 0 -> 3 (from lib/compress/zstd_compress.c); ZSTD_cwksp_check_available 1 -> 3 (zstd_compress.c added); ZBUFFv07_freeDCtx 1 -> 1 and ZBUFFv04_createDCtx 0 -> 0: NOT restored. Those two are called from lib/legacy/zstd_legacy.h, a header the C++ analyzer owns, into a .c file: the other direction, which this change does not open (noted on WI-vafij with its count).\nJUDGED: a blind Opus judge read 30 of the 680 (20 zstd, 10 hiredis) and 4 controls aimed at a namesake in a file the caller does not include: 30 of 30 right, 4 of 4 controls wrong. 11 mutations of the new code, 11 red.\n\nNOT AS THIS ITEM'S \"WHAT IT NEEDS\" SAID: C and C++ were NOT made one call language. Built and measured first, that lost 146 C++ binds on four trees (zstd 81, meson's fixtures 25, hiredis 24, libzmq 16) and gained none: a C++ bare name, looked up by declared name with no include to scope it, met the static namesakes of unrelated .c files (no declared name: a tie). The widening is one-way and only for a file the caller's table names. So this item's NOT CHECKED question (how many of the 187 C++ edges the old linker lost would this route restore) has the answer: none, the C++ side is untouched.\n\nLEFT OPEN, counted on zstd, and where it lives:\n- 27 calls stay unresolved because both copies of mem.h (lib/common, contrib/linux-kernel) are reached and define the name: the tie the owner was told stays unbound (the build's -I order is not read).\n- 7 calls are bound by c.py's own name step (step 3) to lib/legacy/zstd_v05.c while a reached header defines the name; that function is static through the MEM_STATIC macro: noted on WI-togug.\n- CUDA and Objective-C callers: not measured (WI-pilom for CUDA includes)."  # be4d

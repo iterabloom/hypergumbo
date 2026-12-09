@@ -14,6 +14,7 @@ from hypergumbo_lang_extended1.pony import (
     find_pony_files,
     is_pony_tree_sitter_available,
 )
+from hypergumbo_core.identity_schemes import STABLE_ID_PREFIX
 
 
 def make_pony_file(tmp_path: Path, name: str, content: str) -> Path:
@@ -311,7 +312,7 @@ actor Main
         assert re.match(
             r"^pony:.*test\.pony:\d+-\d+:Main:actor$", actor.id
         ), actor.id
-        assert re.match(r"^hgstableid15:[0-9a-f]{16}$", actor.stable_id)
+        assert re.match(r"^" + STABLE_ID_PREFIX + r"[0-9a-f]{16}$", actor.stable_id)
 
     def test_span_info(self, tmp_path: Path) -> None:
         make_pony_file(tmp_path, "test.pony", """
@@ -505,7 +506,7 @@ actor Main
         result = analyze_pony(tmp_path)
         assert not result.skipped
         assert len(result.symbols) >= 1
-        canonical = re.compile(r"^hgstableid15:[0-9a-f]{16}$")
+        canonical = re.compile(r"^" + STABLE_ID_PREFIX + r"[0-9a-f]{16}$")
         for sym in result.symbols:
             assert canonical.match(sym.stable_id), (sym.kind, sym.name, sym.stable_id)
 
@@ -537,3 +538,41 @@ class TestPonyCyclomaticComplexity:
         for s in result.symbols:
             if s.kind not in ('constructor', 'method'):
                 assert s.cyclomatic_complexity is None, (s.kind, s.name)
+
+
+class TestPonyResolvedBy:
+    """``meta["resolved_by"]`` per route of the call lookup (audit 0030)."""
+
+    def test_each_route_carries_its_value(self, tmp_path: Path) -> None:
+        make_pony_file(tmp_path, "main.pony", """actor Main
+  new create(env: Env) =>
+    helper()
+    Other.make()
+    Counter()
+    Other()
+    missing()
+
+  fun helper() =>
+    None
+
+class Counter
+  new create() =>
+    None
+""")
+        make_pony_file(tmp_path, "other.pony", """primitive Other
+  fun make() =>
+    None
+""")
+        result = analyze_pony(tmp_path)
+        marks = {
+            e.dst.split(":")[-2]: e.resolved_by
+            for e in result.edges if e.edge_type == "calls"
+        }
+        # A bare helper() is a member of the enclosing actor.
+        assert marks["Main.helper"] == "own_type"
+        # Other.make() names its owner.
+        assert marks["Other.make"] == "qualified"
+        # A bare name in this file's table, then in the run's.
+        assert marks["Counter"] == "same_file"
+        assert marks["Other"] == "name"
+        assert marks["missing"] is None

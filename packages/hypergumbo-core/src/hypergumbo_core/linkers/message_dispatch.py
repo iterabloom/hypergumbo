@@ -11,6 +11,14 @@ cross-family consolidation.) Both ends are synthetic nodes minted per site
 carry confidence 0.70, and a write and a read in the same file are never
 paired.
 
+A stand-in's NAME carries its role, ``message_sender:ping`` /
+``message_handler:ping``, and its id's name slot is that name sanitized
+(``javascript:s.js:2-2:message_sender.ping:function``; ADR-0036 Ruling 1);
+the channel itself is ``meta["channel"]``. With the channel bare in the name
+slot, a one-line function the analyzer declared under the channel's name on
+that line (``function ping() { ws.send({ type: 'ping' }) }``) had the same id,
+and a line that both handles and sends one channel minted one node for both.
+
 Two API surfaces are covered:
 
 **JavaScript/TypeScript (string-discriminated messages):**
@@ -38,14 +46,13 @@ This linker matches senders to handlers by message type name.
 """
 from __future__ import annotations
 
-import hashlib
 import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ..analyze.base import make_symbol_id
+from ..analyze.base import make_symbol_id, mint_stand_in_fingerprint
 from ..ir import AnalysisRun, Edge, PASS_VERSION, Span, Symbol, make_pass_id
 from .registry import (
     LinkerActivation,
@@ -277,16 +284,20 @@ def link_message_dispatch(
             sub_lang = js_ts_language_from_path(Path(read.file_path)) if read.api == "js_dispatch" else "rust"
             # WI-lusoh: canonical ids whose kind slot is the node's kind. The
             # role (sender / handler) is meta.framework_role; it was the kind
-            # slot, which id-format:F3's round-trip flags. A sender and a
-            # handler share an id only if one line is both a send and a handle
-            # site for the same channel.
+            # slot, which id-format:F3's round-trip flags. It is in the name
+            # (WI-supar), and the name is the name slot (Ruling 1), so a
+            # one-line function the analyzer declared under the channel's
+            # name, or a send and a handle of one channel on one line, keep
+            # distinct ids.
+            pub_name = f"message_sender:{write.channel}"
+            sub_name = f"message_handler:{read.channel}"
             pub_id = make_symbol_id(
                 pub_lang, write.file_path, write.line, write.line,
-                write.channel, "function",
+                pub_name, "function",
             )
             sub_id = make_symbol_id(
                 sub_lang, read.file_path, read.line, read.line,
-                read.channel, "function",
+                sub_name, "function",
             )
 
             if pub_id not in seen_sym_ids:
@@ -300,11 +311,11 @@ def link_message_dispatch(
                     stable_id=None,
                     shape_id=None,
                     display_label=f"dispatch.send({write.channel})",  # ADR-0032
-                    fingerprint=hashlib.sha256(pub_id.encode()).hexdigest()[:16],
+                    fingerprint=mint_stand_in_fingerprint(pub_id),
                     # ADR-0027 Phase 3 / audit-findings 0013: framework-role
                     # leak.
                     kind="function",
-                    name=write.channel,
+                    name=pub_name,
                     path=write.file_path,
                     language=None,
                     discovery_language=pub_lang,
@@ -332,11 +343,11 @@ def link_message_dispatch(
                     stable_id=None,
                     shape_id=None,
                     display_label=f"dispatch.handle({read.channel})",  # ADR-0032
-                    fingerprint=hashlib.sha256(sub_id.encode()).hexdigest()[:16],
+                    fingerprint=mint_stand_in_fingerprint(sub_id),
                     # ADR-0027 Phase 3 / audit-findings 0013: framework-role
                     # leak.
                     kind="function",
-                    name=read.channel,
+                    name=sub_name,
                     path=read.file_path,
                     language=None,
                     discovery_language=sub_lang,

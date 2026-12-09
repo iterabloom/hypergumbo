@@ -52,6 +52,32 @@ Enclosure resolution:
   document order — would introduce false edges that slice / rank code
   cannot distinguish from genuine call graph.
 
+* A producer that asks (``namespaces_enclose=False``) has no NAMESPACE
+  Definition (a descriptor ending ``/``: a file, a module, a TypeScript
+  ``namespace``) taken as an encloser. scip-typescript gives each file's
+  namespace an extent over the whole file, so it is the innermost encloser
+  of every reference in top-level code; a namespace is no caller, and the
+  reference is skipped as it is where nothing encloses it (scip-python's
+  module symbol has no extent, so its module-level references were never
+  attributed). Producers that do not ask keep their attribution.
+
+* A producer that asks (``types_enclose_members=False``) has no TYPE
+  Definition (``Name#``: a class, an interface, an enum, a type alias) taken
+  as the encloser of a reference in the type's BODY: at or after its first
+  member's Definition (:func:`type_body_starts`). A reference there sits in a
+  member, and when no member's extent contains it, it sits in a member the
+  index gives no extent for. scip-typescript gives none to a field, an
+  accessor, a signature or an enum member, so the type of ``inner: IService``
+  and the calls in a getter's body or a class-field arrow were the class's
+  own. Where that member ends the index does not say (the next member's
+  decorators and modifiers come before its name), so the reference is not
+  credited to the member either: it is skipped, as one nothing encloses is.
+  The type keeps its header, the tokens before its first member (its
+  heritage, its decorators, its type parameters' constraints), which
+  :func:`.edges.absorb_heritage_references` reads. Only for a producer whose
+  type bodies hold nothing but members: a Python class body holds statements
+  of its own, and a Rust item has an extent for every member.
+
 * Definition occurrences themselves do not emit edges. A Definition is
   the introduction of a symbol, not a reference to it.
 
@@ -60,8 +86,8 @@ Enclosure resolution:
   INV-kukiz). :mod:`.index` does not mint locals — the id is
   document-scoped, so the same string is a different binding in every
   file — and an edge naming one would name an endpoint no Symbol
-  carries. In resolved mode the resolver would drop it anyway; the
-  filter here makes raw mode tell the same truth.
+  carries. A resolver would drop it anyway; the filter here makes an
+  identity resolver (a test reading the raw strings) tell the same truth.
 
 * Self-edges (enclosing symbol == occurrence symbol) are dropped as
   noise. Recursive calls in particular show up here — rank / slice
@@ -100,25 +126,42 @@ Edge shape:
   prompt and downstream diagnostics can tell explicit SCIP
   relationships apart from span-enclosed references.
 
+* ``meta["callee_token"]`` — where the reference's token starts, as
+  ``[line, column]`` (line 1-indexed, column in UTF-8 bytes): stamped on a
+  ``calls`` edge only when the caller passes ``site_position``, the
+  function that turns a Document position into that unit. The SCIP
+  ``range`` is in whatever unit the emitter counts (scip-typescript counts
+  UTF-16 code units and leaves ``position_encoding`` unset), so only the
+  producer's own translation can say what a column is in bytes; an
+  emitter that does not ask keeps its edges as they were.
+
 * Confidence 0.85 — explicit SCIP-indexer data, but the span-enclosure
   heuristic is a layer of indirection compared to :mod:`.edges`' direct
   relationship emission, so the floor is slightly lower.
 
 Symbol resolution contract matches :mod:`hypergumbo_core.scip.edges`:
-a caller-supplied ``resolve_symbol(symbol, document)`` callable remaps
-either endpoint, given the occurrence's Document (INV-sipod);
+the REQUIRED ``resolve_symbol(symbol, document)`` callable maps either
+endpoint, given the occurrence's Document (INV-sipod), to a node id;
 returning ``None`` for either endpoint drops the edge, preventing
-half-resolved artefacts in the output.
+half-resolved artefacts in the output. There is no raw pass-through: an
+edge whose src is a SCIP symbol string names no node (WI-tatop). The
+optional ``resolve_external_dst`` is consulted for a destination only, as in
+:mod:`.edges`.
 """
 from __future__ import annotations
 
 from functools import lru_cache
-from typing import Any, Callable, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
+from .. import resolved_by
 from ..ir import Edge
 from ._generated import scip_pb2
 from .descriptor import DescriptorKind, is_local_symbol, parse_scip_symbol
-from .index import symbol_information_kind_values
+from .index import definition_count, symbol_information_kind_values
+from .resolve import (
+    DefinedAt, ExternalDstResolver, NodeResolver, defined_at, resolve_dst,
+    resolve_node,
+)
 
 
 _ROLE_DEFINITION = 0x01
@@ -176,6 +219,25 @@ def _descriptor_says_callable(symbol: str) -> bool:
     except (ValueError, IndexError):  # pragma: no cover - a malformed symbol is not callable
         return False
     return leaf.kind is DescriptorKind.METHOD
+
+
+@lru_cache(maxsize=None)
+def _leaf_kind(symbol: str) -> Optional[DescriptorKind]:
+    """``symbol``'s leaf descriptor kind, or ``None`` for a malformed symbol."""
+    try:
+        return parse_scip_symbol(symbol).descriptors[-1].kind
+    except (ValueError, IndexError):
+        return None
+
+
+def _is_namespace(symbol: str) -> bool:
+    """Whether ``symbol``'s leaf descriptor is a NAMESPACE (``name/``)."""
+    return _leaf_kind(symbol) is DescriptorKind.NAMESPACE
+
+
+def _is_type(symbol: str) -> bool:
+    """Whether ``symbol``'s leaf descriptor is a TYPE (``Name#``)."""
+    return _leaf_kind(symbol) is DescriptorKind.TYPE
 
 
 def _edge_type_for(target_symbol: str, declared_kinds: "dict[str, int]") -> str:
@@ -245,15 +307,105 @@ def _area(span: Tuple[int, int, int, int]) -> Tuple[int, int]:
     return (el - sl, ec - sc)
 
 
+#: One Definition as :func:`type_body_starts` reads it: its symbol, where its
+#: name starts (``(line, column)``, 0-indexed) and its extent.
+_Placed = Tuple[str, Tuple[int, int], Tuple[int, int, int, int]]
+
+
+def type_body_starts(defs: "Sequence[_Placed]") -> "Dict[int, Tuple[int, int]]":
+    """Where each TYPE Definition's body starts, by its position in ``defs``.
+
+    A type's body starts at its first MEMBER's Definition: one whose symbol
+    extends the type's (``T#run().``, ``T#inner.``) and whose name lies inside
+    the type's extent. A type parameter (``T#[U]``) is no member: it is in the
+    header. Before that point is the type's header (``class A<T> extends B
+    implements C``). A type with no member has no entry: all of it is header.
+    The one rule both the heritage absorption (:mod:`.edges`) and the
+    attribution of a reference (``types_enclose_members``) read.
+    """
+    starts: "Dict[int, Tuple[int, int]]" = {}
+    for at, (owner, _name, extent) in enumerate(defs):
+        if not _is_type(owner):
+            continue
+        members = [
+            name for symbol, name, _extent in defs
+            if symbol != owner and symbol.startswith(owner)
+            and _leaf_kind(symbol) is not DescriptorKind.TYPE_PARAMETER
+            and _contains(extent, (name[0], name[1], name[0], name[1]))
+        ]
+        if members:
+            starts[at] = min(members)
+    return starts
+
+
+#: ``site_position(document, line, column)``: a Document position as the
+#: emitter wrote it (``line`` 0-indexed, ``column`` in the emitter's unit) ->
+#: ``(line, column)`` with the line 1-indexed and the column in UTF-8 bytes,
+#: the unit of ``meta["callee_token"]``.
+SitePosition = Callable[[str, int, int], Tuple[int, int]]
+
+
+#: One Definition occurrence of a Document: its extent, its symbol and where
+#: its name starts (the record :mod:`.index` places there carries that).
+_Definition = Tuple[Tuple[int, int, int, int], str, DefinedAt]
+
+
+def visible_definition(
+    target: str, ref: Tuple[int, int, int, int], defs: "list[_Definition]",
+) -> Optional[DefinedAt]:
+    """Which of ``target``'s Definitions in this Document a reference at ``ref`` sees.
+
+    Asked only when the Document holds several Definitions of one symbol
+    (scip-python's nested ``def fake`` in two methods, WI-pukar). Lexical
+    scope decides, as it does in the language: a Definition's SCOPE is the
+    innermost other Definition whose extent contains it (the method a
+    nested ``def`` sits in), or the whole Document when none does. A
+    Definition is visible where its scope contains the reference, and the
+    innermost visible scope wins. Two Definitions visible in one scope (a
+    method defined twice in one class) are still not told apart: ``None``,
+    and the endpoint stays ambiguous -- never "the first" or "the last".
+    """
+    best: Optional[DefinedAt] = None
+    best_area: Optional[Tuple[float, float]] = None
+    tied = False
+    for index, (extent, symbol, at) in enumerate(defs):
+        if symbol != target:
+            continue
+        scope: Optional[Tuple[int, int, int, int]] = None
+        for other, (o_extent, _o_symbol, _o_at) in enumerate(defs):
+            if other == index or not _contains(o_extent, extent):
+                continue
+            if scope is None or _area(o_extent) < _area(scope):
+                scope = o_extent
+        if scope is not None and not _contains(scope, ref):
+            continue
+        area: Tuple[float, float] = (
+            _area(scope) if scope is not None else (float("inf"), float("inf"))
+        )
+        if best_area is None or area < best_area:
+            best, best_area, tied = at, area, False
+        elif area == best_area:
+            tied = True
+    return None if tied else best
+
+
 def scip_index_to_call_edges(
     index: scip_pb2.Index,
     *,
-    resolve_symbol: Optional[Callable[[str, str], Optional[str]]] = None,
+    resolve_symbol: NodeResolver,
     run_id: str,
+    resolve_external_dst: Optional[ExternalDstResolver] = None,
+    site_position: Optional[SitePosition] = None,
+    namespaces_enclose: bool = True,
+    types_enclose_members: bool = True,
 ) -> List[Edge]:
     """Emit hypergumbo ``Edge`` objects for SCIP non-Definition Occurrences.
 
-    See the module docstring for enclosure semantics and edge shape.
+    See the module docstring for enclosure semantics and edge shape;
+    ``site_position``, when given, stamps ``meta["callee_token"]`` on the
+    ``calls`` edges; ``namespaces_enclose=False`` takes no namespace
+    Definition as a caller; ``types_enclose_members=False`` takes no type
+    as the caller of a reference in its body.
     """
     out: List[Edge] = []
     declared_kinds = _declared_kinds(index)
@@ -261,16 +413,23 @@ def scip_index_to_call_edges(
         # Build the definition list once per document, ordered to make
         # tie-breaking deterministic (equal-area ties go to the first
         # defined symbol).
-        defs: "list[tuple[Tuple[int,int,int,int], str]]" = []
+        defs: "list[_Definition]" = []
         for occ in doc.occurrences:
             if not (occ.symbol_roles & _ROLE_DEFINITION):
                 continue
             if is_local_symbol(occ.symbol):
                 continue
+            if not namespaces_enclose and _is_namespace(occ.symbol):
+                continue
             span = _definition_extent(occ)
             if span is None:
                 continue
-            defs.append((span, occ.symbol))
+            defs.append((span, occ.symbol, defined_at(occ.range)))
+        # Symbols this Document defines more than once: their endpoints
+        # say WHICH Definition they name (resolve.py, rule 2; WI-pukar).
+        several = {sym for sym, n in definition_count(doc).items() if n > 1}
+        body_starts = {} if types_enclose_members else type_body_starts(
+            [(sym, (at[0] - 1, at[1]), span) for span, sym, at in defs])
 
         for occ in doc.occurrences:
             if occ.symbol_roles & _ROLE_DEFINITION:
@@ -282,43 +441,66 @@ def scip_index_to_call_edges(
                 continue
 
             enclosing: Optional[str] = None
+            enclosing_at: Optional[DefinedAt] = None
             enclosing_area: Optional[Tuple[int, int]] = None
-            for d_span, d_sym in defs:
+            enclosing_index = -1
+            for d_index, (d_span, d_sym, d_at) in enumerate(defs):
                 if not _contains(d_span, ref_span):
                     continue
                 area = _area(d_span)
                 if enclosing_area is None or area < enclosing_area:
                     enclosing = d_sym
+                    enclosing_at = d_at
                     enclosing_area = area
+                    enclosing_index = d_index
 
             if enclosing is None or enclosing == occ.symbol:
+                continue
+            body = body_starts.get(enclosing_index)
+            if body is not None and (ref_span[0], ref_span[1]) >= body:
+                # In a member the index gives no extent: credited to none.
                 continue
 
             # INV-sipod: both ends are read in this Document. The enclosing
             # Definition is in it by construction; the target may not be.
-            src_resolved: Optional[str]
-            dst_resolved: Optional[str]
-            if resolve_symbol is None:
-                src_resolved, dst_resolved = enclosing, occ.symbol
-            else:
-                src_resolved = resolve_symbol(enclosing, doc.relative_path)
-                dst_resolved = resolve_symbol(occ.symbol, doc.relative_path)
+            # A symbol defined here more than once is named by position: the
+            # source by its enclosing Definition, the destination by the
+            # Definition the occurrence sees (``visible_definition``).
+            src_resolved = resolve_node(
+                resolve_symbol, enclosing, doc.relative_path,
+                enclosing_at if enclosing in several else None,
+            )
+            dst_resolved = resolve_dst(
+                occ.symbol, doc.relative_path, resolve_symbol, resolve_external_dst,
+                visible_definition(occ.symbol, ref_span, defs)
+                if occ.symbol in several else None,
+            )
             if src_resolved is None or dst_resolved is None:
                 continue
 
+            edge_type = _edge_type_for(occ.symbol, declared_kinds)
+            meta: "dict[str, Any]" = {
+                "scip_src_symbol": enclosing,
+                "scip_dst_symbol": occ.symbol,
+                "symbol_roles": int(occ.symbol_roles),
+            }
+            if site_position is not None and edge_type == "calls":
+                meta["callee_token"] = list(
+                    site_position(doc.relative_path, ref_span[0], ref_span[1]))
             out.append(Edge.create(
                 src=src_resolved,
                 dst=dst_resolved,
-                edge_type=_edge_type_for(occ.symbol, declared_kinds),
+                edge_type=edge_type,
                 line=ref_span[0] + 1,
                 origin="scip",
                 evidence_type=_EVIDENCE_TYPE,
                 confidence=_CONFIDENCE,
-                meta={
-                    "scip_src_symbol": enclosing,
-                    "scip_dst_symbol": occ.symbol,
-                    "symbol_roles": int(occ.symbol_roles),
-                },
+                meta=meta,
                 origin_run_id=run_id,
+                # The indexer's own binding chose the target. A target outside
+                # the repository loses the mark at finalize.
+                resolved_by=(
+                    resolved_by.SEMANTIC_BACKEND if edge_type == "calls" else None
+                ),
             ))
     return out

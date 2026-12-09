@@ -131,6 +131,11 @@ GO_TRANSFER_ROWS: frozenset[tuple[str, str]] = frozenset({
     ("bufio.Reader", "ReadSlice"), ("bufio.Reader", "Read"),
     ("bufio.Scanner", "Scan"), ("bufio.Scanner", "Text"),
     ("bufio.Scanner", "Bytes"),
+    # The drains, the same shape: they read the reader they are given, and a
+    # ``net_stream`` stamp (``io.ReadAll(resp.Body)``) selects this row
+    # (WI-mamar). An unstamped drain abstains to fs_read.
+    ("io", "ReadAll"), ("io", "ReadFull"), ("io", "Copy"),
+    ("io/ioutil", "ReadAll"),
     # A DNS lookup returns the answer the RESOLVER chose, so it is a transfer
     # by ADR-0049's question and belongs on this side of the pin rather than
     # with the setup rows above -- the same verdict that keeps ``accept`` here
@@ -454,10 +459,10 @@ class TestTheGoRetag:
         moved = {(p.module, p.name) for p in cat.primitives
                  if p.boundary in ("net_listen", "net_recv", "ipc_listen")}
         assert moved == GO_DEFERRED_ROWS | GO_TRANSFER_ROWS | GO_IPC_LISTEN_ROWS
-        # 20 net_listen + 41 net_recv (11 bufio, 20 resolver lookups --
-        # net.Lookup* 9, net.Resolver.Lookup* 11 -- and 10 accept/recv) +
-        # 2 ipc_listen.
-        assert len(moved) == 63
+        # 20 net_listen + 45 net_recv (11 bufio, 4 io drains, 20 resolver
+        # lookups -- net.Lookup* 9, net.Resolver.Lookup* 11 -- and 10
+        # accept/recv) + 2 ipc_listen.
+        assert len(moved) == 67
 
     def test_the_unix_listeners_are_ipc_listen(self) -> None:
         cat = load_catalog("go")

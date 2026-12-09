@@ -61,7 +61,7 @@ Zig grammar key patterns:
 from pathlib import Path
 from typing import Iterator, Optional, TYPE_CHECKING, ClassVar
 
-from hypergumbo_core.ir import Edge, Span, StableId, Symbol, make_pass_id
+from hypergumbo_core.ir import Edge, NodeId, Span, StableId, Symbol, make_pass_id
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
     ExternalRef,
@@ -69,13 +69,16 @@ from hypergumbo_core.analyze.base import (
     SymbolsAt,
     TreeSitterAnalyzer,
     defer_bare_method_call,
+    resolved_by_for_bare_call,
     defer_unresolved_tie,
+    tie_candidates,
     find_child_by_type,
     make_symbol_id,
     make_unresolved_edge,
     node_text,
     symbol_declared_by,
     symbols_at,
+    distinguish_same_line_ids,
 )
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.analyze.cyclomatic import compute_cyclomatic_complexity
@@ -552,7 +555,7 @@ def _extract_edges_from_tree(
                             import_aliases[var_name] = module_name
 
                         # Create file-level import edge
-                        src_id = f"zig:{rel_path}:0-0:file:file"
+                        src_id: NodeId = make_symbol_id("zig", rel_path, 0, 0, "file", "file")
                         dst_id = f"zig:{module_name}:0-0:{module_name}:module"
                         line = node.start_point[0] + 1
                         edge = Edge.create(
@@ -572,7 +575,10 @@ def _extract_edges_from_tree(
             if builtin_id and node_text(builtin_id, source) == "@import":
                 module_name = _get_import_module(node, source)
                 if module_name:
-                    src_id = current_function_sym.id if current_function_sym else f"zig:{rel_path}:0-0:file:file"
+                    src_id = (
+                        current_function_sym.id if current_function_sym
+                        else make_symbol_id("zig", rel_path, 0, 0, "file", "file")
+                    )
                     dst_id = f"zig:{module_name}:0-0:{module_name}:module"
                     line = node.start_point[0] + 1
                     edge = Edge.create(
@@ -637,15 +643,26 @@ def _extract_edges_from_tree(
                                 if path_hint else None
                             ),
                             enclosing_class=container,
+                            candidates=tie_candidates(lookup_result),
                         ))
                     else:
                         # ADR-0039 ruling 6: the resolver's grade
                         # interpolates in the ast_call_direct band; a
                         # placeholder target is unresolved (ADR-0037).
                         resolution_score: float | None = None
+                        _by: str | None = None
                         if lookup_result.found and _sym is not None:
                             dst_id = _sym.id
                             resolution_score = lookup_result.confidence
+                            # ``a.b()`` names a receiver, so only a bare
+                            # call can be the enclosing container's own.
+                            _by = (
+                                lookup_result.resolved_by if field_node
+                                else resolved_by_for_bare_call(
+                                    _sym.kind, _sym.name,
+                                    lookup_result.resolved_by, container,
+                                )
+                            )
                         else:
                             # Create placeholder ID for unresolved call
                             dst_id = f"zig:{rel_path}:0-0:{call_name}:function"
@@ -660,6 +677,7 @@ def _extract_edges_from_tree(
                             evidence_type="ast_call_direct",
                             resolution_score=resolution_score,
                             is_resolved=resolution_score is not None,
+                            resolved_by=_by,
                         )
                         edges.append(edge)
 
@@ -689,6 +707,10 @@ class ZigAnalyzer(TreeSitterAnalyzer):
             tree.root_node, source, rel_path, analysis.symbols, symbol_table, run,
             self,
         )
+        # Two same-name declarations on one line are two symbols with one
+        # location id: the later takes its ``@<column>`` (ADR-0036 Ruling 1),
+        # before the edge pass reads an id off a symbol.
+        distinguish_same_line_ids(analysis.symbols)
 
         # Populate symbol_by_name for callable symbols
         for sym in analysis.symbols:

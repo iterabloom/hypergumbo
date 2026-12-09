@@ -20,3 +20,32 @@
     pr_ref:  # 6493
     description: "WHAT. The Scala analyzer sets qualified_name on no method, function, field, object, given instance or constructor. cats `core`: 0 of 5,448 methods carry one.\n\nCONSEQUENCE. qualified_name is a hash input, so the id leans on the scope chain alone; every consumer that reads qualified_name (display, lookup by dotted path) gets nothing for Scala.\n\nMOVES IDS: setting it changes the hashed input of every Scala member. The v15 bump already moved 57.40% of cats `core` and 17.03% of lila `modules` (the parameterless `def f: T` return type alone 1,317 and 656); this would move most of the rest. Left out of PR #2200 for the owner to decide. Fixing a part marked MOVES IDS changes hashed input, so it belongs to the next stable-id bump, with a measured churn figure in the spec's history row.\n\nALSO LEFT in Scala (each seen on a fixture): type-parameter clauses and bounds are not hashed; a structural type's `def` is emitted as a spurious method; givens hash an empty signature; anonymous givens and constructor parameters are not emitted.\n\nFound during PR 2 of the stable-id plan (the v15 bump), 2026-11-16 (PR #2200). Detail: ~/hypergumbo_lab_notebook/stable_id_items_review_11152026/pr2/STATUS.md."  # 6493
     fields: {}  # 6493
+- op: discuss  # f6fa
+  at: '2026-11-26T05:09:34Z'  # f6fa
+  by: agent  # f6fa
+  actor: jgstern_agent  # f6fa
+  clock: 2  # f6fa
+  nonce: f6fa  # f6fa
+  message: "Measured 2026-11-26 on dev 755d8fcfe (after ADR-0064 batch 5b): filling Symbol.qualified_name does NOT move a stable id. Two trees with one file each at the same relative path, src/K.kt and src/S.scala, differing only in the package clause (package aa / package bb): Kotlin class K and method K.f carry qualified_name aa.K / bb.K and aa.K.f / bb.K.f and the SAME stable_id in both trees; Scala class S carries aa.S / bb.S and the same stable_id; Scala methods carry no qualified_name and the same stable_id. The hash takes its own in-file scope chain (ADR-0035), not the Symbol field, and leaves the package out. Batch 5b did exactly this for Perl: qualified_name set on every sub, 0 ids and 0 stable ids moved on three trees. So this item's \"MOVES IDS\", ADR-0064's ruling 7 as worded, and the design note of 2026-11-24 (declared names for Groovy, Scala, C++ and Swift need a stable-id bump) rest on a premise the code does not have: the names can be filled in with no bump, each language proving on real trees that no id moves. Not checked: Groovy, C++ and Swift themselves (only Kotlin and Scala were run), and whether any of the four would ALSO want Symbol.name changed, which IS hashed. The owner's ruling of 2026-11-24 (\"inside the next stable-id bump\") was given on that premise; asked again 2026-11-26. Full packet of open items that do need a hash-input change: ~/hypergumbo_lab_notebook/bump_packet_11262026.md (43 need a ruling, 8 are fixable without a bump, 2 already ruled)."  # f6fa
+- op: update  # 2c3f
+  at: '2026-11-28T12:08:44Z'  # 2c3f
+  by: agent  # 2c3f
+  actor: jgstern_agent  # 2c3f
+  clock: 3  # 2c3f
+  nonce: 2c3f  # 2c3f
+  set:  # 2c3f
+    status: done  # 2c3f
+- op: discuss  # 4c2a
+  at: '2026-11-28T12:08:44Z'  # 4c2a
+  by: agent  # 4c2a
+  actor: jgstern_agent  # 4c2a
+  clock: 4  # 4c2a
+  nonce: 4c2a  # 4c2a
+  message: "The filed condition (no Scala method, function, field, object or constructor carries qualified_name) is fixed in PR #2431 (ADR-0064 batch 5d): the Scala adapter fills it for every kind, and NO id moved (the owner ruled \"proceed with 5d without a bump\" on 2026-11-26 once the field was measured not to be a hash input; this item's MOVES IDS was wrong).\nEVIDENCE (the item's own measurement, cats core, before = dev 755d8fcfe, after = PR #2431's branch at 93a13df68): symbols carrying qualified_name: method 0 of 5,448 to 5,448 of 5,448; object 0 of 387 to 387; field 0 of 239 to 239; function 0 of 57 to 57; constructor 0 of 3 to 3. (id, stable_id) pairs that differ between the two maps: 0 of 7,467 declared symbols on cats core, 0 of 5,340 on sbt main.\nRESIDUAL, filed as its own item: the ALSO LEFT list of this description (type-parameter clauses and bounds not hashed; a structural type's def emitted as a method; givens hash an empty signature; anonymous givens and constructor parameters not emitted). Each of those is a stable-id input and needs the owner's ruling."  # 4c2a
+- op: discuss  # 3ede
+  at: '2026-11-28T12:13:03Z'  # 3ede
+  by: agent  # 3ede
+  actor: jgstern_agent  # 3ede
+  clock: 5  # 3ede
+  nonce: 3ede  # 3ede
+  message: "The ALSO LEFT list of this description is filed as WI-nugod."  # 3ede

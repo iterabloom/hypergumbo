@@ -1,0 +1,22 @@
+- op: create  # e529
+  at: '2026-11-30T14:35:49Z'  # e529
+  by: agent  # e529
+  actor: jgstern_agent  # e529
+  clock: 1  # e529
+  nonce: e529  # e529
+  data:  # e529
+    kind: work_item  # e529
+    title: "Solidity: a member type of a base contract in another file is hashed as the imported name of that spelling"  # e529
+    status: todo_soft  # e529
+    priority: 3  # e529
+    parent:  # e529
+    tags:  # e529
+    - solidity  # e529
+    - stable_id  # e529
+    - v21_residual  # e529
+    isbefore: []  # e529
+    duplicate_of: []  # e529
+    not_duplicate_of: []  # e529
+    pr_ref:  # e529
+    description: "Construct: since PR #2473 (the v21 pull request), a Solidity callable's parameter types are canonicalised through a per-contract declared-name set: top-level types of the file, the contract's own types and those of its bases declared in the same file. A base declared in another file contributes nothing, so a member type it declares is read as whatever the file imports under that name. Repro: c.sol = `import {T} from \"./L.sol\";` / `contract Base { struct T { uint256 v; } }` / `contract D is Base { function f(T memory x) public {} }` vs the same with Base moved to Base.sol and `import {Base} from \"./Base.sol\";` added; `python -m hypergumbo_core run <dir> --out m.json` on tip 576d876dd: D.f = hgstableid21:6a4e79b68c33a567 vs a791a6311f59122c. Expected: one id (in both, T in D names Base.T). Seen: probe fixture; corpus count not made. Fixing it changes a stable-id hash input: a stable-id bump, owner-ruled. Not checked: bases reached through two files, interfaces."  # e529
+    fields: {}  # e529

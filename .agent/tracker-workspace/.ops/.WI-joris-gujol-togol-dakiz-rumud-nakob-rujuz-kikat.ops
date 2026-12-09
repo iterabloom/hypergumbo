@@ -1,0 +1,43 @@
+- op: create  # 8d8d
+  at: '2026-12-02T01:54:09Z'  # 8d8d
+  by: agent  # 8d8d
+  actor: jgstern_agent  # 8d8d
+  clock: 1  # 8d8d
+  nonce: 8d8d  # 8d8d
+  data:  # 8d8d
+    kind: work_item  # 8d8d
+    title: "no gate checks that a top-level tests/ file importing a hypergumbo package is in the scheduled run's separate list"  # 8d8d
+    status: todo_hard  # 8d8d
+    priority: 4  # 8d8d
+    parent:  # 8d8d
+    tags:  # 8d8d
+    - ci_infrastructure  # 8d8d
+    isbefore: []  # 8d8d
+    duplicate_of: []  # 8d8d
+    not_duplicate_of: []  # 8d8d
+    pr_ref:  # 8d8d
+    description: "WHAT. .woodpecker/full-suite.yml runs top-level tests/ in a container with no hypergumbo package and --ignore's the few that need one, which run in a separate step (test_score_readability, test_smart_test_bed, test_measure_go_import_versioning, 2026-12-02). A new tests/ file importing hypergumbo_* that is not added to both lists fails only on the cron. LIVE.md keeps it as a rule.\n\nDO. A test that finds tests/*.py importing hypergumbo_* (or hypergumbo) and asserts each is in the --ignore list and in the packaged step of full-suite.yml.\n\nOWNER-APPROVED 2026-12-01/02 (\"apply all that once this current PR gets merged\"); plan: ~/hypergumbo_lab_notebook/after_prb_12012026/PLAN.md."  # 8d8d
+    fields: {}  # 8d8d
+- op: update  # c76c
+  at: '2026-12-02T02:03:44Z'  # c76c
+  by: agent  # c76c
+  actor: jgstern_agent  # c76c
+  clock: 2  # c76c
+  nonce: c76c  # c76c
+  set:  # c76c
+    status: todo_soft  # c76c
+    title: "no gate checks that a top-level test needing a library the cron's agent-infra step lacks (tree-sitter, grammars) is in its ignore list"  # c76c
+- op: discuss  # 8160
+  at: '2026-12-02T02:03:45Z'  # 8160
+  by: agent  # 8160
+  actor: jgstern_agent  # 8160
+  clock: 3  # 8160
+  nonce: '8160'  # 8160
+  message: "PREMISE WRONG, NOT BUILT (2026-12-02). Measured: 19 top-level tests/*.py import hypergumbo_* directly (5 at module level: test_environment_restored_after_each_test, test_kept_work_contexts, test_shared_cache_contexts, test_shared_fixture_contexts, test_smart_test_prose_rule), only 3 are --ignore'd in test-agent-infra, and that step was green on the last cron (ci-debug cron-status: full-suite at 4d8fc747, test-agent-infra OK). So 'a test importing hypergumbo must be in the ignore list' is not the project's rule and the gate as filed would fail 16 files. What the step lacks is third-party: it installs pytest, pytest-xdist, pytest-cov, pyyaml, hypothesis, rich, mypy, and NOT tree-sitter or the grammars; the 3 ignored tests' subjects need tree_sitter / hypergumbo_lang_mainstream. NOT ESTABLISHED: how hypergumbo_core itself is importable there (no PYTHONPATH in the step, pyproject's pythonpath lists no src dir; the step's own INV-vazuh comment records a container 'that had hypergumbo_core importable'). A correct gate would follow each top-level test's import closure to third-party modules and require the ignore pairing for any that the step does not install: bigger than filed. The LIVE.md line this came from ('import none there') was wrong and is corrected. Left todo_soft for the owner: build the closure gate, or wont_do (the cron already catches it, one red run late)."  # 8160
+- op: discuss  # 6b25
+  at: '2026-12-07T10:03:49Z'  # 6b25
+  by: agent  # 6b25
+  actor: jgstern_agent  # 6b25
+  clock: 4  # 6b25
+  nonce: 6b25  # 6b25
+  message: "ANOTHER INSTANCE, 2026-12-07 (found by the merge gate, not by a check): the scheduled full suite went red at 0107d8e7d (pipeline 7491) in test-agent-infra on tests/test_measure_arms.py::test_survey_writes_the_manifest_and_skips_a_done_tree, `assert 'tree-sitter' in set()`. The test came in with PR #2591. SHAPE, different from the one this item names: the test FILE is rightly not in the ignore list (the other 190-odd tests in it need nothing installed); ONE ASSERTION read the machine's installed distributions through the script's probe and asserted a \"core dependency\" was among them. Pull-request CI installs the packages, so it passed there. An ignore-list gate keyed on a file's imports would not have seen it: the dependency is on what `importlib.metadata.distributions()` returns in a child process, not on an import. FIX (commit 4871ea230, branch jgstern-agent/fix/measure-arms-test-ambient-grammar, trailer Fixes-scheduled-run: test-agent-infra): the fixture's stand-in checkout carries its own grammar distribution on the pinned path and the test asserts that one. REPRO of the mechanism without the scheduled environment: the script's PROBE run under `python -S` (no site-packages) reports no grammar on an empty path. COST: the red run blocked the merge of an unrelated pull request for the time of one fix cycle. WHAT WOULD HAVE CAUGHT IT BEFORE MERGE: pull-request CI (or the pre-PR run) running the top-level tests once in the scheduled step's environment, i.e. with no hypergumbo package and no grammar importable. Not built; this note is evidence for the item, not a change to its close condition."  # 6b25

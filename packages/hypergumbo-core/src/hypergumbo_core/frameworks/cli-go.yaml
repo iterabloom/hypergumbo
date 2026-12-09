@@ -2,66 +2,49 @@
 # CLI entrypoint patterns - Go (ADR-3aaa)
 #
 # Patterns for detecting command-line interface entrypoints:
-# Cobra, urfave/cli, kong.
+# Cobra, urfave/cli, kong (each a call, which no `decorator:` row detects).
+
+# Rows that keyed a call on `decorator:` were deleted (audit 0027): the matcher
+# reads decorator / annotation syntax only, so a call never matched them.
 
 # ADR-0061: shipped, not maintained by hypergumbo. `retrieved` is the date these
 # rows were last edited, the latest date they can have been checked upstream.
 provenance: community
-retrieved: 2026-06-18
+retrieved: 2026-11-22
 id: cli-go
 language: go
 
 patterns:
-  # ==================== COBRA PATTERNS ====================
-  # Cobra Command struct
+  # ==================== COMMAND HANDLERS (usage contexts) ====================
+  # A local function or method given as a field of the library's command
+  # literal. go.py records ``<package>.<Type>.<Field>`` (position = the field)
+  # for a keyed field of an imported type whose value is a local function or
+  # method, and for ``app.Action = f`` on a variable of that type. The
+  # lifecycle hooks (PersistentPreRun, PreRun, PostRun, Before, After) have no
+  # row: no concept with an entry kind fits a CLI hook (``middleware`` would
+  # label it HTTP middleware). Inline ``func`` literals have no symbol and are
+  # not recorded: their calls belong to the enclosing variable or function.
+
+  # cobra: ``&cobra.Command{Run: run}`` / ``{RunE: runE}``
   - concept: command
-    decorator: "^cobra\\.Command$"
+    usage:
+      kind: "^call$"
+      name: "^cobra\\.Command\\.(Run|RunE)$"
+      position: "^(Run|RunE)$"
 
-  # Cobra AddCommand
+  # urfave/cli: ``&cli.App{Action: run}``, ``cli.Command{Action: run}``
+  # (also an element with its type elided), ``app.Action = run``
   - concept: command
-    decorator: "^AddCommand$"
-
-  # Cobra Run function
-  - concept: command
-    decorator: "^Run$"
-
-  # Cobra RunE function
-  - concept: command
-    decorator: "^RunE$"
-
-  # Cobra PersistentPreRun
-  - concept: middleware
-    decorator: "^PersistentPreRun$"
-
-  # Cobra PersistentPostRun
-  - concept: middleware
-    decorator: "^PersistentPostRun$"
+    usage:
+      kind: "^call$"
+      name: "^cli\\.(App|Command)\\.Action$"
+      position: "^Action$"
 
   # ==================== URFAVE/CLI PATTERNS ====================
-  # urfave/cli App
-  - concept: command
-    decorator: "^cli\\.App$"
-
-  # urfave/cli Command
-  - concept: command
-    decorator: "^cli\\.Command$"
 
   # urfave/cli Flag
   - concept: option
     decorator: "^cli\\.(StringFlag|IntFlag|BoolFlag|Float64Flag)$"
-
-  # urfave/cli Action
-  - concept: command
-    decorator: "^Action$"
-
-  # ==================== KONG PATTERNS ====================
-  # kong Parse
-  - concept: entrypoint
-    decorator: "^kong\\.Parse$"
-
-  # kong Context
-  - concept: command
-    decorator: "^kong\\.Context$"
 
   # ==================== FLAG PATTERNS ====================
   # flag package (standard library)

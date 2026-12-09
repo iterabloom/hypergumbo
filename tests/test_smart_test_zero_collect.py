@@ -68,6 +68,10 @@ def _fixture_repo(tmp_path: Path, files: dict[str, str]) -> Path:
     repo = tmp_path / "repo"
     (repo / "scripts").mkdir(parents=True)
     shutil.copy2(SMART_TEST, repo / "scripts" / "smart-test")
+    # Its helper: WITH_PARENT and the test gate (without it the copy runs as a worktree
+    # whose scripts predate the gate).
+    (repo / "scripts" / "lib").mkdir()
+    shutil.copy2(SMART_TEST.parent / "lib" / "test-gate.sh", repo / "scripts" / "lib")
     shutil.copy2(REPO_ROOT / ".coveragerc.no-embeddings", repo)
     ratchet = repo / "scripts" / "check-mypy-ratchet"
     ratchet.write_text("#!/usr/bin/env bash\nexit 0\n")
@@ -93,12 +97,30 @@ def _smart_test(repo: Path, tmp_path: Path, *args: str) -> subprocess.CompletedP
     """Run the fixture's smart-test with a stub stable hypergumbo on HOME.
 
     The baseline falls back to ``HEAD~1`` (no ``origin/dev`` in the fixture),
-    so the diff under test is exactly the last commit.
+    so the diff under test is exactly the last commit. The stub appends each
+    invocation's arguments to ``<tmp_path>/home/hg-calls.log``, so a test can
+    tell whether the run asked for a slice (``_hg_calls``).
     """
+    return subprocess.run(
+        ["bash", str(repo / "scripts" / "smart-test"),
+         "--no-select-shadow", "--no-select-union",
+         "-n0", "-p", "no:cacheprovider", *args],
+        cwd=repo, env=_environment(tmp_path), capture_output=True, text=True, timeout=300,
+    )
+
+
+def _environment(tmp_path: Path) -> dict[str, str]:
+    """The environment a fixture's smart-test runs in: a HOME of its own with
+    the stub stable hypergumbo on it, and nothing that says a smart-test or a
+    pytest run is already under way."""
     home = tmp_path / "home"
     hg = home / ".local" / "bin" / "hypergumbo"
     hg.parent.mkdir(parents=True, exist_ok=True)
-    hg.write_text("#!/usr/bin/env bash\nexit 0\n")
+    hg.write_text(
+        "#!/usr/bin/env bash\n"
+        f"printf '%s\\n' \"$*\" >> '{home / 'hg-calls.log'}'\n"
+        "exit 0\n"
+    )
     hg.chmod(0o755)
     env = {
         k: v for k, v in os.environ.items()
@@ -108,12 +130,13 @@ def _smart_test(repo: Path, tmp_path: Path, *args: str) -> subprocess.CompletedP
     }
     env["HOME"] = str(home)
     env["PATH"] = f"{Path(sys.executable).parent}{os.pathsep}{env.get('PATH', '')}"
-    return subprocess.run(
-        ["bash", str(repo / "scripts" / "smart-test"),
-         "--no-select-shadow", "--no-select-union",
-         "-n0", "-p", "no:cacheprovider", *args],
-        cwd=repo, env=env, capture_output=True, text=True, timeout=300,
-    )
+    return env
+
+
+def _hg_calls(tmp_path: Path) -> list[str]:
+    """The argument lines of every call the run made to the stub hypergumbo."""
+    log = tmp_path / "home" / "hg-calls.log"
+    return log.read_text().splitlines() if log.exists() else []
 
 
 def _manifest_selection(repo: Path) -> list[str]:

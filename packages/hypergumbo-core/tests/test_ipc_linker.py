@@ -2,6 +2,7 @@
 """Tests for IPC linker."""
 from pathlib import Path
 
+from hypergumbo_core import resolved_by
 from hypergumbo_core.ir import AnalysisRun, Symbol, Span
 from hypergumbo_core.linkers.ipc import _bridge_function_sends, _bridge_wrapper_sends
 
@@ -709,7 +710,7 @@ ipcMain.on('OPEN_CHANNEL', handler);
 
         assert len(result.edges) == 1
         edge = result.edges[0]
-        assert edge.dst.endswith("main.js:3-3:OPEN_CHANNEL-receive:function")
+        assert edge.dst.endswith("main.js:3-3:ipc.receive.OPEN_CHANNEL:function")
         assert edge.evidence_type == "variable_match"
         assert edge.confidence == 0.65
         assert edge.meta["channel_type"] == "unresolved"
@@ -1217,6 +1218,10 @@ window.api.openFile('/path');
         assert dst_sym is not None
         assert dst_sym.kind == "function"
         assert (dst_sym.meta or {}).get("framework_role") == "ipc_send"
+        # An object-method bridge edge: the channel is the key it binds on.
+        assert {
+            e.resolved_by for e in bridge_edges if "method" in e.meta
+        } == {resolved_by.KEY_MATCH}
 
     def test_bridge_confidence(self, tmp_path: Path) -> None:
         """bridge_invokes edges have 0.80 confidence."""
@@ -1434,6 +1439,10 @@ ipcMain.handle('container-provider-registry:listContainers', async () => {
             e.meta.get("channel") == "container-provider-registry:listContainers"
             for e in bridge_edges
         )
+        # A function-exposure bridge edge: the channel is the key it binds on.
+        assert {
+            e.resolved_by for e in bridge_edges if "function" in e.meta
+        } == {resolved_by.KEY_MATCH}
 
 
 class TestContextBridgeChainConnectivity:
@@ -1494,11 +1503,15 @@ class TestContextBridgeChainConnectivity:
 
         # No symbol the linker emits sits at line 0.
         assert all(s.span.start_line > 0 for s in result.symbols)
+        # ADR-0036 Ruling 1 (WI-supar): every stand-in's name slot is its
+        # sanitized name -- the bridge caller's ``window.<...>`` included.
+        from hypergumbo_core.spec_validator import compute_name_slot_stats
+        assert compute_name_slot_stats(result.symbols)["mismatched"] == 0
 
         assert self._reaches(
             result.edges,
-            lambda n: n.endswith("-bridge_caller:function") and renderer_name in n,
-            lambda n: "main.js" in n and n.endswith("-receive:function"),
+            lambda n: ":window." in n and renderer_name in n,
+            lambda n: "main.js" in n and ":ipc.receive." in n,
         ), "renderer -> preload -> main path is disconnected"
 
     def test_object_bridge_send_connects_to_main(self, tmp_path: Path) -> None:
@@ -1644,3 +1657,35 @@ class TestStandInIdsNameTheirOwnKind:
     def test_no_two_symbols_share_an_id(self, tmp_path: Path) -> None:
         ids = [s.id for s in self._result(tmp_path).symbols]
         assert len(ids) == len(set(ids)), sorted(ids)
+
+
+class TestStandInIdsCarryTheHostFilesLanguage:
+    """WI-supar / ADR-0034: a Class B stand-in's id language slot is its
+    discovery language. The IPC stand-ins wrote the literal ``ipc``, no
+    language; ``discovery_language`` already named the file's."""
+
+    def test_send_and_receive_ids_start_with_their_files_language(self, tmp_path: Path) -> None:
+        from hypergumbo_core.linkers.ipc import link_ipc
+
+        (tmp_path / "renderer.ts").write_text(
+            "function sendLogin() {\n    ipcRenderer.send('user-login', {});\n}\n"
+        )
+        (tmp_path / "main.js").write_text(
+            "ipcMain.on('user-login', (event, data) => {\n    handleLogin(data);\n});\n"
+        )
+
+        result = link_ipc(tmp_path)
+
+        # Reach: one stand-in per site, one edge between them.
+        by_file = {Path(s.path).name: s for s in result.symbols}
+        assert sorted(by_file) == ["main.js", "renderer.ts"]
+        assert len(result.edges) == 1
+        for name, language in (("renderer.ts", "typescript"), ("main.js", "javascript")):
+            sym = by_file[name]
+            assert sym.discovery_language == language
+            assert sym.id.split(":", 1)[0] == language
+        assert (result.edges[0].src, result.edges[0].dst) == (
+            by_file["renderer.ts"].id, by_file["main.js"].id,
+        )
+        # ADR-0036 Ruling 1: the name slot is the name, ``ipc:<type>:<channel>``.
+        assert by_file["main.js"].id.endswith(":1-1:ipc.receive.user-login:function")

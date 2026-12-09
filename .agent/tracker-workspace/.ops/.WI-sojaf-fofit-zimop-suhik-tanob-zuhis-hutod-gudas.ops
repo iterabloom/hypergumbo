@@ -1,0 +1,22 @@
+- op: create  # 2952
+  at: '2026-12-05T05:02:58Z'  # 2952
+  by: agent  # 2952
+  actor: jgstern_agent  # 2952
+  clock: 1  # 2952
+  nonce: '2952'  # 2952
+  data:  # 2952
+    kind: work_item  # 2952
+    title: "hypergumbo-social (post-MVP): give back to Tor -- prompt operators to run a relay and let clients opt in to a Snowflake proxy"  # 2952
+    status: todo_soft  # 2952
+    priority: 4  # 2952
+    parent:  # 2952
+    tags:  # 2952
+    - hypergumbo_social  # 2952
+    - someday  # 2952
+    - network  # 2952
+    isbefore: []  # 2952
+    duplicate_of: []  # 2952
+    not_duplicate_of: []  # 2952
+    pr_ref:  # 2952
+    description: "CONTEXT: hypergumbo-social is a proposed optional package (packages/hypergumbo-social, NOT core) for anonymously sharing hypergumbo catalogue overlays between users over Tor. Design rule: Tor carries only writes (clients upload signed envelopes over ordinary 3-hop circuits to one mailbox onion service); all reads come from a clearnet git mirror that readers fetch whole, so Tor load grows with writers, not readers. Full plan: ~/hypergumbo_lab_notebook/notebookjournal_12042026_2354.md (§3 principle 7, §11 item 6).\n\nSo the network adds capacity as it adds load: mailbox/mirror setup docs and tooling suggest running a Tor relay; clients get an opt-in, off-by-default Snowflake proxy toggle.\n\nCLOSE WHEN: the operator docs include the relay step and the opt-in toggle exists, off by default."  # 2952
+    fields: {}  # 2952

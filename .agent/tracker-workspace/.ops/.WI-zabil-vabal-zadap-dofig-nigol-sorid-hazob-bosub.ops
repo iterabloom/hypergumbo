@@ -1,0 +1,21 @@
+- op: create  # 64d9
+  at: '2026-12-05T04:44:36Z'  # 64d9
+  by: agent  # 64d9
+  actor: jgstern_agent  # 64d9
+  clock: 1  # 64d9
+  nonce: 64d9  # 64d9
+  data:  # 64d9
+    kind: work_item  # 64d9
+    title: "hypergumbo jank: complexity over time, rescoring only files changed per period"  # 64d9
+    status: todo_soft  # 64d9
+    priority: 3  # 64d9
+    parent:  # 64d9
+    tags:  # 64d9
+    - jank  # 64d9
+    - developer_experience  # 64d9
+    isbefore: []  # 64d9
+    duplicate_of: []  # 64d9
+    not_duplicate_of: []  # 64d9
+    pr_ref:  # 64d9
+    description: "Complexity over time for `hypergumbo jank`: score files at each period boundary, rescoring only files changed in the period, so the view shows whether complexity is rising where churn is high. Plan: ~/hypergumbo_lab_notebook/notebookjournal_12042026_2310.md §5.4.\n\nGet file content with git cat-file --batch (or git show rev:path) into a temp dir, no checkouts. Cost basis, measured 2026-12-04: a full snapshot of this repo (372k lines) takes about 61 s with dataflow, so 20 quarters from scratch would take about 20 minutes; incremental should be far less (unmeasured).\n\nProperty test: an unchanged file gets an identical score in consecutive periods.\n\nCLOSE WHEN: the trend for this repo is produced, with its wall time recorded in the item thread."  # 64d9
+    fields: {}  # 64d9

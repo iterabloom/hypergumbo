@@ -1,0 +1,22 @@
+- op: create  # fcdb
+  at: '2026-11-30T14:34:08Z'  # fcdb
+  by: agent  # fcdb
+  actor: jgstern_agent  # fcdb
+  clock: 1  # fcdb
+  nonce: fcdb  # fcdb
+  data:  # fcdb
+    kind: work_item  # fcdb
+    title: "Pascal: (*$IFDEF X*) directives are not read, so alternatives written with them still tie"  # fcdb
+    status: todo_soft  # fcdb
+    priority: 3  # fcdb
+    parent:  # fcdb
+    tags:  # fcdb
+    - stable_id  # fcdb
+    - analysis_quality  # fcdb
+    - v21_residual  # fcdb
+    isbefore: []  # fcdb
+    duplicate_of: []  # fcdb
+    not_duplicate_of: []  # fcdb
+    pr_ref:  # fcdb
+    description: "119eb2feb reads Pascal compiler directives from the grammar's `pp` token, which only the brace spelling `{$IFDEF X}` produces; tree-sitter-pascal parses `(*$IFDEF X*)` as a comment. Repro (closure/dg/probes/misc/pas/a.pas): a unit with two `function Run(x: Integer): Integer;` under `(*$IFDEF FAST*)` / `(*$ELSE*)` / `(*$ENDIF*)`; `python -m hypergumbo_core run <dir>` gives Run 9b8c0e92de04c890 and 721ce487ea89db76, the second an occurrence re-mint (tie). With `{$IFDEF FAST}` the same pair gets two distinct ids (fixture WI-zisam_b5/pas). Expected: both spellings read alike. Not counted on a tree (sherpa-onnx's Pascal had 1 move under the brace form). Reading the parenthesis spelling adds a branch label to symbols under it: a stable-id bump, owner-ruled. Not checked: directives inside `//` comments, `{$I}` includes."  # fcdb
+    fields: {}  # fcdb

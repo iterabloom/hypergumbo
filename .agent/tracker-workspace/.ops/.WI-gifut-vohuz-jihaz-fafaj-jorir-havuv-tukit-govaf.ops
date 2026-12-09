@@ -1,0 +1,22 @@
+- op: create  # 3d58
+  at: '2026-12-06T13:55:33Z'  # 3d58
+  by: agent  # 3d58
+  actor: jgstern_agent  # 3d58
+  clock: 1  # 3d58
+  nonce: 3d58  # 3d58
+  data:  # 3d58
+    kind: work_item  # 3d58
+    title: "scala: an overload the call site cannot access is among a tie's candidates, seen on protected Alternative.unite and private Part.fileData"  # 3d58
+    status: todo_hard  # 3d58
+    priority: 4  # 3d58
+    parent:  # 3d58
+    tags:  # 3d58
+    - scala  # 3d58
+    - call_graph  # 3d58
+    - batch7_followup  # 3d58
+    isbefore: []  # 3d58
+    duplicate_of: []  # 3d58
+    not_duplicate_of: []  # 3d58
+    pr_ref:  # 3d58
+    description: "REPRO (read by the worker among 56 removed picks, Swift and Scala branch): protected Alternative.unite@31, CORSPolicy.apply@331, private Part.fileData@146 and private[data] NonEmptyList.concat@118 are each listed as a candidate (or were the old pick) at a call outside their access scope.\n\nMECHANISM: neither the Scala analyzer's own ties nor the shared pass screens by private / protected / private[x] for Scala. Swift has such a screen (argument_fit screens_members; overload_arity.reaches).\n\nEXTENT: the 56 picks read on http4s and cats. Not counted over the trees.\n\nCLOSE WHEN: an overload the call site cannot access by its written modifier is not among the candidates, shown on the four sites."  # 3d58
+    fields: {}  # 3d58

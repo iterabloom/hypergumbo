@@ -1,0 +1,22 @@
+- op: create  # 1455
+  at: '2026-12-04T23:13:35Z'  # 1455
+  by: agent  # 1455
+  actor: jgstern_agent  # 1455
+  clock: 1  # 1455
+  nonce: '1455'  # 1455
+  data:  # 1455
+    kind: work_item  # 1455
+    title: "check-package-coverage records no timing: the step's wall time and its per-package split are in no record, seen on the 2026-12-03 pre-PR run (25 min read off neighbouring clock times)"  # 1455
+    status: todo_hard  # 1455
+    priority: 3  # 1455
+    parent:  # 1455
+    tags:  # 1455
+    - smart_test  # 1455
+    - test_infrastructure  # 1455
+    - developer_experience  # 1455
+    isbefore: []  # 1455
+    duplicate_of: []  # 1455
+    not_duplicate_of: []  # 1455
+    pr_ref:  # 1455
+    description: "PROBLEM\nsmart-test records every run's wall seconds and test seconds (scripts/smart-test, the `--wall-s` / `--tests-s` record near line 1784, read by hypergumbo_core/wall_time.py for the wall-time line). scripts/check-package-coverage calls .venv/bin/pytest directly, once per package, and records nothing: no start time, no end time, no per-package seconds. scripts/prepr logs one line for the step, `check-package-coverage --serial rc=<rc> <last line>`, with no duration.\n\nSEEN ON: the pre-PR run of 2026-12-03 (branch jgstern-agent/feat/tied-calls-keep-candidates, run 6). The step's 25 minutes had to be read off the neighbouring lines' clock times (18:27:04 to 18:52:05 local); no record holds it, and none holds how the 25 minutes split across the 8 packages.\n\nMECHANISM\nThe step is outside smart-test, so nothing that measures smart-test runs sees it. `grep -c` for a run record in scripts/check-package-coverage and scripts/prepr: 0 and 0.\n\nEXTENT\n- check-package-coverage: no timing at all (checked).\n- NOT CHECKED: the other prepr steps that do not go through smart-test (the mypy ratchet, the generators, the self-map gates when run by hand); whether prepr.txt carries a timestamp per step line.\n\nWHAT TO DO\ncheck-package-coverage prints, per package, wall seconds beside its PASSED / FAILED line, and a total; prepr's line for the step carries the total. If one place already keeps per-step times for the pre-PR run, write there and not to a second record.\n\nCLOSE WHEN: after a `PREPR_FINAL=1` pre-PR run, the step's total wall time and each package's wall time can be read from the run's own output without subtracting clock times, shown by a test of the script's output format and one real run's lines quoted in the closing note."  # 1455
+    fields: {}  # 1455

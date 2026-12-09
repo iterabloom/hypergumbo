@@ -1,0 +1,52 @@
+- op: create  # 322b
+  at: '2026-11-24T20:43:09Z'  # 322b
+  by: agent  # 322b
+  actor: jgstern_agent  # 322b
+  clock: 1  # 322b
+  nonce: 322b  # 322b
+  data:  # 322b
+    kind: work_item  # 322b
+    title: "javascript: an import written with its .js extension is not followed; the call binds the last-declared same-named function"  # 322b
+    status: todo_hard  # 322b
+    priority: 3  # 322b
+    parent:  # 322b
+    tags:  # 322b
+    - call_graph  # 322b
+    - analysis_quality  # 322b
+    - call_matrix  # 322b
+    - javascript  # 322b
+    isbefore: []  # 322b
+    duplicate_of: []  # 322b
+    not_duplicate_of: []  # 322b
+    pr_ref:  # 322b
+    description: "WHAT\n  import { helper } from './util.js';   ...   helper();\nbinds the call to the helper() of whichever file declares one LAST in path order (z_decoy.js), at 0.815. With the specifier written './util' the same call reaches util.js at 0.85 in both orders (probe: ~/hypergumbo_lab_notebook/call_matrix_11242026/probe/js_noext). TypeScript, with './util', is right in both orders. An explicit .js extension is what Node's ES modules require.\nEXPECTED: the call reaches util.js's helper.\nNOT CHECKED: './util.mjs', './util.ts', a directory import, a TypeScript file importing './util.js'.\n\nHOW IT WAS MEASURED (2026-11-24, dev 44a858dbb): the call-resolution fixture of WI-tazuk. One program per language: classes R and D both declare execute(); B declares ping(), Child inherits B, an unrelated S also declares ping(); get_db() returns an R; a second file declares helper() and a decoy file declares another helper(). Four arms per language: the decoy declared after / before the right one (dl1 / dl0), and the class names swapped (sw0 / sw1). Every right method returns 1 and every decoy returns 2, so a destination is judged by what its declaration returns, not by its name.\n  generate:  python3 ~/hypergumbo_lab_notebook/call_matrix_11242026/gen.py <dir>\n  survey:    hypergumbo survey <dir>/javascript__dl1_sw0 --out x.json --no-sketch-fan-out --no-handler-slices\n  read:      python3 ~/hypergumbo_lab_notebook/call_matrix_11242026/classify.py --raw javascript\nStored maps and the whole matrix: ~/hypergumbo_lab_notebook/call_matrix_11242026/{out,matrix_run2.md,matrix_run2_raw.txt}.\nIn all 17 languages the class-name swap changed nothing; only declaration order did.\nNOT DONE: the code path was not read; no real repository was measured, so the number of edges this affects outside the fixture is not known."  # 322b
+    fields: {}  # 322b
+- op: discuss  # e638
+  at: '2026-11-25T09:25:04Z'  # e638
+  by: agent  # e638
+  actor: jgstern_agent  # e638
+  clock: 2  # e638
+  nonce: e638  # e638
+  message: "Fixture, PR #2394: a new cell of this item. import * as util from './util.js' then util.helper() (column qual) binds the decoy file's helper by name at 0.9 when the decoy sorts last, in both layouts. TypeScript, whose import has no extension, is right with mark import. GUESSES maps (javascript, qual) to this item; if the cause turns out not to be the .js extension, it needs its own."  # e638
+- op: discuss  # 6e5f
+  at: '2026-11-25T09:34:21Z'  # 6e5f
+  by: agent  # 6e5f
+  actor: jgstern_agent  # 6e5f
+  clock: 3  # 6e5f
+  nonce: 6e5f  # 6e5f
+  message: "Sample 2026-11-25 (424 resolved call edges of the 51-tree baseline, drawn at random per mark, judged blind from source by eight judges; ~/hypergumbo_lab_notebook/sample_11252026/results.md): the TypeScript analogue: hocuspocus tests import { sleep } from \"../utils/index.ts\" (with the extension) and sleep(...) binds a file-local sleep of another test file, in two of two sampled calls (mark name). Filed with the TypeScript same-file item of the same day."  # 6e5f
+- op: update  # a19e
+  at: '2026-12-02T07:38:15Z'  # a19e
+  by: agent  # a19e
+  actor: jgstern_agent  # a19e
+  clock: 4  # a19e
+  nonce: a19e  # a19e
+  set:  # a19e
+    status: done  # a19e
+- op: discuss  # 207f
+  at: '2026-12-02T07:38:15Z'  # 207f
+  by: agent  # 207f
+  actor: jgstern_agent  # 207f
+  clock: 5  # 207f
+  nonce: 207f  # 207f
+  message: "Closed by the owner 2026-12-02 on a re-run of the item's own repro at dev 4e6dfd869 (WI-sagiv pilot, blind verifier). Command: the call-matrix gen.py, then hypergumbo survey on javascript arms dl1/dl0 x sw0/sw1, plus minimal fixtures (import { helper } and import * as util from './util.js', decoy helper in z_decoy.js or a_decoy.js). Observed: every arm binds javascript:util.js helper at 0.85 (resolved_by import); no calls edge to the decoy in any run. The 0.5 edge to javascript:util.js:0-0:helper:external_symbol beside it is the analyzer's stub, marked superseded_by the resolved edge (edge:sha256:019934d419081185): the shared pass's design. Not checked: the TypeScript analogue in the 11-25 note. Evidence: ~/hypergumbo_lab_notebook/done_never_closed_pilot_12022026/verify/b4/lizis."  # 207f

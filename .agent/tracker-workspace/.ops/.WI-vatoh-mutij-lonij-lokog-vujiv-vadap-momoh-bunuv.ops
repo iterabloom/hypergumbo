@@ -1,0 +1,48 @@
+- op: create  # 2edb
+  at: '2026-12-05T05:04:11Z'  # 2edb
+  by: agent  # 2edb
+  actor: jgstern_agent  # 2edb
+  clock: 1  # 2edb
+  nonce: 2edb  # 2edb
+  data:  # 2edb
+    kind: work_item  # 2edb
+    title: "hypergumbo-social: `social pull --from-git URL` fetches the whole mirror repo over HTTPS into a local cache, then installs as --from-dir does"  # 2edb
+    status: todo_soft  # 2edb
+    priority: 3  # 2edb
+    parent:  # 2edb
+    tags:  # 2edb
+    - hypergumbo_social  # 2edb
+    - someday  # 2edb
+    - network  # 2edb
+    isbefore:  # 2edb
+    - WI-nagot-tipig-rudid-bimam-tijud-marud-pobag-vugot  # 2edb
+    duplicate_of: []  # 2edb
+    not_duplicate_of: []  # 2edb
+    pr_ref:  # 2edb
+    description: "CONTEXT: hypergumbo-social is a proposed optional package (packages/hypergumbo-social, NOT core) for anonymously sharing hypergumbo catalogue overlays between users over Tor. Design rule: Tor carries only writes (clients upload signed envelopes over ordinary 3-hop circuits to one mailbox onion service); all reads come from a clearnet git mirror that readers fetch whole, so Tor load grows with writers, not readers. Full plan: ~/hypergumbo_lab_notebook/notebookjournal_12042026_2354.md (§3 principle 2, §4 rows 4 and 6).\n\nReaders fetch the entire mirror (clone, then fetch), never individual authors' paths, so the fetch reveals nothing about whom they follow; this is also why reads never touch Tor. Cache under $XDG_CACHE_HOME/hypergumbo/social/. Reuse the --from-dir install path unchanged. Tests use a local bare repo via file:// -- no network.\n\nCLOSE WHEN: tests cover first clone, incremental fetch, a mirror whose history was rewritten (refuse or re-clone, documented), and that install behaviour is identical to --from-dir."  # 2edb
+    fields: {}  # 2edb
+- op: update  # c256
+  at: '2026-12-05T05:24:06Z'  # c256
+  by: agent  # c256
+  actor: jgstern_agent  # c256
+  clock: 2  # c256
+  nonce: c256  # c256
+  set:  # c256
+    priority: 3  # c256
+  remove:  # c256
+    tags: [someday]  # c256
+- op: update  # aa90
+  at: '2026-12-05T05:34:58Z'  # aa90
+  by: agent  # aa90
+  actor: jgstern_agent  # aa90
+  clock: 3  # aa90
+  nonce: aa90  # aa90
+  set:  # aa90
+    title: "hypergumbo-social: `social pull --from-git` fetches the whole mirror of every relay in the relay list over HTTPS and merges them by content hash before installing"  # aa90
+- op: discuss  # 05ae
+  at: '2026-12-05T05:34:59Z'  # 05ae
+  by: agent  # 05ae
+  actor: jgstern_agent  # 05ae
+  clock: 4  # 05ae
+  nonce: 05ae  # 05ae
+  message: "Scope change from the topology ruling: pull reads the mirrors of all listed relays (each fetched whole, never per author), merges envelopes by content hash (identical overlays from several relays install once), and tolerates any subset of mirrors being unreachable as long as one answers. Tests: two local bare repos with overlapping and disjoint envelopes; one mirror down."  # 05ae

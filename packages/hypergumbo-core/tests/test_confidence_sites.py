@@ -92,7 +92,7 @@ def test_computed_values_that_are_not_findings(tmp_path: Path) -> None:
     linker = ('c = 0.5\nEdge.create(src="a", dst="b", edge_type="calls", line=1,\n'
               '            evidence_type="ast_call", confidence=c)\n')
     assert _scan(tmp_path, linker, rel="hypergumbo_core/linkers/x.py") == []
-    unseeded = linker.replace('"ast_call"', '"ast_call_namespace"')
+    unseeded = linker.replace('"ast_call"', '"ast_cite"')
     assert _scan(tmp_path, unseeded) == []
     unknown = linker.replace('evidence_type="ast_call"', "evidence_type=c")
     assert _scan(tmp_path, unknown) == []

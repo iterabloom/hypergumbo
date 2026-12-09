@@ -1,0 +1,21 @@
+- op: create  # fe70
+  at: '2026-12-06T11:22:47Z'  # fe70
+  by: agent  # fe70
+  actor: jgstern_agent  # fe70
+  clock: 1  # fe70
+  nonce: fe70  # fe70
+  data:  # fe70
+    kind: work_item  # fe70
+    title: "test race: test_the_cycle_log_collects_after_the_record_and_cannot_fail_the_run waits for the file to exist and then reads it, seen failing once in a serial core coverage run"  # fe70
+    status: todo_hard  # fe70
+    priority: 4  # fe70
+    parent:  # fe70
+    tags:  # fe70
+    - tests  # fe70
+    - batch7_followup  # fe70
+    isbefore: []  # fe70
+    duplicate_of: []  # fe70
+    not_duplicate_of: []  # fe70
+    pr_ref:  # fe70
+    description: "REPRO (worker report, 2026-12-06): packages/hypergumbo-core/tests/test_smart_test_recorders.py::test_the_cycle_log_collects_after_the_record_and_cannot_fail_the_run failed once in `check-package-coverage core --serial` and passed alone (69 of 69) and on the rerun.\n\nMECHANISM: it waits for cycles.exists() and then reads the file; the file can exist before it is written. Its sibling test (about line 531) waits for content.\n\nEXTENT: this test. Other waits on existence in the file: not swept.\n\nCLOSE WHEN: the test waits for the line it asserts on."  # fe70
+    fields: {}  # fe70

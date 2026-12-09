@@ -107,3 +107,35 @@ nested_function:
     body_child: "field:body"
   - node_type: function_item
     body_child: "field:body"
+
+# In-place stores and address-of (WI-buzup). Read ONLY by
+# cfg.exposed_definitions, for the ADR-0017 §7b withhold rule: a §3a walk that
+# relied on a definition written INTO a referent (an element, field or
+# dereference target of one of these assignment forms), or on a variable whose
+# address is taken, may not refute a flow, because another name may reach the
+# value. The def/use records are not affected. Every entry has its own test in
+# test_definition_exposure.py, and the wiring gate requires both keys.
+store_target:
+  assignment:
+    - node_type: assignment_expression
+      target_field: left
+    - node_type: compound_assignment_expr
+      target_field: left
+  target:
+    - node_type: index_expression
+    - node_type: field_expression
+    - node_type: unary_expression
+      operator: "*"
+address_of:
+  - node_type: reference_expression
+    operator: "&"
+
+# Late-evaluation capture forms (WI-buzup), read ONLY by
+# cfg.exposed_definitions and unioned there with nested_function: a form that
+# reads enclosing names when it RUNS, later than where it is written, but
+# that the CFG builder must not treat as a nested function. A name mentioned
+# inside one is "captured". Required by the wiring gate in every language with
+# a def/use extractor; an empty list is the declared answer. Forms checked and
+# not added are listed, with the observed verdict, in
+# test_definition_exposure.py (_CAPTURE_FORMS_NOT_ADDED).
+capture_scope: []

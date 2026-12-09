@@ -1,0 +1,21 @@
+- op: create  # 4658
+  at: '2026-12-07T05:06:38Z'  # 4658
+  by: agent  # 4658
+  actor: jgstern_agent  # 4658
+  clock: 1  # 4658
+  nonce: '4658'  # 4658
+  data:  # 4658
+    kind: work_item  # 4658
+    title: "kotlin: a named argument no parameter of a candidate has does not rule the candidate out (detekt SingleRuleProvider stays a tie)"  # 4658
+    status: todo_hard  # 4658
+    priority: 3  # 4658
+    parent:  # 4658
+    tags:  # 4658
+    - analysis_quality  # 4658
+    - step8_followup  # 4658
+    isbefore: []  # 4658
+    duplicate_of: []  # 4658
+    not_duplicate_of: []  # 4658
+    pr_ref:  # 4658
+    description: "REPRO: detekt `SingleRuleProvider.kt:21`, `SingleRuleProvider(ruleSetId = .., ruleSet = RuleSet(..))`: the class has a private constructor with those parameter names and an `operator fun invoke(ruleName, wrapped)`. The call names two parameters `invoke` does not have, so only the constructor can take it; the map leaves the site on the type edge (a tie).\nMECHANISM: `argument_fit` judges a named argument whose label no parameter of a candidate has as UNKNOWN for Kotlin, not as a mismatch (Kotlin's table neither binds by label nor screens; only Swift's does). The design of step 8 lists \"named arguments as a screen\" as not built, with 278 okhttp ties counted by the ceiling that it would decide.\nEXTENT: one site read; the ceiling's 278 okhttp ties are a count by a model, not read. It would move Kotlin METHOD edges as well as constructions, so it is measured as its own change.\nCLOSE WHEN: a Kotlin candidate none of whose parameters has a written argument label is dropped, the repro draws the constructor, and the before/after on okhttp and detekt is read (gained at least 27 of 30 right, lost no more than a third right before).\nEvidence: the step 8 Kotlin worker's measurement, 2026-12-07, maps ~/hg_wt_scratch/step8/kotlin/ma/{base18,after} (base dev 9bcd8fef4; after = branch wt/s8_kotlin at 7e0c717c4), lists under ma/cmp/."  # 4658
+    fields: {}  # 4658
