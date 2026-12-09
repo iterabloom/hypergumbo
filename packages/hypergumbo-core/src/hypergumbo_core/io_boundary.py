@@ -240,7 +240,7 @@ if TYPE_CHECKING:
 #     (1.0 -> 2.0).
 #   - Changes to ``BoundaryMapEntry.to_dict()`` / ``IoChain.to_dict()``
 #     shape are part of this same contract — they share the version.
-IO_BOUNDARIES_SCHEMA_VERSION: str = "2.5"  # Fields by version: 2.5 ipc_listen_edges (WI-gaziv); 2.4 untraced_modules + IoChain.dst_ecosystem (WI-pogar); 2.3 db_compose_edges (WI-fasap); 2.2 net_listen_edges (WI-nosah); 2.1 command_launch_edges (WI-javoh); 2.0 total_io_edges excludes disclosed-only buckets + external_potential_edges (WI-huhit/WI-foduh).
+IO_BOUNDARIES_SCHEMA_VERSION: str = "2.6"  # Fields by version: 2.6 IoChain.unvouched + untraced_modules.first_party (WI-tobit); 2.5 ipc_listen_edges (WI-gaziv); 2.4 untraced_modules + IoChain.dst_ecosystem (WI-pogar); 2.3 db_compose_edges (WI-fasap); 2.2 net_listen_edges (WI-nosah); 2.1 command_launch_edges (WI-javoh); 2.0 total_io_edges excludes disclosed-only buckets + external_potential_edges (WI-huhit/WI-foduh).
 
 
 # ---------------------------------------------------------------------------
@@ -4080,6 +4080,12 @@ class IoChain:
             ``primitive`` already spells it. Kept because the dst id no longer
             does for a C / C++ call, whose external node is keyed by (language,
             name) while its headers stay on the edge (INV-mujov, ruling C4).
+        unvouched: ``True`` when the row that classified the call is a
+            COMMUNITY row hypergumbo does not vouch for (the edge's
+            ``io_unvouched`` stamp, ADR-0047). The chain is still a detection;
+            verify-claims counts the same call as unexamined, and this is what
+            tells the two answers apart (WI-tobit). Serialized; ``False`` on
+            ``external_potential`` chains, which no row classified.
         untraced_as: The module(s) :func:`untraced_modules` lists for an
             ``external_potential`` chain: the unenumerated disjuncts of a
             multi-module slot, each under the catalogue's key
@@ -4099,6 +4105,7 @@ class IoChain:
     dst_ecosystem: Optional[str] = None  # axis: bounded-enum — "stdlib" / "third_party" / None, the ADR-0041 §3 ecosystem vocabulary (see docstring)
     io_module: str = ""  # axis: module-key
     untraced_as: tuple[str, ...] = ()
+    unvouched: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize to JSON-friendly dict including high-risk flag."""
@@ -4116,6 +4123,7 @@ class IoChain:
                 self.dst_classification_unreliable
             ),
             "dst_ecosystem": self.dst_ecosystem,
+            "unvouched": self.unvouched,
         }
 
 
@@ -4601,6 +4609,7 @@ def compute_boundary_map(
                 dst_tier_name=dst_tier_name,
                 dst_external_boundary=dst_external,
                 dst_ecosystem=dst_ecosystem,
+                unvouched=meta.get("io_unvouched") is True,
             ))
 
     # external_potential second pass.  Synthesize chains
@@ -6185,6 +6194,14 @@ def tag_io_boundaries(
 
         write_meta_key(edge.meta, "io_boundary", match.boundary)
         write_meta_key(edge.meta, "io_primitive", match.qualified_name)
+        # Whether hypergumbo vouches for the row is part of the detection's
+        # answer (WI-tobit): verify-claims counts this same call as
+        # unexamined. Absent for a vouched row, so the majority pays nothing;
+        # a re-tag by a vouched row drops a stale stamp.
+        if match.unvouched:
+            write_meta_key(edge.meta, "io_unvouched", True)
+        else:
+            edge.meta.pop("io_unvouched", None)
 
         # ``io_boundaries`` stays ADDITIVE: written only when more than one
         # fact is true, so it is absent for the single-fact majority of edges

@@ -197,5 +197,5 @@ def test_another_call_into_the_module_still_withholds(
            "  return document.getElementById('x');\n}\nmodule.exports = { run };\n")
     verdict = _verdict(tmp_path, monkeypatch, {"a.js": src}, "network")
     assert verdict["verdict"] == "inconclusive", verdict
-    assert "could not classify" in verdict["details"]
+    assert "no catalogue row classifies" in verdict["details"]
     assert "(document)" in verdict["details"]
