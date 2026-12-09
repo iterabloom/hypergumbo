@@ -53,3 +53,12 @@
   clock: 5  # 91e6
   nonce: '91e6'  # 91e6
   message: "DONE by PR #1571 (merge 3c9f03a81f; the fix is WI-tusad F2's kotlin._close_brace_repair). Root cause (as corrected 2026-08-01): tree-sitter-kotlin 1.1.0 turns a body whose last member shares the line of its closing `}` into one ERROR node when nested, or when a second such declaration follows. Fix: kotlin._parse_kotlin re-parses on a same-length repair (';' replaces the blank before such a `}` in code only: comments, strings, raw strings, char literals and ${} templates skipped) and keeps the tree with fewer error sites, at all three parse sites (symbols, edges, dataflow). Corpus: 0 of 2,470 ~/whole_bunch_of_repos .kt files adopt the repaired tree (realistically formatted Kotlin is untouched). EVIDENCE: the filed minimal repro through the CLI on merged dev 3c9f03a81f: `class A { fun f(): Int = 1 }\\nclass B { fun g(): Int = 2 }` -> hypergumbo run emits [class A, class B, method A.f, method B.g] with contains edges (filed: [('f','function')], both classes missing). test_interface_dispatch_parity[kotlin], a strict xfail citing this item, XPASSED and its KNOWN_HOLES entry was removed in the same PR (fix path 3). Fix path 1 (grammar bump) not taken; the cross-language silence (INV-sukan) is unchanged."  # 91e6
+- op: update  # fd61
+  at: '2026-12-08T21:56:12Z'  # fd61
+  by: agent  # fd61
+  actor: jgstern_agent  # fd61
+  clock: 6  # fd61
+  nonce: fd61  # fd61
+  set: {}  # fd61
+  add:  # fd61
+    tags: [concept_audit, concept_audit_20260731]  # fd61

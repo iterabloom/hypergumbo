@@ -94,3 +94,12 @@
   clock: 11  # 6985
   nonce: '6985'  # 6985
   message: "Premise re-check 2026-10-25 on dev 9245df71d6 (production-CLI repros on tiny fixtures, scratchpad stale1025b/repro_<ID>/). CLOSURE HOLDS; status done stands. The cohort instrument (census/score.py in jivih_t8_09112026.zip) counted per evidence row over source_primitives, so WI-zakil / WI-kufos part 2 defects live in the shipped caveat, not in the measurement; neither of the 2 choice-shaped findings was wait-rooted (ejabberd inet.gethostname, qemu-skiboot netdb.gethostbyname), so WI-lanos leaves 2/568 unchanged. NEW DEFECT in the shipped caveat, filed as WI-zakil part 3: CHOICE_SHAPED_SOURCE_NAMES (verify_claims.py:783-789) still lists gethostname/getservbyname/getservbyport, which WI-dozul moved from net_recv to host_info_read on 2026-09-08 (erlang.yaml:326-334, commit 4f463b6722) -- five days before this closure -- and matching is last-segment and label-blind (:6578-6582). Live: python `name = socket.gethostname(); s.send(name.encode())` under host-description-no-network -> violated (2 rows) carrying a choice_shaped_source caveat saying the far side CHOSE the value. The ejabberd census hit was the same misfire, so the true numerator is <=1/568: the decision only strengthens. pr_ref is null though the closure cites PR #946."  # 6985
+- op: update  # 7fca
+  at: '2026-12-08T21:56:22Z'  # 7fca
+  by: agent  # 7fca
+  actor: jgstern_agent  # 7fca
+  clock: 12  # 7fca
+  nonce: 7fca  # 7fca
+  set: {}  # 7fca
+  add:  # 7fca
+    tags: [concept_audit, concept_audit_20260906]  # 7fca

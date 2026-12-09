@@ -63,3 +63,12 @@
   clock: 7  # 07cf
   nonce: 07cf  # 07cf
   message: "DONE: all four remedies merged in PR #1387. New call_constructs.CALL_CONSTRUCT_VALUES (10 values, each with the ADR-0059 row kind it reaches); method_starved_modules reads reached_row_kind(construct) instead of comparing the construct to the module's kinds; allowlist replaces INV-tadup's denylist (scan now reads dict, keyword and subscript emits); make_unresolved_edge raises on an undeclared value; erlang macro and rust macro_body no longer emitted; axiom amended in axis_meta_keys and the spec. Behavioural evidence: WI-zohuk's fixture, survey + verify-claims generic claims: 7/7 inconclusive (WebSocket 'structurally invisible') on dev -> 7/7 confirmed_with_caveats, imported blob checked per arm; restoring the old membership test reds exactly the 4 new assignment/protocol tests. Six corpus surveys: 0 starved-list changes. Not guarded: scip-python's direct Edge.meta write. Residuals: WI-pukip, WI-dogid (P3); WI-bobuf's general guard not built.\nFull report (closure evidence, measurements, residuals): /home/jgstern_agent/hypergumbo_lab_notebook/decontend/run_09302026/dapap.md"  # 07cf
+- op: update  # 16d5
+  at: '2026-12-08T21:56:22Z'  # 16d5
+  by: agent  # 16d5
+  actor: jgstern_agent  # 16d5
+  clock: 8  # 16d5
+  nonce: 16d5  # 16d5
+  set: {}  # 16d5
+  add:  # 16d5
+    tags: [concept_audit, concept_audit_20260910]  # 16d5

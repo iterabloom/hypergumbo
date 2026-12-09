@@ -49,3 +49,10 @@
   clock: 5  # 1439
   nonce: '1439'  # 1439
   message: "INSTANCE READ 2026-12-06 (found by the shared comparer scripts/measure-arms on the maps of PR #2580, ~/hg_wt_scratch/batch7/base and integ): diesel `test_min_max_of_array`: the base map binds `delete(..).execute(conn)` at expressions/mod.rs:124 to RunQueryDsl::execute; the branch map binds line 110 only and line 124 has no edge. A pair count calls this unchanged (the caller-target pair survives); a site count shows one right site lost. Suspected, not confirmed: one edge per (caller, target) carrying the line of the first stub resolved. The published \"lost or re-pointed\" figures of that pull request are pair-level; at site level diesel also loses 2 sites inside kept pairs (this one read as right before) and Polly 2 that the map leaves undecided."  # 1439
+- op: discuss  # c820
+  at: '2026-12-08T23:43:12Z'  # c820
+  by: agent  # c820
+  actor: jgstern_agent  # c820
+  clock: 6  # c820
+  nonce: c820  # c820
+  message: "Another instance (2026-12-08, construction-edge-shape branch WI-fital): on Polly 6 tied C# construction stubs (18 lines) are stated consumed against a (caller, type) pair the analyzer now holds, and their lines are not added to the held edge's call_lines (e.g. CircuitStateController.cs:338 consumed against the edge at 337, which has no call_lines). The C# change exposed it: the analyzer now draws the type pair. measure-arms counts these 6 as lost sites."  # c820

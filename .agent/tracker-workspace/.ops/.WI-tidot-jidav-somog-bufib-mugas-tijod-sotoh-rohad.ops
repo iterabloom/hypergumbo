@@ -26,3 +26,10 @@
   clock: 2  # b98d
   nonce: b98d  # b98d
   message: "Concept audit 2026-12-08 data for this question (reader B fixtures, F3): in the sketch's centrality input a construction is 1 out-edge in Python, C# and Ruby, 2 in JS (instantiates + SCIP calls), Java (edge + superseded stub) and Swift (type + init), 3 in C++ and Kotlin (type + ctor + stub). In-degree from one construction: 0.5 on the class in Python/Java/C++/Kotlin/Swift (Kotlin/Swift also 0.5 on the ctor); 0 on the class and 0.5 on the ctor in C#; 0.5 and 1.0 (ctor via SCIP calls) in JS. The weight cannot be stated apart from the owner's ruling on the construction edge shape (docs/audits/0033); the stub count is filed apart (tag concept_audit_20261208)."  # b98d
+- op: discuss  # 93c2
+  at: '2026-12-08T21:37:58Z'  # 93c2
+  by: agent  # 93c2
+  actor: jgstern_agent  # 93c2
+  clock: 3  # 93c2
+  nonce: 93c2  # 93c2
+  message: "After the owner ruling of 2026-12-08 (WI-fital) a chosen initializer is a calls edge and weighs 1.0 like any call; the type edge stays instantiates with no listed weight (0.5 by default). This item's question (the type edge's weight) is still the owner's."  # 93c2

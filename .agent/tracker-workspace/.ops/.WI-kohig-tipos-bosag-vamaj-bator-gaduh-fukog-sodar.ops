@@ -37,3 +37,12 @@
   clock: 3  # c778
   nonce: c778  # c778
   message: "WONT_DO 2026-10-25: superseded. macro_body was removed by WI-dapap (PR #1387; no emit site remains; a live rust survey shows macro-body edges with call_construct=None); recovering the real per-site construct is WI-pukip. The FOLD verdicts for application/pipe/remote/local were overruled by the 2026-09-10 value-family audit (docs/surveys/call-construct-value-family-audit.md), which kept all four CANONICAL as distinct source forms; the shipped allowlist call_constructs.CALL_CONSTRUCT_VALUES encodes that, and its crosswalk maps all four to the function row kind -- giving consumers the 'is a function call' reading this item wanted without a producer migration. This item's own 1,233 local x cross_file residue supports the later reading that local/remote are source forms, not call_locality. Emit sites today: erlang.py:817/839/879, haskell.py:578, ocaml.py:521/535, elixir.py:3092/3111. Note for the owner: the 09-10 audit did not cite this item's 08-27 measurements, so the conflict was resolved implicitly; re-open if you prefer the FOLD."  # c778
+- op: update  # 1ac8
+  at: '2026-12-08T21:56:13Z'  # 1ac8
+  by: agent  # 1ac8
+  actor: jgstern_agent  # 1ac8
+  clock: 4  # 1ac8
+  nonce: 1ac8  # 1ac8
+  set: {}  # 1ac8
+  add:  # 1ac8
+    tags: [concept_audit, concept_audit_20260827]  # 1ac8

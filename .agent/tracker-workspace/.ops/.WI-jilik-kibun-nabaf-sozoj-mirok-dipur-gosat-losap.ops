@@ -41,3 +41,12 @@
   clock: 4  # 2d91
   nonce: 2d91  # 2d91
   message: "Done in PR #2318. Live on dev: EntrypointKind has 28 values, SCHEMA_VERSION 0.22.0; cli_main, electron_renderer, flask_route, django_view, express_route, fastapi_route are not in it. 'hypergumbo run' on audit/probe4_electron (copy in /tmp) rc=0 lists 'electron_preload | Electron preload script (repo/preload.js) | conf 0.9' beside electron_main. The six dead entrypoint rows grew to 164 call-keyed decorator rows in 27 framework files, all deleted (0 concepts from them on 23 repos); the list of constructs with no detector is WI-movur. Leftovers filed: WI-lunal, WI-sisom, WI-pahom, WI-bokip, WI-jovif, WI-tomur. Not checked: readers of the removed names outside this repository. Evidence file: ~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/pr7/live_repro/dev_after_merge.txt (dev 9d1ebb229, 2026-11-22)."  # 2d91
+- op: update  # 3ed0
+  at: '2026-12-08T21:56:28Z'  # 3ed0
+  by: agent  # 3ed0
+  actor: jgstern_agent  # 3ed0
+  clock: 5  # 3ed0
+  nonce: 3ed0  # 3ed0
+  set: {}  # 3ed0
+  add:  # 3ed0
+    tags: [concept_audit, concept_audit_20261121]  # 3ed0

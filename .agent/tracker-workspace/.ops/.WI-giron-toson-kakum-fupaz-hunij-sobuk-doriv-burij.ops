@@ -64,3 +64,12 @@
   clock: 7  # 079d
   nonce: 079d  # 079d
   message: "PR #2318 turned the scheduled full suite red at c53ea871d (pipeline 6753, step self-tree-validation): its test-only-reachability gate reported find_watched_kind_reads, unused_not_a_role_question_keys and kind_heading as reachable only from their own tests. Fixed forward in PR #2321: scripts/check-symbol-kind-drift now runs the allow-list's shrink-only check and the keep-trigger watcher beside find_kind_set_drift (only a test ran them before), and kind_heading, which had no reader, is removed. Verified with the gate run locally on a fresh 'hypergumbo run .': dev c53ea871d exit 1 with the same three keys, the fix branch exit 0 (~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/pr7/redfix/verify.txt). Methods were not judged locally (no scip-python typing in the local map). The next scheduled full suite is the first on the fix."  # 079d
+- op: update  # 789f
+  at: '2026-12-08T21:56:28Z'  # 789f
+  by: agent  # 789f
+  actor: jgstern_agent  # 789f
+  clock: 8  # 789f
+  nonce: 789f  # 789f
+  set: {}  # 789f
+  add:  # 789f
+    tags: [concept_audit, concept_audit_20261121]  # 789f

@@ -26,3 +26,10 @@
   clock: 2  # a0bc
   nonce: a0bc  # a0bc
   message: "Second occurrence, 2026-12-08 07:57-08:13Z: pre-PR self-selected run (36,729 tests, -n auto) on jgstern-agent/docs/staleness-audit-1208 at 5c13c3637, a branch that changes comments and docstrings only. Same failure: the refetch returned 0, then read_history raised \"fatal: could not fetch 6046f50a942d73caa13d2055c54fef686110e1bc from promisor remote\". The same object id as the first occurrence, so the fixture is deterministic and the missing object is the same one each time. Not reproduced alone: the TestAPartialClone class passed 3 of 3 runs right after (9 passed each). Log: ~/hypergumbo_lab_notebook/staleness_audit_12082026/prepr/selected.log (lines 27-80). Two failures in two loaded runs a day apart: no longer a one-off."  # a0bc
+- op: discuss  # 14b1
+  at: '2026-12-09T03:17:26Z'  # 14b1
+  by: agent  # 14b1
+  actor: jgstern_agent  # 14b1
+  clock: 3  # 14b1
+  nonce: 14b1  # 14b1
+  message: "Recurred 2026-12-09 03:15Z in a loaded pre-PR run (13,181 tests, -n auto) on branch jgstern-agent/fix/views-name-their-population, which touches no jank code: 'fatal: could not fetch fd35aa40... from promisor remote' at history.read_history(clones['partial']). The file alone passes (18 passed). Log: ~/hypergumbo_lab_notebook/prepr_kojof/selected.log."  # 14b1

@@ -49,3 +49,12 @@
   clock: 5  # 3ef2
   nonce: 3ef2  # 3ef2
   message: "Re-scoped 2026-12-02 (owner: re-scope the partly-fixed items of the WI-sagiv pilot). Title was: The magnet detector cannot see name-only method binds stamped ast_method_inferred, and reads 'recovery' as a known receiver type. Run at dev 4e6dfd869 by a blind verifier: cd verify/b9/topit; .venv/bin/hypergumbo run js|py|java --out *.json --no-sketch-fan-out --no-handler-slices (js: filed repro class Store{persist(){}} function f(x){x.persist();}; py/java: f constructs Store and calls x.persist() on an untyped param / cast); python: find_receiver_blind_magnets(nodes, edges) at default and at min_confidence=0.0, then again with meta.resolution_quality removed from the recovery edge (topit.out) Observed: js: f -> Store.persist ast_call conf 0.7, 'js magnets: [(f, javascript:a.js:1-1:Store.persist:method)]' at default 0.7. py: f -> Store.persist meta {evidence_type ast_call, resolution_quality recovery, resolved_by class_hint}; 'magnets at 0.0 as emitted: []' vs 'magnets at 0.0 with resolution_quality removed: [(f, python:m.py:2-3:Store.persist:method)]'; java same ([] vs [(F.f, Store.persist)]) Parts: NO LONGER HOLDS: complaint 1 (name-only binds invisible) -- the filed js repro edge is ast_call 0.70 and is listed at the default threshold 0.70; ast_method_inferred no longer emitted. STILL HOLDS: complaint 2 -- _receiver_was_identified (receiver_blind_magnets.py:273-275) treats resolution_quality 'recovery' as identified, so a method_call_recovery edge whose mark is class_hint (not identifying) is hidden from the detector. Verifier's note: In the py fixture the recovery edge binds x.persist() on an untyped parameter to Store.persist only because f constructs a Store, the exact case complaint 2 describes; its confidence is 0.5, so it is also under the default threshold. Evidence: ~/hypergumbo_lab_notebook/done_never_closed_pilot_12022026/verify/b9/ (this item's row and work files)."  # 3ef2
+- op: update  # bf11
+  at: '2026-12-08T21:56:32Z'  # bf11
+  by: agent  # bf11
+  actor: jgstern_agent  # bf11
+  clock: 6  # bf11
+  nonce: bf11  # bf11
+  set: {}  # bf11
+  add:  # bf11
+    tags: [concept_audit, concept_audit_20261125]  # bf11

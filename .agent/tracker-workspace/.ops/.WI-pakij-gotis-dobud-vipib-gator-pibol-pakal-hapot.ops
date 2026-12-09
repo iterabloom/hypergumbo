@@ -1,0 +1,21 @@
+- op: create  # 8906
+  at: '2026-12-08T22:27:04Z'  # 8906
+  by: agent  # 8906
+  actor: jgstern_agent  # 8906
+  clock: 1  # 8906
+  nonce: '8906'  # 8906
+  data:  # 8906
+    kind: work_item  # 8906
+    title: "dead-code seeds: an exported constructor-kind symbol never seeds the walk, so code only a public constructor calls is a candidate, seen on jedis parseHostAndPorts"  # 8906
+    status: todo_hard  # 8906
+    priority: 2  # 8906
+    parent:  # 8906
+    tags:  # 8906
+    - cshape_followup  # 8906
+    - dead_code  # 8906
+    isbefore: []  # 8906
+    duplicate_of: []  # 8906
+    not_duplicate_of: []  # 8906
+    pr_ref:  # 8906
+    description: "REPRO: at 9686b604d (branch wt/cs_core, the per-site construction steps, not merged) `dead-code-maybe --input ~/hg_wt_scratch/cshape/core/after/java_jedis.json.gz` lists `JedisSentinelPool.parseHostAndPorts` (JedisSentinelPool.java:208), called only in `this(...)` of the public constructor at JedisSentinelPool.java:157-171, whose node has `is_exported: true`. On dev the answer is masked: the exported class seed reaches every constructor through the per-class initializer step.\nMECHANISM: the dead-code seeds filter exported symbols by `_DEAD_CODE_CALLABLE_KINDS = {function, method}` (cli.py), so an exported `constructor`-kind symbol never seeds the walk.\nEXTENT: jedis 3 answers. Java, Kotlin, Swift, C#, Dart and the other languages with `constructor`-kind symbols not swept. Blocks WI-rapul's per-site steps.\nCLOSE WHEN: an exported public constructor seeds the dead-code walk, and the jedis repro (with per-site steps, or a fixture that does not rely on the class step) no longer lists `parseHostAndPorts`."  # 8906
+    fields: {}  # 8906

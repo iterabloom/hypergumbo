@@ -1,0 +1,36 @@
+- op: create  # 7984
+  at: '2026-12-08T21:37:39Z'  # 7984
+  by: agent  # 7984
+  actor: jgstern_agent  # 7984
+  clock: 1  # 7984
+  nonce: '7984'  # 7984
+  data:  # 7984
+    kind: work_item  # 7984
+    title: "construction edge shape (owner ruling 2026-12-08): instantiates to the type at every site, the chosen initializer as calls marked call_construct=constructor"  # 7984
+    status: todo_hard  # 7984
+    priority: 2  # 7984
+    parent:  # 7984
+    tags:  # 7984
+    - concept_audit_20261208  # 7984
+    - shared_call_resolution  # 7984
+    isbefore: []  # 7984
+    duplicate_of: []  # 7984
+    not_duplicate_of: []  # 7984
+    pr_ref:  # 7984
+    description: "OWNER RULING (2026-12-08, in session, after concept audit 0033 and its independent review): option 1. Every construction site has ONE `instantiates` edge, to the constructed TYPE (resolved, or a stub/stand-in naming the type), in every language that constructs; where the one chooser (`construction.chosen_initializer`) selects exactly one initializer, a `calls` edge from the same caller and line goes to it, carrying `call_construct=\"constructor\"`. A tie or an undeclared competitor leaves the type edge alone. The owner declined the two pre-build checks (Kotlin builder-chain A/B, WI-fagit reverse-slice repro). This reopens INV-kahig's rejection of option C and its Ruby-dst clause (owner's ruling).\n\nWHAT CHANGES: core: the pass's chosen-initializer edge (`inherited_calls.chosen_initializer_edge`: C++, Kotlin, Swift cross-file) becomes `calls`; the readers that pair or type through it (`construction._constructions`, `_what_the_call_made`, the held-pair check) read the marked `calls`; walks take per-site steps (WI-rapul, built with this). Swift in-file constructions, C# (constructor found: type edge + `calls`), Ruby (`X.new`: type edge + `calls` to the own or inherited `initialize`; none: type edge only; library: the type's stand-in), F# (`Box()`). Docs: registry text, spec, ADR-0064, construction.py, call_construct texts, taint text (WI-gotoz). SCHEMA_VERSION minor bump (an edge's type changes, the 0.27.0 / 0.28.0 precedent).\n\nAGENT DECISION (not an owner ruling): a C++ base-class or delegating-constructor initializer keeps its type edge (cpp.py:94-99 calls it a construction) and its chosen constructor becomes `calls` like every chosen initializer; delegation's label across languages stays open in WI-gotoz.\n\nCLOSE WHEN: on the audit's 21 trees (measure-arms against the audit's maps at c5df3da67) no live `instantiates` edge lands on an initializer; every chosen initializer is a `calls` edge with `call_construct=\"constructor\"` at the type edge's caller and line; C# and Ruby constructions have a type edge; the Ruby inherited and absent `initialize` fixtures give `instantiates -> Child` + `calls -> Base#initialize` and `instantiates -> Plain`; the changed dead-code answers are listed and a sample read."  # 7984
+    fields: {}  # 7984
+- op: update  # 22bb
+  at: '2026-12-09T02:40:20Z'  # 22bb
+  by: agent  # 22bb
+  actor: jgstern_agent  # 22bb
+  clock: 2  # 22bb
+  nonce: 22bb  # 22bb
+  set:  # 22bb
+    status: done  # 22bb
+- op: discuss  # 8aff
+  at: '2026-12-09T02:40:20Z'  # 8aff
+  by: agent  # 8aff
+  actor: jgstern_agent  # 8aff
+  clock: 3  # 8aff
+  nonce: 8aff  # 8aff
+  message: "Done in PR #2614 (dev 4e6631598). Close condition re-run on the audit's 21 trees (scripts/measure-arms survey at the branch tip e8e7ed1cd, base = the audit's maps at c5df3da67; ~/hg_wt_scratch/cshape/integ/): live `instantiates` edges landing on an initializer 14,639 -> 0 (every tree 0); `calls` edges to an initializer 188 -> 14,689, the chosen ones marked call_construct=constructor at the type edge's caller and line (pass: chosen_initializer_edge; analyzers: Swift in file, C#, Ruby, F#); C# Polly gains 1,372 type edges, Ruby postal 80. Ruby fixtures (packages/hypergumbo-lang-mainstream/tests/test_ruby_construction_shape.py, analyzer plus the inherited-calls pipeline): Own.new -> instantiates Own + marked calls Own#initialize; Child.new -> instantiates Child + marked calls Base#initialize; Plain.new -> instantiates Plain and nothing else. dead-code-maybe on both arms of the 11 changed trees: one answer changes (Polly ScheduledTaskExecutor.StartProcessingAsync, no longer listed; read in the source: live, constructed at CircuitStateController.cs:11). Resolved call sites change destination only on Polly (C# fixes) and postal (133 gained, 0 lost).\nNOT ASSERTED: F# on a corpus (no F# tree available); scip-java / scip-typescript maps (backends off in the survey); a forward or reverse slice on a real tree.\nRESIDUAL: WI-rapul (per-site walk steps, built and withdrawn); delegation's label across languages (WI-gotoz, re-scoped); WI-tidot (the type edge's weight); defects found while building, tag cshape_followup."  # 8aff
