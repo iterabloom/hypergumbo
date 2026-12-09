@@ -45,7 +45,7 @@ pipeline's own functions:
   (one copy, shared with ``run_survey``): a DERIVED file (``_pb2.py``) leaves
   with every edge touching it, and the cross-package call into it stays as the
   unresolved module slot the cron names. Over the raw edges the file would
-  count as analysed and ``_is_analyzed_module`` would suppress that call as
+  count as analysed and ``io_boundary.is_analyzed_module`` would suppress that call as
   first-party;
 * boundary synthesis's id remap (``ir.create_boundary_nodes`` +
   ``apply_external_id_remap``), which normalises a dangling id's kind slot to
@@ -160,7 +160,7 @@ def analyzer_edges(repo_root: Path, files: list[Path]) -> list[dict[str, Any]]:
       leaves with every edge touching it, so a cross-package call into it
       stays as the unresolved ``hypergumbo_core.scip._generated.scip_pb2``
       slot the cron names. Over the raw analyzer edges the file would count as
-      analysed and ``_is_analyzed_module`` would suppress that call as
+      analysed and ``io_boundary.is_analyzed_module`` would suppress that call as
       first-party.
     * :func:`ir.create_boundary_nodes` + :func:`ir.apply_external_id_remap`:
       boundary synthesis normalises a dangling id's kind slot to

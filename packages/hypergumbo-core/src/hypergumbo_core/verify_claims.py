@@ -317,9 +317,10 @@ from .io_boundary import (
     BoundaryMap,
     IoBoundaryCatalog,
     boundaries_of,
+    analyzed_modules,
     catalog_for_call,
     classify_call,
-    is_definitionally_first_party,
+    is_first_party_module,
     normalize_module_separators,
     unenumerated_disjuncts,
 )
@@ -3657,191 +3658,6 @@ _CALL_SITE_EDGE_TYPES: frozenset[str] = call_family_edge_types() | frozenset({
 })
 
 
-def _analyzed_modules(raw_edges: list[dict[str, Any]]) -> set[str]:
-    """Module-shaped names whose SOURCE this analysis actually read.
-
-    Derived from the ``src`` side, which always names an in-repo symbol and so
-    always carries a file path (``python:app/config.py:3-9:load:function``);
-    the separator is normalised so ``app/config`` compares against a dotted
-    ``app.config``. Nodes are not consulted — every analyzed file that
-    participates in any edge appears here, and the function's callers already
-    hold the edges.
-
-    THE NORMALISATION MUST BE TWO-SIDED (INV-juvul). :func:`_is_analyzed_module`
-    folds the callee side too; otherwise express's own ``lib/utils`` could not
-    match its own analyzed ``lib.utils`` and the repo's own module would be
-    reported as an unexamined third-party one. Both sides route through
-    :func:`io_boundary.normalize_module_separators`, which is the single home
-    for the fold.
-    """
-    analyzed: set[str] = set()
-    from .taint import _module_from_symbol_path
-
-    for edge in raw_edges:
-        module = _module_from_symbol_path(edge.get("src", ""))
-        if module:
-            analyzed.add(normalize_module_separators(module))
-    return analyzed
-
-
-def _is_analyzed_module(module: str, analyzed: set[str]) -> bool:
-    """Whether ``module`` names source this analysis read.
-
-    Tests the WHOLE spelling, then ONE shortening step, because the module slot
-    may carry a trailing class name — ``app.config.Loader`` for a callee defined
-    in ``app/config.py``. It does NOT test every dotted prefix down to a single
-    component: that would also license ``os.path`` → ``os``, so a repo owning
-    ``myapp/os/helpers.py`` would vouch for the standard library ``os`` and the
-    disclosure would go silent over an unexamined module (INV-lakom). The
-    bounds and the reasoning for each are at the call site below.
-
-    EACH PREFIX IS MATCHED AS A COMPONENT-BOUNDED SUFFIX of an analyzed path,
-    not by set membership (INV-liloh). ``analyzed`` derives from SRC file paths
-    — ``packages.hypergumbo-core.src.hypergumbo_core.cli`` — while an
-    unresolved callee slot carries the IMPORT name — ``hypergumbo_core.scip``
-    — and exact membership can never bridge the packaging prefix, so every
-    src-layout repo's own modules would read as catalogue gaps in a gate whose
-    whole purpose is to exclude them. This is the relation
-    :func:`_module_from_symbol_path`'s docstring states ("suffix-matches
-    hypergumbo_core.cli").
-
-    The relation is a component-bounded INFIX, not a suffix: an analyzed
-    entry keeps its file stem (``….hypergumbo_core.scip.loader``), so the
-    callee package ``hypergumbo_core.scip`` appears INSIDE it, dot-bounded on
-    both sides. Bounding at components is load-bearing — ``hypergumbo_core``
-    ends with ``core`` while sharing no component, and bare string
-    containment misfires in several languages.
-
-    BOTH SIDES ARE SEPARATOR-NORMALISED (INV-juvul). Folding only ``analyzed``
-    would leave the comparison unable to see a match in any language that
-    spells a module with ``/`` or ``::`` — express's ``lib/utils``, and every
-    Go import path.
-
-    WHAT THAT WIDENS: the folded spelling is tested WHOLE, so the only
-    suppression it adds is a module whose ENTIRE path is a component-bounded
-    infix of a path this analysis read. ``github.com/other/modules/caddyhttp``
-    is NOT suppressed by a repo owning ``modules/caddyhttp`` — the folded
-    module is longer than the analyzed entry and the infix runs the other way.
-    Pinned in both directions by
-    ``test_a_repos_own_slash_spelled_package_IS_suppressed`` and
-    ``test_normalisation_alone_does_not_vouch_for_an_unread_module``.
-
-    WHAT THIS FUNCTION CANNOT ANSWER, and why it is not the only test: a callee slot carrying a RESERVED KEYWORD (``crate::``, ``super::``)
-    or a RELATIVE PATH (``../post``) names first-party code under no
-    normalisation at all, because a keyword is not a name and a relative
-    specifier is meaningless until resolved against the importing file. That
-    question belongs to the language, and
-    :func:`io_boundary.is_definitionally_first_party` answers it.
-    """
-    parts = module.split(".")
-    if _component_infix_of_any(module, analyzed):
-        return True
-    # SHORTENING IS BOUNDED BY ITS OWN PURPOSE (INV-lakom). It exists to strip
-    # a trailing TYPE name off a callee slot -- ``app.config.Loader`` for a
-    # callee defined in ``app/config.py`` -- and that is ONE component.
-    # Unbounded, walking every prefix down to a single component, it would
-    # equally license ``os.path`` -> ``os`` and ``crypto.tls`` -> ``crypto``: a
-    # repo owning ``myapp/os/helpers.py`` and calling ``os.path.join`` would
-    # report coverage COMPLETE over the standard library ``os`` -- a clean
-    # verdict over a module nothing examined, produced by a directory-name
-    # collision.
-    #
-    # TWO BOUNDS, EACH FOR ITS OWN REASON.
-    #   ONE STEP, because that is the length of a type name. A nested class
-    #     (``app.config.Loader.Inner``) would need two and is NOT licensed;
-    #     it reports a gap, which is the safe direction.
-    #   NEVER TO A SINGLE COMPONENT, because a bare ``os`` / ``crypto`` /
-    #     ``json`` / ``time`` is precisely the spelling that collides with an
-    #     ordinary directory name -- and the analyzed set is matched as a
-    #     component-bounded INFIX (it has to be, to tolerate packaging
-    #     prefixes), which makes a one-component needle match almost anywhere.
-    #
-    # NOT "match the shortened form as a SUFFIX instead": the src-layout callee
-    # ``hypergumbo_core.scip._generated`` shortens to ``hypergumbo_core.scip``,
-    # which sits INSIDE
-    # ``packages.hypergumbo-core.src.hypergumbo_core.scip.loader`` and is not a
-    # suffix of it (INV-liloh).
-    if len(parts) >= 3 and _component_infix_of_any(
-        ".".join(parts[:-1]), analyzed,
-    ):
-        return True
-    # THE SEPARATOR FOLD IS TESTED WHOLE, NEVER SHORTENED, and the asymmetry is
-    # the whole point (INV-juvul). Folding first and then shortening as above
-    # would be wrong: with ``/`` folded, ``os/exec`` becomes two components,
-    # shortening gives ``os``, and caddy's own ``internal/filesystems/os.go``
-    # matches — suppressing the SUBPROCESS module from the disclosure, along
-    # with ``crypto/tls``, ``crypto/x509`` and more of Go's stdlib, because the
-    # repo happens to own a file called ``crypto.go``, all in the false-clean
-    # direction.
-    #
-    # Shortening is for stripping a trailing TYPE off a dotted callee slot
-    # (``app.config.Loader`` → ``app.config``); it is not licensed by a change
-    # of separator. So the folded spelling gets exactly one question — does the
-    # WHOLE module name a path this analysis read — which is what express's
-    # ``lib/utils`` vs ``lib.utils`` needed and all it needed.
-    folded = normalize_module_separators(module)
-    if folded != module and _component_infix_of_any(folded, analyzed):
-        return True
-    return False
-
-
-def _is_first_party_package(module: str, packages: frozenset[str]) -> bool:
-    """Whether ``module`` is a name THIS REPOSITORY PUBLISHES ITSELF UNDER, or a
-    subpackage of one (INV-vivok).
-
-    THE THIRD FIRST-PARTY MECHANISM, asked last because it is the only one that
-    needs a fact from outside the edge set. ``_is_analyzed_module`` derives
-    first-party-ness from SRC FILE PATHS and ``is_definitionally_first_party``
-    from the language's own path grammar; neither can bridge a manifest name to
-    a directory layout. caddy shows the gap: its RELATIVE spellings
-    (``modules/caddyhttp``) are suppressed by the path test, while without this
-    one ``github.com/caddyserver/caddy/v2/modules/caddyhttp`` would be
-    reported, judging ONE package two ways by how the importing file spelled it.
-
-    A SUBPACKAGE IS FIRST-PARTY TOO. That is what a Go module path means — every
-    import under ``github.com/caddyserver/caddy/v2/`` is code in this
-    repository — and it is what a Rust crate name means when the callee slot
-    carries a trailing type (``bellman.VerificationError``).
-
-    COMPONENT-BOUNDED, and this is the load-bearing half. Suppression here can
-    only ever HIDE a genuine third-party module, so ``caddy`` must not swallow
-    a dependency named ``caddyserver`` and ``bellman`` must not swallow
-    ``bellmanx``. The bound is the same one ``_is_analyzed_module`` uses and for
-    the same reason: a bare ``startswith`` misfires on names that merely share
-    a prefix.
-
-    Both sides route through :func:`io_boundary.normalize_module_separators` —
-    the single home for the fold (WI-ribuz) — so a Go path's ``/`` and a Rust
-    path's ``::`` compare against the dotted callee spelling. Unlike
-    ``_is_analyzed_module`` the fold is safe to apply WHOLE here without a
-    shortening step, because nothing is shortened: the comparison is against a
-    declared name, not against a set of file paths that might collide with a
-    stdlib module after truncation.
-    """
-    if not packages:
-        return False
-    folded = normalize_module_separators(module)
-    for package in packages:
-        own = normalize_module_separators(package)
-        if folded == own or folded.startswith(own + "."):
-            return True
-    return False
-
-
-def _component_infix_of_any(name: str, analyzed: set[str]) -> bool:
-    """Whether ``name`` sits inside any analyzed path, bounded at components.
-
-    Bounding is load-bearing: ``hypergumbo_core`` ends with ``core`` while
-    sharing no component, so bare string containment matches paths that name
-    unrelated code.
-    """
-    needle = "." + name + "."
-    for a in analyzed:
-        if a == name or needle in "." + a + ".":
-            return True
-    return False
-
-
 def _edge_dst_ref(edge: dict[str, Any]) -> Any:
     """The serialized edge's structured external target, or ``None``.
 
@@ -4451,7 +4267,7 @@ def _adjudicate_external_modules(
     from .io_boundary import ECOSYSTEM_THIRD_PARTY, module_ecosystem
     from .taint import _module_from_symbol_path, shipped_non_boundary_sink_sites
 
-    analyzed = _analyzed_modules(raw_edges)
+    analyzed = analyzed_modules(edge.get("src", "") for edge in raw_edges)
     examined_reads = _classified_scoped_reads(raw_edges, catalogs)
     sink_sites = shipped_non_boundary_sink_sites()
     unknown: set[str] = set()
@@ -4619,37 +4435,30 @@ def _adjudicate_external_modules(
         # is not a leaf this analysis cannot see past. Counting it would send a
         # repo with no third-party dependency at all to ``inconclusive`` on one
         # unresolved internal call.
-        if _is_analyzed_module(module, analyzed):
-            continue
-        # A MODULE THE LANGUAGE ITSELF MARKS AS FIRST-PARTY IS NOT A CATALOGUE
-        # GAP EITHER, and the path-derived test above cannot see it (INV-juvul).
-        # ``analyzed`` is built from SRC FILE PATHS — bellman yields
-        # ``src.gadgets.boolean`` — while the callee slot carries a RESERVED
-        # KEYWORD (``crate::``, ``super::``) or a RELATIVE PATH (``../post``).
-        # A keyword is not a name and a relative specifier is meaningless until
-        # resolved against the importing file, so no amount of suffix matching
-        # bridges either one; the rule has to come from the language.
         #
-        # ASKED AFTER the path-derived test, so the cheap and general
-        # answer runs first and this one only sees what it could not explain.
+        # Three mechanisms answer it, in io_boundary's
+        # ``is_first_party_module`` (WI-tobit), which io-boundaries asks too
+        # for its ``untraced_modules["first_party"]`` group:
+        #  * the path-derived test (source this analysis read);
+        #  * A MODULE THE LANGUAGE ITSELF MARKS AS FIRST-PARTY (INV-juvul):
+        #    ``analyzed`` is built from SRC FILE PATHS — bellman yields
+        #    ``src.gadgets.boolean`` — while the callee slot carries a RESERVED
+        #    KEYWORD (``crate::``, ``super::``) or a RELATIVE PATH
+        #    (``../post``), which no suffix matching bridges. The importing
+        #    file goes with it, so a relative path that climbs out of the
+        #    analysed root is not taken for the repo's own;
+        #  * A MODULE THIS REPOSITORY PUBLISHES UNDER ITS OWN NAME (INV-vivok),
+        #    asked last because it is the only one needing a fact from outside
+        #    the edge set — the name comes from a manifest, threaded in by the
+        #    caller. Empty by default, so a caller that does not supply it gets
+        #    only the two edge-derived tests.
         # Because ``qualifying_only`` is ``not unknown``, a handful of such
-        # modules alone would withhold every claim in a repository. The
-        # importing file goes with it,
-        # so a relative path that climbs out of the analysed root is not taken
-        # for the repo's own (INV-juvul).
-        if is_definitionally_first_party(
+        # modules alone would withhold every claim in a repository.
+        if is_first_party_module(
             dst.split(":", 1)[0], module,
             importer=symbol_path_slot(edge.get("src", "")),
+            analyzed=analyzed, packages=first_party_packages,
         ):
-            continue
-        # A MODULE THIS REPOSITORY PUBLISHES UNDER ITS OWN NAME IS NOT A
-        # CATALOGUE GAP EITHER (INV-vivok). Asked last of the three because it
-        # is the only one needing a fact from outside the edge set — the name
-        # comes from a manifest, threaded in by the caller — so the two free
-        # answers run first and this one sees only what they could not explain.
-        # Empty by default, so a caller that does not supply it gets only the
-        # two edge-derived tests.
-        if _is_first_party_package(module, first_party_packages):
             continue
         _unknown(module, catalog, dst, community=_hit is not None)
     return _ExternalAdjudication(

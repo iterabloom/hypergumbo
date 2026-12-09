@@ -6603,6 +6603,10 @@ def cmd_io_boundaries(args: argparse.Namespace) -> int:
         edges, catalogs,
         entrypoint_ids=entrypoint_ids or None,
         nodes_by_id=nodes_by_id,
+        # The names this repo publishes itself under (INV-vivok), so an
+        # unresolved call into one is listed as the repository's own, by the
+        # predicate verify-claims suppresses it by (WI-tobit).
+        first_party_packages=collect_first_party_package_names(repo_root),
     )
 
     # Apply boundary/primitive/exclude-tests filters
@@ -6785,6 +6789,12 @@ _UNTRACED_GROUP_LABELS: tuple[tuple[str, str], ...] = (
                 "library is not enumerated)"),
     ("stdlib", "standard-library module the catalogue has not enumerated"),
 )
+#: The ``first_party`` group's line (WI-tobit): printed apart, because these
+#: calls are not into unanalysed source and verify-claims does not count them.
+_UNTRACED_FIRST_PARTY_LABEL = (
+    "the repository's own module, reached by a call the analysis did not "
+    "resolve (not counted above, nor by verify-claims)"
+)
 
 
 def _print_untraced_disclosure(
@@ -6808,21 +6818,29 @@ def _print_untraced_disclosure(
     from .io_boundary import (
         ECOSYSTEM_THIRD_PARTY,
         ECOSYSTEM_UNKNOWN,
+        UNTRACED_FIRST_PARTY,
         untraced_modules,
     )
     from .verify_claims import _render_capped_names
 
     groups = untraced_modules(untraced_chains)
-    n_modules = sum(len(mods) for mods in groups.values())
-    print(
-        f"  I/O unknown: {len(untraced_chains)} call(s) into {n_modules} "
-        f"module(s) whose source was not analysed and that no catalogue row "
-        f"classifies (the external_potential bucket, excluded from the "
-        f"headline total) -- untraced, NOT evidence of no I/O.",
-    )
+    n_calls = sum(1 for c in untraced_chains if not c.first_party)
+    n_modules = sum(len(groups[key]) for key, _ in _UNTRACED_GROUP_LABELS)
+    if n_calls:
+        print(
+            f"  I/O unknown: {n_calls} call(s) into {n_modules} "
+            f"module(s) whose source was not analysed and that no catalogue "
+            f"row classifies (the external_potential bucket, excluded from the "
+            f"headline total) -- untraced, NOT evidence of no I/O.",
+        )
     for key, label in _UNTRACED_GROUP_LABELS:
         if groups[key]:
             print(f"    {label}: {_render_capped_names(groups[key])}")
+    if groups[UNTRACED_FIRST_PARTY]:
+        print(
+            f"  {_UNTRACED_FIRST_PARTY_LABEL}: "
+            f"{_render_capped_names(groups[UNTRACED_FIRST_PARTY])}",
+        )
     hint = (
         "" if bucket_shown else
         " Pass --show-external-potential to list the call sites (or use "
@@ -7863,6 +7881,7 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
     bmap = compute_boundary_map(
         edges, catalogs, entrypoint_ids=vc_entrypoint_ids or None,
         nodes_by_id={n["id"]: n for n in behavior_map.get("nodes", [])},
+        first_party_packages=first_party_packages,
     )
     # "Is this unclassified module a dependency" is the dst node's ecosystem
     # stamp, the one io-boundaries groups its untraced modules by (WI-tobit).

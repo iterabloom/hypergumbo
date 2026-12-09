@@ -383,7 +383,7 @@ def test_cmd_io_boundaries_json_envelope_top_level_keys(
     assert isinstance(data["boundaries"], dict)
     assert isinstance(data["unsupported_languages"], list)
     assert data["untraced_modules"] == {
-        "third_party": [], "stdlib": [], "unknown": [],
+        "third_party": [], "stdlib": [], "unknown": [], "first_party": [],
     }
 
     # Filtered path: exercises the manually-rebuilt envelope in

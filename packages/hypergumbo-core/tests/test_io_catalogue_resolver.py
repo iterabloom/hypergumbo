@@ -812,3 +812,75 @@ class TestADetectionSaysWhoVouches:
         assert verdict["verdict"] == "inconclusive"
         assert "calls into 1 module(s) classified only by community rows" in verdict["details"]
         assert "no catalogue row classifies" not in verdict["details"]
+
+
+# ---------------------------------------------------------------------------
+# 8b. the repository's own module is named as such (claim 4c)
+# ---------------------------------------------------------------------------
+
+class TestTheRepositorysOwnModuleIsNamedAsSuch:
+    _MAIN = "go:main.go:5-9:main:function"
+    _UTIL = "go:github.com/acme/app/pkg/util:0-0:Do:external_symbol"
+    _DEP = "go:github.com/zorb/zlib:0-0:Zap:external_symbol"
+
+    def _map(self, tmp_path: Path) -> Path:
+        (tmp_path / "go.mod").write_text(
+            "module github.com/acme/app\n\ngo 1.21\n\n"
+            "require github.com/zorb/zlib v1.0.0\n")
+        return _write_map(
+            tmp_path,
+            [_node(self._MAIN, path="main.go"),
+             _node(self._UTIL, external=True), _node(self._DEP, external=True)],
+            [_gin_call(self._MAIN, self._UTIL), _gin_call(self._MAIN, self._DEP)],
+        )
+
+    def test_a_module_the_manifest_names_is_first_party_in_both_views(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _isolate(monkeypatch, tmp_path)
+        hg = self._map(tmp_path)
+        assert cli.cmd_io_boundaries(_io_args(tmp_path, hg)) == 0
+        untraced = json.loads(capsys.readouterr().out)["untraced_modules"]
+        assert untraced["first_party"] == ["github.com/acme/app/pkg/util"]
+        assert "github.com/acme/app/pkg/util" not in untraced["unknown"]
+        assert untraced["unknown"] == ["github.com/zorb/zlib"]
+        # verify-claims suppresses the same module, and names the other.
+        claims = _claims(tmp_path, {"boundary": "fs_write", "must_not_exist": True})
+        rc = cli.cmd_verify_claims(_vc_args(tmp_path, hg, claims))
+        (verdict,) = _verdicts(capsys, rc)
+        assert "(github.com/zorb/zlib)" in verdict["details"]
+        assert "acme/app/pkg/util" not in verdict["details"]
+
+    def test_the_text_report_lists_it_apart(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _isolate(monkeypatch, tmp_path)
+        hg = self._map(tmp_path)
+        args = build_parser().parse_args(
+            ["io-boundaries", str(tmp_path), "--input", str(hg)])
+        assert cli.cmd_io_boundaries(args) == 0
+        out = capsys.readouterr().out
+        assert "I/O unknown: 1 call(s) into 1 module(s)" in out
+        assert ("the repository's own module, reached by a call the analysis "
+                "did not resolve") in out
+        assert "github.com/acme/app/pkg/util" in out
+
+    def test_only_first_party_calls_print_no_unknown_headline(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _isolate(monkeypatch, tmp_path)
+        (tmp_path / "go.mod").write_text("module github.com/acme/app\n")
+        hg = _write_map(
+            tmp_path,
+            [_node(self._MAIN, path="main.go"), _node(self._UTIL, external=True)],
+            [_gin_call(self._MAIN, self._UTIL)],
+        )
+        args = build_parser().parse_args(
+            ["io-boundaries", str(tmp_path), "--input", str(hg)])
+        assert cli.cmd_io_boundaries(args) == 0
+        out = capsys.readouterr().out
+        assert "I/O unknown" not in out
+        assert "the repository's own module" in out

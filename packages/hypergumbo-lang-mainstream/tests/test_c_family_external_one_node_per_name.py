@@ -129,8 +129,11 @@ def test_each_call_is_classified_as_before(mapped: tuple[dict[str, Any], dict[st
         ("fs_read", "unistd.read", "c/sys.c"),
         ("fs_read", "unistd.read", "c/sys2.c"),
     ]
-    # The project header is what the untraced call names, not the sentinel.
-    assert io_out["untraced_modules"]["unknown"] == ["proj.h"]
+    # The project header is what the untraced call names, not the sentinel,
+    # and it is the repository's own: verify-claims' first-party predicate
+    # (``is_first_party_module``) says so, and io-boundaries lists it apart.
+    assert io_out["untraced_modules"]["first_party"] == ["proj.h"]
+    assert io_out["untraced_modules"]["unknown"] == []
 
 
 def test_a_defined_function_is_untouched(mapped: tuple[dict[str, Any], dict[str, Any]]) -> None:
