@@ -29,7 +29,7 @@ from hypergumbo_lang_scip_java.invoke import (
 )
 from hypergumbo_lang_scip_java.translate import translate_scip_java_to_hg
 
-__version__ = "10.0.0"
+__version__ = "11.0.0"
 
 #: Module paths for analyzer discovery via entry-points (ADR-0012 Step 1).
 ANALYZER_MODULES = [
