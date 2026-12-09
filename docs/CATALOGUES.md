@@ -156,7 +156,7 @@ A repository's `.hypergumbo.toml` may set preferences (`[merge]`, `[backends]`),
 and those load by default. Its **catalogue** keys (today `io_primitives`) load
 only when you opt in:
 
-- for one run: `--in-repo-catalogues` (`io-boundaries`, `verify-claims`);
+- for one run: `--in-repo-catalogues` (`io-boundaries`, `verify-claims`, `slice`);
 - for one repository: `hypergumbo trust-catalogues [PATH]`, recorded under
   `$XDG_STATE_HOME/hypergumbo/` and keyed by the resolved path
   (`--revoke` records a refusal, `--show` prints the decision).
@@ -173,7 +173,9 @@ shipped community I/O overlays, every overlay declaring
 the community taint and function-summary files -- a community taint file
 named by `--taint-*`, a claims file or a `taint_*.d/` channel, and a community
 file in `function_summaries.d/`, included. It does not reach the analysis that
-builds the graph.
+builds the graph. `io-boundaries`, `verify-claims` and `slice --io-boundary`
+take it, and read their I/O catalogues through one resolver, so the three
+rest on the same rows.
 
 ## Seeing what a run rested on
 
