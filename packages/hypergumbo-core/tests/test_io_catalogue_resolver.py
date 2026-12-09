@@ -392,3 +392,66 @@ class TestSliceReadsTheCatalogues:
         assert rc == 2
         assert "missing.yaml" in capsys.readouterr().err
 
+
+# ---------------------------------------------------------------------------
+# 3. the self-claims coverage guard asks the resolver (claim 6)
+# ---------------------------------------------------------------------------
+
+#: A user-channel overlay granting completeness to a dependency: the operator
+#: vouches that zorblib performs no I/O.
+_ZORB_GRANT = """\
+language: python
+retrieved: "2026-12-08"
+module_completeness:
+  - module: zorblib
+    completeness: complete
+    retrieved: "2026-12-08"
+    notes: Constructed grant (WI-tobit).
+"""
+
+
+def _verdicts(capsys: pytest.CaptureFixture[str], rc: int) -> list[dict[str, Any]]:
+    out = capsys.readouterr().out
+    assert rc in (0, 1, 3, 4), rc
+    return json.loads(out)["verdicts"]
+
+
+class TestTheGuardAsksTheResolver:
+    def test_a_user_channel_grant_reaches_the_guard_and_verify_claims(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        from hypergumbo_core.claims_coverage_guard import claim_catalogs, coverage_of
+
+        xdg = _isolate(monkeypatch, tmp_path)
+        claims = _claims(tmp_path, {"boundary": "net_send", "must_not_exist": True})
+        edges = [_calls(_PY_CALLER, _PY_DEP)]
+        before = coverage_of(edges, claim_catalogs(claims, tmp_path))
+        assert not before.complete and "zorblib" in before.reason  # reach
+        channel = xdg / "hypergumbo" / "io_primitives.d"
+        channel.mkdir()
+        (channel / "zorb.yaml").write_text(_ZORB_GRANT)
+        assert coverage_of(edges, claim_catalogs(claims, tmp_path)).complete
+        # ... and verify-claims, on the same edge, agrees.
+        hg = _py_map(tmp_path)
+        rc = cli.cmd_verify_claims(_vc_args(tmp_path, hg, claims))
+        (verdict,) = _verdicts(capsys, rc)
+        assert verdict["verdict"] == "confirmed"
+
+    def test_the_guard_reads_no_command_line(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """What the cron passes: defaults on, the claims file's overlays."""
+        from hypergumbo_core.claims_coverage_guard import claim_catalogs
+
+        _isolate(monkeypatch, tmp_path)
+        seen = _record(monkeypatch)
+        overlay = tmp_path / "mine.yaml"
+        overlay.write_text(_YOURS)
+        claims = _claims(tmp_path, {"boundary": "net_send", "must_not_exist": True},
+                         io_overlays=[str(overlay)])
+        claim_catalogs(claims, tmp_path)
+        (resolved,) = seen
+        assert [o for _, o in resolved.loaded] == ["claims_file"]
+        assert _has_row(resolved, "zorblib", "frob")
+        assert _has_community_row(resolved)
