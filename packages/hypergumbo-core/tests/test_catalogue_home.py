@@ -443,7 +443,7 @@ def test_a_row_dropped_in_the_channel_reaches_a_run(tmp_path: Path,
     ADR-0045 ``io_primitives`` setting is a list of paths a user NAMES, not a
     scan, so without the directory scan that sentence would be false
     (WI-talaz). This asserts the path the disclosure describes actually works."""
-    from hypergumbo_core.cli import _resolve_io_overlays
+    from hypergumbo_core.cli import _resolve_io_overlay_layers
     from hypergumbo_core.io_boundary import load_catalog
 
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
@@ -457,7 +457,7 @@ def test_a_row_dropped_in_the_channel_reaches_a_run(tmp_path: Path,
     class _A:
         io_primitives = None
 
-    paths = _resolve_io_overlays(_A())
+    paths = [p for p, _ in _resolve_io_overlay_layers(_A())[0]]
     assert channel / "mine.yaml" in paths
 
     catalog = load_catalog("python", overlay_paths=paths)
@@ -471,7 +471,7 @@ def test_the_scan_sits_below_an_explicitly_named_path(tmp_path: Path,
     intent than a file they dropped in a directory, so it must win on a
     qualified-name collision. Asserted as ORDER, because ``load_catalog``'s
     rule is that a later path wins."""
-    from hypergumbo_core.cli import _resolve_io_overlays
+    from hypergumbo_core.cli import _resolve_io_overlay_layers
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
     channel = tmp_path / "xdg" / "hypergumbo" / "io_primitives.d"
     channel.mkdir(parents=True)
@@ -482,7 +482,7 @@ def test_the_scan_sits_below_an_explicitly_named_path(tmp_path: Path,
     class _A:
         io_primitives: ClassVar[list[str]] = [named]
 
-    paths = _resolve_io_overlays(_A())
+    paths = [p for p, _ in _resolve_io_overlay_layers(_A())[0]]
     assert paths.index(channel / "scanned.yaml") < paths.index(
         Path(str(tmp_path / "named.yaml")))
 
@@ -496,7 +496,7 @@ def test_a_foreign_language_overlay_in_the_channel_does_not_break_a_run(
     and is skipped — so this asserts the scan leans on that rule instead of
     inventing a second filter."""
     from hypergumbo_core.catalogue_home import materialize_catalogue_home
-    from hypergumbo_core.cli import _resolve_io_overlays
+    from hypergumbo_core.cli import _resolve_io_overlay_layers
     from hypergumbo_core.io_boundary import load_catalog
 
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
@@ -505,7 +505,7 @@ def test_a_foreign_language_overlay_in_the_channel_does_not_break_a_run(
     class _A:
         io_primitives = None
 
-    paths = _resolve_io_overlays(_A())
+    paths = [p for p, _ in _resolve_io_overlay_layers(_A())[0]]
     assert len({p.name for p in paths}) > 1, "fixture wrong: one language only"
     catalog = load_catalog("python", overlay_paths=paths)
     assert catalog.is_supported

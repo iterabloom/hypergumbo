@@ -6003,12 +6003,18 @@ def _higher_fidelity_backends_available(
     return {"rust": "rust-analyzer"}
 
 
-def _resolve_io_overlays(
+def _resolve_io_overlay_layers(
     args: argparse.Namespace,
     claims_paths: "list[Path] | None" = None,
     repo_root: "Path | None" = None,
-) -> "list[Path]":
-    """The I/O primitive overlay paths beyond the shipped ones, ASCENDING precedence.
+) -> "tuple[list[tuple[Path, str]], list[tuple[Path, str]]]":
+    """``(loaded, omitted)``: the I/O overlay paths beyond the shipped ones, with origins.
+
+    ``loaded`` is in ASCENDING precedence, each path beside its origin --
+    ``user_channel`` / ``config`` / ``in_repo_config`` / ``claims_file`` /
+    ``cli`` -- which is what lets a verdict name whose file each completeness
+    grant came from (ADR-0061 ruling 5). Callers assemble catalogues through
+    :func:`_resolve_io_catalogs`, which calls this.
 
     Mirrors the taint arm's layering (INV-hukug) rather than inventing a
     second rule (INV-fotav): claims-file ``extra_catalogs: io_primitives:``
@@ -6022,7 +6028,7 @@ def _resolve_io_overlays(
     ``config.toml`` wins over a file dropped in the directory.
 
     ADR-0045 ruling 4 adds the two config tiers BENEATH the claims file, in
-    the order the ruling fixes — user config, then project config, then the
+    the order the ruling fixes -- user config, then project config, then the
     claims file, then the flag. The project tier (``.hypergumbo.toml``) loads
     only on opt-in (``--in-repo-catalogues`` or a ``trust-catalogues`` grant;
     see ``_opted_in_repo_overlays``); without one it contributes nothing. A
@@ -6030,31 +6036,6 @@ def _resolve_io_overlays(
     optional so a caller that has not resolved one simply gets no config tiers
     rather than a crash; that is a real case (analysis from a cached map with
     no repository in hand) and not a defensive branch.
-    """
-    return [p for p, _ in _resolve_io_overlay_origins(args, claims_paths, repo_root)]
-
-
-def _resolve_io_overlay_origins(
-    args: argparse.Namespace,
-    claims_paths: "list[Path] | None" = None,
-    repo_root: "Path | None" = None,
-) -> "list[tuple[Path, str]]":
-    """:func:`_resolve_io_overlays`, with each path's origin beside it.
-
-    The origin -- ``user_channel`` / ``config`` / ``in_repo_config`` /
-    ``claims_file`` / ``cli`` -- is what lets a verdict name whose file each
-    completeness grant came from (ADR-0061 ruling 5), which the flat list
-    cannot say once the layers are concatenated.
-    """
-    return _resolve_io_overlay_layers(args, claims_paths, repo_root)[0]
-
-
-def _resolve_io_overlay_layers(
-    args: argparse.Namespace,
-    claims_paths: "list[Path] | None" = None,
-    repo_root: "Path | None" = None,
-) -> "tuple[list[tuple[Path, str]], list[tuple[Path, str]]]":
-    """``(loaded, omitted)``: :func:`_resolve_io_overlay_origins` and what it dropped.
 
     ``omitted`` is every overlay ``--no-default-overlays`` removed (empty
     without the flag), with its origin. A report on the run needs both halves
@@ -6078,6 +6059,147 @@ def _resolve_io_overlay_layers(
     if getattr(args, "no_default_overlays", False):
         return _split_community_overlays(out)
     return out, []
+
+
+class _ResolvedIoCatalogs(NamedTuple):
+    """What :func:`_resolve_io_catalogs` assembled for one run.
+
+    ``catalogs`` is keyed by each requested language AND by the catalogue's
+    own language where an alias or parent resolved to another
+    (``typescript`` -> ``javascript``), so a lookup by an edge's language
+    prefix finds it whichever spelling the edge carries. ``unsupported`` is
+    every requested language with no catalogue at all (INV-javam).
+    ``loaded`` and ``omitted`` are the overlay files, each with its origin
+    (:func:`_resolve_io_overlay_layers`).
+    """
+
+    catalogs: Dict[str, Any]
+    unsupported: List[str]
+    loaded: "list[tuple[Path, str]]"
+    omitted: "list[tuple[Path, str]]"
+
+
+def _resolve_io_catalogs(
+    args: argparse.Namespace,
+    languages: Iterable[str],
+    *,
+    repo_root: "Path | None",
+    claims_paths: "Sequence[Path]" = (),
+    disclose: bool = True,
+) -> _ResolvedIoCatalogs:
+    """THE ONE place a view assembles its I/O catalogues (WI-tobit).
+
+    io-boundaries, verify-claims, ``slice --io-boundary`` and the self-claims
+    coverage guard each used to load ``load_catalog`` in a loop of their own,
+    and they drifted apart: slice read no overlay at all, the guard read only
+    the claims file's, and the two commands that did read them applied
+    different include rules. One function means one answer to "which rows
+    classify this run's calls":
+
+    * the overlays: the user's ``io_primitives.d``, ``config.toml``, an
+      opted-in ``.hypergumbo.toml``, the claims file's ``extra_catalogs``
+      (``claims_paths``) and ``--io-primitives``, in that ascending
+      precedence, minus the community files ``--no-default-overlays`` omits
+      (:func:`_resolve_io_overlay_layers`);
+    * the shipped community defaults, unless ``--no-default-overlays``;
+    * the include rule: a catalogue counts when it is supported and has rows.
+
+    ``args`` is read only through ``getattr``, so a caller with no command
+    line (the coverage guard) passes an empty ``argparse.Namespace`` and gets
+    the defaults the cron's ``check-self-claims`` run gets.
+
+    ``disclose`` prints the same stderr notices in every command: catalogues
+    still in progress, community rows loaded, overlays loaded, and languages
+    whose only rows are overlay rows (ADR-0047 ruling 6). A bad overlay
+    raises :class:`~.io_boundary.IoPrimitiveOverlayError`; each caller maps
+    it to its own exit code.
+    """
+    from .io_boundary import load_catalog
+
+    wanted = sorted({lang for lang in languages if lang})
+    include_defaults = not getattr(args, "no_default_overlays", False)
+    if disclose:
+        _warn_in_progress_catalogs(wanted)
+        if include_defaults:
+            _warn_default_overlays(wanted)
+    loaded, omitted = _resolve_io_overlay_layers(
+        args, list(claims_paths), repo_root,
+    )
+    overlay_paths = [p for p, _ in loaded]
+    if disclose:
+        _disclose_io_overlays(overlay_paths)
+    catalogs: Dict[str, Any] = {}
+    unsupported: List[str] = []
+    for lang in wanted:
+        catalog = load_catalog(
+            lang, overlay_paths=overlay_paths, include_defaults=include_defaults,
+        )
+        if not catalog.is_supported:
+            unsupported.append(lang)
+            continue
+        if catalog.primitives:
+            catalogs[lang] = catalog
+            # Also key by the catalog's base language so edge-prefix lookups
+            # work when the catalog's base differs from the Symbol's language
+            # (catalog aliases like typescript->javascript or groovy->java in
+            # io_boundary._CATALOG_ALIASES).
+            if catalog.language != lang:
+                catalogs[catalog.language] = catalog
+    if disclose:
+        _warn_overlay_only_catalogs(catalogs)
+    return _ResolvedIoCatalogs(catalogs, unsupported, loaded, omitted)
+
+
+def _add_io_catalogue_flags(
+    parser: argparse.ArgumentParser, *, no_default_overlays_help: str = "",
+) -> None:
+    """The three flags :func:`_resolve_io_catalogs` reads, for one subcommand.
+
+    Every command that classifies I/O takes the same three, so a catalogue
+    configuration that works on one works on the others.
+    ``no_default_overlays_help`` replaces the flag's help where the command
+    omits more than the I/O overlays (verify-claims also drops the community
+    taint and summary files).
+    """
+    parser.add_argument(
+        "--no-default-overlays",
+        action="store_true",
+        help=no_default_overlays_help or (
+            "Do not load the community I/O overlays that ship with "
+            "hypergumbo. They are third-party rows hypergumbo distributes "
+            "and discloses but does not vouch for (ADR-0047); this omits "
+            "them, and any overlay declaring provenance: community, leaving "
+            "only the stdlib-scoped built-in catalog plus the overlays you "
+            "vouch for."
+        ),
+    )
+    parser.add_argument(
+        "--in-repo-catalogues", "--in-repo-catalogs",
+        action="store_true",
+        help=(
+            "Load the catalogue data this repository's own .hypergumbo.toml "
+            "names (its io_primitives overlays) for this run. Catalogue data "
+            "inside the analysed repository is off unless you opt in "
+            "(ADR-0061); `hypergumbo trust-catalogues PATH` opts in for one "
+            "repository instead of one run."
+        ),
+    )
+    parser.add_argument(
+        "--io-primitives",
+        action="append",
+        default=None,
+        metavar="PATH",
+        help=(
+            "An I/O primitive overlay YAML for this run. Repeatable; a later "
+            "path outranks an earlier one, and all outrank the built-in "
+            "catalog on qualified-name match. The built-in catalog stays "
+            "stdlib-scoped by design (ADR-0016), so third-party libraries "
+            "(requests, httpx, ...) are declared in an overlay. For a "
+            "persistent one use $XDG_CONFIG_HOME/hypergumbo/io_primitives.d/ "
+            "(`hypergumbo init-catalogs` seeds the community overlays there); "
+            "see docs/CATALOGUES.md."
+        ),
+    )
 
 
 def _split_community_overlays(
@@ -6433,58 +6555,25 @@ def cmd_io_boundaries(args: argparse.Namespace) -> int:
     edges = _rehydrate_io_boundary_edges(raw_edges)
 
     # Detect languages in the graph
-    from .io_boundary import (
-        IoPrimitiveOverlayError,
-        compute_boundary_map,
-        load_catalog,
-    )
+    from .io_boundary import IoPrimitiveOverlayError, compute_boundary_map
 
-    languages: set[str] = set()
-    for node in behavior_map.get("nodes", []):
-        lang = node.get("language")
-        if lang:
-            languages.add(lang)
+    languages = {
+        node.get("language") for node in behavior_map.get("nodes", [])
+    } - {None, ""}
 
-    # Disclose in_progress catalogs so a zero-match result for such a
-    # language is not read as a genuine "no I/O in this code" (WI-najil).
-    _warn_in_progress_catalogs(languages)
-    if not getattr(args, "no_default_overlays", False):
-        _warn_default_overlays(languages)
-
-    # Load catalogs for detected languages
-    # Track unsupported languages (no catalog) separately from
-    # supported-but-zero-matches languages. The former must be surfaced
-    # to callers so "zero I/O detected" isn't silently indistinguishable
-    # from "language has no catalog at all" (INV-javam).
-    io_overlays = _resolve_io_overlays(args, repo_root=repo_root)
-    _disclose_io_overlays(io_overlays)
-
-    catalogs = {}
-    unsupported_languages: list[str] = []
-    for lang in sorted(languages):
-        try:
-            catalog = load_catalog(
-                lang, overlay_paths=io_overlays,
-                include_defaults=not getattr(
-                    args, "no_default_overlays", False),
-            )
-        except IoPrimitiveOverlayError as exc:
-            # A bad overlay is NOT "no extra primitives" — that would read as a
-            # clean repo. Fail loudly, like a bad --taint-sources path does.
-            print(f"Error: {exc}", file=sys.stderr)
-            return 2
-        if not catalog.is_supported:
-            unsupported_languages.append(lang)
-            continue
-        if catalog.primitives:
-            catalogs[lang] = catalog
-            # Also key by the catalog's base language so edge-prefix lookups
-            # work when the catalog's base differs from the Symbol's language
-            # (e.g., catalog aliases like typescript→javascript or
-            # groovy→java in io_boundary._CATALOG_ALIASES).
-            if catalog.language != lang:
-                catalogs[catalog.language] = catalog
-    _warn_overlay_only_catalogs(catalogs)
+    # One resolver for every view (WI-tobit). Unsupported languages (no
+    # catalog) are tracked apart from supported-but-zero-matches ones, so
+    # "zero I/O detected" isn't silently indistinguishable from "language has
+    # no catalog at all" (INV-javam).
+    try:
+        resolved = _resolve_io_catalogs(args, languages, repo_root=repo_root)
+    except IoPrimitiveOverlayError as exc:
+        # A bad overlay is NOT "no extra primitives" — that would read as a
+        # clean repo. Fail loudly, like a bad --taint-sources path does.
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
+    catalogs = resolved.catalogs
+    unsupported_languages = resolved.unsupported
 
     # Extract entrypoint IDs for reverse-trace
     entrypoint_ids = {
@@ -7713,23 +7802,7 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
     # lookup fire on the verify-claims boundary classification too (WI-kumol).
     edges = _rehydrate_io_boundary_edges(raw_edges)
 
-    from .io_boundary import (
-        IoPrimitiveOverlayError,
-        compute_boundary_map,
-        load_catalog,
-    )
-
-    # Project-local I/O primitive overlays, resolved BEFORE the per-language
-    # catalog loop that consumes them (INV-fotav). Claims-file
-    # ``extra_catalogs: io_primitives:`` sits BELOW CLI ``--io-primitives``,
-    # the same layering the taint arm uses (INV-hukug).
-    from .verify_claims import load_extra_catalog_paths as _load_extras
-    _, _, _, _claims_io_overlays = _load_extras(claims_path)
-    io_overlay_origins, omitted_io_overlays = _resolve_io_overlay_layers(
-        args, _claims_io_overlays, repo_root=repo_root,
-    )
-    io_overlays = [p for p, _ in io_overlay_origins]
-    _disclose_io_overlays(io_overlays)
+    from .io_boundary import IoPrimitiveOverlayError, compute_boundary_map
 
     # Walks ``census_nodes``, not the raw map: under a declared artifact
     # scope this census must describe the same population the coverage check
@@ -7743,29 +7816,25 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
         if lang:
             languages.add(lang)
 
-    # Same in_progress-catalog disclosure as io-boundaries (WI-najil).
-    _warn_in_progress_catalogs(languages)
-    if not getattr(args, "no_default_overlays", False):
-        _warn_default_overlays(languages)
-
-    catalogs = {}
-    for lang in languages:
-        try:
-            catalog = load_catalog(
-                lang, overlay_paths=io_overlays,
-                include_defaults=not getattr(
-                    args, "no_default_overlays", False),
-            )
-        except IoPrimitiveOverlayError as exc:
-            # Bad input (2), matching the taint arm's posture: a broken
-            # catalog config is never a verdict.
-            print(f"Error: {exc}", file=sys.stderr)
-            return EXIT_BAD_INPUT
-        if catalog.primitives:
-            catalogs[lang] = catalog
-            if catalog.language != lang:
-                catalogs[catalog.language] = catalog
-    _warn_overlay_only_catalogs(catalogs)
+    # The one catalogue resolver every view calls (WI-tobit). Claims-file
+    # ``extra_catalogs: io_primitives:`` sits BELOW CLI ``--io-primitives``,
+    # the same layering the taint arm uses (INV-hukug, INV-fotav).
+    from .verify_claims import load_extra_catalog_paths as _load_extras
+    _, _, _, _claims_io_overlays = _load_extras(claims_path)
+    try:
+        resolved_io = _resolve_io_catalogs(
+            args, languages, repo_root=repo_root,
+            claims_paths=_claims_io_overlays,
+        )
+    except IoPrimitiveOverlayError as exc:
+        # Bad input (2), matching the taint arm's posture: a broken
+        # catalog config is never a verdict.
+        print(f"Error: {exc}", file=sys.stderr)
+        return EXIT_BAD_INPUT
+    catalogs = resolved_io.catalogs
+    io_overlay_origins = resolved_io.loaded
+    omitted_io_overlays = resolved_io.omitted
+    io_overlays = [p for p, _ in io_overlay_origins]
 
     # Extract entrypoint IDs for reverse-trace
     vc_entrypoint_ids = {
@@ -12766,45 +12835,7 @@ are excluded by default — pass --include-tests to see them. See ADR-0016."""
             "external_potential` always include it)."
         ),
     )
-    p_io.add_argument(
-        "--no-default-overlays",
-        action="store_true",
-        help=(
-            "Do not load the community I/O overlays that ship with "
-            "hypergumbo. They are third-party rows hypergumbo distributes "
-            "and discloses but does not vouch for (ADR-0047); this omits "
-            "them, and any overlay declaring provenance: community, leaving "
-            "only the stdlib-scoped built-in catalog plus the overlays you "
-            "vouch for."
-        ),
-    )
-    p_io.add_argument(
-        "--in-repo-catalogues", "--in-repo-catalogs",
-        action="store_true",
-        help=(
-            "Load the catalogue data this repository's own .hypergumbo.toml "
-            "names (its io_primitives overlays) for this run. Catalogue data "
-            "inside the analysed repository is off unless you opt in "
-            "(ADR-0061); `hypergumbo trust-catalogues PATH` opts in for one "
-            "repository instead of one run."
-        ),
-    )
-    p_io.add_argument(
-        "--io-primitives",
-        action="append",
-        default=None,
-        metavar="PATH",
-        help=(
-            "An I/O primitive overlay YAML for this run. Repeatable; a later "
-            "path outranks an earlier one, and all outrank the built-in "
-            "catalog on qualified-name match. The built-in catalog stays "
-            "stdlib-scoped by design (ADR-0016), so third-party libraries "
-            "(requests, httpx, ...) are declared in an overlay. For a "
-            "persistent one use $XDG_CONFIG_HOME/hypergumbo/io_primitives.d/ "
-            "(`hypergumbo init-catalogs` seeds the community overlays there); "
-            "see docs/CATALOGUES.md."
-        ),
-    )
+    _add_io_catalogue_flags(p_io)
     _add_minimal_argument(p_io)
     p_io.set_defaults(func=cmd_io_boundaries)
 
@@ -12998,43 +13029,15 @@ what I could not check" -- and decide per repository whether that is acceptable.
         dest="json_output",
         help="Alias for --format json (back-compat)",
     )
-    p_vc.add_argument(
-        "--no-default-overlays",
-        action="store_true",
-        help=(
+    _add_io_catalogue_flags(
+        p_vc,
+        no_default_overlays_help=(
             "Do not load community catalogue rows: the community I/O "
             "overlays that ship with hypergumbo, any overlay declaring "
             "provenance: community, and the community taint and "
             "function-summary files (ADR-0061). They are third-party rows "
             "hypergumbo distributes and discloses but does not vouch for; a "
             "verdict reached with them is disclosed as such."
-        ),
-    )
-    p_vc.add_argument(
-        "--in-repo-catalogues", "--in-repo-catalogs",
-        action="store_true",
-        help=(
-            "Load the catalogue data this repository's own .hypergumbo.toml "
-            "names (its io_primitives overlays) for this run. Catalogue data "
-            "inside the analysed repository is off unless you opt in "
-            "(ADR-0061); `hypergumbo trust-catalogues PATH` opts in for one "
-            "repository instead of one run."
-        ),
-    )
-    p_vc.add_argument(
-        "--io-primitives",
-        action="append",
-        default=None,
-        metavar="PATH",
-        help=(
-            "An I/O primitive overlay YAML for this run. Repeatable; a later "
-            "path outranks an earlier one, and all outrank the built-in "
-            "catalog on qualified-name match. The built-in catalog stays "
-            "stdlib-scoped by design (ADR-0016), so third-party libraries "
-            "(requests, httpx, ...) are declared in an overlay. For a "
-            "persistent one use $XDG_CONFIG_HOME/hypergumbo/io_primitives.d/ "
-            "(`hypergumbo init-catalogs` seeds the community overlays there); "
-            "see docs/CATALOGUES.md."
         ),
     )
     p_vc.add_argument(
