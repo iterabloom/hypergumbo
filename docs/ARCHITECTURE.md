@@ -16,15 +16,15 @@ for focused LLM context.
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
 - **440** Python modules: 153 in the language packages, of which 121 register an analyzer; 65 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 11); 170 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 37 tracker
-- **76470** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 17978, of which 10284 are functions, methods or classes
-- **309868** edges, test code included, by type:
-  - calls: 172842
-  - contains: 71227
-  - imports: 27907
-  - references: 17613
-  - instantiates: 14961
+- **76681** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 18014, of which 10303 are functions, methods or classes
+- **310790** edges, test code included, by type:
+  - calls: 173373
+  - contains: 71431
+  - imports: 27987
+  - references: 17704
+  - instantiates: 14973
   - module_attr_ref: 3109
-  - other: 2209
+  - other: 2213
 
 ## Package Architecture
 
@@ -285,7 +285,7 @@ The project's own symbols with the highest `score = in_degree * (1 + ln(1 + out_
 | `Symbol` | class | 2325.1 | hypergumbo_core/ir.py |
 | `node_text` | function | 1811.7 | hypergumbo_core/analyze/base.py |
 | `Span` | class | 1330.3 | hypergumbo_core/ir.py |
-| `Edge.create` | method | 1132.1 | hypergumbo_core/ir.py |
+| `Edge.create` | method | 1139.9 | hypergumbo_core/ir.py |
 | `TreeSitterAnalyzer` | class | 1037.6 | hypergumbo_core/analyze/base.py |
 | `iter_tree` | function | 923.5 | hypergumbo_core/analyze/base.py |
 | `Edge` | class | 908.4 | hypergumbo_core/ir.py |
@@ -1084,8 +1084,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: 7ce8767f7ddc
-  commit_count: 11158
+  commit: bf8ae2e396de
+  commit_count: 11201
   hypergumbo: 10.0.0
   python: 3.12.3
 -->
