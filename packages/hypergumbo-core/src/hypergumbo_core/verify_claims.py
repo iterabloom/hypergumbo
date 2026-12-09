@@ -293,7 +293,7 @@ How It Works
 from __future__ import annotations
 
 from collections.abc import (
-    Iterable, Iterator, Mapping, Sequence, Set as AbstractSet,
+    Callable, Iterable, Iterator, Mapping, Sequence, Set as AbstractSet,
 )
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -4315,6 +4315,23 @@ def untraced_vouched_grants(
     return out
 
 
+def ecosystem_stamp_lookup(
+    nodes: Iterable[Mapping[str, Any]],
+) -> "Callable[[str], Optional[str]]":
+    """``dst id -> meta.ecosystem`` over a map's nodes, for the untraced clause.
+
+    The boundary-node stamp (``"stdlib"`` / ``"third_party"``, ADR-0041 §3)
+    is the one answer to "is this module a dependency": it is what
+    io-boundaries groups its untraced modules by, and it carries the
+    manifest fallback (a ``go.mod`` / ``package.json`` declaration) that
+    :func:`io_boundary.module_ecosystem` alone cannot see (WI-tobit).
+    """
+    stamps = {
+        str(n.get("id")): (n.get("meta") or {}).get("ecosystem") for n in nodes
+    }
+    return stamps.get
+
+
 class _ExternalAdjudication(NamedTuple):
     """The four populations of :func:`_adjudicate_external_modules`, by name.
 
@@ -4332,6 +4349,7 @@ def _adjudicate_external_modules(
     raw_edges: list[dict[str, Any]],
     catalogs: dict[str, IoBoundaryCatalog],
     first_party_packages: frozenset[str] = frozenset(),
+    ecosystem_of: "Callable[[str], Optional[str]] | None" = None,
 ) -> _ExternalAdjudication:
     """``(unknown, vouched, evaluations, untraced)`` over one walk of the external call sites.
 
@@ -4345,13 +4363,17 @@ def _adjudicate_external_modules(
     is INV-motos's shape (two callers, one predicate, different populations),
     so the split point is inside the loop, not beside it.
 
-    ``untraced`` (WI-pogar) is the subset of ``unknown`` that
-    :func:`io_boundary.module_ecosystem` calls ``third_party`` under the call's
-    own catalogue: UNTRACED DEPENDENCY SOURCE, whose I/O is unknown because it
-    was never read (ADR-0016 §7). It only ever changes wording -- every member
-    is already in ``unknown`` and already withholds the verdict -- and it is
-    empty for a language that enumerates no standard library, where a
-    dependency and a runtime module cannot be told apart.
+    ``untraced`` (WI-pogar) is the subset of ``unknown`` that is a
+    DEPENDENCY: UNTRACED DEPENDENCY SOURCE, whose I/O is unknown because it was
+    never read (ADR-0016 §7). It only ever changes wording -- every member is
+    already in ``unknown`` and already withholds the verdict. "Is M a
+    dependency" has one answer, the call's dst node's ``meta.ecosystem`` stamp
+    (``ecosystem_of``, :func:`ecosystem_stamp_lookup`), which io-boundaries'
+    untraced disclosure reads too: it carries the manifest fallback, so a Go or
+    JavaScript dependency the manifest declares is named here as there
+    (WI-tobit). With no stamp (no nodes, or an unstamped node) it falls back
+    to :func:`io_boundary.module_ecosystem` under the call's own catalogue,
+    which is ``None`` for a language that enumerates no standard library.
 
     ``evaluations`` (INV-dudal) is the third population of the same walk: call
     sites that are EXACTLY a shipped non-I/O taint sink (``eval``,
@@ -4431,9 +4453,10 @@ def _adjudicate_external_modules(
     evaluations: set[str] = set()
     untraced: set[str] = set()
 
-    def _unknown(name: str, catalog: IoBoundaryCatalog) -> None:
+    def _unknown(name: str, catalog: IoBoundaryCatalog, dst: str) -> None:
         unknown.add(name)
-        if module_ecosystem(catalog, name) == ECOSYSTEM_THIRD_PARTY:
+        stamp = ecosystem_of(dst) if ecosystem_of is not None else None
+        if (stamp or module_ecosystem(catalog, name)) == ECOSYSTEM_THIRD_PARTY:
             untraced.add(name)
     for edge, dst, catalog in _external_call_sites(raw_edges, catalogs):
         # The module the EDGE states first: a C / C++ call's headers are on its
@@ -4544,7 +4567,7 @@ def _adjudicate_external_modules(
             continue
         if len(slot.disjuncts) > 1:
             for spellings in slot.unenumerated:
-                _unknown(spellings[-1], catalog)
+                _unknown(spellings[-1], catalog, dst)
             continue
         # (3) A SHIPPED NON-I/O SINK IS AN EXAMINED CALL, AND AN OPAQUE ONE
         # (INV-dudal). ``taint_sinks/`` (ADR-0060) rows ``eval``,
@@ -4612,7 +4635,7 @@ def _adjudicate_external_modules(
         # two edge-derived tests.
         if _is_first_party_package(module, first_party_packages):
             continue
-        _unknown(module, catalog)
+        _unknown(module, catalog, dst)
     return _ExternalAdjudication(unknown, vouched, evaluations, untraced)
 
 
@@ -5317,9 +5340,14 @@ def compute_boundary_coverage(
     *,
     higher_fidelity_available: Optional[dict[str, str]] = None,
     first_party_packages: Optional[set[str]] = None,
+    ecosystem_of: "Callable[[str], Optional[str]] | None" = None,
 ) -> BoundaryCoverage:
     """Decide whether the boundary analysis can support a clean verdict, and what
     such a verdict must disclose.
+
+    ``ecosystem_of`` (:func:`ecosystem_stamp_lookup`) names which unclassified
+    modules are dependencies; without it the untraced clause falls back to
+    :func:`io_boundary.module_ecosystem`.
 
     TWO SIGNALS, ONE RESULT, AND THEY ARE NOT THE SAME KIND OF THING.
     :func:`_call_production_coverage` answers "could the analysis have seen this
@@ -5335,7 +5363,7 @@ def compute_boundary_coverage(
     """
     coverage = _call_production_coverage(
         raw_edges, supported_languages, catalogs,
-        frozenset(first_party_packages or ()),
+        frozenset(first_party_packages or ()), ecosystem_of,
     )
     coverage.untyped_receiver_sites = untyped_receiver_sites(raw_edges, catalogs)
     coverage.untyped_receiver_collisions = untyped_receiver_known_collisions(
@@ -5464,6 +5492,7 @@ def _call_production_coverage(
     supported_languages: set[str],
     catalogs: dict[str, IoBoundaryCatalog],
     first_party_packages: frozenset[str] = frozenset(),
+    ecosystem_of: "Callable[[str], Optional[str]] | None" = None,
 ) -> BoundaryCoverage:
     """Decide whether the I/O boundary analysis can support a clean verdict.
 
@@ -5612,7 +5641,7 @@ def _call_production_coverage(
     # no grant examined, and the shipped non-I/O sink sites that are examined
     # but opaque.
     unknown_set, _vouched, evaluations, untraced = _adjudicate_external_modules(
-        raw_edges, catalogs, first_party_packages,
+        raw_edges, catalogs, first_party_packages, ecosystem_of,
     )
     unknown = sorted(unknown_set)
     untraced_clause = _untraced_dependency_clause(untraced, catalogs)
