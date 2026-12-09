@@ -132,7 +132,7 @@ def test_the_module_is_not_marked_examined() -> None:
     )
     assert cov.complete is False
     assert cov.qualifying_only is False
-    assert "document" in cov.reason and "could not classify" in cov.reason
+    assert "document" in cov.reason and "no catalogue row classifies" in cov.reason
     assert _adjudicate_external_modules([other], _catalogs()).unknown == {"document"}
 
 

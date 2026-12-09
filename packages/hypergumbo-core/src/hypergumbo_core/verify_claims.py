@@ -4278,9 +4278,9 @@ def load_bearing_grants(
     load-bearing and is not listed; a call a row classified was examined by the
     row and is not listed either.
     """
-    _unknown, vouched, _evaluations, _untraced = _adjudicate_external_modules(
+    vouched = _adjudicate_external_modules(
         raw_edges, catalogs, first_party_packages,
-    )
+    ).vouched
     return {lang: sorted(mods) for lang, mods in sorted(vouched.items()) if mods}
 
 
@@ -4333,16 +4333,22 @@ def ecosystem_stamp_lookup(
 
 
 class _ExternalAdjudication(NamedTuple):
-    """The four populations of :func:`_adjudicate_external_modules`, by name.
+    """The populations of :func:`_adjudicate_external_modules`, by name.
 
-    A tuple so production can unpack all four in one statement; named so a
+    A tuple so production can unpack them in one statement; named so a
     caller after one set reads ``.unknown`` rather than an index.
+    ``unvouched_only`` is the subset of ``unknown`` every call into which a
+    COMMUNITY row classified (ADR-0047): a row named it, and the row is one
+    hypergumbo does not vouch for, so the call is still unexamined. The
+    rest of ``unknown`` is where no row classifies a call at all. Two
+    different errands, so the reason names them apart (WI-tobit).
     """
 
     unknown: set[str]
     vouched: dict[str, set[str]]
     evaluations: set[str]
     untraced: set[str]
+    unvouched_only: set[str]
 
 
 def _adjudicate_external_modules(
@@ -4453,8 +4459,17 @@ def _adjudicate_external_modules(
     evaluations: set[str] = set()
     untraced: set[str] = set()
 
-    def _unknown(name: str, catalog: IoBoundaryCatalog, dst: str) -> None:
+    # Per module: did some call into it match NO row, and did some call into
+    # it match only a community row. ``unvouched_only`` is the second minus
+    # the first.
+    no_row: set[str] = set()
+    community_row: set[str] = set()
+
+    def _unknown(
+        name: str, catalog: IoBoundaryCatalog, dst: str, *, community: bool,
+    ) -> None:
         unknown.add(name)
+        (community_row if community else no_row).add(name)
         stamp = ecosystem_of(dst) if ecosystem_of is not None else None
         if (stamp or module_ecosystem(catalog, name)) == ECOSYSTEM_THIRD_PARTY:
             untraced.add(name)
@@ -4567,7 +4582,8 @@ def _adjudicate_external_modules(
             continue
         if len(slot.disjuncts) > 1:
             for spellings in slot.unenumerated:
-                _unknown(spellings[-1], catalog, dst)
+                _unknown(spellings[-1], catalog, dst,
+                         community=_hit is not None)
             continue
         # (3) A SHIPPED NON-I/O SINK IS AN EXAMINED CALL, AND AN OPAQUE ONE
         # (INV-dudal). ``taint_sinks/`` (ADR-0060) rows ``eval``,
@@ -4635,8 +4651,10 @@ def _adjudicate_external_modules(
         # two edge-derived tests.
         if _is_first_party_package(module, first_party_packages):
             continue
-        _unknown(module, catalog, dst)
-    return _ExternalAdjudication(unknown, vouched, evaluations, untraced)
+        _unknown(module, catalog, dst, community=_hit is not None)
+    return _ExternalAdjudication(
+        unknown, vouched, evaluations, untraced, community_row - no_row,
+    )
 
 
 def _non_boundary_sink_site(
@@ -5640,11 +5658,15 @@ def _call_production_coverage(
     # ONE WALK for both answers the gate needs from it (INV-dudal): the modules
     # no grant examined, and the shipped non-I/O sink sites that are examined
     # but opaque.
-    unknown_set, _vouched, evaluations, untraced = _adjudicate_external_modules(
+    adjudication = _adjudicate_external_modules(
         raw_edges, catalogs, first_party_packages, ecosystem_of,
     )
-    unknown = sorted(unknown_set)
-    untraced_clause = _untraced_dependency_clause(untraced, catalogs)
+    unknown = sorted(adjudication.unknown)
+    evaluations = adjudication.evaluations
+    unclassified = _unclassified_modules_clause(
+        adjudication.unknown, adjudication.unvouched_only, catalogs,
+    )
+    untraced_clause = _untraced_dependency_clause(adjudication.untraced, catalogs)
     # Launches first, then evaluations: one channel, because both are total
     # opacity and every consumer of ``opaque_sites`` already handles it.
     opaque = launches + sorted(evaluations)
@@ -5673,9 +5695,7 @@ def _call_production_coverage(
         withheld_by = ""
         if unknown:
             withheld_by = (
-                f"; and it makes calls into {len(unknown)} module(s) that the "
-                f"I/O catalog could not classify "
-                f"({_render_capped_names(_rank_modules_for_disclosure(unknown, catalogs))})"
+                f"; and it makes calls into {unclassified}"
                 f", which is what withholds the qualified verdict the "
                 f"{'launches' if not evaluations else 'sites above'} "
                 f"alone would have earned{untraced_clause}"
@@ -5696,8 +5716,6 @@ def _call_production_coverage(
         )
 
     if unknown:
-        shown = _render_capped_names(
-            _rank_modules_for_disclosure(unknown, catalogs))
         # THE WORDING IS LOAD-BEARING. The gate blames a module for the CALLS
         # it could not classify, and those modules often have extensive
         # coverage — ``os`` carries many rows — so "module(s) with no I/O
@@ -5706,12 +5724,13 @@ def _call_production_coverage(
         # (builtins, json)" directly above "2 fs_write chain(s) found", i.e.
         # found THROUGH those very modules. Naming the calls rather than the
         # modules is also what makes the reason actionable — it says what to
-        # catalogue.
+        # catalogue. And it says which errand: a module no row classifies
+        # needs a row; one only community rows classify needs someone to
+        # vouch for them (WI-tobit).
         return BoundaryCoverage(
             complete=False,
             reason=(
-                f"the analysis makes calls into {len(unknown)} module(s) that "
-                f"the I/O catalog could not classify ({shown}), so "
+                f"the analysis makes calls into {unclassified}, so "
                 f"whether those calls perform this I/O was never examined"
                 f"{untraced_clause}"
             ),
@@ -5720,12 +5739,41 @@ def _call_production_coverage(
     return BoundaryCoverage(complete=True)
 
 
+def _unclassified_modules_clause(
+    unknown: "AbstractSet[str]", unvouched_only: "AbstractSet[str]",
+    catalogs: dict[str, IoBoundaryCatalog],
+) -> str:
+    """``N module(s) that no catalogue row classifies (...)``, and/or the
+    modules only community rows classify, for the coverage reason.
+
+    Two questions, each output naming its own (WI-tobit). io-boundaries
+    lists a call a community row classified as a detection; here it is still
+    unexamined (ADR-0047: an unvouched row never makes a verdict cleaner), so
+    the reason says why rather than calling the module unclassifiable.
+    """
+    no_row = set(unknown) - set(unvouched_only)
+    parts = []
+    if no_row:
+        parts.append(
+            f"{len(no_row)} module(s) that no catalogue row classifies "
+            f"({_render_capped_names(_rank_modules_for_disclosure(no_row, catalogs))})"
+        )
+    if unvouched_only:
+        names = _render_capped_names(
+            _rank_modules_for_disclosure(unvouched_only, catalogs))
+        parts.append(
+            f"{len(unvouched_only)} module(s) classified only by community "
+            f"rows hypergumbo does not vouch for ({names})"
+        )
+    return " and ".join(parts)
+
+
 def _untraced_dependency_clause(
     untraced: "AbstractSet[str]", catalogs: dict[str, IoBoundaryCatalog],
 ) -> str:
     """``; N of them are untraced dependency source (...)`` or ``""`` (WI-pogar).
 
-    APPENDED, never substituted: the "could not classify" sentence stays true
+    APPENDED, never substituted: the unclassified-modules sentence stays true
     and stays first, because it names the errand that works for every module
     (catalogue the call). This adds the CAUSE for the ones that are installed
     dependency source -- the analysis never read them, which ADR-0016 §7

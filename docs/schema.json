@@ -1958,6 +1958,9 @@
             "io_target_kind_values": {
               "description": "Every distinct ``io_target_kind`` among the call sites that collapsed into this edge, sorted, capped at ``ir._CALL_LINES_CAP``. Written ONLY when the values disagreed (by ``ir._absorb_call_site`` when collapsed sites disagree, and by ``ir._absorb_same_site`` when two producers' accounts of one site do), in which case the singular ``io_target_kind`` is removed \u2014 its presence would state one site's value of the whole relationship (INV-vukiv). A site that carried no ``io_target_kind`` is listed as ``null``, sorted first and never capped away, so one site's value cannot read as every site's (INV-rajak). Absence of this key therefore means every collapsed site agreed, exactly as absence of ``call_lines`` means there was one site."
             },
+            "io_unvouched": {
+              "description": "``True`` when the catalogue row that classified this call (``io_primitive``) is a COMMUNITY row hypergumbo does not vouch for (ADR-0047 / ADR-0061 ruling 3); absent when the row is built-in or the user's. io-boundaries carries it to each chain as ``unvouched``, so a reader can tell the detection apart from verify-claims' coverage, where the same call stays unexamined (WI-tobit). Written by ``io_boundary.tag_io_boundaries``, consumer-time only."
+            },
             "is_python_m": {
               "description": "subprocess_cli: True when the command is ``python -m <module>``."
             },

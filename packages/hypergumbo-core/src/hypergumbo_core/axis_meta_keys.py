@@ -671,6 +671,16 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                     "consumer ever branches on io_primitive to decide "
                     "whether a crossing is opaque."
                 )),
+    MetaKeySpec("io_unvouched", AXIS_EDGE_META,
+                "``True`` when the catalogue row that classified this call "
+                "(``io_primitive``) is a COMMUNITY row hypergumbo does not "
+                "vouch for (ADR-0047 / ADR-0061 ruling 3); absent when the "
+                "row is built-in or the user's. io-boundaries carries it to "
+                "each chain as ``unvouched``, so a reader can tell the "
+                "detection apart from verify-claims' coverage, where the "
+                "same call stays unexamined (WI-tobit). Written by "
+                "``io_boundary.tag_io_boundaries``, consumer-time only.",
+                write_discipline=DISCIPLINE_SINGLE_WRITER),
     # ------------------------------------------------------------------
     # Edge.meta — call-site annotations: bash's synthesized redirection /
     # expansion edges, plus other analyzers' per-site I/O and escape stamps.

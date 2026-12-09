@@ -723,3 +723,92 @@ class TestADependencyIsNamedByItsStamp:
         stdlib = ecosystem_stamp_lookup([{"id": _PY_DEP, "meta": {"ecosystem": "stdlib"}}])
         assert _adjudicate_external_modules(
             raw, catalogs, ecosystem_of=stdlib).untraced == set()
+
+
+# ---------------------------------------------------------------------------
+# 8a. a detection and a coverage gap name which rows answered (claim 3)
+# ---------------------------------------------------------------------------
+
+_GIN_JSON_VOUCHED = """\
+language: go
+retrieved: 2026-10-30
+net_send:
+  - module: github.com/gin-gonic/gin.Context
+    methods: [JSON]
+    notes: Constructed row (WI-tobit).
+"""
+
+
+def _health_map(tmp_path: Path) -> Path:
+    return _write_map(
+        tmp_path,
+        [_node(_GO_HEALTH, path="web/server.go"), _node(_GIN_JSON, external=True)],
+        [_gin_call(_GO_HEALTH, _GIN_JSON)],
+    )
+
+
+class TestADetectionSaysWhoVouches:
+    def _gin_chains(self, capsys: pytest.CaptureFixture[str],
+                    args: argparse.Namespace) -> list[dict[str, Any]]:
+        assert cli.cmd_io_boundaries(args) == 0
+        out = json.loads(capsys.readouterr().out)
+        assert out["schema_version"] == "2.6"
+        return [c for e in out["boundaries"].values() for c in e["chains"]
+                if c["primitive"] == "github.com/gin-gonic/gin.Context.JSON"]
+
+    def test_a_community_row_detection_is_marked_unvouched(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _isolate(monkeypatch, tmp_path)
+        hg = _go_map(tmp_path)
+        (chain,) = self._gin_chains(capsys, _io_args(tmp_path, hg))
+        assert chain["boundary"] == "net_send"
+        assert chain["unvouched"] is True
+        # Control: the user's own row for the same call is vouched for.
+        overlay = tmp_path / "mine.yaml"
+        overlay.write_text(_GIN_JSON_VOUCHED)
+        (chain,) = self._gin_chains(
+            capsys, _io_args(tmp_path, hg, "--io-primitives", str(overlay)))
+        assert chain["unvouched"] is False
+
+    def test_a_re_tag_by_a_vouched_row_drops_the_stamp(self, tmp_path: Path) -> None:
+        from hypergumbo_core.io_boundary import compute_boundary_map, load_catalog
+        from hypergumbo_core.ir import Edge
+
+        edges = [Edge.from_dict(_gin_call(_GO_HEALTH, _GIN_JSON))]
+        compute_boundary_map(edges, {"go": load_catalog("go")})
+        assert edges[0].meta["io_unvouched"] is True
+        overlay = tmp_path / "mine.yaml"
+        overlay.write_text(_GIN_JSON_VOUCHED)
+        bmap = compute_boundary_map(edges, {"go": load_catalog("go", [overlay])})
+        assert "io_unvouched" not in edges[0].meta
+        (chain,) = bmap.entries["net_send"].chains
+        assert chain.unvouched is False
+
+    def test_coverage_names_no_row_and_unvouched_row_apart(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _isolate(monkeypatch, tmp_path)
+        claims = _claims(tmp_path, {"boundary": "fs_write", "must_not_exist": True})
+        rc = cli.cmd_verify_claims(_vc_args(tmp_path, _go_map(tmp_path), claims))
+        (verdict,) = _verdicts(capsys, rc)
+        assert verdict["verdict"] == "inconclusive"
+        assert ("1 module(s) that no catalogue row classifies "
+                "(github.com/gin-gonic/gin.Engine) and 1 module(s) classified "
+                "only by community rows hypergumbo does not vouch for "
+                "(github.com/gin-gonic/gin.Context)") in verdict["details"]
+        assert "could not classify" not in verdict["details"]
+
+    def test_only_unvouched_rows_name_only_that_errand(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _isolate(monkeypatch, tmp_path)
+        claims = _claims(tmp_path, {"boundary": "fs_write", "must_not_exist": True})
+        rc = cli.cmd_verify_claims(_vc_args(tmp_path, _health_map(tmp_path), claims))
+        (verdict,) = _verdicts(capsys, rc)
+        assert verdict["verdict"] == "inconclusive"
+        assert "calls into 1 module(s) classified only by community rows" in verdict["details"]
+        assert "no catalogue row classifies" not in verdict["details"]

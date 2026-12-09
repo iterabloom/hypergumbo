@@ -3279,14 +3279,14 @@ class TestIoBoundariesEnvelopeSchema:
     """
 
     def test_io_boundaries_schema_version_constant_pinned(self) -> None:
-        """The exported constant pins ``2.5``.
+        """The exported constant pins ``2.6``.
 
         Every change to the envelope -- a disclosure key such as
         ``ipc_listen_edges`` or ``db_compose_edges``, a per-chain field such
         as ``dst_ecosystem``, or a redefinition such as ``total_io_edges``
         counting only real categories -- bumps the version deliberately.
         """
-        assert IO_BOUNDARIES_SCHEMA_VERSION == "2.5", (
+        assert IO_BOUNDARIES_SCHEMA_VERSION == "2.6", (
             "io-boundaries schema_version is a wire-format contract. "
             "Do NOT change the value without bumping it deliberately "
             "AND updating the inline schema docs + CHANGELOG."
