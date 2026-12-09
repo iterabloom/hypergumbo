@@ -171,7 +171,9 @@ import urllib.parse
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final, Iterable, Mapping, Optional, Sequence
+from typing import (
+    TYPE_CHECKING, Any, Final, Iterable, Mapping, NamedTuple, Optional, Sequence,
+)
 
 import yaml
 
@@ -4014,7 +4016,10 @@ def untraced_modules(chains: Iterable["IoChain"]) -> dict[str, list[str]]:
     The module is the one the call edge stated (``IoChain.io_module``: its
     ``dst_ref``, else the dst id's path slot, :func:`ir.symbol_path_slot`), the
     module ``verify_claims``' uncatalogued-module gate names, so the two
-    commands list one call under one spelling. A C / C++ call's headers are on
+    commands list one call under one spelling. A slot naming several modules
+    (a C / C++ ``#include`` set) is listed one module per disjunct the
+    catalogue has not enumerated (``IoChain.untraced_as``,
+    :func:`unenumerated_disjuncts`), as verify-claims lists it. A C / C++ call's headers are on
     its edge, not in its external node's id (INV-mujov, ruling C4). Grouped under
     ``third_party`` (an untraced dependency), ``stdlib`` (a runtime module the
     catalogue has not enumerated) and ``unknown`` (no stdlib enumeration for
@@ -4026,11 +4031,11 @@ def untraced_modules(chains: Iterable["IoChain"]) -> dict[str, list[str]]:
     for chain in chains:
         if chain.boundary != "external_potential":
             continue
-        module = chain.io_module or symbol_path_slot(chain.io_edge_dst)
-        if not module:  # pragma: no cover - the bucket requires a named module (F3 Filter 1)
-            continue
+        modules = chain.untraced_as or (
+            chain.io_module or symbol_path_slot(chain.io_edge_dst),
+        )
         key = chain.dst_ecosystem if chain.dst_ecosystem in groups else ECOSYSTEM_UNKNOWN
-        groups[key].add(module)
+        groups[key].update(modules)
     return {key: sorted(mods) for key, mods in groups.items()}
 
 
@@ -4075,6 +4080,11 @@ class IoChain:
             ``primitive`` already spells it. Kept because the dst id no longer
             does for a C / C++ call, whose external node is keyed by (language,
             name) while its headers stay on the edge (INV-mujov, ruling C4).
+        untraced_as: The module(s) :func:`untraced_modules` lists for an
+            ``external_potential`` chain: the unenumerated disjuncts of a
+            multi-module slot, each under the catalogue's key
+            (:func:`unenumerated_disjuncts`), else the slot itself. Empty on
+            every other chain, where ``io_module`` (or the dst id) stands.
     """
 
     boundary: str  # axis: io-boundary
@@ -4088,6 +4098,7 @@ class IoChain:
     dst_classification_unreliable: bool = False
     dst_ecosystem: Optional[str] = None  # axis: bounded-enum — "stdlib" / "third_party" / None, the ADR-0041 §3 ecosystem vocabulary (see docstring)
     io_module: str = ""  # axis: module-key
+    untraced_as: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize to JSON-friendly dict including high-risk flag."""
@@ -4433,8 +4444,9 @@ def _compute_external_potential(
         # admits and leave the bucket empty.
         if not module_hint or module_hint == "external":
             continue
-        # F3 Filter 3 (no doubled qualifier) lives in ``_qualify``.
-        primitive = _qualify(module_hint, dst_name)
+        # F3 Filter 3 (no doubled qualifier) lives in ``_qualify``. A
+        # ``module-set-`` handle is shown as the headers it names.
+        primitive = _qualify(expand_module_slot(module_hint), dst_name)
 
         # Filter out stdlib non-IO symbols — those aren't catalog gaps. Asked
         # in the answering catalogue's terms (a cgo ``C.fopen`` is C's
@@ -4442,18 +4454,27 @@ def _compute_external_potential(
         if _qualify(target_hint, dst_name) in catalog.stdlib_other:
             continue
 
-        # F3 Filter 2: closed-world skip, per-module gated.
-        # When ``module_hint`` is non-empty AND the catalog has enumerated
-        # that exact module (``module_io_is_enumerated``: every I/O
-        # primitive it exposes was audited), an unmatched call into
-        # the module is provably NOT I/O — so suppress the
-        # external_potential chain. Modules not enumerated fall
-        # through: chain emitted, user can
-        # still see catalog gaps. Asked of ``target_hint``, the module in the
-        # answering catalogue's terms; a cgo call (no C module) is never
-        # suppressed by it.
-        if target_hint and catalog.module_io_is_enumerated(target_hint):
+        # F3 Filter 2: closed-world skip, per-module gated. When the catalog
+        # has enumerated EVERY module the slot could name
+        # (:func:`unenumerated_disjuncts`, the ALL rule verify-claims uses:
+        # every I/O primitive each exposes was audited), an unmatched call is
+        # provably NOT I/O, so the external_potential chain is suppressed.
+        # Otherwise the chain is emitted and the user still sees the gap.
+        # Asked of ``target_hint``, the module in the answering catalogue's
+        # terms; a cgo call (no C module) is never suppressed by it.
+        slot = (
+            unenumerated_disjuncts(catalog, target_hint) if target_hint
+            else SlotEnumeration([], [])
+        )
+        if slot.all_enumerated:
             continue
+        # One untraced module per unenumerated disjunct of a multi-module
+        # slot, under the catalogue's key -- the module verify-claims names
+        # -- and the slot itself otherwise.
+        untraced_as = (
+            tuple(spellings[-1] for spellings in slot.unenumerated)
+            if len(slot.disjuncts) > 1 else (module_hint,)
+        )
 
         sc = dst_node.get("supply_chain") or {}
         chain = IoChain(
@@ -4468,6 +4489,7 @@ def _compute_external_potential(
             dst_classification_unreliable=(catalog.status == "in_progress"),
             dst_ecosystem=dst_meta.get("ecosystem"),
             io_module=module_hint,
+            untraced_as=untraced_as,
         )
         chains.append(chain)
     return chains
@@ -5042,6 +5064,47 @@ def module_hint_disjuncts(
                 spellings.append(c_stem)
         groups.append(spellings)
     return groups
+
+
+class SlotEnumeration(NamedTuple):
+    """:func:`unenumerated_disjuncts`'s answer: the slot's disjuncts, and those
+    the catalogue has not enumerated, each as its spellings (the last is the
+    catalogue's key, the spelling a reader is told)."""
+
+    disjuncts: list[list[str]]
+    unenumerated: list[list[str]]
+
+    @property
+    def all_enumerated(self) -> bool:
+        """Every module the call could come from was enumerated: an unmatched
+        call through this slot is an examined negative."""
+        return bool(self.disjuncts) and not self.unenumerated
+
+
+def unenumerated_disjuncts(
+    catalog: "IoBoundaryCatalog", module_hint: str,
+) -> SlotEnumeration:
+    """THE ONE ANSWER to "which module is behind this unclassified call" (WI-tobit).
+
+    The ALL rule (INV-zimud). A non-match is informative only if EVERY module
+    the call could have come from was enumerated: cpp's ``#include`` set
+    (stored as a ``module-set-`` handle) says the call could come from any
+    included header, so one unenumerated header leaves the call genuinely
+    unexamined, and an ANY answer would let a single enumerated header vouch
+    for a file that also includes twenty that are not. The whole joined slot
+    handed to ``module_io_is_enumerated`` would be a pseudo-module no
+    ``module_completeness`` entry can ever match.
+
+    Asked by verify-claims' module coverage (``_adjudicate_external_modules``)
+    and by io-boundaries' ``external_potential`` bucket, which both report an
+    unenumerated slot ONE MODULE PER UNENUMERATED DISJUNCT under the
+    catalogue's key (``sys/socket``), never the opaque handle.
+    """
+    disjuncts = module_hint_disjuncts(module_hint, catalog.language)
+    return SlotEnumeration(disjuncts, [
+        spellings for spellings in disjuncts
+        if not any(catalog.module_io_is_enumerated(s) for s in spellings)
+    ])
 
 
 def slot_names_one_owner(module_hint: str) -> bool:

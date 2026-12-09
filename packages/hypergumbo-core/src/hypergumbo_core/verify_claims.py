@@ -320,8 +320,8 @@ from .io_boundary import (
     catalog_for_call,
     classify_call,
     is_definitionally_first_party,
-    module_hint_disjuncts,
     normalize_module_separators,
+    unenumerated_disjuncts,
 )
 from .ir import callee_name_of, symbol_name_slot, symbol_path_slot
 from .paths import classify_test_file, is_migration_file
@@ -4526,28 +4526,24 @@ def _adjudicate_external_modules(
         #
         # AND THE UNKNOWN IS REPORTED PER DISJUNCT, not as the joined string.
         # ``string,sys/socket.h,ws2tcpip.h`` names nothing a reader can act on;
-        # ``sys/socket`` does.
-        disjuncts = module_hint_disjuncts(module, catalog.language)
-        unenumerated = [
-            spellings for spellings in disjuncts
-            if not any(
-                catalog.module_io_is_enumerated(s) for s in spellings
-            )
-        ]
-        if disjuncts and not unenumerated:
+        # ``sys/socket`` does. The rule is io_boundary's
+        # ``unenumerated_disjuncts``, which io-boundaries' external_potential
+        # bucket asks too, so the two name one call's modules alike (WI-tobit).
+        slot = unenumerated_disjuncts(catalog, module)
+        if slot.all_enumerated:
             # WI-lavut: a grant just declared this call an examined negative.
             # Record the spelling the catalogue matched, under the catalogue's
             # own language (an alias resolves to its target here, as it does
             # for the rows).
-            for spellings in disjuncts:
+            for spellings in slot.disjuncts:
                 matched = next(
                     (s for s in spellings if catalog.module_io_is_enumerated(s)),
                     spellings[-1],
                 )
                 vouched.setdefault(catalog.language, set()).add(matched)
             continue
-        if len(disjuncts) > 1:
-            for spellings in unenumerated:
+        if len(slot.disjuncts) > 1:
+            for spellings in slot.unenumerated:
                 _unknown(spellings[-1], catalog)
             continue
         # (3) A SHIPPED NON-I/O SINK IS AN EXAMINED CALL, AND AN OPAQUE ONE

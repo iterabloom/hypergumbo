@@ -635,3 +635,42 @@ class TestAnOverlayReachesTheLanguageItNames:
         )
         assert _names_frobnet(out.catalogs["typescript"])
         assert not _names_frobnet(out.catalogs["javascript"])
+
+
+# ---------------------------------------------------------------------------
+# 6. one question: which module is behind this unclassified call (claim 4b)
+# ---------------------------------------------------------------------------
+
+class TestAnIncludeSetIsNamedPerHeader:
+    _CALLER = "cpp:main.cpp:5-9:run:function"
+    _DST = "cpp:external:0-0:frobnicate:external_symbol"
+
+    def _run(self, headers: list[str]) -> tuple[Any, set[str]]:
+        from hypergumbo_core.io_boundary import load_catalog
+        from hypergumbo_core.module_sets import module_slot
+        from hypergumbo_core.verify_claims import _adjudicate_external_modules
+
+        slot = module_slot(headers)
+        raw = [_calls(self._CALLER, self._DST, dst_ref={
+            "lang": "cpp", "module_path": slot, "name": "frobnicate"})]
+        catalogs = {"cpp": load_catalog("cpp")}
+        bmap = _boundary_map(
+            raw, [_node(self._CALLER, path="main.cpp"),
+                  _node(self._DST, external=True)], catalogs)
+        return bmap, _adjudicate_external_modules(raw, catalogs).unknown
+
+    def test_each_unenumerated_header_is_one_untraced_module(self) -> None:
+        bmap, unknown = self._run(["stdio.h", "sys/socket.h", "string.h"])
+        (chain,) = bmap.entries["external_potential"].chains
+        assert chain.primitive == "stdio.h,sys/socket.h,string.h.frobnicate"
+        assert bmap.untraced_modules["unknown"] == ["stdio", "string", "sys/socket"]
+        assert sorted(unknown) == bmap.untraced_modules["unknown"]
+
+    def test_an_enumerated_header_is_not_named(self) -> None:
+        bmap, unknown = self._run(["math.h", "sys/socket.h"])
+        assert bmap.untraced_modules["unknown"] == ["sys/socket"] == sorted(unknown)
+
+    def test_a_slot_of_enumerated_headers_only_is_an_examined_negative(self) -> None:
+        bmap, unknown = self._run(["math.h", "ctype.h"])
+        assert "external_potential" not in bmap.entries
+        assert unknown == set()
