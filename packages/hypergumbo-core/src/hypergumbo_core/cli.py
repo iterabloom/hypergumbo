@@ -6841,8 +6841,12 @@ def _print_untraced_disclosure(
             f"  {_UNTRACED_FIRST_PARTY_LABEL}: "
             f"{_render_capped_names(groups[UNTRACED_FIRST_PARTY])}",
         )
+    # The pointer to the listing goes with the I/O-unknown headline: when
+    # every untraced call is into the repository's own code there is no
+    # unknown I/O call to list, and the first-party line already names the
+    # modules (WI-tobit).
     hint = (
-        "" if bucket_shown else
+        "" if bucket_shown or not n_calls else
         " Pass --show-external-potential to list the call sites (or use "
         "--boundary external_potential)."
     )
