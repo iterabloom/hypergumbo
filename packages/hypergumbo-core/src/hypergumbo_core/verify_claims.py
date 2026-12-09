@@ -317,6 +317,7 @@ from .io_boundary import (
     BoundaryMap,
     IoBoundaryCatalog,
     boundaries_of,
+    catalog_for_call,
     classify_call,
     is_definitionally_first_party,
     module_hint_disjuncts,
@@ -5160,24 +5161,29 @@ def method_starved_modules(
     # per KIND; keying satisfaction on ``method`` alone would make a mixed
     # module unsatisfiable by a function-construct call the catalogue matched
     # exactly.
-    module_kinds: dict[str, dict[str, set[str]]] = {}
+    #
+    # Keyed by the CATALOGUE (its identity: an alias key shares its target's
+    # object), because the catalogue that speaks for a call is the callee's
+    # (:func:`io_boundary.catalog_for_call`, the tagger's own answer), not the
+    # caller's language (WI-tobit).
+    module_kinds: dict[int, dict[str, set[str]]] = {}
     # The FUNCTION-kind names per module. A call to one of these is matchable by
     # the catalogue whatever the construct stamp says — see the satisfaction
     # test below for why that second route is needed at all.
-    module_function_names: dict[str, dict[str, set[str]]] = {}
-    for language, catalog in catalogs.items():
+    module_function_names: dict[int, dict[str, set[str]]] = {}
+    for catalog in catalogs.values():
         kinds: dict[str, set[str]] = {}
         fnames: dict[str, set[str]] = {}
         for prim in catalog.primitives:
             kinds.setdefault(prim.module, set()).add(prim.kind)
             if called_on_a_named_owner(prim.kind):
                 fnames.setdefault(prim.module, set()).add(prim.name)
-        module_kinds[language] = kinds
-        module_function_names[language] = fnames
-    method_modules: dict[str, set[str]] = {
-        language: {m for m, k in kinds.items()
-                   if any(reached_through_an_instance(x) for x in k)}
-        for language, kinds in module_kinds.items()
+        module_kinds[id(catalog)] = kinds
+        module_function_names[id(catalog)] = fnames
+    method_modules: dict[int, set[str]] = {
+        key: {m for m, k in kinds.items()
+              if any(reached_through_an_instance(x) for x in k)}
+        for key, kinds in module_kinds.items()
     }
     # ABSTAIN FOR ANY LANGUAGE THAT DOES NOT POPULATE ``call_construct`` IN THIS
     # RUN. For an analyzer that stamps nothing, the field carries no
@@ -5205,10 +5211,18 @@ def method_starved_modules(
         language = src.split(":", 1)[0]
         if language not in languages_with_construct_evidence:
             continue
-        modules = method_modules.get(language)
+        # Whether the analyzer stamps constructs is the CALLER's analyzer's
+        # property (above); which rows the call could match is the callee's
+        # catalogue's. The slot the analyzer emitted is the module, unless
+        # the FFI redirect says it names none (a cgo ``go:C:`` call).
+        dst = edge.get("dst", "")
+        callee_catalog, hint = catalog_for_call(catalogs, dst)
+        if callee_catalog is None or hint is None:
+            continue
+        modules = method_modules[id(callee_catalog)]
         if not modules:
             continue
-        module = symbol_path_slot(edge.get("dst", ""))
+        module = symbol_path_slot(dst)
         if not module or module not in modules:
             continue
         called.add(module)
@@ -5233,7 +5247,7 @@ def method_starved_modules(
         # the INV-nular miskinding case, and both still starve.
         # Per call site: the edge is satisfied when any site it stands for is.
         reached_kinds = {reached_row_kind(c) for c in site_constructs(edge.get("meta"))} - {None}
-        if reached_kinds & module_kinds[language].get(module, set()):
+        if reached_kinds & module_kinds[id(callee_catalog)].get(module, set()):
             satisfied.add(module)
             continue
         # SECOND ROUTE: THE CALLED NAME MATCHES A FUNCTION-KIND PRIMITIVE.
@@ -5253,8 +5267,8 @@ def method_starved_modules(
         # I/O and is correctly absent — and neither does Kotlin/Scala's
         # ``java.io.File`` CONSTRUCTOR, which is the blind-language signal this
         # predicate exists for. Both of those still starve.
-        if symbol_name_slot(edge.get("dst", "")) in (
-            module_function_names[language].get(module, frozenset())
+        if symbol_name_slot(dst) in (
+            module_function_names[id(callee_catalog)].get(module, frozenset())
         ):
             satisfied.add(module)
     return sorted(called - satisfied)

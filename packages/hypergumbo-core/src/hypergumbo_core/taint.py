@@ -2275,10 +2275,12 @@ def _derive_auto_imports_from_io_primitives(
     both arms see it. Without this, io_primitives would be the single source
     of truth for hypergumbo's own I/O rows (ADR-0017 §2b) and NOT for the
     user's, who would have to declare ``requests.post`` twice in two schemas.
-    Overlays
-    are grouped by their declared ``language:`` and applied only to that
-    language's catalogue, because ``load_catalog`` refuses a cross-language
-    overlay rather than attributing I/O to the wrong tree.
+    Every overlay is handed to every language's load, and ``load_catalog``
+    decides which apply (``overlay_languages_for``: the language, its alias,
+    its parent), the rule the boundary arm uses. Grouping them here by their
+    declared ``language:`` was a second rule, and it disagreed: a
+    ``language: javascript`` overlay reached io-boundaries' typescript
+    catalogue and not this arm's (WI-tobit).
 
     ``include_defaults`` is ``load_catalog``'s: ``False`` leaves the shipped
     COMMUNITY overlays out, so ``--no-default-overlays`` reaches the taint arm
@@ -2292,11 +2294,10 @@ def _derive_auto_imports_from_io_primitives(
         mode_discriminated_primitives,
     )
 
-    overlays_by_lang: dict[str, list[Path]] = defaultdict(list)
-    for overlay_path in overlay_paths or ():
-        overlays_by_lang[
-            load_overlay_catalog(Path(overlay_path)).language
-        ].append(Path(overlay_path))
+    overlays = [Path(p) for p in overlay_paths or ()]
+    overlay_languages = {
+        load_overlay_catalog(path).language for path in overlays
+    }
 
     sources_by_lang: dict[str, list[TaintSource]] = defaultdict(list)
     sinks_by_lang: dict[str, list[TaintSink]] = defaultdict(list)
@@ -2321,11 +2322,11 @@ def _derive_auto_imports_from_io_primitives(
     for language in sorted(
         {p.stem for p in io_catalog_dir.glob("*.yaml")}
         | set(_CATALOG_ALIASES)
-        | {lang for lang in overlays_by_lang if lang}
+        | {lang for lang in overlay_languages if lang}
     ):
         catalog = load_catalog(
             language,
-            overlay_paths=overlays_by_lang.get(language) or None,
+            overlay_paths=overlays or None,
             include_defaults=include_defaults,
         )
         # BUCKET UNDER THE LANGUAGE REQUESTED, NOT ``catalog.language``. For an

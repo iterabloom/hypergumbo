@@ -510,3 +510,128 @@ class TestVerifyClaimsSeesExternalPotential:
         assert verdict["evidence_count"] == 1
         assert "zorblib" in json.dumps(verdict["evidence"])
         assert "blorblib" not in json.dumps(verdict["evidence"])
+
+
+# ---------------------------------------------------------------------------
+# 5. one question: which catalogue speaks for this call (claim 4a)
+# ---------------------------------------------------------------------------
+
+def _boundary_map(raw_edges: list[dict[str, Any]], nodes: list[dict[str, Any]],
+                  catalogs: dict[str, Any]) -> Any:
+    from hypergumbo_core.io_boundary import compute_boundary_map
+
+    return compute_boundary_map(
+        cli._rehydrate_io_boundary_edges(raw_edges), catalogs,
+        nodes_by_id={n["id"]: n for n in nodes},
+    )
+
+
+class TestTheCalleesCatalogueSpeaks:
+    def test_a_python_call_into_a_c_module_is_judged_by_the_c_catalogue(self) -> None:
+        """``os`` is enumerated by the python catalogue and not by C's: the
+        call is C's, and both views now say it is unclassified."""
+        from hypergumbo_core.io_boundary import load_catalog
+        from hypergumbo_core.verify_claims import _adjudicate_external_modules
+
+        py, c = load_catalog("python"), load_catalog("c")
+        assert py.module_io_is_enumerated("os")  # reach: the two disagree
+        assert not c.module_io_is_enumerated("os")
+        dst = "c:os:0-0:frobx:external_symbol"
+        raw = [_calls(_PY_CALLER, dst,
+                      dst_ref={"lang": "c", "module_path": "os", "name": "frobx"})]
+        catalogs = {"python": py, "c": c}
+        bmap = _boundary_map(raw, [_node(_PY_CALLER), _node(dst, external=True)],
+                             catalogs)
+        assert bmap.external_potential_edges == 1
+        assert bmap.untraced_modules["unknown"] == ["os"]
+        assert sorted(_adjudicate_external_modules(raw, catalogs).unknown) == ["os"]
+
+    def test_a_cgo_call_stays_in_external_potential(self) -> None:
+        """The C catalogue speaks for ``go:C:`` with no module hint; the chain
+        keeps the module the edge states, so the bucket still names it."""
+        from hypergumbo_core.io_boundary import catalog_for_call, load_catalog
+
+        go_caller = "go:main.go:1-5:run:function"
+        dst = "go:C:0-0:frobx:external_symbol"
+        catalogs = {"go": load_catalog("go"), "c": load_catalog("c")}
+        catalog, hint = catalog_for_call(catalogs, dst)
+        assert catalog is catalogs["c"] and hint is None
+        bmap = _boundary_map(
+            [_calls(go_caller, dst)],
+            [_node(go_caller, path="main.go"), _node(dst, external=True)],
+            catalogs,
+        )
+        (chain,) = bmap.entries["external_potential"].chains
+        assert (chain.primitive, chain.io_module) == ("C.frobx", "C")
+
+    def test_starvation_asks_the_callees_catalogue(self) -> None:
+        """``java.io.File`` declares only methods; a constructor call into it
+        from another language's caller is starved under the java catalogue
+        and was invisible under the caller's."""
+        from hypergumbo_core.io_boundary import load_catalog
+        from hypergumbo_core.verify_claims import method_starved_modules
+
+        dst = "java:java.io.File:0-0:File:external_symbol"
+        raw = [_calls(_PY_CALLER, dst, meta={"call_construct": "constructor"})]
+        assert method_starved_modules(raw, {"python": load_catalog("python")}) == []
+        catalogs = {"python": load_catalog("python"), "java": load_catalog("java")}
+        assert method_starved_modules(raw, catalogs) == ["java.io.File"]
+
+
+_FROBNET = """\
+language: {lang}
+retrieved: 2026-10-30
+net_send:
+  - module: frobnet
+    functions: [post]
+    notes: Constructed row (WI-tobit).
+"""
+
+
+def _frobnet(tmp_path: Path, lang: str) -> Path:
+    path = tmp_path / f"frobnet-{lang}.yaml"
+    path.write_text(_FROBNET.format(lang=lang))
+    return path
+
+
+def _names_frobnet(catalog: Any) -> bool:
+    return any(p.module == "frobnet" and p.name == "post" for p in catalog.primitives)
+
+
+class TestAnOverlayReachesTheLanguageItNames:
+    def test_a_javascript_overlay_reaches_the_taint_arms_typescript(
+        self, tmp_path: Path,
+    ) -> None:
+        from hypergumbo_core.io_boundary import load_catalog
+        from hypergumbo_core.taint import load_full_taint_catalog
+
+        overlay = _frobnet(tmp_path, "javascript")
+        assert _names_frobnet(load_catalog("typescript", overlay_paths=[overlay]))
+        sinks = load_full_taint_catalog(io_overlay_paths=[overlay])
+        for lang in ("javascript", "typescript"):
+            assert any("frobnet" in str(s) for s in sinks.sinks_for_language(lang)), lang
+
+    def test_a_typescript_overlay_is_accepted_for_typescript_only(
+        self, tmp_path: Path,
+    ) -> None:
+        from hypergumbo_core.io_boundary import load_catalog
+        from hypergumbo_core.taint import load_full_taint_catalog
+
+        overlay = _frobnet(tmp_path, "typescript")
+        assert _names_frobnet(load_catalog("typescript", overlay_paths=[overlay]))
+        assert not _names_frobnet(load_catalog("javascript", overlay_paths=[overlay]))
+        sinks = load_full_taint_catalog(io_overlay_paths=[overlay])
+        assert any("frobnet" in str(s) for s in sinks.sinks_for_language("typescript"))
+        assert not any("frobnet" in str(s) for s in sinks.sinks_for_language("javascript"))
+
+    def test_the_resolver_keeps_javascripts_own_catalogue(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        _isolate(monkeypatch, tmp_path)
+        overlay = _frobnet(tmp_path, "typescript")
+        out = cli._resolve_io_catalogs(
+            argparse.Namespace(io_primitives=[str(overlay)]),
+            ["javascript", "typescript"], repo_root=None, disclose=False,
+        )
+        assert _names_frobnet(out.catalogs["typescript"])
+        assert not _names_frobnet(out.catalogs["javascript"])
