@@ -168,6 +168,7 @@ from __future__ import annotations
 
 import posixpath
 import urllib.parse
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
@@ -3977,6 +3978,9 @@ def match_edge_to_primitive(
 ECOSYSTEM_STDLIB = "stdlib"
 ECOSYSTEM_THIRD_PARTY = "third_party"
 ECOSYSTEM_UNKNOWN = "unknown"
+#: The ``untraced_modules`` group of the repository's own modules (WI-tobit):
+#: not an ecosystem, so not an ``ecosystem`` stamp value, only a group key.
+UNTRACED_FIRST_PARTY = "first_party"
 
 
 def module_ecosystem(catalog: IoBoundaryCatalog, module: str) -> Optional[str]:
@@ -4023,10 +4027,15 @@ def untraced_modules(chains: Iterable["IoChain"]) -> dict[str, list[str]]:
     its edge, not in its external node's id (INV-mujov, ruling C4). Grouped under
     ``third_party`` (an untraced dependency), ``stdlib`` (a runtime module the
     catalogue has not enumerated) and ``unknown`` (no stdlib enumeration for
-    the language: either one). Every key is present, lists sorted.
+    the language: either one), and ``first_party``: a module
+    :func:`is_first_party_module` calls the repository's own, by the predicate
+    verify-claims suppresses such a call by (``IoChain.first_party``), so a
+    call the analysis did not resolve into the repository's own package is not
+    listed as a dependency (WI-tobit). Every key is present, lists sorted.
     """
     groups: dict[str, set[str]] = {
         ECOSYSTEM_THIRD_PARTY: set(), ECOSYSTEM_STDLIB: set(), ECOSYSTEM_UNKNOWN: set(),
+        UNTRACED_FIRST_PARTY: set(),
     }
     for chain in chains:
         if chain.boundary != "external_potential":
@@ -4034,7 +4043,12 @@ def untraced_modules(chains: Iterable["IoChain"]) -> dict[str, list[str]]:
         modules = chain.untraced_as or (
             chain.io_module or symbol_path_slot(chain.io_edge_dst),
         )
-        key = chain.dst_ecosystem if chain.dst_ecosystem in groups else ECOSYSTEM_UNKNOWN
+        key = (
+            UNTRACED_FIRST_PARTY if chain.first_party
+            else chain.dst_ecosystem if chain.dst_ecosystem in (
+                ECOSYSTEM_THIRD_PARTY, ECOSYSTEM_STDLIB)
+            else ECOSYSTEM_UNKNOWN
+        )
         groups[key].update(modules)
     return {key: sorted(mods) for key, mods in groups.items()}
 
@@ -4086,6 +4100,10 @@ class IoChain:
             verify-claims counts the same call as unexamined, and this is what
             tells the two answers apart (WI-tobit). Serialized; ``False`` on
             ``external_potential`` chains, which no row classified.
+        first_party: ``True`` on an ``external_potential`` chain whose module
+            :func:`is_first_party_module` calls the repository's own (the
+            predicate verify-claims suppresses by). Not serialized: it decides
+            the :func:`untraced_modules` group the module is listed in.
         untraced_as: The module(s) :func:`untraced_modules` lists for an
             ``external_potential`` chain: the unenumerated disjuncts of a
             multi-module slot, each under the catalogue's key
@@ -4106,6 +4124,7 @@ class IoChain:
     io_module: str = ""  # axis: module-key
     untraced_as: tuple[str, ...] = ()
     unvouched: bool = False
+    first_party: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize to JSON-friendly dict including high-risk flag."""
@@ -4355,6 +4374,7 @@ def _compute_external_potential(
     catalogs: dict[str, IoBoundaryCatalog],
     nodes_by_id: dict[str, dict[str, Any]],
     ep_map: dict[str, set[str]],
+    first_party_packages: AbstractSet[str] = frozenset(),
 ) -> list[IoChain]:
     """Synthesize ``external_potential`` IoChains for unmatched boundary edges.
 
@@ -4394,7 +4414,14 @@ def _compute_external_potential(
       (Suppressing the chain entirely would silently hide data; the
       annotation lets users see them while knowing the absence-of-
       catalog-hit isn't authoritative.)
+    - ``first_party`` when :func:`is_first_party_module` (verify-claims'
+      predicate, given ``first_party_packages`` from the repository's
+      manifests) calls the single module the slot names the repository's
+      own: listed apart in :func:`untraced_modules`, never dropped.
     """
+    from .taint import _module_from_symbol_path
+
+    analyzed = analyzed_modules(edge.src for edge in edges)
     chains: list[IoChain] = []
     for edge in edges:
         meta = edge.meta
@@ -4483,6 +4510,16 @@ def _compute_external_potential(
             tuple(spellings[-1] for spellings in slot.unenumerated)
             if len(slot.disjuncts) > 1 else (module_hint,)
         )
+        # The repository's own module, in verify-claims' spelling and by its
+        # predicate (WI-tobit). A multi-module slot is never asked, as there.
+        gate_module = _module_from_symbol_path(edge.dst, edge_dst_ref)
+        first_party = len(slot.disjuncts) <= 1 and bool(gate_module) and (
+            is_first_party_module(
+                edge.dst.split(":", 1)[0], gate_module,
+                importer=symbol_path_slot(edge.src),
+                analyzed=analyzed, packages=first_party_packages,
+            )
+        )
 
         sc = dst_node.get("supply_chain") or {}
         chain = IoChain(
@@ -4498,6 +4535,7 @@ def _compute_external_potential(
             dst_ecosystem=dst_meta.get("ecosystem"),
             io_module=module_hint,
             untraced_as=untraced_as,
+            first_party=first_party,
         )
         chains.append(chain)
     return chains
@@ -4509,6 +4547,7 @@ def compute_boundary_map(
     *,
     entrypoint_ids: set[str] | None = None,
     nodes_by_id: dict[str, dict[str, Any]] | None = None,
+    first_party_packages: AbstractSet[str] = frozenset(),
 ) -> BoundaryMap:
     """Compute the I/O boundary map from a set of edges.
 
@@ -4531,6 +4570,10 @@ def compute_boundary_map(
             tier-3 wrapper that may reach the network." Older JSON
             files may lack boundary nodes; in that case the dst lookup yields
             ``None`` and chain.dst_tier stays ``None``.
+        first_party_packages: The names the repository publishes itself
+            under (``supply_chain.collect_first_party_package_names``), so an
+            ``external_potential`` call into one of them is listed under
+            ``untraced_modules["first_party"]`` (:func:`is_first_party_module`).
 
     Returns:
         BoundaryMap with per-boundary-type aggregation.
@@ -4622,7 +4665,7 @@ def compute_boundary_map(
     # surface area as a first-class signal.
     if nodes_by_id is not None:
         ext_chains = _compute_external_potential(
-            edges, catalogs, nodes_by_id, ep_map,
+            edges, catalogs, nodes_by_id, ep_map, first_party_packages,
         )
         if ext_chains:
             by_boundary["external_potential"] = ext_chains
@@ -5408,6 +5451,214 @@ def is_definitionally_first_party(
         if first in grammar.self_reference_components:
             return True
     return False
+
+
+def analyzed_modules(srcs: Iterable[str]) -> set[str]:
+    """Module-shaped names whose SOURCE this analysis actually read.
+
+    Derived from the edges' ``src`` ids, which always name an in-repo symbol
+    and so always carry a file path
+    (``python:app/config.py:3-9:load:function``); the separator is normalised
+    so ``app/config`` compares against a dotted ``app.config``. Nodes are not
+    consulted — every analyzed file that participates in any edge appears
+    here, and the function's callers already hold the edges.
+
+    THE NORMALISATION MUST BE TWO-SIDED (INV-juvul). :func:`is_analyzed_module`
+    folds the callee side too; otherwise express's own ``lib/utils`` could not
+    match its own analyzed ``lib.utils`` and the repo's own module would be
+    reported as an unexamined third-party one. Both sides route through
+    :func:`normalize_module_separators`, which is the single home for the fold.
+    """
+    analyzed: set[str] = set()
+    from .taint import _module_from_symbol_path
+
+    for src in srcs:
+        module = _module_from_symbol_path(src)
+        if module:
+            analyzed.add(normalize_module_separators(module))
+    return analyzed
+
+
+def is_analyzed_module(module: str, analyzed: set[str]) -> bool:
+    """Whether ``module`` names source this analysis read.
+
+    Tests the WHOLE spelling, then ONE shortening step, because the module slot
+    may carry a trailing class name — ``app.config.Loader`` for a callee defined
+    in ``app/config.py``. It does NOT test every dotted prefix down to a single
+    component: that would also license ``os.path`` → ``os``, so a repo owning
+    ``myapp/os/helpers.py`` would vouch for the standard library ``os`` and the
+    disclosure would go silent over an unexamined module (INV-lakom). The
+    bounds and the reasoning for each are at the call site below.
+
+    EACH PREFIX IS MATCHED AS A COMPONENT-BOUNDED SUFFIX of an analyzed path,
+    not by set membership (INV-liloh). ``analyzed`` derives from SRC file paths
+    — ``packages.hypergumbo-core.src.hypergumbo_core.cli`` — while an
+    unresolved callee slot carries the IMPORT name — ``hypergumbo_core.scip``
+    — and exact membership can never bridge the packaging prefix, so every
+    src-layout repo's own modules would read as catalogue gaps in a gate whose
+    whole purpose is to exclude them. This is the relation
+    :func:`_module_from_symbol_path`'s docstring states ("suffix-matches
+    hypergumbo_core.cli").
+
+    The relation is a component-bounded INFIX, not a suffix: an analyzed
+    entry keeps its file stem (``….hypergumbo_core.scip.loader``), so the
+    callee package ``hypergumbo_core.scip`` appears INSIDE it, dot-bounded on
+    both sides. Bounding at components is load-bearing — ``hypergumbo_core``
+    ends with ``core`` while sharing no component, and bare string
+    containment misfires in several languages.
+
+    BOTH SIDES ARE SEPARATOR-NORMALISED (INV-juvul). Folding only ``analyzed``
+    would leave the comparison unable to see a match in any language that
+    spells a module with ``/`` or ``::`` — express's ``lib/utils``, and every
+    Go import path.
+
+    WHAT THAT WIDENS: the folded spelling is tested WHOLE, so the only
+    suppression it adds is a module whose ENTIRE path is a component-bounded
+    infix of a path this analysis read. ``github.com/other/modules/caddyhttp``
+    is NOT suppressed by a repo owning ``modules/caddyhttp`` — the folded
+    module is longer than the analyzed entry and the infix runs the other way.
+    Pinned in both directions by
+    ``test_a_repos_own_slash_spelled_package_IS_suppressed`` and
+    ``test_normalisation_alone_does_not_vouch_for_an_unread_module``.
+
+    WHAT THIS FUNCTION CANNOT ANSWER, and why it is not the only test: a callee slot carrying a RESERVED KEYWORD (``crate::``, ``super::``)
+    or a RELATIVE PATH (``../post``) names first-party code under no
+    normalisation at all, because a keyword is not a name and a relative
+    specifier is meaningless until resolved against the importing file. That
+    question belongs to the language, and
+    :func:`is_definitionally_first_party` answers it.
+    """
+    parts = module.split(".")
+    if _component_infix_of_any(module, analyzed):
+        return True
+    # SHORTENING IS BOUNDED BY ITS OWN PURPOSE (INV-lakom). It exists to strip
+    # a trailing TYPE name off a callee slot -- ``app.config.Loader`` for a
+    # callee defined in ``app/config.py`` -- and that is ONE component.
+    # Unbounded, walking every prefix down to a single component, it would
+    # equally license ``os.path`` -> ``os`` and ``crypto.tls`` -> ``crypto``: a
+    # repo owning ``myapp/os/helpers.py`` and calling ``os.path.join`` would
+    # report coverage COMPLETE over the standard library ``os`` -- a clean
+    # verdict over a module nothing examined, produced by a directory-name
+    # collision.
+    #
+    # TWO BOUNDS, EACH FOR ITS OWN REASON.
+    #   ONE STEP, because that is the length of a type name. A nested class
+    #     (``app.config.Loader.Inner``) would need two and is NOT licensed;
+    #     it reports a gap, which is the safe direction.
+    #   NEVER TO A SINGLE COMPONENT, because a bare ``os`` / ``crypto`` /
+    #     ``json`` / ``time`` is precisely the spelling that collides with an
+    #     ordinary directory name -- and the analyzed set is matched as a
+    #     component-bounded INFIX (it has to be, to tolerate packaging
+    #     prefixes), which makes a one-component needle match almost anywhere.
+    #
+    # NOT "match the shortened form as a SUFFIX instead": the src-layout callee
+    # ``hypergumbo_core.scip._generated`` shortens to ``hypergumbo_core.scip``,
+    # which sits INSIDE
+    # ``packages.hypergumbo-core.src.hypergumbo_core.scip.loader`` and is not a
+    # suffix of it (INV-liloh).
+    if len(parts) >= 3 and _component_infix_of_any(
+        ".".join(parts[:-1]), analyzed,
+    ):
+        return True
+    # THE SEPARATOR FOLD IS TESTED WHOLE, NEVER SHORTENED, and the asymmetry is
+    # the whole point (INV-juvul). Folding first and then shortening as above
+    # would be wrong: with ``/`` folded, ``os/exec`` becomes two components,
+    # shortening gives ``os``, and caddy's own ``internal/filesystems/os.go``
+    # matches — suppressing the SUBPROCESS module from the disclosure, along
+    # with ``crypto/tls``, ``crypto/x509`` and more of Go's stdlib, because the
+    # repo happens to own a file called ``crypto.go``, all in the false-clean
+    # direction.
+    #
+    # Shortening is for stripping a trailing TYPE off a dotted callee slot
+    # (``app.config.Loader`` → ``app.config``); it is not licensed by a change
+    # of separator. So the folded spelling gets exactly one question — does the
+    # WHOLE module name a path this analysis read — which is what express's
+    # ``lib/utils`` vs ``lib.utils`` needed and all it needed.
+    folded = normalize_module_separators(module)
+    if folded != module and _component_infix_of_any(folded, analyzed):
+        return True
+    return False
+
+
+def is_first_party_package(module: str, packages: AbstractSet[str]) -> bool:
+    """Whether ``module`` is a name THIS REPOSITORY PUBLISHES ITSELF UNDER, or a
+    subpackage of one (INV-vivok).
+
+    THE THIRD FIRST-PARTY MECHANISM, asked last because it is the only one that
+    needs a fact from outside the edge set. ``is_analyzed_module`` derives
+    first-party-ness from SRC FILE PATHS and ``is_definitionally_first_party``
+    from the language's own path grammar; neither can bridge a manifest name to
+    a directory layout. caddy shows the gap: its RELATIVE spellings
+    (``modules/caddyhttp``) are suppressed by the path test, while without this
+    one ``github.com/caddyserver/caddy/v2/modules/caddyhttp`` would be
+    reported, judging ONE package two ways by how the importing file spelled it.
+
+    A SUBPACKAGE IS FIRST-PARTY TOO. That is what a Go module path means — every
+    import under ``github.com/caddyserver/caddy/v2/`` is code in this
+    repository — and it is what a Rust crate name means when the callee slot
+    carries a trailing type (``bellman.VerificationError``).
+
+    COMPONENT-BOUNDED, and this is the load-bearing half. Suppression here can
+    only ever HIDE a genuine third-party module, so ``caddy`` must not swallow
+    a dependency named ``caddyserver`` and ``bellman`` must not swallow
+    ``bellmanx``. The bound is the same one ``is_analyzed_module`` uses and for
+    the same reason: a bare ``startswith`` misfires on names that merely share
+    a prefix.
+
+    Both sides route through :func:`normalize_module_separators` —
+    the single home for the fold (WI-ribuz) — so a Go path's ``/`` and a Rust
+    path's ``::`` compare against the dotted callee spelling. Unlike
+    ``is_analyzed_module`` the fold is safe to apply WHOLE here without a
+    shortening step, because nothing is shortened: the comparison is against a
+    declared name, not against a set of file paths that might collide with a
+    stdlib module after truncation.
+    """
+    if not packages:
+        return False
+    folded = normalize_module_separators(module)
+    for package in packages:
+        own = normalize_module_separators(package)
+        if folded == own or folded.startswith(own + "."):
+            return True
+    return False
+
+
+def _component_infix_of_any(name: str, analyzed: set[str]) -> bool:
+    """Whether ``name`` sits inside any analyzed path, bounded at components.
+
+    Bounding is load-bearing: ``hypergumbo_core`` ends with ``core`` while
+    sharing no component, so bare string containment matches paths that name
+    unrelated code.
+    """
+    needle = "." + name + "."
+    for a in analyzed:
+        if a == name or needle in "." + a + ".":
+            return True
+    return False
+
+
+def is_first_party_module(
+    language: str, module: str, *, importer: str | None,
+    analyzed: set[str], packages: AbstractSet[str] = frozenset(),
+) -> bool:
+    """THE ONE ANSWER to "is this unresolved callee the repository's own code".
+
+    Three mechanisms, cheapest and most general first (each docstring says
+    what the others cannot see): the module names source this analysis read
+    (:func:`is_analyzed_module`), the language's own grammar marks it
+    first-party (:func:`is_definitionally_first_party`, given the importing
+    file), or it is a name the repository publishes itself under
+    (:func:`is_first_party_package`, from the manifests). verify-claims
+    suppresses such a module from its coverage gate; io-boundaries lists it
+    under ``untraced_modules["first_party"]`` rather than as a dependency
+    or runtime module (WI-tobit). One predicate, so the two never disagree
+    about which modules are the repository's own.
+    """
+    return (
+        is_analyzed_module(module, analyzed)
+        or is_definitionally_first_party(language, module, importer=importer)
+        or is_first_party_package(module, packages)
+    )
 
 
 def _extra_component_names_a_type(parent_raw: str, extra_raw: str) -> bool:

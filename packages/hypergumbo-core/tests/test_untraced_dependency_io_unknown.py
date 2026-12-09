@@ -187,6 +187,7 @@ class TestTheBoundaryMapCarriesTheEcosystem:
         assert out["schema_version"] == IO_BOUNDARIES_SCHEMA_VERSION == "2.6"
         assert out["untraced_modules"] == {
             "third_party": ["llmkit.Chain"], "stdlib": [], "unknown": [],
+            "first_party": [],
         }
 
     def test_a_language_without_a_stdlib_list_is_grouped_unknown(self) -> None:
@@ -213,10 +214,13 @@ class TestUntracedModules:
         ]
         assert untraced_modules(chains) == {
             "third_party": ["llmkit.Chain"], "stdlib": ["tkinter"], "unknown": [],
+            "first_party": [],
         }
 
     def test_every_key_is_present_when_nothing_is_untraced(self) -> None:
-        assert untraced_modules([]) == {"third_party": [], "stdlib": [], "unknown": []}
+        assert untraced_modules([]) == {
+            "third_party": [], "stdlib": [], "unknown": [], "first_party": [],
+        }
 
 
 # ---------------------------------------------------------------------------

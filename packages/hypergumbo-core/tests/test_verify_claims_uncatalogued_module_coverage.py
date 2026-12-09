@@ -520,7 +520,7 @@ class TestDisclosedResiduals:
 
 
 class TestShorteningIsBoundedByItsOwnPurpose:
-    """``_is_analyzed_module`` shortens the callee module because the slot may
+    """``io_boundary.is_analyzed_module`` shortens the callee module because the slot may
     carry a trailing TYPE name (``app.config.Loader`` for a callee defined in
     ``app/config.py``). Unbounded, the shortening would also license
     ``os.path`` → ``os`` and ``crypto.tls`` → ``crypto`` — and a repo that
