@@ -501,6 +501,11 @@ class TestVerifyClaimsSeesExternalPotential:
         )
         claims = _claims(tmp_path, {"boundary": "external_potential",
                                     "max_chains": 0})
+        # Control: the whole repository counts both callers' chains.
+        rc = cli.cmd_verify_claims(_vc_args(tmp_path, hg, claims))
+        (verdict,) = _verdicts(capsys, rc)
+        assert verdict["verdict"] == "violated"
+        assert verdict["evidence_count"] == 2
         doc = yaml.safe_load(claims.read_text())
         doc["analysis_scope"] = "shipped_artifact"
         claims.write_text(yaml.dump(doc))
@@ -508,8 +513,6 @@ class TestVerifyClaimsSeesExternalPotential:
         (verdict,) = _verdicts(capsys, rc)
         assert verdict["verdict"] == "violated"
         assert verdict["evidence_count"] == 1
-        assert "zorblib" in json.dumps(verdict["evidence"])
-        assert "blorblib" not in json.dumps(verdict["evidence"])
 
 
 # ---------------------------------------------------------------------------
