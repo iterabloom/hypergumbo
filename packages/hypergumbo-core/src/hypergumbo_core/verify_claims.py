@@ -1629,26 +1629,40 @@ def _scope_clause(scope: tuple[int, int]) -> str:
     )
 
 
+def method_kind_count(catalog: IoBoundaryCatalog) -> tuple[int, int]:
+    """``(method-kind primitives, all primitives)`` of one resolved catalogue."""
+    prims = catalog.primitives
+    return (
+        sum(1 for p in prims if reached_through_an_instance(getattr(p, "kind", ""))),
+        len(prims),
+    )
+
+
 def _analyzer_method_call_blind_caveat(
     languages: list[str],
+    counts: Mapping[str, tuple[int, int]],
 ) -> dict[str, Any]:
     """The one place the declared-blindness disclosure is built.
 
     NAMES THE LANGUAGE AND THE SCALE, because "some calls were not seen" is
     unactionable while "<language>: N of M catalogued primitives are
     method-kind" tells a reader whether this verdict is worth anything for
-    their repository. The count comes from the shipped catalogue rather than
-    from a literal here, so it cannot go stale against the catalogue it
-    describes.
+    their repository. The count is the catalogue THIS RUN resolved
+    (``counts``, :attr:`BoundaryCoverage.method_kind_counts`), never a fresh
+    load: the run's catalogue is the one whose rows were matched, so
+    ``--no-default-overlays`` drops the community rows from the count and a
+    user overlay adds its own (WI-tobit). A language with no count (none was
+    resolved for it) is named without one.
     """
     from .analyzer_disclosure import DECLARATIONS
-    from .io_boundary import load_catalog
 
     parts = []
     for lang in languages:
-        prims = load_catalog(lang).primitives
-        methods = sum(1 for p in prims if reached_through_an_instance(getattr(p, "kind", "")))
-        parts.append(f"{lang} ({methods} of {len(prims)} catalogued primitives "
+        if lang not in counts:
+            parts.append(lang)
+            continue
+        methods, total = counts[lang]
+        parts.append(f"{lang} ({methods} of {total} catalogued primitives "
                      f"are method-kind)")
     measured = sorted({
         DECLARATIONS[lang].measured for lang in languages
@@ -2141,6 +2155,12 @@ class BoundaryCoverage:
     #: so its value comes from a declaration rather than a measurement of the
     #: run.
     method_call_blind_languages: list[str] = field(default_factory=list)
+    #: Language -> ``(method-kind primitives, all primitives)`` of the catalogue
+    #: this run resolved, for each of :attr:`method_call_blind_languages`
+    #: (:func:`method_kind_count`). The scale the blindness caveat states, read
+    #: from the run's own catalogues so it counts the rows that were matched
+    #: (WI-tobit).
+    method_kind_counts: dict[str, tuple[int, int]] = field(default_factory=dict)
     #: Language -> the method names its analyzer declines to model that the
     #: language's own I/O catalogue declares as METHOD-kind sinks (INV-polad).
     #:
@@ -5262,6 +5282,10 @@ def compute_boundary_coverage(
                    for p in catalog.primitives)
         },
     )
+    coverage.method_kind_counts = {
+        lang: method_kind_count(catalogs[lang])
+        for lang in coverage.method_call_blind_languages
+    }
     return coverage
 
 
@@ -5756,6 +5780,7 @@ def _verify_claim_uncredited(
                 out,
                 _analyzer_method_call_blind_caveat(
                     coverage.method_call_blind_languages,
+                    coverage.method_kind_counts,
                 ),
             )
         if coverage.suppressed_sink_methods:
@@ -6647,6 +6672,7 @@ def _verify_taint_claim_uncredited(
                     caveats,
                     _analyzer_method_call_blind_caveat(
                         coverage.method_call_blind_languages,
+                        coverage.method_kind_counts,
                     ),
                 )
             if coverage.suppressed_sink_methods:
