@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -887,3 +888,77 @@ class TestTheRepositorysOwnModuleIsNamedAsSuch:
         out = capsys.readouterr().out
         assert "I/O unknown" not in out
         assert "the repository's own module" in out
+
+
+# ---------------------------------------------------------------------------
+# A. the blindness caveat counts the catalogue the run resolved (row 8)
+# ---------------------------------------------------------------------------
+
+_KT_A = "kotlin:app/Main.kt:1-3:a:function"
+_KT_B = "kotlin:app/Main.kt:5-7:b:function"
+
+_KT_USER_ROW = """\
+language: kotlin
+retrieved: 2026-10-30
+net_send:
+  - module: com.example.wire.Pipe
+    methods: [push]
+    notes: Constructed row (WI-tobit).
+"""
+
+
+class TestTheBlindnessCaveatCountsTheRunsCatalogue:
+    @pytest.fixture
+    def blind_kotlin(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from hypergumbo_core.analyzer_disclosure import (
+            DECLARATIONS,
+            MethodCallEdgeDeclaration,
+        )
+
+        monkeypatch.setitem(DECLARATIONS, "kotlin", MethodCallEdgeDeclaration(
+            "kotlin", False, "2026-08-23", "Re-declared blind for this test."))
+
+    def _scale(self, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+               *extra: str) -> tuple[int, int]:
+        hg = _write_map(
+            tmp_path,
+            [_node(_KT_A, path="app/Main.kt"), _node(_KT_B, path="app/Main.kt")],
+            [_calls(_KT_A, _KT_B)],
+        )
+        claims = _claims(tmp_path, {"boundary": "net_send", "must_not_exist": True})
+        rc = cli.cmd_verify_claims(_vc_args(tmp_path, hg, claims, *extra))
+        (verdict,) = _verdicts(capsys, rc)
+        assert verdict["verdict"] == "confirmed_with_caveats", verdict
+        (cav,) = [c for c in verdict["caveats"]
+                  if c["kind"] == "analyzer_method_call_blind"]
+        m = re.search(r"kotlin \((\d+) of (\d+) catalogued", cav["detail"])
+        assert m, cav["detail"]
+        return int(m.group(1)), int(m.group(2))
+
+    def test_no_default_overlays_drops_the_community_rows_from_the_count(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str], blind_kotlin: None,
+    ) -> None:
+        from hypergumbo_core.io_boundary import load_catalog
+        from hypergumbo_core.verify_claims import method_kind_count
+
+        _isolate(monkeypatch, tmp_path)
+        with_rows = self._scale(tmp_path, capsys)
+        without = self._scale(tmp_path, capsys, "--no-default-overlays")
+        assert with_rows == method_kind_count(load_catalog("kotlin"))
+        assert without == method_kind_count(
+            load_catalog("kotlin", include_defaults=False))
+        community = with_rows[1] - without[1]
+        assert community > 0  # reach: kotlin ships community rows
+        assert with_rows[0] - without[0] == community  # all method-kind
+
+    def test_a_user_overlay_row_is_counted(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str], blind_kotlin: None,
+    ) -> None:
+        _isolate(monkeypatch, tmp_path)
+        before = self._scale(tmp_path, capsys)
+        overlay = tmp_path / "mine.yaml"
+        overlay.write_text(_KT_USER_ROW)
+        after = self._scale(tmp_path, capsys, "--io-primitives", str(overlay))
+        assert after == (before[0] + 1, before[1] + 1)
