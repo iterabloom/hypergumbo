@@ -1823,9 +1823,7 @@ def _warn_overlay_only_catalogs(catalogs: Mapping[str, Any]) -> List[str]:
     return warned
 
 
-def _warn_default_overlays(
-    languages: Iterable[str], *, offer_remedies: bool = True,
-) -> List[str]:
+def _warn_default_overlays(languages: Iterable[str]) -> List[str]:
     """Say LOUDLY that unvouched rows were loaded (ADR-0047 ruling 6).
 
     The ruling that admits these rows is CONDITIONAL — hypergumbo may ship
@@ -1856,13 +1854,11 @@ def _warn_default_overlays(
         named = ", ".join(
             f"{o.path.name} (retrieved {o.retrieved})" for o in overlays
         )
-        # ``offer_remedies=False`` where the command honours neither remedy
-        # (``slice --io-boundary`` loads the shipped catalogue as it is), so
-        # the notice does not tell a reader to do something with no effect.
+        # Every command that prints this honours both remedies: they all
+        # assemble their catalogues through ``_resolve_io_catalogs``.
         remedy = (
             " Override them in $XDG_CONFIG_HOME/hypergumbo/io_primitives.d/, "
             "or omit them with --no-default-overlays."
-            if offer_remedies else ""
         )
         print(
             f"⚠  {lang!r}: loaded community I/O rows hypergumbo does "
@@ -1916,7 +1912,8 @@ def _rehydrate_io_boundary_edges(raw_edges: list) -> list:
 
 
 def _apply_io_boundary_filter(
-    result: Any, nodes: list, edges: list, category: str
+    result: Any, nodes: list, edges: list, category: str,
+    *, args: argparse.Namespace, repo_root: "Path | None",
 ) -> int:
     """Filter ``result`` in place to edges reaching the named I/O boundary
     ``category``, computed ephemerally.
@@ -1929,21 +1926,20 @@ def _apply_io_boundary_filter(
     kept for both (WI-votat) -- plus their endpoint nodes and the slice's entry
     nodes, and return the count of kept edges. This is the slice-scoped,
     on-demand twin of ``hypergumbo io-boundaries``.
+
+    The catalogues come from :func:`_resolve_io_catalogs`, the resolver
+    io-boundaries and verify-claims call, so ``slice`` reads the same overlays
+    (the user's ``io_primitives.d``, ``config.toml``, an opted-in
+    ``.hypergumbo.toml``, ``--io-primitives``), honours
+    ``--no-default-overlays``, and prints the same notices (WI-tobit). A bad
+    overlay raises :class:`~.io_boundary.IoPrimitiveOverlayError` for
+    ``cmd_slice`` to report.
     """
-    from .io_boundary import boundaries_of, compute_boundary_map, load_catalog
+    from .io_boundary import boundaries_of, compute_boundary_map
 
-    # Same in_progress-catalog disclosure as io-boundaries/verify-claims (WI-najil).
-    _warn_in_progress_catalogs({n.language for n in nodes if n.language})
-    _warn_default_overlays({n.language for n in nodes if n.language},
-                           offer_remedies=False)
-
-    catalogs: Dict[str, Any] = {}
-    for node in nodes:
-        lang = node.language
-        if lang and lang not in catalogs:
-            catalog = load_catalog(lang)
-            if catalog.is_supported and catalog.primitives:
-                catalogs[lang] = catalog
+    catalogs = _resolve_io_catalogs(
+        args, {n.language for n in nodes}, repo_root=repo_root,
+    ).catalogs
     slice_edge_ids = set(result.edge_ids)
     slice_edges = [e for e in edges if e.id in slice_edge_ids]
     # Stamps meta['io_boundary'] on slice_edges in place (consumer-time).
@@ -2289,7 +2285,18 @@ def cmd_slice(args: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
             return 2
-        kept = _apply_io_boundary_filter(result, nodes, edges, io_boundary_filter)
+        from .io_boundary import IoPrimitiveOverlayError
+
+        try:
+            kept = _apply_io_boundary_filter(
+                result, nodes, edges, io_boundary_filter,
+                args=args, repo_root=repo_root,
+            )
+        except IoPrimitiveOverlayError as exc:
+            # A bad overlay is bad input, as in io-boundaries: never a slice
+            # that silently classified with fewer rows than asked for.
+            print(f"Error: {exc}", file=sys.stderr)
+            return 2
         print(
             f"[hypergumbo slice] --io-boundary {io_boundary_filter}: "
             f"{kept} edge(s) reach this boundary"
@@ -11825,8 +11832,11 @@ Auto-discovers cached results from 'hypergumbo survey', or specify --input."""
              "category (e.g. fs_read, fs_write, net_send, subprocess). The "
              "classification is computed ephemerally from the io_primitives "
              "catalogs at slice time — there is no persisted io_boundary field "
-             "(see `hypergumbo io-boundaries`, the canonical full-graph view).",
+             "(see `hypergumbo io-boundaries`, the canonical full-graph view). "
+             "It reads the catalogues io-boundaries reads, under the three "
+             "flags below.",
     )
+    _add_io_catalogue_flags(p_slice)
     p_slice.add_argument(
         "--files",
         default=None,

@@ -7,6 +7,7 @@ runs ``compute_boundary_map`` over the slice's edges in memory, then keeps only
 the edges reaching the requested category plus their endpoints and the entry.
 """
 import json
+from argparse import Namespace
 from pathlib import Path
 
 from hypergumbo_core.cli import (
@@ -106,7 +107,9 @@ class TestApplyIoBoundaryFilter:
         # Sanity: both edges are in the pre-filter slice.
         assert {e_io.id, e_plain.id} <= set(result.edge_ids)
 
-        kept = _apply_io_boundary_filter(result, nodes, edges, "fs_read")
+        kept = _apply_io_boundary_filter(
+            result, nodes, edges, "fs_read", args=Namespace(), repo_root=None,
+        )
 
         assert kept == 1
         assert result.edge_ids == {e_io.id}
@@ -119,7 +122,9 @@ class TestApplyIoBoundaryFilter:
     def test_non_matching_category_empties_to_entry(self):
         nodes, edges, result, main, helper, os_listdir, e_io, e_plain = self._graph()
 
-        kept = _apply_io_boundary_filter(result, nodes, edges, "net_send")
+        kept = _apply_io_boundary_filter(
+            result, nodes, edges, "net_send", args=Namespace(), repo_root=None,
+        )
 
         assert kept == 0
         assert result.edge_ids == set()
@@ -248,7 +253,9 @@ class TestMultiBoundaryCall:
     def _filtered(self, boundary: str) -> set[str]:
         nodes, edges, _, _ = self._graph()
         result = slice_graph(nodes, edges, SliceQuery(entrypoint="main", max_hops=5))
-        _apply_io_boundary_filter(result, nodes, edges, boundary)
+        _apply_io_boundary_filter(
+            result, nodes, edges, boundary, args=Namespace(), repo_root=None,
+        )
         return result.edge_ids
 
     def test_a_second_boundary_keeps_the_call(self):

@@ -294,3 +294,101 @@ class TestOneResolver:
         assert "loaded community I/O rows" in err
         assert "Loaded 1 I/O primitive overlay(s)" in err
         assert "'go' is in_progress" in err
+
+
+# ---------------------------------------------------------------------------
+# 2. slice --io-boundary reads the same catalogues (claim 1)
+# ---------------------------------------------------------------------------
+
+_GO_REGISTER = "go:web/server.go:12-14:Register:function"
+_GO_HEALTH = "go:web/server.go:8-10:health:function"
+_GIN_GET = "go:github.com/gin-gonic/gin.Engine:0-0:GET:external_symbol"
+_GIN_JSON = "go:github.com/gin-gonic/gin.Context:0-0:JSON:external_symbol"
+
+#: A deliberately wrong row: gin's GET is no file write. It only shows which
+#: views load an overlay.
+_GO_GIN_GET_FS_WRITE = """\
+language: go
+retrieved: 2026-10-30
+fs_write:
+  - module: github.com/gin-gonic/gin
+    functions: [GET]
+    notes: Constructed row (WI-tobit).
+"""
+
+
+def _gin_call(src: str, dst: str) -> dict[str, Any]:
+    module, name = dst.split(":")[1], dst.split(":")[3]
+    return _calls(src, dst, dst_ref={"lang": "go", "module_path": module,
+                                     "name": name},
+                  meta={"call_construct": "method"}, is_resolved=False)
+
+
+def _go_map(tmp_path: Path) -> Path:
+    """A gin route: Register calls Engine.GET, health calls Context.JSON."""
+    return _write_map(
+        tmp_path,
+        [_node(_GO_REGISTER, path="web/server.go"),
+         _node(_GO_HEALTH, path="web/server.go"),
+         _node(_GIN_GET, external=True), _node(_GIN_JSON, external=True)],
+        [_gin_call(_GO_REGISTER, _GIN_GET), _gin_call(_GO_HEALTH, _GIN_JSON)],
+    )
+
+
+class TestSliceReadsTheCatalogues:
+    def _slice(self, tmp_path: Path, entry: str, boundary: str,
+               *extra: str) -> tuple[int, list[str]]:
+        hg = _go_map(tmp_path)
+        out = tmp_path / "slice.json"
+        args = build_parser().parse_args(
+            ["slice", str(hg), "--entry", entry, "--io-boundary", boundary,
+             "--out", str(out), *extra])
+        rc = cli.cmd_slice(args)
+        if rc != 0:
+            return rc, []
+        return rc, json.loads(out.read_text())["feature"]["edge_ids"]
+
+    def test_a_user_channel_row_reaches_the_slice(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        xdg = _isolate(monkeypatch, tmp_path)
+        assert self._slice(tmp_path, "Register", "fs_write") == (0, [])
+        channel = xdg / "hypergumbo" / "io_primitives.d"
+        channel.mkdir()
+        (channel / "gin.yaml").write_text(_GO_GIN_GET_FS_WRITE)
+        rc, kept = self._slice(tmp_path, "Register", "fs_write")
+        assert rc == 0 and kept == [f"edge:{_GO_REGISTER}->{_GIN_GET}"]
+        assert "Loaded 1 I/O primitive overlay(s)" in capsys.readouterr().err
+
+    def test_the_overlay_flag(self, tmp_path: Path,
+                              monkeypatch: pytest.MonkeyPatch) -> None:
+        _isolate(monkeypatch, tmp_path)
+        overlay = tmp_path / "gin.yaml"
+        overlay.write_text(_GO_GIN_GET_FS_WRITE)
+        rc, kept = self._slice(tmp_path, "Register", "fs_write",
+                               "--io-primitives", str(overlay))
+        assert rc == 0 and kept == [f"edge:{_GO_REGISTER}->{_GIN_GET}"]
+
+    def test_no_default_overlays_drops_a_community_row(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _isolate(monkeypatch, tmp_path)
+        # reach: the shipped community gin overlay classifies Context.JSON
+        rc, kept = self._slice(tmp_path, "health", "net_send")
+        assert rc == 0 and kept == [f"edge:{_GO_HEALTH}->{_GIN_JSON}"]
+        assert "--no-default-overlays" in capsys.readouterr().err
+        rc, kept = self._slice(tmp_path, "health", "net_send",
+                               "--no-default-overlays")
+        assert (rc, kept) == (0, [])
+
+    def test_a_bad_overlay_exits_2(self, tmp_path: Path,
+                                   monkeypatch: pytest.MonkeyPatch,
+                                   capsys: pytest.CaptureFixture[str]) -> None:
+        _isolate(monkeypatch, tmp_path)
+        rc, _ = self._slice(tmp_path, "health", "net_send",
+                            "--io-primitives", str(tmp_path / "missing.yaml"))
+        assert rc == 2
+        assert "missing.yaml" in capsys.readouterr().err
+
