@@ -3,9 +3,9 @@
   "workflow": "full-suite",
   "leg": null,
   "commit": "c5a0642125652f1dd1866cc4d9ebe2f952e7e47e",
-  "pipeline": 7574,
-  "url": "https://ci.revolving-tactile.com.de/repos/1/pipeline/7574",
-  "finished_at": "2026-12-11T09:45:15Z",
+  "pipeline": 7575,
+  "url": "https://ci.revolving-tactile.com.de/repos/1/pipeline/7575",
+  "finished_at": "2026-12-11T21:47:05Z",
   "status": "passed",
   "steps": [
     {
