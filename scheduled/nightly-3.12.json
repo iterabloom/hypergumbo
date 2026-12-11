@@ -3,9 +3,9 @@
   "workflow": "nightly",
   "leg": "3.12",
   "commit": "c5a0642125652f1dd1866cc4d9ebe2f952e7e47e",
-  "pipeline": 7569,
-  "url": "https://ci.revolving-tactile.com.de/repos/1/pipeline/7569",
-  "finished_at": "2026-12-10T06:16:49Z",
+  "pipeline": 7573,
+  "url": "https://ci.revolving-tactile.com.de/repos/1/pipeline/7573",
+  "finished_at": "2026-12-11T06:16:07Z",
   "status": "passed",
   "steps": [
     {
