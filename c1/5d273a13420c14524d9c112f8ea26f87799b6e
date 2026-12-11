@@ -1,0 +1,49 @@
+Original commit body from a560edd90b774694b787fee55b8cab0addcdad8d:
+
+## What
+
+One set of package versions for CI and the local dev install.
+
+- `.ci/constraints.txt` pins every package, direct and transitive (184 today), that the pinned installs can bring in. Every `pip install` in `.woodpecker/woodpecker.yml`, `.woodpecker/full-suite.yml` and `scripts/dev-install` passes `-c .ci/constraints.txt`.
+- `scripts/refresh-ci-constraints` regenerates it from the install lines themselves, so there's no second list to keep in sync:
+  1. One pip dry run resolves the union of everything those lines install.
+  2. Each pin is looked up for Python 3.11 and 3.12 with `--no-deps`.
+  3. A release one of them can't install becomes a ceiling for another round. For example, networkx 3.7 requires Python 3.12, so the file holds 3.6.1.
+  4. A dependency only another Python declares, behind a marker, stops the refresh rather than floating unpinned.
+- The tracker's `dev` extra drops `pytest-textual-snapshot`, whose `syrupy==4.8.0` requires `pytest<9`. Every install now adds the plugin with `--no-deps` at an exact pin, as `dev-install` already did.
+
+## Why
+
+Measured before this change:
+
+| | local venv | lint step | pytest step |
+|---|---|---|---|
+| ruff | 0.15.0 | newest 0.15.x | 0.17.7 (named bare) |
+| pytest | 9.0.3 | – | 8.4.2 (syrupy forced `<9`) |
+
+A rule that passed the local ruff failed CI's (RUF043, PR #2264). A red run could also mean an upstream release rather than the change under test.
+
+## What changes in CI's environment
+
+- The pytest step runs **pytest 9.0.3** (was 8.4.2) and **ruff 0.15.22** (was 0.17.7).
+- Everything else matches what an unpinned install got today, frozen. Upgrades now happen by refreshing the file in a PR.
+
+## Deliberately not pinned
+
+- **`.woodpecker/nightly.yml`:** the unpinned early warning that a fresh install of hypergumbo broke.
+- **`.woodpecker/scip-java.yml`:** its image's Python 3.14 can't be checked from a developer machine.
+- **Build backends, container images, apt packages.**
+- **The dormant `.github/workflows/` copies.**
+
+## Tests
+
+`tests/test_ci_constraints.py` checks that:
+- every pinned install passes the file, and the nightly's pass none;
+- every named package, and every requirement of an installed extra, has a pin that satisfies its spec;
+- every `--no-deps` pin equals the file's;
+- no `dev` extra requires the snapshot plugin;
+- the tracker's pytest spec equals core's.
+
+The resolver's plumbing is tested with a fake pip.
+
+Addresses WI-kirup-godok-zuvog-divom-habof-sanut-hudun-dalig.
