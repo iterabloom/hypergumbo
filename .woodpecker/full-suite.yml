@@ -74,7 +74,7 @@ steps:
     image: python:3.11-bookworm
     depends_on: []
     commands:
-      - python3 -m pip install --upgrade pip setuptools wheel
+      - python3 -m pip install --upgrade pip setuptools wheel -c .ci/constraints.txt
       - ./scripts/build-source-grammars --wheels-dir "$CI_WORKSPACE/.grammar-wheels"
       - scripts/publish-scheduled-verdict mark build-grammars
 
@@ -83,8 +83,8 @@ steps:
     image: python:3.11-bookworm
     depends_on: [build-grammars]
     commands:
-      - pip install --upgrade pip
-      - pip install pytest pytest-cov pytest-xdist jsonschema
+      - pip install --upgrade pip -c .ci/constraints.txt
+      - pip install pytest pytest-cov pytest-xdist jsonschema -c .ci/constraints.txt
       # INV-kazij discriminating experiment: `-e packages/hypergumbo` (the
       # meta-package — LIGHT: torch sits behind its [embeddings] extra; plain
       # install adds only the console script + a distribution record) was the
@@ -97,7 +97,8 @@ steps:
       # container/interpreter interaction and INV-libib's per-leg logs are
       # the next prerequisite. Independent of the experiment, the two
       # whole-suite pipelines should not silently differ in install set.
-      - pip install -e packages/hypergumbo-core -e packages/hypergumbo-lang-mainstream -e packages/hypergumbo-lang-common -e packages/hypergumbo-lang-extended1 -e packages/hypergumbo-lang-rust-analyzer -e packages/hypergumbo-lang-scip-python -e packages/hypergumbo-lang-scip-typescript -e packages/hypergumbo-lang-scip-java -e "packages/hypergumbo-tracker[dev,tui]" -e packages/hypergumbo
+      - pip install -e packages/hypergumbo-core -e packages/hypergumbo-lang-mainstream -e packages/hypergumbo-lang-common -e packages/hypergumbo-lang-extended1 -e packages/hypergumbo-lang-rust-analyzer -e packages/hypergumbo-lang-scip-python -e packages/hypergumbo-lang-scip-typescript -e packages/hypergumbo-lang-scip-java -e "packages/hypergumbo-tracker[dev]" -e packages/hypergumbo -c .ci/constraints.txt
+      - pip install --no-deps pytest-textual-snapshot==1.1.0 syrupy==4.8.0 -c .ci/constraints.txt
       - ./scripts/build-source-grammars --wheels-dir "$CI_WORKSPACE/.grammar-wheels"
       - |
         if [ -f /sys/fs/cgroup/cpu.max ]; then
@@ -177,8 +178,9 @@ steps:
     commands:
       - apt-get update && apt-get install -y --no-install-recommends nodejs npm
       - npm install -g @sourcegraph/scip-python@0.6.6
-      - pip install --upgrade pip && pip install jsonschema
-      - pip install -e packages/hypergumbo-core -e packages/hypergumbo-lang-mainstream -e packages/hypergumbo-lang-common -e packages/hypergumbo-lang-extended1 -e packages/hypergumbo-lang-scip-python -e packages/hypergumbo-lang-scip-typescript -e packages/hypergumbo-lang-scip-java -e "packages/hypergumbo-tracker[dev]"
+      - pip install --upgrade pip -c .ci/constraints.txt && pip install jsonschema -c .ci/constraints.txt
+      - pip install -e packages/hypergumbo-core -e packages/hypergumbo-lang-mainstream -e packages/hypergumbo-lang-common -e packages/hypergumbo-lang-extended1 -e packages/hypergumbo-lang-scip-python -e packages/hypergumbo-lang-scip-typescript -e packages/hypergumbo-lang-scip-java -e "packages/hypergumbo-tracker[dev]" -c .ci/constraints.txt
+      - pip install --no-deps pytest-textual-snapshot==1.1.0 syrupy==4.8.0 -c .ci/constraints.txt
       - ./scripts/build-source-grammars --wheels-dir "$CI_WORKSPACE/.grammar-wheels"
       - python -m hypergumbo_core run . --out /tmp/self-tree.json
       - |
@@ -221,8 +223,9 @@ steps:
     image: python:3.11-bookworm
     depends_on: [build-grammars]
     commands:
-      - pip install --upgrade pip && pip install jsonschema
-      - pip install -e packages/hypergumbo-core -e packages/hypergumbo-lang-mainstream -e packages/hypergumbo-lang-common -e packages/hypergumbo-lang-extended1 -e "packages/hypergumbo-tracker[dev]"
+      - pip install --upgrade pip -c .ci/constraints.txt && pip install jsonschema -c .ci/constraints.txt
+      - pip install -e packages/hypergumbo-core -e packages/hypergumbo-lang-mainstream -e packages/hypergumbo-lang-common -e packages/hypergumbo-lang-extended1 -e "packages/hypergumbo-tracker[dev]" -c .ci/constraints.txt
+      - pip install --no-deps pytest-textual-snapshot==1.1.0 syrupy==4.8.0 -c .ci/constraints.txt
       - ./scripts/build-source-grammars --wheels-dir "$CI_WORKSPACE/.grammar-wheels"
       - PYTHON=python scripts/check-self-claims
       - scripts/publish-scheduled-verdict mark self-claims-gate
@@ -235,7 +238,7 @@ steps:
     image: python:3.11-bookworm
     depends_on: []
     commands:
-      - pip install --upgrade pip && pip install "pyyaml>=6"
+      - pip install --upgrade pip -c .ci/constraints.txt && pip install "pyyaml>=6" -c .ci/constraints.txt
       - scripts/check-io-allowlist
       - scripts/publish-scheduled-verdict mark io-allowlist
 
@@ -260,8 +263,8 @@ steps:
       - apt-get update && apt-get install -y --no-install-recommends nodejs npm
       - npm install -g @sourcegraph/scip-python@0.6.6
       - npm install -g @sourcegraph/scip-typescript@0.4.0
-      - pip install --upgrade pip && pip install "pyyaml>=6" numpy
-      - pip install -e packages/hypergumbo-core -e packages/hypergumbo-lang-mainstream -e packages/hypergumbo-lang-common -e packages/hypergumbo-lang-extended1 -e packages/hypergumbo-lang-rust-analyzer -e packages/hypergumbo-lang-scip-python -e packages/hypergumbo-lang-scip-typescript -e packages/hypergumbo-lang-scip-java
+      - pip install --upgrade pip -c .ci/constraints.txt && pip install "pyyaml>=6" numpy -c .ci/constraints.txt
+      - pip install -e packages/hypergumbo-core -e packages/hypergumbo-lang-mainstream -e packages/hypergumbo-lang-common -e packages/hypergumbo-lang-extended1 -e packages/hypergumbo-lang-rust-analyzer -e packages/hypergumbo-lang-scip-python -e packages/hypergumbo-lang-scip-typescript -e packages/hypergumbo-lang-scip-java -c .ci/constraints.txt
       - scripts/check-allowlist-commands --trace
       - scripts/publish-scheduled-verdict mark allowlist-commands-trace
 
@@ -298,7 +301,7 @@ steps:
       #           the exit 1 the gate's positive control asserts. Verified in
       #           the same venv: with mypy present the ratchet returns 1 and
       #           reports REGRESSION, which is what that test is there to see.
-      - pip install --upgrade pip
+      - pip install --upgrade pip -c .ci/constraints.txt
       #   pytest-cov — test_smart_test_zero_collect runs scripts/smart-test in a
       #           fixture repo, and smart-test always passes --cov. Without
       #           the plugin pytest rejects the arguments (exit 4) before
@@ -308,7 +311,7 @@ steps:
       #           constrains it, and pytest 9.2.0 with pytest-xdist 3.8.0
       #           ignores --dist=loadgroup's grouping (a marked module ran
       #           on three workers). tests/test_ci_pytest_pin.py pins it.
-      - pip install 'pytest~=9.0.2' pytest-xdist pytest-cov pyyaml 'hypothesis~=6.100' rich 'mypy~=2.1.0'
+      - pip install 'pytest~=9.0.2' pytest-xdist pytest-cov pyyaml 'hypothesis~=6.100' rich 'mypy~=2.1.0' -c .ci/constraints.txt
       - |
         if [ -f /sys/fs/cgroup/cpu.max ]; then
           read quota period < /sys/fs/cgroup/cpu.max

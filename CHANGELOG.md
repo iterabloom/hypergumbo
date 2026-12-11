@@ -12,6 +12,11 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 ## [Unreleased]
 
+### Development tools and CI
+
+- **CI and the local dev install take every package version from one file, `.ci/constraints.txt`.** Each install in the per-PR and scheduled full-suite pipelines and in `scripts/dev-install` passes `-c .ci/constraints.txt`, so a tool has one version everywhere: before, ruff was 0.15.0 locally, the newest 0.15.x in the lint step and 0.17.7 in the pytest step, and CI ran pytest 8.4.2 against a local 9.0.3. `scripts/refresh-ci-constraints` regenerates the file from the install lines themselves, resolving them together and holding back any release that Python 3.11 or 3.12 cannot install. The nightly matrix stays unpinned on purpose, as the early warning that a fresh install broke. Not pinned: the scip-java pipeline (its image's Python 3.14 cannot be checked from a developer machine), build backends, container images and apt packages.
+- **`pytest-textual-snapshot` is installed with `--no-deps` everywhere**, at an exact pin: its `syrupy==4.8.0` requires `pytest<9`, which pulled CI's pytest down a major.
+
 ## [11.0.0] - 2026-12-09
 
 ### Summary
