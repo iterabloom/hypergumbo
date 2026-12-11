@@ -11,26 +11,34 @@ grouping ``--dist=loadgroup`` exists for: the probe module that marks itself
 
 WHICH LINES. A bare ``pytest`` in a ``pip install`` is harmless when a later
 install in the same step (a Woodpecker step, or a GitHub Actions job) brings a
-package's ``dev`` extra, because pip re-resolves pytest against that extra.
-Today every such later install is ``hypergumbo-tracker[dev...]``, whose
-``pytest-textual-snapshot~=1.1`` requires ``syrupy==4.8.0``, which requires
-``pytest<9``: the nightly's 3.10 leg logged pytest 9.2.0 being uninstalled
-for 8.4.2 by exactly that install. A pytest that nothing installs after it is
-what the step runs, so it must carry the spec the packages' dev extras give
-(``packages/hypergumbo-core`` and the ``hypergumbo`` meta-package agree on it,
-and the second test below holds them to that).
+package's ``dev`` extra, because pip re-resolves pytest against that extra, and
+every package's ``dev`` extra names the same pytest spec (the tracker's is held to
+core's by ``tests/test_ci_constraints.py``). No ``dev`` extra may require
+``pytest-textual-snapshot``: its ``syrupy==4.8.0`` requires ``pytest<9``, so as a
+dependency it re-resolves pytest down a major; it is installed with ``--no-deps``.
+A pytest that nothing installs after it is what the step runs, so it must carry
+the spec the packages' dev extras give (``packages/hypergumbo-core`` and the
+``hypergumbo`` meta-package agree on it, and the second test below holds them to
+that).
+
+In the Woodpecker per-PR and full-suite pipelines every install also passes
+``-c .ci/constraints.txt``, which fixes pytest's version outright
+(``tests/test_ci_constraints.py``). What this test adds is the nightly, which
+reads no constraints file on purpose, and the GitHub Actions copies.
 
 The mypy pin in the same lines is held by ``test_smart_test_mypy_gate.py``;
 this file is its pytest counterpart, read from the files rather than from a
 list of steps, so a new step that installs pytest bare is caught too.
 """
 
-# covers: .woodpecker/*.yml, .github/workflows/*.yml, packages/hypergumbo-core/pyproject.toml, packages/hypergumbo/pyproject.toml
+# covers: scripts/lib/ci_constraints.py, .woodpecker/*.yml, .github/workflows/*.yml, packages/hypergumbo-core/pyproject.toml, packages/hypergumbo/pyproject.toml
 from __future__ import annotations
 
+import importlib.util
 import re
-import shlex
+import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -57,21 +65,18 @@ def _dev_spec(pyproject: Path) -> str:
     return found[0]
 
 
-def _installs(script: str) -> list[list[str]]:
-    """The argument lists of every ``pip install`` in a shell script, in order."""
-    lines = [line for line in script.splitlines() if not line.lstrip().startswith("#")]
-    joined = re.sub(r"\\\n", " ", "\n".join(lines))
-    found = []
-    for command in re.split(r"&&|\|\||;|\n", joined):
-        try:
-            words = shlex.split(command)
-        except ValueError:  # a quoted `;` split one command in two
-            continue
-        for at, word in enumerate(words[:-1]):
-            if re.fullmatch(r"(\S*/)?pip3?", word) and words[at + 1] == "install":
-                found.append(words[at + 2:])
-                break
-    return found
+def _load_ci_constraints() -> Any:
+    path = REPO_ROOT / "scripts" / "lib" / "ci_constraints.py"
+    spec = importlib.util.spec_from_file_location("ci_constraints", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["ci_constraints"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+#: The argument lists of every ``pip install`` in a shell script, in order.
+_installs = _load_ci_constraints().pip_installs
 
 
 def _is_pytest(arg: str) -> bool:
