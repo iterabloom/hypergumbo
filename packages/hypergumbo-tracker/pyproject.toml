@@ -41,11 +41,15 @@ dependencies = [
 [project.optional-dependencies]
 dedup = ["onnxruntime~=1.17", "tokenizers~=0.21"]
 dev = [
-  "pytest>=8.0,<10",
+  "pytest~=9.0.2",
   "pytest-cov~=7.0.0",
   "pytest-xdist~=3.8.0",
   "pytest-asyncio>=1.0",
-  "pytest-textual-snapshot~=1.1",
+  # pytest-textual-snapshot is NOT listed: its 1.1.0 requires syrupy==4.8.0, which
+  # requires pytest<9, so as a dependency it drags pytest down a major. Every install
+  # adds it with --no-deps at an exact pin (scripts/dev-install, the CI steps);
+  # jinja2 is the one requirement of it nothing else here brings.
+  "jinja2>=3.0.0",
   "hypothesis~=6.100",
   "mypy~=2.1.0",
   "types-PyYAML~=6.0.12",

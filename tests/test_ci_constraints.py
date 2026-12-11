@@ -1,0 +1,450 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""CI and the local dev install take every package version from ``.ci/constraints.txt``.
+
+WHY. Each ``pip install`` used to resolve on its own against PyPI on the day it ran.
+Measured on one tree: ruff was 0.15.0 in the local venv, the newest 0.15.x in the lint
+step and 0.17.7 in the pytest step (which named ruff bare); pytest was 9.0.3 locally and
+8.4.2 in CI, because the tracker's dev extra pulled ``pytest-textual-snapshot~=1.1``,
+whose ``syrupy==4.8.0`` requires ``pytest<9``. A rule that passed the local ruff failed
+the CI one, and a red run could mean an upstream release rather than the change.
+
+WHAT IS HELD, by the live-tree tests below:
+
+1. every ``pip install`` in the pinned pipelines and in ``scripts/dev-install`` carries
+   ``-c .ci/constraints.txt``;
+2. the nightly's installs carry none: the nightly is the unpinned early warning that a
+   fresh install (the newest versions inside the packages' ranges) broke;
+3. every package those installs name, and every requirement of a package extra they
+   install, is pinned with ``==`` and the pin satisfies the spec;
+4. a ``--no-deps`` install names exact pins, equal to the file's;
+5. no package's ``dev`` extra requires the snapshot plugin, and a step that installs a
+   ``dev`` extra while the plugin is needed installs the plugin with ``--no-deps``.
+
+The resolver itself (pip over the network) is not run here; its plumbing is tested with a
+fake runner. ``scripts/refresh-ci-constraints`` is what runs it for real.
+"""
+
+# covers: scripts/lib/ci_constraints.py, scripts/refresh-ci-constraints, .ci/constraints.txt, .woodpecker/woodpecker.yml, .woodpecker/full-suite.yml, .woodpecker/nightly.yml, .woodpecker/scip-java.yml, scripts/dev-install, packages/hypergumbo-core/pyproject.toml, packages/hypergumbo-tracker/pyproject.toml, packages/hypergumbo/pyproject.toml
+from __future__ import annotations
+
+import importlib.util
+import json
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+from packaging.requirements import Requirement
+from packaging.utils import canonicalize_name
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+MODULE_PATH = REPO_ROOT / "scripts" / "lib" / "ci_constraints.py"
+
+
+def _load_module() -> Any:
+    spec = importlib.util.spec_from_file_location("ci_constraints", MODULE_PATH)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    # dataclasses look their module up in sys.modules while the class is built.
+    sys.modules["ci_constraints"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+cc = _load_module()
+CONSTRAINTS = REPO_ROOT / cc.CONSTRAINTS
+
+
+# ── the live tree ────────────────────────────────────────────────────────────
+
+def _pinned() -> list[Any]:
+    return cc.pinned_installs(REPO_ROOT)
+
+
+def test_the_pinned_installs_are_found() -> None:
+    """Reach: every check below could pass by finding nothing."""
+    wheres = {i.where.split(":")[0] for i in _pinned()}
+    assert wheres == {*cc.PINNED_PIPELINES, cc.DEV_INSTALL}
+    assert len(_pinned()) >= 30
+    assert cc.unpinned_installs(REPO_ROOT)
+
+
+def test_every_pinned_install_carries_the_constraints_file() -> None:
+    missing = [f"{i.where}: pip install {' '.join(i.args)}"
+               for i in _pinned() if cc.CONSTRAINTS not in i.constraint_files]
+    assert missing == [], "add -c .ci/constraints.txt to:\n" + "\n".join(missing)
+
+
+def test_the_unpinned_pipelines_carry_no_constraints_file() -> None:
+    pinned = [f"{i.where}: pip install {' '.join(i.args)}"
+              for i in cc.unpinned_installs(REPO_ROOT) if i.constraint_files]
+    assert pinned == []
+
+
+def test_every_named_package_is_pinned_and_satisfies_its_spec() -> None:
+    pins = cc.read_pins(CONSTRAINTS)
+    problems = []
+    for install in _pinned():
+        for text in install.requirements + cc.extra_requirements(REPO_ROOT, install):
+            req = Requirement(text)
+            name = canonicalize_name(req.name)
+            if name.startswith(cc.OWN_PREFIX):
+                continue
+            if name not in pins:
+                problems.append(f"{install.where}: {text} is not pinned")
+            elif not req.specifier.contains(pins[name], prereleases=True):
+                problems.append(f"{install.where}: {text} excludes the pin {pins[name]}")
+    assert problems == [], ("run scripts/refresh-ci-constraints:\n"
+                            + "\n".join(problems))
+
+
+def test_a_no_deps_install_names_the_files_exact_pins() -> None:
+    pins = cc.read_pins(CONSTRAINTS)
+    seen = 0
+    for install in _pinned():
+        if not install.no_deps:
+            continue
+        for text in install.requirements:
+            seen += 1
+            name, version = cc.exact_pin(text)
+            assert pins.get(name) == version, (install.where, text)
+    assert seen >= 2
+
+
+def test_the_constraints_file_is_canonical() -> None:
+    lines = [line for line in CONSTRAINTS.read_text(encoding="utf-8").splitlines()
+             if line.strip() and not line.startswith("#")]
+    pins = cc.read_pins(CONSTRAINTS)
+    assert lines == [f"{name}=={pins[name]}" for name in sorted(pins)]
+    assert not any(name.startswith(cc.OWN_PREFIX) for name in pins)
+
+
+@pytest.mark.parametrize("package", ["hypergumbo-core", "hypergumbo-tracker", "hypergumbo"])
+def test_no_dev_extra_requires_the_snapshot_plugin(package: str) -> None:
+    """Its ``syrupy==4.8.0`` requires ``pytest<9``: as a dependency it drags pytest down."""
+    names = {canonicalize_name(Requirement(r).name)
+             for r in cc.extra_requirements_of(REPO_ROOT / "packages" / package, "dev")}
+    assert not names & {"pytest-textual-snapshot", "syrupy"}
+
+
+def test_the_tracker_dev_extra_names_the_pytest_core_names() -> None:
+    def spec(package: str) -> str:
+        found = [r for r in cc.extra_requirements_of(REPO_ROOT / "packages" / package, "dev")
+                 if canonicalize_name(Requirement(r).name) == "pytest"]
+        assert len(found) == 1, (package, found)
+        return found[0]
+    assert spec("hypergumbo-tracker") == spec("hypergumbo-core")
+
+
+def test_a_step_with_the_tracker_dev_extra_installs_the_snapshot_plugin() -> None:
+    by_step: dict[str, list[Any]] = {}
+    for install in _pinned() + cc.unpinned_installs(REPO_ROOT):
+        by_step.setdefault(install.where, []).append(install)
+    lacking = []
+    for where, installs in by_step.items():
+        dev = any(e.startswith("packages/hypergumbo-tracker[") and "dev" in cc.extras_of(e)
+                  for i in installs for e in i.editables)
+        plugin = any(i.no_deps and any(canonicalize_name(Requirement(r).name)
+                                       == "pytest-textual-snapshot" for r in i.requirements)
+                     for i in installs)
+        if dev and not plugin:
+            lacking.append(where)
+    assert lacking == []
+
+
+# ── parsing ──────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("script, expected", [
+    ("pip install pytest", [["pytest"]]),
+    ("pip install --upgrade pip && pip install 'pytest~=9.0.2'",
+     [["--upgrade", "pip"], ["pytest~=9.0.2"]]),
+    ("python -m pip install pytest-cov pytest", [["pytest-cov", "pytest"]]),
+    ("/tmp/venv/bin/pip install -e packages/x", [["-e", "packages/x"]]),
+    ("pip install pytest \\\n  -e 'packages/hypergumbo-core[dev]'",
+     [["pytest", "-e", "packages/hypergumbo-core[dev]"]]),
+    ("# pip install pytest\npip install jsonschema", [["jsonschema"]]),
+    ("echo 'a;b' 'c", []),
+    ("pip list", []),
+])
+def test_pip_installs(script: str, expected: list[list[str]]) -> None:
+    assert cc.pip_installs(script) == expected
+
+
+def test_an_install_splits_its_arguments() -> None:
+    install = cc.Install("f:s", (
+        "--upgrade", "-e", "packages/a[dev, x]", "--editable=packages/b", "ruff~=0.15.0",
+        "-c", ".ci/constraints.txt", "--constraint=other.txt", "-q", "./local",
+        "--no-deps", "-r", "req.txt", "pip"))
+    assert install.editables == ["packages/a[dev, x]", "packages/b"]
+    assert install.constraint_files == [".ci/constraints.txt", "other.txt"]
+    assert install.requirements == ["ruff~=0.15.0", "pip"]
+    assert install.no_deps
+    assert cc.extras_of("packages/a[dev, x]") == ["dev", "x"]
+    assert cc.extras_of("packages/b") == []
+    assert cc.package_dir("packages/a[dev, x]") == "packages/a"
+
+
+def test_a_shell_script_is_read_whole(tmp_path: Path) -> None:
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / cc.DEV_INSTALL).write_text("pip install a\npip install b -c x\n")
+    found = cc.installs_in(tmp_path, cc.DEV_INSTALL)
+    assert [(i.where, i.args) for i in found] == [
+        (cc.DEV_INSTALL, ("a",)), (cc.DEV_INSTALL, ("b", "-c", "x"))]
+
+
+def test_a_pipeline_is_read_per_step(tmp_path: Path) -> None:
+    (tmp_path / ".woodpecker").mkdir()
+    (tmp_path / ".woodpecker" / "p.yml").write_text(
+        "steps:\n  - name: one\n    commands:\n      - pip install a\n"
+        "  - name: two\n    image: x\n")
+    found = cc.installs_in(tmp_path, ".woodpecker/p.yml")
+    assert [(i.where, i.args) for i in found] == [(".woodpecker/p.yml:one", ("a",))]
+
+
+def test_extras_are_read_from_a_pyproject(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "x"\n[project.optional-dependencies]\n'
+        'dev = [\n  "pytest~=9.0.2",  # a comment\n  # "commented-out",\n'
+        '  "ruff~=0.15.0",\n]\nother = ["a"]\n')
+    assert cc.extra_requirements_of(tmp_path, "dev") == ["pytest~=9.0.2", "ruff~=0.15.0"]
+    assert cc.extra_requirements_of(tmp_path, "other") == ["a"]
+    assert cc.extra_requirements_of(tmp_path, "missing") == []
+    install = cc.Install("w", ("-e", "pkg[dev]"))
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "pyproject.toml").write_text(
+        (tmp_path / "pyproject.toml").read_text())
+    assert cc.extra_requirements(tmp_path, install) == ["pytest~=9.0.2", "ruff~=0.15.0"]
+
+
+def test_read_pins(tmp_path: Path) -> None:
+    path = tmp_path / "c.txt"
+    path.write_text("# header\n\nRuff==0.15.12\npytest==9.0.3\n")
+    assert cc.read_pins(path) == {"ruff": "0.15.12", "pytest": "9.0.3"}
+    path.write_text("ruff>=1\n")
+    with pytest.raises(ValueError, match="ruff>=1"):
+        cc.read_pins(path)
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("syrupy==4.8.0", ("syrupy", "4.8.0")),
+    ("Pytest_Textual_Snapshot==1.1.0", ("pytest-textual-snapshot", "1.1.0")),
+])
+def test_exact_pin(text: str, expected: tuple[str, str]) -> None:
+    assert cc.exact_pin(text) == expected
+
+
+@pytest.mark.parametrize("text", ["syrupy", "syrupy>=4", "syrupy==4.*", "a==1,<2"])
+def test_exact_pin_refuses_a_range(text: str) -> None:
+    with pytest.raises(ValueError, match="exact"):
+        cc.exact_pin(text)
+
+
+# ── the request, the resolver and the refresh ────────────────────────────────
+
+def test_build_request() -> None:
+    request = cc.build_request([
+        cc.Install("a", ("--upgrade", "pip", "-c", "x")),
+        cc.Install("b", ("ruff~=0.15.0", "pip", "-e", "packages/c[dev]")),
+        cc.Install("c", ("--no-deps", "syrupy==4.8.0")),
+        cc.Install("d", ("--no-deps", "Syrupy==4.8.0", "-e", "packages/c[dev]")),
+    ])
+    assert request.requirements == ["pip", "ruff~=0.15.0"]
+    assert request.editables == ["packages/c[dev]"]
+    assert request.exact == {"syrupy": "4.8.0"}
+
+
+def test_build_request_refuses_two_exact_pins_for_one_package() -> None:
+    with pytest.raises(ValueError, match="syrupy"):
+        cc.build_request([cc.Install("a", ("--no-deps", "syrupy==4.8.0")),
+                          cc.Install("b", ("--no-deps", "syrupy==5.0.0"))])
+
+
+class FakePip:
+    """Stands in for ``python -m pip install --dry-run --report``.
+
+    A resolve (no ``--no-deps``) reports ``resolved``, or calls it with the ceilings it
+    was given. An availability lookup (``--no-deps``, ``name<=version``) reports each
+    asked version, or the older one ``available[(python, name)]`` names. ``fail_on``
+    makes any command containing it fail.
+    """
+
+    def __init__(self, resolved: Any, fail_on: str | None = None,
+                 available: dict[tuple[str, str], str] | None = None) -> None:
+        self.resolved = resolved
+        self.fail_on = fail_on
+        self.available = available or {}
+        self.calls: list[list[str]] = []
+        self.ceilings: list[str] = []
+
+    def __call__(self, cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        self.calls.append(cmd)
+        if self.fail_on is not None and self.fail_on in cmd:
+            return subprocess.CompletedProcess(cmd, 1, "", "ResolutionImpossible: no way\n")
+        if "--no-deps" in cmd:
+            python = cmd[cmd.index("--python-version") + 1]
+            items = []
+            for arg in cmd:
+                if "<=" in arg:
+                    name, version = arg.split("<=")
+                    items.append(_item(name, self.available.get((python, name), version)))
+        else:
+            self.ceilings = (Path(cmd[cmd.index("-c") + 1]).read_text().split()
+                             if "-c" in cmd else [])
+            items = self.resolved(self.ceilings) if callable(self.resolved) else self.resolved
+        report = cmd[cmd.index("--report") + 1]
+        Path(report).write_text(json.dumps({"install": items}))
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+
+def _item(name: str, version: str, requires: list[str] | None = None,
+          extras: list[str] | None = None) -> dict[str, Any]:
+    item: dict[str, Any] = {"metadata": {"name": name, "version": version}}
+    if requires is not None:
+        item["metadata"]["requires_dist"] = requires
+    if extras is not None:
+        item["requested_extras"] = extras
+    return item
+
+
+def test_resolve_builds_the_command(tmp_path: Path) -> None:
+    pip = FakePip([_item("Ruff", "0.15.12"), _item("hypergumbo-core", "11.0.0")])
+    request = cc.Request(["ruff~=0.15.0"], ["packages/c[dev]"], {})
+    items = cc.resolve(request, tmp_path, run=pip)
+    assert cc.pins_of(items) == {"ruff": "0.15.12"}
+    cmd = pip.calls[0]
+    assert cmd[:4] == [sys.executable, "-m", "pip", "install"]
+    for flag in ("--dry-run", "--ignore-installed", "--isolated"):
+        assert flag in cmd
+    assert "--python-version" not in cmd and "--no-deps" not in cmd
+    assert cmd[-3:] == ["ruff~=0.15.0", "-e", "packages/c[dev]"]
+
+
+def test_resolve_passes_ceilings_as_a_constraints_file(tmp_path: Path) -> None:
+    pip = FakePip([])
+    cc.resolve(cc.Request(["a"], [], {}), tmp_path, ceilings={"networkx": "3.6.1"}, run=pip)
+    assert pip.ceilings == ["networkx<=3.6.1"]
+    assert pip.calls[0][-1] == "a"
+
+
+def test_newest_available_asks_for_every_pin_without_dependencies(tmp_path: Path) -> None:
+    pip = FakePip([], available={("3.11", "networkx"): "3.6.1"})
+    found = cc.newest_available({"networkx": "3.7", "attrs": "25.1.0"}, "3.11", tmp_path,
+                                run=pip)
+    assert found == {"networkx": "3.6.1", "attrs": "25.1.0"}
+    cmd = pip.calls[0]
+    assert cmd[cmd.index("--python-version") + 1] == "3.11"
+    assert "--no-deps" in cmd
+    assert cmd[-2:] == ["attrs<=25.1.0", "networkx<=3.7"]
+
+
+def test_pips_refusal_is_reported(tmp_path: Path) -> None:
+    with pytest.raises(cc.ResolveError, match="ResolutionImpossible"):
+        cc.resolve(cc.Request(["a"], [], {}), tmp_path, run=FakePip([], fail_on="a"))
+
+
+def test_unpinned_marker_deps() -> None:
+    items = [
+        _item("a", "1", ['typing-extensions>=4; python_version < "3.12"',
+                         'tomli; python_version < "3.11"',
+                         'colorama; sys_platform == "never"',
+                         'attrs; python_version >= "3.8"',
+                         'hypergumbo-core; python_version < "3.12"',
+                         "plain"]),
+        _item("b", "1", ['pytest; extra == "test"', 'rich; extra == "other"'], ["test"]),
+        _item("c", "1"),
+    ]
+    assert cc.unpinned_marker_deps(items, {"attrs": "1"}, ("3.11", "3.12")) == {
+        "typing-extensions": ["3.11"], "pytest": ["3.11", "3.12"]}
+
+
+def _tree(tmp_path: Path) -> Path:
+    (tmp_path / ".woodpecker").mkdir()
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / ".ci").mkdir()
+    for rel in cc.PINNED_PIPELINES:
+        (tmp_path / rel).write_text(
+            "steps:\n  - name: s\n    commands:\n      - pip install ruff~=0.15.0\n")
+    (tmp_path / cc.DEV_INSTALL).write_text(
+        "pip install --no-deps syrupy==4.8.0 -c .ci/constraints.txt\n")
+    return tmp_path
+
+
+def test_refresh_writes_the_resolved_and_exact_pins(tmp_path: Path) -> None:
+    root = _tree(tmp_path)
+    pip = FakePip([_item("ruff", "0.15.12")])
+    assert cc.refresh(root, run=pip) == {"ruff": "0.15.12", "syrupy": "4.8.0"}
+    text = (root / cc.CONSTRAINTS).read_text()
+    assert text.startswith("# ")
+    assert text.endswith("ruff==0.15.12\nsyrupy==4.8.0\n")
+    assert "--python-version" not in pip.calls[0]
+    checks = pip.calls[1:]
+    assert [c[c.index("--python-version") + 1] for c in checks] == list(cc.CHECKED_PYTHONS)
+    assert all(c[-2:] == ["ruff<=0.15.12", "syrupy<=4.8.0"] for c in checks)
+
+
+def _networkx(ceilings: list[str]) -> list[dict[str, Any]]:
+    """A resolver that picks networkx 3.7 unless a ceiling holds it at 3.6.1."""
+    return [_item("networkx", "3.6.1" if "networkx<=3.6.1" in ceilings else "3.7")]
+
+
+def test_refresh_lowers_a_pin_one_python_cannot_install(tmp_path: Path) -> None:
+    root = _tree(tmp_path)
+    pip = FakePip(_networkx, available={("3.11", "networkx"): "3.6.1"})
+    assert cc.refresh(root, run=pip)["networkx"] == "3.6.1"
+    assert pip.ceilings == ["networkx<=3.6.1"]
+
+
+def test_refresh_gives_up_when_a_resolution_never_settles(tmp_path: Path) -> None:
+    root = _tree(tmp_path)
+    pip = FakePip([_item("networkx", "3.7")], available={("3.11", "networkx"): "3.6.1"})
+    with pytest.raises(cc.ResolveError, match=r"settled.*networkx<=3\.6\.1"):
+        cc.refresh(root, run=pip)
+
+
+def test_refresh_lowers_to_the_oldest_any_python_needs(tmp_path: Path) -> None:
+    pins = {"a": "3"}
+    pip = FakePip([], available={("3.11", "a"): "1", ("3.12", "a"): "2"})
+    assert cc._lowered(pins, tmp_path, pip) == {"a": "1"}
+    pip = FakePip([], available={("3.11", "a"): "2", ("3.12", "a"): "1"})
+    assert cc._lowered(pins, tmp_path, pip) == {"a": "1"}
+
+
+def test_refresh_refuses_a_no_deps_pin_a_python_lacks(tmp_path: Path) -> None:
+    root = _tree(tmp_path)
+    pip = FakePip([_item("ruff", "0.15.12")], available={("3.11", "syrupy"): "4.7.0"})
+    with pytest.raises(cc.ResolveError, match="syrupy"):
+        cc.refresh(root, run=pip)
+
+
+def test_refresh_refuses_an_exact_pin_the_resolver_also_chose(tmp_path: Path) -> None:
+    root = _tree(tmp_path)
+    with pytest.raises(cc.ResolveError, match="syrupy"):
+        cc.refresh(root, run=FakePip([_item("syrupy", "7.0.4")]))
+    assert not (root / cc.CONSTRAINTS).exists()
+
+
+def test_refresh_refuses_a_dependency_only_another_python_needs(tmp_path: Path) -> None:
+    root = _tree(tmp_path)
+    pip = FakePip([_item("ruff", "0.15.12", ['backport; python_version < "3.12"'])])
+    with pytest.raises(cc.ResolveError, match=r"backport \(Python 3\.11\)"):
+        cc.refresh(root, run=pip)
+
+
+def test_refresh_keeps_the_old_file_when_a_check_fails(tmp_path: Path) -> None:
+    root = _tree(tmp_path)
+    (root / cc.CONSTRAINTS).write_text("old\n")
+    with pytest.raises(cc.ResolveError):
+        cc.refresh(root, run=FakePip([_item("ruff", "0.15.12")],
+                                     fail_on=cc.CHECKED_PYTHONS[-1]))
+    assert (root / cc.CONSTRAINTS).read_text() == "old\n"
+    assert [f.name for f in (root / ".ci").iterdir()] == ["constraints.txt"]
+
+
+def test_main(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root = _tree(tmp_path)
+    assert cc.main(["--root", str(root)], run=FakePip([_item("ruff", "0.15.12")])) == 0
+    assert "2 pins" in capsys.readouterr().out
+    assert cc.main(["--root", str(root)],
+                   run=FakePip([], fail_on="ruff~=0.15.0")) == 1
+    assert "ResolutionImpossible" in capsys.readouterr().err
