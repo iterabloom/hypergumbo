@@ -1,0 +1,19 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Regenerate .ci/constraints.txt from the install lines of CI and scripts/dev-install.
+
+Run it from the repository's venv (it needs packaging and PyYAML) after changing an
+install line or a package's dependencies, or to take newer releases; commit the result
+in a pull request, where CI installs and tests with the new pins. It reaches PyPI (pip's
+dry run reads package metadata) and installs nothing. How and why:
+scripts/lib/ci_constraints.py.
+"""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+
+from ci_constraints import main  # noqa: E402
+
+if __name__ == "__main__":
+    sys.exit(main())
