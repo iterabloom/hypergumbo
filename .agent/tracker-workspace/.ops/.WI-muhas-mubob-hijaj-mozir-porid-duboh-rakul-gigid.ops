@@ -1,0 +1,46 @@
+- op: create  # 5cf1
+  at: '2026-12-11T21:20:56Z'  # 5cf1
+  by: agent  # 5cf1
+  actor: jgstern_agent  # 5cf1
+  clock: 1  # 5cf1
+  nonce: 5cf1  # 5cf1
+  data:  # 5cf1
+    kind: work_item  # 5cf1
+    title: "Homelab CI step 3: a bare repo on the Woodpecker VM whose post-receive hook tests each pushed branch and fast-forwards dev on green"  # 5cf1
+    status: todo_hard  # 5cf1
+    priority: 3  # 5cf1
+    parent:  # 5cf1
+    tags:  # 5cf1
+    - ci_infrastructure  # 5cf1
+    - homelab_ci  # 5cf1
+    isbefore: []  # 5cf1
+    duplicate_of: []  # 5cf1
+    not_duplicate_of: []  # 5cf1
+    pr_ref:  # 5cf1
+    description: "Step 3 of the homelab-CI plan (full design: ~/hypergumbo_lab_notebook/homelab_ci_offline_plan_12112026_1619.md). Owner-agreed 2026-12-11; filed, not queued.\n\nWHAT. A bare git repo on the Woodpecker VM (plain git over SSH; no forge, by the owner's 2026-07 values decision) whose post-receive hook tests each pushed branch and merges it into the repo's dev on green:\n- checks the branch tip out into a clean temporary worktree (exec would otherwise test uncommitted files) and runs `woodpecker exec` on .woodpecker/woodpecker.yml with --pipeline-event pull_request, --commit-branch dev, --commit-sha, and --pipeline-changed-files from `git diff --name-only $(git merge-base dev <tip>) <tip>` (what GitHub's PR files list gives the server);\n- refuses a green that did not include the pytest step when code changed;\n- on green and only as a fast-forward: moves dev and writes a git note (refs/notes/ci) on the new tip: its tree, the previous tip's tree, the verdict, skipped steps, the image digest and the woodpecker-cli version;\n- on red: dev unchanged; the result readable with `git fetch` (a result ref or note) and its log kept on the VM;\n- one run at a time; runs scheduled away from the full-suite/nightly cron hours or the load recorded.\nDepends on step 1 (the exact exec invocation, parity with the server).\n\nCLOSE WHEN: pushing a branch to the homelab repo yields, without any other action, a fast-forwarded dev and a note on green, or an unchanged dev and a readable failure on red, both shown on a real branch; and the step-1 parity comparison passes when the hook's own command is used."  # 5cf1
+    fields: {}  # 5cf1
+- op: update  # fb06
+  at: '2026-12-11T21:21:46Z'  # fb06
+  by: agent  # fb06
+  actor: jgstern_agent  # fb06
+  clock: 2  # fb06
+  nonce: fb06  # fb06
+  set: {}  # fb06
+  add:  # fb06
+    isbefore: [WI-tapus-zipos-sajiv-dapot-joguz-mumal-tazad-rilim, WI-huzas-nazap-jotuf-gohad-binit-narif-sijos-nirir]  # fb06
+- op: update  # 4b78
+  at: '2026-12-12T01:49:26Z'  # 4b78
+  by: agent  # 4b78
+  actor: jgstern_agent  # 4b78
+  clock: 3  # 4b78
+  nonce: 4b78  # 4b78
+  set:  # 4b78
+    title: "Homelab CI step 3: a bare repo on the Woodpecker VM with a pre-receive guard, an enqueue-only hook, and one worker that tests each pushed branch and fast-forwards dev on green past the scheduled-run and governance gates"  # 4b78
+    description: "Step 3 of the homelab-CI plan (full design: ~/hypergumbo_lab_notebook/homelab_ci_offline_plan_12112026_1619.md, revised 2026-12-11 after two reviews; section 4.1). Owner-agreed 2026-12-11; filed, not queued.\n\nWHAT. A bare git repo on the Woodpecker VM (plain git over SSH; no forge, by the owner's 2026-07 values decision), with:\n- a pre-receive guard: refuses pushes to dev, main, badges, refs/notes/* and refs/approvals/* (the last allowed only from the owner's SSH key, identified through authorized_keys environment=); branch deletions allowed for branches, refused for those refs. Without it anyone who can push could forge a green note;\n- a post-receive hook that only enqueues (branch, tip) and returns: running the pipeline there would hang the push, and a dropped SSH session could kill it between moving dev and writing the note;\n- ONE worker (one flock, one systemd unit) taking the queue in order, one run at a time. Per entry:\n  1. a plain `git clone <bare> <tmpdir>`, not a worktree (a worktree's .git points at a VM path the container can't see; --shared fails the same way);\n  2. in the clone, `git remote set-url origin .` and a local dev at the homelab dev, so the pipeline's `git fetch --no-tags origin dev` (lines 271, 508) and merge-base work with no pipeline change;\n  3. the pipeline file read from dev, not the branch; a branch that changes .woodpecker/ is not run here and goes to the fallback (a plain GitHub PR the server runs). This is the exec trust boundary: a pushed pipeline could ask for privileged: or host volumes;\n  4. `woodpecker exec` with --pipeline-event pull_request, --commit-branch dev, --commit-sha <tip>, --pipeline-changed-files from `git diff --name-only $(git merge-base dev <tip>) <tip> | paste -sd,`;\n  5. refuse a green that did not include the pytest step when code changed;\n  6. the scheduled-run gate: `scripts/scheduled-gate check --base dev --head <tip>` in the clone (origin/badges there is the homelab badges, which step 4 keeps current; offline with no badges it says not known and merges, its existing contract);\n  7. the governance gate: if the changed files match a CODEOWNERS path, dev does not move until the owner approves this exact tip. Proposed: an approval ref refs/approvals/<tip-sha> pushed with the owner's key; the worker records \"awaiting approval\" and re-queues when it arrives. Alternative: a commit signed by the owner. THE OWNER CHOOSES THE MECHANISM before this step is built. It replaces CODEOWNERS enforcement, which GitHub stops applying once merges arrive by push (step 4);\n  8. on green and only as a fast-forward: move dev, write a note (refs/notes/ci) on the new tip: its tree, the previous dev tip and its tree, the verdict, skipped steps, the image digest and the woodpecker-cli version;\n  9. if dev moved during the run: refuse the fast-forward and record the result as stale (the pusher rebases and pushes again);\n  10. on red: dev unchanged; the result readable with `git fetch` (refs/results/<branch> or a note), the log kept on the VM;\n- runs scheduled away from the full-suite/nightly cron hours, or the load recorded.\nThe worker and hook scripts become governance files in step 5 (they enforce what CODEOWNERS and auto-pr --gov enforce today).\nDepends on step 1 (the exact exec invocation, the clone and origin answers, parity with the server). Does NOT depend on step 2: online, runs install from PyPI as the server's do.\n\nCLOSE WHEN: each shown on a real branch, with no action beyond the push (and, for the last, the owner's approval): a green branch fast-forwards dev and gets a note; a red branch leaves dev unchanged with a readable result; a push to dev or refs/notes/* is refused; a red scheduled verdict on badges blocks a green branch without a Fixes-scheduled-run trailer; a branch touching a CODEOWNERS path waits until approved and then fast-forwards; a branch changing .woodpecker/ is sent to the fallback; and the step-1 parity comparison passes using the worker's own command."  # 4b78
+- op: discuss  # c67a
+  at: '2026-12-12T01:49:27Z'  # c67a
+  by: agent  # c67a
+  actor: jgstern_agent  # c67a
+  clock: 4  # c67a
+  nonce: c67a  # c67a
+  message: "Revised after the plan's two reviews: clone not worktree; hook only enqueues, one worker runs; pre-receive guard; origin='.' in the clone; pipeline file read from dev (trust boundary); scheduled-gate and a CODEOWNERS governance gate before dev moves; stale results recorded. The approval mechanism for the governance gate is the owner's choice and must be settled before this is built."  # c67a

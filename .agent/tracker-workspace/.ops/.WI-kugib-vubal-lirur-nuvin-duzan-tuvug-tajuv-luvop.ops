@@ -1,0 +1,46 @@
+- op: create  # 49a4
+  at: '2026-12-11T21:20:41Z'  # 49a4
+  by: agent  # 49a4
+  actor: jgstern_agent  # 49a4
+  clock: 1  # 49a4
+  nonce: 49a4  # 49a4
+  data:  # 49a4
+    kind: work_item  # 49a4
+    title: "Homelab CI step 1: run the per-PR pipeline with woodpecker exec on the Woodpecker VM, internet cut, and compare with the server's runs"  # 49a4
+    status: todo_hard  # 49a4
+    priority: 3  # 49a4
+    parent:  # 49a4
+    tags:  # 49a4
+    - ci_infrastructure  # 49a4
+    - homelab_ci  # 49a4
+    isbefore: []  # 49a4
+    duplicate_of: []  # 49a4
+    not_duplicate_of: []  # 49a4
+    pr_ref:  # 49a4
+    description: "Step 1 of the homelab-CI plan (full design: ~/hypergumbo_lab_notebook/homelab_ci_offline_plan_12112026_1619.md). Owner-agreed 2026-12-11; filed, not queued.\n\nWHY FIRST. The plan runs every merge's CI as `woodpecker exec` on the Woodpecker VM, offline when the internet is down. Two premises are unverified and decide the rest: (a) what in the per-PR pipeline needs the internet (read so far: pip from PyPI in ~8 steps, apt-get jq, `git fetch origin` in prepare-git and pytest, pip-audit's advisory lookup, verdict-transport-probe's ssh.github.com); the outage SOP's 2026-07-23 drill claims an offline run, which the pipeline as written cannot do; (b) whether `exec` runs the same steps as the server. From Woodpecker v3.21.0's source: exec's default event is 'manual', which filters our whole pipeline out (\"no workflows to execute (all filtered out)\"); with --pipeline-event pull_request and no --pipeline-changed-files, every path filter matches (on_empty defaults true), so MORE steps run than on the server.\n\nDO. On the Woodpecker VM: record the server's version; install woodpecker-cli of that version. (1) With the VM's internet cut, run the per-PR pipeline with exec as a PR event against dev (--pipeline-event pull_request --commit-branch dev --pipeline-changed-files from `git diff --name-only $(git merge-base dev HEAD) HEAD`), and list every step that fails for want of the network. (2) Online, for 3 recently merged PRs, run the same exec command on each PR's head and compare with the server's run of that PR: steps run, tests selected, verdict. (3) Open a test PR from a homelab-sync/* branch after adding a pipeline condition that skips such branches, and record what Woodpecker posts (nothing, or a status).\n\nCLOSE WHEN: a notebook entry (or this item's thread) records the server version, the full list of network-dependent steps from (1), the per-PR comparison table from (2) with every difference explained, and the observed status from (3)."  # 49a4
+    fields: {}  # 49a4
+- op: update  # 18dc
+  at: '2026-12-11T21:21:46Z'  # 18dc
+  by: agent  # 18dc
+  actor: jgstern_agent  # 18dc
+  clock: 2  # 18dc
+  nonce: 18dc  # 18dc
+  set: {}  # 18dc
+  add:  # 18dc
+    isbefore: [WI-tomum-godik-hivor-hodon-riluk-susig-zuhar-jopub, WI-muhas-mubob-hijaj-mozir-porid-duboh-rakul-gigid]  # 18dc
+    not_duplicate_of: [INV-dabuf-saroz-fosir-bonag-dijil-savoz-hanig-guzag, WI-bulad-zobid-jabuh-zafik-salir-hakas-tokap-kokuj, WI-nakut-pinas-nihaz-gohan-sirit-liror-lomop-vuduv, WI-romuh-zakuf-huvug-sokag-rovap-hojol-guzaz-rikup]  # 18dc
+- op: update  # 783f
+  at: '2026-12-12T01:49:24Z'  # 783f
+  by: agent  # 783f
+  actor: jgstern_agent  # 783f
+  clock: 3  # 783f
+  nonce: 783f  # 783f
+  set:  # 783f
+    description: "Step 1 of the homelab-CI plan (full design: ~/hypergumbo_lab_notebook/homelab_ci_offline_plan_12112026_1619.md, revised 2026-12-11 after two reviews). Owner-agreed 2026-12-11; filed, not queued.\n\nWHY FIRST. The plan runs every merge's CI as `woodpecker exec` on the Woodpecker VM, offline when the internet is down. Premises that are unverified and decide the rest:\n(a) What in the per-PR pipeline needs the internet. Read so far (.woodpecker/woodpecker.yml at c15d273a1): pip from PyPI in 11 steps; isolated builds fetching their backends (hatchling for the editable installs, setuptools/wheel for build-source-grammars' `pip wheel`); apt-get jq (hook-tests, forge-arms, pytest); `git fetch origin` in prepare-git (lines 270-271) and pytest (line 508); pip-audit's advisory lookup; verdict-transport-probe's ssh.github.com. The outage SOP's 2026-07-23 drill claims an offline run, which the pipeline as written cannot do.\n(b) Whether `exec` runs the same steps as the server. From Woodpecker v3.21.0's source: exec's default event is 'manual', which filters our whole pipeline out (\"no workflows to execute (all filtered out)\"); with --pipeline-event pull_request and no --pipeline-changed-files, every path filter matches (on_empty defaults true), so MORE steps run than on the server. The VM runs v3.16.0: re-read these at that tag.\n(c) Whether `exec --local` skips the clone step and runs the directory it is given, .git included, so the worker's clone (plan 4.1) is what gets tested.\n(d) Whether the clone's origin trick works in the container: in a plain `git clone <bare> <tmpdir>`, `git remote set-url origin .` plus a local dev branch at the homelab dev, so the pipeline's `git fetch --no-tags origin dev` and merge-base resolve with no pipeline change.\n\nDO. On the Woodpecker VM: record the server's version; install woodpecker-cli of that version. Prepare each run as the plan's worker would (plain clone, origin set to '.', local dev). (1) With the VM's internet cut, run the per-PR pipeline with exec as a PR event against dev (--pipeline-event pull_request --commit-branch dev --commit-sha <tip> --pipeline-changed-files from `git diff --name-only $(git merge-base dev <tip>) <tip> | paste -sd,`), and list every step that fails for want of the network. (2) Online, for 3 recently merged PRs (at least one multi-commit), run the same exec command on each PR's head and compare with the server's run of that PR: steps run, base commit the pytest step chose, tests selected, verdict. (3) Record (c) and (d) from those runs.\n\nCLOSE WHEN: a notebook entry (or this item's thread) records the server version, the full list of network-dependent steps from (1), the per-PR comparison table from (2) with every difference explained, and the observed answers to (c) and (d)."  # 783f
+- op: discuss  # 35dd
+  at: '2026-12-12T01:49:25Z'  # 35dd
+  by: agent  # 35dd
+  actor: jgstern_agent  # 35dd
+  clock: 4  # 35dd
+  nonce: 35dd  # 35dd
+  message: "Revised after the plan's second review: the homelab-sync skip-status test is dropped (the sync now pushes to dev directly; that test only matters in the PR fallback); added checks that exec --local runs the worker's clone and that the clone's origin='.' trick resolves the pipeline's git fetch; corrected the network list (11 pip steps, isolated builds, line refs)."  # 35dd
