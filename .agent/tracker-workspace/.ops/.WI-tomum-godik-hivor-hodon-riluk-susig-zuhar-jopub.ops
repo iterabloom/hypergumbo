@@ -1,0 +1,37 @@
+- op: create  # 6e38
+  at: '2026-12-11T21:20:48Z'  # 6e38
+  by: agent  # 6e38
+  actor: jgstern_agent  # 6e38
+  clock: 1  # 6e38
+  nonce: '6e38'  # 6e38
+  data:  # 6e38
+    kind: work_item  # 6e38
+    title: "Homelab CI step 2: the per-PR pipeline passes under woodpecker exec with no internet (package cache, local base ref, pip-audit deferred)"  # 6e38
+    status: todo_hard  # 6e38
+    priority: 3  # 6e38
+    parent:  # 6e38
+    tags:  # 6e38
+    - ci_infrastructure  # 6e38
+    - homelab_ci  # 6e38
+    isbefore: []  # 6e38
+    duplicate_of: []  # 6e38
+    not_duplicate_of: []  # 6e38
+    pr_ref:  # 6e38
+    description: "Step 2 of the homelab-CI plan (full design: ~/hypergumbo_lab_notebook/homelab_ci_offline_plan_12112026_1619.md). Owner-agreed 2026-12-11; filed, not queued.\n\nWHAT. Make .woodpecker/woodpecker.yml pass under `woodpecker exec` with no internet, changing nothing for the server's online runs:\n- a package cache on the Woodpecker VM: a directory of wheels (and the jq .debs) holding exactly what .ci/constraints.txt pins, refreshed while online (pip download -r .ci/constraints.txt, plus the --no-deps pins); mounted into the steps; offline runs install with PIP_NO_INDEX=1 PIP_FIND_LINKS=<dir>. The local packages' build backend (hatchling) must be in it too: editable installs build in isolation.\n- one variable naming the comparison base, so prepare-git and the pytest step compare against the homelab dev instead of `git fetch origin`;\n- pip-audit skipped offline and reported as skipped (it needs the advisory database); it runs at sync time instead (step 4);\n- verdict-transport-probe (connects to ssh.github.com; runs only when scripts/publish-scheduled-verdict changes) reported as blocked offline, not failed.\nDepends on step 1's list of network-dependent steps.\n\nCLOSE WHEN: with the Woodpecker VM's internet cut, exec of the per-PR pipeline on a recent PR head passes every step but pip-audit (reported skipped), and the server's online run of a PR is unchanged (same steps, green)."  # 6e38
+    fields: {}  # 6e38
+- op: update  # 13a9
+  at: '2026-12-12T01:49:26Z'  # 13a9
+  by: agent  # 13a9
+  actor: jgstern_agent  # 13a9
+  clock: 2  # 13a9
+  nonce: 13a9  # 13a9
+  set:  # 13a9
+    title: "Homelab CI step 2: the per-PR pipeline passes under woodpecker exec with no internet (cache on every run, pinned build backends, pip-audit deferred)"  # 13a9
+    description: "Step 2 of the homelab-CI plan (full design: ~/hypergumbo_lab_notebook/homelab_ci_offline_plan_12112026_1619.md, revised 2026-12-11 after two reviews; section 4.2). Owner-agreed 2026-12-11; filed, not queued.\n\nWHAT. Make .woodpecker/woodpecker.yml pass under `woodpecker exec` with no internet, with the server's online runs installing the same versions:\n- a package cache on the Woodpecker VM, used on EVERY run, online or not (an offline-only install path would rot, the thing the plan's design exists to avoid): a directory of wheels holding exactly what .ci/constraints.txt pins, plus the --no-deps pins (pytest-textual-snapshot, syrupy), the build backends (hatchling, setuptools, wheel) and the build requirements of any sdist-only package. Built inside python:3.11-bookworm (the steps' image; pip download on the VM's own Python fetches the wrong wheels). Runs install with PIP_NO_INDEX=1 PIP_FIND_LINKS=<dir>. When a queued push changes .ci/constraints.txt and the internet is up, the worker refreshes the cache first; offline, such a change fails to install and is reported as needing the internet, not as a test failure;\n- pinned build backends on every path: isolated builds ignore -c, so today the server's editable installs and build-source-grammars' `pip wheel` take the newest hatchling/setuptools from PyPI. Pin hatchling in .ci/constraints.txt (setuptools and wheel are pinned) and set PIP_CONSTRAINT=.ci/constraints.txt in the steps, server and exec alike;\n- a static jq binary in the cache, mounted into hook-tests, forge-arms and pytest, instead of apt-get;\n- pip-audit skipped offline and reported as skipped (it needs the advisory database); it runs at sync time instead (step 4);\n- verdict-transport-probe (connects to ssh.github.com; runs only when scripts/publish-scheduled-verdict changes) reported as blocked offline, not failed.\nNOT in this step: the comparison base. The worker's clone (step 3: origin set to '.', a local dev) serves the pipeline's `git fetch origin` with no pipeline change.\nDepends on step 1's list of network-dependent steps.\n\nCLOSE WHEN: with the Woodpecker VM's internet cut, exec of the per-PR pipeline on a recent PR head passes every step but pip-audit (reported skipped); the same run online installs from the cache only; and the server's online run of a PR is unchanged in steps and verdict, with its build backends at the pinned versions (shown in its log)."  # 13a9
+- op: discuss  # 9007
+  at: '2026-12-12T01:49:26Z'  # 9007
+  by: agent  # 9007
+  actor: jgstern_agent  # 9007
+  clock: 3  # 9007
+  nonce: '9007'  # 9007
+  message: "Revised after the plan's second review: the cache is used on every run, not only offline; built in python:3.11-bookworm; hatchling pinned and PIP_CONSTRAINT set so isolated builds match on server and exec; static jq; the comparison-base variable is dropped (step 3's clone handles it)."  # 9007

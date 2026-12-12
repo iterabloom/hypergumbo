@@ -26,3 +26,10 @@
   clock: 2  # 74e2
   nonce: '74e2'  # 74e2
   message: "P3 REVIEW 2026-11-01 (dev 100b6fbb6e; owner-requested re-check of open P3 items last modified before 2026-10-20; fixtures under ~/hypergumbo_lab_notebook/p3_review_11012026/misc5/). VERDICT: CURRENT. 2026-11-01 review @100b6fbb6e: `git describe --tags --abbrev=0 --match 'v*'` on dev gives v6.1.0, while `git tag -l 'v*' --sort=-v:refname | head -1` gives v9.2.0. scripts/prepare-release:286 (PREV_TAG) and scripts/bump-version:200 (LAST_TAG) still use git describe. Neither script has changed since 2026-09-25 (56f069874e). The gap has grown by one release since filing. MECHANISM: previous-release tag taken from git describe on dev, which cannot reach tags that sit on main. SHARES MECHANISM WITH: none."  # 74e2
+- op: discuss  # 1ca8
+  at: '2026-12-09T18:35:06Z'  # 1ca8
+  by: agent  # 1ca8
+  actor: jgstern_agent  # 1ca8
+  clock: 3  # 1ca8
+  nonce: 1ca8  # 1ca8
+  message: "Recurred at 11.0.0 (2026-12-09): prepare-release --dry-run printed 'Would add [11.0.0] (v6.1.0...v11.0.0)'. Ran with PREV_TAG=v10.0.0 and the commit carried [11.0.0]: .../compare/v10.0.0...v11.0.0 (checked in the release commit). After the release, git describe --tags --abbrev=0 --match 'v*' origin/dev still answers v6.1.0, so 12.0.0 needs the same override until this is fixed."  # 1ca8
