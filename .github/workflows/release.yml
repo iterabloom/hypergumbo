@@ -55,7 +55,7 @@ jobs:
                         -e packages/hypergumbo-lang-common \
                         -e packages/hypergumbo-lang-extended1 \
                         -e packages/hypergumbo-lang-rust-analyzer \
-                        -e packages/hypergumbo-tracker
+                        -e "packages/hypergumbo-tracker[serve]"
           else
             pip install -e .[dev]
           fi

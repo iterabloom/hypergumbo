@@ -51,7 +51,7 @@ jobs:
                         -e packages/hypergumbo-lang-common \
                         -e packages/hypergumbo-lang-extended1 \
                         -e packages/hypergumbo-lang-rust-analyzer \
-                        -e "packages/hypergumbo-tracker[dev,tui]" \
+                        -e "packages/hypergumbo-tracker[dev,tui,serve]" \
                         -e packages/hypergumbo \
                         jsonschema
           else
@@ -144,7 +144,7 @@ jobs:
                         -e packages/hypergumbo-lang-common \
                         -e packages/hypergumbo-lang-extended1 \
                         -e packages/hypergumbo-lang-rust-analyzer \
-                        -e "packages/hypergumbo-tracker[dev,tui]" \
+                        -e "packages/hypergumbo-tracker[dev,tui,serve]" \
                         -e packages/hypergumbo \
                         jsonschema
           else
