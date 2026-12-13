@@ -48,3 +48,18 @@
   set: {}  # ee75
   add:  # ee75
     not_duplicate_of: [WI-gifak-hihup-fadaf-tozuj-juzuz-lihis-nuzil-susod]  # ee75
+- op: update  # 9203
+  at: '2026-12-13T17:35:31Z'  # 9203
+  by: agent  # 9203
+  actor: jgstern_agent  # 9203
+  clock: 5  # 9203
+  nonce: '9203'  # 9203
+  set:  # 9203
+    status: done  # 9203
+- op: discuss  # 8eec
+  at: '2026-12-13T17:35:31Z'  # 8eec
+  by: agent  # 8eec
+  actor: jgstern_agent  # 8eec
+  clock: 6  # 8eec
+  nonce: 8eec  # 8eec
+  message: "Merged in PR #2638 (dev 117fd5b08; tracker 0.13.0). Two independent reviews of the branch, every finding fixed. PREPR_FINAL=1 DONE (htrac_12132026/prepr_final), then PARTIAL after a test-only CI fix (prepr_rerun2). Hypergumbo's own checkout checked live on dev (htrac_12132026/hypergumbo_live_check.txt): sync target ('origin','dev'), journal root ~/hypergumbo_lab_notebook/tracker-ops-journal, a read-only command prints no banner.\n\nCLOSE WHEN met (1a36c940c, 18f76b1dd): test_setup_creation_message.py runs setup in a repo with no .agent/ and its output and the files created agree; 'creating the tracker' is printed after the continue-as-agent question."  # 8eec

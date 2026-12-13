@@ -30,3 +30,18 @@
   set: {}  # a8de
   add:  # a8de
     not_duplicate_of: [WI-kosim-valop-ritav-rugor-zihid-tomuk-pizos-balat]  # a8de
+- op: update  # ffab
+  at: '2026-12-13T17:35:34Z'  # ffab
+  by: agent  # ffab
+  actor: jgstern_agent  # ffab
+  clock: 3  # ffab
+  nonce: ffab  # ffab
+  set:  # ffab
+    status: done  # ffab
+- op: discuss  # 38c1
+  at: '2026-12-13T17:35:34Z'  # 38c1
+  by: agent  # 38c1
+  actor: jgstern_agent  # 38c1
+  clock: 4  # 38c1
+  nonce: 38c1  # 38c1
+  message: "Merged in PR #2638 (dev 117fd5b08; tracker 0.13.0). Two independent reviews of the branch, every finding fixed. PREPR_FINAL=1 DONE (htrac_12132026/prepr_final), then PARTIAL after a test-only CI fix (prepr_rerun2). Hypergumbo's own checkout checked live on dev (htrac_12132026/hypergumbo_live_check.txt): sync target ('origin','dev'), journal root ~/hypergumbo_lab_notebook/tracker-ops-journal, a read-only command prints no banner.\n\nCLOSE WHEN met (9c964be04, 96299112e, efd17b1d0): tests/test_standalone_integration.py runs init, setup, add, list, show, ready, count-todos in a fresh repo in both modes (in-repo and host-protected), in the tracker package's suite at 100% (check-package-coverage hypergumbo-tracker alone: 100%); it was seen red at 8e016642b and 2b08cd7fa and against a planted codeberg / needs_human_review leak. It failed once in CI because the checkout path holds 'iterabloom'; the install path is now cut from the check, pinned by a test that is red with the cut disabled."  # 38c1

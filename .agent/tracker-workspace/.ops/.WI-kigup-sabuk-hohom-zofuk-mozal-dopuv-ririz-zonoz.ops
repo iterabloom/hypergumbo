@@ -21,3 +21,18 @@
     pr_ref:  # 9c04
     description: "GOAL: tracker sync takes its git remote and base branch from a sync: section of the tracker config, so a repo whose default branch is main and whose remote is not \"origin/dev\" can sync; hypergumbo keeps origin and dev.\n\nPer ~/hypergumbo_lab_notebook/htrac_standalone_packaging_plan_12042026_2246.md §3 WP-3/WP-4, §5 Step 2.\n\nFACTS (dev 693c725c2, packages/hypergumbo-tracker/src/hypergumbo_tracker):\n- TrackerConfig (models.py:475) has no sync section. It has lamport_branches (default [\"dev\", \"main\"], models.py:698 in _DEFAULT_CONFIG_RAW; parsed at models.py:644).\n- Hard-coded remote/branch: pending_sync_lines diffs against [\"origin/dev\"] (sync.py:1146); base_branch=\"dev\" defaults at sync.py:1407, 1472, 1512; remote=\"origin\" at 1408; push_remote \"origin\" at sync.py:350 and 1301; \"git remote get-url origin\" at sync.py:468, setup.py:2776, 2987; --base-branch default \"dev\" at cli.py:2952, 3006.\n\nTO DO:\n1. sync.remote (default origin) and sync.branch (default main) in the config and the built-in defaults; state in the docstring how sync.branch relates to lamport_branches.\n2. Replace every hard-coded value above with the config value (sweep by mechanism: grep for \"origin\" and '\"dev\"' across the package, not only these lines).\n3. Monorepo bridge in the same PR: hypergumbo's .agent/tracker/config.yaml.template gets sync: {remote: origin, branch: dev}. This host reads the config from /etc: the human copies it there (say so in the PR), and the monorepo regression gate is htrac setup and htrac sync --base-branch dev in this checkout plus default-branch resolution from config (plan §7).\n\nCLOSE WHEN: tests show sync, pending-line counting and setup's remote checks use the configured remote and branch (a fixture repo with remote \"upstream\" and branch \"main\"), and hypergumbo's own sync still targets origin/dev."  # 9c04
     fields: {}  # 9c04
+- op: update  # 38b0
+  at: '2026-12-13T17:35:32Z'  # 38b0
+  by: agent  # 38b0
+  actor: jgstern_agent  # 38b0
+  clock: 2  # 38b0
+  nonce: 38b0  # 38b0
+  set:  # 38b0
+    status: done  # 38b0
+- op: discuss  # a338
+  at: '2026-12-13T17:35:32Z'  # a338
+  by: agent  # a338
+  actor: jgstern_agent  # a338
+  clock: 3  # a338
+  nonce: a338  # a338
+  message: "Merged in PR #2638 (dev 117fd5b08; tracker 0.13.0). Two independent reviews of the branch, every finding fixed. PREPR_FINAL=1 DONE (htrac_12132026/prepr_final), then PARTIAL after a test-only CI fix (prepr_rerun2). Hypergumbo's own checkout checked live on dev (htrac_12132026/hypergumbo_live_check.txt): sync target ('origin','dev'), journal root ~/hypergumbo_lab_notebook/tracker-ops-journal, a read-only command prints no banner.\n\nCLOSE WHEN met (59f8140d4; 5104f9432 validates both as git names): test_sync_target.py uses a fixture repo whose only remote is upstream and branch main for sync, pending-line counting and setup's remote checks; hypergumbo's own sync_target is ('origin','dev') (live). A config-less repo targets origin/main (README, changelog). RESIDUAL: filed (merge/rev-parse/diff refs rely on load-time validation, no --)."  # a338

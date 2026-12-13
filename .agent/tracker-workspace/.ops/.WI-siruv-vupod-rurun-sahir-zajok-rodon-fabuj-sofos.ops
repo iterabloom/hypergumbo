@@ -1,0 +1,22 @@
+- op: create  # ee1d
+  at: '2026-12-13T19:46:20Z'  # ee1d
+  by: agent  # ee1d
+  actor: jgstern_agent  # ee1d
+  clock: 1  # ee1d
+  nonce: ee1d  # ee1d
+  data:  # ee1d
+    kind: work_item  # ee1d
+    title: "A shaped callable with no complexity figure (VHDL procedure, Verilog task, Julia macro) is neither compared by repeat-finder nor disclosed"  # ee1d
+    status: todo_hard  # ee1d
+    priority: 3  # ee1d
+    parent:  # ee1d
+    tags:  # ee1d
+    - repeat_finder  # ee1d
+    - shape_id  # ee1d
+    - found_by_gifak  # ee1d
+    isbefore: []  # ee1d
+    duplicate_of: []  # ee1d
+    not_duplicate_of: []  # ee1d
+    pr_ref:  # ee1d
+    description: "A callable that carries a shape_id but no complexity figure is neither compared by repeat-finder nor counted in any of its disclosure lines: a silent gap.\nREPRO (checked by running, ~/hg_wt_scratch/rf_decisions/kinds2/, kinds3/): a VHDL procedure, a Verilog task and a Julia macro carry shape_id and no cyclomatic_complexity. repeat-finder compares class plus every node with a complexity figure (owner ruling 1, _repeat_compares in cli.py), so these kinds are not compared, and since they have a shape they are not in no_shape_groups either: nothing in the output says they were seen.\nMECHANISM: the compared set is defined by the complexity figure; the disclosure counts only compared nodes without a shape. A shaped node outside the compared set falls between the two. Members found: vhdl procedure, verilog task, julia macro. Not checked: every analyzer's kinds against the complexity table.\nCLOSE WHEN: either those analyzers give these kinds a complexity figure (producer-side, preferred), or repeat-finder discloses shaped callables it does not compare, and a test over the fixture corpus fails on any shaped body-bearing kind that is neither compared nor disclosed."  # ee1d
+    fields: {}  # ee1d
