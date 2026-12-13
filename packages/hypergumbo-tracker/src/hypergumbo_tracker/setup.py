@@ -2760,17 +2760,41 @@ _RECOVERY_HOOKS = git_hooks.HOOK_NAMES
 RECOVERY_HOOK_MARKER = "# installed by htrac setup: journal recovery"
 
 
-def _recovery_hook_script(name: str, python: str) -> str:
+def _installed_htrac() -> str | None:
+    """The absolute path of the installed ``htrac`` command, or None.
+
+    Looked for in the scripts directory of the running installation (a
+    virtualenv's ``bin``, or the system's), then in the user scheme's
+    (``pip install --user``). The hooks run this command and never ``python
+    -m``: git runs a hook at the top of the working tree, and ``-m`` puts that
+    directory first on ``sys.path``, so a ``hypergumbo_tracker`` package the
+    repository holds would be imported instead of the installed one. A console
+    script puts its own directory there instead.
+    """
+    import sysconfig
+
+    for scripts in (
+        sysconfig.get_path("scripts"),
+        sysconfig.get_path("scripts", f"{os.name}_user"),
+    ):
+        candidate = Path(scripts) / "htrac"
+        if os.access(candidate, os.X_OK):
+            return str(candidate)
+    return None
+
+
+def _recovery_hook_script(name: str, htrac: str | None) -> str:
     """The POSIX-sh hook ``name`` setup writes.
 
-    It runs ``python -m hypergumbo_tracker.cli git-hook`` with the interpreter
-    setup ran under (``python``, absolute), so the hook works whatever ``PATH``
-    the program running git has, and falls back to ``htrac`` on ``PATH`` when
-    that interpreter is gone. Its output is discarded and it exits 0 whatever
-    happens. Before starting an interpreter, the reference-transaction hook
-    returns in every state but ``committed`` (git runs it two or three times
-    per ref update, and only ``committed`` comes after the working tree
-    changed), and the post-checkout hook on a file checkout (flag ``0``).
+    It runs the installed ``htrac git-hook`` by its absolute path (``htrac``,
+    from :func:`_installed_htrac`), so the hook works whatever ``PATH`` the
+    program running git has, and falls back to ``htrac`` on ``PATH`` when that
+    file is gone or was not found. Never ``python -m`` (see
+    :func:`_installed_htrac`). Its output is discarded and it exits 0 whatever
+    happens. Before starting anything, the reference-transaction hook returns
+    in every state but ``committed`` (git runs it two or three times per ref
+    update, and only ``committed`` comes after the working tree changed), and
+    the post-checkout hook on a file checkout (flag ``0``).
     """
     lines = [
         "#!/bin/sh",
@@ -2784,11 +2808,16 @@ def _recovery_hook_script(name: str, python: str) -> str:
         lines.append('[ "$1" = committed ] || exit 0')
     else:
         lines.append('[ "$3" = 1 ] || exit 0')
+    if htrac is not None:
+        lines += [
+            f"cmd={shlex.quote(htrac)}",
+            'if [ -x "$cmd" ]; then',
+            f'    "$cmd" git-hook {name} "$@" >/dev/null 2>&1',
+            "elif command -v htrac >/dev/null 2>&1; then",
+        ]
+    else:
+        lines.append("if command -v htrac >/dev/null 2>&1; then")
     lines += [
-        f"py={shlex.quote(python)}",
-        'if [ -x "$py" ]; then',
-        f'    "$py" -m hypergumbo_tracker.cli git-hook {name} "$@" >/dev/null 2>&1',
-        "elif command -v htrac >/dev/null 2>&1; then",
         f'    htrac git-hook {name} "$@" >/dev/null 2>&1',
         "fi",
         "exit 0",
@@ -2859,9 +2888,10 @@ def _install_recovery_hooks(
                 "file, or every repository's): htrac setup writes none there."
             ))
         return written, refused
+    htrac = _installed_htrac()
     for name in _RECOVERY_HOOKS:
         path = hook_dir / name
-        script = _recovery_hook_script(name, sys.executable)
+        script = _recovery_hook_script(name, htrac)
         if path.exists() or path.is_symlink():
             # A symlink is never ours: writing it would rewrite its target.
             text = _read_or_empty(path)

@@ -14,7 +14,6 @@ followed by the pending ops coming back.
 from __future__ import annotations
 
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -25,6 +24,7 @@ from hypergumbo_tracker.cli import main
 from hypergumbo_tracker.setup import (
     RECOVERY_HOOK_MARKER,
     _check_recovery_hooks,
+    _installed_htrac,
     _recovery_hook_script,
 )
 
@@ -228,20 +228,20 @@ def test_a_second_run_writes_nothing(tmp_path: Path) -> None:
 
 
 def test_its_own_hook_is_rewritten_when_it_differs(tmp_path: Path) -> None:
-    """Another interpreter (a recreated venv), or a lost execute bit."""
+    """Another install (a recreated venv), or a lost execute bit."""
     repo = _repo(tmp_path)
     hooks = repo / ".git" / "hooks"
     hooks.mkdir(exist_ok=True)
     _hook(repo, "reference-transaction").write_text(
-        _recovery_hook_script("reference-transaction", "/gone/python")
+        _recovery_hook_script("reference-transaction", "/gone/htrac")
     )
     _hook(repo, "post-checkout").write_text(
-        _recovery_hook_script("post-checkout", sys.executable)
+        _recovery_hook_script("post-checkout", _installed_htrac())
     )
     _hook(repo, "post-checkout").chmod(0o644)
     result = _check_recovery_hooks(repo, _opted_in())  # type: ignore[arg-type]
     assert result.status == "fixed"
-    assert "/gone/python" not in _hook(repo, "reference-transaction").read_text()
+    assert "/gone/htrac" not in _hook(repo, "reference-transaction").read_text()
     assert f"Wrote {_hook(repo, 'post-checkout')}" in result.details
 
 
@@ -313,7 +313,7 @@ def test_a_symlinked_hook_is_never_written_through(tmp_path: Path) -> None:
     writing it would rewrite the file it points to, wherever that is."""
     repo = _repo(tmp_path)
     target = tmp_path / "shared-hook"
-    target.write_text(_recovery_hook_script("post-checkout", "/old/python"))
+    target.write_text(_recovery_hook_script("post-checkout", "/old/htrac"))
     before = target.read_text()
     hook = _hook(repo, "post-checkout")
     hook.parent.mkdir(exist_ok=True)
@@ -327,10 +327,27 @@ def test_the_post_checkout_hook_returns_before_python_on_a_file_checkout() -> No
     """A file checkout (flag 0) switches no branch: the hook exits before it
     starts an interpreter, as the reference-transaction hook does for states
     other than committed."""
-    script = _recovery_hook_script("post-checkout", sys.executable)
+    script = _recovery_hook_script("post-checkout", _installed_htrac())
     guard = '[ "$3" = 1 ] || exit 0'
     assert guard in script
-    assert script.index(guard) < script.index("py=")
+    assert script.index(guard) < script.index("git-hook")
+
+
+def test_the_hook_names_the_installed_command_or_falls_back_to_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The scripts directory of the running install first, then the user
+    scheme's; with neither, the hook only looks for ``htrac`` on PATH."""
+    import sysconfig
+
+    found = _installed_htrac()
+    assert found is not None and Path(found).name == "htrac"
+    assert f"cmd={found}" in _recovery_hook_script("post-checkout", found)
+    monkeypatch.setattr(sysconfig, "get_path", lambda *a, **k: str(tmp_path))
+    assert _installed_htrac() is None
+    bare = _recovery_hook_script("post-checkout", None)
+    assert "cmd=" not in bare and "-m " not in bare
+    assert 'if command -v htrac >/dev/null 2>&1; then' in bare
 
 
 def test_a_hooks_path_in_the_working_tree_gets_no_file(tmp_path: Path) -> None:
@@ -487,3 +504,24 @@ def test_hypergumbo_s_own_hooks_need_nothing_with_the_opt_in(
         "post-checkout", "reference-transaction",
     ]
     assert not any("core.hooksPath" in d for d in result.details)
+
+
+def test_the_hook_never_imports_a_module_from_the_repository(
+    set_up_repo: tuple[Path, Path, str], tmp_path: Path,
+) -> None:
+    """git runs a hook at the top of the working tree. A hook that started
+    ``python -m hypergumbo_tracker...`` there would import a
+    ``hypergumbo_tracker`` package the repository holds, ahead of the
+    installed one: any repository could run its own code on every reset or
+    checkout. The hook runs the installed command, whose path is fixed."""
+    repo, _ops_file, _item_id = set_up_repo
+    marker = tmp_path / "planted-ran"
+    planted = repo / "hypergumbo_tracker"
+    planted.mkdir()
+    code = f"open({str(marker)!r}, 'w').close()\n"
+    (planted / "__init__.py").write_text(code)
+    (planted / "cli.py").write_text(code)
+    _git(repo, "reset", "--hard", "-q")
+    _git(repo, "checkout", "-q", "-b", "other")
+    _git(repo, "checkout", "-q", "-")
+    assert not marker.exists()
