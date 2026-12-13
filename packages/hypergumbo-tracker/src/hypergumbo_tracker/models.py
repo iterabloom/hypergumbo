@@ -471,6 +471,11 @@ class ConfigValidationError(Exception):
     """Raised when tracker config fails validation."""
 
 
+#: The OpenRouter model the stop hook's precedence gate asks when the config
+#: names none (``stop_hook.precedence_gate.model``).
+DEFAULT_PRECEDENCE_GATE_MODEL = "mistralai/mistral-small-3.2-24b-instruct"
+
+
 @dataclass
 class TrackerConfig:
     """Tracker configuration loaded from config.yaml or template.
@@ -500,6 +505,14 @@ class TrackerConfig:
       Absent: the first blocking status the kind allows (else the kind's first
       allowed status). Built-in default: ``todo_soft`` ("resolve normally";
       it still blocks stopping, as ``todo_hard`` does).
+    - ``precedence_gate_enabled`` / ``precedence_gate_model``
+      (``stop_hook.precedence_gate.enabled`` / ``.model``): whether
+      ``htrac guidance`` asks an OpenRouter model if a ``[[tag]]``-prefaced
+      human message takes precedence, and which model. The call sends item
+      titles and the tag to openrouter.ai, so it is OFF unless the config turns
+      it on, absent key included (owner ruling D1, the one exception to the
+      absent-key rule above), and it also needs ``OPENROUTER_API_KEY``. A key
+      set for other tools no longer sends tracker text anywhere by itself.
     """
 
     kinds: dict[str, KindConfig]
@@ -514,6 +527,8 @@ class TrackerConfig:
     check_engineering_rules: bool = True
     create_wrapper_scripts: bool = True
     default_status: str | None = None
+    precedence_gate_enabled: bool = False
+    precedence_gate_model: str = DEFAULT_PRECEDENCE_GATE_MODEL
 
 
 def _optional_bool(
@@ -680,6 +695,20 @@ def _parse_config_dict(raw: dict[str, Any]) -> TrackerConfig:
                         f"allowed_statuses overlap: {overlap}"
                     )
 
+    # Parse the precedence gate (off unless turned on, absent included)
+    gate_section = _optional_section(
+        stop_hook, "precedence_gate", "stop_hook.precedence_gate",
+    )
+    precedence_gate_enabled = _optional_bool(
+        gate_section, "enabled", False, "stop_hook.precedence_gate",
+    )
+    precedence_gate_model = gate_section.get("model", DEFAULT_PRECEDENCE_GATE_MODEL)
+    if not isinstance(precedence_gate_model, str) or not precedence_gate_model.strip():
+        raise ConfigValidationError(
+            "'stop_hook.precedence_gate.model' must be a non-empty string, "
+            f"got {precedence_gate_model!r}"
+        )
+
     # Parse the default status of a new item (None: the blocking-status rule)
     default_status = raw.get("default_status")
     if default_status is not None:
@@ -739,6 +768,8 @@ def _parse_config_dict(raw: dict[str, Any]) -> TrackerConfig:
         check_engineering_rules=check_engineering_rules,
         create_wrapper_scripts=create_wrapper_scripts,
         default_status=default_status,
+        precedence_gate_enabled=precedence_gate_enabled,
+        precedence_gate_model=precedence_gate_model,
     )
 
 
@@ -772,6 +803,10 @@ _DEFAULT_CONFIG_RAW: dict[str, Any] = {
         "blocking_statuses": ["todo_hard", "todo_soft"],
         "resolved_statuses": ["done", "wont_do", "deleted"],
         "human_only_statuses": ["deleted"],
+        "precedence_gate": {
+            "enabled": False,
+            "model": DEFAULT_PRECEDENCE_GATE_MODEL,
+        },
     },
     "well_known_tags": [],
     "actor_resolution": {"agent_usernames": ["*_agent"]},

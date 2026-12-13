@@ -1642,8 +1642,9 @@ modules:
       primitive: urllib.request.urlopen
       family: network
       count: 1
-      target: OpenRouter chat-completions API (constant https URL), only when OPENROUTER_API_KEY
-        is set
+      target: OpenRouter chat-completions API (constant https URL), only when the tracker
+        config sets stop_hook.precedence_gate.enabled (off by default and when absent) AND
+        OPENROUTER_API_KEY is set
       purpose: LLM precedence gate over [[preface]] human messages (WI-mofaz); sends message
         text off-machine; domain not in ALLOWED_WEBSITES.md
       finding: WI-puban-modig-mifip-mazov-dakas-jufot-bokob-vodut

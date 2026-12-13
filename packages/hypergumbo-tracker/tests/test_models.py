@@ -834,3 +834,59 @@ class TestDefaultStatusKey:
         from hypergumbo_tracker.models import load_config
 
         assert load_config(tmp_path).default_status == "todo_soft"
+
+
+class TestPrecedenceGateKeys:
+    """``stop_hook.precedence_gate``: off unless turned on, absent included."""
+
+    def test_absent_is_off_with_the_default_model(self) -> None:
+        from helpers import make_test_config_dict
+
+        from hypergumbo_tracker.models import (
+            DEFAULT_PRECEDENCE_GATE_MODEL,
+            _parse_config_dict,
+        )
+
+        config = _parse_config_dict(make_test_config_dict())
+        assert config.precedence_gate_enabled is False
+        assert config.precedence_gate_model == DEFAULT_PRECEDENCE_GATE_MODEL
+
+    def test_built_in_defaults_name_both_keys(self) -> None:
+        from hypergumbo_tracker.models import (
+            _DEFAULT_CONFIG_RAW,
+            DEFAULT_PRECEDENCE_GATE_MODEL,
+        )
+
+        assert _DEFAULT_CONFIG_RAW["stop_hook"]["precedence_gate"] == {
+            "enabled": False, "model": DEFAULT_PRECEDENCE_GATE_MODEL,
+        }
+
+    def test_on_with_model(self) -> None:
+        from helpers import make_test_config_dict
+
+        from hypergumbo_tracker.models import _parse_config_dict
+
+        raw = make_test_config_dict()
+        raw["stop_hook"]["precedence_gate"] = {"enabled": True, "model": "a/b"}
+        config = _parse_config_dict(raw)
+        assert config.precedence_gate_enabled is True
+        assert config.precedence_gate_model == "a/b"
+
+    @pytest.mark.parametrize(
+        ("gate", "message"),
+        [
+            ("on", "'stop_hook.precedence_gate' must be a mapping"),
+            ({"enabled": "yes"}, "'stop_hook.precedence_gate.enabled' must be true or false"),
+            ({"model": ""}, "'stop_hook.precedence_gate.model' must be a non-empty string"),
+            ({"model": 3}, "'stop_hook.precedence_gate.model' must be a non-empty string"),
+        ],
+    )
+    def test_invalid(self, gate: Any, message: str) -> None:
+        from helpers import make_test_config_dict
+
+        from hypergumbo_tracker.models import ConfigValidationError, _parse_config_dict
+
+        raw = make_test_config_dict()
+        raw["stop_hook"]["precedence_gate"] = gate
+        with pytest.raises(ConfigValidationError, match=message):
+            _parse_config_dict(raw)

@@ -1033,7 +1033,11 @@ class TestCallOpenrouter:
 
 
 class TestReplyFirstPrefaceEscalation:
-    """Preface detector + LLM gate integration with _build_reply_first_guidance."""
+    """Preface detector + LLM gate integration with _build_reply_first_guidance.
+
+    The gate is on in these tests (``precedence_gate_enabled``);
+    :class:`TestPrecedenceGateOptIn` covers the switch.
+    """
 
     def test_prefaced_message_with_other_unreads_calls_gate(
         self, tmp_path: Path,
@@ -1058,11 +1062,11 @@ class TestReplyFirstPrefaceEscalation:
 
         captured: list[str] = []
 
-        def fake(prompt: str) -> str:
+        def fake(prompt: str, model: str = "") -> str:
             captured.append(prompt)
             return "YES"
 
-        config = _make_config()
+        config = _make_config(precedence_gate_enabled=True)
         guidance_dir = tmp_path / "guidance"
         with patch(
             "hypergumbo_tracker.stop_hook._call_openrouter",
@@ -1111,10 +1115,10 @@ class TestReplyFirstPrefaceEscalation:
             ],
         )
 
-        def fake(prompt: str) -> str:
+        def fake(prompt: str, model: str = "") -> str:
             return "NO"
 
-        config = _make_config()
+        config = _make_config(precedence_gate_enabled=True)
         guidance_dir = tmp_path / "guidance"
         with patch(
             "hypergumbo_tracker.stop_hook._call_openrouter",
@@ -1145,11 +1149,11 @@ class TestReplyFirstPrefaceEscalation:
 
         captured: list[str] = []
 
-        def fake(prompt: str) -> str:
+        def fake(prompt: str, model: str = "") -> str:
             captured.append(prompt)
             return "YES"
 
-        config = _make_config()
+        config = _make_config(precedence_gate_enabled=True)
         guidance_dir = tmp_path / "guidance"
         with patch(
             "hypergumbo_tracker.stop_hook._call_openrouter",
@@ -1187,11 +1191,11 @@ class TestReplyFirstPrefaceEscalation:
 
         captured: list[str] = []
 
-        def fake(prompt: str) -> str:
+        def fake(prompt: str, model: str = "") -> str:
             captured.append(prompt)
             return "YES"
 
-        config = _make_config()
+        config = _make_config(precedence_gate_enabled=True)
         guidance_dir = tmp_path / "guidance"
         with patch(
             "hypergumbo_tracker.stop_hook._call_openrouter",
@@ -1225,11 +1229,11 @@ class TestReplyFirstPrefaceEscalation:
 
         captured: list[str] = []
 
-        def fake(prompt: str) -> str:
+        def fake(prompt: str, model: str = "") -> str:
             captured.append(prompt)
             return "NO"
 
-        config = _make_config()
+        config = _make_config(precedence_gate_enabled=True)
         guidance_dir = tmp_path / "guidance"
         with patch(
             "hypergumbo_tracker.stop_hook._call_openrouter",
@@ -1264,10 +1268,10 @@ class TestReplyFirstPrefaceEscalation:
             ],
         )
 
-        def fake(prompt: str) -> str:
+        def fake(prompt: str, model: str = "") -> str:
             return "YES"
 
-        config = _make_config()
+        config = _make_config(precedence_gate_enabled=True)
         guidance_dir = tmp_path / "guidance"
         with patch(
             "hypergumbo_tracker.stop_hook._call_openrouter",
@@ -1286,3 +1290,106 @@ class TestReplyFirstPrefaceEscalation:
             non_block_section = content[non_block_pos:]
             assert "WI-done-urgent" not in non_block_section
         assert esc_pos < content.index("## Blocking items with unread messages")
+
+
+class TestPrecedenceGateOptIn:
+    """No request leaves the machine unless the config turns the gate on AND
+    OPENROUTER_API_KEY is set (ruling D1)."""
+
+    @staticmethod
+    def _two_unreads(tmp_path: Path) -> Path:
+        tracker_root = _setup_tracker(tmp_path)
+        canonical_ops = tracker_root / "tracker" / ".ops"
+        _add_item_with_discussion(
+            canonical_ops, "WI-tagged", "todo_hard",
+            discussion_ops=[
+                {"at": "2026-01-15T10:00:00Z", "by": "human", "actor": "jgstern",
+                 "message": "[[IMPORTANT]] first"},
+            ],
+        )
+        _add_item_with_discussion(
+            canonical_ops, "WI-plain", "todo_hard",
+            discussion_ops=[
+                {"at": "2026-01-15T10:00:00Z", "by": "human", "actor": "jgstern",
+                 "message": "second"},
+            ],
+        )
+        return tracker_root
+
+    @staticmethod
+    def _record_requests(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+        import json as _json
+
+        sent: list[dict[str, Any]] = []
+
+        class FakeResp:
+            def __enter__(self) -> "FakeResp":
+                return self
+
+            def __exit__(self, *a: object) -> bool:
+                return False
+
+            def read(self) -> bytes:
+                return _json.dumps(
+                    {"choices": [{"message": {"content": "YES"}}]}
+                ).encode()
+
+        def fake_urlopen(req: Any, timeout: float = 0) -> FakeResp:
+            sent.append(_json.loads(req.data.decode()))
+            return FakeResp()
+
+        monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+        return sent
+
+    def test_key_set_switch_off_sends_nothing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
+        sent = self._record_requests(monkeypatch)
+        result = generate_guidance(
+            self._two_unreads(tmp_path), guidance_dir=tmp_path / "g",
+            config=_make_config(),
+        )
+        assert sent == []
+        assert "## Escalated" not in Path(result).read_text()
+
+    def test_built_in_defaults_leave_it_off(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from hypergumbo_tracker.models import _DEFAULT_CONFIG_RAW, _parse_config_dict
+
+        monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
+        sent = self._record_requests(monkeypatch)
+        config = _parse_config_dict(_DEFAULT_CONFIG_RAW)
+        assert config.precedence_gate_enabled is False
+        generate_guidance(
+            self._two_unreads(tmp_path), guidance_dir=tmp_path / "g", config=config,
+        )
+        assert sent == []
+
+    def test_switch_on_no_key_sends_nothing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+        sent = self._record_requests(monkeypatch)
+        result = generate_guidance(
+            self._two_unreads(tmp_path), guidance_dir=tmp_path / "g",
+            config=_make_config(precedence_gate_enabled=True),
+        )
+        assert sent == []
+        assert "## Escalated" not in Path(result).read_text()
+
+    def test_switch_on_and_key_asks_the_configured_model(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
+        sent = self._record_requests(monkeypatch)
+        result = generate_guidance(
+            self._two_unreads(tmp_path), guidance_dir=tmp_path / "g",
+            config=_make_config(
+                precedence_gate_enabled=True,
+                precedence_gate_model="example/configured-model",
+            ),
+        )
+        assert [r["model"] for r in sent] == ["example/configured-model"]
+        assert "## Escalated" in Path(result).read_text()

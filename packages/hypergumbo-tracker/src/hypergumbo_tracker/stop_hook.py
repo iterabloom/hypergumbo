@@ -28,9 +28,12 @@ Design rationale:
   (_build_reply_first_guidance, WI-ripuz) that suppresses the TODO list.
   In that branch, items whose first unread message starts with a
   ``[[preface]]`` tag go through an LLM precedence gate (WI-mofaz) that
-  makes an outbound OpenRouter call when OPENROUTER_API_KEY is set; a
-  missing key or failed call means "do not elevate". This replaces the
-  grep-based guidance generation formerly in stop_logic.sh.
+  makes an outbound OpenRouter call only when the tracker config turns it
+  on (``stop_hook.precedence_gate.enabled``; off by default and when the
+  key is absent) AND OPENROUTER_API_KEY is set; the model is the config's
+  ``stop_hook.precedence_gate.model``. Gate off, a missing key or a failed
+  call all mean "do not elevate". This replaces the grep-based guidance
+  generation formerly in stop_logic.sh.
 
 See ADR-0013 for the full design specification.
 """
@@ -48,7 +51,13 @@ import urllib.request
 from pathlib import Path
 from typing import Callable
 
-from hypergumbo_tracker.models import CompiledItem, TrackerConfig, Tier, load_config
+from hypergumbo_tracker.models import (
+    DEFAULT_PRECEDENCE_GATE_MODEL,
+    CompiledItem,
+    TrackerConfig,
+    Tier,
+    load_config,
+)
 from hypergumbo_tracker.store import has_unread_human_messages, unread_human_messages
 from hypergumbo_tracker.trackerset import TrackerSet
 
@@ -59,10 +68,6 @@ from hypergumbo_tracker.trackerset import TrackerSet
 _PREFACE_RE = re.compile(r"^\[\[([^\[\]\s]+)\]\]")
 
 _OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
-_PRECEDENCE_GATE_MODEL = os.environ.get(
-    "TRACKER_PRECEDENCE_GATE_MODEL",
-    "mistralai/mistral-small-3.2-24b-instruct",
-)
 
 
 def count_todos(
@@ -315,6 +320,11 @@ def generate_guidance(
                 all_items=all_items,
                 items_with_unread_blocking=items_with_unread_blocking,
                 unread_non_blocking=unread_non_blocking,
+                gate_model=(
+                    config.precedence_gate_model
+                    if config.precedence_gate_enabled
+                    else None
+                ),
             )
         )
         return str(filepath.resolve())
@@ -393,21 +403,21 @@ def _extract_preface(message: str) -> str | None:
     return m.group(1)
 
 
-def _call_openrouter(prompt: str) -> str:
+def _call_openrouter(prompt: str, model: str = DEFAULT_PRECEDENCE_GATE_MODEL) -> str:
     """Minimal OpenRouter call for the precedence gate (WI-mofaz Phase 2).
 
     Returns the model's text response, or empty string on any failure
     (missing API key, network error, malformed JSON). Intentionally
     fail-soft: the caller treats an empty response as "do not elevate".
-    The OpenRouter domain is already covered by ALLOWED_WEBSITES.md and
-    used by .agent/hooks/_shared/on_transcript_change.py.
+    Reached only when the config turns the gate on: see
+    :func:`_build_reply_first_guidance`.
     """
     api_key = os.environ.get("OPENROUTER_API_KEY", "")
     if not api_key:
         return ""
 
     payload = json.dumps({
-        "model": _PRECEDENCE_GATE_MODEL,
+        "model": model,
         "messages": [{"role": "user", "content": prompt}],
         "max_tokens": 16,
     }).encode()
@@ -485,8 +495,13 @@ def _build_reply_first_guidance(
     all_items: list[CompiledItem],
     items_with_unread_blocking: set[str],
     unread_non_blocking: list[CompiledItem],
+    gate_model: str | None = None,
 ) -> str:
     """Render the REPLY-FIRST CYCLE guidance document (WI-ripuz, WI-mofaz).
+
+    ``gate_model`` is the OpenRouter model of the precedence gate, or None
+    when the config leaves the gate off: then no prefaced message is sent
+    anywhere and nothing is escalated.
 
     Called from generate_guidance when any unread human messages exist.
     Deliberately omits the hard/violated/soft TODO listings and the
@@ -518,17 +533,24 @@ def _build_reply_first_guidance(
             preface_tags[item.id] = tag
 
     elevated: dict[str, str] = {}  # id -> tag (preserves preface_tags order)
-    for item_id, tag in preface_tags.items():
-        others = [i for i in all_unread if i.id != item_id]
-        this = next(i for i in all_unread if i.id == item_id)
-        if _precedence_gate(
-            tag,
-            item_id,
-            this.title,
-            [i.id for i in others],
-            [i.title for i in others],
-        ):
-            elevated[item_id] = tag
+    if gate_model is not None:
+        model: str = gate_model
+
+        def ask(prompt: str) -> str:
+            return _call_openrouter(prompt, model)
+
+        for item_id, tag in preface_tags.items():
+            others = [i for i in all_unread if i.id != item_id]
+            this = next(i for i in all_unread if i.id == item_id)
+            if _precedence_gate(
+                tag,
+                item_id,
+                this.title,
+                [i.id for i in others],
+                [i.title for i in others],
+                api_caller=ask,
+            ):
+                elevated[item_id] = tag
 
     elevated_items = [i for i in all_unread if i.id in elevated]
     elevated_items.sort(key=lambda i: (i.priority, i.id))
