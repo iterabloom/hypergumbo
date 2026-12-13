@@ -25,7 +25,17 @@ A function nested in another hashes the enclosing functions' names beside its
 own (INV-fabih); methods and file-level functions keep ``Class.name`` / ``name``.
 
 Pass 1 collects symbols from every file and fills their docstrings with
-``populate_docstrings_from_tree``. The registry built between passes is a
+``populate_docstrings_from_tree``. Each file's symbols join a ``FileAnalysis``
+through ``add_symbol`` (a second same-name declaration on one line gets its
+``@<column>``, ADR-0036 Ruling 1), and the shared shape step
+(``stamp_shape_ids``) runs once per file, since this ``analyze()`` replaces the
+base loop. A function's or method's ``shape_id`` (spec §6, for
+``repeat-finder``; WI-gifak) is the skeleton of its ``function_definition``
+(output, name, arguments, block), a class's that of its
+``class_definition``. A method declared without a body (in a ``methods
+(Abstract)`` block, or one defined in its own file) parses as a
+``function_signature``, which is not emitted, so no emitted function is
+without a body. The registry built between passes is a
 ``HolderRegistry`` keyed by the bare symbol name (methods too, not
 ``Class.method``) across functions, methods and classes: it keeps every
 declaration of a name, so same-named symbols in different files or classes
@@ -51,9 +61,9 @@ from hypergumbo_core.discovery import classify_dot_m_file, find_files
 from hypergumbo_core.ir import new_execution_id
 from hypergumbo_core.ir import AnalysisRun, Edge, PASS_VERSION, Span, Symbol, _get_python_toolchain, make_pass_id
 from hypergumbo_core.analyze.base import (
-    AnalysisResult, SymbolsAt, TreeSitterAnalyzer, ancestor_labels, make_symbol_id,
-    distinguish_same_line_ids, enclosing_declared_symbol,
-    populate_docstrings_from_tree, symbols_at,
+    AnalysisResult, FileAnalysis, SymbolsAt, TreeSitterAnalyzer, ancestor_labels,
+    make_symbol_id, enclosing_declared_symbol,
+    populate_docstrings_from_tree, stamp_shape_ids, symbols_at,
 )
 
 #: The declarations a MATLAB call is anchored on.
@@ -138,12 +148,13 @@ def _extract_symbols_recursive(
     node: "tree_sitter.Node",
     path: Path,
     repo_root: Path,
-    symbols: list[Symbol],
+    analysis: FileAnalysis,
     run_id: str,
     analyzer: "MatlabAnalyzer",
     class_name: Optional[str] = None,
 ) -> None:
-    """Extract symbols from a syntax tree node recursively."""
+    """Extract symbols from a syntax tree node recursively into ``analysis``,
+    each with its node as the source of its shape."""
     if node.type == "function_definition":
         name = _get_identifier(node)
         if name:
@@ -195,7 +206,7 @@ def _extract_symbols_recursive(
                 cyclomatic_complexity=compute_cyclomatic_complexity(node, "matlab"),
                 line_span=node.end_point[0] - node.start_point[0] + 1,
             )
-            symbols.append(sym)
+            analysis.add_symbol(sym, shape_from=node)
 
     elif node.type == "class_definition":
         name = _get_identifier(node)
@@ -226,7 +237,7 @@ def _extract_symbols_recursive(
                 origin=PASS_ID,
                 meta={"property_count": property_count, "method_count": method_count},
             )
-            symbols.append(sym)
+            analysis.add_symbol(sym, shape_from=node)
 
             # Extract methods within the class
             for child in node.children:
@@ -234,14 +245,14 @@ def _extract_symbols_recursive(
                     for method_child in child.children:
                         if method_child.type == "function_definition":
                             _extract_symbols_recursive(
-                                method_child, path, repo_root, symbols, run_id,
+                                method_child, path, repo_root, analysis, run_id,
                                 analyzer, class_name=name,
                             )
             return  # Don't recursively process class children again
 
     # Recursively process children
     for child in node.children:
-        _extract_symbols_recursive(child, path, repo_root, symbols, run_id, analyzer, class_name)
+        _extract_symbols_recursive(child, path, repo_root, analysis, run_id, analyzer, class_name)
 
 
 def _extract_edges_recursive(
@@ -345,13 +356,12 @@ class MatlabAnalyzer(TreeSitterAnalyzer):
             try:
                 content = path.read_bytes()
                 tree = parser.parse(content)
-                before = len(symbols)
-                _extract_symbols_recursive(tree.root_node, path, repo_root, symbols, run_id, self)
-                # Two same-name declarations on one line are two symbols with one
-                # location id: the later takes its ``@<column>`` (ADR-0036 Ruling 1),
-                # before the edge pass reads an id off a symbol.
-                distinguish_same_line_ids(symbols[before:])
-                populate_docstrings_from_tree(tree.root_node, content, symbols[before:])
+                analysis = FileAnalysis()
+                _extract_symbols_recursive(tree.root_node, path, repo_root, analysis, run_id, self)
+                # This analyze() replaces the base loop: run its shape step here.
+                stamp_shape_ids(analysis)
+                populate_docstrings_from_tree(tree.root_node, content, analysis.symbols)
+                symbols.extend(analysis.symbols)
             except Exception:  # pragma: no cover
                 pass
 
