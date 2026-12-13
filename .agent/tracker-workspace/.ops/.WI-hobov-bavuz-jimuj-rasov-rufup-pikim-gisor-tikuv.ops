@@ -1,0 +1,32 @@
+- op: create  # 2593
+  at: '2026-12-13T02:14:44Z'  # 2593
+  by: agent  # 2593
+  actor: jgstern_agent  # 2593
+  clock: 1  # 2593
+  nonce: '2593'  # 2593
+  data:  # 2593
+    kind: work_item  # 2593
+    title: "A cold survey of this repo spends 634 s in the analyzer phase, about ten times the 65.7 s of 2026-08-17, against 1.8 times the Python source; the growth is in the cross-file second pass and the cause is not established"  # 2593
+    status: todo_hard  # 2593
+    priority: 2  # 2593
+    parent:  # 2593
+    tags:  # 2593
+    - perf  # 2593
+    - performance  # 2593
+    - python_analyzer  # 2593
+    - self_analysis  # 2593
+    isbefore: []  # 2593
+    duplicate_of: []  # 2593
+    not_duplicate_of: []  # 2593
+    pr_ref:  # 2593
+    description: "CONDITION. A cold survey of this repository spends about ten times as long in the analyzer phase as it did on 2026-08-17, while the repository's Python source grew 1.8 times in bytes. The cause is not established.\n\nMEASURED (dev 8e287bd13, 2026-12-13, one run each, the machine otherwise idle; outputs in ~/hypergumbo_lab_notebook/madut_recheck_12122026/):\n\n  cold run_survey, side outputs on (scripts/measure-survey-phase-split.py .)       934.5 s\n    passes/run_all_analyzers     634.1 s   67.9%\n    passes/run_all_linkers       138.4 s   14.8%\n    graph/stamp_symbol_fingerprints  55.5 s    5.9%\n    everything else               106.5 s\n  analyzer phase alone (scripts/measure-analyzer-scaling.py . --caps 1,10,100)\n    max_files=1      2.3 s over    26 files\n    max_files=10    42.5 s over   135 files\n    max_files=100  106.1 s over   543 files\n    uncapped       645.4 s over 3,305 files\n  analyze_python run alone, no other analyzer in the process (py_pass_split.py)     542.8 s over 2,608 files\n    pass 1, _extract_file_analysis   65.5 s   12%\n    pass 2, _extract_edges          315.2 s   58%\n    the rest, not attributed        162.2 s   30%\n\nON 2026-08-17 (the notes on WI-madut, WI-zagij and WI-kazas; commit 8d71876a6): cold run_survey 139.1 s on the path that declines side outputs; analyzer phase 65.7 s over 1,385 files; linkers about 29 s; Python 63.1 s over 1,120 files, 56.3 ms a file.\n\nTHE COMPARISON.\n- Analyzer phase: 65.7 s to 634-645 s, about 9.7 times. Linkers: about 29 s to 138.4 s, about 4.7 times.\n- The repository's tracked Python: 1,131 files and 28.4 MB at 8d71876a6; 2,618 files and 51.4 MB now (2.3 times the files, 1.8 times the bytes). Test files went from 754 to 2,074.\n- The Python analyzer per file: 56.3 ms then, 208 ms now (542.8 s / 2,608), 3.7 times. Pass 1 alone is 25 ms a file now, so the growth is not in parsing and symbol extraction: it is in pass 2 (121 ms a file) and in the unattributed 30% (62 ms a file), which are the parts that read repo-wide data.\n- The two wall clocks are not like for like (side outputs are 39.0 s and sketch 15.0 s of today's run); the analyzer phase is in both paths.\n\nNOT ESTABLISHED, and each is a place the cause could be:\n- Whether the cost per file grows with the size of the repository (pass 2 resolving against more symbols; 79,367 Python symbols and 346,205 edges today), or the analyzer does more work per file than it did (the shared call resolution of ADR-0064, receiver typing, the id schemes v15 to v21 all landed in between), or both. One measurement separates them: today's analyzer on the tree of 8d71876a6, or that commit's analyzer on today's tree. Neither was run.\n- What the unattributed 162.2 s inside analyze_python is.\n- Whether any tree-sitter analyzer grew the same way. The uncapped sweep bills toml 134.9 s over 14 files, elixir 83.3 s over 1 file, c 82.1 s over 4 files and javascript 78.6 s over 37 files, but those are per-pass card seconds under a thread pool beside a 600 s Python pass and cannot be read as cost (WI-nuvam's finding; the card sum is 1.77 times the wall here).\n- Whether another repository shows it. Only this one was measured. WI-rukaz's closing note has flink (14.6k Java files) at 650.6 s on 2026-10-03, analyzers 255 s.\n- Who pays for it. smart-test builds its selection graph in the background with the installed analyzer (start_graph_rebuild), not in the test run; the other callers of a cold survey of this repository (typed-self-map, the scheduled suite's self-analysis, a user's first run) were not timed.\n- One run per figure: no variance.\n\nREPRO. From the repository root, with nothing else running:\n  .venv/bin/python scripts/measure-survey-phase-split.py .\n  .venv/bin/python scripts/measure-analyzer-scaling.py . --caps 1,10,100\n  .venv/bin/python ~/hypergumbo_lab_notebook/madut_recheck_12122026/py_pass_split.py .\nThe first takes about 16 minutes, the second about 14, the third about 9.\n\nRELATED. The owner parked processing-efficiency work on 2026-08-17 (\"I guess we've mined all the processing efficiency that's reasonable to mine at this point in the hypergumbo project\") with this repository at 139.1 s; that figure no longer holds. WI-kukor (cache each file's first pass) addresses at most the 12% that is pass 1. WI-madut, WI-zagij, WI-kazas: the parked items whose notes hold the August figures. WI-bavuz (done, 2026-09): the Python pass at 87.5% of analysis time with a per-file cost that varied 7.1 times between two repositories.\n\nCLOSE WHEN: (1) a measurement separates \"the repository grew\" from \"the analyzer does more per file\" (one of the two cross runs above) and the result is recorded here; AND (2) the part of analyze_python's time now unattributed is named; AND (3) either a change lands and the analyzer phase of a cold survey of this repository is re-measured and recorded here, or the owner rules the present cost accepted. A finding that the growth is several mechanisms closes this item into one item per mechanism."  # 2593
+    fields: {}  # 2593
+- op: update  # 0f27
+  at: '2026-12-13T02:15:32Z'  # 0f27
+  by: agent  # 0f27
+  actor: jgstern_agent  # 0f27
+  clock: 2  # 0f27
+  nonce: 0f27  # 0f27
+  set: {}  # 0f27
+  add:  # 0f27
+    not_duplicate_of: [WI-mahif-mukun-dojad-hanit-gifus-bukod-hazot-zajik]  # 0f27
