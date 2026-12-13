@@ -6,8 +6,8 @@
 
 (a line, lines, a name, a module, a path; every reference printed feeds back in). The module is the file under packages/*/src
 whose dotted name ends in the name given, hypergumbo_core first when several match (the header says so). Exit 2, reason on stderr, when nothing matches. Four blocks:
-1. What docs/hypergumbo.io-allowlist.yaml CLAIMS about the enclosing function, module defaults filled in, sites with the same fields grouped; a marked line without the primitive's last name (for a subscript write, the name subscripted) gets a note.
-2. The whole ENCLOSING FUNCTION (the outermost def, as the allowlist names it), decorators and docstring included, never truncated, the given lines marked ">".
+1. What docs/hypergumbo.io-allowlist.yaml CLAIMS about the enclosing function and the defs nested in it (the allowlist names those `outer.inner`; such an entry is tagged "(in outer.inner)"), module defaults filled in, sites with the same fields grouped; a marked line without the primitive's last name (for a subscript write, the name subscripted) gets a note.
+2. The whole ENCLOSING FUNCTION (the outermost def; a method is `Class.method`), decorators and docstring included, never truncated, the given lines marked ">".
 3. What it READS from its own module: constants in full (where a target lives), same-file defs as one
    line with their length, imports as the name and its line. Module-level bindings only, less what the
    function binds itself (parameter, assignment, local import; `global` exempts) and annotation-only names.
@@ -102,13 +102,14 @@ def tail(primitive: str) -> str:  # the name a source line shows: os.environ[k] 
 
 def claims(root: Path, module: str, fn: str, marked: list, lines: list) -> list:
     block = yaml.safe_load((root / ALLOWLIST).read_text(encoding="utf-8"))["modules"].get(module, {})
-    sites = [{**block, **s} for s in block.get("sites", []) if s["function"] == fn]
+    sites = [{**block, **s} for s in block.get("sites", []) if (s["function"] + ".").startswith(fn + ".")]  # fn's own and its nested defs'
     if not sites:
         return [f"allowlist: no entry for {fn} in {module}"]
     groups: dict = {}
+    nested = {s["function"]: f" (in {s['function']})" for s in sites} | {fn: ""}
     for s in sites:
         key = (s["family"], s.get("zone"), s.get("target"), "; ".join(s.get("commands") or []), s.get("purpose"), s.get("finding"))
-        groups.setdefault(key, []).append(f"{s['primitive']} x{s.get('count', 1)}")
+        groups.setdefault(key, []).append(f"{s['primitive']} x{s.get('count', 1)}{nested[s['function']]}")
     out = [f"allowlist says ({ALLOWLIST}):"]
     for (family, zone, target, commands, purpose, finding), prims in groups.items():
         out.append(f"  {family}  {', '.join(prims)}  zone {zone}")
