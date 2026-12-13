@@ -359,6 +359,9 @@ class FileAnalysis:
     shape_keywords: frozenset[str] = frozenset()
     """Words whose text the shape step keeps (:func:`cst_structure`): set by
     an analyzer whose grammar spells control flow as plain symbols."""
+    shape_keyword_heads: frozenset[str] = frozenset()
+    """Node types whose first named child is a form's operator: the only
+    place a keyword's text is kept (:func:`cst_structure`)."""
     class_field_types: dict[str, dict[str, str]] = field(default_factory=dict)
     """Maps class/struct name → {field_name → type_name}.
 
@@ -1866,6 +1869,7 @@ ShapeSource = Union["tree_sitter.Node", Sequence["tree_sitter.Node"]]
 
 def cst_structure(
     node: "tree_sitter.Node", keywords: AbstractSet[str] = frozenset(),
+    heads: AbstractSet[str] = frozenset(),
 ) -> str:
     """Build an S-expression skeleton of a CST subtree.
 
@@ -1883,22 +1887,31 @@ def cst_structure(
     ``keywords``: words whose TEXT is part of the structure. In a grammar
     that spells control flow as ordinary symbols (a Lisp's ``(if ...)``, an
     Elixir ``if`` macro call), ``if`` and ``max`` are both a ``symbol``, and
-    ``(if (> x 1) 1 2)`` would share a shape with ``(max (> x 1) 1 2)``. A
-    named node whose text is one of them is emitted as ``type=text`` and not
-    descended. Only nodes no longer than the longest keyword are read, so an
-    analyzer that names none pays one comparison per node and gets the same
-    skeleton as before.
+    ``(if (> x 1) 1 2)`` would share a shape with ``(max (> x 1) 1 2)``.
+    ``heads``: the node types whose FIRST named child is the operator of the
+    form (a Lisp list, an Elixir call, a Wolfram call). A node whose text is
+    a keyword is emitted as ``type=text``, and not descended, only in that
+    head position: a parameter or a local spelled ``case`` is an ordinary
+    name and keeps the skeleton name-free. Keywords without heads are
+    refused (``ValueError``). A form whose head position holds something
+    that is not the operator (a Common Lisp lambda list ``(case x)``) is
+    read as if it were: the cost is a shape that tells such a list apart by
+    its first parameter's name. Only nodes no longer than the longest
+    keyword are read, so an analyzer that names none pays nothing and gets
+    the same skeleton as before.
     """
+    if keywords and not heads:
+        raise ValueError("cst_structure: keywords need the head node types")
     parts: list[str] = []
     skip = SHAPE_SKIP_TYPES
     longest = max((len(k) for k in keywords), default=0)
-    # Stack entries: (node | None, phase)
+    # Stack entries: (node | None, phase, in head position)
     #   phase 0 → process / open the node
     #   phase 1 → close the node (append ")")
-    stack: list[tuple["tree_sitter.Node | None", int]] = [(node, 0)]
+    stack: list[tuple["tree_sitter.Node | None", int, bool]] = [(node, 0, False)]
 
     while stack:
-        current, phase = stack.pop()
+        current, phase, is_head = stack.pop()
 
         if phase == 1:
             parts.append(")")
@@ -1910,7 +1923,7 @@ def cst_structure(
         if not current.is_named or current.type in skip:
             continue
 
-        if longest and current.end_byte - current.start_byte <= longest:
+        if is_head and current.end_byte - current.start_byte <= longest:
             text = (current.text or b"").decode("utf-8", "replace")
             if text in keywords:
                 parts.append(f"{current.type}={text}")
@@ -1928,15 +1941,17 @@ def cst_structure(
         else:
             # Non-leaf: open S-expression, push closing marker + children
             parts.append(f"({current.type}")
-            stack.append((None, 1))
-            for child in reversed(named_children):
-                stack.append((child, 0))
+            stack.append((None, 1, False))
+            opens_form = longest > 0 and current.type in heads
+            for i in range(len(named_children) - 1, -1, -1):
+                stack.append((named_children[i], 0, opens_form and i == 0))
 
     return " ".join(parts)
 
 
 def compute_shape_id(
     source: ShapeSource, keywords: AbstractSet[str] = frozenset(),
+    heads: AbstractSet[str] = frozenset(),
 ) -> ShapeId:
     """The tree-sitter ``shape_id`` of one node, or of a run of sibling nodes.
 
@@ -1946,7 +1961,7 @@ def compute_shape_id(
     A run hashes its members' skeletons in order, joined as one, so a run of
     one node has the same value as the node alone. An empty run is refused
     (``ValueError``): it would hash the empty skeleton, one shape every such
-    symbol would share. ``keywords``: see :func:`cst_structure`.
+    symbol would share. ``keywords`` and ``heads``: see :func:`cst_structure`.
 
     Walks the tree-sitter concrete syntax tree non-recursively, strips
     identifiers, literals, comments, and punctuation, then hashes the
@@ -1974,7 +1989,7 @@ def compute_shape_id(
     )
     if not nodes:
         raise ValueError("compute_shape_id: an empty run of nodes has no shape")
-    return mint_shape_id(" ".join(cst_structure(n, keywords) for n in nodes))
+    return mint_shape_id(" ".join(cst_structure(n, keywords, heads) for n in nodes))
 
 
 def stamp_shape_ids(analysis: "FileAnalysis") -> None:
@@ -2002,7 +2017,8 @@ def stamp_shape_ids(analysis: "FileAnalysis") -> None:
     for sym_id, source in sources.items():
         sym = last_by_id.get(sym_id)
         if sym is not None and sym.shape_id is None:
-            sym.shape_id = compute_shape_id(source, analysis.shape_keywords)
+            sym.shape_id = compute_shape_id(
+                source, analysis.shape_keywords, analysis.shape_keyword_heads)
 
 
 #: How a stable id is written when it is folded into ANOTHER id's hash input

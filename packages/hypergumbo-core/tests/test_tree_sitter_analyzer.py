@@ -2091,19 +2091,32 @@ class TestShapeKeywords:
 
     def test_a_named_keyword_tells_them_apart(self) -> None:
         a, b = self._form(b"(if (> x 1) 1 2)"), self._form(b"(max (> x 1) 1 2)")
-        words = frozenset({"if", "when"})
-        assert compute_shape_id(a, words) != compute_shape_id(b, words)
-        assert "sym_lit=if" in cst_structure(a, words)
+        words, heads = frozenset({"if", "when"}), frozenset({"list_lit"})
+        assert compute_shape_id(a, words, heads) != compute_shape_id(b, words, heads)
+        assert "sym_lit=if" in cst_structure(a, words, heads)
         # the same keyword in two clones still matches
         c = self._form(b"(if (> y 9) 3 4)")
-        assert compute_shape_id(a, words) == compute_shape_id(c, words)
+        assert compute_shape_id(a, words, heads) == compute_shape_id(c, words, heads)
+
+    def test_a_keyword_counts_only_at_the_head_of_a_form(self) -> None:
+        words, heads = frozenset({"if"}), frozenset({"list_lit"})
+        named_if = self._form(b"(defn p [if] (+ if 1))")
+        named_x = self._form(b"(defn p [x] (+ x 1))")
+        assert compute_shape_id(named_if, words, heads) == compute_shape_id(
+            named_x, words, heads)
+        assert "=if" not in cst_structure(named_if, words, heads)
+
+    def test_keywords_without_heads_are_refused(self) -> None:
+        with pytest.raises(ValueError):
+            compute_shape_id(self._form(b"(if a b c)"), frozenset({"if"}))
 
     def test_the_step_reads_the_analysis_keywords(self) -> None:
         analysis = FileAnalysis()
         analysis.shape_keywords = frozenset({"if"})
+        analysis.shape_keyword_heads = frozenset({"list_lit"})
         sym = TestTheOneShapeStep._sym("k")
         analysis.add_symbol(sym, shape_from=self._form(b"(if (> x 1) 1 2)"))
         stamp_shape_ids(analysis)
         assert sym.shape_id == compute_shape_id(
-            self._form(b"(if (> x 1) 1 2)"), frozenset({"if"}))
+            self._form(b"(if (> x 1) 1 2)"), frozenset({"if"}), frozenset({"list_lit"}))
         assert sym.shape_id != compute_shape_id(self._form(b"(if (> x 1) 1 2)"))
