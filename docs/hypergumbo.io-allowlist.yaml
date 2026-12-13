@@ -117,9 +117,10 @@ modules:
       family: process
       count: 1
       zone: install
-      target: python -m pip install <tmp scaffold whose setup.py compiles the packaged
-        hypergumbo_core/vendor/tree-sitter-<name>/src>; python -c 'import tree_sitter_<name>'
-        (post-install check)
+      target: python -m pip install <tmp scaffold, named by its absolute path, whose setup.py
+        compiles the packaged hypergumbo_core/vendor/tree-sitter-<name>/src>; python -c 'import
+        tree_sitter_<name>' (post-install check); both started in the filesystem root, never
+        the directory the command is typed in
       purpose: build and install the three source-only grammars from vendored source (no clone,
         no download by hypergumbo; pip resolves build deps)
     - function: check_grammar_availability
@@ -151,7 +152,8 @@ modules:
       family: process
       count: 1
       target: python -c 'from hypergumbo_core.sketch_embeddings import fetch_embedding_models;
-        fetch_embedding_models()' (downloads the two embedding models from huggingface.co)
+        fetch_embedding_models()' (downloads the two embedding models from huggingface.co);
+        started in the filesystem root, never the directory the command is typed in
       commands:
       - install-embeddings
       - add-extras
@@ -161,7 +163,8 @@ modules:
       primitive: subprocess.run
       family: process
       count: 1
-      target: python -m pip install sentence-transformers~=5.7
+      target: python -m pip install sentence-transformers~=5.7; started in the filesystem
+        root, never the directory the command is typed in
       commands:
       - add-extras
       purpose: install the embedding extras (pip; downloads from PyPI)
@@ -178,7 +181,8 @@ modules:
       primitive: subprocess.run
       family: process
       count: 1
-      target: python -m pip uninstall -y sentence-transformers
+      target: python -m pip uninstall -y sentence-transformers; started in the filesystem
+        root, never the directory the command is typed in
       commands:
       - remove-extras
       purpose: remove the embedding extras
@@ -186,7 +190,8 @@ modules:
       primitive: subprocess.run
       family: process
       count: 1
-      target: python -m pip uninstall -y tree-sitter-lean tree-sitter-wolfram tree-sitter-circom
+      target: python -m pip uninstall -y tree-sitter-lean tree-sitter-wolfram tree-sitter-circom;
+        started in the filesystem root, never the directory the command is typed in
       commands:
       - remove-extras
       purpose: remove the source-built grammars
@@ -194,7 +199,8 @@ modules:
       primitive: subprocess.run
       family: process
       count: 1
-      target: python -m pip install sentence-transformers~=5.7
+      target: python -m pip install sentence-transformers~=5.7; started in the filesystem
+        root, never the directory the command is typed in
       commands:
       - install-embeddings
       purpose: install sentence-transformers; this call does not fetch the models, the command
@@ -204,7 +210,8 @@ modules:
       family: process
       count: 2
       target: python -m pip uninstall -y sentence-transformers (and torch, torchvision, torchaudio
-        with --all)
+        with --all); each started in the filesystem root, never the directory the command is
+        typed in
       commands:
       - uninstall-embeddings
       purpose: remove sentence-transformers (optionally PyTorch)

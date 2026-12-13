@@ -214,6 +214,15 @@ def neutral_directory() -> str:
     only ``/`` itself, which only the administrator can write, where a
     directory under the system temp directory would also have ``/tmp``
     above it, which every local user can.
+
+    A launch of this interpreter as ``python -m <module>`` or ``python -c
+    <code>`` starts here too (the install commands' pip and their two
+    checks): both forms put the working directory first on ``sys.path``,
+    and an inherited one is wherever the user typed the command, very often
+    the repository about to be analysed, whose ``pip.py`` would then run in
+    pip's place. The directory is given rather than the interpreter's
+    ``-P``, which Python 3.10 does not have. A path such a launch names is
+    made absolute first.
     """
     return os.path.abspath(os.sep)
 

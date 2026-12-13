@@ -368,6 +368,8 @@ Each statement below was checked against the code on 2026-11-06.
 
 None of these run unless you invoke them. The analysed repository cannot switch on any of them.
 
+The commands that run pip (`install-embeddings`, `uninstall-embeddings`, `build-grammars`, `add-extras`, `remove-extras`) start it as `python -m pip` with the interpreter hypergumbo itself runs under, in the filesystem root and not in the directory you type the command in. The same holds for the two checks they run as `python -c` (the model download and the import of each built grammar). Python puts the working directory first on its import path for both forms, so started in your directory, a `pip.py` there, or a folder named `hypergumbo_core` or `tree_sitter_lean`, would have run in place of the installed one. `install-rust-analyzer` and `uninstall-rust-analyzer` are not started that way: rustup runs in the directory you type them in, and a `rust-toolchain.toml` there or above it names the toolchain rustup acts on.
+
 | Command | What it does |
 |---|---|
 | `install-gitleaks` | Downloads gitleaks 8.30.0 from github.com into `~/.local/bin/`, refusing an archive whose SHA-256 differs from the one gitleaks published for that release. gitleaks publishes no signatures. |

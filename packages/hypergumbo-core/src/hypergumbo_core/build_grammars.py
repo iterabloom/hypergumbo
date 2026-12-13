@@ -55,6 +55,7 @@ from .safety_zones import (
     tmp_artifact_rmtree,
     tmp_artifact_write,
 )
+from .tool_path import neutral_directory
 
 
 # INV-bazoz: the vendor tree is package data beside this module, so the
@@ -282,10 +283,12 @@ def build_grammar(
     if not quiet:  # pragma: no cover
         print("Building and installing...")
     try:
-        cmd = [sys.executable, "-m", "pip", "install", str(pkg_dir)]
+        # pip starts where no repository is (below), so the scaffold is
+        # named to it by an absolute path.
+        cmd = [sys.executable, "-m", "pip", "install", str(pkg_dir.resolve())]
         if quiet:
             cmd.append("--quiet")
-        _run_command(cmd)
+        _run_command(cmd, cwd=neutral_directory())
     except subprocess.CalledProcessError as e:
         if not quiet:  # pragma: no cover
             print(f"Error installing package: {e}")
@@ -360,7 +363,8 @@ def _build_all_in(build_dir: Path, quiet: bool) -> dict[str, bool]:
                             f"import tree_sitter_{spec.name}; "
                             f"print('tree-sitter-{spec.name}:', "
                             f"tree_sitter_{spec.name}.language())",
-                        ]
+                        ],
+                        cwd=neutral_directory(),
                     )
                 except subprocess.CalledProcessError:
                     print(f"  Warning: tree-sitter-{spec.name} import failed")

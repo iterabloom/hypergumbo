@@ -16,6 +16,10 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 - **Python analysis no longer re-reads the I/O catalogue each time it looks up a module that is not a file of the repository** (a slowdown that shipped in 11.0.0). Every standard-library or undeclared third-party import a call went through cost a read of the catalogue files. On hypergumbo's own tree (2,608 Python files) the Python pass took 547 s and now takes 208 s, and a cold run of the whole tool 563 s where it took 935 s; the symbols and edges are the same.
 
+### Security
+
+- **The install commands no longer run a `pip.py` from the directory they are typed in.** `install-embeddings`, `uninstall-embeddings`, `build-grammars`, `add-extras` and `remove-extras` start pip as `python -m pip`, and two checks as `python -c`, and Python puts the working directory first on its import path for both. Typed in a directory holding a file `pip.py` (or a folder named `hypergumbo_core` or `tree_sitter_lean`), `hypergumbo uninstall-embeddings` ran that file with pip's arguments and reported success. The nine launches now start in the filesystem root. No analysis command was affected. Not changed: `install-rust-analyzer` still starts rustup in the directory you type it in, where a `rust-toolchain.toml` names the toolchain it acts on.
+
 ### Development tools and CI
 
 - **The I/O allowlist says what the code does for two backends.** Its scip-typescript entries call the backend on by default when installed (they said opt-in), and the scip-python entry lists every program that launch starts and where its script lives. `scripts/show-site` shows the entry of a site inside a nested function, where it printed "no entry".
