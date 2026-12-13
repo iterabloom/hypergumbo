@@ -18,6 +18,8 @@ This package is independently versioned from the main hypergumbo tool and licens
 
 ### Fixed
 
+- **The `scripts/tracker` shim `htrac setup` writes falls back to `python3 -I`**, isolated, when no `hypergumbo-tracker` is on PATH. Plain `python3 -m` put the working directory first on `sys.path`, so a `hypergumbo_tracker` package in the repository it was typed in ran instead of the installed tracker.
+
 - **The missing-token messages give the line to put in the repository's `.env`** (`NAME=<token>`, the first configured variable), say why a file and not an `export` (an exported variable is gone after a reboot or in a new terminal), and name `gh auth token` only as where a GitHub CLI user finds the value. They suggested `export GH_TOKEN="$(gh auth token)"`, which lasts one shell. The README has a "Recommended deployment" section: two accounts, one install the agent can run but not change, the config under `/etc`, and a token of the agent's own in `.env`.
 
 - **The TUI's New Item dialog preselects the status `htrac add` would give the item** (the config's `default_status`, or the kind's rule), instead of the first status in the config.

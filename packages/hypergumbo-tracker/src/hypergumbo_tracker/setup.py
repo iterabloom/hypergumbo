@@ -2393,9 +2393,11 @@ if command -v hypergumbo-tracker &>/dev/null; then
     exec hypergumbo-tracker "$@"
 fi
 
-# Fallback: try running as module
-if python3 -c "import hypergumbo_tracker" &>/dev/null 2>&1; then
-    exec python3 -m hypergumbo_tracker.cli "$@"
+# Fallback: run the module, isolated (-I): plain -c/-m put the working
+# directory first on sys.path, so a hypergumbo_tracker package in the
+# repository this is typed in would run instead of the installed one.
+if python3 -I -c "import hypergumbo_tracker" &>/dev/null 2>&1; then
+    exec python3 -I -m hypergumbo_tracker.cli "$@"
 fi
 
 echo "error: hypergumbo-tracker is not installed." >&2

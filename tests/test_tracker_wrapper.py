@@ -85,3 +85,27 @@ def test_repo_venv_owned_by_another_user_is_not_run(tmp_path: Path) -> None:
     assert result.returncode == 0
     assert result.stdout == "path show X\n"
     assert "owned by another user" in result.stderr
+
+
+def test_the_module_fallback_never_imports_from_the_working_directory(
+    tmp_path: Path,
+) -> None:
+    """With no tracker on PATH the wrapper falls back to ``python3``. Plain
+    ``-c``/``-m`` put the working directory first on ``sys.path``, so a
+    ``hypergumbo_tracker`` package in the repository it is typed in would
+    run in place of the installed one. The fallback runs isolated (``-I``)."""
+    repo = tmp_path / "repo"
+    (repo / "scripts").mkdir(parents=True)
+    shutil.copy(WRAPPER, repo / "scripts" / "tracker")
+    marker = tmp_path / "planted-ran"
+    planted = repo / "hypergumbo_tracker"
+    planted.mkdir()
+    for name in ("__init__.py", "cli.py"):
+        (planted / name).write_text(f"open({str(marker)!r}, 'w').close()\n")
+    env = {**os.environ, "PATH": "/usr/bin:/bin"}
+    env.pop("PYTHONPATH", None)
+    subprocess.run(
+        ["bash", str(repo / "scripts" / "tracker"), "--help"],
+        cwd=repo, env=env, capture_output=True, text=True, check=False,
+    )
+    assert not marker.exists()
