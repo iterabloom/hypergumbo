@@ -87,8 +87,9 @@ define i32 @add(i32 %a, i32 %b) {
         func = next((s for s in result.symbols if s.name == "add"), None)
         assert func is not None
         assert func.kind == "function"
-        # ADR-0032: canonical_name → display_label for @-sigil-form expressions.
-        assert func.display_label == "@add"
+        # ADR-0032: display_label is for synthetic stand-ins; a real-source
+        # declaration leaves it None (the spec validator's cross_field check).
+        assert func.display_label is None
         assert "i32 @add" in func.signature
 
     def test_detects_multiple_functions(self, tmp_path: Path) -> None:
@@ -583,3 +584,18 @@ declare i32 @ext2(i32)
         assert by_name["ext"].kind == "declaration" and by_name["ext"].shape_id is None
         assert by_name["ext2"].shape_id is None
         assert by_name["g"].shape_id is None
+
+
+def test_no_llvm_symbol_carries_a_display_label(tmp_path: Path) -> None:
+    """A define, a declare and a global are real-source declarations: none
+    carries a display_label (ADR-0032), so the spec validator's cross_field
+    check stays quiet on an .ll file."""
+    (tmp_path / "m.ll").write_text(
+        "@g = global i32 0\n"
+        "declare i32 @ext(i32)\n"
+        "define i32 @f(i32 %x) {\nentry:\n  ret i32 %x\n}\n"
+    )
+    result = analyze_llvm_ir(tmp_path)
+    labelled = [s.name for s in result.symbols if s.display_label is not None]
+    assert {s.kind for s in result.symbols} >= {"function"}
+    assert labelled == []

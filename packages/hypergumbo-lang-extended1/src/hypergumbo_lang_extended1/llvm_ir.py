@@ -248,7 +248,6 @@ def _extract_symbols_from_tree(
                         ),
                         origin=PASS_ID,
                         origin_run_id=run_id,
-                        display_label=f"@{name}",
                         signature=signature,
                         meta=meta,
                         cyclomatic_complexity=compute_cyclomatic_complexity(node, "llvm_ir"),
@@ -293,7 +292,6 @@ def _extract_symbols_from_tree(
                         ),
                         origin=PASS_ID,
                         origin_run_id=run_id,
-                        display_label=f"@{name}",
                         signature=signature,
                         meta=meta,
                     )
@@ -322,7 +320,6 @@ def _extract_symbols_from_tree(
                     ),
                     origin=PASS_ID,
                     origin_run_id=run_id,
-                    display_label=f"@{name}",
                 )
                 analysis.add_symbol(symbol)
                 analysis.symbol_by_name[name] = symbol
