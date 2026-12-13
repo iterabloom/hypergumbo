@@ -46,15 +46,6 @@ from hypergumbo_tracker.models import _DEFAULT_CONFIG_RAW
 
 _BANNED = ("hypergumbo_lab_notebook", "codeberg", "iterabloom", "scripts/tracker")
 
-#: Every status name the tracker's configs have used (the built-in config and
-#: hypergumbo's). A name from this list in the AGENTS.md block must be one the
-#: loaded config defines.
-_STATUS_VOCABULARY = (
-    "todo_hard", "todo_soft", "in_progress", "needs_human_review", "done",
-    "wont_do", "deleted", "violated", "pending_validation", "satisfied",
-    "holding", "blocked",
-)
-
 #: The statuses of the host-protected config used in ``protected`` mode.
 _PROTECTED_STATUSES = ["todo_hard", "todo_soft", "done", "wont_do", "deleted"]
 
@@ -114,14 +105,46 @@ def _htrac(argv: list[str], capsys: pytest.CaptureFixture[str]) -> str:
     return out + err
 
 
-def _block_statuses(agents_md: str) -> set[str]:
-    """Statuses the AGENTS.md text names as statuses: in backticks or after
-    ``--status``."""
-    named = set()
-    for status in _STATUS_VOCABULARY:
-        if re.search(rf"`{status}`|--status {status}\b", agents_md):
-            named.add(status)
-    return named
+def _subcommands() -> set[str]:
+    """The names of ``htrac``'s subcommands."""
+    import argparse
+
+    from hypergumbo_tracker.cli import _build_parser
+
+    actions = _build_parser()._subparsers._group_actions  # type: ignore[union-attr]
+    return {
+        name for action in actions
+        if isinstance(action, argparse._SubParsersAction)
+        for name in action.choices
+    }
+
+
+def _block_statuses(agents_md: str, *, kinds: set[str]) -> set[str]:
+    """The words the AGENTS.md text uses as statuses, whatever they are.
+
+    Every lone word in backticks (a status in a list, as in "(`done`,
+    `wont_do`)", or a heading such as "**`x` status:**") and every word after
+    ``--status``, less the words that are something else: a subcommand
+    (`ready`, `list`, `discuss`) or one of the config's kinds. Nothing here
+    names a status, so a status word no config has used is still read.
+    """
+    words = set(re.findall(r"`([a-z][a-z0-9_]*)`", agents_md))
+    words |= set(re.findall(r"--status\s+([a-z][a-z0-9_]*)\b", agents_md))
+    return words - _subcommands() - kinds
+
+
+def test_the_status_check_sees_a_status_it_was_not_told_about() -> None:
+    """A status word no config has used (``wontfix``) is still caught: the
+    check reads the block's status words, it does not look for known ones."""
+    block = (
+        "**Resolution Rationale:** a resolved state (`done`, `wontfix`).\n"
+        "htrac update INV-foo --status shipped\n"
+        "**`parked` status:** for later.\n"
+        "Use `htrac ready` (not `list`); `ready` filters. `work_item` items.\n"
+    )
+    assert _block_statuses(block, kinds={"work_item"}) == {
+        "done", "wontfix", "shipped", "parked",
+    }
 
 
 def test_fresh_repository_adopts_the_tracker(
@@ -190,7 +213,25 @@ def test_fresh_repository_adopts_the_tracker(
     )
     agents_md = (repo / "AGENTS.md").read_text()
     assert "`htrac ready`" in agents_md
-    assert _block_statuses(agents_md) <= statuses
+    kinds = set(_DEFAULT_CONFIG_RAW["kinds"])
+    named = _block_statuses(agents_md, kinds=kinds)
+    assert "done" in named  # reach: the block names statuses at all
+    assert named <= statuses, named - statuses
+
+    # .git/config: the one tracker entry is the textconv driver, run by the
+    # package's own command.
+    git_config = subprocess.run(
+        ["git", "config", "--file", str(repo / ".git" / "config"), "--list"],  # noqa: S607
+        check=True, capture_output=True, text=True,
+    ).stdout.splitlines()
+    assert git_config, "reach: .git/config lists nothing"
+    tracker_entries = [
+        line for line in git_config
+        if "tracker" in line.lower() or "htrac" in line.lower()
+    ]
+    assert tracker_entries == ["diff.tracker.textconv=hypergumbo-tracker textconv"]
+    for word in _BANNED:
+        assert not any(word in line for line in git_config), word
 
 
 _README = Path(__file__).resolve().parents[1] / "README.md"
