@@ -564,10 +564,12 @@ class TestCommonLispShapeId:
 
 
 def test_commonlisp_shape_keeps_its_control_forms(tmp_path: Path) -> None:
-    """An ``if`` form and a ``max`` call of the same arguments are two shapes,
-    in either case (``_COMMONLISP_SHAPE_KEYWORDS``); ordinary function names
-    are not kept. The kept text is the text as written, so ``IF`` and ``if``
-    are two shapes."""
+    """An ``if`` form and a ``max`` call of the same arguments are two shapes
+    (``_COMMONLISP_CONTROL_WORDS``); ordinary function names are not kept.
+    The reader folds case, and so does the shape step
+    (``FileAnalysis.shape_keyword_casefold``): ``if``, ``IF`` and ``If`` are
+    one shape. A mixed-case ``If`` once hashed as a plain call, a false clone
+    of ``(max ...)`` that complexity (which folds case) counted as a branch."""
     make_lisp_file(tmp_path, "kw.lisp", (
         "(defun a (x) (if (> x 10) 1 2))\n"
         "(defun b (y) (if (> y 20) 3 4))\n"
@@ -575,15 +577,18 @@ def test_commonlisp_shape_keeps_its_control_forms(tmp_path: Path) -> None:
         "(defun d (x) (min (> x 10) 1 2))\n"
         "(defun e (x) (IF (> x 10) 1 2))\n"
         "(defun f (x) (MAX (> x 10) 1 2))\n"
+        "(defun g (x) (If (> x 10) 1 2))\n"
+        "(defun h (x) (Max (> x 10) 1 2))\n"
     ))
-    by_name = {s.name: s.shape_id for s in analyze_commonlisp(tmp_path).symbols
-               if s.kind == "function"}
+    symbols = [s for s in analyze_commonlisp(tmp_path).symbols if s.kind == "function"]
+    by_name = {s.name: s.shape_id for s in symbols}
     assert by_name["a"] is not None  # reach
-    assert by_name["a"] == by_name["b"]
+    assert by_name["a"] == by_name["b"] == by_name["e"] == by_name["g"]
+    assert by_name["c"] == by_name["d"] == by_name["f"] == by_name["h"]
     assert by_name["c"] != by_name["a"]
-    assert by_name["c"] == by_name["d"]
-    assert by_name["e"] != by_name["f"]
-    assert by_name["f"] == by_name["c"]
+    # The shape and the complexity read the same forms as control flow.
+    cc = {s.name: s.cyclomatic_complexity for s in symbols}
+    assert cc["g"] == cc["a"] and cc["h"] == cc["c"]
 
 
 def test_commonlisp_shape_ignores_a_name_spelled_like_a_control_form(tmp_path: Path) -> None:

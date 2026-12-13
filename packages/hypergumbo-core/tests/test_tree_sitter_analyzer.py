@@ -2106,6 +2106,19 @@ class TestShapeKeywords:
             named_x, words, heads)
         assert "=if" not in cst_structure(named_if, words, heads)
 
+    def test_a_case_folding_language_compares_heads_lower_cased(self) -> None:
+        words, heads = frozenset({"if"}), frozenset({"list_lit"})
+        upper, mixed, lower = (self._form(t) for t in (
+            b"(IF (> x 1) 1 2)", b"(If (> x 1) 1 2)", b"(if (> x 1) 1 2)"))
+        call = self._form(b"(max (> x 1) 1 2)")
+        folded = {compute_shape_id(f, words, heads, casefold=True)
+                  for f in (upper, mixed, lower)}
+        assert len(folded) == 1
+        assert folded != {compute_shape_id(call, words, heads, casefold=True)}
+        assert "sym_lit=if" in cst_structure(upper, words, heads, casefold=True)
+        # Without the fold, the text is kept as written.
+        assert compute_shape_id(upper, words, heads) != compute_shape_id(lower, words, heads)
+
     def test_keywords_without_heads_are_refused(self) -> None:
         with pytest.raises(ValueError):
             compute_shape_id(self._form(b"(if a b c)"), frozenset({"if"}))
