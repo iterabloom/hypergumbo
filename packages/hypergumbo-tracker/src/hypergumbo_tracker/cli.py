@@ -3539,7 +3539,8 @@ def _maybe_auto_sync(tracker_root: Path) -> None:
     (default: ``AUTO_SYNC_DEFAULT_THRESHOLD``, 80; 0 = disabled).  Runs ``preflight_check()`` and
     ``do_sync()`` if the threshold is exceeded.  All output goes to stderr
     to preserve ``--json`` stdout.  Exceptions are caught and logged — this
-    function never raises.
+    function never raises.  In a repository without the sync remote (the
+    config's ``sync.remote``) it does nothing.
 
     PR Wait Gate
     ~~~~~~~~~~~~
@@ -3564,6 +3565,8 @@ def _maybe_auto_sync(tracker_root: Path) -> None:
         pending_sync_lines,
         preflight_check,
         prune_superseded_sync_branches,
+        remote_configured,
+        sync_target,
     )
 
     try:
@@ -3603,6 +3606,12 @@ def _maybe_auto_sync(tracker_root: Path) -> None:
         try:
             tracker_root.resolve().relative_to(repo_root.resolve())
         except ValueError:
+            return
+
+        # No sync remote, nothing to sync to: the reminder says the changes
+        # stay local, rather than every command past the threshold reporting
+        # a failed preflight.
+        if not remote_configured(repo_root, sync_target(repo_root)[0]):
             return
 
         lines = pending_sync_lines(repo_root)
@@ -3782,9 +3791,13 @@ def _warn_recover_suppressed(tracker_root: Path) -> None:
 def _print_sync_reminder(tracker_root: Path | None = None) -> None:
     """Print a short reminder about automatic sync to stderr.
 
-    Shows how many tracker lines are pending and the auto-sync threshold
-    so agents remember NOT to push or sync manually — the tracker handles
-    that automatically when the threshold is exceeded.
+    Called after a command that changed the tracker (``main`` decides), never
+    after a read-only one, where it informed nobody. Shows how many tracker
+    lines are pending and the auto-sync threshold so agents remember NOT to
+    push or sync manually — the tracker handles that automatically when the
+    threshold is exceeded. In a repository without the sync remote (the
+    config's ``sync.remote``) nothing is synced, so it says instead, in one
+    line, that the changes stay local.
 
     Never raises; silently no-ops if git or pending_sync_lines fails.
 
@@ -3796,6 +3809,8 @@ def _print_sync_reminder(tracker_root: Path | None = None) -> None:
     from hypergumbo_tracker.sync import (
         AUTO_SYNC_DEFAULT_THRESHOLD,
         pending_sync_lines,
+        remote_configured,
+        sync_target,
     )
 
     try:
@@ -3825,6 +3840,14 @@ def _print_sync_reminder(tracker_root: Path | None = None) -> None:
         except ValueError:
             threshold = AUTO_SYNC_DEFAULT_THRESHOLD
 
+        remote, _branch = sync_target(repo_root)
+        if not remote_configured(repo_root, remote):
+            print(
+                f"[tracker] No remote '{remote}' (sync.remote): tracker "
+                "changes stay in this clone; auto-sync starts once it exists.",
+                file=sys.stderr,
+            )
+            return
         lines = pending_sync_lines(repo_root)
         print(
             f"[tracker] Auto-sync is AUTOMATIC — do NOT push or sync manually."
@@ -4009,14 +4032,14 @@ def main(argv: list[str] | None = None) -> None:
         args.command == "tags"
         and getattr(args, "tags_action", None) is not None
     )
-    if (
+    mutated = (
         exit_code == EXIT_SUCCESS
         and (args.command in _MUTATION_COMMANDS or is_mutation_tags)
-        and not args.no_auto_sync
-    ):
+    )
+    if mutated and not args.no_auto_sync:
         _maybe_auto_sync(tracker_root)
 
-    if exit_code == EXIT_SUCCESS:
+    if mutated:
         _print_sync_reminder(tracker_root)
 
     # Last on stderr, so the most consequential line is the one closest to

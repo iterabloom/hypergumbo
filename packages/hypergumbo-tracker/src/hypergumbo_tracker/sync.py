@@ -1174,6 +1174,11 @@ def sync_target(repo_root: Path) -> tuple[str, str]:
     return config.sync_remote, config.sync_branch
 
 
+def remote_configured(repo_root: Path, remote: str) -> bool:
+    """Whether git knows ``remote`` in ``repo_root``."""
+    return _git(repo_root, "remote", "get-url", remote, check=False).returncode == 0
+
+
 def pending_sync_lines(
     repo_root: Path, remote: str | None = None, branch: str | None = None,
 ) -> int:
