@@ -9928,13 +9928,13 @@ def _bfs_reachable(
 
 # -- repeat-finder: structural-clone / refactoring-lead detection (WI-vogij) ---
 
-# The kinds every analyzer leaves a callable's complexity unmeasured for at
-# times, and which stay compared all the same (owner rulings 1 and 3,
-# 2026-12-13, WI-gifak): a class (no language gives one a complexity figure)
-# and a function or method (an unmeasured one goes to the unknown-complexity
-# bucket, below). Any other node is compared exactly when it carries a
-# complexity figure (constructor, getter, setter, subscript, ...): the set is
-# read from the node, not kept as one more list of callable kinds.
+# The kinds compared whether or not they carry a complexity figure (owner
+# rulings 1 and 3, 2026-12-13, WI-gifak): a class (only Python's analyzer
+# gives one a figure) and a function or method (an unmeasured one goes to the
+# unknown-complexity bucket, below). Any other node is compared exactly when
+# it carries a complexity figure: constructor, getter, setter, subscript,
+# macro, subroutine, mixin, procedure, whatever an analyzer measures. The set
+# is read from the node, not kept as one more list of callable kinds.
 _ALWAYS_COMPARED_KINDS = frozenset({"class", "function", "method"})
 _FUNCTION_KINDS = frozenset({"function", "method"})
 
@@ -9966,6 +9966,9 @@ class RepeatFindings(NamedTuple):
     no_shape_groups: list[dict[str, Any]]
     #: How many nodes the run compared, shape or no shape.
     considered: int
+    #: Compared nodes WITH a shape but no language: a shape is comparable only
+    #: within one language, so these join no cluster either.
+    no_language: int
 
 
 def _repeat_span_start(node: dict) -> int:
@@ -9983,9 +9986,10 @@ def _build_repeat_cluster(
     """Assemble one structural-clone cluster record.
 
     All members share a ``shape_id`` and therefore an identical control-flow
-    skeleton, so ``cyclomatic_complexity`` is invariant across the cluster (it
-    counts only structural, name/literal-independent nodes) and is read from a
-    representative. ``line_span`` is formatting-sensitive (blank lines, wrapped
+    skeleton, so ``cyclomatic_complexity`` is invariant across the measured
+    members (it counts only structural, name/literal-independent nodes). The
+    cluster's figure is the largest among the members that carry one (so the
+    order of the members never matters), and ``None`` only when none does. ``line_span`` is formatting-sensitive (blank lines, wrapped
     expressions), so the representative size is the *largest* member — the
     widest extraction scope. ``duplication_burden`` = the count of the relevant
     members (production members for a production cluster, else all members) *
@@ -9993,7 +9997,7 @@ def _build_repeat_cluster(
     extract-helper would remove.
     """
     kinds = sorted({m.get("kind") for m in members if m.get("kind")})
-    cc = members[0].get("cyclomatic_complexity")
+    cc = _cluster_complexity(members)
     rep_line_span = max((m.get("line_span") or 0) for m in members) or 1
     is_test_only = len(prod) < 2
     burden_count = len(members) if is_test_only else len(prod)
@@ -10023,13 +10027,21 @@ def _build_repeat_cluster(
     }
 
 
+def _cluster_complexity(members: list[dict[str, Any]]) -> Optional[int]:
+    """The largest complexity figure a member carries, or ``None`` if none does."""
+    figures = [m["cyclomatic_complexity"] for m in members
+               if m.get("cyclomatic_complexity") is not None]
+    return max(figures) if figures else None
+
+
 def _no_shape_groups(compared: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Per ``(language, kind)`` of the compared nodes: how many had no shape.
 
     A node with no ``shape_id`` is compared with nothing, so a language whose
     analyzer gives its callables no shape is invisible to the command; this is
     the count that keeps "no clusters" from reading as "no duplicates" there
-    (WI-gifak). A node with no language is counted under ``None``.
+    (WI-gifak). A node with no language is counted under ``None``. A node
+    with a shape and no language is counted apart (``RepeatFindings.no_language``).
     """
     considered: Counter[tuple[Any, Any]] = Counter()
     no_shape: Counter[tuple[Any, Any]] = Counter()
@@ -10056,22 +10068,27 @@ def _cluster_repeats(nodes: list[dict[str, Any]], min_complexity: int) -> Repeat
     enforces the within-language contract (spec §6 shape_id), since shape_id
     algorithms differ per language and a hash is only comparable within one. A
     group of >=2 members is a clone cluster. Compared: what
-    :func:`_repeat_compares` admits. A compared node without a shape_id or
-    language joins no cluster and is counted in ``no_shape_groups``. Trivial
-    clusters (representative ``cyclomatic_complexity`` below
+    :func:`_repeat_compares` admits. A compared node without a shape_id joins
+    no cluster and is counted in ``no_shape_groups``; one with a shape but no
+    language joins none either and is counted in ``no_language``. Trivial
+    clusters (complexity, :func:`_cluster_complexity`, below
     ``min_complexity``) are dropped as noise — a straight-line stub is not a
-    refactoring lead. A function or method cluster whose complexity is
-    unknown is neither dropped nor headlined: it goes to
-    ``unknown_complexity``. Of the rest, a cluster with >=2 production
-    (non-test) members is a production clone; otherwise it is
-    test-dominated and lands in the disclosure bucket.
+    refactoring lead. A cluster with fewer than two production (non-test)
+    members is test-dominated and lands in the test bucket, whatever its
+    complexity. Of the production clusters, one of functions and methods
+    whose complexity no member carries is neither dropped nor headlined: it
+    goes to ``unknown_complexity`` (owner ruling 3). The rest headline.
     """
     compared = [node for node in nodes if _repeat_compares(node)]
     groups: dict[tuple[str, str], list[dict]] = {}
+    no_language = 0
     for node in compared:
         shape_id = node.get("shape_id")
         language = node.get("language")
-        if not shape_id or not language:
+        if not shape_id:
+            continue
+        if not language:
+            no_language += 1
             continue
         groups.setdefault((language, shape_id), []).append(node)
 
@@ -10081,20 +10098,23 @@ def _cluster_repeats(nodes: list[dict[str, Any]], min_complexity: int) -> Repeat
     for (language, shape_id), members in groups.items():
         if len(members) < 2:
             continue
-        cc = members[0].get("cyclomatic_complexity")
+        cc = _cluster_complexity(members)
         if cc is not None and cc < min_complexity:
             continue
         prod = [m for m in members if not _is_test_node(m.get("path", ""), m.get("meta"))]
         record = _build_repeat_cluster(language, shape_id, members, prod)
-        if cc is None and _FUNCTION_KINDS.issuperset(record["kinds"]):
+        if record["is_test_only"]:
+            tests.append(record)
+        elif cc is None and _FUNCTION_KINDS.issuperset(record["kinds"]):
             unknown.append(record)
         else:
-            (tests if record["is_test_only"] else production).append(record)
+            production.append(record)
 
     for bucket in (production, tests, unknown):
         bucket.sort(key=lambda c: (-c["duplication_burden"], c["shape_id"]))
     return RepeatFindings(
         production, tests, unknown, _no_shape_groups(compared), len(compared),
+        no_language,
     )
 
 
@@ -10116,6 +10136,7 @@ def _emit_repeat_finder_json(
             "test_only_clusters": len(found.tests),
             "unknown_complexity_clusters": len(found.unknown_complexity),
             "not_compared_no_shape": sum(g["no_shape"] for g in found.no_shape_groups),
+            "not_compared_no_language": found.no_language,
             "min_complexity": min_complexity,
             "languages": sorted({c["language"] for c in production}),
         },
@@ -10194,6 +10215,11 @@ def _print_no_shape_groups(found: RepeatFindings) -> None:
         print(
             f"  {language} {g['kind']}: {g['no_shape']} of {g['considered']} "
             "have no shape, so no clone of them can be found"
+        )
+    if found.no_language:
+        print(
+            f"Not compared, no language: {found.no_language} with a shape but "
+            "no language (a shape is compared only within one language)"
         )
 
 

@@ -427,7 +427,7 @@ class FileAnalysis:
         when the shape must come from elsewhere, is a node or a run of sibling
         nodes (a declaration the grammar splits into a signature and a body;
         an arrow function whose docstring sits on its declaration), and may be
-        given without ``node``.
+        given without ``node``. An empty run is ignored.
 
         The way to add a symbol whose id another symbol of the file may
         already hold: a second declaration with one name and one kind on one
@@ -441,7 +441,9 @@ class FileAnalysis:
         self.symbols.append(symbol)
         if node is not None:
             self.node_for_symbol[symbol.id] = node
-        if shape_from is not None:
+        if shape_from is not None and (
+            not isinstance(shape_from, (list, tuple)) or len(shape_from) > 0
+        ):
             self.shape_from_for_symbol[symbol.id] = shape_from
         return symbol
 
@@ -1917,10 +1919,11 @@ def compute_shape_id(source: ShapeSource) -> ShapeId:
 
     THE one tree-sitter shape walker (spec §6 shape_id): every analyzer that
     has a tree-sitter node for a symbol reaches it, through
-    :func:`stamp_shape_ids` or :meth:`TreeSitterAnalyzer.compute_shape_id`,
-    and an analyzer that parses with tree-sitter outside the base class (QML)
-    calls it directly. A run hashes its members' skeletons in order, joined as
-    one, so a run of one node has the same value as the node alone.
+    :func:`stamp_shape_ids` or :meth:`TreeSitterAnalyzer.compute_shape_id`.
+    A run hashes its members' skeletons in order, joined as one, so a run of
+    one node has the same value as the node alone. An empty run is refused
+    (``ValueError``): it would hash the empty skeleton, one shape every such
+    symbol would share.
 
     Walks the tree-sitter concrete syntax tree non-recursively, strips
     identifiers, literals, comments, and punctuation, then hashes the
@@ -1946,6 +1949,8 @@ def compute_shape_id(source: ShapeSource) -> ShapeId:
     nodes: list["tree_sitter.Node"] = (
         list(source) if isinstance(source, (list, tuple)) else [cast("tree_sitter.Node", source)]
     )
+    if not nodes:
+        raise ValueError("compute_shape_id: an empty run of nodes has no shape")
     return mint_shape_id(" ".join(cst_structure(n) for n in nodes))
 
 
@@ -1953,22 +1958,26 @@ def stamp_shape_ids(analysis: "FileAnalysis") -> None:
     """Give every symbol a node was handed for its ``shape_id`` (WI-gifak).
 
     THE ONE SHAPE STEP. The base class's per-file loop calls it, and so does
-    every analyzer that replaces ``analyze()`` with its own loop and hands
-    its nodes over through :meth:`FileAnalysis.add_symbol` (c, csharp,
-    cmake): before it existed each such analyzer carried a copy of the loop,
-    or had none and its callables no shape. The shape is computed from the
+    every analyzer that replaces ``analyze()`` with its own loop and keeps
+    its nodes in a :class:`FileAnalysis` (c and csharp): before it existed
+    each such analyzer carried a copy of the loop. The shape is computed from the
     ``shape_from`` the analyzer gave (``FileAnalysis.shape_from_for_symbol``),
     else from the symbol's node (``node_for_symbol``). A shape already set
-    (an analyzer that computed it by hand) is never replaced.
+    (an analyzer that computed it by hand) is never replaced. The maps are
+    keyed by symbol id, so where two symbols of a file share one id the node
+    belongs to the last of them, and only that one is shaped (as the
+    docstring step reads it too).
     """
     sources: dict[str, ShapeSource] = {
         **analysis.node_for_symbol, **analysis.shape_from_for_symbol,
     }
     if not sources:
         return
-    for sym in analysis.symbols:
-        if sym.shape_id is None and sym.id in sources:
-            sym.shape_id = compute_shape_id(sources[sym.id])
+    last_by_id: dict[str, Symbol] = {sym.id: sym for sym in analysis.symbols}
+    for sym_id, source in sources.items():
+        sym = last_by_id.get(sym_id)
+        if sym is not None and sym.shape_id is None:
+            sym.shape_id = compute_shape_id(source)
 
 
 #: How a stable id is written when it is folded into ANOTHER id's hash input

@@ -490,8 +490,9 @@ class TestRepeatFinderKinds:
     def test_a_class_cluster_stays_in_the_headline_without_a_complexity_figure(
         self, tmp_path, capsys,
     ):
-        """No language gives a class a complexity figure; ruling 3 leaves
-        classes as they were (a Prisma model is a class)."""
+        """A class cluster with no complexity figure (every language's but
+        Python's) stays in the headline: ruling 3 leaves classes as they were
+        (a Prisma model is a class)."""
         nodes = [
             _node(name="User", path="a.prisma", shape_id=f"{SHAPE_ID_PREFIX}m",
                   language="prisma", kind="class", cc=None),
@@ -546,3 +547,62 @@ def test_the_flag_is_on_the_command_line() -> None:
         ["repeat-finder", ".", "--include-unknown-complexity"]
     )
     assert args.include_unknown_complexity is True
+
+
+class TestRepeatFinderReviewFindings:
+    """Bucket order, member order, and nodes with a shape but no language."""
+
+    def test_a_test_only_cluster_of_unknown_complexity_is_a_test_cluster(
+        self, tmp_path, capsys,
+    ):
+        nodes = [
+            _node(name="a", path="tests/test_a.go", language="go",
+                  shape_id=f"{SHAPE_ID_PREFIX}t", cc=None),
+            _node(name="b", path="tests/test_b.go", language="go",
+                  shape_id=f"{SHAPE_ID_PREFIX}t", cc=None),
+        ]
+        data = _run_json(tmp_path, nodes, capsys)
+        assert data["summary"]["test_only_clusters"] == 1
+        assert data["summary"]["unknown_complexity_clusters"] == 0
+        shown = _run_json(tmp_path, nodes, capsys, include_unknown_complexity=True)
+        assert shown["clusters"] == []  # the unknown switch does not show tests
+        tests = _run_json(tmp_path, nodes, capsys, include_tests=True)
+        assert [c["is_test_only"] for c in tests["clusters"]] == [True]
+
+    def test_the_bucket_does_not_depend_on_member_order(self, tmp_path, capsys):
+        fn = _node(name="f", path="src/a.dart", language="dart",
+                   shape_id=f"{SHAPE_ID_PREFIX}x", cc=None)
+        ctor = _node(name="C", path="src/b.dart", language="dart",
+                     shape_id=f"{SHAPE_ID_PREFIX}x", kind="constructor", cc=1)
+        for order in ([fn, ctor], [ctor, fn]):
+            data = _run_json(tmp_path, order, capsys)
+            # the one figure a member carries (1) is the cluster's: trivial
+            assert data["summary"]["production_clusters"] == 0
+            assert data["summary"]["unknown_complexity_clusters"] == 0
+        for order in ([fn, ctor], [ctor, fn]):
+            data = _run_json(tmp_path, order, capsys, min_complexity=1)
+            assert data["summary"]["production_clusters"] == 1
+            assert data["clusters"][0]["cyclomatic_complexity"] == 1
+
+    def test_a_shaped_node_without_a_language_is_counted(self, tmp_path, capsys):
+        nodes = [
+            _node(name="a", path="src/a.x", language=None,
+                  shape_id=f"{SHAPE_ID_PREFIX}n", cc=5),
+            _node(name="b", path="src/b.x", language=None,
+                  shape_id=f"{SHAPE_ID_PREFIX}n", cc=5),
+        ]
+        data = _run_json(tmp_path, nodes, capsys)
+        assert data["summary"]["not_compared_no_language"] == 2
+        assert data["summary"]["not_compared_no_shape"] == 0
+        assert data["clusters"] == []
+        bm = _write_map(tmp_path, nodes)
+        assert cmd_repeat_finder(_args(tmp_path, bm, format="text")) == 0
+        out = capsys.readouterr().out
+        assert "Not compared, no language: 2 with a shape but no language" in out
+
+    def test_no_language_line_is_absent_when_every_node_has_one(self, tmp_path, capsys):
+        nodes = [_node(name="a", path="src/a.py", shape_id=f"{SHAPE_ID_PREFIX}q")]
+        bm = _write_map(tmp_path, nodes)
+        assert cmd_repeat_finder(_args(tmp_path, bm, format="text")) == 0
+        assert "no language" not in capsys.readouterr().out
+        assert _run_json(tmp_path, nodes, capsys)["summary"]["not_compared_no_language"] == 0
