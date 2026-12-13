@@ -16,15 +16,15 @@ for focused LLM context.
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
 - **440** Python modules: 153 in the language packages, of which 121 register an analyzer; 65 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 11); 170 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 37 tracker
-- **76681** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 18014, of which 10303 are functions, methods or classes
-- **310790** edges, test code included, by type:
-  - calls: 173373
-  - contains: 71431
-  - imports: 27987
-  - references: 17704
-  - instantiates: 14973
-  - module_attr_ref: 3109
-  - other: 2213
+- **77096** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 18067, of which 10329 are functions, methods or classes
+- **311894** edges, test code included, by type:
+  - calls: 173932
+  - contains: 71787
+  - imports: 28050
+  - references: 17785
+  - instantiates: 14998
+  - module_attr_ref: 3125
+  - other: 2217
 
 ## Package Architecture
 
@@ -283,19 +283,19 @@ The project's own symbols with the highest `score = in_degree * (1 + ln(1 + out_
 | Symbol | Kind | Score | Location |
 |--------|------|-------|----------|
 | `Symbol` | class | 2325.1 | hypergumbo_core/ir.py |
-| `node_text` | function | 1811.7 | hypergumbo_core/analyze/base.py |
+| `node_text` | function | 1815.1 | hypergumbo_core/analyze/base.py |
 | `Span` | class | 1330.3 | hypergumbo_core/ir.py |
 | `Edge.create` | method | 1139.9 | hypergumbo_core/ir.py |
 | `TreeSitterAnalyzer` | class | 1037.6 | hypergumbo_core/analyze/base.py |
-| `iter_tree` | function | 923.5 | hypergumbo_core/analyze/base.py |
+| `iter_tree` | function | 925.9 | hypergumbo_core/analyze/base.py |
 | `Edge` | class | 908.4 | hypergumbo_core/ir.py |
 | `AnalysisRun` | class | 859.2 | hypergumbo_core/ir.py |
 | `make_symbol_id` | function | 717.7 | hypergumbo_core/analyze/base.py |
+| `FileAnalysis` | class | 700.3 | hypergumbo_core/analyze/base.py |
 | `AnalysisResult` | class | 613.3 | hypergumbo_core/analyze/base.py |
 | `find_files` | function | 597.3 | hypergumbo_core/discovery.py |
-| `FileAnalysis` | class | 591.8 | hypergumbo_core/analyze/base.py |
 | `register_analyzer` | function | 579.9 | hypergumbo_core/analyze/registry.py |
-| `find_child_by_type` | function | 539.0 | hypergumbo_core/analyze/base.py |
+| `find_child_by_type` | function | 546.0 | hypergumbo_core/analyze/base.py |
 | `compute_cyclomatic_complexity` | function | 499.5 | hypergumbo_core/analyze/cyclomatic.py |
 
 ## Pattern System
@@ -564,6 +564,7 @@ The `scripts/` directory contains operational tooling. Descriptions are extracte
 | `prepr` | the pre-PR run. Every PR is expected to pass it before auto-pr. |
 | `prose-only-files` | Print the ``.py`` files that differ from a commit in comments or docstrings only. |
 | `publish-scheduled-verdict` | Publish a scheduled CI run's verdict to the ``badges`` branch. |
+| `refresh-ci-constraints` | Regenerate .ci/constraints.txt from the install lines of CI and scripts/dev-install. |
 | `refresh-stdlib-modules` | Refresh the ``stdlib_modules`` section of an IO-primitive YAML catalog. |
 | `regenerate-backend-agreement-table` | Regenerate ``docs/audits/0019-backend-agreement-rust-aardvark-dns.md``. |
 | `repin-line-citations` | Re-pin ``path=`` / ``line=`` / ``anchor=`` citations whose line moved. |
@@ -1084,8 +1085,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: bf8ae2e396de
-  commit_count: 11201
-  hypergumbo: 10.0.0
+  commit: 494e14e9d27c
+  commit_count: 11278
+  hypergumbo: 11.0.0
   python: 3.12.3
 -->
