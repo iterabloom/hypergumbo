@@ -22,3 +22,25 @@
     pr_ref:  # 0d82
     description: "GOAL: tracker sync finds a GitHub token under the names an outside user already has: HG_GITHUB_TOKEN first (hypergumbo unchanged), then GITHUB_TOKEN / GH_TOKEN, then gh auth token when gh is installed.\n\nPer ~/hypergumbo_lab_notebook/htrac_standalone_packaging_plan_12042026_2246.md §4 gap 5, §5 Step 2.\n\nFACTS (dev 693c725c2): sync.py:427-428 maps github -> HG_GITHUB_TOKEN and forgejo -> FORGEJO_TOKEN, read from .env or the environment; sync.py:446 errors \"no forge token (HG_GITHUB_TOKEN or FORGEJO_TOKEN) in .env or environment\".\n\nCARE:\n- gh auth token starts a program: it is a new subprocess launch in packages/*/src, so it needs an entry in docs/hypergumbo.io-allowlist.yaml (scripts/check-io-allowlist) and a line in SECURITY.md's generated part; it must start in a neutral directory (tool_path.neutral_directory()) and with a timeout. WI-hunuj (done) recorded that gh auth token left keyring/session-bus daemons behind that exhausted the inotify limit: check that before adopting it, or make the gh step opt-in.\n- The token must never reach a command line or a log (WI-jizos, done, moved it off git's argv).\n- The error message names every place looked.\n\nCLOSE WHEN: tests show the lookup order (each source alone, and precedence when several are set), the error text names all sources, and the allowlist gate passes."  # 0d82
     fields: {}  # 0d82
+- op: discuss  # 8ab7
+  at: '2026-12-13T17:35:55Z'  # 8ab7
+  by: agent  # 8ab7
+  actor: jgstern_agent  # 8ab7
+  clock: 2  # 8ab7
+  nonce: 8ab7  # 8ab7
+  message: "BUILT, NOT CLOSED: one part of the title is left for the owner (PR #2638, dev 117fd5b08).\nBuilt: the GitHub token variables are the config key sync.github_token_env (c86b9fdf9, 7e2669208), first set wins, each read from .env then the environment. ABSENT (hypergumbo's config) reads HG_GITHUB_TOKEN alone, because AGENTS.md section Secrets allows only HG_GITHUB_TOKEN and FORGEJO_TOKEN; the built-in default a fresh repo gets is HG_GITHUB_TOKEN, GITHUB_TOKEN, GH_TOKEN. Tests: test_forge_token.py (each source alone, precedence), test_github_token_env.py (20; with hypergumbo's template and only GITHUB_TOKEN set, preflight, prune and setup find no token); the error text names the configured variables; check-io-allowlist passes.\nNOT BUILT: `gh auth token` as a last source. The tracker prints a hint to run it (when GH_TOKEN is in the list) but does not run gh itself: running an external program to fetch a secret is a step not taken without the owner's word.\nOWNER: should the tracker run `gh auth token` itself as a last source (only when the configured list names it), or is the hint enough and this item closes as built?"  # 8ab7
+- op: update  # 3de2
+  at: '2026-12-13T22:01:57Z'  # 3de2
+  by: agent  # 3de2
+  actor: jgstern_agent  # 3de2
+  clock: 3  # 3de2
+  nonce: 3de2  # 3de2
+  set:  # 3de2
+    status: done  # 3de2
+- op: discuss  # 4217
+  at: '2026-12-13T22:01:57Z'  # 4217
+  by: agent  # 4217
+  actor: jgstern_agent  # 4217
+  clock: 4  # 4217
+  nonce: '4217'  # 4217
+  message: "Closed as option A (owner, 2026-12-13): the tracker starts no program to find a token; it reads the configured variables from the repository's .env and the environment. PR #2640 changed the missing-token messages, which suggested `export GH_TOKEN=\"$(gh auth token)\"` (gone after a reboot or in a new terminal).\n\nBehavioral evidence, on dev 221d354f9: `sync.missing_forge_token_message('github', ('HG_GITHUB_TOKEN','GITHUB_TOKEN','GH_TOKEN'))` prints: \"no github token in .env or the environment, required for the github remote (looked for HG_GITHUB_TOKEN, GITHUB_TOKEN, GH_TOKEN). Put `HG_GITHUB_TOKEN=<token>` in the repository's .env (it is read on every run and outlasts a reboot, which an exported variable does not; list .env in .gitignore, and let only the accounts that sync read it); a GitHub CLI login prints its token with `gh auth token`\". Pinned by test_forge_token.py::test_messages_point_at_the_env_file_not_an_export (red before the change).\n\nWhy A: under the two-account model auto-sync runs as the agent account, so its token should be the agent's own scoped one; B (`gh auth token`) would hand agent processes whatever login gh holds, in one-account setups the human's. The tracker README's new \"Recommended deployment\" section says this.\n\nNOT ASSERTED: that the token in .env is protected from the agent account (it must read it to sync); authorship of ops written directly into the repository (WI-zolif).\nRESIDUAL: WI-zolif-kovol-luloh-davun-ruzaj-pibad-kubub-kasot (signed ops)."  # 4217

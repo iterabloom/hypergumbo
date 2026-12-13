@@ -21,3 +21,18 @@
     pr_ref:  # 666f
     description: "GOAL: the stop hook's LLM precedence gate (OpenRouter) runs only when the tracker config turns it on (off by default) AND OPENROUTER_API_KEY is set; its model is named in the same config section.\n\nPer ~/hypergumbo_lab_notebook/htrac_standalone_packaging_plan_12042026_2246.md §3 WP-2, §5 Step 5, owner ruling D1 (2026-12-13, plan §8): OPT-IN THROUGH CONFIG.\n\nFACTS (dev 693c725c2, packages/hypergumbo-tracker/src/hypergumbo_tracker/stop_hook.py): _call_openrouter (:396) POSTs to https://openrouter.ai/api/v1/chat/completions (:61) when OPENROUTER_API_KEY is set; _precedence_gate (:431) calls it when an unread human message starts with a [[preface]] and other unreads exist; the model comes from TRACKER_PRECEDENCE_GATE_MODEL, read at import (:62). Built by WI-mofaz-dinip-falil-hugus-fupoj-kinij-jusiz-lakop (done). No human message in the tracker has ever started with [[ (all 4,089 items, 12-13).\n\nWHY: many LLM users have OPENROUTER_API_KEY set for other tools, so today their unread tracker messages are sent to openrouter.ai without their knowing. With a config switch, \"no network unless you turned it on\" becomes a positive, checkable statement. In hypergumbo the config is the human-owned /etc copy, so an agent cannot turn it on.\n\nNOT SETTLED HERE: WI-puban-modig-mifip-mazov-dakas-jufot-bokob-vodut (needs_human_review): openrouter.ai is absent from ALLOWED_WEBSITES.md; turning the gate on in this repo still needs that governance change. Also update docs/hypergumbo.io-allowlist.yaml's entry for the call and SECURITY.md to say it is off unless configured.\n\nCLOSE WHEN: tests show no request is attempted with the key set and the switch off (the default), and with the switch on and no key; the gate runs with both; the model is read from config."  # 666f
     fields: {}  # 666f
+- op: update  # b4eb
+  at: '2026-12-13T17:35:31Z'  # b4eb
+  by: agent  # b4eb
+  actor: jgstern_agent  # b4eb
+  clock: 2  # b4eb
+  nonce: b4eb  # b4eb
+  set:  # b4eb
+    status: done  # b4eb
+- op: discuss  # ec52
+  at: '2026-12-13T17:35:31Z'  # ec52
+  by: agent  # ec52
+  actor: jgstern_agent  # ec52
+  clock: 3  # ec52
+  nonce: ec52  # ec52
+  message: "Merged in PR #2638 (dev 117fd5b08; tracker 0.13.0). Two independent reviews of the branch, every finding fixed. PREPR_FINAL=1 DONE (htrac_12132026/prepr_final), then PARTIAL after a test-only CI fix (prepr_rerun2). Hypergumbo's own checkout checked live on dev (htrac_12132026/hypergumbo_live_check.txt): sync target ('origin','dev'), journal root ~/hypergumbo_lab_notebook/tracker-ops-journal, a read-only command prints no banner.\n\nCLOSE WHEN met (2b08cd7fa, stop_hook.precedence_gate {enabled, model}): tests show no request is attempted with the key set and the switch off (the default, and when the key is absent: ruling D1, so hypergumbo's sessions too), nor with the switch on and no key; the gate runs with both; the model is read from config. SECURITY.md updated. NOT ASSERTED: a committed config.yaml.template can switch the gate on for every clone; that is a question to the owner."  # ec52

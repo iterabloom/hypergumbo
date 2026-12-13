@@ -1,0 +1,20 @@
+- op: create  # 2205
+  at: '2026-12-13T11:09:14Z'  # 2205
+  by: agent  # 2205
+  actor: jgstern_agent  # 2205
+  clock: 1  # 2205
+  nonce: '2205'  # 2205
+  data:  # 2205
+    kind: work_item  # 2205
+    title: "F# let rec ... and: the and partner emits no symbol and the first binding's span covers it"  # 2205
+    status: todo_hard  # 2205
+    priority: 3  # 2205
+    parent:  # 2205
+    tags:  # 2205
+    - found_by_gifak  # 2205
+    isbefore: []  # 2205
+    duplicate_of: []  # 2205
+    not_duplicate_of: []  # 2205
+    pr_ref:  # 2205
+    description: "In F#, `let rec f x = ... and g y = ...` emits f only: g, the `and` partner, emits no symbol, and f's span covers g's lines. The grammar gives the whole group as one function_or_value_defn whose children run `let, rec, <f lhs>, =, <f body>, and, <g lhs>, =, <g body>`; the analyzer reads the first binding only.\nRepro: a .fs file with `let rec isEven n = if n = 0 then true else isOdd (n - 1)\\nand isOdd n = if n = 0 then false else isEven (n - 1)`; run hypergumbo: isEven is a function spanning both lines, isOdd is absent, and calls to isOdd do not resolve.\nThe module docstring's \"Not emitted\" paragraph does not list it, and no test covers it. f's shape_id was already narrowed to its own binding (fsharp `_fsharp_own_definition`). OCaml emits each let_binding of a `let rec ... and` group.\nNot checked: `let ... and ...` without rec, and `and` partners of members.\nCLOSE WHEN: each binding of a `let rec ... and ...` group is emitted with its own span, and a call to a partner resolves to it."  # 2205
+    fields: {}  # 2205

@@ -50,3 +50,18 @@
   clock: 5  # 5f60
   nonce: 5f60  # 5f60
   message: "TRACKERIZED 12-13 as part of the htrac standalone plan (~/hypergumbo_lab_notebook/htrac_standalone_packaging_plan_12042026_2246.md, §5 Step 1). This item stays the owner of the status table in the managed AGENTS.md block and _POLICY_TEMPLATE. The rest of Step 1: WI-guzom-mufuk-zatid-pofog-ginib-ponag-risob-pisak (htrac, not scripts/tracker; no codeberg link), WI-lasir-ragaf-fovag-sohid-kihud-vovak-dijij-zovuk (ruling D2), WI-lozob-fulof-fizuh-dopuj-sinam-sotiz-nidur-tabof (shims opt-in), WI-jovar-dasig-mofov-ritav-sukuk-bazud-ruzoh-guvun (ruling D5, default_status). Now isbefore WI-rolil-riviv-zurib-situk-nidav-hasaz-sujod-mimit: the end-to-end test asserts the generated block names no status absent from the config. The setup.py line numbers in this item were not re-checked 12-13."  # 5f60
+- op: update  # ef11
+  at: '2026-12-13T17:35:29Z'  # ef11
+  by: agent  # ef11
+  actor: jgstern_agent  # ef11
+  clock: 6  # ef11
+  nonce: ef11  # ef11
+  set:  # ef11
+    status: done  # ef11
+- op: discuss  # 00b3
+  at: '2026-12-13T17:35:29Z'  # 00b3
+  by: agent  # 00b3
+  actor: jgstern_agent  # 00b3
+  clock: 7  # 00b3
+  nonce: 00b3  # 00b3
+  message: "Merged in PR #2638 (dev 117fd5b08; tracker 0.13.0). Two independent reviews of the branch, every finding fixed. PREPR_FINAL=1 DONE (htrac_12132026/prepr_final), then PARTIAL after a test-only CI fix (prepr_rerun2). Hypergumbo's own checkout checked live on dev (htrac_12132026/hypergumbo_live_check.txt): sync target ('origin','dev'), journal root ~/hypergumbo_lab_notebook/tracker-ops-journal, a read-only command prints no banner.\n\nTitle condition met: the managed AGENTS.md block names only configured statuses (b646e2f09), its example uses a kind that allows a resolved status and the Quick Reference one row per configured kind (a608fc7e2), the needs_human_review advice follows blocking_statuses (6d0442228). Tests: test_setup.py TestGeneratedTextNamesOnlyConfiguredStatuses (red 6/6 before), test_managed_block_config.py, test_human_review_suggestion.py; test_standalone_integration.py reads every status word of the generated block generically and checks each is configured (red on planted wontfix/shipped/parked)."  # 00b3

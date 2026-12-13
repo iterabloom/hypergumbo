@@ -1,0 +1,22 @@
+- op: create  # 2d0a
+  at: '2026-12-13T17:36:25Z'  # 2d0a
+  by: agent  # 2d0a
+  actor: jgstern_agent  # 2d0a
+  clock: 1  # 2d0a
+  nonce: 2d0a  # 2d0a
+  data:  # 2d0a
+    kind: work_item  # 2d0a
+    title: "htrac sync's merge, rev-parse and diff calls rely on config validation alone to keep a ref from being read as a git option"  # 2d0a
+    status: todo_soft  # 2d0a
+    priority: 3  # 2d0a
+    parent:  # 2d0a
+    tags:  # 2d0a
+    - tracker  # 2d0a
+    - htrac_standalone  # 2d0a
+    - found_by_htrac  # 2d0a
+    isbefore: []  # 2d0a
+    duplicate_of: []  # 2d0a
+    not_duplicate_of: []  # 2d0a
+    pr_ref:  # 2d0a
+    description: "sync.py's git merge, rev-parse and diff calls build <remote>/<branch> refs without a -- separator; only the load-time validation of sync.remote and sync.branch (PR #2638) keeps a value from being read as an option. Defence in depth, no live defect known.\nCLOSE WHEN: every git call that takes a config-derived ref passes it after -- or as --end-of-options where git accepts it, and a test with a validation bypass (the value injected past the loader) runs no option."  # 2d0a
+    fields: {}  # 2d0a

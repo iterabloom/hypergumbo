@@ -22,3 +22,18 @@
     pr_ref:  # 25ee
     description: "GOAL: the hypergumbo-tracker README and package metadata let an outside user with a GitHub repo go from pip install to a working tracker without reading hypergumbo's docs.\n\nPer ~/hypergumbo_lab_notebook/htrac_standalone_packaging_plan_12042026_2246.md §5 Step 7 (WP-8), §4 gaps 1-2, §7.\n\nFACTS (dev 693c725c2): packages/hypergumbo-tracker/pyproject.toml version 0.12.1, description \"YAML-backed structured tracker for agent governance\". The spec (§ \"Structured Tracker (ADR-0013)\") already points standalone adopters at the tracker README.\n\nTHE README MUST STATE:\n- A quickstart for a fresh GitHub repo: pip install hypergumbo-tracker, htrac init, htrac setup, htrac add / ready / tui.\n- init requires human authority: under an account matching actor_resolution.agent_usernames (default *_agent) htrac init exits 1 (\"init requires human authority\"). Intended (INV-mizid).\n- Both config modes: host-protected (/etc/hypergumbo-tracker/ exists: every command in a repo with no config there refuses, \"Refusing to fall back to the in-repo config\") and in-repo (setup only warns).\n- Extras: [serve] (from the [serve]-extra item) and [dedup].\n- The sync: config section and the forge-token lookup order (from their items).\n- Where the journal, guidance and state files live (from the per-user-directory item), and that automatic recovery hooks are not installed (D4, from its item).\nAlso: description, keywords and classifiers that describe a standalone tracker; a version bump per the tracker changelog.\n\nDEPENDS ON the items that define what it documents (isbefore edges). Owner rulings D1-D5 of 2026-12-13 are in the plan's §8.\n\nCLOSE WHEN: the README holds every point above as shipped behaviour, the metadata is updated and the version bumped, and a reader can follow the quickstart verbatim in a fresh repo (checked by the end-to-end test item or the real-world run)."  # 25ee
     fields: {}  # 25ee
+- op: update  # 1f7c
+  at: '2026-12-13T17:35:34Z'  # 1f7c
+  by: agent  # 1f7c
+  actor: jgstern_agent  # 1f7c
+  clock: 2  # 1f7c
+  nonce: 1f7c  # 1f7c
+  set:  # 1f7c
+    status: done  # 1f7c
+- op: discuss  # 67f0
+  at: '2026-12-13T17:35:34Z'  # 67f0
+  by: agent  # 67f0
+  actor: jgstern_agent  # 67f0
+  clock: 3  # 67f0
+  nonce: 67f0  # 67f0
+  message: "Merged in PR #2638 (dev 117fd5b08; tracker 0.13.0). Two independent reviews of the branch, every finding fixed. PREPR_FINAL=1 DONE (htrac_12132026/prepr_final), then PARTIAL after a test-only CI fix (prepr_rerun2). Hypergumbo's own checkout checked live on dev (htrac_12132026/hypergumbo_live_check.txt): sync target ('origin','dev'), journal root ~/hypergumbo_lab_notebook/tracker-ops-journal, a read-only command prints no banner.\n\nCLOSE WHEN met (c6be06560): the README is an adoption guide (quickstart, init authority, both config modes, [serve], recovery, limits) and the key table has a row for every config key (a test checks every key of the loader has one); metadata updated, version 0.13.0; two tests run the Quickstart's htrac lines verbatim in a fresh repo, both modes. NOT ASSERTED: the pip install line (no network here), the PyPI rendering, and an outside user's run: WI-kujas."  # 67f0

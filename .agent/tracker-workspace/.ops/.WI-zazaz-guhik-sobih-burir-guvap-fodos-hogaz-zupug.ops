@@ -1,0 +1,21 @@
+- op: create  # 76c3
+  at: '2026-12-13T10:12:39Z'  # 76c3
+  by: agent  # 76c3
+  actor: jgstern_agent  # 76c3
+  clock: 1  # 76c3
+  nonce: 76c3  # 76c3
+  data:  # 76c3
+    kind: work_item  # 76c3
+    title: "repeat-finder compares linker marker nodes (gRPC servicer/stub) and counts them as unshaped"  # 76c3
+    status: todo_hard  # 76c3
+    priority: 3  # 76c3
+    parent:  # 76c3
+    tags:  # 76c3
+    - repeat_finder  # 76c3
+    - found_by_gifak  # 76c3
+    isbefore: []  # 76c3
+    duplicate_of: []  # 76c3
+    not_duplicate_of: []  # 76c3
+    pr_ref:  # 76c3
+    description: "REPRO (from the WI-gifak stage-3 group E worker): on the per-language fixture corpus (test_stable_id_floor_gate.py), python/src/greeter.py yields two nodes minted by the gRPC linker, `grpc_servicer:Greeter` (kind class) and `grpc_stub:Greeter` (kind function), one line each, origin the gRPC linker, protocol_origin None. repeat-finder compares them (kind class/function) and, as they carry no shape, counts them in its \"Not compared, no shape\" disclosure; the analyzer's own GreeterServicer and connect nodes already carry shapes.\n\nMECHANISM: repeat-finder's `_repeat_compares` excludes only nodes with protocol_origin; a linker's MARKER node (a framework-pattern node over a declaration the analyzer already emitted) has none, so it is compared like code. The census gate exempts the two cells as \"no parse tree\" (WI-gifak), which keeps the gate honest but leaves the disclosure overstating blindness on real repositories with gRPC (and any other linker that mints marker nodes of a compared kind).\n\nNOT CHECKED: which other linkers mint nodes of kind class/function/method without protocol_origin, and how many such nodes real repositories carry.\n\nCLOSE WHEN: linker-minted marker nodes are told apart from analyzer declarations by a field (not a name pattern) and repeat-finder neither compares nor counts them, with the linkers that mint such nodes listed."  # 76c3
+    fields: {}  # 76c3

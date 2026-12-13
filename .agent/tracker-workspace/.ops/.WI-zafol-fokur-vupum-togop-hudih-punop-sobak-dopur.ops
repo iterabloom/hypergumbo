@@ -1,0 +1,22 @@
+- op: create  # 16b4
+  at: '2026-12-13T19:46:35Z'  # 16b4
+  by: agent  # 16b4
+  actor: jgstern_agent  # 16b4
+  clock: 1  # 16b4
+  nonce: 16b4  # 16b4
+  data:  # 16b4
+    kind: work_item  # 16b4
+    title: "The spec's list of kinds repeat-finder compares omits Ada procedure, and no test checks it"  # 16b4
+    status: todo_hard  # 16b4
+    priority: 4  # 16b4
+    parent:  # 16b4
+    tags:  # 16b4
+    - repeat_finder  # 16b4
+    - shape_id  # 16b4
+    - found_by_gifak  # 16b4
+    isbefore: []  # 16b4
+    duplicate_of: []  # 16b4
+    not_duplicate_of: []  # 16b4
+    pr_ref:  # 16b4
+    description: "The spec's repeat-finder entry (docs/hypergumbo-spec.md ~line 134) lists the kinds compared 'on the fixture corpus' but omits Ada procedure, which is on that corpus (5 nodes); no test checks the list, unlike the Coverage bullet of section 6 that test_shape_census_gate.py checks.\nCLOSE WHEN: test_shape_census_gate.py (or a sibling) derives the compared kinds from the corpus and checks the spec's list against them, or the spec drops the enumeration in favour of the rule (class plus every kind with a complexity figure)."  # 16b4
+    fields: {}  # 16b4

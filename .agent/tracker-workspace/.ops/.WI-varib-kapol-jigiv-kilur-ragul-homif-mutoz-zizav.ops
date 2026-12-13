@@ -1,0 +1,22 @@
+- op: create  # ee73
+  at: '2026-12-13T19:46:43Z'  # ee73
+  by: agent  # ee73
+  actor: jgstern_agent  # ee73
+  clock: 1  # ee73
+  nonce: ee73  # ee73
+  data:  # ee73
+    kind: work_item  # ee73
+    title: "Upper-case DEFUN and LOOP parse as plain lists, so they differ in shape from their lower-case clones"  # ee73
+    status: todo_hard  # ee73
+    priority: 4  # ee73
+    parent:  # ee73
+    tags:  # ee73
+    - repeat_finder  # ee73
+    - shape_id  # ee73
+    - found_by_gifak  # ee73
+    isbefore: []  # ee73
+    duplicate_of: []  # ee73
+    not_duplicate_of: []  # ee73
+    pr_ref:  # ee73
+    description: "Upper-case DEFUN and LOOP parse in the Common Lisp grammar as plain list_lit, not the defun / loop_macro nodes, so an upper-case definition or loop has a different shape from its lower-case clone even with the keyword case fold (the fold applies to head words, not to node types the grammar chooses).\nREPRO (checked by running, ~/hg_wt_scratch/rf_decisions/case/): (DEFUN a (x) (LOOP ...)) and (defun b (x) (loop ...)) get two shapes. test_commonlisp.py notes the DEFUN parse.\nCLOSE WHEN: the analyzer maps the upper-case forms to the same skeleton as the lower-case ones (e.g. a node-type alias the shape walker applies), shown by a test with DEFUN/LOOP clones, or the limit is recorded in the spec's shape_id section as a grammar residual."  # ee73
+    fields: {}  # ee73
