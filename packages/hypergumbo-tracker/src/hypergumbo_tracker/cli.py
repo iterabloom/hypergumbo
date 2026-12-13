@@ -424,8 +424,8 @@ def _cmd_ready(args: argparse.Namespace, ts: TrackerSet) -> int:
                 print(f"  {item.id}  [{item.status}]  {item.title}  "
                       f"({count} unread)")
             print()
-            print("  View:  scripts/tracker show <ID>")
-            print("  Reply: scripts/tracker discuss <ID> \"your reply\"")
+            print("  View:  htrac show <ID>")
+            print("  Reply: htrac discuss <ID> \"your reply\"")
     return EXIT_SUCCESS
 
 
@@ -505,8 +505,8 @@ def _resolve_ref(
             f"{full_id} but the writing item is in tier '{writer_tier.value}'. "
             f"Stealth items are gitignored; CI cannot resolve cross-tier "
             f"references from canonical/workspace into stealth. "
-            f"Either move the writing item to stealth (`tracker stealth ...`) "
-            f"or move the target out of stealth (`tracker unstealth ...`).",
+            f"Either move the writing item to stealth (`htrac stealth ...`) "
+            f"or move the target out of stealth (`htrac unstealth ...`).",
             file=sys.stderr,
         )
         raise ItemNotFoundError(
@@ -2536,7 +2536,7 @@ def _cmd_recover(args: argparse.Namespace) -> int:
         )
         return EXIT_USER_ERROR
     print(
-        "recover: DEPRECATED — use `tracker reconcile`, which also flushes "
+        "recover: DEPRECATED — use `htrac reconcile`, which also flushes "
         "pending ops and fast-forwards. `recover` restores the journal and "
         "leaves the repo behind, which is how the other two steps get skipped.",
         file=sys.stderr,

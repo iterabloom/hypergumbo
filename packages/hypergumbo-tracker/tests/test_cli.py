@@ -551,8 +551,8 @@ class TestReadCommands:
         assert "WI-b" in out
         assert "unread human message" in out.lower()
         # Should show usage hint
-        assert "tracker show" in out
-        assert "tracker discuss" in out
+        assert "htrac show <ID>" in out
+        assert "htrac discuss <ID>" in out
 
     def test_ready_no_unread_notice_when_none(
         self, tmp_path: Path, capsys: pytest.CaptureFixture,

@@ -13,6 +13,7 @@ This package is independently versioned from the main hypergumbo tool and licens
 
 ### Changed
 
+- **The tracker's messages and the text `htrac setup` writes name the `htrac` command**, not hypergumbo's `scripts/tracker` wrapper or a bare `tracker`, and the AGENTS.md block links the package's PyPI page instead of the Codeberg repository.
 - **The `dev` extra no longer installs `pytest-textual-snapshot`, and asks for pytest `~=9.0.2`.** The plugin's `syrupy==4.8.0` requires `pytest<9`, so as a dependency it pulled pytest down a major; install it with `--no-deps` (`scripts/dev-install` does). The extra adds `jinja2`, the one requirement of the plugin nothing else brings.
 
 ## [0.12.1] - 2026-12-09

@@ -280,7 +280,7 @@ TRACKER_CONCEPTS: dict[str, dict[str, Any]] = {
         ],
         "suggestion": (
             "Add to your agent instructions:\n"
-            "  Always use `scripts/tracker show <ID>` to read tracker item state.\n"
+            "  Always use `htrac show <ID>` to read tracker item state.\n"
             "  Never read .ops files directly — they are internal operation logs\n"
             "  that will pollute your context window."
         ),
@@ -293,7 +293,7 @@ TRACKER_CONCEPTS: dict[str, dict[str, Any]] = {
         ],
         "suggestion": (
             "Add to your agent instructions:\n"
-            "  Use `scripts/tracker ready` (not `list`) to pick your next work item.\n"
+            "  Use `htrac ready` (not `list`) to pick your next work item.\n"
             "  `ready` filters to actionable items sorted by priority."
         ),
     },
@@ -361,7 +361,7 @@ TRACKER_CONCEPTS: dict[str, dict[str, Any]] = {
         "suggestion": (
             "Add to your agent instructions:\n"
             "  Batch tracker operations into fewer commits rather than committing\n"
-            "  after every `scripts/tracker update` call."
+            "  after every `htrac update` call."
         ),
     },
     "human_review_status": {
@@ -430,12 +430,12 @@ def render_managed_block_content(config: TrackerConfig) -> str:
         """\
 ### Tracker (Tool Usage)
 
-The project uses [htrac](https://codeberg.org/iterabloom/hypergumbo), a \
+The project uses [htrac](https://pypi.org/project/hypergumbo-tracker/), a \
 YAML-backed structured tracker. These rules govern correct tool usage in any \
 repo that adopts the tracker.
 
-**Agent Context Protection:** Always use `scripts/tracker show <ID>` or \
-`scripts/tracker --json show <ID>` to read tracker item state. `--json` is a \
+**Agent Context Protection:** Always use `htrac show <ID>` or \
+`htrac --json show <ID>` to read tracker item state. `--json` is a \
 GLOBAL flag and goes BEFORE the subcommand; the trailing form exits 2 with a \
 usage error on stderr and empty stdout, which a JSON consumer misreads as a \
 missing item. Always refuse \
@@ -449,11 +449,11 @@ branches, commits, pushes, polls CI, and merges when pending ops exceed the \
 threshold. Do NOT include `.agent/tracker-workspace/.ops/` or \
 `.agent/tracker/.ops/` in feature branch commits.
 
-**Task Selection:** Use `scripts/tracker ready` (not `list`) to pick your \
+**Task Selection:** Use `htrac ready` (not `list`) to pick your \
 next work item. `ready` filters to actionable items sorted by priority.
 
 **Batching:** Batch tracker operations into fewer commits rather than \
-committing after every `scripts/tracker update` call. Perform all tracker \
+committing after every `htrac update` call. Perform all tracker \
 updates for a logical unit of work, then commit once with a summary message.
 
 **Commit Convention:** Tracker-only changes use a `tracker:` \
@@ -472,34 +472,34 @@ tracker: close INV-foo, update 3 work items
 ({named}), always record WHY by following up with a \
 discussion entry:
 ```bash
-scripts/tracker update WI-foo --status {example}
-scripts/tracker discuss WI-foo "Fixed in PR #1234. Root cause was X."
+htrac update WI-foo --status {example}
+htrac discuss WI-foo "Fixed in PR #1234. Root cause was X."
 ```
-Alternatively, combine: `scripts/tracker update WI-foo --status {example} \
+Alternatively, combine: `htrac update WI-foo --status {example} \
 --note "Fixed in PR #1234."` (`--note` is shorthand for `discuss`). \
 Omitting the rationale loses context about why work was completed or deferred.
 """
         )
     rows = [
-        "| `scripts/tracker ready` | Pick next work item |",
-        "| `scripts/tracker show <ID>` | Read item state |",
-        "| `scripts/tracker add --kind work_item ...` | Create work item |",
-        "| `scripts/tracker add --kind invariant ...` | Create invariant |",
+        "| `htrac ready` | Pick next work item |",
+        "| `htrac show <ID>` | Read item state |",
+        "| `htrac add --kind work_item ...` | Create work item |",
+        "| `htrac add --kind invariant ...` | Create invariant |",
     ]
     if resolutions:
         rows.append(
-            f"| `scripts/tracker update <ID> --status {resolutions[0]} "
+            f"| `htrac update <ID> --status {resolutions[0]} "
             f'--note "..."` | Resolve item |'
         )
     rows += [
-        '| `scripts/tracker discuss <ID> "message"` | Add discussion |',
-        "| `scripts/tracker check-messages` | Check unread messages |",
-        "| `scripts/tracker count-todos` | Count blocking items |",
-        "| `scripts/tracker batch <file>` | Batch operations |",
+        '| `htrac discuss <ID> "message"` | Add discussion |',
+        "| `htrac check-messages` | Check unread messages |",
+        "| `htrac count-todos` | Count blocking items |",
+        "| `htrac batch <file>` | Batch operations |",
     ]
     parts.append(
         """
-**Unread Messages:** Use `scripts/tracker check-messages` to see items \
+**Unread Messages:** Use `htrac check-messages` to see items \
 with unread human discussion messages.
 
 **Quick Reference:**
