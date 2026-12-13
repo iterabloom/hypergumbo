@@ -1,0 +1,16 @@
+Original commit body from 8d0607c5868459f4246a397f706cc119ecfc31b8:
+
+The Python analyzer asked `load_catalog("python")` for the standard-library names on every lookup of a module that no modelled path entry holds (each standard-library or undeclared third-party module a call or an import table goes through). `load_catalog` keeps nothing between calls and reads the shipped overlay files each time. The table (`_ModuleFiles`) now takes the catalogue's `is_stdlib_module` when it is built.
+
+Measured on this repository, one run each, machine otherwise idle:
+- `analyze_python` alone: 546.6 s to 208.3 s over 2,608 files; `load_catalog` 87,730 calls (340.8 s) to 6 calls.
+- cold `run_survey` (scripts/measure-survey-phase-split.py .): 934.5 s to 562.7 s; its analyzer phase 634.1 s to 276.6 s.
+- on an unchanged tree (the export of 8d71876a6): 297.8 s to 102.9 s, the symbol ids and edges identical before and after.
+
+Tests: a lookup after the table is built loads no catalogue; a run loads the catalogue as often for six files full of library calls as for one call. Both fail without the change.
+
+Not changed, and not explained by this: the linker phase (about 136 s) and the Python pass's remaining cost per file over 2026-08-17's.
+
+The slowdown shipped in 11.0.0 (c13fb62fd). prepr: DONE with PREPR_FINAL=1.
+
+Addresses WI-hobov
