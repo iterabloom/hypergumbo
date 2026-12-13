@@ -281,3 +281,33 @@ class TestUnresolvedCalls:
         assert call_edges[0].is_resolved is False
         assert call_edges[0].confidence == 0.50
         assert call_edges[0].dst == external_target("racket", "unknown-function")[0]
+
+
+class TestRacketShapeId:
+    """A function's ``shape_id`` is hashed from its whole ``define`` form, body
+    included, by the shared shape step the extractor calls per file; a struct
+    has no body and takes none (spec §6 ``shape_id``, WI-gifak)."""
+
+    def test_clones_share_a_shape_and_another_body_does_not(self, tmp_path: Path) -> None:
+        (tmp_path / "shapes.rkt").write_text(
+            "#lang racket\n"
+            "(define (alpha x) (if (> x 10) 1 2))\n"
+            "(define (beta y) (if (> y 20) 3 4))\n"
+            "(define (gamma z) (let loop ([n z]) (when (> n 0) (loop (- n 1)))))\n"
+            "(define limit 10)\n"
+            "(struct point (x y))\n"
+        )
+        (tmp_path / "other.rkt").write_text(
+            "#lang racket\n(define (delta w) (if (> w 30) 5 6))\n"
+        )
+        result = analyze_racket(tmp_path)
+        by_name = {s.name: s for s in result.symbols if s.kind == "function"}
+        assert {"alpha", "beta", "gamma", "delta"} <= set(by_name)  # reach
+        assert by_name["alpha"].shape_id is not None
+        assert by_name["alpha"].shape_id == by_name["beta"].shape_id
+        # Each file is stamped: a clone in another file meets them.
+        assert by_name["delta"].shape_id == by_name["alpha"].shape_id
+        assert by_name["gamma"].shape_id != by_name["alpha"].shape_id
+        for kind in ("variable", "class"):
+            sym = next(s for s in result.symbols if s.kind == kind)
+            assert sym.shape_id is None, kind

@@ -260,3 +260,27 @@ class TestUnresolvedCalls:
         assert call_edges[0].is_resolved is False
         assert call_edges[0].confidence == 0.50
         assert call_edges[0].dst == external_target("scheme", "unknown-function")[0]
+
+
+class TestSchemeShapeId:
+    """A function's ``shape_id`` is hashed from its whole ``define`` form, body
+    included, by the shared shape step the analyzer calls per file (spec §6
+    ``shape_id``, WI-gifak)."""
+
+    def test_clones_share_a_shape_and_another_body_does_not(self, tmp_path: Path) -> None:
+        (tmp_path / "shapes.scm").write_text(
+            "(define (alpha x) (if (> x 10) 1 2))\n"
+            "(define (beta y) (if (> y 20) 3 4))\n"
+            "(define (gamma z) (let loop ((n z)) (when (> n 0) (loop (- n 1)))))\n"
+            "(define limit 10)\n"
+        )
+        (tmp_path / "other.scm").write_text("(define (delta w) (if (> w 30) 5 6))\n")
+        result = analyze_scheme(tmp_path)
+        by_name = {s.name: s for s in result.symbols if s.kind == "function"}
+        assert {"alpha", "beta", "gamma", "delta"} <= set(by_name)  # reach
+        assert by_name["alpha"].shape_id is not None
+        assert by_name["alpha"].shape_id == by_name["beta"].shape_id
+        assert by_name["delta"].shape_id == by_name["alpha"].shape_id
+        assert by_name["gamma"].shape_id != by_name["alpha"].shape_id
+        variable = next(s for s in result.symbols if s.kind == "variable")
+        assert variable.shape_id is None
