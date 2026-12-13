@@ -84,6 +84,16 @@ class, defined type or node definition by its name, a conditional branch
 and deleting the first class moves nothing (INV-punig; ADR-0035 §1, scheme
 v9). A top-level declaration hashes no scope and keeps its value.
 
+Shapes
+------
+A class is code: its block holds resources, conditionals and function calls,
+which tree-sitter-puppet parses. Its ``shape_id`` (spec §6, for
+``repeat-finder``, which compares classes; WI-gifak) is the skeleton of its
+whole ``class_definition``: name, parameter list, ``inherits`` clause and
+block, handed to the base loop's shape step as ``FileAnalysis.add_symbol``'s
+``shape_from``. Defined types, resources and nodes carry no shape:
+``repeat-finder`` does not compare them (none has a complexity figure).
+
 Why This Design
 ---------------
 - Puppet is widely used for infrastructure management
@@ -581,7 +591,9 @@ class PuppetAnalyzer(TreeSitterAnalyzer):
                 continue
             sym = builder(node, rel_path)
             if sym is not None:
-                analysis.add_symbol(sym)
+                # A class's shape is its whole definition (module docstring).
+                is_class = node.type == "class_definition"
+                analysis.add_symbol(sym, shape_from=node if is_class else None)
                 analysis.symbol_by_name[sym.name] = sym
         return analysis
 
