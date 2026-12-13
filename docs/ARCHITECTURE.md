@@ -15,16 +15,16 @@ for focused LLM context.
 
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
-- **441** Python modules: 153 in the language packages, of which 121 register an analyzer; 65 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 11); 170 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 38 tracker
-- **77473** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 18154, of which 10366 are functions, methods or classes
-- **313641** edges, test code included, by type:
-  - calls: 174915
-  - contains: 72122
-  - imports: 28248
-  - references: 17902
-  - instantiates: 15050
-  - module_attr_ref: 3155
-  - other: 2249
+- **442** Python modules: 153 in the language packages, of which 121 register an analyzer; 65 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 11); 170 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 39 tracker
+- **77550** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 18167, of which 10378 are functions, methods or classes
+- **314080** edges, test code included, by type:
+  - calls: 175170
+  - contains: 72199
+  - imports: 28286
+  - references: 17957
+  - instantiates: 15057
+  - module_attr_ref: 3166
+  - other: 2245
 
 ## Package Architecture
 
@@ -291,7 +291,7 @@ The project's own symbols with the highest `score = in_degree * (1 + ln(1 + out_
 | `Edge` | class | 908.4 | hypergumbo_core/ir.py |
 | `AnalysisRun` | class | 859.2 | hypergumbo_core/ir.py |
 | `make_symbol_id` | function | 717.7 | hypergumbo_core/analyze/base.py |
-| `FileAnalysis` | class | 700.3 | hypergumbo_core/analyze/base.py |
+| `FileAnalysis` | class | 710.0 | hypergumbo_core/analyze/base.py |
 | `AnalysisResult` | class | 613.3 | hypergumbo_core/analyze/base.py |
 | `find_files` | function | 597.3 | hypergumbo_core/discovery.py |
 | `register_analyzer` | function | 579.9 | hypergumbo_core/analyze/registry.py |
@@ -1050,6 +1050,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_tracker.configure`**: Interactive CLI config editor for hypergumbo tracker.
 - **`hypergumbo_tracker.embeddings`**: Tier 2 embedding-based near-duplicate detection for the hypergumbo ...
 - **`hypergumbo_tracker.field_keys`**: What may and may not be stored under a custom field key (INV-varil,...
+- **`hypergumbo_tracker.git_hooks`**: Git hook entry point: put back pending ops a git command dropped.
 - **`hypergumbo_tracker.hotspot_markup`**: Wrap detected item IDs in Textual ``[@click=...]`` action markup.
 - **`hypergumbo_tracker.id_matching`**: Detect tracker item IDs embedded in free-text panes (descriptions, ...
 - **`hypergumbo_tracker.item_nav_render`**: Assemble the display content for the tracker TUI item-nav modal.
@@ -1086,8 +1087,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: f96cbbe073b3
-  commit_count: 11313
+  commit: 201bcc1a9cf7
+  commit_count: 11324
   hypergumbo: 11.0.0
   python: 3.12.3
 -->
