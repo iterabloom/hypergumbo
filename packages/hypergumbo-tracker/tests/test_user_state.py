@@ -33,7 +33,7 @@ from hypergumbo_tracker.models import (
     _parse_config_dict,
     load_config,
 )
-from hypergumbo_tracker.setup import _check_reflection_state
+from hypergumbo_tracker.setup import _check_reflection_state, run_setup
 from hypergumbo_tracker.stop_hook import generate_guidance
 from hypergumbo_tracker.store import Store
 
@@ -161,6 +161,8 @@ class TestPathsKeys:
             {"state_dir": 5},
             {"guidance_dir": "xdg"},
             {"guidance_dir": "relative"},
+            {"state_dir": "~nosuchuser-htrac/x"},
+            {"guidance_dir": "~nosuchuser-htrac/x"},
             "xdg",
         ],
     )
@@ -325,6 +327,29 @@ class TestRecoverRoots:
         assert "recover: the tracker config could not be loaded" in err
         assert "both default journal roots" in err
         assert str(_state(tmp_path) / "journal") in err
+
+    @pytest.mark.parametrize("key", ["state_dir", "guidance_dir"])
+    def test_an_unknown_user_s_home_is_a_config_error(
+        self, key: str, home: Path, tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch, mock_agent_uid: None,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """``~nosuchuser/x`` cannot be expanded: the config does not load
+        (recover then reads both default roots) instead of a traceback."""
+        repo = _git_repo(tmp_path / "repo")
+        (repo / ".agent" / "tracker").mkdir(parents=True)
+        (repo / ".agent" / "tracker" / "config.yaml").write_text(yaml.dump(
+            make_test_config_dict(paths={key: "~nosuchuser-htrac/x"})
+        ))
+        with pytest.raises(ConfigValidationError, match=f"paths.{key}"):
+            load_config(repo / ".agent" / "tracker")
+        monkeypatch.chdir(repo)
+        with pytest.raises(SystemExit) as exc:
+            main(["recover"])
+        assert exc.value.code == 0
+        assert "both default journal roots" in capsys.readouterr().err
+        results = run_setup(repo / ".agent", repo)  # reports, does not raise
+        assert any(f"paths.{key}" in d for r in results for d in r.details)
 
 
 # ---------------------------------------------------------------------------

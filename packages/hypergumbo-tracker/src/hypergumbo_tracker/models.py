@@ -591,20 +591,33 @@ def _optional_directory(
     """``section[key]`` validated as a directory, or None when it is missing.
 
     The value must be absolute once ``~`` is expanded (a relative one would
-    follow the working directory), or one of the words in ``allow``.
+    follow the working directory), or one of the words in ``allow``. A
+    ``~user`` naming no account cannot be expanded: that is refused here, at
+    load, rather than raised by the first command to use the path.
     """
     value = section.get(key)
     if value is None:
         return None
+    words = "".join(f"{w!r} or " for w in allow)
     if not isinstance(value, str) or not (
-        value in allow or Path(value).expanduser().is_absolute()
+        value in allow or _expanded(value, f"'{where}.{key}'").is_absolute()
     ):
-        words = "".join(f"{w!r} or " for w in allow)
         raise ConfigValidationError(
             f"'{where}.{key}' must be {words}an absolute directory "
             f"('~' allowed), got {value!r}"
         )
     return value
+
+
+def _expanded(value: str, name: str) -> Path:
+    """``value`` with ``~`` expanded; a home that cannot be found is a
+    ConfigValidationError naming ``name``."""
+    try:
+        return Path(value).expanduser()
+    except RuntimeError as exc:
+        raise ConfigValidationError(
+            f"{name}: cannot expand {value!r} ({exc})"
+        ) from None
 
 
 #: Characters ``git check-ref-format`` refuses anywhere in a ref name.
