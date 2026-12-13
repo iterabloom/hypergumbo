@@ -19,6 +19,15 @@ config.yaml to 0444 while check #12's group sweep puts group-write back, both
 reporting "fixed" on every run — so ``_MODE_MANAGED_FILENAMES`` arbitrates
 which check owns a file's mode.
 
+**Generated text follows the loaded config.** The managed AGENTS.md block and
+the ``--with-policy-template`` status table name only statuses the config the
+tracker loads offers (:func:`render_managed_block_content`,
+:func:`render_policy_template`); a status a kind deprecates is left out.
+``run_setup`` loads that config after the core checks (which create it in a
+fresh repository) and falls back to the built-in defaults when it cannot be
+loaded. ``MANAGED_BLOCK_CONTENT`` / ``_POLICY_TEMPLATE`` are the renderings for
+the built-in defaults.
+
 **Host-protected deployments.** When ``/etc/hypergumbo-tracker`` is in force
 the in-repo ``config.yaml`` is ignored by the loader entirely. Every check that
 reads, validates or reports on config MUST resolve it through
@@ -71,7 +80,9 @@ from typing import Any
 import yaml
 
 from hypergumbo_tracker.models import (
+    _DEFAULT_CONFIG_RAW,
     ConfigValidationError,
+    TrackerConfig,
     _parse_config_dict,
     resolve_actor,
 )
@@ -354,6 +365,7 @@ TRACKER_CONCEPTS: dict[str, dict[str, Any]] = {
         ),
     },
     "human_review_status": {
+        "requires_status": "needs_human_review",
         "description": "Agents should know about needs_human_review for non-blocking items",
         "patterns": [
             r"needs_human_review",
@@ -377,7 +389,45 @@ MANAGED_BLOCK_BEGIN = (
 )
 MANAGED_BLOCK_END = "<!-- END tracker-governance -->"
 
-MANAGED_BLOCK_CONTENT = """\
+def _offered_statuses(config: TrackerConfig) -> list[str]:
+    """The statuses the generated text may recommend, in config order.
+
+    A status some kind lists in ``deprecated_statuses`` is left out: the
+    tracker still reads it from old ops, but rejects it on new writes for that
+    kind, so recommending it (as the text once recommended ``holding``) sends
+    an agent into a refusal.
+    """
+    deprecated = {
+        s
+        for kind in config.kinds.values()
+        for s in (kind.deprecated_statuses or [])
+    }
+    return [s for s in config.statuses if s not in deprecated]
+
+
+def _agent_resolutions(config: TrackerConfig) -> list[str]:
+    """Resolved statuses an agent may set: offered, and not human-only."""
+    offered = set(_offered_statuses(config))
+    return [
+        s for s in config.resolved_statuses
+        if s in offered and s not in config.human_only_statuses
+    ]
+
+
+def render_managed_block_content(config: TrackerConfig) -> str:
+    """The managed AGENTS.md block for ``config``.
+
+    The text is written into an adopting repository and agents act on it, so
+    every status it names comes from the config the tracker loads: the
+    resolution examples use the resolved statuses an agent may set, and the
+    ``needs_human_review`` paragraph appears only when that status exists.
+    A config with no such resolved status gets no resolution paragraph and no
+    "Resolve item" row, rather than an example the tracker would reject.
+    """
+    resolutions = _agent_resolutions(config)
+    offered = _offered_statuses(config)
+    parts = [
+        """\
 ### Tracker (Tool Usage)
 
 The project uses [htrac](https://codeberg.org/iterabloom/hypergumbo), a \
@@ -411,79 +461,175 @@ conventional-commit prefix:
 ```
 tracker: close INV-foo, update 3 work items
 ```
-
+"""
+    ]
+    if resolutions:
+        example = resolutions[0]
+        named = ", ".join(f"`{s}`" for s in resolutions)
+        parts.append(
+            f"""
 **Resolution Rationale:** When changing a tracker item to a resolved state \
-(`done`, `holding`, `wontfix`), always record WHY by following up with a \
+({named}), always record WHY by following up with a \
 discussion entry:
 ```bash
-scripts/tracker update WI-foo --status done
+scripts/tracker update WI-foo --status {example}
 scripts/tracker discuss WI-foo "Fixed in PR #1234. Root cause was X."
 ```
-Alternatively, combine: `scripts/tracker update WI-foo --status done \
+Alternatively, combine: `scripts/tracker update WI-foo --status {example} \
 --note "Fixed in PR #1234."` (`--note` is shorthand for `discuss`). \
 Omitting the rationale loses context about why work was completed or deferred.
-
+"""
+        )
+    rows = [
+        "| `scripts/tracker ready` | Pick next work item |",
+        "| `scripts/tracker show <ID>` | Read item state |",
+        "| `scripts/tracker add --kind work_item ...` | Create work item |",
+        "| `scripts/tracker add --kind invariant ...` | Create invariant |",
+    ]
+    if resolutions:
+        rows.append(
+            f"| `scripts/tracker update <ID> --status {resolutions[0]} "
+            f'--note "..."` | Resolve item |'
+        )
+    rows += [
+        '| `scripts/tracker discuss <ID> "message"` | Add discussion |',
+        "| `scripts/tracker check-messages` | Check unread messages |",
+        "| `scripts/tracker count-todos` | Count blocking items |",
+        "| `scripts/tracker batch <file>` | Batch operations |",
+    ]
+    parts.append(
+        """
 **Unread Messages:** Use `scripts/tracker check-messages` to see items \
 with unread human discussion messages.
 
 **Quick Reference:**
 | Command | Purpose |
 |---------|---------|
-| `scripts/tracker ready` | Pick next work item |
-| `scripts/tracker show <ID>` | Read item state |
-| `scripts/tracker add --kind work_item ...` | Create work item |
-| `scripts/tracker add --kind invariant ...` | Create invariant |
-| `scripts/tracker update <ID> --status done --note "..."` | Resolve item |
-| `scripts/tracker discuss <ID> "message"` | Add discussion |
-| `scripts/tracker check-messages` | Check unread messages |
-| `scripts/tracker count-todos` | Count blocking items |
-| `scripts/tracker batch <file>` | Batch operations |
-
+"""
+        + "\n".join(rows)
+        + "\n"
+    )
+    if "needs_human_review" in offered:
+        parts.append(
+            """
 **`needs_human_review` status:** Use this for governance proposals, \
 architectural questions, or anything requiring human judgment. Items with \
 this status are visible in the TUI for human triage.
-
+"""
+        )
+    parts.append(
+        """
 Configure which statuses block agent stopping, and what each status means \
-for agent behavior, in your project's governance policy.\
-"""
+for agent behavior, in your project's governance policy."""
+    )
+    return "".join(parts)
 
-_POLICY_TEMPLATE = """\
-### Tracker Status Policy
 
-> **This section is yours** — `htrac setup` will never modify it. Customize
-> the status semantics, stopping behavior, and investigation depth for your
-> project.
+#: What a status asks of an agent, for the status names the built-in default
+#: config and hypergumbo's own config define. A status not named here gets a
+#: line from its category (:func:`_status_behaviour`), so a repository's own
+#: statuses still get a row.
+_STATUS_BEHAVIOUR: dict[str, str] = {
+    "violated": "Investigate deeply; assume structural",
+    "todo_hard": "Investigate deeply; assume structural",
+    "todo_soft": "Resolve normally",
+    "pending_validation": "Fix deployed; validate it",
+    "in_progress": "Being worked on",
+    "needs_human_review": "Do not work on; await human triage",
+    "satisfied": "Holds, with positive evidence",
+    "done": "Resolved",
+    "wont_do": "Decided against",
+}
 
-| Status | Blocks stopping? | Agent behavior |
-|--------|-----------------|----------------|
-| `violated` | Yes | Investigate deeply; assume structural |
-| `todo_hard` | Yes | Investigate deeply; assume structural |
-| `todo_soft` | Yes | Resolve normally |
-| `needs_human_review` | No | Do not work on; await human triage |
-| `done` | No | Resolved |
-| `holding` | No | Parked; revisit later |
-| `wontfix` | No | Decided against |
 
-**Decision tree for choosing a status:**
-- Is this a structural/invariant issue? → `violated` or `todo_hard`
-- Is this a normal backlog item? → `todo_soft`
-- Does this need human judgment? → `needs_human_review`
-"""
+def _status_behaviour(config: TrackerConfig, status: str) -> str:
+    """The "Agent behavior" cell of ``status``'s row in the policy table."""
+    behaviour = _STATUS_BEHAVIOUR.get(status)
+    if behaviour is None:
+        if status in config.blocking_statuses:
+            behaviour = "Work on it before stopping"
+        elif status in config.resolved_statuses:
+            behaviour = "Resolved"
+        else:
+            behaviour = "Not blocking"
+    if status in config.human_only_statuses:
+        behaviour += " (human only)"
+    return behaviour
+
+
+#: The decision-tree questions of the policy template, each with the statuses
+#: that answer it, most specific first. A question none of whose statuses the
+#: config offers is left out.
+_DECISION_TREE: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("Is this a structural/invariant issue?", ("violated", "todo_hard")),
+    ("Is this a normal backlog item?", ("todo_soft",)),
+    ("Does this need human judgment?", ("needs_human_review",)),
+)
+
+
+def render_policy_template(config: TrackerConfig) -> str:
+    """The project-owned status policy section scaffolded for ``config``.
+
+    One table row per status the config offers (deprecated ones left out),
+    with "Blocks stopping?" read from ``stop_hook.blocking_statuses``.
+    """
+    offered = _offered_statuses(config)
+    lines = [
+        "### Tracker Status Policy",
+        "",
+        "> **This section is yours** — `htrac setup` will never modify it. Customize",
+        "> the status semantics, stopping behavior, and investigation depth for your",
+        "> project.",
+        "",
+        "| Status | Blocks stopping? | Agent behavior |",
+        "|--------|-----------------|----------------|",
+    ]
+    for status in offered:
+        blocks = "Yes" if status in config.blocking_statuses else "No"
+        lines.append(
+            f"| `{status}` | {blocks} | {_status_behaviour(config, status)} |"
+        )
+    tree = []
+    for question, candidates in _DECISION_TREE:
+        present = [f"`{s}`" for s in candidates if s in offered]
+        if present:
+            tree.append(f"- {question} → {' or '.join(present)}")
+    if tree:
+        lines += ["", "**Decision tree for choosing a status:**", *tree]
+    return "\n".join(lines) + "\n"
+
+
+_BUILT_IN_CONFIG = _parse_config_dict(_DEFAULT_CONFIG_RAW)
+
+#: The managed block and policy template for the built-in default config: what
+#: a fresh repository gets. :func:`_check_agents_md` renders them for the
+#: config actually loaded.
+MANAGED_BLOCK_CONTENT = render_managed_block_content(_BUILT_IN_CONFIG)
+_POLICY_TEMPLATE = render_policy_template(_BUILT_IN_CONFIG)
 
 
 def _inject_managed_block(
     content: str,
     *,
     with_policy_template: bool = False,
+    config: TrackerConfig | None = None,
 ) -> tuple[str, str]:
     """Inject or replace the managed tracker-governance block in AGENTS.md.
+
+    ``config`` decides the statuses the block and the policy template name
+    (None: the built-in defaults).
 
     Returns (new_content, action) where action is one of:
     - "injected" if the block was newly inserted
     - "updated" if existing block content was replaced
     - "" if the block already matches (no change needed)
     """
-    block = f"{MANAGED_BLOCK_BEGIN}\n{MANAGED_BLOCK_CONTENT}\n{MANAGED_BLOCK_END}"
+    if config is None:
+        config = _BUILT_IN_CONFIG
+    block = (
+        f"{MANAGED_BLOCK_BEGIN}\n{render_managed_block_content(config)}\n"
+        f"{MANAGED_BLOCK_END}"
+    )
 
     begin_idx = content.find(MANAGED_BLOCK_BEGIN)
     end_idx = content.find(MANAGED_BLOCK_END)
@@ -499,7 +645,7 @@ def _inject_managed_block(
     # No delimiters — find insertion point
     suffix = ""
     if with_policy_template:
-        suffix = "\n\n" + _POLICY_TEMPLATE
+        suffix = "\n\n" + render_policy_template(config)
 
     # Look for an existing ### Tracker or ## Tracker section
     tracker_heading = re.search(
@@ -2280,6 +2426,7 @@ def _check_agents_md(
     repo_root: Path | None,
     *,
     with_policy_template: bool = False,
+    config: TrackerConfig | None = None,
 ) -> CheckResult:
     """Check #17: Inject/update managed tracker-governance block in AGENTS.md.
 
@@ -2288,9 +2435,16 @@ def _check_agents_md(
     or appends.
     If no AGENTS.md or CLAUDE.md: creates a minimal AGENTS.md with the block.
 
+    The block and the policy template name only statuses ``config`` offers
+    (None: the built-in defaults; :func:`run_setup` passes the loaded config),
+    and a concept tied to a status (``requires_status``) is not asked for when
+    the config lacks that status.
+
     After injection, scans for tracker concepts and warns about any still
     missing (concepts outside the managed block).
     """
+    if config is None:
+        config = _BUILT_IN_CONFIG
     if repo_root is None:
         return CheckResult(
             name="agents_md",
@@ -2316,10 +2470,11 @@ def _check_agents_md(
         target_path = repo_root / "AGENTS.md"
         block = (
             f"# Agent Instructions\n\n"
-            f"{MANAGED_BLOCK_BEGIN}\n{MANAGED_BLOCK_CONTENT}\n{MANAGED_BLOCK_END}\n"
+            f"{MANAGED_BLOCK_BEGIN}\n{render_managed_block_content(config)}\n"
+            f"{MANAGED_BLOCK_END}\n"
         )
         if with_policy_template:
-            block += "\n" + _POLICY_TEMPLATE + "\n"
+            block += "\n" + render_policy_template(config) + "\n"
         block += (
             "\n<!-- Add your project-specific agent policy below this line. -->\n"
         )
@@ -2331,6 +2486,7 @@ def _check_agents_md(
         # File exists — inject or update
         new_content, action = _inject_managed_block(
             agents_content, with_policy_template=with_policy_template,
+            config=config,
         )
         if action:
             assert target_path is not None  # for type checker
@@ -2343,7 +2499,11 @@ def _check_agents_md(
 
     # Concept scan (post-injection) — warn about anything still missing
     missing: list[str] = []
+    offered = _offered_statuses(config)
     for concept_name, concept in TRACKER_CONCEPTS.items():
+        required = concept.get("requires_status")
+        if required is not None and required not in offered:
+            continue
         found = False
         for pattern in concept["patterns"]:
             if re.search(pattern, agents_content, re.IGNORECASE):
@@ -2843,6 +3003,28 @@ def _check_sync_prerequisites(
 # ---------------------------------------------------------------------------
 
 
+def _loaded_config_or_defaults(root: Path) -> TrackerConfig:
+    """The config the tracker loads for ``root``, or the built-in defaults.
+
+    The checks that write into the repository (the AGENTS.md block, among
+    others) follow the config the tracker will enforce, host-protected layer
+    included. When it cannot be loaded they follow the built-in defaults: under
+    host protection with no config yet, that is the template the human is told
+    to copy into place; a config that fails to parse or validate is reported by
+    checks 6, 7 and 10c, not here.
+    """
+    from hypergumbo_tracker.models import load_config
+    from hypergumbo_tracker.protected_config import ProtectedConfigError
+
+    try:
+        return load_config(root / "tracker")
+    except (
+        ConfigValidationError, ProtectedConfigError, yaml.YAMLError, OSError,
+        AttributeError, TypeError, ValueError,
+    ):
+        return _BUILT_IN_CONFIG
+
+
 def run_setup(
     root: Path,
     repo_root: Path | None = None,
@@ -2888,10 +3070,12 @@ def run_setup(
     results.append(_check_textconv(root, repo_root))       # 14
     results.append(_check_existing_data(root))             # 15
 
-    # Part 2: Agentic infrastructure
+    # Part 2: Agentic infrastructure. Read the config only now: checks 5-6
+    # have just created it in a fresh repository.
+    config = _loaded_config_or_defaults(root)
     results.append(_check_tracker_wrapper(repo_root))      # 16
     results.append(_check_agents_md(                         # 17
-        repo_root, with_policy_template=with_policy_template,
+        repo_root, with_policy_template=with_policy_template, config=config,
     ))
     results.append(_check_stop_hook(repo_root))            # 18
     results.append(_check_precommit_hook(repo_root))       # 19

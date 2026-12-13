@@ -20,6 +20,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 import yaml
+from helpers import TRACKER_TEST_STATUSES, make_test_config_dict
 
 from hypergumbo_tracker.cli import EXIT_SUCCESS, EXIT_USER_ERROR, main
 from hypergumbo_tracker.setup import (
@@ -3048,6 +3049,131 @@ class TestCheckAgentsMd:
         assert "# Header" in content
         assert "Before." in content
         assert "After." in content
+
+
+#: Every status name a config in this package's tests uses, plus ``wontfix``,
+#: which the generated text once named although no config ever defined it.
+_STATUS_VOCABULARY = frozenset(TRACKER_TEST_STATUSES + ["wontfix"])
+
+
+def _named_statuses(text: str) -> set[str]:
+    """The statuses of :data:`_STATUS_VOCABULARY` that ``text`` names as one.
+
+    A status is named in code form (`` `done` ``) or as an argument
+    (``--status done``); the same word in prose ("the violated invariant") is
+    not a status.
+    """
+    import re
+
+    return {
+        s for s in _STATUS_VOCABULARY
+        if re.search(rf"(?:`|--status ){re.escape(s)}(?![\w-])", text)
+    }
+
+
+def _custom_status_config_dict() -> dict[str, Any]:
+    """A config whose statuses share no name with the built-in ones."""
+    return {
+        "kinds": {"work_item": {"prefix": "WI"}},
+        "statuses": ["open", "parked", "closed", "scrapped"],
+        "stop_hook": {
+            "blocking_statuses": ["open"],
+            "resolved_statuses": ["closed", "scrapped"],
+            "human_only_statuses": ["scrapped"],
+        },
+    }
+
+
+class TestGeneratedTextNamesOnlyConfiguredStatuses:
+    """The managed block and the policy template name only configured statuses.
+
+    An agent obeying the generated AGENTS.md issues the statuses it names; a
+    status the config does not define is rejected by the tracker.
+    """
+
+    def test_default_config(self, tmp_path: Path) -> None:
+        from hypergumbo_tracker.models import _DEFAULT_CONFIG_RAW, _parse_config_dict
+
+        result = _check_agents_md(tmp_path, with_policy_template=True)
+        text = (tmp_path / "AGENTS.md").read_text()
+        defaults = _parse_config_dict(_DEFAULT_CONFIG_RAW)
+        assert _named_statuses(text) <= set(defaults.statuses)
+        assert _named_statuses("\n".join(result.details)) <= set(defaults.statuses)
+        for status in defaults.statuses:
+            blocks = "Yes" if status in defaults.blocking_statuses else "No"
+            assert f"| `{status}` | {blocks} |" in text
+        assert "(`done`, `wont_do`)" in text
+        assert "→ `todo_hard`" in text
+
+    def test_custom_config(self, tmp_path: Path) -> None:
+        from hypergumbo_tracker.models import _parse_config_dict
+
+        config = _parse_config_dict(_custom_status_config_dict())
+        result = _check_agents_md(
+            tmp_path, with_policy_template=True, config=config,
+        )
+        text = (tmp_path / "AGENTS.md").read_text()
+        assert _named_statuses(text) == set()
+        assert _named_statuses("\n".join(result.details)) == set()
+        assert "| `open` | Yes | Work on it before stopping |" in text
+        assert "| `parked` | No | Not blocking |" in text
+        assert "| `closed` | No | Resolved |" in text
+        assert "| `scrapped` | No | Resolved (human only) |" in text
+        # The human-only status is not offered to agents as a resolution.
+        assert "(`closed`)" in text
+        assert "--status closed" in text
+        assert "Decision tree" not in text
+
+    def test_no_resolved_status_drops_resolution_text(self, tmp_path: Path) -> None:
+        from hypergumbo_tracker.models import _parse_config_dict
+
+        raw = _custom_status_config_dict()
+        raw["stop_hook"]["resolved_statuses"] = ["scrapped"]
+        config = _parse_config_dict(raw)
+        _check_agents_md(tmp_path, config=config)
+        text = (tmp_path / "AGENTS.md").read_text()
+        assert "Resolution Rationale" not in text
+        assert "--status" not in text
+        assert _named_statuses(text) == set()
+
+    def test_deprecated_status_not_named(self, tmp_path: Path) -> None:
+        """A status a kind deprecates is not recommended (``holding``)."""
+        from hypergumbo_tracker.models import _parse_config_dict
+
+        config = _parse_config_dict(make_test_config_dict())
+        _check_agents_md(tmp_path, with_policy_template=True, config=config)
+        text = (tmp_path / "AGENTS.md").read_text()
+        assert "holding" not in _named_statuses(text)
+        assert _named_statuses(text) <= set(config.statuses)
+        assert "→ `violated` or `todo_hard`" in text
+        assert "| `satisfied` | No | Holds, with positive evidence |" in text
+
+    def test_run_setup_reads_the_repo_config(self, tmp_path: Path) -> None:
+        root = _make_full_agent_dir(tmp_path)
+        _write_config(root, _custom_status_config_dict())
+        with patch(
+            "hypergumbo_tracker.setup.resolve_actor", return_value=("human", "alice")
+        ):
+            run_setup(root, repo_root=tmp_path, with_policy_template=True)
+        text = (tmp_path / "AGENTS.md").read_text()
+        assert "| `parked` | No |" in text
+        assert _named_statuses(text) == set()
+
+    def test_run_setup_unloadable_config_uses_defaults(self, tmp_path: Path) -> None:
+        """A config the loader rejects: the block follows the built-in defaults,
+        and the config-validation check reports the error."""
+        from hypergumbo_tracker.models import _DEFAULT_CONFIG_RAW
+
+        root = _make_full_agent_dir(tmp_path)
+        _write_config(root, {"statuses": []})
+        with patch(
+            "hypergumbo_tracker.setup.resolve_actor", return_value=("human", "alice")
+        ):
+            results = run_setup(root, repo_root=tmp_path)
+        text = (tmp_path / "AGENTS.md").read_text()
+        assert _named_statuses(text) <= set(_DEFAULT_CONFIG_RAW["statuses"])
+        validation = next(r for r in results if r.name == "config_validation")
+        assert validation.status == "error"
 
 
 # ---------------------------------------------------------------------------
