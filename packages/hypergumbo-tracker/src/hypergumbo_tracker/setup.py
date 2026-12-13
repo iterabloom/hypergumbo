@@ -46,7 +46,8 @@ The check sequence covers four areas:
    ``core.hooksPath`` checks all write to the repo and return
    ``status="fixed"``.
 3. **Sync prerequisites** (check 22): the sync remote, the token sync needs
-   for its forge (``sync.FORGE_TOKEN_VARS``),
+   for its forge (the config's ``sync.github_token_env`` names a GitHub
+   token's variables),
    git identity — advisory check for ``htrac sync`` workflow.
 4. **Install provenance** (check 23): who can modify the running tracker
    code. Advisory, and an accident guard rather than a security control —
@@ -91,13 +92,13 @@ from hypergumbo_tracker.models import (
 )
 from hypergumbo_tracker.store import _find_git_dir
 from hypergumbo_tracker.sync import (
-    NO_FORGE_TOKEN_MESSAGE,
     _git,
     _load_env,
     api_base_from_url,
     forge_backend,
     forge_token,
     missing_forge_token_message,
+    no_forge_token_message,
 )
 from hypergumbo_tracker.validation import ValidationResult, validate_all
 
@@ -3096,9 +3097,8 @@ def _check_sync_prerequisites(
     sync is an optional workflow.  Verifies:
     1. The sync remote (the config's ``sync.remote``) exists.
     2. The token sync presents to the remote's forge is present in ``.env``
-       or the environment: ``HG_GITHUB_TOKEN``, ``GITHUB_TOKEN`` or
-       ``GH_TOKEN`` for github, ``FORGEJO_TOKEN`` for forgejo
-       (``sync.FORGE_TOKEN_VARS``). Its ``.env`` parser and
+       or the environment: a variable the config's ``sync.github_token_env``
+       lists for github, ``FORGEJO_TOKEN`` for forgejo. Its ``.env`` parser and
        messages are sync's own, so the check and sync cannot disagree. With
        no such remote, either token satisfies this half.
     3. Git identity configured (``user.name``, ``user.email``).
@@ -3132,15 +3132,19 @@ def _check_sync_prerequisites(
 
     # 2. The origin's forge token
     env_vars = _load_env(repo_root)
+    names = config.sync_github_token_env
     api_base = api_base_from_url(origin_url) if origin_url else ""
     if origin_url and not api_base:
         problems.append(f"Could not parse a forge API URL from remote '{remote}'")
     if api_base:
         backend = forge_backend(api_base)
-        if not forge_token(backend, env_vars):
-            problems.append(missing_forge_token_message(backend))
-    elif not (forge_token("github", env_vars) or forge_token("forgejo", env_vars)):
-        problems.append(NO_FORGE_TOKEN_MESSAGE)
+        if not forge_token(backend, env_vars, names):
+            problems.append(missing_forge_token_message(backend, names))
+    elif not (
+        forge_token("github", env_vars, names)
+        or forge_token("forgejo", env_vars, names)
+    ):
+        problems.append(no_forge_token_message(names))
 
     # 3. Git identity
     if not problems or "git not found" not in problems:

@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: MPL-2.0
 """Where ``htrac sync`` finds a GitHub token, and what it says when it finds none.
 
-Order: ``HG_GITHUB_TOKEN`` (hypergumbo's), then ``GITHUB_TOKEN``, then
-``GH_TOKEN``; each from ``.env`` and then the environment, a name earlier in
-the list winning wherever it is set. No program is started (``gh auth token``
-is suggested in the message instead).
+With the built-in ``sync.github_token_env`` the order is ``HG_GITHUB_TOKEN``
+(hypergumbo's), then ``GITHUB_TOKEN``, then ``GH_TOKEN``; each from ``.env``
+and then the environment, a name earlier in the list winning wherever it is
+set. No program is started (``gh auth token`` is suggested in the message
+instead). The key itself, its absent value and its readers:
+``test_github_token_env.py``.
 """
 from __future__ import annotations
 
@@ -28,25 +30,25 @@ def test_each_name_alone_from_the_environment(
     name: str, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv(name, f"tok-{name}")
-    assert sync.forge_token("github", {}) == f"tok-{name}"
-    assert sync.forge_token("forgejo", {}) == ""
+    assert sync.forge_token("github", {}, _GITHUB) == f"tok-{name}"
+    assert sync.forge_token("forgejo", {}, _GITHUB) == ""
 
 
 @pytest.mark.parametrize("name", _GITHUB)
 def test_each_name_alone_from_dotenv(name: str) -> None:
-    assert sync.forge_token("github", {name: f"tok-{name}"}) == f"tok-{name}"
+    assert sync.forge_token("github", {name: f"tok-{name}"}, _GITHUB) == f"tok-{name}"
 
 
 def test_hg_github_token_wins(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in _GITHUB:
         monkeypatch.setenv(name, f"tok-{name}")
-    assert sync.forge_token("github", {}) == "tok-HG_GITHUB_TOKEN"
+    assert sync.forge_token("github", {}, _GITHUB) == "tok-HG_GITHUB_TOKEN"
 
 
 def test_github_token_before_gh_token(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GITHUB_TOKEN", "a")
     monkeypatch.setenv("GH_TOKEN", "b")
-    assert sync.forge_token("github", {}) == "a"
+    assert sync.forge_token("github", {}, _GITHUB) == "a"
 
 
 def test_an_earlier_name_wins_wherever_it_is_set(
@@ -55,27 +57,28 @@ def test_an_earlier_name_wins_wherever_it_is_set(
     """HG_GITHUB_TOKEN in the environment beats GITHUB_TOKEN in .env, and the
     reverse placement too: the name decides, not the source."""
     monkeypatch.setenv("HG_GITHUB_TOKEN", "hg-env")
-    assert sync.forge_token("github", {"GITHUB_TOKEN": "gh-file"}) == "hg-env"
+    assert sync.forge_token("github", {"GITHUB_TOKEN": "gh-file"}, _GITHUB) == "hg-env"
     monkeypatch.delenv("HG_GITHUB_TOKEN")
     monkeypatch.setenv("GITHUB_TOKEN", "gh-env")
-    assert sync.forge_token("github", {"HG_GITHUB_TOKEN": "hg-file"}) == "hg-file"
+    assert sync.forge_token("github", {"HG_GITHUB_TOKEN": "hg-file"}, _GITHUB) == "hg-file"
 
 
 def test_dotenv_before_environment_for_one_name(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("GH_TOKEN", "env")
-    assert sync.forge_token("github", {"GH_TOKEN": "file"}) == "file"
+    assert sync.forge_token("github", {"GH_TOKEN": "file"}, _GITHUB) == "file"
 
 
 def test_messages_name_every_place_looked() -> None:
-    for message in (sync.NO_FORGE_TOKEN_MESSAGE, sync.missing_forge_token_message("github")):
+    none = sync.no_forge_token_message(_GITHUB)
+    for message in (none, sync.missing_forge_token_message("github", _GITHUB)):
         for name in _GITHUB:
             assert name in message
         assert ".env" in message and "environment" in message
         assert 'export GH_TOKEN="$(gh auth token)"' in message
-    assert "FORGEJO_TOKEN" in sync.NO_FORGE_TOKEN_MESSAGE
-    forgejo = sync.missing_forge_token_message("forgejo")
+    assert "FORGEJO_TOKEN" in none
+    forgejo = sync.missing_forge_token_message("forgejo", _GITHUB)
     assert "FORGEJO_TOKEN" in forgejo
     assert "gh auth token" not in forgejo
 
@@ -85,16 +88,21 @@ def test_setup_check_accepts_gh_token(
 ) -> None:
     import subprocess
 
-    from helpers import make_test_config
+    from helpers import make_test_config_dict
+    from hypergumbo_tracker.models import _parse_config_dict
     from hypergumbo_tracker.setup import _check_sync_prerequisites
+
+    config = _parse_config_dict(
+        make_test_config_dict(sync={"github_token_env": list(_GITHUB)}),
+    )
 
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)  # noqa: S607
     subprocess.run(
         ["git", "-C", str(tmp_path), "remote", "add", "origin",  # noqa: S607
          "https://github.com/o/r.git"], check=True,
     )
-    without = _check_sync_prerequisites(tmp_path / ".agent", tmp_path, make_test_config())
+    without = _check_sync_prerequisites(tmp_path / ".agent", tmp_path, config)
     assert any("GH_TOKEN" in d for d in without.details)
     monkeypatch.setenv("GH_TOKEN", "t")
-    with_token = _check_sync_prerequisites(tmp_path / ".agent", tmp_path, make_test_config())
+    with_token = _check_sync_prerequisites(tmp_path / ".agent", tmp_path, config)
     assert not any("token" in d for d in with_token.details)
