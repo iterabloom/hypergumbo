@@ -334,3 +334,26 @@ class TestWolframResolvedBy:
         calls = {e.dst.split(":")[-2]: e for e in result.edges if e.edge_type == "calls"}
         assert calls["f"].resolved_by == "name"
         assert calls["Sin"].resolved_by is None
+
+
+class TestWolframShapeId:
+    """A function carries the shape of its whole assignment, right-hand side
+    included; a variable carries none (WI-gifak)."""
+
+    def test_functions_carry_a_body_shape(self, tmp_path: Path) -> None:
+        (tmp_path / "s.wl").write_text(
+            "one[a_] := If[a > 1, 1, 2]\n"
+            "two[b_] := If[b > 3, 3, 4]\n"
+            "three[c_] := Module[{t = c}, While[t > 0, t--]; t]\n"
+            "four := 5\n"
+            "x = 6\n"
+        )
+        result = analyze_wolfram(tmp_path)
+        by_name = {s.name: s for s in result.symbols}
+        # Reach.
+        assert {"one", "two", "three", "four", "x"} <= set(by_name)
+        assert by_name["one"].shape_id and by_name["one"].shape_id == by_name["two"].shape_id
+        assert by_name["three"].shape_id and by_name["three"].shape_id != by_name["one"].shape_id
+        # A delayed value is a function: its right-hand side is its body.
+        assert by_name["four"].kind == "function" and by_name["four"].shape_id
+        assert by_name["x"].kind == "variable" and by_name["x"].shape_id is None

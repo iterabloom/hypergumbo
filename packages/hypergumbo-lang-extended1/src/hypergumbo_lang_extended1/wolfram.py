@@ -85,6 +85,19 @@ read by its first argument group. ``a[[1]] = v`` (a Part assignment) and
 ``f[x_] /; c := ...`` (a conditioned left-hand side) are not definitions here.
 A definition inside another definition's right-hand side (a ``Module`` local)
 hashes the enclosing definitions' names too (INV-fabih).
+
+Shape (spec §6 ``shape_id``, WI-gifak)
+--------------------------------------
+A function (a definition or a delayed value) carries the shape of its whole
+assignment node, ``lhs := rhs``: the right-hand side is its body, a parse
+tree. It is computed by the shared shape step from the node handed to
+``FileAnalysis.add_symbol`` as ``shape_from``. Two limits of that tree show in
+the shape: the ``ERROR`` nodes of an unparsed blank pattern are dropped from
+it, as the walker drops every ``ERROR`` node, and control flow is a call with
+a symbol head (``If[...]``, ``While[...]``), so with names stripped
+``If[c, 1, 2]`` has the skeleton of any three-argument call; the infix
+operators are punctuation too (``x > 1`` and ``x + 1`` are both ``infix``).
+Variables carry none.
 """
 from __future__ import annotations
 
@@ -106,7 +119,6 @@ from hypergumbo_core.analyze.base import (
     node_text,
     symbol_declared_by,
     symbols_at,
-    distinguish_same_line_ids,
 )
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.analyze.cyclomatic import compute_cyclomatic_complexity
@@ -260,7 +272,7 @@ def _extract_symbols_from_file(
     source: bytes,
     file_path: str,
     run_id: str,
-) -> list[Symbol]:
+) -> FileAnalysis:
     """Extract all symbols from a parsed Wolfram file.
 
     Detects:
@@ -268,8 +280,12 @@ def _extract_symbols_from_file(
     - variable: Set (=) with symbol on left side
 
     Uses iterative traversal to avoid RecursionError on deeply nested code.
+    Every symbol goes through ``FileAnalysis.add_symbol``, which gives the
+    later of two same-name declarations on one line its ``@<column>`` id
+    (ADR-0036 Ruling 1) as it is added; a function hands its whole
+    assignment over as ``shape_from`` (WI-gifak; see the module docstring).
     """
-    symbols: list[Symbol] = []
+    analysis = FileAnalysis()
     seen_variables: set[str] = set()
 
     def add_symbol(
@@ -326,7 +342,7 @@ def _extract_symbols_from_file(
             line_span=(end_line - start_line + 1) if _is_callable else None,
             meta=meta or None,
         )
-        symbols.append(sym)
+        analysis.add_symbol(sym, shape_from=node if _is_callable else None)
 
     for node in iter_tree(tree.root_node):
         # A definition or assignment: ``lhs := rhs`` (SetDelayed) or
@@ -357,7 +373,7 @@ def _extract_symbols_from_file(
                 # ``f := ...``: a delayed value, called as ``f``.
                 add_symbol(node, name, "function", meta={PARAMETERS_KEY: []})
 
-    return symbols
+    return analysis
 
 
 def _assignment_operator(node: "tree_sitter.Node") -> "Optional[tree_sitter.Node]":
@@ -488,14 +504,11 @@ class WolframAnalyzer(TreeSitterAnalyzer):
         file_path: Path, rel_path: str, run: "AnalysisRun",
     ) -> FileAnalysis:
         """Extract function and variable symbols from a Wolfram file."""
-        analysis = FileAnalysis()
-        symbols = _extract_symbols_from_file(tree, source, rel_path, run.execution_id)
-        # Two same-name declarations on one line are two symbols with one
-        # location id: the later takes its ``@<column>`` (ADR-0036 Ruling 1),
-        # before the edge pass reads an id off a symbol.
-        distinguish_same_line_ids(symbols)
-        analysis.symbols = symbols
-        for sym in symbols:
+        # ``add_symbol`` gives the later of two same-name declarations on one
+        # line its ``@<column>`` (ADR-0036 Ruling 1), before the edge pass
+        # reads an id off a symbol.
+        analysis = _extract_symbols_from_file(tree, source, rel_path, run.execution_id)
+        for sym in analysis.symbols:
             analysis.symbol_by_name[sym.name] = sym
         return analysis
 
