@@ -122,6 +122,18 @@
 - www.tcl-lang.org
 - www.freepascal.org
 - www.nasm.us
+# Chrome's developer documentation (the extension APIs: DevTools pages,
+# native messaging, manifest keys, content-script worlds). RATIONALE: a
+# design for an extension that runs in both Chrome and Firefox states what
+# each browser does; developer.mozilla.org, listed above, covers Firefox and
+# says little about Chrome's own limits, paths and versions, so those
+# statements stay unchecked without this host. Approved by the owner on
+# 2026-12-12. SCOPE LIMIT: documentation pages only, read-only GET, no
+# sign-in. The Chrome Web Store (chromewebstore.google.com) and Chrome's
+# download hosts are NOT added. The host name was written from memory before
+# it could be opened: a redirect to an unlisted host is not followed and goes
+# back to the owner.
+- developer.chrome.com
 
 ## Package registries (lookup + installs, depending on language)
 # Container artifacts
