@@ -53,8 +53,10 @@ durable source the Python restorers read from.
 The module also owns the recovery-suppression lock (WI-pohir, WI-gokuv):
 ``do_sync`` and ``auto-pr`` hold an flock on ``.git/tracker-recover-disabled``
 (:class:`RecoverSuppressionLock`) during their own git operations, so the
-githooks skip :func:`recover` and cannot restore an uncommitted op as an
-untracked file mid-merge. Because it is a lock rather than a flag, a killed
+recovery git hooks (``git_hooks``) skip :func:`recover` and cannot restore an
+uncommitted op as an untracked file mid-merge. Those hooks are what restores
+ops automatically; the package writes them only when ``htrac setup`` is asked
+to (``setup.install_recovery_hooks``). Because it is a lock rather than a flag, a killed
 holder releases it; :func:`recover_suppression_status` reports whether
 suppression is live, and whether it is orphaned, for the CLI warning.
 """
@@ -307,8 +309,8 @@ def recover(repo_root: Path, root: Path | None = None) -> RecoverResult:
 # ---------------------------------------------------------------------------
 
 #: The path ``do_sync`` and ``auto-pr`` hold while their own git operations run.
-#: While it is HELD, ``.githooks/reference-transaction`` and
-#: ``.githooks/post-checkout`` skip :func:`recover`, so that a concurrent
+#: While it is HELD, the ``reference-transaction`` and ``post-checkout``
+#: hooks (``git_hooks``) skip :func:`recover`, so that a concurrent
 #: restore cannot put a journalled-but-uncommitted op back as an untracked file
 #: and abort the very fast-forward that was about to commit it.
 #:
@@ -401,7 +403,7 @@ class SuppressionStatus:
             f"lock fd and is still holding it — every git and curl subprocess "
             f"inherits it, and bash has no close-on-exec escape.\n"
             f"  While it is held, the reference-transaction and post-checkout "
-            f"hooks skip `htrac recover`, so a `git reset --hard` or `git "
+            f"hooks skip their restore, so a `git reset --hard` or `git "
             f"checkout` drops pending .ops with nothing to restore them. The "
             f"journal still holds the data — degraded safety, not loss.\n"
             f"  It clears itself when that child exits, which is normally "

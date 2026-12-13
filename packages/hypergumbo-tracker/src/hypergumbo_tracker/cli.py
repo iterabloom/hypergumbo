@@ -5,7 +5,7 @@ Provides the full argparse CLI for tracker operations and the git textconv
 driver for rendering .ops files as readable text.
 
 Entry points:
-- main(): Primary CLI with 43 top-level subcommands, grouped by what they
+- main(): Primary CLI with 44 top-level subcommands, grouped by what they
   touch:
 
   - **Items:** add, update, delete, show, list, ready, log, discuss, deps,
@@ -19,7 +19,8 @@ Entry points:
     (WI-zonur)
   - **Integrity and recovery:** validate, repair-drift, cache-rebuild,
     reconcile-reset, reconcile (flush pending ops, fast-forward, restore the
-    journal), recover (deprecated: the journal-only part of reconcile)
+    journal), recover (deprecated: the journal-only part of reconcile),
+    git-hook (what the recovery git hooks run; see git_hooks.py)
   - **Sync and setup:** sync, init, setup, fork-setup, migrate
   - **Surfaces:** tui, serve, textconv
   - **Agent governance:** count-todos, hash-todos, guidance
@@ -2643,8 +2644,9 @@ def _cmd_recover(args: argparse.Namespace) -> int:
     The journal (``journal.py``) is the durable write-ahead log that survives
     any working-tree-destroying git command (``reset --hard``, ``checkout``,
     ``clean``). ``recover`` union-restores its ops back into the worktree
-    ``.ops`` files. Run it after such a command dropped pending ops; it is also
-    the primitive the reference-transaction hook calls automatically. Idempotent
+    ``.ops`` files. Run it after such a command dropped pending ops; the
+    recovery git hooks (``git-hook``, ``git_hooks.py``) run the same restore
+    automatically. Idempotent
     and safe to run any time. Returns 0 (including a no-op), 1 if not in a git
     repository.
     """
@@ -3089,6 +3091,19 @@ def _build_parser() -> argparse.ArgumentParser:
         "recover",
         help="DEPRECATED (use `reconcile`): restore pending ops from the "
         "out-of-repo journal only, leaving the repo behind the upstream",
+    )
+    p_git_hook = sub.add_parser(
+        "git-hook",
+        help="What the reference-transaction and post-checkout git hooks run: "
+        "restore pending ops the git command dropped. Silent; always exits 0",
+    )
+    p_git_hook.add_argument(
+        "hook_name", metavar="HOOK",
+        help="reference-transaction or post-checkout (anything else does nothing)",
+    )
+    p_git_hook.add_argument(
+        "hook_args", metavar="ARG", nargs=argparse.REMAINDER,
+        help="the arguments git passed the hook",
     )
     p_reconcile = sub.add_parser(
         "reconcile",
@@ -3913,6 +3928,10 @@ def main(argv: list[str] | None = None) -> None:
         raise SystemExit(_cmd_migrate(args))
     if args.command == "recover":
         raise SystemExit(_cmd_recover(args))
+    if args.command == "git-hook":
+        from hypergumbo_tracker import git_hooks
+
+        raise SystemExit(git_hooks.main([args.hook_name, *args.hook_args]))
     if args.command == "reconcile":
         raise SystemExit(_cmd_reconcile(args))
     if args.command == "sync":
