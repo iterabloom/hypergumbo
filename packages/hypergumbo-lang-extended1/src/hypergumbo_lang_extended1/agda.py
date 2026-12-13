@@ -121,7 +121,8 @@ No one node spans a definition: the grammar gives the type signature and each
 pattern clause as SIBLING ``function`` nodes (decision D8). A function's shape
 is computed by the shared shape step from the run the signature heads
 (:func:`_definition_run`): the signature, then every later sibling clause that
-defines the name, prefix (``run x = ...``) or mixfix (``zero + n = ...``),
+defines the name, prefix (``run x = ...``) or mixfix (``zero + n = ...``,
+``suc m + n = ...``: a hole may hold an application of several atoms),
 each with the ``...`` clauses of its ``with`` block, in source order; a
 clause's ``where`` block is inside it. The run goes to
 ``FileAnalysis.add_symbol`` as ``shape_from``, which also gives the later of
@@ -507,9 +508,8 @@ def _clause_matches(clause: "tree_sitter.Node", name: str, source: bytes) -> boo
     """Whether the pattern clause ``clause`` defines ``name``.
 
     A prefix clause (``run x = ...``, ``_+_ m n = ...``) opens with the name.
-    A mixfix one (``zero + n = ...``) writes the name's parts between its
-    holes, one ``atom`` per hole and per part, so ``_+_`` matches the three
-    atoms ``zero``, ``+``, ``n`` and ``if_then_else_`` six.
+    A mixfix one (``zero + n = ...``, ``suc m + n = ...``) writes the name's
+    parts between its holes (:func:`_mixfix_matches`).
     """
     lhs = find_child_by_type(clause, "lhs")
     if lhs is None:
@@ -517,10 +517,31 @@ def _clause_matches(clause: "tree_sitter.Node", name: str, source: bytes) -> boo
     atoms = [node_text(c, source).strip() for c in lhs.children if c.type == "atom"]
     if atoms and atoms[0] == name:
         return True
+    return _mixfix_matches(name, atoms)
+
+
+def _mixfix_matches(name: str, atoms: list[str]) -> bool:
+    """Whether ``atoms``, a clause's left-hand side, spell the mixfix ``name``.
+
+    The name's parts (``+`` in ``_+_``; ``if``, ``then``, ``else`` in
+    ``if_then_else_``) must be atoms, in order, at positions that leave every
+    hole at least one atom: a hole holds a pattern, which may be an
+    application of several atoms (``suc m`` in ``suc m + n``). A name with no
+    hole is not mixfix.
+    """
     tokens = name.replace("_", " _ ").split()
-    if "_" not in tokens or tokens == ["_"] or len(tokens) != len(atoms):
+    if "_" not in tokens or tokens == ["_"]:
         return False
-    return all(token in ("_", atom) for token, atom in zip(tokens, atoms, strict=True))
+
+    def match(t: int, a: int) -> bool:
+        if t == len(tokens):
+            return a == len(atoms)
+        if tokens[t] != "_":
+            return a < len(atoms) and atoms[a] == tokens[t] and match(t + 1, a + 1)
+        # A hole takes one atom or more; the last hole takes all that is left.
+        return any(match(t + 1, end) for end in range(a + 1, len(atoms) + 1))
+
+    return match(0, 0)
 
 
 def _definition_run(
