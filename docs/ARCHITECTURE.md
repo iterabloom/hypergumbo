@@ -15,16 +15,16 @@ for focused LLM context.
 
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
-- **440** Python modules: 153 in the language packages, of which 121 register an analyzer; 65 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 11); 170 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 37 tracker
-- **77096** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 18067, of which 10329 are functions, methods or classes
-- **311894** edges, test code included, by type:
-  - calls: 173932
-  - contains: 71787
-  - imports: 28050
-  - references: 17785
-  - instantiates: 14998
-  - module_attr_ref: 3125
-  - other: 2217
+- **441** Python modules: 153 in the language packages, of which 121 register an analyzer; 65 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 11); 170 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 38 tracker
+- **77473** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 18154, of which 10366 are functions, methods or classes
+- **313641** edges, test code included, by type:
+  - calls: 174915
+  - contains: 72122
+  - imports: 28248
+  - references: 17902
+  - instantiates: 15050
+  - module_attr_ref: 3155
+  - other: 2249
 
 ## Package Architecture
 
@@ -1079,14 +1079,15 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_tracker.tag_catalog`**: Tag catalog: persistent metadata for tracker tags (WI-lifal).
 - **`hypergumbo_tracker.trackerset`**: TrackerSet: multi-tier unified view over canonical, workspace, and ...
 - **`hypergumbo_tracker.tui`**: Textual TUI for the hypergumbo tracker.
+- **`hypergumbo_tracker.user_state`**: Where the tracker keeps one user's files outside the repository.
 - **`hypergumbo_tracker.validation`**: Op log and cross-file validation for the hypergumbo tracker.
 
 ---
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: 494e14e9d27c
-  commit_count: 11278
+  commit: f96cbbe073b3
+  commit_count: 11313
   hypergumbo: 11.0.0
   python: 3.12.3
 -->
