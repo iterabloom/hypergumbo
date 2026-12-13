@@ -720,6 +720,15 @@ class _HomoiconicSpec:
     lowercase: bool = False
 
 
+def head_text_is_case_folded(language: str) -> bool:
+    """Whether this language's form heads are compared lower-cased: its
+    reader folds case (Common Lisp). The shape step reads the same flag
+    (``FileAnalysis.shape_keyword_casefold``), so a form complexity counts as
+    a branch is a control word to the shape too."""
+    spec = _HOMOICONIC_SPECS.get(language)
+    return spec is not None and spec.lowercase
+
+
 # Per-language head-symbol decision-point registry. Each control_forms set was
 # verified against the real tree-sitter grammar (heads parse cleanly and appear
 # as form heads) and the per-callable expected CC asserted in each owning

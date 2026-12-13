@@ -98,7 +98,10 @@ from hypergumbo_core.analyze.base import (
     symbols_at,
 )
 from hypergumbo_core.analyze.registry import register_analyzer
-from hypergumbo_core.analyze.cyclomatic import compute_cyclomatic_complexity
+from hypergumbo_core.analyze.cyclomatic import (
+    compute_cyclomatic_complexity,
+    head_text_is_case_folded,
+)
 from hypergumbo_core.overload_arity import (
     PARAMETERS_KEY, declared_arity, declared_arity_stable_id, parameter_entry,
 )
@@ -141,13 +144,12 @@ _COMMONLISP_CONTROL_WORDS: frozenset[str] = frozenset({
 })
 
 #: What a callable's ``shape_id`` keeps by text (``FileAnalysis.shape_keywords``):
-#: the control words in the two cases source writes them. The reader folds
-#: case, so ``IF`` is ``if``, but the shape step keeps the text as written:
-#: an ``(IF ...)`` and an ``(if ...)`` body are two shapes, each apart from
-#: ``(max ...)``. Ordinary function names are never listed.
-_COMMONLISP_SHAPE_KEYWORDS: frozenset[str] = (
-    _COMMONLISP_CONTROL_WORDS | {w.upper() for w in _COMMONLISP_CONTROL_WORDS}
-)
+#: the control words, in lower case. The reader folds case, and so does the
+#: shape step here (``FileAnalysis.shape_keyword_casefold``, set from the flag
+#: complexity reads): ``(IF ...)``, ``(If ...)`` and ``(if ...)`` are one
+#: shape, each apart from ``(max ...)``. Ordinary function names are never
+#: listed.
+_COMMONLISP_SHAPE_KEYWORDS: frozenset[str] = _COMMONLISP_CONTROL_WORDS
 
 #: Where those words count (``FileAnalysis.shape_keyword_heads``): only as the
 #: first named child of a ``list_lit``, a form's operator. A list whose first
@@ -656,6 +658,7 @@ class CommonLispAnalyzer(TreeSitterAnalyzer):
         analysis = FileAnalysis(
             shape_keywords=_COMMONLISP_SHAPE_KEYWORDS,
             shape_keyword_heads=_COMMONLISP_SHAPE_KEYWORD_HEADS,
+            shape_keyword_casefold=head_text_is_case_folded("commonlisp"),
         )
         _extract_symbols_from_file(tree, source, rel_path, run.execution_id, analysis)
         for sym in analysis.symbols:

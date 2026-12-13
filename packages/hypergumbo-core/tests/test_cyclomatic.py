@@ -18,6 +18,7 @@ from hypergumbo_core.analyze.cyclomatic import (
     BRANCH_NODE_TYPES,
     SHORT_CIRCUIT_OPS,
     compute_cyclomatic_complexity,
+    head_text_is_case_folded,
 )
 
 
@@ -348,3 +349,11 @@ class TestHomoiconicDedicatedControlTypes:
             _list_form("tuple", _FakeNode("symbol", text=b"cond")),
         ])
         assert compute_cyclomatic_complexity(tree, "janet") == 2
+
+
+def test_head_text_is_case_folded_only_where_the_reader_folds_case() -> None:
+    """The shape step reads this flag (``FileAnalysis.shape_keyword_casefold``)
+    so it agrees with complexity on which heads are control forms."""
+    assert head_text_is_case_folded("commonlisp") is True
+    assert head_text_is_case_folded("clojure") is False
+    assert head_text_is_case_folded("python") is False  # not homoiconic
