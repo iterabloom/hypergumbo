@@ -3787,10 +3787,10 @@ class TestRunSetup:
             "hypergumbo_tracker.setup.resolve_actor", return_value=("human", "alice")
         ):
             results = run_setup(root)
-        # Should have one result per check (27 total, including sync
-        # prerequisites, hooks_path, the host-protected-config check and the
-        # install-provenance check)
-        assert len(results) == 27
+        # Should have one result per check (28 total, including sync
+        # prerequisites, hooks_path, recovery_hooks, the host-protected-config
+        # check and the install-provenance check)
+        assert len(results) == 28
         # Directory structure should be fixed
         dir_result = next(r for r in results if r.name == "directory_structure")
         assert dir_result.status == "fixed"
