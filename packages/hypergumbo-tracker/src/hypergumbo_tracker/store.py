@@ -1446,7 +1446,7 @@ class Store:
                 os.fsync(f.fileno())
                 # Durability: mirror to the out-of-repo journal inside the
                 # flock so no working-tree git op can lose this create op.
-                journal.mirror_op(item_path, serialized)
+                journal.mirror_op(item_path, serialized, self._config.state_dir)
             finally:
                 fcntl.flock(f.fileno(), fcntl.LOCK_UN)
 
@@ -2369,7 +2369,7 @@ class Store:
                 os.fsync(f.fileno())
                 # Durability: mirror to the out-of-repo journal inside the
                 # flock so no working-tree git op can lose this appended op.
-                journal.mirror_op(filepath, serialized)
+                journal.mirror_op(filepath, serialized, self._config.state_dir)
             finally:
                 fcntl.flock(f.fileno(), fcntl.LOCK_UN)
 

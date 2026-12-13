@@ -213,7 +213,7 @@ def test_mirror_op_degrades_on_non_oserror(
     """
     repo, ops_dir = _repo_with_ops(tmp_path)
 
-    def boom(_ops_filepath: Path) -> Path:
+    def boom(*_args: object) -> Path:
         raise RuntimeError("Could not determine home directory.")
 
     monkeypatch.setattr(journal, "journal_path_for", boom)

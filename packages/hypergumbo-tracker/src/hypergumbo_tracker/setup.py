@@ -80,6 +80,7 @@ from typing import Any
 
 import yaml
 
+from hypergumbo_tracker import user_state
 from hypergumbo_tracker.models import (
     _DEFAULT_CONFIG_RAW,
     ConfigValidationError,
@@ -2848,11 +2849,15 @@ def _check_autonomous_mode(repo_root: Path | None) -> CheckResult:
     )
 
 
-def _check_reflection_state(repo_root: Path | None) -> CheckResult:
+def _check_reflection_state(
+    repo_root: Path | None, config: TrackerConfig,
+) -> CheckResult:
     """Check #21: Validate stop hook state file schema and freshness.
 
     Reads stop_hook_state.json (written only by the stop hook; history:
-    INV-jofaf).
+    INV-jofaf) from this clone's guidance directory (``user_state``), so a
+    repository on the per-user state directory never reads another
+    repository's state.
     Parses the file, checks that it has the expected keys, validates the
     timestamp, and warns if the reflection is unreasonably stale (>7 days).
     Advisory only.
@@ -2864,9 +2869,9 @@ def _check_reflection_state(repo_root: Path | None) -> CheckResult:
             message="Reflection state check skipped (no git repo)",
         )
 
-    state_file = (
-        Path.home() / "hypergumbo_lab_notebook" / "guidance_log" / "stop_hook_state.json"
-    )
+    state_file = user_state.guidance_dir(
+        config.state_dir, config.guidance_dir, repo_root,
+    ) / user_state.REFLECTION_STATE_FILENAME
     if not state_file.exists():
         return CheckResult(
             name="reflection_state",
@@ -3123,7 +3128,7 @@ def run_setup(
     results.append(_check_precommit_hook(repo_root))       # 19
     results.append(_check_hooks_path(repo_root))           # 19b
     results.append(_check_autonomous_mode(repo_root))      # 20
-    results.append(_check_reflection_state(repo_root))     # 21
+    results.append(_check_reflection_state(repo_root, config))  # 21
     results.append(_check_sync_prerequisites(root, repo_root))  # 22
     results.append(_check_install_provenance(root, repo_root))  # 23
 
