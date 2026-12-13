@@ -40,7 +40,8 @@ The check sequence covers four areas:
    config validation, ownership, home traversability, group permissions,
    textconv driver, data integrity.
 2. **Agentic infrastructure** (checks 16-21): wrapper scripts, agent
-   instructions, hook integration, autonomous mode consistency, reflection
+   instructions, hook integration, whether journal-recovery hooks exist
+   (reported, never installed), autonomous mode consistency, reflection
    state validity. NOT read-only — the wrapper-shim, AGENTS.md-block and
    ``core.hooksPath`` checks all write to the repo and return
    ``status="fixed"``.
@@ -2703,6 +2704,73 @@ def _check_precommit_hook(repo_root: Path | None) -> CheckResult:
     )
 
 
+#: The git hooks hypergumbo's checkout uses to restore journalled ops after a
+#: ref update or a checkout. The package installs neither (owner ruling D4:
+#: document their absence now, opt-in hooks later).
+_RECOVERY_HOOKS = ("reference-transaction", "post-checkout")
+
+
+def _check_recovery_hooks(
+    repo_root: Path | None, config: TrackerConfig,
+) -> CheckResult:
+    """Check #19c: say whether pending ops are restored automatically.
+
+    Every op is mirrored to the out-of-repo journal (``journal.py``), but only
+    a git hook puts journalled ops back after a ``git reset --hard`` or
+    ``git checkout``, and ``htrac setup`` installs none. A hook counts when a
+    ``reference-transaction`` or ``post-checkout`` script in ``.githooks/`` or
+    ``.git/hooks/`` (where check 19 looks too) runs the tracker's ``recover``.
+    Said either way, in a line of its own, because silence would read as
+    "fine": without the hooks the user must run ``htrac reconcile``. No hook
+    fires for ``git clean`` or ``git stash``, so that advice stands with them.
+    """
+    if repo_root is None:
+        return CheckResult(
+            name="recovery_hooks",
+            status="ok",
+            message="Recovery hook check skipped (no git repo)",
+        )
+
+    from hypergumbo_tracker import journal
+
+    found = []
+    for hook_dir in (repo_root / ".githooks", repo_root / ".git" / "hooks"):
+        for name in _RECOVERY_HOOKS:
+            try:
+                text = (hook_dir / name).read_text()
+            except OSError:
+                continue
+            if "recover" in text and ("tracker" in text or "htrac" in text):
+                found.append(str((hook_dir / name).relative_to(repo_root)))
+    journal_dir = journal.journal_root(config.state_dir) / journal._repo_id(
+        repo_root.resolve()
+    )
+    where = f"Pending ops are mirrored to the journal at {journal_dir}"
+    if found:
+        return CheckResult(
+            name="recovery_hooks",
+            status="ok",
+            message=f"Automatic recovery: installed ({', '.join(found)})",
+            details=[
+                where,
+                "No hook fires for git clean or git stash: run "
+                "`htrac reconcile` after them.",
+            ],
+        )
+    return CheckResult(
+        name="recovery_hooks",
+        status="warn",
+        message=(
+            "Automatic recovery: not installed; run `htrac reconcile` after "
+            "git reset --hard, git checkout, git clean or git stash"
+        ),
+        details=[
+            where + "; `htrac reconcile` restores them from it.",
+            "htrac setup installs no git hooks.",
+        ],
+    )
+
+
 def _check_hooks_path(repo_root: Path | None) -> CheckResult:
     """Check #19b: Verify git core.hooksPath points to .githooks.
 
@@ -3129,6 +3197,7 @@ def run_setup(
     results.append(_check_stop_hook(repo_root))            # 18
     results.append(_check_precommit_hook(repo_root))       # 19
     results.append(_check_hooks_path(repo_root))           # 19b
+    results.append(_check_recovery_hooks(repo_root, config))  # 19c
     results.append(_check_autonomous_mode(repo_root))      # 20
     results.append(_check_reflection_state(repo_root, config))  # 21
     results.append(_check_sync_prerequisites(root, repo_root, config))  # 22

@@ -243,6 +243,38 @@ fi
 `htrac setup` also configures the git textconv driver so `git diff` shows
 compiled item state instead of raw YAML.
 
+## Recovering pending ops
+
+Ops not yet synced live in untracked or modified `.ops` files, which
+`git reset --hard`, `git checkout`, `git clean` and `git stash` can remove.
+Every op is also written to a journal outside the repository:
+
+- `$XDG_STATE_HOME/hypergumbo-tracker/journal/<id>/` (`~/.local/state/...`
+  when `XDG_STATE_HOME` is unset) with `paths.state_dir: xdg`, the built-in
+  default;
+- `~/hypergumbo_lab_notebook/tracker-ops-journal/<id>/` when the config has no
+  `paths.state_dir`;
+- `$HYPERGUMBO_TRACKER_JOURNAL_ROOT/<id>/` when that variable is set,
+  whatever the config says.
+
+`<id>` is the first 12 hex digits of the SHA-256 of the clone's absolute path.
+
+**Automatic recovery is not installed.** `htrac setup` installs no git hooks,
+and says so in a line of its own ("Automatic recovery: not installed"). After
+any of the four commands above, run:
+
+```bash
+htrac reconcile
+```
+
+It syncs pending ops, fast-forwards, and restores whatever the journal holds
+that the working tree lost, skipping each step that is not needed. In a clone
+without the sync remote the first two steps say they did not run, and the
+restore still runs. (Hypergumbo's
+own checkout ships `reference-transaction` and `post-checkout` hooks that run
+the restore after a reset or checkout; `htrac setup` reports such hooks as
+installed. No hook fires for `git clean` or `git stash`.)
+
 ## Configuration
 
 Config loading order: `config.yaml` (gitignored, yours to edit) →
