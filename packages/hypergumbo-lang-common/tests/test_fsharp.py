@@ -649,3 +649,33 @@ let run x =
             ("method", "Slots.Go", True),
             ("module", "Demo", False),
         ]
+
+    def test_and_partners_are_not_in_a_functions_shape(self, tmp_path: Path) -> None:
+        """``let rec f ... and g ...`` is one ``function_or_value_defn`` holding
+        both; f's shape is its own definition only, so three functions with
+        one own body and different ``and`` partners, and a lone one, share it."""
+        make_fsharp_file(tmp_path, "Demo.fs", """module Demo
+
+let rec alpha x =
+    if x > 10 then 1 else 2
+and helper y = y
+
+let rec alpha2 x =
+    if x > 10 then 1 else 2
+and helper2 y =
+    match y with
+    | 1 -> 2
+    | _ -> 3
+
+let rec alpha3 x =
+    if x > 10 then 1 else 2
+and helper3 y = y + 1
+and other3 z = z
+
+let alpha4 x =
+    if x > 10 then 1 else 2
+
+""")
+        by_name = {s.name: s for s in analyze_fsharp(tmp_path).symbols}
+        shapes = {by_name[n].shape_id for n in ("alpha", "alpha2", "alpha3", "alpha4")}
+        assert len(shapes) == 1 and None not in shapes, shapes
