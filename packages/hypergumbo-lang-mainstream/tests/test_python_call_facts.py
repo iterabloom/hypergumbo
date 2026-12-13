@@ -201,6 +201,60 @@ def test_the_ancestors_are_not_asked_for_a_library_or_a_module_the_path_holds(tm
     )
 
 
+def _catalogue_loads(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Record every ``load_catalog`` call made from here on (the language asked)."""
+    from hypergumbo_core import io_boundary
+
+    loads: list[str] = []
+    real = io_boundary.load_catalog
+
+    def counting(language: str, *args: object, **kwargs: object):
+        loads.append(language)
+        return real(language, *args, **kwargs)
+
+    monkeypatch.setattr(io_boundary, "load_catalog", counting)
+    return loads
+
+
+def test_a_lookup_reads_no_catalogue(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The standard-library names are read when the table is built. A lookup
+    that no path entry answers (every library module a file imports) asks the
+    table, and ``load_catalog`` reads its files on every call: one read per
+    lookup is most of a run's time on a large tree."""
+    modules = _modules(tmp_path, {
+        "pkg/__init__.py": "",
+        "pkg/json.py": "def dumps(x): pass\n",
+        "pkg/attr.py": "def s(x): pass\n",
+        "pkg/mod.py": "import json\nimport attr\n",
+    })
+    importer = tmp_path / "pkg/mod.py"
+    loads = _catalogue_loads(monkeypatch)
+    for _ in range(3):
+        assert modules.file_for("json", importer) is None
+        assert modules.file_for("os.path", importer) is None
+        assert modules.file_for("attr", importer) == tmp_path / "pkg/attr.py"
+    assert loads == []
+
+
+def test_a_run_loads_the_catalogue_as_often_for_many_library_calls_as_for_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """End to end: the number of catalogue loads of a run does not follow the
+    number of files, imports or calls that name a library module."""
+    loads = _catalogue_loads(monkeypatch)
+    _analyze(tmp_path / "one", {"a.py": "import os\ndef f():\n    os.getcwd()\n"})
+    for_one = len(loads)
+    _analyze(tmp_path / "many", {
+        f"m{i}.py": (
+            "import os\nimport json\nimport re\nfrom collections import OrderedDict\n"
+            "def f(x):\n    os.getcwd()\n    json.dumps(x)\n    re.compile(x)\n"
+            "    return OrderedDict(), os.path.join(x, x)\n"
+        )
+        for i in range(6)
+    })
+    assert len(loads) - for_one == for_one
+
+
 def test_calls_through_an_import_started_from_outside_bind_the_neighbour(tmp_path: Path) -> None:
     """End to end, with the project's manifest read: the calls of harbor's two
     layouts reach the neighbour, marked ``import``; a declared dependency's
