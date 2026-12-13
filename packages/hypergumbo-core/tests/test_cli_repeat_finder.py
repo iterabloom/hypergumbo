@@ -134,9 +134,13 @@ class TestRepeatFinderClustering:
         nodes = [
             _node(name="a", path="src/a.py", shape_id=f"{SHAPE_ID_PREFIX}aaaa"),
             _node(name="b", path="src/b.py", shape_id=f"{SHAPE_ID_PREFIX}aaaa"),
-            # a variable and a file node share the shape_id but are not clone-relevant
-            _node(name="CONST", path="src/c.py", shape_id=f"{SHAPE_ID_PREFIX}aaaa", kind="variable"),
-            _node(name="file", path="src/d.py", shape_id=f"{SHAPE_ID_PREFIX}aaaa", kind="file"),
+            # a variable and a file node share the shape_id but are not
+            # clone-relevant: neither kind is a class, a function or a method,
+            # and neither carries a complexity figure (as in real output)
+            _node(name="CONST", path="src/c.py", shape_id=f"{SHAPE_ID_PREFIX}aaaa",
+                  kind="variable", cc=None),
+            _node(name="file", path="src/d.py", shape_id=f"{SHAPE_ID_PREFIX}aaaa",
+                  kind="file", cc=None),
         ]
         data = _run_json(tmp_path, nodes, capsys)
         assert data["summary"]["production_clusters"] == 1
@@ -189,16 +193,25 @@ class TestRepeatFinderFiltering:
         data = _run_json(tmp_path, nodes, capsys, min_complexity=1)
         assert data["summary"]["production_clusters"] == 1
 
-    def test_cc_absent_cluster_not_filtered(self, tmp_path, capsys):
-        # non-Python nodes may lack cyclomatic_complexity — cannot judge triviality,
-        # so keep the cluster (rely on ranking) rather than silently drop it.
+    def test_cc_absent_function_cluster_is_not_dropped_but_leaves_the_headline(
+        self, tmp_path, capsys,
+    ):
+        """A function cluster whose complexity was not measured cannot be judged
+        trivial, so it is not dropped; nor is it read as complex enough for the
+        headline (owner ruling 3, 2026-12-13, WI-gifak): it is counted in the
+        unknown-complexity bucket and shown with --include-unknown-complexity."""
         nodes = [
             _node(name="a", path="src/a.go", shape_id=f"{SHAPE_ID_PREFIX}nocc", language="go", cc=None),
             _node(name="b", path="src/b.go", shape_id=f"{SHAPE_ID_PREFIX}nocc", language="go", cc=None),
         ]
         data = _run_json(tmp_path, nodes, capsys)
-        assert data["summary"]["production_clusters"] == 1
-        assert data["clusters"][0]["cyclomatic_complexity"] is None
+        assert data["summary"]["production_clusters"] == 0
+        assert data["summary"]["unknown_complexity_clusters"] == 1
+        assert data["clusters"] == []
+        shown = _run_json(tmp_path, nodes, capsys, include_unknown_complexity=True)
+        assert len(shown["clusters"]) == 1
+        assert shown["clusters"][0]["cyclomatic_complexity"] is None
+        assert shown["clusters"][0]["complexity_known"] is False
 
 
 class TestRepeatFinderTestBucket:
@@ -357,3 +370,179 @@ class TestRepeatFinderEnvelopeAndText:
         )
         with pytest.raises(SubstrateError, match="Input file not found"):
             cmd_repeat_finder(args)
+
+
+# ---------------------------------------------------------------------------
+# WI-gifak stage 1: what repeat-finder compares, and what it says it could not
+# ---------------------------------------------------------------------------
+
+
+def _bare(name: str, language: str | None, kind: str = "function", *, cc=3,
+          path: str = "lib/a.ex", protocol_origin: str | None = None) -> dict:
+    """A node with NO shape_id: its analyzer gave the callable none."""
+    n = {"id": f"{language}:{path}:1-3:{name}:{kind}", "name": name, "kind": kind,
+         "language": language, "path": path,
+         "span": {"start_line": 1, "end_line": 3}, "shape_id": None,
+         "cyclomatic_complexity": cc, "line_span": 3}
+    if protocol_origin:
+        n["protocol_origin"] = protocol_origin
+    return n
+
+
+class TestRepeatFinderSaysWhatItCouldNotCompare:
+    """A language whose callables carry no shape is invisible to the command;
+    "no clusters" must not read as "no duplicates" there (WI-gifak)."""
+
+    def test_callables_without_a_shape_are_counted_per_language_and_kind(
+        self, tmp_path, capsys,
+    ):
+        nodes = [
+            _node(name="a", path="src/a.py", shape_id=f"{SHAPE_ID_PREFIX}p"),
+            _node(name="b", path="src/b.py", shape_id=f"{SHAPE_ID_PREFIX}p"),
+            _bare("f1", "elixir"), _bare("f2", "elixir"), _bare("f3", "elixir"),
+            _bare("Mod", "elixir", kind="class", cc=None),
+            _node(name="m", path="src/c.ts", shape_id=f"{SHAPE_ID_PREFIX}t1",
+                  language="typescript", kind="method"),
+            _bare("iface_m", "typescript", kind="method", cc=None, path="src/i.ts"),
+        ]
+        data = _run_json(tmp_path, nodes, capsys)
+        assert data["summary"]["not_compared_no_shape"] == 5
+        assert data["no_shape_groups"] == [
+            {"language": "elixir", "kind": "function", "considered": 3, "no_shape": 3},
+            {"language": "elixir", "kind": "class", "considered": 1, "no_shape": 1},
+            {"language": "typescript", "kind": "method", "considered": 2, "no_shape": 1},
+        ]
+
+    def test_the_count_is_present_and_zero_when_everything_has_a_shape(
+        self, tmp_path, capsys,
+    ):
+        nodes = [_node(name="a", path="src/a.py", shape_id=f"{SHAPE_ID_PREFIX}p")]
+        data = _run_json(tmp_path, nodes, capsys)
+        assert data["summary"]["not_compared_no_shape"] == 0
+        assert data["no_shape_groups"] == []
+
+    def test_stand_ins_and_non_code_kinds_are_not_counted(self, tmp_path, capsys):
+        nodes = [
+            _bare("route", "javascript", protocol_origin="http"),
+            _bare("CONST", "elixir", kind="variable", cc=None),
+            _bare("field", "java", kind="field", cc=None),
+        ]
+        data = _run_json(tmp_path, nodes, capsys)
+        assert data["summary"]["not_compared_no_shape"] == 0
+        assert data["no_shape_groups"] == []
+
+    def test_a_node_with_no_language_is_counted_under_null(self, tmp_path, capsys):
+        data = _run_json(tmp_path, [_bare("index", None, path="conf/routes")], capsys)
+        assert data["no_shape_groups"] == [
+            {"language": None, "kind": "function", "considered": 1, "no_shape": 1},
+        ]
+
+    def test_the_text_always_says_how_many_were_not_compared(self, tmp_path, capsys):
+        bm = _write_map(tmp_path, [_bare("f1", "elixir"), _bare("f2", "elixir")])
+        assert cmd_repeat_finder(_args(tmp_path, bm, format="text")) == 0
+        out = capsys.readouterr().out
+        assert "Not compared, no shape: 2 of 2" in out
+        assert "elixir function: 2 of 2 have no shape" in out
+
+        bm = _write_map(tmp_path, [_node(name="a", path="src/a.py", shape_id=f"{SHAPE_ID_PREFIX}p")])
+        assert cmd_repeat_finder(_args(tmp_path, bm, format="text")) == 0
+        assert "Not compared, no shape: 0 of 1" in capsys.readouterr().out
+
+
+class TestRepeatFinderKinds:
+    """Owner ruling 1 (2026-12-13): class, plus every node that carries a
+    complexity figure, read from the node, not from a list of kind names."""
+
+    def test_a_constructor_with_a_complexity_figure_clusters(self, tmp_path, capsys):
+        nodes = [
+            _node(name="A", path="src/A.java", shape_id=f"{SHAPE_ID_PREFIX}k",
+                  language="java", kind="constructor"),
+            _node(name="B", path="src/B.java", shape_id=f"{SHAPE_ID_PREFIX}k",
+                  language="java", kind="constructor"),
+        ]
+        data = _run_json(tmp_path, nodes, capsys)
+        assert data["summary"]["production_clusters"] == 1
+        assert data["clusters"][0]["kinds"] == ["constructor"]
+
+    @pytest.mark.parametrize("kind", ["getter", "setter", "subscript"])
+    def test_other_kinds_with_a_complexity_figure_cluster(self, kind, tmp_path, capsys):
+        nodes = [
+            _node(name="x", path="src/a.ts", shape_id=f"{SHAPE_ID_PREFIX}g",
+                  language="typescript", kind=kind),
+            _node(name="y", path="src/b.ts", shape_id=f"{SHAPE_ID_PREFIX}g",
+                  language="typescript", kind=kind),
+        ]
+        assert _run_json(tmp_path, nodes, capsys)["summary"]["production_clusters"] == 1
+
+    def test_a_shaped_property_without_a_complexity_figure_is_not_compared(
+        self, tmp_path, capsys,
+    ):
+        nodes = [
+            _node(name="x", path="src/a.swift", shape_id=f"{SHAPE_ID_PREFIX}q",
+                  language="swift", kind="property", cc=None),
+            _node(name="y", path="src/b.swift", shape_id=f"{SHAPE_ID_PREFIX}q",
+                  language="swift", kind="property", cc=None),
+        ]
+        data = _run_json(tmp_path, nodes, capsys, include_unknown_complexity=True)
+        assert data["summary"]["production_clusters"] == 0
+        assert data["summary"]["unknown_complexity_clusters"] == 0
+
+    def test_a_class_cluster_stays_in_the_headline_without_a_complexity_figure(
+        self, tmp_path, capsys,
+    ):
+        """No language gives a class a complexity figure; ruling 3 leaves
+        classes as they were (a Prisma model is a class)."""
+        nodes = [
+            _node(name="User", path="a.prisma", shape_id=f"{SHAPE_ID_PREFIX}m",
+                  language="prisma", kind="class", cc=None),
+            _node(name="Post", path="b.prisma", shape_id=f"{SHAPE_ID_PREFIX}m",
+                  language="prisma", kind="class", cc=None),
+        ]
+        data = _run_json(tmp_path, nodes, capsys)
+        assert data["summary"]["production_clusters"] == 1
+        assert data["summary"]["unknown_complexity_clusters"] == 0
+        assert data["clusters"][0]["complexity_known"] is False
+
+
+class TestRepeatFinderUnknownComplexityText:
+    def _nodes(self):
+        return [
+            _node(name="a", path="src/a.qml", shape_id=f"{SHAPE_ID_PREFIX}u",
+                  language="qml", cc=None),
+            _node(name="b", path="src/b.qml", shape_id=f"{SHAPE_ID_PREFIX}u",
+                  language="qml", cc=None),
+        ]
+
+    def test_hidden_with_a_labelled_line(self, tmp_path, capsys):
+        bm = _write_map(tmp_path, self._nodes())
+        assert cmd_repeat_finder(_args(tmp_path, bm, format="text")) == 0
+        out = capsys.readouterr().out
+        assert "1 function/method cluster(s) of unknown complexity hidden" in out
+        assert "--include-unknown-complexity" in out
+
+    def test_shown_with_the_flag(self, tmp_path, capsys):
+        bm = _write_map(tmp_path, self._nodes())
+        assert cmd_repeat_finder(
+            _args(tmp_path, bm, format="text", include_unknown_complexity=True)
+        ) == 0
+        out = capsys.readouterr().out
+        assert "Clusters of unknown complexity (1)" in out
+        assert "src/a.qml" in out
+
+
+def test_the_view_carries_its_own_schema_version(tmp_path, capsys) -> None:
+    """The view's wire shape changed on its own (new keys, a new bucket), so it
+    left the shared read-view placeholder (schema.py's rule)."""
+    from hypergumbo_core.schema import REPEAT_FINDER_SCHEMA_VERSION
+
+    data = _run_json(tmp_path, [], capsys)
+    assert data["schema_version"] == REPEAT_FINDER_SCHEMA_VERSION == "0.2.0"
+
+
+def test_the_flag_is_on_the_command_line() -> None:
+    from hypergumbo_core.cli import build_parser
+
+    args = build_parser().parse_args(
+        ["repeat-finder", ".", "--include-unknown-complexity"]
+    )
+    assert args.include_unknown_complexity is True

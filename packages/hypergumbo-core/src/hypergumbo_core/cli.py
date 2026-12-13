@@ -388,6 +388,7 @@ from .schema import (
     new_behavior_map,
     DEAD_CODE_MAYBE_SCHEMA_VERSION,
     READ_VIEW_SCHEMA_VERSION,
+    REPEAT_FINDER_SCHEMA_VERSION,
     identity_digest,
 )
 from .sketch import generate_sketch, ConfigExtractionMode, SketchStats, display_representativeness_table
@@ -9927,8 +9928,44 @@ def _bfs_reachable(
 
 # -- repeat-finder: structural-clone / refactoring-lead detection (WI-vogij) ---
 
-# Symbol kinds that carry a shape_id and form the clone-clustering universe.
-_CLONE_KINDS = ("function", "method", "class")
+# The kinds every analyzer leaves a callable's complexity unmeasured for at
+# times, and which stay compared all the same (owner rulings 1 and 3,
+# 2026-12-13, WI-gifak): a class (no language gives one a complexity figure)
+# and a function or method (an unmeasured one goes to the unknown-complexity
+# bucket, below). Any other node is compared exactly when it carries a
+# complexity figure (constructor, getter, setter, subscript, ...): the set is
+# read from the node, not kept as one more list of callable kinds.
+_ALWAYS_COMPARED_KINDS = frozenset({"class", "function", "method"})
+_FUNCTION_KINDS = frozenset({"function", "method"})
+
+
+def _repeat_compares(node: dict[str, Any]) -> bool:
+    """Whether ``repeat-finder`` compares this node, shape or no shape.
+
+    A synthetic linker stand-in (``protocol_origin``) is a placeholder target,
+    not a real implementation, and is never compared or counted.
+    """
+    if node.get("protocol_origin"):
+        return False
+    if node.get("kind") in _ALWAYS_COMPARED_KINDS:
+        return True
+    return node.get("cyclomatic_complexity") is not None
+
+
+class RepeatFindings(NamedTuple):
+    """What :func:`_cluster_repeats` found, bucket by bucket."""
+
+    production: list[dict[str, Any]]
+    tests: list[dict[str, Any]]
+    #: Function and method clusters whose complexity was not measured: not
+    #: dropped as trivial, not read as complex enough for the headline.
+    unknown_complexity: list[dict[str, Any]]
+    #: Per ``(language, kind)``: how many compared nodes it saw and how many of
+    #: them had no ``shape_id``, so were compared with nothing. Only groups
+    #: with at least one; largest first. ALWAYS a list (absent != empty).
+    no_shape_groups: list[dict[str, Any]]
+    #: How many nodes the run compared, shape or no shape.
+    considered: int
 
 
 def _repeat_span_start(node: dict) -> int:
@@ -9968,6 +10005,7 @@ def _build_repeat_cluster(
         "member_count": len(members),
         "production_member_count": len(prod),
         "cyclomatic_complexity": cc,
+        "complexity_known": cc is not None,
         "line_span": rep_line_span,
         "duplication_burden": burden_count * rep_line_span,
         "is_test_only": is_test_only,
@@ -9985,30 +10023,52 @@ def _build_repeat_cluster(
     }
 
 
-def _cluster_repeats(
-    nodes: list[dict], min_complexity: int
-) -> tuple[list[dict], list[dict]]:
-    """Group clone-relevant nodes into structural-clone clusters (WI-vogij).
+def _no_shape_groups(compared: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Per ``(language, kind)`` of the compared nodes: how many had no shape.
 
-    Returns ``(production_clusters, test_clusters)``, each ranked by descending
-    duplication burden (then ``shape_id`` for a stable order). Grouping is by
-    ``(language, shape_id)``: the language key enforces the within-language
-    contract (spec §6 shape_id), since shape_id algorithms differ per language and
-    a hash is only comparable within one. A group of >=2 members is a clone
-    cluster. Excluded from the universe: non-callable kinds, synthetic linker
-    stand-ins (``protocol_origin`` — placeholder targets, not real
-    implementations), and nodes without a shape_id or language. Trivial clusters
-    (representative ``cyclomatic_complexity`` below ``min_complexity``, when
-    known) are dropped as noise — a straight-line stub is not a refactoring
-    lead. A cluster with >=2 production (non-test) members is a production
-    clone; otherwise it is test-dominated and lands in the disclosure bucket.
+    A node with no ``shape_id`` is compared with nothing, so a language whose
+    analyzer gives its callables no shape is invisible to the command; this is
+    the count that keeps "no clusters" from reading as "no duplicates" there
+    (WI-gifak). A node with no language is counted under ``None``.
     """
+    considered: Counter[tuple[Any, Any]] = Counter()
+    no_shape: Counter[tuple[Any, Any]] = Counter()
+    for node in compared:
+        key = (node.get("language"), node.get("kind"))
+        considered[key] += 1
+        if not node.get("shape_id"):
+            no_shape[key] += 1
+    return [
+        {"language": language, "kind": kind,
+         "considered": considered[(language, kind)], "no_shape": n}
+        for (language, kind), n in sorted(
+            no_shape.items(),
+            key=lambda item: (-item[1], item[0][0] or "", item[0][1] or ""),
+        )
+    ]
+
+
+def _cluster_repeats(nodes: list[dict[str, Any]], min_complexity: int) -> RepeatFindings:
+    """Group compared nodes into structural-clone clusters (WI-vogij, WI-gifak).
+
+    Ranks each bucket by descending duplication burden (then ``shape_id`` for
+    a stable order). Grouping is by ``(language, shape_id)``: the language key
+    enforces the within-language contract (spec §6 shape_id), since shape_id
+    algorithms differ per language and a hash is only comparable within one. A
+    group of >=2 members is a clone cluster. Compared: what
+    :func:`_repeat_compares` admits. A compared node without a shape_id or
+    language joins no cluster and is counted in ``no_shape_groups``. Trivial
+    clusters (representative ``cyclomatic_complexity`` below
+    ``min_complexity``) are dropped as noise — a straight-line stub is not a
+    refactoring lead. A function or method cluster whose complexity is
+    unknown is neither dropped nor headlined: it goes to
+    ``unknown_complexity``. Of the rest, a cluster with >=2 production
+    (non-test) members is a production clone; otherwise it is
+    test-dominated and lands in the disclosure bucket.
+    """
+    compared = [node for node in nodes if _repeat_compares(node)]
     groups: dict[tuple[str, str], list[dict]] = {}
-    for node in nodes:
-        if node.get("kind") not in _CLONE_KINDS:
-            continue
-        if node.get("protocol_origin"):
-            continue
+    for node in compared:
         shape_id = node.get("shape_id")
         language = node.get("language")
         if not shape_id or not language:
@@ -10017,6 +10077,7 @@ def _cluster_repeats(
 
     production: list[dict] = []
     tests: list[dict] = []
+    unknown: list[dict[str, Any]] = []
     for (language, shape_id), members in groups.items():
         if len(members) < 2:
             continue
@@ -10025,31 +10086,48 @@ def _cluster_repeats(
             continue
         prod = [m for m in members if not _is_test_node(m.get("path", ""), m.get("meta"))]
         record = _build_repeat_cluster(language, shape_id, members, prod)
-        (tests if record["is_test_only"] else production).append(record)
+        if cc is None and _FUNCTION_KINDS.issuperset(record["kinds"]):
+            unknown.append(record)
+        else:
+            (tests if record["is_test_only"] else production).append(record)
 
-    production.sort(key=lambda c: (-c["duplication_burden"], c["shape_id"]))
-    tests.sort(key=lambda c: (-c["duplication_burden"], c["shape_id"]))
-    return production, tests
+    for bucket in (production, tests, unknown):
+        bucket.sort(key=lambda c: (-c["duplication_burden"], c["shape_id"]))
+    return RepeatFindings(
+        production, tests, unknown, _no_shape_groups(compared), len(compared),
+    )
 
 
 def _emit_repeat_finder_json(
-    production: list[dict], tests: list[dict], min_complexity: int, include_tests: bool
+    found: RepeatFindings, min_complexity: int, include_tests: bool,
+    include_unknown: bool,
 ) -> int:
     """Emit the repeat-finder view as canonical enveloped JSON."""
-    clusters = production + (tests if include_tests else [])
+    production = found.production
+    clusters = (
+        production
+        + (found.tests if include_tests else [])
+        + (found.unknown_complexity if include_unknown else [])
+    )
     payload = {
         "summary": {
             "production_clusters": len(production),
             "production_clone_nodes": sum(c["production_member_count"] for c in production),
-            "test_only_clusters": len(tests),
+            "test_only_clusters": len(found.tests),
+            "unknown_complexity_clusters": len(found.unknown_complexity),
+            "not_compared_no_shape": sum(g["no_shape"] for g in found.no_shape_groups),
             "min_complexity": min_complexity,
             "languages": sorted({c["language"] for c in production}),
         },
         "clusters": clusters,
+        # WI-gifak. ALWAYS PRESENT, empty when every compared node has a
+        # shape: "nothing was missed" and "this view does not say" must read
+        # apart.
+        "no_shape_groups": found.no_shape_groups,
     }
     print(json.dumps(
         add_schema_envelope(
-            payload, view="repeat_finder", schema_version=READ_VIEW_SCHEMA_VERSION
+            payload, view="repeat_finder", schema_version=REPEAT_FINDER_SCHEMA_VERSION
         ),
         indent=2,
     ))
@@ -10075,52 +10153,77 @@ def _print_repeat_cluster(cluster: dict) -> None:
     print()
 
 
+def _print_repeat_buckets(
+    found: RepeatFindings, include_tests: bool, include_unknown: bool, limit: int,
+) -> None:
+    """The two disclosure buckets, each shown on request or counted in a line."""
+    if include_tests and found.tests:
+        print(f"Test-only clone clusters ({len(found.tests)}):")
+        print()
+        for c in found.tests[:limit]:
+            _print_repeat_cluster(c)
+    elif found.tests:
+        print(
+            f"+ {len(found.tests)} test-only clone cluster(s) hidden "
+            "(--include-tests to show)."
+        )
+    unknown = found.unknown_complexity
+    if include_unknown and unknown:
+        print(f"Clusters of unknown complexity ({len(unknown)}):")
+        print()
+        for c in unknown[:limit]:
+            _print_repeat_cluster(c)
+    elif unknown:
+        print(
+            f"+ {len(unknown)} function/method cluster(s) of unknown complexity "
+            "hidden (--include-unknown-complexity to show)."
+        )
+
+
+def _print_no_shape_groups(found: RepeatFindings) -> None:
+    """Always printed (WI-gifak): what the command saw and could not compare."""
+    groups = found.no_shape_groups
+    missed = sum(g["no_shape"] for g in groups)
+    print()
+    print(
+        f"Not compared, no shape: {missed} of {found.considered} "
+        "function(s), method(s), class(es) and other measured callables"
+    )
+    for g in groups:
+        language = g["language"] or "(no language)"
+        print(
+            f"  {language} {g['kind']}: {g['no_shape']} of {g['considered']} "
+            "have no shape, so no clone of them can be found"
+        )
+
+
 def _emit_repeat_finder_text(
-    production: list[dict], tests: list[dict], min_complexity: int,
-    include_tests: bool, limit: int,
+    found: RepeatFindings, min_complexity: int,
+    include_tests: bool, include_unknown: bool, limit: int,
 ) -> int:
     """Emit the repeat-finder view as a human-readable refactoring-lead report."""
     print("Repeat finder — structurally-identical implementations")
     print("(same skeleton, different names/literals; within-language)")
     print()
+    production = found.production
     if not production:
         print(
             f"No structural-clone clusters found (min complexity {min_complexity}; "
             "pass --min-complexity 1 to include straight-line clones)."
         )
-        if tests and include_tests:
-            print()
-            print(f"Test-only clone clusters ({len(tests)}):")
-            print()
-            for c in tests[:limit]:
-                _print_repeat_cluster(c)
-        elif tests:
-            print(
-                f"({len(tests)} test-only clone cluster(s) hidden — "
-                "--include-tests to show.)"
-            )
-        return 0
-
-    total_nodes = sum(c["production_member_count"] for c in production)
-    suffix = f", showing top {limit}:" if len(production) > limit else ":"
-    print(f"{len(production)} production clone cluster(s) ({total_nodes} nodes){suffix}")
-    print()
-    for c in production[:limit]:
-        _print_repeat_cluster(c)
-    more = len(production) - limit
-    if more > 0:
-        print(f"… and {more} more production cluster(s) (--format json for the full list).")
+    else:
+        total_nodes = sum(c["production_member_count"] for c in production)
+        suffix = f", showing top {limit}:" if len(production) > limit else ":"
+        print(f"{len(production)} production clone cluster(s) ({total_nodes} nodes){suffix}")
         print()
-
-    if include_tests and tests:
-        print(f"Test-only clone clusters ({len(tests)}):")
-        print()
-        for c in tests[:limit]:
+        for c in production[:limit]:
             _print_repeat_cluster(c)
-    elif tests:
-        print(
-            f"+ {len(tests)} test-only clone cluster(s) hidden (--include-tests to show)."
-        )
+        more = len(production) - limit
+        if more > 0:
+            print(f"… and {more} more production cluster(s) (--format json for the full list).")
+            print()
+    _print_repeat_buckets(found, include_tests, include_unknown, limit)
+    _print_no_shape_groups(found)
     return 0
 
 
@@ -10152,12 +10255,13 @@ def cmd_repeat_finder(args: argparse.Namespace) -> int:
     nodes = behavior_map.get("nodes", [])
     min_complexity = getattr(args, "min_complexity", 2)
     include_tests = getattr(args, "include_tests", False)
+    include_unknown = getattr(args, "include_unknown_complexity", False)
     limit = getattr(args, "limit", 20)
-    production, tests = _cluster_repeats(nodes, min_complexity)
+    found = _cluster_repeats(nodes, min_complexity)
     if _read_view_wants_json(args):
-        return _emit_repeat_finder_json(production, tests, min_complexity, include_tests)
+        return _emit_repeat_finder_json(found, min_complexity, include_tests, include_unknown)
     return _emit_repeat_finder_text(
-        production, tests, min_complexity, include_tests, limit
+        found, min_complexity, include_tests, include_unknown, limit
     )
 
 
@@ -12641,6 +12745,12 @@ Auto-discovers cached results from 'hypergumbo survey', or specify --input.
         help="Also show test-only clone clusters (parametrized tests are "
              "structurally identical by design; hidden by default, counted in "
              "the summary).",
+    )
+    p_repeat.add_argument(
+        "--include-unknown-complexity", action="store_true", default=False,
+        help="Also show function and method clusters whose complexity was not "
+             "measured (neither dropped as trivial nor headlined; hidden by "
+             "default, counted in the summary).",
     )
     p_repeat.add_argument(
         "--limit", type=int, default=20,

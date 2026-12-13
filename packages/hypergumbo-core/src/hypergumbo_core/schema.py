@@ -28,10 +28,11 @@ Version Distinction
 - **Per-view / per-sub-schema versions** (the third axis — WI-bobog / WI-romup):
   several JSON surfaces carry their OWN version, independent of both of the
   above. The CLI read-view envelopes (`routes` / `test-coverage` / `config` /
-  `catalog` / `cache-status` / `repeat_finder`) share
+  `catalog` / `cache-status`) share
   `READ_VIEW_SCHEMA_VERSION` — one placeholder until a view needs to evolve its
   wire shape independently, at which point it promotes to its own named
   constant, as `dead-code-maybe` (`DEAD_CODE_MAYBE_SCHEMA_VERSION`),
+  `repeat-finder` (`REPEAT_FINDER_SCHEMA_VERSION`),
   `io-boundaries` (`io_boundary.IO_BOUNDARIES_SCHEMA_VERSION`),
   `verify-claims` (`verify_claims.VERIFY_CLAIMS_SCHEMA_VERSION`), and the
   embedded `validation_report` block
@@ -159,13 +160,14 @@ SCHEMA_VERSION = "0.29.2"
 VIEW_NAMES = ("behavior_map", "compact", "tiered")
 # Wire-format version carried by the CLI *read-view* JSON envelopes that project
 # or summarize a behavior map without BEING the behavior map (routes /
-# test-coverage / config / catalog / cache-status / repeat_finder). These
+# test-coverage / config / catalog / cache-status). These
 # share one placeholder version until a view needs to evolve its wire shape
 # independently — at which point it promotes to its own named constant, as
-# dead-code-maybe (DEAD_CODE_MAYBE_SCHEMA_VERSION, below), io-boundaries
+# dead-code-maybe (DEAD_CODE_MAYBE_SCHEMA_VERSION, below), repeat-finder
+# (REPEAT_FINDER_SCHEMA_VERSION, below), io-boundaries
 # (IO_BOUNDARIES_SCHEMA_VERSION) and verify-claims
 # (VERIFY_CLAIMS_SCHEMA_VERSION) already have. Single-sourced here (WI-bobog) so
-# the six view sites cannot drift; DISTINCT from the top-level bm.json
+# the five view sites cannot drift; DISTINCT from the top-level bm.json
 # SCHEMA_VERSION (a read view is not the behavior map) and from __version__ (the
 # tool version). See the "Version Distinction" module docstring for the three
 # version axes.
@@ -177,6 +179,11 @@ READ_VIEW_SCHEMA_VERSION = "0.1.0"
 # placeholder (history: WI-jozah). Additions bump MINOR; the per-version record
 # is CHANGELOG.md.
 DEAD_CODE_MAYBE_SCHEMA_VERSION = "0.7.0"
+# Version of the ``repeat-finder`` envelope, its own since 0.2.0 (WI-gifak): the
+# view added ``no_shape_groups`` and the unknown-complexity bucket, and widened
+# the kinds it compares, a change of its wire shape alone. Additions bump MINOR;
+# the per-version record is CHANGELOG.md.
+REPEAT_FINDER_SCHEMA_VERSION = "0.2.0"
 # Format is ``hypergumbo-evidence-vMAJOR.MINOR`` (spec Appendix C): bump MINOR
 # for a refinement (new evidence types, new evidence handling, re-derived
 # scores in the same bands), MAJOR for an incompatible change.

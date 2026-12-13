@@ -184,6 +184,7 @@
     "--format",
     "--help",
     "--include-tests",
+    "--include-unknown-complexity",
     "--input",
     "--limit",
     "--min-complexity",
