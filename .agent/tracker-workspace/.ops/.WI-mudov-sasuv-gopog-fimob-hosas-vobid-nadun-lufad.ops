@@ -34,3 +34,19 @@
   nonce: ace3  # ace3
   set:  # ace3
     description: "[REVIEW 2026-11-01, CURRENT] Reviewed 2026-11-01 at 100b6fbb6e: setup.py:418 (managed block) and 466-467 (policy template) still ship holding/wontfix. Correction: on a temp tracker from config.yaml.template, 'update --status wontfix' is accepted (exit 0) and only 'validate' rejects it later (exit 1, unknown status). 'holding' is deprecated only for invariants. 'update --status bogus_status' also exits 0, an unvalidated-write gap worth its own item. (Original text below; the review entry in the thread has the evidence.)\n\n`setup.py`'s `MANAGED_BLOCK_CONTENT` — the governance text `htrac setup`\ninjects into an ADOPTING repo's AGENTS.md — documents two statuses that the\ntracker does not accept:\n\n    **Resolution Rationale:** When changing a tracker item to a resolved state\n    (`done`, `holding`, `wontfix`), always record WHY ...\n\nand a status table row `| `wontfix` | No | Decided against |`.\n\n  - `holding` is DEPRECATED. This repo's own AGENTS.md says so explicitly\n    (\"Do NOT use `holding` (deprecated) — it is ambiguous and will be rejected\n    by the tracker\"), and `tag_catalog.py` cites it as the precedent for how\n    deprecated values are retained-but-refused.\n  - `wontfix` was never a status. `models.py` defines\n    `resolved_statuses = [\"done\", \"wont_do\", \"deleted\"]`. Outside setup.py's\n    prose, the string `wontfix` appears nowhere in the tracker source.\n\nSo an adopting repo's agents are told to write a value that is rejected, and\nthe failure surfaces as a mutation that does not take.\n\nDISCOVERED alongside WI-dolaf (the `--json` flag position), in the same string\nconstant, and deliberately NOT folded into that fix: different mechanism —\na stale enum, not an argument-order hazard — and folding it in would have\nwidened a documentation PR into a vocabulary change without its own review.\n\nFIX: correct the block to `done` / `wont_do`, drop the `wontfix` table row (or\nmark it deprecated the way `holding` is handled), and check whether the same\nblock states anything else about the status vocabulary that has since moved.\nGovernance-adjacent: it ships outward to adopters, so it warrants a look at\nwhether any adopting repo has already copied it."  # ace3
+- op: update  # 17c4
+  at: '2026-12-13T08:43:29Z'  # 17c4
+  by: agent  # 17c4
+  actor: jgstern_agent  # 17c4
+  clock: 4  # 17c4
+  nonce: 17c4  # 17c4
+  set: {}  # 17c4
+  add:  # 17c4
+    isbefore: [WI-rolil-riviv-zurib-situk-nidav-hasaz-sujod-mimit]  # 17c4
+- op: discuss  # 5f60
+  at: '2026-12-13T08:43:30Z'  # 5f60
+  by: agent  # 5f60
+  actor: jgstern_agent  # 5f60
+  clock: 5  # 5f60
+  nonce: 5f60  # 5f60
+  message: "TRACKERIZED 12-13 as part of the htrac standalone plan (~/hypergumbo_lab_notebook/htrac_standalone_packaging_plan_12042026_2246.md, §5 Step 1). This item stays the owner of the status table in the managed AGENTS.md block and _POLICY_TEMPLATE. The rest of Step 1: WI-guzom-mufuk-zatid-pofog-ginib-ponag-risob-pisak (htrac, not scripts/tracker; no codeberg link), WI-lasir-ragaf-fovag-sohid-kihud-vovak-dijij-zovuk (ruling D2), WI-lozob-fulof-fizuh-dopuj-sinam-sotiz-nidur-tabof (shims opt-in), WI-jovar-dasig-mofov-ritav-sukuk-bazud-ruzoh-guvun (ruling D5, default_status). Now isbefore WI-rolil-riviv-zurib-situk-nidav-hasaz-sujod-mimit: the end-to-end test asserts the generated block names no status absent from the config. The setup.py line numbers in this item were not re-checked 12-13."  # 5f60

@@ -1,0 +1,22 @@
+- op: create  # 539d
+  at: '2026-12-13T08:42:55Z'  # 539d
+  by: agent  # 539d
+  actor: jgstern_agent  # 539d
+  clock: 1  # 539d
+  nonce: 539d  # 539d
+  data:  # 539d
+    kind: work_item  # 539d
+    title: "Tracker messages about an in-flight pull request (PR_PENDING) do not assume hypergumbo's auto-pr script"  # 539d
+    status: todo_soft  # 539d
+    priority: 4  # 539d
+    parent:  # 539d
+    tags:  # 539d
+    - tracker  # 539d
+    - htrac_standalone  # 539d
+    - tracker_ux  # 539d
+    isbefore: []  # 539d
+    duplicate_of: []  # 539d
+    not_duplicate_of: []  # 539d
+    pr_ref:  # 539d
+    description: "GOAL: the tracker's messages about an in-flight pull request do not assume hypergumbo's auto-pr script.\n\nPer ~/hypergumbo_lab_notebook/htrac_standalone_packaging_plan_12042026_2246.md §4 gap 9.\n\nFACTS (dev 693c725c2, cli.py): auto-sync waits on .git/PR_PENDING (cli.py:3379, 3422, 3488) and reconcile says \"reconcile: .git/PR_PENDING exists — an auto-pr is in flight.\" (cli.py:2612-2614). Harmless when the file is absent (any outside repo); the wording names a script outside repos do not have.\n\nTO DO: word the messages around the gate file, naming auto-pr only as hypergumbo's producer of it (or make the gate file configurable if the owner wants), without changing the behaviour hypergumbo relies on.\n\nCLOSE WHEN: the user-facing strings that mention auto-pr are reworded and a test pins the new text; hypergumbo's PR_PENDING wait behaves as before."  # 539d
+    fields: {}  # 539d

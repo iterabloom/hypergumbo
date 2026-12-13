@@ -1,0 +1,23 @@
+- op: create  # 9c04
+  at: '2026-12-13T08:41:42Z'  # 9c04
+  by: agent  # 9c04
+  actor: jgstern_agent  # 9c04
+  clock: 1  # 9c04
+  nonce: 9c04  # 9c04
+  data:  # 9c04
+    kind: work_item  # 9c04
+    title: "tracker sync reads its remote and base branch from a sync: config section (default origin, main) instead of hard-coded origin/dev; hypergumbo keeps origin/dev"  # 9c04
+    status: todo_soft  # 9c04
+    priority: 2  # 9c04
+    parent:  # 9c04
+    tags:  # 9c04
+    - tracker  # 9c04
+    - htrac_standalone  # 9c04
+    - autosync  # 9c04
+    isbefore:  # 9c04
+    - WI-pohom-pudom-zukon-nozor-dilid-zajih-hohug-zudut  # 9c04
+    duplicate_of: []  # 9c04
+    not_duplicate_of: []  # 9c04
+    pr_ref:  # 9c04
+    description: "GOAL: tracker sync takes its git remote and base branch from a sync: section of the tracker config, so a repo whose default branch is main and whose remote is not \"origin/dev\" can sync; hypergumbo keeps origin and dev.\n\nPer ~/hypergumbo_lab_notebook/htrac_standalone_packaging_plan_12042026_2246.md §3 WP-3/WP-4, §5 Step 2.\n\nFACTS (dev 693c725c2, packages/hypergumbo-tracker/src/hypergumbo_tracker):\n- TrackerConfig (models.py:475) has no sync section. It has lamport_branches (default [\"dev\", \"main\"], models.py:698 in _DEFAULT_CONFIG_RAW; parsed at models.py:644).\n- Hard-coded remote/branch: pending_sync_lines diffs against [\"origin/dev\"] (sync.py:1146); base_branch=\"dev\" defaults at sync.py:1407, 1472, 1512; remote=\"origin\" at 1408; push_remote \"origin\" at sync.py:350 and 1301; \"git remote get-url origin\" at sync.py:468, setup.py:2776, 2987; --base-branch default \"dev\" at cli.py:2952, 3006.\n\nTO DO:\n1. sync.remote (default origin) and sync.branch (default main) in the config and the built-in defaults; state in the docstring how sync.branch relates to lamport_branches.\n2. Replace every hard-coded value above with the config value (sweep by mechanism: grep for \"origin\" and '\"dev\"' across the package, not only these lines).\n3. Monorepo bridge in the same PR: hypergumbo's .agent/tracker/config.yaml.template gets sync: {remote: origin, branch: dev}. This host reads the config from /etc: the human copies it there (say so in the PR), and the monorepo regression gate is htrac setup and htrac sync --base-branch dev in this checkout plus default-branch resolution from config (plan §7).\n\nCLOSE WHEN: tests show sync, pending-line counting and setup's remote checks use the configured remote and branch (a fixture repo with remote \"upstream\" and branch \"main\"), and hypergumbo's own sync still targets origin/dev."  # 9c04
+    fields: {}  # 9c04

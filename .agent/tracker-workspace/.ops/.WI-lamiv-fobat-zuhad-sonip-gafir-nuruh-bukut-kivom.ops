@@ -53,3 +53,10 @@
     tags: [adr_0019]  # 7ba6
   remove:  # 7ba6
     tags: [adr-0019]  # 7ba6
+- op: discuss  # 51cb
+  at: '2026-12-13T08:43:30Z'  # 51cb
+  by: agent  # 51cb
+  actor: jgstern_agent  # 51cb
+  clock: 6  # 51cb
+  nonce: 51cb  # 51cb
+  message: "To be reversed by WI-lizab-kidaj-vodaz-duloj-danos-vodad-nipud-lirij (filed 12-13 from the htrac standalone plan): the serve dependencies this item put into the base install move to a [serve] extra, so a standalone install carries no web server. CI, dev-install and .ci/constraints.txt must then install the extra."  # 51cb
