@@ -317,7 +317,8 @@ that the working tree lost, skipping each step that is not needed. In a clone
 without the sync remote the first two steps say they did not run, and the
 restore still runs. (Hypergumbo's own checkout ships `reference-transaction` and `post-checkout` hooks that run
 the restore after a reset or checkout; `htrac setup` reports such hooks as
-installed. No hook fires for `git clean` or `git stash`.)
+installed when they are in the directory git runs hooks from: `core.hooksPath`
+when it is set, else `.git/hooks/`. No hook fires for `git clean` or `git stash`.)
 
 ## Per-user files
 
