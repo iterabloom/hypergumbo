@@ -49,6 +49,13 @@ two attribute sets shares, so both were null. Two anonymous attribute sets in
 one list binding the same name still tie (the per-file split pass numbers
 them).
 
+Shapes (spec section 6 ``shape_id``, WI-gifak): a function is a lambda bound
+to a name, so its ``shape_id`` is hashed from the lambda
+(``function_expression``: parameters and body), not from the binding, whose
+attrpath is only the name. A file-level function is its own lambda. The
+lambda is handed to the shared shape step through ``FileAnalysis.add_symbol``'s
+``shape_from``.
+
 Why This Design
 ---------------
 - Optional dependency keeps base install lightweight
@@ -353,19 +360,25 @@ def _extract_nix_symbols(
     source: bytes,
     rel_path: str,
     run_id: str,
-) -> tuple[list[Symbol], dict[str, Symbol]]:
-    """Extract symbols from Nix AST tree (pass 1).
+    analysis: FileAnalysis,
+) -> dict[str, Symbol]:
+    """Extract symbols from Nix AST tree (pass 1) into ``analysis``.
+
+    ``add_symbol``, not a plain append: a binding and the attribute inside
+    its value on one line (``tutorial = mkDevShell { tutorial = true; };``)
+    would share a node id; the inner one gets ``@<column>``. A function hands
+    over its lambda for its ``shape_id``.
 
     Args:
         root: Root tree-sitter node to process
         source: Source file bytes
         rel_path: Relative path to file
         run_id: Execution ID for provenance
+        analysis: The file's analysis, which receives the symbols
 
     Returns:
-        Tuple of (symbols list, function symbol registry)
+        The function symbol registry
     """
-    symbols: list[Symbol] = []
     symbol_registry: dict[str, Symbol] = {}
     stem = Path(rel_path).stem
 
@@ -438,7 +451,7 @@ def _extract_nix_symbols(
                     ),
                     line_span=(end_line - start_line + 1) if kind == "function" else None,
                 )
-                symbols.append(sym)
+                analysis.add_symbol(sym, shape_from=value_node if kind == "function" else None)
                 # Register functions for call resolution
                 if kind == "function":
                     symbol_registry[name] = sym
@@ -471,10 +484,10 @@ def _extract_nix_symbols(
                 cyclomatic_complexity=compute_cyclomatic_complexity(node, "nix"),
                 line_span=end_line - start_line + 1,
             )
-            symbols.append(sym)
+            analysis.add_symbol(sym, shape_from=node)
             symbol_registry[name] = sym
 
-    return symbols, symbol_registry
+    return symbol_registry
 
 
 def _import_dst(file_path: Path, rel_path: str, target: str) -> tuple[str, bool]:
@@ -593,15 +606,9 @@ class NixAnalyzer(TreeSitterAnalyzer):
         """Extract Nix symbols from a single file."""
         analysis = FileAnalysis()
 
-        symbols, symbol_registry = _extract_nix_symbols(
-            tree.root_node, source, rel_path, run.execution_id,
+        symbol_registry = _extract_nix_symbols(
+            tree.root_node, source, rel_path, run.execution_id, analysis,
         )
-
-        # add_symbol, not extend: a binding and the attribute inside its
-        # value on one line (``tutorial = mkDevShell { tutorial = true; };``)
-        # would share a node id; the inner one gets ``@<column>``.
-        for symbol in symbols:
-            analysis.add_symbol(symbol)
         # Populate symbol_by_name with function symbols for edge resolution
         analysis.symbol_by_name.update(symbol_registry)
 
