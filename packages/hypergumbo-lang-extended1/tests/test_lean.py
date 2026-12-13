@@ -498,3 +498,60 @@ class TestLeanCyclomaticComplexity:
         for s in result.symbols:
             if s.kind not in ('function', 'theorem'):
                 assert s.cyclomatic_complexity is None, (s.kind, s.name)
+
+
+class TestLeanShapeId:
+    """A def, abbrev or theorem carries the shape of its whole declaration,
+    body included; other kinds carry none (WI-gifak)."""
+
+    def test_definitions_and_theorems_carry_a_body_shape(self, tmp_path: Path) -> None:
+        make_lean_file(tmp_path, "S.lean", """def one (a : Nat) : Nat :=
+  if a > 1 then 1 else 2
+
+def two (b : Nat) : Nat :=
+  if b > 3 then 3 else 4
+
+def three (c : Nat) : Nat :=
+  c + 1
+
+def four : Nat -> Nat
+  | 0 => 1
+  | _ => 2
+
+def five : Nat -> Nat
+  | 0 => 3
+  | _ => 4
+
+theorem t (n : Nat) : n + 0 = n := by
+  simp
+
+structure P where
+  x : Nat
+
+instance : Add Nat where
+  add := Nat.add
+""")
+        result = analyze_lean(tmp_path)
+        by_name = {s.name: s for s in result.symbols}
+        # Reach.
+        assert {"one", "two", "three", "four", "five", "t", "P", "Add"} <= set(by_name)
+        assert by_name["one"].shape_id and by_name["one"].shape_id == by_name["two"].shape_id
+        assert by_name["three"].shape_id and by_name["three"].shape_id != by_name["one"].shape_id
+        # A definition by pattern matching: its equations are its body.
+        assert by_name["four"].shape_id and by_name["four"].shape_id == by_name["five"].shape_id
+        assert by_name["four"].shape_id != by_name["one"].shape_id
+        assert by_name["t"].kind == "theorem" and by_name["t"].shape_id
+        # Kinds repeat-finder does not compare carry none.
+        assert by_name["P"].shape_id is None
+        assert by_name["Add"].shape_id is None
+
+    def test_a_declaration_with_no_body_has_no_shape_source(self) -> None:
+        """The grammar gives no def without a body or equations (a missing
+        ``:=`` is a parse error), so the bodyless branch is reached here with
+        a node that has neither: a ``structure``."""
+        from hypergumbo_lang_extended1.lean import LeanAnalyzer, _shape_source
+
+        tree = LeanAnalyzer()._create_parser().parse(b"structure P where\n  x : Nat\n")
+        structure = tree.root_node.children[0].children[0]
+        assert structure.type == "structure"  # reach
+        assert _shape_source(structure) is None
