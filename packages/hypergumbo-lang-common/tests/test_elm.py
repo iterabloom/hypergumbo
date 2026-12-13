@@ -504,3 +504,50 @@ class TestTypeAliasKind:
         assert (custom.kind, custom.id) == ("type", "elm:M.elm:6-8:Msg:type")
         assert custom.stable_id is None
         assert make_type_stable_id("elm", "M.elm", "Msg")  # the table formula it takes
+
+
+class TestElmShapeIds:
+    """A function's shape covers its type annotation and its declaration
+    (WI-gifak D8): the grammar gives the two as siblings."""
+
+    def test_shape_covers_the_annotation_and_the_body(self, tmp_path: Path) -> None:
+        make_elm_file(tmp_path, "Demo.elm", """module Demo exposing (..)
+
+
+f : Int -> Int
+f x =
+    x
+
+
+-- a comment between them is allowed
+g : Int -> Int
+-- here too
+g x =
+    if x > 1 then
+        1
+
+    else
+        2
+
+
+h : Int -> Int -> Int
+h x =
+    x
+
+
+k x =
+    x
+
+
+other : Int
+m x =
+    x
+""")
+        by_name = {s.name: s for s in analyze_elm(tmp_path).symbols}
+        shapes = {n: by_name[n].shape_id for n in "fghkm"}
+        assert all(shapes.values()), shapes
+        # f, g, h, k: the body, then the annotation's structure (a type's
+        # name is a leaf, so ``Int`` and ``String`` alone would not), tell them apart.
+        assert len({shapes[n] for n in "fghk"}) == 4, shapes
+        # An annotation of another name is not m's.
+        assert shapes["m"] == shapes["k"]
