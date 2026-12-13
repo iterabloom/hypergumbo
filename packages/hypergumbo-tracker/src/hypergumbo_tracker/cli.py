@@ -2159,23 +2159,18 @@ def _cmd_setup(args: argparse.Namespace) -> int:
 
         return run_configure(root)
 
+    # The existing .agent/ above cwd, or a new one in cwd. Setup is the
+    # command that bootstraps a tracker, so a missing one is not an error: it
+    # says what it creates once it is committed to creating it (after the
+    # continue-as-agent question below; stderr under --json, which keeps
+    # stdout one JSON document).
+    creating = False
     if args.setup_root:
         root = Path(args.setup_root)
     else:
-        # The existing .agent/ above cwd, or a new one in cwd. Setup is the
-        # command that bootstraps a tracker, so a missing one is not an error:
-        # say what it is about to create (stderr under --json, which keeps
-        # stdout one JSON document).
         located = _locate_tracker_root()
-        if located is not None:
-            root = located
-        else:
-            root = Path.cwd() / ".agent"
-            print(
-                f"setup: no .agent/ directory here or above; creating the "
-                f"tracker in {root}",
-                file=sys.stderr if args.json else sys.stdout,
-            )
+        creating = located is None
+        root = located if located is not None else Path.cwd() / ".agent"
 
     # Warn if running as agent — config ownership and human-only fixes
     # work best when the human user runs setup.
@@ -2193,6 +2188,13 @@ def _cmd_setup(args: argparse.Namespace) -> int:
         if answer not in ("y", "yes"):
             print(generate_human_shim(root))
             return EXIT_SUCCESS
+
+    if creating:
+        print(
+            f"setup: no .agent/ directory here or above; creating the "
+            f"tracker in {root}",
+            file=sys.stderr if args.json else sys.stdout,
+        )
 
     results = run_setup(
         root,
