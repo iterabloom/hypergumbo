@@ -129,6 +129,23 @@ the change keeps `by: human | agent` and must still compile. The ADR has to say 
 the new fields (presumably `human` as acting on its own behalf, `agent` as acting for the repository's
 owner) and where that mapping is recorded.
 
+## How the accounts are used in practice (owner, 2026-12-13)
+
+The owner works logged in as the agent account most of the time, because that is how the agentic harness is
+run; they log in as themselves for `sudo` and for the tracker's TUI. So the OS account says whose SESSION it
+is, not who decided: in one session the owner decides and the agent types, and every op is
+`by: agent, actor: jgstern_agent`. The owner's decisions reach the tracker as notes the agent writes
+("Owner approval (in session)"), which nothing distinguishes from an approval the agent invented. This is the
+strongest practical case for the split above: the agent's ops are authored by the agent on the owner's
+behalf as the normal case, and the acts that need the owner's own signature (governance approvals,
+human-only statuses, closures that rest on a ruling) need a path that does not require switching accounts
+for each one. Candidates for the ADR: the agent records the decision as awaiting the owner's signature and
+the owner signs a batch from their own account (the TUI, which they already open there); a channel that
+does not pass through the agent account (ADR-0019's authenticated access); a touch-to-sign hardware key
+reachable from the agent account (proves presence, not what was approved). And conversation state has more
+than one channel: what the owner says in a session never reaches the tracker, so "unread" covers the
+tracker's channel only.
+
 ## Not checked
 
 - Test files, playbooks other than through AGENTS.md, and changelogs were not inventoried.
