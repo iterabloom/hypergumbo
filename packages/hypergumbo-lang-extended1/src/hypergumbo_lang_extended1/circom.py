@@ -39,6 +39,13 @@ guess): an unresolved call edge, never a pick among them. A name nothing
 declares emits no call edge. An include resolves next to the including
 file, else by path suffix, and its edge targets that file's node.
 
+Shape (spec §6 ``shape_id``, WI-gifak): a template (kind ``class``) and a
+function carry the shape of their whole definition (name, parameters and
+``template_body`` / ``function_body``), computed by the shared shape step from
+the node handed to ``FileAnalysis.add_symbol`` as ``shape_from``. Constraint
+operators (``<==``, ``===``) are punctuation to the shape walker, so a
+constraint and an assignment of one form share a skeleton.
+
 Why This Design
 ---------------
 - TreeSitterAnalyzer eliminates boilerplate (grammar check, file discovery)
@@ -69,7 +76,6 @@ from hypergumbo_core.analyze.base import (
     make_symbol_id,
     make_unresolved_edge,
     node_text,
-    distinguish_same_line_ids,
 )
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.overload_arity import declared_arity_stable_id
@@ -152,7 +158,7 @@ def _extract_symbols_from_file(
     file_path: str,
     run_id: str,
     signal_owners: Optional[dict[str, str]] = None,
-) -> list[Symbol]:
+) -> FileAnalysis:
     """Extract all symbols from a parsed Circom file.
 
     Detects:
@@ -173,8 +179,14 @@ def _extract_symbols_from_file(
 
     ``signal_owners``, when given, receives ``signal id -> template id`` for
     every signal: the lexical scope pass 2 resolves signal references in.
+
+    Every symbol goes through ``FileAnalysis.add_symbol``, which gives the
+    later of two same-name declarations on one line its ``@<column>`` id
+    (ADR-0036 Ruling 1) as it is added, so ``signal_owners`` is keyed by the
+    id the edge pass reads. A template or function hands its whole definition
+    over as ``shape_from`` when it has a body (WI-gifak).
     """
-    symbols: list[Symbol] = []
+    analysis = FileAnalysis()
 
     def variable_id(name: str, owner: Optional[str]) -> StableId:
         return declared_arity_stable_id(
@@ -225,7 +237,7 @@ def _extract_symbols_from_file(
                 origin_run_id=run_id,
                 signature=sig,
             )
-            symbols.append(sym)
+            analysis.add_symbol(sym, shape_from=_shape_source(node))
 
         elif node.type == "function_definition":
             name_node = find_child_by_type(node, "identifier")
@@ -262,7 +274,7 @@ def _extract_symbols_from_file(
                 cyclomatic_complexity=compute_cyclomatic_complexity(node, "circom"),
                 line_span=span.end_line - span.start_line + 1,
             )
-            symbols.append(sym)
+            analysis.add_symbol(sym, shape_from=_shape_source(node))
 
         elif node.type == "main_component_definition":
             span = Span(
@@ -282,7 +294,7 @@ def _extract_symbols_from_file(
                 origin=PASS_ID,
                 origin_run_id=run_id,
             )
-            symbols.append(sym)
+            analysis.add_symbol(sym)
 
         elif node.type == "signal_declaration_statement":
             span = Span(
@@ -324,11 +336,18 @@ def _extract_symbols_from_file(
                     origin_run_id=run_id,
                     modifiers=list(modifiers),
                 )
-                symbols.append(sym)
+                analysis.add_symbol(sym)
                 if signal_owners is not None and owner_id is not None:
                     signal_owners[sym.id] = owner_id
 
-    return symbols
+    return analysis
+
+
+def _shape_source(definition: "tree_sitter.Node") -> Optional["tree_sitter.Node"]:
+    """What a template's or function's ``shape_id`` is computed from: the
+    whole definition (name, parameters, body) when it has a ``body``, else
+    nothing: a declaration with no body gets no shape (WI-gifak)."""
+    return definition if definition.child_by_field_name("body") is not None else None
 
 
 @dataclass
@@ -795,16 +814,12 @@ class CircomTreeSitterAnalyzer(TreeSitterAnalyzer):
     ) -> FileAnalysis:
         """Extract symbols from a single Circom file."""
         record = self._pass1_record()
-        symbols = _extract_symbols_from_file(
+        analysis = _extract_symbols_from_file(
             self, tree, source, rel_path, run.execution_id, record.signal_owners,
         )
-        # Two same-name declarations on one line are two symbols with one
-        # location id: the later takes its ``@<column>`` (ADR-0036 Ruling 1),
-        # before the edge pass reads an id off a symbol.
-        distinguish_same_line_ids(symbols)
-        record.symbols_by_path[rel_path] = symbols
+        record.symbols_by_path[rel_path] = analysis.symbols
         record.includes[rel_path] = _include_texts(tree.root_node, source)
-        return FileAnalysis(symbols=symbols)
+        return analysis
 
     def extract_edges_from_file(
         self,
