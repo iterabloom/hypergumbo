@@ -2607,11 +2607,15 @@ def _journal_roots(
     """The journal roots ``recover`` and ``reconcile`` read for ``repo_root``.
 
     The ``HYPERGUMBO_TRACKER_JOURNAL_ROOT`` override, else the root for the
-    config's ``paths.state_dir``: the one the store mirrored every op to, since
-    it writes only with that config loaded. A config that cannot be loaded now
-    may have loaded then, so both built-in roots are read (the original one and
-    the per-user state directory's); each holds only this clone's ops, under its
-    repo id. A ``state_dir`` naming a directory cannot be guessed that way.
+    config's ``paths.state_dir`` (the one the store mirrors every op to, since
+    it writes only with that config loaded), then the original root
+    (``~/hypergumbo_lab_notebook/tracker-ops-journal``) when that is another
+    one: a repository with no config file runs on the built-in defaults, whose
+    ``state_dir`` moved its journal on upgrade, and ops journalled before that
+    are under the original root. A config that cannot be loaded now may have
+    loaded then, so both built-in roots are read. Each root holds only this
+    clone's ops, under its repo id. A ``state_dir`` naming a directory cannot
+    be guessed when the config does not load.
     """
     from . import journal
 
@@ -2628,7 +2632,9 @@ def _journal_roots(
             journal.journal_root(None),
             journal.journal_root(user_state.STATE_DIR_XDG),
         ]
-    return [journal.journal_root(config.state_dir)]
+    active = journal.journal_root(config.state_dir)
+    legacy = journal.journal_root(None)
+    return [active] if active == legacy else [active, legacy]
 
 
 def _cmd_recover(args: argparse.Namespace) -> int:

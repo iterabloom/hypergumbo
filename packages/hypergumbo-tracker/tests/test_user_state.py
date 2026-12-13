@@ -10,7 +10,9 @@ config, so its journal and guidance do not move).
 The end-to-end test runs the commands of a fresh repository with ``HOME`` and
 ``XDG_STATE_HOME`` in ``tmp_path`` and a planted ``~/hypergumbo_lab_notebook``
 (another repository's stale reflection state, a journal entry under this
-clone's id): none of it may be read, and nothing may be written there.
+clone's id): nothing may be written there, and the only thing read is this
+clone's journal entry, by ``recover`` (ops journalled before an upgrade moved
+the journal are restored from the original root).
 """
 from __future__ import annotations
 
@@ -326,7 +328,7 @@ class TestRecoverRoots:
 
 
 # ---------------------------------------------------------------------------
-# A fresh repository never touches ~/hypergumbo_lab_notebook
+# A fresh repository writes nothing under ~/hypergumbo_lab_notebook
 # ---------------------------------------------------------------------------
 
 
@@ -337,15 +339,17 @@ def _snapshot(root: Path) -> dict[str, tuple[bytes, int]]:
     }
 
 
-def test_fresh_repo_never_reads_or_writes_the_notebook(
+def test_fresh_repo_writes_nothing_to_the_notebook(
     home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
     mock_human_uid: None, capsys: pytest.CaptureFixture[str],
 ) -> None:
+    """Of the notebook, only this clone's journal entry is read (by
+    ``recover``, which restores it), and nothing is written there."""
     repo = _git_repo(tmp_path / "repo")
     rid = journal._repo_id(repo.resolve())
     notebook = home / "hypergumbo_lab_notebook"
-    # Another repository's stale reflection state, and a journal entry filed
-    # under this clone's id at the original root: reading either would show.
+    # Another repository's stale reflection state (reading it would show),
+    # and a journal entry filed under this clone's id at the original root.
     (notebook / "guidance_log").mkdir(parents=True)
     (notebook / "guidance_log" / "stop_hook_state.json").write_text(json.dumps(
         {"last_completed_utc": "2020-01-01T00:00:00Z", "current_branch": "dev"},
@@ -371,7 +375,9 @@ def test_fresh_repo_never_reads_or_writes_the_notebook(
     assert _snapshot(notebook) == before
     assert set(notebook.rglob("*")) == before_paths
     assert "stale" not in out.out + out.err
-    assert not (repo / ".agent" / "tracker-workspace" / ".ops" / ".WI-planted.ops").exists()
+    restored = repo / ".agent" / "tracker-workspace" / ".ops" / ".WI-planted.ops"
+    assert restored.read_text() == planted.read_text()
+    assert f"from {notebook / 'tracker-ops-journal' / rid}" in out.err
     # What was written went to the state directory instead.
     journal_dir = _state(tmp_path) / "journal" / rid
     assert any(journal_dir.rglob("*.ops"))
