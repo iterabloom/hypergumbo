@@ -378,3 +378,30 @@ def test_functions_methods_and_classes_take_the_shape_of_their_body(tmp_path: Pa
     assert by_name["up"].kind == "method"
     assert by_name["up"].shape_id and by_name["down"].shape_id
     assert by_name["up"].shape_id != by_name["down"].shape_id
+
+
+def test_a_file_whose_extraction_fails_part_way_keeps_what_was_extracted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A file whose symbol walk raises keeps the symbols made before the error
+    (WI-gifak review): they are not dropped with the rest of the file."""
+    from hypergumbo_lang_common import matlab as matlab_module
+
+    real = matlab_module.compute_cyclomatic_complexity
+    calls = []
+
+    def fails_on_the_second_function(node, lang):
+        calls.append(node)
+        if len(calls) > 1:
+            raise RuntimeError("extraction failed part-way")
+        return real(node, lang)
+
+    monkeypatch.setattr(matlab_module, "compute_cyclomatic_complexity",
+                        fails_on_the_second_function)
+    (tmp_path / "two.m").write_text(
+        "function r = first(x)\n    r = x;\nend\n"
+        "function r = second(y)\n    r = y;\nend\n"
+    )
+    names = {s.name for s in analyze_matlab(tmp_path).symbols}
+    assert "first" in names
+    assert "second" not in names
