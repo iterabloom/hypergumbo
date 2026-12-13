@@ -327,7 +327,8 @@ Files kept outside the repository, per OS account. `<id>` is the first 12 hex
 digits of the SHA-256 of the clone's absolute path (one set of files per
 clone). With `paths.state_dir: xdg` (the built-in default), `<state>` is
 `$XDG_STATE_HOME/hypergumbo-tracker` (`~/.local/state/hypergumbo-tracker` when
-`XDG_STATE_HOME` is unset); with an absolute `paths.state_dir`, it is that
+`XDG_STATE_HOME` is unset or relative: the XDG spec says a relative value is
+ignored); with an absolute `paths.state_dir`, it is that
 directory.
 
 | File | `paths.state_dir` set | `paths.state_dir` absent |
