@@ -933,3 +933,52 @@ template T() {
         calls = [e for e in result.edges if e.edge_type == "calls"]
         assert calls
         assert all(not e.is_resolved and ":Dup:" in e.dst for e in calls)
+
+
+class TestCircomShapeId:
+    """A function and a template carry the shape of their whole definition;
+    signals and the main component carry none (WI-gifak)."""
+
+    def test_functions_and_templates_carry_a_body_shape(self, tmp_path: Path) -> None:
+        _make_circom_file(tmp_path, "s.circom", """pragma circom 2.0.0;
+function one(a) {
+    if (a > 1) { return 1; }
+    return 2;
+}
+function two(b) {
+    if (b > 3) { return 3; }
+    return 4;
+}
+function three(c) {
+    while (c > 0) { c = c - 1; }
+    return c;
+}
+template TA(n) {
+    signal input x;
+    signal output y;
+    y <== x * n;
+}
+template TB(m) {
+    signal input p;
+    signal output q;
+    q <== p * m;
+}
+template TC(n) {
+    signal input x;
+    signal output y;
+    for (var i = 0; i < n; i++) { }
+    y <== x;
+}
+component main = TA(2);
+""")
+        result = analyze_circom(tmp_path)
+        by_name = {s.name: s for s in result.symbols}
+        # Reach.
+        assert {"one", "two", "three", "TA", "TB", "TC", "main", "x"} <= set(by_name)
+        assert by_name["one"].shape_id and by_name["one"].shape_id == by_name["two"].shape_id
+        assert by_name["three"].shape_id and by_name["three"].shape_id != by_name["one"].shape_id
+        assert by_name["TA"].kind == "class"
+        assert by_name["TA"].shape_id and by_name["TA"].shape_id == by_name["TB"].shape_id
+        assert by_name["TC"].shape_id and by_name["TC"].shape_id != by_name["TA"].shape_id
+        # Signals and the main component are not callables.
+        assert all(s.shape_id is None for s in result.symbols if s.kind == "variable")
