@@ -14,6 +14,7 @@ followed by the pending ops coming back.
 from __future__ import annotations
 
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -228,8 +229,6 @@ def test_a_second_run_writes_nothing(tmp_path: Path) -> None:
 
 def test_its_own_hook_is_rewritten_when_it_differs(tmp_path: Path) -> None:
     """Another interpreter (a recreated venv), or a lost execute bit."""
-    import sys
-
     repo = _repo(tmp_path)
     hooks = repo / ".git" / "hooks"
     hooks.mkdir(exist_ok=True)
@@ -306,6 +305,32 @@ def test_an_unreadable_foreign_hook_is_left_alone(tmp_path: Path) -> None:
     result = _check_recovery_hooks(repo, _opted_in())  # type: ignore[arg-type]
     assert hook.is_symlink() and not hook.exists()
     assert any(d.startswith(f"Left {hook} alone") for d in result.details)
+
+
+def test_a_symlinked_hook_is_never_written_through(tmp_path: Path) -> None:
+    """A hook that is a symlink is not ours even when its target carries the
+    marker (an older interpreter here, so setup would otherwise rewrite it):
+    writing it would rewrite the file it points to, wherever that is."""
+    repo = _repo(tmp_path)
+    target = tmp_path / "shared-hook"
+    target.write_text(_recovery_hook_script("post-checkout", "/old/python"))
+    before = target.read_text()
+    hook = _hook(repo, "post-checkout")
+    hook.parent.mkdir(exist_ok=True)
+    hook.symlink_to(target)
+    result = _check_recovery_hooks(repo, _opted_in())  # type: ignore[arg-type]
+    assert hook.is_symlink() and target.read_text() == before
+    assert not any(str(hook) in d for d in result.details if d.startswith("Wrote"))
+
+
+def test_the_post_checkout_hook_returns_before_python_on_a_file_checkout() -> None:
+    """A file checkout (flag 0) switches no branch: the hook exits before it
+    starts an interpreter, as the reference-transaction hook does for states
+    other than committed."""
+    script = _recovery_hook_script("post-checkout", sys.executable)
+    guard = '[ "$3" = 1 ] || exit 0'
+    assert guard in script
+    assert script.index(guard) < script.index("py=")
 
 
 def test_a_hooks_path_in_the_working_tree_gets_no_file(tmp_path: Path) -> None:

@@ -865,8 +865,9 @@ fi
 # ------------------------------------------------------------------------------
 # `git checkout <branch>` retargets HEAD as a SYMBOLIC ref, which does NOT fire
 # reference-transaction, so post-checkout covers it. The hook hands its three
-# arguments to `scripts/tracker git-hook post-checkout`, which decides (branch
-# checkouts only, not under the suppression lock: test_git_hooks.py).
+# arguments to `scripts/tracker git-hook post-checkout` on a branch checkout
+# (flag 1) only; the tracker decides the rest (the suppression lock:
+# test_git_hooks.py).
 
 PCO_HOOK="$SCRIPT_DIR/post-checkout"
 
@@ -887,19 +888,29 @@ if [[ -f "$PCO_HOOK" ]]; then
   pco_calls() { cat "$PCO_DIR/.tracker-calls" 2>/dev/null; }
   reset_pco() { rm -f "$PCO_DIR/.tracker-calls" "$PCO_DIR/.stub-status"; }
 
-  for flag in 1 0; do
-    echo "--------------------------------------------------------"
-    echo "TEST: post-checkout (flag=$flag) → hands its arguments to 'tracker git-hook'"
-    reset_pco
-    ( cd "$PCO_DIR" && ./.githooks/post-checkout 0000000 1111111 "$flag" ) >/dev/null 2>&1
-    if pco_calls | grep -qx "ARGS git-hook post-checkout 0000000 1111111 $flag"; then
-      echo "  ✅ PASS (arguments handed over)"
-      ((PASS_COUNT++))
-    else
-      echo "  ❌ FAIL (expected the git-hook call; got: $(pco_calls))"
-      ((FAIL_COUNT++))
-    fi
-  done
+  echo "--------------------------------------------------------"
+  echo "TEST: post-checkout (flag=1) → hands its arguments to 'tracker git-hook'"
+  reset_pco
+  ( cd "$PCO_DIR" && ./.githooks/post-checkout 0000000 1111111 1 ) >/dev/null 2>&1
+  if pco_calls | grep -qx "ARGS git-hook post-checkout 0000000 1111111 1"; then
+    echo "  ✅ PASS (arguments handed over)"
+    ((PASS_COUNT++))
+  else
+    echo "  ❌ FAIL (expected the git-hook call; got: $(pco_calls))"
+    ((FAIL_COUNT++))
+  fi
+
+  echo "--------------------------------------------------------"
+  echo "TEST: post-checkout (flag=0, a file checkout) → starts no tracker"
+  reset_pco
+  ( cd "$PCO_DIR" && ./.githooks/post-checkout 0000000 1111111 0 ) >/dev/null 2>&1
+  if [[ -z "$(pco_calls)" ]]; then
+    echo "  ✅ PASS (no tracker call)"
+    ((PASS_COUNT++))
+  else
+    echo "  ❌ FAIL (expected no call; got: $(pco_calls))"
+    ((FAIL_COUNT++))
+  fi
 
   echo "--------------------------------------------------------"
   echo "TEST: post-checkout with a failing tracker → exits 0"
