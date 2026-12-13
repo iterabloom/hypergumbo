@@ -261,6 +261,11 @@ agent-writable). See the template file for the full schema. Key sections:
   AGENTS.md for hypergumbo's engineering rules (assume a bug is structural,
   TDD, 100% coverage) besides the tracker-usage rules. Built-in default:
   `false`.
+- **`setup.create_wrapper_scripts`** — whether `htrac setup` installs the
+  `scripts/tracker` and `scripts/tracker-textconv` wrapper scripts. The
+  package's own commands make them unnecessary: run `htrac`, and git's
+  textconv driver is set to `hypergumbo-tracker textconv`. Built-in default:
+  `false`.
 
 A key added in a later release keeps your existing behaviour while it is
 absent from your config: the "absent" value below is what the tracker did
@@ -270,6 +275,7 @@ generates `config.yaml.template` for a new repository, carry the new value.
 | Key | Absent from the config | Built-in default |
 |-----|------------------------|------------------|
 | `setup.check_engineering_rules` | `true` | `false` |
+| `setup.create_wrapper_scripts` | `true` | `false` |
 
 ## Fork workflow
 

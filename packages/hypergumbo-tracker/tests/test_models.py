@@ -739,6 +739,7 @@ class TestSetupSectionKeys:
 
         config = _parse_config_dict(make_test_config_dict())
         assert config.check_engineering_rules is True
+        assert config.create_wrapper_scripts is True
 
     def test_null_section_is_empty(self) -> None:
         from helpers import make_test_config_dict
@@ -753,6 +754,8 @@ class TestSetupSectionKeys:
 
         assert _DEFAULT_CONFIG_RAW["setup"]["check_engineering_rules"] is False
         assert _parse_config_dict(_DEFAULT_CONFIG_RAW).check_engineering_rules is False
+        assert _DEFAULT_CONFIG_RAW["setup"]["create_wrapper_scripts"] is False
+        assert _parse_config_dict(_DEFAULT_CONFIG_RAW).create_wrapper_scripts is False
 
     def test_section_must_be_a_mapping(self) -> None:
         from helpers import make_test_config_dict
@@ -772,4 +775,16 @@ class TestSetupSectionKeys:
         ):
             _parse_config_dict(
                 make_test_config_dict(setup={"check_engineering_rules": "yes"})
+            )
+
+    def test_create_wrapper_scripts_must_be_boolean(self) -> None:
+        from helpers import make_test_config_dict
+
+        from hypergumbo_tracker.models import ConfigValidationError, _parse_config_dict
+
+        with pytest.raises(
+            ConfigValidationError, match=r"'setup\.create_wrapper_scripts' must be true or false",
+        ):
+            _parse_config_dict(
+                make_test_config_dict(setup={"create_wrapper_scripts": 1})
             )

@@ -2770,7 +2770,11 @@ class TestCheckExistingData:
 
 
 class TestCheckTrackerWrapper:
-    """Tests for _check_tracker_wrapper (check #16): auto-install shims."""
+    """Tests for _check_tracker_wrapper (check #16): auto-install shims.
+
+    Run with a config that predates ``setup.create_wrapper_scripts`` (absent
+    key: install, as before); :class:`TestWrapperShimsOptIn` covers the key.
+    """
 
     def test_no_repo(self) -> None:
         result = _check_tracker_wrapper(None)
@@ -2784,7 +2788,7 @@ class TestCheckTrackerWrapper:
             wrapper = scripts / name
             wrapper.write_text("#!/bin/bash\nexec htrac \"$@\"")
             wrapper.chmod(0o755)
-        result = _check_tracker_wrapper(tmp_path)
+        result = _check_tracker_wrapper(tmp_path, _config_without_setup_keys())
         assert result.status == "ok"
         assert "found" in result.message
 
@@ -2796,7 +2800,7 @@ class TestCheckTrackerWrapper:
             wrapper = scripts / name
             wrapper.write_text("#!/bin/bash\nexec htrac \"$@\"")
             wrapper.chmod(0o644)
-        result = _check_tracker_wrapper(tmp_path)
+        result = _check_tracker_wrapper(tmp_path, _config_without_setup_keys())
         assert result.status == "fixed"
         assert "fixed permissions" in str(result.details)
         # Both should now be executable
@@ -2805,7 +2809,7 @@ class TestCheckTrackerWrapper:
 
     def test_wrapper_missing_auto_installed(self, tmp_path: Path) -> None:
         """Missing wrappers are auto-created with correct content."""
-        result = _check_tracker_wrapper(tmp_path)
+        result = _check_tracker_wrapper(tmp_path, _config_without_setup_keys())
         assert result.status == "fixed"
         assert "installed" in str(result.details)
         # Both shims should exist and be executable
@@ -2826,11 +2830,84 @@ class TestCheckTrackerWrapper:
         textconv = scripts / "tracker-textconv"
         textconv.write_text("#!/bin/bash\nexec htrac-tc \"$@\"")
         textconv.chmod(0o755)
-        result = _check_tracker_wrapper(tmp_path)
+        result = _check_tracker_wrapper(tmp_path, _config_without_setup_keys())
         assert result.status == "fixed"
         assert "scripts/tracker: installed" in str(result.details)
         # textconv should not be in actions
         assert "scripts/tracker-textconv" not in str(result.details)
+
+
+class TestWrapperShimsOptIn:
+    """The shims are installed only when the config asks for them."""
+
+    @staticmethod
+    def _config(**setup_keys: Any) -> Any:
+        from hypergumbo_tracker.models import _parse_config_dict
+
+        return _parse_config_dict(make_test_config_dict(setup=setup_keys))
+
+    def test_built_in_defaults_install_none(self, tmp_path: Path) -> None:
+        result = _check_tracker_wrapper(tmp_path)
+        assert result.status == "ok"
+        assert result.message == (
+            "Wrapper shims not installed (setup.create_wrapper_scripts is off): "
+            "use the htrac command"
+        )
+        assert not (tmp_path / "scripts").exists()
+
+    def test_key_on_installs_both(self, tmp_path: Path) -> None:
+        result = _check_tracker_wrapper(
+            tmp_path, self._config(create_wrapper_scripts=True),
+        )
+        assert result.status == "fixed"
+        assert os.access(tmp_path / "scripts" / "tracker", os.X_OK)
+        assert os.access(tmp_path / "scripts" / "tracker-textconv", os.X_OK)
+
+    def test_key_off_leaves_existing_shims_alone(self, tmp_path: Path) -> None:
+        shim = tmp_path / "scripts" / "tracker"
+        shim.parent.mkdir()
+        shim.write_text("#!/bin/sh\n")
+        shim.chmod(0o644)
+        result = _check_tracker_wrapper(
+            tmp_path, self._config(create_wrapper_scripts=False),
+        )
+        assert result.status == "ok"
+        assert "present, not managed" in result.message
+        assert not os.access(shim, os.X_OK)
+        assert not (tmp_path / "scripts" / "tracker-textconv").exists()
+
+    def test_fresh_repo_textconv_uses_the_console_script(self, tmp_path: Path) -> None:
+        """No shim, and git's driver is the package's own command."""
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)  # noqa: S607
+        with patch(
+            "hypergumbo_tracker.setup.resolve_actor", return_value=("human", "alice")
+        ):
+            results = run_setup(repo / ".agent", repo_root=repo)
+        assert not (repo / "scripts").exists()
+        driver = subprocess.run(
+            ["git", "-C", str(repo), "config", "diff.tracker.textconv"],  # noqa: S607
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        assert driver == "hypergumbo-tracker textconv"
+        wrapper = next(r for r in results if r.name == "tracker_wrapper")
+        assert "not installed" in wrapper.message
+
+    def test_protected_config_decides(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Under host protection the key is read from the /etc copy."""
+        repo = _git_repo_with_agent_dir(tmp_path)
+        _opt_in(
+            monkeypatch, tmp_path, repo,
+            make_test_config_dict(setup={"create_wrapper_scripts": True}),
+        )
+        with patch(
+            "hypergumbo_tracker.setup.resolve_actor", return_value=("human", "alice")
+        ):
+            run_setup(repo / ".agent", repo_root=repo)
+        assert (repo / "scripts" / "tracker").exists()
 
 
 # ---------------------------------------------------------------------------

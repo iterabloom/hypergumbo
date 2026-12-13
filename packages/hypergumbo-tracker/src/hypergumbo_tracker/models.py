@@ -489,6 +489,11 @@ class TrackerConfig:
       ``htrac setup`` asks the repository's AGENTS.md for the engineering
       rules (structural fix, TDD, 100% coverage) as well as the tracker-usage
       concepts. Absent: true (asked). Built-in default: false.
+    - ``create_wrapper_scripts`` (``setup.create_wrapper_scripts``): whether
+      ``htrac setup`` installs the ``scripts/tracker`` and
+      ``scripts/tracker-textconv`` shims. The package's console scripts
+      (``htrac``, ``hypergumbo-tracker textconv``) need none. Absent: true
+      (installed). Built-in default: false.
     """
 
     kinds: dict[str, KindConfig]
@@ -501,6 +506,7 @@ class TrackerConfig:
     scope: str = "all"
     lamport_branches: list[str] = field(default_factory=lambda: ["dev", "main"])
     check_engineering_rules: bool = True
+    create_wrapper_scripts: bool = True
 
 
 def _optional_bool(
@@ -697,6 +703,9 @@ def _parse_config_dict(raw: dict[str, Any]) -> TrackerConfig:
     check_engineering_rules = _optional_bool(
         setup_section, "check_engineering_rules", True, "setup",
     )
+    create_wrapper_scripts = _optional_bool(
+        setup_section, "create_wrapper_scripts", True, "setup",
+    )
 
     return TrackerConfig(
         kinds=kinds,
@@ -709,6 +718,7 @@ def _parse_config_dict(raw: dict[str, Any]) -> TrackerConfig:
         scope=scope,
         lamport_branches=lamport_branches,
         check_engineering_rules=check_engineering_rules,
+        create_wrapper_scripts=create_wrapper_scripts,
     )
 
 
@@ -747,6 +757,7 @@ _DEFAULT_CONFIG_RAW: dict[str, Any] = {
     "lamport_branches": ["dev", "main"],
     "setup": {
         "check_engineering_rules": False,
+        "create_wrapper_scripts": False,
     },
 }
 
