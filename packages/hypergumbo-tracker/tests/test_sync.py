@@ -4558,7 +4558,7 @@ class TestSyncSetupCheckForgeToken:
         from hypergumbo_tracker.sync import FORGE_TOKEN_VARS
 
         result = self._run(tmp_path, monkeypatch, origin, f"{present}=t\n")
-        assert (result.status == "ok") == (FORGE_TOKEN_VARS[backend] == present)
+        assert (result.status == "ok") == (present in FORGE_TOKEN_VARS[backend])
 
 
 # ---------------------------------------------------------------------------

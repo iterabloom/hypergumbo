@@ -44,8 +44,8 @@ The check sequence covers four areas:
    state validity. NOT read-only — the wrapper-shim, AGENTS.md-block and
    ``core.hooksPath`` checks all write to the repo and return
    ``status="fixed"``.
-3. **Sync prerequisites** (check 22): remote origin, the token sync needs
-   for its forge (HG_GITHUB_TOKEN for github, FORGEJO_TOKEN for forgejo),
+3. **Sync prerequisites** (check 22): the sync remote, the token sync needs
+   for its forge (``sync.FORGE_TOKEN_VARS``),
    git identity — advisory check for ``htrac sync`` workflow.
 4. **Install provenance** (check 23): who can modify the running tracker
    code. Advisory, and an accident guard rather than a security control —
@@ -2961,8 +2961,9 @@ def _check_sync_prerequisites(
     sync is an optional workflow.  Verifies:
     1. The sync remote (the config's ``sync.remote``) exists.
     2. The token sync presents to the remote's forge is present in ``.env``
-       or the environment: ``HG_GITHUB_TOKEN`` for github, ``FORGEJO_TOKEN``
-       for forgejo (``sync.FORGE_TOKEN_VARS``). Its ``.env`` parser and
+       or the environment: ``HG_GITHUB_TOKEN``, ``GITHUB_TOKEN`` or
+       ``GH_TOKEN`` for github, ``FORGEJO_TOKEN`` for forgejo
+       (``sync.FORGE_TOKEN_VARS``). Its ``.env`` parser and
        messages are sync's own, so the check and sync cannot disagree. With
        no such remote, either token satisfies this half.
     3. Git identity configured (``user.name``, ``user.email``).

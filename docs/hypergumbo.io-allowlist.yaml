@@ -1840,7 +1840,7 @@ modules:
       primitive: urllib.request.urlopen
       family: network
       count: 1
-      target: the forge REST API (GitHub / Forgejo) with HG_GITHUB_TOKEN / FORGEJO_TOKEN
+      target: the forge REST API (GitHub / Forgejo) with the first of HG_GITHUB_TOKEN, GITHUB_TOKEN, GH_TOKEN / FORGEJO_TOKEN
       purpose: create/poll/merge the tracker-sync PR
     - function: _format_gate_holder_message
       primitive: os.kill
