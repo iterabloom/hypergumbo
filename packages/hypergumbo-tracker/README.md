@@ -1,29 +1,60 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
-# hypergumbo-tracker
+# hypergumbo-tracker (`htrac`)
 
-Structured work tracker for AI agent governance. Append-only YAML op-logs
-that are git-merge-safe, causally ordered, and support field-level access
-control. Agents get structured task selection; humans get locks, tier control,
-a TUI, and a web interface.
+A work tracker that lives in your git repository, built for projects where AI
+agents and humans share the backlog. Items are append-only YAML op-logs:
+git-merge-safe, causally ordered, with field-level access control. Agents get
+structured task selection (`htrac ready`) and stop-hook commands; humans get
+locks, tiers, a terminal UI and human-only statuses.
+
+The package is `hypergumbo-tracker`; its command is `htrac` (also installed as
+`hypergumbo-tracker`). It was written for the hypergumbo project and needs
+nothing from it.
 
 See [CHANGELOG.md](CHANGELOG.md) for release history.
 
-## Setup
+## Quickstart
 
-### 1. Install
-
-Install the tracker into your project's virtual environment:
+In a git repository (a fresh GitHub clone is fine), as your own (human)
+account:
 
 ```bash
-# As either user (whoever owns the venv)
-source .venv/bin/activate   # or wherever your venv lives
+python3 -m venv .venv && . .venv/bin/activate
 pip install hypergumbo-tracker
+htrac init                     # .agent/tracker/ and .agent/tracker-workspace/
+htrac setup                    # config, git plumbing, AGENTS.md block; re-runnable
+htrac add --kind work_item --title "Write the README"
+htrac ready                    # what to work on next
+htrac tui                      # terminal UI
 ```
 
-### 2. Create an agent user
+`htrac init` requires human authority. Under an account whose name matches
+`actor_resolution.agent_usernames` (default `*_agent`) it exits 1 with
+`error: init requires human authority (current user 'x_agent' is agent)`.
+That is intended: init writes the governance config, which an agent must not
+own.
 
-The tracker uses `os.getuid()` to distinguish agents from humans. Run the
-agent as a separate OS user for OS-enforced access control:
+`htrac setup` writes `.agent/tracker/config.yaml.template` (the built-in
+defaults, see [Configuration](#configuration)), copies it to the git-ignored
+`.agent/tracker/config.yaml`, configures git (merge=union for `.ops` files, a
+textconv driver so `git diff` shows item state), adds a managed tracker block
+to `AGENTS.md`, and reports what needs attention. It installs no git hooks
+and no scripts.
+
+Extras:
+
+| Extra | Installs | For |
+|-------|----------|-----|
+| `pip install 'hypergumbo-tracker[serve]'` | starlette, uvicorn, watchfiles, bcrypt, webauthn | `htrac serve`, the web server. Without it, `htrac serve` prints this install line and exits 1. |
+| `pip install 'hypergumbo-tracker[dedup]'` | onnxruntime, tokenizers | `htrac validate --deep-similar` (embedding near-duplicate warnings; downloads a ~140 MB model from huggingface.co on first use) |
+
+## Running the agent as its own OS user
+
+The tracker tells agents from humans by the OS account (`os.getuid()`): an
+account whose name matches `actor_resolution.agent_usernames` (default
+`*_agent`) is an agent, and human-only commands refuse it. A single account
+works (it is then the human); for access control the OS enforces, run the
+agent as its own user:
 
 ```bash
 # As the human user (needs sudo)
@@ -44,19 +75,8 @@ traversal access:
 sudo chmod o+rx /home/myproject_agent
 ```
 
-### 3. Run the wizard
-
-```bash
-# As the human user (recommended — can auto-fix config ownership)
-cd /path/to/your-repo   # must be the repo root
-htrac setup
-```
-
-This creates directories, configures git plumbing (merge=union, textconv),
-copies the config template, sets file permissions, and reports anything that
-needs attention. It's idempotent — run it again anytime to diagnose issues.
-
-The wizard handles common pitfalls automatically:
+Run `htrac setup` as the human user: it can then fix config ownership. It
+handles common pitfalls automatically:
 - **Running as agent?** Prompts to switch to the human user and prints
   ready-to-paste setup commands (venv activation, `htrac setup`, group fixes).
 - **Cross-user repo ownership?** Auto-adds `safe.directory` to git config.
@@ -89,19 +109,13 @@ start a new login session).
 `git clone`, you must re-run `htrac setup` and repeat the `chgrp`/`chmod`
 commands above.
 
-You now have:
-
-- **`htrac`** — CLI for agents (`htrac ready`, `htrac add`, `htrac update`, ...)
-- **`htrac tui`** — interactive terminal UI for humans
-- **`htrac setup`** — re-runnable setup wizard
-
 ## Permission testing
 
 For two-user setups, verify the permission boundary end-to-end with the
 [Permission Test Playbook](tests/permission/README.md). The playbook
 exercises human-only operations (lock, stealth, delete), agent restrictions,
 and filesystem permission checks. If tests fail, re-run `htrac setup` (see
-[Run the wizard](#3-run-the-wizard) above) and follow its fix instructions.
+[Running the agent as its own OS user](#running-the-agent-as-its-own-os-user) above) and follow its fix instructions.
 
 ## Agent usage
 
@@ -160,7 +174,8 @@ Both users can read all items — the access control only applies to writes.
 
 ## Web interface
 
-`htrac serve` starts a local web server for browser-based access:
+`htrac serve` starts a local web server for browser-based access. It needs
+the `[serve]` extra (`pip install 'hypergumbo-tracker[serve]'`):
 
 ```bash
 htrac serve                    # Foreground on 127.0.0.1:7380
@@ -174,12 +189,11 @@ watcher detects CLI/TUI ops file changes and auto-broadcasts to all connected
 clients.
 
 **Auth:** WebAuthn/FIDO2 hardware key authentication (ES256, RS256) and bcrypt
-password verification. Per-credential rate limiting with exponential backoff.
-Configure in `config.yaml` under `auth`.
+password verification, with per-credential rate limiting. The config's `auth`
+section is not read yet: the server runs with its built-in auth settings.
 
-There is no web frontend yet. The planned one is a Yjs-backed tracker document
-with BlockNote and @xyflow/react views (ADR-0019 as re-scoped 2026-10-17); the
-server's `static_dir` hook is where it will mount.
+There is no web frontend yet; the server's `static_dir` hook is where one
+will mount.
 
 ## Core concepts
 
@@ -189,8 +203,8 @@ higher), and optional fields, tags, and discussion.
 **IDs** are content-hash proquints: `INV-lusab-bired`, `WI-nipam-fotil` —
 deterministic, collision-resistant, pronounceable.
 
-**Kinds** define item shape. Defaults: `invariant` (INV), `meta_invariant`
-(META), `work_item` (WI). Add custom kinds in `config.yaml`.
+**Kinds** define item shape. Built-in: `invariant` (INV) and `work_item` (WI).
+Add your own under `kinds` in the config.
 
 **Tiers** control visibility:
 
@@ -205,9 +219,49 @@ Move items between tiers: `promote`, `demote`, `stealth`, `unstealth`.
 **Dependencies:** `X.isbefore = [Y]` means finish X before Y. The `ready`
 command respects this.
 
-**Auto-sync:** When pending ops exceed a threshold (default 40 lines), the
-tracker automatically commits, pushes, polls CI, and merges — keeping tracker
-state synced across branches without manual intervention.
+**Auto-sync:** when 80 or more lines of ops are pending, the tracker commits,
+pushes, waits for CI and merges them itself; see
+[Syncing with a forge](#syncing-with-a-forge).
+
+## Syncing with a forge
+
+Tracker ops are committed and merged on their own, not in your feature
+branches: when 80 or more lines of ops are pending (counted against
+`<sync.remote>/<sync.branch>`), the mutating command that crosses the
+threshold runs `htrac sync`, which commits the ops with git plumbing (the
+working tree never changes branch), pushes a branch, opens a pull request,
+waits for CI and merges it. `htrac sync` does the same on demand. After a
+mutating command the tracker prints a reminder not to push ops yourself; in a
+clone without the sync remote it prints instead that changes stay in the
+clone, and no sync is attempted. Pass `--no-auto-sync` (before the
+subcommand) or set `TRACKER_AUTO_SYNC_THRESHOLD=0` to keep one command from
+syncing.
+
+Forges: GitHub (`github.com` remotes) and Forgejo/Gitea (any other host, at
+`https://<host>/api/v1`). The token is read from a `.env` file at the
+repository root (`KEY=VALUE` lines) or from the environment, variable by
+variable in this order, the first one set winning:
+
+| Forge | Variables |
+|-------|-----------|
+| GitHub | `HG_GITHUB_TOKEN`, `GITHUB_TOKEN`, `GH_TOKEN` |
+| Forgejo / Gitea | `FORGEJO_TOKEN` |
+
+With the GitHub CLI: `export GH_TOKEN="$(gh auth token)"`. The tracker starts
+no program to find a token.
+
+**CI it can wait for:** sync merges only after the commit's combined status
+(the forge's commit-status API) reports success. A CI that posts commit
+statuses works (Woodpecker, Forgejo Actions). GitHub Actions reports check
+runs, which sync does not read: on a repository whose only CI is GitHub
+Actions, or that has no CI, the wait ends after 300 seconds (`htrac sync
+--timeout`) with `CI timed out`, the pull request stays open, and auto-sync
+pauses for 30 minutes (`.git/TRACKER_SYNC_FAILED`).
+
+While `.git/PR_PENDING` exists (the pull-request gate file, written by
+hypergumbo's `auto-pr` while its own pull request is in flight; any tool may
+write it), auto-sync waits up to 15 minutes, and `htrac sync` and
+`htrac reconcile` refuse.
 
 ## Stop hook integration
 
@@ -247,17 +301,8 @@ compiled item state instead of raw YAML.
 
 Ops not yet synced live in untracked or modified `.ops` files, which
 `git reset --hard`, `git checkout`, `git clean` and `git stash` can remove.
-Every op is also written to a journal outside the repository:
-
-- `$XDG_STATE_HOME/hypergumbo-tracker/journal/<id>/` (`~/.local/state/...`
-  when `XDG_STATE_HOME` is unset) with `paths.state_dir: xdg`, the built-in
-  default;
-- `~/hypergumbo_lab_notebook/tracker-ops-journal/<id>/` when the config has no
-  `paths.state_dir`;
-- `$HYPERGUMBO_TRACKER_JOURNAL_ROOT/<id>/` when that variable is set,
-  whatever the config says.
-
-`<id>` is the first 12 hex digits of the SHA-256 of the clone's absolute path.
+Every op is also written to the ops journal, outside the repository
+([Per-user files](#per-user-files) gives where).
 
 **Automatic recovery is not installed.** `htrac setup` installs no git hooks,
 and says so in a line of its own ("Automatic recovery: not installed"). After
@@ -270,58 +315,86 @@ htrac reconcile
 It syncs pending ops, fast-forwards, and restores whatever the journal holds
 that the working tree lost, skipping each step that is not needed. In a clone
 without the sync remote the first two steps say they did not run, and the
-restore still runs. (Hypergumbo's
-own checkout ships `reference-transaction` and `post-checkout` hooks that run
+restore still runs. (Hypergumbo's own checkout ships `reference-transaction` and `post-checkout` hooks that run
 the restore after a reset or checkout; `htrac setup` reports such hooks as
 installed. No hook fires for `git clean` or `git stash`.)
 
+## Per-user files
+
+Files kept outside the repository, per OS account. `<id>` is the first 12 hex
+digits of the SHA-256 of the clone's absolute path (one set of files per
+clone). With `paths.state_dir: xdg` (the built-in default), `<state>` is
+`$XDG_STATE_HOME/hypergumbo-tracker` (`~/.local/state/hypergumbo-tracker` when
+`XDG_STATE_HOME` is unset); with an absolute `paths.state_dir`, it is that
+directory.
+
+| File | `paths.state_dir` set | `paths.state_dir` absent |
+|------|-----------------------|--------------------------|
+| ops journal | `<state>/journal/<id>/` | `~/hypergumbo_lab_notebook/tracker-ops-journal/<id>/` |
+| guidance (`htrac guidance`), reflection state, `work_items.md` (`htrac migrate`) | `<state>/<id>/guidance/` | `~/hypergumbo_lab_notebook/guidance_log/` |
+| TUI preferences | `$XDG_STATE_HOME/hypergumbo-tracker/<id>/tui_preferences.json` | the same |
+| SQLite cache | `$XDG_CACHE_HOME/hypergumbo-tracker/<fingerprint>/` (`~/.cache`) | the same |
+
+`paths.guidance_dir` names the guidance directory outright.
+`HYPERGUMBO_TRACKER_JOURNAL_ROOT` replaces the journal root (`<id>/` is still
+appended) whatever the config says.
+
 ## Configuration
 
-Config loading order: `config.yaml` (gitignored, yours to edit) →
-`config.yaml.template` (tracked, shared) → built-in defaults.
+### Where the config comes from
 
-`htrac setup` copies the template to `config.yaml` if it doesn't exist and
-ensures it's owned by the human user (governance settings shouldn't be
-agent-writable). See the template file for the full schema. Key sections:
+**In-repo (the default):** `.agent/tracker/config.yaml` (git-ignored, yours
+to edit) → `.agent/tracker/config.yaml.template` (tracked, shared) → the
+built-in defaults. The first one found is used whole; files are not merged.
+`htrac setup` warns that an in-repo config can be rewritten by any account
+that can write the directory, the agent's included, and prints the commands
+to move it.
 
-- **`kinds`** — item types with optional `fields_schema`
-- **`statuses`** — lifecycle states
-- **`stop_hook`** — which statuses block agent stopping, scope (all vs workspace)
-- **`actor_resolution.agent_usernames`** — fnmatch patterns (default: `["*_agent"]`)
-- **`lamport_branches`** — branches for clock sync and cross-branch locks
-- **`default_status`** — the status `htrac add` gives an item when `--status`
-  is not passed. A kind whose `allowed_statuses` exclude it (invariants, in
-  configs that restrict them) keeps the rule used without the key: the first
-  blocking status the kind allows. Must be a configured status, not a
-  human-only one. Built-in default: `todo_soft`.
-- **`setup.check_engineering_rules`** — whether `htrac setup` also asks your
-  AGENTS.md for hypergumbo's engineering rules (assume a bug is structural,
-  TDD, 100% coverage) besides the tracker-usage rules. Built-in default:
-  `false`.
-- **`setup.create_wrapper_scripts`** — whether `htrac setup` installs the
-  `scripts/tracker` and `scripts/tracker-textconv` wrapper scripts. The
-  package's own commands make them unnecessary: run `htrac`, and git's
-  textconv driver is set to `hypergumbo-tracker textconv`. Built-in default:
-  `false`.
+**Host-protected:** when `/etc/hypergumbo-tracker/` exists, the config of a
+repository is `/etc/hypergumbo-tracker/<id>_<path>/config.yaml` (`<id>` as in
+[Per-user files](#per-user-files); `htrac setup` prints the exact directory
+name) and the in-repo files are ignored. A repository with no config there
+makes every command refuse ("Refusing to fall back to the in-repo config,
+which the agent can rewrite"). Root owns the directory, so no repository
+account can change the config. `htrac setup` never writes under `/etc`; it
+prints the `sudo` commands.
 
-- **`stop_hook.precedence_gate`** — `enabled` (default `false`) and `model`
-  (an OpenRouter model name). When enabled AND `OPENROUTER_API_KEY` is set,
-  `htrac guidance` sends the titles of items with unread human messages, and
-  a message's `[[tag]]`, to openrouter.ai to ask whether the tagged message
-  takes precedence. Off unless your config turns it on, including when the
-  key is absent: a key exported for other tools does not turn it on.
+`htrac setup configure` edits the config interactively.
+
+### Keys
 
 A key added in a later release keeps your existing behaviour while it is
-absent from your config: the "absent" value below is what the tracker did
-before the key existed. The built-in defaults, from which `htrac setup`
-generates `config.yaml.template` for a new repository, carry the new value.
+absent from your config: the "Absent" column is what the tracker did before
+the key existed. The built-in defaults, from which `htrac setup` writes
+`config.yaml.template` in a new repository, carry the current value.
 
-| Key | Absent from the config | Built-in default |
-|-----|------------------------|------------------|
-| `default_status` | the first blocking status the kind allows | `todo_soft` |
-| `setup.check_engineering_rules` | `true` | `false` |
-| `setup.create_wrapper_scripts` | `true` | `false` |
-| `stop_hook.precedence_gate.enabled` | `false` (the exception: off either way) | `false` |
+| Key | Meaning | Absent | Built-in default |
+|-----|---------|--------|------------------|
+| `kinds` | item kinds: `prefix`, `description`, `fields_schema`, `allowed_statuses`, `deprecated_statuses` | no kinds (nothing can be added) | `invariant` (INV, required `statement` and `root_cause`), `work_item` (WI) |
+| `statuses` | the lifecycle states | refused: must be a non-empty list | `todo_hard`, `todo_soft`, `in_progress`, `needs_human_review`, `done`, `wont_do`, `deleted` |
+| `default_status` | the status `htrac add` gives an item without `--status`; a configured, non-human-only status. A kind whose `allowed_statuses` exclude it keeps the absent rule. | the first blocking status the kind allows | `todo_soft` |
+| `stop_hook.blocking_statuses` | statuses that block an agent from stopping (`htrac count-todos`) | refused: must be non-empty | `todo_hard`, `todo_soft` |
+| `stop_hook.resolved_statuses` | statuses that close an item | none | `done`, `wont_do`, `deleted` |
+| `stop_hook.human_only_statuses` | statuses only a human may set | none | `deleted` |
+| `stop_hook.scope` | `all`, or `workspace` (ignore canonical items; `htrac fork-setup` sets it) | `all` | `all` |
+| `stop_hook.precedence_gate.enabled` | whether `htrac guidance` sends the titles of items with unread human messages, and a message's `[[tag]]`, to openrouter.ai to ask whether it takes precedence (also needs `OPENROUTER_API_KEY`) | `false` (the one key that is off either way) | `false` |
+| `stop_hook.precedence_gate.model` | the OpenRouter model asked | `mistralai/mistral-small-3.2-24b-instruct` | `mistralai/mistral-small-3.2-24b-instruct` |
+| `well_known_tags` | tags offered for completion | none | none |
+| `actor_resolution.agent_usernames` | fnmatch patterns: an OS account matching one is an agent | `*_agent` | `*_agent` |
+| `lamport_branches` | local branches whose copies of an item's ops the Lamport clock reads; the first is the one unmerged branches are measured against | `dev`, `main` | `dev`, `main` |
+| `setup.check_engineering_rules` | whether `htrac setup` also asks AGENTS.md for hypergumbo's engineering rules (structural fixes, TDD, 100% coverage) | `true` | `false` |
+| `setup.create_wrapper_scripts` | whether `htrac setup` installs the `scripts/tracker` and `scripts/tracker-textconv` wrapper scripts (`htrac` needs neither) | `true` | `false` |
+| `paths.state_dir` | where this user's files outside the repository live: `xdg` or an absolute directory (`~` expanded) | `~/hypergumbo_lab_notebook/` paths | `xdg` |
+| `paths.guidance_dir` | the guidance directory, outright | derived from `paths.state_dir` | (none: derived) |
+| `sync.remote` | the git remote sync pushes to and reads the forge from | `origin` | `origin` |
+| `sync.branch` | the remote branch sync's pull requests target; keep it in `lamport_branches` | `dev` | `main` |
+
+Validation refuses a config that names an unknown status anywhere, overlaps
+blocking with resolved or human-only statuses, or gives a key the wrong type;
+the error names the key.
+
+Not read by the loader: an `auth` section (the web server's planned
+authentication settings) is ignored today.
 
 ## Fork workflow
 

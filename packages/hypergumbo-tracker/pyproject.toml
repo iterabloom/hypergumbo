@@ -4,18 +4,30 @@ build-backend = "hatchling.build"
 
 [project]
 name = "hypergumbo-tracker"
-version = "0.12.1"
-description = "YAML-backed structured tracker for agent governance"
+version = "0.13.0"
+description = "A git-native work tracker for repositories where AI agents and humans share the backlog (htrac)"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MPL-2.0" }
 authors = [{ name = "Hypergumbo contributors" }]
-keywords = ["tracker", "agent-governance", "yaml", "cli"]
+keywords = [
+  "issue-tracker", "work-tracker", "git", "ai-agents", "agent-governance",
+  "backlog", "yaml", "cli", "tui",
+]
 classifiers = [
   "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
   "License :: OSI Approved :: Mozilla Public License 2.0 (MPL 2.0)",
+  "Operating System :: POSIX",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Software Development :: Bug Tracking",
+  "Topic :: Software Development :: Version Control :: Git",
 ]
 dependencies = [
   "ruamel.yaml>=0.18",
