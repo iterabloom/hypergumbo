@@ -2500,3 +2500,39 @@ class TestElixirDocstrings:
         func = next((s for s in result.symbols if "run" in s.name), None)
         assert func is not None
         assert func.docstring is None
+
+
+class TestElixirShapeId:
+    """A function's ``shape_id`` is hashed from the run of its clause calls,
+    head and body; a protocol head and a ``@callback`` have no body and take
+    none (spec §6 ``shape_id``, WI-gifak)."""
+
+    def test_clones_share_a_shape_and_another_body_does_not(self, tmp_path: Path) -> None:
+        from hypergumbo_lang_common.elixir import analyze_elixir
+
+        (tmp_path / "shapes.ex").write_text(
+            "defmodule Shapes do\n"
+            "  @callback run(integer) :: integer\n"
+            "  def alpha(x) do\n    if x > 10 do\n      1\n    else\n      2\n    end\n  end\n"
+            "  def beta(y) do\n    if y > 20 do\n      3\n    else\n      4\n    end\n  end\n"
+            "  def gamma(z) do\n    Enum.reduce(1..z, 0, fn n, acc -> acc + n end)\n  end\n"
+            "  def one(0), do: 1\n  def one(n), do: n\n"
+            "  def two(0), do: 1\n"
+            "  defmacro mk(x), do: x\n"
+            "end\n"
+            "defprotocol Size do\n  def size(x)\nend\n"
+        )
+        result = analyze_elixir(tmp_path)
+        by_name = {s.name: s for s in result.symbols if s.kind in ("function", "macro")}
+        for name in ("Shapes.alpha", "Shapes.beta", "Shapes.gamma", "Shapes.one",
+                     "Shapes.two", "Shapes.mk", "Shapes.run", "Size.size"):
+            assert name in by_name, name  # reach
+        assert by_name["Shapes.alpha"].shape_id is not None
+        assert by_name["Shapes.alpha"].shape_id == by_name["Shapes.beta"].shape_id
+        assert by_name["Shapes.gamma"].shape_id != by_name["Shapes.alpha"].shape_id
+        # Every clause is in the shape: a second clause makes another one.
+        assert by_name["Shapes.one"].shape_id is not None
+        assert by_name["Shapes.one"].shape_id != by_name["Shapes.two"].shape_id
+        assert by_name["Shapes.mk"].shape_id is not None
+        assert by_name["Shapes.run"].shape_id is None
+        assert by_name["Size.size"].shape_id is None
