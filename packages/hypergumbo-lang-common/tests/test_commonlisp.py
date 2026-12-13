@@ -561,3 +561,26 @@ class TestCommonLispShapeId:
         assert generic.shape_id is None
         variable = next(s for s in result.symbols if s.kind == "variable")
         assert variable.shape_id is None
+
+
+def test_commonlisp_shape_keeps_its_control_forms(tmp_path: Path) -> None:
+    """An ``if`` form and a ``max`` call of the same arguments are two shapes,
+    in either case (``_COMMONLISP_SHAPE_KEYWORDS``); ordinary function names
+    are not kept. The kept text is the text as written, so ``IF`` and ``if``
+    are two shapes."""
+    make_lisp_file(tmp_path, "kw.lisp", (
+        "(defun a (x) (if (> x 10) 1 2))\n"
+        "(defun b (y) (if (> y 20) 3 4))\n"
+        "(defun c (x) (max (> x 10) 1 2))\n"
+        "(defun d (x) (min (> x 10) 1 2))\n"
+        "(defun e (x) (IF (> x 10) 1 2))\n"
+        "(defun f (x) (MAX (> x 10) 1 2))\n"
+    ))
+    by_name = {s.name: s.shape_id for s in analyze_commonlisp(tmp_path).symbols
+               if s.kind == "function"}
+    assert by_name["a"] is not None  # reach
+    assert by_name["a"] == by_name["b"]
+    assert by_name["c"] != by_name["a"]
+    assert by_name["c"] == by_name["d"]
+    assert by_name["e"] != by_name["f"]
+    assert by_name["f"] == by_name["c"]

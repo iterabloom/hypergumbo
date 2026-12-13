@@ -14,7 +14,9 @@ This analyzer uses tree-sitter to parse Elixir files and extract:
   ``shape_id`` is hashed from the run of its clause calls (head and body,
   ``do`` block or ``do:``), in source order (spec §6 ``shape_id``). The
   grammar gives ``if``, ``case`` and every other macro as a call of an
-  identifier, so ``if`` and a call of the same arguments are one skeleton.
+  identifier, so the shape keeps the text of the control-flow forms
+  (``_ELIXIR_SHAPE_KEYWORDS``): ``if`` and ``unless``, or ``if`` and a
+  ``max`` call, of the same arguments are two skeletons.
   A protocol's ``def`` head, a ``@callback`` and a Phoenix route marker have
   no body and get no shape
 - ``defstruct`` fields as ``field`` symbols owned by the enclosing module
@@ -488,6 +490,23 @@ if TYPE_CHECKING:
     from hypergumbo_core.symbol_resolution import NameResolver
 
 PASS_ID = make_pass_id("elixir")
+
+#: The words whose text a function's ``shape_id`` keeps
+#: (``FileAnalysis.shape_keywords``): the control-flow forms of
+#: ``Kernel.SpecialForms`` (``case``, ``cond``, ``for``, ``receive``, ``try``,
+#: ``with``, ``fn``) and of ``Kernel`` (``if``, ``unless``, ``raise``,
+#: ``reraise``, ``throw``), plus the block words ``rescue``, ``catch``,
+#: ``after``. The grammar gives ``if`` and its kin as a call of an
+#: identifier, so without them ``if c, do: a`` and ``max c, do: a`` would be
+#: one skeleton. ``fn`` and the block words are their own node types in the
+#: grammar already; listing them costs nothing. ``and`` / ``or`` are
+#: operators there, not identifiers. Ordinary function names are never
+#: listed (this is not ``_ELIXIR_LANGUAGE_FORMS``, which screens calls and
+#: holds ``quote``, ``defstruct`` and the like).
+_ELIXIR_SHAPE_KEYWORDS: frozenset[str] = frozenset({
+    "if", "unless", "case", "cond", "with", "for", "receive", "try",
+    "rescue", "catch", "after", "raise", "reraise", "throw", "fn",
+})
 
 
 def find_elixir_files(repo_root: Path) -> Iterator[Path]:
@@ -3770,7 +3789,7 @@ class ElixirAnalyzer(TreeSitterAnalyzer):
         """Extract symbols from an Elixir file."""
         # Stash run_id for extract_usage_contexts_from_file
         self._current_run_id = run.execution_id
-        analysis = FileAnalysis()
+        analysis = FileAnalysis(shape_keywords=_ELIXIR_SHAPE_KEYWORDS)
         symbols, symbol_by_name, _symbols_by_name = _extract_symbols_from_tree(
             tree, source, rel_path, run.execution_id, protocols=self._protocols,
             shapes=analysis.shape_from_for_symbol,

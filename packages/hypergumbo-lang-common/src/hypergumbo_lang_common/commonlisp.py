@@ -13,9 +13,9 @@ This analyzer uses tree-sitter to parse Common Lisp files and extract:
 - A ``shape_id`` for each ``defun``, ``defmacro`` and ``defmethod``, hashed
   from the whole form, body included (spec §6 ``shape_id``); a
   ``defgeneric`` has no body and gets none. The grammar gives a form as a
-  list of symbols, so an ``if`` and a call of the same arguments are one
-  skeleton: the shape tells nesting and literal kinds apart, not which
-  special form a list heads.
+  list of symbols, so the shape keeps the text of the control-flow operators
+  and macros (:data:`_COMMONLISP_SHAPE_KEYWORDS`): ``(if c a b)`` and
+  ``(max c a b)`` are two skeletons, ``(max c a b)`` and ``(min c a b)`` one.
 - Function call relationships
 - Import edges from `use-package` forms (file -> package)
 
@@ -123,6 +123,31 @@ _COMMONLISP_CALLABLE_KINDS: frozenset[str] = frozenset(
 #: ``defmethod`` forms, so it gets none ("no body, no shape", spec §6
 #: ``shape_id``).
 _COMMONLISP_SHAPED_KINDS: frozenset[str] = _COMMONLISP_CALLABLE_KINDS - {"generic"}
+
+#: The control-flow words of Common Lisp, as the grammar spells them: plain
+#: symbols. From the CLHS: the special operators that branch, bind, loop or
+#: transfer control (3.1.2.1.2.1: ``if``, ``progn``, ``let``, ``let*``,
+#: ``flet``, ``labels``, ``block``, ``return-from``, ``tagbody``, ``go``,
+#: ``catch``, ``throw``, ``unwind-protect``) and the standard macros of the
+#: Data and Control Flow and Iteration chapters (``when``, ``unless``,
+#: ``cond``, ``case`` and its typed kin, ``and``, ``or``, ``loop``, ``do``,
+#: ``dolist``, ``dotimes``, ``return``, ``handler-case``, ``lambda``, ...).
+_COMMONLISP_CONTROL_WORDS: frozenset[str] = frozenset({
+    "if", "when", "unless", "cond", "case", "ecase", "ccase", "typecase",
+    "etypecase", "ctypecase", "and", "or", "progn", "prog1", "prog2", "let",
+    "let*", "flet", "labels", "block", "return-from", "return", "tagbody",
+    "go", "catch", "throw", "unwind-protect", "loop", "do", "do*", "dolist",
+    "dotimes", "handler-case", "handler-bind", "ignore-errors", "lambda",
+})
+
+#: What a callable's ``shape_id`` keeps by text (``FileAnalysis.shape_keywords``):
+#: the control words in the two cases source writes them. The reader folds
+#: case, so ``IF`` is ``if``, but the shape step keeps the text as written:
+#: an ``(IF ...)`` and an ``(if ...)`` body are two shapes, each apart from
+#: ``(max ...)``. Ordinary function names are never listed.
+_COMMONLISP_SHAPE_KEYWORDS: frozenset[str] = (
+    _COMMONLISP_CONTROL_WORDS | {w.upper() for w in _COMMONLISP_CONTROL_WORDS}
+)
 
 
 def find_commonlisp_files(repo_root: Path) -> Iterator[Path]:
@@ -621,7 +646,7 @@ class CommonLispAnalyzer(TreeSitterAnalyzer):
         file_path: Path, rel_path: str, run: "AnalysisRun",
     ) -> FileAnalysis:
         """Extract symbols from a Common Lisp file."""
-        analysis = FileAnalysis()
+        analysis = FileAnalysis(shape_keywords=_COMMONLISP_SHAPE_KEYWORDS)
         _extract_symbols_from_file(tree, source, rel_path, run.execution_id, analysis)
         for sym in analysis.symbols:
             analysis.symbol_by_name[sym.name] = sym
