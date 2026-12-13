@@ -351,3 +351,30 @@ end
         for s in result.symbols:
             if s.kind not in ("function", "method"):
                 assert s.cyclomatic_complexity is None, (s.kind, s.name)
+
+
+def test_functions_methods_and_classes_take_the_shape_of_their_body(tmp_path: Path) -> None:
+    """WI-gifak: a function's, method's and class's shape covers its body: one
+    signature, two bodies, two shapes; a method declared without a body is a
+    ``function_signature`` and emits no symbol."""
+    (tmp_path / "Shape.m").write_text(
+        "classdef Shape < handle\n"
+        "    methods (Abstract)\n"
+        "        r = area(obj)\n"
+        "    end\n"
+        "    methods\n"
+        "        function r = up(obj, x)\n"
+        "            if x > 1\n                r = 1;\n            end\n"
+        "        end\n"
+        "        function r = down(obj, x)\n"
+        "            r = x;\n"
+        "        end\n"
+        "    end\n"
+        "end\n"
+    )
+    by_name = {s.name: s for s in analyze_matlab(tmp_path).symbols}
+    assert "area" not in by_name
+    assert by_name["Shape"].kind == "class" and by_name["Shape"].shape_id
+    assert by_name["up"].kind == "method"
+    assert by_name["up"].shape_id and by_name["down"].shape_id
+    assert by_name["up"].shape_id != by_name["down"].shape_id
