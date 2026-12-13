@@ -197,8 +197,9 @@ top level) is recorded with no ``symbol_ref``.
 
 Shapes (spec section 6 ``shape_id``, WI-gifak): a declaration that holds code
 gets one, hashed by the shared step from the node handed over through
-``FileAnalysis.shape_from_for_symbol``: a function's
-``function_or_value_defn``, a member's ``member_defn`` when it has a body (a
+``FileAnalysis.shape_from_for_symbol``: a function's own definition (its
+``function_or_value_defn`` up to the first ``and``:
+:func:`_fsharp_own_definition`), a member's ``member_defn`` when it has a body (a
 method, a property with a body, an additional constructor), and a class or
 struct whose body holds code (a member with a body, a ``let``, a ``do``:
 :func:`_fsharp_type_has_code`) its own type definition. An abstract slot and
@@ -622,6 +623,26 @@ def _fsharp_member_has_body(member: "tree_sitter.Node") -> bool:
         child.type in ("method_or_prop_defn", "additional_constr_defn")
         for child in member.children
     )
+
+
+def _fsharp_own_definition(defn: "tree_sitter.Node") -> list["tree_sitter.Node"]:
+    """What a ``let``-bound function's ``shape_id`` is hashed from: its own
+    definition, the named children of its ``function_or_value_defn`` before
+    the first ``and``.
+
+    The grammar puts ``let rec f x = ... and g y = ...`` in ONE
+    ``function_or_value_defn`` whose children run ``f``'s left side and body,
+    then ``and``, then ``g``'s. Hashing the whole node would give ``f`` a
+    different shape for every partner. The run is taken for a lone function
+    too, so ``f`` with a partner and without one share a shape.
+    """
+    own: list["tree_sitter.Node"] = []
+    for child in defn.children:
+        if child.type == "and":
+            break
+        if child.is_named:
+            own.append(child)
+    return own
 
 
 def _fsharp_type_has_code(defn: "tree_sitter.Node") -> bool:
@@ -1666,7 +1687,7 @@ def _extract_symbols_from_file(
 
                     # Extract signature
                     signature = _extract_fsharp_signature(node, source)
-                    shapes[sym_id] = node
+                    shapes[sym_id] = _fsharp_own_definition(node)
 
                     symbols.append(Symbol(
                         id=sym_id,
