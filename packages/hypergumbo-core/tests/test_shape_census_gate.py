@@ -28,8 +28,9 @@ each with its reason; every other cell of the baseline is "not yet covered",
 work for stage 3, and the list may only shrink.
 
 THE SPEC'S COVERAGE BULLET (§6 ``shape_id``, "Coverage") names the languages
-whose callables carry none, from this same corpus. It is checked against the
-live run here, so the two cannot drift.
+that carry a shape and those whose callables carry none, with four counts,
+from this same corpus. All are checked against the live run here, so the two
+cannot drift.
 """
 from __future__ import annotations
 
@@ -78,6 +79,8 @@ NO_SHAPE_REASONS: dict[tuple[str, str], str] = {
         "would put every unary rpc of a repository in one cluster (D5)"),
     ("thrift", "function"): (
         f"{BODYLESS}: a service function holds a name and type names (D5)"),
+    ("capnp", "method"): (
+        f"{BODYLESS}: an interface method holds a name and type names (D5)"),
     ("makefile", "function"): (
         f"{OPAQUE_BODY}: a define parses as define_directive (word, raw_text), "
         "so every define would share one shape (D6)"),
@@ -171,27 +174,58 @@ def _spec_coverage_bullet() -> str:
 
 def _languages_with_callables_and_no_shape(nodes: list) -> set[str]:
     """Languages emitting a function, method or constructor in the corpus and
-    carrying a shape on NO symbol: the spec bullet's list."""
-    callable_langs = {n.get("language") for n in nodes
-                      if n.get("kind") in ("function", "method", "constructor")
-                      and not n.get("protocol_origin")}
-    shaped_langs = {n.get("language") for n in nodes if n.get("shape_id")}
-    return {lang for lang in callable_langs - shaped_langs if lang}
+    carrying a shape on NO symbol: the spec bullet's second list."""
+    return _callable_languages(nodes) - _shaped_languages(nodes)
 
 
-def test_the_spec_names_exactly_the_languages_the_corpus_shows_without_shapes(
-    runs,
-) -> None:
+def _callable_languages(nodes: list) -> set[str]:
+    return {n.get("language") for n in nodes
+            if n.get("kind") in ("function", "method", "constructor")
+            and not n.get("protocol_origin") and n.get("language")}
+
+
+def _shaped_languages(nodes: list) -> set[str]:
+    return {n.get("language") for n in nodes if n.get("shape_id") and n.get("language")}
+
+
+_ID_LIST = r"`[a-z0-9_]+`(?:, `[a-z0-9_]+`)*"
+
+
+def _spec_list(bullet: str, lead: str) -> list[str]:
+    """The backticked ids after ``lead``, up to the full stop that ends them.
+
+    The whole span must be ids and ", " separators: a name written without
+    backticks is not skipped, it fails the match."""
+    match = re.search(re.escape(lead) + r" (" + _ID_LIST + r")\.", bullet)
+    assert match, f"the Coverage bullet must list the languages, backticked, after {lead!r}"
+    return re.findall(r"`([a-z0-9_]+)`", match.group(1))
+
+
+def test_the_spec_names_exactly_the_languages_the_corpus_shows(runs) -> None:
     bullet = _spec_coverage_bullet()
-    listed = bullet.split("carry none on any symbol:", 1)
-    assert len(listed) == 2, "the Coverage bullet must list the languages after "\
-        "'carry none on any symbol:'"
-    named = set(re.findall(r"`([a-z0-9_]+)`", listed[1].split(".", 1)[0]))
     nodes = _fixture_nodes(runs, "with")
-    live = _languages_with_callables_and_no_shape(nodes)
-    assert named == live, (
-        f"spec lists but the corpus shapes: {sorted(named - live)}; "
-        f"corpus shows unshaped but the spec omits: {sorted(live - named)}"
-    )
-    count = re.search(r"the other (\d+) carry none on any symbol", bullet)
-    assert count and int(count.group(1)) == len(live)
+    shaped, callable_ = _shaped_languages(nodes), _callable_languages(nodes)
+    unshaped = callable_ - shaped
+    for lead, live in (("carry a `shape_id` on some symbol:", shaped),
+                       ("carry none on any symbol:", unshaped)):
+        named = _spec_list(bullet, lead)
+        assert len(named) == len(set(named)), f"a language listed twice after {lead!r}"
+        assert set(named) == live, (
+            f"after {lead!r} the spec lists but the corpus contradicts: "
+            f"{sorted(set(named) - live)}; the corpus shows but the spec omits: "
+            f"{sorted(live - set(named))}"
+        )
+    counts = re.search(
+        r"(\d+) languages carry a `shape_id` on some symbol: .*?(\d+) languages emit a "
+        r"`function`, `method` or `constructor`; (\d+) of them are among those .*?"
+        r"the other (\d+) carry none on any symbol", bullet)
+    assert counts, "the Coverage bullet's four counts are not where the test reads them"
+    assert [int(c) for c in counts.groups()] == [
+        len(shaped), len(callable_), len(callable_ & shaped), len(unshaped)]
+
+
+def test_a_name_without_backticks_fails_the_list_match() -> None:
+    with pytest.raises(AssertionError):
+        _spec_list("carry none on any symbol: `zig`, Kotlin.", "carry none on any symbol:")
+    assert _spec_list("carry none on any symbol: `zig`, `nix`.",
+                      "carry none on any symbol:") == ["zig", "nix"]

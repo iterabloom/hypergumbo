@@ -2054,3 +2054,23 @@ class TestTheOneShapeStep:
         sym = analysis.add_symbol(self._sym("none"))
         stamp_shape_ids(analysis)
         assert sym.shape_id is None
+
+    def test_two_symbols_of_one_id_shape_only_the_last(self) -> None:
+        # Built by hand: add_symbol re-keys a clash, but an analyzer that fills
+        # the list and the map itself can leave two symbols with one id.
+        first, last = self._sym("dup"), self._sym("dup")
+        node = _make_tree("function_definition", _make_tree("block"))
+        analysis = FileAnalysis(symbols=[first, last], node_for_symbol={first.id: node})
+        assert first.id == last.id
+        stamp_shape_ids(analysis)
+        assert last.shape_id == compute_shape_id(node)
+        assert first.shape_id is None
+
+    def test_an_empty_run_has_no_shape(self) -> None:
+        with pytest.raises(ValueError):
+            compute_shape_id([])
+        analysis = FileAnalysis()
+        sym = analysis.add_symbol(self._sym("empty"), shape_from=[])
+        assert sym.id not in analysis.shape_from_for_symbol
+        stamp_shape_ids(analysis)
+        assert sym.shape_id is None
