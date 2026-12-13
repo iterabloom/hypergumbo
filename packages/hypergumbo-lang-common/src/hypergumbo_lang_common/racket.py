@@ -30,7 +30,14 @@ Implementation approach:
   skip set and produce no symbol.
 
 Key constructs extracted:
-- (define (name args) body) - function definitions
+- (define (name args) body) - function definitions, each with a ``shape_id``
+  hashed from the whole form, body included (spec §6 ``shape_id``). The
+  grammar gives a form as a list of symbols, so an ``if`` and a call of the
+  same arguments are one skeleton: the shape tells nesting and literal kinds
+  apart, not which special form a list heads. The extractor runs its own
+  loop, so it calls the shared shape step (``stamp_shape_ids``) once per
+  file. A struct gets none: it is a name and field names, no body, and every
+  struct of N fields would share one skeleton ("no body, no shape").
 - (define name value) - variable definitions
 - (struct name (fields)) - struct definitions, emitted as ``kind="class"``
 - (name args) - function calls
@@ -61,11 +68,12 @@ from hypergumbo_core.ir import new_execution_id
 from hypergumbo_core.ir import AnalysisRun, Edge, NodeId, PASS_VERSION, Span, StableId, Symbol, _get_python_toolchain, make_pass_id
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
+    FileAnalysis,
     TreeSitterAnalyzer,
     make_symbol_id,
     populate_docstrings_from_tree,
     SymbolsAt,
-    distinguish_same_line_ids,
+    stamp_shape_ids,
     symbol_declared_by,
     symbols_at,
 )
@@ -213,6 +221,9 @@ class _RacketExtractor:
         self.repo_root = repo_root
         self._ts_analyzer = ts_analyzer
         self.symbols: list[Symbol] = []
+        # The file pass 1 is reading: its symbols, and what each function's
+        # ``shape_id`` is hashed from (moved into ``symbols`` per file).
+        self._file = FileAnalysis()
         self.edges: list[Edge] = []
         # Every definition of each name: a name two files define is a tie
         # the lookup sees, not the one collected last (ADR-0064).
@@ -254,20 +265,21 @@ class _RacketExtractor:
         if not racket_files:
             return AnalysisResult()
 
-        # Pass 1: Collect all symbols
+        # Pass 1: Collect all symbols. One FileAnalysis per file: its
+        # ``add_symbol`` gives a second same-name declaration on one line its
+        # ``@<column>`` (ADR-0036 Ruling 1) before the edge pass reads an id
+        # off a symbol, and the shared shape step hashes what it was handed.
         for path in racket_files:
+            self._file = FileAnalysis()
             try:
                 content = path.read_bytes()
                 tree = parser.parse(content)
-                before = len(self.symbols)
                 self._extract_symbols(tree.root_node, path)
-                # Two same-name declarations on one line are two symbols with one
-                # location id: the later takes its ``@<column>`` (ADR-0036 Ruling 1),
-                # before the edge pass reads an id off a symbol.
-                distinguish_same_line_ids(self.symbols[before:])
-                populate_docstrings_from_tree(tree.root_node, content, self.symbols[before:])
+                stamp_shape_ids(self._file)
+                populate_docstrings_from_tree(tree.root_node, content, self._file.symbols)
             except Exception:  # pragma: no cover
                 pass
+            self.symbols.extend(self._file.symbols)
 
         # Build symbol registry
         for sym in self.symbols:
@@ -348,7 +360,8 @@ class _RacketExtractor:
                             node.end_point[0] - node.start_point[0] + 1
                         ),
                     )
-                    self.symbols.append(sym)
+                    # The whole ``define`` form, body included.
+                    self._file.add_symbol(sym, shape_from=node)
             else:
                 name = _get_variable_name(node)
                 if name:
@@ -373,7 +386,7 @@ class _RacketExtractor:
                         ),
                         origin=PASS_ID,
                     )
-                    self.symbols.append(sym)
+                    self._file.add_symbol(sym)
             return  # Don't recursively process define children
 
         elif _is_struct_form(node):
@@ -402,7 +415,7 @@ class _RacketExtractor:
                     origin=PASS_ID,
                     meta={"field_count": len(fields), "fields": fields},
                 )
-                self.symbols.append(sym)
+                self._file.add_symbol(sym)
             return  # Don't recursively process struct children
 
         # Recursively process children
