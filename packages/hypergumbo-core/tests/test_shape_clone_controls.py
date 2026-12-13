@@ -13,7 +13,8 @@ So each language that gains shapes (WI-gifak, stage 3) gets a control here:
   which must carry ONE shape;
 - ``gamma``: the same signature and a different body, which must carry ANOTHER.
 
-Names are matched without case (``Alpha`` in Go). The fixtures are copied out
+Names are matched without case (``Alpha`` in Go) and without an arity
+(``alpha/1`` in Erlang). The fixtures are copied out
 of ``tests/`` first: the analysis skips a tree under a directory named
 ``tests`` or ``fixtures``. One pipeline run covers every language.
 
@@ -25,6 +26,7 @@ per shaped language: that is left to the census, which only counts.
 from __future__ import annotations
 
 import json
+import re
 import shutil
 from pathlib import Path
 
@@ -34,6 +36,11 @@ from hypergumbo_core.analyze.registry import ensure_discovered
 from hypergumbo_core.cli import run_behavior_map
 
 CONTROLS = Path(__file__).resolve().parent / "fixtures" / "shape-controls"
+
+
+def _bare_name(name: str) -> str:
+    """``Demo.Alpha`` -> ``alpha``; Erlang's ``alpha/1`` -> ``alpha``."""
+    return re.sub(r"/\d+$", "", name.rsplit(".", 1)[-1]).lower()
 
 
 def control_languages() -> list[str]:
@@ -52,7 +59,7 @@ def control_nodes(tmp_path_factory) -> dict:
     by_language: dict = {}
     for node in json.loads(out.read_text())["nodes"]:
         language = str(node.get("path", "")).split("/", 1)[0]
-        name = str(node.get("name", "")).rsplit(".", 1)[-1].lower()
+        name = _bare_name(str(node.get("name", "")))
         by_language.setdefault(language, {}).setdefault(name, []).append(node)
     return by_language
 
@@ -80,3 +87,8 @@ def test_two_clones_share_a_shape_and_a_third_body_does_not(
         f"{language}: a different body has the clones' shape: the shape does "
         "not cover the body"
     )
+
+
+def test_names_are_matched_without_case_qualifier_or_arity() -> None:
+    assert [_bare_name(n) for n in ("Alpha", "Demo.beta", "gamma/1", "m.Gamma/12")] == [
+        "alpha", "beta", "gamma", "gamma"]

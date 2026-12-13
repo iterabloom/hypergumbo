@@ -1,11 +1,11 @@
 {
-  "_comment": "WI-tusad shrink-only ratchet over packages/hypergumbo-core/tests/test_stable_id_floor_gate.py's per-language fixture corpus (run with include_docs, so doc/config kinds count). floor_and_null: per language and kind (EVERY kind with a language), how many records ride the ADR-0035 backstop floor (id == make_declaration_stable_id(kind, language, path, name); a table kind has no floor key, so only its nulls count) and how many are null. sibling_deletion_moves: the languages where deleting an earlier same-name sibling moved, nulled or dropped another symbol's stable_id (any kind). The gate fails on any count above this baseline (or a language it does not list) AND on any count below it: when a producer migrates to the ADR-0035 formula, ratchet the entry down in the same change (the failure message prints the live values). Never raise an entry for an unchanged fixture; widening what the gate measures (WI-tusad B8a: every kind, 34 more fixtures) lists what the wider measurement finds. Target: both sections empty. no_shape (WI-gifak, packages/hypergumbo-core/tests/test_shape_census_gate.py, same corpus and ratchet): per language and kind, how many of the nodes repeat-finder compares (classes, functions, methods and every node with a complexity figure) carry no shape_id; a cell named in that test's NO_SHAPE_REASONS carries none on purpose, every other cell is work not yet done. Target: only the reasoned cells.",
+  "_comment": "WI-tusad shrink-only ratchet over packages/hypergumbo-core/tests/test_stable_id_floor_gate.py's per-language fixture corpus (run with include_docs, so doc/config kinds count). floor_and_null: per language and kind (EVERY kind with a language), how many records ride the ADR-0035 backstop floor (id == make_declaration_stable_id(kind, language, path, name); a table kind has no floor key, so only its nulls count) and how many are null. sibling_deletion_moves: the languages where deleting an earlier same-name sibling moved, nulled or dropped another symbol's stable_id (any kind). The gate fails on any count above this baseline (or a language it does not list) AND on any count below it: when a producer migrates to the ADR-0035 formula, ratchet the entry down in the same change (the failure message prints the live values). Never raise an entry for an unchanged fixture; widening what the gate measures (WI-tusad B8a: every kind, 34 more fixtures) lists what the wider measurement finds. Target: both sections empty. no_shape (WI-gifak, packages/hypergumbo-core/tests/test_shape_census_gate.py, same corpus and ratchet): per language and kind, how many of the nodes repeat-finder compares (classes, functions, methods and every node with a complexity figure) carry no shape_id; every cell carries none on purpose and is named, with its reason, in that test's NO_SHAPE_REASONS (the test fails on a cell without one).",
   "floor_and_null": {},
   "sibling_deletion_moves": [],
   "no_shape": {
     "agda": {
       "function": {
-        "no_shape": 12
+        "no_shape": 4
       }
     },
     "capnp": {
@@ -13,122 +13,19 @@
         "no_shape": 2
       }
     },
-    "circom": {
-      "class": {
-        "no_shape": 3
-      },
-      "function": {
-        "no_shape": 2
-      }
-    },
-    "clojure": {
-      "function": {
-        "no_shape": 5
-      },
-      "macro": {
-        "no_shape": 1
-      },
-      "method": {
-        "no_shape": 4
-      }
-    },
-    "cmake": {
-      "function": {
-        "no_shape": 6
-      },
-      "macro": {
-        "no_shape": 3
-      }
-    },
-    "commonlisp": {
-      "function": {
-        "no_shape": 3
-      },
-      "method": {
-        "no_shape": 4
-      }
-    },
     "cpp": {
       "method": {
         "no_shape": 2
       }
     },
-    "cuda": {
-      "function": {
-        "no_shape": 5
-      }
-    },
     "dart": {
-      "class": {
-        "no_shape": 1
-      },
       "constructor": {
         "no_shape": 2
-      },
-      "function": {
-        "no_shape": 5
-      },
-      "getter": {
-        "no_shape": 1
-      },
-      "method": {
-        "no_shape": 1
-      },
-      "setter": {
-        "no_shape": 1
-      }
-    },
-    "elixir": {
-      "function": {
-        "no_shape": 6
-      },
-      "macro": {
-        "no_shape": 3
-      }
-    },
-    "elm": {
-      "function": {
-        "no_shape": 3
-      }
-    },
-    "erlang": {
-      "function": {
-        "no_shape": 3
-      }
-    },
-    "fortran": {
-      "function": {
-        "no_shape": 2
-      },
-      "subroutine": {
-        "no_shape": 3
       }
     },
     "fsharp": {
-      "class": {
-        "no_shape": 3
-      },
-      "constructor": {
-        "no_shape": 1
-      },
-      "function": {
-        "no_shape": 5
-      },
       "method": {
-        "no_shape": 8
-      }
-    },
-    "gdscript": {
-      "class": {
-        "no_shape": 6
-      },
-      "function": {
-        "no_shape": 5
-      }
-    },
-    "glsl": {
-      "function": {
-        "no_shape": 3
+        "no_shape": 1
       }
     },
     "gnuplot": {
@@ -139,35 +36,11 @@
     "haskell": {
       "class": {
         "no_shape": 1
-      },
-      "function": {
-        "no_shape": 1
       }
     },
     "julia": {
       "function": {
-        "no_shape": 9
-      }
-    },
-    "jupyter": {
-      "class": {
-        "no_shape": 2
-      },
-      "function": {
-        "no_shape": 3
-      },
-      "method": {
-        "no_shape": 2
-      }
-    },
-    "lean": {
-      "function": {
-        "no_shape": 3
-      }
-    },
-    "llvm_ir": {
-      "function": {
-        "no_shape": 3
+        "no_shape": 1
       }
     },
     "makefile": {
@@ -175,35 +48,9 @@
         "no_shape": 1
       }
     },
-    "matlab": {
-      "function": {
-        "no_shape": 7
-      }
-    },
     "mermaid": {
       "class": {
         "no_shape": 1
-      }
-    },
-    "nix": {
-      "function": {
-        "no_shape": 5
-      }
-    },
-    "ocaml": {
-      "function": {
-        "no_shape": 5
-      }
-    },
-    "pony": {
-      "class": {
-        "no_shape": 3
-      },
-      "constructor": {
-        "no_shape": 3
-      },
-      "method": {
-        "no_shape": 4
       }
     },
     "proto": {
@@ -211,17 +58,12 @@
         "no_shape": 2
       }
     },
-    "puppet": {
-      "class": {
-        "no_shape": 4
-      }
-    },
     "purescript": {
       "class": {
         "no_shape": 4
       },
       "function": {
-        "no_shape": 11
+        "no_shape": 4
       }
     },
     "python": {
@@ -232,55 +74,9 @@
         "no_shape": 1
       }
     },
-    "qml": {
-      "function": {
-        "no_shape": 5
-      }
-    },
-    "r": {
-      "function": {
-        "no_shape": 7
-      }
-    },
-    "racket": {
-      "function": {
-        "no_shape": 5
-      }
-    },
-    "scheme": {
-      "function": {
-        "no_shape": 7
-      }
-    },
-    "scss": {
-      "function": {
-        "no_shape": 2
-      },
-      "mixin": {
-        "no_shape": 1
-      }
-    },
-    "starlark": {
-      "function": {
-        "no_shape": 7
-      }
-    },
     "thrift": {
       "function": {
         "no_shape": 4
-      }
-    },
-    "wolfram": {
-      "function": {
-        "no_shape": 7
-      }
-    },
-    "zig": {
-      "function": {
-        "no_shape": 3
-      },
-      "method": {
-        "no_shape": 2
       }
     }
   }
