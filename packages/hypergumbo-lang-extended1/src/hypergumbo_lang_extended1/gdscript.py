@@ -32,6 +32,14 @@ and its ``var`` in inner classes ``A`` and ``B`` shared one bare-name table
 key, so deleting ``A`` moved them); top-level ones keep their values. Names
 stay bare.
 
+Shape (spec §6 ``shape_id``, WI-gifak): a ``func`` and an inner ``class``
+carry the shape of their whole declaration (name, parameters or ``extends``,
+and body), computed by the shared shape step from the node handed to
+``FileAnalysis.add_symbol`` as ``shape_from``. A declaration with no ``body``
+would carry none. A ``class_name`` statement carries none: its node holds the
+name alone, and the class it names is the whole script, which no node of this
+analyzer stands for as a declaration.
+
 For a call edge the caller is the enclosing ``function_definition``, found by
 its position rather than its name, so same-named functions in two inner
 classes are kept apart. Calls with no enclosing function (e.g. in a
@@ -192,6 +200,13 @@ def _scope_chain(node: "tree_sitter.Node", source: bytes, name: str) -> str:
     return ".".join((*_gd_scope(node, source), name))
 
 
+def _shape_source(node: "tree_sitter.Node") -> Optional["tree_sitter.Node"]:
+    """What a function's or inner class's ``shape_id`` is computed from: the
+    whole declaration when it has a ``body`` (WI-gifak), else nothing (a
+    declaration with no body gets no shape)."""
+    return node if node.child_by_field_name("body") is not None else None
+
+
 def _make_gd_symbol(
     node: "tree_sitter.Node",
     name: str,
@@ -301,7 +316,7 @@ class GDScriptAnalyzer(TreeSitterAnalyzer):
                         node, func_name, "function", rel_path, run.execution_id,
                         signature=sig, complexity=True, stable_id=stable_id,
                     )
-                    analysis.add_symbol(sym)
+                    analysis.add_symbol(sym, shape_from=_shape_source(node))
                     analysis.symbol_by_name[func_name] = sym
 
             elif node.type == "variable_statement":
@@ -346,7 +361,7 @@ class GDScriptAnalyzer(TreeSitterAnalyzer):
                             kind="class", lang="gdscript", path=rel_path,
                             name=class_name, scope=_gd_scope(node, source),
                         ),
-                    ))
+                    ), shape_from=_shape_source(node))
 
         return analysis
 
