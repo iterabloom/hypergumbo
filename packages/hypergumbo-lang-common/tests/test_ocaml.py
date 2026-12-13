@@ -399,3 +399,23 @@ let f x = if x > 0 then 1 else 0
         for s in result.symbols:
             if s.kind != "function":
                 assert s.cyclomatic_complexity is None, (s.kind, s.name)
+
+
+class TestOCamlShapeIds:
+    """A binding's shape is its own ``let_binding`` (WI-gifak): the body is in
+    it, and the ``and`` bindings of its definition are not."""
+
+    def test_shape_is_the_binding_without_its_and_siblings(self, tmp_path: Path) -> None:
+        from hypergumbo_lang_common.ocaml import analyze_ocaml
+
+        make_ocaml_file(tmp_path, "demo.ml", """let p x = if x > 1 then 1 else 2
+let rec q x = if x > 1 then 1 else 2
+and r y = y
+let s x = x
+""")
+        by_name = {s.name: s for s in analyze_ocaml(tmp_path).symbols}
+        shapes = {n: by_name[n].shape_id for n in "pqrs"}
+        assert all(shapes.values()), shapes
+        assert shapes["p"] == shapes["q"]
+        assert shapes["r"] == shapes["s"]
+        assert shapes["p"] != shapes["s"]
