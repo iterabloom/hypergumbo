@@ -63,6 +63,8 @@ def test_a_hook_running_recover_counts_as_installed(
     where: str, name: str, body: str, tmp_path: Path,
 ) -> None:
     repo = _repo(tmp_path)
+    if where == ".githooks":
+        _git_config(repo, "core.hooksPath", ".githooks")
     hook = repo / where / name
     hook.parent.mkdir(parents=True, exist_ok=True)
     hook.write_text(f"#!/bin/sh\n{body}\n")
@@ -74,6 +76,7 @@ def test_a_hook_running_recover_counts_as_installed(
 
 def test_a_hook_that_does_not_recover_does_not_count(tmp_path: Path) -> None:
     repo = _repo(tmp_path)
+    _git_config(repo, "core.hooksPath", ".githooks")
     (repo / ".githooks").mkdir()
     (repo / ".githooks" / "post-checkout").write_text("#!/bin/sh\necho hi\n")
     assert _check_recovery_hooks(repo, make_test_config()).message == _NOT_INSTALLED
@@ -96,6 +99,7 @@ def test_hypergumbo_s_own_hooks_count_as_installed(tmp_path: Path) -> None:
     """The hooks hypergumbo's checkout ships are recognised (copied, not run)."""
     hypergumbo = Path(__file__).resolve().parents[3]
     repo = _repo(tmp_path)
+    _git_config(repo, "core.hooksPath", ".githooks")  # as setup check 19b sets it
     (repo / ".githooks").mkdir()
     for name in ("reference-transaction", "post-checkout"):
         (repo / ".githooks" / name).write_text(
@@ -106,3 +110,54 @@ def test_hypergumbo_s_own_hooks_count_as_installed(tmp_path: Path) -> None:
         "Automatic recovery: installed "
         "(.githooks/reference-transaction, .githooks/post-checkout)"
     )
+
+
+def _git_config(repo: Path, *args: str) -> None:
+    subprocess.run(["git", "-C", str(repo), "config", *args], check=True)  # noqa: S607
+
+
+def test_a_hook_outside_core_hookspath_does_not_count(tmp_path: Path) -> None:
+    """git runs hooks only from core.hooksPath when it is set: a recover hook
+    left in .git/hooks is never run (the review's repro, hooksPath=.husky)."""
+    repo = _repo(tmp_path)
+    _git_config(repo, "core.hooksPath", ".husky")
+    hook = repo / ".git" / "hooks" / "post-checkout"
+    hook.write_text("#!/bin/sh\nhtrac recover\n")
+    assert _check_recovery_hooks(repo, make_test_config()).message == _NOT_INSTALLED
+
+
+def test_a_hook_in_core_hookspath_counts(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    _git_config(repo, "core.hooksPath", ".husky")
+    (repo / ".husky").mkdir()
+    (repo / ".husky" / "post-checkout").write_text("#!/bin/sh\nhtrac recover\n")
+    (repo / ".githooks").mkdir()
+    (repo / ".githooks" / "reference-transaction").write_text("htrac recover\n")
+    result = _check_recovery_hooks(repo, make_test_config())
+    assert result.message == "Automatic recovery: installed (.husky/post-checkout)"
+
+
+def test_githooks_without_hookspath_does_not_count(tmp_path: Path) -> None:
+    """``.githooks/`` is only a directory until core.hooksPath names it."""
+    repo = _repo(tmp_path)
+    (repo / ".githooks").mkdir()
+    (repo / ".githooks" / "post-checkout").write_text("htrac recover\n")
+    assert _check_recovery_hooks(repo, make_test_config()).message == _NOT_INSTALLED
+
+
+def test_an_absolute_core_hookspath_is_named_absolute(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    hooks = tmp_path / "shared-hooks"
+    hooks.mkdir()
+    (hooks / "post-checkout").write_text("#!/bin/sh\nhtrac recover\n")
+    _git_config(repo, "core.hooksPath", str(hooks))
+    result = _check_recovery_hooks(repo, make_test_config())
+    assert result.message == f"Automatic recovery: installed ({hooks}/post-checkout)"
+
+
+def test_hooks_dir_outside_a_repository_is_git_hooks(tmp_path: Path) -> None:
+    from hypergumbo_tracker.setup import _hooks_dir
+
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    assert _hooks_dir(plain) == plain / ".git" / "hooks"

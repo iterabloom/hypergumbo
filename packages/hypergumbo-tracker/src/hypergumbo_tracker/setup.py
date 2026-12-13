@@ -92,6 +92,7 @@ from hypergumbo_tracker.models import (
 from hypergumbo_tracker.store import _find_git_dir
 from hypergumbo_tracker.sync import (
     NO_FORGE_TOKEN_MESSAGE,
+    _git,
     _load_env,
     api_base_from_url,
     forge_backend,
@@ -2761,8 +2762,10 @@ def _check_recovery_hooks(
     Every op is mirrored to the out-of-repo journal (``journal.py``), but only
     a git hook puts journalled ops back after a ``git reset --hard`` or
     ``git checkout``, and ``htrac setup`` installs none. A hook counts when a
-    ``reference-transaction`` or ``post-checkout`` script in ``.githooks/`` or
-    ``.git/hooks/`` (where check 19 looks too) runs the tracker's ``recover``.
+    ``reference-transaction`` or ``post-checkout`` script in the directory git
+    runs hooks from (``git rev-parse --git-path hooks``: ``core.hooksPath``
+    when set, else ``.git/hooks``) runs the tracker's ``recover``. A script
+    anywhere else never runs, so it does not count.
     Said either way, in a line of its own, because silence would read as
     "fine": without the hooks the user must run ``htrac reconcile``. No hook
     fires for ``git clean`` or ``git stash``, so that advice stands with them.
@@ -2776,15 +2779,19 @@ def _check_recovery_hooks(
 
     from hypergumbo_tracker import journal
 
+    hook_dir = _hooks_dir(repo_root)
     found = []
-    for hook_dir in (repo_root / ".githooks", repo_root / ".git" / "hooks"):
-        for name in _RECOVERY_HOOKS:
-            try:
-                text = (hook_dir / name).read_text()
-            except OSError:
-                continue
-            if "recover" in text and ("tracker" in text or "htrac" in text):
-                found.append(str((hook_dir / name).relative_to(repo_root)))
+    for name in _RECOVERY_HOOKS:
+        try:
+            text = (hook_dir / name).read_text()
+        except OSError:
+            continue
+        if "recover" in text and ("tracker" in text or "htrac" in text):
+            hook = hook_dir / name
+            found.append(str(
+                hook.relative_to(repo_root) if hook.is_relative_to(repo_root)
+                else hook
+            ))
     journal_dir = journal.journal_root(config.state_dir) / journal._repo_id(
         repo_root.resolve()
     )
@@ -2812,6 +2819,23 @@ def _check_recovery_hooks(
             "htrac setup installs no git hooks.",
         ],
     )
+
+
+def _hooks_dir(repo_root: Path) -> Path:
+    """The directory git runs ``repo_root``'s hooks from.
+
+    Asked of git (``rev-parse --git-path hooks``), which applies
+    ``core.hooksPath`` from every config level and the worktree's git
+    directory. When git cannot answer, ``.git/hooks``.
+    """
+    try:
+        result = _git(repo_root, "rev-parse", "--git-path", "hooks", check=False)
+    except OSError:  # pragma: no cover - git missing; check 1 reports it
+        return repo_root / ".git" / "hooks"
+    path = result.stdout.strip()
+    if result.returncode != 0 or not path:
+        return repo_root / ".git" / "hooks"
+    return repo_root / path
 
 
 def _check_hooks_path(repo_root: Path | None) -> CheckResult:
