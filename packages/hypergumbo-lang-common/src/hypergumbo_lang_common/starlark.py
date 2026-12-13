@@ -55,6 +55,16 @@ Uses TreeSitterAnalyzer base class for grammar checking and parser creation.
    as a callee no file here defines (a builtin such as ``print``, a native
    rule) is.
 
+A function's ``shape_id`` (spec §6, for ``repeat-finder``; WI-gifak) is the
+skeleton of its whole ``function_definition``: name, parameters and body. Pass
+1 records the node per function id in the file's context
+(``_FileContext.shape_from``) and runs the shared shape step
+(``stamp_shape_ids``) over the file's symbols, since this ``analyze()``
+replaces the base loop. The map is keyed by id without ``add_symbol``'s
+same-line twin handling, which no ``def`` needs: a ``def`` is a compound
+statement, so two never share a line. Targets and variables carry no shape:
+``repeat-finder`` does not compare them.
+
 Why This Design
 ---------------
 - TreeSitterAnalyzer eliminates boilerplate orchestration code
@@ -70,6 +80,8 @@ from typing import Any, TYPE_CHECKING, ClassVar, Iterator, Optional
 
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
+    FileAnalysis,
+    ShapeSource,
     TreeSitterAnalyzer,
     ancestor_labels,
     find_child_by_type,
@@ -78,6 +90,7 @@ from hypergumbo_core.analyze.base import (
     make_symbol_id,
     node_text,
     populate_docstrings_from_tree,
+    stamp_shape_ids,
 )
 from hypergumbo_core.analyze.edge_target import external_target
 from hypergumbo_core.discovery import find_files
@@ -158,6 +171,9 @@ class _FileContext:
         self.rel_path = rel_path
         self.run_id = run_id
         self.symbols = symbols
+        # Function id -> its ``function_definition``: what its shape is
+        # computed from (``stamp_shape_ids``).
+        self.shape_from: dict[str, ShapeSource] = {}
         self.edges = edges
         self.target_ids = target_ids
         # Each name a ``load`` binds in this file -> (label, the name it
@@ -238,7 +254,9 @@ def _process_function(analyzer: "TreeSitterAnalyzer", ctx: _FileContext,
         _extract_function_signature(params_node, ctx.source) if params_node else "()"
     )
 
-    ctx.symbols.append(_make_symbol(analyzer, ctx, node, name, "function", signature=signature))
+    sym = _make_symbol(analyzer, ctx, node, name, "function", signature=signature)
+    ctx.symbols.append(sym)
+    ctx.shape_from[sym.id] = node
 
 
 def _process_assignment(analyzer: "TreeSitterAnalyzer", ctx: _FileContext,
@@ -664,6 +682,10 @@ class StarlarkAnalyzer(TreeSitterAnalyzer):
 
             before = len(ctx.symbols)
             _extract_starlark_symbols(self, ctx, tree.root_node, global_symbol_registry)
+            # This analyze() replaces the base loop: run its shape step here.
+            stamp_shape_ids(FileAnalysis(
+                symbols=ctx.symbols[before:], shape_from_for_symbol=ctx.shape_from,
+            ))
             populate_docstrings_from_tree(tree.root_node, source, ctx.symbols[before:])
 
             # Store for pass 2 (including load_aliases for path_hint resolution)
