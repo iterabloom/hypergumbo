@@ -2962,13 +2962,15 @@ class TestCheckAgentsMd:
         block = f"{MANAGED_BLOCK_BEGIN}\n{MANAGED_BLOCK_CONTENT}\n{MANAGED_BLOCK_END}"
         full = f"# Doc\n\n{block}\n"
         (tmp_path / "AGENTS.md").write_text(full)
-        result = _check_agents_md(tmp_path)
+        # A config without setup.check_engineering_rules: the rules are asked for.
+        config = _config_without_setup_keys()
+        result = _check_agents_md(tmp_path, config=config)
         # Block is current (no "fixed"), but governance concepts still missing
         assert result.status == "warn"
         assert "missing" in result.message.lower()
         # Run again — still warn, no file modifications
         content_before = (tmp_path / "AGENTS.md").read_text()
-        result2 = _check_agents_md(tmp_path)
+        result2 = _check_agents_md(tmp_path, config=config)
         content_after = (tmp_path / "AGENTS.md").read_text()
         assert content_before == content_after
         assert result2.status == "warn"
@@ -3032,7 +3034,7 @@ class TestCheckAgentsMd:
         """After injection, governance concepts still show as missing warnings."""
         block = f"{MANAGED_BLOCK_BEGIN}\n{MANAGED_BLOCK_CONTENT}\n{MANAGED_BLOCK_END}"
         (tmp_path / "AGENTS.md").write_text(f"# Doc\n\n{block}\n")
-        result = _check_agents_md(tmp_path)
+        result = _check_agents_md(tmp_path, config=_config_without_setup_keys())
         # 3 governance concepts are missing: structural_fix, tdd, coverage
         assert result.status == "warn"
         assert "3" in result.message
@@ -3069,6 +3071,96 @@ def _named_statuses(text: str) -> set[str]:
         s for s in _STATUS_VOCABULARY
         if re.search(rf"(?:`|--status ){re.escape(s)}(?![\w-])", text)
     }
+
+
+def _defaults_raw() -> dict[str, Any]:
+    """A deep copy of the built-in default config, to edit."""
+    import copy
+
+    from hypergumbo_tracker.models import _DEFAULT_CONFIG_RAW
+
+    return copy.deepcopy(_DEFAULT_CONFIG_RAW)
+
+
+def _config_without_setup_keys() -> Any:
+    """The built-in statuses in a config written before the ``setup:`` keys
+    existed (as hypergumbo's is): absent keys keep the old behaviour."""
+    from hypergumbo_tracker.models import _parse_config_dict
+
+    raw = _defaults_raw()
+    del raw["setup"]
+    return _parse_config_dict(raw)
+
+
+def _defaults_with_setup(**keys: Any) -> Any:
+    """The built-in defaults with ``setup:`` keys overridden."""
+    from hypergumbo_tracker.models import _parse_config_dict
+
+    raw = _defaults_raw()
+    raw["setup"].update(keys)
+    return _parse_config_dict(raw)
+
+
+_ENGINEERING_RULES = ("structural_fix_protocol", "tdd_protocol", "coverage_requirement")
+
+
+class TestEngineeringRuleConceptsOptIn:
+    """hypergumbo's engineering rules are asked for only on opt-in (ruling D2)."""
+
+    @staticmethod
+    def _block_only(tmp_path: Path) -> None:
+        block = f"{MANAGED_BLOCK_BEGIN}\n{MANAGED_BLOCK_CONTENT}\n{MANAGED_BLOCK_END}"
+        (tmp_path / "AGENTS.md").write_text(f"# Doc\n\n{block}\n")
+
+    def test_fresh_repo_is_not_asked_for_them(self, tmp_path: Path) -> None:
+        root = tmp_path / ".agent"
+        with patch(
+            "hypergumbo_tracker.setup.resolve_actor", return_value=("human", "alice")
+        ):
+            results = run_setup(root, repo_root=tmp_path)
+        agents = next(r for r in results if r.name == "agents_md")
+        text = "\n".join([agents.message, *agents.details])
+        for name in _ENGINEERING_RULES:
+            assert name not in text
+        assert "still missing" not in agents.message
+
+    def test_opted_in_repo_is_asked_as_before(self, tmp_path: Path) -> None:
+        self._block_only(tmp_path)
+        config = _defaults_with_setup(check_engineering_rules=True)
+        result = _check_agents_md(tmp_path, config=config)
+        assert result.status == "warn"
+        assert result.message == "AGENTS.md: 3 tracker concept(s) missing"
+        for name in _ENGINEERING_RULES:
+            assert f"Missing concept '{name}'" in "\n".join(result.details)
+
+    def test_absent_key_keeps_asking(self, tmp_path: Path) -> None:
+        self._block_only(tmp_path)
+        result = _check_agents_md(tmp_path, config=_config_without_setup_keys())
+        assert result.message == "AGENTS.md: 3 tracker concept(s) missing"
+
+    def test_opted_out_repo_reports_ok(self, tmp_path: Path) -> None:
+        self._block_only(tmp_path)
+        config = _defaults_with_setup(check_engineering_rules=False)
+        result = _check_agents_md(tmp_path, config=config)
+        assert result.status == "ok"
+
+    @pytest.mark.parametrize("opt_in", [True, False])
+    def test_usage_concepts_checked_either_way(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, opt_in: bool,
+    ) -> None:
+        from hypergumbo_tracker import setup as setup_mod
+
+        concepts = dict(setup_mod.TRACKER_CONCEPTS)
+        concepts["usage_probe"] = {
+            "description": "a tracker-usage concept no block states",
+            "patterns": [r"zz-usage-probe-zz"],
+            "suggestion": "Add the probe.",
+        }
+        monkeypatch.setattr(setup_mod, "TRACKER_CONCEPTS", concepts)
+        self._block_only(tmp_path)
+        config = _defaults_with_setup(check_engineering_rules=opt_in)
+        result = _check_agents_md(tmp_path, config=config)
+        assert "Missing concept 'usage_probe'" in "\n".join(result.details)
 
 
 def _custom_status_config_dict() -> dict[str, Any]:

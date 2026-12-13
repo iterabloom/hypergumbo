@@ -257,6 +257,19 @@ agent-writable). See the template file for the full schema. Key sections:
 - **`stop_hook`** — which statuses block agent stopping, scope (all vs workspace)
 - **`actor_resolution.agent_usernames`** — fnmatch patterns (default: `["*_agent"]`)
 - **`lamport_branches`** — branches for clock sync and cross-branch locks
+- **`setup.check_engineering_rules`** — whether `htrac setup` also asks your
+  AGENTS.md for hypergumbo's engineering rules (assume a bug is structural,
+  TDD, 100% coverage) besides the tracker-usage rules. Built-in default:
+  `false`.
+
+A key added in a later release keeps your existing behaviour while it is
+absent from your config: the "absent" value below is what the tracker did
+before the key existed. The built-in defaults, from which `htrac setup`
+generates `config.yaml.template` for a new repository, carry the new value.
+
+| Key | Absent from the config | Built-in default |
+|-----|------------------------|------------------|
+| `setup.check_engineering_rules` | `true` | `false` |
 
 ## Fork workflow
 
