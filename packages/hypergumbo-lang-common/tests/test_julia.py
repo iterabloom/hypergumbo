@@ -669,3 +669,25 @@ caller() = value()
         field_ids = {s.id for s in result.symbols if s.kind == "field"}
         calls = [e for e in result.edges if e.edge_type == "calls"]
         assert not any(e.dst in field_ids for e in calls)
+
+
+def test_a_method_takes_the_shape_of_its_body(tmp_path: Path) -> None:
+    """WI-gifak: full and short forms are shaped from the node holding the body
+    (one signature, two bodies, two shapes; two same-line short forms each keep
+    their own), and a zero-method generic function has no body and no shape."""
+    from hypergumbo_lang_common.julia import analyze_julia
+
+    (tmp_path / "shape.jl").write_text(
+        "function g end\n"
+        "function up(x)\n    if x > 1\n        return 1\n    end\n    return 2\nend\n"
+        "function down(x)\n    while x > 0\n        x -= 1\n    end\n    return x\nend\n"
+        "s(x) = x > 1 ? 1 : 2; t(x) = x + 1\n"
+        "u(x) = x > 1 ? 1 : 2\n"
+    )
+    by_name = {s.name: s for s in analyze_julia(tmp_path).symbols}
+    assert by_name["g"].shape_id is None
+    assert by_name["up"].shape_id and by_name["down"].shape_id
+    assert by_name["up"].shape_id != by_name["down"].shape_id
+    assert by_name["s"].shape_id == by_name["u"].shape_id
+    assert by_name["t"].shape_id and by_name["t"].shape_id != by_name["s"].shape_id
+    assert by_name["up"].shape_id != by_name["s"].shape_id
