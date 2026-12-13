@@ -191,3 +191,53 @@ def test_fresh_repository_adopts_the_tracker(
     agents_md = (repo / "AGENTS.md").read_text()
     assert "`htrac ready`" in agents_md
     assert _block_statuses(agents_md) <= statuses
+
+
+_README = Path(__file__).resolve().parents[1] / "README.md"
+
+
+def _quickstart_commands() -> list[list[str]]:
+    """The ``htrac`` lines of the README's Quickstart code block, comments cut."""
+    import shlex
+
+    text = _README.read_text()
+    section = text.split("## Quickstart", 1)[1].split("\n## ", 1)[0]
+    block = section.split("```bash\n", 1)[1].split("```", 1)[0]
+    return [
+        shlex.split(line, comments=True)[1:]
+        for line in block.splitlines()
+        if line.startswith("htrac ")
+    ]
+
+
+def test_the_readme_quickstart_runs_verbatim(
+    adopter: tuple[str, Path], capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Every ``htrac`` command of the Quickstart, in order, but the TUI."""
+    commands = _quickstart_commands()
+    assert [c[0] for c in commands] == ["init", "setup", "add", "ready", "tui"]
+    for argv in commands:
+        if argv[0] != "tui":
+            _htrac(argv, capsys)
+
+
+def _config_keys(raw: dict[str, object], prefix: str = "") -> set[str]:
+    keys = set()
+    for key, value in raw.items():
+        if isinstance(value, dict) and key in ("stop_hook", "precedence_gate",
+                                                "actor_resolution", "setup",
+                                                "paths", "sync"):
+            keys |= _config_keys(value, f"{prefix}{key}.")
+        else:
+            keys.add(f"{prefix}{key}")
+    return keys
+
+
+def test_the_readme_documents_every_config_key() -> None:
+    """Each key of the built-in config, and the two with no built-in value,
+    has a row in the README's key table."""
+    keys = _config_keys(_DEFAULT_CONFIG_RAW) | {"paths.guidance_dir", "stop_hook.scope"}
+    assert "sync.branch" in keys and "stop_hook.precedence_gate.enabled" in keys
+    text = _README.read_text()
+    missing = sorted(k for k in keys if f"| `{k}` |" not in text)
+    assert missing == []
