@@ -2911,6 +2911,74 @@ class TestNewItemScreenUnit:
             assert app._result["description"] == "A description"
 
 
+class TestNewItemScreenDefaultStatus:
+    """The dialog preselects the status ``add`` would give the kind."""
+
+    @staticmethod
+    def _config() -> TrackerConfig:
+        from hypergumbo_tracker.models import KindConfig
+
+        return TrackerConfig(
+            kinds={
+                "work_item": KindConfig(prefix="WI"),
+                "invariant": KindConfig(
+                    prefix="INV", allowed_statuses=["satisfied", "violated"],
+                ),
+            },
+            statuses=["todo_hard", "todo_soft", "violated", "satisfied", "done"],
+            blocking_statuses=["todo_hard", "todo_soft", "violated"],
+            resolved_statuses=["satisfied", "done"],
+            default_status="todo_soft",
+        )
+
+    def _screen(self, config: TrackerConfig) -> NewItemScreen:
+        from hypergumbo_tracker.models import default_status_for
+
+        return NewItemScreen(
+            list(config.kinds), list(config.statuses), kinds_config=config.kinds,
+            default_status=lambda kind: default_status_for(config, kind),
+        )
+
+    async def test_submits_the_configured_default(self) -> None:
+        """statuses[0] is todo_hard; the config's default_status is todo_soft."""
+        app = _ModalTestApp(self._screen(self._config()))
+        async with app.run_test(size=(70, 40)) as pilot:
+            await _wait_for_modal(pilot, app)
+            app.screen.query_one("#title-input").value = "Defaulted"
+            await pilot.pause()
+            await _click(pilot, "#submit")
+            await _wait_for_dismissal(app)
+            assert app._result is not None
+            assert app._result["status"] == "todo_soft"
+
+    async def test_changing_kind_preselects_that_kind_s_default(self) -> None:
+        """Invariants do not allow todo_soft: add would choose violated, the
+        first blocking status they allow (not satisfied, the first listed)."""
+        app = _ModalTestApp(self._screen(self._config()))
+        async with app.run_test(size=(70, 40)) as pilot:
+            await _wait_for_modal(pilot, app)
+            app.screen.query_one("#kind-select").value = "invariant"
+            await pilot.pause()
+            assert app.screen.query_one("#status-select").value == "violated"
+
+    async def test_the_app_passes_the_rule(self, tmp_path: Path) -> None:
+        """``n`` opens a dialog preselecting what ``add`` would choose."""
+        from hypergumbo_tracker.models import default_status_for
+        from hypergumbo_tracker.tui import TrackerApp
+
+        tracker_set = _make_tracker_set(tmp_path)
+        config = tracker_set.config
+        first_kind = next(iter(config.kinds))
+        app = TrackerApp(tracker_set=tracker_set)
+        async with app.run_test(size=(80, 40)) as pilot:
+            await _wait_for_std_table(pilot, app)
+            app.action_new_item()
+            await _wait_for_modal(pilot, app)
+            assert app.screen.query_one("#status-select").value == (
+                default_status_for(config, first_kind)
+            )
+
+
 class TestEditItemScreenUnit:
     """Test EditItemScreen modal in isolation."""
 
