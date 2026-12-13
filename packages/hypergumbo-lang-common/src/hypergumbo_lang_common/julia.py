@@ -40,6 +40,18 @@ method of a function owned elsewhere (``function Base.show(io, x)``,
 too, its stable_id marked with the ``generic`` decorator so it never ties a
 zero-parameter method ``f()`` of the same scope.
 
+Shapes (spec §6 ``shape_id``, for ``repeat-finder``; WI-gifak). A method's
+shape is the skeleton of the node that holds its body: the
+``function_definition`` of the full form (signature and block), the whole
+``assignment`` of the short form ``f(x) = expr`` (its left side is the
+signature, its right side the body). Both are handed to the base loop's shape
+step as ``FileAnalysis.add_symbol``'s ``shape_from``. A zero-method generic
+function (``function f end``) has no body and gets no shape. Every symbol
+joins the file's analysis through ``add_symbol``, which gives a second
+same-name declaration on one line (``f(x) = 1; f(x, y) = 2``) its
+``@<column>`` (ADR-0036 Ruling 1) as it is added, so a shape is keyed by the
+id the symbol keeps.
+
 Identity (WI-tusad)
 -------------------
 Julia dispatches on the positional parameters' types, so ``f(x::Int)`` and
@@ -92,7 +104,6 @@ from hypergumbo_core.analyze.base import (
     TreeSitterAnalyzer,
     FileTypeNames,
     ancestor_labels,
-    distinguish_same_line_ids,
     canonical_type_names,
     file_type_names,
     find_child_by_type,
@@ -649,7 +660,7 @@ def _extract_symbols_from_tree(
         field_node: "tree_sitter.Node", name: str, vtype: Optional[str], owner: str,
         owner_scope: list[str],
     ) -> None:
-        """Append a ``kind="field"`` struct-member Symbol (WI-jusus).
+        """Add a ``kind="field"`` struct-member Symbol (WI-jusus).
 
         Deliberately NOT registered in ``symbol_by_name`` (nor, via
         ``JuliaAnalyzer.register_symbol``, in the global registry): a struct
@@ -662,7 +673,7 @@ def _extract_symbols_from_tree(
         modifiers = ["private"] if name.startswith("_") else []
         start_line = field_node.start_point[0] + 1
         end_line = field_node.end_point[0] + 1
-        analysis.symbols.append(Symbol(
+        analysis.add_symbol(Symbol(
             id=make_symbol_id(
                 "julia", file_path, start_line, end_line, full_name, "field"
             ),
@@ -722,7 +733,7 @@ def _extract_symbols_from_tree(
                         scope=_julia_module_chain(node, source),
                     ),
                 )
-                analysis.symbols.append(symbol)
+                analysis.add_symbol(symbol)
                 analysis.symbol_by_name[module_name] = symbol
 
         # Function definition (full form)
@@ -756,7 +767,7 @@ def _extract_symbols_from_tree(
                     origin_run_id=run_id,
                     line_span=end_line - start_line + 1,
                 )
-                analysis.symbols.append(symbol)
+                analysis.add_symbol(symbol)
                 analysis.symbol_by_name.setdefault(generic_name, symbol)
             if func_name:
                 start_line = node.start_point[0] + 1
@@ -796,7 +807,7 @@ def _extract_symbols_from_tree(
                     cyclomatic_complexity=compute_cyclomatic_complexity(node, "julia"),
                     line_span=end_line - start_line + 1,
                 )
-                analysis.symbols.append(symbol)
+                analysis.add_symbol(symbol, shape_from=node)
                 analysis.symbol_by_name[func_name] = symbol
 
         # Short-form function definition: f(x) = expr  (or typed f(x)::Int = expr)
@@ -841,7 +852,8 @@ def _extract_symbols_from_tree(
                         cyclomatic_complexity=compute_cyclomatic_complexity(node, "julia"),
                         line_span=end_line - start_line + 1,
                     )
-                    analysis.symbols.append(symbol)
+                    # The whole assignment: its right side is the body.
+                    analysis.add_symbol(symbol, shape_from=node)
                     analysis.symbol_by_name[func_name] = symbol
 
             # Module-level variable assignment (WI-jusus). const is handled by the
@@ -892,7 +904,7 @@ def _extract_symbols_from_tree(
                         # before this slice), so excluding them is no regression.
                         # It still reaches output/search/centrality via
                         # analysis.symbols.
-                        analysis.symbols.append(symbol)
+                        analysis.add_symbol(symbol)
 
         # Struct definition
         elif node.type == "struct_definition":
@@ -923,7 +935,7 @@ def _extract_symbols_from_tree(
                         name=struct_name, scope=struct_scope,
                     ),
                 )
-                analysis.symbols.append(symbol)
+                analysis.add_symbol(symbol)
                 analysis.symbol_by_name[struct_name] = symbol
 
                 # WI-jusus: emit member fields owned by this struct. Fields
@@ -971,7 +983,7 @@ def _extract_symbols_from_tree(
                     origin=PASS_ID,
                     origin_run_id=run_id,
                 )
-                analysis.symbols.append(symbol)
+                analysis.add_symbol(symbol)
                 analysis.symbol_by_name[abstract_name] = symbol
 
         # Macro definition
@@ -1007,7 +1019,7 @@ def _extract_symbols_from_tree(
                             origin=PASS_ID,
                             origin_run_id=run_id,
                         )
-                        analysis.symbols.append(symbol)
+                        analysis.add_symbol(symbol)
                         analysis.symbol_by_name[macro_name] = symbol
 
         # Const statement
@@ -1045,7 +1057,7 @@ def _extract_symbols_from_tree(
                         origin=PASS_ID,
                         origin_run_id=run_id,
                     )
-                    analysis.symbols.append(symbol)
+                    analysis.add_symbol(symbol)
                     # INV-vopap: a const IS a legit call target (`const f = () -> …`),
                     # so keep it resolvable — but never clobber a same-named
                     # function already in the resolver map (function-preferring
@@ -1053,11 +1065,6 @@ def _extract_symbols_from_tree(
                     existing = analysis.symbol_by_name.get(const_name)
                     if existing is None or existing.kind != "function":
                         analysis.symbol_by_name[const_name] = symbol
-
-    # Two methods of one function on one line (``f(x) = 1; f(x, y) = 2``) are
-    # two symbols with one location id: the later takes its ``@<column>``
-    # (ADR-0036 Ruling 1), before the edge pass reads an id off a symbol.
-    distinguish_same_line_ids(analysis.symbols)
     return analysis
 
 
