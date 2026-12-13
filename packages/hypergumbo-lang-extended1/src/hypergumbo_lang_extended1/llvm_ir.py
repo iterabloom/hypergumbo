@@ -35,6 +35,11 @@ Identity (WI-tusad): a ``define`` (kind ``function``) and a ``declare`` (kind
 module, so the scope chain is the name itself. Globals are kind ``variable``
 and take the backstop's variable formula.
 
+Shape (spec §6 ``shape_id``, WI-gifak): a ``define`` carries the shape of its
+whole ``fn_define`` (header and ``function_body`` of basic blocks), computed
+by the shared shape step from the node handed to ``FileAnalysis.add_symbol``.
+A ``declare`` has no body and carries none, nor does a global.
+
 The base class handles grammar checking, parser creation, file discovery,
 and result assembly. This module provides only the LLVM IR-specific
 extraction logic.
@@ -249,7 +254,9 @@ def _extract_symbols_from_tree(
                         cyclomatic_complexity=compute_cyclomatic_complexity(node, "llvm_ir"),
                         line_span=end_line - start_line + 1,
                     )
-                    analysis.add_symbol(symbol)
+                    # The whole ``fn_define`` (header and basic blocks) is
+                    # the shape's source (WI-gifak).
+                    analysis.add_symbol(symbol, shape_from=node)
                     analysis.symbol_by_name[name] = symbol
 
         elif node.type == "declare":
