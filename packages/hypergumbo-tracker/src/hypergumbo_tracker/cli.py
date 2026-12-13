@@ -75,6 +75,7 @@ from hypergumbo_tracker.models import (
     Tier,
     TrackerConfig,
     load_config,
+    ref_name_problem,
     resolve_actor,
 )
 from hypergumbo_tracker.store import (
@@ -2812,6 +2813,20 @@ def _cmd_reconcile(args: argparse.Namespace) -> int:
 # ---------------------------------------------------------------------------
 
 
+def _branch_argument(value: str) -> str:
+    """argparse type for ``--base-branch``: a valid git branch name.
+
+    The value becomes a git argument (``git fetch <remote> <branch>``), so it
+    gets the config's ``sync.branch`` check (``models.ref_name_problem``).
+    """
+    problem = ref_name_problem(value, branch=True)
+    if problem is not None:
+        raise argparse.ArgumentTypeError(
+            f"not a valid git branch name: {value!r} ({problem})"
+        )
+    return value
+
+
 def _build_parser() -> argparse.ArgumentParser:
     """Build the full CLI argument parser."""
     parser = argparse.ArgumentParser(
@@ -3076,6 +3091,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     p_reconcile.add_argument(
         "--base-branch", dest="base_branch", default=None,
+        type=_branch_argument,
         help="Target branch for the flush (default: the config's sync.branch)",
     )
     p_reconcile.add_argument(
@@ -3131,6 +3147,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     p_sync.add_argument(
         "--base-branch", dest="base_branch", default=None,
+        type=_branch_argument,
         help="Target branch (default: the config's sync.branch)",
     )
     p_sync.add_argument(
