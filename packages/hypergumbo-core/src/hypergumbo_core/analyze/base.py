@@ -356,6 +356,9 @@ class FileAnalysis:
     shape_from_for_symbol: dict[str, ShapeSource] = field(default_factory=dict)
     """Symbol id → what its ``shape_id`` is computed from, where that is not
     its ``node_for_symbol`` node (:meth:`add_symbol`'s ``shape_from``)."""
+    shape_keywords: frozenset[str] = frozenset()
+    """Words whose text the shape step keeps (:func:`cst_structure`): set by
+    an analyzer whose grammar spells control flow as plain symbols."""
     class_field_types: dict[str, dict[str, str]] = field(default_factory=dict)
     """Maps class/struct name → {field_name → type_name}.
 
@@ -1861,7 +1864,9 @@ SHAPE_SKIP_TYPES: frozenset[str] = frozenset(
 ShapeSource = Union["tree_sitter.Node", Sequence["tree_sitter.Node"]]
 
 
-def cst_structure(node: "tree_sitter.Node") -> str:
+def cst_structure(
+    node: "tree_sitter.Node", keywords: AbstractSet[str] = frozenset(),
+) -> str:
     """Build an S-expression skeleton of a CST subtree.
 
     Uses an explicit stack to avoid RecursionError on deeply nested code
@@ -1874,9 +1879,19 @@ def cst_structure(node: "tree_sitter.Node") -> str:
 
         (function_definition identifier (parameters identifier)
          (block (return_statement (binary_operator identifier integer))))
+
+    ``keywords``: words whose TEXT is part of the structure. In a grammar
+    that spells control flow as ordinary symbols (a Lisp's ``(if ...)``, an
+    Elixir ``if`` macro call), ``if`` and ``max`` are both a ``symbol``, and
+    ``(if (> x 1) 1 2)`` would share a shape with ``(max (> x 1) 1 2)``. A
+    named node whose text is one of them is emitted as ``type=text`` and not
+    descended. Only nodes no longer than the longest keyword are read, so an
+    analyzer that names none pays one comparison per node and gets the same
+    skeleton as before.
     """
     parts: list[str] = []
     skip = SHAPE_SKIP_TYPES
+    longest = max((len(k) for k in keywords), default=0)
     # Stack entries: (node | None, phase)
     #   phase 0 → process / open the node
     #   phase 1 → close the node (append ")")
@@ -1894,6 +1909,12 @@ def cst_structure(node: "tree_sitter.Node") -> str:
         # Skip anonymous nodes (punctuation) and filtered types
         if not current.is_named or current.type in skip:
             continue
+
+        if longest and current.end_byte - current.start_byte <= longest:
+            text = (current.text or b"").decode("utf-8", "replace")
+            if text in keywords:
+                parts.append(f"{current.type}={text}")
+                continue
 
         # Collect named, non-skip children
         named_children = [
@@ -1914,7 +1935,9 @@ def cst_structure(node: "tree_sitter.Node") -> str:
     return " ".join(parts)
 
 
-def compute_shape_id(source: ShapeSource) -> ShapeId:
+def compute_shape_id(
+    source: ShapeSource, keywords: AbstractSet[str] = frozenset(),
+) -> ShapeId:
     """The tree-sitter ``shape_id`` of one node, or of a run of sibling nodes.
 
     THE one tree-sitter shape walker (spec §6 shape_id): every analyzer that
@@ -1923,7 +1946,7 @@ def compute_shape_id(source: ShapeSource) -> ShapeId:
     A run hashes its members' skeletons in order, joined as one, so a run of
     one node has the same value as the node alone. An empty run is refused
     (``ValueError``): it would hash the empty skeleton, one shape every such
-    symbol would share.
+    symbol would share. ``keywords``: see :func:`cst_structure`.
 
     Walks the tree-sitter concrete syntax tree non-recursively, strips
     identifiers, literals, comments, and punctuation, then hashes the
@@ -1951,7 +1974,7 @@ def compute_shape_id(source: ShapeSource) -> ShapeId:
     )
     if not nodes:
         raise ValueError("compute_shape_id: an empty run of nodes has no shape")
-    return mint_shape_id(" ".join(cst_structure(n) for n in nodes))
+    return mint_shape_id(" ".join(cst_structure(n, keywords) for n in nodes))
 
 
 def stamp_shape_ids(analysis: "FileAnalysis") -> None:
@@ -1977,7 +2000,7 @@ def stamp_shape_ids(analysis: "FileAnalysis") -> None:
     for sym_id, source in sources.items():
         sym = last_by_id.get(sym_id)
         if sym is not None and sym.shape_id is None:
-            sym.shape_id = compute_shape_id(source)
+            sym.shape_id = compute_shape_id(source, analysis.shape_keywords)
 
 
 #: How a stable id is written when it is folded into ANOTHER id's hash input
