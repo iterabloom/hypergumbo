@@ -10,6 +10,7 @@ instead). The key itself, its absent value and its readers:
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -76,11 +77,28 @@ def test_messages_name_every_place_looked() -> None:
         for name in _GITHUB:
             assert name in message
         assert ".env" in message and "environment" in message
-        assert 'export GH_TOKEN="$(gh auth token)"' in message
+        assert "gh auth token" in message  # where the value can come from
     assert "FORGEJO_TOKEN" in none
     forgejo = sync.missing_forge_token_message("forgejo", _GITHUB)
     assert "FORGEJO_TOKEN" in forgejo
     assert "gh auth token" not in forgejo
+
+
+def test_messages_point_at_the_env_file_not_an_export() -> None:
+    """An ``export`` lasts only as long as its shell: after a reboot or in a
+    new terminal sync finds no token again. The repository's ``.env`` is read
+    on every run, so the messages give the line to put there, with the
+    first configured name, and never suggest ``export``."""
+    none = sync.no_forge_token_message(_GITHUB)
+    github = sync.missing_forge_token_message("github", _GITHUB)
+    forgejo = sync.missing_forge_token_message("forgejo", _GITHUB)
+    for message in (none, github, forgejo):
+        assert re.search(r"export +[A-Z_]+=", message) is None  # no export command
+        assert "outlasts a reboot" in message
+    assert "HG_GITHUB_TOKEN=<token>" in github and "HG_GITHUB_TOKEN=<token>" in none
+    assert "FORGEJO_TOKEN=<token>" in forgejo and "FORGEJO_TOKEN=<token>" in none
+    own = sync.missing_forge_token_message("github", ("MY_TOKEN",))
+    assert "MY_TOKEN=<token>" in own and "gh auth token" not in own
 
 
 def test_setup_check_accepts_gh_token(

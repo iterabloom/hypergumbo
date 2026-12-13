@@ -48,6 +48,44 @@ Extras:
 | `pip install 'hypergumbo-tracker[serve]'` | starlette, uvicorn, watchfiles, bcrypt, webauthn | `htrac serve`, the web server. Without it, `htrac serve` prints this install line and exits 1. |
 | `pip install 'hypergumbo-tracker[dedup]'` | onnxruntime, tokenizers | `htrac validate --deep-similar` (embedding near-duplicate warnings; downloads a ~140 MB model from huggingface.co on first use) |
 
+## Recommended deployment
+
+Two OS accounts: the human's (say `alice`) and the agent's (`alice_agent`,
+matching `actor_resolution.agent_usernames`); the next section creates them.
+More agent accounts work the same way, and every account that matches no
+pattern is a human.
+
+1. **One install that the agent can run but not change.** Install the tracker
+   once, non-editable, under the human's own account, from a release you
+   have reviewed (for example `pipx install hypergumbo-tracker`), where the
+   agent account can read and run it but not write it. Run human-authority
+   commands (`htrac init`, human-only statuses) from that copy. The checks
+   that refuse an agent run inside the tracker's own code, so an install the
+   agent can edit (an editable install in a checkout it writes, or a
+   virtualenv it owns) makes them advisory. Run by a human, `htrac setup`
+   warns when the code it is running can be changed by any other account:
+   owned by another account, or group- or other-writable. Repositories differ by their config, not by
+   their install: a key a config leaves out keeps the older behaviour, so one
+   install serves repositories set up at different versions. A repository
+   that develops the tracker itself keeps an editable install; that is a
+   development setup.
+2. **The config under `/etc`.** Host-protected mode ([Where the config comes
+   from](#where-the-config-comes-from)) keeps each repository's config in a
+   directory root owns, so no repository account, the agent's included, can
+   change the statuses, the human-only rules or the sync settings.
+3. **A token of the agent's own, in `.env`.** Auto-sync runs in the account
+   that ran the mutating command, usually the agent's, so its forge token
+   should be one made for that account: a fine-grained token limited to the
+   one repository (contents, pull requests and commit statuses), or a bot
+   account's, not the human's own login. Put it in the repository's `.env` as
+   `NAME=<token>`, `NAME` being the first variable of `sync.github_token_env`
+   (or `FORGEJO_TOKEN`) ([Syncing with a forge](#syncing-with-a-forge)).
+
+What the OS account does not cover: ops are text files in the repository, so
+an account that can write the repository can write an op claiming another
+author. The tracker checks the account when it writes an op, not when it
+reads one from another clone.
+
 ## Running the agent as its own OS user
 
 The tracker tells agents from humans by the OS account (`os.getuid()`): an
@@ -247,9 +285,12 @@ variable in this order, the first one set winning:
 | GitHub | the config's `sync.github_token_env`: `HG_GITHUB_TOKEN`, `GITHUB_TOKEN`, `GH_TOKEN` with the built-in defaults; `HG_GITHUB_TOKEN` alone in a config without the key |
 | Forgejo / Gitea | `FORGEJO_TOKEN` |
 
-With the GitHub CLI, where `GH_TOKEN` is listed: `export GH_TOKEN="$(gh auth
-token)"`. The tracker starts no program to find a token, and reads no variable
-the list leaves out.
+Keep the token in `.env`, not in an `export`: `.env` is read on every run,
+while an exported variable is gone after a reboot or in a new terminal. List
+`.env` in `.gitignore`, and let only the accounts that sync read it. With the
+GitHub CLI, where `GH_TOKEN` is listed, `gh auth token` prints the value to
+put there. The tracker starts no program to find a token, and reads no
+variable the list leaves out.
 
 **CI it can wait for:** sync merges only after the commit's combined status
 (the forge's commit-status API) reports success. A CI that posts commit

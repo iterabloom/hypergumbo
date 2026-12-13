@@ -26,8 +26,10 @@ Design:
   alone; built-in defaults: ``HG_GITHUB_TOKEN``, ``GITHUB_TOKEN``,
   ``GH_TOKEN``); a Forgejo remote's from ``FORGEJO_TOKEN``. The two forges'
   tokens are not interchangeable. No program is started to find one:
-  ``gh auth token`` is left to the user (the missing-token messages say how,
-  when ``GH_TOKEN`` is a name that is read).
+  ``gh auth token`` is left to the user. The missing-token messages give
+  the line to put in the repository's ``.env`` (read on every run, so it
+  outlasts a reboot, which an ``export`` does not), and name ``gh auth
+  token`` as a source of the value when ``GH_TOKEN`` is a name that is read.
   ``forge_backend()``, ``forge_token()``, ``api_base_from_url()`` and the
   missing-token messages are shared by preflight, the superseded-branch prune
   and ``htrac setup`` check 22, so all three resolve credentials the same way.
@@ -446,8 +448,17 @@ def _api_base_for(host: str, owner: str, repo: str) -> str:
 #: ``htrac setup`` check 22 (INV-zulin).
 FORGEJO_TOKEN_VARS: tuple[str, ...] = ("FORGEJO_TOKEN",)
 
-#: How a user of the GitHub CLI hands its token over without a file.
-_GH_CLI_HINT = 'with the GitHub CLI: export GH_TOKEN="$(gh auth token)"'
+#: Where the value can come from for a user of the GitHub CLI. It names no
+#: ``export``: a variable exported in a shell is gone after a reboot or in a
+#: new terminal, so the messages send the token to ``.env`` instead.
+_GH_CLI_HINT = "a GitHub CLI login prints its token with `gh auth token`"
+
+#: Why the messages name ``.env`` and not ``export``.
+_ENV_FILE_WHY = (
+    "it is read on every run and outlasts a reboot, which an exported "
+    "variable does not; list .env in .gitignore, and let only the accounts "
+    "that sync read it"
+)
 
 
 
@@ -479,11 +490,18 @@ def forge_token(
 
 
 def _looked_for(backends: tuple[str, ...], github_names: tuple[str, ...]) -> str:
-    """The variable names :func:`forge_token` reads for ``backends``, in order,
-    and the ``gh`` hint when ``GH_TOKEN`` is one of them."""
+    """The variable names :func:`forge_token` reads for ``backends``, in order;
+    then the line to put in ``.env`` for each backend (its first name), why a
+    file, and the ``gh`` hint when ``GH_TOKEN`` is one of the names."""
     names = [n for b in backends for n in _token_vars(b, github_names)]
+    lines = " or ".join(
+        f"`{_token_vars(b, github_names)[0]}=<token>`" for b in backends
+    )
     hint = f"; {_GH_CLI_HINT}" if "GH_TOKEN" in names else ""
-    return f"{', '.join(names)}){hint}"
+    return (
+        f"{', '.join(names)}). Put {lines} in the repository's .env "
+        f"({_ENV_FILE_WHY}){hint}"
+    )
 
 
 def no_forge_token_message(github_names: tuple[str, ...]) -> str:
