@@ -353,17 +353,19 @@ class MatlabAnalyzer(TreeSitterAnalyzer):
 
         # Pass 1: Collect all symbols
         for path in matlab_files:
+            analysis = FileAnalysis()
             try:
                 content = path.read_bytes()
                 tree = parser.parse(content)
-                analysis = FileAnalysis()
                 _extract_symbols_recursive(tree.root_node, path, repo_root, analysis, run_id, self)
                 # This analyze() replaces the base loop: run its shape step here.
                 stamp_shape_ids(analysis)
                 populate_docstrings_from_tree(tree.root_node, content, analysis.symbols)
-                symbols.extend(analysis.symbols)
-            except Exception:  # pragma: no cover
+            except Exception:
                 pass
+            # Outside the ``try``: a file whose walk raised part-way keeps the
+            # symbols made before the error.
+            symbols.extend(analysis.symbols)
 
         # Build symbol registry
         for sym in symbols:

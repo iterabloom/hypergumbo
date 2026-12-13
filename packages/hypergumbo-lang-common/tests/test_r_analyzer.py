@@ -437,3 +437,29 @@ def test_a_function_takes_the_shape_of_its_definition_not_its_binding(tmp_path) 
     assert by_name["up"].shape_id and by_name["down"].shape_id
     assert by_name["up"].shape_id != by_name["down"].shape_id
     assert by_name["eq"].shape_id == by_name["up"].shape_id
+
+
+def test_a_file_whose_extraction_fails_part_way_keeps_what_was_extracted(
+    tmp_path, monkeypatch,
+) -> None:
+    """A file whose symbol walk raises keeps the symbols made before the error
+    (WI-gifak review), and is counted as skipped."""
+    real = r_lang_module.compute_cyclomatic_complexity
+    calls = []
+
+    def fails_on_the_second_function(node, lang):
+        calls.append(node)
+        if len(calls) > 1:
+            raise RuntimeError("extraction failed part-way")
+        return real(node, lang)
+
+    monkeypatch.setattr(r_lang_module, "compute_cyclomatic_complexity",
+                        fails_on_the_second_function)
+    (tmp_path / "two.R").write_text(
+        "first <- function(x) { x }\nsecond <- function(y) { y }\n"
+    )
+    result = analyze_r_files(tmp_path)
+    names = {s.name for s in result.symbols}
+    assert "first" in names
+    assert "second" not in names
+    assert result.run.files_skipped == 1

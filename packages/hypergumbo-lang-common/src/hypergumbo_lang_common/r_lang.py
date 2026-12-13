@@ -1135,6 +1135,7 @@ class RAnalyzer(TreeSitterAnalyzer):
 
         # Pass 1: Extract symbols from all files
         for r_path in r_files:
+            analysis = FileAnalysis()
             try:
                 rel_path = r_path.relative_to(repo_root).as_posix()
                 source = r_path.read_bytes()
@@ -1142,7 +1143,6 @@ class RAnalyzer(TreeSitterAnalyzer):
                 files_analyzed += 1
 
                 # Extract symbols
-                analysis = FileAnalysis()
                 _extract_r_symbols(
                     tree.root_node,
                     source,
@@ -1156,7 +1156,6 @@ class RAnalyzer(TreeSitterAnalyzer):
                 # This analyze() replaces the base loop: run its shape step here.
                 stamp_shape_ids(analysis)
                 populate_docstrings_from_tree(tree.root_node, source, analysis.symbols)
-                symbols.extend(analysis.symbols)
 
                 # Store for pass 2
                 parsed_files.append((
@@ -1165,10 +1164,14 @@ class RAnalyzer(TreeSitterAnalyzer):
                     _sourced_paths(tree.root_node, source),
                 ))
 
-            except Exception as e:  # pragma: no cover
-                files_skipped += 1  # pragma: no cover
-                warnings_list.append(f"Failed to parse {r_path}: {e}")  # pragma: no cover
-                failed_files_list.append({"path": str(r_path.relative_to(repo_root)), "reason": f"{type(e).__name__}: {e}"})  # pragma: no cover
+            except Exception as e:
+                files_skipped += 1
+                warnings_list.append(f"Failed to parse {r_path}: {e}")
+                failed_files_list.append({"path": str(r_path.relative_to(repo_root)), "reason": f"{type(e).__name__}: {e}"})
+            # Outside the ``try``: a file whose walk raised part-way keeps the
+            # symbols made before the error (its edges are kept as they are
+            # appended), and is counted as skipped.
+            symbols.extend(analysis.symbols)
 
         r_tree = _RTree(repo_root, [f[0] for f in parsed_files], top_level, parser)
         import_scopes: dict[str, ImportScope] = {}
