@@ -901,6 +901,27 @@ _DEFAULT_CONFIG_RAW: dict[str, Any] = {
 }
 
 
+def default_status_for(config: TrackerConfig, kind: str) -> str:
+    """The status a new item of ``kind`` gets when none is named.
+
+    ``default_status`` when the kind allows it; otherwise (key absent, or the
+    kind's ``allowed_statuses`` exclude it) the first blocking status the kind
+    allows, else the kind's first allowed status. ``Store.add`` and the TUI's
+    New Item dialog both use this, so the dialog preselects what ``add``
+    would choose.
+    """
+    kind_config = config.kinds[kind]
+    allowed = kind_config.allowed_statuses
+    configured = config.default_status
+    if configured is not None and (allowed is None or configured in allowed):
+        return configured
+    if allowed is not None:
+        return next(
+            (s for s in config.blocking_statuses if s in allowed), allowed[0],
+        )
+    return config.blocking_statuses[0] if config.blocking_statuses else "todo_hard"
+
+
 def _repo_root_for_config_dir(config_dir: Path) -> Path | None:
     """Git toplevel containing ``config_dir``, or None outside a repo.
 

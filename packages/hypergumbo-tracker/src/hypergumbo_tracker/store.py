@@ -109,6 +109,7 @@ from hypergumbo_tracker.models import (
     CompiledItem,
     DiscussionEntry,
     TrackerConfig,
+    default_status_for,
     load_config,
     resolve_actor,
 )
@@ -1282,28 +1283,8 @@ class Store:
             )
 
         kind_config = self._config.kinds[kind]
-        configured = self._config.default_status
-        if status is None and configured is not None and (
-            kind_config.allowed_statuses is None
-            or configured in kind_config.allowed_statuses
-        ):
-            status = configured
         if status is None:
-            # No default_status (or the kind does not allow it): the first
-            # blocking status that's in allowed_statuses (so invariants don't
-            # default to todo_hard)
-            if kind_config.allowed_statuses is not None:
-                status = next(
-                    (s for s in self._config.blocking_statuses
-                     if s in kind_config.allowed_statuses),
-                    kind_config.allowed_statuses[0],
-                )
-            else:
-                status = (
-                    self._config.blocking_statuses[0]
-                    if self._config.blocking_statuses
-                    else "todo_hard"
-                )
+            status = default_status_for(self._config, kind)
 
         # Check per-kind allowed_statuses (reject deprecated with helpful message)
         if kind_config.allowed_statuses is not None and status not in kind_config.allowed_statuses:

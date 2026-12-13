@@ -133,7 +133,12 @@ from hypergumbo_tracker import journal, user_state
 from hypergumbo_tracker.hotspot_markup import render_hotspots
 from hypergumbo_tracker.id_matching import build_item_id_pattern
 from hypergumbo_tracker.item_nav_render import NavModalContent, build_nav_modal_content
-from hypergumbo_tracker.models import CompiledItem, FieldSchema, Tier
+from hypergumbo_tracker.models import (
+    CompiledItem,
+    FieldSchema,
+    Tier,
+    default_status_for,
+)
 from hypergumbo_tracker.nav_history import NavigationHistory
 from hypergumbo_tracker.store import (
     AmbiguousPrefixError,
@@ -1195,11 +1200,23 @@ class NewItemScreen(ModalScreen[dict[str, Any] | None]):
         kinds: list[str],
         statuses: list[str],
         kinds_config: dict[str, Any] | None = None,
+        default_status: Callable[[str], str] | None = None,
     ) -> None:
         super().__init__()
         self._kinds = kinds
         self._statuses = statuses
         self._kinds_config = kinds_config or {}
+        # kind -> the status ``add`` gives it (models.default_status_for);
+        # None preselects the first status listed.
+        self._default_status = default_status
+
+    def _preselected_status(self, kind: str, statuses: list[str]) -> str | None:
+        """The status the dialog shows first for ``kind``: what ``add`` would
+        choose when given none, if it is offered."""
+        if self._default_status is None or not kind:
+            return None
+        chosen = self._default_status(kind)
+        return chosen if chosen in statuses else None
 
     def _statuses_for_kind(self, kind: str) -> list[str]:
         """Return statuses allowed for the given kind, or all statuses."""
@@ -1226,8 +1243,10 @@ class NewItemScreen(ModalScreen[dict[str, Any] | None]):
             yield Static("Title:")
             yield Input(placeholder="Title", id="title-input")
             yield Static("Status:")
+            preselected = self._preselected_status(initial_kind, initial_statuses)
             yield Select[str](
                 status_options, id="status-select", allow_blank=False,
+                value=Select.BLANK if preselected is None else preselected,
             )
             yield Static("Priority:")
             yield Input(
@@ -1252,6 +1271,9 @@ class NewItemScreen(ModalScreen[dict[str, Any] | None]):
         status_select = self.query_one("#status-select", Select)
         new_options = [(s, s) for s in new_statuses]
         status_select.set_options(new_options)
+        preselected = self._preselected_status(kind, new_statuses)
+        if preselected is not None:
+            status_select.value = preselected
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "submit":
@@ -4631,7 +4653,10 @@ class TrackerApp(App[None]):
         kinds = list(config.kinds.keys())
         statuses = list(config.statuses)
         self.push_screen(
-            NewItemScreen(kinds, statuses, kinds_config=config.kinds),
+            NewItemScreen(
+                kinds, statuses, kinds_config=config.kinds,
+                default_status=lambda kind: default_status_for(config, kind),
+            ),
             callback=self._on_new_item,
         )
 
