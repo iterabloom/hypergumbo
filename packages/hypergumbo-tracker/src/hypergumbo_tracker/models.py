@@ -772,6 +772,11 @@ def _parse_config_dict(raw: dict[str, Any]) -> TrackerConfig:
     # Parse the default status of a new item (None: the blocking-status rule)
     default_status = raw.get("default_status")
     if default_status is not None:
+        if not isinstance(default_status, str):
+            raise ConfigValidationError(
+                "'default_status' must be a status name, got "
+                f"{type(default_status).__name__} {default_status!r}"
+            )
         if default_status not in status_set:
             raise ConfigValidationError(
                 f"'default_status' references unknown status {default_status!r}"
