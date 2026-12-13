@@ -52,6 +52,9 @@ def _setup(repo: Path, root: Path) -> dict[str, CheckResult]:
     return {r.name: r for r in results}
 
 
+_ABSENT_NOTE = "(config unreadable: showing the defaults for an absent key)"
+
+
 def _unreadable_note(result: CheckResult) -> str:
     notes = [d for d in result.details if "could not be read" in d]
     assert len(notes) == 1, result
@@ -76,6 +79,11 @@ def test_invalid_config_keeps_the_absent_key_behaviour(tmp_path: Path) -> None:
     ), agents.details
     _unreadable_note(agents)
 
+    # The checks that show paths and the sync token from the absent-key
+    # values say that is what they show.
+    for name in ("recovery_hooks", "reflection_state", "sync_prerequisites"):
+        assert _ABSENT_NOTE in results[name].details, results[name]
+
 
 def test_a_section_of_the_wrong_type_is_reported_too(tmp_path: Path) -> None:
     """Not a ConfigValidationError: the loader fails on ``stop_hook: 5`` itself.
@@ -96,3 +104,4 @@ def test_a_readable_config_adds_no_note(tmp_path: Path) -> None:
     results = _setup(repo, root)
     for result in results.values():
         assert not any("could not be read" in d for d in result.details), result
+        assert _ABSENT_NOTE not in result.details, result

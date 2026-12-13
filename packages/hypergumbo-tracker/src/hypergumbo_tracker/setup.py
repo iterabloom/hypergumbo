@@ -3216,8 +3216,9 @@ def _loaded_config_or_defaults(root: Path) -> tuple[TrackerConfig, str | None]:
     existing repository whose config breaks keeps its wrapper scripts and its
     rule check rather than switching to what a new repository gets. The second
     value is the reason, one line, which ``run_setup`` adds to checks 16 and
-    17 (the two that read the ``setup`` keys); checks 6, 7 and 10c report the
-    config itself.
+    17 (the two that read the ``setup`` keys); checks 19c, 21 and 22 (which
+    read ``paths`` and ``sync``) say they show the absent-key defaults;
+    checks 6, 7 and 10c report the config itself.
     """
     from hypergumbo_tracker.models import load_config
     from hypergumbo_tracker.protected_config import ProtectedConfigError
@@ -3297,10 +3298,20 @@ def run_setup(
     results.append(_check_stop_hook(repo_root))            # 18
     results.append(_check_precommit_hook(repo_root))       # 19
     results.append(_check_hooks_path(repo_root))           # 19b
-    results.append(_check_recovery_hooks(repo_root, config))  # 19c
+    recovery = _check_recovery_hooks(repo_root, config)    # 19c
+    results.append(recovery)
     results.append(_check_autonomous_mode(repo_root))      # 20
-    results.append(_check_reflection_state(repo_root, config))  # 21
-    results.append(_check_sync_prerequisites(root, repo_root, config))  # 22
+    following_paths = [
+        recovery,
+        _check_reflection_state(repo_root, config),            # 21
+        _check_sync_prerequisites(root, repo_root, config),    # 22
+    ]
+    results.extend(following_paths[1:])
+    if unreadable is not None:
+        for result in following_paths:
+            result.details.append(
+                "(config unreadable: showing the defaults for an absent key)"
+            )
     results.append(_check_install_provenance(root, repo_root))  # 23
 
     return results
