@@ -35,6 +35,14 @@ Symbols Extracted
   ``be name(params)`` signature (WI-rokus; the registry has no behaviour kind)
 - **Fields**: var/let field definitions whose name does not start with ``_``
 
+Shape (spec §6 ``shape_id``, WI-gifak): a constructor, method or behaviour
+with a ``block`` carries the shape of its whole declaration (name, parameters,
+return type, body); a ``fun`` of an interface or trait written with no body
+carries none. A class with members carries the shape of its whole definition.
+Actors, interfaces, traits and primitives carry none: ``repeat-finder`` does
+not compare those kinds. The shared shape step computes each from the node
+handed to ``FileAnalysis.add_symbol`` as ``shape_from``.
+
 Edges Extracted
 ---------------
 - **calls**: Method and constructor invocations
@@ -65,6 +73,7 @@ from hypergumbo_core.analyze.base import (
     SymbolsAt,
     TreeSitterAnalyzer,
     enclosing_declared_symbol,
+    find_child_by_type,
     make_doc_symbol_ids,
     make_file_id,
     make_unresolved_edge,
@@ -297,6 +306,17 @@ def _extract_field(
     )
 
 
+def _shape_source(
+    node: "tree_sitter.Node", body_type: str,
+) -> Optional["tree_sitter.Node"]:
+    """What a declaration's ``shape_id`` is computed from (WI-gifak): the whole
+    declaration when it has a ``body_type`` child (a ``block`` for a
+    constructor, method or behaviour; ``members`` for a class), else nothing.
+    An interface's or trait's ``fun`` with no block has no body, so no shape.
+    """
+    return node if find_child_by_type(node, body_type) is not None else None
+
+
 def _extract_members(
     node: "tree_sitter.Node", rel_path: str, current_type: str,
     analysis: FileAnalysis, symbol_registry: dict[str, str],
@@ -306,13 +326,13 @@ def _extract_members(
         if child.type == "constructor":
             sym = _extract_constructor(child, rel_path, current_type)
             if sym:
-                analysis.add_symbol(sym)
+                analysis.add_symbol(sym, shape_from=_shape_source(child, "block"))
                 symbol_registry[sym.name] = sym.id
                 analysis.symbol_by_name[sym.name] = sym
         elif child.type in ("method", "behavior"):
             sym = _extract_method(child, rel_path, current_type)
             if sym:
-                analysis.add_symbol(sym)
+                analysis.add_symbol(sym, shape_from=_shape_source(child, "block"))
                 symbol_registry[sym.name] = sym.id
                 analysis.symbol_by_name[sym.name] = sym
         elif child.type == "field":
@@ -387,7 +407,12 @@ def _extract_type_definition(
         signature=f"{type_kind} {name}",
         meta=meta,
     )
-    analysis.add_symbol(symbol)
+    # A class is compared by ``repeat-finder``, so it carries the shape of its
+    # definition when it has members; the other type kinds are not compared.
+    analysis.add_symbol(
+        symbol,
+        shape_from=_shape_source(node, "members") if type_kind == "class" else None,
+    )
     symbol_registry[name] = symbol_id
     analysis.symbol_by_name[name] = symbol
 
