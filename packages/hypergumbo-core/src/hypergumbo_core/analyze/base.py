@@ -1982,8 +1982,10 @@ def stamp_shape_ids(analysis: "FileAnalysis") -> None:
 
     THE ONE SHAPE STEP. The base class's per-file loop calls it, and so does
     every analyzer that replaces ``analyze()`` with its own loop and keeps
-    its nodes in a :class:`FileAnalysis` (c and csharp): before it existed
-    each such analyzer carried a copy of the loop. The shape is computed from the
+    its nodes in a :class:`FileAnalysis` (c, csharp, cmake, scheme, racket,
+    matlab, r, scss, purescript and others; grep for the name): before it
+    existed each such analyzer carried a copy of the loop, or had none. QML,
+    which keeps no ``FileAnalysis``, calls :func:`compute_shape_id` itself. The shape is computed from the
     ``shape_from`` the analyzer gave (``FileAnalysis.shape_from_for_symbol``),
     else from the symbol's node (``node_for_symbol``). A shape already set
     (an analyzer that computed it by hand) is never replaced. The maps are

@@ -24,8 +24,8 @@ WHY A NULL MAY BE RIGHT. A shape is a hash of parsed code structure (spec §6
 BODY, and honestly gets none when (i) the declaration has no body, (ii) the
 analyzer has no parse tree, or (iii) the grammar gives the body as one opaque
 node (WI-gifak, stage 4 decisions). :data:`NO_SHAPE_REASONS` names such cells,
-each with its reason; every other cell of the baseline is "not yet covered",
-work for stage 3, and the list may only shrink.
+each with its reason; every other cell of the baseline would be work not
+yet done, and since stage 3 there is none: every live cell has a reason.
 
 THE SPEC'S COVERAGE BULLET (§6 ``shape_id``, "Coverage") names the languages
 that carry a shape and those whose callables carry none, with four counts,
@@ -65,8 +65,9 @@ OPAQUE_BODY = "opaque body"
 
 #: ``(language, kind)`` cells whose nodes carry no shape ON PURPOSE, each with
 #: one of the three reasons first, then why. A cell here must be a live
-#: ``no_shape`` cell (a stale reason fails), and every ``no_shape`` cell not
-#: here is "not yet covered". Decisions D3-D6 of WI-gifak's stage 4 note.
+#: ``no_shape`` cell (a stale reason fails), and every live cell must be here
+#: (:func:`test_every_cell_without_a_shape_has_a_reason`). Decisions D3-D8 of
+#: WI-gifak's stage 4 note, and the stage-3 workers' findings.
 NO_SHAPE_REASONS: dict[tuple[str, str], str] = {
     ("gnuplot", "function"): (
         f"{NO_TREE}: line patterns only, and no gnuplot grammar on PyPI; a "
@@ -81,6 +82,31 @@ NO_SHAPE_REASONS: dict[tuple[str, str], str] = {
         f"{BODYLESS}: a service function holds a name and type names (D5)"),
     ("capnp", "method"): (
         f"{BODYLESS}: an interface method holds a name and type names (D5)"),
+    ("agda", "function"): (
+        f"{BODYLESS}: a data constructor, postulate or primitive is a type "
+        "signature with no clauses (D8)"),
+    ("cpp", "method"): (
+        f"{BODYLESS}: a pure virtual declaration (virtual ... = 0;)"),
+    ("dart", "constructor"): (
+        f"{BODYLESS}: a constructor declared with no body (Mod();)"),
+    ("fsharp", "method"): (
+        f"{BODYLESS}: an abstract slot (member_signature)"),
+    ("haskell", "class"): (
+        f"{BODYLESS}: a type class of method signatures alone (a class with "
+        "a default method is shaped)"),
+    ("julia", "function"): (
+        f"{BODYLESS}: a zero-method generic function (function f end)"),
+    ("purescript", "class"): (
+        f"{BODYLESS}: a PureScript class body holds only signatures"),
+    ("purescript", "function"): (
+        f"{BODYLESS}: a class member's type signature (functions with "
+        "equations are shaped)"),
+    ("python", "class"): (
+        f"{NO_TREE}: the gRPC linker's servicer marker node, minted from a "
+        "text pattern over a class the analyzer already shapes (WI-zazaz)"),
+    ("python", "function"): (
+        f"{NO_TREE}: the gRPC linker's stub marker node, minted from a text "
+        "pattern over a function the analyzer already shapes (WI-zazaz)"),
     ("makefile", "function"): (
         f"{OPAQUE_BODY}: a define parses as define_directive (word, raw_text), "
         "so every define would share one shape (D6)"),
@@ -163,6 +189,18 @@ def test_every_stated_reason_is_a_live_cell_and_names_one_of_the_three(runs) -> 
     unnamed = [cell for cell, why in NO_SHAPE_REASONS.items()
                if not why.startswith((BODYLESS, NO_TREE, OPAQUE_BODY))]
     assert unnamed == []
+
+
+def test_every_cell_without_a_shape_has_a_reason(runs) -> None:
+    """Stage 3 left no callable unshaped without a reason: a new cell (an
+    analyzer that stops handing its nodes over, or a new language) fails here
+    until its analyzer gives it shapes or the cell is named with a reason."""
+    live = shape_census(_fixture_nodes(runs, "with"))
+    cells = {(language, kind) for language, kinds in live.items() for kind in kinds}
+    assert cells - set(NO_SHAPE_REASONS) == set(), (
+        "cells with no shape and no reason: "
+        f"{sorted(cells - set(NO_SHAPE_REASONS))}. {REMEDY}"
+    )
 
 
 def _spec_coverage_bullet() -> str:
