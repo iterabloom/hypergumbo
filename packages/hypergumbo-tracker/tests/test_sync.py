@@ -1559,7 +1559,11 @@ class TestPreflightCheck:
         )
         result = preflight_check(tmp_path)
         assert not result.ok
-        assert "auto-pr in flight" in result.error
+        assert result.error == (
+            "a pull request is in flight: .git/PR_PENDING, the pull-request gate "
+            "file (hypergumbo's auto-pr writes it while its pull request is in "
+            "flight) exists. Wait until it is removed."
+        )
 
     @patch("hypergumbo_tracker.sync._git")
     @patch("hypergumbo_tracker.sync._load_env")
@@ -3875,14 +3879,14 @@ class TestCmdSync:
             "hypergumbo_tracker.sync.preflight_check"
         ) as mock_pre:
             mock_pre.return_value = PreflightResult(
-                ok=False, error="auto-pr in flight"
+                ok=False, error="a pull request is in flight"
             )
             with pytest.raises(SystemExit) as exc_info:
                 main(["sync"])
 
         assert exc_info.value.code == 1
         captured = capsys.readouterr()
-        assert "auto-pr in flight" in captured.err
+        assert "a pull request is in flight" in captured.err
 
     @patch("subprocess.run")
     def test_sync_success(

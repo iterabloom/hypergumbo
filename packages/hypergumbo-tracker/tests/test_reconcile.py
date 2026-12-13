@@ -128,14 +128,15 @@ def test_reconcile_errors_outside_a_git_repository(
     assert "not inside a git repository" in capsys.readouterr().err
 
 
-def test_reconcile_refuses_while_auto_pr_holds_the_gate(
+def test_reconcile_refuses_while_the_pull_request_gate_file_exists(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """An auto-pr in flight is the one state where this must not run.
+    """A pull request in flight is the one state where this must not run.
 
-    ``auto-pr`` copies the ops dirs aside and restores them around its own
-    rebase; syncing or fast-forwarding underneath it is how the two end up
-    fighting over the same files.
+    Its writer (hypergumbo's ``auto-pr``) copies the ops dirs aside and
+    restores them around its own rebase; syncing or fast-forwarding underneath
+    it is how the two end up fighting over the same files. The message speaks
+    of the gate file and names auto-pr only as its writer.
     """
     from hypergumbo_tracker.cli import _cmd_reconcile
 
@@ -144,8 +145,12 @@ def test_reconcile_refuses_while_auto_pr_holds_the_gate(
     rc = _cmd_reconcile(_ns(repo))
     assert rc == 1
     err = capsys.readouterr().err
-    assert "PR_PENDING" in err
-    assert "auto-pr" in err
+    assert err.startswith(
+        "reconcile: a pull request is in flight: .git/PR_PENDING, the "
+        "pull-request gate file (hypergumbo's auto-pr writes it while its pull "
+        "request is in flight) exists."
+    )
+    assert "an auto-pr is in flight" not in err
 
 
 # ---------------------------------------------------------------------------
