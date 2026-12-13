@@ -424,18 +424,38 @@ def _agent_resolutions(config: TrackerConfig) -> list[str]:
     ]
 
 
+def _resolution_example(config: TrackerConfig) -> tuple[str, str] | None:
+    """(example item ID, status) for the block's "resolve an item" commands.
+
+    The first kind, in config order, that allows one of the resolved statuses
+    an agent may set, with the first such status: an example the tracker
+    accepts (``update`` refuses a status the item's kind does not allow).
+    None when no kind allows any.
+    """
+    resolutions = _agent_resolutions(config)
+    for kind in config.kinds.values():
+        for status in resolutions:
+            if kind.allowed_statuses is None or status in kind.allowed_statuses:
+                return f"{kind.prefix}-foo", status
+    return None
+
+
 def render_managed_block_content(config: TrackerConfig) -> str:
     """The managed AGENTS.md block for ``config``.
 
     The text is written into an adopting repository and agents act on it, so
-    every status it names comes from the config the tracker loads: the
-    resolution examples use the resolved statuses an agent may set, and the
-    ``needs_human_review`` paragraph appears only when that status exists.
-    A config with no such resolved status gets no resolution paragraph and no
+    every status and kind it names comes from the config the tracker loads:
+    the resolution example is an item of a configured kind set to a resolved
+    status that kind allows (:func:`_resolution_example`), the Quick Reference
+    creates the configured kinds, and the ``needs_human_review`` paragraph
+    appears only when that status exists. A config where no kind allows a
+    resolved status an agent may set gets no resolution paragraph and no
     "Resolve item" row, rather than an example the tracker would reject.
     """
     resolutions = _agent_resolutions(config)
     offered = _offered_statuses(config)
+    example = _resolution_example(config)
+    closing = f"close {example[0]}, " if example else ""
     parts = [
         """\
 ### Tracker (Tool Usage)
@@ -469,12 +489,14 @@ updates for a logical unit of work, then commit once with a summary message.
 **Commit Convention:** Tracker-only changes use a `tracker:` \
 conventional-commit prefix:
 ```
-tracker: close INV-foo, update 3 work items
+tracker: """
+        + closing
+        + """update 3 items
 ```
 """
     ]
-    if resolutions:
-        example = resolutions[0]
+    if example is not None:
+        item_id, status = example
         named = ", ".join(f"`{s}`" for s in resolutions)
         parts.append(
             f"""
@@ -482,10 +504,10 @@ tracker: close INV-foo, update 3 work items
 ({named}), always record WHY by following up with a \
 discussion entry:
 ```bash
-htrac update WI-foo --status {example}
-htrac discuss WI-foo "Fixed in PR #1234. Root cause was X."
+htrac update {item_id} --status {status}
+htrac discuss {item_id} "Fixed in PR #1234. Root cause was X."
 ```
-Alternatively, combine: `htrac update WI-foo --status {example} \
+Alternatively, combine: `htrac update {item_id} --status {status} \
 --note "Fixed in PR #1234."` (`--note` is shorthand for `discuss`). \
 Omitting the rationale loses context about why work was completed or deferred.
 """
@@ -493,12 +515,14 @@ Omitting the rationale loses context about why work was completed or deferred.
     rows = [
         "| `htrac ready` | Pick next work item |",
         "| `htrac show <ID>` | Read item state |",
-        "| `htrac add --kind work_item ...` | Create work item |",
-        "| `htrac add --kind invariant ...` | Create invariant |",
+        *(
+            f"| `htrac add --kind {kind} ...` | Create {kind.replace('_', ' ')} |"
+            for kind in config.kinds
+        ),
     ]
-    if resolutions:
+    if example is not None:
         rows.append(
-            f"| `htrac update <ID> --status {resolutions[0]} "
+            f"| `htrac update <ID> --status {example[1]} "
             f'--note "..."` | Resolve item |'
         )
     rows += [
