@@ -95,7 +95,7 @@ def _recover(repo_root: Path) -> None:
         journal.recover(repo_root, root)
 
 
-def _run(argv: Sequence[str], stdin: TextIO) -> None:
+def _dispatch(argv: Sequence[str], stdin: TextIO) -> None:
     """Decide and, when the command can have dropped ops, restore them."""
     if not argv or argv[0] not in HOOK_NAMES:
         return
@@ -116,7 +116,7 @@ def _run(argv: Sequence[str], stdin: TextIO) -> None:
     _recover(repo_root)
 
 
-def main(argv: Sequence[str], stdin: TextIO | None = None) -> int:
+def run_hook(argv: Sequence[str], stdin: TextIO | None = None) -> int:
     """Run hook ``argv[0]`` with git's arguments ``argv[1:]``; always 0.
 
     ``stdin`` is where reference-transaction's ref lines are read from
@@ -126,7 +126,7 @@ def main(argv: Sequence[str], stdin: TextIO | None = None) -> int:
     sink = io.StringIO()
     try:
         with contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink):
-            _run(argv, sys.stdin if stdin is None else stdin)
+            _dispatch(argv, sys.stdin if stdin is None else stdin)
     except BaseException:
         pass  # a hook must never fail the git command it rides on
     return 0

@@ -51,7 +51,7 @@ def _run(
     monkeypatch: pytest.MonkeyPatch, cwd: Path, argv: list[str], stdin: str = "",
 ) -> int:
     monkeypatch.chdir(cwd)
-    return git_hooks.main(argv, stdin=io.StringIO(stdin))
+    return git_hooks.run_hook(argv, stdin=io.StringIO(stdin))
 
 
 @pytest.fixture()
@@ -232,7 +232,7 @@ class TestNeverFailsAndPrintsNothing:
         repo, ops_file = dropped
         monkeypatch.chdir(repo)
         monkeypatch.setattr("sys.stdin", io.StringIO(_REMOTE))
-        git_hooks.main(["reference-transaction", "committed"])
+        git_hooks.run_hook(["reference-transaction", "committed"])
         assert not ops_file.exists()
 
 

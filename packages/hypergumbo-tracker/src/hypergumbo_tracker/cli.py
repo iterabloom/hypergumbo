@@ -3931,7 +3931,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.command == "git-hook":
         from hypergumbo_tracker import git_hooks
 
-        raise SystemExit(git_hooks.main([args.hook_name, *args.hook_args]))
+        raise SystemExit(git_hooks.run_hook([args.hook_name, *args.hook_args]))
     if args.command == "reconcile":
         raise SystemExit(_cmd_reconcile(args))
     if args.command == "sync":
