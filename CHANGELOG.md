@@ -12,6 +12,10 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 ## [Unreleased]
 
+### Changed
+
+- **`repeat-finder` says which callables it could not compare, and compares constructors, getters, setters and subscripts too.** A function or method needs a `shape_id` to be compared, and in 37 of the 79 languages that emit one no analyzer gives it any: the command now prints, per language and kind, how many it saw and how many had no shape (JSON: `no_shape_groups`, `summary.not_compared_no_shape`), so a language it is blind to reads as blind instead of as clone-free. It compares classes and every node that carries a complexity figure, so constructors, getters, setters and subscripts join functions and methods. A cluster of functions or methods whose complexity could not be measured no longer passes `--min-complexity` as if it were complex: it is counted in a labelled line and shown with `--include-unknown-complexity`. The view has its own schema version (`REPEAT_FINDER_SCHEMA_VERSION`, 0.2.0).
+
 ### Fixed
 
 - **Python analysis no longer re-reads the I/O catalogue each time it looks up a module that is not a file of the repository** (a slowdown that shipped in 11.0.0). Every standard-library or undeclared third-party import a call went through cost a read of the catalogue files. On hypergumbo's own tree (2,608 Python files) the Python pass took 547 s and now takes 208 s, and a cold run of the whole tool 563 s where it took 935 s; the symbols and edges are the same.
@@ -23,6 +27,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 ### Development tools and CI
 
+- **A test holds each language's count of callables without a shape against a baseline.** `test_shape_census_gate.py` counts, per language and kind on the per-language fixture corpus, the callables `repeat-finder` would compare that carry no `shape_id`; a count may only fall, the cells that carry none on purpose (no body, no parse tree, an opaque body) are named with their reason, and the spec's list of languages without shapes is checked against the same run. Every analyzer that keeps symbol nodes now gets its shapes from one shared step (the C and C# copies of the loop are gone), which can also hash a run of sibling nodes for grammars that split a declaration in two.
 - **The I/O allowlist says what the code does for two backends.** Its scip-typescript entries call the backend on by default when installed (they said opt-in), and the scip-python entry lists every program that launch starts and where its script lives. `scripts/show-site` shows the entry of a site inside a nested function, where it printed "no entry".
 - **CI and the local dev install take every package version from one file, `.ci/constraints.txt`.** Each install in the per-PR and scheduled full-suite pipelines and in `scripts/dev-install` passes `-c .ci/constraints.txt`, so a tool has one version everywhere: before, ruff was 0.15.0 locally, the newest 0.15.x in the lint step and 0.17.7 in the pytest step, and CI ran pytest 8.4.2 against a local 9.0.3. `scripts/refresh-ci-constraints` regenerates the file from the install lines themselves, resolving them together and holding back any release that Python 3.11 or 3.12 cannot install. The nightly matrix stays unpinned on purpose, as the early warning that a fresh install broke. Not pinned: the scip-java pipeline (its image's Python 3.14 cannot be checked from a developer machine), build backends, container images and apt packages.
 - **`pytest-textual-snapshot` is installed with `--no-deps` everywhere**, at an exact pin: its `syrupy==4.8.0` requires `pytest<9`, which pulled CI's pytest down a major.
