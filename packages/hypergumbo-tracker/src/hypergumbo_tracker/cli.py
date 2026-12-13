@@ -161,11 +161,11 @@ def _get_cache_dir(tracker_root: Path) -> Path | None:
 # ---------------------------------------------------------------------------
 
 
-def _find_tracker_root(start: Path | None = None) -> Path:
-    """Find the .agent/ directory by walking up from start (or cwd).
+def _locate_tracker_root(start: Path | None = None) -> Path | None:
+    """The first .agent/ directory walking up from start (or cwd), or None.
 
-    Returns the first .agent/ directory found. Raises SystemExit(1) if
-    no tracker root is found.
+    Says nothing: :func:`_find_tracker_root` reports the absence for commands
+    that need a tracker, and ``setup`` (which creates one) reports its own.
     """
     current = start or Path.cwd()
     while True:
@@ -174,9 +174,19 @@ def _find_tracker_root(start: Path | None = None) -> Path:
             return candidate
         parent = current.parent
         if parent == current:
-            break
+            return None
         current = parent
 
+
+def _find_tracker_root(start: Path | None = None) -> Path:
+    """Find the .agent/ directory by walking up from start (or cwd).
+
+    Returns the first .agent/ directory found. Raises SystemExit(1) if
+    no tracker root is found.
+    """
+    found = _locate_tracker_root(start)
+    if found is not None:
+        return found
     print("error: no .agent/ directory found. Run 'init' first.", file=sys.stderr)
     raise SystemExit(EXIT_USER_ERROR)
 
@@ -2142,21 +2152,27 @@ def _cmd_setup(args: argparse.Namespace) -> int:
         if args.setup_root:
             root = Path(args.setup_root)
         else:
-            try:
-                root = _find_tracker_root()
-            except SystemExit:
-                root = Path.cwd() / ".agent"
+            root = _locate_tracker_root() or Path.cwd() / ".agent"
 
         return run_configure(root)
 
     if args.setup_root:
         root = Path(args.setup_root)
     else:
-        # Try to find existing .agent/ or default to cwd/.agent
-        try:
-            root = _find_tracker_root()
-        except SystemExit:
+        # The existing .agent/ above cwd, or a new one in cwd. Setup is the
+        # command that bootstraps a tracker, so a missing one is not an error:
+        # say what it is about to create (stderr under --json, which keeps
+        # stdout one JSON document).
+        located = _locate_tracker_root()
+        if located is not None:
+            root = located
+        else:
             root = Path.cwd() / ".agent"
+            print(
+                f"setup: no .agent/ directory here or above; creating the "
+                f"tracker in {root}",
+                file=sys.stderr if args.json else sys.stdout,
+            )
 
     # Warn if running as agent — config ownership and human-only fixes
     # work best when the human user runs setup.

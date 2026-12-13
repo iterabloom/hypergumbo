@@ -3955,6 +3955,33 @@ class TestCmdSetup:
             main(["setup"])
         assert exc_info.value.code == EXIT_SUCCESS
 
+    @pytest.mark.parametrize("as_json", [False, True])
+    def test_setup_before_init_says_what_it_creates(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], as_json: bool,
+    ) -> None:
+        """No .agent/ anywhere above: setup creates one and says so, and does
+        not tell the user to run init first (which it then would not need)."""
+        repo = tmp_path / "fresh"
+        repo.mkdir()
+        argv = (["--json"] if as_json else []) + ["setup"]
+        with (
+            patch("hypergumbo_tracker.cli.Path.cwd", return_value=repo),
+            patch(
+                "hypergumbo_tracker.setup.resolve_actor",
+                return_value=("human", "alice"),
+            ),
+            pytest.raises(SystemExit) as exc_info,
+        ):
+            main(argv)
+        assert exc_info.value.code == EXIT_SUCCESS
+        captured = capsys.readouterr()
+        said = captured.err if as_json else captured.out
+        assert "Run 'init' first" not in captured.out + captured.err
+        assert f"creating the tracker in {repo / '.agent'}" in said
+        assert (repo / ".agent" / "tracker" / ".ops").is_dir()
+        if as_json:
+            json.loads(captured.out)
+
     def test_setup_with_errors_exit_code_1(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
@@ -3988,7 +4015,7 @@ class TestCmdSetup:
         (root / "tracker-workspace" / "stealth").mkdir(parents=True)
 
         with (
-            patch("hypergumbo_tracker.cli._find_tracker_root", return_value=root),
+            patch("hypergumbo_tracker.cli._locate_tracker_root", return_value=root),
             patch(
                 "hypergumbo_tracker.setup.resolve_actor",
                 return_value=("human", "alice"),
