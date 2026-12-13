@@ -12,6 +12,12 @@ This analyzer uses tree-sitter to parse Clojure files and extract:
   emitted as ``method`` — a first-class callable kind here)
 - Per-symbol ``meta`` (visibility, and ``constructed_from`` for def forms
   whose value is a constructor call), cyclomatic complexity and line span
+- A ``shape_id`` for each callable (``defn``, ``defmacro``, ``defmethod``),
+  hashed from its whole def form, the body forms included (spec §6
+  ``shape_id``; :func:`_extract_symbols_from_file`). The grammar gives every
+  form as a list of symbols, so ``if`` and a call of the same arguments are
+  one skeleton: the shape tells nesting and literal kinds apart, not which
+  special form a list heads.
 - Function call relationships: a call in a ``defn`` starts at it (found
   by position); a call that runs when the namespace loads (a top-level
   form, a ``def`` value, a script's guarded block) starts at the file node
@@ -120,7 +126,6 @@ from hypergumbo_core.analyze.base import (
     AnalysisResult,
     FileAnalysis,
     TreeSitterAnalyzer,
-    distinguish_same_line_ids,
     find_child_by_type,
     iter_tree,
     make_file_id,
@@ -363,8 +368,14 @@ def _extract_symbols_from_file(
     source: bytes,
     file_path: str,
     run_id: str,
-) -> list[Symbol]:
-    """Extract all symbols from a parsed Clojure file.
+    analysis: FileAnalysis,
+) -> None:
+    """Add every symbol of a parsed Clojure file to ``analysis``.
+
+    A callable (``defn``, ``defmacro``, ``defmethod``) hands over its whole
+    def form, head and body forms both, for its ``shape_id``
+    (``FileAnalysis.add_symbol``'s ``shape_from``; spec §6 ``shape_id``). Shape
+    only: the docstring is left to the base loop's position lookup, as before.
 
     Detects:
     - ns (namespace)
@@ -374,8 +385,10 @@ def _extract_symbols_from_file(
     - defprotocol (protocols)
     - defrecord, deftype (records/types)
     - defmulti (multimethods)
+
+    ``add_symbol`` gives a second same-name declaration on one line its
+    ``@<column>`` (ADR-0036 Ruling 1) before the edge pass reads an id.
     """
-    symbols: list[Symbol] = []
     current_ns = ""
 
     for node in iter_tree(tree.root_node):
@@ -401,7 +414,7 @@ def _extract_symbols_from_file(
                             end_col=node.end_point[1],
                         )
                         sym_id = make_symbol_id("clojure", file_path, start_line, end_line, ns_name, "module")
-                        symbols.append(Symbol(
+                        analysis.add_symbol(Symbol(
                             id=sym_id,
                             name=ns_name,
                             qualified_name=ns_name,
@@ -457,7 +470,7 @@ def _extract_symbols_from_file(
                                     else {PARAMETERS_KEY: parameters},
                                 ),
                             )
-                        symbols.append(Symbol(
+                        analysis.add_symbol(Symbol(
                             id=sym_id,
                             stable_id=stable_id,
                             name=def_name,
@@ -481,13 +494,7 @@ def _extract_symbols_from_file(
                             line_span=(
                                 end_line - start_line + 1 if is_callable else None
                             ),
-                        ))
-
-    # Two same-name declarations on one line are two symbols with one
-    # location id: the later takes its ``@<column>`` (ADR-0036 Ruling 1),
-    # before the edge pass reads an id off a symbol.
-    distinguish_same_line_ids(symbols)
-    return symbols
+                        ), shape_from=node if is_callable else None)
 
 
 def _declared_name(kind: str, namespace: str, name: str) -> Optional[str]:
@@ -1441,9 +1448,8 @@ class ClojureAnalyzer(TreeSitterAnalyzer):
     ) -> FileAnalysis:
         """Extract symbols from a Clojure file."""
         analysis = FileAnalysis()
-        symbols = _extract_symbols_from_file(tree, source, rel_path, run.execution_id)
-        analysis.symbols = symbols
-        for sym in symbols:
+        _extract_symbols_from_file(tree, source, rel_path, run.execution_id, analysis)
+        for sym in analysis.symbols:
             analysis.symbol_by_name[sym.name] = sym
             if sym.kind == "module":
                 self._namespace_files.setdefault(sym.name, []).append(rel_path)

@@ -10,6 +10,12 @@ This analyzer uses tree-sitter to parse Common Lisp files and extract:
 - Structure definitions (defstruct)
 - Variable (defvar, defparameter) and constant (defconstant) definitions
 - Generic function definitions (defgeneric)
+- A ``shape_id`` for each ``defun``, ``defmacro`` and ``defmethod``, hashed
+  from the whole form, body included (spec §6 ``shape_id``); a
+  ``defgeneric`` has no body and gets none. The grammar gives a form as a
+  list of symbols, so an ``if`` and a call of the same arguments are one
+  skeleton: the shape tells nesting and literal kinds apart, not which
+  special form a list heads.
 - Function call relationships
 - Import edges from `use-package` forms (file -> package)
 
@@ -87,7 +93,6 @@ from hypergumbo_core.analyze.base import (
     make_file_id,
     make_symbol_id,
     node_text,
-    distinguish_same_line_ids,
     SymbolsAt,
     symbol_declared_by,
     symbols_at,
@@ -112,6 +117,12 @@ PASS_ID = make_pass_id("commonlisp")
 _COMMONLISP_CALLABLE_KINDS: frozenset[str] = frozenset(
     {"function", "macro", "method", "generic"}
 )
+
+#: The callable kinds that get a ``shape_id``: those with a body. A
+#: ``defgeneric`` declares a lambda list and options; its bodies are its
+#: ``defmethod`` forms, so it gets none ("no body, no shape", spec §6
+#: ``shape_id``).
+_COMMONLISP_SHAPED_KINDS: frozenset[str] = _COMMONLISP_CALLABLE_KINDS - {"generic"}
 
 
 def find_commonlisp_files(repo_root: Path) -> Iterator[Path]:
@@ -358,8 +369,17 @@ def _extract_symbols_from_file(
     source: bytes,
     file_path: str,
     run_id: str,
-) -> list[Symbol]:
-    """Extract all symbols from a parsed Common Lisp file.
+    analysis: FileAnalysis,
+) -> None:
+    """Add every symbol of a parsed Common Lisp file to ``analysis``.
+
+    A ``defun``, ``defmacro`` or ``defmethod`` hands over its whole form (the
+    ``defun`` node, or the list an uppercase ``DEFUN`` parses to), header and
+    body both, for its ``shape_id`` (:data:`_COMMONLISP_SHAPED_KINDS`). Shape
+    only (``add_symbol``'s ``shape_from``): the docstring stays the base
+    loop's position lookup. ``add_symbol`` gives a second same-name
+    declaration on one line its ``@<column>`` (ADR-0036 Ruling 1) before the
+    edge pass reads an id off a symbol.
 
     Detects:
     - defpackage (packages)
@@ -371,7 +391,6 @@ def _extract_symbols_from_file(
     - defstruct (structures)
     - defvar, defparameter, defconstant (variables)
     """
-    symbols: list[Symbol] = []
     package = ""
 
     for node in iter_tree(tree.root_node):
@@ -395,7 +414,7 @@ def _extract_symbols_from_file(
                 sym_id = make_symbol_id("commonlisp", file_path, start_line, end_line, name, kind)
                 # The ``defun`` node type is only produced by defun/defmacro/
                 # defmethod/defgeneric, so the kind is always callable here.
-                symbols.append(Symbol(
+                analysis.add_symbol(Symbol(
                     id=sym_id,
                     stable_id=stable_id,
                     name=name,
@@ -411,7 +430,7 @@ def _extract_symbols_from_file(
                         node, "commonlisp",
                     ),
                     line_span=end_line - start_line + 1,
-                ))
+                ), shape_from=node if kind in _COMMONLISP_SHAPED_KINDS else None)
 
         # Handle list_lit for defvar, defparameter, defconstant, defclass, etc.
         # Also handles uppercase DEFUN/DEFMACRO etc. that don't get defun node type
@@ -441,7 +460,7 @@ def _extract_symbols_from_file(
                 # Shared with non-callable defs (defvar/defclass/...): gate CC/LOC
                 # on the callable kinds (e.g. uppercase ``DEFUN``).
                 is_callable = kind in _COMMONLISP_CALLABLE_KINDS
-                symbols.append(Symbol(
+                analysis.add_symbol(Symbol(
                     id=sym_id,
                     stable_id=stable_id,
                     name=name,
@@ -460,9 +479,7 @@ def _extract_symbols_from_file(
                     line_span=(
                         end_line - start_line + 1 if is_callable else None
                     ),
-                ))
-
-    return symbols
+                ), shape_from=node if kind in _COMMONLISP_SHAPED_KINDS else None)
 
 
 def _find_enclosing_defun(
@@ -605,13 +622,8 @@ class CommonLispAnalyzer(TreeSitterAnalyzer):
     ) -> FileAnalysis:
         """Extract symbols from a Common Lisp file."""
         analysis = FileAnalysis()
-        symbols = _extract_symbols_from_file(tree, source, rel_path, run.execution_id)
-        # Two same-name declarations on one line are two symbols with one
-        # location id: the later takes its ``@<column>`` (ADR-0036 Ruling 1),
-        # before the edge pass reads an id off a symbol.
-        distinguish_same_line_ids(symbols)
-        analysis.symbols = symbols
-        for sym in symbols:
+        _extract_symbols_from_file(tree, source, rel_path, run.execution_id, analysis)
+        for sym in analysis.symbols:
             analysis.symbol_by_name[sym.name] = sym
         return analysis
 

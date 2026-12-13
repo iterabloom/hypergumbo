@@ -524,3 +524,40 @@ class TestCommonLispSignatureExtraction:
         assert len(methods) == 1
         sig = methods[0].signature
         assert sig is not None
+
+
+class TestCommonLispShapeId:
+    """A ``defun`` / ``defmacro`` / ``defmethod`` takes its ``shape_id`` from
+    its whole form, body included; a ``defgeneric`` has no body and takes none
+    (spec §6 ``shape_id``, WI-gifak)."""
+
+    def test_clones_share_a_shape_and_another_body_does_not(self, tmp_path: Path) -> None:
+        make_lisp_file(tmp_path, "shapes.lisp", (
+            "(defun alpha (x) (if (> x 10) 1 2))\n"
+            "(defun beta (y) (if (> y 20) 3 4))\n"
+            "(defun gamma (z) (loop while (> z 0) do (setf z (- z 1))) z)\n"
+            "(DEFUN UP (y) (+ y 1))\n"
+            "(defgeneric area (shape) (:documentation \"Area.\"))\n"
+            "(defmethod area ((c circle)) (* 3 (r c)))\n"
+            "(defmethod area ((s square)) (call-next-method))\n"
+            "(defmacro unless2 (c &body b) `(if ,c nil (progn ,@b)))\n"
+            "(defvar *limit* 10)\n"
+        ))
+        result = analyze_commonlisp(tmp_path)
+        by_name = {s.name: s for s in result.symbols if s.kind == "function"}
+        assert {"alpha", "beta", "gamma", "up"} <= {n.lower() for n in by_name}  # reach
+        assert by_name["alpha"].shape_id is not None
+        assert by_name["alpha"].shape_id == by_name["beta"].shape_id
+        assert by_name["gamma"].shape_id != by_name["alpha"].shape_id
+        # The uppercase spelling parses as a plain list: shaped all the same.
+        upper = next(s for n, s in by_name.items() if n.lower() == "up")
+        assert upper.shape_id is not None
+        methods = [s for s in result.symbols if s.kind == "method"]
+        assert len(methods) == 2
+        assert all(m.shape_id for m in methods)
+        assert methods[0].shape_id != methods[1].shape_id
+        assert next(s for s in result.symbols if s.kind == "macro").shape_id
+        generic = next(s for s in result.symbols if s.kind == "generic")
+        assert generic.shape_id is None
+        variable = next(s for s in result.symbols if s.kind == "variable")
+        assert variable.shape_id is None
