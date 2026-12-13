@@ -7,8 +7,9 @@ Auto-fix covers directory creation, gitattributes (both the tracker-local
 and repo-root files), .gitignore entries, config.yaml.template creation,
 config copy, config ownership and permissions, group
 permissions, ``core.sharedRepository``, the textconv driver,
-``safe.directory``, the wrapper shim, the managed AGENTS.md block, and
-``core.hooksPath``.
+``safe.directory``, the wrapper shims (when the config's
+``setup.create_wrapper_scripts`` asks for them), the managed AGENTS.md block,
+and ``core.hooksPath``.
 
 Each check returns a CheckResult with status ok/fixed/warn/error. The wizard
 is idempotent: running it twice with no changes between runs produces no
@@ -2389,16 +2390,45 @@ def _install_shim(path: Path, content: str) -> str | None:
     return "installed"
 
 
-def _check_tracker_wrapper(repo_root: Path | None) -> CheckResult:
+def _check_tracker_wrapper(
+    repo_root: Path | None, config: TrackerConfig | None = None,
+) -> CheckResult:
     """Check #16: Install scripts/tracker and scripts/tracker-textconv shims.
 
-    Auto-creates missing shims and fixes permissions on existing ones.
+    Only when the config asks (``setup.create_wrapper_scripts``; absent key:
+    yes, the behaviour of every config written before the key; built-in
+    default: no). ``config`` None means the built-in defaults. The package's
+    console scripts make the shims unnecessary outside the hypergumbo
+    monorepo: agents run ``htrac``, and git's textconv driver runs
+    ``hypergumbo-tracker textconv`` when no ``scripts/tracker-textconv``
+    exists (:func:`_resolve_textconv_command`). With the key off the check
+    says so in a line of its own, and leaves any shim already there alone.
+
+    When on, auto-creates missing shims and fixes permissions on existing ones.
     """
     if repo_root is None:
         return CheckResult(
             name="tracker_wrapper",
             status="ok",
             message="Tracker wrapper check skipped (no git repo)",
+        )
+    if config is None:
+        config = _BUILT_IN_CONFIG
+    if not config.create_wrapper_scripts:
+        present = [
+            name for name in ("tracker", "tracker-textconv")
+            if (repo_root / "scripts" / name).exists()
+        ]
+        state = (
+            "present, not managed" if present else "not installed"
+        )
+        return CheckResult(
+            name="tracker_wrapper",
+            status="ok",
+            message=(
+                f"Wrapper shims {state} (setup.create_wrapper_scripts is off): "
+                "use the htrac command"
+            ),
         )
 
     actions: list[str] = []
@@ -3085,7 +3115,7 @@ def run_setup(
     # Part 2: Agentic infrastructure. Read the config only now: checks 5-6
     # have just created it in a fresh repository.
     config = _loaded_config_or_defaults(root)
-    results.append(_check_tracker_wrapper(repo_root))      # 16
+    results.append(_check_tracker_wrapper(repo_root, config))  # 16
     results.append(_check_agents_md(                         # 17
         repo_root, with_policy_template=with_policy_template, config=config,
     ))
