@@ -59,6 +59,14 @@ stable_id only the backstop floor key (kind, path, name) would remain,
 which the overloads ``f(int)`` / ``f(float)`` share, so both would go null
 (history: WI-tusad).
 
+Each definition's ``shape_id`` (spec §6, for ``repeat-finder``) is the
+skeleton of its whole ``function_definition``: return type, declarator and
+body together, handed to the base loop's shape step through
+``FileAnalysis.add_symbol(shape_from=...)``. A definition with no body
+(``S() = default;``, ``void f() = delete;``) has no shape: its tree holds
+only the signature, and a shape of that would put every such member of one
+signature in one cluster (WI-gifak, "no body, no shape").
+
 The base class handles grammar checking, parser creation, file discovery,
 and result assembly. This module provides only the CUDA-specific
 extraction logic.
@@ -120,7 +128,6 @@ from hypergumbo_core.analyze.base import (
     make_unresolved_edge,
     node_text,
     symbols_at,
-    distinguish_same_line_ids,
 )
 from hypergumbo_core.analyze.c_family import (
     c_family_declarator, c_family_function_qualifiers, c_family_has_c_linkage,
@@ -298,7 +305,7 @@ def _extract_cuda_symbols(
     root_node: "tree_sitter.Node",
     source: bytes,
     rel_path: str,
-    symbols: list[Symbol],
+    analysis: FileAnalysis,
     symbol_registry: dict[str, Symbol],
 ) -> None:
     """Extract symbols from CUDA AST tree (pass 1).
@@ -309,7 +316,9 @@ def _extract_cuda_symbols(
         root_node: Root tree-sitter node to process
         source: Source file bytes
         rel_path: Relative path to file
-        symbols: List to append symbols to
+        analysis: The file's analysis; each symbol joins it through
+            ``add_symbol`` (its same-line twin gets its column, its body
+            its shape)
         symbol_registry: Registry mapping function names to Symbol objects
     """
     for node in iter_tree(root_node):
@@ -385,7 +394,10 @@ def _extract_cuda_symbols(
                     cyclomatic_complexity=compute_cyclomatic_complexity(node, "cuda"),
                     line_span=end_line - start_line + 1,
                 )
-                symbols.append(sym)
+                # The shape covers the body; a defaulted or deleted member
+                # has none, so it gets no shape (WI-gifak).
+                has_body = node.child_by_field_name("body") is not None
+                analysis.add_symbol(sym, shape_from=node if has_body else None)
                 symbol_registry[func_name.lower()] = sym
 
 
@@ -528,16 +540,12 @@ class CudaAnalyzer(TreeSitterAnalyzer):
     ) -> FileAnalysis:
         """Extract symbols from a CUDA file."""
         analysis = FileAnalysis()
-        symbols: list[Symbol] = []
         symbol_registry: dict[str, Symbol] = {}
-        _extract_cuda_symbols(tree.root_node, source, rel_path, symbols, symbol_registry)
-        # Two same-name declarations on one line are two symbols with one
-        # location id: the later takes its ``@<column>`` (ADR-0036 Ruling 1),
-        # before the edge pass reads an id off a symbol.
-        distinguish_same_line_ids(symbols)
-        analysis.symbols = symbols
+        # ``add_symbol`` gives a second same-name declaration on one line its
+        # ``@<column>`` (ADR-0036 Ruling 1) before the edge pass reads an id.
+        _extract_cuda_symbols(tree.root_node, source, rel_path, analysis, symbol_registry)
         # Store symbols by lowercase name for local lookups in pass 2
-        for sym in symbols:
+        for sym in analysis.symbols:
             analysis.symbol_by_name[sym.name.lower()] = sym
         return analysis
 
