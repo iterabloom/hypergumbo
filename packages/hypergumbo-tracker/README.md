@@ -38,8 +38,9 @@ own.
 defaults, see [Configuration](#configuration)), copies it to the git-ignored
 `.agent/tracker/config.yaml`, configures git (merge=union for `.ops` files, a
 textconv driver so `git diff` shows item state), adds a managed tracker block
-to `AGENTS.md`, and reports what needs attention. It installs no git hooks
-and no scripts.
+to `AGENTS.md`, and reports what needs attention. It installs no scripts,
+and no git hooks unless the config asks for them
+([Recovering pending ops](#recovering-pending-ops)).
 
 Extras:
 
@@ -346,9 +347,7 @@ Ops not yet synced live in untracked or modified `.ops` files, which
 Every op is also written to the ops journal, outside the repository
 ([Per-user files](#per-user-files) gives where).
 
-**Automatic recovery is not installed.** `htrac setup` installs no git hooks,
-and says so in a line of its own ("Automatic recovery: not installed"). After
-any of the four commands above, run:
+**By hand.** After any of the four commands above, run:
 
 ```bash
 htrac reconcile
@@ -357,10 +356,41 @@ htrac reconcile
 It syncs pending ops, fast-forwards, and restores whatever the journal holds
 that the working tree lost, skipping each step that is not needed. In a clone
 without the sync remote the first two steps say they did not run, and the
-restore still runs. (Hypergumbo's own checkout ships `reference-transaction` and `post-checkout` hooks that run
-the restore after a reset or checkout; `htrac setup` reports such hooks as
-installed when they are in the directory git runs hooks from: `core.hooksPath`
-when it is set, else `.git/hooks/`. No hook fires for `git clean` or `git stash`.)
+restore still runs.
+
+**Automatically, after `git reset --hard` and `git checkout`.** Two git hooks
+restore the ops right after git dropped them: `reference-transaction` and
+`post-checkout`, each running `htrac git-hook <name> <git's arguments>`. That
+command prints nothing, always exits 0, and does nothing during a merge, pull,
+rebase or fetch, on a file checkout (`git checkout -- path`), or while
+`htrac sync` holds its recovery-suppression lock. No hook fires for
+`git clean` or `git stash`: run `htrac reconcile` after them.
+
+`htrac setup` writes the two hooks only when the config says so:
+
+```yaml
+setup:
+  install_recovery_hooks: true
+```
+
+It then writes `.git/hooks/reference-transaction` and `.git/hooks/post-checkout`
+(the directory git runs hooks from), names each file it wrote, and rewrites
+them on later runs only when they changed. Each runs the Python that ran
+setup (falling back to `htrac` on `PATH`), and starts with the line
+`# installed by htrac setup: journal recovery`; delete the files to remove
+them. Setup never touches a hook file it did not write: it leaves it as it is
+and prints the line to add to it, for instance
+`htrac git-hook post-checkout "$@" >/dev/null 2>&1 || true`. When
+`core.hooksPath` points outside the repository's `.git` directory (a
+directory in the working tree, which everyone who clones gets, or a hooks
+directory shared by every repository), setup writes nothing there and prints
+the lines to add instead.
+
+Either way, setup says in a line of its own whether recovery is installed:
+"Automatic recovery: installed (...)" naming the hook files, or "Automatic
+recovery: not installed". A hook counts when it is in the directory git runs
+hooks from (`core.hooksPath` when it is set, else `.git/hooks/`) and runs
+`htrac git-hook` or `recover`, as hypergumbo's own `.githooks` do.
 
 ## Per-user files
 
@@ -437,6 +467,7 @@ the key existed. The built-in defaults, from which `htrac setup` writes
 | `lamport_branches` | local branches whose copies of an item's ops the Lamport clock reads; the first is the one unmerged branches are measured against | `dev`, `main` | `dev`, `main` |
 | `setup.check_engineering_rules` | whether `htrac setup` also asks AGENTS.md for hypergumbo's engineering rules (structural fixes, TDD, 100% coverage) | `true` | `false` |
 | `setup.create_wrapper_scripts` | whether `htrac setup` installs the `scripts/tracker` and `scripts/tracker-textconv` wrapper scripts (`htrac` needs neither) | `true` | `false` |
+| `setup.install_recovery_hooks` | whether `htrac setup` writes the `reference-transaction` and `post-checkout` git hooks that restore pending ops ([Recovering pending ops](#recovering-pending-ops)) | `false` | `false` |
 | `paths.state_dir` | where this user's files outside the repository live: `xdg` or an absolute directory (`~` expanded) | `~/hypergumbo_lab_notebook/` paths | `xdg` |
 | `paths.guidance_dir` | the guidance directory, outright | derived from `paths.state_dir` | (none: derived) |
 | `sync.remote` | the git remote sync pushes to and reads the forge from | `origin` | `origin` |

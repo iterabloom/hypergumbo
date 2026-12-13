@@ -9,7 +9,8 @@ config copy, config ownership and permissions, group
 permissions, ``core.sharedRepository``, the textconv driver,
 ``safe.directory``, the wrapper shims (when the config's
 ``setup.create_wrapper_scripts`` asks for them), the managed AGENTS.md block,
-and ``core.hooksPath``.
+``core.hooksPath``, and the journal-recovery git hooks (when the config's
+``setup.install_recovery_hooks`` asks for them).
 
 Each check returns a CheckResult with status ok/fixed/warn/error. The wizard
 is idempotent: running it twice with no changes between runs produces no
@@ -41,10 +42,11 @@ The check sequence covers four areas:
    textconv driver, data integrity.
 2. **Agentic infrastructure** (checks 16-21): wrapper scripts, agent
    instructions, hook integration, whether journal-recovery hooks exist
-   (reported, never installed), autonomous mode consistency, reflection
-   state validity. NOT read-only — the wrapper-shim, AGENTS.md-block and
-   ``core.hooksPath`` checks all write to the repo and return
-   ``status="fixed"``.
+   (written into the git directory only on the config's opt-in, never over
+   a hook setup did not write), autonomous mode consistency, reflection
+   state validity. NOT read-only — the wrapper-shim, AGENTS.md-block,
+   ``core.hooksPath`` and recovery-hook checks all write to the repo and
+   return ``status="fixed"``.
 3. **Sync prerequisites** (check 22): the sync remote, the token sync needs
    for its forge (the config's ``sync.github_token_env`` names a GitHub
    token's variables),
@@ -82,7 +84,7 @@ from typing import Any
 
 import yaml
 
-from hypergumbo_tracker import user_state
+from hypergumbo_tracker import git_hooks, user_state
 from hypergumbo_tracker.models import (
     _DEFAULT_CONFIG_RAW,
     ConfigValidationError,
@@ -2749,10 +2751,142 @@ def _check_precommit_hook(repo_root: Path | None) -> CheckResult:
     )
 
 
-#: The git hooks hypergumbo's checkout uses to restore journalled ops after a
-#: ref update or a checkout. The package installs neither (owner ruling D4:
-#: document their absence now, opt-in hooks later).
-_RECOVERY_HOOKS = ("reference-transaction", "post-checkout")
+#: The git hooks that restore journalled ops after a ref update or a checkout
+#: (``git_hooks``), the order setup writes them in.
+_RECOVERY_HOOKS = git_hooks.HOOK_NAMES
+
+#: The second line of every hook file setup writes. A file carrying it is
+#: setup's to rewrite; a file without it is someone else's and is never touched.
+RECOVERY_HOOK_MARKER = "# installed by htrac setup: journal recovery"
+
+
+def _recovery_hook_script(name: str, python: str) -> str:
+    """The POSIX-sh hook ``name`` setup writes.
+
+    It runs ``python -m hypergumbo_tracker.cli git-hook`` with the interpreter
+    setup ran under (``python``, absolute), so the hook works whatever ``PATH``
+    the program running git has, and falls back to ``htrac`` on ``PATH`` when
+    that interpreter is gone. Its output is discarded and it exits 0 whatever
+    happens. The reference-transaction hook returns at once in every state but
+    ``committed``: git runs it two or three times per ref update, and only
+    ``committed`` comes after the working tree changed.
+    """
+    lines = [
+        "#!/bin/sh",
+        RECOVERY_HOOK_MARKER,
+        "# Puts back pending hypergumbo-tracker ops a git command dropped, from",
+        "# the ops journal outside the repository. Prints nothing and never fails",
+        "# the git command. `htrac setup` rewrites this file while the tracker",
+        "# config's setup.install_recovery_hooks is true; delete it to remove it.",
+    ]
+    if name == "reference-transaction":
+        lines.append('[ "$1" = committed ] || exit 0')
+    lines += [
+        f"py={shlex.quote(python)}",
+        'if [ -x "$py" ]; then',
+        f'    "$py" -m hypergumbo_tracker.cli git-hook {name} "$@" >/dev/null 2>&1',
+        "elif command -v htrac >/dev/null 2>&1; then",
+        f'    htrac git-hook {name} "$@" >/dev/null 2>&1',
+        "fi",
+        "exit 0",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def _recovery_hook_line(name: str) -> str:
+    """The line to add to someone else's hook ``name`` for the same effect."""
+    return f'htrac git-hook {name} "$@" >/dev/null 2>&1 || true'
+
+
+def _runs_recovery(text: str) -> bool:
+    """True iff a hook script's text runs the tracker's journal restore."""
+    if RECOVERY_HOOK_MARKER in text:
+        return True
+    return ("recover" in text or "git-hook" in text) and (
+        "tracker" in text or "htrac" in text
+    )
+
+
+def _inside_git_dir(repo_root: Path, hook_dir: Path) -> bool:
+    """True iff ``hook_dir`` is under the repository's (common) git directory.
+
+    Only there is a hook this clone's alone. Anywhere else ``core.hooksPath``
+    points at a directory that is shared: in the working tree it is a project
+    file everyone who clones gets, and outside the repository (a global hooks
+    directory) every repository using it runs it.
+    """
+    try:
+        result = _git(repo_root, "rev-parse", "--git-common-dir", check=False)
+    except OSError:  # pragma: no cover - git missing; check 1 reports it
+        return False
+    common = result.stdout.strip()
+    if result.returncode != 0 or not common:  # pragma: no cover - checked by check 1
+        return False
+    return hook_dir.resolve().is_relative_to((repo_root / common).resolve())
+
+
+def _install_recovery_hooks(
+    repo_root: Path, hook_dir: Path,
+) -> tuple[list[str], list[str]]:
+    """Write the recovery hooks into ``hook_dir``; return (written, refused).
+
+    ``written`` names each file created or rewritten, absolute. ``refused``
+    holds the lines saying what was left alone and what to add instead: a hook
+    file of that name that setup did not write is never modified, and nothing
+    is written when ``hook_dir`` is outside the repository's git directory
+    (:func:`_inside_git_dir`); there, a hook that already runs the restore
+    (hypergumbo's ``.githooks``) needs nothing. A file setup wrote is
+    rewritten only when its text differs (another interpreter) or it lost its
+    execute bit, so a second run writes nothing.
+    """
+    written: list[str] = []
+    refused: list[str] = []
+    if not _inside_git_dir(repo_root, hook_dir):
+        for name in _RECOVERY_HOOKS:
+            path = hook_dir / name
+            if not _runs_recovery(_read_or_empty(path)):
+                refused.append(
+                    f"To restore ops after git drops them, add to {path}: "
+                    f"{_recovery_hook_line(name)}"
+                )
+        if refused:
+            refused.insert(0, (
+                f"core.hooksPath puts git's hooks in {hook_dir}, outside this "
+                "repository's git directory, where a hook is shared (a project "
+                "file, or every repository's): htrac setup writes none there."
+            ))
+        return written, refused
+    for name in _RECOVERY_HOOKS:
+        path = hook_dir / name
+        script = _recovery_hook_script(name, sys.executable)
+        if path.exists() or path.is_symlink():
+            text = _read_or_empty(path)
+            if RECOVERY_HOOK_MARKER not in text:
+                if not _runs_recovery(text):
+                    where = (
+                        ", before anything that reads stdin"
+                        if name == "reference-transaction" else ""
+                    )
+                    refused.append(
+                        f"Left {path} alone (htrac setup did not write it). "
+                        f"To restore ops from it, add{where}: "
+                        f"{_recovery_hook_line(name)}"
+                    )
+                continue
+            if text == script and os.access(path, os.X_OK):
+                continue
+        hook_dir.mkdir(parents=True, exist_ok=True)
+        path.write_text(script)
+        path.chmod(0o755)
+        written.append(str(path))
+    return written, refused
+
+
+def _read_or_empty(path: Path) -> str:
+    try:
+        return path.read_text()
+    except (OSError, UnicodeDecodeError):
+        return ""
 
 
 def _check_recovery_hooks(
@@ -2762,14 +2896,20 @@ def _check_recovery_hooks(
 
     Every op is mirrored to the out-of-repo journal (``journal.py``), but only
     a git hook puts journalled ops back after a ``git reset --hard`` or
-    ``git checkout``, and ``htrac setup`` installs none. A hook counts when a
-    ``reference-transaction`` or ``post-checkout`` script in the directory git
-    runs hooks from (``git rev-parse --git-path hooks``: ``core.hooksPath``
-    when set, else ``.git/hooks``) runs the tracker's ``recover``. A script
-    anywhere else never runs, so it does not count.
+    ``git checkout``. When the config's ``setup.install_recovery_hooks`` is
+    true, setup first writes the ``reference-transaction`` and
+    ``post-checkout`` hooks (:func:`_install_recovery_hooks`; never over a
+    hook it did not write, never outside the repository's git directory) and
+    names every file it wrote. A hook counts when a script of either name in
+    the directory git runs hooks from (``git rev-parse --git-path hooks``:
+    ``core.hooksPath`` when set, else ``.git/hooks``) runs the tracker's
+    restore (``htrac git-hook``, or ``recover``). A script anywhere else never
+    runs, so it does not count.
     Said either way, in a line of its own, because silence would read as
     "fine": without the hooks the user must run ``htrac reconcile``. No hook
     fires for ``git clean`` or ``git stash``, so that advice stands with them.
+    The result is ``fixed`` when a file was written and ``warn`` when the
+    config asked for hooks that could not all be written.
     """
     if repo_root is None:
         return CheckResult(
@@ -2781,14 +2921,14 @@ def _check_recovery_hooks(
     from hypergumbo_tracker import journal
 
     hook_dir = _hooks_dir(repo_root)
+    written: list[str] = []
+    refused: list[str] = []
+    if config.install_recovery_hooks:
+        written, refused = _install_recovery_hooks(repo_root, hook_dir)
     found = []
     for name in _RECOVERY_HOOKS:
-        try:
-            text = (hook_dir / name).read_text()
-        except OSError:
-            continue
-        if "recover" in text and ("tracker" in text or "htrac" in text):
-            hook = hook_dir / name
+        hook = hook_dir / name
+        if _runs_recovery(_read_or_empty(hook)):
             found.append(str(
                 hook.relative_to(repo_root) if hook.is_relative_to(repo_root)
                 else hook
@@ -2797,17 +2937,24 @@ def _check_recovery_hooks(
         repo_root.resolve()
     )
     where = f"Pending ops are mirrored to the journal at {journal_dir}"
+    wrote = [f"Wrote {path}" for path in written]
     if found:
         return CheckResult(
             name="recovery_hooks",
-            status="ok",
+            status="warn" if refused else ("fixed" if written else "ok"),
             message=f"Automatic recovery: installed ({', '.join(found)})",
             details=[
-                where,
+                *wrote, *refused, where,
                 "No hook fires for git clean or git stash: run "
                 "`htrac reconcile` after them.",
             ],
         )
+    how = (
+        [] if config.install_recovery_hooks else [
+            "To have htrac setup install the hooks, set "
+            "setup.install_recovery_hooks: true in the tracker config.",
+        ]
+    )
     return CheckResult(
         name="recovery_hooks",
         status="warn",
@@ -2816,8 +2963,7 @@ def _check_recovery_hooks(
             "git reset --hard, git checkout, git clean or git stash"
         ),
         details=[
-            where + "; `htrac reconcile` restores them from it.",
-            "htrac setup installs no git hooks.",
+            *refused, where + "; `htrac reconcile` restores them from it.", *how,
         ],
     )
 

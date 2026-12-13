@@ -506,6 +506,13 @@ class TrackerConfig:
       ``scripts/tracker-textconv`` shims. The package's console scripts
       (``htrac``, ``hypergumbo-tracker textconv``) need none. Absent: true
       (installed). Built-in default: false.
+    - ``install_recovery_hooks`` (``setup.install_recovery_hooks``): whether
+      ``htrac setup`` writes the ``reference-transaction`` and
+      ``post-checkout`` hooks that restore pending ops from the journal
+      (``git_hooks``) into the repository's git directory. Absent: false.
+      Built-in default: false. Off both ways because it writes into a
+      directory git runs programs from, which the user must ask for (owner
+      ruling D4).
     - ``default_status``: the status ``add`` gives an item when none is
       named. Must be a configured status, not a human-only one. A kind whose
       ``allowed_statuses`` exclude it (invariants) keeps the rule below.
@@ -559,6 +566,7 @@ class TrackerConfig:
     lamport_branches: list[str] = field(default_factory=lambda: ["dev", "main"])
     check_engineering_rules: bool = True
     create_wrapper_scripts: bool = True
+    install_recovery_hooks: bool = False
     default_status: str | None = None
     precedence_gate_enabled: bool = False
     precedence_gate_model: str = DEFAULT_PRECEDENCE_GATE_MODEL
@@ -907,6 +915,9 @@ def _parse_config_dict(raw: dict[str, Any]) -> TrackerConfig:
     create_wrapper_scripts = _optional_bool(
         setup_section, "create_wrapper_scripts", True, "setup",
     )
+    install_recovery_hooks = _optional_bool(
+        setup_section, "install_recovery_hooks", False, "setup",
+    )
 
     # Parse where this user's files outside the repository live
     paths_section = _optional_section(raw, "paths", "paths")
@@ -939,6 +950,7 @@ def _parse_config_dict(raw: dict[str, Any]) -> TrackerConfig:
         lamport_branches=lamport_branches,
         check_engineering_rules=check_engineering_rules,
         create_wrapper_scripts=create_wrapper_scripts,
+        install_recovery_hooks=install_recovery_hooks,
         default_status=default_status,
         precedence_gate_enabled=precedence_gate_enabled,
         precedence_gate_model=precedence_gate_model,
@@ -991,6 +1003,7 @@ _DEFAULT_CONFIG_RAW: dict[str, Any] = {
     "setup": {
         "check_engineering_rules": False,
         "create_wrapper_scripts": False,
+        "install_recovery_hooks": False,
     },
     "paths": {"state_dir": STATE_DIR_XDG},
     "sync": {

@@ -789,6 +789,32 @@ class TestSetupSectionKeys:
                 make_test_config_dict(setup={"create_wrapper_scripts": 1})
             )
 
+    def test_install_recovery_hooks_is_off_absent_and_by_default(self) -> None:
+        """Writing into a directory git runs programs from is opt-in either
+        way: absent and built-in default are both false."""
+        from helpers import make_test_config_dict
+
+        from hypergumbo_tracker.models import _DEFAULT_CONFIG_RAW, _parse_config_dict
+
+        assert _parse_config_dict(make_test_config_dict()).install_recovery_hooks is False
+        assert _DEFAULT_CONFIG_RAW["setup"]["install_recovery_hooks"] is False
+        assert _parse_config_dict(_DEFAULT_CONFIG_RAW).install_recovery_hooks is False
+        on = make_test_config_dict(setup={"install_recovery_hooks": True})
+        assert _parse_config_dict(on).install_recovery_hooks is True
+
+    def test_install_recovery_hooks_must_be_boolean(self) -> None:
+        from helpers import make_test_config_dict
+
+        from hypergumbo_tracker.models import ConfigValidationError, _parse_config_dict
+
+        with pytest.raises(
+            ConfigValidationError,
+            match=r"'setup\.install_recovery_hooks' must be true or false",
+        ):
+            _parse_config_dict(
+                make_test_config_dict(setup={"install_recovery_hooks": "yes"})
+            )
+
 
 class TestDefaultStatusKey:
     """``default_status``: absent keeps the blocking-status rule (ruling D5)."""
