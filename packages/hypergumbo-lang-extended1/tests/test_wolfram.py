@@ -376,3 +376,16 @@ class TestWolframShapeId:
         assert by_name["one"].shape_id and by_name["one"].shape_id == by_name["two"].shape_id
         assert by_name["other"].shape_id and by_name["other"].shape_id != by_name["one"].shape_id
         assert by_name["loop"].shape_id and by_name["loop"].shape_id != by_name["call"].shape_id
+
+    def test_a_name_spelled_like_a_keyword_is_still_a_name(self, tmp_path: Path) -> None:
+        """A keyword's text counts only as a call's head: a parameter or a
+        local spelled ``Return`` is an ordinary name, so the definition has the
+        shape of the same definition written with ``x``."""
+        (tmp_path / "n.wl").write_text(
+            "kw[Return_] := Module[{Break = Return}, If[Break > 1, Break, 0]]\n"
+            "plain[x_] := Module[{y = x}, If[y > 1, y, 0]]\n"
+        )
+        result = analyze_wolfram(tmp_path)
+        by_name = {s.name: s for s in result.symbols}
+        assert {"kw", "plain"} <= set(by_name)  # reach
+        assert by_name["kw"].shape_id and by_name["kw"].shape_id == by_name["plain"].shape_id

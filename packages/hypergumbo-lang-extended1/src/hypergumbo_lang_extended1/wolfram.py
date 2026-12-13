@@ -94,8 +94,10 @@ tree. It is computed by the shared shape step from the node handed to
 ``FileAnalysis.add_symbol`` as ``shape_from``. Control flow is a call with a
 symbol head (``If[...]``, ``While[...]``), and the walker strips names, so the
 analysis names the control-flow heads as shape keywords
-(:data:`WOLFRAM_SHAPE_KEYWORDS`): their text stays in the skeleton, and
-``If[c, 1, 2]`` no longer shares a shape with ``Max[c, 1, 2]``. Two limits
+(:data:`WOLFRAM_SHAPE_KEYWORDS`): their text stays in the skeleton where it
+is a call's head (:data:`WOLFRAM_SHAPE_KEYWORD_HEADS`), and ``If[c, 1, 2]``
+no longer shares a shape with ``Max[c, 1, 2]``; a parameter or local spelled
+``Return`` stays an ordinary name. Two limits
 remain: the ``ERROR`` nodes of an unparsed blank pattern are dropped, as the
 walker drops every ``ERROR`` node, and the infix operators are punctuation
 (``x > 1`` and ``x + 1`` are both ``infix``). Variables carry none.
@@ -283,6 +285,12 @@ WOLFRAM_SHAPE_KEYWORDS: frozenset[str] = frozenset({
     "Throw", "Catch",
 })
 
+#: The node type whose first named child is a form's head: a ``call``
+#: (``If[c, a, b]`` parses as ``call (symbol, ...)``). A keyword's text counts
+#: only there (``FileAnalysis.shape_keyword_heads``), so a parameter or a local
+#: spelled ``Return`` is an ordinary name.
+WOLFRAM_SHAPE_KEYWORD_HEADS: frozenset[str] = frozenset({"call"})
+
 
 def _extract_symbols_from_file(
     tree: "tree_sitter.Tree",
@@ -302,7 +310,10 @@ def _extract_symbols_from_file(
     (ADR-0036 Ruling 1) as it is added; a function hands its whole
     assignment over as ``shape_from`` (WI-gifak; see the module docstring).
     """
-    analysis = FileAnalysis(shape_keywords=WOLFRAM_SHAPE_KEYWORDS)
+    analysis = FileAnalysis(
+        shape_keywords=WOLFRAM_SHAPE_KEYWORDS,
+        shape_keyword_heads=WOLFRAM_SHAPE_KEYWORD_HEADS,
+    )
     seen_variables: set[str] = set()
 
     def add_symbol(
