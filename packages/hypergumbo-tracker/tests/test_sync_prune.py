@@ -40,6 +40,20 @@ from hypergumbo_tracker.sync import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _hypergumbo_sync_target(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Sync to ``origin``/``dev``, as a config without a ``sync`` section does.
+
+    These tests build repositories with no tracker config, which load the
+    built-in defaults (``origin``/``main``); what they pin is hypergumbo's
+    sync, whose config has no ``sync`` section. ``test_sync_target`` tests
+    the section itself.
+    """
+    from hypergumbo_tracker import sync
+
+    monkeypatch.setattr(sync, "sync_target", lambda _repo_root: ("origin", "dev"))
+
+
 OPS_DIR = ".agent/tracker-workspace/.ops"
 
 
@@ -188,7 +202,7 @@ class TestPruneAction:
         monkeypatch.setattr(sync_mod, "_load_env", lambda _r: {"HG_GITHUB_TOKEN": "t"})
         monkeypatch.setattr(
             sync_mod, "_detect_api_base",
-            lambda _r: "https://api.github.com/repos/o/r",
+            lambda _r, _remote: "https://api.github.com/repos/o/r",
         )
         monkeypatch.setattr(sync_mod, "_find_open_pr", lambda *a, **k: (42, "sha"))
         monkeypatch.setattr(
@@ -488,7 +502,7 @@ class TestPruneTokenFollowsTheOrigin:
             sync_mod, "_load_env",
             lambda _r: {"HG_GITHUB_TOKEN": "ghp", "FORGEJO_TOKEN": "cb"},
         )
-        monkeypatch.setattr(sync_mod, "_detect_api_base", lambda _r: api_base)
+        monkeypatch.setattr(sync_mod, "_detect_api_base", lambda _r, _remote: api_base)
         monkeypatch.setattr(sync_mod, "_find_open_pr", lambda *a, **k: None)
         monkeypatch.setattr(
             sync_mod, "_delete_remote_branch",
@@ -513,7 +527,7 @@ class TestPruneTokenFollowsTheOrigin:
         monkeypatch.setattr(sync_mod, "_load_env", lambda _r: {})
         monkeypatch.setattr(
             sync_mod, "_detect_api_base",
-            lambda _r: "https://api.github.com/repos/o/r",
+            lambda _r, _remote: "https://api.github.com/repos/o/r",
         )
         monkeypatch.setattr(sync_mod, "_find_open_pr", lambda *a, **k: None)
         monkeypatch.setattr(
