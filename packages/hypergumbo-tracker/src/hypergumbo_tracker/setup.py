@@ -3120,26 +3120,45 @@ def _check_sync_prerequisites(
 # ---------------------------------------------------------------------------
 
 
-def _loaded_config_or_defaults(root: Path) -> TrackerConfig:
-    """The config the tracker loads for ``root``, or the built-in defaults.
+#: The top-level keys whose ABSENCE keeps a deployment's original behaviour
+#: (``models.TrackerConfig``'s docstring lists them). A config that cannot be
+#: read says nothing about them, so setup takes them as absent.
+_ABSENT_BEHAVIOUR_KEYS = ("default_status", "setup", "paths", "sync")
+
+#: The built-in config with those keys left out: what setup follows when the
+#: tracker's config cannot be read (statuses and kinds from the built-in
+#: defaults, the absent-key behaviour for the rest).
+_UNREADABLE_CONFIG = _parse_config_dict({
+    key: value for key, value in _DEFAULT_CONFIG_RAW.items()
+    if key not in _ABSENT_BEHAVIOUR_KEYS
+})
+
+
+def _loaded_config_or_defaults(root: Path) -> tuple[TrackerConfig, str | None]:
+    """The config the tracker loads for ``root``, and why it could not, if not.
 
     The checks that write into the repository (the AGENTS.md block, among
     others) follow the config the tracker will enforce, host-protected layer
-    included. When it cannot be loaded they follow the built-in defaults: under
-    host protection with no config yet, that is the template the human is told
-    to copy into place; a config that fails to parse or validate is reported by
-    checks 6, 7 and 10c, not here.
+    included. When it cannot be loaded (invalid, unparseable, or a
+    host-protected config not yet in place) they follow ``_UNREADABLE_CONFIG``:
+    the keys added with an absent-key behaviour behave as absent, so an
+    existing repository whose config breaks keeps its wrapper scripts and its
+    rule check rather than switching to what a new repository gets. The second
+    value is the reason, one line, which ``run_setup`` adds to checks 16 and
+    17 (the two that read the ``setup`` keys); checks 6, 7 and 10c report the
+    config itself.
     """
     from hypergumbo_tracker.models import load_config
     from hypergumbo_tracker.protected_config import ProtectedConfigError
 
     try:
-        return load_config(root / "tracker")
+        return load_config(root / "tracker"), None
     except (
         ConfigValidationError, ProtectedConfigError, yaml.YAMLError, OSError,
         AttributeError, TypeError, ValueError,
-    ):
-        return _BUILT_IN_CONFIG
+    ) as exc:
+        reason = (str(exc).strip().splitlines() or [type(exc).__name__])[0]
+        return _UNREADABLE_CONFIG, reason
 
 
 def run_setup(
@@ -3189,11 +3208,21 @@ def run_setup(
 
     # Part 2: Agentic infrastructure. Read the config only now: checks 5-6
     # have just created it in a fresh repository.
-    config = _loaded_config_or_defaults(root)
-    results.append(_check_tracker_wrapper(repo_root, config))  # 16
-    results.append(_check_agents_md(                         # 17
-        repo_root, with_policy_template=with_policy_template, config=config,
-    ))
+    config, unreadable = _loaded_config_or_defaults(root)
+    following_config = [
+        _check_tracker_wrapper(repo_root, config),             # 16
+        _check_agents_md(                                      # 17
+            repo_root, with_policy_template=with_policy_template, config=config,
+        ),
+    ]
+    if unreadable is not None:
+        for result in following_config:
+            result.details.append(
+                f"The tracker config could not be read ({unreadable}): "
+                "setup.create_wrapper_scripts and "
+                "setup.check_engineering_rules are taken as absent (on)."
+            )
+    results.extend(following_config)
     results.append(_check_stop_hook(repo_root))            # 18
     results.append(_check_precommit_hook(repo_root))       # 19
     results.append(_check_hooks_path(repo_root))           # 19b
