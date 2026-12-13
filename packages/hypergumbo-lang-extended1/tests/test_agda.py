@@ -1115,3 +1115,55 @@ postulate
         assert lines("four") is None
         assert lines("_+_") == [20, 21, 22]
         assert lines("delta") == [24, 25, 26, 27]
+
+    MIXFIX = """module M where
+
+data Nat : Set where
+  zero : Nat
+  suc : Nat -> Nat
+
+_+_ : Nat -> Nat -> Nat
+zero + n = n
+suc m + n = suc (m + n)
+
+_*_ : Nat -> Nat -> Nat
+zero * n = zero
+suc m * n = n + (m * n)
+"""
+
+    def test_a_mixfix_hole_may_hold_an_application(self, tmp_path: Path) -> None:
+        """``suc m + n`` fills the first hole of ``_+_`` with two atoms: the
+        clause is part of the run, so ``_+_`` and ``_*_``, whose first clauses
+        have one skeleton and whose second do not, get two shapes."""
+        from hypergumbo_lang_extended1.agda import (
+            AgdaAnalyzer, _definition_run, analyze_agda,
+        )
+
+        source = self.MIXFIX.encode()
+        tree = AgdaAnalyzer()._create_parser().parse(source)
+        sigs = {
+            n.children[0].text.decode().strip(): n
+            for n in tree.root_node.children
+            if n.type == "function" and n.children[0].children
+            and n.children[0].children[0].type == "function_name"
+        }
+        for name in ("_+_", "_*_"):
+            run = _definition_run(sigs[name], name, source)
+            assert run is not None and len(run) == 3, (name, run)
+        (tmp_path / "M.agda").write_text(self.MIXFIX)
+        by_name = {s.name: s for s in analyze_agda(tmp_path).symbols}
+        assert by_name["_+_"].shape_id and by_name["_*_"].shape_id
+        assert by_name["_+_"].shape_id != by_name["_*_"].shape_id
+
+    def test_clause_matching_by_the_name_parts_positions(self) -> None:
+        from hypergumbo_lang_extended1.agda import _mixfix_matches
+
+        assert _mixfix_matches("_+_", ["suc", "m", "+", "n"])
+        assert _mixfix_matches("_+_", ["zero", "+", "n"])
+        assert _mixfix_matches("if_then_else_", ["if", "b", "then", "x", "else", "y", "z"])
+        assert not _mixfix_matches("_+_", ["+", "n"])  # an empty hole
+        assert not _mixfix_matches("_+_", ["m", "+"])
+        assert not _mixfix_matches("_+_", ["m", "*", "n"])
+        assert not _mixfix_matches("if_then_else_", ["b", "then", "x", "else", "y"])
+        assert not _mixfix_matches("run", ["run", "x"])  # not mixfix
+        assert not _mixfix_matches("_", ["x"])
