@@ -829,6 +829,17 @@ class TestDefaultStatusKey:
         with pytest.raises(ConfigValidationError, match="'default_status' is human-only"):
             _parse_config_dict(make_test_config_dict(default_status="deleted"))
 
+    @pytest.mark.parametrize("value", [["todo_soft"], {"todo_soft": 1}, 3, True])
+    def test_a_value_that_is_not_a_name_is_a_validation_error(self, value: object) -> None:
+        """Not a TypeError (``[todo_soft] in set`` is unhashable): ``setup
+        configure`` and setup's checks catch only ConfigValidationError."""
+        from helpers import make_test_config_dict
+
+        from hypergumbo_tracker.models import ConfigValidationError, _parse_config_dict
+
+        with pytest.raises(ConfigValidationError, match="'default_status' must be a status name"):
+            _parse_config_dict(make_test_config_dict(default_status=value))
+
     def test_repo_with_no_config_gets_todo_soft(self, tmp_path: Path) -> None:
         """No config.yaml and no template: load_config falls back to the defaults."""
         from hypergumbo_tracker.models import load_config
