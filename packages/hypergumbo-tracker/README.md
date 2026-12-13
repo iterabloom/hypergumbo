@@ -244,11 +244,12 @@ variable in this order, the first one set winning:
 
 | Forge | Variables |
 |-------|-----------|
-| GitHub | `HG_GITHUB_TOKEN`, `GITHUB_TOKEN`, `GH_TOKEN` |
+| GitHub | the config's `sync.github_token_env`: `HG_GITHUB_TOKEN`, `GITHUB_TOKEN`, `GH_TOKEN` with the built-in defaults; `HG_GITHUB_TOKEN` alone in a config without the key |
 | Forgejo / Gitea | `FORGEJO_TOKEN` |
 
-With the GitHub CLI: `export GH_TOKEN="$(gh auth token)"`. The tracker starts
-no program to find a token.
+With the GitHub CLI, where `GH_TOKEN` is listed: `export GH_TOKEN="$(gh auth
+token)"`. The tracker starts no program to find a token, and reads no variable
+the list leaves out.
 
 **CI it can wait for:** sync merges only after the commit's combined status
 (the forge's commit-status API) reports success. A CI that posts commit
@@ -398,6 +399,7 @@ the key existed. The built-in defaults, from which `htrac setup` writes
 | `paths.guidance_dir` | the guidance directory, outright | derived from `paths.state_dir` | (none: derived) |
 | `sync.remote` | the git remote sync pushes to and reads the forge from | `origin` | `origin` |
 | `sync.branch` | the remote branch sync's pull requests target; keep it in `lamport_branches` | `dev` | `main` |
+| `sync.github_token_env` | the environment variables (also read from `.env`) a GitHub remote's token is read from, first set wins; names of letters, digits and `_` | `HG_GITHUB_TOKEN` | `HG_GITHUB_TOKEN`, `GITHUB_TOKEN`, `GH_TOKEN` |
 
 Validation refuses a config that names an unknown status anywhere, overlaps
 blocking with resolved or human-only statuses, or gives a key the wrong type;

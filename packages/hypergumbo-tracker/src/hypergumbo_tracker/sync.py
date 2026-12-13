@@ -21,11 +21,13 @@ Design:
   (Gitea/Codeberg, ``/api/v1/repos``). The ``forgejo_*`` field names on
   ``PreflightResult`` are kept for backwards compatibility and carry the
   resolved backend's credentials either way.
-- ``FORGE_TOKEN_VARS`` maps each backend to the variables its token is read
-  from, in order (github: ``HG_GITHUB_TOKEN``, ``GITHUB_TOKEN``, ``GH_TOKEN``;
-  forgejo: ``FORGEJO_TOKEN``; the two forges' tokens are not
-  interchangeable). No program is started to find one: ``gh auth token`` is
-  left to the user (the missing-token messages say how).
+- A GitHub remote's token is read from the variables the config's
+  ``sync.github_token_env`` lists, in order (absent key: ``HG_GITHUB_TOKEN``
+  alone; built-in defaults: ``HG_GITHUB_TOKEN``, ``GITHUB_TOKEN``,
+  ``GH_TOKEN``); a Forgejo remote's from ``FORGEJO_TOKEN``. The two forges'
+  tokens are not interchangeable. No program is started to find one:
+  ``gh auth token`` is left to the user (the missing-token messages say how,
+  when ``GH_TOKEN`` is a name that is read).
   ``forge_backend()``, ``forge_token()``, ``api_base_from_url()`` and the
   missing-token messages are shared by preflight, the superseded-branch prune
   and ``htrac setup`` check 22, so all three resolve credentials the same way.
@@ -91,7 +93,12 @@ from urllib.request import Request, urlopen
 import yaml
 
 from hypergumbo_tracker.journal import RecoverSuppressionLock, _union_op_blocks
-from hypergumbo_tracker.models import ConfigValidationError, load_config
+from hypergumbo_tracker.models import (
+    ABSENT_GITHUB_TOKEN_ENV,
+    ConfigValidationError,
+    TrackerConfig,
+    load_config,
+)
 from hypergumbo_tracker.protected_config import ProtectedConfigError
 from hypergumbo_tracker.sync_log import init_sync_log, write_log
 from hypergumbo_tracker.validation import validate_all
@@ -342,8 +349,8 @@ class PreflightResult:
             FORGEJO_USER on forgejo, the ``x-access-token`` PAT-auth placeholder
             on github (kept named ``forgejo_*`` for backwards compatibility).
         forgejo_token: Effective forge credential for the resolved ``backend`` —
-            FORGEJO_TOKEN on forgejo, the first of :data:`FORGE_TOKEN_VARS`'s
-            github variables that is set on github (the two are NOT
+            FORGEJO_TOKEN on forgejo, the first of the config's
+            ``sync.github_token_env`` variables that is set on github (the two are NOT
             interchangeable: the Codeberg token would 401 against github.com).
         push_remote: Git remote to push to (the config's ``sync.remote``).
         backend: Forge backend, ``"forgejo"`` or ``"github"``, derived from the
@@ -431,18 +438,13 @@ def _api_base_for(host: str, owner: str, repo: str) -> str:
     return f"https://{host}/api/v1/repos/{owner}/{repo}"
 
 
-#: The variables ``htrac sync`` reads each forge backend's token from, first
-#: set wins. The two backends' tokens are NOT interchangeable (the Codeberg
-#: token 401s against github.com), so every reader picks by the remote's
-#: backend from this one table: preflight, the superseded-branch prune, and
-#: ``htrac setup`` check 22 (INV-zulin). ``HG_GITHUB_TOKEN`` comes first so a
-#: repository that sets it (hypergumbo) is unaffected by a ``GITHUB_TOKEN`` or
-#: ``GH_TOKEN`` exported for other tools; those two are the names GitHub's own
-#: tools read.
-FORGE_TOKEN_VARS: dict[str, tuple[str, ...]] = {
-    "github": ("HG_GITHUB_TOKEN", "GITHUB_TOKEN", "GH_TOKEN"),
-    "forgejo": ("FORGEJO_TOKEN",),
-}
+#: The variables a Forgejo remote's token is read from. A GitHub remote's are
+#: the config's ``sync.github_token_env`` (:func:`github_token_names`). The two
+#: backends' tokens are NOT interchangeable (the Codeberg token 401s against
+#: github.com), so every reader picks by the remote's backend through
+#: :func:`forge_token`: preflight, the superseded-branch prune, and
+#: ``htrac setup`` check 22 (INV-zulin).
+FORGEJO_TOKEN_VARS: tuple[str, ...] = ("FORGEJO_TOKEN",)
 
 #: How a user of the GitHub CLI hands its token over without a file.
 _GH_CLI_HINT = 'with the GitHub CLI: export GH_TOKEN="$(gh auth token)"'
@@ -454,38 +456,51 @@ def forge_backend(api_base: str) -> str:
     return "github" if "api.github.com" in api_base else "forgejo"
 
 
-def forge_token(backend: str, env_vars: dict[str, str]) -> str:
+def _token_vars(backend: str, github_names: tuple[str, ...]) -> tuple[str, ...]:
+    """The variables ``backend``'s token is read from, in order."""
+    return github_names if backend == "github" else FORGEJO_TOKEN_VARS
+
+
+def forge_token(
+    backend: str, env_vars: dict[str, str], github_names: tuple[str, ...],
+) -> str:
     """The token sync presents to ``backend``, else ``""``.
 
-    Variable by variable in :data:`FORGE_TOKEN_VARS` order, each from ``.env``
-    and then from the environment: a variable earlier in the list wins
-    wherever it is set.
+    Variable by variable (``github_names`` for GitHub, the config's
+    ``sync.github_token_env``; :data:`FORGEJO_TOKEN_VARS` for Forgejo), each
+    from ``.env`` and then from the environment: a variable earlier in the
+    list wins wherever it is set.
     """
-    for name in FORGE_TOKEN_VARS[backend]:
+    for name in _token_vars(backend, github_names):
         value = env_vars.get(name) or os.environ.get(name, "")
         if value:
             return value
     return ""
 
 
-def _looked_for(backends: tuple[str, ...]) -> str:
-    """The variable names :func:`forge_token` reads for ``backends``, in order."""
-    return ", ".join(name for b in backends for name in FORGE_TOKEN_VARS[b])
+def _looked_for(backends: tuple[str, ...], github_names: tuple[str, ...]) -> str:
+    """The variable names :func:`forge_token` reads for ``backends``, in order,
+    and the ``gh`` hint when ``GH_TOKEN`` is one of them."""
+    names = [n for b in backends for n in _token_vars(b, github_names)]
+    hint = f"; {_GH_CLI_HINT}" if "GH_TOKEN" in names else ""
+    return f"{', '.join(names)}){hint}"
 
 
-#: The error when no forge token is present (the forge may be unknown).
-NO_FORGE_TOKEN_MESSAGE = (
-    f"no forge token in .env or the environment (looked for "
-    f"{_looked_for(('github', 'forgejo'))}); {_GH_CLI_HINT}"
-)
-
-
-def missing_forge_token_message(backend: str) -> str:
-    """The error for a remote whose backend's token is absent."""
-    hint = f"; {_GH_CLI_HINT}" if backend == "github" else ""
+def no_forge_token_message(github_names: tuple[str, ...]) -> str:
+    """The error when no forge token is present (the forge may be unknown)."""
     return (
-        f"no {backend} token in .env or the environment (looked for "
-        f"{_looked_for((backend,))}; required for the {backend} remote){hint}"
+        "no forge token in .env or the environment (looked for "
+        f"{_looked_for(('github', 'forgejo'), github_names)}"
+    )
+
+
+def missing_forge_token_message(
+    backend: str, github_names: tuple[str, ...],
+) -> str:
+    """The error for a remote whose backend's token is absent."""
+    return (
+        f"no {backend} token in .env or the environment, required for the "
+        f"{backend} remote (looked for {_looked_for((backend,), github_names)}"
     )
 
 
@@ -1164,14 +1179,32 @@ def sync_target(repo_root: Path) -> tuple[str, str]:
     section, ``origin`` and ``dev``: the counters here must not raise, and the
     sync itself refuses such a config at its validation step.
     """
+    config = _repo_config(repo_root)
+    if config is None:
+        return "origin", "dev"
+    return config.sync_remote, config.sync_branch
+
+
+def github_token_names(repo_root: Path) -> tuple[str, ...]:
+    """The variables a GitHub token is read from: the config's
+    ``sync.github_token_env``, read as :func:`sync_target` reads its keys (an
+    unloadable config counts as one without the key: ``HG_GITHUB_TOKEN``)."""
+    config = _repo_config(repo_root)
+    if config is None:
+        return ABSENT_GITHUB_TOKEN_ENV
+    return config.sync_github_token_env
+
+
+def _repo_config(repo_root: Path) -> TrackerConfig | None:
+    """The tracker config of ``repo_root/.agent/tracker``, None when it
+    cannot be loaded (the callers take the absent-key values then)."""
     try:
-        config = load_config(repo_root / ".agent" / "tracker")
+        return load_config(repo_root / ".agent" / "tracker")
     except (
         ConfigValidationError, ProtectedConfigError, yaml.YAMLError, OSError,
         ValueError, TypeError, AttributeError,
     ):
-        return "origin", "dev"
-    return config.sync_remote, config.sync_branch
+        return None
 
 
 #: What the tracker calls ``.git/PR_PENDING`` in its messages. Any tool may
@@ -1268,7 +1301,7 @@ def preflight_check(
     7. Git identity: user.name and user.email configured.
     8. Remote exists: the sync remote is configured.
     9. API base: parse the forge API URL from remote, then require the
-       token :data:`FORGE_TOKEN_VARS` names for its backend.
+       token for its backend (:func:`forge_token`).
 
     Returns:
         PreflightResult with ok=True if all checks pass.
@@ -1369,16 +1402,17 @@ def preflight_check(
     # 6. Credentials.  Both forges' tokens are resolved here; the effective
     #    push/API credential is selected by backend at step 9 (once the
     #    remote's host — hence the backend — is known).  The GitHub credential
-    #    is the first of ``HG_GITHUB_TOKEN``, ``GITHUB_TOKEN``, ``GH_TOKEN``
-    #    that is set (:data:`FORGE_TOKEN_VARS`), and it is NOT interchangeable
-    #    with FORGEJO_TOKEN — presenting the Codeberg token to github.com would
-    #    401, so the two are kept distinct.
+    #    is the first of the config's ``sync.github_token_env`` variables that
+    #    is set, and it is NOT interchangeable with FORGEJO_TOKEN — presenting
+    #    the Codeberg token to github.com would 401, so the two are kept
+    #    distinct.
     env_vars = _load_env(repo_root)
-    forgejo_token = forge_token("forgejo", env_vars)
+    github_names = github_token_names(repo_root)
+    forgejo_token = forge_token("forgejo", env_vars, github_names)
     forgejo_user = env_vars.get("FORGEJO_USER") or os.environ.get(
         "FORGEJO_USER", ""
     )
-    github_token = forge_token("github", env_vars)
+    github_token = forge_token("github", env_vars, github_names)
 
     push_remote = sync_target(repo_root)[0] if remote is None else remote
 
@@ -1387,7 +1421,7 @@ def preflight_check(
     if not forgejo_token and not github_token:
         return PreflightResult(
             ok=False,
-            error=NO_FORGE_TOKEN_MESSAGE,
+            error=no_forge_token_message(github_names),
         )
 
     # 7. Git identity
@@ -1441,7 +1475,7 @@ def preflight_check(
 
     if not token:
         return PreflightResult(
-            ok=False, error=missing_forge_token_message(backend),
+            ok=False, error=missing_forge_token_message(backend, github_names),
         )
 
     return PreflightResult(
@@ -1582,7 +1616,10 @@ def prune_superseded_sync_branches(
     if api_base is None:
         api_base = _detect_api_base(repo_root, remote)
     if token is None:
-        token = forge_token(forge_backend(api_base), _load_env(repo_root))
+        token = forge_token(
+            forge_backend(api_base), _load_env(repo_root),
+            github_token_names(repo_root),
+        )
     if not token:  # pragma: no cover - unauthenticated path
         _log("prune: no token available, reporting only")
         return candidates

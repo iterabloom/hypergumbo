@@ -95,8 +95,9 @@ def _isolate_protected_config_root(
 def _isolate_github_cli_tokens(monkeypatch: pytest.MonkeyPatch) -> None:
     """Unset ``GITHUB_TOKEN`` and ``GH_TOKEN``.
 
-    Sync reads a GitHub token from them after ``HG_GITHUB_TOKEN``
-    (``sync.FORGE_TOKEN_VARS``), and they are commonly exported for other
+    Sync reads a GitHub token from them after ``HG_GITHUB_TOKEN`` when the
+    config's ``sync.github_token_env`` lists them (the built-in defaults
+    do), and they are commonly exported for other
     tools, so a test of "no token" would otherwise pass or fail by host.
     Tests that need one set it.
     """

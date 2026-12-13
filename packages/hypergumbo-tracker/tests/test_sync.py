@@ -4559,10 +4559,14 @@ class TestSyncSetupCheckForgeToken:
         present: str,
     ) -> None:
         """The setup check and sync read one table, so they cannot disagree."""
-        from hypergumbo_tracker.sync import FORGE_TOKEN_VARS
+        from hypergumbo_tracker.sync import FORGEJO_TOKEN_VARS
 
         result = self._run(tmp_path, monkeypatch, origin, f"{present}=t\n")
-        assert (result.status == "ok") == (present in FORGE_TOKEN_VARS[backend])
+        read = (
+            _ORIGIN_DEV.sync_github_token_env if backend == "github"
+            else FORGEJO_TOKEN_VARS
+        )
+        assert (result.status == "ok") == (present in read)
 
 
 # ---------------------------------------------------------------------------

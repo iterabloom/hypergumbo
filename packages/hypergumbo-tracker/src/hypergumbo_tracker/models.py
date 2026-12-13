@@ -36,6 +36,7 @@ from __future__ import annotations
 import fnmatch
 import os
 import pwd
+import re
 from dataclasses import dataclass, field, fields
 from enum import Enum
 from pathlib import Path
@@ -477,6 +478,10 @@ class ConfigValidationError(Exception):
 #: names none (``stop_hook.precedence_gate.model``).
 DEFAULT_PRECEDENCE_GATE_MODEL = "mistralai/mistral-small-3.2-24b-instruct"
 
+#: ``sync.github_token_env`` when the key is absent: hypergumbo's variable
+#: alone, so a config written before the key existed sends no other token.
+ABSENT_GITHUB_TOKEN_ENV: tuple[str, ...] = ("HG_GITHUB_TOKEN",)
+
 
 @dataclass
 class TrackerConfig:
@@ -534,6 +539,13 @@ class TrackerConfig:
       are measured against. Synced ops reach the local ``sync.branch`` when it
       is fast-forwarded, so it belongs in that list; nothing checks that it is
       there. The built-in defaults list ``dev`` and ``main``.
+    - ``sync_github_token_env`` (``sync.github_token_env``): the environment
+      variables (each read from ``.env``, then the environment; first set
+      wins) ``htrac sync`` and ``htrac setup`` read a GitHub remote's token
+      from. Names of letters, digits and ``_``, not starting with a digit.
+      Absent: ``HG_GITHUB_TOKEN`` alone. Built-in default: ``HG_GITHUB_TOKEN``,
+      ``GITHUB_TOKEN``, ``GH_TOKEN``. A Forgejo remote's token is
+      ``FORGEJO_TOKEN`` whatever the list says.
     """
 
     kinds: dict[str, KindConfig]
@@ -554,6 +566,7 @@ class TrackerConfig:
     guidance_dir: str | None = None
     sync_remote: str = "origin"
     sync_branch: str = "dev"
+    sync_github_token_env: tuple[str, ...] = ABSENT_GITHUB_TOKEN_ENV
 
 
 def _optional_bool(
@@ -618,6 +631,29 @@ def _expanded(value: str, name: str) -> Path:
         raise ConfigValidationError(
             f"{name}: cannot expand {value!r} ({exc})"
         ) from None
+
+
+_ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def _optional_env_names(
+    section: dict[str, Any], key: str, absent: tuple[str, ...], where: str,
+) -> tuple[str, ...]:
+    """``section[key]`` validated as a non-empty list of environment variable
+    names, or ``absent`` when it is missing."""
+    value = section.get(key)
+    if value is None:
+        return absent
+    if (
+        not isinstance(value, list) or not value
+        or not all(isinstance(v, str) and _ENV_NAME.fullmatch(v) for v in value)
+    ):
+        raise ConfigValidationError(
+            f"'{where}.{key}' must be a non-empty list of environment variable "
+            f"names (letters, digits and '_', not starting with a digit), "
+            f"got {value!r}"
+        )
+    return tuple(value)
 
 
 #: Characters ``git check-ref-format`` refuses anywhere in a ref name.
@@ -887,6 +923,9 @@ def _parse_config_dict(raw: dict[str, Any]) -> TrackerConfig:
     sync_branch = _optional_name(
         sync_section, "branch", "dev", "sync", branch=True,
     )
+    sync_github_token_env = _optional_env_names(
+        sync_section, "github_token_env", ABSENT_GITHUB_TOKEN_ENV, "sync",
+    )
 
     return TrackerConfig(
         kinds=kinds,
@@ -907,6 +946,7 @@ def _parse_config_dict(raw: dict[str, Any]) -> TrackerConfig:
         guidance_dir=guidance_dir,
         sync_remote=sync_remote,
         sync_branch=sync_branch,
+        sync_github_token_env=sync_github_token_env,
     )
 
 
@@ -953,7 +993,11 @@ _DEFAULT_CONFIG_RAW: dict[str, Any] = {
         "create_wrapper_scripts": False,
     },
     "paths": {"state_dir": STATE_DIR_XDG},
-    "sync": {"remote": "origin", "branch": "main"},
+    "sync": {
+        "remote": "origin",
+        "branch": "main",
+        "github_token_env": ["HG_GITHUB_TOKEN", "GITHUB_TOKEN", "GH_TOKEN"],
+    },
 }
 
 
