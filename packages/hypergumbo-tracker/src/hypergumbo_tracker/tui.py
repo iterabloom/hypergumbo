@@ -129,7 +129,7 @@ from textual.widgets.tree import TreeNode
 
 from rich.text import Text as RichText
 
-from hypergumbo_tracker import journal
+from hypergumbo_tracker import journal, user_state
 from hypergumbo_tracker.hotspot_markup import render_hotspots
 from hypergumbo_tracker.id_matching import build_item_id_pattern
 from hypergumbo_tracker.item_nav_render import NavModalContent, build_nav_modal_content
@@ -142,7 +142,6 @@ from hypergumbo_tracker.store import (
     HumanAuthorityError,
     ItemNotFoundError,
     LockedFieldError,
-    _find_git_dir,
 )
 from hypergumbo_tracker.trackerset import TierMovementError, TrackerSet
 
@@ -579,11 +578,8 @@ def tui_preferences_path(
     and per user because a single copy in the shared, group-writable checkout
     would let one account's save replace another's preferences.
     """
-    env = os.environ if environ is None else environ
-    state = env.get("XDG_STATE_HOME")
-    root = Path(state) if state else Path.home() / ".local" / "state"
-    git_dir = _find_git_dir(tracker_root.resolve())
-    toplevel = git_dir.parent if git_dir is not None else tracker_root.resolve()
+    root = user_state.xdg_state_home(environ)
+    toplevel = user_state.clone_toplevel(tracker_root)
     return root / "hypergumbo-tracker" / journal._repo_id(toplevel) / _PREFS_FILENAME
 
 

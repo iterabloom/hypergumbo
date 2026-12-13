@@ -20,7 +20,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 import yaml
-from helpers import TRACKER_TEST_STATUSES, make_test_config_dict
+from helpers import TRACKER_TEST_STATUSES, make_test_config, make_test_config_dict
 
 from hypergumbo_tracker.cli import EXIT_SUCCESS, EXIT_USER_ERROR, main
 from hypergumbo_tracker.setup import (
@@ -3658,11 +3658,15 @@ class TestCheckAutonomousMode:
 # ---------------------------------------------------------------------------
 
 
+#: A config without ``paths.state_dir``: the original ~/hypergumbo_lab_notebook layout.
+_ORIGINAL_LAYOUT = make_test_config()
+
+
 class TestCheckReflectionState:
-    """Tests for _check_reflection_state (check #21)."""
+    """Tests for _check_reflection_state (check #21), original layout."""
 
     def test_no_repo(self) -> None:
-        result = _check_reflection_state(None)
+        result = _check_reflection_state(None, _ORIGINAL_LAYOUT)
         assert result.status == "ok"
         assert "skipped" in result.message
 
@@ -3675,7 +3679,7 @@ class TestCheckReflectionState:
     def test_no_state_file(self, tmp_path: Path) -> None:
         (tmp_path / ".agent").mkdir()
         with patch("hypergumbo_tracker.setup.Path.home", return_value=tmp_path):
-            result = _check_reflection_state(tmp_path)
+            result = _check_reflection_state(tmp_path, _ORIGINAL_LAYOUT)
         assert result.status == "ok"
         assert "no reflection state" in result.message.lower()
 
@@ -3691,7 +3695,7 @@ class TestCheckReflectionState:
         }
         self._write_state(tmp_path, json.dumps(state))
         with patch("hypergumbo_tracker.setup.Path.home", return_value=tmp_path):
-            result = _check_reflection_state(tmp_path)
+            result = _check_reflection_state(tmp_path, _ORIGINAL_LAYOUT)
         assert result.status == "ok"
 
     def test_stale_state(self, tmp_path: Path) -> None:
@@ -3703,7 +3707,7 @@ class TestCheckReflectionState:
         }
         self._write_state(tmp_path, json.dumps(state))
         with patch("hypergumbo_tracker.setup.Path.home", return_value=tmp_path):
-            result = _check_reflection_state(tmp_path)
+            result = _check_reflection_state(tmp_path, _ORIGINAL_LAYOUT)
         assert result.status == "warn"
         assert "stale" in result.message.lower()
 
@@ -3711,7 +3715,7 @@ class TestCheckReflectionState:
         (tmp_path / ".agent").mkdir()
         self._write_state(tmp_path, "not json{{{")
         with patch("hypergumbo_tracker.setup.Path.home", return_value=tmp_path):
-            result = _check_reflection_state(tmp_path)
+            result = _check_reflection_state(tmp_path, _ORIGINAL_LAYOUT)
         assert result.status == "warn"
         assert "parse" in result.message.lower() or "invalid" in result.message.lower()
 
@@ -3720,7 +3724,7 @@ class TestCheckReflectionState:
         (tmp_path / ".agent").mkdir()
         self._write_state(tmp_path, "[1, 2, 3]")
         with patch("hypergumbo_tracker.setup.Path.home", return_value=tmp_path):
-            result = _check_reflection_state(tmp_path)
+            result = _check_reflection_state(tmp_path, _ORIGINAL_LAYOUT)
         assert result.status == "warn"
         assert "not a json object" in result.message.lower()
 
@@ -3729,7 +3733,7 @@ class TestCheckReflectionState:
         state = {"current_branch": "dev"}  # missing last_completed_utc
         self._write_state(tmp_path, json.dumps(state))
         with patch("hypergumbo_tracker.setup.Path.home", return_value=tmp_path):
-            result = _check_reflection_state(tmp_path)
+            result = _check_reflection_state(tmp_path, _ORIGINAL_LAYOUT)
         assert result.status == "warn"
         assert "last_completed_utc" in result.message
 
@@ -3742,7 +3746,7 @@ class TestCheckReflectionState:
         state = {"last_completed_utc": now}  # missing current_branch
         self._write_state(tmp_path, json.dumps(state))
         with patch("hypergumbo_tracker.setup.Path.home", return_value=tmp_path):
-            result = _check_reflection_state(tmp_path)
+            result = _check_reflection_state(tmp_path, _ORIGINAL_LAYOUT)
         assert result.status == "warn"
         assert "current_branch" in result.message
 
@@ -3752,7 +3756,7 @@ class TestCheckReflectionState:
         self._write_state(tmp_path, '{"current_branch": "dev"}')
         with patch("hypergumbo_tracker.setup.Path.home", return_value=tmp_path):
             with patch("pathlib.Path.read_text", side_effect=PermissionError("Permission denied")):
-                result = _check_reflection_state(tmp_path)
+                result = _check_reflection_state(tmp_path, _ORIGINAL_LAYOUT)
         assert result.status == "warn"
         assert "permission" in result.message.lower()
 
@@ -3764,7 +3768,7 @@ class TestCheckReflectionState:
         }
         self._write_state(tmp_path, json.dumps(state))
         with patch("hypergumbo_tracker.setup.Path.home", return_value=tmp_path):
-            result = _check_reflection_state(tmp_path)
+            result = _check_reflection_state(tmp_path, _ORIGINAL_LAYOUT)
         assert result.status == "warn"
         assert "timestamp" in result.message.lower() or "parse" in result.message.lower()
 

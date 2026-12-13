@@ -43,6 +43,8 @@ from typing import Any
 
 import yaml
 
+from hypergumbo_tracker.user_state import STATE_DIR_XDG
+
 
 # ---------------------------------------------------------------------------
 # Tier enum
@@ -513,6 +515,15 @@ class TrackerConfig:
       it on, absent key included (owner ruling D1, the one exception to the
       absent-key rule above), and it also needs ``OPENROUTER_API_KEY``. A key
       set for other tools no longer sends tracker text anywhere by itself.
+    - ``state_dir`` / ``guidance_dir`` (``paths.state_dir`` /
+      ``paths.guidance_dir``): where this user's files outside the repository
+      live (the ops journal, guidance output, reflection state,
+      ``work_items.md``; see ``user_state``). ``state_dir`` is ``xdg``
+      (``$XDG_STATE_HOME/hypergumbo-tracker``) or an absolute directory (``~``
+      expanded); ``guidance_dir`` likewise names the guidance directory
+      outright. Absent ``state_dir``: the original paths under
+      ``~/hypergumbo_lab_notebook/``. Built-in default: ``xdg``. Absent
+      ``guidance_dir``: derived from ``state_dir``; it has no built-in value.
     """
 
     kinds: dict[str, KindConfig]
@@ -529,6 +540,8 @@ class TrackerConfig:
     default_status: str | None = None
     precedence_gate_enabled: bool = False
     precedence_gate_model: str = DEFAULT_PRECEDENCE_GATE_MODEL
+    state_dir: str | None = None
+    guidance_dir: str | None = None
 
 
 def _optional_bool(
@@ -558,6 +571,28 @@ def _optional_section(
             f"'{where}' must be a mapping, got {type(section).__name__}"
         )
     return section
+
+
+def _optional_directory(
+    section: dict[str, Any], key: str, where: str, *, allow: tuple[str, ...] = ()
+) -> str | None:
+    """``section[key]`` validated as a directory, or None when it is missing.
+
+    The value must be absolute once ``~`` is expanded (a relative one would
+    follow the working directory), or one of the words in ``allow``.
+    """
+    value = section.get(key)
+    if value is None:
+        return None
+    if not isinstance(value, str) or not (
+        value in allow or Path(value).expanduser().is_absolute()
+    ):
+        words = "".join(f"{w!r} or " for w in allow)
+        raise ConfigValidationError(
+            f"'{where}.{key}' must be {words}an absolute directory "
+            f"('~' allowed), got {value!r}"
+        )
+    return value
 
 
 def _parse_fields_schema(raw: dict[str, Any] | None) -> dict[str, FieldSchema] | None:
@@ -755,6 +790,13 @@ def _parse_config_dict(raw: dict[str, Any]) -> TrackerConfig:
         setup_section, "create_wrapper_scripts", True, "setup",
     )
 
+    # Parse where this user's files outside the repository live
+    paths_section = _optional_section(raw, "paths", "paths")
+    state_dir = _optional_directory(
+        paths_section, "state_dir", "paths", allow=(STATE_DIR_XDG,),
+    )
+    guidance_dir = _optional_directory(paths_section, "guidance_dir", "paths")
+
     return TrackerConfig(
         kinds=kinds,
         statuses=statuses,
@@ -770,6 +812,8 @@ def _parse_config_dict(raw: dict[str, Any]) -> TrackerConfig:
         default_status=default_status,
         precedence_gate_enabled=precedence_gate_enabled,
         precedence_gate_model=precedence_gate_model,
+        state_dir=state_dir,
+        guidance_dir=guidance_dir,
     )
 
 
@@ -815,6 +859,7 @@ _DEFAULT_CONFIG_RAW: dict[str, Any] = {
         "check_engineering_rules": False,
         "create_wrapper_scripts": False,
     },
+    "paths": {"state_dir": STATE_DIR_XDG},
 }
 
 

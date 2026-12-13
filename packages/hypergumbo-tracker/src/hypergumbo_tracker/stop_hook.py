@@ -51,6 +51,7 @@ import urllib.request
 from pathlib import Path
 from typing import Callable
 
+from hypergumbo_tracker import user_state
 from hypergumbo_tracker.models import (
     DEFAULT_PRECEDENCE_GATE_MODEL,
     CompiledItem,
@@ -229,8 +230,8 @@ def generate_guidance(
 
     Args:
         tracker_root: Path to the .agent/ directory.
-        guidance_dir: Directory to write guidance file. Defaults to
-            ~/hypergumbo_lab_notebook/guidance_log/.
+        guidance_dir: Directory to write guidance file. Defaults to the
+            config's guidance directory (``user_state.guidance_dir``).
         config: Optional TrackerConfig. Loaded from tracker_root if None.
 
     Returns:
@@ -240,10 +241,9 @@ def generate_guidance(
         config = load_config(tracker_root / "tracker")
 
     if guidance_dir is None:
-        guidance_dir = (
-            Path(os.environ.get("HOME", str(Path.home())))
-            / "hypergumbo_lab_notebook"
-            / "guidance_log"
+        guidance_dir = user_state.guidance_dir(
+            config.state_dir, config.guidance_dir,
+            user_state.clone_toplevel(tracker_root),
         )
 
     guidance_dir.mkdir(parents=True, exist_ok=True)

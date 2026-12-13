@@ -67,10 +67,13 @@ from hypergumbo_tracker.priority_trend import (
     render_svg,
     rounded_mean,
 )
+from hypergumbo_tracker import user_state
 from hypergumbo_tracker.models import (
     CompiledItem,
+    ConfigValidationError,
     DiscussionEntry,
     Tier,
+    TrackerConfig,
     load_config,
     resolve_actor,
 )
@@ -2345,9 +2348,21 @@ def _cmd_migrate(args: argparse.Namespace) -> int:
 
     tracker_root = Path(args.tracker_root) if args.tracker_root else Path.cwd() / ".agent"
     ledger_path = Path(args.ledger) if args.ledger else tracker_root / "invariant-ledger.md"
-    work_items_path = Path(args.work_items) if args.work_items else (
-        Path.home() / "hypergumbo_lab_notebook" / "guidance_log" / "work_items.md"
-    )
+    if args.work_items:
+        work_items_path = Path(args.work_items)
+    else:
+        config = _user_state_config(tracker_root, "migrate")
+        if config is None:
+            print(
+                "migrate: pass --work-items: where work_items.md is by default "
+                "depends on that config",
+                file=sys.stderr,
+            )
+            return EXIT_USER_ERROR
+        work_items_path = user_state.guidance_dir(
+            config.state_dir, config.guidance_dir,
+            user_state.clone_toplevel(tracker_root),
+        ) / user_state.WORK_ITEMS_FILENAME
 
     result = migrate(
         ledger_path,
@@ -2529,6 +2544,61 @@ def _cmd_serve(args: argparse.Namespace, ts: TrackerSet) -> int:
     return EXIT_SUCCESS
 
 
+def _user_state_config(agent_dir: Path, command: str) -> TrackerConfig | None:
+    """The config deciding where this user's files live, or None (said why).
+
+    ``agent_dir`` is the ``.agent/`` directory. The commands that read those
+    files without opening the tracker (``recover``, ``reconcile``, ``migrate``)
+    load the config only for ``paths``; when it cannot be loaded they say so on
+    stderr and decide for themselves.
+    """
+    import yaml
+
+    from hypergumbo_tracker.protected_config import ProtectedConfigError
+
+    try:
+        return load_config(agent_dir / "tracker")
+    except (
+        ConfigValidationError, ProtectedConfigError, yaml.YAMLError, OSError,
+        AttributeError, TypeError, ValueError,
+    ) as exc:
+        print(
+            f"{command}: the tracker config could not be loaded ({exc})",
+            file=sys.stderr,
+        )
+        return None
+
+
+def _journal_roots(
+    repo_root: Path, tracker_root: str | None, command: str
+) -> list[Path]:
+    """The journal roots ``recover`` and ``reconcile`` read for ``repo_root``.
+
+    The ``HYPERGUMBO_TRACKER_JOURNAL_ROOT`` override, else the root for the
+    config's ``paths.state_dir``: the one the store mirrored every op to, since
+    it writes only with that config loaded. A config that cannot be loaded now
+    may have loaded then, so both built-in roots are read (the original one and
+    the per-user state directory's); each holds only this clone's ops, under its
+    repo id. A ``state_dir`` naming a directory cannot be guessed that way.
+    """
+    from . import journal
+
+    if os.environ.get(journal.JOURNAL_ROOT_ENV):
+        return [journal.journal_root()]
+    agent_dir = Path(tracker_root) if tracker_root else repo_root / ".agent"
+    config = _user_state_config(agent_dir, command)
+    if config is None:
+        print(
+            f"{command}: reading both default journal roots",
+            file=sys.stderr,
+        )
+        return [
+            journal.journal_root(None),
+            journal.journal_root(user_state.STATE_DIR_XDG),
+        ]
+    return [journal.journal_root(config.state_dir)]
+
+
 def _cmd_recover(args: argparse.Namespace) -> int:
     """Handle 'recover' — restore pending ops from the out-of-repo journal.
 
@@ -2557,20 +2627,21 @@ def _cmd_recover(args: argparse.Namespace) -> int:
         "leaves the repo behind, which is how the other two steps get skipped.",
         file=sys.stderr,
     )
-    result = journal.recover(git_dir.parent)
-    if result.restored:
-        print(
-            f"Recovered {len(result.restored)} ops file(s) from "
-            f"{result.journal_dir}:",
-            file=sys.stderr,
-        )
-        for rel in result.restored:
-            print(f"  {rel}", file=sys.stderr)
-    else:
-        print(
-            f"recover: nothing to restore (journal: {result.journal_dir})",
-            file=sys.stderr,
-        )
+    for root in _journal_roots(git_dir.parent, args.tracker_root, "recover"):
+        result = journal.recover(git_dir.parent, root)
+        if result.restored:
+            print(
+                f"Recovered {len(result.restored)} ops file(s) from "
+                f"{result.journal_dir}:",
+                file=sys.stderr,
+            )
+            for rel in result.restored:
+                print(f"  {rel}", file=sys.stderr)
+        else:
+            print(
+                f"recover: nothing to restore (journal: {result.journal_dir})",
+                file=sys.stderr,
+            )
     return EXIT_SUCCESS
 
 
@@ -2685,19 +2756,21 @@ def _cmd_reconcile(args: argparse.Namespace) -> int:
             )
 
     # 3. Union-restore anything the journal holds that the worktree lacks.
-    recovered = journal.recover(repo_root)
-    if recovered.restored:
-        print(
-            f"reconcile: restored {len(recovered.restored)} ops file(s) from "
-            f"{recovered.journal_dir}:",
-            file=sys.stderr,
-        )
-        for rel in recovered.restored:
-            print(f"  {rel}", file=sys.stderr)
-    else:
-        print(
-            f"reconcile: nothing to restore (journal: {recovered.journal_dir})",
-            file=sys.stderr,
+    for root in _journal_roots(repo_root, args.tracker_root, "reconcile"):
+        recovered = journal.recover(repo_root, root)
+        if recovered.restored:
+            print(
+                f"reconcile: restored {len(recovered.restored)} ops file(s) "
+                f"from {recovered.journal_dir}:",
+                file=sys.stderr,
+            )
+            for rel in recovered.restored:
+                print(f"  {rel}", file=sys.stderr)
+        else:
+            print(
+                "reconcile: nothing to restore "
+                f"(journal: {recovered.journal_dir})",
+                file=sys.stderr,
         )
     return EXIT_SUCCESS
 
@@ -2922,7 +2995,8 @@ def _build_parser() -> argparse.ArgumentParser:
     # --- guidance ---
     p_guidance = sub.add_parser("guidance", help="Generate stop hook guidance file")
     p_guidance.add_argument("--guidance-dir", dest="guidance_dir",
-                            help="Directory for guidance output (default: ~/hypergumbo_lab_notebook/guidance_log/)")
+                            help="Directory for guidance output (default: the config's "
+                                 "guidance directory, see paths.state_dir)")
 
     # --- check-messages ---
     p_checkmsg = sub.add_parser("check-messages",
@@ -3014,7 +3088,8 @@ def _build_parser() -> argparse.ArgumentParser:
     p_migrate = sub.add_parser("migrate", help="Migrate markdown governance files to YAML ops")
     p_migrate.add_argument("--ledger", help="Path to invariant-ledger.md (default: .agent/)")
     p_migrate.add_argument("--work-items", dest="work_items",
-                           help="Path to work_items.md (default: ~/hypergumbo_lab_notebook/)")
+                           help="Path to work_items.md (default: work_items.md in the "
+                                "config's guidance directory)")
     p_migrate.add_argument("--dry-run", dest="dry_run", action="store_true",
                            help="Report what would be done without writing files")
 
