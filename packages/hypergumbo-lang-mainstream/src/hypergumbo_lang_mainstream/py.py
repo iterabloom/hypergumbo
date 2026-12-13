@@ -4071,6 +4071,11 @@ class _ModuleFiles:
         self.analyses = analyses
         self.repo_root = repo_root
         self._declared_modules = declared_modules
+        # Read here, once for the table: ``load_catalog`` reads its files on
+        # every call, and ``_started_from_outside`` is asked for every lookup
+        # of a module no path entry holds (each library module a file names).
+        from hypergumbo_core.io_boundary import load_catalog
+        self._is_stdlib_module = load_catalog("python").is_stdlib_module
         self.module_of: dict[Path, str] = {}
         self._files_by_module: dict[str, list[Path]] = {}
         self._sys_dir: dict[Path, str | None] = {}
@@ -4193,8 +4198,7 @@ class _ModuleFiles:
         top = module.split(".", 1)[0]
         if top in self._declared_modules:
             return False
-        from hypergumbo_core.io_boundary import load_catalog
-        return not load_catalog("python").is_stdlib_module(top)
+        return not self._is_stdlib_module(top)
 
     def _ancestors(self, importer: Path) -> list[Path]:
         """``importer``'s directory, then each directory above it up to the
