@@ -418,3 +418,24 @@ def test_link_to_an_undefined_library_ends_at_a_stand_in(tmp_path) -> None:
         ("cmake:external:0-0:$<TARGET_OBJECTS.objs>:unresolved", None, False),
     ]
     assert non_id_edge_endpoints(result.symbols, result.edges) == []
+
+
+def test_functions_and_macros_carry_a_shape_of_their_body(tmp_path):
+    """A function or macro is shaped from its whole definition (WI-gifak
+    decision D6): one skeleton, one shape; another body, another. Targets
+    carry none."""
+    (tmp_path / "CMakeLists.txt").write_text(
+        "project(demo)\n"
+        "add_library(core core.c)\n"
+        "function(alpha x)\n  if(x)\n    message(1)\n  endif()\nendfunction()\n"
+        "function(beta y)\n  if(y)\n    message(2)\n  endif()\nendfunction()\n"
+        "function(gamma z)\n  foreach(i ${z})\n    message(${i})\n  endforeach()\nendfunction()\n"
+        "macro(mac_alpha x)\n  if(x)\n    message(1)\n  endif()\nendmacro()\n"
+    )
+    syms = {s.name: s for s in analyze_cmake_files(tmp_path).symbols}
+    assert syms["alpha"].shape_id and syms["alpha"].shape_id == syms["beta"].shape_id
+    assert syms["gamma"].shape_id and syms["gamma"].shape_id != syms["alpha"].shape_id
+    # A macro's definition nodes differ from a function's: its own shape.
+    assert syms["mac_alpha"].shape_id
+    assert syms["mac_alpha"].shape_id != syms["alpha"].shape_id
+    assert syms["core"].shape_id is None and syms["demo"].shape_id is None

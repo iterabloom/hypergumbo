@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+cmake_minimum_required(VERSION 3.10)
+project(demo)
+
+function(alpha x)
+  if(x GREATER 10)
+    message(1)
+  else()
+    message(2)
+  endif()
+endfunction()
+
+function(beta y)
+  if(y GREATER 20)
+    message(3)
+  else()
+    message(4)
+  endif()
+endfunction()
+
+function(gamma z)
+  while(z GREATER 0)
+    math(EXPR z "${z} - 1")
+  endwhile()
+endfunction()
+
+macro(mac_one a)
+  foreach(item ${a})
+    message(${item})
+  endforeach()
+endmacro()
