@@ -395,3 +395,17 @@ def test_unresolved_call_ends_at_a_stand_in(tmp_path) -> None:
         "glsl:external:0-0:vec3:unresolved",
     }
     assert non_id_edge_endpoints(result.symbols, result.edges) == []
+
+
+def test_a_function_takes_the_shape_of_its_body(tmp_path) -> None:
+    """WI-gifak: a function's shape covers its body: one signature, two bodies,
+    two shapes; a struct is not shaped."""
+    (tmp_path / "shape.frag").write_text(
+        "int up(int x) { if (x > 1) { return 1; } return 2; }\n"
+        "int down(int x) { while (x > 0) { x--; } return x; }\n"
+        "struct Light { vec3 color; };\n"
+    )
+    by_name = {s.name: s for s in analyze_glsl_files(tmp_path).symbols}
+    assert by_name["up"].shape_id and by_name["down"].shape_id
+    assert by_name["up"].shape_id != by_name["down"].shape_id
+    assert by_name["Light"].shape_id is None
