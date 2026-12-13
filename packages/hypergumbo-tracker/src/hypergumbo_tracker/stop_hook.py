@@ -551,7 +551,7 @@ def _build_reply_first_guidance(
     )
     lines.append("")
     lines.append(
-        "1. `scripts/tracker show <ID>` — load the full thread + description"
+        "1. `htrac show <ID>` — load the full thread + description"
     )
     lines.append("2. Classify: approval, directive, or question")
     lines.append(
@@ -559,7 +559,7 @@ def _build_reply_first_guidance(
         "WebSearch on allowlisted domains) BEFORE drafting"
     )
     lines.append(
-        "4. `scripts/tracker discuss <ID>` — post the reply"
+        "4. `htrac discuss <ID>` — post the reply"
     )
     lines.append("")
 

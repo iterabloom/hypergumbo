@@ -1921,7 +1921,7 @@ class Store:
         if not status["on"]:
             raise EditModeNotActiveError(
                 "Edit-mode is not active. This op cannot be applied. "
-                '(Human can run "tracker edit-mode on" to enable.)'
+                '(Human can run "htrac edit-mode on" to enable.)'
             )
 
         # Read current state to validate target message and tombstone status.

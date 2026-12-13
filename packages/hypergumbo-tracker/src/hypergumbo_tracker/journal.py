@@ -389,7 +389,7 @@ class SuppressionStatus:
             f"lock fd and is still holding it — every git and curl subprocess "
             f"inherits it, and bash has no close-on-exec escape.\n"
             f"  While it is held, the reference-transaction and post-checkout "
-            f"hooks skip `tracker recover`, so a `git reset --hard` or `git "
+            f"hooks skip `htrac recover`, so a `git reset --hard` or `git "
             f"checkout` drops pending .ops with nothing to restore them. The "
             f"journal still holds the data — degraded safety, not loss.\n"
             f"  It clears itself when that child exits, which is normally "

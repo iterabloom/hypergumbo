@@ -631,7 +631,8 @@ class TestGenerateGuidanceUnreadMessages:
         assert "Blocking items with unread messages" in content
         assert "Take a breather" in content
         assert "do not start new code tasks" in content.lower()
-        assert "tracker discuss" in content
+        assert "`htrac show <ID>`" in content
+        assert "`htrac discuss <ID>`" in content
         # TODO/violated/soft listings must be suppressed
         assert "## Hard TODO Items" not in content
         assert "## Invariant Violations" not in content
