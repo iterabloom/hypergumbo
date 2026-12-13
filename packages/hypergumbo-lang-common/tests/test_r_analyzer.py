@@ -422,3 +422,18 @@ h <- function(x) {
         for s in result.symbols:
             if s.kind != "function":
                 assert s.cyclomatic_complexity is None, (s.kind, s.name)
+
+
+def test_a_function_takes_the_shape_of_its_definition_not_its_binding(tmp_path) -> None:
+    """WI-gifak: the shape is the function_definition's (parameters and body):
+    one signature, two bodies, two shapes; ``<-`` and ``=`` bindings of one
+    definition share one."""
+    (tmp_path / "shape.R").write_text(
+        "up <- function(x) { if (x > 1) { 1 } else { 2 } }\n"
+        "down <- function(x) { while (x > 0) { x <- x - 1 }; x }\n"
+        "eq = function(x) { if (x > 1) { 1 } else { 2 } }\n"
+    )
+    by_name = {s.name: s for s in analyze_r_files(tmp_path).symbols}
+    assert by_name["up"].shape_id and by_name["down"].shape_id
+    assert by_name["up"].shape_id != by_name["down"].shape_id
+    assert by_name["eq"].shape_id == by_name["up"].shape_id
