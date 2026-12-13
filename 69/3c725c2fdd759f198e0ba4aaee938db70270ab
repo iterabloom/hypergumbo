@@ -1,0 +1,32 @@
+Original commit body from 5d39fba586918a22eb42a04978edbc98c0995a5a:
+
+## What was wrong
+
+`python -m pip` and `python -c` put the working directory first on `sys.path`. The install commands start this interpreter in both forms, nine launches in all, and each inherited hypergumbo's working directory: the directory the user typed the command in, very often the repository about to be analysed. `hypergumbo uninstall-embeddings --quiet` typed beside a file `pip.py` ran that file with pip's arguments and exited 0.
+
+No analysis command reaches any of the nine.
+
+## The change
+
+Each launch passes `cwd=tool_path.neutral_directory()`, the filesystem root, which the availability probes already start from. It works on every supported Python; `-P` needs 3.11 and the package supports 3.10. `build_grammar` names its scaffold to pip by an absolute path, since pip no longer starts in the caller's directory.
+
+Launches, all in `hypergumbo_core`: `cli._uninstall_grammars`, `_fetch_embedding_models`, `_install_embeddings_impl`, `_uninstall_embeddings_impl`, `cmd_install_embeddings`, `cmd_uninstall_embeddings` (2); `build_grammars.build_grammar`, `_build_all_in`.
+
+The allowlist's seven entries for these launches and SECURITY.md say where they start.
+
+## How it was checked
+
+- New test file, red on the present code for five commands and the scaffold path, green after. It runs each command (`add-extras`, `remove-extras`, `install-embeddings`, `uninstall-embeddings --all`, `build-grammars`) with `subprocess.run` recording, then starts every recorded launch for real, with the directory and environment the command gave it and a harmless tail (`-m pip --version`, `-c 'import <module>'`), from a directory that plants the module the launch asks for.
+- A control arm starts the same launch with the directory inherited and must run the planted module, so the fixture is shown to reach.
+- The functions seen launching must equal every function under `packages/*/src` that names `sys.executable`: a tenth launch is in the test or the test is red.
+- Four mutations (the `cwd` removed from a `-m pip` launch and from each `-c` launch, the absolute path removed) each turned a test red.
+- The filed end-to-end repro (`uninstall-embeddings --quiet` beside a planted `pip.py`, behind an interlock): the real pip answered and the planted file never ran. Before: it ran with `uninstall -y sentence-transformers -q`.
+- A real `build-grammars` typed in a directory planting `pip.py` and the three grammar modules, with every launch redirected to a throwaway environment's interpreter: three installs and three import checks ran from `/`, exit 0, the planted modules never ran.
+
+## Not changed
+
+`install-rust-analyzer` and `uninstall-rust-analyzer` still start rustup in the typed directory, where a `rust-toolchain.toml` names the toolchain rustup acts on. Which toolchain the install should act on is a separate decision; SECURITY.md states the present behaviour.
+
+On Windows the filesystem root of a drive is not administrator-only in every configuration; this change does not test there.
+
+Addresses INV-sotat
