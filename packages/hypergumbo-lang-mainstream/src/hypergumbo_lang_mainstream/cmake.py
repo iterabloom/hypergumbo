@@ -113,6 +113,18 @@ CMake function also accepts extra arguments through ``ARGN``; that is true of
 all of them, so it is not recorded as a variadic entry and does not enter the
 hash.
 
+Shapes (WI-gifak decision D6)
+-----------------------------
+A function or a macro hands its whole ``function_def`` / ``macro_def`` node
+(the defining command with its arguments, the body, the end command) to the
+shared shape step (``stamp_shape_ids``, which this analyzer's own loop runs
+per file): the body parses with real structure (``if_condition``,
+``foreach_loop``, ``while_loop``), so two definitions of one skeleton share
+a shape and a different body does not. Targets, projects and packages carry
+none; ``repeat-finder`` does not compare them. The node goes in as the
+symbol's declaration (``add_symbol(sym, node)``); this loop extracts no
+docstrings, so it moves nothing else.
+
 Target identity (WI-tusad)
 --------------------------
 ``add_library`` / ``add_executable`` / ``add_subdirectory`` / ``find_package``
@@ -142,7 +154,7 @@ from hypergumbo_core.ir import (
 from hypergumbo_core.analyze.base import (
     AnalysisResult, TreeSitterAnalyzer, ancestor_labels, iter_tree, make_file_id,
     make_module_import_dst, make_symbol_id, make_unresolved_edge, node_text,
-    FileAnalysis,
+    FileAnalysis, stamp_shape_ids,
 )
 from hypergumbo_core.analyze.edge_target import external_target
 from hypergumbo_core.symbol_resolution import MATCH_EXACT, HolderRegistry, NameResolver
@@ -494,7 +506,6 @@ def _process_cmake_tree(
                         sym = Symbol(
                             id=symbol_id,
                             stable_id=stable_id,
-                            shape_id=None,
                             # No canonical_name (name= carries it); the central post-pass stamps the fingerprint (ADR-0032).
                             kind="function",
                             name=func_name,
@@ -517,7 +528,9 @@ def _process_cmake_tree(
                             ),
                             line_span=end_line - start_line + 1,
                         )
-                        declared.add_symbol(sym)
+                        # The whole ``function_def`` (command, body, end
+                        # command) is its shape (WI-gifak decision D6).
+                        declared.add_symbol(sym, node)
                         target_registry[func_name.lower()] = sym.id
                     break
 
@@ -537,7 +550,6 @@ def _process_cmake_tree(
                         sym = Symbol(
                             id=symbol_id,
                             stable_id=stable_id,
-                            shape_id=None,
                             # No canonical_name (name= carries it); the central post-pass stamps the fingerprint (ADR-0032).
                             kind="macro",
                             name=macro_name,
@@ -559,7 +571,9 @@ def _process_cmake_tree(
                             ),
                             line_span=end_line - start_line + 1,
                         )
-                        declared.add_symbol(sym)
+                        # The whole ``macro_def`` (command, body, end
+                        # command) is its shape (WI-gifak decision D6).
+                        declared.add_symbol(sym, node)
                         target_registry[macro_name.lower()] = sym.id
                     break
 
@@ -983,6 +997,9 @@ class CMakeAnalyzer(TreeSitterAnalyzer):
 
                     run_id=run.execution_id,
                 )
+                # This loop replaces the base class's, so it runs the shared
+                # shape step itself (functions and macros hand their nodes).
+                stamp_shape_ids(declared)
                 symbols.extend(declared.symbols)
                 for sym in declared.symbols:
                     if sym.kind in ("function", "macro"):
