@@ -1,0 +1,21 @@
+- op: create  # 8b8d
+  at: '2026-12-13T05:01:45Z'  # 8b8d
+  by: agent  # 8b8d
+  actor: jgstern_agent  # 8b8d
+  clock: 1  # 8b8d
+  nonce: 8b8d  # 8b8d
+  data:  # 8b8d
+    kind: work_item  # 8b8d
+    title: "show-site prints 'allowlist: no entry' for a reviewed site whose call is inside a def nested in a function: the gate names it outer.inner, the helper looks up the outermost def (cycle_mentions:111, 1 of 274 entries)"  # 8b8d
+    status: todo_soft  # 8b8d
+    priority: 3  # 8b8d
+    parent:  # 8b8d
+    tags:  # 8b8d
+    - security  # 8b8d
+    - tooling  # 8b8d
+    isbefore: []  # 8b8d
+    duplicate_of: []  # 8b8d
+    not_duplicate_of: []  # 8b8d
+    pr_ref:  # 8b8d
+    description: "CONDITION. `scripts/show-site cycle_mentions:111` prints `allowlist: no entry for items_from_tracker in hypergumbo_core.cycle_mentions`, and the allowlist has the entry: `docs/hypergumbo.io-allowlist.yaml` lists the site under function `items_from_tracker.load`. The report's CLAIM block (zone, target, commands, purpose) is therefore missing for that site, and the line reads as a positive statement that nobody reviewed it.\n\nREPRO (dev 24b243e1e).\n  scripts/show-site cycle_mentions:111 | sed -n 1,4p\n    cycle_mentions:111  packages/hypergumbo-core/src/hypergumbo_core/cycle_mentions.py\n    in items_from_tracker, lines 105-120\n    (blank)\n    allowlist: no entry for items_from_tracker in hypergumbo_core.cycle_mentions\n  scripts/check-io-allowlist --list | grep cycle_mentions:111\n    hypergumbo-core  hypergumbo_core.cycle_mentions:111  items_from_tracker.load  process  subprocess.run\n\nMECHANISM. The gate keys a site by the enclosing QUALIFIED function (`check-io-allowlist`: \"(module, enclosing qualified function, primitive)\"), so a call inside a function defined inside a function is `outer.inner`. `show-site` takes the outermost def (`enclosing`; its docstring: \"the outermost def, as the allowlist names it\") and looks the claim up with `s[\"function\"] == fn`. The two agree for a module-level function and for a method (`Class.method`), and disagree for a def nested in a function.\n\nEXTENT, swept by enumeration (2026-12-13): of the 274 entries of the allowlist, 59 have a dotted function name; one of them is a def nested in a function, `hypergumbo_core.cycle_mentions` `items_from_tracker.load` (the other 58 are methods). So one site today, row 90 of the owner's reading sheet (~/hypergumbo_lab_notebook/satih_11042026/READING_SHEET.md; its report is show_site_11052026/sheet_sweep/090_cycle_mentions_111.txt). Any later risky call written inside a nested def meets it. NOT CHECKED: a def nested in a method (`Class.method.inner`); none exists in the allowlist today.\n\nWHY IT MATTERS. The reports are what the owner reads beside the sheet for WI-satih. The sweep's own check (function the helper picks = the sheet's function) flags this row, 1 of 104; the other 103 agree.\n\nCLOSE WHEN: `scripts/show-site cycle_mentions:111` prints the allowlist entry's claim (zone repo_inspection, the `scripts/tracker --json list` target), a test pins a site inside a nested def, and the sweep over the reading sheet (show_site_11052026/regen_sweep.py) reports flagged=0. `tests/test_show_site.py` pins the script's size band (the owner set it): a fix stays inside it or the owner moves it."  # 8b8d
+    fields: {}  # 8b8d
