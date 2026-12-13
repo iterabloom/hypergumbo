@@ -339,6 +339,15 @@ directory.
 `HYPERGUMBO_TRACKER_JOURNAL_ROOT` replaces the journal root (`<id>/` is still
 appended) whatever the config says.
 
+A repository with no config file runs on the built-in defaults. Upgrading
+from a version without `paths.state_dir` therefore moves its journal and
+guidance files from `~/hypergumbo_lab_notebook/` to `<state>/`, and its sync
+target from `origin/dev` to `origin/main`; a config file without the `paths`
+and `sync` keys keeps both where they were. `htrac recover` and
+`htrac reconcile` read the original journal root after the configured one, so
+ops journalled before the upgrade are still restored, and each restore names
+the root it came from.
+
 ## Configuration
 
 ### Where the config comes from
