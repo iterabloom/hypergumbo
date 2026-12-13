@@ -28,3 +28,19 @@
   set: {}  # 72ff
   add:  # 72ff
     not_duplicate_of: [META-radiz-rorul-kotav-higot-zodan-hohoj-vafat-puful, WI-mubup-fabud-hadov-ludug-bokal-kagah-lidib-sopah]  # 72ff
+- op: update  # 88f1
+  at: '2026-12-13T07:05:28Z'  # 88f1
+  by: agent  # 88f1
+  actor: jgstern_agent  # 88f1
+  clock: 3  # 88f1
+  nonce: 88f1  # 88f1
+  set:  # 88f1
+    status: done  # 88f1
+    pr_ref: '#2631'  # 88f1
+- op: discuss  # 6cc6
+  at: '2026-12-13T07:05:28Z'  # 6cc6
+  by: agent  # 6cc6
+  actor: jgstern_agent  # 6cc6
+  clock: 4  # 6cc6
+  nonce: 6cc6  # 6cc6
+  message: "CLOSED: done. Fixed in PR #2631 (dev e022b1fb8).\nTHE CHANGE. The three entries (backend_index_scip_typescript, tmp_artifact_write, tmp_artifact_mkdir) now read \"<analysis> with scip-typescript installed (on by default; off with --backend tree-sitter, HYPERGUMBO_SCIP_TYPESCRIPT=0, or [backends] scip_typescript = false in config.toml or the analysed repo's .hypergumbo.toml)\", and the launch wrapper's purpose reads \"SCIP indexing for the scip-typescript backend, which is on by default when its binary is installed\". That agrees with SECURITY.md's \"ON BY DEFAULT when the binary is installed; turned off by ...\".\nEVIDENCE, the close condition part by part: the entries state the default and what turns it off (above; `git grep \"opt-in scip-typescript\"` finds nothing outside the changelog); scripts/check-io-allowlist \"OK -- 331 site(s) in 274 reviewed entr(y/ies)\" and scripts/check-allowlist-commands --static \"OK -- every entry's commands match\"; the reading sheet was rebuilt on dev 0e23f5fe8 and its rows 96, 33 and 35 carry the new text.\nADDED TO THE SAME COMMIT, outside this item's title: backend_index_scip_python's target (row 9) now names all three kinds of program scip-python 0.6.6 starts from the project directory (pip3 list, python3 -c for the search path, python3 on its metadata script) and says the script is written into a directory scip-python makes for itself, mode 700. Observed with logging shims in front of python3 and pip3 (~/hypergumbo_lab_notebook/row_checks_12132026/row9_shim_log.txt).\nNOT ASSERTED: that any other entry's condition or purpose text is right. The extent in the description stands: the four backend rows were read against backend_selection.py; the other 100 hypergumbo_core entries are the owner's reading (WI-satih). The docstring of safety_zones.backend_index_scip_python still describes two of the three launches; it is not wrong, and it was left alone.\nRESIDUAL: none for this item. INV-sotat (the install commands' python -m pip launches) was found the same day and is separate."  # 6cc6

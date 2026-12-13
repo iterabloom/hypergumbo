@@ -21,3 +21,10 @@
     fields:  # 7a8f
       statement: "No hypergumbo command runs a module from its working directory unless the user asked for that directory's code to run."  # 7a8f
       root_cause: "The nine interpreter launches of the install commands inherit hypergumbo's working directory and pass neither cwd= nor -P/-I, and python -m / -c put that directory first on sys.path."  # 7a8f
+- op: discuss  # 8b51
+  at: '2026-12-13T06:38:23Z'  # 8b51
+  by: agent  # 8b51
+  actor: jgstern_agent  # 8b51
+  clock: 2  # 8b51
+  nonce: 8b51  # 8b51
+  message: "CORRECTION to the description's paragraph WHY IT IS NOT ON ANY LIST, 2026-12-13: SECURITY.md does not call pip and rustup 'programs the user asks for'; that wording is the owner's reading guidance for rows 11-19. What SECURITY.md says is that the install effect is 'via the pip subprocess' (the install-artifact claims). The point stands as filed: both texts name pip as what runs, and what runs is whatever the working directory makes 'pip' resolve to. ALSO CHECKED THE SAME DAY, for the record (same folder): row 6, a trap repository whose .git/config names a program under core.fsmonitor (directly and through include.path), a hook, a clean filter, textconv, an external diff, a pager and gpg: plain git wrote markers (ls-files -s fired the fsmonitor), and hypergumbo sketch / survey / slice / jank run from inside it wrote none, with 20 git launches traced in the sketch; row 9, scip-python 0.6.6 writes its metadata script into a directory it makes with mkdtemp (mode 700, the user's own), so a module another user plants in the shared temp directory is not importable from it (control: a script placed directly in /tmp imported the planted module)."  # 8b51
