@@ -13,6 +13,7 @@ This package is independently versioned from the main hypergumbo tool and licens
 
 ### Fixed
 
+- **`htrac setup` with a tracker config it cannot load keeps the repository's wrapper scripts and engineering-rule check**, and says the config could not be read and why. It used to follow the defaults of a new repository and report `setup.create_wrapper_scripts` "is off", a key the repository never set.
 - **`htrac setup` in a repository with no `.agent/` says it is creating the tracker there**, instead of printing "no .agent/ directory found. Run 'init' first." and then creating it anyway. `htrac setup configure` no longer prints that message either.
 - **The AGENTS.md text `htrac setup` writes names only statuses the tracker's config defines.** It told agents to resolve items as `holding` or `wontfix`, which the default config rejects; the managed block and the `--with-policy-template` table are now built from the loaded config, leaving out statuses a kind deprecates.
 
