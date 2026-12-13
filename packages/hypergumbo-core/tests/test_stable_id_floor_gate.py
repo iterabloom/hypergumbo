@@ -989,7 +989,9 @@ CASES: dict[str, SiblingCase] = {
         "entity a is\nend entity a;\narchitecture rtl of a is\nbegin\nend architecture rtl;\n",
         "entity b is\nend entity b;\narchitecture rtl of b is\n"
         "  component sub is port (clk : in bit); end component;\nbegin\nend architecture rtl;\n"
-        "package pkg is\nend package pkg;\n"),
+        "package pkg is\nend package pkg;\n"
+        "package body pkg is\n  function f(x : integer) return integer is\n"
+        "  begin\n    return x;\n  end function f;\nend package body pkg;\n"),
     "vue": SiblingCase(
         "src/App.vue", "<template>\n  <div>\n",
         "    <p v-if=\"first\">a</p>\n",
