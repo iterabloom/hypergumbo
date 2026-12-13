@@ -41,7 +41,9 @@ Erlang's multi-clause functions are coalesced: consecutive ``fun_decl``
 clauses for the same name/arity become ONE symbol, with cyclomatic
 complexity of one base path plus every clause's decision points and the
 line span covering all of them. Emitting a symbol per clause would triple-count a idiomatic
-pattern-matched function.
+pattern-matched function. Its ``shape_id`` is hashed from the run of those
+clauses' ``fun_decl`` nodes (head and body each), in order (spec §6
+``shape_id``); a ``-callback`` has no body and gets none.
 
 Function and macro identity. A function's stable_id is the
 ADR-0035 producer formula, minted at construction through
@@ -114,6 +116,7 @@ from hypergumbo_core.analyze.base import (
     make_symbol_id,
     make_unresolved_edge,
     node_text,
+    ShapeSource,
 )
 from hypergumbo_core.import_scope import MODULES_ARE_FILES, ImportScope
 from hypergumbo_core.ir import AnalysisRun, Edge, Span, Symbol, make_pass_id
@@ -388,10 +391,17 @@ def _extract_symbols_from_file(
     source: bytes,
     file_path: str,
     run_id: str,
+    shapes: dict[str, ShapeSource],
 ) -> tuple[list[Symbol], str]:
     """Extract all symbols from a parsed Erlang file.
 
     Returns (symbols, module_name).
+
+    ``shapes`` (``FileAnalysis.shape_from_for_symbol``) is filled: it maps each
+    function symbol to the run of its clauses' ``fun_decl`` nodes, in source
+    order, for the shared shape step (spec §6 ``shape_id``): the grammar gives
+    each clause its own ``fun_decl``, head and body. A ``-callback`` has no
+    body and gets none.
 
     Detects:
     - module_attribute (module name)
@@ -439,6 +449,7 @@ def _extract_symbols_from_file(
         meta: dict[str, object] = {
             ARITY_KEY: pf["arity"], "base_name": pf["func_name"],
         }
+        shapes[sym_id] = pf["clause_nodes"]
         symbols.append(Symbol(
             id=sym_id,
             stable_id=declared_arity_stable_id(
@@ -1204,6 +1215,7 @@ class ErlangAnalyzer(TreeSitterAnalyzer):
 
         file_symbols, module_name = _extract_symbols_from_file(
             tree, source, rel_path, run.execution_id,
+            shapes=analysis.shape_from_for_symbol,
         )
         analysis.symbols.extend(file_symbols)
 
