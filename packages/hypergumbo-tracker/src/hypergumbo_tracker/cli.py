@@ -37,8 +37,8 @@ Design rationale:
 - TUI subcommand launches Textual app (requires textual optional dep).
 - Auto-sync lives here: after a successful command in _MUTATION_COMMANDS (or
   a ``tags`` editorial verb), main() calls _maybe_auto_sync(). It syncs once
-  pending ops exceed the threshold, waits for an in-flight auto-pr
-  (.git/PR_PENDING), and stops retrying after failures via a
+  pending ops exceed the threshold, waits while the pull-request gate file
+  .git/PR_PENDING exists (hypergumbo's auto-pr writes it), and stops retrying after failures via a
   .git/TRACKER_SYNC_FAILED circuit breaker. --no-auto-sync disables it;
   ``tui`` runs its own sync only when it changed data.
 
@@ -2708,7 +2708,7 @@ def _cmd_reconcile(args: argparse.Namespace) -> int:
     back to doing it manually.
 
     Returns 0 on success (including a full no-op), 1 outside a repository or
-    while an auto-pr holds its gate, and ``do_sync``'s own exit code if the flush
+    while the pull-request gate file .git/PR_PENDING exists, and ``do_sync``'s own exit code if the flush
     fails.
     """
     from . import journal
@@ -2727,10 +2727,11 @@ def _cmd_reconcile(args: argparse.Namespace) -> int:
 
     if (git_dir / "PR_PENDING").exists():
         print(
-            "reconcile: .git/PR_PENDING exists — an auto-pr is in flight. It "
-            "copies the ops dirs aside and restores them around its own rebase, "
-            "so syncing or fast-forwarding underneath it makes the two fight "
-            "over the same files. Wait for it to finish, then re-run.",
+            f"reconcile: a pull request is in flight: {_sync.PR_GATE_DESCRIPTION} "
+            "exists. Its writer may set the ops dirs aside and restore them "
+            "around a rebase (auto-pr does), so syncing or fast-forwarding "
+            "underneath it makes the two fight over the same files. Wait until "
+            "the file is removed, then re-run.",
             file=sys.stderr,
         )
         return EXIT_USER_ERROR
@@ -3544,8 +3545,8 @@ def _maybe_auto_sync(tracker_root: Path) -> None:
 
     PR Wait Gate
     ~~~~~~~~~~~~
-    Before syncing, checks for ``.git/PR_PENDING`` (created by ``auto-pr``
-    while polling CI).  If present, waits up to 15 minutes for the
+    Before syncing, checks for ``.git/PR_PENDING``, the pull-request gate file
+    (hypergumbo's ``auto-pr`` creates it while polling CI; any tool may).  If present, waits up to 15 minutes for the
     in-flight PR to finish.  This prevents sync from advancing ``dev``
     while a feature PR is mid-CI-poll, which would cause the feature PR to
     fail with a 405 "head behind base branch" on merge.
@@ -3561,6 +3562,7 @@ def _maybe_auto_sync(tracker_root: Path) -> None:
     """
     from hypergumbo_tracker.sync import (
         AUTO_SYNC_DEFAULT_THRESHOLD,
+        PR_GATE_DESCRIPTION,
         do_sync,
         pending_sync_lines,
         preflight_check,
@@ -3626,7 +3628,8 @@ def _maybe_auto_sync(tracker_root: Path) -> None:
         pr_pending = git_dir / "PR_PENDING"
         if pr_pending.exists():
             print(
-                "auto-sync: waiting for in-flight PR to finish...",
+                "auto-sync: a pull request is in flight: waiting for "
+                f"{PR_GATE_DESCRIPTION} to be removed...",
                 file=sys.stderr,
             )
             deadline = time.monotonic() + _SYNC_PR_WAIT_TIMEOUT
@@ -3634,13 +3637,13 @@ def _maybe_auto_sync(tracker_root: Path) -> None:
                 time.sleep(_SYNC_PR_WAIT_INTERVAL)
             if pr_pending.exists():
                 print(
-                    "auto-sync: timed out waiting for in-flight PR, "
-                    "skipping sync",
+                    "auto-sync: timed out waiting for .git/PR_PENDING to be "
+                    "removed, skipping sync",
                     file=sys.stderr,
                 )
                 return
             print(
-                "auto-sync: in-flight PR finished, proceeding with sync",
+                "auto-sync: .git/PR_PENDING removed, proceeding with sync",
                 file=sys.stderr,
             )
 

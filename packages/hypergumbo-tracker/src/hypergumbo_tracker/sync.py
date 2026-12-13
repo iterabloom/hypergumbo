@@ -1174,6 +1174,15 @@ def sync_target(repo_root: Path) -> tuple[str, str]:
     return config.sync_remote, config.sync_branch
 
 
+#: What the tracker calls ``.git/PR_PENDING`` in its messages. Any tool may
+#: write the file while a pull request of its own is in flight; hypergumbo's
+#: ``auto-pr`` script is the writer the tracker was built beside.
+PR_GATE_DESCRIPTION = (
+    ".git/PR_PENDING, the pull-request gate file (hypergumbo's auto-pr "
+    "writes it while its pull request is in flight)"
+)
+
+
 def remote_configured(repo_root: Path, remote: str) -> bool:
     """Whether git knows ``remote`` in ``repo_root``."""
     return _git(repo_root, "remote", "get-url", remote, check=False).returncode == 0
@@ -1247,7 +1256,8 @@ def preflight_check(
 
     Checks (in order):
     1. Git repo: verify .git directory exists.
-    2. Gate files: abort if auto-pr or sync is already in flight.
+    2. Gate files: abort while a pull request (``.git/PR_PENDING``) or a
+       sync is in flight.
     3. Current branch: recorded so ``do_sync`` knows whether it is on the
        base branch (sync itself never switches branches).
     4. No staged non-tracker files: abort if non-tracker files are staged.
@@ -1275,7 +1285,10 @@ def preflight_check(
     if pr_pending.exists():
         return PreflightResult(
             ok=False,
-            error="auto-pr in flight (PR_PENDING exists). Wait for it to complete.",
+            error=(
+                f"a pull request is in flight: {PR_GATE_DESCRIPTION} exists. "
+                "Wait until it is removed."
+            ),
         )
     held, holder_msg = check_sync_gate_held(sync_pending)
     if held:
@@ -1312,7 +1325,7 @@ def preflight_check(
                 ok=False,
                 error=(
                     f"staged non-tracker files: {', '.join(non_tracker)}. "
-                    "Unstage them or use auto-pr."
+                    "Unstage them: sync commits tracker files only."
                 ),
             )
 

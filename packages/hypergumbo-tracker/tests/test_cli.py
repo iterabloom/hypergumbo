@@ -4883,13 +4883,13 @@ class TestAutoSync:
                     "hypergumbo_tracker.sync.preflight_check",
                 ) as mock_pre:
                     mock_pre.return_value = PreflightResult(
-                        ok=False, error="auto-pr in flight",
+                        ok=False, error="a pull request is in flight",
                     )
                     _maybe_auto_sync(tmp_path)
 
         captured = capsys.readouterr()
         assert "preflight failed" in captured.err
-        assert "auto-pr in flight" in captured.err
+        assert "a pull request is in flight" in captured.err
 
     def test_sync_failure_warns(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
@@ -5198,8 +5198,11 @@ class TestAutoSyncPrWaitGate:
                 mock_sync.assert_called_once()
 
         captured = capsys.readouterr()
-        assert "waiting for in-flight PR" in captured.err
-        assert "in-flight PR finished" in captured.err
+        assert (
+            "auto-sync: a pull request is in flight: waiting for .git/PR_PENDING, "
+            "the pull-request gate file"
+        ) in captured.err
+        assert "auto-sync: .git/PR_PENDING removed, proceeding with sync" in captured.err
 
     def test_pr_pending_wait_timeout(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
@@ -5235,7 +5238,9 @@ class TestAutoSyncPrWaitGate:
                 mock_pre.assert_not_called()
 
         captured = capsys.readouterr()
-        assert "timed out waiting for in-flight PR" in captured.err
+        assert (
+            "auto-sync: timed out waiting for .git/PR_PENDING to be removed"
+        ) in captured.err
 
     def test_no_pr_pending_skips_wait(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
@@ -5276,8 +5281,7 @@ class TestAutoSyncPrWaitGate:
                 mock_sync.assert_called_once()
 
         captured = capsys.readouterr()
-        # Should NOT contain "waiting for in-flight PR"
-        assert "waiting for in-flight PR" not in captured.err
+        assert "PR_PENDING" not in captured.err
 
 
 class TestAutoSyncEarlyGateCheck:
