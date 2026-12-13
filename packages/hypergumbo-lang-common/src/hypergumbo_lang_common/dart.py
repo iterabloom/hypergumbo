@@ -104,6 +104,20 @@ were: modifiers that are not types (``final``, ``covariant``, ``const``) and
 annotations stay in the text, and a record type's positional field names
 too. A constructor hashes no parameter at all (see "Identity" above).
 
+SHAPES (spec §6 ``shape_id``; WI-gifak decisions D5, D8). No one node spans a
+Dart callable: the grammar gives its head (``function_signature``, or the
+``method_signature`` holding a method's, an accessor's, a constructor's or an
+operator's) and its ``function_body`` as SIBLINGS. Each callable hands that
+run, head then body, to the shared shape step (``FileAnalysis.add_symbol``'s
+``shape_from``; ``_dart_body_run``), so its shape covers the parameters and
+the body: the body alone would put two callables differing only in their
+parameters in one cluster. A declaration with no body of its own (``Mod();``,
+an abstract or ``external`` member, a redirecting constructor, a constructor
+with only an initializer list) gets no shape. A class, mixin, extension or
+enum is shaped from its declaration node. The node is handed over as
+``shape_from`` only: docstrings keep coming from the base class's position
+match, as before.
+
 The base class handles grammar checking, parser creation, file discovery,
 and result assembly. This module provides only the Dart-specific
 extraction logic.
@@ -186,7 +200,7 @@ from hypergumbo_core.analyze.base import (
     file_type_names,
     normalize_type,
     resolving_type_names,
-    distinguish_same_line_ids,
+    ShapeSource,
 )
 from hypergumbo_core.own_member import own_members
 from hypergumbo_core.paths import normalize_path
@@ -922,11 +936,36 @@ def _extract_symbols_from_file(
     source: bytes,
     file_path: str,
     run_id: str,
+    analysis: FileAnalysis,
 ) -> list[Symbol]:
-    """Extract all symbols from a parsed Dart file, each type a stable id
-    hashes written through the file's imports (:func:`_dart_type_names`)."""
+    """Add every symbol of a parsed Dart file to ``analysis``, each type a
+    stable id hashes written through the file's imports
+    (:func:`_dart_type_names`); return the file's symbols."""
     with resolving_type_names(_dart_type_names(tree, source)):
-        return _extract_parsed_symbols(tree, source, file_path, run_id)
+        _extract_parsed_symbols(tree, source, file_path, run_id, analysis)
+    return analysis.symbols
+
+
+def _dart_body_run(
+    head: "tree_sitter.Node", body: Optional["tree_sitter.Node"],
+) -> Optional[list["tree_sitter.Node"]]:
+    """What a callable's ``shape_id`` is computed from: its declaration head
+    and its ``function_body``, the two SIBLINGS the grammar gives one
+    declaration as (WI-gifak decision D8), or None when it has no body.
+
+    The body counts only when it is the head's NEXT sibling (comments
+    between them aside). ``_find_next_sibling_by_type`` scans every later
+    sibling, so for a body-less top-level declaration (``external int a();``)
+    it returns the NEXT function's body; that body is not this callable's.
+    The head stays in the run: two callables differing only in their
+    parameter lists must not share a shape. No body, no shape (decision D5).
+    """
+    if body is None:
+        return None
+    following = head.next_named_sibling
+    while following is not None and following.type in _DART_COMMENT_NODE_TYPES:
+        following = following.next_named_sibling
+    return [head, body] if following == body else None
 
 
 def _extract_parsed_symbols(
@@ -934,9 +973,15 @@ def _extract_parsed_symbols(
     source: bytes,
     file_path: str,
     run_id: str,
-) -> list[Symbol]:
-    """Extract all symbols from a parsed Dart file."""
-    symbols: list[Symbol] = []
+    analysis: FileAnalysis,
+) -> None:
+    """Add all symbols of a parsed Dart file to ``analysis``, each callable
+    with a body handing over its (head, body) run for its shape
+    (:func:`_dart_body_run`), each class, mixin, extension and enum its
+    declaration node."""
+
+    def add(symbol: Symbol, shape_from: Optional[ShapeSource] = None) -> None:
+        analysis.add_symbol(symbol, shape_from=shape_from)
 
     # WI-bokab (v7): file-identity anchor for this file's symbols. ``file_path`` is
     # the repo-relative path (DartAnalyzer.extract_symbols_from_file passes ``rel_path``).
@@ -1054,7 +1099,7 @@ def _extract_parsed_symbols(
             if name_node:
                 name = node_text(name_node, source)
                 start_line, end_line, start_col, end_col = _get_combined_span(node, None)
-                symbols.append(make_symbol(start_line, end_line, start_col, end_col, name, "class"))
+                add(make_symbol(start_line, end_line, start_col, end_col, name, "class"), node)
             continue
 
         # Mixin declaration
@@ -1063,7 +1108,7 @@ def _extract_parsed_symbols(
             if name_node:
                 name = node_text(name_node, source)
                 start_line, end_line, start_col, end_col = _get_combined_span(node, None)
-                symbols.append(make_symbol(start_line, end_line, start_col, end_col, name, "mixin"))
+                add(make_symbol(start_line, end_line, start_col, end_col, name, "mixin"), node)
             continue
 
         # Extension declaration
@@ -1072,7 +1117,7 @@ def _extract_parsed_symbols(
             if name_node:
                 name = node_text(name_node, source)
                 start_line, end_line, start_col, end_col = _get_combined_span(node, None)
-                symbols.append(make_symbol(start_line, end_line, start_col, end_col, name, "extension"))
+                add(make_symbol(start_line, end_line, start_col, end_col, name, "extension"), node)
             continue
 
         # Enum declaration
@@ -1081,7 +1126,7 @@ def _extract_parsed_symbols(
             if name_node:
                 name = node_text(name_node, source)
                 start_line, end_line, start_col, end_col = _get_combined_span(node, None)
-                symbols.append(make_symbol(start_line, end_line, start_col, end_col, name, "enum"))
+                add(make_symbol(start_line, end_line, start_col, end_col, name, "enum"), node)
             continue
 
         # Method signature (inside class body) - contains function_signature, getter, or setter
@@ -1097,7 +1142,7 @@ def _extract_parsed_symbols(
                     # Find the function_body sibling
                     body = _find_next_sibling_by_type(node, "function_body")
                     start_line, end_line, start_col, end_col = _get_combined_span(node, body)
-                    symbols.append(make_symbol(start_line, end_line, start_col, end_col, name, "getter", class_name, complexity=True, def_node=(body if body is not None else node)))
+                    add(make_symbol(start_line, end_line, start_col, end_col, name, "getter", class_name, complexity=True, def_node=(body if body is not None else node)), _dart_body_run(node, body))
                 continue
 
             # Check for setter_signature
@@ -1108,7 +1153,7 @@ def _extract_parsed_symbols(
                     name = node_text(name_node, source)
                     body = _find_next_sibling_by_type(node, "function_body")
                     start_line, end_line, start_col, end_col = _get_combined_span(node, body)
-                    symbols.append(make_symbol(start_line, end_line, start_col, end_col, name, "setter", class_name, complexity=True, def_node=(body if body is not None else node)))
+                    add(make_symbol(start_line, end_line, start_col, end_col, name, "setter", class_name, complexity=True, def_node=(body if body is not None else node)), _dart_body_run(node, body))
                 continue
 
             # A constructor with a body: a factory (``factory C.f() => ...``);
@@ -1119,7 +1164,7 @@ def _extract_parsed_symbols(
                 if ctor_name:
                     body = _find_next_sibling_by_type(node, "function_body")
                     start_line, end_line, start_col, end_col = _get_combined_span(node, body)
-                    symbols.append(make_symbol(start_line, end_line, start_col, end_col, ctor_name, "constructor", class_name, complexity=True, def_node=(body if body is not None else node)))
+                    add(make_symbol(start_line, end_line, start_col, end_col, ctor_name, "constructor", class_name, complexity=True, def_node=(body if body is not None else node)), _dart_body_run(node, body))
                 continue
 
             # An operator, named as its body's scope label names it
@@ -1127,7 +1172,7 @@ def _extract_parsed_symbols(
             op_sig = find_child_by_type(node, "operator_signature")
             if op_sig is not None:
                 body = _find_next_sibling_by_type(node, "function_body")
-                symbols.append(operator_symbol(op_sig, node, body, class_name))
+                add(operator_symbol(op_sig, node, body, class_name), _dart_body_run(node, body))
                 continue
 
             # Regular function_signature inside method_signature
@@ -1139,7 +1184,7 @@ def _extract_parsed_symbols(
                     body = _find_next_sibling_by_type(node, "function_body")
                     start_line, end_line, start_col, end_col = _get_combined_span(node, body)
                     sig = _extract_dart_signature(func_sig, source)
-                    symbols.append(make_symbol(start_line, end_line, start_col, end_col, name, "method", class_name, signature=sig, hashed_signature=_dart_hashed_signature(func_sig, source), complexity=True, def_node=(body if body is not None else node)))
+                    add(make_symbol(start_line, end_line, start_col, end_col, name, "method", class_name, signature=sig, hashed_signature=_dart_hashed_signature(func_sig, source), complexity=True, def_node=(body if body is not None else node)), _dart_body_run(node, body))
             continue
 
         # Top-level function_signature (not inside method_signature)
@@ -1152,7 +1197,7 @@ def _extract_parsed_symbols(
                 body = _find_next_sibling_by_type(node, "function_body")
                 start_line, end_line, start_col, end_col = _get_combined_span(node, body)
                 sig = _extract_dart_signature(node, source)
-                symbols.append(make_symbol(start_line, end_line, start_col, end_col, name, "function" if not class_name else "method", class_name, signature=sig, hashed_signature=_dart_hashed_signature(node, source), complexity=True, def_node=(body if body is not None else node), scope_node=node))
+                add(make_symbol(start_line, end_line, start_col, end_col, name, "function" if not class_name else "method", class_name, signature=sig, hashed_signature=_dart_hashed_signature(node, source), complexity=True, def_node=(body if body is not None else node), scope_node=node), _dart_body_run(node, body))
             continue
 
         # A constructor in a ``declaration``: a generative one (its body
@@ -1163,12 +1208,12 @@ def _extract_parsed_symbols(
             if ctor_name:
                 body = _find_next_sibling_by_type(node, "function_body")
                 start_line, end_line, start_col, end_col = _get_combined_span(node, body)
-                symbols.append(make_symbol(start_line, end_line, start_col, end_col, ctor_name, "constructor", class_name, complexity=True, def_node=(body if body is not None else node)))
+                add(make_symbol(start_line, end_line, start_col, end_col, ctor_name, "constructor", class_name, complexity=True, def_node=(body if body is not None else node)), _dart_body_run(node, body))
             continue
 
         # An abstract operator (``A operator *(A o);``), in a ``declaration``.
         if node.type == "operator_signature" and (node.parent is None or node.parent.type != "method_signature"):
-            symbols.append(operator_symbol(node, node, None, _find_enclosing_class(node, source)))
+            add(operator_symbol(node, node, None, _find_enclosing_class(node, source)))
             continue
 
         # A ``typedef``: a ``type_alias`` hashing its name (WI-zahub).
@@ -1176,7 +1221,7 @@ def _extract_parsed_symbols(
             alias_name = _dart_type_alias_name(node, source)
             if alias_name:
                 start_line, end_line, start_col, end_col = _get_combined_span(node, None)
-                symbols.append(make_symbol(start_line, end_line, start_col, end_col, alias_name, "type_alias"))
+                add(make_symbol(start_line, end_line, start_col, end_col, alias_name, "type_alias"))
             continue
 
         # Value declarations (WI-jusus emission-parity): field / top-level variable.
@@ -1225,7 +1270,7 @@ def _extract_parsed_symbols(
                     v_stable_id = make_variable_stable_id(
                         "dart", file_path, value_name
                     )
-                symbols.append(Symbol(
+                add(Symbol(
                     id=make_symbol_id(
                         "dart", file_path, v_start, v_end, full_name, scope
                     ),
@@ -1247,8 +1292,6 @@ def _extract_parsed_symbols(
                     is_exported=not value_name.startswith("_"),
                 ))
             continue
-
-    return symbols
 
 
 def _extract_import_path(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
@@ -2552,12 +2595,11 @@ class DartAnalyzer(TreeSitterAnalyzer):
         """Extract symbols from a Dart file, recording its heritage clauses,
         its directives, its top-level declarations and its table."""
         analysis = FileAnalysis()
-        symbols = _extract_symbols_from_file(tree, source, rel_path, run.execution_id)
-        # Two same-name declarations on one line are two symbols with one
-        # location id: the later takes its ``@<column>`` (ADR-0036 Ruling 1),
-        # before the edge pass reads an id off a symbol.
-        distinguish_same_line_ids(symbols)
-        analysis.symbols = symbols
+        # ``add_symbol`` gives a second same-name declaration on one line its
+        # ``@<column>`` (ADR-0036 Ruling 1) before the edge pass reads an id
+        # off a symbol, and keys each shape source by the final id.
+        symbols = _extract_symbols_from_file(
+            tree, source, rel_path, run.execution_id, analysis)
         for sym in symbols:
             analysis.symbol_by_name[sym.name] = sym
         if self._heritage_refs is not None:
