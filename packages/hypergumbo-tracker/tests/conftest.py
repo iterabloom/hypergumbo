@@ -91,6 +91,19 @@ def _isolate_protected_config_root(
     monkeypatch.setattr(protected_config, "PROTECTED_ROOT", absent)
 
 
+@pytest.fixture(autouse=True)
+def _isolate_github_cli_tokens(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Unset ``GITHUB_TOKEN`` and ``GH_TOKEN``.
+
+    Sync reads a GitHub token from them after ``HG_GITHUB_TOKEN``
+    (``sync.FORGE_TOKEN_VARS``), and they are commonly exported for other
+    tools, so a test of "no token" would otherwise pass or fail by host.
+    Tests that need one set it.
+    """
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+
+
 @pytest.fixture()
 def ops_dir(tmp_path: Path) -> Path:
     """Create a temporary .ops directory for store tests."""
