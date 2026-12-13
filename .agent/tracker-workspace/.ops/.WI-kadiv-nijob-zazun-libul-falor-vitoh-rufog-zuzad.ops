@@ -1,0 +1,50 @@
+- op: create  # d9f5
+  at: '2026-12-13T08:42:26Z'  # d9f5
+  by: agent  # d9f5
+  actor: jgstern_agent  # d9f5
+  clock: 1  # d9f5
+  nonce: d9f5  # d9f5
+  data:  # d9f5
+    kind: work_item  # d9f5
+    title: "htrac setup in a repo with no .agent/ prints 'Run init first' and then creates the directories anyway: make the message and the action agree"  # d9f5
+    status: todo_soft  # d9f5
+    priority: 3  # d9f5
+    parent:  # d9f5
+    tags:  # d9f5
+    - tracker  # d9f5
+    - htrac_standalone  # d9f5
+    - setup  # d9f5
+    - tracker_ux  # d9f5
+    isbefore: []  # d9f5
+    duplicate_of: []  # d9f5
+    not_duplicate_of: []  # d9f5
+    pr_ref:  # d9f5
+    description: "GOAL: htrac setup run in a repo with no .agent/ directory does not print \"no .agent/ directory found. Run 'init' first.\" and then create the directories anyway.\n\nPer ~/hypergumbo_lab_notebook/htrac_standalone_packaging_plan_12042026_2246.md §4 gap 2.\n\nOBSERVED (2026-12-04, plan §6 Run A, as jgstern_agent on this host): htrac setup before init printed \"no .agent/ directory found. Run 'init' first.\" and then created .agent/ dirs, .gitattributes, .gitignore, the config template, the textconv driver, the scripts/tracker shims and AGENTS.md. The message comes from _find_tracker_root (cli.py:164; the print at cli.py:180, then SystemExit). Not re-run on dev 693c725c2 (the tracker package's src is unchanged since but for one line).\n\nMECHANISM TO CHECK: how setup reaches that message and carries on (it catches the exit, or prints before its own bootstrap). Decide which is right: setup bootstraps (then the message must not appear, or must say what setup is doing), or setup refuses and points at init (then nothing may be created). init itself requires human authority (INV-mizid), which is why a first-time agent run goes through setup.\n\nCLOSE WHEN: a test runs setup in a repo with no .agent/ and its output and the files created agree with each other."  # d9f5
+    fields: {}  # d9f5
+- op: update  # a835
+  at: '2026-12-13T08:43:27Z'  # a835
+  by: agent  # a835
+  actor: jgstern_agent  # a835
+  clock: 2  # a835
+  nonce: a835  # a835
+  set: {}  # a835
+  add:  # a835
+    not_duplicate_of: [INV-dabov-mifap-suzib-tanov-gilif-zubup-dugip-vuriz]  # a835
+- op: update  # dc69
+  at: '2026-12-13T08:43:27Z'  # dc69
+  by: agent  # dc69
+  actor: jgstern_agent  # dc69
+  clock: 3  # dc69
+  nonce: dc69  # dc69
+  set: {}  # dc69
+  add:  # dc69
+    not_duplicate_of: [WI-fuzik-nogig-mizut-sudam-jasib-bobav-lavip-vidat]  # dc69
+- op: update  # ee75
+  at: '2026-12-13T08:43:27Z'  # ee75
+  by: agent  # ee75
+  actor: jgstern_agent  # ee75
+  clock: 4  # ee75
+  nonce: ee75  # ee75
+  set: {}  # ee75
+  add:  # ee75
+    not_duplicate_of: [WI-gifak-hihup-fadaf-tozuj-juzuz-lihis-nuzil-susod]  # ee75

@@ -1,0 +1,24 @@
+- op: create  # 0d82
+  at: '2026-12-13T08:41:49Z'  # 0d82
+  by: agent  # 0d82
+  actor: jgstern_agent  # 0d82
+  clock: 1  # 0d82
+  nonce: 0d82  # 0d82
+  data:  # 0d82
+    kind: work_item  # 0d82
+    title: "tracker sync finds a GitHub token as HG_GITHUB_TOKEN, then GITHUB_TOKEN / GH_TOKEN, then gh auth token"  # 0d82
+    status: todo_soft  # 0d82
+    priority: 3  # 0d82
+    parent:  # 0d82
+    tags:  # 0d82
+    - tracker  # 0d82
+    - htrac_standalone  # 0d82
+    - autosync  # 0d82
+    - security  # 0d82
+    isbefore:  # 0d82
+    - WI-pohom-pudom-zukon-nozor-dilid-zajih-hohug-zudut  # 0d82
+    duplicate_of: []  # 0d82
+    not_duplicate_of: []  # 0d82
+    pr_ref:  # 0d82
+    description: "GOAL: tracker sync finds a GitHub token under the names an outside user already has: HG_GITHUB_TOKEN first (hypergumbo unchanged), then GITHUB_TOKEN / GH_TOKEN, then gh auth token when gh is installed.\n\nPer ~/hypergumbo_lab_notebook/htrac_standalone_packaging_plan_12042026_2246.md §4 gap 5, §5 Step 2.\n\nFACTS (dev 693c725c2): sync.py:427-428 maps github -> HG_GITHUB_TOKEN and forgejo -> FORGEJO_TOKEN, read from .env or the environment; sync.py:446 errors \"no forge token (HG_GITHUB_TOKEN or FORGEJO_TOKEN) in .env or environment\".\n\nCARE:\n- gh auth token starts a program: it is a new subprocess launch in packages/*/src, so it needs an entry in docs/hypergumbo.io-allowlist.yaml (scripts/check-io-allowlist) and a line in SECURITY.md's generated part; it must start in a neutral directory (tool_path.neutral_directory()) and with a timeout. WI-hunuj (done) recorded that gh auth token left keyring/session-bus daemons behind that exhausted the inotify limit: check that before adopting it, or make the gh step opt-in.\n- The token must never reach a command line or a log (WI-jizos, done, moved it off git's argv).\n- The error message names every place looked.\n\nCLOSE WHEN: tests show the lookup order (each source alone, and precedence when several are set), the error text names all sources, and the allowlist gate passes."  # 0d82
+    fields: {}  # 0d82

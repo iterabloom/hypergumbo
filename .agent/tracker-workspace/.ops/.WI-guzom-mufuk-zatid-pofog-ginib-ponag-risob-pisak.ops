@@ -1,0 +1,23 @@
+- op: create  # de5d
+  at: '2026-12-13T08:41:34Z'  # de5d
+  by: agent  # de5d
+  actor: jgstern_agent  # de5d
+  clock: 1  # de5d
+  nonce: de5d  # de5d
+  data:  # de5d
+    kind: work_item  # de5d
+    title: "htrac setup's generated AGENTS.md block and the tracker's user-facing output name htrac, not scripts/tracker, and link no codeberg/iterabloom URL"  # de5d
+    status: todo_soft  # de5d
+    priority: 2  # de5d
+    parent:  # de5d
+    tags:  # de5d
+    - tracker  # de5d
+    - htrac_standalone  # de5d
+    - setup  # de5d
+    isbefore:  # de5d
+    - WI-rolil-riviv-zurib-situk-nidav-hasaz-sujod-mimit  # de5d
+    duplicate_of: []  # de5d
+    not_duplicate_of: []  # de5d
+    pr_ref:  # de5d
+    description: "GOAL: what htrac setup writes into an adopting repo, and what the tracker prints to its users, names the htrac command and links no Codeberg or iterabloom URL.\n\nPer ~/hypergumbo_lab_notebook/htrac_standalone_packaging_plan_12042026_2246.md §3 WP-6/WP-7, §5 Step 1.\n\nFACTS (dev 693c725c2, packages/hypergumbo-tracker/src/hypergumbo_tracker):\n- The managed AGENTS.md block (MANAGED_BLOCK_CONTENT, setup.py ~380-486) opens \"The project uses [htrac](https://codeberg.org/iterabloom/hypergumbo)\" (setup.py:383) and names scripts/tracker throughout.\n- \"scripts/tracker\" occurs 4 times in cli.py, 25 in setup.py (including the TRACKER_CONCEPTS suggestion strings, setup.py:262 on) and 3 in stop_hook.py.\n- Other Codeberg strings: sync.py:464 (a docstring example) and sync.py:1982 (the dormant Forgejo backend's default API base): decide whether either reaches a user.\n- Owned elsewhere: the wrong statuses in the same block are WI-mudov-sasuv-gopog-fimob-hosas-vobid-nadun-lufad; making the shims opt-in is its own item.\n\nOPEN POINT TO SETTLE IN THE PR: always print htrac, or print the shim's name when the repo has the wrapper shim (hypergumbo's AGENTS.md tells agents scripts/tracker). Hypergumbo's AGENTS.md has no managed block, so this changes no governance file here.\n\nTO DO: replace scripts/tracker with htrac (per the open point) in the block, the concept suggestions and user-facing output; point the link at the PyPI page or the GitHub repo.\n\nCLOSE WHEN: a test over setup's generated files and over the CLI's and stop hook's user-facing strings finds no codeberg or iterabloom, and no scripts/tracker except where the settled rule allows it."  # de5d
+    fields: {}  # de5d

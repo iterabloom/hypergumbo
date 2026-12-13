@@ -55,3 +55,10 @@
   clock: 6  # 2752
   nonce: '2752'  # 2752
   message: "RETITLED 2026-12-13 at the owner's word. The title said \"the 67 shipped-CLI entries (5 network, 14 process, 35 fs_write, 13 dynamic_import)\", the count of 2026-11-04. The sheet rebuilt today on dev 0e23f5fe8 has 104 entries: 3 network, 18 process, 60 fs_write, 13 dynamic_import, 10 env_write (a family added 2026-11-05). The title now carries its date, because the count moves with every allowlist change. The description's counts are still those of 2026-11-04 and are not edited; the sheet's header gives the current ones. Status unchanged (needs_human_review)."  # 2752
+- op: discuss  # 7540
+  at: '2026-12-13T08:21:30Z'  # 7540
+  by: agent  # 7540
+  actor: jgstern_agent  # 7540
+  clock: 7  # 7540
+  nonce: '7540'  # 7540
+  message: "REBUILT AGAIN 2026-12-13 after PR #2633 (INV-sotat, satisfied), on dev 693c725c2. 104 rows as before; every call line in cli.py moved (one import line and seven keyword arguments were added), so the previous sheet's line numbers were stale again. Rows 11-17: each target now ends \"started in the filesystem root, never the directory the command is typed in\", and each row's report shows the call passing cwd=neutral_directory(). Reports swept: rows=104, flagged=0. Kept: READING_SHEET_before_2633.md, list_before_2633.tsv, show_site_11052026/sheet_sweep_before_2633/. The reading guidance (satih_recheck_12132026/revised_guidance_12132026.md; previous copy beside it) now describes rows 11-17 as fixed and rows 18-19 (rustup) as open under WI-konaf. No verdict cell was filled before this rebuild, so none was lost."  # 7540

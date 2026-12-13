@@ -1,0 +1,24 @@
+- op: create  # 1914
+  at: '2026-12-13T08:42:40Z'  # 1914
+  by: agent  # 1914
+  actor: jgstern_agent  # 1914
+  clock: 1  # 1914
+  nonce: '1914'  # 1914
+  data:  # 1914
+    kind: work_item  # 1914
+    title: "Later (ruling D4): htrac setup installs opt-in journal-recovery git hooks, and hypergumbo's .githooks call the package's entry point"  # 1914
+    status: todo_soft  # 1914
+    priority: 4  # 1914
+    parent:  # 1914
+    tags:  # 1914
+    - tracker  # 1914
+    - htrac_standalone  # 1914
+    - durability  # 1914
+    - governance  # 1914
+    - someday  # 1914
+    isbefore: []  # 1914
+    duplicate_of: []  # 1914
+    not_duplicate_of: []  # 1914
+    pr_ref:  # 1914
+    description: "GOAL (LATER, per ruling): htrac setup can install, when the repo opts in, git hooks that restore pending tracker ops from the journal automatically, and hypergumbo's own .githooks call the package's entry point instead of keeping a second copy of the recovery logic.\n\nPer ~/hypergumbo_lab_notebook/htrac_standalone_packaging_plan_12042026_2246.md §4 gap 4, §5 Step 6, owner ruling D4 (2026-12-13, plan §8): document the absence now (its own item), ship opt-in hooks LATER: this item.\n\nFACTS (dev 693c725c2): restore runs from the monorepo's .githooks/reference-transaction and .githooks/post-checkout (the journal.py module docstring describes the mechanism); setup installs no hook.\n\nCARE: .githooks/** is a governance file in this repo: changing hypergumbo's hooks needs the owner's approval (AGENTS.md approval workflow). Installing hooks into someone else's repository is intrusive: opt-in only, never overwrite an existing hook, and say what was installed.\n\nCLOSE WHEN: setup with the opt-in installs the hooks in a fresh repo, a test shows a git clean / stash / checkout followed by the hook restores the pending ops, and hypergumbo's .githooks call the shared entry point (with owner approval)."  # 1914
+    fields: {}  # 1914

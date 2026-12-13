@@ -1,0 +1,22 @@
+- op: create  # 3763
+  at: '2026-12-13T08:42:11Z'  # 3763
+  by: agent  # 3763
+  actor: jgstern_agent  # 3763
+  clock: 1  # 3763
+  nonce: '3763'  # 3763
+  data:  # 3763
+    kind: work_item  # 3763
+    title: "htrac setup installs the scripts/tracker and tracker-textconv wrapper shims only when the repo's config asks (hypergumbo asks)"  # 3763
+    status: todo_soft  # 3763
+    priority: 3  # 3763
+    parent:  # 3763
+    tags:  # 3763
+    - tracker  # 3763
+    - htrac_standalone  # 3763
+    - setup  # 3763
+    isbefore: []  # 3763
+    duplicate_of: []  # 3763
+    not_duplicate_of: []  # 3763
+    pr_ref:  # 3763
+    description: "GOAL: htrac setup installs the scripts/tracker and scripts/tracker-textconv wrapper shims only when the repo asks for them; hypergumbo asks.\n\nPer ~/hypergumbo_lab_notebook/htrac_standalone_packaging_plan_12042026_2246.md §3 WP-6 (last sentence), §5 Step 1.\n\nFACTS (dev 693c725c2): _check_tracker_wrapper (setup.py:2239, check 16) writes the shims unasked (WI-gavak, done, made it automatic for the monorepo). The package already ships console scripts (htrac, hypergumbo-tracker-textconv: cli.py:3970), so an outside repo needs no shim.\n\nTO DO: a config key (the plan's create_wrapper_scripts; default off); hypergumbo's config sets it on, through the same /etc copy as the other config changes; with it off, setup reports the shims as not installed (a line, not silence) and the .gitattributes textconv driver points at the console script.\n\nCLOSE WHEN: tests show a fresh repo gets no shim and a working textconv through the console script, and a repo with the key on gets both shims as today."  # 3763
+    fields: {}  # 3763

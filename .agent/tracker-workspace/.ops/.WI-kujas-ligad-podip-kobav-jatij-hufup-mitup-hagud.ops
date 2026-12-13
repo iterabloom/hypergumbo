@@ -1,0 +1,67 @@
+- op: create  # 3156
+  at: '2026-12-13T08:40:58Z'  # 3156
+  by: agent  # 3156
+  actor: jgstern_agent  # 3156
+  clock: 1  # 3156
+  nonce: '3156'  # 3156
+  data:  # 3156
+    kind: work_item  # 3156
+    title: "Run hypergumbo-tracker as an outside user: published wheel in a clean venv, a fresh GitHub repo, htrac tui and sync, and the Rust/Tauri project"  # 3156
+    status: todo_soft  # 3156
+    priority: 3  # 3156
+    parent:  # 3156
+    tags:  # 3156
+    - tracker  # 3156
+    - htrac_standalone  # 3156
+    - packaging  # 3156
+    isbefore: []  # 3156
+    duplicate_of: []  # 3156
+    not_duplicate_of: []  # 3156
+    pr_ref:  # 3156
+    description: "GOAL: before calling hypergumbo-tracker standalone-ready, run it the way an outside user will, from the published package, and record what happens.\n\nPer ~/hypergumbo_lab_notebook/htrac_standalone_packaging_plan_12042026_2246.md §1, §5 Step 8 (second half), §6 \"Not checked\", §7 items 4-5. The first external consumer named by the owner is a Rust/Tauri videoconferencing project.\n\nWHAT TO RUN (each with exit codes and output recorded in the lab notebook):\n1. The published wheel (not the editable checkout) in a clean venv: pip install hypergumbo-tracker, then htrac init -> setup -> add -> list -> show -> ready -> count-todos in a fresh git repo.\n2. htrac tui in that repo.\n3. htrac sync against a real GitHub remote (a throwaway repo), with the token variables the README documents.\n4. The same in the Rust/Tauri project, including htrac tui.\n5. A content audit over every file setup generated: zero hits for hypergumbo_lab_notebook, codeberg, iterabloom, and scripts/tracker outside opt-in shims.\n\nNot covered by the 12-04 manual run (§6): htrac show, htrac tui, htrac sync against GitHub, the published wheel, macOS, two-user mode end to end. Two-user mode belongs to WI-buzis-mipur-tamof-pokig-dunoh-sumag-kubah-nolad, not here. Note that this host has /etc/hypergumbo-tracker, so runs here are in host-protected mode; a clean-host run needs another machine or account, or must say it was not done.\n\nThe Rust/Tauri project and a throwaway GitHub repo are the owner's to provide; network use is limited to ALLOWED_WEBSITES.md (pypi.org, github.com).\n\nCLOSE WHEN: a notebook entry records steps 1-5 with commands, exit codes and the audit result, each failure is filed as its own item, and anything not run is listed as not run."  # 3156
+    fields: {}  # 3156
+- op: update  # f756
+  at: '2026-12-13T08:43:28Z'  # f756
+  by: agent  # f756
+  actor: jgstern_agent  # f756
+  clock: 2  # f756
+  nonce: f756  # f756
+  set: {}  # f756
+  add:  # f756
+    not_duplicate_of: [WI-lofas-bihim-lurit-palij-guson-zizal-tipad-luhav]  # f756
+- op: update  # 1aa6
+  at: '2026-12-13T08:43:28Z'  # 1aa6
+  by: agent  # 1aa6
+  actor: jgstern_agent  # 1aa6
+  clock: 3  # 1aa6
+  nonce: 1aa6  # 1aa6
+  set: {}  # 1aa6
+  add:  # 1aa6
+    not_duplicate_of: [WI-mital-jusaf-kuzif-lukin-sanat-gotok-biput-mutih]  # 1aa6
+- op: update  # 62f3
+  at: '2026-12-13T08:43:28Z'  # 62f3
+  by: agent  # 62f3
+  actor: jgstern_agent  # 62f3
+  clock: 4  # 62f3
+  nonce: 62f3  # 62f3
+  set: {}  # 62f3
+  add:  # 62f3
+    not_duplicate_of: [WI-mokug-baluj-fabak-bofom-potip-haguf-vozif-rodij]  # 62f3
+- op: update  # 7867
+  at: '2026-12-13T08:43:29Z'  # 7867
+  by: agent  # 7867
+  actor: jgstern_agent  # 7867
+  clock: 5  # 7867
+  nonce: '7867'  # 7867
+  set: {}  # 7867
+  add:  # 7867
+    not_duplicate_of: [WI-mujug-vahuh-mipog-rofob-zujij-humuz-nujol-jukul]  # 7867
+- op: update  # 3532
+  at: '2026-12-13T08:43:29Z'  # 3532
+  by: agent  # 3532
+  actor: jgstern_agent  # 3532
+  clock: 6  # 3532
+  nonce: '3532'  # 3532
+  set: {}  # 3532
+  add:  # 3532
+    not_duplicate_of: [WI-zirus-nufan-suboh-jizid-diros-fujov-nazub-lusof]  # 3532

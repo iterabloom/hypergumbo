@@ -288,3 +288,10 @@
   clock: 31  # 8d0f
   nonce: 8d0f  # 8d0f
   message: "Similarity warnings at creation (30 items, shared vocabulary only) checked by title: none is this feature; all marked not-duplicate. A targeted title/description search (two-user, dual-account, tracker root, human install/account/copy/venv, per-user) found no duplicate. Related, closed: INV-rugi (per-user TUI preferences moved out of the shared checkout: the precedent for per-user state living with the user), WI-bujaz (permission repair in post-checkout/post-merge hooks: bears on part 4, human-account writes)."  # 8d0f
+- op: discuss  # c090
+  at: '2026-12-13T08:43:30Z'  # c090
+  by: agent  # c090
+  actor: jgstern_agent  # c090
+  clock: 32  # c090
+  nonce: c090  # c090
+  message: "Ruling D3 (owner, 2026-12-13, ~/hypergumbo_lab_notebook/htrac_standalone_packaging_plan_12042026_2246.md §8): this item stays separate from the standalone plan, because its part 4 (human-account writes) needs measuring first. The plan shares only the lookup order (--tracker-root, then walk up from cwd, then the per-user default) and builds no second lookup; a standalone user needs only the walk-up. The plan's 12-04 text cited this item as WI-dubag-tuhof-..., an unrelated js_ts item; corrected 12-13."  # c090
