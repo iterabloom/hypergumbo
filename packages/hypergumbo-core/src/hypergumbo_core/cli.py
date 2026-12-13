@@ -12175,7 +12175,10 @@ The output begins with passes suggested for your current directory."""
     # hypergumbo install-rust-analyzer
     p_install_ra = sub.add_parser(
         "install-rust-analyzer",
-        help="Install rust-analyzer (via rustup) for the SCIP-backed Rust analyzer",
+        help=(
+            "Install rust-analyzer (via rustup, into your default toolchain) "
+            "for the SCIP-backed Rust analyzer"
+        ),
     )
     p_install_ra.add_argument(
         "--check",
@@ -12255,7 +12258,10 @@ The output begins with passes suggested for your current directory."""
     # hypergumbo uninstall-rust-analyzer
     p_uninstall_ra = sub.add_parser(
         "uninstall-rust-analyzer",
-        help="Uninstall rust-analyzer (removes the rustup component if present)",
+        help=(
+            "Uninstall rust-analyzer (removes the rustup component from your "
+            "default toolchain if present)"
+        ),
     )
     p_uninstall_ra.add_argument(
         "--quiet",

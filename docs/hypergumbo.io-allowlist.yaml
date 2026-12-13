@@ -341,7 +341,8 @@ modules:
       primitive: subprocess.run
       family: process
       count: 1
-      target: rustup component add rust-analyzer
+      target: rustup component add rust-analyzer, started in the filesystem root, so it acts
+        on the default toolchain, never one a rust-toolchain.toml of the typed-in directory names
       commands:
       - install-rust-analyzer
       - add-extras
@@ -350,7 +351,8 @@ modules:
       primitive: subprocess.run
       family: process
       count: 1
-      target: rustup component remove rust-analyzer
+      target: rustup component remove rust-analyzer, started in the filesystem root, so it acts
+        on the default toolchain, never one a rust-toolchain.toml of the typed-in directory names
       commands:
       - uninstall-rust-analyzer
       - remove-extras

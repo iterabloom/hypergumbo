@@ -543,3 +543,73 @@ class TestCmdUninstallRustAnalyzer:
         ):
             rc = cmd_uninstall_rust_analyzer(args)
         assert rc == 1
+
+
+# ---------------------------------------------------------------------------
+# WI-konaf: the rustup launches act on the DEFAULT toolchain
+# ---------------------------------------------------------------------------
+#
+# rustup acts on the active toolchain, and a ``rust-toolchain.toml`` in its
+# working directory or above names that toolchain. The availability probe and
+# the index run both ask from elsewhere, so they answer for the user's default
+# toolchain (owner ruling 2026-12-13): the install and the uninstall must start
+# rustup where no toolchain file of the user's directory is read.
+
+
+def _pinned_directory(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """Make the working directory one whose toolchain file pins a toolchain."""
+    typed_in = tmp_path / "a_rust_repo"
+    typed_in.mkdir()
+    (typed_in / "rust-toolchain.toml").write_text(
+        '[toolchain]\nchannel = "1.60.0"\n'
+    )
+    monkeypatch.chdir(typed_in)
+    return typed_in
+
+
+@pytest.mark.parametrize(
+    "launch", [install_rust_analyzer, uninstall_rust_analyzer],
+    ids=["install", "uninstall"],
+)
+class TestRustupStartsOutsideTheTypedDirectory:
+    def test_the_runner_is_told_the_neutral_directory(
+        self, launch, tmp_path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from hypergumbo_core.tool_path import neutral_directory
+
+        typed_in = _pinned_directory(tmp_path, monkeypatch)
+        seen: list[object] = []
+
+        def _runner(cmd, **kw):
+            seen.append(kw.get("cwd"))
+            return _Completed()
+
+        assert launch(quiet=True, which=_which_found, runner=_runner) is True
+        assert seen == [neutral_directory()]
+        assert seen[0] != str(typed_in)
+
+    def test_a_real_launch_does_not_see_the_toolchain_file(
+        self, launch, tmp_path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Through the real ``subprocess.run``: a planted ``rustup`` records
+        its working directory and whether a toolchain file is in it."""
+        bin_dir = tmp_path / "bin"
+        bin_dir.mkdir()
+        record = tmp_path / "record.txt"
+        rustup = bin_dir / "rustup"
+        rustup.write_text(
+            "#!/bin/sh\n"
+            f'pwd > "{record}"\n'
+            f'if [ -e rust-toolchain.toml ]; then echo pinned >> "{record}"; '
+            f'else echo none >> "{record}"; fi\n'
+        )
+        rustup.chmod(0o755)
+        typed_in = _pinned_directory(tmp_path, monkeypatch)
+
+        def _which(name: str, **_: object) -> str:
+            return str(rustup)
+
+        assert launch(quiet=True, which=_which) is True
+        started_in, toolchain_file = record.read_text().split()
+        assert toolchain_file == "none"
+        assert started_in != str(typed_in)
