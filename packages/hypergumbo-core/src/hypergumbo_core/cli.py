@@ -398,6 +398,7 @@ from .slice import (
 from .selection.filters import is_excluded_kind
 from .limits import Limits
 from .tier_filter import apply_tier_filter
+from .tool_path import neutral_directory
 from .supply_chain import (
     own_package_name,
     DERIVED_PATH_PATTERNS,
@@ -4309,7 +4310,7 @@ def _uninstall_grammars(quiet: bool = False) -> bool:
            "tree-sitter-lean", "tree-sitter-wolfram", "tree-sitter-circom"]
     try:
         result = subprocess.run(  # nosec B603  # noqa: S603
-            cmd, capture_output=True, timeout=300.0,
+            cmd, capture_output=True, timeout=300.0, cwd=neutral_directory(),
         )
     except (subprocess.TimeoutExpired, OSError) as exc:
         print(f"Error uninstalling grammars: {exc}", file=sys.stderr)
@@ -4402,7 +4403,9 @@ def _fetch_embedding_models(quiet: bool) -> bool:
            f"{fetch_embedding_models.__name__}; "
            f"{fetch_embedding_models.__name__}()"]
     try:
-        result = subprocess.run(cmd, check=False, timeout=3600.0)  # noqa: S603 # nosec B603
+        result = subprocess.run(  # noqa: S603 # nosec B603
+            cmd, check=False, timeout=3600.0, cwd=neutral_directory(),
+        )
     except (subprocess.SubprocessError, OSError) as exc:
         print(f"Error downloading the embedding models: {exc}", file=sys.stderr)
         return False
@@ -4432,7 +4435,7 @@ def _install_embeddings_impl(quiet: bool = False) -> bool:
     cmd = [sys.executable, "-m", "pip", "install", EMBEDDINGS_REQUIREMENT]
     try:
         result = subprocess.run(  # nosec B603  # noqa: S603
-            cmd, capture_output=True, timeout=600.0,
+            cmd, capture_output=True, timeout=600.0, cwd=neutral_directory(),
         )
     except (subprocess.TimeoutExpired, OSError) as exc:
         print(f"Error installing embeddings: {exc}", file=sys.stderr)
@@ -4467,7 +4470,7 @@ def _uninstall_embeddings_impl(quiet: bool = False) -> bool:
     cmd = [sys.executable, "-m", "pip", "uninstall", "-y", "sentence-transformers"]
     try:
         result = subprocess.run(  # nosec B603  # noqa: S603
-            cmd, capture_output=True, timeout=300.0,
+            cmd, capture_output=True, timeout=300.0, cwd=neutral_directory(),
         )
     except (subprocess.TimeoutExpired, OSError) as exc:
         print(f"Error uninstalling embeddings: {exc}", file=sys.stderr)
@@ -5418,7 +5421,7 @@ def cmd_install_embeddings(args: argparse.Namespace) -> int:
         cmd = [sys.executable, "-m", "pip", "install", EMBEDDINGS_REQUIREMENT]
         if args.quiet:
             cmd.append("-q")
-        result = subprocess.run(cmd, check=False)  # noqa: S603 # nosec B603
+        result = subprocess.run(cmd, check=False, cwd=neutral_directory())  # noqa: S603 # nosec B603
         if result.returncode != 0:
             print("Error: pip install failed", file=sys.stderr)
             return 1
@@ -5452,7 +5455,7 @@ def cmd_uninstall_embeddings(args: argparse.Namespace) -> int:
         cmd = [sys.executable, "-m", "pip", "uninstall", "-y", "sentence-transformers"]
         if args.quiet:
             cmd.append("-q")
-        result = subprocess.run(cmd, check=False)  # noqa: S603 # nosec B603
+        result = subprocess.run(cmd, check=False, cwd=neutral_directory())  # noqa: S603 # nosec B603
         if result.returncode != 0:
             print("Error: pip uninstall failed", file=sys.stderr)
             return 1
@@ -5469,6 +5472,7 @@ def cmd_uninstall_embeddings(args: argparse.Namespace) -> int:
                     [sys.executable, "-m", "pip", "uninstall", "-y", pkg],
                     capture_output=True,
                     check=False,
+                    cwd=neutral_directory(),
                 )
             except (subprocess.SubprocessError, OSError):
                 pass  # Ignore errors for packages that may not be installed
