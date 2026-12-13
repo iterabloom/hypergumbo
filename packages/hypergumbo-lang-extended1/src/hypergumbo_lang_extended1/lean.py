@@ -60,6 +60,15 @@ Details of each pass:
   file is the current file or one it imports (in-repo imports resolved as
   above), which drops same-named symbols in unrelated files. Each
   (declaration, target) pair is emitted once.
+- Shape (spec §6 ``shape_id``, WI-gifak): a def, abbrev, theorem or lemma
+  carries the shape of its whole declaration node (name, binders, type and
+  body), computed by the shared shape step from the node handed to
+  ``FileAnalysis.add_symbol`` as ``shape_from``. The body is a ``body`` field
+  (``:=`` a term or ``by`` a tactic block) or, for a definition by pattern
+  matching, its ``match_alt`` equations, which are children of the same node.
+  A declaration with neither carries none. Structures, inductives, classes
+  and instances carry none: ``repeat-finder`` does not compare those kinds
+  (a Lean ``class`` parses as a ``structure`` and is emitted as one).
 
 Why This Design
 ---------------
@@ -94,7 +103,6 @@ from hypergumbo_core.analyze.base import (
     node_text,
     symbol_declared_by,
     symbols_at,
-    distinguish_same_line_ids,
 )
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.overload_arity import (
@@ -261,7 +269,7 @@ def _extract_symbols_from_file(
     source: bytes,
     file_path: str,
     run_id: str,
-) -> list[Symbol]:
+) -> FileAnalysis:
     """Extract all symbols from a parsed Lean file.
 
     Detects:
@@ -271,8 +279,14 @@ def _extract_symbols_from_file(
     - inductive: inductive type definitions
     - class: class declarations
     - instance: instance declarations
+
+    Every symbol goes through ``FileAnalysis.add_symbol``, which gives the
+    later of two same-name declarations on one line its ``@<column>`` id
+    (ADR-0036 Ruling 1) as it is added. A def, abbrev, theorem or lemma hands
+    its declaration node over as ``shape_from`` when it has a body
+    (:func:`_shape_source`; WI-gifak).
     """
-    symbols: list[Symbol] = []
+    analysis = FileAnalysis()
     namespaces = _NamespaceStack()
 
     def add_symbol(
@@ -334,7 +348,9 @@ def _extract_symbols_from_file(
             line_span=(end_line - start_line + 1) if complexity else None,
             meta=meta or None,
         )
-        symbols.append(sym)
+        analysis.add_symbol(
+            sym, shape_from=_shape_source(node) if complexity else None,
+        )
 
     for node in iter_tree(tree.root_node):
         if node.type in ("namespace", "section", "end"):
@@ -449,7 +465,20 @@ def _extract_symbols_from_file(
                                 signature=sig, complexity=True,
                             )
 
-    return symbols
+    return analysis
+
+
+def _shape_source(declaration: "tree_sitter.Node") -> Optional["tree_sitter.Node"]:
+    """What a def's, abbrev's or theorem's ``shape_id`` is computed from
+    (WI-gifak): the whole declaration (name, binders, type and body) when it
+    has a body, a ``body`` field (``:= term``, ``:= by ...``) or the
+    ``match_alt`` equations of a definition by pattern matching; else nothing,
+    since a declaration with no body gets no shape."""
+    if declaration.child_by_field_name("body") is not None:
+        return declaration
+    if find_child_by_type(declaration, "match_alt") is not None:
+        return declaration
+    return None
 
 
 def _module_name_to_file_path(module_name: str) -> str:
@@ -610,14 +639,11 @@ class LeanAnalyzer(TreeSitterAnalyzer):
         file_path: Path, rel_path: str, run: "AnalysisRun",
     ) -> FileAnalysis:
         """Extract definition, theorem, structure, and inductive symbols."""
-        analysis = FileAnalysis()
-        symbols = _extract_symbols_from_file(tree, source, rel_path, run.execution_id)
-        # Two same-name declarations on one line are two symbols with one
-        # location id: the later takes its ``@<column>`` (ADR-0036 Ruling 1),
-        # before the edge pass reads an id off a symbol.
-        distinguish_same_line_ids(symbols)
-        analysis.symbols = symbols
-        for sym in symbols:
+        # ``add_symbol`` gives the later of two same-name declarations on one
+        # line its ``@<column>`` (ADR-0036 Ruling 1), before the edge pass
+        # reads an id off a symbol.
+        analysis = _extract_symbols_from_file(tree, source, rel_path, run.execution_id)
+        for sym in analysis.symbols:
             analysis.symbol_by_name[sym.name] = sym
         return analysis
 
