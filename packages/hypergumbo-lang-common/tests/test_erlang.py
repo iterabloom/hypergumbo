@@ -874,3 +874,33 @@ f(_) -> nonpos.
         for s in result.symbols:
             if s.kind != "function":
                 assert s.cyclomatic_complexity is None, (s.kind, s.name)
+
+
+class TestErlangShapeId:
+    """A function's ``shape_id`` is hashed from the run of its clauses'
+    ``fun_decl`` nodes, head and body; a ``-callback`` has no body and takes
+    none (spec §6 ``shape_id``, WI-gifak)."""
+
+    def test_clones_share_a_shape_and_another_body_does_not(self, tmp_path: Path) -> None:
+        make_erl_file(tmp_path, "shapes.erl", (
+            "-module(shapes).\n"
+            "-callback area() -> integer().\n"
+            "alpha(X) ->\n    if X > 10 -> 1;\n       true -> 2\n    end.\n"
+            "beta(Y) ->\n    if Y > 20 -> 3;\n       true -> 4\n    end.\n"
+            "gamma(Z) ->\n    case Z of\n        0 -> 0;\n        _ -> gamma(Z - 1)\n    end.\n"
+            "one(0) -> 1;\none(N) -> N.\n"
+            "two(0) -> 1.\n"
+        ))
+        result = analyze_erlang(tmp_path)
+        by_name = {s.name: s for s in result.symbols if s.kind == "function"}
+        for name in ("alpha/1", "beta/1", "gamma/1", "one/1", "two/1", "area/0"):
+            assert name in by_name, name  # reach
+        assert by_name["alpha/1"].shape_id is not None
+        assert by_name["alpha/1"].shape_id == by_name["beta/1"].shape_id
+        assert by_name["gamma/1"].shape_id != by_name["alpha/1"].shape_id
+        # Every clause is in the shape: a second clause makes another one.
+        assert by_name["one/1"].shape_id is not None
+        assert by_name["one/1"].shape_id != by_name["two/1"].shape_id
+        assert by_name["area/0"].shape_id is None
+        module = next(s for s in result.symbols if s.kind == "module")
+        assert module.shape_id is None
