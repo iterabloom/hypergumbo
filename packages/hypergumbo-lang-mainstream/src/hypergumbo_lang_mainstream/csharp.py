@@ -250,6 +250,7 @@ from hypergumbo_core.analyze.base import (
     find_matching_paren,
     split_params_top_level,
     record_partial_parse,
+    stamp_shape_ids,
     AnalysisResult,
     FileAnalysis as _BaseFileAnalysis,
     TreeSitterAnalyzer,
@@ -4262,29 +4263,6 @@ def _extract_attribute_edges(
     return edges
 
 
-def _stamp_shape_ids(
-    analyzer: TreeSitterAnalyzer, analysis: "_BaseFileAnalysis",
-) -> None:
-    """Fill ``shape_id`` from ``node_for_symbol`` for the C# ``analyze()``
-    override (WI-lutob).
-
-    The base ``TreeSitterAnalyzer.analyze()`` auto-stamps ``shape_id`` (and
-    docstrings) from ``analysis.node_for_symbol`` after extraction, but
-    ``CSharpAnalyzer.analyze()`` reimplements the pipeline and never runs that
-    loop — without this every body-bearing C# symbol would have
-    ``shape_id=None`` and no structural-clone key (spec §6 shape_id). This replays just the shape_id half over the C# analysis's
-    already-populated ``node_for_symbol`` (docstrings are handled in the C#
-    extraction path). Never clobbers an existing value.
-    """
-    if not analysis.node_for_symbol:
-        return
-    sym_by_id: dict[str, Symbol] = {s.id: s for s in analysis.symbols}
-    for sym_id, ts_node in analysis.node_for_symbol.items():
-        sym = sym_by_id.get(sym_id)
-        if sym is not None and sym.shape_id is None:
-            sym.shape_id = analyzer.compute_shape_id(ts_node)
-
-
 class CSharpAnalyzer(TreeSitterAnalyzer):
     """Tree-sitter-based C# analyzer.
 
@@ -4374,9 +4352,9 @@ class CSharpAnalyzer(TreeSitterAnalyzer):
             if usings is None:
                 files_skipped += 1  # pragma: no cover - IO errors hard to trigger in tests
             else:
-                # WI-lutob: this override bypasses the base analyze()'s shape_id
-                # auto-stamp loop; stamp it here from node_for_symbol.
-                _stamp_shape_ids(self, analysis)
+                # WI-lutob: this override bypasses the base analyze()'s loop,
+                # so it runs that loop's shape step itself.
+                stamp_shape_ids(analysis)
                 file_analyses[cs_file] = analysis
 
         # The usings in scope in each file, by the path ``Symbol.path``

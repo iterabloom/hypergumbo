@@ -23,7 +23,7 @@ Shared Components
   rewrite the bytes, length-preserving, for a grammar that lags its
   language; Pass 2 re-parses the stored bytes through it too), records a tree that needed error recovery in
   ``limits.failed_files`` (``record_partial_parse``), and fills any unset
-  ``shape_id`` (``compute_shape_id``) and ``docstring``
+  ``shape_id`` (``stamp_shape_ids``) and ``docstring``
   (``extract_doc_comment``) for symbols the analyzer mapped in
   ``node_for_symbol``, with ``populate_docstrings_from_tree`` finding the
   declaration node by position for the rest. Pass 2 runs ADR-0015 dataflow
@@ -188,7 +188,7 @@ from dataclasses import dataclass, field
 import posixpath
 from pathlib import Path
 from collections.abc import Container, Iterable, Mapping, Sequence
-from typing import TYPE_CHECKING, AbstractSet, Any, Callable, ClassVar, Dict, Iterator, Optional, Sized
+from typing import TYPE_CHECKING, AbstractSet, Any, Callable, ClassVar, Dict, Iterator, Optional, Sized, Union, cast
 
 from ..library_signatures import load_library_signatures
 from ..dataflow import annotate_dataflow, get_dataflow_config
@@ -353,6 +353,9 @@ class FileAnalysis:
     symbol_by_name: dict[str, Symbol] = field(default_factory=dict)
     import_aliases: dict[str, str] = field(default_factory=dict)
     node_for_symbol: dict[str, "tree_sitter.Node"] = field(default_factory=dict)
+    shape_from_for_symbol: dict[str, ShapeSource] = field(default_factory=dict)
+    """Symbol id → what its ``shape_id`` is computed from, where that is not
+    its ``node_for_symbol`` node (:meth:`add_symbol`'s ``shape_from``)."""
     class_field_types: dict[str, dict[str, str]] = field(default_factory=dict)
     """Maps class/struct name → {field_name → type_name}.
 
@@ -415,8 +418,16 @@ class FileAnalysis:
 
     def add_symbol(
         self, symbol: Symbol, node: Optional["tree_sitter.Node"] = None,
+        shape_from: Optional[ShapeSource] = None,
     ) -> Symbol:
         """Append ``symbol`` and, when given, register its tree-sitter node.
+
+        ``node`` is the symbol's declaration: its shape and docstring are read
+        from it by the shared steps (:func:`stamp_shape_ids`). ``shape_from``,
+        when the shape must come from elsewhere, is a node or a run of sibling
+        nodes (a declaration the grammar splits into a signature and a body;
+        an arrow function whose docstring sits on its declaration), and may be
+        given without ``node``.
 
         The way to add a symbol whose id another symbol of the file may
         already hold: a second declaration with one name and one kind on one
@@ -430,6 +441,8 @@ class FileAnalysis:
         self.symbols.append(symbol)
         if node is not None:
             self.node_for_symbol[symbol.id] = node
+        if shape_from is not None:
+            self.shape_from_for_symbol[symbol.id] = shape_from
         return symbol
 
 
@@ -1827,12 +1840,135 @@ def mint_shape_id(structure: str) -> ShapeId:
     """Return the ``hgshapeid<N>:{16-hex}`` shape id of a structural skeleton.
 
     The ONE place a ``Symbol.shape_id`` is minted (the ``ShapeId`` wrap):
-    the tree-sitter walker (:meth:`TreeSitterAnalyzer.compute_shape_id`)
+    the tree-sitter walker (:func:`compute_shape_id`)
     and Python's ``ast``-based ``_compute_shape_id`` /
     ``_compute_value_shape_id`` each build their skeleton string and hash
     it here, so the hash, its truncation and its label live once.
     """
     return ShapeId(SHAPE_ID_PREFIX + _digest16(structure))
+
+
+#: Node types the tree-sitter shape walker never emits (and never descends).
+SHAPE_SKIP_TYPES: frozenset[str] = frozenset(
+    {"comment", "line_comment", "block_comment", "ERROR", "MISSING"}
+)
+
+#: What a shape is computed from: one syntax node, or a run of sibling nodes
+#: that together make one declaration (a grammar that gives a function's
+#: signature and body as siblings, as Dart's does: WI-gifak decision D8).
+ShapeSource = Union["tree_sitter.Node", Sequence["tree_sitter.Node"]]
+
+
+def cst_structure(node: "tree_sitter.Node") -> str:
+    """Build an S-expression skeleton of a CST subtree.
+
+    Uses an explicit stack to avoid RecursionError on deeply nested code
+    (same rationale as ``iter_tree()``).  The output is a parenthesised
+    S-expression where only *named* structural nodes contribute, with
+    leaf nodes (identifiers, literals, keywords) represented by their
+    type name alone.
+
+    Example output for ``def foo(x): return x + 1``::
+
+        (function_definition identifier (parameters identifier)
+         (block (return_statement (binary_operator identifier integer))))
+    """
+    parts: list[str] = []
+    skip = SHAPE_SKIP_TYPES
+    # Stack entries: (node | None, phase)
+    #   phase 0 → process / open the node
+    #   phase 1 → close the node (append ")")
+    stack: list[tuple["tree_sitter.Node | None", int]] = [(node, 0)]
+
+    while stack:
+        current, phase = stack.pop()
+
+        if phase == 1:
+            parts.append(")")
+            continue
+
+        assert current is not None  # pragma: no cover - type narrowing
+
+        # Skip anonymous nodes (punctuation) and filtered types
+        if not current.is_named or current.type in skip:
+            continue
+
+        # Collect named, non-skip children
+        named_children = [
+            c for c in current.children
+            if c.is_named and c.type not in skip
+        ]
+
+        if not named_children:
+            # Leaf: just emit the type name (covers identifiers, literals, etc.)
+            parts.append(current.type)
+        else:
+            # Non-leaf: open S-expression, push closing marker + children
+            parts.append(f"({current.type}")
+            stack.append((None, 1))
+            for child in reversed(named_children):
+                stack.append((child, 0))
+
+    return " ".join(parts)
+
+
+def compute_shape_id(source: ShapeSource) -> ShapeId:
+    """The tree-sitter ``shape_id`` of one node, or of a run of sibling nodes.
+
+    THE one tree-sitter shape walker (spec §6 shape_id): every analyzer that
+    has a tree-sitter node for a symbol reaches it, through
+    :func:`stamp_shape_ids` or :meth:`TreeSitterAnalyzer.compute_shape_id`,
+    and an analyzer that parses with tree-sitter outside the base class (QML)
+    calls it directly. A run hashes its members' skeletons in order, joined as
+    one, so a run of one node has the same value as the node alone.
+
+    Walks the tree-sitter concrete syntax tree non-recursively, strips
+    identifiers, literals, comments, and punctuation, then hashes the
+    resulting S-expression.  This captures the structural "shape" of code
+    independent of naming and formatting.
+
+    Filtering strategy (spec §6 shape_id):
+    - Anonymous nodes (punctuation like ``{``, ``;``, ``(``) are skipped
+    - Comment, ERROR, and MISSING nodes are skipped
+    - Named leaf nodes (identifiers, literals) emit only their type name
+    - Named non-leaf nodes emit ``(type child1 child2 ...)`` structure
+
+    Python does not use this walker. ``py.py`` hashes Python's ``ast``
+    instead, which gives a skeleton with no formatting noise and no
+    wrapper nodes, and a different hash for the same code. The
+    divergence is intended and costs nothing: a ``shape_id`` is only
+    compared with another of the same language (``repeat-finder``
+    groups by ``(language, shape_id)``), so the two implementations
+    never meet. This walker hashes the grammar's CST, so its value is
+    stable only for a given grammar version (spec §6, "Identity and
+    provenance scheme versioning").
+    """
+    nodes: list["tree_sitter.Node"] = (
+        list(source) if isinstance(source, (list, tuple)) else [cast("tree_sitter.Node", source)]
+    )
+    return mint_shape_id(" ".join(cst_structure(n) for n in nodes))
+
+
+def stamp_shape_ids(analysis: "FileAnalysis") -> None:
+    """Give every symbol a node was handed for its ``shape_id`` (WI-gifak).
+
+    THE ONE SHAPE STEP. The base class's per-file loop calls it, and so does
+    every analyzer that replaces ``analyze()`` with its own loop and hands
+    its nodes over through :meth:`FileAnalysis.add_symbol` (c, csharp,
+    cmake): before it existed each such analyzer carried a copy of the loop,
+    or had none and its callables no shape. The shape is computed from the
+    ``shape_from`` the analyzer gave (``FileAnalysis.shape_from_for_symbol``),
+    else from the symbol's node (``node_for_symbol``). A shape already set
+    (an analyzer that computed it by hand) is never replaced.
+    """
+    sources: dict[str, ShapeSource] = {
+        **analysis.node_for_symbol, **analysis.shape_from_for_symbol,
+    }
+    if not sources:
+        return
+    for sym in analysis.symbols:
+        if sym.shape_id is None and sym.id in sources:
+            sym.shape_id = compute_shape_id(sources[sym.id])
 
 
 #: How a stable id is written when it is folded into ANOTHER id's hash input
@@ -6013,91 +6149,15 @@ class TreeSitterAnalyzer:
 
     # -- shape_id computation (spec §6 shape_id) -----------------------------
 
-    _SHAPE_SKIP_TYPES: ClassVar[frozenset[str]] = frozenset(
-        {"comment", "line_comment", "block_comment", "ERROR", "MISSING"}
-    )
+    _SHAPE_SKIP_TYPES: ClassVar[frozenset[str]] = SHAPE_SKIP_TYPES
 
-    def compute_shape_id(self, node: "tree_sitter.Node") -> ShapeId:
-        """Compute shape_id by hashing the structural skeleton of a CST subtree.
+    def compute_shape_id(self, node: ShapeSource) -> ShapeId:
+        """The shared walker's shape of ``node`` (:func:`compute_shape_id`).
 
-        Walks the tree-sitter concrete syntax tree non-recursively, strips
-        identifiers, literals, comments, and punctuation, then hashes the
-        resulting S-expression.  This captures the structural "shape" of code
-        independent of naming and formatting.
-
-        Filtering strategy (spec §6 shape_id):
-        - Anonymous nodes (punctuation like ``{``, ``;``, ``(``) are skipped
-        - Comment, ERROR, and MISSING nodes are skipped
-        - Named leaf nodes (identifiers, literals) emit only their type name
-        - Named non-leaf nodes emit ``(type child1 child2 ...)`` structure
-
-        Python does not use this walker. ``py.py`` hashes Python's ``ast``
-        instead, which gives a skeleton with no formatting noise and no
-        wrapper nodes, and a different hash for the same code. The
-        divergence is intended and costs nothing: a ``shape_id`` is only
-        compared with another of the same language (``repeat-finder``
-        groups by ``(language, shape_id)``), so the two implementations
-        never meet. This walker hashes the grammar's CST, so its value is
-        stable only for a given grammar version (spec §6, "Identity and
-        provenance scheme versioning").
-
-        Returns:
-            Shape hash in ``hgshapeid<N>:{16-hex-chars}`` format matching
-            the Python analyzer's convention.
+        Kept as a method for the analyzers that shape a symbol by hand where
+        the shape and the docstring come from different nodes.
         """
-        return mint_shape_id(self._cst_structure(node))
-
-    def _cst_structure(self, node: "tree_sitter.Node") -> str:
-        """Build an S-expression skeleton of a CST subtree.
-
-        Uses an explicit stack to avoid RecursionError on deeply nested code
-        (same rationale as ``iter_tree()``).  The output is a parenthesised
-        S-expression where only *named* structural nodes contribute, with
-        leaf nodes (identifiers, literals, keywords) represented by their
-        type name alone.
-
-        Example output for ``def foo(x): return x + 1``::
-
-            (function_definition identifier (parameters identifier)
-             (block (return_statement (binary_operator identifier integer))))
-        """
-        parts: list[str] = []
-        skip = self._SHAPE_SKIP_TYPES
-        # Stack entries: (node | None, phase)
-        #   phase 0 → process / open the node
-        #   phase 1 → close the node (append ")")
-        stack: list[tuple["tree_sitter.Node | None", int]] = [(node, 0)]
-
-        while stack:
-            current, phase = stack.pop()
-
-            if phase == 1:
-                parts.append(")")
-                continue
-
-            assert current is not None  # pragma: no cover - type narrowing
-
-            # Skip anonymous nodes (punctuation) and filtered types
-            if not current.is_named or current.type in skip:
-                continue
-
-            # Collect named, non-skip children
-            named_children = [
-                c for c in current.children
-                if c.is_named and c.type not in skip
-            ]
-
-            if not named_children:
-                # Leaf: just emit the type name (covers identifiers, literals, etc.)
-                parts.append(current.type)
-            else:
-                # Non-leaf: open S-expression, push closing marker + children
-                parts.append(f"({current.type}")
-                stack.append((None, 1))
-                for child in reversed(named_children):
-                    stack.append((child, 0))
-
-        return " ".join(parts)
+        return compute_shape_id(node)
 
     # -- Parameter classification (ADR-0035 §1) ----------------------------
 
@@ -6516,17 +6576,15 @@ class TreeSitterAnalyzer:
                 )
                 analysis.symbols.insert(0, file_sym)
 
-            # Auto-compute shape_id and docstring for symbols with nodes (spec §6 shape_id)
+            # shape_id (spec §6 shape_id) and docstring for symbols with nodes
+            stamp_shape_ids(analysis)
             if analysis.node_for_symbol:
                 sym_by_id: dict[str, Symbol] = {s.id: s for s in analysis.symbols}
                 for sym_id, ts_node in analysis.node_for_symbol.items():
                     sym = sym_by_id.get(sym_id)
-                    if sym is not None:
-                        if sym.shape_id is None:
-                            sym.shape_id = self.compute_shape_id(ts_node)
-                        if sym.docstring is None:
-                            sym.docstring = extract_doc_comment(
-                                ts_node, source, name=sym.name)
+                    if sym is not None and sym.docstring is None:
+                        sym.docstring = extract_doc_comment(
+                            ts_node, source, name=sym.name)
 
             # Fallback: populate docstrings for symbols without node_for_symbol
             # by finding their tree-sitter nodes via position matching.

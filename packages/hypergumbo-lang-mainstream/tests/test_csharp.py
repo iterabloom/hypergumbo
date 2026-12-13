@@ -2616,42 +2616,6 @@ class TestCSharpCyclomaticComplexity:
         assert branchy.cyclomatic_complexity >= 4
 
 
-class TestStampShapeIds:
-    """WI-lutob: unit coverage for the ``_stamp_shape_ids`` guard branches."""
-
-    def _sym(self, sid: str, shape_id=None):
-        from hypergumbo_core.ir import Symbol, Span
-        return Symbol(
-            id=sid, name="X", kind="class", language="csharp", path="a.cs",
-            span=Span(start_line=1, end_line=1, start_col=0, end_col=0),
-            shape_id=shape_id,
-        )
-
-    def test_empty_node_for_symbol_is_a_noop(self):
-        """No tracked nodes → early return (nothing to stamp)."""
-        from types import SimpleNamespace
-        from hypergumbo_lang_mainstream.csharp import _stamp_shape_ids
-
-        _stamp_shape_ids(
-            object(), SimpleNamespace(node_for_symbol={}, symbols=[]),
-        )  # must not raise
-
-    def test_skips_missing_symbol_and_preserves_existing_shape_id(self):
-        """A node_for_symbol id absent from symbols (sym is None) is skipped,
-        and a symbol that already has a shape_id is never clobbered — so the
-        analyzer's compute_shape_id is never reached (object() as analyzer)."""
-        from types import SimpleNamespace
-        from hypergumbo_lang_mainstream.csharp import _stamp_shape_ids
-
-        existing = self._sym("keep", shape_id=f"{SHAPE_ID_PREFIX}preexisting")
-        analysis = SimpleNamespace(
-            node_for_symbol={"keep": object(), "absent": object()},
-            symbols=[existing],
-        )
-        _stamp_shape_ids(object(), analysis)
-        assert existing.shape_id == f"{SHAPE_ID_PREFIX}preexisting"
-
-
 class TestCSharpBareMethodMagnetGate:
     """INV-fahub: a BARE call must not confidently bind to an unrelated
     class's same-named method via a weak short-name suffix match.
