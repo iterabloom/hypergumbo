@@ -942,3 +942,50 @@ f x = if x > 0 then 1 else 0
         for s in result.symbols:
             if s.kind != "function":
                 assert s.cyclomatic_complexity is None, (s.kind, s.name)
+
+
+class TestHaskellShapeIds:
+    """A function's shape covers its signature and every equation (WI-gifak D8);
+    a class gets one only when it holds code (a default method)."""
+
+    def test_shape_covers_every_equation_and_the_signature(self, tmp_path: Path) -> None:
+        from hypergumbo_lang_common.haskell import analyze_haskell
+
+        make_haskell_file(tmp_path, "Demo.hs", """module Demo where
+
+f :: Int -> Int
+f 0 = 0
+f x = x
+
+g :: Int -> Int
+g 0 = 0
+g x = if x > 1 then 1 else 2
+
+h :: Int -> Int -> Int
+h 0 = 0
+h x = x
+
+k 0 = 0
+k x = x
+""")
+        by_name = {s.name: s for s in analyze_haskell(tmp_path).symbols}
+        shapes = {name: by_name[name].shape_id for name in "fghk"}
+        assert all(shapes.values()), shapes
+        # A later equation and the signature are both part of the shape.
+        assert len(set(shapes.values())) == 4, shapes
+
+    def test_class_shape_only_when_it_holds_a_default_method(self, tmp_path: Path) -> None:
+        from hypergumbo_lang_common.haskell import analyze_haskell
+
+        make_haskell_file(tmp_path, "Demo.hs", """module Demo where
+
+class Sig a where
+  area :: a -> Int
+
+class Def a where
+  perim :: a -> Int
+  perim _ = 0
+""")
+        by_name = {s.name: s for s in analyze_haskell(tmp_path).symbols}
+        assert by_name["Sig"].shape_id is None
+        assert by_name["Def"].shape_id is not None
