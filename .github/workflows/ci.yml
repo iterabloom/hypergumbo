@@ -288,7 +288,7 @@ jobs:
           # third-party + cross-package types (matches the baseline env). tui
           # extra brings Textual so tracker/tui.py types resolve.
           pip install --upgrade pip
-          pip install -e packages/hypergumbo-core -e packages/hypergumbo-lang-mainstream -e packages/hypergumbo-lang-common -e packages/hypergumbo-lang-extended1 -e packages/hypergumbo-lang-rust-analyzer -e "packages/hypergumbo-tracker[dev,tui]"
+          pip install -e packages/hypergumbo-core -e packages/hypergumbo-lang-mainstream -e packages/hypergumbo-lang-common -e packages/hypergumbo-lang-extended1 -e packages/hypergumbo-lang-rust-analyzer -e "packages/hypergumbo-tracker[dev,tui,serve]"
           # Pinned to 2.1.x, not ~=2.1: the baseline's counts are only
           # comparable against the mypy that produced them, so the instrument
           # is fixed and a bump is a deliberate edit carrying its own
@@ -457,7 +457,7 @@ jobs:
           if [ -d "packages/hypergumbo-core" ]; then
             # Install test deps directly - NEVER use meta-package (it pulls PyTorch/CUDA)
             pip install pytest pytest-cov pytest-xdist ruff bandit pip-audit jsonschema yamllint
-            pip install -e packages/hypergumbo-core -e packages/hypergumbo-lang-mainstream -e packages/hypergumbo-lang-common -e packages/hypergumbo-lang-extended1 -e packages/hypergumbo-lang-rust-analyzer -e "packages/hypergumbo-tracker[dev]"
+            pip install -e packages/hypergumbo-core -e packages/hypergumbo-lang-mainstream -e packages/hypergumbo-lang-common -e packages/hypergumbo-lang-extended1 -e packages/hypergumbo-lang-rust-analyzer -e "packages/hypergumbo-tracker[dev,serve]"
           else
             pip install -e .[dev]
           fi
@@ -576,7 +576,7 @@ jobs:
           if [ -d "packages/hypergumbo-core" ]; then
             # Install test deps directly - NEVER use meta-package (it pulls PyTorch/CUDA)
             pip install pytest pytest-cov pytest-xdist ruff bandit pip-audit jsonschema yamllint
-            pip install -e packages/hypergumbo-core -e packages/hypergumbo-lang-mainstream -e packages/hypergumbo-lang-common -e packages/hypergumbo-lang-extended1 -e packages/hypergumbo-lang-rust-analyzer -e "packages/hypergumbo-tracker[dev,tui]"
+            pip install -e packages/hypergumbo-core -e packages/hypergumbo-lang-mainstream -e packages/hypergumbo-lang-common -e packages/hypergumbo-lang-extended1 -e packages/hypergumbo-lang-rust-analyzer -e "packages/hypergumbo-tracker[dev,tui,serve]"
           else
             pip install -e .[dev]
           fi
@@ -1018,7 +1018,7 @@ jobs:
           pip install --upgrade pip
           if [ -d "packages/hypergumbo-core" ]; then
             pip install pytest pytest-cov pytest-xdist ruff bandit pip-audit jsonschema yamllint
-            pip install -e packages/hypergumbo-core -e packages/hypergumbo-lang-mainstream -e packages/hypergumbo-lang-common -e packages/hypergumbo-lang-extended1 -e packages/hypergumbo-lang-rust-analyzer -e "packages/hypergumbo-tracker[dev,tui]"
+            pip install -e packages/hypergumbo-core -e packages/hypergumbo-lang-mainstream -e packages/hypergumbo-lang-common -e packages/hypergumbo-lang-extended1 -e packages/hypergumbo-lang-rust-analyzer -e "packages/hypergumbo-tracker[dev,tui,serve]"
           else
             pip install -e .[dev]
           fi
@@ -1288,7 +1288,7 @@ jobs:
                       -e packages/hypergumbo-lang-mainstream \
                       -e packages/hypergumbo-lang-common \
                       -e packages/hypergumbo-lang-extended1 \
-                      -e "packages/hypergumbo-tracker[dev]"
+                      -e "packages/hypergumbo-tracker[dev,serve]"
           ./scripts/build-source-grammars --wheels-dir /tmp/grammar-wheels
       - name: Self-claim drift gate (per-PR arm)
         run: |

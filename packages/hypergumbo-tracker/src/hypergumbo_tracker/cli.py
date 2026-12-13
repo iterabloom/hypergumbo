@@ -2505,8 +2505,37 @@ def _cmd_tui(args: argparse.Namespace, ts: TrackerSet) -> int:
     return EXIT_SUCCESS
 
 
+#: The modules ``htrac serve`` needs that the base install does not bring: the
+#: ``serve`` extra of ``pyproject.toml`` (a test keeps the two lists equal).
+SERVE_DEPENDENCIES = ("starlette", "uvicorn", "watchfiles", "bcrypt", "webauthn")
+
+
+def _require_serve_extra() -> None:
+    """Exit 1 with the install command when a ``serve`` dependency is missing.
+
+    Every module is looked up front (found, not imported), because ``serve``
+    imports ``uvicorn`` and ``watchfiles`` only once the server starts: a
+    missing one would otherwise surface as a traceback after "Starting htrac
+    serve".
+    """
+    import importlib.util
+
+    missing = [
+        name for name in SERVE_DEPENDENCIES if importlib.util.find_spec(name) is None
+    ]
+    if missing:
+        print(
+            "error: htrac serve needs the web server dependencies, which are "
+            f"not installed (missing: {', '.join(missing)}). Install them "
+            "with: pip install 'hypergumbo-tracker[serve]'",
+            file=sys.stderr,
+        )
+        raise SystemExit(EXIT_USER_ERROR)
+
+
 def _cmd_serve(args: argparse.Namespace, ts: TrackerSet) -> int:
     """Handle 'serve' subcommand — start/stop/status the web server."""
+    _require_serve_extra()
     from hypergumbo_tracker.serve import (
         DEFAULT_PORT,
         default_pid_path,
@@ -3839,6 +3868,7 @@ def main(argv: list[str] | None = None) -> None:
         raise SystemExit(_cmd_sync(args))
     if args.command == "serve" and (args.stop or args.status):
         # --stop and --status don't need TrackerSet, but need tracker_root for PID path
+        _require_serve_extra()
         from hypergumbo_tracker.serve import (
             default_pid_path,
             get_server_status,

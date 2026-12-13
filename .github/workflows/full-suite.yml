@@ -162,7 +162,7 @@ jobs:
                       -e packages/hypergumbo-lang-mainstream \
                       -e packages/hypergumbo-lang-common \
                       -e packages/hypergumbo-lang-extended1 \
-                      -e "packages/hypergumbo-tracker[dev]"
+                      -e "packages/hypergumbo-tracker[dev,serve]"
           ./scripts/build-source-grammars --wheels-dir /tmp/grammar-wheels
 
   # Run each package's tests in parallel (after prep is done)
@@ -202,7 +202,7 @@ jobs:
                       -e packages/hypergumbo-lang-mainstream \
                       -e packages/hypergumbo-lang-common \
                       -e packages/hypergumbo-lang-extended1 \
-                      -e "packages/hypergumbo-tracker[dev]"
+                      -e "packages/hypergumbo-tracker[dev,serve]"
           ./scripts/build-source-grammars --wheels-dir /tmp/grammar-wheels
 
       - name: Check for sentence-transformers
@@ -283,7 +283,7 @@ jobs:
                       -e packages/hypergumbo-lang-mainstream \
                       -e packages/hypergumbo-lang-common \
                       -e packages/hypergumbo-lang-extended1 \
-                      -e "packages/hypergumbo-tracker[dev]"
+                      -e "packages/hypergumbo-tracker[dev,serve]"
           ./scripts/build-source-grammars --wheels-dir /tmp/grammar-wheels
       - name: Self-tree validation ratchet (WI-jigup)
         run: |
@@ -366,7 +366,7 @@ jobs:
                       -e packages/hypergumbo-lang-mainstream \
                       -e packages/hypergumbo-lang-common \
                       -e packages/hypergumbo-lang-extended1 \
-                      -e "packages/hypergumbo-tracker[dev]"
+                      -e "packages/hypergumbo-tracker[dev,serve]"
           ./scripts/build-source-grammars --wheels-dir /tmp/grammar-wheels
       - name: Check for sentence-transformers
         run: |
@@ -451,7 +451,7 @@ jobs:
                       -e packages/hypergumbo-lang-mainstream \
                       -e packages/hypergumbo-lang-common \
                       -e packages/hypergumbo-lang-extended1 \
-                      -e "packages/hypergumbo-tracker[dev]"
+                      -e "packages/hypergumbo-tracker[dev,serve]"
           ./scripts/build-source-grammars --wheels-dir /tmp/grammar-wheels
       - name: Check for sentence-transformers
         run: |
@@ -528,7 +528,7 @@ jobs:
                       -e packages/hypergumbo-lang-mainstream \
                       -e packages/hypergumbo-lang-common \
                       -e packages/hypergumbo-lang-extended1 \
-                      -e "packages/hypergumbo-tracker[dev]"
+                      -e "packages/hypergumbo-tracker[dev,serve]"
           ./scripts/build-source-grammars --wheels-dir /tmp/grammar-wheels
       - name: Check for sentence-transformers
         run: |
@@ -600,7 +600,7 @@ jobs:
                       -e packages/hypergumbo-lang-mainstream \
                       -e packages/hypergumbo-lang-common \
                       -e packages/hypergumbo-lang-extended1 \
-                      -e "packages/hypergumbo-tracker[dev]"
+                      -e "packages/hypergumbo-tracker[dev,serve]"
           ./scripts/build-source-grammars --wheels-dir /tmp/grammar-wheels
       - name: Check for sentence-transformers
         run: |
@@ -674,7 +674,7 @@ jobs:
                       -e packages/hypergumbo-lang-mainstream \
                       -e packages/hypergumbo-lang-common \
                       -e packages/hypergumbo-lang-extended1 \
-                      -e "packages/hypergumbo-tracker[dev]"
+                      -e "packages/hypergumbo-tracker[dev,serve]"
           ./scripts/build-source-grammars --wheels-dir /tmp/grammar-wheels
       - name: Check for sentence-transformers
         run: |
@@ -752,7 +752,7 @@ jobs:
                       -e packages/hypergumbo-lang-common \
                       -e packages/hypergumbo-lang-extended1 \
                       -e packages/hypergumbo-lang-rust-analyzer \
-                      -e "packages/hypergumbo-tracker[dev]"
+                      -e "packages/hypergumbo-tracker[dev,serve]"
           ./scripts/build-source-grammars --wheels-dir /tmp/grammar-wheels
       - name: Check for sentence-transformers
         run: |
@@ -815,7 +815,7 @@ jobs:
         run: |
           pip install --upgrade pip
           pip install pytest pytest-cov pytest-xdist
-          pip install -e "packages/hypergumbo-tracker[dev,tui]"
+          pip install -e "packages/hypergumbo-tracker[dev,tui,serve]"
       - name: Check for embedding dependencies
         run: |
           if python -c "import onnxruntime; import tokenizers" 2>/dev/null; then
@@ -883,7 +883,7 @@ jobs:
         run: |
           pip install --upgrade pip
           pip install pytest pytest-cov pytest-xdist
-          pip install -e "packages/hypergumbo-tracker[dev,tui]"
+          pip install -e "packages/hypergumbo-tracker[dev,tui,serve]"
       - name: Check for embedding dependencies
         run: |
           if python -c "import onnxruntime; import tokenizers" 2>/dev/null; then
