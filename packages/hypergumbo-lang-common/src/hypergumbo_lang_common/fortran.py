@@ -36,6 +36,16 @@ them computed a stable_id and rode the backstop floor key, which two
 same-name procedures in one file (``run`` in two modules) share and lose.
 Modules, types and variables keep the table formula.
 
+A function's or subroutine's ``shape_id`` (spec §6, for ``repeat-finder``)
+is the skeleton of its whole ``function`` / ``subroutine`` node: the
+statement that names it and its parameters, its declarations, its executable
+statements, its end statement. It is handed to the base loop's shape step as
+``FileAnalysis.add_symbol``'s ``shape_from``. A procedure declared inside an
+``interface`` block (an external procedure's or an abstract interface's) has
+no body, only its signature and the declarations of its dummy arguments, so
+it gets no shape (WI-gifak, "no body, no shape"): a shape of it would put
+every interface procedure of one signature in one cluster.
+
 The base class handles grammar checking, parser creation, file discovery,
 and result assembly. This module provides only the Fortran-specific extraction
 logic.
@@ -71,7 +81,6 @@ from hypergumbo_core.analyze.base import (
     make_symbol_id,
     node_text,
     SymbolsAt,
-    distinguish_same_line_ids,
     enclosing_declared_symbol,
     symbols_at,
 )
@@ -546,13 +555,25 @@ def _get_enclosing_fortran_symbol(
     return sym.id if sym is not None else None
 
 
+def _procedure_body_holder(node: "tree_sitter.Node") -> Optional["tree_sitter.Node"]:
+    """What a ``function`` / ``subroutine`` node's shape is computed from.
+
+    The node itself, which holds the procedure's statements; None inside an
+    ``interface`` block, where the grammar gives the same node type to a
+    declaration with no body (WI-gifak, "no body, no shape").
+    """
+    parent = node.parent
+    if parent is not None and parent.type == "interface":
+        return None
+    return node
+
+
 def _extract_fortran_symbols(
     root_node: "tree_sitter.Node",
     source: bytes,
     rel_path: str,
     run_id: str,
-    symbols: list[Symbol],
-    symbol_registry: dict[str, Symbol],
+    analysis: FileAnalysis,
 ) -> None:
     """Extract symbols from Fortran AST tree (pass 1).
 
@@ -563,9 +584,12 @@ def _extract_fortran_symbols(
         source: Source file bytes
         rel_path: Relative path to file
         run_id: The execution ID for provenance
-        symbols: List to append symbols to
-        symbol_registry: Registry mapping symbol names to Symbol objects
+        analysis: The file's analysis. Each symbol joins it through
+            ``add_symbol`` (a same-line twin gets its ``@<column>``, ADR-0036
+            Ruling 1; a procedure with a body its shape); a unit is
+            registered by name in its ``symbol_by_name``.
     """
+    symbol_registry = analysis.symbol_by_name
     for node in iter_tree(root_node):
         # Module definitions
         if node.type == "module":
@@ -598,7 +622,7 @@ def _extract_fortran_symbols(
                     origin=PASS_ID,
                     origin_run_id=run_id,
                 )
-                symbols.append(sym)
+                analysis.add_symbol(sym)
                 symbol_registry[name] = sym
 
         # Program definitions
@@ -632,7 +656,7 @@ def _extract_fortran_symbols(
                     origin=PASS_ID,
                     origin_run_id=run_id,
                 )
-                symbols.append(sym)
+                analysis.add_symbol(sym)
                 symbol_registry[name] = sym
 
         # Function definitions
@@ -669,7 +693,7 @@ def _extract_fortran_symbols(
                     cyclomatic_complexity=compute_cyclomatic_complexity(node, "fortran"),
                     line_span=end_line - start_line + 1,
                 )
-                symbols.append(sym)
+                analysis.add_symbol(sym, shape_from=_procedure_body_holder(node))
                 symbol_registry[name] = sym
 
         # Subroutine definitions
@@ -706,7 +730,7 @@ def _extract_fortran_symbols(
                     cyclomatic_complexity=compute_cyclomatic_complexity(node, "fortran"),
                     line_span=end_line - start_line + 1,
                 )
-                symbols.append(sym)
+                analysis.add_symbol(sym, shape_from=_procedure_body_holder(node))
                 symbol_registry[name] = sym
 
         # Derived type definitions
@@ -735,7 +759,7 @@ def _extract_fortran_symbols(
                     origin=PASS_ID,
                     origin_run_id=run_id,
                 )
-                symbols.append(sym)
+                analysis.add_symbol(sym)
                 symbol_registry[name] = sym
 
         # Derived-type fields + module/program/submodule variables (WI-jusus).
@@ -756,13 +780,13 @@ def _extract_fortran_symbols(
                 owner = _get_type_name(scope, source)
                 if owner:
                     for var_name in names:
-                        symbols.append(_make_data_symbol(
+                        analysis.add_symbol(_make_data_symbol(
                             f"{owner}.{var_name}", "field",
                             node, rel_path, run_id, signature, source,
                         ))
             elif _scope_is_variable_unit(scope):
                 for var_name in names:
-                    symbols.append(_make_data_symbol(
+                    analysis.add_symbol(_make_data_symbol(
                         var_name, "variable",
                         node, rel_path, run_id, signature, source,
                     ))
@@ -960,14 +984,7 @@ class FortranAnalyzer(TreeSitterAnalyzer):
         """Extract modules, programs, functions, subroutines, types from a Fortran file."""
         analysis = FileAnalysis()
 
-        _extract_fortran_symbols(
-            tree.root_node, source, rel_path, run.execution_id,
-            analysis.symbols, analysis.symbol_by_name,
-        )
-        # Two same-name units on one line are two symbols with one location
-        # id: the later takes its ``@<column>`` (ADR-0036 Ruling 1), before
-        # the edge pass reads an id off a symbol.
-        distinguish_same_line_ids(analysis.symbols)
+        _extract_fortran_symbols(tree.root_node, source, rel_path, run.execution_id, analysis)
 
         return analysis
 
