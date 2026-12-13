@@ -14,6 +14,8 @@ This package is independently versioned from the main hypergumbo tool and licens
 
 ### Fixed
 
+- **The missing-token messages give the line to put in the repository's `.env`** (`NAME=<token>`, the first configured variable), say why a file and not an `export` (an exported variable is gone after a reboot or in a new terminal), and name `gh auth token` only as where a GitHub CLI user finds the value. They suggested `export GH_TOKEN="$(gh auth token)"`, which lasts one shell. The README has a "Recommended deployment" section: two accounts, one install the agent can run but not change, the config under `/etc`, and a token of the agent's own in `.env`.
+
 - **The TUI's New Item dialog preselects the status `htrac add` would give the item** (the config's `default_status`, or the kind's rule), instead of the first status in the config.
 - **The AGENTS.md block `htrac setup` writes shows only commands the tracker accepts under your config**: its resolve-an-item example sets a status the example's kind allows (or is left out), and its Quick Reference creates the kinds your config defines instead of `work_item` and `invariant`.
 - **`htrac setup` with a tracker config it cannot load keeps the repository's wrapper scripts and engineering-rule check**, and says the config could not be read and why. It used to follow the defaults of a new repository and report `setup.create_wrapper_scripts` "is off", a key the repository never set.
