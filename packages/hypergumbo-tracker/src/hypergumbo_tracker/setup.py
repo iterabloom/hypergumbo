@@ -376,18 +376,37 @@ TRACKER_CONCEPTS: dict[str, dict[str, Any]] = {
     },
     "human_review_status": {
         "requires_status": "needs_human_review",
-        "description": "Agents should know about needs_human_review for non-blocking items",
+        "description": "Agents should know about needs_human_review, the status for human triage",
         "patterns": [
             r"needs_human_review",
         ],
+        # ``{stopping}`` is filled from the config (:func:`concept_suggestion`).
         "suggestion": (
             "Add to your agent instructions:\n"
             "  Use `needs_human_review` status for governance proposals, architectural\n"
-            "  questions, or anything requiring human judgment. This status does NOT\n"
-            "  block stopping — the human triages these items in the TUI."
+            "  questions, or anything requiring human judgment. This status {stopping}\n"
+            "  — the human triages these items in the TUI."
         ),
     },
 }
+
+
+def concept_suggestion(name: str, config: TrackerConfig) -> str:
+    """The text ``htrac setup`` suggests for the missing concept ``name``.
+
+    Fixed text, except where it states what the config decides: whether
+    ``needs_human_review`` blocks stopping is whether
+    ``stop_hook.blocking_statuses`` lists it.
+    """
+    suggestion: str = TRACKER_CONCEPTS[name]["suggestion"]
+    if name != "human_review_status":
+        return suggestion
+    stopping = (
+        "BLOCKS stopping (stop_hook.blocking_statuses lists it)"
+        if "needs_human_review" in config.blocking_statuses
+        else "does NOT block stopping"
+    )
+    return suggestion.format(stopping=stopping)
 
 # ---------------------------------------------------------------------------
 # Managed AGENTS.md block — injected/updated by _check_agents_md
@@ -2586,7 +2605,7 @@ def _check_agents_md(
             details.append(
                 f"Missing concept '{concept_name}': {concept['description']}"
             )
-            details.append(concept["suggestion"])
+            details.append(concept_suggestion(concept_name, config))
 
     if action:
         return CheckResult(
