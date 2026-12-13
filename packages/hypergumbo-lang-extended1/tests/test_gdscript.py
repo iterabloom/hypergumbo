@@ -400,3 +400,37 @@ func setup():
         assert len(calls) == 1
         assert "setup" in calls[0].dst
         assert calls[0].resolved_by == "name"
+
+
+class TestGDScriptShapeId:
+    """A ``func`` and an inner ``class`` carry the shape of their whole
+    declaration; a ``class_name`` statement carries none (WI-gifak)."""
+
+    def test_functions_and_inner_classes_carry_a_body_shape(self, tmp_path: Path) -> None:
+        (tmp_path / "s.gd").write_text(
+            "extends Node\nclass_name Player\n\n"
+            "func one(a):\n\tif a > 1:\n\t\treturn 1\n\treturn 2\n\n"
+            "func two(b):\n\tif b > 3:\n\t\treturn 3\n\treturn 4\n\n"
+            "func three(c):\n\twhile c > 0:\n\t\tc -= 1\n\treturn c\n\n"
+            "class A:\n\tvar v = 1\n\tfunc go():\n\t\treturn 1\n\n"
+            "class B:\n\tvar w = 2\n\tfunc go():\n\t\treturn 2\n\n"
+            "class C:\n\tfunc go():\n\t\treturn 1\n"
+        )
+        from hypergumbo_lang_extended1.gdscript import analyze_gdscript
+
+        result = analyze_gdscript(tmp_path)
+        funcs = {s.name: s for s in result.symbols if s.kind == "function"}
+        classes = {s.name: s for s in result.symbols if s.kind == "class"}
+        # Reach.
+        assert {"one", "two", "three"} <= set(funcs)
+        assert {"Player", "A", "B", "C"} <= set(classes)
+        assert funcs["one"].shape_id and funcs["one"].shape_id == funcs["two"].shape_id
+        assert funcs["three"].shape_id and funcs["three"].shape_id != funcs["one"].shape_id
+        # Two inner classes of one skeleton share a shape; a class with
+        # another body does not.
+        assert classes["A"].shape_id and classes["A"].shape_id == classes["B"].shape_id
+        assert classes["C"].shape_id and classes["C"].shape_id != classes["A"].shape_id
+        # ``class_name`` holds a name alone: no shape.
+        assert classes["Player"].shape_id is None
+        # Variables are not given one.
+        assert all(s.shape_id is None for s in result.symbols if s.kind == "variable")
