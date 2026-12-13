@@ -31,6 +31,6 @@ fi
 # Restore tracker ops a branch switch dropped. `tracker git-hook post-checkout`
 # acts only on a branch checkout and not while the tracker's own sync holds the
 # recovery-suppression lock; it prints nothing and exits 0.
-if [[ -x ./scripts/tracker ]]; then
+if [[ "${3:-0}" == "1" && -x ./scripts/tracker ]]; then
     ./scripts/tracker git-hook post-checkout "$@" </dev/null >/dev/null 2>&1 || true
 fi

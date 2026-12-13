@@ -2767,9 +2767,10 @@ def _recovery_hook_script(name: str, python: str) -> str:
     setup ran under (``python``, absolute), so the hook works whatever ``PATH``
     the program running git has, and falls back to ``htrac`` on ``PATH`` when
     that interpreter is gone. Its output is discarded and it exits 0 whatever
-    happens. The reference-transaction hook returns at once in every state but
-    ``committed``: git runs it two or three times per ref update, and only
-    ``committed`` comes after the working tree changed.
+    happens. Before starting an interpreter, the reference-transaction hook
+    returns in every state but ``committed`` (git runs it two or three times
+    per ref update, and only ``committed`` comes after the working tree
+    changed), and the post-checkout hook on a file checkout (flag ``0``).
     """
     lines = [
         "#!/bin/sh",
@@ -2781,6 +2782,8 @@ def _recovery_hook_script(name: str, python: str) -> str:
     ]
     if name == "reference-transaction":
         lines.append('[ "$1" = committed ] || exit 0')
+    else:
+        lines.append('[ "$3" = 1 ] || exit 0')
     lines += [
         f"py={shlex.quote(python)}",
         'if [ -x "$py" ]; then',
@@ -2860,8 +2863,9 @@ def _install_recovery_hooks(
         path = hook_dir / name
         script = _recovery_hook_script(name, sys.executable)
         if path.exists() or path.is_symlink():
+            # A symlink is never ours: writing it would rewrite its target.
             text = _read_or_empty(path)
-            if RECOVERY_HOOK_MARKER not in text:
+            if path.is_symlink() or RECOVERY_HOOK_MARKER not in text:
                 if not _runs_recovery(text):
                     where = (
                         ", before anything that reads stdin"
