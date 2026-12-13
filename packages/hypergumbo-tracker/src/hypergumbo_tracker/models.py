@@ -477,6 +477,18 @@ class TrackerConfig:
 
     Holds kinds, statuses, stop hook settings, actor resolution patterns,
     well-known tags, and Lamport clock branch configuration.
+
+    Keys added after a deployment's config was written keep that deployment's
+    behaviour when the key is ABSENT: the field default below is the old
+    behaviour, and the built-in defaults (``_DEFAULT_CONFIG_RAW``, from which a
+    fresh repository's config template is generated) carry the new value
+    explicitly. A config owned by someone else (``/etc`` under host
+    protection) therefore never moves until its owner adds the key.
+
+    - ``check_engineering_rules`` (``setup.check_engineering_rules``): whether
+      ``htrac setup`` asks the repository's AGENTS.md for the engineering
+      rules (structural fix, TDD, 100% coverage) as well as the tracker-usage
+      concepts. Absent: true (asked). Built-in default: false.
     """
 
     kinds: dict[str, KindConfig]
@@ -488,6 +500,36 @@ class TrackerConfig:
     agent_usernames: list[str] = field(default_factory=lambda: ["*_agent"])
     scope: str = "all"
     lamport_branches: list[str] = field(default_factory=lambda: ["dev", "main"])
+    check_engineering_rules: bool = True
+
+
+def _optional_bool(
+    section: dict[str, Any], key: str, absent: bool, where: str
+) -> bool:
+    """``section[key]`` validated as a boolean, or ``absent`` when it is missing."""
+    value = section.get(key, absent)
+    if not isinstance(value, bool):
+        raise ConfigValidationError(
+            f"'{where}.{key}' must be true or false, got {value!r}"
+        )
+    return value
+
+
+def _optional_section(
+    container: dict[str, Any], key: str, where: str
+) -> dict[str, Any]:
+    """The mapping under ``container[key]`` (``where`` names it in errors).
+
+    An absent or empty (null) key is ``{}``.
+    """
+    section = container.get(key)
+    if section is None:
+        return {}
+    if not isinstance(section, dict):
+        raise ConfigValidationError(
+            f"'{where}' must be a mapping, got {type(section).__name__}"
+        )
+    return section
 
 
 def _parse_fields_schema(raw: dict[str, Any] | None) -> dict[str, FieldSchema] | None:
@@ -650,6 +692,12 @@ def _parse_config_dict(raw: dict[str, Any]) -> TrackerConfig:
     # Parse well-known tags
     well_known_tags = raw.get("well_known_tags", [])
 
+    # Parse the keys ``htrac setup`` reads
+    setup_section = _optional_section(raw, "setup", "setup")
+    check_engineering_rules = _optional_bool(
+        setup_section, "check_engineering_rules", True, "setup",
+    )
+
     return TrackerConfig(
         kinds=kinds,
         statuses=statuses,
@@ -660,6 +708,7 @@ def _parse_config_dict(raw: dict[str, Any]) -> TrackerConfig:
         agent_usernames=agent_usernames,
         scope=scope,
         lamport_branches=lamport_branches,
+        check_engineering_rules=check_engineering_rules,
     )
 
 
@@ -696,6 +745,9 @@ _DEFAULT_CONFIG_RAW: dict[str, Any] = {
     "well_known_tags": [],
     "actor_resolution": {"agent_usernames": ["*_agent"]},
     "lamport_branches": ["dev", "main"],
+    "setup": {
+        "check_engineering_rules": False,
+    },
 }
 
 

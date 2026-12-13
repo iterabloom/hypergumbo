@@ -727,3 +727,49 @@ class TestActorResolution:
     def test_multiple_patterns(self, mock_agent_uid: None) -> None:
         by, actor = resolve_actor(["bot_*", "*_agent"])
         assert by == "agent"
+
+
+class TestSetupSectionKeys:
+    """The ``setup:`` keys: absent keeps the old behaviour, defaults carry the new."""
+
+    def test_absent_section_keeps_old_behaviour(self) -> None:
+        from helpers import make_test_config_dict
+
+        from hypergumbo_tracker.models import _parse_config_dict
+
+        config = _parse_config_dict(make_test_config_dict())
+        assert config.check_engineering_rules is True
+
+    def test_null_section_is_empty(self) -> None:
+        from helpers import make_test_config_dict
+
+        from hypergumbo_tracker.models import _parse_config_dict
+
+        config = _parse_config_dict(make_test_config_dict(setup=None))
+        assert config.check_engineering_rules is True
+
+    def test_built_in_defaults_carry_the_new_value(self) -> None:
+        from hypergumbo_tracker.models import _DEFAULT_CONFIG_RAW, _parse_config_dict
+
+        assert _DEFAULT_CONFIG_RAW["setup"]["check_engineering_rules"] is False
+        assert _parse_config_dict(_DEFAULT_CONFIG_RAW).check_engineering_rules is False
+
+    def test_section_must_be_a_mapping(self) -> None:
+        from helpers import make_test_config_dict
+
+        from hypergumbo_tracker.models import ConfigValidationError, _parse_config_dict
+
+        with pytest.raises(ConfigValidationError, match="'setup' must be a mapping"):
+            _parse_config_dict(make_test_config_dict(setup=["x"]))
+
+    def test_value_must_be_boolean(self) -> None:
+        from helpers import make_test_config_dict
+
+        from hypergumbo_tracker.models import ConfigValidationError, _parse_config_dict
+
+        with pytest.raises(
+            ConfigValidationError, match=r"'setup\.check_engineering_rules' must be true or false",
+        ):
+            _parse_config_dict(
+                make_test_config_dict(setup={"check_engineering_rules": "yes"})
+            )

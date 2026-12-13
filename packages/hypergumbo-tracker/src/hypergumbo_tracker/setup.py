@@ -270,6 +270,10 @@ class CheckResult:
 # Tracker concept definitions for AGENTS.md scanning (check #17)
 # ---------------------------------------------------------------------------
 
+#: Optional keys of a concept: ``requires_status`` (asked for only when the
+#: config offers that status) and ``engineering_rule`` (asked for only when
+#: ``setup.check_engineering_rules`` is on).
+
 TRACKER_CONCEPTS: dict[str, dict[str, Any]] = {
     "context_protection": {
         "description": "Agents should use CLI (not read .ops files directly)",
@@ -309,6 +313,7 @@ TRACKER_CONCEPTS: dict[str, dict[str, Any]] = {
         ),
     },
     "structural_fix_protocol": {
+        "engineering_rule": True,
         "description": (
             "Assume a bug is a symptom of a deeper issue affecting multiple "
             "disparate parts of the codebase"
@@ -326,6 +331,7 @@ TRACKER_CONCEPTS: dict[str, dict[str, Any]] = {
         ),
     },
     "tdd_protocol": {
+        "engineering_rule": True,
         "description": "Agents should follow TDD (Red/Green/Refactor)",
         "patterns": [
             r"red.*green.*refactor",
@@ -339,6 +345,7 @@ TRACKER_CONCEPTS: dict[str, dict[str, Any]] = {
         ),
     },
     "coverage_requirement": {
+        "engineering_rule": True,
         "description": "Test coverage target should be explicit",
         "patterns": [
             r"100%.*coverage",
@@ -2438,7 +2445,10 @@ def _check_agents_md(
     The block and the policy template name only statuses ``config`` offers
     (None: the built-in defaults; :func:`run_setup` passes the loaded config),
     and a concept tied to a status (``requires_status``) is not asked for when
-    the config lacks that status.
+    the config lacks that status. The engineering-rule concepts
+    (``engineering_rule``: structural fix, TDD, coverage) are hypergumbo's own
+    rules, not tracker usage: they are asked for only when the config's
+    ``setup.check_engineering_rules`` is on (absent key: on).
 
     After injection, scans for tracker concepts and warns about any still
     missing (concepts outside the managed block).
@@ -2503,6 +2513,8 @@ def _check_agents_md(
     for concept_name, concept in TRACKER_CONCEPTS.items():
         required = concept.get("requires_status")
         if required is not None and required not in offered:
+            continue
+        if concept.get("engineering_rule") and not config.check_engineering_rules:
             continue
         found = False
         for pattern in concept["patterns"]:
