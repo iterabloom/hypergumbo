@@ -1466,6 +1466,21 @@ modules:
       family: fs_write
       count: 1
       purpose: write the tracker config template
+    - function: _install_recovery_hooks
+      primitive: '*.chmod'
+      family: fs_write
+      count: 1
+      purpose: make the journal-recovery git hooks executable (opt-in setup.install_recovery_hooks; never an unmarked or symlinked hook)
+    - function: _install_recovery_hooks
+      primitive: '*.mkdir'
+      family: fs_write
+      count: 1
+      purpose: create the git hooks directory for the journal-recovery hooks (opt-in setup.install_recovery_hooks; never an unmarked or symlinked hook)
+    - function: _install_recovery_hooks
+      primitive: '*.write_text'
+      family: fs_write
+      count: 1
+      purpose: write the journal-recovery git hooks (opt-in setup.install_recovery_hooks; never an unmarked or symlinked hook)
     - function: _check_config_template
       primitive: '*.write_text'
       family: fs_write
