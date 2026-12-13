@@ -40,11 +40,28 @@ from pathlib import Path
 import pytest
 import yaml
 
+import hypergumbo_tracker
 from hypergumbo_tracker import protected_config
 from hypergumbo_tracker.cli import main
 from hypergumbo_tracker.models import _DEFAULT_CONFIG_RAW
 
 _BANNED = ("hypergumbo_lab_notebook", "codeberg", "iterabloom", "scripts/tracker")
+
+_INSTALL_DIR = Path(hypergumbo_tracker.__file__).resolve().parent
+
+
+def _without_install_paths(text: str) -> str:
+    """The text with every absolute path that is the installed package's
+    directory or one of its ancestors cut out. Setup names where the tracker
+    is installed (its group/other-writable warning), and that path is the
+    checkout's, which may hold any word (CI checks out under
+    ``github.com/iterabloom/``): a banned word counts only outside it."""
+    ancestors = {str(_INSTALL_DIR), *(str(p) for p in _INSTALL_DIR.parents)}
+    return re.sub(
+        r"/[^\s'\"]+",
+        lambda m: "<install>" if m.group(0).rstrip("/") in ancestors else m.group(0),
+        text,
+    )
 
 #: The statuses of the host-protected config used in ``protected`` mode.
 _PROTECTED_STATUSES = ["todo_hard", "todo_soft", "done", "wont_do", "deleted"]
@@ -194,10 +211,10 @@ def test_fresh_repository_adopts_the_tracker(
     ]
     assert set(expected) | set(ops) <= set(written)
     for path in written:
-        text = path.read_text(errors="replace")
+        text = _without_install_paths(path.read_text(errors="replace"))
         for word in _BANNED:
             assert word not in text, f"{path.relative_to(repo)} names {word!r}"
-    output = "".join(printed)
+    output = _without_install_paths("".join(printed))
     for word in _BANNED:
         assert word not in output, f"the commands printed {word!r}"
 
@@ -232,6 +249,16 @@ def test_fresh_repository_adopts_the_tracker(
     assert tracker_entries == ["diff.tracker.textconv=hypergumbo-tracker textconv"]
     for word in _BANNED:
         assert not any(word in line for line in git_config), word
+
+
+def test_only_the_install_path_is_cut_from_the_leak_check() -> None:
+    parent = _INSTALL_DIR.parent
+    said = f"{parent} is group/other-writable; see github.com/iterabloom/x"
+    cut = _without_install_paths(said)
+    assert str(parent) not in cut and cut.startswith("<install> is group")
+    assert "iterabloom/x" in cut  # a word outside the install path still counts
+    planted = "/srv/iterabloom/elsewhere is group/other-writable"
+    assert _without_install_paths(planted) == planted
 
 
 _README = Path(__file__).resolve().parents[1] / "README.md"
