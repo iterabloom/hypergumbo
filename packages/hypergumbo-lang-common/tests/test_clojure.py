@@ -549,3 +549,39 @@ class TestClojureUsageContexts:
         # No usage contexts for def forms
         def_ucs = [uc for uc in ucs if uc.context_name in ("def", "defn", "defmacro")]
         assert len(def_ucs) == 0, f"def forms should not produce usage contexts: {[uc.context_name for uc in def_ucs]}"
+
+
+class TestClojureShapeId:
+    """A callable's ``shape_id`` is hashed from its whole def form, the body
+    forms included, by the shared shape step (spec §6 ``shape_id``, WI-gifak)."""
+
+    def test_clones_share_a_shape_and_another_body_does_not(self, tmp_path: Path) -> None:
+        make_clj_file(tmp_path, "shapes.clj", (
+            "(ns shapes)\n"
+            "(defn alpha [x] (if (> x 10) 1 2))\n"
+            "(defn beta [y] (if (> y 20) 3 4))\n"
+            "(defn gamma [z] (loop [n z] (when (pos? n) (recur (dec n)))))\n"
+            "(defmulti area :shape)\n"
+            "(defmethod area :circle [c] (* 3 (:r c)))\n"
+            "(defmethod area :square [s] (* (:w s) (:w s)))\n"
+            "(defmacro unless [c & body] `(if ~c nil (do ~@body)))\n"
+            "(def limit 10)\n"
+        ))
+        result = analyze_clojure(tmp_path)
+        by_name = {s.name: s for s in result.symbols if s.kind == "function"}
+        assert {"alpha", "beta", "gamma"} <= set(by_name)  # reach
+        assert by_name["alpha"].shape_id is not None
+        assert by_name["alpha"].shape_id == by_name["beta"].shape_id
+        assert by_name["gamma"].shape_id != by_name["alpha"].shape_id
+        # A defmethod (one implementation of a multimethod) has a body: two
+        # bodies of different skeletons hash apart.
+        methods = [s for s in result.symbols if s.kind == "method"]
+        assert len(methods) == 2
+        assert all(m.shape_id for m in methods)
+        assert methods[0].shape_id != methods[1].shape_id
+        macro = next(s for s in result.symbols if s.kind == "macro")
+        assert macro.shape_id is not None
+        # Not callables: no shape.
+        for kind in ("module", "variable", "multimethod"):
+            sym = next(s for s in result.symbols if s.kind == kind)
+            assert sym.shape_id is None, kind
