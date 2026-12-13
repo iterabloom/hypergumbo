@@ -2074,3 +2074,36 @@ class TestTheOneShapeStep:
         assert sym.id not in analysis.shape_from_for_symbol
         stamp_shape_ids(analysis)
         assert sym.shape_id is None
+
+
+class TestShapeKeywords:
+    """A grammar that spells control flow as plain symbols needs the words."""
+
+    @staticmethod
+    def _form(src: bytes):
+        import tree_sitter_language_pack as tslp
+        tree = tslp.get_parser("clojure").parse(src)
+        return tree.root_node.named_children[0]
+
+    def test_without_keywords_if_and_max_share_a_skeleton(self) -> None:
+        a, b = self._form(b"(if (> x 1) 1 2)"), self._form(b"(max (> x 1) 1 2)")
+        assert compute_shape_id(a) == compute_shape_id(b)
+
+    def test_a_named_keyword_tells_them_apart(self) -> None:
+        a, b = self._form(b"(if (> x 1) 1 2)"), self._form(b"(max (> x 1) 1 2)")
+        words = frozenset({"if", "when"})
+        assert compute_shape_id(a, words) != compute_shape_id(b, words)
+        assert "sym_lit=if" in cst_structure(a, words)
+        # the same keyword in two clones still matches
+        c = self._form(b"(if (> y 9) 3 4)")
+        assert compute_shape_id(a, words) == compute_shape_id(c, words)
+
+    def test_the_step_reads_the_analysis_keywords(self) -> None:
+        analysis = FileAnalysis()
+        analysis.shape_keywords = frozenset({"if"})
+        sym = TestTheOneShapeStep._sym("k")
+        analysis.add_symbol(sym, shape_from=self._form(b"(if (> x 1) 1 2)"))
+        stamp_shape_ids(analysis)
+        assert sym.shape_id == compute_shape_id(
+            self._form(b"(if (> x 1) 1 2)"), frozenset({"if"}))
+        assert sym.shape_id != compute_shape_id(self._form(b"(if (> x 1) 1 2)"))
