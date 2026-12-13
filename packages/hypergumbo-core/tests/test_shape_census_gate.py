@@ -43,6 +43,7 @@ from typing import Any, Iterable
 import pytest
 
 from hypergumbo_core.cli import _repeat_compares
+from hypergumbo_core.identity_schemes import SHAPE_ID_PREFIX
 from test_stable_id_floor_gate import (
     BASELINE_PATH,
     _build_runs,
@@ -142,7 +143,7 @@ def test_the_census_counts_compared_nodes_without_a_shape() -> None:
     records = [
         _sym("elixir", "function", None), _sym("elixir", "function", None),
         _sym("elixir", "class", None, cc=None),
-        _sym("go", "function", "hgshapeid1:0000000000000000"),
+        _sym("go", "function", f"{SHAPE_ID_PREFIX}0000000000000000"),
         _sym("swift", "property", None, cc=None),  # not compared: no figure
         {**_sym("javascript", "function", None), "protocol_origin": "http"},
     ]
