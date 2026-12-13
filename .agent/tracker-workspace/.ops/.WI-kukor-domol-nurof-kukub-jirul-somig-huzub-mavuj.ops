@@ -46,3 +46,18 @@
   set: {}  # 56e1
   add:  # 56e1
     not_duplicate_of: [WI-rudin-lurok-niguj-jifin-bikoj-bulid-husub-simaj]  # 56e1
+- op: update  # b853
+  at: '2026-12-13T04:49:42Z'  # b853
+  by: agent  # b853
+  actor: jgstern_agent  # b853
+  clock: 5  # b853
+  nonce: b853  # b853
+  set:  # b853
+    title: "Analysis reuses nothing across runs below the whole tree: cache each file's first-pass output (about a third of the Python analyzer on this repo), with the incremental-equals-full test built first"  # b853
+- op: discuss  # 7c66
+  at: '2026-12-13T04:49:42Z'  # 7c66
+  by: agent  # 7c66
+  actor: jgstern_agent  # 7c66
+  clock: 6  # 7c66
+  nonce: 7c66  # 7c66
+  message: "CORRECTION, 2026-12-13. The description's split of the Python analyzer (pass 1 65.5 s, 12%; pass 2 315.2 s, 58%; the rest 162.2 s, 30%) was measured while the analyzer re-read the I/O catalogue on every library-module lookup (WI-hobov, fixed in PR #2628). That reload was 340.8 s of the run and sat in pass 2 and in \"the rest\". On the fixed code the same run is 208.3 s: pass 1 (`_extract_file_analysis`, the part a per-file cache can stand in for) 67.3 s, 32%; pass 2 84.1 s, 40%; the rest 56.8 s, 27% (~/hypergumbo_lab_notebook/hobov_12122026/fixed_runs.txt).\n\nWhat this changes in the description:\n- \"about 12% of the Python analyzer\" is now about a third. The title says so. The seconds for pass 1 are the same (65.5 s then, 67.3 s now).\n- The paragraph that says why the analyzer phase grew tenfold \"is NOT ESTABLISHED\" is superseded: the main cause is established and fixed (WI-hobov). A cold survey of this repository is 562.7 s where it was 934.5 s, its analyzer phase 276.6 s where it was 634.1 s.\n- The close condition and the design are not affected."  # 7c66
