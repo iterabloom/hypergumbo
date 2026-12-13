@@ -53,7 +53,7 @@ against root.
 Every op is signed by the account that writes it, with that account's own SSH
 key. An op is applied only if its signature verifies against a key list that
 names its `actor`, and its `by` matches the role the config assigns that actor.
-Eight decisions follow.
+Nine decisions follow.
 
 ### 1. Mechanism: SSH signatures (`ssh-keygen -Y`)
 
@@ -200,6 +200,58 @@ gates each signature on the human. This does not protect a misled agent,
 which signs what it is told to as itself; the role rules still stop it from
 signing as a human.
 
+### 9. Root sets up and maintains the keys with a wizard
+
+The key list, the per-account keys and the permissions they depend on are set
+up once and then kept right as accounts and keys change. Root does this with
+`htrac keys` (run through `sudo`), an interactive wizard with the
+subcommands below. Each account makes its own key: root does not create
+private keys for other accounts.
+
+- **`htrac keys init`** (run by each account, not root): creates
+  `~/.ssh/hypergumbo_tracker_ed25519` with mode `0600`, or adopts a key the
+  account names, and prints its public key and the per-user `signing.key`
+  setting it wrote.
+- **`htrac keys setup`** (root): lists the accounts that can write the
+  repository (owner and group members) with the role the config gives each;
+  reads each account's public key from the path `keys init` uses; shows the
+  `allowed_signers` it will write and the difference from the current one;
+  on confirmation writes it into the host-protected directory (root-owned,
+  `0644`, directory `0755`) and sets `signing.mode` in the protected config;
+  then prints the next step for a human (`htrac signing adopt`, decision 7).
+- **`htrac keys add | rotate | revoke <account>`** (root): adds a key; rotates
+  one by adding the new key and setting `valid-before` on the old (so ops it
+  signed before then still verify); revokes one by removing it, listing the
+  ops it signed that will now fail, and printing the command a human runs to
+  re-attest the ones to keep in a signed manifest.
+- **`htrac keys audit`** (root, or any account for a read-only report): checks
+  what the guarantee rests on, each as a line of its own, and exits non-zero
+  on a failure:
+  - every account that can write the repository has exactly one listed key,
+    and every listed key belongs to such an account;
+  - no account with the agent role has `sudo` (sudoers, and membership of
+    `sudo`, `wheel` or `admin`) or shares a uid with another account;
+  - each account's private key file is `0600` and its `~/.ssh` is `0700`, and
+    no other account can read either;
+  - no other account can reach an account's `ssh-agent` socket, and agent
+    forwarding is not enabled into an agent account;
+  - the in-repo `allowed_signers` matches the host-protected one;
+  - `signing.mode` is `enforce` (a lower mode is reported, not failed).
+
+Every write is shown before it is made and needs confirmation, keeps the
+previous file beside the new one with a timestamp, and appends a line to a
+change log in the same root-owned directory. Running it again with nothing to
+change changes nothing.
+
+**Running the tracker as root.** `htrac setup` deliberately never writes under
+`/etc`; it prints `sudo` commands for the human to review. The wizard runs
+the tracker's own code as root, so an install the agent can edit would hand it
+root. The wizard therefore refuses to run as root unless every file of the
+running package and every directory above them is owned by root and
+writable by no other account (a root-owned virtualenv, or a system package).
+Otherwise, and with `--print`, it prints the commands it would run instead
+of running them, as setup does today.
+
 ## Threats
 
 | Threat | Stopped by | Holds when |
@@ -252,11 +304,11 @@ signing as a human.
 
 ## Open questions
 
-1. **Revocation and rotation.** Removing a key makes every op it signed fail.
-   For rotation (not compromise), `allowed_signers` supports `valid-before`,
-   and verification could pass the op's signed `at` as the verify time. For a
-   compromised key, `at` is forgeable by the attacker, so its ops would need a
-   human-signed manifest (decision 7's mechanism) to stay applied.
+1. **Revocation and rotation.** Decision 9 gives the mechanics. Rotation
+   verifies an op against `valid-before` at the op's signed `at`, which holds
+   only while the old key is not compromised. Undecided: whether a revoked
+   key's ops that are not re-attested are rejected (the safe default) or kept
+   with a warning, and who may re-attest an agent's ops.
 2. **Speed.** An in-process SSHSIG verifier for Ed25519 would remove the
    subprocess cost, at the price of a crypto dependency or a hand-written
    verifier.
