@@ -494,6 +494,12 @@ class TrackerConfig:
       ``scripts/tracker-textconv`` shims. The package's console scripts
       (``htrac``, ``hypergumbo-tracker textconv``) need none. Absent: true
       (installed). Built-in default: false.
+    - ``default_status``: the status ``add`` gives an item when none is
+      named. Must be a configured status, not a human-only one. A kind whose
+      ``allowed_statuses`` exclude it (invariants) keeps the rule below.
+      Absent: the first blocking status the kind allows (else the kind's first
+      allowed status). Built-in default: ``todo_soft`` ("resolve normally";
+      it still blocks stopping, as ``todo_hard`` does).
     """
 
     kinds: dict[str, KindConfig]
@@ -507,6 +513,7 @@ class TrackerConfig:
     lamport_branches: list[str] = field(default_factory=lambda: ["dev", "main"])
     check_engineering_rules: bool = True
     create_wrapper_scripts: bool = True
+    default_status: str | None = None
 
 
 def _optional_bool(
@@ -673,6 +680,18 @@ def _parse_config_dict(raw: dict[str, Any]) -> TrackerConfig:
                         f"allowed_statuses overlap: {overlap}"
                     )
 
+    # Parse the default status of a new item (None: the blocking-status rule)
+    default_status = raw.get("default_status")
+    if default_status is not None:
+        if default_status not in status_set:
+            raise ConfigValidationError(
+                f"'default_status' references unknown status {default_status!r}"
+            )
+        if default_status in human_only:
+            raise ConfigValidationError(
+                f"'default_status' is human-only: {default_status!r}"
+            )
+
     # Parse actor resolution
     actor_res = raw.get("actor_resolution", {})
     agent_usernames = actor_res.get("agent_usernames", ["*_agent"])
@@ -719,6 +738,7 @@ def _parse_config_dict(raw: dict[str, Any]) -> TrackerConfig:
         lamport_branches=lamport_branches,
         check_engineering_rules=check_engineering_rules,
         create_wrapper_scripts=create_wrapper_scripts,
+        default_status=default_status,
     )
 
 
@@ -747,6 +767,7 @@ _DEFAULT_CONFIG_RAW: dict[str, Any] = {
         "wont_do",
         "deleted",
     ],
+    "default_status": "todo_soft",
     "stop_hook": {
         "blocking_statuses": ["todo_hard", "todo_soft"],
         "resolved_statuses": ["done", "wont_do", "deleted"],

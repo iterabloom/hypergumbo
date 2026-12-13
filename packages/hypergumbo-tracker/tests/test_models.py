@@ -788,3 +788,49 @@ class TestSetupSectionKeys:
             _parse_config_dict(
                 make_test_config_dict(setup={"create_wrapper_scripts": 1})
             )
+
+
+class TestDefaultStatusKey:
+    """``default_status``: absent keeps the blocking-status rule (ruling D5)."""
+
+    def test_absent(self) -> None:
+        from helpers import make_test_config_dict
+
+        from hypergumbo_tracker.models import _parse_config_dict
+
+        assert _parse_config_dict(make_test_config_dict()).default_status is None
+
+    def test_built_in_default_is_todo_soft(self) -> None:
+        from hypergumbo_tracker.models import _DEFAULT_CONFIG_RAW, _parse_config_dict
+
+        assert _parse_config_dict(_DEFAULT_CONFIG_RAW).default_status == "todo_soft"
+
+    def test_set(self) -> None:
+        from helpers import make_test_config_dict
+
+        from hypergumbo_tracker.models import _parse_config_dict
+
+        raw = make_test_config_dict(default_status="todo_hard")
+        assert _parse_config_dict(raw).default_status == "todo_hard"
+
+    def test_unknown_status_rejected(self) -> None:
+        from helpers import make_test_config_dict
+
+        from hypergumbo_tracker.models import ConfigValidationError, _parse_config_dict
+
+        with pytest.raises(ConfigValidationError, match="'default_status' references unknown"):
+            _parse_config_dict(make_test_config_dict(default_status="wontfix"))
+
+    def test_human_only_status_rejected(self) -> None:
+        from helpers import make_test_config_dict
+
+        from hypergumbo_tracker.models import ConfigValidationError, _parse_config_dict
+
+        with pytest.raises(ConfigValidationError, match="'default_status' is human-only"):
+            _parse_config_dict(make_test_config_dict(default_status="deleted"))
+
+    def test_repo_with_no_config_gets_todo_soft(self, tmp_path: Path) -> None:
+        """No config.yaml and no template: load_config falls back to the defaults."""
+        from hypergumbo_tracker.models import load_config
+
+        assert load_config(tmp_path).default_status == "todo_soft"

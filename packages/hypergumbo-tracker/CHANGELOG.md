@@ -13,6 +13,7 @@ This package is independently versioned from the main hypergumbo tool and licens
 
 ### Changed
 
+- **A new item in a newly set-up repository is `todo_soft` ("resolve normally"), not `todo_hard`**, through a new `default_status` config key; both statuses block stopping. A config without the key keeps the old rule (the first blocking status the item's kind allows), and a kind whose allowed statuses exclude the configured one keeps it too.
 - **`htrac setup` installs the `scripts/tracker` and `scripts/tracker-textconv` wrapper scripts only when the config's `setup.create_wrapper_scripts` is true**, and says so in a line when it does not; git's textconv driver then runs `hypergumbo-tracker textconv`. A config without the key gets the scripts, as before.
 - **`htrac setup` no longer asks a new repository's AGENTS.md for hypergumbo's engineering rules** (assume a bug is structural, TDD, 100% coverage); it asks only when the config's `setup.check_engineering_rules` is true. A config without the key is asked, as before. The tracker-usage rules are checked either way.
 - **The tracker's messages and the text `htrac setup` writes name the `htrac` command**, not hypergumbo's `scripts/tracker` wrapper or a bare `tracker`, and the AGENTS.md block links the package's PyPI page instead of the Codeberg repository.

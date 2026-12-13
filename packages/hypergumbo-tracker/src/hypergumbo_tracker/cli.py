@@ -2752,7 +2752,11 @@ def _build_parser() -> argparse.ArgumentParser:
     p_add = sub.add_parser("add", help="Add a new item")
     p_add.add_argument("--kind", required=True, help="Item kind")
     p_add.add_argument("--title", required=True, help="Item title")
-    p_add.add_argument("--status", help="Initial status")
+    p_add.add_argument(
+        "--status",
+        help="Initial status (default: the config's default_status, else the "
+        "first blocking status the kind allows)",
+    )
     p_add.add_argument("--priority", type=int, help="Priority 0-4")
     p_add.add_argument("--parent", help="Parent item ID")
     p_add.add_argument("--tag", action="append", help="Tag (repeatable)")

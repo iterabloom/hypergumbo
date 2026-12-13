@@ -598,6 +598,43 @@ class TestStoreAdd:
         item = store.get(item_id)
         assert item.status == "violated"  # First blocking status in allowed_statuses
 
+    def test_add_default_status_from_built_in_defaults(
+        self, ops_dir: Path, mock_agent_uid: None,
+    ) -> None:
+        """A fresh repository's config (the built-in defaults): todo_soft."""
+        from hypergumbo_tracker.models import _DEFAULT_CONFIG_RAW, _parse_config_dict
+
+        store = Store(ops_dir, config=_parse_config_dict(_DEFAULT_CONFIG_RAW))
+        item = store.get(store.add(kind="work_item", title="Fresh Repo Item"))
+        assert item.status == "todo_soft"
+
+    def test_add_default_status_configured(self, ops_dir: Path, mock_agent_uid: None) -> None:
+        store = Store(ops_dir, config=_make_config(default_status="in_progress"))
+        item = store.get(store.add(kind="work_item", title="Configured Default"))
+        assert item.status == "in_progress"
+
+    def test_add_default_status_kind_excludes_it(
+        self, ops_dir: Path, mock_agent_uid: None,
+    ) -> None:
+        """An invariant keeps an invariant status when default_status is not one."""
+        store = Store(ops_dir, config=_make_config(default_status="todo_soft"))
+        item_id = store.add(kind="invariant", fields=_INV_FIELDS, title="Inv Default")
+        assert store.get(item_id).status == "violated"
+
+    def test_add_default_status_kind_allows_it(
+        self, ops_dir: Path, mock_agent_uid: None,
+    ) -> None:
+        store = Store(ops_dir, config=_make_config(default_status="needs_human_review"))
+        item_id = store.add(kind="invariant", fields=_INV_FIELDS, title="Inv Review")
+        assert store.get(item_id).status == "needs_human_review"
+
+    def test_add_explicit_status_beats_default_status(
+        self, ops_dir: Path, mock_agent_uid: None,
+    ) -> None:
+        store = Store(ops_dir, config=_make_config(default_status="todo_soft"))
+        item_id = store.add(kind="work_item", title="Explicit", status="todo_hard")
+        assert store.get(item_id).status == "todo_hard"
+
     def test_add_disallowed_status_for_kind(self, ops_dir: Path, mock_agent_uid: None) -> None:
         store = Store(ops_dir, config=_make_config())
         with pytest.raises(ValueError, match="not allowed for kind 'invariant'"):

@@ -257,6 +257,11 @@ agent-writable). See the template file for the full schema. Key sections:
 - **`stop_hook`** — which statuses block agent stopping, scope (all vs workspace)
 - **`actor_resolution.agent_usernames`** — fnmatch patterns (default: `["*_agent"]`)
 - **`lamport_branches`** — branches for clock sync and cross-branch locks
+- **`default_status`** — the status `htrac add` gives an item when `--status`
+  is not passed. A kind whose `allowed_statuses` exclude it (invariants, in
+  configs that restrict them) keeps the rule used without the key: the first
+  blocking status the kind allows. Must be a configured status, not a
+  human-only one. Built-in default: `todo_soft`.
 - **`setup.check_engineering_rules`** — whether `htrac setup` also asks your
   AGENTS.md for hypergumbo's engineering rules (assume a bug is structural,
   TDD, 100% coverage) besides the tracker-usage rules. Built-in default:
@@ -274,6 +279,7 @@ generates `config.yaml.template` for a new repository, carry the new value.
 
 | Key | Absent from the config | Built-in default |
 |-----|------------------------|------------------|
+| `default_status` | the first blocking status the kind allows | `todo_soft` |
 | `setup.check_engineering_rules` | `true` | `false` |
 | `setup.create_wrapper_scripts` | `true` | `false` |
 
