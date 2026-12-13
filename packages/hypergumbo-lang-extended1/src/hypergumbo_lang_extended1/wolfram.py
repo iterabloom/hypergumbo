@@ -91,13 +91,14 @@ Shape (spec §6 ``shape_id``, WI-gifak)
 A function (a definition or a delayed value) carries the shape of its whole
 assignment node, ``lhs := rhs``: the right-hand side is its body, a parse
 tree. It is computed by the shared shape step from the node handed to
-``FileAnalysis.add_symbol`` as ``shape_from``. Two limits of that tree show in
-the shape: the ``ERROR`` nodes of an unparsed blank pattern are dropped from
-it, as the walker drops every ``ERROR`` node, and control flow is a call with
-a symbol head (``If[...]``, ``While[...]``), so with names stripped
-``If[c, 1, 2]`` has the skeleton of any three-argument call; the infix
-operators are punctuation too (``x > 1`` and ``x + 1`` are both ``infix``).
-Variables carry none.
+``FileAnalysis.add_symbol`` as ``shape_from``. Control flow is a call with a
+symbol head (``If[...]``, ``While[...]``), and the walker strips names, so the
+analysis names the control-flow heads as shape keywords
+(:data:`WOLFRAM_SHAPE_KEYWORDS`): their text stays in the skeleton, and
+``If[c, 1, 2]`` no longer shares a shape with ``Max[c, 1, 2]``. Two limits
+remain: the ``ERROR`` nodes of an unparsed blank pattern are dropped, as the
+walker drops every ``ERROR`` node, and the infix operators are punctuation
+(``x > 1`` and ``x + 1`` are both ``infix``). Variables carry none.
 """
 from __future__ import annotations
 
@@ -267,6 +268,22 @@ def _definition_name(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
     return definition[0] if definition is not None else None
 
 
+#: The heads whose text a shape keeps (``FileAnalysis.shape_keywords``): the
+#: grammar spells control flow as a call with a symbol head, so without them
+#: ``If[c, 1, 2]`` and ``Max[c, 1, 2]`` share one skeleton. Control flow only:
+#: branches (If, Which, Switch), loops (While, Do, For), jumps (Return, Break,
+#: Continue, Goto, Label) and non-local exits (Throw, Catch). NOT the scoping
+#: constructs Module / Block / With (they bind names; no control passes), nor
+#: Table, Sum, Array, Map and the other functions that iterate to build a
+#: value, nor any ordinary function name.
+WOLFRAM_SHAPE_KEYWORDS: frozenset[str] = frozenset({
+    "If", "Which", "Switch",
+    "While", "Do", "For",
+    "Return", "Break", "Continue", "Goto", "Label",
+    "Throw", "Catch",
+})
+
+
 def _extract_symbols_from_file(
     tree: "tree_sitter.Tree",
     source: bytes,
@@ -285,7 +302,7 @@ def _extract_symbols_from_file(
     (ADR-0036 Ruling 1) as it is added; a function hands its whole
     assignment over as ``shape_from`` (WI-gifak; see the module docstring).
     """
-    analysis = FileAnalysis()
+    analysis = FileAnalysis(shape_keywords=WOLFRAM_SHAPE_KEYWORDS)
     seen_variables: set[str] = set()
 
     def add_symbol(
