@@ -99,6 +99,13 @@ SCHEME_SHAPE_KEYWORDS: frozenset[str] = frozenset({
     "case-lambda", "guard", "parameterize", "delay", "delay-force",
 })
 
+#: Where those words count (``FileAnalysis.shape_keyword_heads``): only as the
+#: first named child of a ``list`` (brackets parse as ``list`` too), a form's
+#: operator; a parameter or an argument spelled ``case`` is a name. A list
+#: whose first element is not an operator is read the same way: a ``let``
+#: binding ``(case 1)`` keeps ``case`` (a known residual). Racket shares it.
+SCHEME_SHAPE_KEYWORD_HEADS: frozenset[str] = frozenset({"list"})
+
 
 def find_scheme_files(root: Path) -> Iterator[Path]:
     """Find all Scheme files in the given directory."""
@@ -473,7 +480,10 @@ class SchemeAnalyzer(TreeSitterAnalyzer):
         # ``@<column>`` (ADR-0036 Ruling 1) before the edge pass reads an id
         # off a symbol, and the shared shape step hashes what it was handed.
         for path in scheme_files:
-            analysis = FileAnalysis(shape_keywords=SCHEME_SHAPE_KEYWORDS)
+            analysis = FileAnalysis(
+                shape_keywords=SCHEME_SHAPE_KEYWORDS,
+                shape_keyword_heads=SCHEME_SHAPE_KEYWORD_HEADS,
+            )
             try:
                 content = path.read_bytes()
                 tree = parser.parse(content)

@@ -91,7 +91,8 @@ from hypergumbo_core.overload_arity import (
 from hypergumbo_core.pass_silence import DEPENDENCY_UNAVAILABLE
 from hypergumbo_core.symbol_resolution import HolderRegistry, NameResolver
 from hypergumbo_lang_common.scheme import (
-    SCHEME_SHAPE_KEYWORDS, form_scope, lambda_list_entries, lambda_list_signature,
+    SCHEME_SHAPE_KEYWORD_HEADS, SCHEME_SHAPE_KEYWORDS, form_scope,
+    lambda_list_entries, lambda_list_signature,
 )
 
 if TYPE_CHECKING:
@@ -105,9 +106,11 @@ PASS_ID = make_pass_id("racket")
 #: plus Racket's own from the Racket Reference: ``begin0``, ``λ``, the
 #: iteration forms of section 3.18 (``for`` and its ``for/…``, ``for*/…``
 #: accumulating variants), ``match`` / ``match*`` (racket/match),
-#: ``with-handlers`` and ``raise``. Ordinary procedure names are never listed.
+#: and ``with-handlers``. Ordinary procedure names are never listed (``raise``
+#: is a procedure, as ``error`` is). The words count where Scheme's do
+#: (``scheme.SCHEME_SHAPE_KEYWORD_HEADS``: a list's operator).
 _RACKET_SHAPE_KEYWORDS: frozenset[str] = SCHEME_SHAPE_KEYWORDS | frozenset({
-    "begin0", "λ", "match", "match*", "match-define", "with-handlers", "raise",
+    "begin0", "λ", "match", "match*", "match-define", "with-handlers",
     "for", "for/list", "for/vector", "for/hash", "for/and", "for/or",
     "for/sum", "for/product", "for/first", "for/last", "for/fold",
     "for*", "for*/list", "for*/vector", "for*/hash", "for*/and", "for*/or",
@@ -240,7 +243,10 @@ class _RacketExtractor:
         self.symbols: list[Symbol] = []
         # The file pass 1 is reading: its symbols, and what each function's
         # ``shape_id`` is hashed from (moved into ``symbols`` per file).
-        self._file = FileAnalysis(shape_keywords=_RACKET_SHAPE_KEYWORDS)
+        self._file = FileAnalysis(
+            shape_keywords=_RACKET_SHAPE_KEYWORDS,
+            shape_keyword_heads=SCHEME_SHAPE_KEYWORD_HEADS,
+        )
         self.edges: list[Edge] = []
         # Every definition of each name: a name two files define is a tie
         # the lookup sees, not the one collected last (ADR-0064).
@@ -287,7 +293,10 @@ class _RacketExtractor:
         # ``@<column>`` (ADR-0036 Ruling 1) before the edge pass reads an id
         # off a symbol, and the shared shape step hashes what it was handed.
         for path in racket_files:
-            self._file = FileAnalysis(shape_keywords=_RACKET_SHAPE_KEYWORDS)
+            self._file = FileAnalysis(
+                shape_keywords=_RACKET_SHAPE_KEYWORDS,
+                shape_keyword_heads=SCHEME_SHAPE_KEYWORD_HEADS,
+            )
             try:
                 content = path.read_bytes()
                 tree = parser.parse(content)

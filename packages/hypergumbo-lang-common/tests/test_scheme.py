@@ -301,3 +301,21 @@ def test_scheme_shape_keeps_its_control_forms(tmp_path: Path) -> None:
     assert by_name["a"] == by_name["b"]
     assert by_name["c"] != by_name["a"]
     assert by_name["c"] == by_name["d"]
+
+
+def test_scheme_shape_ignores_a_name_spelled_like_a_control_form(tmp_path: Path) -> None:
+    """A control word counts only as a list's operator
+    (``SCHEME_SHAPE_KEYWORD_HEADS``): a parameter named ``case`` is a name.
+    KNOWN RESIDUAL, asserted so it is seen: a ``let`` binding is a list
+    too, so a local bound as ``(case y)`` is read as an operator."""
+    (tmp_path / "names.scm").write_text(
+        "(define (p-case case) (+ case 1))\n"
+        "(define (p-x x) (+ x 1))\n"
+        "(define (q-case y) (let ((case y)) case))\n"
+        "(define (q-x y) (let ((z y)) z))\n"
+    )
+    by_name = {s.name: s.shape_id for s in analyze_scheme(tmp_path).symbols
+               if s.kind == "function"}
+    assert by_name["p-case"] is not None  # reach
+    assert by_name["p-case"] == by_name["p-x"]
+    assert by_name["q-case"] != by_name["q-x"]

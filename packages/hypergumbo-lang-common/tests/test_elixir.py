@@ -2560,3 +2560,25 @@ def test_elixir_shape_keeps_its_control_macros(tmp_path: Path) -> None:
     assert by_name["Kw.c"] != by_name["Kw.a"]
     assert by_name["Kw.d"] != by_name["Kw.a"]
     assert by_name["Kw.d"] == by_name["Kw.e"]
+
+
+def test_elixir_shape_ignores_names_and_functions(tmp_path: Path) -> None:
+    """A control word counts only as the identifier a call calls
+    (``_ELIXIR_SHAPE_KEYWORD_HEADS``): a parameter named ``case`` is a name.
+    ``throw/1`` is a ``Kernel`` function, not a control macro: a ``throw``
+    and an ``exit`` call share a shape."""
+    from hypergumbo_lang_common.elixir import analyze_elixir
+
+    (tmp_path / "names.ex").write_text(
+        "defmodule Names do\n"
+        "  def p_case(case), do: case + 1\n"
+        "  def p_x(x), do: x + 1\n"
+        "  def t1(x), do: throw(x)\n"
+        "  def t2(x), do: exit(x)\n"
+        "end\n"
+    )
+    by_name = {s.name: s.shape_id for s in analyze_elixir(tmp_path).symbols
+               if s.kind == "function"}
+    assert by_name["Names.p_case"] is not None  # reach
+    assert by_name["Names.p_case"] == by_name["Names.p_x"]
+    assert by_name["Names.t1"] == by_name["Names.t2"]

@@ -333,3 +333,21 @@ def test_racket_shape_keeps_its_control_forms(tmp_path: Path) -> None:
     assert by_name["c"] != by_name["a"]
     assert by_name["c"] == by_name["d"]
     assert by_name["e"] != by_name["f"]
+
+
+def test_racket_shape_ignores_names_and_procedures(tmp_path: Path) -> None:
+    """A control word counts only as a list's operator (a parameter named
+    ``case`` is a name), and a procedure is not a control word: ``raise``
+    and ``error`` calls share a shape."""
+    (tmp_path / "names.rkt").write_text(
+        "#lang racket\n"
+        "(define (p-case case) (+ case 1))\n"
+        "(define (p-x x) (+ x 1))\n"
+        "(define (r1 x) (raise x))\n"
+        "(define (r2 x) (error x))\n"
+    )
+    by_name = {s.name: s.shape_id for s in analyze_racket(tmp_path).symbols
+               if s.kind == "function"}
+    assert by_name["p-case"] is not None  # reach
+    assert by_name["p-case"] == by_name["p-x"]
+    assert by_name["r1"] == by_name["r2"]

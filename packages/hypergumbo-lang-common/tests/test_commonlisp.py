@@ -584,3 +584,23 @@ def test_commonlisp_shape_keeps_its_control_forms(tmp_path: Path) -> None:
     assert by_name["c"] == by_name["d"]
     assert by_name["e"] != by_name["f"]
     assert by_name["f"] == by_name["c"]
+
+
+def test_commonlisp_shape_ignores_a_name_spelled_like_a_control_form(tmp_path: Path) -> None:
+    """A control word counts only as a list's operator
+    (``_COMMONLISP_SHAPE_KEYWORD_HEADS``): a variable named ``block`` that is
+    not first in a list is a name. KNOWN RESIDUAL, asserted so it is seen: a
+    lambda list is a list too, so a FIRST parameter named ``block`` is read
+    as an operator and that callable's shape depends on the name."""
+    make_lisp_file(tmp_path, "names.lisp", (
+        "(defun q-block (x block) (+ block x))\n"
+        "(defun q-x (x y) (+ y x))\n"
+        "(defun p-block (block) (+ block 1))\n"
+        "(defun p-x (x) (+ x 1))\n"
+    ))
+    by_name = {s.name: s.shape_id for s in analyze_commonlisp(tmp_path).symbols
+               if s.kind == "function"}
+    assert by_name["q-block"] is not None  # reach
+    assert by_name["q-block"] == by_name["q-x"]
+    # The residual: ``(block)`` heads its lambda list.
+    assert by_name["p-block"] != by_name["p-x"]
