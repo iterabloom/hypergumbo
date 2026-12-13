@@ -386,7 +386,7 @@ The commands that run pip (`install-embeddings`, `uninstall-embeddings`, `build-
 
 - `htrac sync` commits and pushes with `git` and calls the GitHub or Forgejo API with a token. So does any tracker command that changes data, once enough unsynced changes have piled up (auto-sync).
 - `htrac serve` starts a web server on 127.0.0.1:7380. Every route except `/health` refuses a request unless an authenticator accepts it, and no login flow is wired up yet, so today the API refuses everything. Still, do not expose the port.
-- `htrac guidance` sends tracker item titles to openrouter.ai when `OPENROUTER_API_KEY` is set and an unread message starts with a `[[tag]]` (WI-puban).
+- `htrac guidance` sends tracker item titles to openrouter.ai only when the tracker config turns the precedence gate on (`stop_hook.precedence_gate.enabled: true`; off by default and when the key is absent), `OPENROUTER_API_KEY` is set, and an unread message starts with a `[[tag]]` (WI-puban). A key set for other tools does not turn it on.
 - `htrac setup` adds the repository to your global git `safe.directory` list when git reports "dubious ownership".
 - The self-claims check described below does not cover the tracker yet (WI-sunan); the I/O allowlist does. The tracker was designed to stop an agent from accidentally undermining it, not to resist a determined attacker ([ADR-0013](docs/adr/0013-structured-tracker.md), Security Model).
 

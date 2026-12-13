@@ -272,6 +272,13 @@ agent-writable). See the template file for the full schema. Key sections:
   textconv driver is set to `hypergumbo-tracker textconv`. Built-in default:
   `false`.
 
+- **`stop_hook.precedence_gate`** — `enabled` (default `false`) and `model`
+  (an OpenRouter model name). When enabled AND `OPENROUTER_API_KEY` is set,
+  `htrac guidance` sends the titles of items with unread human messages, and
+  a message's `[[tag]]`, to openrouter.ai to ask whether the tagged message
+  takes precedence. Off unless your config turns it on, including when the
+  key is absent: a key exported for other tools does not turn it on.
+
 A key added in a later release keeps your existing behaviour while it is
 absent from your config: the "absent" value below is what the tracker did
 before the key existed. The built-in defaults, from which `htrac setup`
@@ -282,6 +289,7 @@ generates `config.yaml.template` for a new repository, carry the new value.
 | `default_status` | the first blocking status the kind allows | `todo_soft` |
 | `setup.check_engineering_rules` | `true` | `false` |
 | `setup.create_wrapper_scripts` | `true` | `false` |
+| `stop_hook.precedence_gate.enabled` | `false` (the exception: off either way) | `false` |
 
 ## Fork workflow
 

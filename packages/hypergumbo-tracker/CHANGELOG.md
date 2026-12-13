@@ -7,6 +7,10 @@ This package is independently versioned from the main hypergumbo tool and licens
 
 ## [Unreleased]
 
+### Security
+
+- **`htrac guidance` sends nothing to openrouter.ai unless the tracker config turns the precedence gate on** (`stop_hook.precedence_gate.enabled: true`, off when absent). An `OPENROUTER_API_KEY` exported for other tools used to be enough to send item titles and `[[tag]]` prefaces there. The gate's model is the config's `stop_hook.precedence_gate.model`; the `TRACKER_PRECEDENCE_GATE_MODEL` environment variable is no longer read.
+
 ### Fixed
 
 - **`htrac setup` in a repository with no `.agent/` says it is creating the tracker there**, instead of printing "no .agent/ directory found. Run 'init' first." and then creating it anyway. `htrac setup configure` no longer prints that message either.
