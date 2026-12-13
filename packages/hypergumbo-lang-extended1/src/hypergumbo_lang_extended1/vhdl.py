@@ -773,7 +773,10 @@ class VhdlAnalyzer(TreeSitterAnalyzer):
             ),
             origin=PASS_ID,
         )
-        analysis.add_symbol(sym)
+        # The shape is the whole definition's (specification, declarations
+        # and statements): a body-less declaration is no symbol, so every
+        # subprogram here has a body to hash.
+        analysis.add_symbol(sym, node)
         record.profiles[sym.id] = profile
         region = _enclosing_region(node)
         if region is not None and region.type == "package_definition":
