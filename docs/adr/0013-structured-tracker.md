@@ -1144,7 +1144,7 @@ See [Config File](#config-file) for the template-based config design. `config.ya
 
 | Proposal | Why not |
 |---|---|
-| Per-op cryptographic signatures | The OS user boundary already provides a non-spoofable actor identity. Crypto adds key management, performance cost, and contributor onboarding complexity for zero additional security in the actual deployment. |
+| Per-op cryptographic signatures | The OS user boundary already provides a non-spoofable actor identity. Crypto adds key management, performance cost, and contributor onboarding complexity for zero additional security in the actual deployment. Reopened by [ADR-0066](0066-signed-tracker-ops.md) (Proposed): the uid check holds only at a CLI write, not for ops written into the files or arriving by git. |
 | Hash-chain ops for tamper evidence | Append-only files with `merge=union` + nonce-on-every-line already make rewriting history a visible git operation (`git log -p` shows it). Hash chains add O(n) verification cost on every read and create fragile "chain broken" failure modes after legitimate git operations (rebase, cherry-pick). |
 | Signed policy config (detached `.sig` or policy-as-ops) | Superseded by the host-protected config (§"Host-protected config"): a root-owned file the agent can read and cannot replace, with no key management. |
 | `bootstrap-secure` script | The two-user setup is a shared-group `chmod` + `chown` away, folded into `scripts/tracker init`. No separate bootstrap needed. |
