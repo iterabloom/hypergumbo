@@ -195,6 +195,15 @@ expression's result (``x.M(1).N y``), a lambda or parenthesised function,
 and the operands of ``>>`` / ``<<``. A call in no declaration (a script's
 top level) is recorded with no ``symbol_ref``.
 
+Shapes (spec section 6 ``shape_id``, WI-gifak): a declaration that holds code
+gets one, hashed by the shared step from the node handed over through
+``FileAnalysis.shape_from_for_symbol``: a function's
+``function_or_value_defn``, a member's ``member_defn`` when it has a body (a
+method, a property with a body, an additional constructor), and a class or
+struct whose body holds code (a member with a body, a ``let``, a ``do``:
+:func:`_fsharp_type_has_code`) its own type definition. An abstract slot and
+a type of slots alone have no body, so no shape.
+
 Visibility: the analyzer sets ``is_exported`` on no symbol. It records an
 access modifier (``private`` / ``internal``) on types and members, the
 narrower of a member's own and its type's; finalize derives ``visibility``
@@ -228,6 +237,7 @@ from hypergumbo_core.analyze.base import (
     tie_candidates,
     AnalysisResult,
     FileAnalysis,
+    ShapeSource,
     SymbolsAt,
     TreeSitterAnalyzer,
     enclosing_declared_symbol,
@@ -602,6 +612,27 @@ def _fsharp_declares_only_slots(defn: "tree_sitter.Node") -> bool:
                 return False
             slots += 1
     return slots > 0
+
+
+def _fsharp_member_has_body(member: "tree_sitter.Node") -> bool:
+    """Whether a ``member_defn`` holds code: a method or a property with a
+    body, or an additional constructor. An abstract slot, an auto-property and
+    a ``val`` field hold none."""
+    return any(
+        child.type in ("method_or_prop_defn", "additional_constr_defn")
+        for child in member.children
+    )
+
+
+def _fsharp_type_has_code(defn: "tree_sitter.Node") -> bool:
+    """Whether a class-like type's body holds code: a member with a body, a
+    class-level ``let`` or a ``do``. A type of abstract slots, fields or
+    nothing has no body to hash, so no ``shape_id`` (WI-gifak rule (i))."""
+    return any(
+        node.type in ("function_or_value_defn", "do")
+        or (node.type == "member_defn" and _fsharp_member_has_body(node))
+        for node in iter_tree(defn)
+    )
 
 
 def _fsharp_class_kind(
@@ -1565,10 +1596,13 @@ def _extract_symbols_from_file(
     file_path: str,
     run_id: str,
     returns: dict[str, set[str]],
+    shapes: dict[str, ShapeSource],
 ) -> tuple[list[Symbol], str]:
     """Extract all symbols from a parsed F# file.
 
-    Returns (symbols, module_name).
+    Returns (symbols, module_name). ``shapes`` receives, per symbol id, the
+    node its ``shape_id`` is hashed from (see "Shapes" in the module
+    docstring).
 
     Detects:
     - named_module (module name)
@@ -1632,6 +1666,7 @@ def _extract_symbols_from_file(
 
                     # Extract signature
                     signature = _extract_fsharp_signature(node, source)
+                    shapes[sym_id] = node
 
                     symbols.append(Symbol(
                         id=sym_id,
@@ -1700,9 +1735,12 @@ def _extract_symbols_from_file(
                 if child.type == "and":
                     chained = True
                 elif child.type in _FSHARP_TYPE_DEFNS:
-                    symbols.extend(_fsharp_type_symbols(
+                    type_symbols = _fsharp_type_symbols(
                         node, child, source, file_path, run_id, chained,
-                    ))
+                    )
+                    if child.type == "anon_type_defn" and _fsharp_type_has_code(child):
+                        shapes[type_symbols[0].id] = child
+                    symbols.extend(type_symbols)
 
         # A member, wherever its type holds it (the type's body, an
         # ``interface ... with`` block, a ``type X with`` extension).
@@ -1710,6 +1748,8 @@ def _extract_symbols_from_file(
             member = _fsharp_member_symbol(node, source, file_path, run_id, returns)
             if member is not None:
                 symbols.append(member)
+                if _fsharp_member_has_body(node):
+                    shapes[member.id] = node
 
     return symbols, module_name
 
@@ -2114,6 +2154,7 @@ class FsharpAnalyzer(TreeSitterAnalyzer):
         returns: dict[str, set[str]] = {}
         file_symbols, _module_name = _extract_symbols_from_file(
             tree, source, rel_path, run.execution_id, returns,
+            analysis.shape_from_for_symbol,
         )
         analysis.symbols.extend(file_symbols)
         # A member's declared return type, in its declared home; one that two
