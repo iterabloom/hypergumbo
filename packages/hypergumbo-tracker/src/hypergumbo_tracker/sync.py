@@ -499,7 +499,7 @@ def _detect_api_base(repo_root: Path, remote: str = "origin") -> str:
 
     Returns empty string if the remote URL cannot be parsed.
     """
-    result = _git(repo_root, "remote", "get-url", remote, check=False)
+    result = _git(repo_root, "remote", "get-url", "--", remote, check=False)
     if result.returncode != 0:
         return ""
     return api_base_from_url(result.stdout.strip())
@@ -1185,7 +1185,9 @@ PR_GATE_DESCRIPTION = (
 
 def remote_configured(repo_root: Path, remote: str) -> bool:
     """Whether git knows ``remote`` in ``repo_root``."""
-    return _git(repo_root, "remote", "get-url", remote, check=False).returncode == 0
+    return _git(
+        repo_root, "remote", "get-url", "--", remote, check=False,
+    ).returncode == 0
 
 
 def pending_sync_lines(
@@ -1404,7 +1406,7 @@ def preflight_check(
     # 8. Remote exists
     target_remote = push_remote
     remote_result = _git(
-        repo_root, "remote", "get-url", target_remote, check=False,
+        repo_root, "remote", "get-url", "--", target_remote, check=False,
     )
     if remote_result.returncode != 0:
         return PreflightResult(
@@ -1568,7 +1570,7 @@ def prune_superseded_sync_branches(
     remote, configured_branch = sync_target(repo_root)
     if base_branch is None:
         base_branch = configured_branch
-    fetch = _git(repo_root, "fetch", remote, base_branch, check=False)
+    fetch = _git(repo_root, "fetch", "--", remote, base_branch, check=False)
     if fetch.returncode != 0:  # pragma: no cover - offline path
         _log("prune: fetch failed, skipping (stale refs would misjudge the base)")
         return []
@@ -1676,7 +1678,7 @@ def do_sync(
         # 0b. Fetch latest base branch (non-fatal if offline — we'll use
         #     the local ref which may be slightly stale but still correct).
         _git(
-            repo_root, "fetch", preflight.push_remote, base_branch,
+            repo_root, "fetch", "--", preflight.push_remote, base_branch,
             check=False,
         )
 
@@ -1810,8 +1812,7 @@ def do_sync(
             push_result = _git(
                 repo_root,
                 "-c", f"credential.helper={cred_helper}",
-                "push", preflight.push_remote, push_ref,
-                *push_opts,
+                "push", *push_opts, "--", preflight.push_remote, push_ref,
                 check=False,
                 env=cred_env,
             )
@@ -1895,8 +1896,7 @@ def do_sync(
             push_result = _git(
                 repo_root,
                 "-c", f"credential.helper={cred_helper}",
-                "push", preflight.push_remote, push_ref,
-                *push_opts,
+                "push", *push_opts, "--", preflight.push_remote, push_ref,
                 check=False,
                 env=cred_env,
             )
@@ -1953,7 +1953,7 @@ def do_sync(
         # sync commit on the new base and force-push so the PR is
         # mergeable.  This prevents "head behind base branch" 405s.
         _git(
-            repo_root, "fetch", preflight.push_remote, base_branch,
+            repo_root, "fetch", "--", preflight.push_remote, base_branch,
             check=False,
         )
         new_base_result = _git(
@@ -2007,7 +2007,7 @@ def do_sync(
                         _git(
                             repo_root,
                             "-c", f"credential.helper={cred_helper}",
-                            "push", "--force",
+                            "push", "--force", "--",
                             preflight.push_remote, push_ref,
                             check=False,
                             env=cred_env,
@@ -2096,7 +2096,7 @@ def do_sync(
 
         # Fetch latest remote ref (non-fatal).
         _git(
-            repo_root, "fetch", preflight.push_remote, base_branch,
+            repo_root, "fetch", "--", preflight.push_remote, base_branch,
             check=False,
         )
 

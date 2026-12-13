@@ -607,17 +607,56 @@ def _optional_directory(
     return value
 
 
-def _optional_name(section: dict[str, Any], key: str, absent: str, where: str) -> str:
-    """``section[key]`` validated as a git remote or branch name, or ``absent``.
+#: Characters ``git check-ref-format`` refuses anywhere in a ref name.
+_REF_FORBIDDEN = frozenset(" ~^:?*[\\")
 
-    Non-empty, without whitespace (git refuses those in either name).
+
+def ref_name_problem(name: str, *, branch: bool) -> str | None:
+    """Why git would refuse ``name`` as a branch (``branch``) or remote name.
+
+    The ``git check-ref-format`` rules, applied to ``name`` as one or more
+    ``/``-separated components (a branch, ``--branch`` mode) or as the
+    ``<name>`` of ``refs/remotes/<name>/...`` (a remote), plus: no leading
+    ``-``. The config's ``sync.remote`` and ``sync.branch`` become git
+    arguments (``git fetch <remote> <branch>``, ``git push <remote> ...``),
+    so a value git would read as an option (``--upload-pack=<program>``
+    runs ``<program>``) must never get that far. None when the name is valid.
     """
-    value = section.get(key, absent)
-    if not isinstance(value, str) or not value or any(c.isspace() for c in value):
-        raise ConfigValidationError(
-            f"'{where}.{key}' must be a name without spaces, got {value!r}"
-        )
-    return value
+    if not name:
+        return "it is empty"
+    if name.startswith("-"):
+        return "it starts with '-' (git would read it as an option)"
+    if name == "@" or "@{" in name:
+        return "it is '@' or contains '@{'"
+    if branch and name == "HEAD":
+        return "HEAD is not a branch name"
+    if any(ord(c) < 0x20 or ord(c) == 0x7F or c in _REF_FORBIDDEN for c in name):
+        return "it contains a space, a control character or one of ~^:?*[\\"
+    if ".." in name or "//" in name or name.startswith("/") or name.endswith(("/", ".")):
+        return "it contains '..' or '//', or starts with '/' or ends with '/' or '.'"
+    for component in name.split("/"):
+        if component.startswith(".") or component.endswith(".lock"):
+            return "a '/'-separated part starts with '.' or ends with '.lock'"
+    return None
+
+
+def _optional_name(
+    section: dict[str, Any], key: str, absent: str, where: str, *, branch: bool,
+) -> str:
+    """``section[key]`` validated as a git branch (``branch``) or remote name,
+    or ``absent``. See :func:`ref_name_problem` for the rules."""
+    value: object = section.get(key, absent)
+    if isinstance(value, str):
+        problem = ref_name_problem(value, branch=branch)
+        if problem is None:
+            return value
+    else:
+        problem = "it is not a string"
+    kind = "branch" if branch else "remote"
+    raise ConfigValidationError(
+        f"'{where}.{key}' must be a valid git {kind} name, got {value!r}: "
+        f"{problem}"
+    )
 
 
 def _parse_fields_schema(raw: dict[str, Any] | None) -> dict[str, FieldSchema] | None:
@@ -829,8 +868,12 @@ def _parse_config_dict(raw: dict[str, Any]) -> TrackerConfig:
 
     # Parse the remote and branch ``htrac sync`` targets
     sync_section = _optional_section(raw, "sync", "sync")
-    sync_remote = _optional_name(sync_section, "remote", "origin", "sync")
-    sync_branch = _optional_name(sync_section, "branch", "dev", "sync")
+    sync_remote = _optional_name(
+        sync_section, "remote", "origin", "sync", branch=False,
+    )
+    sync_branch = _optional_name(
+        sync_section, "branch", "dev", "sync", branch=True,
+    )
 
     return TrackerConfig(
         kinds=kinds,

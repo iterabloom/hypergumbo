@@ -176,7 +176,7 @@ class TestUpstreamMainRepository:
         with patch.object(sync, "_git", side_effect=fake_git):
             result = sync.do_sync(upstream_repo, pre)
         assert not result.success
-        assert calls[0] == ("fetch", "upstream", "main")
+        assert calls[0] == ("fetch", "--", "upstream", "main")
         assert ("rev-parse", "upstream/main") in calls
 
     def test_prune_reads_the_configured_remote_and_branch(
@@ -190,7 +190,7 @@ class TestUpstreamMainRepository:
 
         with patch.object(sync, "_git", side_effect=fake_git):
             assert sync.prune_superseded_sync_branches(upstream_repo) == []
-        assert calls[0] == ("fetch", "upstream", "main")
+        assert calls[0] == ("fetch", "--", "upstream", "main")
         assert ("rev-parse", "upstream/main^{tree}") in calls
 
     def test_setup_checks_the_configured_remote(

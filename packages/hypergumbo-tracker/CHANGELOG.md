@@ -9,6 +9,7 @@ This package is independently versioned from the main hypergumbo tool and licens
 
 ### Security
 
+- **A config's `sync.remote` and `sync.branch` must be valid git remote and branch names** (git's `check-ref-format` rules, and never starting with `-`), as must `--base-branch`. A value such as `--upload-pack=<program>` in a committed config template made `htrac sync --prune --dry-run` run that program; such a config is now refused when loaded, and the git calls put `--` before the remote.
 - **`htrac guidance` sends nothing to openrouter.ai unless the tracker config turns the precedence gate on** (`stop_hook.precedence_gate.enabled: true`, off when absent). An `OPENROUTER_API_KEY` exported for other tools used to be enough to send item titles and `[[tag]]` prefaces there. The gate's model is the config's `stop_hook.precedence_gate.model`; the `TRACKER_PRECEDENCE_GATE_MODEL` environment variable is no longer read.
 
 ### Fixed

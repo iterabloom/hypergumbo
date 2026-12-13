@@ -3093,7 +3093,7 @@ def _check_sync_prerequisites(
     remote = config.sync_remote
     try:
         remote_result = subprocess.run(  # noqa: S603  # nosec B603, B607
-            ["git", "remote", "get-url", remote],  # noqa: S607
+            ["git", "remote", "get-url", "--", remote],  # noqa: S607
             capture_output=True,
             text=True,
             cwd=str(repo_root),
