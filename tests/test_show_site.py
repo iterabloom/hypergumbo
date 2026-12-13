@@ -75,6 +75,12 @@ def set_env():
     import os
     os.environ["FETCH_X"] = "1"
     del os.environ["FETCH_Y"]
+
+
+def loader(root):
+    def load():
+        return urlopen(root)
+    return load
 '''
 
 ALLOWLIST = """version: 1
@@ -122,6 +128,11 @@ modules:
       count: 1
       zone: in_process
       purpose: a subscript write, spelled by the gate as the method Python calls
+    - function: loader.load
+      primitive: urllib.request.urlopen
+      family: network
+      count: 1
+      purpose: a call inside a def nested in a function
   hypergumbo_core.cli:
     zone: in_process
     sites: []
@@ -325,6 +336,22 @@ def test_errors_exit_2(mod, root, capsys):
     assert err == "fetch:11 is not inside a function\n"
     rc, _, err = run(mod, root, "scripts/notes.txt:1", capsys=capsys)
     assert (rc, err) == (2, "scripts/notes.txt does not parse as Python\n")
+
+
+def test_a_site_in_a_nested_def_shows_the_entry_the_gate_names(mod, root, capsys):
+    # The gate keys a site by the QUALIFIED function, so a call in a def nested in a
+    # function is `loader.load`. The report shows the outermost def and the entries of
+    # the defs nested in it, each under the name the allowlist gives it.
+    line = FETCH.splitlines().index("        return urlopen(root)") + 1
+    rc, out, _ = run(mod, root, f"fetch:{line}", capsys=capsys)
+    assert rc == 0
+    assert "\nin loader, lines " in out
+    assert "allowlist: no entry" not in out
+    assert "  network  urllib.request.urlopen x1 (in loader.load)  zone install" in out
+    # An entry of the function itself carries no such suffix, and a namesake prefix
+    # (`get_url` beside a hypothetical `get_url_2`) is not a nested def.
+    rc, out, _ = run(mod, root, "fetch:get_url", capsys=capsys)
+    assert "urllib.request.urlopen x1, json.loads x1  zone install" in out and "(in " not in out
 
 
 def test_size_band_the_owner_set():
