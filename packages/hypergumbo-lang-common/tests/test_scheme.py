@@ -284,3 +284,20 @@ class TestSchemeShapeId:
         assert by_name["gamma"].shape_id != by_name["alpha"].shape_id
         variable = next(s for s in result.symbols if s.kind == "variable")
         assert variable.shape_id is None
+
+
+def test_scheme_shape_keeps_its_control_forms(tmp_path: Path) -> None:
+    """An ``if`` form and a ``max`` call of the same arguments are two shapes
+    (``SCHEME_SHAPE_KEYWORDS``); ordinary procedure names are not kept."""
+    (tmp_path / "kw.scm").write_text(
+        "(define (a x) (if (> x 10) 1 2))\n"
+        "(define (b y) (if (> y 20) 3 4))\n"
+        "(define (c x) (max (> x 10) 1 2))\n"
+        "(define (d x) (min (> x 10) 1 2))\n"
+    )
+    by_name = {s.name: s.shape_id for s in analyze_scheme(tmp_path).symbols
+               if s.kind == "function"}
+    assert by_name["a"] is not None  # reach
+    assert by_name["a"] == by_name["b"]
+    assert by_name["c"] != by_name["a"]
+    assert by_name["c"] == by_name["d"]

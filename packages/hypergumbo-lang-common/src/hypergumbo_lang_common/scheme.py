@@ -19,9 +19,9 @@ Implementation approach:
 Key constructs extracted:
 - (define (name args) body) - function definitions, each with a ``shape_id``
   hashed from the whole form, body included (spec §6 ``shape_id``). The
-  grammar gives a form as a list of symbols, so an ``if`` and a call of the
-  same arguments are one skeleton: the shape tells nesting and literal kinds
-  apart, not which special form a list heads. The analyzer runs its own loop,
+  grammar gives a form as a list of symbols, so the shape keeps the text of
+  the control-flow forms (:data:`SCHEME_SHAPE_KEYWORDS`): ``(if c a b)`` and
+  ``(max c a b)`` are two skeletons. The analyzer runs its own loop,
   so it calls the shared shape step (``stamp_shape_ids``) once per file.
 - (define name value) - variable definitions
 - (name args) - function calls
@@ -84,6 +84,20 @@ if TYPE_CHECKING:
     import tree_sitter
 
 PASS_ID = make_pass_id("scheme")
+
+#: The words whose text a function's ``shape_id`` keeps
+#: (``FileAnalysis.shape_keywords``): the R7RS-small expression types that
+#: branch, bind, sequence or loop (section 4.1 ``lambda``, ``if``; 4.2
+#: ``cond``, ``case``, ``and``, ``or``, ``when``, ``unless``, the ``let``
+#: family, ``begin``, ``do``, ``case-lambda``, ``guard``, ``parameterize``,
+#: ``delay``). The grammar gives each as a plain symbol, so without them
+#: ``(if c a b)`` and ``(max c a b)`` would be one skeleton. Ordinary
+#: procedure names are never listed. Racket extends this set.
+SCHEME_SHAPE_KEYWORDS: frozenset[str] = frozenset({
+    "lambda", "if", "cond", "case", "and", "or", "when", "unless", "let",
+    "let*", "letrec", "letrec*", "let-values", "let*-values", "begin", "do",
+    "case-lambda", "guard", "parameterize", "delay", "delay-force",
+})
 
 
 def find_scheme_files(root: Path) -> Iterator[Path]:
@@ -459,7 +473,7 @@ class SchemeAnalyzer(TreeSitterAnalyzer):
         # ``@<column>`` (ADR-0036 Ruling 1) before the edge pass reads an id
         # off a symbol, and the shared shape step hashes what it was handed.
         for path in scheme_files:
-            analysis = FileAnalysis()
+            analysis = FileAnalysis(shape_keywords=SCHEME_SHAPE_KEYWORDS)
             try:
                 content = path.read_bytes()
                 tree = parser.parse(content)

@@ -311,3 +311,25 @@ class TestRacketShapeId:
         for kind in ("variable", "class"):
             sym = next(s for s in result.symbols if s.kind == kind)
             assert sym.shape_id is None, kind
+
+
+def test_racket_shape_keeps_its_control_forms(tmp_path: Path) -> None:
+    """An ``if`` form and a ``max`` call of the same arguments are two shapes,
+    and so are a ``for/list`` and a ``map`` call (``_RACKET_SHAPE_KEYWORDS``);
+    ordinary procedure names are not kept."""
+    (tmp_path / "kw.rkt").write_text(
+        "#lang racket\n"
+        "(define (a x) (if (> x 10) 1 2))\n"
+        "(define (b y) (if (> y 20) 3 4))\n"
+        "(define (c x) (max (> x 10) 1 2))\n"
+        "(define (d x) (min (> x 10) 1 2))\n"
+        "(define (e x) (for/list ([i x]) i))\n"
+        "(define (f x) (map ([i x]) i))\n"
+    )
+    by_name = {s.name: s.shape_id for s in analyze_racket(tmp_path).symbols
+               if s.kind == "function"}
+    assert by_name["a"] is not None  # reach
+    assert by_name["a"] == by_name["b"]
+    assert by_name["c"] != by_name["a"]
+    assert by_name["c"] == by_name["d"]
+    assert by_name["e"] != by_name["f"]

@@ -15,9 +15,9 @@ This analyzer uses tree-sitter to parse Clojure files and extract:
 - A ``shape_id`` for each callable (``defn``, ``defmacro``, ``defmethod``),
   hashed from its whole def form, the body forms included (spec §6
   ``shape_id``; :func:`_extract_symbols_from_file`). The grammar gives every
-  form as a list of symbols, so ``if`` and a call of the same arguments are
-  one skeleton: the shape tells nesting and literal kinds apart, not which
-  special form a list heads.
+  form as a list of symbols, so the shape keeps the text of the control-flow
+  forms (:data:`_CLOJURE_SHAPE_KEYWORDS`): ``(if c a b)`` and ``(max c a b)``
+  are two skeletons, ``(max c a b)`` and ``(min c a b)`` one.
 - Function call relationships: a call in a ``defn`` starts at it (found
   by position); a call that runs when the namespace loads (a top-level
   form, a ``def`` value, a script's guarded block) starts at the file node
@@ -152,6 +152,20 @@ PASS_ID = make_pass_id("clojure")
 # (variable/protocol/record/type/multimethod) and the ns ``module`` symbol
 # share the emit site and stay None.
 _CLOJURE_CALLABLE_KINDS: frozenset[str] = frozenset({"function", "macro", "method"})
+
+#: The words whose text a callable's ``shape_id`` keeps
+#: (``FileAnalysis.shape_keywords``): Clojure's control-flow special forms
+#: (clojure.org, "Special Forms": ``if``, ``do``, ``let``, ``loop``, ``recur``,
+#: ``fn``, ``try``/``catch``/``finally``, ``throw``) and the ``clojure.core``
+#: macros that branch, loop or bind for a body. The grammar gives each as a
+#: plain symbol, so without them ``(if c a b)`` and ``(max c a b)`` would be
+#: one skeleton. Ordinary function names are never listed.
+_CLOJURE_SHAPE_KEYWORDS: frozenset[str] = frozenset({
+    "if", "if-not", "if-let", "if-some", "when", "when-not", "when-let",
+    "when-some", "when-first", "cond", "condp", "cond->", "cond->>", "case",
+    "loop", "recur", "do", "let", "letfn", "fn", "doseq", "dotimes", "for",
+    "while", "try", "catch", "finally", "throw", "and", "or",
+})
 
 
 def find_clojure_files(repo_root: Path) -> Iterator[Path]:
@@ -1447,7 +1461,7 @@ class ClojureAnalyzer(TreeSitterAnalyzer):
         file_path: Path, rel_path: str, run: "AnalysisRun",
     ) -> FileAnalysis:
         """Extract symbols from a Clojure file."""
-        analysis = FileAnalysis()
+        analysis = FileAnalysis(shape_keywords=_CLOJURE_SHAPE_KEYWORDS)
         _extract_symbols_from_file(tree, source, rel_path, run.execution_id, analysis)
         for sym in analysis.symbols:
             analysis.symbol_by_name[sym.name] = sym

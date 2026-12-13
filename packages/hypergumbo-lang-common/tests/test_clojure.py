@@ -585,3 +585,22 @@ class TestClojureShapeId:
         for kind in ("module", "variable", "multimethod"):
             sym = next(s for s in result.symbols if s.kind == kind)
             assert sym.shape_id is None, kind
+
+
+def test_clojure_shape_keeps_its_control_forms(tmp_path: Path) -> None:
+    """An ``if`` form and a ``max`` call of the same arguments are two shapes:
+    the control-flow special forms are kept by text
+    (``_CLOJURE_SHAPE_KEYWORDS``), ordinary function names are not."""
+    make_clj_file(tmp_path, "kw.clj", (
+        "(ns kw)\n"
+        "(defn a [x] (if (> x 10) 1 2))\n"
+        "(defn b [y] (if (> y 20) 3 4))\n"
+        "(defn c [x] (max (> x 10) 1 2))\n"
+        "(defn d [x] (min (> x 10) 1 2))\n"
+    ))
+    by_name = {s.name: s.shape_id for s in analyze_clojure(tmp_path).symbols
+               if s.kind == "function"}
+    assert by_name["a"] is not None  # reach
+    assert by_name["a"] == by_name["b"]
+    assert by_name["c"] != by_name["a"]
+    assert by_name["c"] == by_name["d"]

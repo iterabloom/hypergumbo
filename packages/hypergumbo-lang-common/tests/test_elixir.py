@@ -2536,3 +2536,27 @@ class TestElixirShapeId:
         assert by_name["Shapes.mk"].shape_id is not None
         assert by_name["Shapes.run"].shape_id is None
         assert by_name["Size.size"].shape_id is None
+
+
+def test_elixir_shape_keeps_its_control_macros(tmp_path: Path) -> None:
+    """An ``if`` and an ``unless`` of the same arguments, and an ``if`` and a
+    ``max`` call, are different shapes (``_ELIXIR_SHAPE_KEYWORDS``); ordinary
+    function names are not kept."""
+    from hypergumbo_lang_common.elixir import analyze_elixir
+
+    (tmp_path / "kw.ex").write_text(
+        "defmodule Kw do\n"
+        "  def a(x) do\n    if x > 10, do: 1, else: 2\n  end\n"
+        "  def b(y) do\n    if y > 20, do: 3, else: 4\n  end\n"
+        "  def c(x) do\n    unless x > 10, do: 1, else: 2\n  end\n"
+        "  def d(x) do\n    max x > 10, do: 1, else: 2\n  end\n"
+        "  def e(x) do\n    min x > 10, do: 1, else: 2\n  end\n"
+        "end\n"
+    )
+    by_name = {s.name: s.shape_id for s in analyze_elixir(tmp_path).symbols
+               if s.kind == "function"}
+    assert by_name["Kw.a"] is not None  # reach
+    assert by_name["Kw.a"] == by_name["Kw.b"]
+    assert by_name["Kw.c"] != by_name["Kw.a"]
+    assert by_name["Kw.d"] != by_name["Kw.a"]
+    assert by_name["Kw.d"] == by_name["Kw.e"]
