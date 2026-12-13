@@ -1,0 +1,32 @@
+- op: create  # 131c
+  at: '2026-12-13T04:48:35Z'  # 131c
+  by: agent  # 131c
+  actor: jgstern_agent  # 131c
+  clock: 1  # 131c
+  nonce: 131c  # 131c
+  data:  # 131c
+    kind: work_item  # 131c
+    title: "With the catalogue read once, the Python analyzer costs 80 ms a file on this repository against 56 ms for the analyzer of 2026-08-17; the difference (a factor of 1.4 to 1.6) is not attributed"  # 131c
+    status: todo_soft  # 131c
+    priority: 3  # 131c
+    parent:  # 131c
+    tags:  # 131c
+    - perf  # 131c
+    - performance  # 131c
+    - python_analyzer  # 131c
+    - self_analysis  # 131c
+    isbefore: []  # 131c
+    duplicate_of: []  # 131c
+    not_duplicate_of: []  # 131c
+    pr_ref:  # 131c
+    description: "CONDITION. With the I/O catalogue read once (PR #2628), the Python analyzer costs 80 ms a file on this repository (208.3 s over 2,608 files) and 92 ms a file on the tree of 2026-08-17 (102.9 s over 1,123 files, the export of 8d71876a6). The analyzer of 2026-08-17 cost 56.3 ms a file on that same tree (63.1 s over 1,120 files; the note on WI-madut). The factor of 1.4 to 1.6 that is left is not attributed to anything.\n\nMEASURED (dev 2e478a859 plus the fix, 2026-12-13, one run each, the machine otherwise idle; ~/hypergumbo_lab_notebook/hobov_12122026/):\n  analyze_python alone, this repository (py_catalog_timing.py . count; fixed_runs.txt)   208.3 s\n    pass 1 (_extract_file_analysis) 67.3 s, pass 2 (_extract_edges) 84.1 s, the rest 56.8 s\n  the same on the 08-17 tree (fixed_august_tree.txt)                                      102.9 s\n    pass 1 36.3 s, pass 2 39.8 s, the rest 26.7 s\nA sampling profile of the fixed run (py_sample_profile.py; fixed_profile_report.txt, 18,419 samples) has no one dominant call. Shares of samples, inclusive: `ast.walk` 32% and `ast.iter_child_nodes` 42% (many separate walks of each file's tree, from pass 1 and pass 2 alike); `_ModuleFiles.matches` 11%, of which `_in_directory` 10% (it builds two `Path` objects for every directory entry of every lookup and tests them in `self.analyses`; the same (module, importer) pair is asked again for each call that goes through it and nothing is kept); `_collect_call_site_param_types` 9%; `dataflow.annotate_dataflow_ast` 7%. The sampler over-counts calls that let go of the GIL, so these shares say where to put a timer, not what a change would save.\n\nNOT ESTABLISHED.\n- Which of the additions since 2026-08-17 the difference is (the shared call resolution of ADR-0064 and the per-file import tables, receiver typing, the id schemes v15 to v21, the dataflow annotation). No profile of August's analyzer was taken, so there is no like-for-like table of where the time went then.\n- Whether keeping `matches` per (module, importer) saves what its sample share suggests. Not built, not timed.\n- One run per figure: no variance.\n\nREPRO. From the repository root, nothing else running:\n  .venv/bin/python ~/hypergumbo_lab_notebook/hobov_12122026/py_catalog_timing.py . count\n  .venv/bin/python ~/hypergumbo_lab_notebook/hobov_12122026/py_sample_profile.py . /some/real/disk/out.json\n  .venv/bin/python ~/hypergumbo_lab_notebook/hobov_12122026/report.py /some/real/disk/out.json 30 analyze_python _extract_edges\n\nRELATED. WI-hobov (the catalogue reload, fixed; this is its residual). The owner parked analysis-efficiency work on 2026-08-17; this item records a measurement and asks for nothing until it is queued. WI-kukor (cache each file's first pass): pass 1 is 32% of the fixed run, not the 12% its title states, which was a share of the unfixed run.\n\nCLOSE WHEN: the difference is attributed by a timer to named parts of the analyzer (a profile of the analyzer at 8d71876a6 beside today's on the same tree), AND either a change lands and `analyze_python` on this repository is re-measured and recorded here, or the owner rules the present cost accepted."  # 131c
+    fields: {}  # 131c
+- op: update  # cf9f
+  at: '2026-12-13T04:49:22Z'  # cf9f
+  by: agent  # cf9f
+  actor: jgstern_agent  # cf9f
+  clock: 2  # cf9f
+  nonce: cf9f  # cf9f
+  set: {}  # cf9f
+  add:  # cf9f
+    not_duplicate_of: [WI-hobov-bavuz-jimuj-rasov-rufup-pikim-gisor-tikuv]  # cf9f
