@@ -3043,8 +3043,8 @@ def _build_parser() -> argparse.ArgumentParser:
         "three steps a failed post-merge pull leaves behind",
     )
     p_reconcile.add_argument(
-        "--base-branch", dest="base_branch", default="dev",
-        help="Target branch for the flush (default: dev)",
+        "--base-branch", dest="base_branch", default=None,
+        help="Target branch for the flush (default: the config's sync.branch)",
     )
     p_reconcile.add_argument(
         "--timeout", type=int, default=300,
@@ -3098,8 +3098,8 @@ def _build_parser() -> argparse.ArgumentParser:
         "sync", help="Push tracker changes via streamlined PR workflow"
     )
     p_sync.add_argument(
-        "--base-branch", dest="base_branch", default="dev",
-        help="Target branch (default: dev)",
+        "--base-branch", dest="base_branch", default=None,
+        help="Target branch (default: the config's sync.branch)",
     )
     p_sync.add_argument(
         "--timeout", type=int, default=300,

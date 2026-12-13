@@ -2953,18 +2953,18 @@ def _check_reflection_state(
 
 
 def _check_sync_prerequisites(
-    root: Path, repo_root: Path | None
+    root: Path, repo_root: Path | None, config: TrackerConfig,
 ) -> CheckResult:
     """Check #22: Verify prerequisites for ``htrac sync``.
 
     Advisory check (status is ``ok`` or ``warn``, never ``error``) since
     sync is an optional workflow.  Verifies:
-    1. Remote ``origin`` exists.
-    2. The token sync presents to the origin's forge is present in ``.env``
+    1. The sync remote (the config's ``sync.remote``) exists.
+    2. The token sync presents to the remote's forge is present in ``.env``
        or the environment: ``HG_GITHUB_TOKEN`` for github, ``FORGEJO_TOKEN``
        for forgejo (``sync.FORGE_TOKEN_VARS``). Its ``.env`` parser and
        messages are sync's own, so the check and sync cannot disagree. With
-       no origin, either token satisfies this half.
+       no such remote, either token satisfies this half.
     3. Git identity configured (``user.name``, ``user.email``).
     """
     if repo_root is None:
@@ -2977,17 +2977,18 @@ def _check_sync_prerequisites(
     problems: list[str] = []
     origin_url = ""
 
-    # 1. Remote origin
+    # 1. The sync remote
+    remote = config.sync_remote
     try:
-        remote_result = subprocess.run(  # nosec B603, B607
-            ["git", "remote", "get-url", "origin"],  # noqa: S607
+        remote_result = subprocess.run(  # noqa: S603  # nosec B603, B607
+            ["git", "remote", "get-url", remote],  # noqa: S607
             capture_output=True,
             text=True,
             cwd=str(repo_root),
             check=False,
         )
         if remote_result.returncode != 0:
-            problems.append("No remote 'origin' configured")
+            problems.append(f"No remote '{remote}' configured")
         else:
             origin_url = remote_result.stdout.strip()
     except FileNotFoundError:  # pragma: no cover — git always available in CI
@@ -2997,7 +2998,7 @@ def _check_sync_prerequisites(
     env_vars = _load_env(repo_root)
     api_base = api_base_from_url(origin_url) if origin_url else ""
     if origin_url and not api_base:
-        problems.append("Could not parse a forge API URL from remote 'origin'")
+        problems.append(f"Could not parse a forge API URL from remote '{remote}'")
     if api_base:
         backend = forge_backend(api_base)
         if not forge_token(backend, env_vars):
@@ -3129,7 +3130,7 @@ def run_setup(
     results.append(_check_hooks_path(repo_root))           # 19b
     results.append(_check_autonomous_mode(repo_root))      # 20
     results.append(_check_reflection_state(repo_root, config))  # 21
-    results.append(_check_sync_prerequisites(root, repo_root))  # 22
+    results.append(_check_sync_prerequisites(root, repo_root, config))  # 22
     results.append(_check_install_provenance(root, repo_root))  # 23
 
     return results

@@ -29,6 +29,8 @@ from unittest.mock import MagicMock, call, patch
 
 import pytest
 
+from helpers import make_test_config
+
 from hypergumbo_tracker.journal import (
     RecoverSuppressionLock,
     _flock_is_held,
@@ -71,6 +73,20 @@ from hypergumbo_tracker.sync_log import (
     init_sync_log,
     write_log,
 )
+
+
+@pytest.fixture(autouse=True)
+def _hypergumbo_sync_target(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Sync to ``origin``/``dev``, as a config without a ``sync`` section does.
+
+    These tests build repositories with no tracker config, which load the
+    built-in defaults (``origin``/``main``); what they pin is hypergumbo's
+    sync, whose config has no ``sync`` section. ``test_sync_target`` tests
+    the section itself.
+    """
+    from hypergumbo_tracker import sync
+
+    monkeypatch.setattr(sync, "sync_target", lambda _repo_root: ("origin", "dev"))
 
 
 @pytest.fixture
@@ -4278,13 +4294,17 @@ class TestPendingSyncLines:
         assert "HEAD" in diff_call.args[1:]
 
 
+#: A config without a ``sync`` section: remote ``origin``, branch ``dev``.
+_ORIGIN_DEV = make_test_config()
+
+
 class TestSyncSetupCheck:
     """Tests for _check_sync_prerequisites — setup wizard check #21."""
 
     def test_no_repo_root(self, tmp_path: Path) -> None:
         from hypergumbo_tracker.setup import _check_sync_prerequisites
 
-        result = _check_sync_prerequisites(tmp_path, repo_root=None)
+        result = _check_sync_prerequisites(tmp_path, repo_root=None, config=_ORIGIN_DEV)
         assert result.status == "ok"
         assert "skipped" in result.message.lower()
 
@@ -4299,7 +4319,7 @@ class TestSyncSetupCheck:
         with patch("subprocess.run") as mock_run:
             mock_run.return_value = _make_completed_process(returncode=1)
             result = _check_sync_prerequisites(
-                tmp_path, repo_root=tmp_path
+                tmp_path, repo_root=tmp_path, config=_ORIGIN_DEV
             )
 
         assert result.status == "warn"
@@ -4326,7 +4346,7 @@ class TestSyncSetupCheck:
                 _make_completed_process(stdout="u@e.com\n"),  # user.email
             ]
             result = _check_sync_prerequisites(
-                tmp_path, repo_root=tmp_path
+                tmp_path, repo_root=tmp_path, config=_ORIGIN_DEV
             )
 
         assert result.status == "warn"
@@ -4353,7 +4373,7 @@ class TestSyncSetupCheck:
                 _make_completed_process(stdout=""),  # user.email (empty)
             ]
             result = _check_sync_prerequisites(
-                tmp_path, repo_root=tmp_path
+                tmp_path, repo_root=tmp_path, config=_ORIGIN_DEV
             )
 
         assert result.status == "warn"
@@ -4380,7 +4400,7 @@ class TestSyncSetupCheck:
                 _make_completed_process(stdout="u@e.com\n"),  # user.email
             ]
             result = _check_sync_prerequisites(
-                tmp_path, repo_root=tmp_path
+                tmp_path, repo_root=tmp_path, config=_ORIGIN_DEV
             )
 
         assert result.status == "ok"
@@ -4410,7 +4430,7 @@ class TestSyncSetupCheck:
                 _make_completed_process(stdout="u@e.com\n"),  # user.email
             ]
             result = _check_sync_prerequisites(
-                tmp_path, repo_root=tmp_path
+                tmp_path, repo_root=tmp_path, config=_ORIGIN_DEV
             )
 
         assert result.status == "ok"
@@ -4447,7 +4467,7 @@ class TestSyncSetupCheckForgeToken:
                 _make_completed_process(stdout="User\n"),
                 _make_completed_process(stdout="u@e.com\n"),
             ]
-            return _check_sync_prerequisites(tmp_path, repo_root=tmp_path)
+            return _check_sync_prerequisites(tmp_path, repo_root=tmp_path, config=_ORIGIN_DEV)
 
     @pytest.mark.parametrize("origin", [
         "https://github.com/o/r.git",

@@ -524,6 +524,16 @@ class TrackerConfig:
       outright. Absent ``state_dir``: the original paths under
       ``~/hypergumbo_lab_notebook/``. Built-in default: ``xdg``. Absent
       ``guidance_dir``: derived from ``state_dir``; it has no built-in value.
+    - ``sync_remote`` / ``sync_branch`` (``sync.remote`` / ``sync.branch``):
+      the git remote ``htrac sync`` pushes to and reads the forge from, and the
+      branch its pull requests target. Pending ops are counted against
+      ``<remote>/<branch>``. Absent: ``origin`` and ``dev``. Built-in defaults:
+      ``origin`` and ``main``. ``sync.branch`` is a branch of the remote; the
+      ``lamport_branches`` are LOCAL branches whose copies of an item's ops
+      the Lamport clock reads, the first also being the one unmerged branches
+      are measured against. Synced ops reach the local ``sync.branch`` when it
+      is fast-forwarded, so it belongs in that list; nothing checks that it is
+      there. The built-in defaults list ``dev`` and ``main``.
     """
 
     kinds: dict[str, KindConfig]
@@ -542,6 +552,8 @@ class TrackerConfig:
     precedence_gate_model: str = DEFAULT_PRECEDENCE_GATE_MODEL
     state_dir: str | None = None
     guidance_dir: str | None = None
+    sync_remote: str = "origin"
+    sync_branch: str = "dev"
 
 
 def _optional_bool(
@@ -591,6 +603,19 @@ def _optional_directory(
         raise ConfigValidationError(
             f"'{where}.{key}' must be {words}an absolute directory "
             f"('~' allowed), got {value!r}"
+        )
+    return value
+
+
+def _optional_name(section: dict[str, Any], key: str, absent: str, where: str) -> str:
+    """``section[key]`` validated as a git remote or branch name, or ``absent``.
+
+    Non-empty, without whitespace (git refuses those in either name).
+    """
+    value = section.get(key, absent)
+    if not isinstance(value, str) or not value or any(c.isspace() for c in value):
+        raise ConfigValidationError(
+            f"'{where}.{key}' must be a name without spaces, got {value!r}"
         )
     return value
 
@@ -797,6 +822,11 @@ def _parse_config_dict(raw: dict[str, Any]) -> TrackerConfig:
     )
     guidance_dir = _optional_directory(paths_section, "guidance_dir", "paths")
 
+    # Parse the remote and branch ``htrac sync`` targets
+    sync_section = _optional_section(raw, "sync", "sync")
+    sync_remote = _optional_name(sync_section, "remote", "origin", "sync")
+    sync_branch = _optional_name(sync_section, "branch", "dev", "sync")
+
     return TrackerConfig(
         kinds=kinds,
         statuses=statuses,
@@ -814,6 +844,8 @@ def _parse_config_dict(raw: dict[str, Any]) -> TrackerConfig:
         precedence_gate_model=precedence_gate_model,
         state_dir=state_dir,
         guidance_dir=guidance_dir,
+        sync_remote=sync_remote,
+        sync_branch=sync_branch,
     )
 
 
@@ -860,6 +892,7 @@ _DEFAULT_CONFIG_RAW: dict[str, Any] = {
         "create_wrapper_scripts": False,
     },
     "paths": {"state_dir": STATE_DIR_XDG},
+    "sync": {"remote": "origin", "branch": "main"},
 }
 
 

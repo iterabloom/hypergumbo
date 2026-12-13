@@ -16,7 +16,7 @@ Design:
   custom environment variables (e.g. ``GIT_INDEX_FILE``).
 - All forge API calls go through ``_api_call()`` using only stdlib
   ``urllib.request`` (no ``requests`` dependency). Two backends are
-  supported and selected from the ``origin`` host: ``github`` (the live
+  supported and selected from the sync remote's host: ``github`` (the live
   one — ``api.github.com``, no ``/api/v1`` segment) and ``forgejo``
   (Gitea/Codeberg, ``/api/v1/repos``). The ``forgejo_*`` field names on
   ``PreflightResult`` are kept for backwards compatibility and carry the
@@ -33,6 +33,10 @@ Design:
   SIGKILL, segfault, or power loss — so a stale marker can never block
   subsequent operations.  See ``SyncGate`` and
   ``check_sync_gate_held`` below.
+- The remote and the base branch come from the tracker config's ``sync``
+  section (:func:`sync_target`; ``origin`` and ``dev`` when it is absent,
+  ``origin`` and ``main`` in the built-in defaults). Below, ``origin/dev``
+  stands for ``<sync.remote>/<sync.branch>``.
 - Preflight checks fail fast on the first problem (sequential, short-circuit).
 - ``do_sync()`` uses git plumbing (read-tree/write-tree/commit-tree) with a
   temporary index file to build the sync commit on top of ``origin/dev``
@@ -81,7 +85,11 @@ from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+import yaml
+
 from hypergumbo_tracker.journal import RecoverSuppressionLock, _union_op_blocks
+from hypergumbo_tracker.models import ConfigValidationError, load_config
+from hypergumbo_tracker.protected_config import ProtectedConfigError
 from hypergumbo_tracker.sync_log import init_sync_log, write_log
 from hypergumbo_tracker.validation import validate_all
 
@@ -333,7 +341,7 @@ class PreflightResult:
         forgejo_token: Effective forge credential for the resolved ``backend`` —
             FORGEJO_TOKEN on forgejo, HG_GITHUB_TOKEN on github (the two are NOT
             interchangeable: the Codeberg token would 401 against github.com).
-        push_remote: Git remote to push to (always ``origin``).
+        push_remote: Git remote to push to (the config's ``sync.remote``).
         backend: Forge backend, ``"forgejo"`` or ``"github"``, derived from the
             resolved ``api_base``.
     """
@@ -455,8 +463,8 @@ def missing_forge_token_message(backend: str) -> str:
     )
 
 
-def _detect_api_base(repo_root: Path) -> str:
-    """Extract the REST API base URL from git remote ``origin``.
+def _detect_api_base(repo_root: Path, remote: str = "origin") -> str:
+    """Extract the REST API base URL from git remote ``remote``.
 
     Parses the remote URL (HTTPS or SSH) and returns the API endpoint —
     ``https://api.github.com/repos/{o}/{r}`` for a github.com origin, else the
@@ -465,7 +473,7 @@ def _detect_api_base(repo_root: Path) -> str:
 
     Returns empty string if the remote URL cannot be parsed.
     """
-    result = _git(repo_root, "remote", "get-url", "origin", check=False)
+    result = _git(repo_root, "remote", "get-url", remote, check=False)
     if result.returncode != 0:
         return ""
     return api_base_from_url(result.stdout.strip())
@@ -1122,8 +1130,30 @@ def _format_sync_title(
     return f"{head} — {suffix}"
 
 
-def pending_sync_lines(repo_root: Path) -> int:
+def sync_target(repo_root: Path) -> tuple[str, str]:
+    """The ``(remote, branch)`` the tracker config's ``sync`` section names.
+
+    Read from ``repo_root/.agent/tracker`` (where sync's validation reads the
+    tracker too). A config that cannot be loaded counts as one without the
+    section, ``origin`` and ``dev``: the counters here must not raise, and the
+    sync itself refuses such a config at its validation step.
+    """
+    try:
+        config = load_config(repo_root / ".agent" / "tracker")
+    except (
+        ConfigValidationError, ProtectedConfigError, yaml.YAMLError, OSError,
+        ValueError, TypeError, AttributeError,
+    ):
+        return "origin", "dev"
+    return config.sync_remote, config.sync_branch
+
+
+def pending_sync_lines(
+    repo_root: Path, remote: str | None = None, branch: str | None = None,
+) -> int:
     """Count pending tracker ops lines (not yet synced to origin/dev).
+
+    ``remote`` and ``branch`` default to :func:`sync_target`'s.
 
     Diffs working tree ops against ``origin/dev`` (the sync target) rather
     than ``HEAD``.  The plumbing approach leaves synced ops dirty relative to
@@ -1140,17 +1170,19 @@ def pending_sync_lines(repo_root: Path) -> int:
     """
     total = 0
 
-    # 0. Determine diff base: origin/dev is the only authoritative remote
-    #    (WI-hajif).
+    # 0. Determine diff base: the sync target is the only authoritative
+    #    remote branch (WI-hajif).
+    if remote is None or branch is None:
+        configured_remote, configured_branch = sync_target(repo_root)
+        remote = configured_remote if remote is None else remote
+        branch = configured_branch if branch is None else branch
     diff_base = "HEAD"
-    remotes = ["origin/dev"]
-    for remote_ref in remotes:
-        rev_result = _git(
-            repo_root, "rev-parse", "--verify", remote_ref, check=False,
-        )
-        if rev_result.returncode == 0 and rev_result.stdout.strip():
-            diff_base = remote_ref
-            break
+    remote_ref = f"{remote}/{branch}"
+    rev_result = _git(
+        repo_root, "rev-parse", "--verify", remote_ref, check=False,
+    )
+    if rev_result.returncode == 0 and rev_result.stdout.strip():
+        diff_base = remote_ref
 
     # 1. Tracked changes (staged + unstaged) relative to diff base
     numstat_args = ["diff", diff_base, "--numstat", "--"]
@@ -1175,8 +1207,12 @@ def pending_sync_lines(repo_root: Path) -> int:
     return total
 
 
-def preflight_check(repo_root: Path) -> PreflightResult:
+def preflight_check(
+    repo_root: Path, remote: str | None = None,
+) -> PreflightResult:
     """Run sequential pre-sync checks, fail-fast on first problem.
+
+    ``remote`` defaults to :func:`sync_target`'s.
 
     Checks (in order):
     1. Git repo: verify .git directory exists.
@@ -1187,7 +1223,7 @@ def preflight_check(repo_root: Path) -> PreflightResult:
     5. Dirty tracker files: check for changes to commit.
     6. Credentials: at least one forge token (.env or environment).
     7. Git identity: user.name and user.email configured.
-    8. Remote exists: origin remote is configured.
+    8. Remote exists: the sync remote is configured.
     9. API base: parse the forge API URL from remote, then require the
        token :data:`FORGE_TOKEN_VARS` names for its backend.
 
@@ -1298,7 +1334,7 @@ def preflight_check(repo_root: Path) -> PreflightResult:
     )
     github_token = forge_token("github", env_vars)
 
-    push_remote = "origin"
+    push_remote = sync_target(repo_root)[0] if remote is None else remote
 
     # Fail fast only when NO forge credential exists at all; the backend-specific
     # requirement (which token this origin actually needs) is enforced at step 9.
@@ -1331,12 +1367,15 @@ def preflight_check(repo_root: Path) -> PreflightResult:
             ok=False, error=f"no remote '{target_remote}' configured",
         )
 
-    # 9. API base from the origin remote.
-    api_base = _detect_api_base(repo_root)
+    # 9. API base from the sync remote.
+    api_base = _detect_api_base(repo_root, push_remote)
     if not api_base:
         return PreflightResult(
             ok=False,
-            error="could not parse Forgejo API URL from origin remote",
+            error=(
+                "could not parse a forge API URL from remote "
+                f"'{push_remote}'"
+            ),
         )
 
     # Forge backend follows the resolved api_base (i.e. the origin host).
@@ -1429,7 +1468,7 @@ def find_superseded_sync_branches(
 
     Args:
         repo_root: Git repository root.
-        base_branch: Branch the sync PRs target (default ``dev``).
+        base_branch: Branch the sync PRs target.
         remote: Remote whose tracking refs to read; ``""`` reads local branches.
             The caller must have fetched already.
 
@@ -1469,7 +1508,7 @@ def find_superseded_sync_branches(
 
 def prune_superseded_sync_branches(
     repo_root: Path,
-    base_branch: str = "dev",
+    base_branch: str | None = None,
     *,
     dry_run: bool = True,
     api_base: str | None = None,
@@ -1479,19 +1518,23 @@ def prune_superseded_sync_branches(
 
     Both actions are best-effort and non-fatal: this is litter collection, and a
     forge hiccup must never fail the sync that called it. Returns the branches
-    acted on (or that WOULD be acted on under ``dry_run``).
+    acted on (or that WOULD be acted on under ``dry_run``). The remote, and
+    ``base_branch`` when None, are :func:`sync_target`'s.
     """
-    fetch = _git(repo_root, "fetch", "origin", base_branch, check=False)
+    remote, configured_branch = sync_target(repo_root)
+    if base_branch is None:
+        base_branch = configured_branch
+    fetch = _git(repo_root, "fetch", remote, base_branch, check=False)
     if fetch.returncode != 0:  # pragma: no cover - offline path
         _log("prune: fetch failed, skipping (stale refs would misjudge the base)")
         return []
 
-    candidates = find_superseded_sync_branches(repo_root, base_branch, "origin")
+    candidates = find_superseded_sync_branches(repo_root, base_branch, remote)
     if not candidates or dry_run:
         return candidates
 
     if api_base is None:
-        api_base = _detect_api_base(repo_root)
+        api_base = _detect_api_base(repo_root, remote)
     if token is None:
         token = forge_token(forge_backend(api_base), _load_env(repo_root))
     if not token:  # pragma: no cover - unauthenticated path
@@ -1509,7 +1552,7 @@ def prune_superseded_sync_branches(
 def do_sync(
     repo_root: Path,
     preflight: PreflightResult,
-    base_branch: str = "dev",
+    base_branch: str | None = None,
     ci_poll_interval: int = 10,
     ci_timeout: int = 300,
 ) -> SyncResult:
@@ -1523,7 +1566,8 @@ def do_sync(
     Args:
         repo_root: Git repository root.
         preflight: Validated preflight result (must have ok=True).
-        base_branch: Target branch for the PR (default: dev).
+        base_branch: Target branch for the PR (default: the config's
+            ``sync.branch``, :func:`sync_target`).
         ci_poll_interval: Seconds between CI status polls.
         ci_timeout: Maximum seconds to wait for CI.
 
@@ -1532,6 +1576,8 @@ def do_sync(
     """
     assert preflight.ok, "preflight must pass before calling do_sync"
     assert preflight.git_dir is not None
+    if base_branch is None:
+        base_branch = sync_target(repo_root)[1]
 
     # Initialize file logging (always on, 30-day retention).
     init_sync_log(repo_root)
