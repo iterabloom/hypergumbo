@@ -149,6 +149,13 @@ _COMMONLISP_SHAPE_KEYWORDS: frozenset[str] = (
     _COMMONLISP_CONTROL_WORDS | {w.upper() for w in _COMMONLISP_CONTROL_WORDS}
 )
 
+#: Where those words count (``FileAnalysis.shape_keyword_heads``): only as the
+#: first named child of a ``list_lit``, a form's operator. A list whose first
+#: element is not an operator is read the same way: a lambda list
+#: ``(block x)`` or a ``let`` binding ``(block 1)`` keeps ``block``, so such a
+#: callable's shape depends on that parameter's name (a known residual).
+_COMMONLISP_SHAPE_KEYWORD_HEADS: frozenset[str] = frozenset({"list_lit"})
+
 
 def find_commonlisp_files(repo_root: Path) -> Iterator[Path]:
     """Yield all Common Lisp files in the repository.
@@ -646,7 +653,10 @@ class CommonLispAnalyzer(TreeSitterAnalyzer):
         file_path: Path, rel_path: str, run: "AnalysisRun",
     ) -> FileAnalysis:
         """Extract symbols from a Common Lisp file."""
-        analysis = FileAnalysis(shape_keywords=_COMMONLISP_SHAPE_KEYWORDS)
+        analysis = FileAnalysis(
+            shape_keywords=_COMMONLISP_SHAPE_KEYWORDS,
+            shape_keyword_heads=_COMMONLISP_SHAPE_KEYWORD_HEADS,
+        )
         _extract_symbols_from_file(tree, source, rel_path, run.execution_id, analysis)
         for sym in analysis.symbols:
             analysis.symbol_by_name[sym.name] = sym

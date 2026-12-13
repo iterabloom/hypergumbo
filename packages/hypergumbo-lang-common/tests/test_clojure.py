@@ -604,3 +604,17 @@ def test_clojure_shape_keeps_its_control_forms(tmp_path: Path) -> None:
     assert by_name["a"] == by_name["b"]
     assert by_name["c"] != by_name["a"]
     assert by_name["c"] == by_name["d"]
+
+
+def test_clojure_shape_ignores_a_name_spelled_like_a_control_form(tmp_path: Path) -> None:
+    """A control word counts only as a list's operator
+    (``_CLOJURE_SHAPE_KEYWORD_HEADS``): a parameter named ``case`` is a name."""
+    make_clj_file(tmp_path, "names.clj", (
+        "(ns names)\n"
+        "(defn p-case [case] (+ case 1))\n"
+        "(defn p-x [x] (+ x 1))\n"
+    ))
+    by_name = {s.name: s.shape_id for s in analyze_clojure(tmp_path).symbols
+               if s.kind == "function"}
+    assert by_name["p-case"] is not None  # reach
+    assert by_name["p-case"] == by_name["p-x"]

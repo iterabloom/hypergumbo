@@ -167,6 +167,11 @@ _CLOJURE_SHAPE_KEYWORDS: frozenset[str] = frozenset({
     "while", "try", "catch", "finally", "throw", "and", "or",
 })
 
+#: Where those words count (``FileAnalysis.shape_keyword_heads``): only as the
+#: first named child of a list form, its operator. A parameter or local
+#: spelled ``case`` (in a ``[case]`` vector, or as an argument) is a name.
+_CLOJURE_SHAPE_KEYWORD_HEADS: frozenset[str] = frozenset({"list_lit"})
+
 
 def find_clojure_files(repo_root: Path) -> Iterator[Path]:
     """Yield all Clojure files in the repository.
@@ -1461,7 +1466,10 @@ class ClojureAnalyzer(TreeSitterAnalyzer):
         file_path: Path, rel_path: str, run: "AnalysisRun",
     ) -> FileAnalysis:
         """Extract symbols from a Clojure file."""
-        analysis = FileAnalysis(shape_keywords=_CLOJURE_SHAPE_KEYWORDS)
+        analysis = FileAnalysis(
+            shape_keywords=_CLOJURE_SHAPE_KEYWORDS,
+            shape_keyword_heads=_CLOJURE_SHAPE_KEYWORD_HEADS,
+        )
         _extract_symbols_from_file(tree, source, rel_path, run.execution_id, analysis)
         for sym in analysis.symbols:
             analysis.symbol_by_name[sym.name] = sym
