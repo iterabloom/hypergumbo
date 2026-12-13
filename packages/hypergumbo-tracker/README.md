@@ -360,7 +360,9 @@ restore still runs.
 
 **Automatically, after `git reset --hard` and `git checkout`.** Two git hooks
 restore the ops right after git dropped them: `reference-transaction` and
-`post-checkout`, each running `htrac git-hook <name> <git's arguments>`. That
+`post-checkout`, each running `htrac git-hook <name> <git's arguments>` (the
+installed `htrac` by its absolute path: never `python -m`, which would import a
+`hypergumbo_tracker` module the repository holds ahead of the installed one). That
 command prints nothing, always exits 0, and does nothing during a merge, pull,
 rebase or fetch, on a file checkout (`git checkout -- path`), or while
 `htrac sync` holds its recovery-suppression lock. No hook fires for
