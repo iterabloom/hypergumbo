@@ -717,9 +717,10 @@ PY
 # ------------------------------------------------------------------
 # WI-gokuv: hold the recovery-suppression LOCK, don't touch a flag.
 #
-# The reference-transaction and post-checkout hooks skip `tracker recover` while
-# this is held, because a concurrent restore puts a journalled-but-uncommitted op
-# back as an untracked file and aborts the very fast-forward that was about to
+# The reference-transaction and post-checkout hooks (`tracker git-hook`,
+# hypergumbo_tracker/git_hooks.py) restore nothing while this is held,
+# because a concurrent restore puts a journalled-but-uncommitted op back as
+# an untracked file and aborts the very fast-forward that was about to
 # commit it. It is held for THIS WHOLE ACTION -- the comments here used to say
 # "fetch + post-merge fast-forward", which is how WI-pohir came to believe no
 # legitimate hold could exceed fifteen minutes. It spans the CI poll, so it can
