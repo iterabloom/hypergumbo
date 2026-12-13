@@ -1,0 +1,12 @@
+Original commit body from ee6d25dfe612a28b340d60ed2c8f45b9ec189ed4:
+
+Two fixes to what the owner reads for the I/O allowlist review, one commit each.
+
+1. scripts/show-site: a site in a def nested in a function shows its allowlist entry. The gate names such a site `outer.inner`; the helper looked up the outermost def and printed "allowlist: no entry" for a reviewed site (`cycle_mentions:111`, the one such entry of 274). The claim block now takes the entries of the function and of the defs nested in it, the nested ones tagged with their name. Test added, red before the change.
+
+2. docs/hypergumbo.io-allowlist.yaml: three entries described the scip-typescript backend as opt-in; it is on by default when its binary is installed, and the entries now say so and what turns it off (SECURITY.md already did). The scip-python entry's target names every kind of program that launch starts (pip3 list, python3 -c for the search path, python3 on a metadata script) and says the script lives in a directory scip-python makes for itself, mode 700, as observed with logging shims in front of python3 and pip3.
+
+No gate reads the reworded text; check-io-allowlist and check-allowlist-commands --static pass. prepr: DONE.
+
+Addresses WI-kanob
+Addresses WI-mifur
