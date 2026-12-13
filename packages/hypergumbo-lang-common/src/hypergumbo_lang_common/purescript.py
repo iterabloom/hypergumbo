@@ -50,6 +50,13 @@ method, the class name or instance name (an unnamed instance's head, ``Shape
 Boolean``) as scope: ``Demo.shapeInt.area``, hashed only (the emitted name
 stays ``Demo.area``), so ``area`` in two instances no longer ties. A top-level
 function's value is unchanged.
+
+Shapes (spec section 6 ``shape_id``, WI-gifak). A function's ``shape_id`` is
+hashed from its signature and every equation, the sibling run
+:func:`_declaration_run` gives, through the shared step ``stamp_shape_ids``
+over one ``FileAnalysis`` per file. A declaration with no body has none: a
+class member's signature, and a class, whose body PureScript allows to hold
+only signatures.
 """
 
 import time
@@ -60,7 +67,10 @@ from hypergumbo_core.discovery import find_files
 from hypergumbo_core.ir import new_execution_id
 from hypergumbo_core.ir import AnalysisRun, Edge, NodeId, PASS_VERSION, Span, Symbol, _get_python_toolchain, make_pass_id
 from hypergumbo_core import resolved_by
-from hypergumbo_core.analyze.base import AnalysisResult, TreeSitterAnalyzer, make_symbol_id, populate_docstrings_from_tree
+from hypergumbo_core.analyze.base import (
+    AnalysisResult, FileAnalysis, TreeSitterAnalyzer, make_symbol_id,
+    populate_docstrings_from_tree, stamp_shape_ids,
+)
 from hypergumbo_core.analyze.edge_target import external_target
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.analyze.cyclomatic import compute_cyclomatic_complexity
@@ -155,6 +165,21 @@ def _equations(node: "tree_sitter.Node", name: str) -> list["tree_sitter.Node"]:
     return [c for c in siblings if c.type == "function" and _get_function_name(c) == name]
 
 
+def _declaration_run(node: "tree_sitter.Node", name: str) -> list["tree_sitter.Node"]:
+    """The signature and the equations of ``name`` in ``node``'s declaration
+    block, in source order: what the function's ``shape_id`` is hashed from.
+
+    The grammar gives them as siblings and no node holds the whole function
+    (WI-gifak D8); the signature is part of the declaration, so two functions
+    that differ only in their types do not share a shape.
+    """
+    siblings = node.parent.children if node.parent is not None else [node]
+    return [
+        c for c in siblings
+        if c.type in ("function", "signature") and _get_function_name(c) == name
+    ]
+
+
 def _has_equations(node: "tree_sitter.Node", name: str) -> bool:
     """Whether ``node``'s declaration block implements ``name``."""
     return bool(_equations(node, name))
@@ -209,6 +234,8 @@ class _PureScriptExtractor:
         # of every equation, the id of the function symbol it folded into.
         self._scope: list[str] = []
         self._equation_owner: dict[tuple[str, int], NodeId] = {}
+        # The file being read: what each function's shape is hashed from.
+        self._file = FileAnalysis()
 
     def analyze(self) -> AnalysisResult:
         """Analyze all PureScript files in the repository."""
@@ -246,7 +273,10 @@ class _PureScriptExtractor:
                 tree = parser.parse(content)
                 self._current_module = None
                 before = len(self.symbols)
+                self._file = FileAnalysis()
                 self._extract_symbols(tree.root_node, path)
+                self._file.symbols = self.symbols[before:]
+                stamp_shape_ids(self._file)
                 populate_docstrings_from_tree(tree.root_node, content, self.symbols[before:])
             except Exception:  # pragma: no cover
                 pass
@@ -509,6 +539,7 @@ class _PureScriptExtractor:
             line_span=end_line - start_line + 1,
         )
         self.symbols.append(sym)
+        self._file.shape_from_for_symbol[sym.id] = _declaration_run(node, name)
         for eq in equations:
             self._equation_owner[(rel_path, eq.start_byte)] = sym.id
 

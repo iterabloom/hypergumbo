@@ -307,3 +307,42 @@ classify n = if n > 0 then 1 else 0
         for s in result.symbols:
             if s.kind != "function":
                 assert s.cyclomatic_complexity is None, (s.kind, s.name)
+
+
+class TestPurescriptShapeIds:
+    """A function's shape covers its signature and every equation (WI-gifak D8);
+    a body-less declaration (a class, a class member's signature) has none."""
+
+    def test_shape_covers_every_equation_and_the_signature(self, tmp_path: Path) -> None:
+        make_purescript_file(tmp_path, "Demo.purs", """module Demo where
+
+f :: Int -> Int
+f 0 = 0
+f x = x
+
+g :: Int -> Int
+g 0 = 0
+g x = if x > 1 then 1 else 2
+
+h :: Int -> Int -> Int
+h 0 = 0
+h x = x
+""")
+        by_name = {s.name: s for s in analyze_purescript(tmp_path).symbols}
+        shapes = {n: by_name[f"Demo.{n}"].shape_id for n in "fgh"}
+        assert all(shapes.values()), shapes
+        assert len(set(shapes.values())) == 3, shapes
+
+    def test_bodyless_declarations_have_no_shape(self, tmp_path: Path) -> None:
+        make_purescript_file(tmp_path, "Demo.purs", """module Demo where
+
+class Shape a where
+  area :: a -> Int
+
+instance shapeInt :: Shape Int where
+  area x = x
+""")
+        symbols = analyze_purescript(tmp_path).symbols
+        assert next(s for s in symbols if s.kind == "class").shape_id is None
+        members = [s for s in symbols if s.name == "Demo.area"]
+        assert sorted(s.shape_id is None for s in members) == [False, True]
