@@ -28,6 +28,8 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 ### Development tools and CI
 
+- **Hypergumbo's `reference-transaction` and `post-checkout` hooks run `tracker git-hook`**, the tracker's command for restoring pending ops after `git reset --hard` or `git checkout`, instead of carrying their own copy of when to restore (not during a merge, pull, rebase or fetch, not on a file checkout, not while a sync holds the suppression lock). What they do is unchanged.
+
 - **The tracker's web server is its `[serve]` extra**, so CI, `scripts/dev-install` and `scripts/release-check`'s audit install `hypergumbo-tracker[serve]`. The tracker can be adopted in any repository with nothing of hypergumbo's (`htrac`, its README, tracker 0.13.0); with hypergumbo's config, which sets none of the new keys, its paths, sync target (origin/dev), token variable (`HG_GITHUB_TOKEN`), wrapper scripts and new-item statuses are unchanged.
 
 - **A test holds each language's callables without a shape to a stated reason.** `test_shape_census_gate.py` counts, per language and kind on the per-language fixture corpus, the callables `repeat-finder` would compare that carry no `shape_id`; every cell left must name why (no body, no parse tree, an opaque body), and the spec's lists of shaped and unshaped languages and their counts are checked against the same run. `test_shape_clone_controls.py` checks, for each language that gained shapes and three that had them, that two clones share one shape and a third body does not. Every analyzer gets its shapes from one shared step (the C and C# copies of the loop are gone), which can hash a run of sibling nodes and keep named keywords.

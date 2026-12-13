@@ -5,10 +5,10 @@
 # After branch switches or file checkouts:
 # 1. Repair pytest shims (ADR-0010)
 # 2. Repair .agent/ group permissions for two-user setup (WI-bujaz)
-# 3. Self-heal tracker ops a branch switch may have dropped (durability):
+# 3. Restore tracker ops a branch switch dropped, from the out-of-repo journal:
 #    `git checkout <branch>` retargets HEAD as a SYMBOLIC ref, which does NOT
-#    fire reference-transaction, so this hook is the only one that can recover
-#    checkout-dropped ops from the out-of-repo journal.
+#    fire reference-transaction, so only this hook sees it. When to act is the
+#    tracker package's decision (hypergumbo_tracker/git_hooks.py).
 #
 # Args: $1 prev-HEAD, $2 new-HEAD, $3 branch-flag (1 = branch checkout, 0 = file).
 
@@ -28,19 +28,9 @@ if [[ -f "$HOOKS_DIR/repair-agent-perms.sh" ]]; then
     repair_agent_perms "$(pwd)"
 fi
 
-# Self-heal tracker ops dropped by a branch switch (only branch checkouts,
-# $3 == 1, not `git checkout -- <file>`), skipped while the tracker's own
-# reconciliation (do_sync / auto-pr) HOLDS the recover-suppression lock. recover
-# is idempotent and a no-op when nothing was dropped.
-#
-# WI-gokuv: the test is the lock, not the file's existence -- a leftover file
-# with no live holder is inert, because the OS drops an flock when its holder
-# dies. auto-pr's own `cleanup_local` fires this hook via its `git checkout` of
-# the base while still holding the lock, which is exactly why the guard is here.
-_hg_recover_suppressed() {
-    [[ -e .git/tracker-recover-disabled ]] || return 1
-    ! flock --shared --nonblock .git/tracker-recover-disabled true 2>/dev/null
-}
-if [[ "${3:-0}" == "1" && -x ./scripts/tracker ]] && ! _hg_recover_suppressed; then
-    ./scripts/tracker recover >/dev/null 2>&1 || true
+# Restore tracker ops a branch switch dropped. `tracker git-hook post-checkout`
+# acts only on a branch checkout and not while the tracker's own sync holds the
+# recovery-suppression lock; it prints nothing and exits 0.
+if [[ -x ./scripts/tracker ]]; then
+    ./scripts/tracker git-hook post-checkout "$@" </dev/null >/dev/null 2>&1 || true
 fi
