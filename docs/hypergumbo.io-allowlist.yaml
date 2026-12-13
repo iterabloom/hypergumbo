@@ -403,8 +403,10 @@ modules:
       zone: analyser_backend
       target: scip-python index --cwd <project> ... --output <tmp>/index.scip (static inference;
         runs none of the project's code; from the project directory it launches pip3/pip list and
-        show, and python3/python on a package-metadata script it writes to the system temp dir,
-        each found on the PATH entries outside the project)
+        show, python3/python -c to read the interpreter's search path (that code takes the
+        working directory off the import path before it imports json), and python3/python on a
+        package-metadata script it writes into a directory of its own, made mode 700 under the
+        system temp dir; each program is found on the PATH entries outside the project)
       commands:
       - <analysis> with --backend scip-python, HYPERGUMBO_SCIP_PYTHON, or [backends] scip_python
         in the user's config.toml (the analysed repo's .hypergumbo.toml may not carry it)
@@ -419,9 +421,11 @@ modules:
         inference by the TypeScript compiler; runs none of the project's code and launches no
         program; --yarn-workspaces, --pnpm-workspaces and --infer-tsconfig are never passed)
       commands:
-      - <analysis> with --backend scip-typescript, HYPERGUMBO_SCIP_TYPESCRIPT, or [backends]
-        scip_typescript in config.toml / the analysed repo's .hypergumbo.toml
-      purpose: 'analyser_backend wrapper: SCIP indexing for the opt-in scip-typescript backend'
+      - <analysis> with scip-typescript installed (on by default; off with --backend tree-sitter,
+        HYPERGUMBO_SCIP_TYPESCRIPT=0, or [backends] scip_typescript = false in config.toml or
+        the analysed repo's .hypergumbo.toml)
+      purpose: 'analyser_backend wrapper: SCIP indexing for the scip-typescript backend, which
+        is on by default when its binary is installed'
     - function: backend_index_scip_java
       primitive: subprocess.run
       family: process
@@ -651,8 +655,9 @@ modules:
       commands:
       - build-grammars
       - add-extras
-      - <analysis> with --backend scip-typescript, HYPERGUMBO_SCIP_TYPESCRIPT, or [backends]
-        scip_typescript in config.toml / the analysed repo's .hypergumbo.toml
+      - <analysis> with scip-typescript installed (on by default; off with --backend tree-sitter,
+        HYPERGUMBO_SCIP_TYPESCRIPT=0, or [backends] scip_typescript = false in config.toml or
+        the analysed repo's .hypergumbo.toml)
       purpose: 'tmp_artifact wrapper: create a build dir under the temp dir (the grammar build;
         the directory of the scratch project scip-typescript indexes uncovered files through)'
     - function: tmp_artifact_rmtree
@@ -674,8 +679,9 @@ modules:
       commands:
       - build-grammars
       - add-extras
-      - <analysis> with --backend scip-typescript, HYPERGUMBO_SCIP_TYPESCRIPT, or [backends]
-        scip_typescript in config.toml / the analysed repo's .hypergumbo.toml
+      - <analysis> with scip-typescript installed (on by default; off with --backend tree-sitter,
+        HYPERGUMBO_SCIP_TYPESCRIPT=0, or [backends] scip_typescript = false in config.toml or
+        the analysed repo's .hypergumbo.toml)
       purpose: 'tmp_artifact wrapper: write under the temp dir (grammar build scaffolding; the
         tsconfig.json of the scratch project that names, by absolute path, the files no
         project of the analysed repository includes)'
