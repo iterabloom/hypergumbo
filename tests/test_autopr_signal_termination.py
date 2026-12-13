@@ -106,8 +106,13 @@ def _write_action(tmp_path: Path, body: str) -> tuple[Path, Path]:
 
 
 def _take_sigint() -> None:
-    """Run in the child before bash starts: SIGINT at its default again."""
+    """Run in the child before bash starts: SIGINT and SIGHUP at their
+    defaults again. A run started in the background ignores SIGINT, and one
+    started under ``nohup`` (how a detached pre-PR run is launched) ignores
+    SIGHUP; the child inherits either, and bash cannot trap a signal that
+    was ignored when it started."""
     signal.signal(signal.SIGINT, signal.SIG_DFL)
+    signal.signal(signal.SIGHUP, signal.SIG_DFL)
 
 
 def _run_and_signal(
