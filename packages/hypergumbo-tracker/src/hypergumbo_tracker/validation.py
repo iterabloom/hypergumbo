@@ -40,7 +40,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from hypergumbo_tracker.models import TrackerConfig, load_config
+from hypergumbo_tracker.models import TrackerConfig, load_config, is_person
 from hypergumbo_tracker.store import (
     _COMMON_FIELD_ORDER,
     CorruptFileError,
@@ -552,7 +552,7 @@ def _check_lock_violations(
         elif op_type == "unlock":
             for f in op_dict.get("unlock", []):
                 locked.discard(f)
-        elif op_type == "update" and op_dict.get("by") == "agent":
+        elif op_type == "update" and not is_person(op_dict.get("by")):
             # ``or {}`` (not the get-default) so an explicit ``"set": null`` /
             # ``"add": null`` / ``"remove": null`` op is treated as "no
             # fields touched" rather than crashing on ``None.keys()`` — mirrors

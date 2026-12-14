@@ -2,10 +2,16 @@
 # hypergumbo-tracker (`htrac`)
 
 A work tracker that lives in your git repository, built for projects where AI
-agents and humans share the backlog. Items are append-only YAML op-logs:
+agents and people share the backlog. Items are append-only YAML op-logs:
 git-merge-safe, causally ordered, with field-level access control. Agents get
-structured task selection (`htrac ready`) and stop-hook commands; humans get
-locks, tiers, a terminal UI and human-only statuses.
+structured task selection (`htrac ready`) and stop-hook commands; people get
+locks, tiers, a terminal UI and statuses reserved to a person.
+
+Two roles: a **person** is an account acting on its own behalf, where
+responsibility for its acts rests; an **agent** is an account acting on a
+person's behalf. Both name a relationship, not a kind of being. Ops store the
+person role as `by: human`, the spelling every release has written, and
+everything a reader sees says "person".
 
 The package is `hypergumbo-tracker`; its command is `htrac` (also installed as
 `hypergumbo-tracker`). It was written for the hypergumbo project and needs
@@ -15,7 +21,7 @@ See [CHANGELOG.md](CHANGELOG.md) for release history.
 
 ## Quickstart
 
-In a git repository (a fresh GitHub clone is fine), as your own (human)
+In a git repository (a fresh GitHub clone is fine), as your own (person's)
 account:
 
 ```bash
@@ -28,9 +34,9 @@ htrac ready                    # what to work on next
 htrac tui                      # terminal UI
 ```
 
-`htrac init` requires human authority. Under an account whose name matches
-`actor_resolution.agent_usernames` (default `*_agent`) it exits 1 with
-`error: init requires human authority (current user 'x_agent' is agent)`.
+`htrac init` requires a person's authority. Under an account whose name
+matches `actor_resolution.agent_usernames` (default `*_agent`) it exits 1 with
+`error: init requires a person's authority (current user 'x_agent' is an agent)`.
 That is intended: init writes the governance config, which an agent must not
 own.
 
@@ -51,19 +57,19 @@ Extras:
 
 ## Recommended deployment
 
-Two OS accounts: the human's (say `alice`) and the agent's (`alice_agent`,
+Two OS accounts: the person's (say `alice`) and the agent's (`alice_agent`,
 matching `actor_resolution.agent_usernames`); the next section creates them.
 More agent accounts work the same way, and every account that matches no
-pattern is a human.
+pattern is a person.
 
 1. **One install that the agent can run but not change.** Install the tracker
-   once, non-editable, under the human's own account, from a release you
+   once, non-editable, under the person's own account, from a release you
    have reviewed (for example `pipx install hypergumbo-tracker`), where the
-   agent account can read and run it but not write it. Run human-authority
-   commands (`htrac init`, human-only statuses) from that copy. The checks
+   agent account can read and run it but not write it. Run the commands
+   reserved to a person (`htrac init`, the reserved statuses) from that copy. The checks
    that refuse an agent run inside the tracker's own code, so an install the
    agent can edit (an editable install in a checkout it writes, or a
-   virtualenv it owns) makes them advisory. Run by a human, `htrac setup`
+   virtualenv it owns) makes them advisory. Run by a person, `htrac setup`
    warns when the code it is running can be changed by any other account:
    owned by another account, or group- or other-writable. Repositories differ by their config, not by
    their install: a key a config leaves out keeps the older behaviour, so one
@@ -73,12 +79,12 @@ pattern is a human.
 2. **The config under `/etc`.** Host-protected mode ([Where the config comes
    from](#where-the-config-comes-from)) keeps each repository's config in a
    directory root owns, so no repository account, the agent's included, can
-   change the statuses, the human-only rules or the sync settings.
+   change the statuses, the rules reserved to a person or the sync settings.
 3. **A token of the agent's own, in `.env`.** Auto-sync runs in the account
    that ran the mutating command, usually the agent's, so its forge token
    should be one made for that account: a fine-grained token limited to the
    one repository (contents, pull requests and commit statuses), or a bot
-   account's, not the human's own login. Put it in the repository's `.env` as
+   account's, not the person's own login. Put it in the repository's `.env` as
    `NAME=<token>`, `NAME` being the first variable of `sync.github_token_env`
    (or `FORGEJO_TOKEN`) ([Syncing with a forge](#syncing-with-a-forge)).
 
@@ -89,14 +95,14 @@ reads one from another clone.
 
 ## Running the agent as its own OS user
 
-The tracker tells agents from humans by the OS account (`os.getuid()`): an
+The tracker tells agents from persons by the OS account (`os.getuid()`): an
 account whose name matches `actor_resolution.agent_usernames` (default
-`*_agent`) is an agent, and human-only commands refuse it. A single account
-works (it is then the human); for access control the OS enforces, run the
-agent as its own user:
+`*_agent`) is an agent, and commands reserved to a person refuse it. A single
+account works (it is then the person); for access control the OS enforces,
+run the agent as its own user:
 
 ```bash
-# As the human user (needs sudo)
+# From the person's account (needs sudo)
 sudo useradd -m myproject_agent
 sudo groupadd project-dev
 sudo usermod -aG project-dev yourname
@@ -106,38 +112,38 @@ sudo usermod -aG project-dev myproject_agent
 **Important:** Group membership doesn't take effect in existing shells. Either
 log out and back in, or run `newgrp project-dev` in your current session.
 
-If the repo lives under the agent's home directory, the human user also needs
+If the repo lives under the agent's home directory, the person's account also needs
 traversal access:
 
 ```bash
-# As the human user (needs sudo)
+# From the person's account (needs sudo)
 sudo chmod o+rx /home/myproject_agent
 ```
 
-Run `htrac setup` as the human user: it can then fix config ownership. It
+Run `htrac setup` from the person's account: it can then fix config ownership. It
 handles common pitfalls automatically:
-- **Running as agent?** Prompts to switch to the human user and prints
+- **Running as agent?** Prompts to switch to the person's account and prints
   ready-to-paste setup commands (venv activation, `htrac setup`, group fixes).
 - **Cross-user repo ownership?** Auto-adds `safe.directory` to git config.
 - **`.git/config` not writable?** Falls back to `--global` for textconv.
 - **Two-user group misconfigured?** Reports specific problems (missing
   group-write, missing setgid, user not in group) with fix commands that
   include the detected group name.
-- **Config owned by wrong user?** Auto-fixes when run as human.
+- **Config owned by wrong user?** Auto-fixes when run by the person.
 
 Set group ownership on the directories the wizard created so both users can
 write to ops files:
 
 ```bash
-# As the human user (needs sudo)
+# From the person's account (needs sudo)
 sudo chgrp -R project-dev .agent/tracker .agent/tracker-workspace
 sudo chmod -R g+rws .agent/tracker/.ops .agent/tracker-workspace .agent/tracker-workspace/.ops .agent/tracker-workspace/stealth
 ```
 
-Verify the human user can write:
+Verify the person's account can write:
 
 ```bash
-# As the human user (must have run newgrp project-dev or started a new session)
+# From the person's account (must have run newgrp project-dev or started a new session)
 touch .agent/tracker-workspace/.ops/test && rm .agent/tracker-workspace/.ops/test
 ```
 
@@ -152,19 +158,19 @@ commands above.
 
 For two-user setups, verify the permission boundary end-to-end with the
 [Permission Test Playbook](tests/permission/README.md). The playbook
-exercises human-only operations (lock, stealth, delete), agent restrictions,
+exercises the operations reserved to a person (lock, stealth, delete), agent restrictions,
 and filesystem permission checks. If tests fail, re-run `htrac setup` (see
 [Running the agent as its own OS user](#running-the-agent-as-its-own-os-user) above) and follow its fix instructions.
 
 ## Agent usage
 
 These commands are run **as the agent user** (e.g. `myproject_agent`). The
-tracker records `by: agent` on each operation, and human-only commands
-(`lock`, `stealth`, `discuss --clear`) are blocked.
+tracker records `by: agent` on each operation, and the commands reserved to
+a person (`lock`, `stealth`, `discuss --clear`) are blocked.
 
 ```bash
 htrac ready                    # What should I work on?
-htrac check-messages           # Any unread human messages?
+htrac check-messages           # Any unread messages from a person?
 htrac clusters                 # Predicted clusters of the open items (TF-IDF kNN)
 htrac priority-trend --since 2026-06-01   # SVG scatterplot: open items' mean priority per day
 htrac priority-trend --csv > trend.csv    # the same series as CSV (day,open,mean_priority)
@@ -190,17 +196,18 @@ and records why in one command.
 Use `htrac <command> --help` for all options. Use `--json` on any command for
 machine-readable output.
 
-## Human usage
+## Usage as a person
 
-These commands are run **as the human user** (e.g. `yourname`). The tracker
-records `by: human` on each operation, enabling human-only commands that
-agents cannot access.
+These commands are run **from the person's account** (e.g. `yourname`). The
+tracker records `by: human` (the person role's stored spelling) on each
+operation, enabling the commands reserved to a person, which agents cannot
+run.
 
 ```bash
 htrac tui                      # Interactive terminal UI
 htrac lock INV-lusab status    # Prevent agent from changing status
-htrac stealth WI-nipam         # Hide item from git (human-only)
-htrac discuss INV-lusab --clear  # Clear discussion (human-only)
+htrac stealth WI-nipam         # Hide item from git (person only)
+htrac discuss INV-lusab --clear  # Clear discussion (person only)
 ```
 
 The TUI supports three layouts (compact/standard/wide) based on terminal size.
@@ -456,13 +463,13 @@ the key existed. The built-in defaults, from which `htrac setup` writes
 | Key | Meaning | Absent | Built-in default |
 |-----|---------|--------|------------------|
 | `kinds` | item kinds: `prefix`, `description`, `fields_schema`, `allowed_statuses`, `deprecated_statuses` | no kinds (nothing can be added) | `invariant` (INV, required `statement` and `root_cause`), `work_item` (WI) |
-| `statuses` | the lifecycle states | refused: must be a non-empty list | `todo_hard`, `todo_soft`, `in_progress`, `needs_human_review`, `done`, `wont_do`, `deleted` |
-| `default_status` | the status `htrac add` gives an item without `--status`; a configured, non-human-only status. A kind whose `allowed_statuses` exclude it keeps the absent rule. | the first blocking status the kind allows | `todo_soft` |
+| `statuses` | the lifecycle states | refused: must be a non-empty list | `todo_hard`, `todo_soft`, `in_progress`, `needs_human_review` (shown as "needs a person's review"), `done`, `wont_do`, `deleted` |
+| `default_status` | the status `htrac add` gives an item without `--status`; a configured status not reserved to a person. A kind whose `allowed_statuses` exclude it keeps the absent rule. | the first blocking status the kind allows | `todo_soft` |
 | `stop_hook.blocking_statuses` | statuses that block an agent from stopping (`htrac count-todos`) | refused: must be non-empty | `todo_hard`, `todo_soft` |
 | `stop_hook.resolved_statuses` | statuses that close an item | none | `done`, `wont_do`, `deleted` |
-| `stop_hook.human_only_statuses` | statuses only a human may set | none | `deleted` |
+| `stop_hook.person_only_statuses` | statuses only a person may set (an account acting on its own behalf, not an agent). Its former name, `human_only_statuses`, is still read; a config setting both to different lists is refused | none | `deleted` |
 | `stop_hook.scope` | `all`, or `workspace` (ignore canonical items; `htrac fork-setup` sets it) | `all` | `all` |
-| `stop_hook.precedence_gate.enabled` | whether `htrac guidance` sends the titles of items with unread human messages, and a message's `[[tag]]`, to openrouter.ai to ask whether it takes precedence (also needs `OPENROUTER_API_KEY`). Only the clone's own `config.yaml` or the host-protected config can turn it on: a committed `config.yaml.template` that does is read with the gate off, and `htrac setup` and `htrac guidance` say so in one line | `false` (the one key that is off either way) | `false` |
+| `stop_hook.precedence_gate.enabled` | whether `htrac guidance` sends the titles of items with unread messages from a person, and a message's `[[tag]]`, to openrouter.ai to ask whether it takes precedence (also needs `OPENROUTER_API_KEY`). Only the clone's own `config.yaml` or the host-protected config can turn it on: a committed `config.yaml.template` that does is read with the gate off, and `htrac setup` and `htrac guidance` say so in one line | `false` (the one key that is off either way) | `false` |
 | `stop_hook.precedence_gate.model` | the OpenRouter model asked | `mistralai/mistral-small-3.2-24b-instruct` | `mistralai/mistral-small-3.2-24b-instruct` |
 | `well_known_tags` | tags offered for completion | none | none |
 | `actor_resolution.agent_usernames` | fnmatch patterns: an OS account matching one is an agent | `*_agent` | `*_agent` |
@@ -477,7 +484,7 @@ the key existed. The built-in defaults, from which `htrac setup` writes
 | `sync.github_token_env` | the environment variables (also read from `.env`) a GitHub remote's token is read from, first set wins; names of letters, digits and `_` | `HG_GITHUB_TOKEN` | `HG_GITHUB_TOKEN`, `GITHUB_TOKEN`, `GH_TOKEN` |
 
 Validation refuses a config that names an unknown status anywhere, overlaps
-blocking with resolved or human-only statuses, or gives a key the wrong type;
+blocking with resolved or person-only statuses, or gives a key the wrong type;
 the error names the key.
 
 Not read by the loader: an `auth` section (the web server's planned

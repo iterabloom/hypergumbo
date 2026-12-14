@@ -3277,7 +3277,7 @@ def _custom_status_config_dict() -> dict[str, Any]:
         "stop_hook": {
             "blocking_statuses": ["open"],
             "resolved_statuses": ["closed", "scrapped"],
-            "human_only_statuses": ["scrapped"],
+            "person_only_statuses": ["scrapped"],
         },
     }
 
@@ -3316,7 +3316,7 @@ class TestGeneratedTextNamesOnlyConfiguredStatuses:
         assert "| `open` | Yes | Work on it before stopping |" in text
         assert "| `parked` | No | Not blocking |" in text
         assert "| `closed` | No | Resolved |" in text
-        assert "| `scrapped` | No | Resolved (human only) |" in text
+        assert "| `scrapped` | No | Resolved (person only) |" in text
         # The human-only status is not offered to agents as a resolution.
         assert "(`closed`)" in text
         assert "--status closed" in text

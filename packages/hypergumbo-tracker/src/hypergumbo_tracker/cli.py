@@ -15,7 +15,7 @@ Entry points:
   - **Messages:** check-messages, delete-msg, undelete-msg, edit-msg-text
   - **Tags:** tags (with describe / deprecate / rename subcommands)
   - **Edit mode:** edit-mode (on / off / status) — opens, closes or inspects
-    the human-only, time-boxed window that authorizes the message ops above
+    the person-only, time-boxed window that authorizes the message ops above
     (WI-zonur)
   - **Integrity and recovery:** validate, repair-drift, cache-rebuild,
     reconcile-reset, reconcile (flush pending ops, fast-forward, restore the
@@ -70,6 +70,9 @@ from hypergumbo_tracker.priority_trend import (
 )
 from hypergumbo_tracker import user_state
 from hypergumbo_tracker.models import (
+    is_person,
+    role_label,
+    status_label,
     CompiledItem,
     ConfigValidationError,
     DiscussionEntry,
@@ -85,7 +88,7 @@ from hypergumbo_tracker.store import (
     CorruptFileError,
     EditModeNotActiveError,
     FrozenItemError,
-    HumanAuthorityError,
+    PersonAuthorityError,
     ItemExistsError,
     ItemNotFoundError,
     LockedFieldError,
@@ -212,6 +215,15 @@ def _format_item_short(item: CompiledItem, idx: int | None = None) -> str:
     return "  ".join(parts)
 
 
+def _status_text(status: str) -> str:
+    """A status in ``show``: the stored name first, because it is the value a
+    reader types and what scripts match (``status: [a-z_]+``), then the text
+    to read where it differs (ADR-0067: ``needs_human_review (needs a
+    person's review)``)."""
+    label = status_label(status)
+    return status if label == status else f"{status} ({label})"
+
+
 def _format_item_full(
     item: CompiledItem,
     *,
@@ -229,7 +241,7 @@ def _format_item_full(
     """
     lines: list[str] = []
     lines.append(f"{item.id}  {item.title}")
-    lines.append(f"  status: {item.status}  priority: P{item.priority}  "
+    lines.append(f"  status: {_status_text(item.status)}  priority: P{item.priority}  "
                  f"tags: [{', '.join(item.tags)}]")
     lines.append(f"  parent: {item.parent or 'null'}  "
                  f"isbefore: [{', '.join(item.isbefore)}]  "
@@ -253,7 +265,7 @@ def _format_item_full(
             prefix = "[summary] " if entry.is_summary else ""
             tomb = "[DELETED] " if entry.is_tombstoned else ""
             lines.append(
-                f"    {tomb}[{entry.at}] {entry.actor} ({entry.by}): "
+                f"    {tomb}[{entry.at}] {entry.actor} ({role_label(entry.by)}): "
                 f"{prefix}{entry.message}",
             )
             if include_history and entry.edit_history:
@@ -435,7 +447,7 @@ def _cmd_ready(args: argparse.Namespace, ts: TrackerSet) -> int:
                 print(_format_item_short(item, idx))
         if unread_items:
             print()
-            print(f"--- {len(unread_items)} item(s) with unread human message(s) ---")
+            print(f"--- {len(unread_items)} item(s) with unread message(s) from a person ---")
             for item, count in unread_items:
                 print(f"  {item.id}  [{item.status}]  {item.title}  "
                       f"({count} unread)")
@@ -980,7 +992,7 @@ def _warn_unread_human_messages(item_id: str, ts: TrackerSet) -> bool:
     print()
     print(
         "Your addition to the Activity/Discussion for this item "
-        "comes after an unread message from the human:"
+        "comes after an unread message from a person:"
     )
     for entry in unread:
         print(f"  [{entry.at}] {entry.actor}: {entry.message}")
@@ -992,7 +1004,7 @@ def _warn_unread_human_messages(item_id: str, ts: TrackerSet) -> bool:
         )
         for entry in prior:
             prefix = "(summary) " if entry.is_summary else ""
-            print(f"  [{entry.at}] {entry.actor} ({entry.by}): {prefix}{entry.message}")
+            print(f"  [{entry.at}] {entry.actor} ({role_label(entry.by)}): {prefix}{entry.message}")
     print()
     # argparse with an `nargs="?"` positional + optional flag rejects
     # `--ack-thread "<msg>"` (flag before positional), so show the working
@@ -1030,7 +1042,7 @@ def _cmd_discuss(args: argparse.Namespace, ts: TrackerSet) -> int:
             print(f"Discussion ({len(discussion)} entries):")
             for i, entry in enumerate(discussion, 1):
                 if hasattr(entry, "at"):
-                    print(f"\n  [{i}] {entry.at}  {entry.by}  {entry.actor}")
+                    print(f"\n  [{i}] {entry.at}  {role_label(entry.by)}  {entry.actor}")
                     for line in entry.message.splitlines():
                         print(f"      {line}")
                 elif isinstance(entry, dict):  # pragma: no cover
@@ -1046,7 +1058,7 @@ def _cmd_discuss(args: argparse.Namespace, ts: TrackerSet) -> int:
     # a person posting is never gated by the thread's trailing person
     # messages, which include their own (WI-lodap).
     poster, _ = resolve_actor(ts.config.agent_usernames)
-    if poster == "agent" and not args.clear and args.summarize is None:
+    if not is_person(poster) and not args.clear and args.summarize is None:
         has_unread = _warn_unread_human_messages(args.item_id, ts)
         if has_unread and not args.ack_thread:
             return EXIT_USER_ERROR
@@ -1193,7 +1205,7 @@ def _parse_ttl_value(text: str) -> int:
 
 
 def _cmd_edit_mode(args: argparse.Namespace, ts: TrackerSet) -> int:
-    """Handle 'edit-mode' subcommand (on / off / status). Human-only for on/off."""
+    """Handle 'edit-mode' subcommand (on / off / status). On/off are reserved to a person."""
     action = args.edit_mode_action
     if action == "on":
         ttl = _parse_ttl_value(args.ttl) if args.ttl else 1800
@@ -1325,7 +1337,7 @@ def _cmd_unstealth(args: argparse.Namespace, ts: TrackerSet) -> int:
 
 
 def _cmd_delete(args: argparse.Namespace, ts: TrackerSet) -> int:
-    """Handle 'delete' subcommand — set item status to deleted (human only).
+    """Handle 'delete' subcommand — set item status to deleted (person only).
 
     Also sweeps dangling isbefore references (INV-vudit), in two cleanup
     actions:
@@ -1971,7 +1983,7 @@ def _iso_day(value: str) -> datetime.date:
 
 
 def _cmd_check_messages(args: argparse.Namespace, ts: TrackerSet) -> int:
-    """Handle 'check-messages' subcommand — show items with unread human messages."""
+    """Handle 'check-messages' subcommand — show items with unread messages from a person."""
     tiers_to_check: list[Tier]
     if ts.config.scope == "workspace":
         tiers_to_check = [Tier.WORKSPACE, Tier.STEALTH]
@@ -2022,7 +2034,7 @@ def _cmd_check_messages(args: argparse.Namespace, ts: TrackerSet) -> int:
         print(json.dumps(out, indent=2))
     else:
         if not results:
-            print("(no unread human messages)")
+            print("(no unread messages from a person)")
         else:
             for i, (item, msgs) in enumerate(results):
                 if i > 0:
@@ -2047,7 +2059,7 @@ def _cmd_check_messages(args: argparse.Namespace, ts: TrackerSet) -> int:
                         print("  prior discussion:")
                         for d in prior:
                             actor = d.actor if hasattr(d, "actor") else ""
-                            by = d.by if hasattr(d, "by") else ""
+                            by = role_label(d.by) if hasattr(d, "by") else ""
                             at = d.at if hasattr(d, "at") else ""
                             msg_preview = d.message[:200] if hasattr(d, "message") else str(d)
                             if len(d.message) > 200:
@@ -2055,7 +2067,7 @@ def _cmd_check_messages(args: argparse.Namespace, ts: TrackerSet) -> int:
                             print(f"    [{at}] {actor} ({by}): {msg_preview}")
                 # Unread messages
                 for m in msgs:
-                    print(f"  [{m.at}] {m.actor} ({m.by}): {m.message}")
+                    print(f"  [{m.at}] {m.actor} ({role_label(m.by)}): {m.message}")
 
     return EXIT_SUCCESS
 
@@ -2076,10 +2088,10 @@ def _cmd_init(args: argparse.Namespace) -> int:
     root = Path(args.tracker_root) if args.tracker_root else Path.cwd() / ".agent"
 
     by, username = resolve_actor(agent_patterns_for(root / "tracker"))
-    if by == "agent":
+    if not is_person(by):
         print(
-            f"error: init requires human authority "
-            f"(current user '{username}' is agent)",
+            f"error: init requires a person's authority "
+            f"(current user '{username}' is an agent)",
             file=sys.stderr,
         )
         return EXIT_USER_ERROR
@@ -2162,13 +2174,13 @@ def _cmd_setup(args: argparse.Namespace) -> int:
         creating = located is None
         root = located if located is not None else Path.cwd() / ".agent"
 
-    # Warn if running as agent — config ownership and human-only fixes
+    # Warn if running as agent — config ownership and person-only fixes
     # work best when the human user runs setup.
     by, username = resolve_actor(agent_patterns_for(root / "tracker"))
-    if by == "agent" and sys.stdin.isatty() and not args.json:
+    if not is_person(by) and sys.stdin.isatty() and not args.json:
         print(
             f"Warning: running as '{username}' (detected as agent).\n"
-            "Setup works best when run as the human user, because it can\n"
+            "Setup works best when run from the person's account, because it can\n"
             "auto-fix config ownership and file permissions.\n"
         )
         try:
@@ -2245,8 +2257,8 @@ def _cmd_reconcile_reset(args: argparse.Namespace, ts: TrackerSet) -> int:
 def _cmd_fork_setup(args: argparse.Namespace, ts: TrackerSet) -> int:
     """Handle 'fork-setup' subcommand — set scope to workspace."""
     by, _ = resolve_actor(ts.config.agent_usernames)
-    if by == "agent":
-        print("error: fork-setup requires human authority", file=sys.stderr)
+    if not is_person(by):
+        print("error: fork-setup requires a person's authority", file=sys.stderr)
         return EXIT_USER_ERROR
 
     # Write config.yaml with scope: workspace
@@ -2964,33 +2976,33 @@ def _build_parser() -> argparse.ArgumentParser:
     p_discuss = sub.add_parser("discuss", help="Add discussion to an item")
     p_discuss.add_argument("item_id", help="Item ID or prefix")
     p_discuss.add_argument("message", nargs="?", default="", help="Discussion message")
-    p_discuss.add_argument("--clear", action="store_true", help="Clear discussion (human only)")
+    p_discuss.add_argument("--clear", action="store_true", help="Clear discussion (person only)")
     p_discuss.add_argument("--summarize", type=str, default=None, metavar="TEXT",
                            help="Replace discussion with summary text")
     p_discuss.add_argument("--ack-thread", action="store_true",
-                           help="Acknowledge unread human messages (required when replying to a human thread)")
+                           help="Acknowledge unread messages from a person (required when replying to them)")
 
     # --- lock ---
-    p_lock = sub.add_parser("lock", help="Lock fields on an item (human only)")
+    p_lock = sub.add_parser("lock", help="Lock fields on an item (person only)")
     p_lock.add_argument("item_id", help="Item ID or prefix")
     p_lock.add_argument("fields", nargs="+", help="Field names to lock")
 
     # --- unlock ---
-    p_unlock = sub.add_parser("unlock", help="Unlock fields (human only)")
+    p_unlock = sub.add_parser("unlock", help="Unlock fields (person only)")
     p_unlock.add_argument("item_id", help="Item ID or prefix")
     p_unlock.add_argument("fields", nargs="+", help="Field names to unlock")
 
     # --- freeze ---
-    p_freeze = sub.add_parser("freeze", help="Freeze an item (human only)")
+    p_freeze = sub.add_parser("freeze", help="Freeze an item (person only)")
     p_freeze.add_argument("item_id", help="Item ID or prefix")
 
     # --- unfreeze ---
-    p_unfreeze = sub.add_parser("unfreeze", help="Unfreeze an item (human only)")
+    p_unfreeze = sub.add_parser("unfreeze", help="Unfreeze an item (person only)")
     p_unfreeze.add_argument("item_id", help="Item ID or prefix")
 
     # --- repair-drift ---
     p_repair_drift = sub.add_parser(
-        "repair-drift", help="Repair drift: restore .ops from .frozen (human only)",
+        "repair-drift", help="Repair drift: restore .ops from .frozen (person only)",
     )
     p_repair_drift.add_argument("item_id", help="Item ID or prefix")
 
@@ -3003,15 +3015,15 @@ def _build_parser() -> argparse.ArgumentParser:
     p_demote.add_argument("item_id", help="Item ID or prefix")
 
     # --- stealth ---
-    p_stealth = sub.add_parser("stealth", help="Stealth: workspace → stealth (human only)")
+    p_stealth = sub.add_parser("stealth", help="Stealth: workspace → stealth (person only)")
     p_stealth.add_argument("item_id", help="Item ID or prefix")
 
     # --- unstealth ---
-    p_unstealth = sub.add_parser("unstealth", help="Unstealth: stealth → workspace (human only)")
+    p_unstealth = sub.add_parser("unstealth", help="Unstealth: stealth → workspace (person only)")
     p_unstealth.add_argument("item_id", help="Item ID or prefix")
 
     # --- delete ---
-    p_delete = sub.add_parser("delete", help="Delete an item (human only)")
+    p_delete = sub.add_parser("delete", help="Delete an item (person only)")
     p_delete.add_argument("item_id", help="Item ID or prefix")
 
     # --- validate ---
@@ -3043,7 +3055,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     # --- check-messages ---
     p_checkmsg = sub.add_parser("check-messages",
-                                help="Show items with unread human discussion messages")
+                                help="Show items with unread discussion messages from a person")
     p_checkmsg.add_argument("--autolimit", type=int, default=None,
                             help="Limit to last N unread messages per item")
 
@@ -3135,11 +3147,11 @@ def _build_parser() -> argparse.ArgumentParser:
 
     # --- reconcile-reset ---
     p_recon = sub.add_parser("reconcile-reset",
-                             help="Reset cross-tier conflict (human only)")
+                             help="Reset cross-tier conflict (person only)")
     p_recon.add_argument("item_id", help="Item ID")
 
     # --- fork-setup ---
-    sub.add_parser("fork-setup", help="Set scope to workspace (human only)")
+    sub.add_parser("fork-setup", help="Set scope to workspace (person only)")
 
     # --- migrate ---
     p_migrate = sub.add_parser("migrate", help="Migrate markdown governance files to YAML ops")
@@ -3478,7 +3490,7 @@ def _cmd_batch(args: argparse.Namespace, ts: TrackerSet) -> int:
                 })
         except (
             ItemNotFoundError, AmbiguousPrefixError,
-            HumanAuthorityError, LockedFieldError, FrozenItemError,
+            PersonAuthorityError, LockedFieldError, FrozenItemError,
         ) as e:
             failed += 1
             msg = f"line {line_num}: {e}"
@@ -4046,7 +4058,7 @@ def main(argv: list[str] | None = None) -> None:
         print(f"error: {e}", file=sys.stderr)
         raise SystemExit(EXIT_USER_ERROR) from e
     except (
-        HumanAuthorityError, LockedFieldError, FrozenItemError, TierMovementError,
+        PersonAuthorityError, LockedFieldError, FrozenItemError, TierMovementError,
         EditModeNotActiveError,
     ) as e:
         print(f"error: {e}", file=sys.stderr)
