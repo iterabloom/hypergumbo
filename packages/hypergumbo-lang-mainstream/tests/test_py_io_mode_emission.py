@@ -190,10 +190,10 @@ class TestCatalogueParity:
             load_catalog,
             mode_discriminated_names,
         )
-        from hypergumbo_lang_mainstream.py import _MODE_ARG_POSITION
+        from hypergumbo_core.io_boundary import mode_argument_for
 
         for name in mode_discriminated_names(load_catalog("python")):
-            assert name in _MODE_ARG_POSITION, (
+            assert mode_argument_for("python", name) is not None, (
                 f"{name!r} is dual-classified in python.yaml but the analyzer "
                 f"does not know where its mode argument sits"
             )
