@@ -1363,6 +1363,44 @@ modules:
       primitive: builtins.open[w]
       family: fs_write
       count: 1
+  hypergumbo_tracker.read_state:
+    sites:
+    - function: acknowledge
+      primitive: '*.mkdir'
+      family: fs_write
+      count: 1
+      zone: user_state
+      commands:
+      - tracker:show (run by a person)
+      - tracker:tui (Mark Read, by a person)
+      purpose: 'a person''s read acknowledgements, read_state.json under $XDG_STATE_HOME/hypergumbo-tracker/<repo-id>/ (ADR-0067 decision 5), written to a temporary file and renamed into place'
+    - function: acknowledge
+      primitive: os.fdopen[w]
+      family: fs_write
+      count: 1
+      zone: user_state
+      commands:
+      - tracker:show (run by a person)
+      - tracker:tui (Mark Read, by a person)
+      purpose: 'a person''s read acknowledgements, read_state.json under $XDG_STATE_HOME/hypergumbo-tracker/<repo-id>/ (ADR-0067 decision 5), written to a temporary file and renamed into place'
+    - function: acknowledge
+      primitive: os.replace
+      family: fs_write
+      count: 1
+      zone: user_state
+      commands:
+      - tracker:show (run by a person)
+      - tracker:tui (Mark Read, by a person)
+      purpose: 'a person''s read acknowledgements, read_state.json under $XDG_STATE_HOME/hypergumbo-tracker/<repo-id>/ (ADR-0067 decision 5), written to a temporary file and renamed into place'
+    - function: acknowledge
+      primitive: tempfile.mkstemp
+      family: fs_write
+      count: 1
+      zone: user_state
+      commands:
+      - tracker:show (run by a person)
+      - tracker:tui (Mark Read, by a person)
+      purpose: 'a person''s read acknowledgements, read_state.json under $XDG_STATE_HOME/hypergumbo-tracker/<repo-id>/ (ADR-0067 decision 5), written to a temporary file and renamed into place'
   hypergumbo_tracker.screenshot_save:
     zone: dev_zone
     commands:
