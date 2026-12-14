@@ -1443,21 +1443,29 @@ def _cmd_delete(args: argparse.Namespace, ts: TrackerSet) -> int:
 
 
 def _cmd_signing(args: argparse.Namespace, ts: TrackerSet) -> int:
-    """Handle 'signing adopt': a person vouches for every op the repository
-    holds now (ADR-0066 decision 9).
+    """Handle 'signing adopt': a person vouches for ops (ADR-0066 decisions
+    6 and 9).
 
-    Writes a manifest of the payload digests of every item op in every tier,
-    signed with the person's key under the manifest namespace, to
-    ``.agent/tracker/manifests/``. Under ``enforce`` an op without an
-    accepted signature is then applied if a manifest lists it, so the ops
-    written before signing stay readable while a forged op written after
-    the manifest does not. Reserved to a person: it says in full what it is
-    about to sign before it asks the key (decision 10), and the manifest is
-    a file to commit like any other.
+    Writes a manifest of payload digests, signed with the person's key under
+    the manifest namespace, to ``.agent/tracker/manifests/``; a listed op is
+    then applied whatever its signature. Without ``--digests`` it lists every
+    op in every tier with no signature of an accepted scheme: the ops written
+    before signing, which stay readable, while an unsigned op written after
+    the manifest does not, and a signed op whose signature fails is not swept
+    in. With ``--digests FILE`` (written by root's ``htrac keys revoke``, the
+    ops of a revoked certificate that verified until then) it lists exactly
+    those of the file the repository holds. Reserved to a person: it says
+    what it is about to sign before it asks the key (decision 10), and the
+    manifest is a file to commit like any other.
     """
     import datetime as _dt
 
-    from hypergumbo_tracker.signing import payload_digest, user_signing_key, write_manifest
+    from hypergumbo_tracker.signing import (
+        parse_sig,
+        payload_digest,
+        user_signing_key,
+        write_manifest,
+    )
 
     by, actor = resolve_actor(ts.config.agent_usernames)
     if not is_person(by):
@@ -1469,22 +1477,163 @@ def _cmd_signing(args: argparse.Namespace, ts: TrackerSet) -> int:
         print("error: this account has no signing key (signing.key in the user's "
               "settings; htrac keys setup makes one)", file=sys.stderr)
         return EXIT_USER_ERROR
+    wanted: set[str] | None = None
+    if args.digests:
+        try:
+            wanted = set(Path(args.digests).read_text().split())
+        except OSError as e:
+            print(f"error: cannot read {args.digests}: {e}", file=sys.stderr)
+            return EXIT_USER_ERROR
+    accepted = set(ts.config.signing_accepted)
     digests: list[str] = []
-    items = 0
+    items: dict[str, int] = {}
     for t in Tier:
         store = ts._tier_stores[t]
         for path in store._list_item_files():
             item_id = store._id_from_filename(path)
-            ops = _parse_ops_file(path)
-            items += 1
-            digests.extend(payload_digest(item_id, op) for op in ops)
+            for op in _parse_ops_file(path):
+                digest = payload_digest(item_id, op)
+                if wanted is None:
+                    if any(s in accepted for s, _ in parse_sig(op.get("sig"))):
+                        continue
+                elif digest not in wanted:
+                    continue
+                digests.append(digest)
+                items[item_id] = items.get(item_id, 0) + 1
     at = _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    if wanted is None:
+        what = (f"every op the repository holds at {at} with no signature of an "
+                "accepted scheme")
+    else:
+        what = (f"the ops {args.digests} lists that the repository holds "
+                f"({len(wanted) - len(set(digests))} of the file's are not here)")
     print(f"Signing as person:{actor} a manifest of {len(digests)} op(s) in "
-          f"{items} item(s): every op the repository holds at {at}. Under "
-          "signing.mode enforce, an op without a signature is applied only if a "
-          "manifest lists it.")
+          f"{len(items)} item(s): {what}. A listed op is applied whatever its "
+          "signature.")
+    for item_id, count in sorted(items.items()):
+        print(f"  {item_id}: {count} op(s)")
     path = write_manifest(ts._tracker_root / "tracker", actor, at, digests, key)
     print(f"Wrote {path} and {path.name}.sig; commit both.")
+    return EXIT_SUCCESS
+
+
+def _cmd_keys(args: argparse.Namespace, ts: TrackerSet) -> int:
+    """Handle 'keys': the signing-key wizard (ADR-0066 decision 11).
+
+    ``init`` runs as the account whose key it is. The others are root's: they
+    build a plan (``keys.Step``) from what is on the host, and run it only as
+    root on a root-safe install after showing it and asking (``--yes`` skips
+    the question); otherwise, and with ``--print``, they print it as a script
+    to review and run as root. The mechanics, and why root reads an
+    account's key as that account, are in the ``keys`` module docstring.
+    """
+    import datetime as _dt
+    import pwd
+
+    from hypergumbo_tracker import keys as k
+    from hypergumbo_tracker.models import _repo_root_for_config_dir
+
+    tracker_dir = ts._tracker_root / "tracker"
+    repo_root = _repo_root_for_config_dir(tracker_dir)
+    if repo_root is None:
+        print("error: htrac keys needs the tracker to be in a git repository", file=sys.stderr)
+        return EXIT_USER_ERROR
+    if args.keys_action == "init":
+        for line in k.init(
+            repo_root, account=pwd.getpwuid(os.geteuid()).pw_name, home=Path.home(),
+            key=Path(args.key).expanduser() if args.key else None, rotate=args.rotate,
+        ):
+            print(line)
+        return EXIT_SUCCESS
+
+    directory = k.protected_dir(repo_root)
+    config = directory / "config.yaml"
+    if not config.is_file():
+        print(f"error: htrac keys keeps the keys beside the host-protected config, and "
+              f"{config} does not exist: run 'htrac setup' for the commands that make it",
+              file=sys.stderr)
+        return EXIT_USER_ERROR
+    printing = bool(args.print)
+    why = None
+    if not printing and os.geteuid() != 0:
+        printing, why = True, "not running as root"
+    if not printing:
+        problem = k.install_problem()
+        if problem is not None:
+            printing, why = True, f"refusing to run as root: {problem}"
+    host = k.Host(directory, _dt.datetime.now(_dt.timezone.utc), as_root=True)
+    agents = ts.config.agent_usernames
+    after: list[str] = []
+
+    if args.keys_action == "setup":
+        accounts: dict[str, str] = {}
+        for account in k.writers(repo_root):
+            known = k.has_key(account)
+            if known is False:
+                print(f"skipped {account}: no key yet ({account} runs 'htrac keys init')")
+                continue
+            accounts[account] = k.proposed_role(account, agents)
+        for account, role in sorted(accounts.items()):
+            print(f"  {account}: can write the repository; certified as {role}:{account}")
+        steps = k.plan_setup(host, accounts, config=config, mode=args.mode,
+                             days=args.days, anchor=Path(args.anchor) if args.anchor else None)
+        after = [
+            f"Then, as the person: cp {directory / 'allowed_signers'} "
+            f"{tracker_dir}/ and commit it (CI and other clones verify against it).",
+            "Each person with a key runs 'htrac signing adopt' once, so the ops written "
+            "before signing stay readable under enforce (ADR-0066 decision 9).",
+            "The forge settings of ADR-0066 decision 7 (the anchors variable, a required "
+            "check) are the owner's to make.",
+        ]
+    elif args.keys_action in ("certify", "renew"):
+        role = args.role or k.proposed_role(args.account, agents)
+        steps = k.plan_certify(host, args.account, role, args.days,
+                               renew=args.keys_action == "renew")
+    else:
+        from hypergumbo_tracker.signing import build_gate, payload_digest
+
+        gate = build_gate("enforce", ts.config.signing_accepted, ts._tracker_root)
+        ops = k.ops_of(ts, args.account)
+        kept = [(item, op) for item, op in ops
+                if gate is not None and gate.trust is not None and gate.check(item, op) is None]
+        steps = k.plan_revoke(host, args.account,
+                              [payload_digest(item, op) for item, op in kept])
+        print(f"{args.account} wrote {len(ops)} op(s); {len(kept)} verify now and fail "
+              "once the key is revoked:")
+        counts: dict[str, int] = {}
+        for item, _ in kept:
+            counts[item] = counts.get(item, 0) + 1
+        for item, count in sorted(counts.items()):
+            print(f"  {item}: {count} op(s)")
+        if kept:
+            after.append("To keep them, a person re-attests them: htrac signing adopt "
+                         f"--digests {k.digests_file(host, args.account)}")
+        after.append(f"Then, as the person: cp {directory / 'revoked.krl'} "
+                     f"{directory / 'revoked.krl.sig'} {tracker_dir}/ and commit both.")
+
+    if not steps:
+        print("Nothing to change.")
+        return EXIT_SUCCESS
+    if printing:
+        if why:
+            print(f"({why}: printing the commands to review and run as root instead)",
+                  file=sys.stderr)
+        print(k.script(steps), end="")
+    else:
+        for n, step in enumerate(steps, 1):
+            print(f"{n}. {step.says}")
+        if not args.yes:
+            try:
+                answer = input(f"Make these {len(steps)} change(s)? [y/N] ")
+            except EOFError:
+                answer = ""
+            if answer.strip().lower() not in ("y", "yes"):
+                print("Nothing changed.")
+                return EXIT_USER_ERROR
+        k.run(steps)
+        print(f"Done; {directory / k.LOG} has a line for each change.")
+    for line in after:
+        print(line)
     return EXIT_SUCCESS
 
 
@@ -3194,11 +3343,56 @@ def _build_parser() -> argparse.ArgumentParser:
         "signing", help="Signed ops (ADR-0066): adopt (person only)",
     )
     signing_sub = p_signing.add_subparsers(dest="signing_action", required=True)
-    signing_sub.add_parser(
+    p_adopt = signing_sub.add_parser(
         "adopt",
-        help="Sign a manifest of every op the repository holds now, so they "
-             "stay readable under signing.mode enforce (person only)",
+        help="Sign a manifest of the unsigned ops the repository holds now, so "
+             "they stay readable under signing.mode enforce (person only)",
     )
+    p_adopt.add_argument(
+        "--digests", metavar="FILE",
+        help="Sign only the ops this file lists (written by 'htrac keys revoke')",
+    )
+
+    # --- keys ---
+    p_keys = sub.add_parser(
+        "keys", help="Signing keys (ADR-0066 decision 11): init (each account), "
+                     "setup | certify | renew | revoke (root)",
+    )
+    keys_sub = p_keys.add_subparsers(dest="keys_action", required=True)
+    p_kinit = keys_sub.add_parser(
+        "init", help="Make this account's signing key (or adopt one) and point "
+                     "signing.key at the certificate root will issue",
+    )
+    p_kinit.add_argument("--key", help="Adopt this private key instead of making one")
+    p_kinit.add_argument("--rotate", action="store_true",
+                         help="Move the existing key aside and make a new one")
+    root_parent = argparse.ArgumentParser(add_help=False)
+    root_parent.add_argument("--print", action="store_true",
+                             help="Print the commands as a script instead of running them")
+    root_parent.add_argument("--yes", action="store_true", help="Do not ask before changing")
+    root_parent.add_argument("--days", type=int, default=365,
+                             help="How long a certificate is valid (default 365)")
+    p_ksetup = keys_sub.add_parser(
+        "setup", parents=[root_parent],
+        help="Root: the anchor, a certificate for each account that can write the "
+             "repository, and signing.mode",
+    )
+    p_ksetup.add_argument("--mode", choices=["warn", "enforce"], default="warn",
+                          help="signing.mode to set (default warn)")
+    p_ksetup.add_argument("--anchor", help="Take this anchor key instead of making one")
+    for name, text in (
+        ("certify", "Root: certify an account's key as it is now (new, rotated, or a new account)"),
+        ("renew", "Root: reissue an account's certificate for the key already certified"),
+    ):
+        p = keys_sub.add_parser(name, parents=[root_parent], help=text)
+        p.add_argument("account")
+        p.add_argument("--role", choices=["person", "agent"],
+                       help="The role (default: the one the config proposes)")
+    p_krevoke = keys_sub.add_parser(
+        "revoke", parents=[root_parent],
+        help="Root: revoke an account's key; its ops fail unless a person re-attests them",
+    )
+    p_krevoke.add_argument("account")
 
     # --- verify ---
     sub.add_parser(
@@ -4210,6 +4404,7 @@ def main(argv: list[str] | None = None) -> None:
         "validate": _cmd_validate,
         "verify": _cmd_verify,
         "signing": _cmd_signing,
+        "keys": _cmd_keys,
         "count-todos": _cmd_count_todos,
         "hash-todos": _cmd_hash_todos,
         "guidance": _cmd_guidance,

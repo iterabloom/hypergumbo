@@ -519,17 +519,18 @@ class OpGate:
         """None when *op* verifies, else the reason it does not."""
         if self.trust is None:
             return self.problem
+        digest = payload_digest(item_id, op)
+        if digest in self.manifested:
+            # A person signed a manifest naming this exact payload
+            # (decisions 6 and 9): it is applied whatever its signature,
+            # which is how the ops of a revoked certificate are kept. What
+            # a manifest lists is the person's choice: plain ``signing
+            # adopt`` lists only ops with no accepted signature.
+            return None
         sig = op.get(SIG_FIELD)
         if not any(scheme in self.accepted for scheme, _ in parse_sig(sig)):
-            # No signature that counts: an op a person's manifest lists
-            # passes (decision 9); a signature that counts but fails does
-            # not, since a manifest vouches for old ops, not bad ones.
-            if payload_digest(item_id, op) in self.manifested:
-                return None
             return "unsigned" if not sig else "no signature of an accepted scheme"
-        key = hashlib.sha256(
-            f"{self.fingerprint}\0{payload_digest(item_id, op)}\0{sig}".encode()
-        ).hexdigest()
+        key = hashlib.sha256(f"{self.fingerprint}\0{digest}\0{sig}".encode()).hexdigest()
         if key in self.cache:
             return None
         verdict = verify_op(item_id, op, self.trust, accepted=self.accepted)
@@ -641,7 +642,10 @@ def write_manifest(
     body = SshSig().sign(payload, key, NAMESPACE_MANIFEST)
     directory = tracker_dir / MANIFESTS
     directory.mkdir(parents=True, exist_ok=True)
-    path = directory / f"{at.replace(':', '')}-{actor}.json"
+    # The content's digest in the name: two manifests of the same person in
+    # the same second are two files, never one replacing the other.
+    tag = hashlib.sha256(payload).hexdigest()[:12]
+    path = directory / f"{at.replace(':', '')}-{actor}-{tag}.json"
     path.write_bytes(payload)
     path.with_name(path.name + ".sig").write_text(_armor(body))
     return path
