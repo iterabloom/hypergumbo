@@ -144,10 +144,18 @@ Available now:
   The edit-mode log is not checked: it stays in one clone, and the file's
   owner is what decides who may write it.
 
-Not yet built: the manifest that covers ops written before signing (until
-then `enforce` refuses every unsigned old op, so a repository with history
-needs `warn`), and the `htrac keys` wizard root uses to make the anchor and
-certificates.
+- `htrac signing adopt`, run by a person with a key, signs a manifest of
+  every op the repository holds at that moment, in
+  `.agent/tracker/manifests/` (commit it). Under `enforce` an op without a
+  signature is applied only if a manifest a person signed lists it, so a
+  repository's history stays readable and an unsigned op written later does
+  not count. A manifest signed by an agent's key, or edited after it was
+  signed, is not used, and `htrac verify` says so. To adopt signing: set
+  `signing.mode: warn`, give every account a key, run `htrac signing adopt`,
+  check `htrac verify`, then set `enforce`.
+
+Not yet built: the `htrac keys` wizard root uses to make the anchor and
+certificates (until then, `ssh-keygen -s` by hand).
 
 ## Running the agent as its own OS user
 

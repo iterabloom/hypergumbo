@@ -1442,18 +1442,72 @@ def _cmd_delete(args: argparse.Namespace, ts: TrackerSet) -> int:
     return EXIT_SUCCESS
 
 
+def _cmd_signing(args: argparse.Namespace, ts: TrackerSet) -> int:
+    """Handle 'signing adopt': a person vouches for every op the repository
+    holds now (ADR-0066 decision 9).
+
+    Writes a manifest of the payload digests of every item op in every tier,
+    signed with the person's key under the manifest namespace, to
+    ``.agent/tracker/manifests/``. Under ``enforce`` an op without an
+    accepted signature is then applied if a manifest lists it, so the ops
+    written before signing stay readable while a forged op written after
+    the manifest does not. Reserved to a person: it says in full what it is
+    about to sign before it asks the key (decision 10), and the manifest is
+    a file to commit like any other.
+    """
+    import datetime as _dt
+
+    from hypergumbo_tracker.signing import payload_digest, user_signing_key, write_manifest
+
+    by, actor = resolve_actor(ts.config.agent_usernames)
+    if not is_person(by):
+        print(f"error: signing adopt requires a person; {actor} is an agent account",
+              file=sys.stderr)
+        return EXIT_USER_ERROR
+    key = user_signing_key()
+    if key is None:
+        print("error: this account has no signing key (signing.key in the user's "
+              "settings; htrac keys setup makes one)", file=sys.stderr)
+        return EXIT_USER_ERROR
+    digests: list[str] = []
+    items = 0
+    for t in Tier:
+        store = ts._tier_stores[t]
+        for path in store._list_item_files():
+            item_id = store._id_from_filename(path)
+            ops = _parse_ops_file(path)
+            items += 1
+            digests.extend(payload_digest(item_id, op) for op in ops)
+    at = _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    print(f"Signing as person:{actor} a manifest of {len(digests)} op(s) in "
+          f"{items} item(s): every op the repository holds at {at}. Under "
+          "signing.mode enforce, an op without a signature is applied only if a "
+          "manifest lists it.")
+    path = write_manifest(ts._tracker_root / "tracker", actor, at, digests, key)
+    print(f"Wrote {path} and {path.name}.sig; commit both.")
+    return EXIT_SUCCESS
+
+
 def _cmd_verify(args: argparse.Namespace, ts: TrackerSet) -> int:
     """Handle 'verify': check every op's signature, without a cache
     (ADR-0066 decision 5). Exit 0 only when every op verifies.
 
     The anchors are read where the config is read (``find_trust_root``). An
-    op fails when it is unsigned, carries no signature of a scheme the config
-    accepts, or its signature does not verify for the principal its ``by``
-    and ``actor`` name at its ``at``. The edit-mode log is local to a clone
-    and not shared through git, so it is not checked here.
+    op fails when it carries no signature of a scheme the config accepts and
+    no manifest a person signed lists it (decision 9), or when its signature
+    does not verify for the principal its ``by`` and ``actor`` name at its
+    ``at``: the gate reads apply (``OpGate.check``), without its cache. The
+    edit-mode log is local to a clone and not shared through git, so it is
+    not checked here.
     """
     from hypergumbo_tracker.protected_config import ProtectedConfigError
-    from hypergumbo_tracker.signing import TrustError, find_trust_root, verify_op
+    from hypergumbo_tracker.signing import (
+        OpGate,
+        TrustError,
+        VerifiedCache,
+        find_trust_root,
+        load_manifests,
+    )
 
     try:
         source = find_trust_root(ts._tracker_root / "tracker")
@@ -1467,6 +1521,15 @@ def _cmd_verify(args: argparse.Namespace, ts: TrackerSet) -> int:
             file=sys.stderr,
         )
         return EXIT_USER_ERROR
+    manifested, manifest_problems = load_manifests(
+        ts._tracker_root / "tracker", source.root,
+    )
+    gate = OpGate(
+        "enforce", tuple(ts.config.signing_accepted), source.root, "",
+        VerifiedCache(None), manifested, manifest_problems,
+    )
+    for problem in manifest_problems:
+        print(f"warning: manifest not used: {problem}", file=sys.stderr)
 
     failures: list[dict[str, Any]] = []
     total = 0
@@ -1481,18 +1544,18 @@ def _cmd_verify(args: argparse.Namespace, ts: TrackerSet) -> int:
                 continue
             for index, op in enumerate(ops):
                 total += 1
-                verdict = verify_op(
-                    item_id, op, source.root, accepted=ts.config.signing_accepted,
-                )
-                if not verdict.ok:
+                reason = gate.check(item_id, op)
+                if reason is not None:
                     failures.append({
                         "item": item_id, "op": index, "type": op.get("op"),
-                        "at": op.get("at"), "reason": verdict.reason,
+                        "at": op.get("at"), "reason": reason,
                     })
 
     if args.json:
         print(json.dumps(
-            {"anchors": source.where, "ops": total, "failed": failures},
+            {"anchors": source.where, "ops": total, "failed": failures,
+             "manifested": len(manifested),
+             "manifest_problems": list(manifest_problems)},
             indent=2, default=str,
         ))
     else:
@@ -3126,6 +3189,17 @@ def _build_parser() -> argparse.ArgumentParser:
     p_delete = sub.add_parser("delete", help="Delete an item (person only)")
     p_delete.add_argument("item_id", help="Item ID or prefix")
 
+    # --- signing ---
+    p_signing = sub.add_parser(
+        "signing", help="Signed ops (ADR-0066): adopt (person only)",
+    )
+    signing_sub = p_signing.add_subparsers(dest="signing_action", required=True)
+    signing_sub.add_parser(
+        "adopt",
+        help="Sign a manifest of every op the repository holds now, so they "
+             "stay readable under signing.mode enforce (person only)",
+    )
+
     # --- verify ---
     sub.add_parser(
         "verify",
@@ -4135,6 +4209,7 @@ def main(argv: list[str] | None = None) -> None:
         "delete": _cmd_delete,
         "validate": _cmd_validate,
         "verify": _cmd_verify,
+        "signing": _cmd_signing,
         "count-todos": _cmd_count_todos,
         "hash-todos": _cmd_hash_todos,
         "guidance": _cmd_guidance,
