@@ -26,7 +26,12 @@ Design rationale:
   config.yaml.template → defaults chain, matching the .env.example → .env
   pattern.
 - Actor resolution uses os.getuid() which is non-forgeable — the agent
-  cannot become the human's UID without sudo, which it doesn't have.
+  cannot become the person's UID without sudo, which it doesn't have.
+- Roles (ADR-0067): a **person** is an account acting on its own behalf, an
+  **agent** one acting on a person's behalf. The person role is STORED as
+  ``by: human`` and always will be, so older trackers read new ops unchanged;
+  everything a reader sees says "person" (``role_label``). Code asks
+  ``is_person(by)``, never compares the stored string itself.
 
 See ADR-0013 for the full design specification.
 """
@@ -71,7 +76,7 @@ class Tier(Enum):
 # Every op carries these common fields:
 #   op: str          — the op type name
 #   at: str          — ISO 8601 UTC timestamp
-#   by: str          — "agent" or "human"
+#   by: str          — "agent" or "human" (the person role's stored spelling)
 #   actor: str       — OS username (e.g. jgstern_agent)
 #   clock: int       — Lamport clock value
 #   nonce: str       — 4 random hex chars
@@ -142,7 +147,7 @@ class DiscussOp:
 
 @dataclass(frozen=True)
 class DiscussClearOp:
-    """Clear all previous discussion entries. Human-authority only."""
+    """Clear all previous discussion entries. Reserved to a person."""
 
     op: str
     at: str
@@ -177,7 +182,7 @@ class DiscussSummarizeOp:
 
 @dataclass(frozen=True)
 class LockOp:
-    """Add fields to the locked set. Human-authority only."""
+    """Add fields to the locked set. Reserved to a person."""
 
     op: str
     at: str
@@ -194,7 +199,7 @@ class LockOp:
 
 @dataclass(frozen=True)
 class UnlockOp:
-    """Remove fields from the locked set. Human-authority only."""
+    """Remove fields from the locked set. Reserved to a person."""
 
     op: str
     at: str
@@ -243,7 +248,7 @@ class DemoteOp:
 
 @dataclass(frozen=True)
 class StealthOp:
-    """Record move to stealth (workspace → stealth). Human-authority only."""
+    """Record move to stealth (workspace → stealth). Reserved to a person."""
 
     op: str
     at: str
@@ -259,7 +264,7 @@ class StealthOp:
 
 @dataclass(frozen=True)
 class UnstealthOp:
-    """Record move from stealth (stealth → workspace). Human-authority only."""
+    """Record move from stealth (stealth → workspace). Reserved to a person."""
 
     op: str
     at: str
@@ -323,14 +328,16 @@ OP_TYPE_MAP: dict[str, type] = {
     "reconcile": ReconcileOp,
 }
 
-# Ops that only the human actor can perform
-HUMAN_AUTHORITY_OPS: frozenset[str] = frozenset({
+# Ops that only a person can perform (ADR-0067; the name predates it)
+PERSON_AUTHORITY_OPS: frozenset[str] = frozenset({
     "lock",
     "unlock",
     "discuss_clear",
     "stealth",
     "unstealth",
 })
+#: The former name of ``PERSON_AUTHORITY_OPS``.
+HUMAN_AUTHORITY_OPS = PERSON_AUTHORITY_OPS
 
 
 def dict_to_op(d: dict[str, Any]) -> Op:
@@ -514,7 +521,7 @@ class TrackerConfig:
       directory git runs programs from, which the user must ask for (owner
       ruling D4).
     - ``default_status``: the status ``add`` gives an item when none is
-      named. Must be a configured status, not a human-only one. A kind whose
+      named. Must be a configured status, not one reserved to a person. A kind whose
       ``allowed_statuses`` exclude it (invariants) keeps the rule below.
       Absent: the first blocking status the kind allows (else the kind's first
       allowed status). Built-in default: ``todo_soft`` ("resolve normally";
@@ -522,7 +529,7 @@ class TrackerConfig:
     - ``precedence_gate_enabled`` / ``precedence_gate_model``
       (``stop_hook.precedence_gate.enabled`` / ``.model``): whether
       ``htrac guidance`` asks an OpenRouter model if a ``[[tag]]``-prefaced
-      human message takes precedence, and which model. The call sends item
+      message from a person takes precedence, and which model. The call sends item
       titles and the tag to openrouter.ai, so it is OFF unless the config turns
       it on, absent key included (owner ruling D1, the one exception to the
       absent-key rule above), and it also needs ``OPENROUTER_API_KEY``. A key
@@ -569,7 +576,7 @@ class TrackerConfig:
     statuses: list[str]
     blocking_statuses: list[str]
     resolved_statuses: list[str]
-    human_only_statuses: list[str] = field(default_factory=list)
+    person_only_statuses: list[str] = field(default_factory=list)
     well_known_tags: list[str] = field(default_factory=list)
     agent_usernames: list[str] = field(default_factory=lambda: ["*_agent"])
     scope: str = "all"
@@ -586,6 +593,12 @@ class TrackerConfig:
     sync_branch: str = "dev"
     sync_github_token_env: tuple[str, ...] = ABSENT_GITHUB_TOKEN_ENV
     notices: tuple[str, ...] = ()
+
+    @property
+    def human_only_statuses(self) -> list[str]:
+        """The former name of ``person_only_statuses`` (ADR-0067), kept for
+        code written against it."""
+        return self.person_only_statuses
 
 
 def _optional_bool(
@@ -819,22 +832,37 @@ def _parse_config_dict(raw: dict[str, Any]) -> TrackerConfig:
             f"blocking_statuses and resolved_statuses overlap: {overlap}"
         )
 
-    # Parse human_only_statuses
-    human_only = stop_hook.get("human_only_statuses", [])
-    if not isinstance(human_only, list):
+    # Parse person_only_statuses (ADR-0067). The former key,
+    # human_only_statuses, is read when the new one is absent, so a config
+    # written for an older tracker keeps its reserved statuses; a config that
+    # sets both to different lists is refused rather than guessed between.
+    if "person_only_statuses" in stop_hook:
+        person_only = stop_hook["person_only_statuses"]
+        if (
+            "human_only_statuses" in stop_hook
+            and stop_hook["human_only_statuses"] != person_only
+        ):
+            raise ConfigValidationError(
+                "'stop_hook.person_only_statuses' and its former name "
+                "'stop_hook.human_only_statuses' are both set, to different "
+                "lists; keep person_only_statuses"
+            )
+    else:
+        person_only = stop_hook.get("human_only_statuses", [])
+    if not isinstance(person_only, list):
         raise ConfigValidationError(
-            "'stop_hook.human_only_statuses' must be a list"
+            "'stop_hook.person_only_statuses' must be a list"
         )
-    for s in human_only:
+    for s in person_only:
         if s not in status_set:
             raise ConfigValidationError(
-                f"human_only_statuses references unknown status '{s}'"
+                f"person_only_statuses references unknown status '{s}'"
             )
-    human_only_blocking_overlap = set(human_only) & set(blocking)
-    if human_only_blocking_overlap:
+    person_only_blocking_overlap = set(person_only) & set(blocking)
+    if person_only_blocking_overlap:
         raise ConfigValidationError(
-            f"human_only_statuses and blocking_statuses overlap: "
-            f"{human_only_blocking_overlap}"
+            f"person_only_statuses and blocking_statuses overlap: "
+            f"{person_only_blocking_overlap}"
         )
 
     # Validate per-kind allowed_statuses and deprecated_statuses
@@ -888,9 +916,9 @@ def _parse_config_dict(raw: dict[str, Any]) -> TrackerConfig:
             raise ConfigValidationError(
                 f"'default_status' references unknown status {default_status!r}"
             )
-        if default_status in human_only:
+        if default_status in person_only:
             raise ConfigValidationError(
-                f"'default_status' is human-only: {default_status!r}"
+                f"'default_status' is reserved to a person: {default_status!r}"
             )
 
     # Parse actor resolution
@@ -954,7 +982,7 @@ def _parse_config_dict(raw: dict[str, Any]) -> TrackerConfig:
         statuses=statuses,
         blocking_statuses=blocking,
         resolved_statuses=resolved,
-        human_only_statuses=human_only,
+        person_only_statuses=person_only,
         well_known_tags=well_known_tags,
         agent_usernames=agent_usernames,
         scope=scope,
@@ -1002,7 +1030,7 @@ _DEFAULT_CONFIG_RAW: dict[str, Any] = {
     "stop_hook": {
         "blocking_statuses": ["todo_hard", "todo_soft"],
         "resolved_statuses": ["done", "wont_do", "deleted"],
-        "human_only_statuses": ["deleted"],
+        "person_only_statuses": ["deleted"],
         "precedence_gate": {
             "enabled": False,
             "model": DEFAULT_PRECEDENCE_GATE_MODEL,
@@ -1082,7 +1110,7 @@ def config_source(
        ``protected_config`` for why absence is fatal (silent fallback is the
        downgrade attack) and why the in-repo file cannot be protected by
        permissions.
-    1. config.yaml (gitignored, human-owned) — if it exists, use it
+    1. config.yaml (gitignored, owned by a person) — if it exists, use it
     2. config.yaml.template (tracked, shared governance) — fallback
     3. Built-in defaults — if neither exists (returns None)
 
@@ -1205,16 +1233,59 @@ def agent_patterns_for(
 # ---------------------------------------------------------------------------
 
 
+#: The stored spelling of the person role in ``by`` (ADR-0067 decision 2).
+PERSON = "human"
+#: The stored spelling of the agent role.
+AGENT = "agent"
+
+
+def is_person(by: object) -> bool:
+    """Whether an op's ``by`` is the person role.
+
+    The one place the stored spelling is compared: authority checks, the
+    tie-break between equal clocks and the scrutiny policies all ask this,
+    so they cannot disagree about a missing or unexpected value (which is
+    never a person).
+    """
+    return by == PERSON
+
+
+def role_label(by: object) -> str:
+    """What a reader sees for an op's ``by``: ``person`` or ``agent``.
+
+    Any other value is shown as it is, so a malformed op is visible rather
+    than relabelled.
+    """
+    if by == PERSON:
+        return "person"
+    if by == AGENT:
+        return "agent"
+    return str(by) if by else "unknown"
+
+
+#: Statuses whose stored name a reader sees differently (ADR-0067 decision 2:
+#: the stored name stays, because it is data in ops and configs).
+STATUS_LABELS: dict[str, str] = {"needs_human_review": "needs a person's review"}
+
+
+def status_label(status: str) -> str:
+    """A status as text to read (``show``, the TUI). Where a status is a value
+    to type (list columns, ``--status``, JSON) the stored name is used."""
+    return STATUS_LABELS.get(status, status)
+
+
+
 def resolve_actor(agent_patterns: list[str] | None = None) -> tuple[str, str]:
     """Resolve the current OS user to (by, actor) tuple.
 
     Returns:
-        (by, actor) where by is "agent" or "human" and actor is the OS username.
+        (by, actor) where by is ``AGENT`` or ``PERSON`` (stored as "human")
+        and actor is the OS username.
 
     The resolution is based on os.getuid() — non-forgeable. The username
     is matched against glob patterns from config (default: ["*_agent"]).
-    If the username matches any pattern, the actor is resolved as "agent";
-    otherwise "human".
+    If the username matches any pattern, the actor is an agent; otherwise a
+    person.
     """
     if agent_patterns is None:
         agent_patterns = ["*_agent"]
@@ -1225,5 +1296,5 @@ def resolve_actor(agent_patterns: list[str] | None = None) -> tuple[str, str]:
 
     for pattern in agent_patterns:
         if fnmatch.fnmatch(username, pattern):
-            return ("agent", username)
-    return ("human", username)
+            return (AGENT, username)
+    return (PERSON, username)

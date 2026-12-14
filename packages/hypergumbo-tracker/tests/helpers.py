@@ -113,7 +113,7 @@ def make_test_config(**overrides: Any) -> TrackerConfig:
         "statuses": TRACKER_TEST_STATUSES,
         "blocking_statuses": TRACKER_TEST_BLOCKING_STATUSES,
         "resolved_statuses": TRACKER_TEST_RESOLVED_STATUSES,
-        "human_only_statuses": TRACKER_TEST_HUMAN_ONLY_STATUSES,
+        "person_only_statuses": TRACKER_TEST_HUMAN_ONLY_STATUSES,
         "agent_usernames": ["*_agent"],
         "lamport_branches": ["dev", "main"],
     }
@@ -160,7 +160,7 @@ def make_test_config_dict(**overrides: Any) -> dict[str, Any]:
         "stop_hook": {
             "blocking_statuses": list(TRACKER_TEST_BLOCKING_STATUSES),
             "resolved_statuses": list(TRACKER_TEST_RESOLVED_STATUSES),
-            "human_only_statuses": list(TRACKER_TEST_HUMAN_ONLY_STATUSES),
+            "person_only_statuses": list(TRACKER_TEST_HUMAN_ONLY_STATUSES),
         },
         "actor_resolution": {"agent_usernames": ["*_agent"]},
         "lamport_branches": ["dev", "main"],

@@ -239,7 +239,7 @@ class TestInitCommand:
         with pytest.raises(SystemExit) as exc:
             main(["--tracker-root", str(root), "init"])
         assert exc.value.code == EXIT_USER_ERROR
-        assert "requires human authority" in capsys.readouterr().err
+        assert "requires a person's authority" in capsys.readouterr().err
         assert not (root / "tracker" / ".ops").exists(), "refused init must not create dirs"
 
     def test_init_reads_agent_patterns_from_an_existing_config(
@@ -549,7 +549,7 @@ class TestReadCommands:
         assert "WI-a" in out
         # Should show unread message notice for WI-b
         assert "WI-b" in out
-        assert "unread human message" in out.lower()
+        assert "unread message(s) from a person" in out.lower()
         # Should show usage hint
         assert "htrac show <ID>" in out
         assert "htrac discuss <ID>" in out
@@ -1321,7 +1321,7 @@ class TestWriteCommands:
             ])
         assert exc.value.code == EXIT_USER_ERROR
         out = capsys.readouterr().out
-        assert "unread message from the human" in out
+        assert "unread message from a person" in out
         assert "Please investigate this" in out
         assert "--ack-thread" in out
 
@@ -1447,7 +1447,7 @@ class TestWriteCommands:
             ])
         assert exc.value.code == EXIT_SUCCESS
         out = capsys.readouterr().out
-        assert "unread message from the human" not in out
+        assert "unread message from a person" not in out
 
     def test_discuss_no_warning_on_clear(
         self, tmp_path: Path, capsys: pytest.CaptureFixture,
@@ -1467,7 +1467,7 @@ class TestWriteCommands:
             ])
         assert exc.value.code == EXIT_SUCCESS
         out = capsys.readouterr().out
-        assert "unread message from the human" not in out
+        assert "unread message from a person" not in out
 
     def test_discuss_no_warning_on_summarize(
         self, tmp_path: Path, capsys: pytest.CaptureFixture,
@@ -1487,7 +1487,7 @@ class TestWriteCommands:
             ])
         assert exc.value.code == EXIT_SUCCESS
         out = capsys.readouterr().out
-        assert "unread message from the human" not in out
+        assert "unread message from a person" not in out
 
     def test_discuss_shows_prior_transcript(
         self, tmp_path: Path, capsys: pytest.CaptureFixture,
@@ -1598,7 +1598,7 @@ class TestWriteCommands:
             ])
         assert exc.value.code == EXIT_SUCCESS
         out = capsys.readouterr().out
-        assert "unread message from the human" in out
+        assert "unread message from a person" in out
         assert "Check this please" in out
 
     def test_warn_unread_silently_handles_missing_item(
@@ -4057,7 +4057,7 @@ class TestFormatItemFullDiscussion:
         )
         result = _format_item_full(item)
         assert "(2 entries)" in result
-        assert "jgstern (human): Please investigate" in result
+        assert "jgstern (person): Please investigate" in result
         assert "test_agent (agent): On it" in result
 
     def test_summary_entry_prefix(self) -> None:
@@ -4510,7 +4510,7 @@ class TestCheckMessages:
         with pytest.raises(SystemExit) as exc:
             main(["--tracker-root", str(tracker_root), "check-messages"])
         assert exc.value.code == EXIT_SUCCESS
-        assert "(no unread human messages)" in capsys.readouterr().out
+        assert "(no unread messages from a person)" in capsys.readouterr().out
 
     def test_item_with_trailing_human_message(
         self, tmp_path: Path, capsys: pytest.CaptureFixture,

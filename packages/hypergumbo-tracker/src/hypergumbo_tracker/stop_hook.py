@@ -463,10 +463,10 @@ def _precedence_gate(
         return False
 
     prompt_lines = [
-        f"A human has prefaced their message with the tag [[{preface}]].",
+        f"A person has prefaced their message with the tag [[{preface}]].",
         f"The message is on tracker item {item_id}: \"{item_title}\".",
         "",
-        f"There are {len(other_ids)} other unread human message(s) on these items:",
+        f"There are {len(other_ids)} other unread message(s) from a person on these items:",
     ]
     for oid, otitle in zip(other_ids, other_titles, strict=True):
         prompt_lines.append(f"- {oid}: \"{otitle}\"")
@@ -563,7 +563,7 @@ def _build_reply_first_guidance(
     lines.append(f"# REPLY-FIRST CYCLE — {ts}")
     lines.append("")
     lines.append(
-        f"**{unread_total} unread human message(s) across "
+        f"**{unread_total} unread message(s) from a person across "
         f"{unread_total} item(s).**"
     )
     lines.append("")
@@ -598,7 +598,7 @@ def _build_reply_first_guidance(
             )
         lines.append("")
         lines.append(
-            "Reply to the escalated item(s) above first — the human's "
+            "Reply to the escalated item(s) above first — the person's "
             "preface tag was judged to carry precedence over the other "
             "unreads. Then continue with the listing below."
         )

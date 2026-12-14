@@ -134,6 +134,9 @@ from hypergumbo_tracker.hotspot_markup import render_hotspots
 from hypergumbo_tracker.id_matching import build_item_id_pattern
 from hypergumbo_tracker.item_nav_render import NavModalContent, build_nav_modal_content
 from hypergumbo_tracker.models import (
+    is_person,
+    role_label,
+    status_label,
     CompiledItem,
     FieldSchema,
     Tier,
@@ -144,7 +147,7 @@ from hypergumbo_tracker.store import (
     AmbiguousPrefixError,
     DiscussionRateLimitError,
     FrozenItemError,
-    HumanAuthorityError,
+    PersonAuthorityError,
     ItemNotFoundError,
     LockedFieldError,
 )
@@ -330,7 +333,7 @@ def _is_human_unread(
         return False
 
     # Auto-detect: last entry by agent → unread, by human → read
-    return item.discussion[-1].by != "human"
+    return not is_person(item.discussion[-1].by)
 
 
 def _item_title_text(
@@ -394,7 +397,7 @@ def _format_activity_lines(item: CompiledItem, limit: int = 10) -> list[str]:
         # The `<ts> [by]:` prefix is rendered bold + underlined so the
         # message-boundary is easy to scan when the activity pane is dense.
         lines.append(
-            f"[bold underline]{ts} \\[{entry.by}]:[/] "
+            f"[bold underline]{ts} \\[{role_label(entry.by)}]:[/] "
             f"{_escape_user(entry.message)}",
         )
 
@@ -921,7 +924,7 @@ def _format_detail_lines(
     lines.append(f"{_label('ID:')} {item.id}")
 
     lock_s = " [locked]" if "status" in item.locked_fields else ""
-    lines.append(f"{_label(f'Status{lock_s}:')} {item.status}")
+    lines.append(f"{_label(f'Status{lock_s}:')} {status_label(item.status)}")
 
     lock_p = " [locked]" if "priority" in item.locked_fields else ""
     lines.append(f"{_label(f'Priority{lock_p}:')} P{item.priority}")
@@ -988,7 +991,7 @@ def _format_detail_lines(
         lines.append(f"\n{_label(f'Discussion{lock_d} ({count} entries){badge}:')}")
         for entry in visible[-5:]:
             lines.append(
-                f"  \\[{entry.at}] {entry.by}: {_escape_user(entry.message)}"
+                f"  \\[{entry.at}] {role_label(entry.by)}: {_escape_user(entry.message)}"
             )
         if hidden > 0:
             lines.append(f"  (not shown: {hidden} deleted messages)")
@@ -1230,7 +1233,9 @@ class NewItemScreen(ModalScreen[dict[str, Any] | None]):
         # Initial status options based on first kind
         initial_kind = self._kinds[0] if self._kinds else ""
         initial_statuses = self._statuses_for_kind(initial_kind)
-        status_options: list[tuple[str, str]] = [(s, s) for s in initial_statuses]
+        status_options: list[tuple[str, str]] = [
+            (status_label(s), s) for s in initial_statuses
+        ]
         tier_options: list[tuple[str, str]] = [
             ("workspace", "workspace"),
             ("canonical", "canonical"),
@@ -1269,7 +1274,7 @@ class NewItemScreen(ModalScreen[dict[str, Any] | None]):
         kind = str(event.value)
         new_statuses = self._statuses_for_kind(kind)
         status_select = self.query_one("#status-select", Select)
-        new_options = [(s, s) for s in new_statuses]
+        new_options = [(status_label(s), s) for s in new_statuses]
         status_select.set_options(new_options)
         preselected = self._preselected_status(kind, new_statuses)
         if preselected is not None:
@@ -1356,10 +1361,10 @@ class EditItemScreen(ModalScreen[dict[str, Any] | None]):
         status_options: list[tuple[RichText | str, str]] = []
         for s in self._statuses:
             if s == self._deprecated_status:
-                label = RichText.from_markup(f"[dim]{s} (deprecated)[/dim]")
+                label = RichText.from_markup(f"[dim]{status_label(s)} (deprecated)[/dim]")
                 status_options.append((label, s))
             else:
-                status_options.append((s, s))
+                status_options.append((status_label(s), s))
 
         with Vertical(id="modal-dialog"):
             yield Static(f"Edit: {self._item.title}", id="modal-title")
@@ -3565,8 +3570,8 @@ class TrackerApp(App[None]):
     def action_toggle_edit_mode(self) -> None:
         """Ctrl-E toggles the per-message edit-mode window (WI-zonur).
 
-        Human-authority only (the underlying `edit_mode_on/off` Store methods
-        raise `HumanAuthorityError` when invoked by an agent uid). The TUI is
+        Person-authority only (the underlying `edit_mode_on/off` Store methods
+        raise `PersonAuthorityError` when invoked by an agent uid). The TUI is
         typically driven by the human, so this is the common case; on
         rejection we surface the error via a notify().
         """
@@ -4612,7 +4617,7 @@ class TrackerApp(App[None]):
             self._tracker_set.discuss(item_id, "", clear=True)
             self.notify(f"Discussion cleared for {item_id}")
             self._reload_after_write(item_id)
-        except (HumanAuthorityError, ItemNotFoundError, PermissionError) as e:
+        except (PersonAuthorityError, ItemNotFoundError, PermissionError) as e:
             self.notify(str(e), severity="error")
 
     def action_tier_move(self) -> None:
@@ -4642,7 +4647,7 @@ class TrackerApp(App[None]):
             self.notify(f"Tier moved: {move} for {item_id}")
             self._reload_after_write(item_id)
         except (
-            TierMovementError, HumanAuthorityError, ItemNotFoundError,
+            TierMovementError, PersonAuthorityError, ItemNotFoundError,
             PermissionError,
         ) as e:
             self.notify(str(e), severity="error")
@@ -4886,7 +4891,7 @@ class TrackerApp(App[None]):
                 self._tracker_set.unlock(item_id, result["unlock"])
             self.notify(f"Lock state updated for {item_id}")
             self._reload_after_write(item_id)
-        except (HumanAuthorityError, ItemNotFoundError, PermissionError) as e:
+        except (PersonAuthorityError, ItemNotFoundError, PermissionError) as e:
             self.notify(str(e), severity="error")
 
     def action_toggle_freeze(self) -> None:
@@ -4904,7 +4909,7 @@ class TrackerApp(App[None]):
                 self.notify(f"Frozen: {item.id}")
             self._reload_after_write(item.id)
         except (
-            HumanAuthorityError, FrozenItemError, ValueError,
+            PersonAuthorityError, FrozenItemError, ValueError,
             PermissionError,
         ) as e:
             self.notify(str(e), severity="error")
@@ -4930,7 +4935,7 @@ class TrackerApp(App[None]):
                 self._tracker_set.repair_drift(item.id)
                 self.notify(f"Drift repaired: {item.id}")
                 self._reload_after_write(item.id)
-            except (HumanAuthorityError, ValueError, PermissionError) as e:
+            except (PersonAuthorityError, ValueError, PermissionError) as e:
                 self.notify(str(e), severity="error")
 
         self.push_screen(

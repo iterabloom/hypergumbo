@@ -859,7 +859,7 @@ class TestFormatActivityLines:
         assert len(lines) == 2
         assert "agent" in lines[0]
         assert "First entry" in lines[0]
-        assert "human" in lines[1]
+        assert "person" in lines[1]
         assert "Second entry" in lines[1]
 
     def test_message_prefix_is_bold_underlined(self) -> None:

@@ -626,7 +626,7 @@ class TestGenerateGuidanceUnreadMessages:
         )
         content = Path(result).read_text()
         assert "REPLY-FIRST CYCLE" in content
-        assert "1 unread human message(s)" in content
+        assert "1 unread message(s) from a person" in content
         assert "WI-ur" in content
         assert "Blocking items with unread messages" in content
         assert "Take a breather" in content
@@ -748,7 +748,7 @@ class TestGenerateGuidanceUnreadMessages:
         )
         content = Path(result).read_text()
         assert "REPLY-FIRST CYCLE" in content
-        assert "2 unread human message(s)" in content
+        assert "2 unread message(s) from a person" in content
         assert "WI-hard" in content
         assert "WI-soft" in content
         # Hard item (P1) should appear before soft item (P3) in the blocking

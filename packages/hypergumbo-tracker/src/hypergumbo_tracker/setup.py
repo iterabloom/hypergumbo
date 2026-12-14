@@ -86,6 +86,7 @@ import yaml
 
 from hypergumbo_tracker import git_hooks, user_state
 from hypergumbo_tracker.models import (
+    is_person,
     _DEFAULT_CONFIG_RAW,
     ConfigValidationError,
     TrackerConfig,
@@ -147,7 +148,7 @@ def _config_chmod_fallback(path: Path, mode: int) -> None:
     # ``.agent/tracker-workspace/config.yaml`` (config_lock's callers); either
     # way the patterns are the tracker's, from the file the loader reads.
     by, username = resolve_actor(agent_patterns_for(path.parent.parent / "tracker"))
-    if by == "agent":
+    if not is_person(by):
         raise OwnershipTransferRefused(
             f"refusing to rewrite {path} as agent user {username!r}: the "
             f"copy-and-rename fallback would transfer ownership of the "
@@ -358,7 +359,7 @@ TRACKER_CONCEPTS: dict[str, dict[str, Any]] = {
     },
     "human_review_status": {
         "requires_status": "needs_human_review",
-        "description": "Agents should know about needs_human_review, the status for human triage",
+        "description": "Agents should know about needs_human_review, the status for a person's review",
         "patterns": [
             r"needs_human_review",
         ],
@@ -366,8 +367,8 @@ TRACKER_CONCEPTS: dict[str, dict[str, Any]] = {
         "suggestion": (
             "Add to your agent instructions:\n"
             "  Use `needs_human_review` status for governance proposals, architectural\n"
-            "  questions, or anything requiring human judgment. This status {stopping}\n"
-            "  — the human triages these items in the TUI."
+            "  questions, or anything requiring a person's judgment. This status {stopping}\n"
+            "  — a person triages these items in the TUI."
         ),
     },
 }
@@ -417,11 +418,11 @@ def _offered_statuses(config: TrackerConfig) -> list[str]:
 
 
 def _agent_resolutions(config: TrackerConfig) -> list[str]:
-    """Resolved statuses an agent may set: offered, and not human-only."""
+    """Resolved statuses an agent may set: offered, and not reserved to a person."""
     offered = set(_offered_statuses(config))
     return [
         s for s in config.resolved_statuses
-        if s in offered and s not in config.human_only_statuses
+        if s in offered and s not in config.person_only_statuses
     ]
 
 
@@ -535,7 +536,7 @@ Omitting the rationale loses context about why work was completed or deferred.
     parts.append(
         """
 **Unread Messages:** Use `htrac check-messages` to see items \
-with unread human discussion messages.
+with unread discussion messages from a person.
 
 **Quick Reference:**
 | Command | Purpose |
@@ -548,8 +549,8 @@ with unread human discussion messages.
         parts.append(
             """
 **`needs_human_review` status:** Use this for governance proposals, \
-architectural questions, or anything requiring human judgment. Items with \
-this status are visible in the TUI for human triage.
+architectural questions, or anything requiring a person's judgment. Items \
+with this status are visible in the TUI for a person to triage.
 """
         )
     parts.append(
@@ -570,7 +571,7 @@ _STATUS_BEHAVIOUR: dict[str, str] = {
     "todo_soft": "Resolve normally",
     "pending_validation": "Fix deployed; validate it",
     "in_progress": "Being worked on",
-    "needs_human_review": "Do not work on; await human triage",
+    "needs_human_review": "Do not work on; await a person's review",
     "satisfied": "Holds, with positive evidence",
     "done": "Resolved",
     "wont_do": "Decided against",
@@ -587,8 +588,8 @@ def _status_behaviour(config: TrackerConfig, status: str) -> str:
             behaviour = "Resolved"
         else:
             behaviour = "Not blocking"
-    if status in config.human_only_statuses:
-        behaviour += " (human only)"
+    if status in config.person_only_statuses:
+        behaviour += " (person only)"
     return behaviour
 
 
@@ -598,7 +599,7 @@ def _status_behaviour(config: TrackerConfig, status: str) -> str:
 _DECISION_TREE: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Is this a structural/invariant issue?", ("violated", "todo_hard")),
     ("Is this a normal backlog item?", ("todo_soft",)),
-    ("Does this need human judgment?", ("needs_human_review",)),
+    ("Does this need a person's judgment?", ("needs_human_review",)),
 )
 
 
@@ -1225,20 +1226,20 @@ def _check_actor_resolution(
     config_path, _protected = authoritative_config(root, repo_root)
     by, username = resolve_actor(agent_patterns_for(root / "tracker"))
 
-    if by != "agent":
+    if is_person(by):
         return CheckResult(
             name="actor_resolution",
             status="ok",
-            message=f"Actor resolution: '{username}' is human",
+            message=f"Actor resolution: '{username}' is a person",
         )
 
-    blocked = "Human-only commands (lock, stealth, discuss --clear) are blocked."
+    blocked = "Commands reserved to a person (lock, stealth, discuss --clear) are blocked."
     if _detect_shared_group(root) is not None:
         return CheckResult(
             name="actor_resolution",
             status="ok",
             message=f"Actor resolution: '{username}' is the agent account (two-user setup)",
-            details=[blocked, "Run those from the human account."],
+            details=[blocked, "Run those from the person's account."],
         )
 
     return CheckResult(
@@ -1294,7 +1295,7 @@ def _check_config_ownership(
     current_uid = os.getuid()
 
     # Check if any config is NOT owned by the current human user
-    if by == "agent":
+    if not is_person(by):
         wrong_owner = [p for p in existing if p.stat().st_uid == current_uid]
         if wrong_owner:
             return CheckResult(
@@ -1303,7 +1304,7 @@ def _check_config_ownership(
                 message="config.yaml is owned by the agent user",
                 details=[
                     "Config controls governance settings and should be owned",
-                    "by the human user. As the human user, run:",
+                    "by the person's account. From the person's account, run:",
                     f"  sudo chown $(whoami) {' '.join(str(p) for p in wrong_owner)}",
                 ],
             )
@@ -1355,7 +1356,7 @@ def _check_config_ownership(
     return CheckResult(
         name="config_ownership",
         status="ok",
-        message="config.yaml owned by human user",
+        message="config.yaml owned by the person's account",
     )
 
 
@@ -1533,7 +1534,7 @@ def _check_install_provenance(
     not pedantic.** The check lives inside the artifact it is checking, so an
     agent that can rewrite the package can rewrite this function too. It cannot
     defend against a hostile agent and does not claim to. What it does is catch
-    the ordinary mistake: a human running human-authority commands out of the
+    the ordinary mistake: a human running person-authority commands out of the
     agent's virtualenv (history: INV-hivog).
 
     Why it matters at all: commands gated on human authority (``init``,
@@ -1559,7 +1560,7 @@ def _check_install_provenance(
     )
     shape = "editable, from the checkout" if in_checkout else "installed"
 
-    if by == "agent":
+    if not is_person(by):
         return CheckResult(
             name="install_provenance",
             status="ok",
@@ -1571,19 +1572,19 @@ def _check_install_provenance(
         return CheckResult(
             name="install_provenance",
             status="ok",
-            message=f"Human-authority code is writable only by {username} ({shape})",
+            message=f"The code that decides a person's authority is writable only by {username} ({shape})",
         )
 
     return CheckResult(
         name="install_provenance",
         status="warn",
-        message="Human-authority commands are running from code another user can modify",
+        message="Commands reserved to a person are running from code another account can modify",
         details=[
             f"Running: {pkg_dir} ({shape})",
             *(f"  {p}" for p in problems[:6]),
             "",
             "Install the tracker under your OWN account, non-editable, from a",
-            "commit you have reviewed -- then run human-authority commands from",
+            "commit you have reviewed -- then run commands reserved to a person from",
             "that copy only, by absolute path. 'htrac setup' prints the exact",
             "commands when run as the agent.",
             "NOTE: this check cannot detect a hostile agent -- it lives in the",
@@ -1639,14 +1640,14 @@ def _check_config_permissions(
             message="config.yaml is read-only (0444)",
         )
 
-    if by == "agent":
+    if not is_person(by):
         return CheckResult(
             name="config_permissions",
             status="warn",
             message="config.yaml is not read-only (0444)",
             details=[
                 "Config controls governance settings and should be read-only.",
-                "As the human user, run:",
+                "From the person's account, run:",
                 *(f"  chmod 444 {p}" for p in wrong_mode),
             ],
         )
@@ -3620,8 +3621,8 @@ def _human_install_lines(repo_root: Path | None, pkg_dir: Path) -> list[str]:
     """
     lines = [
         "# ── One-time: install the tracker under YOUR account ───",
-        "# Human-authority commands (init, lock, stealth, reconcile-reset,",
-        "# fork-setup, configure, setup) decide in CODE what human authority",
+        "# Commands reserved to a person (init, lock, stealth, reconcile-reset,",
+        "# fork-setup, configure, setup) decide in CODE what a person's authority",
         "# means. Run them from the agent's venv and that code is the agent's",
         "# to rewrite. This install is non-editable and lives under your home.",
     ]
@@ -3668,7 +3669,7 @@ def generate_human_shim(root: Path) -> str:
 
     Every invocation it prints is an absolute path into the human's own copy;
     the agent's venv is never mentioned. Telling the human to ``source`` the
-    agent's virtualenv would have them run human-authority commands out of an
+    agent's virtualenv would have them run person-authority commands out of an
     agent-writable install (history: INV-hivog).
     """
     # Find repo root (git root or parent of .agent/)
@@ -3695,7 +3696,7 @@ def generate_human_shim(root: Path) -> str:
     needs_traversal = str(repo_root).startswith(str(agent_home))
 
     lines: list[str] = []
-    lines.append("# ── Paste into the human user's terminal ──────────────")
+    lines.append("# ── Paste into a terminal of the person's account ─────")
 
     if needs_traversal:
         lines.append(f"sudo chmod o+rx {agent_home}")
