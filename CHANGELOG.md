@@ -29,6 +29,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 ### Development tools and CI
 
+- **CODEOWNERS names the owner's account that has a seat on the repository** (`@josh-iterabloom`), so a required code-owner review can take effect; the account it named could not review. It now also covers the CI definitions (`.woodpecker/`, `.github/workflows/`), so a pull request cannot change the checks that judge it without the owner, and leaves the tracker's ops directories without an owner so tracker syncs are not held for review.
 - **Hypergumbo's `reference-transaction` and `post-checkout` hooks run `tracker git-hook`**, the tracker's command for restoring pending ops after `git reset --hard` or `git checkout`, instead of carrying their own copy of when to restore (not during a merge, pull, rebase or fetch, not on a file checkout, not while a sync holds the suppression lock). What they do is unchanged.
 
 - **The tracker's web server is its `[serve]` extra**, so CI, `scripts/dev-install` and `scripts/release-check`'s audit install `hypergumbo-tracker[serve]`. The tracker can be adopted in any repository with nothing of hypergumbo's (`htrac`, its README, tracker 0.13.0); with hypergumbo's config, which sets none of the new keys, its paths, sync target (origin/dev), token variable (`HG_GITHUB_TOKEN`), wrapper scripts and new-item statuses are unchanged.

@@ -1,6 +1,8 @@
 # CODEOWNERS — governance-file review gate.
 #
-# Every path below requires review/approval from @jgstern (the human maintainer).
+# Every path below requires review/approval from @josh-iterabloom (the owner's
+# account with a seat on the repository; GitHub ignores an owner without write
+# access, so naming any other account would leave the gate empty).
 # The agent account (jgstern-agent) must NOT self-approve or self-merge PRs that
 # touch these files (AGENTS.md §Governance Files). This file is the forge-enforced
 # mirror of that authoritative list; the rot-guard test
@@ -9,24 +11,36 @@
 # SYNTAX: GitHub reads this as gitignore-style globs (leading "/" anchors to the
 # repo root; a trailing "/" matches a directory and everything under it) — NOT
 # Forgejo/Gitea's regex. It was migrated regex -> glob during the Codeberg ->
-# GitHub migration (PR-E). While Codeberg remains origin, code-owner enforcement
-# there is backstopped by the human merging every governance PR manually.
+# GitHub migration (PR-E). GitHub enforces it only where branch protection (or a
+# ruleset) on dev and main turns on "Require review from Code Owners"; without
+# that, it only chooses whom a review is requested from.
+#
+# GitHub applies the LAST matching line, so the owner-less tracker ops lines
+# must stay below /.agent/.
 
 # --- Agent-policy & governance config --------------------------------------
-/AGENTS.md                     @jgstern
-/ALLOWED_WEBSITES.md           @jgstern
-/AUTONOMOUS_MODE.txt.default   @jgstern
-/CODEOWNERS                    @jgstern
+/AGENTS.md                     @josh-iterabloom
+/ALLOWED_WEBSITES.md           @josh-iterabloom
+/AUTONOMOUS_MODE.txt.default   @josh-iterabloom
+/CODEOWNERS                    @josh-iterabloom
 
 # --- Git hooks, installation & agent-policy validation ---------------------
-/.githooks/                    @jgstern
-/.agent/                       @jgstern
-/scripts/install-hooks         @jgstern
-/scripts/validate-agents.sh    @jgstern
+/.githooks/                    @josh-iterabloom
+/.agent/                       @josh-iterabloom
+# Tracker ops: no owner. Auto-sync merges them without review (as before this
+# file was enforced); signed ops (ADR-0066) are their protection.
+/.agent/tracker/.ops/
+/.agent/tracker-workspace/.ops/
+/scripts/install-hooks         @josh-iterabloom
+/scripts/validate-agents.sh    @josh-iterabloom
 
 # --- Forge-automation scripts (CI / PR / failover) -------------------------
-/scripts/auto-pr               @jgstern
-/scripts/merge-pr               @jgstern
-/scripts/contribute            @jgstern
-/scripts/ci-debug              @jgstern
-/scripts/lib/forgejo-api.sh    @jgstern
+/scripts/auto-pr               @josh-iterabloom
+/scripts/merge-pr               @josh-iterabloom
+/scripts/contribute            @josh-iterabloom
+/scripts/ci-debug              @josh-iterabloom
+/scripts/lib/forgejo-api.sh    @josh-iterabloom
+
+# --- CI definitions: a pull request must not change the checks that judge it ---
+/.woodpecker/                  @josh-iterabloom
+/.github/workflows/            @josh-iterabloom
