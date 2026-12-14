@@ -84,6 +84,7 @@ ambiguous_names:
   - bind          # socket.bind vs any .bind()
   - start         # Process.start vs any .start()
   - next          # Scanner.next vs builtins.next()
+  - list          # tarfile.TarFile.list (prints) vs builtin list(); flagged by test_ambiguous_names_completeness
   - dump          # json.dump vs any .dump()
   - input         # fileinput.input (fs_read) vs builtins.input (ipc_recv):
   # WI-jabus: the class-qualified receiver rows added for the self-claims gate
