@@ -24,6 +24,11 @@ since skipping it would un-revoke every key it names. The account's own key
 is ``signing.key`` in the user's settings (``user_signing_key``), never the
 repository's config (decision 4).
 
+Reading (decisions 5, 8 and 9): ``OpGate`` is what ``compile_ops`` consults.
+An op passes when its accepted signature verifies (remembered in
+``VerifiedCache``) or, having none, when a manifest a person signed lists
+its payload digest (``load_manifests``; ``htrac signing adopt`` writes one).
+
 The ``sig`` field holds one or more ``<scheme>:<body>`` entries separated by
 spaces (decision 13). The scheme here is ``sshsig``: the body is the armored
 SSH signature with its BEGIN/END lines removed and its lines joined. Which
@@ -65,6 +70,10 @@ NAMESPACE_OP = "hypergumbo-tracker-op"
 NAMESPACE_KRL = "hypergumbo-tracker-krl"
 NAMESPACE_MANIFEST = "hypergumbo-tracker-manifest"
 PAYLOAD_VERSION = "hypergumbo-tracker-op/1"
+MANIFEST_VERSION = "hypergumbo-tracker-manifest/1"
+#: Where manifests live, in the repository's ``.agent/tracker/``: committed
+#: and shared, since only a key root certified for a person can sign one.
+MANIFESTS = "manifests"
 SIG_FIELD = "sig"
 SSHSIG = "sshsig"
 
@@ -487,6 +496,10 @@ class OpGate:
     trust: TrustRoot | None
     problem: str
     cache: VerifiedCache
+    #: Payload digests from the manifests a person signed (decision 9).
+    manifested: frozenset[str] = frozenset()
+    #: Manifests found but not used, each with why.
+    manifest_problems: tuple[str, ...] = ()
 
     @cached_property
     def fingerprint(self) -> str:
@@ -499,6 +512,7 @@ class OpGate:
             h.update(self.trust.allowed_signers.read_bytes() + b"\0")
             if self.trust.krl is not None:
                 h.update(self.trust.krl.read_bytes())
+        h.update(b"\0manifested\0" + "\n".join(sorted(self.manifested)).encode())
         return h.hexdigest()
 
     def check(self, item_id: str, op: Mapping[str, Any]) -> str | None:
@@ -506,8 +520,13 @@ class OpGate:
         if self.trust is None:
             return self.problem
         sig = op.get(SIG_FIELD)
-        if not sig:
-            return "unsigned"
+        if not any(scheme in self.accepted for scheme, _ in parse_sig(sig)):
+            # No signature that counts: an op a person's manifest lists
+            # passes (decision 9); a signature that counts but fails does
+            # not, since a manifest vouches for old ops, not bad ones.
+            if payload_digest(item_id, op) in self.manifested:
+                return None
+            return "unsigned" if not sig else "no signature of an accepted scheme"
         key = hashlib.sha256(
             f"{self.fingerprint}\0{payload_digest(item_id, op)}\0{sig}".encode()
         ).hexdigest()
@@ -565,7 +584,14 @@ def build_gate(
             problem = "no anchors to verify against (no allowed_signers where the config is read)"
         else:
             trust = source.root
-    return OpGate(mode, tuple(accepted), trust, problem, VerifiedCache(cache_path))
+    manifested: frozenset[str] = frozenset()
+    manifest_problems: tuple[str, ...] = ()
+    if trust is not None:
+        manifested, manifest_problems = load_manifests(tracker_root / "tracker", trust)
+    return OpGate(
+        mode, tuple(accepted), trust, problem, VerifiedCache(cache_path),
+        manifested, manifest_problems,
+    )
 
 
 def gate_for(config: Any, tracker_root: Path) -> OpGate | None:
@@ -577,3 +603,85 @@ def gate_for(config: Any, tracker_root: Path) -> OpGate | None:
         config.signing_mode, config.signing_accepted, tracker_root,
         cache_path=verified_cache_path(tracker_root),
     )
+
+
+# ---------------------------------------------------------------------------
+# Manifests: a person vouches for the ops written before signing (decision 9)
+# ---------------------------------------------------------------------------
+
+
+def manifest_payload(actor: str, at: str, digests: Iterable[str]) -> bytes:
+    """The bytes of a manifest file, which are the bytes signed: canonical
+    JSON naming the person, the time, and the sorted payload digests."""
+    return json.dumps(
+        {"v": MANIFEST_VERSION, "by": "human", "actor": actor, "at": at,
+         "ops": sorted(set(digests))},
+        sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+    ).encode()
+
+
+def _with_anchors_for(namespace: str, trust: TrustRoot, tmp: Path) -> TrustRoot:
+    """*trust* for *namespace*: its anchors as ``cert-authority`` lines in a
+    file under *tmp*, and its revocation list (the anchor line in
+    ``allowed_signers`` names the op namespace only)."""
+    anchors = tmp / ALLOWED_SIGNERS
+    anchors.write_text("".join(
+        f'* namespaces="{namespace}",cert-authority {key}\n'
+        for key in anchor_keys(trust.allowed_signers)
+    ))
+    return TrustRoot(anchors, krl=trust.krl)
+
+
+def write_manifest(
+    tracker_dir: Path, actor: str, at: str, digests: Iterable[str], key: SigningKey,
+) -> Path:
+    """Sign and write a manifest under ``<tracker_dir>/manifests/``, the
+    signature beside it as ``<name>.sig``; returns the manifest's path."""
+    payload = manifest_payload(actor, at, digests)
+    body = SshSig().sign(payload, key, NAMESPACE_MANIFEST)
+    directory = tracker_dir / MANIFESTS
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / f"{at.replace(':', '')}-{actor}.json"
+    path.write_bytes(payload)
+    path.with_name(path.name + ".sig").write_text(_armor(body))
+    return path
+
+
+def load_manifests(
+    tracker_dir: Path, trust: TrustRoot,
+) -> tuple[frozenset[str], tuple[str, ...]]:
+    """The digests of every manifest under *tracker_dir* whose signature
+    verifies for ``person:<actor>`` at its own ``at`` (a manifest signed by
+    an agent's key does not count), and why each other one was not used."""
+    directory = tracker_dir / MANIFESTS
+    digests: set[str] = set()
+    problems: list[str] = []
+    paths = sorted(directory.glob("*.json")) if directory.is_dir() else []
+    if not paths:
+        return frozenset(), ()
+    with tempfile.TemporaryDirectory(prefix="htrac-manifest-") as tmp:
+        anchors = _with_anchors_for(NAMESPACE_MANIFEST, trust, Path(tmp))
+        for path in paths:
+            sig = path.with_name(path.name + ".sig")
+            try:
+                payload = path.read_bytes()
+                data = json.loads(payload)
+                if data.get("v") != MANIFEST_VERSION or not is_person(data.get("by")):
+                    problems.append(f"{path.name}: not a manifest of this version by a person")
+                    continue
+                ok = sig.is_file() and SshSig().verify(
+                    payload, _unarmor(sig.read_text()), trust=anchors,
+                    principal=f"person:{data['actor']}", namespace=NAMESPACE_MANIFEST,
+                    at=verify_time(data["at"]),
+                )
+            except (OSError, ValueError, KeyError, AttributeError, SigningError) as e:
+                problems.append(f"{path.name}: unreadable ({e})")
+                continue
+            if not ok:
+                problems.append(
+                    f"{path.name}: its signature does not verify for "
+                    f"person:{data['actor']}"
+                )
+                continue
+            digests.update(data.get("ops", []))
+    return frozenset(digests), tuple(problems)
