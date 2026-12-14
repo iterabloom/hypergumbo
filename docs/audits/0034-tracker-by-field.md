@@ -146,6 +146,17 @@ reachable from the agent account (proves presence, not what was approved). And c
 than one channel: what the owner says in a session never reaches the tracker, so "unread" covers the
 tracker's channel only.
 
+Owner ruling on what that leaves (2026-12-13): the options above are all less convenient than working as
+today, and few acts should need the owner by hand, "such as" deleting an item, unfreezing one, and moving one
+out of `needs_human_review`. The first two are enforced (an agent's `update --status deleted` exits 1;
+`unfreeze` raises `HumanAuthorityError`). The third is a convention, and the owner ruled it should stay one:
+"leaving needs_human_review unenforced (mechanically) is fine. ie it should be that way" (WI-tuzop, closed
+won't-do). So the human-only set is small and done in the owner's own account, and everything else is the
+agent acting on the owner's behalf. Signing (ADR-0066) would make that small set unforgeable without adding
+steps to the owner's ordinary work. The code's human-only set is larger than the owner's list (lock, unlock,
+freeze, `discuss --clear`, stealth, edit mode, reconcile-reset, repair-drift, fork-setup, init, configure);
+whether those stay is open.
+
 ## Not checked
 
 - Test files, playbooks other than through AGENTS.md, and changelogs were not inventoried.
