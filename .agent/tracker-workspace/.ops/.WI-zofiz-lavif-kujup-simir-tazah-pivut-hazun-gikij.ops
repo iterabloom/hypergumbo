@@ -22,3 +22,25 @@
     pr_ref:  # 1914
     description: "GOAL (LATER, per ruling): htrac setup can install, when the repo opts in, git hooks that restore pending tracker ops from the journal automatically, and hypergumbo's own .githooks call the package's entry point instead of keeping a second copy of the recovery logic.\n\nPer ~/hypergumbo_lab_notebook/htrac_standalone_packaging_plan_12042026_2246.md §4 gap 4, §5 Step 6, owner ruling D4 (2026-12-13, plan §8): document the absence now (its own item), ship opt-in hooks LATER: this item.\n\nFACTS (dev 693c725c2): restore runs from the monorepo's .githooks/reference-transaction and .githooks/post-checkout (the journal.py module docstring describes the mechanism); setup installs no hook.\n\nCARE: .githooks/** is a governance file in this repo: changing hypergumbo's hooks needs the owner's approval (AGENTS.md approval workflow). Installing hooks into someone else's repository is intrusive: opt-in only, never overwrite an existing hook, and say what was installed.\n\nCLOSE WHEN: setup with the opt-in installs the hooks in a fresh repo, a test shows a git clean / stash / checkout followed by the hook restores the pending ops, and hypergumbo's .githooks call the shared entry point (with owner approval)."  # 1914
     fields: {}  # 1914
+- op: update  # 19c6
+  at: '2026-12-13T22:46:06Z'  # 19c6
+  by: agent  # 19c6
+  actor: jgstern_agent  # 19c6
+  clock: 2  # 19c6
+  nonce: 19c6  # 19c6
+  set:  # 19c6
+    status: todo_hard  # 19c6
+- op: discuss  # 5444
+  at: '2026-12-13T22:46:06Z'  # 5444
+  by: agent  # 5444
+  actor: jgstern_agent  # 5444
+  clock: 3  # 5444
+  nonce: '5444'  # 5444
+  message: "Owner approval (2026-12-13, in session): implement now, and the PR touching .githooks/** may be merged with auto-pr WITHOUT --gov (self-merge approved for this item's change)."  # 5444
+- op: discuss  # 3c8b
+  at: '2026-12-13T23:35:29Z'  # 3c8b
+  by: agent  # 3c8b
+  actor: jgstern_agent  # 3c8b
+  clock: 4  # 3c8b
+  nonce: 3c8b  # 3c8b
+  message: "Owner approval (2026-12-13, in session): the stale comment in scripts/auto-pr (line 720, 'skip tracker recover') is fixed in this same PR, which may still be merged without --gov."  # 3c8b
