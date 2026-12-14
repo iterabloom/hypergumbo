@@ -156,8 +156,12 @@ agent acting on the owner's behalf. Signing (ADR-0066) would make that small set
 steps to the owner's ordinary work. The code's human-only set is larger than the owner's list (lock, unlock,
 freeze, `discuss --clear`, stealth, edit mode, reconcile-reset, repair-drift, fork-setup, init, configure);
 the owner ruled they stay restricted, but the set is no longer to be called "human" only
-(`human_only_statuses`, `HumanAuthorityError`, "requires human authority", "(human only)"); its name is
-chosen with the rest of the vocabulary.
+(`human_only_statuses`, `HumanAuthorityError`, "requires human authority", "(human only)"). The owner then
+chose **person** (2026-12-13): a person is an account acting on its own behalf, the one an act's
+responsibility comes to rest with (the legal sense: a bearer of rights and duties). No conflicting use of the
+word was found in the repository; "personal access token" and "persona" are near. Whether **agent** stays
+the name for an account acting on a person's behalf is undecided; the proposed records need no noun for it
+(an op names its author and the person it is for).
 
 ## Not checked
 
