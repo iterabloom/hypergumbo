@@ -105,6 +105,20 @@ cannot be moved to another item, re-dated or claimed by another account.
 
 Available now:
 
+- With `signing.mode` set to `warn` or `enforce`, every op written to an
+  item is signed with the account's key: `signing.key` in the account's own
+  settings, `$XDG_CONFIG_HOME/hypergumbo-tracker/config.yaml` (by default
+  `~/.config/...`), never the repository's config:
+
+  ```yaml
+  signing:
+    key: ~/.ssh/htrac_ed25519-cert.pub   # the certificate root signed
+  ```
+
+  The private key sits beside the certificate or is loaded in `ssh-agent`.
+  Without a usable key, `enforce` refuses the write and `warn` writes the op
+  unsigned, saying so on stderr once per command. The edit-mode log, which stays in one
+  clone, is not signed.
 - `htrac verify` checks every op against the anchors and exits 1 if any op
   is unsigned, carries no signature of an accepted scheme, or fails to verify.
   `--json` gives the counts and each failure.
@@ -117,8 +131,8 @@ Available now:
   altered one makes `htrac verify` fail rather than be ignored.
 - The config keys `signing.mode` and `signing.accepted` (below).
 
-Not yet built: signing ops as they are written, checking them when items are
-read (so `warn` and `enforce` have no effect yet), the manifest that covers
+Not yet built: checking ops when items are read (so `warn` and `enforce`
+differ only in what they do when an op cannot be signed), the manifest that covers
 ops written before signing, and the `htrac keys` wizard root uses to make the
 anchor and certificates.
 

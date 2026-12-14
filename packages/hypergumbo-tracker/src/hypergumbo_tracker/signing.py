@@ -13,7 +13,16 @@ does not hold it; it comes from the file) and every field of the op except
 ``sig``. The values are the ones the ops parser reads back, so YAML layout,
 key order and the per-line nonce comments do not change the payload; writers
 therefore sign the op as it reads back after serialization, never the dict
-they built (``Store`` does this).
+they built (``store.seal_op`` does this for every item writer).
+
+Where trust and keys come from: ``find_trust_root`` reads the anchors where
+the config is read, the host-protected directory when the host has one (and
+then nowhere else), else ``.agent/tracker/allowed_signers``; a revocation
+list beside them counts only with the anchor's signature over it, and an
+unsigned or altered one raises ``TrustError`` rather than being skipped,
+since skipping it would un-revoke every key it names. The account's own key
+is ``signing.key`` in the user's settings (``user_signing_key``), never the
+repository's config (decision 4).
 
 The ``sig`` field holds one or more ``<scheme>:<body>`` entries separated by
 spaces (decision 13). The scheme here is ``sshsig``: the body is the armored
@@ -36,8 +45,8 @@ about 3.5 ms a call (decision 5 caches verified ops). Tested with OpenSSH 9.6.
 from __future__ import annotations
 
 import datetime
-import hashlib
 import json
+import os
 import shutil
 import subprocess  # nosec B404 — ssh-keygen is how ops are signed (ADR-0066)
 import tempfile
@@ -45,6 +54,8 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
+
+import yaml
 
 from hypergumbo_tracker.models import config_source, is_person
 
@@ -88,12 +99,6 @@ def canonical_payload(item_id: str, op: Mapping[str, Any]) -> bytes:
         doc, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
         default=_jsonable,
     ).encode("utf-8")
-
-
-def payload_digest(item_id: str, op: Mapping[str, Any]) -> str:
-    """SHA-256 of the canonical payload, hex: an op's identity in manifests
-    and in the verification cache."""
-    return hashlib.sha256(canonical_payload(item_id, op)).hexdigest()
 
 
 def principal(by: object, actor: object) -> str:
@@ -356,3 +361,43 @@ def find_trust_root(
     return TrustSource(
         TrustRoot(allowed, krl=_verified_krl(directory, allowed)), where,
     )
+
+
+# ---------------------------------------------------------------------------
+# The account's own key (ADR-0066 decision 4)
+# ---------------------------------------------------------------------------
+
+#: The per-user settings file, under ``$XDG_CONFIG_HOME`` (default
+#: ``~/.config``): the user's own, never the repository's config.
+USER_SETTINGS = Path("hypergumbo-tracker") / "config.yaml"
+
+
+def user_settings_path(environ: Mapping[str, str] | None = None) -> Path:
+    """``$XDG_CONFIG_HOME/hypergumbo-tracker/config.yaml``."""
+    env = os.environ if environ is None else environ
+    base = env.get("XDG_CONFIG_HOME") or str(Path(env.get("HOME", "~")) / ".config")
+    return Path(base).expanduser() / USER_SETTINGS
+
+
+def user_signing_key(environ: Mapping[str, str] | None = None) -> SigningKey | None:
+    """The certificate named by ``signing.key`` in the user's settings, or
+    None when the file or the key is absent. The private key sits beside the
+    certificate or is loaded in ``ssh-agent``; ``ssh-keygen`` finds it either
+    way. ``SigningError`` when the setting is there but unusable."""
+    path = user_settings_path(environ)
+    if not path.is_file():
+        return None
+    try:
+        raw = yaml.safe_load(path.read_text()) or {}
+    except yaml.YAMLError as e:
+        raise SigningError(f"{path}: not valid YAML: {e}") from e
+    section = raw.get("signing") if isinstance(raw, dict) else None
+    if section is None:
+        return None
+    value = section.get("key") if isinstance(section, dict) else None
+    if not isinstance(value, str) or not value:
+        raise SigningError(f"{path}: 'signing.key' must name a certificate file")
+    cert = Path(value).expanduser()
+    if not cert.is_file():
+        raise SigningError(f"{path}: 'signing.key' names {cert}, which does not exist")
+    return SigningKey(cert)

@@ -21,7 +21,6 @@ from hypergumbo_tracker.signing import (
     canonical_payload,
     format_sig,
     parse_sig,
-    payload_digest,
     principal,
     sign_op,
     verify_op,
@@ -106,10 +105,6 @@ class TestPayload:
     def test_unrepresentable_values_are_refused(self) -> None:
         with pytest.raises(TypeError):
             canonical_payload("I", {"x": object()})
-
-    def test_digest(self) -> None:
-        assert len(payload_digest("WI-a", _op())) == 64
-        assert payload_digest("WI-a", _op()) == payload_digest("WI-a", _op(sig="sshsig:q"))
 
 
 class TestFields:
@@ -452,3 +447,190 @@ class TestSigningConfig:
 
         with pytest.raises(ConfigValidationError, match=r"'signing\.accepted' must be"):
             self._parse({"accepted": accepted})
+
+
+# ---------------------------------------------------------------------------
+# The account's key, from the user's own settings
+# ---------------------------------------------------------------------------
+
+
+class TestUserSigningKey:
+    def test_path(self, tmp_path: Path) -> None:
+        assert signing.user_settings_path({"XDG_CONFIG_HOME": str(tmp_path)}) == (
+            tmp_path / "hypergumbo-tracker" / "config.yaml"
+        )
+        assert signing.user_settings_path({"HOME": str(tmp_path)}) == (
+            tmp_path / ".config" / "hypergumbo-tracker" / "config.yaml"
+        )
+
+    def _settings(self, tmp_path: Path, text: str) -> dict[str, str]:
+        path = tmp_path / "hypergumbo-tracker" / "config.yaml"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        return {"XDG_CONFIG_HOME": str(tmp_path)}
+
+    def test_absent(self, tmp_path: Path) -> None:
+        assert signing.user_signing_key({"XDG_CONFIG_HOME": str(tmp_path)}) is None
+        assert signing.user_signing_key(self._settings(tmp_path, "other: 1\n")) is None
+
+    def test_set(self, tmp_path: Path, keys: Keys) -> None:
+        env = self._settings(tmp_path, f"signing:\n  key: {keys.alice.certificate}\n")
+        assert signing.user_signing_key(env) == keys.alice
+
+    @pytest.mark.parametrize(("text", "match"), [
+        ("signing: [\n", "not valid YAML"),
+        ("signing: /a/path\n", "must name a certificate"),
+        ("signing:\n  key: 3\n", "must name a certificate"),
+        ("signing:\n  key: /no/such-cert.pub\n", "does not exist"),
+    ])
+    def test_unusable(self, tmp_path: Path, text: str, match: str) -> None:
+        with pytest.raises(SigningError, match=match):
+            signing.user_signing_key(self._settings(tmp_path, text))
+
+
+# ---------------------------------------------------------------------------
+# Ops are signed as they are written
+# ---------------------------------------------------------------------------
+
+
+def _signing_tracker(tmp_path: Path, mode: str) -> Path:
+    import yaml
+    from helpers import make_test_config_dict
+
+    root = tmp_path / ".agent"
+    for d in ("tracker/.ops", "tracker-workspace/.ops", "tracker-workspace/stealth"):
+        (root / d).mkdir(parents=True)
+    text = yaml.safe_dump(make_test_config_dict(signing={"mode": mode}))
+    (root / "tracker" / "config.yaml").write_text(text)
+    (root / "tracker-workspace" / "config.yaml").write_text(text)
+    return root
+
+
+def _use_key(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, key: SigningKey | None) -> None:
+    conf = tmp_path / "xdg"
+    (conf / "hypergumbo-tracker").mkdir(parents=True)
+    if key is not None:
+        (conf / "hypergumbo-tracker" / "config.yaml").write_text(
+            f"signing:\n  key: {key.certificate}\n",
+        )
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(conf))
+
+
+def _all_verify(root: Path, trust: TrustRoot) -> list[tuple[str, str]]:
+    from hypergumbo_tracker.store import _parse_ops_file
+
+    results = []
+    for path in sorted(root.rglob(".*.ops")):
+        item_id = path.name[1:-4]
+        for op in _parse_ops_file(path):
+            results.append((op["op"], verify_op(item_id, op, trust).reason))
+    return results
+
+
+class TestSignedAtWrite:
+    def test_every_writer_signs(
+        self, keys: Keys, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        mock_agent_uid: None,
+    ) -> None:
+        """add, update, discuss and a reconcile op all verify for the agent."""
+        import shutil
+
+        from hypergumbo_tracker.models import Tier
+        from hypergumbo_tracker.trackerset import TrackerSet
+
+        _use_key(monkeypatch, tmp_path, keys.certify("test_agent", "agent:test_agent"))
+        root = _signing_tracker(tmp_path, "warn")
+        ts = TrackerSet(root)
+        item_id = ts.add("work_item", "Signed", tier=Tier.WORKSPACE)
+        ts.update(item_id, set_fields={"priority": 1})
+        ts.discuss(item_id, "a message with: a colon and \"quotes\"")
+        shutil.copy(ts.workspace.item_path(item_id), ts.canonical.item_path(item_id))
+        assert item_id in ts.reconcile()
+        results = _all_verify(root, keys.trust)
+        ops = [op for op, _ in results]
+        assert {"create", "update", "discuss", "reconcile"} <= set(ops)
+        assert all(reason == "signed by agent:test_agent" for _, reason in results), results
+        assert ts.get(item_id).priority == 1  # compile reads past the sig field
+
+    def test_off_signs_nothing(
+        self, keys: Keys, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        mock_agent_uid: None,
+    ) -> None:
+        from hypergumbo_tracker.models import Tier
+        from hypergumbo_tracker.trackerset import TrackerSet
+
+        _use_key(monkeypatch, tmp_path, keys.certify("test_agent", "agent:test_agent"))
+        root = _signing_tracker(tmp_path, "off")
+        TrackerSet(root).add("work_item", "Unsigned", tier=Tier.WORKSPACE)
+        assert _all_verify(root, keys.trust) == [("create", "unsigned")]
+
+    def test_warn_without_a_key_writes_unsigned_and_says_so_once(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture, mock_agent_uid: None,
+    ) -> None:
+        from hypergumbo_tracker.models import Tier
+        from hypergumbo_tracker.trackerset import TrackerSet
+
+        _use_key(monkeypatch, tmp_path, None)
+        root = _signing_tracker(tmp_path, "warn")
+        ts = TrackerSet(root)
+        item_id = ts.add("work_item", "No key", tier=Tier.WORKSPACE)
+        ts.discuss(item_id, "second write")
+        err = capsys.readouterr().err
+        assert err.count("warning: ops are written unsigned") == 1
+        assert "this account has no signing key: set signing.key in" in err
+        assert len(ts.get(item_id).discussion) == 1
+
+    def test_enforce_without_a_key_refuses_the_write(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mock_agent_uid: None,
+    ) -> None:
+        from hypergumbo_tracker.models import Tier
+        from hypergumbo_tracker.trackerset import TrackerSet
+
+        _use_key(monkeypatch, tmp_path, None)
+        root = _signing_tracker(tmp_path, "enforce")
+        with pytest.raises(SigningError, match=r"not written \(signing\.mode is enforce\)"):
+            TrackerSet(root).add("work_item", "Refused", tier=Tier.WORKSPACE)
+        assert list(root.rglob(".*.ops")) == []
+
+    def test_enforce_refuses_an_append_and_leaves_the_file(
+        self, keys: Keys, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        mock_agent_uid: None,
+    ) -> None:
+        """A key ssh-keygen cannot use (its private half gone) fails inside
+        the append's lock; the file is as it was."""
+        import shutil
+
+        from hypergumbo_tracker.models import Tier
+        from hypergumbo_tracker.trackerset import TrackerSet
+
+        d = tmp_path / "k"
+        d.mkdir()
+        key = keys.certify("test_agent", "agent:test_agent")
+        cert = d / "test_agent-cert.pub"
+        shutil.copy(key.certificate, cert)
+        shutil.copy(key.certificate.with_name("test_agent"), d / "test_agent")
+        _use_key(monkeypatch, tmp_path, SigningKey(cert))
+        root = _signing_tracker(tmp_path, "enforce")
+        ts = TrackerSet(root)
+        item_id = ts.add("work_item", "Then broken", tier=Tier.WORKSPACE)
+        path = ts.workspace.item_path(item_id)
+        before = path.read_text()
+        (d / "test_agent").unlink()
+        with pytest.raises(SigningError, match="not written"):
+            ts.discuss(item_id, "refused")
+        assert path.read_text() == before
+
+    def test_the_cli_reports_a_refusal(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture, mock_agent_uid: None,
+    ) -> None:
+        from hypergumbo_tracker.cli import main
+
+        _use_key(monkeypatch, tmp_path, None)
+        root = _signing_tracker(tmp_path, "enforce")
+        with pytest.raises(SystemExit) as exc:
+            main(["--tracker-root", str(root), "add", "--kind", "work_item",
+                  "--title", "Refused"])
+        assert exc.value.code == 1
+        assert "error: not written (signing.mode is enforce)" in capsys.readouterr().err

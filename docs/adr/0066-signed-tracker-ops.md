@@ -176,7 +176,12 @@ certify (the wizard supports both).
 
 The per-user setting `signing.key` (in the user's own settings, not the
 repository's config, per ADR-0045) names the key or the `ssh-agent` identity to
-sign with, and its certificate. Each account's key is readable only by that
+sign with, and its certificate. The settings file is
+`$XDG_CONFIG_HOME/hypergumbo-tracker/config.yaml`, the tracker's counterpart of
+ADR-0045's `$XDG_CONFIG_HOME/hypergumbo/config.toml` (YAML because the package
+supports Python 3.10, which reads no TOML); `signing.key` names the
+certificate, and `ssh-keygen` finds the private key beside it or in
+`ssh-agent`. Each account's key is readable only by that
 account. The OS keeps one person's key from another, and one agent's from
 another, provided agents do not share an account and have no `sudo` (setup
 checks the second). The agent's key is its own, not the person's and not the
