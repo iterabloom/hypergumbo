@@ -1,0 +1,52 @@
+- op: create  # c155
+  at: '2026-12-13T23:22:19Z'  # c155
+  by: agent  # c155
+  actor: jgstern_agent  # c155
+  clock: 1  # c155
+  nonce: c155  # c155
+  data:  # c155
+    kind: work_item  # c155
+    title: "Concept audit of the tracker's by: human|agent field: what it names (accountability, authority, precedence, attention) and words for it that are plain and collide with no nearby term"  # c155
+    status: todo_soft  # c155
+    priority: 2  # c155
+    parent:  # c155
+    tags:  # c155
+    - tracker  # c155
+    - concept_audit  # c155
+    - security  # c155
+    isbefore: []  # c155
+    duplicate_of: []  # c155
+    not_duplicate_of: []  # c155
+    pr_ref:  # c155
+    description: "GOAL: a fundamental concept audit (the what-if-we-dont-know-what-we-are-talking-about playbook) of the tracker's `by: human | agent` field, deciding what it should name and what it should be called, before ADR-0066 (signed ops, WI-zolif) encodes it in certificates.\n\nSUSPECT: one field carries several meanings (owner discussion, 2026-12-13):\n- kind of being (the literal reading; unknowable to the tracker: it sees an OS account, and in a one-account setup the agent is labelled human);\n- authority (human-only statuses, locks, approval, init);\n- accountability (who answers for the op);\n- precedence (store.py actor_rank: human=0 sorts first on a tie);\n- attention (check-messages: a thread is unread when its last entry is by human; the stop hook nags on it).\n\nOWNER POSITION: the consideration that matters is whether the author is answerable and accountable for its actions; \"human\" conveys that but insinuates private phenomenology, which the owner does not take to be the key consideration. Accountability is a relationship: a delegated account acts for an accountable one (alice_agent for alice), which matters once there are several people (\"whose agent\").\n\nNAMING CRITERIA (owner): widely understandable, and not easily confused with similar terms from nearby domains. Collisions found: agent (ssh-agent, user agent), principal (SSH/Kerberos), authority (certificate authority), owner (file owner, repo owner), delegate (OAuth, DNS), proxy (network), role (RBAC), accountable/responsible (confused with each other).\nCANDIDATE to test, not adopted: no category noun; record `author` and `on_behalf_of` (an author acting on its own behalf answers for itself). Open: whether approval rights need their own name, and whether precedence and the unread heuristic belong to accountability at all.\n\nCLOSE WHEN: the audit's verdict table (per meaning: keep, rename, split, drop) is filed under docs/audits/ with the chosen names, and ADR-0066 is revised to use them."  # c155
+    fields: {}  # c155
+- op: update  # 398a
+  at: '2026-12-13T23:22:30Z'  # 398a
+  by: agent  # 398a
+  actor: jgstern_agent  # 398a
+  clock: 2  # 398a
+  nonce: 398a  # 398a
+  set: {}  # 398a
+  add:  # 398a
+    isbefore: [WI-zolif-kovol-luloh-davun-ruzaj-pibad-kubub-kasot]  # 398a
+- op: discuss  # 32e9
+  at: '2026-12-13T23:28:22Z'  # 32e9
+  by: agent  # 32e9
+  actor: jgstern_agent  # 32e9
+  clock: 3  # 32e9
+  nonce: '32e9'  # 32e9
+  message: "Owner refinement (2026-12-13): \"accountability\" is too vague. Agents can give an account of their actions (explain them, reasonably accurately), so explanation is not the distinction. What differs for humans is that they are expected, to varying extents, to answer comprehensively and generally for acts they caused, even indirectly.\n\nConsequence for the audit: separate (a) giving an account (answerability: explaining what was done and why; agents do this) from (b) being where responsibility comes to rest for an outcome, direct or indirect. Literature (cited from memory, not checked here): Shoemaker, \"Attributability, Answerability, and Accountability\", Ethics 2011; the \"responsibility gap\" in AI ethics.\n\nCandidate structure: (b) is a position, not a property. With `on_behalf_of`, every chain of authors ends at one acting on its own behalf; that end answers for everything below it. Rules then follow from position: approvals and closings come from a chain's end; an agent account is never one; every op traces to whoever answers for it. A name should describe the position, not a virtue; candidate nouns that fail the collision test: \"responsible party\" (RACI's \"responsible\" = the one doing the work), \"sponsor\", \"guarantor\", \"signatory\". Possibly no noun is needed."  # 32e9
+- op: discuss  # 7ec4
+  at: '2026-12-13T23:32:41Z'  # 7ec4
+  by: agent  # 7ec4
+  actor: jgstern_agent  # 7ec4
+  clock: 4  # 7ec4
+  nonce: 7ec4  # 7ec4
+  message: "Owner correction (2026-12-13): \"humans are agents\". The sentence \"an agent can never be the end of a chain\" used \"agent\" in exactly the loaded sense under audit. Restated: an account that acts on someone else's behalf is by definition not the end of its chain. Which accounts may act on their own behalf (be where responsibility rests) is a deployment decision recorded where keys are certified (root, per ADR-0066's anchor), not a claim the tracker's vocabulary makes about what kind of being holds a key. The audit should not let any name imply that an AI can never hold that position, nor that every person does."  # 7ec4
+- op: discuss  # 22a3
+  at: '2026-12-13T23:57:21Z'  # 22a3
+  by: agent  # 22a3
+  actor: jgstern_agent  # 22a3
+  clock: 5  # 22a3
+  nonce: 22a3  # 22a3
+  message: "Owner point (2026-12-13): in practice the owner spends most of their time logged in as the agent account (jgstern_agent), because that is how the agentic harness runs; they log in as jgstern only for sudo or the tracker TUI. So the OS account identifies the session, not the decider. Consequence recorded in audit 0034 (\"How the accounts are used in practice\"): the owner's in-session decisions reach the tracker as agent-written notes (\"Owner approval (in session)\"), indistinguishable from invented approvals; the ADR needs a way for the owner to sign the acts that need it without switching accounts each time (batch countersigning from their own account/TUI; ADR-0019's authenticated channel; a touch-to-sign key, weakest). Also: conversation state spans channels; session chat never reaches the tracker."  # 22a3

@@ -1,0 +1,22 @@
+- op: create  # 59af
+  at: '2026-12-13T23:50:33Z'  # 59af
+  by: agent  # 59af
+  actor: jgstern_agent  # 59af
+  clock: 1  # 59af
+  nonce: 59af  # 59af
+  data:  # 59af
+    kind: work_item  # 59af
+    title: "Human-authority checks read account patterns from different configs; on a protected host the agent passes init by writing an in-repo config.yaml"  # 59af
+    status: todo_hard  # 59af
+    priority: 1  # 59af
+    parent:  # 59af
+    tags:  # 59af
+    - tracker  # 59af
+    - security  # 59af
+    - found_by_jadaz  # 59af
+    isbefore: []  # 59af
+    duplicate_of: []  # 59af
+    not_duplicate_of: []  # 59af
+    pr_ref:  # 59af
+    description: "DEFECT: the commands that decide human authority before the config loader runs read the account patterns from different places, so on a host with the root-protected config the agent account passes `init`'s human-authority check by writing an in-repo config.yaml.\n\nREPRO (2026-12-13, this host, /etc/hypergumbo-tracker exists): as jgstern_agent in a fresh repo (~/hg_wt_scratch/byrepro.*), `htrac init` -> rc 1 \"init requires human authority (current user 'jgstern_agent' is agent)\". Then write .agent/tracker/config.yaml containing `actor_resolution: {agent_usernames: [\"nobody_matches_*\"]}` and run `htrac init` again -> rc 0 \"initialized tracker at ...\". Every other command then refuses, because no protected config exists for that repo.\n\nMECHANISM (sub-agent inventory, read, not all run): resolve_actor's patterns come from:\n- Store/TrackerSet: load_config, protected-aware;\n- cli init (~2076-2097): the in-repo .agent/tracker/config.yaml only, falling back to [\"*_agent\"];\n- cli setup (~2179-2191) and setup._config_chmod_fallback (~145-150): the built-in [\"*_agent\"] only, ignoring every config;\n- configure and setup checks: the authoritative (protected-aware) config path.\nOnly init was run. Consequence beyond init not established: what init's files allow once a protected config is later added for that path was not checked.\n\nCLOSE WHEN: every caller of resolve_actor takes its patterns from one function that applies the same resolution order as load_config (protected config first, and refuses the in-repo file when /etc/hypergumbo-tracker exists); the repro above refuses at the second init (a test with a protected root); and a test lists the callers so a new one cannot read patterns elsewhere."  # 59af
+    fields: {}  # 59af

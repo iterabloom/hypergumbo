@@ -1,0 +1,21 @@
+- op: create  # 5b42
+  at: '2026-12-13T23:50:21Z'  # 5b42
+  by: agent  # 5b42
+  actor: jgstern_agent  # 5b42
+  clock: 1  # 5b42
+  nonce: 5b42  # 5b42
+  data:  # 5b42
+    kind: work_item  # 5b42
+    title: "discuss refuses a human's second message in a row as 'after an unread message from the human': the unread gate never asks who is posting"  # 5b42
+    status: todo_hard  # 5b42
+    priority: 2  # 5b42
+    parent:  # 5b42
+    tags:  # 5b42
+    - tracker  # 5b42
+    - found_by_jadaz  # 5b42
+    isbefore: []  # 5b42
+    duplicate_of: []  # 5b42
+    not_duplicate_of: []  # 5b42
+    pr_ref:  # 5b42
+    description: "DEFECT: `discuss` refuses to post without --ack-thread whenever the item's trailing discussion entries are by: human, without asking who is posting. A human's second message in a row is refused as coming \"after an unread message from the human\" (their own).\n\nREPRO (2026-12-13, dev + recovery-hooks branch): a throwaway repo whose config's agent_usernames matches no account (so the caller resolves as human), protected root pointed away (in-process, ~/hg_wt_scratch/byrepro_b2.py). `add` an item, `discuss <id> \"first message\"` (rc 0), `discuss <id> \"second message, same person\"` -> rc 1, \"Your addition to the Activity/Discussion for this item comes after an unread message from the human: [..] jgstern_agent: first message ... re-run with --ack-thread\". The thread then holds only [('human', 'jgstern_agent', 'first message')].\n\nMECHANISM: cli.py ~1043-1047 checks has_unread_human_messages / unread_human_messages (store.py ~922-947: trailing entries with by == human) and never calls resolve_actor. \"Unread\" is defined from the agent's side only; the TUI defines it from the other side (tui.py _is_human_unread: last entry by != human). Extent swept (read, sub-agent inventory): ready, check-messages, update --note warnings and the stop hook use the same trailing-human rule but only warn or list; discuss is the one that refuses. Not checked: TUI posting path.\n\nCLOSE WHEN: a human posting after their own message is not asked for --ack-thread (a test), an agent posting after a human's unread message still is (a test), and the rule for whose messages count as unread to whom is stated where has_unread_human_messages is defined. The concept audit WI-jadaz may rename the roles; this fix should not wait for it."  # 5b42
+    fields: {}  # 5b42

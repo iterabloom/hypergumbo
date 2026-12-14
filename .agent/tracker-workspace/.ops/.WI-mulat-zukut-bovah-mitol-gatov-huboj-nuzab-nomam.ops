@@ -1,0 +1,22 @@
+- op: create  # f273
+  at: '2026-12-13T22:58:24Z'  # f273
+  by: agent  # f273
+  actor: jgstern_agent  # f273
+  clock: 1  # f273
+  nonce: f273  # f273
+  data:  # f273
+    kind: work_item  # f273
+    title: "Root sets up and maintains the tracker's signing keys with an interactive wizard (htrac keys), refusing to run as root from code another account can write"  # f273
+    status: todo_soft  # f273
+    priority: 2  # f273
+    parent:  # f273
+    tags:  # f273
+    - tracker  # f273
+    - htrac_standalone  # f273
+    - security  # f273
+    isbefore: []  # f273
+    duplicate_of: []  # f273
+    not_duplicate_of: []  # f273
+    pr_ref:  # f273
+    description: "GOAL: root sets up and maintains the tracker's signing keys with an interactive wizard, `htrac keys` (ADR-0066 decision 9), so the guarantees of signed ops (WI-zolif) do not depend on hand-run chmod/chown and hand-edited allowed_signers.\n\nSUBCOMMANDS (ADR-0066 §9): `keys init` (each account makes its own key, 0600, and its per-user signing.key setting); `keys setup` (root: list the accounts that can write the repository with their roles, collect their public keys, show and write allowed_signers into the host-protected directory, set signing.mode, print the human's `htrac signing adopt` step); `keys add | rotate | revoke <account>` (rotate sets valid-before on the old key; revoke lists the ops that will fail and prints the human's re-attestation command); `keys audit` (one key per writing account and none for others; no sudo/wheel/admin or shared uid for agent accounts; 0600 keys, 0700 ~/.ssh, unreadable by others; ssh-agent sockets unreachable by other accounts, no agent forwarding into agent accounts; in-repo allowed_signers matches /etc; signing.mode enforce, a lower mode reported). Every write shown and confirmed, the previous file kept with a timestamp, a change log line in the root-owned directory; idempotent.\n\nSAFETY: the wizard refuses to run as root unless every file of the running package and every directory above them is root-owned and writable by no other account; otherwise, and with --print, it prints the commands instead (as htrac setup does today, which never writes under /etc).\n\nDEPENDS ON: WI-zolif (the ADR accepted, and the signing/verification it describes).\n\nCLOSE WHEN: on a test host with a human account, an agent account and root, `keys init` + `keys setup` produce a working allowed_signers under /etc against which a signed op verifies; rotate and revoke behave as ADR-0066 §9 says; each audit failure listed above is produced by a test that sets up that fault; and the wizard refuses to run as root from an install another account can write (a test)."  # f273
+    fields: {}  # f273
