@@ -280,6 +280,15 @@ accepted signature is applied only if its digest is in a manifest signed by a
 person. `htrac signing adopt`, run by a person, writes and signs the first
 one. Decisions 6 and 13 use the same mechanism.
 
+As built: a manifest is canonical JSON (`v`, `by`, `actor`, `at`, sorted
+`ops` digests), whose bytes are the bytes signed, with the signature beside
+it as `<name>.json.sig`. It counts when that signature verifies for
+`person:<actor>` at its `at` against the anchors (the anchor line names the
+op namespace only, so the verifier builds a line for the manifest
+namespace). A manifest vouches only for ops with no signature of an
+accepted scheme: an op whose accepted signature fails stays rejected even
+when a manifest lists it.
+
 ### 10. Commands reserved to a person show what they sign
 
 A signature proves which account signed, not that its holder read what was

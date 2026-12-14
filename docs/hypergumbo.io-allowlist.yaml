@@ -1727,7 +1727,8 @@ modules:
       zone: user_state
       commands:
       - tracker (any command that reads items, when signing.mode is warn or enforce)
-      purpose: 'append the key of an op whose signature verified to verified_ops under $XDG_STATE_HOME/hypergumbo-tracker/<repo-id>/ (ADR-0066 decision 5), so it is not checked again'
+      purpose: append the key of an op whose signature verified to verified_ops under $XDG_STATE_HOME/hypergumbo-tracker/<repo-id>/
+        (ADR-0066 decision 5), so it is not checked again
     - function: VerifiedCache.add
       primitive: '*.open[w]'
       family: fs_write
@@ -1735,7 +1736,8 @@ modules:
       zone: user_state
       commands:
       - tracker (any command that reads items, when signing.mode is warn or enforce)
-      purpose: 'append the key of an op whose signature verified to verified_ops under $XDG_STATE_HOME/hypergumbo-tracker/<repo-id>/ (ADR-0066 decision 5), so it is not checked again'
+      purpose: append the key of an op whose signature verified to verified_ops under $XDG_STATE_HOME/hypergumbo-tracker/<repo-id>/
+        (ADR-0066 decision 5), so it is not checked again
     - function: _verified_krl
       primitive: '*.write_text'
       family: fs_write
@@ -1753,6 +1755,46 @@ modules:
       commands:
       - tracker:verify
       purpose: a private temporary directory for the anchors file
+    - function: _with_anchors_for
+      primitive: '*.write_text'
+      family: fs_write
+      count: 1
+      zone: tmp_artifact
+      commands:
+      - tracker (any command that reads items, when signing.mode is warn or enforce)
+      purpose: 'an allowed_signers file naming the anchors for the manifest namespace, in a private temporary directory'
+    - function: load_manifests
+      primitive: tempfile.TemporaryDirectory
+      family: fs_write
+      count: 1
+      zone: tmp_artifact
+      commands:
+      - tracker (any command that reads items, when signing.mode is warn or enforce)
+      purpose: 'a private temporary directory for that anchors file'
+    - function: write_manifest
+      primitive: '*.mkdir'
+      family: fs_write
+      count: 1
+      zone: dev_zone
+      commands:
+      - tracker:signing adopt (a person)
+      purpose: 'create .agent/tracker/manifests/ (ADR-0066 decision 9); committed like any other file'
+    - function: write_manifest
+      primitive: '*.write_bytes'
+      family: fs_write
+      count: 1
+      zone: dev_zone
+      commands:
+      - tracker:signing adopt (a person)
+      purpose: 'write the manifest (canonical JSON of the payload digests) (ADR-0066 decision 9); committed like any other file'
+    - function: write_manifest
+      primitive: '*.write_text'
+      family: fs_write
+      count: 1
+      zone: dev_zone
+      commands:
+      - tracker:signing adopt (a person)
+      purpose: 'write the manifest''s signature beside it (ADR-0066 decision 9); committed like any other file'
   hypergumbo_tracker.stop_hook:
     zone: dev_zone
     commands:
