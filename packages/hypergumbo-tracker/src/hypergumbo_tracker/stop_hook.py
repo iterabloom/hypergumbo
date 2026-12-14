@@ -239,6 +239,8 @@ def generate_guidance(
     """
     if config is None:
         config = load_config(tracker_root / "tracker")
+    for notice in config.notices:
+        print(f"hypergumbo-tracker: {notice}", file=sys.stderr)
 
     if guidance_dir is None:
         guidance_dir = user_state.guidance_dir(
