@@ -3,7 +3,7 @@
 
 Status: Proposed
 Date: 2026-12-13
-Related: [ADR-0013](0013-structured-tracker.md) (the ops log; §"Security Model", whose rejected-proposals table lists per-op signatures; this ADR reopens that row), [ADR-0019](0019-remote-access-transport.md) (`htrac serve`), [ADR-0021](0021-tracker-federation.md) (identities across machines), [ADR-0045](0045-user-config-and-backend-trust.md) (a user's settings and a backend's trust are separate stores), [audit-findings 0034](../audits/0034-tracker-by-field.md) (what `by: human | agent` names, and the owner's choice of "person")
+Related: [ADR-0013](0013-structured-tracker.md) (the ops log; §"Security Model", whose rejected-proposals table lists per-op signatures; this ADR reopens that row), [ADR-0019](0019-remote-access-transport.md) (`htrac serve`), [ADR-0021](0021-tracker-federation.md) (identities across machines), [ADR-0045](0045-user-config-and-backend-trust.md) (a user's settings and a backend's trust are separate stores), [audit-findings 0034](../audits/0034-tracker-by-field.md) (what `by: human | agent` names, and the owner's choice of "person"), [ADR-0067](0067-tracker-person-and-agent.md) (the person and agent roles; an agent op's `for`)
 Implementation item: WI-zolif
 
 ## Context
@@ -460,9 +460,9 @@ older than the break is that copy.
    (ADR-0019), but the server process runs as one account. Whether it signs
    with a server key certified to sign for the persons it authenticates, or the
    browser signs with a key of the person's (WebAuthn), is undecided.
-4. **Which person an agent acts for.** The certificate names the agent's
-   account and role; the person it acts for is the field audit 0034 proposes,
-   and whether the certificate also states it waits for that ADR.
+4. **Which person an agent acts for.** Settled by ADR-0067 decision 3: the
+   certificate states it and is authoritative; how OpenSSH encodes it (a
+   principal form or a certificate extension) is chosen when this is built.
 5. **The second scheme.** Which post-quantum signature scheme and which tool
    would be the first non-SSH implementation is not chosen; OpenSSL 3.5 and
    later implement ML-DSA (not on the development host, which has OpenSSL
