@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # ADR-0066: Tracker Ops Are Signed by the Account That Wrote Them
 
-Status: Proposed
+Status: Accepted (owner, 2026-12-13: asked for implementation)
 Date: 2026-12-13
 Related: [ADR-0013](0013-structured-tracker.md) (the ops log; §"Security Model", whose rejected-proposals table lists per-op signatures; this ADR reopens that row), [ADR-0019](0019-remote-access-transport.md) (`htrac serve`), [ADR-0021](0021-tracker-federation.md) (identities across machines), [ADR-0045](0045-user-config-and-backend-trust.md) (a user's settings and a backend's trust are separate stores), [audit-findings 0034](../audits/0034-tracker-by-field.md) (what `by: human | agent` names, and the owner's choice of "person"), [ADR-0067](0067-tracker-person-and-agent.md) (the person and agent roles; an agent op's `for`)
 Implementation item: WI-zolif
