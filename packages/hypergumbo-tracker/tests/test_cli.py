@@ -1325,6 +1325,44 @@ class TestWriteCommands:
         assert "Please investigate this" in out
         assert "--ack-thread" in out
 
+    def test_a_person_posting_after_their_own_message_is_not_gated(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture,
+        mock_human_uid: None,
+    ) -> None:
+        """WI-lodap: a person's second message in a row was refused as
+        coming after an unread message from the human (their own)."""
+        tracker_root = _setup_tracker(tmp_path)
+        _add_item(tracker_root / "tracker-workspace" / ".ops", "WI-test")
+        for message in ("first message", "second message, same person"):
+            with pytest.raises(SystemExit) as exc:
+                main([
+                    "--tracker-root", str(tracker_root),
+                    "discuss", "WI-test", message,
+                ])
+            assert exc.value.code == EXIT_SUCCESS
+        out = capsys.readouterr().out
+        assert "unread message" not in out
+        assert "--ack-thread" not in out
+
+    def test_a_person_posting_after_another_persons_message_is_not_gated(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture,
+        mock_human_uid: None,
+    ) -> None:
+        """The gate is the agent's: it stops the agent replying to a person
+        it has not read. A person adding to the thread is not that."""
+        tracker_root = _setup_tracker(tmp_path)
+        _add_item_with_discussion(
+            tracker_root / "tracker-workspace" / ".ops", "WI-test", [
+                {"at": "2026-01-02T01:00:00Z", "by": "human",
+                 "actor": "alice", "message": "Please investigate this"},
+            ])
+        with pytest.raises(SystemExit) as exc:
+            main([
+                "--tracker-root", str(tracker_root),
+                "discuss", "WI-test", "Agreed",
+            ])
+        assert exc.value.code == EXIT_SUCCESS
+
     def test_discuss_proceeds_with_ack_thread(
         self, tmp_path: Path, capsys: pytest.CaptureFixture,
         mock_agent_uid: None,

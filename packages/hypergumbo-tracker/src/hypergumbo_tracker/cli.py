@@ -1041,8 +1041,12 @@ def _cmd_discuss(args: argparse.Namespace, ts: TrackerSet) -> int:
                     print(f"\n  [{i}] {entry}")  # pragma: no cover
         return EXIT_SUCCESS
 
-    # Gate on unread human messages: require --ack-thread to proceed
-    if not args.clear and args.summarize is None:
+    # Gate on unread human messages: require --ack-thread to proceed. The
+    # gate is the agent's (it must read a person's messages before replying);
+    # a person posting is never gated by the thread's trailing person
+    # messages, which include their own (WI-lodap).
+    poster, _ = resolve_actor(ts.config.agent_usernames)
+    if poster == "agent" and not args.clear and args.summarize is None:
         has_unread = _warn_unread_human_messages(args.item_id, ts)
         if has_unread and not args.ack_thread:
             return EXIT_USER_ERROR
