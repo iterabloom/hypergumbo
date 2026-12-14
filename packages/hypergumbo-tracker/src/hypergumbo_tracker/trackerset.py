@@ -49,6 +49,7 @@ from hypergumbo_tracker.models import (
     load_config,
     resolve_actor,
 )
+from hypergumbo_tracker.signing import gate_for
 from hypergumbo_tracker.store import (
     AmbiguousPrefixError,
     PersonAuthorityError,
@@ -141,10 +142,14 @@ class TrackerSet:
 
         self._config = config
 
+        # The signature gate (ADR-0066), one for all tiers; None when
+        # signing.mode is off, which costs nothing.
+        gate = gate_for(config, tracker_root)
+
         # Create Store instances
-        self._canonical = Store(canonical_ops, config=config)
-        self._workspace = Store(workspace_ops, config=config)
-        self._stealth = Store(stealth_ops, config=config)
+        self._canonical = Store(canonical_ops, config=config, gate=gate)
+        self._workspace = Store(workspace_ops, config=config, gate=gate)
+        self._stealth = Store(stealth_ops, config=config, gate=gate)
 
         # Tier → Store mapping
         self._tier_stores: dict[Tier, Store] = {
@@ -770,7 +775,7 @@ class TrackerSet:
                     store = self._tier_stores[t]
                     try:
                         ops = _parse_ops_file(store.item_path(item_id))
-                        item = compile_ops(ops, item_id)
+                        item = compile_ops(ops, item_id, gate=store.gate)
                         item.cross_tier_conflict = True
                     except Exception:  # noqa: S112  # nosec B112  # pragma: no cover — defensive
                         continue
@@ -1046,7 +1051,7 @@ class TrackerSet:
         if path.exists():
             stat = path.stat()
             ops = _parse_ops_file(path)
-            item = compile_ops(ops, item_id)
+            item = compile_ops(ops, item_id, gate=store.gate)
             item.tier = tier
             cache.upsert(item_id, item, stat.st_mtime, stat.st_size)
 

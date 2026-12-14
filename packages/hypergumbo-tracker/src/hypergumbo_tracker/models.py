@@ -397,6 +397,11 @@ class CompiledItem:
     Mutable because ``store.compile_ops()`` builds it incrementally by folding
     ops in Lamport clock order. Fields correspond to the ADR-0013 compiled
     item spec.
+
+    ``rejected_ops`` is derived, never stored in an op: the ops of this item
+    whose signature failed when it was compiled with a gate (ADR-0066
+    decision 8), each ``{op, at, actor, nonce, reason}``. Under ``warn`` they
+    were applied all the same; under ``enforce`` they were not.
     """
 
     id: str
@@ -420,6 +425,7 @@ class CompiledItem:
     frozen: bool = False
     simhash: int | None = None
     tier: Tier | None = None
+    rejected_ops: list[dict[str, Any]] = field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------

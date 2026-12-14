@@ -17,6 +17,14 @@ of compiled item state for fast queries. Key design decisions:
   cache hit.
 - **Corruption recovery:** If the SQLite DB is corrupt or missing, auto-rebuild
   from the underlying Store. No manual intervention needed.
+- **Schema version and signature gate:** ``PRAGMA user_version`` holds
+  ``_SCHEMA_VERSION``; a file of another version is dropped and rebuilt. The
+  ``meta`` table holds the fingerprint of the store's signature gate
+  (ADR-0066); rows compiled under another gate are cleared, since an op's
+  verdict depends on the anchors and the revocation list.
+- **Whole rows:** discussion entries are stored by the dataclass's own field
+  list (``_discussion_json``), and ``rejected_ops`` with them, so a field
+  added to the model cannot be dropped on the way through the cache.
 - **Discussion-only optimization:** When the appended ops are all
   discuss/discuss_clear/discuss_summarize, the item is still fully
   recompiled, but only the discussion/updated_at/source_* columns are
@@ -27,6 +35,7 @@ See ADR-0013 for the full design specification.
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import sqlite3
@@ -69,12 +78,28 @@ CREATE TABLE IF NOT EXISTS items (
     updated_at    TEXT NOT NULL,
     cross_tier_conflict INTEGER NOT NULL DEFAULT 0,
     source_mtime  REAL NOT NULL,
-    source_size   INTEGER NOT NULL
+    source_size   INTEGER NOT NULL,
+    rejected_ops  TEXT
+);
+CREATE TABLE IF NOT EXISTS meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_status ON items(status);
 CREATE INDEX IF NOT EXISTS idx_kind ON items(kind);
 CREATE INDEX IF NOT EXISTS idx_priority ON items(priority);
 """
+
+
+#: Bumped whenever a column is added or its meaning changes; a database of
+#: another version is dropped and rebuilt (it holds nothing but derived rows).
+_SCHEMA_VERSION = 2
+
+
+def _discussion_json(item: CompiledItem) -> str:
+    """Every field of every discussion entry, by the dataclass's own field
+    list, so a field added to ``DiscussionEntry`` cannot be dropped here."""
+    return json.dumps([dataclasses.asdict(d) for d in item.discussion])
 
 
 class Cache:
@@ -94,17 +119,38 @@ class Cache:
         self._ensure_db()
 
     def _ensure_db(self) -> None:
-        """Create the database and schema if needed. Recover from corruption."""
+        """Create the database and schema if needed. Recover from corruption.
+
+        A database of another schema version is dropped, and its rows are
+        cleared when the store's signature gate differs from the one they
+        were compiled under (its fingerprint covers the signing mode, the
+        accepted schemes, the anchors and the revocation list), since a
+        verdict cached under one trust root says nothing under another.
+        """
         try:
-            self._conn = sqlite3.connect(str(self._db_path))
-            self._conn.execute("PRAGMA journal_mode=WAL")
-            self._conn.executescript(_SCHEMA_SQL)
+            self._open()
         except sqlite3.DatabaseError:
             # Corrupt DB — delete and recreate
             self._db_path.unlink(missing_ok=True)
-            self._conn = sqlite3.connect(str(self._db_path))
-            self._conn.execute("PRAGMA journal_mode=WAL")
-            self._conn.executescript(_SCHEMA_SQL)
+            self._open()
+
+    def _open(self) -> None:
+        self._conn = sqlite3.connect(str(self._db_path))
+        self._conn.execute("PRAGMA journal_mode=WAL")
+        if self._conn.execute("PRAGMA user_version").fetchone()[0] != _SCHEMA_VERSION:
+            self._conn.executescript("DROP TABLE IF EXISTS items; DROP TABLE IF EXISTS meta;")
+            self._conn.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
+        self._conn.executescript(_SCHEMA_SQL)
+        gate = self._store.gate
+        fingerprint = gate.fingerprint if gate is not None else "off"
+        row = self._conn.execute("SELECT value FROM meta WHERE key = 'gate'").fetchone()
+        if row is None or row[0] != fingerprint:
+            self._conn.execute("DELETE FROM items")
+            self._conn.execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES ('gate', ?)",
+                (fingerprint,),
+            )
+            self._conn.commit()
 
     @property
     def db_path(self) -> Path:
@@ -177,8 +223,8 @@ class Cache:
                     before_ids, duplicate_of, not_duplicate_of, pr_ref,
                     description, fields, locked_fields,
                     discussion, simhash, tier, created_at, updated_at,
-                    cross_tier_conflict, source_mtime, source_size)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    cross_tier_conflict, source_mtime, source_size, rejected_ops)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
                     item_id,
                     item.kind,
@@ -194,13 +240,7 @@ class Cache:
                     item.description,
                     json.dumps(item.fields),
                     json.dumps(sorted(item.locked_fields)),
-                    json.dumps([
-                        {
-                            "by": d.by, "actor": d.actor, "at": d.at,
-                            "message": d.message, "is_summary": d.is_summary,
-                        }
-                        for d in item.discussion
-                    ]),
+                    _discussion_json(item),
                     item.simhash,
                     self._tier.value,
                     item.created_at,
@@ -208,6 +248,7 @@ class Cache:
                     1 if item.cross_tier_conflict else 0,
                     mtime,
                     size,
+                    json.dumps(item.rejected_ops),
                 ),
             )
             self._conn.commit()
@@ -269,7 +310,7 @@ class Cache:
             # Full reparse
             try:
                 ops = _parse_ops_file(source_path)
-                item = compile_ops(ops, item_id)
+                item = compile_ops(ops, item_id, gate=self._store.gate)
                 item.tier = self._tier
                 self.upsert(item_id, item, stat.st_mtime, stat.st_size)
                 refreshed.append(item_id)
@@ -330,7 +371,7 @@ class Cache:
         # discussion columns
         try:
             ops = _parse_ops_file(source_path)
-            item = compile_ops(ops, item_id)
+            item = compile_ops(ops, item_id, gate=self._store.gate)
             item.tier = self._tier
             self._update_discussion_only(
                 item_id, item, stat.st_mtime, stat.st_size
@@ -352,20 +393,16 @@ class Cache:
         Leaves all other fields untouched.
         """
         assert self._conn is not None
-        discussion_json = json.dumps([
-            {
-                "by": d.by, "actor": d.actor, "at": d.at,
-                "message": d.message, "is_summary": d.is_summary,
-            }
-            for d in item.discussion
-        ])
         try:
             self._conn.execute(
                 """UPDATE items
                    SET discussion = ?, updated_at = ?,
-                       source_mtime = ?, source_size = ?
+                       source_mtime = ?, source_size = ?, rejected_ops = ?
                    WHERE id = ?""",
-                (discussion_json, item.updated_at, mtime, size, item_id),
+                (
+                    _discussion_json(item), item.updated_at, mtime, size,
+                    json.dumps(item.rejected_ops), item_id,
+                ),
             )
             self._conn.commit()
         except sqlite3.DatabaseError:  # pragma: no cover — defensive
@@ -386,7 +423,7 @@ class Cache:
                 continue
             try:
                 ops = _parse_ops_file(source_path)
-                item = compile_ops(ops, item_id)
+                item = compile_ops(ops, item_id, gate=self._store.gate)
                 item.tier = self._tier
                 stat = source_path.stat()
                 self.upsert(item_id, item, stat.st_mtime, stat.st_size)
@@ -469,13 +506,7 @@ class Cache:
     def _row_to_item(self, row: tuple[Any, ...]) -> CompiledItem:
         """Convert a SQLite row to a CompiledItem."""
         discussion_raw = json.loads(row[14]) if row[14] else []
-        discussion = [
-            DiscussionEntry(
-                by=d["by"], actor=d["actor"], at=d["at"],
-                message=d["message"], is_summary=d.get("is_summary", False),
-            )
-            for d in discussion_raw
-        ]
+        discussion = [DiscussionEntry(**d) for d in discussion_raw]
 
         return CompiledItem(
             id=row[0],
@@ -498,6 +529,7 @@ class Cache:
             updated_at=row[18],
             cross_tier_conflict=bool(row[19]),
             tier=Tier(row[16]),
+            rejected_ops=json.loads(row[22]) if row[22] else [],
         )
 
     def _delete_row(self, item_id: str) -> None:
@@ -517,7 +549,5 @@ class Cache:
             except Exception:  # pragma: no cover — defensive
                 pass
         self._db_path.unlink(missing_ok=True)
-        self._conn = sqlite3.connect(str(self._db_path))
-        self._conn.execute("PRAGMA journal_mode=WAL")
-        self._conn.executescript(_SCHEMA_SQL)
+        self._open()
         self.rebuild()

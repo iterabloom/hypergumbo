@@ -758,7 +758,9 @@ def migrate(
         from hypergumbo_tracker.store import CorruptFileError, _parse_ops_file, compile_ops
         try:
             existing_ops = _parse_ops_file(ops_path)
-            compiled = compile_ops(existing_ops, item_id)
+            # Idempotency probe of a one-time migration over the raw files,
+            # run before signing applies to them: it judges nothing.
+            compiled = compile_ops(existing_ops, item_id, gate=None)
             if compiled.parent == parent_tracker_id:
                 continue
         except (ValueError, KeyError, CorruptFileError):

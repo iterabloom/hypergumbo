@@ -346,6 +346,9 @@ def generate_guidance(
     if violated_items:
         lines.append(f"- Invariant Violations: {len(violated_items)}")
     lines.append(f"- Soft TODO Items: {len(soft_items)}")
+    signature_failures = [i for i in all_items if i.rejected_ops]
+    if signature_failures:
+        lines.append(f"- Items with ops that failed their signature: {len(signature_failures)}")
     lines.append("")
 
     if hard_items:
@@ -366,6 +369,9 @@ def generate_guidance(
             lines.append(f"- [{item.id}] P{item.priority} {item.title}")
         lines.append("")
 
+    if signature_failures:
+        lines.extend(_signature_failure_section(signature_failures))
+
     lines.append("## Guidance")
     lines.append(
         "Hard TODO items: investigate deeply; assume the item is "
@@ -384,6 +390,30 @@ def generate_guidance(
 
     filepath.write_text("\n".join(lines))
     return str(filepath.resolve())
+
+
+#: How many items with failed signatures the guidance names.
+_SIGNATURE_FAILURES_SHOWN = 10
+
+
+def _signature_failure_section(items: list[CompiledItem]) -> list[str]:
+    """Items holding ops whose signature failed (ADR-0066 decision 8): a
+    person's to look at, not the agent's to fix, so they are listed apart
+    from the TODO items and block nothing. A repository adopting signing
+    under ``warn`` has such ops on most items, so the list is cut short and
+    names ``htrac validate``, which gives every op."""
+    items = sorted(items, key=lambda i: (i.priority, i.id))
+    lines = ["## Ops That Failed Their Signature (a person must look)"]
+    for item in items[:_SIGNATURE_FAILURES_SHOWN]:
+        reasons = sorted({r["reason"] for r in item.rejected_ops})
+        lines.append(
+            f"- [{item.id}] {len(item.rejected_ops)} op(s): {'; '.join(reasons)}"
+        )
+    if len(items) > _SIGNATURE_FAILURES_SHOWN:
+        lines.append(f"- ... and {len(items) - _SIGNATURE_FAILURES_SHOWN} more")
+    lines.append("`htrac validate` lists every op. Do not rewrite or delete ops to clear this.")
+    lines.append("")
+    return lines
 
 
 def _extract_preface(message: str) -> str | None:
