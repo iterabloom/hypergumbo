@@ -195,15 +195,23 @@ def test_reported_not_failed(clean: Clean) -> None:
 def test_unchecked_when_this_account_cannot_see(clean: Clean) -> None:
     clean.probe.sudo = lambda a: None
     clean.probe.forwarding = lambda a: None
-    ssh = k.key_path(clean.h.homes["jgstern"]).parent
-    ssh.chmod(0o000)
-    try:
-        unchecked = [f.text for f in clean.audit() if f.status == "unchecked"]
-    finally:
-        ssh.chmod(0o700)
+    unchecked = [f.text for f in clean.audit() if f.status == "unchecked"]
     assert any("test_agent's sudo rights" in t for t in unchecked)
     assert any("agent forwarding into test_agent" in t for t in unchecked)
-    assert any("jgstern's key: " in t and "cannot be read" in t for t in unchecked)
+
+    class Unreadable:
+        """A key file behind another account's ~/.ssh (root reads through
+        a mode, so the test makes the refusal itself)."""
+
+        def stat(self) -> None:
+            raise PermissionError
+
+        def __str__(self) -> str:
+            return "/home/x/.ssh/key"
+
+    found = k._private(Unreadable(), 1, "x's key")  # type: ignore[arg-type]
+    assert found == k.Finding("unchecked", "x's key: /home/x/.ssh/key cannot be read "
+                                           "from this account")
 
 
 def test_no_anchor_on_this_host(clean: Clean) -> None:
@@ -244,6 +252,7 @@ def _ran(monkeypatch: pytest.MonkeyPatch, stdout: str, code: int = 0) -> list[li
 
 
 def test_sudo_reading(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(os, "geteuid", lambda: 60001)
     assert k._sudo_allowed("a") is None  # not root
     monkeypatch.setattr(os, "geteuid", lambda: 0)
     calls = _ran(monkeypatch, "User a is not allowed to run sudo on h.\n")
@@ -261,6 +270,7 @@ def test_forwarding_reading(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> 
     sshd = tmp_path / "sshd"
     sshd.write_text("")
     monkeypatch.setattr(k.shutil, "which", lambda name: str(sshd))
+    monkeypatch.setattr(os, "geteuid", lambda: 60001)
     assert k._forwarding("a") is None  # not root
     monkeypatch.setattr(os, "geteuid", lambda: 0)
     calls = _ran(monkeypatch, "allowagentforwarding yes\n")
