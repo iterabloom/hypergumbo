@@ -413,3 +413,42 @@ class TestVerifyCommand:
                 str(keys.agent.certificate))
         assert self._run(agent) == 1
         assert "has no signature" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------------------
+# signing.mode and signing.accepted
+# ---------------------------------------------------------------------------
+
+
+class TestSigningConfig:
+    def _parse(self, signing_section: object) -> Any:
+        from helpers import make_test_config_dict
+
+        from hypergumbo_tracker.models import _parse_config_dict
+
+        raw = make_test_config_dict()
+        if signing_section is not None:
+            raw["signing"] = signing_section
+        return _parse_config_dict(raw)
+
+    def test_absent_is_off(self) -> None:
+        config = self._parse(None)
+        assert config.signing_mode == "off" and config.signing_accepted == ["sshsig"]
+
+    def test_set(self) -> None:
+        config = self._parse({"mode": "enforce", "accepted": ["sshsig", "other"]})
+        assert config.signing_mode == "enforce"
+        assert config.signing_accepted == ["sshsig", "other"]
+
+    def test_an_unknown_mode_is_refused(self) -> None:
+        from hypergumbo_tracker.models import ConfigValidationError
+
+        with pytest.raises(ConfigValidationError, match=r"'signing\.mode' must be one of"):
+            self._parse({"mode": "strict"})
+
+    @pytest.mark.parametrize("accepted", ["sshsig", [""], [1]])
+    def test_accepted_must_be_a_list_of_names(self, accepted: object) -> None:
+        from hypergumbo_tracker.models import ConfigValidationError
+
+        with pytest.raises(ConfigValidationError, match=r"'signing\.accepted' must be"):
+            self._parse({"accepted": accepted})

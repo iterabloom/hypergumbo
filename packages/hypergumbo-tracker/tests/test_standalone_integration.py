@@ -294,7 +294,7 @@ def _config_keys(raw: dict[str, object], prefix: str = "") -> set[str]:
     for key, value in raw.items():
         if isinstance(value, dict) and key in ("stop_hook", "precedence_gate",
                                                 "actor_resolution", "setup",
-                                                "paths", "sync"):
+                                                "paths", "sync", "signing"):
             keys |= _config_keys(value, f"{prefix}{key}.")
         else:
             keys.add(f"{prefix}{key}")
