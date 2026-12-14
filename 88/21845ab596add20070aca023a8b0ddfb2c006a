@@ -1,0 +1,3 @@
+Original commit body from dcb2843c648b44f65e18add6a9452352d602a378:
+
+The last part of WI-zolif's close condition: one repository, two clones. A pushes signed ops; B writes forged ops straight into the ops file (agent as person, person as another person, agent as another agent, a genuine op of another item copied in, a genuine op re-dated), commits and pushes; A pulls and under signing.mode enforce rejects exactly those, each with the principal or payload it fails for, and applies the signed ones. Real ssh-keygen keys, real git. Addresses WI-zolif-kovol-luloh-davun-ruzaj-pibad-kubub-kasot
