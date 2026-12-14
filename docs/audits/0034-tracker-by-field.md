@@ -155,7 +155,9 @@ won't-do). So the human-only set is small and done in the owner's own account, a
 agent acting on the owner's behalf. Signing (ADR-0066) would make that small set unforgeable without adding
 steps to the owner's ordinary work. The code's human-only set is larger than the owner's list (lock, unlock,
 freeze, `discuss --clear`, stealth, edit mode, reconcile-reset, repair-drift, fork-setup, init, configure);
-whether those stay is open.
+the owner ruled they stay restricted, but the set is no longer to be called "human" only
+(`human_only_statuses`, `HumanAuthorityError`, "requires human authority", "(human only)"); its name is
+chosen with the rest of the vocabulary.
 
 ## Not checked
 
