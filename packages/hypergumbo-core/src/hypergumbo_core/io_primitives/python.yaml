@@ -384,6 +384,15 @@ fs_read:
       Receiver-type inference in py.py types `f = open(p)` as the `file`
       module so f.read()/f.readline()/f.readlines() classify here via the
       module-filter path (untyped receivers stay suppressed by ambiguous_names).
+  - module: ctypes.LibraryLoader
+    methods: [LoadLibrary]
+    notes: "WI-zufis: scip-python's label for these calls on ctypes.cdll, whose typeshed stub declares them at ctypes.LibraryLoader (scripts/typeshed-declarers)."
+  - module: genericpath
+    functions: [exists, getatime, getctime, getmtime, getsize, isdir, isfile, samefile]
+    notes: "WI-zufis: scip-python's label for these calls on os.path / posixpath, whose typeshed stub declares them at genericpath (scripts/typeshed-declarers)."
+  - module: unittest.loader.TestLoader
+    methods: [discover]
+    notes: "WI-zufis: scip-python's label for these calls on unittest.TestLoader, whose typeshed stub declares them at unittest.loader.TestLoader (scripts/typeshed-declarers)."
 
 fs_write:
   - module: urllib.request
@@ -634,6 +643,15 @@ db_read:
   # disambiguates. See the type-verified carve-out note above. Since WI-fasap
   # the lazy combinators (``filter``/``all``/``order_by``...) are ``db_compose``
   # there, and the evaluation (``__iter__``/``__getitem__``) is the read.
+  - module: sqlite3.dbapi2
+    functions: [connect]
+    notes: "WI-zufis: scip-python's label for these calls on sqlite3, whose typeshed stub declares them at sqlite3.dbapi2 (scripts/typeshed-declarers)."
+  - module: sqlite3.dbapi2.Connection
+    methods: [iterdump]
+    notes: "WI-zufis: scip-python's label for these calls on sqlite3.Connection, whose typeshed stub declares them at sqlite3.dbapi2.Connection (scripts/typeshed-declarers)."
+  - module: sqlite3.dbapi2.Cursor
+    methods: [fetchall, fetchmany, fetchone]
+    notes: "WI-zufis: scip-python's label for these calls on sqlite3.Cursor, whose typeshed stub declares them at sqlite3.dbapi2.Cursor (scripts/typeshed-declarers)."
 
 db_write:
   # ---------------------------------------------------------------
@@ -667,6 +685,12 @@ db_write:
   # (``Model.objects.create()``/``bulk_create()``/``update()``) and instance
   # writes (``models.Model``-subclass ``self.save()``/``self.delete()``).
   # Latent — same type-verified module-filter path as the read block above.
+  - module: sqlite3.dbapi2.Connection
+    methods: [backup, commit, execute, executemany, executescript, rollback]
+    notes: "WI-zufis: scip-python's label for these calls on sqlite3.Connection, whose typeshed stub declares them at sqlite3.dbapi2.Connection (scripts/typeshed-declarers)."
+  - module: sqlite3.dbapi2.Cursor
+    methods: [execute, executemany, executescript]
+    notes: "WI-zufis: scip-python's label for these calls on sqlite3.Cursor, whose typeshed stub declares them at sqlite3.dbapi2.Cursor (scripts/typeshed-declarers)."
 
 net_send:
   - module: socket.socket
@@ -731,6 +755,18 @@ net_send:
   # tier-3 boundary calls surface as their own bucket, sub-grouped by
   # is_stdlib, without the catalog having to enumerate them. See
   # INV-miniz / Plan C / stop-stripping plan PRs for the rationale.
+  - module: _socket.socket
+    methods: [connect, connect_ex, send, sendall, sendto]
+    notes: "WI-zufis: scip-python's label for these calls on socket.socket, whose typeshed stub declares them at _socket.socket (scripts/typeshed-declarers)."
+  - module: _socket.socket
+    methods: [sendmsg]
+    notes: "WI-zufis: scip-python's label for these calls on socket.socket / ssl.SSLSocket, whose typeshed stub declares them at _socket.socket (scripts/typeshed-declarers)."
+  - module: asyncio.streams
+    functions: [open_connection]
+    notes: "WI-zufis: scip-python's label for these calls on asyncio, whose typeshed stub declares them at asyncio.streams (scripts/typeshed-declarers)."
+  - module: asyncio.streams.StreamWriter
+    methods: [close, write, writelines]
+    notes: "WI-zufis: scip-python's label for these calls on asyncio.StreamWriter, whose typeshed stub declares them at asyncio.streams.StreamWriter (scripts/typeshed-declarers)."
 
 net_recv:
   # 2026-09-06 owner ruling (WI-dozul): A DNS LOOKUP IS A NETWORK RECEIVE.
@@ -799,6 +835,23 @@ net_recv:
       (rarely called directly) reads them off the socket into the object's
       attributes. `resp.status` / `resp.headers` are attribute reads and
       `for line in resp:` is no call: neither is reached by a row.
+  - module: _socket
+    functions: [gethostbyaddr, gethostbyname, gethostbyname_ex, getnameinfo]
+    notes: "WI-zufis: scip-python's label for these calls on socket, whose typeshed stub declares them at _socket (scripts/typeshed-declarers)."
+  - module: _socket.socket
+    methods: [recv, recv_into, recvfrom]
+    notes: "WI-zufis: scip-python's label for these calls on socket.socket, whose typeshed stub declares them at _socket.socket (scripts/typeshed-declarers)."
+  - module: _socket.socket
+    methods: [recvmsg]
+    notes: "WI-zufis: scip-python's label for these calls on socket.socket / ssl.SSLSocket, whose typeshed stub declares them at _socket.socket (scripts/typeshed-declarers)."
+  - module: _socket.socket
+    methods: [recvmsg_into]
+    notes: "WI-zufis: scip-python's label for these calls on ssl.SSLSocket, whose typeshed stub declares them at _socket.socket (scripts/typeshed-declarers)."
+  - module: asyncio.streams.StreamReader
+    methods: [read, readexactly, readline, readuntil]
+    boundary_ruling: call_site_undecidable
+    abstains_to: net_recv
+    notes: "WI-zufis: scip-python's label for these calls on asyncio.StreamReader, whose typeshed stub declares them at asyncio.streams.StreamReader (scripts/typeshed-declarers)."
 
 # ADR-0049 DEFERRED CROSSINGS. The call ARRANGES a crossing whose data arrives
 # in a scope it does not name; net_listen mints no taint and shadows net_recv,
@@ -825,6 +878,12 @@ net_listen:
       SETUP. Returns a Server object; the bytes arrive at the client-connected
       callback, and asyncio.StreamReader.read* -- still net_recv -- is where a
       program reads them. start_unix_server is ipc_listen (below).
+  - module: asyncio.streams
+    functions: [start_server]
+    notes: "WI-zufis: scip-python's label for these calls on asyncio, whose typeshed stub declares them at asyncio.streams (scripts/typeshed-declarers)."
+  - module: socketserver.BaseServer
+    methods: [handle_request, serve_forever]
+    notes: "WI-zufis: scip-python's label for these calls on http.server.HTTPServer / socketserver.TCPServer / socketserver.ThreadingUnixDatagramServer / socketserver.ThreadingUnixStreamServer / socketserver.UnixDatagramServer / socketserver.UnixStreamServer / xmlrpc.server.SimpleXMLRPCServer, whose typeshed stub declares them at socketserver.BaseServer (scripts/typeshed-declarers). WI-gaziv: a call that may bind either medium stays net_listen, and BaseServer's is either (the Unix servers' rows are ipc_listen)."
 
 # WI-gaziv (owner ruling 2026-10-26, ADR-0050 section 1's medium axiom): a
 # Unix-domain socket server is LOCAL IPC, not network ingress. ipc_listen is
@@ -860,6 +919,9 @@ ipc_listen:
   - module: socketserver.ForkingUnixDatagramServer
     methods: [serve_forever, handle_request]
     notes: "Python 3.12+."
+  - module: asyncio.streams
+    functions: [start_unix_server]
+    notes: "WI-zufis: scip-python's label for these calls on asyncio, whose typeshed stub declares them at asyncio.streams (scripts/typeshed-declarers)."
 
 ipc_send:
   # ---------------------------------------------------------------
@@ -894,6 +956,12 @@ ipc_send:
   - module: multiprocessing.Process
     methods: [kill, terminate]
     notes: "2026-09-06 WI-dupok: signals the child (os.kill's row is the module-level form); start() is the launch and sits under subprocess."
+  - module: multiprocessing.process.BaseProcess
+    methods: [kill, terminate]
+    notes: "WI-zufis: scip-python's label for these calls on multiprocessing.Process, whose typeshed stub declares them at multiprocessing.process.BaseProcess (scripts/typeshed-declarers)."
+  - module: multiprocessing.queues.Queue
+    methods: [put, put_nowait]
+    notes: "WI-zufis: scip-python's label for these calls on multiprocessing.Queue, whose typeshed stub declares them at multiprocessing.queues.Queue (scripts/typeshed-declarers)."
 
 logging:
   # 2026-09-06 WI-dupok: writers to sys.stdout / sys.stderr by default
@@ -1065,6 +1133,12 @@ logging:
   - module: sys
     attributes: [stdout, stderr]
     notes: "Terminal / log output; redirectable to file or pipe but not by itself an IPC channel"
+  - module: _warnings
+    functions: [warn, warn_explicit]
+    notes: "WI-zufis: scip-python's label for these calls on warnings, whose typeshed stub declares them at _warnings (scripts/typeshed-declarers)."
+  - module: unittest.runner.TextTestRunner
+    methods: [run]
+    notes: "WI-zufis: scip-python's label for these calls on unittest.TextTestRunner, whose typeshed stub declares them at unittest.runner.TextTestRunner (scripts/typeshed-declarers)."
 
 ipc_recv:
   - module: asyncio.StreamReader
@@ -1146,7 +1220,7 @@ ipc_recv:
       most of which capture nothing) does not transfer: `run`'s result is read
       for its returncode, while communicate's tuple IS the output.
   - module: os._wrap_close
-    methods: [read, readline, readlines, close]
+    methods: [read, readline, readlines]
     notes: >-
       WI-kanor. os.popen(cmd) returns an os._wrap_close over the child's
       stdout (library_signatures row os.popen -> os._wrap_close), so a read
@@ -1156,6 +1230,14 @@ ipc_recv:
       is os.waitpid -- not rowed: a bare exit status is not the child's
       message (WI-lanos, ADR-0049 §Ruling 4). Iterating the object (`for line in f:`) is
       no call and is not reached.
+  - module: asyncio.streams.StreamReader
+    methods: [read, readexactly, readline, readuntil]
+    boundary_ruling: call_site_undecidable
+    abstains_to: net_recv
+    notes: "WI-zufis: scip-python's label for these calls on asyncio.StreamReader, whose typeshed stub declares them at asyncio.streams.StreamReader (scripts/typeshed-declarers)."
+  - module: multiprocessing.queues.Queue
+    methods: [get, get_nowait]
+    notes: "WI-zufis: scip-python's label for these calls on multiprocessing.Queue, whose typeshed stub declares them at multiprocessing.queues.Queue (scripts/typeshed-declarers)."
 
 subprocess:
   - module: platform
@@ -1256,6 +1338,12 @@ subprocess:
   - module: os
     functions: [fork, forkpty]
     notes: "Unix only"
+  - module: asyncio.subprocess
+    functions: [create_subprocess_exec, create_subprocess_shell]
+    notes: "WI-zufis: scip-python's label for these calls on asyncio, whose typeshed stub declares them at asyncio.subprocess (scripts/typeshed-declarers)."
+  - module: multiprocessing.process.BaseProcess
+    methods: [start]
+    notes: "WI-zufis: scip-python's label for these calls on multiprocessing.Process, whose typeshed stub declares them at multiprocessing.process.BaseProcess (scripts/typeshed-declarers)."
 
 env_read:
   - module: urllib.request
@@ -1324,6 +1412,13 @@ env_read:
       launcher, as stdin is, so it is untrusted_input (command_line_read) as
       well as host_secret (env_read: an argument may carry a credential).
       Declared under both, `simultaneous`.
+  - module: os._Environ
+    methods: [copy]
+    notes: "WI-zufis: scip-python's label for these calls on os.environ, whose typeshed stub declares them at os._Environ (scripts/typeshed-declarers)."
+  - module: xml.dom.domreg
+    functions: [getDOMImplementation]
+    returns_handle: true
+    notes: "WI-zufis: scip-python's label for these calls on xml.dom, whose typeshed stub declares them at xml.dom.domreg (scripts/typeshed-declarers)."
 
 # INV-tutar: host DESCRIPTION reads. Split out of env_read because
 # AUTO_SOURCE_LABEL_MAP derives a taint LABEL from the boundary, and
@@ -1451,6 +1546,9 @@ host_info_read:
   - module: socket
     functions: [gethostname, getservbyname, getservbyport, getprotobyname, if_nameindex, if_nametoindex, if_indextoname, has_dualstack_ipv6]
     notes: "gethostname reads the local hostname from the kernel (c files unistd.gethostname the same way, and platform.node is the same fact one module over). getservbyname/getservbyport/getprotobyname read /etc/services and /etc/protocols -- LOCAL system tables, the pwd/grp precedent in this section. if_* enumerate the host's network interfaces. has_dualstack_ipv6 probes a kernel capability, as platform.system does."
+  - module: _socket
+    functions: [gethostname, getprotobyname, getservbyname, getservbyport, if_indextoname, if_nameindex, if_nametoindex]
+    notes: "WI-zufis: scip-python's label for these calls on socket, whose typeshed stub declares them at _socket (scripts/typeshed-declarers)."
 
 env_write:
   # 2026-08-15 stdlib climb - this catalogue's first env_write section
@@ -1476,6 +1574,12 @@ env_write:
   - module: socket
     functions: [sethostname]
     notes: "Privileged mutation of the host's name. See the comment above on why it is filed here."
+  - module: _socket
+    functions: [sethostname]
+    notes: "WI-zufis: scip-python's label for these calls on socket, whose typeshed stub declares them at _socket (scripts/typeshed-declarers)."
+  - module: os._Environ
+    methods: [setdefault]
+    notes: "WI-zufis: scip-python's label for these calls on os.environ, whose typeshed stub declares them at os._Environ (scripts/typeshed-declarers)."
 
 stdlib_modules:
   # BEGIN generated by scripts/refresh-stdlib-modules python
@@ -2312,9 +2416,12 @@ module_completeness:
     completeness: complete
     retrieved: "2026-10-03"
     notes: >-
-      WI-kanor. The object os.popen returns: read/readline/readlines/close are
-      rowed ipc_recv and write/writelines ipc_send. The remainder is fileno,
-      the context-manager pair and iteration -- no crossing of their own.
+      WI-kanor. The object os.popen returns: read/readline/readlines are
+      rowed ipc_recv and write/writelines ipc_send. close() waits for the
+      child and returns its exit status (os.waitpid's shape, no crossing:
+      WI-lanos); it was listed in the ipc_recv row against that row's own
+      note until WI-zufis. The remainder is fileno, the context-manager pair
+      and iteration -- no crossing of their own.
   - module: tarfile.TarFile
     completeness: complete
     retrieved: "2026-09-14"
