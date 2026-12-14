@@ -493,7 +493,9 @@ class TestUserSigningKey:
 # ---------------------------------------------------------------------------
 
 
-def _signing_tracker(tmp_path: Path, mode: str) -> Path:
+def _signing_tracker(tmp_path: Path, mode: str, keys: Keys | None = None) -> Path:
+    """A tracker under *tmp_path* with ``signing.mode`` *mode*, and the
+    anchors of *keys* in ``.agent/tracker/allowed_signers`` when given."""
     import yaml
     from helpers import make_test_config_dict
 
@@ -503,6 +505,10 @@ def _signing_tracker(tmp_path: Path, mode: str) -> Path:
     text = yaml.safe_dump(make_test_config_dict(signing={"mode": mode}))
     (root / "tracker" / "config.yaml").write_text(text)
     (root / "tracker-workspace" / "config.yaml").write_text(text)
+    if keys is not None:
+        (root / "tracker" / "allowed_signers").write_text(
+            keys.trust.allowed_signers.read_text(),
+        )
     return root
 
 
@@ -539,7 +545,7 @@ class TestSignedAtWrite:
         from hypergumbo_tracker.trackerset import TrackerSet
 
         _use_key(monkeypatch, tmp_path, keys.certify("test_agent", "agent:test_agent"))
-        root = _signing_tracker(tmp_path, "warn")
+        root = _signing_tracker(tmp_path, "warn", keys)
         ts = TrackerSet(root)
         item_id = ts.add("work_item", "Signed", tier=Tier.WORKSPACE)
         ts.update(item_id, set_fields={"priority": 1})
@@ -550,7 +556,9 @@ class TestSignedAtWrite:
         ops = [op for op, _ in results]
         assert {"create", "update", "discuss", "reconcile"} <= set(ops)
         assert all(reason == "signed by agent:test_agent" for _, reason in results), results
-        assert ts.get(item_id).priority == 1  # compile reads past the sig field
+        item = ts.get(item_id)
+        assert item.priority == 1  # compile reads past the sig field
+        assert item.rejected_ops == []
 
     def test_off_signs_nothing(
         self, keys: Keys, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
@@ -611,7 +619,7 @@ class TestSignedAtWrite:
         shutil.copy(key.certificate, cert)
         shutil.copy(key.certificate.with_name("test_agent"), d / "test_agent")
         _use_key(monkeypatch, tmp_path, SigningKey(cert))
-        root = _signing_tracker(tmp_path, "enforce")
+        root = _signing_tracker(tmp_path, "enforce", keys)
         ts = TrackerSet(root)
         item_id = ts.add("work_item", "Then broken", tier=Tier.WORKSPACE)
         path = ts.workspace.item_path(item_id)
@@ -634,3 +642,23 @@ class TestSignedAtWrite:
                   "--title", "Refused"])
         assert exc.value.code == 1
         assert "error: not written (signing.mode is enforce)" in capsys.readouterr().err
+
+
+def test_every_production_compile_names_its_gate() -> None:
+    """No production call of compile_ops leaves the gate out (ADR-0066
+    decision 8: an op that fails is not applied, on every path that reads
+    items, the write-side authority checks included)."""
+    import ast
+
+    src = Path(signing.__file__).parent
+    missing = []
+    for path in sorted(src.glob("*.py")):
+        tree = ast.parse(path.read_text())
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and getattr(node.func, "id", getattr(node.func, "attr", None)) == "compile_ops"
+                and not any(k.arg == "gate" for k in node.keywords)
+            ):
+                missing.append(f"{path.name}:{node.lineno}")
+    assert missing == []

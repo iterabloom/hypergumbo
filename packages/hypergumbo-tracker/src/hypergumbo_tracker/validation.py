@@ -41,9 +41,11 @@ from pathlib import Path
 from typing import Any
 
 from hypergumbo_tracker.models import TrackerConfig, load_config, is_person
+from hypergumbo_tracker.signing import OpGate, gate_for
 from hypergumbo_tracker.store import (
     _COMMON_FIELD_ORDER,
     CorruptFileError,
+    RejectedCreateError,
     _compute_simhash,
     _hamming_distance,
     _parse_ops_file,
@@ -219,6 +221,7 @@ def validate_ops_file(
     config: TrackerConfig,
     *,
     check_locks: bool = False,
+    gate: OpGate | None = None,
 ) -> ValidationResult:
     """Validate a single ops file against the tracker config.
 
@@ -228,6 +231,7 @@ def validate_ops_file(
         filepath: Path to the .ops file.
         config: TrackerConfig for validation rules.
         check_locks: If True, check for agent lock violations.
+        gate: The signature gate the status checks compile under (ADR-0066).
 
     Returns:
         ValidationResult with errors and warnings.
@@ -311,7 +315,7 @@ def validate_ops_file(
         if kind_config.allowed_statuses is not None:
             item_id = filepath.stem.lstrip(".")
             try:
-                compiled = compile_ops(ops, item_id)
+                compiled = compile_ops(ops, item_id, gate=gate)
                 # Accept both allowed and deprecated statuses in historical data
                 valid_statuses = set(kind_config.allowed_statuses)
                 if kind_config.deprecated_statuses:
@@ -333,7 +337,7 @@ def validate_ops_file(
         if kind_config.fields_schema:
             item_id = filepath.stem.lstrip(".")
             try:
-                compiled = compile_ops(ops, item_id)
+                compiled = compile_ops(ops, item_id, gate=gate)
             except Exception:  # pragma: no cover
                 pass  # Compilation errors are caught elsewhere
             else:
@@ -569,6 +573,24 @@ def _check_lock_violations(
                 )
 
 
+def _report_rejected_ops(
+    item: Any, gate: OpGate | None, result: ValidationResult,
+) -> None:
+    """One line per op whose signature failed (ADR-0066 decision 8): an
+    error under ``enforce``, where the op was not applied, a warning under
+    ``warn``, where it was."""
+    if gate is None:
+        return
+    enforce = gate.mode == "enforce"
+    for r in item.rejected_ops:
+        line = (
+            f"{item.id}: {r['op']} op by {r['actor']} at {r['at']} "
+            f"(nonce {r['nonce']}): {r['reason']}; "
+            + ("not applied" if enforce else "applied (signing.mode warn)")
+        )
+        (result.errors if enforce else result.warnings).append(line)
+
+
 def validate_all(
     tracker_root: Path,
     config: TrackerConfig | None = None,
@@ -606,6 +628,7 @@ def validate_all(
     canonical_dir = tracker_root / "tracker"
     if config is None:
         config = load_config(canonical_dir)
+    gate = gate_for(config, tracker_root)
 
     # Collect all ops files from all tiers
     tier_dirs = {
@@ -630,14 +653,15 @@ def validate_all(
 
             # Validate individual file
             file_result = validate_ops_file(
-                ops_file, config, check_locks=check_locks
+                ops_file, config, check_locks=check_locks, gate=gate,
             )
             result.merge(file_result)
 
             # Try to compile for cross-file checks
             try:
                 ops = _parse_ops_file(ops_file)
-                item = compile_ops(ops, item_id)
+                item = compile_ops(ops, item_id, gate=gate)
+                _report_rejected_ops(item, gate, result)
 
                 # Check for duplicate IDs across tiers
                 if item_id in all_items:
@@ -649,6 +673,9 @@ def validate_all(
                     all_items[item_id] = (tier_name, item)
                     tier_items[tier_name].append(item_id)
 
+            except RejectedCreateError as e:
+                result.errors.append(f"{item_id}: {e}")
+                continue
             except CorruptFileError:
                 continue
 

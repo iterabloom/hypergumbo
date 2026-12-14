@@ -131,10 +131,23 @@ Available now:
   altered one makes `htrac verify` fail rather than be ignored.
 - The config keys `signing.mode` and `signing.accepted` (below).
 
-Not yet built: checking ops when items are read (so `warn` and `enforce`
-differ only in what they do when an op cannot be signed), the manifest that covers
-ops written before signing, and the `htrac keys` wizard root uses to make the
-anchor and certificates.
+- Ops are checked whenever items are read, by every command and the TUI,
+  including the checks a write makes first (locks, statuses reserved to a
+  person). Under `warn` an op that fails is applied and reported; under
+  `enforce` it is not applied, and an item whose create op fails cannot be
+  read at all. With no anchors, every op fails. Reported in `htrac show`
+  (and its `rejected_ops` in `--json`), `htrac validate` (warnings under
+  `warn`, errors under `enforce`), the TUI's warning column and detail pane,
+  and the stop hook's guidance. Ops that verified are remembered in
+  `$XDG_STATE_HOME/hypergumbo-tracker/<repo-id>/verified_ops`, so only new ops
+  run `ssh-keygen`; a changed anchor or revocation list checks every op again.
+  The edit-mode log is not checked: it stays in one clone, and the file's
+  owner is what decides who may write it.
+
+Not yet built: the manifest that covers ops written before signing (until
+then `enforce` refuses every unsigned old op, so a repository with history
+needs `warn`), and the `htrac keys` wizard root uses to make the anchor and
+certificates.
 
 ## Running the agent as its own OS user
 

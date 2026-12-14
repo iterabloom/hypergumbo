@@ -293,6 +293,12 @@ def _truncate_id(full_id: str, max_width: int) -> str:
     return full_id[:max_width - 1] + "…"
 
 
+def _warning_mark(item: CompiledItem) -> str:
+    """The wide table's warning column: a cross-tier conflict, or ops whose
+    signature failed (ADR-0066 decision 8, the TUI's error indicator)."""
+    return "\u26a0" if item.cross_tier_conflict or item.rejected_ops else ""
+
+
 def _format_timestamp(iso_ts: str) -> str:
     """Convert ISO 8601 timestamp to compact display format.
 
@@ -937,6 +943,11 @@ def _format_detail_lines(
             lines.append(f"{_label('Updated:')} {_format_timestamp(item.updated_at)}")
         if item.cross_tier_conflict:
             lines.append(f"{_label('Cross-tier conflict:')} YES")
+    if item.rejected_ops:
+        lines.append(
+            f"{_label('Signature failures:')} {len(item.rejected_ops)} op(s) "
+            "(htrac validate lists them)"
+        )
 
     if item.tags:
         tags_text = ", ".join(_escape_user(t) for t in item.tags)
@@ -3006,7 +3017,7 @@ class TrackerApp(App[None]):
                 row.append(", ".join(item.tags) if item.tags else "")
 
             if is_wide:
-                row.append("\u26a0" if item.cross_tier_conflict else "")
+                row.append(_warning_mark(item))
                 row.append(_format_timestamp(item.created_at))
                 row.append(_format_timestamp(item.updated_at))
 
@@ -3301,7 +3312,7 @@ class TrackerApp(App[None]):
                 row.append(RichText.from_markup(pills) if pills else "")
             row.append(_item_title_text(item, self._human_read_state, self._reader))
             if is_wide:
-                row.append("\u26a0" if item.cross_tier_conflict else "")
+                row.append(_warning_mark(item))
                 row.append(_format_timestamp(item.created_at))
                 row.append(_format_timestamp(item.updated_at))
             table.add_row(*row, key=item.id)

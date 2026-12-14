@@ -45,6 +45,7 @@ about 3.5 ms a call (decision 5 caches verified ops). Tested with OpenSSH 9.6.
 from __future__ import annotations
 
 import datetime
+import hashlib
 import json
 import os
 import shutil
@@ -52,6 +53,7 @@ import subprocess  # nosec B404 — ssh-keygen is how ops are signed (ADR-0066)
 import tempfile
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -401,3 +403,177 @@ def user_signing_key(environ: Mapping[str, str] | None = None) -> SigningKey | N
     if not cert.is_file():
         raise SigningError(f"{path}: 'signing.key' names {cert}, which does not exist")
     return SigningKey(cert)
+
+
+# ---------------------------------------------------------------------------
+# Verification at read (decisions 5 and 8)
+# ---------------------------------------------------------------------------
+
+#: The verified-ops cache's file name, in the user's state directory for
+#: the clone (beside ``read_state.json`` and the TUI preferences).
+VERIFIED_CACHE = "verified_ops"
+
+
+def payload_digest(item_id: str, op: Mapping[str, Any]) -> str:
+    """SHA-256 of the canonical payload, hex: an op's identity in the
+    verification cache (and, later, in manifests)."""
+    return hashlib.sha256(canonical_payload(item_id, op)).hexdigest()
+
+
+def verified_cache_path(
+    tracker_root: Path, environ: Mapping[str, str] | None = None,
+) -> Path:
+    """``$XDG_STATE_HOME/hypergumbo-tracker/<repo-id>/verified_ops``."""
+    from hypergumbo_tracker import journal, user_state
+
+    toplevel = user_state.clone_toplevel(tracker_root)
+    return (
+        user_state.xdg_state_home(environ) / "hypergumbo-tracker"
+        / journal._repo_id(toplevel) / VERIFIED_CACHE
+    )
+
+
+class VerifiedCache:
+    """Ops already verified, one key per line; only successes are kept.
+
+    A key is the SHA-256 of the gate's fingerprint (mode, accepted schemes,
+    anchors, revocation list), the op's payload digest and its ``sig``, so a
+    changed anchor or revocation list misses every key and each op is
+    checked again. Best effort: an unreadable or unwritable file means ops
+    are verified again, never that they pass.
+    """
+
+    def __init__(self, path: Path | None) -> None:
+        self._path = path
+        self._keys: set[str] | None = None
+
+    def _loaded(self) -> set[str]:
+        if self._keys is None:
+            self._keys = set()
+            if self._path is not None:
+                try:
+                    self._keys.update(self._path.read_text().split())
+                except OSError:
+                    pass
+        return self._keys
+
+    def __contains__(self, key: object) -> bool:
+        return key in self._loaded()
+
+    def add(self, key: str) -> None:
+        self._loaded().add(key)
+        if self._path is None:
+            return
+        try:
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            with self._path.open("a") as f:
+                f.write(key + "\n")
+        except OSError:
+            pass
+
+
+@dataclass
+class OpGate:
+    """What every compile of an item consults before it applies an op.
+
+    ``mode`` is ``warn`` or ``enforce`` (``off`` builds no gate). ``trust``
+    is None when there is nothing to verify against, and ``problem`` says
+    why; every op then fails with that reason, so a missing or refused
+    trust root is reported (``warn``) or blocks (``enforce``), never passed.
+    """
+
+    mode: str
+    accepted: tuple[str, ...]
+    trust: TrustRoot | None
+    problem: str
+    cache: VerifiedCache
+
+    @cached_property
+    def fingerprint(self) -> str:
+        """Digest of everything a verdict depends on besides the op."""
+        h = hashlib.sha256()
+        h.update(f"{self.mode}\0{' '.join(self.accepted)}\0".encode())
+        if self.trust is None:
+            h.update(b"no trust\0" + self.problem.encode())
+        else:
+            h.update(self.trust.allowed_signers.read_bytes() + b"\0")
+            if self.trust.krl is not None:
+                h.update(self.trust.krl.read_bytes())
+        return h.hexdigest()
+
+    def check(self, item_id: str, op: Mapping[str, Any]) -> str | None:
+        """None when *op* verifies, else the reason it does not."""
+        if self.trust is None:
+            return self.problem
+        sig = op.get(SIG_FIELD)
+        if not sig:
+            return "unsigned"
+        key = hashlib.sha256(
+            f"{self.fingerprint}\0{payload_digest(item_id, op)}\0{sig}".encode()
+        ).hexdigest()
+        if key in self.cache:
+            return None
+        verdict = verify_op(item_id, op, self.trust, accepted=self.accepted)
+        if not verdict.ok:
+            return verdict.reason
+        self.cache.add(key)
+        return None
+
+    def screen(
+        self, item_id: str, ops: list[dict[str, Any]],
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """``(ops to apply, rejections)``. Under ``warn`` every op is
+        applied and the failures are reported; under ``enforce`` a failing
+        op is not applied (decision 8). A rejection names the op by type,
+        ``at``, ``actor`` and ``nonce``, with the reason."""
+        applied: list[dict[str, Any]] = []
+        rejected: list[dict[str, Any]] = []
+        for op in ops:
+            reason = self.check(item_id, op)
+            if reason is not None:
+                rejected.append({
+                    "op": op.get("op"), "at": str(op.get("at", "")),
+                    "actor": op.get("actor"), "nonce": op.get("nonce"),
+                    "reason": reason,
+                })
+                if self.mode != "warn":
+                    continue
+            applied.append(op)
+        return applied, rejected
+
+
+def build_gate(
+    mode: str, accepted: Iterable[str], tracker_root: Path, *,
+    protected_root: Path | None = None, cache_path: Path | None = None,
+) -> OpGate | None:
+    """The gate for a tracker (``tracker_root`` is its ``.agent``), or None
+    when *mode* is ``off``. The anchors are found as ``htrac verify`` finds
+    them; a refused revocation list or protected config becomes the gate's
+    ``problem``."""
+    from hypergumbo_tracker.protected_config import ProtectedConfigError
+
+    if mode == "off":
+        return None
+    trust: TrustRoot | None = None
+    problem = ""
+    try:
+        source = find_trust_root(tracker_root / "tracker", protected_root=protected_root)
+    except (TrustError, ProtectedConfigError) as e:
+        problem = str(e)
+    else:
+        if source is None:
+            problem = "no anchors to verify against (no allowed_signers where the config is read)"
+        else:
+            trust = source.root
+    return OpGate(mode, tuple(accepted), trust, problem, VerifiedCache(cache_path))
+
+
+def gate_for(config: Any, tracker_root: Path) -> OpGate | None:
+    """``build_gate`` from a ``TrackerConfig``, with the user's verified-ops
+    cache for this clone: how ``TrackerSet`` and ``validate_all`` build it."""
+    if config.signing_mode == "off":
+        return None
+    return build_gate(
+        config.signing_mode, config.signing_accepted, tracker_root,
+        cache_path=verified_cache_path(tracker_root),
+    )

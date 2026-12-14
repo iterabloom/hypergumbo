@@ -293,6 +293,15 @@ def _format_item_full(
         lines.append("  *** FROZEN ***")
     if item.cross_tier_conflict:
         lines.append("  *** CROSS-TIER CONFLICT ***")
+    if item.rejected_ops:
+        lines.append(
+            f"  *** {len(item.rejected_ops)} OP(S) FAILED THEIR SIGNATURE "
+            "(ADR-0066; htrac validate lists them) ***"
+        )
+        for r in item.rejected_ops:
+            lines.append(
+                f"    {r['op']} by {r['actor']} at {r['at']} (nonce {r['nonce']}): {r['reason']}"
+            )
     return "\n".join(lines)
 
 
@@ -348,6 +357,7 @@ def _item_to_dict(
         "created_at": item.created_at,
         "updated_at": item.updated_at,
         "cross_tier_conflict": item.cross_tier_conflict,
+        "rejected_ops": item.rejected_ops,
     }
     if hidden > 0:
         result["hidden_deleted"] = hidden
@@ -1510,7 +1520,9 @@ def _cmd_validate(args: argparse.Namespace, ts: TrackerSet) -> int:
             if not path.exists():
                 result.errors.append(f"{f}: file not found")
                 continue
-            result.merge(validate_ops_file(path, ts.config, check_locks=args.check_locks))
+            result.merge(validate_ops_file(
+                path, ts.config, check_locks=args.check_locks, gate=ts.canonical.gate,
+            ))
     else:
         result = validate_all(
             tracker_root,
@@ -2034,7 +2046,10 @@ def _cmd_priority_trend(args: argparse.Namespace, ts: TrackerSet) -> int:
         return EXIT_USER_ERROR
     ops_by_item: dict[str, list[dict[str, Any]]] = {}
     for t in _analysis_tiers(ts):
-        for item_id, ops in ts._tier_stores[t].item_ops():
+        store = ts._tier_stores[t]
+        for item_id, ops in store.item_ops():
+            if store.gate is not None:
+                ops, _ = store.gate.screen(item_id, ops)
             ops_by_item.setdefault(item_id, []).extend(ops)
     points = priority_trend(ops_by_item, ts.config.resolved_statuses, since=args.since, until=args.until)
     out = args.out if args.out is not None or args.json or args.csv else PRIORITY_TREND_DEFAULT_OUT
@@ -4220,7 +4235,9 @@ def _render_textconv(path: str) -> str:
 
     try:
         ops = _parse_ops_file(filepath)
-        item = compile_ops(ops, item_id)
+        # A blob git hands over for a diff, with no tracker around it: the
+        # rendering judges nothing, so no gate (``htrac verify`` does that).
+        item = compile_ops(ops, item_id, gate=None)
     except CorruptFileError as e:
         # A textconv driver must NEVER write to stderr or exit non-zero on
         # content it cannot compile: git aborts the ENTIRE diff in that case,

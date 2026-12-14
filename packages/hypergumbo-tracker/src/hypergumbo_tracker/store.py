@@ -106,6 +106,7 @@ from ruamel.yaml.scalarstring import DoubleQuotedScalarString
 from hypergumbo_tracker import journal
 from hypergumbo_tracker.field_keys import check_field_key
 from hypergumbo_tracker.signing import (
+    OpGate,
     SigningError,
     SigningKey,
     sign_op,
@@ -162,6 +163,12 @@ HumanAuthorityError = PersonAuthorityError
 
 class CorruptFileError(Exception):
     """Raised when an ops file cannot be parsed or compiled."""
+
+
+class RejectedCreateError(CorruptFileError):
+    """An item's create op failed its signature under ``enforce``, so the
+    item has no state to compile (ADR-0066 decision 8). Reported by
+    ``htrac validate``, never silently skipped there."""
 
 
 class DiscussionRateLimitError(Exception):
@@ -698,25 +705,53 @@ def _principal_of(op_dict: dict[str, Any]) -> str:
     return principal
 
 
-def compile_ops(ops: list[dict[str, Any]], item_id: str = "") -> CompiledItem:
+def compile_ops(
+    ops: list[dict[str, Any]],
+    item_id: str = "",
+    *,
+    gate: OpGate | None = None,
+    local_ops: list[dict[str, Any]] | None = None,
+) -> CompiledItem:
     """Compile an op log (list of op dicts) into a CompiledItem.
 
-    Pure function: deterministic given the same input ops (regardless of
-    order in the file). Sorts ops by (clock, timestamp, actor_rank) and
-    folds them to produce current state.
+    Deterministic given the same input ops (regardless of order in the
+    file) and the same gate verdicts. Sorts ops by (clock, timestamp,
+    actor_rank) and folds them to produce current state.
 
     Args:
         ops: List of parsed op dicts from an ops file.
         item_id: The item's ID (used for the compiled item's id field).
+        gate: The signature gate (ADR-0066 decisions 5 and 8), or None when
+            ``signing.mode`` is ``off``. Every production call passes it
+            by name, None included where it says why
+            (``test_signing.py::test_every_production_compile_names_its_gate``),
+            so no caller compiles past it by omission. The item's ops go through
+            ``gate.screen``; its rejections become ``rejected_ops``.
+        local_ops: Ops from this clone's edit-mode log, applied without the
+            gate: that log never leaves the clone, and its file's owner is
+            what ``Store._read_edit_mode_ops`` checks. An edit-mode op
+            inside the item's own file is screened like any other.
 
     Returns:
         CompiledItem with all fields populated from the op log.
 
     Raises:
-        CorruptFileError: If no create op is found.
+        CorruptFileError: If no create op is found, including when the
+            gate rejected the item's create op under ``enforce``.
     """
     if not ops:
         raise CorruptFileError("Empty op log — no create op found")
+    rejected: list[dict[str, Any]] = []
+    if gate is not None:
+        ops, rejected = gate.screen(item_id, ops)
+        refused_create = next((r for r in rejected if r["op"] == "create"), None)
+        if refused_create is not None and gate.mode != "warn" and not any(
+            o.get("op") == "create" for o in ops
+        ):
+            raise RejectedCreateError(
+                f"create op rejected (signing.mode enforce): {refused_create['reason']}"
+            )
+    ops = ops + (local_ops or [])
 
     # Sort by Lamport clock order
     sorted_ops = sorted(ops, key=_op_sort_key)
@@ -857,6 +892,7 @@ def compile_ops(ops: list[dict[str, Any]], item_id: str = "") -> CompiledItem:
     if item.updated_at < item.created_at:
         item.updated_at = item.created_at
 
+    item.rejected_ops = rejected
     return item
 
 
@@ -1172,8 +1208,14 @@ class Store:
             parent directory.
     """
 
-    def __init__(self, ops_dir: Path, config: TrackerConfig | None = None) -> None:
+    def __init__(
+        self, ops_dir: Path, config: TrackerConfig | None = None,
+        gate: OpGate | None = None,
+    ) -> None:
         self._ops_dir = ops_dir
+        #: The signature gate every compile of this store's items passes
+        #: (ADR-0066); None when ``signing.mode`` is ``off``.
+        self.gate = gate
         if config is None:
             config = load_config(ops_dir.parent)
         self._config = config
@@ -1536,7 +1578,7 @@ class Store:
         # Check per-kind allowed_statuses (reject deprecated with helpful message)
         if set_fields and "status" in set_fields:
             ops = _parse_ops_file(item_path)
-            compiled = compile_ops(ops, item_id)
+            compiled = compile_ops(ops, item_id, gate=self.gate)
             kind_config = self._config.kinds.get(compiled.kind)
             if kind_config and kind_config.allowed_statuses is not None:
                 new_status = set_fields["status"]
@@ -1592,7 +1634,7 @@ class Store:
             custom_keys.extend(k for k, v in nested.items() if v is not None)
         if custom_keys:
             kind_for_fields = compile_ops(
-                _parse_ops_file(item_path), item_id,
+                _parse_ops_file(item_path), item_id, gate=self.gate,
             ).kind
             kind_config_for_fields = self._config.kinds.get(kind_for_fields)
             declared = (
@@ -1608,7 +1650,7 @@ class Store:
         # Check locked fields
         if not is_person(by):
             ops = _parse_ops_file(item_path)
-            compiled = compile_ops(ops, item_id)
+            compiled = compile_ops(ops, item_id, gate=self.gate)
             all_fields_touched: set[str] = set()
             if set_fields:
                 all_fields_touched.update(set_fields.keys())
@@ -1702,7 +1744,7 @@ class Store:
         # Check locked discussion field for agents
         if not is_person(by):
             ops = _parse_ops_file(item_path)
-            compiled = compile_ops(ops, item_id)
+            compiled = compile_ops(ops, item_id, gate=self.gate)
             locked = compiled.locked_fields | self._cross_branch_locked_fields(item_path, item_id)
             if "discussion" in locked:
                 raise LockedFieldError(
@@ -1715,7 +1757,7 @@ class Store:
 
         # Emit soft cap warning
         ops = _parse_ops_file(item_path)
-        compiled = compile_ops(ops, item_id)
+        compiled = compile_ops(ops, item_id, gate=self.gate)
         if len(compiled.discussion) >= _DISCUSSION_SOFT_CAP:
             warnings.warn(
                 f"Discussion on {item_id} has {len(compiled.discussion)} entries "
@@ -1978,8 +2020,10 @@ class Store:
             )
 
         # Read current state to validate target message and tombstone status.
-        ops = _parse_ops_file(item_path) + self._read_edit_mode_ops()
-        compiled = compile_ops(ops, item_id)
+        compiled = compile_ops(
+            _parse_ops_file(item_path), item_id, gate=self.gate,
+            local_ops=self._read_edit_mode_ops(),
+        )
         target_entry: DiscussionEntry | None = next(
             (d for d in compiled.discussion if d.nonce == target_nonce),
             None,
@@ -2359,7 +2403,7 @@ class Store:
             if existing_ops:
                 item_id = filepath.stem.lstrip(".")
                 try:
-                    compile_ops(existing_ops, item_id)
+                    compile_ops(existing_ops, item_id, gate=self.gate)
                 except CorruptFileError:
                     raise CorruptFileError(
                         f"{filepath.name}: item is uncompilable (frozen). "
@@ -2499,7 +2543,7 @@ class Store:
                 ops = _parse_ops_bytes(content)
                 if ops:
                     try:
-                        compiled = compile_ops(ops, item_id)
+                        compiled = compile_ops(ops, item_id, gate=self.gate)
                         locked |= compiled.locked_fields
                     except CorruptFileError:
                         pass
@@ -2524,7 +2568,7 @@ class Store:
 
             try:
                 ops = _parse_ops_file(path)
-                compile_ops(ops, existing_id)
+                compile_ops(ops, existing_id, gate=self.gate)
             except CorruptFileError:
                 continue
 
@@ -2784,8 +2828,10 @@ class Store:
         item_path = self.item_path(item_id)
         if not item_path.exists():
             raise ItemNotFoundError(f"Item not found: {item_id}")
-        ops = _parse_ops_file(item_path) + self._read_edit_mode_ops()
-        item = compile_ops(ops, item_id)
+        item = compile_ops(
+            _parse_ops_file(item_path), item_id, gate=self.gate,
+            local_ops=self._read_edit_mode_ops(),
+        )
         item.frozen = self.is_frozen(item_id)
         return item
 
@@ -2798,8 +2844,10 @@ class Store:
         for path in self._list_item_files():
             item_id = self._id_from_filename(path)
             try:
-                ops = _parse_ops_file(path) + edit_mode_ops
-                item = compile_ops(ops, item_id)
+                item = compile_ops(
+                    _parse_ops_file(path), item_id, gate=self.gate,
+                    local_ops=edit_mode_ops,
+                )
                 item.frozen = self.is_frozen(item_id)
                 items.append(item)
             except CorruptFileError:
@@ -2860,7 +2908,7 @@ class Store:
                     continue
                 # Cache miss — parse, compile, upsert
                 ops = _parse_ops_file(path)
-                item = compile_ops(ops, item_id)
+                item = compile_ops(ops, item_id, gate=self.gate)
                 item.frozen = self.is_frozen(item_id)
                 stat = path.stat()
                 cache.upsert(item_id, item, stat.st_mtime, stat.st_size)
