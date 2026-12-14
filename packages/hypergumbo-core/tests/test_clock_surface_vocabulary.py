@@ -19,6 +19,9 @@ drift):
     OUT  sleeping; SETTING the clock (``clock_settime`` is a host WRITE and a
          different boundary question, deliberately not folded in here).
     OUT  where an argument REPLACES the read (``time.localtime(t)``).
+         (``localtime``/``mktime`` ARE ``host_info_read`` for another reason:
+         converting to local time reads the host's timezone, a ruling of its
+         own -- ``TestTimezoneReadsAreHostInfo`` -- not a clock read.)
     IN   where the argument only shapes a read that always happens
          (``datetime.now(tz)``, ``Instant.now(clock)``).
 
@@ -249,9 +252,11 @@ class TestTheRefusalsStayRefused:
         "rust": [("std::time::Instant", "duration_since"),
                  ("std::time::Instant", "checked_add"),
                  ("std::time::SystemTime", "duration_since")],
-        "python": [("time", "sleep"), ("time", "mktime"),
-                   ("time", "strptime"), ("time", "clock_settime"),
-                   ("time", "localtime"), ("time", "gmtime")],
+        # localtime / mktime are not here: they are host_info_read because
+        # they read the timezone (TestTimezoneReadsAreHostInfo), and this
+        # check sees only the boundary, not which host fact a row reads.
+        "python": [("time", "sleep"), ("time", "strptime"),
+                   ("time", "clock_settime"), ("time", "gmtime")],
         "c": [("time", "clock_settime"), ("time", "mktime")],
         "go": [("time", "Sleep")],
         "erlang": [("erlang", "convert_time_unit")],
@@ -268,3 +273,16 @@ class TestTheRefusalsStayRefused:
             "these do arithmetic on a captured value, sleep, or WRITE the "
             "clock — none of them samples it"
         )
+
+
+class TestTimezoneReadsAreHostInfo:
+    """Converting to or from local time reads the host's timezone (the TZ
+    variable, /etc/localtime), so it is ``host_info_read`` though it samples
+    no clock (owner ruling, 2026-12-14). ``gmtime`` reads neither and stays
+    out (``TestTheRefusalsStayRefused``). Python only so far: the other
+    catalogues' local-time conversions (C ``mktime``/``localtime``) are not
+    yet re-read under this ruling."""
+
+    @pytest.mark.parametrize("name", ["localtime", "mktime", "ctime", "strftime", "tzset"])
+    def test_python_local_time_conversions_are_host_info_reads(self, name: str) -> None:
+        assert ("time", name) in _clock_rows("python")
