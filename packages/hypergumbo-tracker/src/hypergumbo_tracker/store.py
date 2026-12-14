@@ -179,7 +179,7 @@ class CycleError(Exception):
 # ---------------------------------------------------------------------------
 
 # Canonical field order for op serialization
-_COMMON_FIELD_ORDER = ["op", "at", "by", "actor", "clock", "nonce"]
+_COMMON_FIELD_ORDER = ["op", "at", "by", "actor", "for", "clock", "nonce"]
 
 _CREATE_DATA_FIELD_ORDER = [
     "kind", "title", "status", "priority", "parent", "tags",
@@ -269,7 +269,9 @@ def _prepare_op_for_yaml(op_dict: dict[str, Any]) -> CommentedMap:
 
     Applies double-quoting to fields that need it (title, description, message,
     fields.* string values) and canonical field ordering.
-    Common fields (op, at, by, actor, clock, nonce) never need double-quoting.
+    Common fields (op, at, by, actor, clock, nonce) never need double-quoting;
+    ``for`` is an account name like ``actor``. Any field not named here is
+    kept, double-quoted when a string, after the known ones.
     """
     op_type = op_dict.get("op", "")
     result = CommentedMap()
@@ -359,7 +361,31 @@ def _prepare_op_for_yaml(op_dict: dict[str, Any]) -> CommentedMap:
         if "reason" in op_dict:
             result["reason"] = _double_quote(op_dict["reason"])
 
+    # Fields this release does not know are kept, after the ones it does:
+    # ops are rewritten when an item moves or is reconciled between tiers,
+    # and a field added by a later release (``sig``, ADR-0066) must survive
+    # that. Releases up to 0.12.1 drop them (ADR-0067, open question 1).
+    for key, val in op_dict.items():
+        if key not in result:
+            result[key] = _double_quote(val) if isinstance(val, str) else val
+
     return result
+
+
+def stamp_principal(op_dict: dict[str, Any], acts_for: dict[str, str]) -> None:
+    """Record whom an agent op is for (ADR-0067 decision 3), in place.
+
+    Every writer of a new op calls this just before serializing it, so the
+    field cannot depend on which command wrote the op. A person's op is for
+    its author and gets no field; an agent account root has not mapped gets
+    none either, and reads as "for: not recorded". An op that already says
+    whom it is for keeps it (ops are copied between tiers, never re-authored).
+    """
+    if "for" in op_dict or is_person(op_dict.get("by")):
+        return
+    principal = acts_for.get(str(op_dict.get("actor", "")))
+    if principal:
+        op_dict["for"] = principal
 
 
 def _serialize_op(op_dict: dict[str, Any]) -> str:
@@ -616,6 +642,16 @@ def _op_sort_key(op_dict: dict[str, Any]) -> tuple[int, str, int, str]:
     return (clock, at, actor_rank, nonce)
 
 
+def _principal_of(op_dict: dict[str, Any]) -> str:
+    """An op's ``for``, or "" when it records none. A person's op is for its
+    author, so a ``for`` on one is not read; a value that is not one account
+    name reads as not recorded rather than failing the compile."""
+    principal = op_dict.get("for")
+    if is_person(op_dict.get("by")) or not isinstance(principal, str):
+        return ""
+    return principal
+
+
 def compile_ops(ops: list[dict[str, Any]], item_id: str = "") -> CompiledItem:
     """Compile an op log (list of op dicts) into a CompiledItem.
 
@@ -734,6 +770,7 @@ def compile_ops(ops: list[dict[str, Any]], item_id: str = "") -> CompiledItem:
                 at=op_dict.get("at", ""),
                 message=op_dict.get("message", ""),
                 nonce=op_dict.get("nonce", ""),
+                principal=_principal_of(op_dict),
             ))
 
         elif op_type == "discuss_clear":
@@ -747,6 +784,7 @@ def compile_ops(ops: list[dict[str, Any]], item_id: str = "") -> CompiledItem:
                 message=op_dict.get("message", ""),
                 is_summary=True,
                 nonce=op_dict.get("nonce", ""),
+                principal=_principal_of(op_dict),
             )]
 
         elif op_type == "lock":
@@ -1402,6 +1440,7 @@ class Store:
             "data": data,
         }
 
+        stamp_principal(op_dict, self._config.acts_for)
         serialized = _serialize_op(op_dict)
 
         # Write with flock.  Use os.open with explicit mode (0o664) and
@@ -1987,6 +2026,7 @@ class Store:
         self._ensure_dir_group_writable(self._ops_dir)
         self._ensure_edit_mode_dir()
         log_path = self.edit_mode_log_path()
+        stamp_principal(op_dict, self._config.acts_for)
         op_text = _serialize_op(op_dict) + "\n"
         # Open in append mode with O_CREAT so the file is created if absent.
         fd = os.open(
@@ -2354,6 +2394,7 @@ class Store:
 
                 clock = _compute_lamport_clock(filepath, self._config.lamport_branches)
                 op_dict["clock"] = clock
+                stamp_principal(op_dict, self._config.acts_for)
                 serialized = _serialize_op(op_dict)
                 f.write(serialized)
                 f.flush()

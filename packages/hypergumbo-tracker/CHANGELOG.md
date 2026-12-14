@@ -16,10 +16,12 @@ This package is independently versioned from the main hypergumbo tool and licens
 
 ### Added
 
+- **An agent's op records the person it acts for**, in a new op field `for`, from the new config key `actor_resolution.acts_for` (agent account → person, one person per agent account; a person may have several). Only the host-protected config may set it: from the in-repo config or the template it is ignored, with a notice. `show`, `check-messages`, the TUI and the web view read `alice_agent for alice`, and an agent op without the field, every op written before it included, reads "for: not recorded"; JSON output gains `for`. Nothing already written is changed. Releases up to 0.12.1 read ops with `for` but drop it when they rewrite an item's ops (moving or reconciling it between tiers).
 - **`htrac setup` can install git hooks that restore pending ops automatically** after `git reset --hard` and `git checkout`, when the tracker config sets `setup.install_recovery_hooks: true` (off when absent, and off in a new repository's config). It writes `reference-transaction` and `post-checkout` into `.git/hooks/` and names each file it wrote. It never modifies a hook file it did not write, and writes nothing when `core.hooksPath` points outside the repository's `.git` directory; in both cases it prints the line to add instead. The hooks run the new `htrac git-hook <name>` command (the installed `htrac`, by its absolute path, never `python -m`, so a `hypergumbo_tracker` module inside the repository cannot stand in for it), which restores ops from the journal, prints nothing, always exits 0, and does nothing during a merge, pull, rebase or fetch, on a file checkout, or while `htrac sync` holds its recovery-suppression lock.
 
 ### Fixed
 
+- **Rewriting an item's ops keeps the fields this release does not know.** Moving or reconciling an item between tiers re-serializes its ops, and any top-level field outside the known set was dropped, so a field added by a later release would be lost by an older one. Unknown fields are now kept, after the known ones.
 - **`htrac discuss` no longer refuses a person's second message in a row** as coming "after an unread message from the human", their own. Only an agent is asked for `--ack-thread`.
 
 - **The `scripts/tracker` shim `htrac setup` writes falls back to `python3 -I`**, isolated, when no `hypergumbo-tracker` is on PATH. Plain `python3 -m` put the working directory first on `sys.path`, so a `hypergumbo_tracker` package in the repository it was typed in ran instead of the installed tracker.

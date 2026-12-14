@@ -87,7 +87,7 @@ class TestStatusLabels:
         out = _format_item_full(item)
         assert "status: needs_human_review (needs a person's review)" in out
         assert "alice (person): please look" in out
-        assert "alice_agent (agent): looked" in out
+        assert "alice_agent (agent; for: not recorded): looked" in out
         assert "(human)" not in out
 
 

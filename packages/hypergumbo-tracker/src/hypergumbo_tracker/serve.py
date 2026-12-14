@@ -102,8 +102,8 @@ def _item_to_dict(item: Any) -> dict[str, Any]:
         "fields": item.fields,
         "locked_fields": sorted(item.locked_fields),
         "discussion": [
-            {"by": d.by, "actor": d.actor, "at": d.at,
-             "message": d.message, "is_summary": d.is_summary}
+            {"by": d.by, "actor": d.actor, "for": d.principal or None,
+             "at": d.at, "message": d.message, "is_summary": d.is_summary}
             for d in item.discussion
         ],
         "frozen": item.frozen,

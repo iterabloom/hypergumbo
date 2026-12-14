@@ -387,6 +387,7 @@ class DiscussionEntry:
     nonce: str = ""
     is_tombstoned: bool = False
     edit_history: list[str] = field(default_factory=list)
+    principal: str = ""  # the op's ``for`` (ADR-0067); "" = not recorded
 
 
 @dataclass
@@ -548,6 +549,13 @@ class TrackerConfig:
       are read and applied (``stop_hook.human_only_statuses``, now
       ``person_only_statuses``, ADR-0067). ``htrac setup`` reports them;
       ``htrac setup configure`` rewrites them. Not a config key.
+    - ``acts_for`` (``actor_resolution.acts_for``): agent account -> the
+      person it acts for (ADR-0067 decision 3), many to one: a person may have
+      several agent accounts, an agent account acts for exactly one person, so
+      each value is one account name, never a list. Agent ops record it as
+      ``for``. Read only from the host-protected config, because an account
+      must not choose whom it speaks for: from any other file it is dropped
+      with a notice. Each key must match ``agent_usernames`` and no value may.
     - ``state_dir`` / ``guidance_dir`` (``paths.state_dir`` /
       ``paths.guidance_dir``): where this user's files outside the repository
       live (the ops journal, guidance output, reflection state,
@@ -583,6 +591,7 @@ class TrackerConfig:
     person_only_statuses: list[str] = field(default_factory=list)
     well_known_tags: list[str] = field(default_factory=list)
     agent_usernames: list[str] = field(default_factory=lambda: ["*_agent"])
+    acts_for: dict[str, str] = field(default_factory=dict)
     scope: str = "all"
     lamport_branches: list[str] = field(default_factory=lambda: ["dev", "main"])
     check_engineering_rules: bool = True
@@ -765,6 +774,40 @@ def _parse_fields_schema(raw: dict[str, Any] | None) -> dict[str, FieldSchema] |
     return result
 
 
+def _parse_acts_for(raw: object, agent_patterns: list[str]) -> dict[str, str]:
+    """``actor_resolution.acts_for``: agent account -> person, many to one.
+
+    Refused: a value that is not one account name (a list would make one
+    agent act for several persons, which ADR-0067 rules out), a key that
+    matches no agent pattern (it would describe a person as acting for
+    someone), and a value that matches one (an agent acting for an agent).
+    """
+    if not isinstance(raw, dict):
+        raise ConfigValidationError(
+            "'actor_resolution.acts_for' must be a mapping of agent account "
+            "to person"
+        )
+    acts_for: dict[str, str] = {}
+    for agent, person in raw.items():
+        if not isinstance(agent, str) or not isinstance(person, str) or not person:
+            raise ConfigValidationError(
+                f"'actor_resolution.acts_for': {agent!r} must map to one "
+                f"person's account name, got {person!r}"
+            )
+        if not any(fnmatch.fnmatch(agent, p) for p in agent_patterns):
+            raise ConfigValidationError(
+                f"'actor_resolution.acts_for': {agent!r} is not an agent "
+                f"account (it matches no actor_resolution.agent_usernames pattern)"
+            )
+        if any(fnmatch.fnmatch(person, p) for p in agent_patterns):
+            raise ConfigValidationError(
+                f"'actor_resolution.acts_for': {agent!r} maps to {person!r}, "
+                f"which is an agent account; an agent acts for a person"
+            )
+        acts_for[agent] = person
+    return acts_for
+
+
 def _parse_config_dict(raw: dict[str, Any]) -> TrackerConfig:
     """Parse a raw config dict into a TrackerConfig, validating constraints.
 
@@ -938,6 +981,7 @@ def _parse_config_dict(raw: dict[str, Any]) -> TrackerConfig:
         raise ConfigValidationError(
             "'actor_resolution.agent_usernames' must be a non-empty list"
         )
+    acts_for = _parse_acts_for(actor_res.get("acts_for", {}), agent_usernames)
 
     # Parse scope
     scope = stop_hook.get("scope", "all")
@@ -996,6 +1040,7 @@ def _parse_config_dict(raw: dict[str, Any]) -> TrackerConfig:
         renamed_keys=renamed_keys,
         well_known_tags=well_known_tags,
         agent_usernames=agent_usernames,
+        acts_for=acts_for,
         scope=scope,
         lamport_branches=lamport_branches,
         check_engineering_rules=check_engineering_rules,
@@ -1173,6 +1218,9 @@ def load_config(
         with open(source) as f:
             raw = yaml.safe_load(f) or {}
     config = _parse_config_dict(raw)
+    if config.acts_for and not _is_protected_source(source, protected_root):
+        config.acts_for = {}
+        config.notices = (*config.notices, ACTS_FOR_NOTICE)
     if (
         source is not None
         and source.name == TEMPLATE_NAME
@@ -1184,6 +1232,21 @@ def load_config(
 
 
 TEMPLATE_NAME = "config.yaml.template"
+
+#: Said when a config other than the host-protected one sets ``acts_for``.
+ACTS_FOR_NOTICE = (
+    "actor_resolution.acts_for is read only from the host-protected config "
+    "(an account must not choose whom it speaks for); agent ops record no "
+    "'for' until root sets it there"
+)
+
+
+def _is_protected_source(source: Path | None, protected_root: Path | None) -> bool:
+    """Whether ``config_source`` chose the host-protected config."""
+    from hypergumbo_tracker.protected_config import PROTECTED_ROOT
+
+    root = PROTECTED_ROOT if protected_root is None else protected_root
+    return source is not None and source.is_relative_to(root)
 
 #: Printed by ``htrac setup`` and ``htrac guidance`` when the committed
 #: template turns the precedence gate on and nothing else does.
@@ -1272,6 +1335,22 @@ def role_label(by: object) -> str:
     if by == AGENT:
         return "agent"
     return str(by) if by else "unknown"
+
+
+def author_label(by: object, actor: str, principal: str = "") -> str:
+    """Who wrote an op, as a reader sees it (ADR-0067 decision 3).
+
+    ``alice (person)``; ``alice_agent for alice (agent)``; an agent op with
+    no ``for`` (every op written before it existed, and any written where
+    root has not set ``acts_for``) reads ``alice_agent (agent; for: not
+    recorded)``.
+    """
+    role = role_label(by)
+    if is_person(by):
+        return f"{actor} ({role})"
+    if principal:
+        return f"{actor} for {principal} ({role})"
+    return f"{actor} ({role}; for: not recorded)"
 
 
 #: Statuses whose stored name a reader sees differently (ADR-0067 decision 2:

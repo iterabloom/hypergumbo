@@ -58,6 +58,7 @@ from hypergumbo_tracker.store import (
     _parse_ops_file,
     _serialize_op,
     compile_ops,
+    stamp_principal,
 )
 from hypergumbo_tracker.tag_catalog import _TAG_NAME_RE
 
@@ -980,6 +981,7 @@ class TrackerSet:
             "from_tier": ",".join(t.value for t in present_in if t != winner_tier),
             "reason": reason or f"auto-reconciled to {winner_tier.value}",
         }
+        stamp_principal(reconcile_op, self._config.acts_for)
         unique_ops.append(reconcile_op)
 
         # Write merged ops to winner

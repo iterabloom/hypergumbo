@@ -140,7 +140,7 @@ class TestFormatting:
         assert "not_duplicate_of" in result
         assert "CROSS-TIER CONFLICT" in result
         assert "(1 entries)" in result
-        assert "a (agent): m" in result
+        assert "a (agent; for: not recorded): m" in result
 
     def test_item_to_dict(self) -> None:
         item = CompiledItem(
@@ -4058,7 +4058,7 @@ class TestFormatItemFullDiscussion:
         result = _format_item_full(item)
         assert "(2 entries)" in result
         assert "jgstern (person): Please investigate" in result
-        assert "test_agent (agent): On it" in result
+        assert "test_agent (agent; for: not recorded): On it" in result
 
     def test_summary_entry_prefix(self) -> None:
         item = CompiledItem(
