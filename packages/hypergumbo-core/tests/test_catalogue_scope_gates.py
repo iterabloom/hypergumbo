@@ -424,6 +424,21 @@ CATALOGUE_SCOPE: dict[str, Scope] = {
             # Lib/argparse.py whose __call__ the help/version actions print
             # from; argparse is admitted above.
             "argparse.Action", "resource", "threading",
+            # The names scip-python labels stdlib calls with: the module or
+            # class whose typeshed stub DECLARES the callee (WI-zufis;
+            # scripts/typeshed-declarers reads them from typeshed's stdlib
+            # tree, so each is CPython's -- a private C module in
+            # sys.stdlib_module_names, `_socket` / `_warnings`, or a
+            # submodule or base class of an admitted module).
+            "_socket", "_socket.socket", "_warnings", "genericpath",
+            "asyncio.streams", "asyncio.streams.StreamReader",
+            "asyncio.streams.StreamWriter", "asyncio.subprocess",
+            "ctypes.LibraryLoader", "multiprocessing.process.BaseProcess",
+            "multiprocessing.queues.Queue", "os._Environ",
+            "socketserver.BaseServer", "sqlite3.dbapi2",
+            "sqlite3.dbapi2.Connection", "sqlite3.dbapi2.Cursor",
+            "unittest.loader.TestLoader", "unittest.runner.TextTestRunner",
+            "xml.dom.domreg",
         }),
     ),
     "rust": Scope(
