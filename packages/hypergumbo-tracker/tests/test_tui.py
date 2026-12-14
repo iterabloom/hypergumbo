@@ -1636,64 +1636,6 @@ class TestStandardLayout:
             # Selection should be preserved
             assert app._selected_item_id == selected_before
 
-    async def test_filter_shows_input(self, tracker_set: TrackerSet) -> None:
-        """Activating text filter should show the filter input."""
-        from hypergumbo_tracker.tui import TrackerApp
-
-        app = TrackerApp(tracker_set=tracker_set)
-        async with app.run_test(size=(80, 24)) as pilot:
-            await _wait_for_std_table(pilot, app)
-            app._filter_active = True
-            app._apply_layout()
-            await pilot.pause()
-            filter_input = app.query_one("#filter-input")
-            assert filter_input.display is True
-            assert app._filter_active is True
-
-    async def test_filter_narrows_items(self, tracker_set: TrackerSet) -> None:
-        """Typing in filter should reduce table rows."""
-        from hypergumbo_tracker.tui import TrackerApp
-
-        app = TrackerApp(tracker_set=tracker_set)
-        async with app.run_test(size=(80, 24)) as pilot:
-            await _wait_for_std_table(pilot, app)
-            table = app.query_one("#std-table")
-            assert table.row_count == 3
-            app._filter_active = True
-            app._apply_layout()
-            app.query_one("#filter-input").focus()
-            await pilot.pause()
-            # Type a filter term that matches only some items
-            await pilot.press("c", "a", "c", "h")
-            await pilot.pause()
-            # "cach" should match "Add caching layer"
-            assert table.row_count < 3
-            assert table.row_count >= 1
-
-    async def test_filter_dismiss_restores_all(
-        self, tracker_set: TrackerSet
-    ) -> None:
-        """Dismissing filter clears text and restores all items."""
-        from hypergumbo_tracker.tui import TrackerApp
-
-        app = TrackerApp(tracker_set=tracker_set)
-        async with app.run_test(size=(80, 24)) as pilot:
-            await _wait_for_std_table(pilot, app)
-            app._filter_active = True
-            app._apply_layout()
-            app.query_one("#filter-input").focus()
-            await pilot.pause()
-            await pilot.press("c", "a", "c", "h")
-            await pilot.pause()
-            table = app.query_one("#std-table")
-            filtered_count = table.row_count
-            assert filtered_count < 3
-            # Dismiss filter with Escape
-            await pilot.press("escape")
-            await pilot.pause()
-            assert table.row_count == 3
-            assert not app._filter_active
-
     async def test_tree_toggle_noop_in_compact(
         self, tracker_set: TrackerSet
     ) -> None:
@@ -1725,70 +1667,6 @@ class TestFilteredItems:
         async with app.run_test(size=(80, 24)) as pilot:
             await _wait_for_std_table(pilot, app)
             assert len(app._filtered_items()) == 3
-
-    async def test_filter_by_title(self, tmp_path: Path) -> None:
-        """Filter should match titles."""
-        from hypergumbo_tracker.tui import TrackerApp
-
-        ts = _make_tracker_set(tmp_path)
-        app = TrackerApp(tracker_set=ts)
-        async with app.run_test(size=(80, 24)) as pilot:
-            await _wait_for_std_table(pilot, app)
-            app._filter_text = "caching"
-            result = app._filtered_items()
-            assert len(result) == 1
-            assert result[0].title == "Add caching layer"
-
-    async def test_filter_by_status(self, tmp_path: Path) -> None:
-        """Filter should match status."""
-        from hypergumbo_tracker.tui import TrackerApp
-
-        ts = _make_tracker_set(tmp_path)
-        app = TrackerApp(tracker_set=ts)
-        async with app.run_test(size=(80, 24)) as pilot:
-            await _wait_for_std_table(pilot, app)
-            app._filter_text = "in_progress"
-            result = app._filtered_items()
-            assert len(result) == 1
-            assert result[0].status == "in_progress"
-
-    async def test_filter_by_tag(self, tmp_path: Path) -> None:
-        """Filter should match tags."""
-        from hypergumbo_tracker.tui import TrackerApp
-
-        ts = _make_tracker_set(tmp_path)
-        app = TrackerApp(tracker_set=ts)
-        async with app.run_test(size=(80, 24)) as pilot:
-            await _wait_for_std_table(pilot, app)
-            app._filter_text = "quality"
-            result = app._filtered_items()
-            assert len(result) == 1
-            assert "quality" in result[0].tags
-
-    async def test_no_matches_returns_empty(self, tmp_path: Path) -> None:
-        """Filter with no matches should return empty list."""
-        from hypergumbo_tracker.tui import TrackerApp
-
-        ts = _make_tracker_set(tmp_path)
-        app = TrackerApp(tracker_set=ts)
-        async with app.run_test(size=(80, 24)) as pilot:
-            await _wait_for_std_table(pilot, app)
-            app._filter_text = "zzzznonexistent"
-            result = app._filtered_items()
-            assert len(result) == 0
-
-    async def test_filter_by_kind(self, tmp_path: Path) -> None:
-        """Filter should match kind."""
-        from hypergumbo_tracker.tui import TrackerApp
-
-        ts = _make_tracker_set(tmp_path)
-        app = TrackerApp(tracker_set=ts)
-        async with app.run_test(size=(80, 24)) as pilot:
-            await _wait_for_std_table(pilot, app)
-            app._filter_text = "work_item"
-            result = app._filtered_items()
-            assert len(result) == 3
-            assert all(r.kind == "work_item" for r in result)
 
     async def test_hidden_tags_filter(self, tmp_path: Path) -> None:
         """Items with hidden tags are excluded from results."""
@@ -2152,27 +2030,6 @@ class TestStandardEdgeCases:
             app.on_data_table_row_highlighted(event)
             # Should not crash
 
-    async def test_filter_in_compact_mode_wide_enough(self, tmp_path: Path) -> None:
-        """Text filter should work in compact mode at width >= 80 (but height < 20)."""
-        from hypergumbo_tracker.tui import TrackerApp
-
-        ts = _make_tracker_set(tmp_path)
-        app = TrackerApp(tracker_set=ts)
-        # Width 80 (>= 80 for filter), height 18 (compact tier: < 20)
-        async with app.run_test(size=(80, 18)) as pilot:
-            await _wait_for_table(pilot, app)
-            # Activate text filter directly (the f key opens the filter panel)
-            app._filter_active = True
-            app._apply_layout()
-            await pilot.pause()
-            assert app._filter_active is True
-            filter_input = app.query_one("#filter-input")
-            assert filter_input.display is True
-            # Dismiss with escape
-            await pilot.press("escape")
-            await pilot.pause()
-            assert not app._filter_active
-
     async def test_input_changed_wrong_id_ignored(
         self, tmp_path: Path
     ) -> None:
@@ -2188,8 +2045,8 @@ class TestStandardEdgeCases:
             fake_input = TextualInput(id="other-input")
             event = TextualInput.Changed(fake_input, "test")
             app.on_input_changed(event)
-            # Filter text should not change
-            assert app._filter_text == ""
+            # The search query should not change
+            assert app._search_query == ""
 
     async def test_restore_selection_no_selected_id(
         self, tmp_path: Path
@@ -2234,36 +2091,31 @@ class TestStandardEdgeCases:
             app.on_tree_node_highlighted(event)
             # Should be a no-op
 
-    async def test_action_back_escape_filter_then_detail(
+    async def test_action_back_escape_detail_then_search(
         self, tmp_path: Path
     ) -> None:
-        """Escape should dismiss text filter first, then detail mode."""
+        """Escape should leave the compact detail view first, then close the
+        search pane."""
         from hypergumbo_tracker.tui import TrackerApp
 
         ts = _make_tracker_set(tmp_path)
         app = TrackerApp(tracker_set=ts)
-        # Width >= 80 required for filter (D10), height < 20 keeps compact tier
         async with app.run_test(size=(80, 18)) as pilot:
             await _wait_for_table(pilot, app)
-            # Enter detail mode
+            await pilot.press("slash")
+            await pilot.pause()
+            assert app._search_open is True
+            app.query_one("#item-table").focus()
             await pilot.press("enter")
             await pilot.pause()
             assert app._in_detail is True
-            # Activate text filter directly
-            app._filter_active = True
-            app._apply_layout()
-            await pilot.pause()
-            assert app._filter_active is True
-            # Escape should dismiss filter first
-            await pilot.press("escape")
-            await pilot.pause()
-            assert not app._filter_active
-            assert app._in_detail is True
-            # Second escape should leave detail
             await pilot.press("escape")
             await pilot.pause()
             assert not app._in_detail
-
+            assert app._search_open is True
+            await pilot.press("escape")
+            await pilot.pause()
+            assert app._search_open is False
     async def test_std_row_highlighted_at_compact_tier(
         self, tmp_path: Path
     ) -> None:
@@ -2501,10 +2353,10 @@ class TestWideLayout:
             assert tree.display is False
             assert std_table.display is True
 
-    async def test_wide_filter_narrows_items(
+    async def test_wide_search_narrows_items(
         self, tracker_set: TrackerSet
     ) -> None:
-        """Text filter should work at wide size."""
+        """The search pane should work at wide size."""
         from hypergumbo_tracker.tui import TrackerApp
 
         app = TrackerApp(tracker_set=tracker_set)
@@ -2512,83 +2364,13 @@ class TestWideLayout:
             await _wait_for_std_table(pilot, app)
             table = app.query_one("#std-table")
             assert table.row_count == 3
-            # Activate text filter directly
-            app._filter_active = True
-            app._apply_layout()
-            app.query_one("#filter-input").focus()
+            await pilot.press("slash")
             await pilot.pause()
             await pilot.press("c", "a", "c", "h")
             await pilot.pause()
-            assert table.row_count < 3
-            assert table.row_count >= 1
-
-
-# ---------------------------------------------------------------------------
-# Pilot tests: filter status indicator
-# ---------------------------------------------------------------------------
-
-
-class TestFilterStatus:
-    """Test the filter status indicator widget."""
-
-    @pytest.fixture()
-    def tracker_set(self, tmp_path: Path) -> TrackerSet:
-        return _make_tracker_set(tmp_path)
-
-    async def test_filter_status_shown_when_active(
-        self, tracker_set: TrackerSet
-    ) -> None:
-        """Filter status should be visible when filter text is non-empty."""
-        from hypergumbo_tracker.tui import TrackerApp
-
-        app = TrackerApp(tracker_set=tracker_set)
-        async with app.run_test(size=(80, 24)) as pilot:
-            await _wait_for_std_table(pilot, app)
-            # Activate text filter directly
-            app._filter_active = True
-            app._apply_layout()
-            app.query_one("#filter-input").focus()
+            await app.workers.wait_for_complete()
             await pilot.pause()
-            await pilot.press("c", "a", "c", "h")
-            await pilot.pause()
-            status = app.query_one("#filter-status")
-            assert status.display is True
-            text = str(status.content)
-            assert "cach" in text.lower()
-
-    async def test_filter_status_hidden_when_cleared(
-        self, tracker_set: TrackerSet
-    ) -> None:
-        """Filter status should be hidden after filter is dismissed."""
-        from hypergumbo_tracker.tui import TrackerApp
-
-        app = TrackerApp(tracker_set=tracker_set)
-        async with app.run_test(size=(80, 24)) as pilot:
-            await _wait_for_std_table(pilot, app)
-            app._filter_active = True
-            app._apply_layout()
-            app.query_one("#filter-input").focus()
-            await pilot.pause()
-            await pilot.press("c", "a")
-            await pilot.pause()
-            status = app.query_one("#filter-status")
-            assert status.display is True
-            # Dismiss filter
-            await pilot.press("escape")
-            await pilot.pause()
-            assert status.display is False
-
-    async def test_filter_status_hidden_initially(
-        self, tracker_set: TrackerSet
-    ) -> None:
-        """Filter status should be hidden on initial load."""
-        from hypergumbo_tracker.tui import TrackerApp
-
-        app = TrackerApp(tracker_set=tracker_set)
-        async with app.run_test(size=(80, 24)) as pilot:
-            await _wait_for_std_table(pilot, app)
-            status = app.query_one("#filter-status")
-            assert status.display is False
+            assert table.row_count == 1
 
 
 # ---------------------------------------------------------------------------
@@ -10234,7 +10016,7 @@ class TestCheckExternalWrites:
             table = app.query_one("#std-table")
             assert abs(table.scroll_y - captured_y) <= 1.0
 
-    async def test_filter_text_preserved_after_background_reload(
+    async def test_search_query_preserved_after_background_reload(
         self, tmp_path: Path,
     ) -> None:
         from hypergumbo_tracker.tui import TrackerApp
@@ -10243,20 +10025,24 @@ class TestCheckExternalWrites:
         app = TrackerApp(tracker_set=ts)
         async with app.run_test(size=(80, 24)) as pilot:
             await _wait_for_std_table(pilot, app)
-            # Activate the filter and type partial text.
-            app._filter_active = True
-            app._filter_text = "cach"
-            filter_input = app.query_one("#filter-input")
-            filter_input.value = "cach"
+            # Open the search pane and type partial text.
+            await pilot.press("slash")
+            await pilot.pause()
+            app.query_one("#search-input").value = "cach"
+            await pilot.pause()
+            await app.workers.wait_for_complete()
             await pilot.pause()
             app._tracker_set.ops_mtime_signature = MagicMock(
                 return_value=app._last_ops_signature + 1.0,
             )
             app._check_external_writes()
             await pilot.pause()
-            assert app._filter_text == "cach"
-            assert app._filter_active is True
-            assert app.query_one("#filter-input").value == "cach"
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert app._search_query == "cach"
+            assert app._search_open is True
+            assert app.query_one("#search-input").value == "cach"
+            assert app.query_one("#std-table").row_count == 1
 
     async def test_chat_input_text_preserved_after_background_reload(
         self, tmp_path: Path,
