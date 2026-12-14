@@ -15,16 +15,16 @@ for focused LLM context.
 
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
-- **443** Python modules: 153 in the language packages, of which 121 register an analyzer; 65 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 11); 170 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 40 tracker
-- **77731** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 18219, of which 10401 are functions, methods or classes
-- **314918** edges, test code included, by type:
-  - calls: 175626
-  - contains: 72356
-  - imports: 28406
-  - references: 18023
-  - instantiates: 15074
-  - module_attr_ref: 3174
-  - other: 2259
+- **444** Python modules: 153 in the language packages, of which 121 register an analyzer; 65 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 11); 170 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 41 tracker
+- **77872** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 18280, of which 10432 are functions, methods or classes
+- **315562** edges, test code included, by type:
+  - calls: 175981
+  - contains: 72488
+  - imports: 28461
+  - references: 18077
+  - instantiates: 15106
+  - module_attr_ref: 3183
+  - other: 2266
 
 ## Package Architecture
 
@@ -1072,6 +1072,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_tracker.serve_sessions`**: In-memory session management for htrac serve (ADR-0019).
 - **`hypergumbo_tracker.serve_webauthn`**: WebAuthn/FIDO2 registration and authentication for htrac serve (ADR...
 - **`hypergumbo_tracker.setup`**: Idempotent setup wizard for the hypergumbo tracker.
+- **`hypergumbo_tracker.signing`**: Signing and verifying tracker ops (ADR-0066).
 - **`hypergumbo_tracker.stop_hook`**: Stop hook helpers for the hypergumbo tracker.
 - **`hypergumbo_tracker.store`**: Store for the hypergumbo tracker — YAML I/O, compile, CRUD, Lamport...
 - **`hypergumbo_tracker.svg_detection`**: SVG path detection in discussion messages (ADR-0020).
@@ -1088,8 +1089,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: 4b4c6c91c572
-  commit_count: 11371
+  commit: bb11432fed99
+  commit_count: 11378
   hypergumbo: 11.0.0
   python: 3.12.3
 -->
