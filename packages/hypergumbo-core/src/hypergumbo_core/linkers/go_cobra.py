@@ -79,7 +79,7 @@ from ..discovery import find_non_test_files
 from ..ir import AnalysisRun, Edge, PASS_VERSION, make_pass_id
 from ..pass_silence import silence_reason_for_candidates
 from .registry import LinkerActivation, LinkerContext, LinkerResult, register_linker
-from ._text_filters import read_source_bytes
+from ._text_filters import read_masked_source
 
 PASS_ID = make_pass_id("go-cobra-linker")
 
@@ -249,7 +249,10 @@ def go_cobra_linker(ctx: LinkerContext) -> LinkerResult:
 
     for file_path in _find_go_files(ctx.repo_root):
         try:
-            source = read_source_bytes(file_path)
+            # Comments masked (INV-lafop): a pattern in prose is no registration.
+            source = read_masked_source(file_path, language="go").encode(
+                "utf-8", errors="replace",
+            )
         except (OSError, IOError) as e:  # pragma: no cover
             files_skipped += 1
             run.record_failed_file(

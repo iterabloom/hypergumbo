@@ -19,6 +19,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 ### Fixed
 
+- **The argparse, cobra and memberlist linkers no longer read registrations out of comments, docstrings and unclosed calls.** A docstring that described ``.set_defaults(`` with no closing parenthesis made the argparse linker read on for 8 KB and take an unrelated `LinkerResult(run=run)` as a subcommand handler, then bind it to the repository's one top-level `run` function. On hypergumbo's own tree that function launches a process, and two of its published "no subprocess" claims read violated. The three linkers now read source with comments and docstrings blanked (the argparse linker strings too), and a call that never closes registers nothing.
 - **Python analysis no longer re-reads the I/O catalogue each time it looks up a module that is not a file of the repository** (a slowdown that shipped in 11.0.0). Every standard-library or undeclared third-party import a call went through cost a read of the catalogue files. On hypergumbo's own tree (2,608 Python files) the Python pass took 547 s and now takes 208 s, and a cold run of the whole tool 563 s where it took 935 s; the symbols and edges are the same.
 
 ### Security

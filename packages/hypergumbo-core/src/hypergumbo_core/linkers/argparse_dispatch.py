@@ -70,7 +70,7 @@ from ..discovery import find_non_test_files
 from ..ir import AnalysisRun, Edge, PASS_VERSION, make_pass_id
 from ..pass_silence import silence_reason_for_candidates
 from .registry import LinkerActivation, LinkerContext, LinkerResult, register_linker
-from ._text_filters import read_source_bytes
+from ._text_filters import read_masked_source
 
 PASS_ID = make_pass_id("argparse-dispatch-linker")
 
@@ -125,11 +125,12 @@ def _argument_span(source: bytes, open_paren: int) -> tuple[int, int]:
 
     ``open_paren`` indexes the opening paren. The scan is paren-balanced
     so multi-line calls and nested parens (inside string defaults, say)
-    resolve to the matching close paren. An unbalanced span — EOF inside
-    the call, or a pathological quote-embedded paren — caps at
-    ``_MAX_SPAN_BYTES`` past the anchor; the kwarg pattern then simply
-    runs over the partial span, which can only lose recall, never
-    invent a pair.
+    resolve to the matching close paren. A span that does not close
+    within ``_MAX_SPAN_BYTES`` (EOF inside the call, a broken file) is
+    EMPTY: read on to the cap, the kwarg pattern captured whatever
+    followed and invented registrations (INV-lafop). Strings are masked
+    before this runs, so a paren inside a literal cannot unbalance a real
+    call.
     """
     depth = 0
     limit = min(len(source), open_paren + _MAX_SPAN_BYTES)
@@ -141,7 +142,7 @@ def _argument_span(source: bytes, open_paren: int) -> tuple[int, int]:
             depth -= 1
             if depth == 0:
                 return open_paren + 1, i
-    return open_paren + 1, limit
+    return open_paren + 1, open_paren + 1
 
 
 def _find_handler_registrations(
@@ -200,7 +201,12 @@ def argparse_dispatch_linker(ctx: LinkerContext) -> LinkerResult:
 
     for file_path in find_non_test_files(ctx.repo_root, patterns=["*.py"]):
         try:
-            source = read_source_bytes(file_path)
+            # Comments, docstrings and string literals blanked (INV-lafop):
+            # a registration is code, and this module's own docstring
+            # describes one.
+            source = read_masked_source(
+                file_path, language="python", mask_string_literals_too=True,
+            ).encode("utf-8", errors="replace")
         except (OSError, IOError) as e:  # pragma: no cover
             files_skipped += 1
             run.record_failed_file(

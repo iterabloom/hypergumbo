@@ -384,17 +384,23 @@ def read_masked_source(
     encoding: str = "utf-8",
     errors: str = "replace",
     language: Optional[str] = None,
+    mask_string_literals_too: bool = False,
 ) -> str:
     """Read ``file_path`` and return its content with doc regions masked.
 
     Drop-in replacement for ``file_path.read_text(...)`` in linkers. When
     ``language`` is omitted, it's inferred from the file extension. Reuses
     a previously-parsed tree from the active parse cache if one is available,
-    keyed by ``(str(file_path), language)``.
+    keyed by ``(str(file_path), language)``. ``mask_string_literals_too``
+    blanks every string as well, for a linker whose pattern is never
+    inside one (:func:`mask_doc_regions`).
     """
     note_source_read(file_path)
     content = file_path.read_text(encoding=encoding, errors=errors)
     if language is None:
         language = language_from_path(file_path)
     cache_key = (str(file_path), language) if language else None
-    return mask_doc_regions(content, language, cache_key=cache_key)
+    return mask_doc_regions(
+        content, language, cache_key=cache_key,
+        mask_string_literals_too=mask_string_literals_too,
+    )
