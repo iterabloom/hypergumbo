@@ -1,0 +1,358 @@
+# SPDX-License-Identifier: MPL-2.0
+"""Signing and verifying tracker ops (ADR-0066).
+
+An op is signed by the account that wrote it, with that account's SSH key,
+which root's **anchor** key has certified with the principal
+``person:<account>`` or ``agent:<account>`` (ADR-0066 decision 3). A verifier
+trusts the anchor and nothing else, through one ``allowed_signers`` line
+(``* namespaces="hypergumbo-tracker-op",cert-authority <anchor>``).
+
+What is signed (decision 2): ``canonical_payload``, JSON with sorted keys and
+no insignificant whitespace over the payload version, the item ID (the op
+does not hold it; it comes from the file) and every field of the op except
+``sig``. The values are the ones the ops parser reads back, so YAML layout,
+key order and the per-line nonce comments do not change the payload; writers
+therefore sign the op as it reads back after serialization, never the dict
+they built (``Store`` does this).
+
+The ``sig`` field holds one or more ``<scheme>:<body>`` entries separated by
+spaces (decision 13). The scheme here is ``sshsig``: the body is the armored
+SSH signature with its BEGIN/END lines removed and its lines joined. Which
+schemes count is the caller's policy (``accepted``); an entry of a scheme not
+accepted is ignored, so an op can carry an old and a new signature while a
+repository moves between them.
+
+A signature verifies for an op when ``ssh-keygen -Y verify`` accepts it
+against the trust root with the principal the op's ``by`` and ``actor`` name
+(``principal``), at the op's signed ``at`` (``-Overify-time``, so a
+certificate expired since then still verifies the ops it signed in time),
+and, when a revocation list is given, with no revoked key on the way.
+
+Why a subprocess: OpenSSH is the tool git uses for SSH commit signing, it is
+already on the hosts the tracker runs on, it talks to ``ssh-agent`` (so the
+tracker never reads a private key), and it brings no new dependency. It costs
+about 3.5 ms a call (decision 5 caches verified ops). Tested with OpenSSH 9.6.
+"""
+from __future__ import annotations
+
+import datetime
+import hashlib
+import json
+import shutil
+import subprocess  # nosec B404 — ssh-keygen is how ops are signed (ADR-0066)
+import tempfile
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Protocol
+
+from hypergumbo_tracker.models import config_source, is_person
+
+NAMESPACE_OP = "hypergumbo-tracker-op"
+NAMESPACE_KRL = "hypergumbo-tracker-krl"
+NAMESPACE_MANIFEST = "hypergumbo-tracker-manifest"
+PAYLOAD_VERSION = "hypergumbo-tracker-op/1"
+SIG_FIELD = "sig"
+SSHSIG = "sshsig"
+
+_ARMOR_BEGIN = "-----BEGIN SSH SIGNATURE-----"
+_ARMOR_END = "-----END SSH SIGNATURE-----"
+_TIMEOUT_S = 30
+
+
+class TrustError(Exception):
+    """The trust root cannot be used as found: a revocation list whose
+    signature does not verify. Verification fails closed on it, because
+    ignoring the list would un-revoke every key it names."""
+
+
+class SigningError(Exception):
+    """Signing could not be done: no ``ssh-keygen``, no usable key, or the
+    tool failed. Never raised for a signature that merely fails to verify
+    (that is a ``Verdict``)."""
+
+
+def _jsonable(value: object) -> object:
+    """Values YAML can produce that JSON cannot hold: dates and times, as
+    ISO 8601 (an unquoted ``at`` in a hand-written op parses as a datetime)."""
+    if isinstance(value, (datetime.datetime, datetime.date)):
+        return value.isoformat()
+    raise TypeError(f"not representable in a signed payload: {type(value).__name__}")
+
+
+def canonical_payload(item_id: str, op: Mapping[str, Any]) -> bytes:
+    """The bytes an op's signature covers (ADR-0066 decision 2)."""
+    body = {k: v for k, v in op.items() if k != SIG_FIELD}
+    doc = {"v": PAYLOAD_VERSION, "item": item_id, "op": body}
+    return json.dumps(
+        doc, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+        default=_jsonable,
+    ).encode("utf-8")
+
+
+def payload_digest(item_id: str, op: Mapping[str, Any]) -> str:
+    """SHA-256 of the canonical payload, hex: an op's identity in manifests
+    and in the verification cache."""
+    return hashlib.sha256(canonical_payload(item_id, op)).hexdigest()
+
+
+def principal(by: object, actor: object) -> str:
+    """The certificate principal an op must be signed under: its role and
+    account (``person:alice``, ``agent:alice_agent``)."""
+    role = "person" if is_person(by) else "agent"
+    return f"{role}:{actor}"
+
+
+def parse_sig(value: object) -> list[tuple[str, str]]:
+    """``[(scheme, body), ...]`` from a ``sig`` field; entries without a
+    scheme prefix, and a field that is not a string, give nothing."""
+    if not isinstance(value, str):
+        return []
+    entries = []
+    for token in value.split():
+        scheme, sep, body = token.partition(":")
+        if sep and scheme and body:
+            entries.append((scheme, body))
+    return entries
+
+
+def format_sig(entries: Iterable[tuple[str, str]]) -> str:
+    return " ".join(f"{scheme}:{body}" for scheme, body in entries)
+
+
+def verify_time(at: object) -> str | None:
+    """An op's ``at`` as ``ssh-keygen``'s ``-Overify-time`` (UTC,
+    ``YYYYMMDDHHMMSSZ``), or None when it does not parse (the signature is
+    then checked at the present time, which is stricter for an expired
+    certificate)."""
+    if isinstance(at, datetime.datetime):
+        moment = at
+    elif isinstance(at, str):
+        try:
+            moment = datetime.datetime.fromisoformat(at.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    else:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=datetime.timezone.utc)
+    return moment.astimezone(datetime.timezone.utc).strftime("%Y%m%d%H%M%SZ")
+
+
+@dataclass(frozen=True)
+class SigningKey:
+    """What an account signs with: the certificate root issued for its key.
+
+    ``ssh-keygen`` finds the private key beside the certificate (the same
+    path without ``-cert.pub``) or in ``ssh-agent``; the tracker never reads
+    it.
+    """
+
+    certificate: Path
+
+
+@dataclass(frozen=True)
+class TrustRoot:
+    """What a verifier trusts: an ``allowed_signers`` file holding the
+    anchors, and the revocation list in force, if any."""
+
+    allowed_signers: Path
+    krl: Path | None = None
+
+
+@dataclass(frozen=True)
+class Verdict:
+    ok: bool
+    reason: str
+
+
+class Scheme(Protocol):
+    """A signature scheme (ADR-0066 decision 13): named, and swappable."""
+
+    name: str
+
+    def sign(self, payload: bytes, key: SigningKey, namespace: str) -> str:
+        """The signature body for ``sig``, with no spaces."""
+        ...  # pragma: no cover
+
+    def verify(
+        self, payload: bytes, body: str, *, trust: TrustRoot, principal: str,
+        namespace: str, at: str | None,
+    ) -> bool:
+        ...  # pragma: no cover
+
+
+def _ssh_keygen() -> str:
+    path = shutil.which("ssh-keygen")
+    if path is None:
+        raise SigningError("ssh-keygen not found: signing needs OpenSSH")
+    return path
+
+
+def _armor(body: str) -> str:
+    lines = [body[i:i + 70] for i in range(0, len(body), 70)]
+    return "\n".join([_ARMOR_BEGIN, *lines, _ARMOR_END]) + "\n"
+
+
+def _unarmor(text: str) -> str:
+    return "".join(
+        line.strip() for line in text.splitlines()
+        if line.strip() and not line.startswith("-----")
+    )
+
+
+class SshSig:
+    """``ssh-keygen -Y sign`` / ``-Y verify``."""
+
+    name = SSHSIG
+
+    def sign(self, payload: bytes, key: SigningKey, namespace: str) -> str:
+        proc = subprocess.run(  # noqa: S603  # nosec B603 — fixed argv, no shell
+            [_ssh_keygen(), "-q", "-Y", "sign", "-n", namespace,
+             "-f", str(key.certificate)],
+            input=payload, capture_output=True, timeout=_TIMEOUT_S,
+            check=False,
+        )
+        if proc.returncode != 0:
+            detail = proc.stderr.decode(errors="replace").strip()
+            raise SigningError(
+                f"ssh-keygen could not sign with {key.certificate}: {detail}"
+            )
+        return _unarmor(proc.stdout.decode())
+
+    def verify(
+        self, payload: bytes, body: str, *, trust: TrustRoot, principal: str,
+        namespace: str, at: str | None,
+    ) -> bool:
+        argv = [_ssh_keygen(), "-Y", "verify", "-f", str(trust.allowed_signers),
+                "-I", principal, "-n", namespace]
+        if trust.krl is not None:
+            argv += ["-r", str(trust.krl)]
+        if at is not None:
+            argv.append(f"-Overify-time={at}")
+        with tempfile.TemporaryDirectory(prefix="htrac-verify-") as tmp:
+            sig_path = Path(tmp) / "op.sig"
+            sig_path.write_text(_armor(body))
+            proc = subprocess.run(  # noqa: S603  # nosec B603 — fixed argv, no shell
+                [*argv, "-s", str(sig_path)],
+                input=payload, capture_output=True, timeout=_TIMEOUT_S,
+                check=False,
+            )
+        return proc.returncode == 0
+
+
+SCHEMES: dict[str, Scheme] = {SSHSIG: SshSig()}
+
+
+def sign_op(
+    item_id: str, op: Mapping[str, Any], key: SigningKey, *, scheme: str = SSHSIG,
+) -> str:
+    """The ``sig`` value for *op* in *item_id*, signed by *key*."""
+    impl = SCHEMES[scheme]
+    body = impl.sign(canonical_payload(item_id, op), key, NAMESPACE_OP)
+    return format_sig([(scheme, body)])
+
+
+def verify_op(
+    item_id: str, op: Mapping[str, Any], trust: TrustRoot, *,
+    accepted: Iterable[str] = (SSHSIG,),
+) -> Verdict:
+    """Whether *op* carries a signature of an accepted scheme that verifies
+    for the principal its ``by`` and ``actor`` name, at its ``at``."""
+    entries = parse_sig(op.get(SIG_FIELD))
+    if not entries:
+        return Verdict(False, "unsigned")
+    accepted = set(accepted)
+    usable = [(s, b) for s, b in entries if s in accepted and s in SCHEMES]
+    if not usable:
+        return Verdict(False, "no signature of an accepted scheme")
+    who = principal(op.get("by"), op.get("actor"))
+    payload = canonical_payload(item_id, op)
+    at = verify_time(op.get("at"))
+    for scheme, body in usable:
+        if SCHEMES[scheme].verify(
+            payload, body, trust=trust, principal=who,
+            namespace=NAMESPACE_OP, at=at,
+        ):
+            return Verdict(True, f"signed by {who}")
+    return Verdict(False, f"signature does not verify for {who}")
+
+
+#: The file name of the anchors, in the host-protected directory and in-repo.
+ALLOWED_SIGNERS = "allowed_signers"
+#: The revocation list, and the anchor's signature over it, beside it.
+KRL = "revoked.krl"
+KRL_SIG = "revoked.krl.sig"
+
+
+@dataclass(frozen=True)
+class TrustSource:
+    """A trust root and where it was read from: ``host-protected`` (root's
+    directory under ``/etc``) or ``in-repo`` (``.agent/tracker/``, which any
+    account that writes the repository can change; ADR-0066 decision 3)."""
+
+    root: TrustRoot
+    where: str
+
+
+def anchor_keys(allowed_signers: Path) -> list[str]:
+    """The public keys (``<type> <base64>``) of the ``cert-authority`` lines."""
+    keys = []
+    for line in allowed_signers.read_text().splitlines():
+        fields = line.split()
+        if len(fields) >= 4 and "cert-authority" in fields[1]:
+            keys.append(f"{fields[2]} {fields[3]}")
+    return keys
+
+
+def _verified_krl(directory: Path, allowed_signers: Path) -> Path | None:
+    """The directory's revocation list when its signature verifies against
+    one of the anchors; None when there is none; ``TrustError`` when there is
+    one that is unsigned or whose signature does not verify."""
+    krl = directory / KRL
+    if not krl.is_file():
+        return None
+    sig = directory / KRL_SIG
+    if not sig.is_file():
+        raise TrustError(f"{krl} has no signature ({KRL_SIG}); refusing it")
+    payload = krl.read_bytes()
+    body = _unarmor(sig.read_text())
+    with tempfile.TemporaryDirectory(prefix="htrac-krl-") as tmp:
+        anchors = Path(tmp) / ALLOWED_SIGNERS
+        anchors.write_text("".join(
+            f'anchor namespaces="{NAMESPACE_KRL}" {key}\n'
+            for key in anchor_keys(allowed_signers)
+        ))
+        ok = SshSig().verify(
+            payload, body, trust=TrustRoot(anchors), principal="anchor",
+            namespace=NAMESPACE_KRL, at=None,
+        )
+    if not ok:
+        raise TrustError(f"{krl}'s signature does not verify against the anchors")
+    return krl
+
+
+def find_trust_root(
+    tracker_dir: Path, *, protected_root: Path | None = None,
+) -> TrustSource | None:
+    """The anchors to verify against, read where the config is read.
+
+    The host-protected directory when ``config_source`` chose the protected
+    config (and then only there: an in-repo copy on a protected host is never
+    read), else ``<tracker_dir>/allowed_signers``; None when the chosen place
+    has none.
+    """
+    from hypergumbo_tracker.models import _is_protected_source
+
+    source = config_source(tracker_dir, protected_root=protected_root)
+    if _is_protected_source(source, protected_root):
+        assert source is not None
+        directory, where = source.parent, "host-protected"
+    else:
+        directory, where = tracker_dir, "in-repo"
+    allowed = directory / ALLOWED_SIGNERS
+    if not allowed.is_file():
+        return None
+    return TrustSource(
+        TrustRoot(allowed, krl=_verified_krl(directory, allowed)), where,
+    )

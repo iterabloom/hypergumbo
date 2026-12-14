@@ -93,6 +93,35 @@ an account that can write the repository can write an op claiming another
 author. The tracker checks the account when it writes an op, not when it
 reads one from another clone.
 
+## Signed ops
+
+Signing closes that gap (ADR-0066, being built in stages). Each account signs
+its ops with its own SSH key, which root's **anchor** key has certified as
+`person:<account>` or `agent:<account>`; a verifier trusts the anchor and
+nothing else. An op verifies when its signature, made by `ssh-keygen -Y sign`
+(OpenSSH; tested with 9.6), checks out for the principal its `by` and `actor`
+name, at its `at`, and covers the item ID and every field of the op, so an op
+cannot be moved to another item, re-dated or claimed by another account.
+
+Available now:
+
+- `htrac verify` checks every op against the anchors and exits 1 if any op
+  is unsigned, carries no signature of an accepted scheme, or fails to verify.
+  `--json` gives the counts and each failure.
+- The anchors are read where the config is read: on a host with the
+  host-protected config, `allowed_signers` in that root-owned directory and
+  nowhere else; otherwise `.agent/tracker/allowed_signers`, which any account
+  that writes the repository can change. A revocation list, `revoked.krl`
+  beside it, is used only with the anchor's signature over it
+  (`revoked.krl.sig`, namespace `hypergumbo-tracker-krl`); an unsigned or
+  altered one makes `htrac verify` fail rather than be ignored.
+- The config keys `signing.mode` and `signing.accepted` (below).
+
+Not yet built: signing ops as they are written, checking them when items are
+read (so `warn` and `enforce` have no effect yet), the manifest that covers
+ops written before signing, and the `htrac keys` wizard root uses to make the
+anchor and certificates.
+
 ## Running the agent as its own OS user
 
 The tracker tells agents from persons by the OS account (`os.getuid()`): an
@@ -489,6 +518,8 @@ the key existed. The built-in defaults, from which `htrac setup` writes
 | `setup.check_engineering_rules` | whether `htrac setup` also asks AGENTS.md for hypergumbo's engineering rules (structural fixes, TDD, 100% coverage) | `true` | `false` |
 | `setup.create_wrapper_scripts` | whether `htrac setup` installs the `scripts/tracker` and `scripts/tracker-textconv` wrapper scripts (`htrac` needs neither) | `true` | `false` |
 | `setup.install_recovery_hooks` | whether `htrac setup` writes the `reference-transaction` and `post-checkout` git hooks that restore pending ops ([Recovering pending ops](#recovering-pending-ops)) | `false` | `false` |
+| `signing.mode` | `off`, `warn` (sign new ops, verify every op, report failures and still apply them) or `enforce` (do not apply ops that fail); see [Signed ops](#signed-ops) for what is built | `off` | `off` |
+| `signing.accepted` | the signature schemes that count; a signature of another scheme is ignored, so an op can carry two while a repository changes scheme | `[sshsig]` | `[sshsig]` |
 | `paths.state_dir` | where this user's files outside the repository live: `xdg` or an absolute directory (`~` expanded) | `~/hypergumbo_lab_notebook/` paths | `xdg` |
 | `paths.guidance_dir` | the guidance directory, outright | derived from `paths.state_dir` | (none: derived) |
 | `sync.remote` | the git remote sync pushes to and reads the forge from | `origin` | `origin` |
