@@ -69,6 +69,12 @@ from hypergumbo_tracker.priority_trend import (
     rounded_mean,
 )
 from hypergumbo_tracker import user_state
+from hypergumbo_tracker.read_state import (
+    Reader,
+    acknowledge,
+    current_reader,
+    read_state_path,
+)
 from hypergumbo_tracker.models import (
     author_label,
     is_person,
@@ -94,8 +100,6 @@ from hypergumbo_tracker.store import (
     LockedFieldError,
     _parse_ops_file,
     compile_ops,
-    has_unread_human_messages,
-    unread_human_messages,
 )
 from hypergumbo_tracker.trackerset import (
     TierMovementError,
@@ -374,7 +378,22 @@ def _cmd_show(args: argparse.Namespace, ts: TrackerSet) -> int:
             include_deleted=include_deleted,
             include_history=include_history,
         ))
+    _acknowledge_if_person(ts, [item])
     return EXIT_SUCCESS
+
+
+def _acknowledge_if_person(ts: TrackerSet, items: list[CompiledItem]) -> None:
+    """A person who has been shown a thread has read it; an agent has read
+    one only when it replies (owner ruling, 2026-12-13), so viewing cannot
+    clear an agent's reply-first cycle. A failure to save is not the
+    command's failure: the thread then stays unread, the safe side."""
+    by, _ = resolve_actor(ts.config.agent_usernames)
+    if not is_person(by):
+        return
+    try:
+        acknowledge(read_state_path(ts._tracker_root), items)
+    except OSError:
+        pass
 
 
 _OPEN_STATUSES = [
@@ -425,8 +444,8 @@ def _cmd_ready(args: argparse.Namespace, ts: TrackerSet) -> int:
     if limit:
         items = items[:limit]
 
-    # Scan all items for unread human messages (regardless of status)
-    unread_items = _collect_unread_human_messages(ts)
+    # Items with messages from a person unread to this account (any status)
+    unread_items = _collect_unread_messages(ts)
 
     if args.json:
         result: dict[str, Any] = {
@@ -457,15 +476,27 @@ def _cmd_ready(args: argparse.Namespace, ts: TrackerSet) -> int:
     return EXIT_SUCCESS
 
 
-def _collect_unread_human_messages(
+def _reader(ts: TrackerSet) -> Reader:
+    """The account running this command, as a reader (``read_state``)."""
+    return current_reader(ts)
+
+
+def _before_first_unread(
+    item: CompiledItem, unread: list[DiscussionEntry], n: int = 3,
+) -> list[DiscussionEntry]:
+    """The *n* entries before the first unread one: the context a reply
+    needs. Unread entries need not be the trailing ones (another reader's
+    messages may follow them), so the cut is by position, not count."""
+    first = next(i for i, e in enumerate(item.discussion) if e is unread[0])
+    return item.discussion[:first][-n:]
+
+
+def _collect_unread_messages(
     ts: TrackerSet,
 ) -> list[tuple[CompiledItem, int]]:
-    """Collect items with unread human messages across all tiers.
-
-    Returns a list of (item, unread_count) tuples sorted by priority then ID.
-    Scans all tiers based on tracker config scope, checking each item's
-    discussion for trailing human-authored messages (indicating the agent
-    hasn't replied yet).
+    """Items holding messages from a person unread to the account running
+    this command (``read_state``), across the tiers the config's scope
+    covers, as (item, unread_count) sorted by priority then ID.
     """
     tiers_to_check: list[Tier]
     if ts.config.scope == "workspace":
@@ -473,12 +504,13 @@ def _collect_unread_human_messages(
     else:
         tiers_to_check = list(Tier)
 
+    reader = _reader(ts)
     results: list[tuple[CompiledItem, int]] = []
     for t in tiers_to_check:
         store = ts._tier_stores[t]
         for item in store._compile_all():
-            if has_unread_human_messages(item):
-                msgs = unread_human_messages(item)
+            msgs = reader.unread(item)
+            if msgs:
                 results.append((item, len(msgs)))
 
     results.sort(key=lambda r: (r[0].priority, r[0].id))
@@ -897,7 +929,7 @@ def _cmd_update(args: argparse.Namespace, ts: TrackerSet) -> int:
 
     # --note is shorthand for a follow-up discuss call
     if args.note:
-        _warn_unread_human_messages(args.item_id, ts)
+        _warn_unread_messages(args.item_id, ts)
         ts.discuss(args.item_id, message=args.note)
 
     # Compute and display changes for the primary item
@@ -965,29 +997,24 @@ def _cmd_update(args: argparse.Namespace, ts: TrackerSet) -> int:
     return EXIT_SUCCESS
 
 
-def _warn_unread_human_messages(item_id: str, ts: TrackerSet) -> bool:
-    """Check for unread human messages and print them.
+def _warn_unread_messages(item_id: str, ts: TrackerSet) -> bool:
+    """Print the messages from a person unread to this account, if any.
 
-    Checks whether the most recent discussion entry is from a human.
-    If so, prints the unread message and the full prior transcript to
-    stdout so the agent can reply via ``tracker discuss``.
+    Unread per reader (``read_state``): after this account's own last
+    message or acknowledgement, and written by someone else. Prints them and
+    the transcript before them so the reply can be written from the thread.
 
-    Uses the single-agent heuristic from AGENTS.md: a trailing human
-    message means the agent hasn't replied yet.
-
-    Returns True if unread human messages were found, False otherwise.
+    Returns True if there were any.
     """
     try:
         item = ts.get(item_id)
     except (ItemNotFoundError, AmbiguousPrefixError):
         return False  # Item resolution will fail properly in the caller
-    if not has_unread_human_messages(item):
+    unread = _reader(ts).unread(item)
+    if not unread:
         return False
 
-    unread = unread_human_messages(item)
-    # Build the prior transcript (everything before the unread messages)
-    prior_count = len(item.discussion) - len(unread)
-    prior = item.discussion[:prior_count]
+    prior = _before_first_unread(item, unread, n=len(item.discussion))
 
     print()
     print(
@@ -1053,13 +1080,14 @@ def _cmd_discuss(args: argparse.Namespace, ts: TrackerSet) -> int:
                     print(f"\n  [{i}] {entry}")  # pragma: no cover
         return EXIT_SUCCESS
 
-    # Gate on unread human messages: require --ack-thread to proceed. The
-    # gate is the agent's (it must read a person's messages before replying);
-    # a person posting is never gated by the thread's trailing person
-    # messages, which include their own (WI-lodap).
+    # Gate on messages from a person unread to this agent: require
+    # --ack-thread to proceed. The gate is the agent's (it must read a
+    # person's messages before replying); a person posting is never gated
+    # (WI-lodap). Posting moves the poster's own position, so the reply
+    # itself is the acknowledgement (read_state).
     poster, _ = resolve_actor(ts.config.agent_usernames)
     if not is_person(poster) and not args.clear and args.summarize is None:
-        has_unread = _warn_unread_human_messages(args.item_id, ts)
+        has_unread = _warn_unread_messages(args.item_id, ts)
         if has_unread and not args.ack_thread:
             return EXIT_USER_ERROR
 
@@ -1990,22 +2018,24 @@ def _cmd_check_messages(args: argparse.Namespace, ts: TrackerSet) -> int:
     else:
         tiers_to_check = list(Tier)
 
-    results: list[tuple[CompiledItem, list[DiscussionEntry]]] = []
+    reader = _reader(ts)
+    results: list[tuple[CompiledItem, list[DiscussionEntry], list[DiscussionEntry]]] = []
     for t in tiers_to_check:
         store = ts._tier_stores[t]
         for item in store._compile_all():
-            if has_unread_human_messages(item):
-                msgs = unread_human_messages(item)
+            msgs = reader.unread(item)
+            if msgs:
+                prior = _before_first_unread(item, msgs)
                 if args.autolimit is not None and args.autolimit > 0:
                     msgs = msgs[-args.autolimit:]
-                results.append((item, msgs))
+                results.append((item, msgs, prior))
 
     # Sort by (priority, id)
     results.sort(key=lambda r: (r[0].priority, r[0].id))
 
     if args.json:
         out = []
-        for item, msgs in results:
+        for item, msgs, prior in results:
             entry: dict[str, Any] = {
                 "id": item.id,
                 "title": item.title,
@@ -2021,10 +2051,7 @@ def _cmd_check_messages(args: argparse.Namespace, ts: TrackerSet) -> int:
                 ],
             }
             # Include prior discussion (last 3 entries before unread)
-            if item.discussion:
-                all_disc = list(item.discussion)
-                unread_count = len(msgs)
-                prior = all_disc[: max(0, len(all_disc) - unread_count)][-3:]
+            if prior:
                 entry["prior_discussion"] = [
                     {"by": d.by, "actor": d.actor, "for": d.principal or None,
                      "at": d.at, "message": d.message}
@@ -2036,7 +2063,7 @@ def _cmd_check_messages(args: argparse.Namespace, ts: TrackerSet) -> int:
         if not results:
             print("(no unread messages from a person)")
         else:
-            for i, (item, msgs) in enumerate(results):
+            for i, (item, msgs, prior) in enumerate(results):
                 if i > 0:
                     print()
                 tier_str = item.tier.value if item.tier else "unknown"
@@ -2051,17 +2078,13 @@ def _cmd_check_messages(args: argparse.Namespace, ts: TrackerSet) -> int:
                 if item.pr_ref:
                     print(f"  pr_ref: {item.pr_ref}")
                 # Prior discussion (last 3 before unread)
-                if item.discussion:
-                    all_disc = list(item.discussion)
-                    unread_count = len(msgs)
-                    prior = all_disc[: max(0, len(all_disc) - unread_count)][-3:]
-                    if prior:
-                        print("  prior discussion:")
-                        for d in prior:
-                            msg_preview = d.message[:200]
-                            if len(d.message) > 200:
-                                msg_preview += "..."
-                            print(f"    [{d.at}] {author_label(d.by, d.actor, d.principal)}: {msg_preview}")
+                if prior:
+                    print("  prior discussion:")
+                    for d in prior:
+                        msg_preview = d.message[:200]
+                        if len(d.message) > 200:
+                            msg_preview += "..."
+                        print(f"    [{d.at}] {author_label(d.by, d.actor, d.principal)}: {msg_preview}")
                 # Unread messages
                 for m in msgs:
                     print(f"  [{m.at}] {author_label(m.by, m.actor, m.principal)}: {m.message}")

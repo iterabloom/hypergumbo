@@ -958,45 +958,6 @@ def _apply_edit_mode_message_ops(
 
 
 # ---------------------------------------------------------------------------
-# Unread human message helpers
-# ---------------------------------------------------------------------------
-
-
-def has_unread_human_messages(item: CompiledItem) -> bool:
-    """True if the item's discussion ends with a human message.
-
-    The rule for whose messages are unread to whom: a message by a person
-    (``by: human``) is unread TO THE AGENT until an agent message follows it.
-    Nothing here is unread to a person, so a person posting is never held up
-    by these entries, their own included (``discuss`` asks only an agent for
-    ``--ack-thread``; WI-lodap). The rule assumes two sides, every person on
-    one and every agent on the other; audit-findings 0034 (pair 2) proposes
-    keeping read state per reader instead. Empty discussions return False.
-    """
-    if not item.discussion:
-        return False
-    return is_person(item.discussion[-1].by)
-
-
-def unread_human_messages(item: CompiledItem) -> list[DiscussionEntry]:
-    """Return trailing consecutive human-authored discussion entries.
-
-    Scans backward from end, collecting by=="human" entries until
-    hitting an agent entry or the start.  Returns chronological order.
-    """
-    if not item.discussion:
-        return []
-    result: list[DiscussionEntry] = []
-    for entry in reversed(item.discussion):
-        if is_person(entry.by):
-            result.append(entry)
-        else:
-            break
-    result.reverse()
-    return result
-
-
-# ---------------------------------------------------------------------------
 # Lamport clock
 # ---------------------------------------------------------------------------
 

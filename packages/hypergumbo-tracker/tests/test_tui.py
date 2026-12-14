@@ -36,6 +36,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from tui_pilot import click as _click
 
+from hypergumbo_tracker.read_state import Reader
 from hypergumbo_tracker.models import (
     CompiledItem,
     Tier,
@@ -166,6 +167,10 @@ async def _wait_for_table(pilot: Any, app: Any, max_rounds: int = 50) -> None:
 # Unit tests: _compute_tier
 # ---------------------------------------------------------------------------
 
+
+
+#: A person reading the TUI, named as the tests' person entries are.
+_DEV_READER = Reader(actor="dev", by="human")
 
 class TestComputeTier:
     """Test layout tier classification against the ADR-0013 boundary matrix."""
@@ -9368,7 +9373,7 @@ class TestIsHumanUnread:
             id="WI-abc", kind="work_item", title="Test",
             status="todo_hard", discussion=[],
         )
-        assert _is_human_unread(item, {}) is False
+        assert _is_human_unread(item, {}, _DEV_READER) is False
 
     def test_last_entry_by_agent_is_unread(self) -> None:
         """When the last discussion entry is by an agent, human hasn't seen it."""
@@ -9384,7 +9389,7 @@ class TestIsHumanUnread:
                 ),
             ],
         )
-        assert _is_human_unread(item, {}) is True
+        assert _is_human_unread(item, {}, _DEV_READER) is True
 
     def test_last_entry_by_human_is_read(self) -> None:
         """When the last entry is by a human, item is considered read."""
@@ -9404,7 +9409,7 @@ class TestIsHumanUnread:
                 ),
             ],
         )
-        assert _is_human_unread(item, {}) is False
+        assert _is_human_unread(item, {}, _DEV_READER) is False
 
     def test_manual_read_overrides_auto(self) -> None:
         """Manual mark-as-read overrides auto-detected unread status."""
@@ -9422,7 +9427,7 @@ class TestIsHumanUnread:
         )
         # Auto-detect says unread, but manual override says read
         state = {"WI-abc": {"read": True, "discussion_len": 1}}
-        assert _is_human_unread(item, state) is False
+        assert _is_human_unread(item, state, _DEV_READER) is False
 
     def test_manual_unread_overrides_auto(self) -> None:
         """Manual mark-as-unread overrides auto-detected read status."""
@@ -9440,7 +9445,7 @@ class TestIsHumanUnread:
         )
         # Auto-detect says read, but manual override says unread
         state = {"WI-abc": {"read": False, "discussion_len": 1}}
-        assert _is_human_unread(item, state) is True
+        assert _is_human_unread(item, state, _DEV_READER) is True
 
     def test_new_entry_invalidates_stale_override(self) -> None:
         """When discussion has grown since manual override, auto-toggle fires."""
@@ -9463,7 +9468,7 @@ class TestIsHumanUnread:
         # Override was set when discussion had 1 entry, now has 2 → stale
         state = {"WI-abc": {"read": True, "discussion_len": 1}}
         # Auto-detect fires: last entry by agent → unread
-        assert _is_human_unread(item, state) is True
+        assert _is_human_unread(item, state, _DEV_READER) is True
 
     def test_stale_override_human_last_entry(self) -> None:
         """Stale override with human as last entry → read."""
@@ -9485,7 +9490,7 @@ class TestIsHumanUnread:
         )
         # Override set at len=1, now len=2 → stale → auto-detect
         state = {"WI-abc": {"read": False, "discussion_len": 1}}
-        assert _is_human_unread(item, state) is False
+        assert _is_human_unread(item, state, _DEV_READER) is False
 
 
 # ---------------------------------------------------------------------------
@@ -9502,7 +9507,7 @@ class TestItemTitleText:
             id="WI-abc", kind="work_item", title="Hello",
             status="todo_hard",
         )
-        assert _item_title_text(item, {}) == "Hello"
+        assert _item_title_text(item, {}, _DEV_READER) == "Hello"
 
     def test_unread_title(self) -> None:
         """Unread item gets blue dot prefix."""
@@ -9518,7 +9523,7 @@ class TestItemTitleText:
                 ),
             ],
         )
-        assert _item_title_text(item, {}) == "\U0001f535 Hello"
+        assert _item_title_text(item, {}, _DEV_READER) == "\U0001f535 Hello"
 
     def test_frozen_title(self) -> None:
         """Frozen item gets ice emoji prefix."""
@@ -9526,7 +9531,7 @@ class TestItemTitleText:
             id="WI-abc", kind="work_item", title="Hello",
             status="todo_hard", frozen=True,
         )
-        assert _item_title_text(item, {}) == "\U0001f9ca Hello"
+        assert _item_title_text(item, {}, _DEV_READER) == "\U0001f9ca Hello"
 
     def test_frozen_and_unread_title(self) -> None:
         """Frozen + unread item gets both: blue dot first, then ice."""
@@ -9542,7 +9547,7 @@ class TestItemTitleText:
                 ),
             ],
         )
-        assert _item_title_text(item, {}) == "\U0001f535 \U0001f9ca Hello"
+        assert _item_title_text(item, {}, _DEV_READER) == "\U0001f535 \U0001f9ca Hello"
 
 
 # ---------------------------------------------------------------------------
@@ -9773,10 +9778,10 @@ class TestMarkAsReadUnread:
             # Select the unread item
             items = app._filtered_items()
             unread_item = next(i for i in items if i.title == "Agent updated")
-            assert _is_human_unread(unread_item, app._human_read_state) is True
+            assert _is_human_unread(unread_item, app._human_read_state, app._reader) is True
             # Simulate pressing the mark-as-read button
             app._mark_human_read(unread_item.id)
-            assert _is_human_unread(unread_item, app._human_read_state) is False
+            assert _is_human_unread(unread_item, app._human_read_state, app._reader) is False
 
     async def test_mark_as_unread_adds_blue_dot(
         self, tmp_path: Path,
@@ -9791,10 +9796,10 @@ class TestMarkAsReadUnread:
             # "No discussion" is read by default (no entries)
             items = app._filtered_items()
             no_disc = next(i for i in items if i.title == "No discussion")
-            assert _is_human_unread(no_disc, app._human_read_state) is False
+            assert _is_human_unread(no_disc, app._human_read_state, app._reader) is False
             # Mark it as unread
             app._mark_human_unread(no_disc.id)
-            assert _is_human_unread(no_disc, app._human_read_state) is True
+            assert _is_human_unread(no_disc, app._human_read_state, app._reader) is True
 
     async def test_mark_read_button_event(
         self, tmp_path: Path,
@@ -9810,7 +9815,7 @@ class TestMarkAsReadUnread:
             # Get the unread item ID
             items = app._filtered_items()
             unread_item = next(i for i in items if i.title == "Agent updated")
-            assert _is_human_unread(unread_item, app._human_read_state) is True
+            assert _is_human_unread(unread_item, app._human_read_state, app._reader) is True
             # Navigate to the unread item's row
             table = app.query_one("#std-table")
             for idx, rk in enumerate(table.rows):
@@ -9822,7 +9827,7 @@ class TestMarkAsReadUnread:
             btn = app.query_one("#mark-read", Button)
             btn.press()
             await pilot.pause()
-            assert _is_human_unread(unread_item, app._human_read_state) is False
+            assert _is_human_unread(unread_item, app._human_read_state, app._reader) is False
 
     async def test_mark_unread_button_event(
         self, tmp_path: Path,
@@ -9839,7 +9844,7 @@ class TestMarkAsReadUnread:
             items = app._filtered_items()
             unread_item = next(i for i in items if i.title == "Agent updated")
             app._mark_human_read(unread_item.id)
-            assert _is_human_unread(unread_item, app._human_read_state) is False
+            assert _is_human_unread(unread_item, app._human_read_state, app._reader) is False
             # Navigate to the item's row
             table = app.query_one("#std-table")
             for idx, rk in enumerate(table.rows):
@@ -9851,7 +9856,7 @@ class TestMarkAsReadUnread:
             btn = app.query_one("#mark-unread", Button)
             btn.press()
             await pilot.pause()
-            assert _is_human_unread(unread_item, app._human_read_state) is True
+            assert _is_human_unread(unread_item, app._human_read_state, app._reader) is True
 
 
 # ---------------------------------------------------------------------------
@@ -10620,7 +10625,7 @@ class TestRebuildKeepsViewport:
             app.query_one("#mark-read", Button).press()
             await _settle(pilot)
             item = next(i for i in app._items if i.id == target)
-            assert _is_human_unread(item, app._human_read_state) is False
+            assert _is_human_unread(item, app._human_read_state, app._reader) is False
             table = app.query_one("#std-table")
             assert table.scroll_y == captured_y
             assert app._selected_item_id == target
@@ -10942,7 +10947,7 @@ class TestMultiSelect:
             await _settle(pilot)
             by_id = {i.id: i for i in app._items}
             for item_id, item in by_id.items():
-                assert _is_human_unread(item, app._human_read_state) is (
+                assert _is_human_unread(item, app._human_read_state, app._reader) is (
                     item_id not in chosen
                 )
             assert app._save_human_read_state.call_count == 1
@@ -10951,7 +10956,7 @@ class TestMultiSelect:
             app.query_one("#mark-unread", Button).press()
             await _settle(pilot)
             for item in app._items:
-                assert _is_human_unread(item, app._human_read_state) is True
+                assert _is_human_unread(item, app._human_read_state, app._reader) is True
 
     async def test_mark_read_with_selection_keeps_scroll_offset(
         self, tmp_path: Path,
@@ -11071,3 +11076,48 @@ class TestMultiSelect:
             await _settle(pilot)
             assert app._layout_tier == "compact"
             assert app._multi_selected == set()
+
+
+class TestMarkReadStoresTheAcknowledgement:
+    """Mark Read stores what `htrac show` stores, for a person, so the CLI
+    agrees; an agent acknowledges only by posting (ADR-0067, owner ruling
+    2026-12-13)."""
+
+    async def _mark_read(self, tmp_path: Path, reader: Reader) -> tuple:
+        from hypergumbo_tracker.tui import TrackerApp
+
+        ts = _make_tracker_set_with_discussion(tmp_path)
+        app = TrackerApp(tracker_set=ts)
+        async with app.run_test(size=(160, 45)) as pilot:
+            await _wait_for_std_table(pilot, app)
+            app._reader = reader
+            item = next(
+                i for i in app._filtered_items() if i.title == "Agent updated"
+            )
+            app._mark_human_read(item.id)
+        return app, item
+
+    async def test_a_person(self, tmp_path: Path) -> None:
+        from hypergumbo_tracker.read_state import load_acks
+
+        app, item = await self._mark_read(tmp_path, _DEV_READER)
+        assert load_acks(app._read_state_path) == {
+            item.id: item.discussion[-1].nonce,
+        }
+
+    async def test_an_agent(self, tmp_path: Path) -> None:
+        app, _ = await self._mark_read(tmp_path, Reader(actor="x_agent", by="agent"))
+        assert not app._read_state_path.exists()
+
+    async def test_a_failed_save(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from hypergumbo_tracker import tui
+
+        def boom(*_a: object) -> None:
+            raise OSError("read-only")
+
+        monkeypatch.setattr(tui, "acknowledge", boom)
+        app, item = await self._mark_read(tmp_path, _DEV_READER)
+        assert not app._read_state_path.exists()
+        assert app._human_read_state[item.id]["read"] is True

@@ -133,9 +133,14 @@ from hypergumbo_tracker import journal, user_state
 from hypergumbo_tracker.hotspot_markup import render_hotspots
 from hypergumbo_tracker.id_matching import build_item_id_pattern
 from hypergumbo_tracker.item_nav_render import NavModalContent, build_nav_modal_content
+from hypergumbo_tracker.read_state import (
+    Reader,
+    acknowledge,
+    current_reader,
+    read_state_path,
+)
 from hypergumbo_tracker.models import (
     author_label,
-    is_person,
     status_label,
     CompiledItem,
     FieldSchema,
@@ -308,37 +313,30 @@ def _format_timestamp(iso_ts: str) -> str:
 def _is_human_unread(
     item: CompiledItem,
     human_read_state: dict[str, dict[str, object]],
+    reader: Reader,
 ) -> bool:
-    """Determine if an item has unread discussion entries from the human's perspective.
+    """Whether *item* holds a message unread to *reader* (the account running
+    the TUI), by the rule the CLI uses (``read_state``): after the reader's
+    own last message or stored acknowledgement, and written by someone else.
 
-    Auto-toggle logic: last discussion entry by agent → unread, by human → read.
-    Empty discussion → read.
-
-    Manual overrides stored in *human_read_state* take precedence, but become
-    stale when the discussion length changes (new entries arrived since the
-    override was set), at which point auto-toggle fires again.
-
-    State dict format per item: ``{"read": bool, "discussion_len": int}``.
+    A Mark Read / Mark Unread override in *human_read_state* takes precedence
+    until the discussion length changes (new entries arrived since it was
+    set). State per item: ``{"read": bool, "discussion_len": int}``; the
+    preference key keeps its stored name.
     """
-    # Check manual override first (takes precedence over auto-detect)
     override = human_read_state.get(item.id)
     if override is not None:
         stored_len = override.get("discussion_len", 0)
         if stored_len == len(item.discussion):
-            # Override is current — use it
             return not override.get("read", True)
-        # Override is stale — fall through to auto-detect
-
-    if not item.discussion:
-        return False
-
-    # Auto-detect: last entry by agent → unread, by human → read
-    return not is_person(item.discussion[-1].by)
+        # Override is stale — fall through to the reader's rule
+    return reader.has_unread(item, from_persons=False)
 
 
 def _item_title_text(
     item: CompiledItem,
     human_read_state: dict[str, dict[str, object]],
+    reader: Reader,
 ) -> str:
     """Build the display title for an item with frozen/unread indicators.
 
@@ -348,7 +346,7 @@ def _item_title_text(
     prefix = ""
     if item.frozen:
         prefix = "\U0001f9ca "
-    if _is_human_unread(item, human_read_state):
+    if _is_human_unread(item, human_read_state, reader):
         prefix = "\U0001f535 " + prefix
     return prefix + item.title
 
@@ -2601,6 +2599,8 @@ class TrackerApp(App[None]):
         self._unread_override_ids: set[str] = set()
         self._last_ops_signature: float = 0.0
         self._prefs_path = tui_preferences_path(tracker_set._tracker_root)
+        self._read_state_path = read_state_path(tracker_set._tracker_root)
+        self._reader = current_reader(tracker_set)
         self._legacy_prefs_path = (
             tracker_set._tracker_root / "tracker-workspace" / _PREFS_FILENAME
         )
@@ -2908,7 +2908,7 @@ class TrackerApp(App[None]):
         self._unread_override_ids = set()
         for item in self._items:
             if item.id not in visible_ids and _is_human_unread(
-                item, self._human_read_state,
+                item, self._human_read_state, self._reader,
             ):
                 base.append(item)
                 self._unread_override_ids.add(item.id)
@@ -3000,7 +3000,7 @@ class TrackerApp(App[None]):
                     hidden_ids=hidden,
                 )
                 row.append(RichText.from_markup(pills) if pills else "")
-            row.append(_item_title_text(item, self._human_read_state))
+            row.append(_item_title_text(item, self._human_read_state, self._reader))
 
             if is_standard:
                 row.append(", ".join(item.tags) if item.tags else "")
@@ -3046,7 +3046,7 @@ class TrackerApp(App[None]):
                 tier_char = (
                     _TIER_INDICATOR.get(child.tier, "?") if child.tier else "?"
                 )
-                label = f"[{tier_char}] {_item_title_text(child, self._human_read_state)}"
+                label = f"[{tier_char}] {_item_title_text(child, self._human_read_state, self._reader)}"
                 node = parent_node.add(label, data=child.id)
                 _add_children(node, child.id)
 
@@ -3299,7 +3299,7 @@ class TrackerApp(App[None]):
                     hidden_ids=hidden,
                 )
                 row.append(RichText.from_markup(pills) if pills else "")
-            row.append(_item_title_text(item, self._human_read_state))
+            row.append(_item_title_text(item, self._human_read_state, self._reader))
             if is_wide:
                 row.append("\u26a0" if item.cross_tier_conflict else "")
                 row.append(_format_timestamp(item.created_at))
@@ -4516,6 +4516,13 @@ class TrackerApp(App[None]):
                 "read": read,
                 "discussion_len": len(item.discussion),
             }
+        if read and self._reader.is_person:
+            # The same acknowledgement `htrac show` stores, so the CLI agrees.
+            # An agent acknowledges only by posting (read_state).
+            try:
+                acknowledge(self._read_state_path, items)
+            except OSError:
+                pass  # the thread then stays unread to the CLI: the safe side
         self._save_human_read_state()
         self._rebuild_in_place()
 
