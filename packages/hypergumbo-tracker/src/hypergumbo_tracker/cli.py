@@ -75,6 +75,7 @@ from hypergumbo_tracker.models import (
     DiscussionEntry,
     Tier,
     TrackerConfig,
+    agent_patterns_for,
     load_config,
     ref_name_problem,
     resolve_actor,
@@ -2063,31 +2064,14 @@ def _cmd_init(args: argparse.Namespace) -> int:
     ``config.yaml`` whether or not the file already existed — so an agent
     running ``init`` against an established, human-owned config would hit the
     cross-user chmod path, whose fallback rewrites the file and hands ownership
-    to the caller. The guard mirrors
-    ``handle_setup_configure``'s, including its bootstrap: when no config exists
-    yet there is nothing to read ``agent_usernames`` from, so ``resolve_actor``
-    falls back to its ``["*_agent"]`` default, which is precisely the case
-    ``init`` runs in.
+    to the caller. The patterns come from ``agent_patterns_for``, the file
+    ``load_config`` would read: on a protected host never the in-repo file,
+    which the agent can write (WI-furub). When no config exists yet the
+    built-in ``["*_agent"]`` applies, which is the case ``init`` runs in.
     """
     root = Path(args.tracker_root) if args.tracker_root else Path.cwd() / ".agent"
 
-    import yaml  # lazy: cli.py has no other YAML dependency
-
-    agent_patterns = ["*_agent"]
-    existing_config = root / "tracker" / "config.yaml"
-    if existing_config.exists():
-        try:
-            with open(existing_config) as f:
-                raw = yaml.safe_load(f) or {}
-            actor_res = raw.get("actor_resolution", {})
-            if isinstance(actor_res, dict):
-                patterns = actor_res.get("agent_usernames")
-                if isinstance(patterns, list) and patterns:
-                    agent_patterns = patterns
-        except (yaml.YAMLError, OSError):
-            pass
-
-    by, username = resolve_actor(agent_patterns)
+    by, username = resolve_actor(agent_patterns_for(root / "tracker"))
     if by == "agent":
         print(
             f"error: init requires human authority "
@@ -2176,7 +2160,7 @@ def _cmd_setup(args: argparse.Namespace) -> int:
 
     # Warn if running as agent — config ownership and human-only fixes
     # work best when the human user runs setup.
-    by, username = resolve_actor()
+    by, username = resolve_actor(agent_patterns_for(root / "tracker"))
     if by == "agent" and sys.stdin.isatty() and not args.json:
         print(
             f"Warning: running as '{username}' (detected as agent).\n"
