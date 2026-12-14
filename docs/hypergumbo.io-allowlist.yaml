@@ -1685,6 +1685,58 @@ modules:
       family: fs_write
       count: 1
       purpose: make config.yaml writable
+  hypergumbo_tracker.signing:
+    sites:
+    - function: SshSig.sign
+      primitive: subprocess.run
+      family: process
+      count: 1
+      zone: dev_zone
+      target: ssh-keygen -q -Y sign -n hypergumbo-tracker-op -f <the account''s certificate>, the payload on stdin
+      commands:
+      - tracker:verify
+      purpose: 'sign an op with the account''s own certified key (ADR-0066); the key stays with ssh-keygen and ssh-agent'
+    - function: SshSig.verify
+      primitive: '*.write_text'
+      family: fs_write
+      count: 1
+      zone: tmp_artifact
+      commands:
+      - tracker:verify
+      purpose: 'the signature to check, armored, in a private temporary directory removed after the call'
+    - function: SshSig.verify
+      primitive: subprocess.run
+      family: process
+      count: 1
+      zone: dev_zone
+      target: ssh-keygen -Y verify -f <allowed_signers> -I <role>:<account> -n <namespace> [-r <krl>] [-Overify-time=<at>] -s <tmp sig>, the payload on stdin
+      commands:
+      - tracker:verify
+      purpose: 'check an op''s signature against the anchors (ADR-0066)'
+    - function: SshSig.verify
+      primitive: tempfile.TemporaryDirectory
+      family: fs_write
+      count: 1
+      zone: tmp_artifact
+      commands:
+      - tracker:verify
+      purpose: 'a private temporary directory for the signature file'
+    - function: _verified_krl
+      primitive: '*.write_text'
+      family: fs_write
+      count: 1
+      zone: tmp_artifact
+      commands:
+      - tracker:verify
+      purpose: 'an allowed_signers file naming the anchors for the revocation-list namespace, in a private temporary directory'
+    - function: _verified_krl
+      primitive: tempfile.TemporaryDirectory
+      family: fs_write
+      count: 1
+      zone: tmp_artifact
+      commands:
+      - tracker:verify
+      purpose: 'a private temporary directory for the anchors file'
   hypergumbo_tracker.stop_hook:
     zone: dev_zone
     commands:
