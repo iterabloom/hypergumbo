@@ -134,8 +134,8 @@ from hypergumbo_tracker.hotspot_markup import render_hotspots
 from hypergumbo_tracker.id_matching import build_item_id_pattern
 from hypergumbo_tracker.item_nav_render import NavModalContent, build_nav_modal_content
 from hypergumbo_tracker.models import (
+    author_label,
     is_person,
-    role_label,
     status_label,
     CompiledItem,
     FieldSchema,
@@ -397,7 +397,7 @@ def _format_activity_lines(item: CompiledItem, limit: int = 10) -> list[str]:
         # The `<ts> [by]:` prefix is rendered bold + underlined so the
         # message-boundary is easy to scan when the activity pane is dense.
         lines.append(
-            f"[bold underline]{ts} \\[{role_label(entry.by)}]:[/] "
+            f"[bold underline]{ts} \\[{_escape_user(author_label(entry.by, entry.actor, entry.principal))}]:[/] "
             f"{_escape_user(entry.message)}",
         )
 
@@ -991,7 +991,7 @@ def _format_detail_lines(
         lines.append(f"\n{_label(f'Discussion{lock_d} ({count} entries){badge}:')}")
         for entry in visible[-5:]:
             lines.append(
-                f"  \\[{entry.at}] {role_label(entry.by)}: {_escape_user(entry.message)}"
+                f"  \\[{entry.at}] {_escape_user(author_label(entry.by, entry.actor, entry.principal))}: {_escape_user(entry.message)}"
             )
         if hidden > 0:
             lines.append(f"  (not shown: {hidden} deleted messages)")

@@ -70,8 +70,8 @@ from hypergumbo_tracker.priority_trend import (
 )
 from hypergumbo_tracker import user_state
 from hypergumbo_tracker.models import (
+    author_label,
     is_person,
-    role_label,
     status_label,
     CompiledItem,
     ConfigValidationError,
@@ -265,7 +265,7 @@ def _format_item_full(
             prefix = "[summary] " if entry.is_summary else ""
             tomb = "[DELETED] " if entry.is_tombstoned else ""
             lines.append(
-                f"    {tomb}[{entry.at}] {entry.actor} ({role_label(entry.by)}): "
+                f"    {tomb}[{entry.at}] {author_label(entry.by, entry.actor, entry.principal)}: "
                 f"{prefix}{entry.message}",
             )
             if include_history and entry.edit_history:
@@ -315,8 +315,8 @@ def _item_to_dict(
     discussion_payload = []
     for d in discussion_entries:
         entry: dict[str, Any] = {
-            "by": d.by, "actor": d.actor, "at": d.at,
-            "message": d.message, "is_summary": d.is_summary,
+            "by": d.by, "actor": d.actor, "for": d.principal or None,
+            "at": d.at, "message": d.message, "is_summary": d.is_summary,
             "nonce": d.nonce, "is_tombstoned": d.is_tombstoned,
         }
         if include_history:
@@ -1004,7 +1004,7 @@ def _warn_unread_human_messages(item_id: str, ts: TrackerSet) -> bool:
         )
         for entry in prior:
             prefix = "(summary) " if entry.is_summary else ""
-            print(f"  [{entry.at}] {entry.actor} ({role_label(entry.by)}): {prefix}{entry.message}")
+            print(f"  [{entry.at}] {author_label(entry.by, entry.actor, entry.principal)}: {prefix}{entry.message}")
     print()
     # argparse with an `nargs="?"` positional + optional flag rejects
     # `--ack-thread "<msg>"` (flag before positional), so show the working
@@ -1042,7 +1042,7 @@ def _cmd_discuss(args: argparse.Namespace, ts: TrackerSet) -> int:
             print(f"Discussion ({len(discussion)} entries):")
             for i, entry in enumerate(discussion, 1):
                 if hasattr(entry, "at"):
-                    print(f"\n  [{i}] {entry.at}  {role_label(entry.by)}  {entry.actor}")
+                    print(f"\n  [{i}] {entry.at}  {author_label(entry.by, entry.actor, entry.principal)}")
                     for line in entry.message.splitlines():
                         print(f"      {line}")
                 elif isinstance(entry, dict):  # pragma: no cover
@@ -2015,8 +2015,8 @@ def _cmd_check_messages(args: argparse.Namespace, ts: TrackerSet) -> int:
                 "description": item.description or "",
                 "pr_ref": item.pr_ref,
                 "unread_messages": [
-                    {"by": m.by, "actor": m.actor, "at": m.at,
-                     "message": m.message, "is_summary": m.is_summary}
+                    {"by": m.by, "actor": m.actor, "for": m.principal or None,
+                     "at": m.at, "message": m.message, "is_summary": m.is_summary}
                     for m in msgs
                 ],
             }
@@ -2026,8 +2026,8 @@ def _cmd_check_messages(args: argparse.Namespace, ts: TrackerSet) -> int:
                 unread_count = len(msgs)
                 prior = all_disc[: max(0, len(all_disc) - unread_count)][-3:]
                 entry["prior_discussion"] = [
-                    {"by": d.by, "actor": d.actor, "at": d.at,
-                     "message": d.message}
+                    {"by": d.by, "actor": d.actor, "for": d.principal or None,
+                     "at": d.at, "message": d.message}
                     for d in prior
                 ]
             out.append(entry)
@@ -2058,16 +2058,13 @@ def _cmd_check_messages(args: argparse.Namespace, ts: TrackerSet) -> int:
                     if prior:
                         print("  prior discussion:")
                         for d in prior:
-                            actor = d.actor if hasattr(d, "actor") else ""
-                            by = role_label(d.by) if hasattr(d, "by") else ""
-                            at = d.at if hasattr(d, "at") else ""
-                            msg_preview = d.message[:200] if hasattr(d, "message") else str(d)
+                            msg_preview = d.message[:200]
                             if len(d.message) > 200:
                                 msg_preview += "..."
-                            print(f"    [{at}] {actor} ({by}): {msg_preview}")
+                            print(f"    [{d.at}] {author_label(d.by, d.actor, d.principal)}: {msg_preview}")
                 # Unread messages
                 for m in msgs:
-                    print(f"  [{m.at}] {m.actor} ({role_label(m.by)}): {m.message}")
+                    print(f"  [{m.at}] {author_label(m.by, m.actor, m.principal)}: {m.message}")
 
     return EXIT_SUCCESS
 

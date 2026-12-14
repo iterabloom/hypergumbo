@@ -473,6 +473,7 @@ the key existed. The built-in defaults, from which `htrac setup` writes
 | `stop_hook.precedence_gate.model` | the OpenRouter model asked | `mistralai/mistral-small-3.2-24b-instruct` | `mistralai/mistral-small-3.2-24b-instruct` |
 | `well_known_tags` | tags offered for completion | none | none |
 | `actor_resolution.agent_usernames` | fnmatch patterns: an OS account matching one is an agent | `*_agent` | `*_agent` |
+| `actor_resolution.acts_for` | agent account → the person it acts for (`alice_agent: alice`); agent ops record it as `for`, and `show` reads `alice_agent for alice`. Many to one: a person may have several agent accounts, each acts for one person. Read only from the host-protected config (an account must not choose whom it speaks for); elsewhere it is ignored with a notice. Unset, agent ops read "for: not recorded" | none | none |
 | `lamport_branches` | local branches whose copies of an item's ops the Lamport clock reads; the first is the one unmerged branches are measured against | `dev`, `main` | `dev`, `main` |
 | `setup.check_engineering_rules` | whether `htrac setup` also asks AGENTS.md for hypergumbo's engineering rules (structural fixes, TDD, 100% coverage) | `true` | `false` |
 | `setup.create_wrapper_scripts` | whether `htrac setup` installs the `scripts/tracker` and `scripts/tracker-textconv` wrapper scripts (`htrac` needs neither) | `true` | `false` |

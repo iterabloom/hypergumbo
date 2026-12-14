@@ -653,10 +653,10 @@ class TestLabelMarkup:
         )
         lines = _format_activity_lines(item)
         raw = lines[0]
-        # [agent] bracket is escaped
-        assert "\\[agent]" in raw
+        # The [author] bracket is escaped
+        assert "\\[bot (agent; for: not recorded)]" in raw
         # And resolves to plain text correctly
-        assert "[agent]" in _strip_markup(raw)
+        assert "[bot (agent; for: not recorded)]" in _strip_markup(raw)
 
     def test_description_with_bracket_substring_does_not_raise(self) -> None:
         """Descriptions containing ``[ ... ]`` substrings render without error.
@@ -884,7 +884,7 @@ class TestFormatActivityLines:
         # Prefix is wrapped in `[bold underline]…[/]` and includes the
         # bracketed `[by]:` author tag.
         assert line.startswith("[bold underline]")
-        assert "\\[agent]:[/]" in line
+        assert "\\[bot (agent; for: not recorded)]:[/]" in line
         # The message body is OUTSIDE the styled prefix.
         assert "[/] Human decision" in line
 
