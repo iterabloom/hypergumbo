@@ -527,6 +527,16 @@ class TrackerConfig:
       it on, absent key included (owner ruling D1, the one exception to the
       absent-key rule above), and it also needs ``OPENROUTER_API_KEY``. A key
       set for other tools no longer sends tracker text anywhere by itself.
+      Only the clone's own ``config.yaml`` or the host-protected config can
+      turn it on: when the config in force is the committed
+      ``config.yaml.template``, ``load_config`` keeps the gate off and says so
+      in ``notices`` (owner ruling B). Sending data off the machine is the
+      choice of whoever owns the machine, not of whoever last edited a shared
+      file, and any account with repository write, or any merged pull
+      request, can edit the template. The model may still come from it.
+    - ``notices``: one line each for a setting the loader read and did not
+      apply. ``htrac setup`` and ``htrac guidance`` print them. Not a config
+      key.
     - ``state_dir`` / ``guidance_dir`` (``paths.state_dir`` /
       ``paths.guidance_dir``): where this user's files outside the repository
       live (the ops journal, guidance output, reflection state,
@@ -575,6 +585,7 @@ class TrackerConfig:
     sync_remote: str = "origin"
     sync_branch: str = "dev"
     sync_github_token_env: tuple[str, ...] = ABSENT_GITHUB_TOKEN_ENV
+    notices: tuple[str, ...] = ()
 
 
 def _optional_bool(
@@ -1100,7 +1111,7 @@ def config_source(
                 raise missing_config_error(repo_root, root)
             return protected
 
-    for name in ("config.yaml", "config.yaml.template"):
+    for name in ("config.yaml", TEMPLATE_NAME):
         candidate = config_dir / name
         if candidate.is_file():
             return candidate
@@ -1122,7 +1133,27 @@ def load_config(
     else:
         with open(source) as f:
             raw = yaml.safe_load(f) or {}
-    return _parse_config_dict(raw)
+    config = _parse_config_dict(raw)
+    if (
+        source is not None
+        and source.name == TEMPLATE_NAME
+        and config.precedence_gate_enabled
+    ):
+        config.precedence_gate_enabled = False
+        config.notices = (*config.notices, TEMPLATE_GATE_NOTICE)
+    return config
+
+
+TEMPLATE_NAME = "config.yaml.template"
+
+#: Printed by ``htrac setup`` and ``htrac guidance`` when the committed
+#: template turns the precedence gate on and nothing else does.
+TEMPLATE_GATE_NOTICE = (
+    "the committed config.yaml.template turns on the precedence gate "
+    "(stop_hook.precedence_gate.enabled), which sends item titles to "
+    "openrouter.ai; this clone ignores that: set it in "
+    ".agent/tracker/config.yaml to use it"
+)
 
 
 DEFAULT_AGENT_PATTERNS: tuple[str, ...] = ("*_agent",)

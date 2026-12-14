@@ -462,7 +462,7 @@ the key existed. The built-in defaults, from which `htrac setup` writes
 | `stop_hook.resolved_statuses` | statuses that close an item | none | `done`, `wont_do`, `deleted` |
 | `stop_hook.human_only_statuses` | statuses only a human may set | none | `deleted` |
 | `stop_hook.scope` | `all`, or `workspace` (ignore canonical items; `htrac fork-setup` sets it) | `all` | `all` |
-| `stop_hook.precedence_gate.enabled` | whether `htrac guidance` sends the titles of items with unread human messages, and a message's `[[tag]]`, to openrouter.ai to ask whether it takes precedence (also needs `OPENROUTER_API_KEY`) | `false` (the one key that is off either way) | `false` |
+| `stop_hook.precedence_gate.enabled` | whether `htrac guidance` sends the titles of items with unread human messages, and a message's `[[tag]]`, to openrouter.ai to ask whether it takes precedence (also needs `OPENROUTER_API_KEY`). Only the clone's own `config.yaml` or the host-protected config can turn it on: a committed `config.yaml.template` that does is read with the gate off, and `htrac setup` and `htrac guidance` say so in one line | `false` (the one key that is off either way) | `false` |
 | `stop_hook.precedence_gate.model` | the OpenRouter model asked | `mistralai/mistral-small-3.2-24b-instruct` | `mistralai/mistral-small-3.2-24b-instruct` |
 | `well_known_tags` | tags offered for completion | none | none |
 | `actor_resolution.agent_usernames` | fnmatch patterns: an OS account matching one is an agent | `*_agent` | `*_agent` |
