@@ -1284,6 +1284,83 @@ modules:
       family: fs_write
       count: 1
       purpose: append one serialized op to the out-of-repo journal through the O_APPEND descriptor
+  hypergumbo_tracker.keys:
+    sites:
+    - function: certificate_expiry
+      primitive: subprocess.run
+      family: process
+      count: 1
+      zone: dev_zone
+      target: "ssh-keygen -L -f <certificate> (TZ=UTC)"
+      commands:
+      - 'tracker:keys setup'
+      purpose: 'read when a certificate in the host-protected directory expires, to renew it'
+    - function: init
+      primitive: '*.chmod'
+      family: fs_write
+      count: 1
+      zone: dev_zone
+      commands:
+      - 'tracker:keys init'
+      purpose: '~/.ssh is 0700 (ADR-0066 decision 11)'
+    - function: init
+      primitive: '*.mkdir'
+      family: fs_write
+      count: 2
+      zone: dev_zone
+      commands:
+      - 'tracker:keys init'
+      purpose: '~/.ssh for the account''s key; the per-user settings directory ($XDG_CONFIG_HOME/hypergumbo-tracker)'
+    - function: init
+      primitive: '*.rename'
+      family: fs_write
+      count: 1
+      zone: dev_zone
+      commands:
+      - 'tracker:keys init --rotate'
+      purpose: 'move the account''s old key aside before making a new one'
+    - function: init
+      primitive: '*.symlink_to'
+      family: fs_write
+      count: 1
+      zone: dev_zone
+      commands:
+      - 'tracker:keys init'
+      purpose: '~/.ssh/hypergumbo_tracker_ed25519-cert.pub -> the certificate root issues in the host-protected directory, so the key signs as certified'
+    - function: init
+      primitive: '*.unlink'
+      family: fs_write
+      count: 1
+      zone: dev_zone
+      commands:
+      - 'tracker:keys init'
+      purpose: 'replace that link when it points elsewhere'
+    - function: init
+      primitive: '*.write_text'
+      family: fs_write
+      count: 1
+      zone: user_config
+      commands:
+      - 'tracker:keys init'
+      purpose: 'set signing.key in the per-user settings ($XDG_CONFIG_HOME/hypergumbo-tracker/config.yaml)'
+    - function: init
+      primitive: subprocess.run
+      family: process
+      count: 1
+      zone: dev_zone
+      target: "ssh-keygen -q -t ed25519 -N '' -C <account>@hypergumbo-tracker -f ~/.ssh/hypergumbo_tracker_ed25519"
+      commands:
+      - 'tracker:keys init'
+      purpose: 'make the account''s own signing key (0600)'
+    - function: run
+      primitive: subprocess.run
+      family: process
+      count: 1
+      zone: dev_zone
+      target: "/bin/sh -ec <one step of the plan>: mkdir/chmod/cp/mv, ssh-keygen (anchor, -s certify, -k revocation list, -Y sign it), runuser -u <account> -- cat <its public key>; all in the repository's host-protected directory under /etc/hypergumbo-tracker"
+      commands:
+      - 'tracker:keys setup|certify|renew|revoke (as root, on a root-safe install only)'
+      purpose: 'run root''s plan for the signing keys (ADR-0066 decision 11); otherwise the plan is printed, not run'
   hypergumbo_tracker.migration:
     zone: dev_zone
     commands:
