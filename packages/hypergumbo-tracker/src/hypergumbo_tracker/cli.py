@@ -1431,6 +1431,70 @@ def _cmd_delete(args: argparse.Namespace, ts: TrackerSet) -> int:
     return EXIT_SUCCESS
 
 
+def _cmd_verify(args: argparse.Namespace, ts: TrackerSet) -> int:
+    """Handle 'verify': check every op's signature, without a cache
+    (ADR-0066 decision 5). Exit 0 only when every op verifies.
+
+    The anchors are read where the config is read (``find_trust_root``). An
+    op fails when it is unsigned, carries no signature of a scheme the config
+    accepts, or its signature does not verify for the principal its ``by``
+    and ``actor`` name at its ``at``. The edit-mode log is local to a clone
+    and not shared through git, so it is not checked here.
+    """
+    from hypergumbo_tracker.protected_config import ProtectedConfigError
+    from hypergumbo_tracker.signing import TrustError, find_trust_root, verify_op
+
+    try:
+        source = find_trust_root(ts._tracker_root / "tracker")
+    except (TrustError, ProtectedConfigError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return EXIT_USER_ERROR
+    if source is None:
+        print(
+            "error: no anchors to verify against: no allowed_signers where the "
+            "config is read (run 'htrac keys setup' as root)",
+            file=sys.stderr,
+        )
+        return EXIT_USER_ERROR
+
+    failures: list[dict[str, Any]] = []
+    total = 0
+    for t in Tier:
+        store = ts._tier_stores[t]
+        for path in store._list_item_files():
+            item_id = store._id_from_filename(path)
+            try:
+                ops = _parse_ops_file(path)
+            except CorruptFileError as e:
+                failures.append({"item": item_id, "op": None, "reason": str(e)})
+                continue
+            for index, op in enumerate(ops):
+                total += 1
+                verdict = verify_op(
+                    item_id, op, source.root, accepted=ts.config.signing_accepted,
+                )
+                if not verdict.ok:
+                    failures.append({
+                        "item": item_id, "op": index, "type": op.get("op"),
+                        "at": op.get("at"), "reason": verdict.reason,
+                    })
+
+    if args.json:
+        print(json.dumps(
+            {"anchors": source.where, "ops": total, "failed": failures},
+            indent=2, default=str,
+        ))
+    else:
+        for f in failures:
+            where = f"op {f['op']} ({f['type']}, {f['at']})" if f["op"] is not None else "file"
+            print(f"{f['item']} {where}: {f['reason']}")
+        print(
+            f"{total} op(s) checked against the {source.where} anchors: "
+            f"{len(failures)} failed"
+        )
+    return EXIT_SUCCESS if not failures else EXIT_USER_ERROR
+
+
 def _cmd_validate(args: argparse.Namespace, ts: TrackerSet) -> int:
     """Handle 'validate' subcommand."""
     from hypergumbo_tracker.validation import validate_all, validate_ops_file
@@ -3046,6 +3110,13 @@ def _build_parser() -> argparse.ArgumentParser:
     p_delete = sub.add_parser("delete", help="Delete an item (person only)")
     p_delete.add_argument("item_id", help="Item ID or prefix")
 
+    # --- verify ---
+    sub.add_parser(
+        "verify",
+        help="Check every op's signature against the anchors (ADR-0066); "
+             "exit 1 on any failure",
+    )
+
     # --- validate ---
     p_validate = sub.add_parser("validate", help="Validate tracker data")
     p_validate.add_argument("files", nargs="*", help="Specific files to validate")
@@ -4047,6 +4118,7 @@ def main(argv: list[str] | None = None) -> None:
         "unstealth": _cmd_unstealth,
         "delete": _cmd_delete,
         "validate": _cmd_validate,
+        "verify": _cmd_verify,
         "count-todos": _cmd_count_todos,
         "hash-todos": _cmd_hash_todos,
         "guidance": _cmd_guidance,
