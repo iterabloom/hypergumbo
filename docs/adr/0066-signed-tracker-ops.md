@@ -285,9 +285,13 @@ As built: a manifest is canonical JSON (`v`, `by`, `actor`, `at`, sorted
 it as `<name>.json.sig`. It counts when that signature verifies for
 `person:<actor>` at its `at` against the anchors (the anchor line names the
 op namespace only, so the verifier builds a line for the manifest
-namespace). A manifest vouches only for ops with no signature of an
-accepted scheme: an op whose accepted signature fails stays rejected even
-when a manifest lists it.
+namespace). An op a manifest lists is applied whatever its signature
+(which is how decision 6 keeps a revoked certificate's ops); what it lists
+is the person's choice: plain `adopt` lists only ops with no signature of
+an accepted scheme, so a forged signed op is never swept in, and
+`adopt --digests FILE` lists exactly the ops of a file `keys revoke` wrote.
+A manifest's file name carries a digest of its content, so two in the same
+second do not collide.
 
 ### 10. Commands reserved to a person show what they sign
 
@@ -357,6 +361,22 @@ running package and every directory above them is owned by root and
 writable by no other account (a root-owned virtualenv, or a system package).
 Otherwise, and with `--print`, it prints the commands it would run instead
 of running them, as setup does today.
+
+As built (`keys.py`): the host-protected directory holds `anchor/` (0700),
+`allowed_signers`, `certs/<account>.pub` and `<account>-cert.pub`,
+`revoked.krl` and its signature, `revoked/<account>-<time>.digests`, and
+`keys.log`. `ssh-keygen -Y sign` signs with a certificate only when `-f`
+names the certificate with the private key beside it, so `keys init` links
+`~/.ssh/hypergumbo_tracker_ed25519-cert.pub` to the certificate root
+issues and sets `signing.key` to that link. Root reads an account's public
+key as the account (`runuser -u <account> -- cat`), so a key file the
+account linked to a root-only file reads nothing. A revocation revokes the
+account's key, which revokes every certificate of it; rotation is
+`keys init --rotate` and then `keys certify`. Root writes nothing into the
+repository: the in-repo copies are printed for the person to commit. The
+root-safety check covers every module the process has loaded and the
+interpreter. Each account's own `keys init` is not checked against sudo or
+shared uids here; that is `keys audit`, not yet built.
 
 ### 12. Federation: peers pin each other's anchors
 
