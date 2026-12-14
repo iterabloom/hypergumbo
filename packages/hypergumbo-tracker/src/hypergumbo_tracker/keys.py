@@ -543,13 +543,21 @@ def _unsafe(path: Path) -> str | None:
     return None
 
 
+#: The binary this process runs. Not ``sys.executable``, which the
+#: environment sets (``PYTHONEXECUTABLE``): a check of who may change the
+#: interpreter must look at the one running.
+SELF_EXE = Path("/proc/self/exe")
+
+
 def install_problem(files: Iterable[Path] | None = None) -> str | None:
     """Why running the tracker's code as root would hand root to another
     account, or None: the first of *files* (default: every loaded module's
-    file and the interpreter) that, or a directory above which, is not
-    root's or can be written by an account other than root."""
+    file and the running interpreter) that, or a directory above which, is
+    not root's or can be written by an account other than root."""
     if files is None:
-        files = [Path(sys.executable)] + [
+        if not SELF_EXE.exists():
+            return f"cannot tell which interpreter runs this ({SELF_EXE} is absent)"
+        files = [SELF_EXE.resolve()] + [
             Path(f) for m in list(sys.modules.values())
             if isinstance(f := getattr(m, "__file__", None), str)
         ]

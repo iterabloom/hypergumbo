@@ -469,7 +469,7 @@ def test_accounts_and_keys(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
     assert k.read_as("a", Path("/p q"), as_root=True) == "runuser -u a -- cat '/p q'"
 
 
-def test_install_problem(tmp_path: Path) -> None:
+def test_install_problem(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     mine = tmp_path / "f"
     mine.write_text("")
     assert "not root" in k.install_problem([mine])
@@ -479,6 +479,8 @@ def test_install_problem(tmp_path: Path) -> None:
     assert k.install_problem([Path("/tmp")]) == "/tmp can be written by any account"
     assert k.install_problem([tmp_path / "gone"]) is not None  # its parents are mine
     assert k.install_problem() is not None  # this checkout is not root's
+    monkeypatch.setattr(k, "SELF_EXE", tmp_path / "no-proc")
+    assert k.install_problem() == f"cannot tell which interpreter runs this ({tmp_path / 'no-proc'} is absent)"
 
     class Stat:
         def __init__(self, mode: int, gid: int) -> None:
