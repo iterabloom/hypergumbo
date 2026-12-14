@@ -16,15 +16,15 @@ for focused LLM context.
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
 - **442** Python modules: 153 in the language packages, of which 121 register an analyzer; 65 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 11); 170 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 39 tracker
-- **77550** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 18167, of which 10378 are functions, methods or classes
-- **314080** edges, test code included, by type:
-  - calls: 175170
-  - contains: 72199
-  - imports: 28286
-  - references: 17957
-  - instantiates: 15057
-  - module_attr_ref: 3166
-  - other: 2245
+- **77607** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 18184, of which 10381 are functions, methods or classes
+- **314364** edges, test code included, by type:
+  - calls: 175338
+  - contains: 72240
+  - imports: 28321
+  - references: 17974
+  - instantiates: 15061
+  - module_attr_ref: 3172
+  - other: 2258
 
 ## Package Architecture
 
@@ -1087,8 +1087,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: 201bcc1a9cf7
-  commit_count: 11324
+  commit: e3e3087e72a1
+  commit_count: 11352
   hypergumbo: 11.0.0
   python: 3.12.3
 -->
