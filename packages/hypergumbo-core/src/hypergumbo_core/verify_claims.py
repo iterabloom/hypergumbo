@@ -4403,15 +4403,20 @@ def _adjudicate_external_modules(
         # ``sys/socket`` does. The rule is io_boundary's
         # ``unenumerated_disjuncts``, which io-boundaries' external_potential
         # bucket asks too, so the two name one call's modules alike (WI-tobit).
-        slot = unenumerated_disjuncts(catalog, module)
+        # A producer's statement that the slot names a type, and where it is
+        # defined (ADR-0016 §7): a grant on that owner vouches for it.
+        type_owner = (edge.get("meta") or {}).get("slot_type_owner")
+        slot = unenumerated_disjuncts(catalog, module, type_owner=type_owner)
         if slot.all_enumerated:
             # WI-lavut: a grant just declared this call an examined negative.
-            # Record the spelling the catalogue matched, under the catalogue's
-            # own language (an alias resolves to its target here, as it does
-            # for the rows).
+            # Record the GRANT that did it, under the catalogue's own language
+            # (an alias resolves to its target here, as it does for the rows;
+            # a type slot names its owner's grant).
+            owner = type_owner if len(slot.disjuncts) == 1 else None
             for spellings in slot.disjuncts:
                 matched = next(
-                    (s for s in spellings if catalog.module_io_is_enumerated(s)),
+                    (g for s in spellings
+                     if (g := catalog.vouching_grant(s, type_owner=owner)) is not None),
                     spellings[-1],
                 )
                 vouched.setdefault(catalog.language, set()).add(matched)

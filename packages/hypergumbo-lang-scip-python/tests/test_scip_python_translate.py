@@ -29,11 +29,27 @@ def _doc(path: str, symbols: list[str], occurrences: list[tuple[str, int, list[i
 class TestExternalRefs:
     def test_a_stdlib_method_keeps_its_defining_class_as_the_module(self) -> None:
         ref = _external_ref("scip-python python python-stdlib 3.11 pathlib/Path#glob().")
-        assert ref == (ExternalRef(lang="python", module_path="pathlib.Path", name="glob"), "method")
+        assert ref == (ExternalRef(lang="python", module_path="pathlib.Path", name="glob"), "method", "pathlib")
 
     def test_a_module_level_function_is_a_function_construct(self) -> None:
         ref = _external_ref("scip-python python python-stdlib 3.11 re/compile().")
-        assert ref == (ExternalRef(lang="python", module_path="re", name="compile"), "function")
+        assert ref == (ExternalRef(lang="python", module_path="re", name="compile"), "function", None)
+
+    def test_the_type_owner_is_the_namespaces_before_the_types(self) -> None:
+        """ADR-0016 §7 oracle 1: what the joined slot no longer says, the
+        descriptors do. Namespaces then types: the namespaces own the type;
+        any other shape states nothing."""
+        def owner(symbol: str) -> object:
+            ref = _external_ref(f"scip-python python {symbol}")
+            assert ref is not None
+            return ref[2]
+
+        assert owner("coverage 7.6 `coverage.control`/Coverage#start().") == "coverage.control"
+        assert owner("python-stdlib 3.11 xml/dom/minidom/Node#Inner#f().") == "xml.dom.minidom"
+        assert owner("python-stdlib 3.11 os/path/join().") is None       # no type at all
+        assert owner("python-stdlib 3.11 Foo#bar().") is None            # a type with no namespace
+        assert owner("python-stdlib 3.11 m/f().g().") is None            # a method's member: not a type
+        assert owner("python-stdlib 3.11 m/A#f().B#g().") is None        # a term between types
 
     def test_a_non_callable_or_malformed_symbol_is_none(self) -> None:
         assert _external_ref("scip-python python python-stdlib 3.11 re/Pattern#") is None  # a type, not a call
@@ -64,6 +80,13 @@ class TestTheTranslation:
         assert edge.dst == "python:pathlib.Path:0-0:glob:unresolved"
         assert edge.dst_ref == ExternalRef(lang="python", module_path="pathlib.Path", name="glob")
         assert edge.meta["call_construct"] == "method" and edge.line == 3
+        assert edge.meta["slot_type_owner"] == "pathlib"
+
+    def test_a_module_function_call_carries_no_type_owner(self) -> None:
+        caller, callee = f"{PKG} `m`/f().", "scip-python python python-stdlib 3.11 re/compile()."
+        doc = _doc("m.py", [caller], [(caller, DEF, [0, 0, 5, 0]), (callee, 0, [2, 4, 8])])
+        _, [edge] = translate_scip_python_to_hg(_index(doc), run_id="r")
+        assert "slot_type_owner" not in edge.meta
 
     def test_an_external_non_call_reference_is_dropped(self) -> None:
         caller, typ = f"{PKG} `m`/f().", "scip-python python python-stdlib 3.11 pathlib/Path#"

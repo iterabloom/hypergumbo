@@ -200,6 +200,7 @@ from .io_boundary_types import (
 )
 from .call_constructs import first_site_match
 from .ir import NodeId, symbol_name_slot, symbol_path_slot
+from .member_names import MEMBER_NAME_SEPARATORS
 from .module_sets import expand_module_slot
 from .owner_ancestry import ancestor_retry_hints
 from .paths import HEADER_SUFFIXES
@@ -1002,7 +1003,7 @@ _STDLIB_OTHER_ROW_KEYS: Final[frozenset[str]] = frozenset(YAML_SECTIONS) | {
     "module", "notes",
 }
 _COMPLETENESS_ROW_KEYS: Final[frozenset[str]] = frozenset({
-    "module", "completeness", "retrieved", "notes", "source_url",
+    "module", "completeness", "retrieved", "notes", "source_url", "types_read",
 })
 #: Where a near-miss key's meaning lives, said beside the refusal.
 _UNREAD_KEY_REASONS: Final[dict[str, str]] = {
@@ -1118,6 +1119,14 @@ class IoBoundaryCatalog:
     # means. The legacy YAML spelling ``stdlib_module_completeness`` is
     # still read from SHIPPED catalogues (see ``_from_dict``).
     module_completeness: dict[str, str] = field(
+        default_factory=dict,
+    )
+    # The grants whose author also read the TYPES the module defines, with
+    # the date (a grant row's ``types_read:``). Only such a grant vouches for
+    # a slot naming one of its types (ADR-0016 §7: every grant made before
+    # that ruling is re-read once against the wider bar; until it is, it
+    # vouches for the module's own name alone, as it did when it was made).
+    module_types_read: dict[str, str] = field(
         default_factory=dict,
     )
     # THE THREE INDICES BELOW ARE DERIVED FROM ``primitives``, BUILT BY THE
@@ -1484,7 +1493,9 @@ class IoBoundaryCatalog:
                 return True
         return False
 
-    def module_io_is_enumerated(self, module: str) -> bool:
+    def module_io_is_enumerated(
+        self, module: str, *, type_owner: str | None = None, exact: bool = False,
+    ) -> bool:
         """Return True when this catalogue has ENUMERATED ``module``'s I/O surface.
 
         THE ONE PREDICATE ANY CONSUMER SHOULD ASK BEFORE TREATING SILENCE AS
@@ -1547,8 +1558,68 @@ class IoBoundaryCatalog:
         verify-claims coverage gate and the F3 Filter 2 ``external_potential``
         skip — because they ask one question ("is an unmatched call into this
         module provably not I/O") and a second home for it would drift.
+
+        A TYPE IS NOT A CHILD MODULE (ADR-0016 §7, owner ruling 2026-11-04).
+        A grant is an audit of one module's source, and the types that module
+        defines live in that source, so a grant on ``P`` also vouches for a
+        slot naming a type defined at ``P`` (``io.TextIOWrapper`` under
+        ``io``). Never for a child module: the counterexamples above all
+        still bind. Whether the part after ``P`` is a type is never guessed
+        from spelling where spelling does not settle it; it is answered by
+        :meth:`type_owner_of`, from the slot's producer (*type_owner*, the
+        edge's ``slot_type_owner`` stamp) or the language's own spelling, and
+        otherwise the slot is matched exactly. The owner's grant must also say
+        its types were read (``module_types_read``): a grant made before the
+        ruling audited the module's functions, and its types only once it is
+        re-read. ``exact`` asks only whether ``module`` itself is granted.
         """
-        return bool(module) and module in self.module_completeness
+        if not module:
+            return False
+        if module in self.module_completeness:
+            return True
+        if exact:
+            return False
+        owner = self.type_owner_of(module, type_owner)
+        return (
+            owner is not None and owner in self.module_completeness
+            and owner in self.module_types_read
+        )
+
+    def vouching_grant(self, module: str, *, type_owner: str | None = None) -> str | None:
+        """The grant that makes ``module`` an examined negative, or None:
+        ``module`` itself when granted, else the owner of the type it names
+        (:meth:`module_io_is_enumerated`, the one reader of the grants)."""
+        if not self.module_io_is_enumerated(module, type_owner=type_owner):
+            return None
+        if self.module_io_is_enumerated(module, exact=True):
+            return module
+        return self.type_owner_of(module, type_owner)
+
+    def type_owner_of(self, module: str, stamped: str | None = None) -> str | None:
+        """The owner path ``module`` names a type defined at, when that is
+        known (ADR-0016 §7's oracles, in order), else None.
+
+        (1) *stamped*, the producer's statement, counts only when ``module``
+        is that owner followed by a member separator and a name: a stamp is
+        a fact about this slot, and a stamp that does not prefix it is not.
+        (2) Go's spelling: a child package is joined with ``/`` and a member
+        with ``.``, and only an exported (capitalised) name can be called on
+        from another package, so ``os.File`` is a type at ``os`` and
+        ``os/exec`` and ``gopkg.in/yaml.v3`` are packages. (3) A language's
+        module enumeration is not consulted yet (Python lists top-level
+        modules only). (4) Otherwise None: exact match only.
+        """
+        if stamped:
+            rest = module[len(stamped):] if module.startswith(stamped) else ""
+            sep = next((p for p in MEMBER_NAME_SEPARATORS if rest.startswith(p)), "")
+            if sep and rest[len(sep):] and "/" not in rest:
+                return stamped
+            return None
+        if self.language == "go":
+            head, dot, tail = module.rpartition(".")
+            if dot and head and "/" not in tail and tail[:1].isupper():
+                return head
+        return None
 
     def declares_opaque_crossing(self, module: str, name: str) -> bool:
         """Does ANY row for this primitive carry an opaque boundary (INV-gahuz)?
@@ -1645,6 +1716,8 @@ class IoBoundaryCatalog:
         ]
         merged_completeness: dict[str, str] = dict(parent.module_completeness)
         merged_completeness.update(self.module_completeness)
+        merged_types_read: dict[str, str] = dict(parent.module_types_read)
+        merged_types_read.update(self.module_types_read)
         return IoBoundaryCatalog(
             language=self.language,
             primitives=merged_primitives,
@@ -1655,6 +1728,7 @@ class IoBoundaryCatalog:
             stdlib_modules=merged_stdlib_modules,
             stdlib_prefixes=tuple(merged_prefix_list),
             module_completeness=merged_completeness,
+            module_types_read=merged_types_read,
         )
 
     @classmethod
@@ -1845,6 +1919,7 @@ class IoBoundaryCatalog:
         # world gating of Filter 2.
         stdlib_modules_set: set[str] = set()
         completeness_map: dict[str, str] = {}
+        types_read_map: dict[str, str] = {}
         stdlib_modules_raw = data.get("stdlib_modules", [])
         if isinstance(stdlib_modules_raw, list):
             for entry in stdlib_modules_raw:
@@ -1928,6 +2003,15 @@ class IoBoundaryCatalog:
                             f"Closed-world reasoning requires provenance.",
                         )
                     completeness_map[name] = retrieved
+                    types_read = entry.get("types_read")
+                    if types_read is not None:
+                        if not isinstance(types_read, str) or not types_read:
+                            raise ValueError(
+                                f"Catalog for {language!r} module_completeness "
+                                f"entry {name!r}: ``types_read:`` must be the "
+                                f"ISO date its types were read.",
+                            )
+                        types_read_map[name] = types_read
 
         catalog = cls(
             language=language,
@@ -1939,6 +2023,7 @@ class IoBoundaryCatalog:
             stdlib_modules=frozenset(stdlib_modules_set),
             stdlib_prefixes=tuple(stdlib_prefixes_list),
             module_completeness=completeness_map,
+            module_types_read=types_read_map,
         )
         return catalog
 
@@ -4498,7 +4583,10 @@ def _compute_external_potential(
         # Asked of ``target_hint``, the module in the answering catalogue's
         # terms; a cgo call (no C module) is never suppressed by it.
         slot = (
-            unenumerated_disjuncts(catalog, target_hint) if target_hint
+            unenumerated_disjuncts(
+                catalog, target_hint,
+                type_owner=(edge.meta or {}).get("slot_type_owner"),
+            ) if target_hint
             else SlotEnumeration([], [])
         )
         if slot.all_enumerated:
@@ -5134,7 +5222,7 @@ class SlotEnumeration(NamedTuple):
 
 
 def unenumerated_disjuncts(
-    catalog: "IoBoundaryCatalog", module_hint: str,
+    catalog: "IoBoundaryCatalog", module_hint: str, *, type_owner: str | None = None,
 ) -> SlotEnumeration:
     """THE ONE ANSWER to "which module is behind this unclassified call" (WI-tobit).
 
@@ -5151,11 +5239,17 @@ def unenumerated_disjuncts(
     and by io-boundaries' ``external_potential`` bucket, which both report an
     unenumerated slot ONE MODULE PER UNENUMERATED DISJUNCT under the
     catalogue's key (``sys/socket``), never the opaque handle.
+
+    ``type_owner`` is the call edge's ``slot_type_owner`` stamp, if any
+    (:meth:`IoBoundaryCatalog.module_io_is_enumerated`).
     """
     disjuncts = module_hint_disjuncts(module_hint, catalog.language)
+    # A type-owner stamp is the producer's statement about a one-module slot:
+    # a disjunction is a list of candidate modules, never a receiver's type.
+    owner = type_owner if len(disjuncts) == 1 else None
     return SlotEnumeration(disjuncts, [
         spellings for spellings in disjuncts
-        if not any(catalog.module_io_is_enumerated(s) for s in spellings)
+        if not any(catalog.module_io_is_enumerated(s, type_owner=owner) for s in spellings)
     ])
 
 

@@ -31,7 +31,7 @@ is stamped ``method`` when the descriptor has a class parent and
 """
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from hypergumbo_core.ir import Edge, ExternalRef, Symbol, format_legacy_dst
 from hypergumbo_core.scip._generated import scip_pb2
@@ -49,13 +49,20 @@ DROPPED_KINDS = frozenset({"parameter", "declaration"})
 _generated: Any = scip_pb2
 
 
-def _external_ref(scip_symbol: str) -> Optional[Tuple[ExternalRef, str]]:
-    """``(ExternalRef, call_construct)`` for an external METHOD descriptor, else None.
+def _external_ref(scip_symbol: str) -> Optional[Tuple[ExternalRef, str, Optional[str]]]:
+    """``(ExternalRef, call_construct, type owner)`` for an external METHOD
+    descriptor, else None.
 
     ``scip-python python python-stdlib 3.11 pathlib/Path#glob().`` →
-    ``ExternalRef("python", "pathlib.Path", "glob")``, ``"method"``;
+    ``ExternalRef("python", "pathlib.Path", "glob")``, ``"method"``, ``"pathlib"``;
     ``scip-python python python-stdlib 3.11 re/compile().`` →
-    ``ExternalRef("python", "re", "compile")``, ``"function"``.
+    ``ExternalRef("python", "re", "compile")``, ``"function"``, None.
+
+    The type owner is what the descriptors say and the joined slot no longer
+    does: when the slot is namespace descriptors followed by type
+    descriptors, the namespaces are the module the type is defined at, and
+    the edge is stamped ``slot_type_owner`` with it (ADR-0016 §7: a grant on
+    that module vouches for its types). Any other shape is not stamped.
     """
     try:
         parsed = parse_scip_symbol(scip_symbol)
@@ -71,7 +78,23 @@ def _external_ref(scip_symbol: str) -> Optional[Tuple[ExternalRef, str]]:
     return (
         ExternalRef(lang="python", module_path=module_path, name=descriptors[-1].name),
         "method" if has_class_parent else "function",
+        _type_owner(descriptors[:-1]),
     )
+
+
+def _type_owner(slot: Sequence[Any]) -> Optional[str]:
+    """The module a slot of namespace descriptors then type descriptors names
+    a type at (``io`` for ``io/TextIOWrapper#``), else None."""
+    kinds = [d.kind for d in slot]
+    if DescriptorKind.TYPE not in kinds:
+        return None
+    first_type = kinds.index(DescriptorKind.TYPE)
+    namespaces, types = kinds[:first_type], kinds[first_type:]
+    if not namespaces or any(k is not DescriptorKind.NAMESPACE for k in namespaces):
+        return None
+    if any(k is not DescriptorKind.TYPE for k in types):
+        return None
+    return ".".join(d.name for d in slot[:first_type])
 
 
 def translate_scip_python_to_hg(
@@ -95,7 +118,7 @@ def translate_scip_python_to_hg(
         symbol.origin_run_id = run_id
 
     internal_of = MonikerResolver(symbols)
-    external: Dict[str, Tuple[ExternalRef, str]] = {}
+    external: Dict[str, Tuple[ExternalRef, str, Optional[str]]] = {}
 
     def _external_dst(scip_symbol: str) -> Optional[str]:
         # In-repo endpoints resolve through ``internal_of`` (a node id, the
@@ -125,7 +148,10 @@ def translate_scip_python_to_hg(
     report = internal_of.ambiguity_report()
     if report is not None and log is not None:
         log(report)
-    by_dst = {format_legacy_dst(ref): (ref, construct) for ref, construct in external.values()}
+    by_dst = {
+        format_legacy_dst(ref): (ref, construct, owner)
+        for ref, construct, owner in external.values()
+    }
     kept: List[Edge] = []
     for edge in edges:
         hit = by_dst.get(edge.dst)
@@ -134,10 +160,13 @@ def translate_scip_python_to_hg(
             continue
         if edge.edge_type != "calls":
             continue  # an external non-call reference: nothing to pair, nothing to type
-        ref, construct = hit
+        ref, construct, owner = hit
         edge.dst_ref = ref
         edge.is_resolved = False
-        edge.meta = {**(edge.meta or {}), "call_construct": construct}
+        stamp: Dict[str, Any] = {"call_construct": construct}
+        if owner is not None:
+            stamp["slot_type_owner"] = owner
+        edge.meta = {**(edge.meta or {}), **stamp}
         kept.append(edge)
     return symbols, kept
 
