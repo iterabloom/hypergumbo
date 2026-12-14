@@ -35,7 +35,7 @@ from hypergumbo_tracker.cli import (
     _changes_to_dict,
     _describe_changes,
     _short_id,
-    _warn_unread_human_messages,
+    _warn_unread_messages,
     main,
     textconv_main,
 )
@@ -643,7 +643,31 @@ class TestReadCommands:
         self, tmp_path: Path, capsys: pytest.CaptureFixture,
         mock_agent_uid: None,
     ) -> None:
-        """Items where the agent already replied should not show as unread."""
+        """Items where this agent already replied are not unread to it."""
+        tracker_root = _setup_tracker(tmp_path)
+        ops_dir = tracker_root / "tracker" / ".ops"
+        _add_item_with_discussion(
+            ops_dir, "WI-c",
+            discussion_ops=[
+                {"at": "2026-01-02T00:00:00Z", "by": "human",
+                 "actor": "alice", "message": "question?"},
+                {"at": "2026-01-02T01:00:00Z", "by": "agent",
+                 "actor": "test_agent", "message": "answer."},
+            ],
+            status="done",
+        )
+        with pytest.raises(SystemExit) as exc:
+            main(["--tracker-root", str(tracker_root), "ready"])
+        assert exc.value.code == EXIT_SUCCESS
+        out = capsys.readouterr().out
+        assert "unread" not in out.lower()
+
+    def test_ready_another_agents_reply_does_not_answer_for_this_one(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture,
+        mock_agent_uid: None,
+    ) -> None:
+        """Read state is per reader (ADR-0067): bot's reply leaves the
+        question unread to test_agent."""
         tracker_root = _setup_tracker(tmp_path)
         ops_dir = tracker_root / "tracker" / ".ops"
         _add_item_with_discussion(
@@ -659,8 +683,7 @@ class TestReadCommands:
         with pytest.raises(SystemExit) as exc:
             main(["--tracker-root", str(tracker_root), "ready"])
         assert exc.value.code == EXIT_SUCCESS
-        out = capsys.readouterr().out
-        assert "unread" not in out.lower()
+        assert "WI-c" in capsys.readouterr().out
 
     def test_show(self, tmp_path: Path, capsys: pytest.CaptureFixture,
                   mock_agent_uid: None) -> None:
@@ -1604,11 +1627,11 @@ class TestWriteCommands:
     def test_warn_unread_silently_handles_missing_item(
         self, tmp_path: Path, mock_agent_uid: None,
     ) -> None:
-        """_warn_unread_human_messages returns silently for nonexistent items."""
+        """_warn_unread_messages returns silently for nonexistent items."""
         tracker_root = _setup_tracker(tmp_path)
         ts = TrackerSet(tracker_root)
         # Should not raise — the caller handles the error
-        _warn_unread_human_messages("WI-nonexistent", ts)
+        _warn_unread_messages("WI-nonexistent", ts)
 
 
 # ---------------------------------------------------------------------------

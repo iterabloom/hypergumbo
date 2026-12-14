@@ -59,7 +59,7 @@ from hypergumbo_tracker.models import (
     Tier,
     load_config,
 )
-from hypergumbo_tracker.store import has_unread_human_messages, unread_human_messages
+from hypergumbo_tracker.read_state import Reader, current_reader
 from hypergumbo_tracker.trackerset import TrackerSet
 
 # [[preface]] detector (WI-mofaz Phase 2). Must be anchored at char 0 of an
@@ -286,7 +286,9 @@ def generate_guidance(
     violated_items.sort(key=lambda i: (i.priority, i.id))
     soft_items.sort(key=lambda i: (i.priority, i.id))
 
-    # Scan for unread human messages
+    # Messages from a person unread to the account running the hook
+    # (read_state): the agent, when a vendor hook runs it.
+    reader = current_reader(ts)
     blocking_ids = (
         {i.id for i in hard_items}
         | {i.id for i in violated_items}
@@ -296,7 +298,7 @@ def generate_guidance(
     unread_non_blocking: list[CompiledItem] = []
 
     for item in all_items:
-        if has_unread_human_messages(item):
+        if reader.has_unread(item):
             if item.id in blocking_ids:
                 items_with_unread_blocking.add(item.id)
             else:
@@ -322,6 +324,7 @@ def generate_guidance(
                 all_items=all_items,
                 items_with_unread_blocking=items_with_unread_blocking,
                 unread_non_blocking=unread_non_blocking,
+                reader=reader,
                 gate_model=(
                     config.precedence_gate_model
                     if config.precedence_gate_enabled
@@ -497,9 +500,13 @@ def _build_reply_first_guidance(
     all_items: list[CompiledItem],
     items_with_unread_blocking: set[str],
     unread_non_blocking: list[CompiledItem],
+    reader: Reader,
     gate_model: str | None = None,
 ) -> str:
     """Render the REPLY-FIRST CYCLE guidance document (WI-ripuz, WI-mofaz).
+
+    ``reader`` is the account the hook runs as; the messages listed are the
+    ones from persons unread to it (``read_state``).
 
     ``gate_model`` is the OpenRouter model of the precedence gate, or None
     when the config leaves the gate off: then no prefaced message is sent
@@ -525,11 +532,11 @@ def _build_reply_first_guidance(
     unread_total = len(all_unread)
 
     # Phase 2: preface detection + precedence gate. Every item in all_unread
-    # was selected because has_unread_human_messages returned True, so
-    # unread_human_messages is guaranteed non-empty here.
+    # was selected because the reader has unread messages there, so
+    # reader.unread(item) is non-empty here.
     preface_tags: dict[str, str] = {}
     for item in all_unread:
-        msgs = unread_human_messages(item)
+        msgs = reader.unread(item)
         tag = _extract_preface(msgs[0].message)
         if tag is not None:
             preface_tags[item.id] = tag
@@ -590,7 +597,7 @@ def _build_reply_first_guidance(
     if elevated_items:
         lines.append("## Escalated (preface precedence gate → YES)")
         for item in elevated_items:
-            msgs = unread_human_messages(item)
+            msgs = reader.unread(item)
             tag = elevated[item.id]
             lines.append(
                 f"- [{item.id}] P{item.priority} [[{tag}]] {item.title} "
@@ -607,7 +614,7 @@ def _build_reply_first_guidance(
     if remaining_blocked:
         lines.append("## Blocking items with unread messages")
         for item in remaining_blocked:
-            msgs = unread_human_messages(item)
+            msgs = reader.unread(item)
             lines.append(
                 f"- [{item.id}] P{item.priority} {item.title} "
                 f"({len(msgs)} unread)"
@@ -617,7 +624,7 @@ def _build_reply_first_guidance(
     if remaining_non_blocking:
         lines.append("## Non-blocking items with unread messages")
         for item in remaining_non_blocking:
-            msgs = unread_human_messages(item)
+            msgs = reader.unread(item)
             lines.append(
                 f"- [{item.id}] P{item.priority} {item.title} "
                 f"({len(msgs)} unread)"

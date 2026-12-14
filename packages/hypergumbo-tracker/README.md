@@ -193,6 +193,17 @@ command.
 `htrac update WI-foo --status done --note "Fixed in PR #42"` updates status
 and records why in one command.
 
+**Unread messages are per account.** A message is unread to you when it comes
+after your own last message in the thread (or the point you acknowledged) and
+someone else wrote it. `check-messages`, `ready`, `htrac guidance` and the
+`discuss` gate (`--ack-thread`) count messages from persons unread to the
+account running them; the TUI's blue dot counts any message unread to its
+reader. An agent acknowledges a thread only by replying, so viewing an item
+does not clear its reply debt; a person also acknowledges by `htrac show` or
+the TUI's Mark Read, stored in `read_state.json` beside the TUI preferences
+(`$XDG_STATE_HOME/hypergumbo-tracker/<repo-id>/`). Read state stays on the
+machine: on another clone you start from your own last message.
+
 Use `htrac <command> --help` for all options. Use `--json` on any command for
 machine-readable output.
 
