@@ -8,10 +8,10 @@ Implementation item: WI-zolif
 
 ## Context
 
-The tracker tells a human from an agent by the OS account that runs it
+The tracker tells a person from an agent by the OS account that runs it
 (`resolve_actor()`, `os.getuid()`, ADR-0013 §"Actor Resolution"). Every op
 records the result as `by` (`human` or `agent`) and `actor` (the username).
-The CLI refuses human-only changes to an agent account, and that refusal is
+The CLI refuses changes reserved to a person to an agent account, and that refusal is
 the whole of the check: `compile()` applies whatever `by` and `actor` the file
 says.
 
@@ -27,7 +27,7 @@ So the account check holds at the moment of a CLI write and nowhere else.
   brings other clones' ops, and a pull request from a fork can carry ops
   written anywhere. None of them passed this host's uid check.
 - **Several accounts of one role look alike.** `actor` is a name the writer
-  types. One human can write ops as another, and one agent as another.
+  types. One person can write ops as another, and one agent as another.
 
 ADR-0013 rejected per-op signatures on the ground that "the OS user boundary
 already provides a non-spoofable actor identity", for a threat model in which
@@ -48,13 +48,12 @@ for this version. Root owns the host-protected config (ADR-0013 §"Host-protecte
 config") and can read every account's files; this design does not defend
 against root.
 
-**Vocabulary.** Audit-findings 0034 found that `by: human | agent` carries
-authority, turn-taking and attribution under one word, and the owner chose
-**person** for an account acting on its own behalf, the one an act's
-responsibility rests with (2026-12-13). This ADR uses "person" for that role
-and "agent" for an account acting for a person (that name is not settled).
-The op field keeps its current spelling, `by: human | agent`, until the ADR
-that follows audit 0034 changes it; `by: human` is the person role here.
+**Vocabulary** (audit-findings 0034, ADR-0067). A **person** is an account
+acting on its own behalf, the one an act's responsibility rests with; an
+**agent** is an account acting on a person's behalf. Both name a
+relationship, not a kind of being. The op field keeps its stored spelling,
+`by: human | agent`, for good (ADR-0067 decision 2): `by: human` is the
+person role, and everything a reader sees says "person".
 
 **Practice (owner, 2026-12-13).** The owner works logged in as the agent
 account most of the time, because the agent harness runs there, and logs in
@@ -346,8 +345,9 @@ field narrowed to that peer's names (`person:*@<peer>,agent:*@<peer>`), so one
 peer's anchor cannot certify another peer's accounts. A write a peer queues
 for another (ADR-0021's write-at-origin) carries the op signed by the account
 that wrote it, so the receiving peer applies its authority rules
-(`from_human` / `from_agent`, which become person and agent) to what the
-signature shows, not to what the sending peer says.
+(ADR-0021's `from_human` / `from_agent`, which ADR-0067 renames
+`from_person` / `from_agent`) to what the signature shows, not to what the
+sending peer says.
 
 ### 13. Changing algorithm: schemes are named, accepted by policy, and retired by manifest
 
