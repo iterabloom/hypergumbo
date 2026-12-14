@@ -1342,7 +1342,7 @@ class Store:
         # Check person-only statuses
         if not is_person(by) and status in self._config.person_only_statuses:
             raise PersonAuthorityError(
-                f"Status '{status}' requires a person's authority."
+                f"Status '{status}' requires a person."
             )
 
         nonce = _make_nonce()
@@ -1475,7 +1475,7 @@ class Store:
             new_status = set_fields.get("status")
             if new_status and new_status in self._config.person_only_statuses:
                 raise PersonAuthorityError(
-                    f"Status '{new_status}' requires a person's authority."
+                    f"Status '{new_status}' requires a person."
                 )
 
         # Check per-kind allowed_statuses (reject deprecated with helpful message)
@@ -1631,7 +1631,7 @@ class Store:
         if clear:
             if not is_person(by):
                 raise PersonAuthorityError(
-                    "discuss_clear requires a person's authority"
+                    "discuss_clear requires a person"
                 )
             op_dict: dict[str, Any] = {
                 "op": "discuss_clear",
@@ -1715,7 +1715,7 @@ class Store:
             raise ValueError("cap_max must be in [1, 500]")
         by, actor = resolve_actor(self._config.agent_usernames)
         if not is_person(by):
-            raise PersonAuthorityError("edit-mode-on requires a person's authority")
+            raise PersonAuthorityError("edit-mode-on requires a person")
         op_dict: dict[str, Any] = {
             "op": "edit-mode-on",
             # microsecond precision keeps adjacent global-log ops well-ordered
@@ -1742,7 +1742,7 @@ class Store:
         """
         by, actor = resolve_actor(self._config.agent_usernames)
         if not is_person(by):
-            raise PersonAuthorityError("edit-mode-off requires a person's authority")
+            raise PersonAuthorityError("edit-mode-off requires a person")
         op_dict: dict[str, Any] = {
             "op": "edit-mode-off",
             "at": datetime.datetime.now(datetime.timezone.utc).strftime(
@@ -2023,7 +2023,7 @@ class Store:
 
         by, actor = resolve_actor(self._config.agent_usernames)
         if not is_person(by):
-            raise PersonAuthorityError("lock requires a person's authority")
+            raise PersonAuthorityError("lock requires a person")
 
         for f in field_names:
             normalized = f.lower()
@@ -2059,7 +2059,7 @@ class Store:
 
         by, actor = resolve_actor(self._config.agent_usernames)
         if not is_person(by):
-            raise PersonAuthorityError("unlock requires a person's authority")
+            raise PersonAuthorityError("unlock requires a person")
 
         for f in field_names:
             normalized = f.lower()
@@ -2102,7 +2102,7 @@ class Store:
 
         by, actor = resolve_actor(self._config.agent_usernames)
         if not is_person(by):
-            raise PersonAuthorityError("freeze requires a person's authority")
+            raise PersonAuthorityError("freeze requires a person")
 
         fp = self.frozen_path(item_id)
         if fp.exists():
@@ -2127,7 +2127,7 @@ class Store:
 
         by, actor = resolve_actor(self._config.agent_usernames)
         if not is_person(by):
-            raise PersonAuthorityError("unfreeze requires a person's authority")
+            raise PersonAuthorityError("unfreeze requires a person")
 
         fp = self.frozen_path(item_id)
         if not fp.exists():
@@ -2171,7 +2171,7 @@ class Store:
 
         by, actor = resolve_actor(self._config.agent_usernames)
         if not is_person(by):
-            raise PersonAuthorityError("repair-drift requires a person's authority")
+            raise PersonAuthorityError("repair-drift requires a person")
 
         import stat
         import tempfile

@@ -1120,7 +1120,7 @@ def _check_config_validation(
                 status="error",
                 message="Config validation failed: not a YAML mapping",
             )
-        _parse_config_dict(raw)
+        parsed = _parse_config_dict(raw)
     except yaml.YAMLError as e:
         return CheckResult(
             name="config_validation",
@@ -1148,6 +1148,19 @@ def _check_config_validation(
             details=[f"Fix the errors in {config_path}"],
         )
 
+    if parsed.renamed_keys:
+        # Read and applied under the former name, so not an error; reported
+        # so the file moves to the current name (ADR-0067).
+        return CheckResult(
+            name="config_validation",
+            status="warn",
+            message=f"Config validation passed; renamed: {parsed.renamed_keys[0]}",
+            details=[
+                *[f"renamed: {r}" for r in parsed.renamed_keys[1:]],
+                f"The former name is still read. Rename it in {config_path}, "
+                "or run 'htrac setup configure', which writes the current name.",
+            ],
+        )
     return CheckResult(
         name="config_validation",
         status="ok",

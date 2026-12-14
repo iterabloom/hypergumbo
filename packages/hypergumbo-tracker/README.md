@@ -34,9 +34,9 @@ htrac ready                    # what to work on next
 htrac tui                      # terminal UI
 ```
 
-`htrac init` requires a person's authority. Under an account whose name
+`htrac init` requires a person. Under an account whose name
 matches `actor_resolution.agent_usernames` (default `*_agent`) it exits 1 with
-`error: init requires a person's authority (current user 'x_agent' is an agent)`.
+`error: init requires a person (current user 'x_agent' is an agent)`.
 That is intended: init writes the governance config, which an agent must not
 own.
 
