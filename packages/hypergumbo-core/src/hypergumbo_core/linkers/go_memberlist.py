@@ -55,7 +55,7 @@ from ..discovery import find_non_test_files
 from ..ir import AnalysisRun, Edge, PASS_VERSION, make_pass_id
 from ..pass_silence import silence_reason_for_candidates
 from .registry import LinkerActivation, LinkerContext, LinkerResult, register_linker
-from ._text_filters import read_source_bytes
+from ._text_filters import read_masked_source
 
 PASS_ID = make_pass_id("go-memberlist-linker")
 
@@ -110,7 +110,8 @@ def _collect_memberlist_files(
     result: dict[Path, bytes] = {}
     for p in find_non_test_files(repo_root, patterns=["*.go"]):
         try:
-            data = read_source_bytes(p)
+            # Comments masked (INV-lafop): a pattern in prose is no registration.
+            data = read_masked_source(p, language="go").encode("utf-8", errors="replace")
         except (OSError, IOError):  # pragma: no cover
             continue
         if _file_imports_memberlist(data):
