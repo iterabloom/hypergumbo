@@ -534,7 +534,12 @@ def test_the_trust_root_setup_writes_is_the_one_verify_reads(host: Host) -> None
     k.run(host.setup())
     trust = TrustRoot(host.dir / "allowed_signers")
     key = signing.user_signing_key(host.env("jgstern"))
-    op = {"op": "update", "at": NOW.strftime("%Y-%m-%dT%H:%M:%SZ"), "by": "human", "actor": "jgstern",
-          "clock": 2, "nonce": "n"}
+    # Dated when it is signed: ssh-keygen dates the certificate from the real
+    # clock (valid from five minutes before it was issued), and NOW is fixed
+    # when this module is imported, which in a long session is more than
+    # five minutes before this test runs.
+    signed_at = datetime.datetime.now(datetime.timezone.utc)
+    op = {"op": "update", "at": signed_at.strftime("%Y-%m-%dT%H:%M:%SZ"), "by": "human",
+          "actor": "jgstern", "clock": 2, "nonce": "n"}
     op["sig"] = signing.sign_op("WI-a", op, key)
     assert signing.verify_op("WI-a", op, trust).ok
