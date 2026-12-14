@@ -89,6 +89,7 @@ from hypergumbo_tracker.models import (
     ref_name_problem,
     resolve_actor,
 )
+from hypergumbo_tracker.signing import SigningError
 from hypergumbo_tracker.store import (
     AmbiguousPrefixError,
     CorruptFileError,
@@ -4151,7 +4152,7 @@ def main(argv: list[str] | None = None) -> None:
         raise SystemExit(EXIT_USER_ERROR) from e
     except (
         PersonAuthorityError, LockedFieldError, FrozenItemError, TierMovementError,
-        EditModeNotActiveError,
+        EditModeNotActiveError, SigningError,
     ) as e:
         print(f"error: {e}", file=sys.stderr)
         raise SystemExit(EXIT_USER_ERROR) from e
