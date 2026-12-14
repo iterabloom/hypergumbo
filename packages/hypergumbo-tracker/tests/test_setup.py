@@ -64,7 +64,6 @@ from hypergumbo_tracker.setup import (
     _human_install_lines,
     _HUMAN_VENV,
     _detect_shared_group,
-    _agent_patterns_from,
     authoritative_config,
     _ensure_safe_directory,
     config_lock,
@@ -4662,24 +4661,6 @@ class TestAuthoritativeConfig:
         path, protected = authoritative_config(root, None)
         assert protected is False
         assert path == root / "tracker" / "config.yaml"
-
-
-class TestAgentPatternsFrom:
-    def test_reads_configured_patterns(self, tmp_path: Path) -> None:
-        f = tmp_path / "c.yaml"
-        f.write_text(yaml.dump({"actor_resolution": {"agent_usernames": ["bot*"]}}))
-        assert _agent_patterns_from(f) == ["bot*"]
-
-    def test_default_when_absent_or_unusable(self, tmp_path: Path) -> None:
-        assert _agent_patterns_from(tmp_path / "nope.yaml") == ["*_agent"]
-        bad = tmp_path / "bad.yaml"
-        bad.write_text("{[")
-        assert _agent_patterns_from(bad) == ["*_agent"]
-
-    def test_default_when_section_is_not_a_mapping(self, tmp_path: Path) -> None:
-        f = tmp_path / "c.yaml"
-        f.write_text(yaml.dump({"actor_resolution": "nonsense"}))
-        assert _agent_patterns_from(f) == ["*_agent"]
 
 
 class TestChecksFollowTheProtectedConfig:
