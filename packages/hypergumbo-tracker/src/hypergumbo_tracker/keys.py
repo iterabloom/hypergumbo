@@ -86,7 +86,10 @@ LOG = "keys.log"
 #: A certificate this close to expiry is renewed by ``setup`` (and
 #: reported by ``audit``).
 RENEW_WITHIN = datetime.timedelta(days=30)
-ROLES = ("person", "agent")
+#: A certificate's role, the prefix of its principal (``agent:<account>``):
+#: what root certified, not an op's stored ``by`` (``models.is_person``).
+PERSON_ROLE, AGENT_ROLE = "person", "agent"
+ROLES = (PERSON_ROLE, AGENT_ROLE)
 _ACCOUNT = re.compile(r"[a-z_][a-z0-9_.-]{0,31}")
 _HEREDOC = "HTRAC_KEYS_EOF"
 
@@ -195,7 +198,8 @@ def has_key(account: str) -> bool | None:
 def proposed_role(account: str, agent_patterns: Iterable[str]) -> str:
     """The role the config proposes: an agent when its name matches an
     ``actor_resolution.agent_usernames`` pattern, else a person."""
-    return "agent" if any(fnmatch.fnmatch(account, p) for p in agent_patterns) else "person"
+    matched = any(fnmatch.fnmatch(account, p) for p in agent_patterns)
+    return AGENT_ROLE if matched else PERSON_ROLE
 
 
 # ---------------------------------------------------------------------------
@@ -802,7 +806,7 @@ def audit(
         sharing = sorted(p.pw_name for p in passwd if p.pw_uid == uid and p.pw_name != account)
         if sharing:
             out.append(Finding("fail", f"{account} shares uid {uid} with {', '.join(sharing)}"))
-        if role != "agent":
+        if role != AGENT_ROLE:
             continue
         groups = [g for g in ("sudo", "wheel", "admin") if account in (probe.group(g) or set())]
         if groups:
