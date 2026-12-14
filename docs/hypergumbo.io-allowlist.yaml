@@ -1048,21 +1048,16 @@ modules:
       family: fs_write
       count: 1
       purpose: delete a corrupt cache db before recreating it
-    - function: Cache._ensure_db
+    - function: Cache._open
       primitive: sqlite3.connect
       family: fs_write
-      count: 2
-      purpose: open/create the tracker's sqlite read cache
+      count: 1
+      purpose: open (or create) the tier's SQLite read cache; a database of another schema version or signature gate is cleared
     - function: Cache._recover
       primitive: '*.unlink'
       family: fs_write
       count: 1
       purpose: delete the corrupt cache db
-    - function: Cache._recover
-      primitive: sqlite3.connect
-      family: fs_write
-      count: 1
-      purpose: reopen the cache db after recovery
     - function: Cache.repo_fingerprint
       primitive: subprocess.run
       family: process
@@ -1692,10 +1687,12 @@ modules:
       family: process
       count: 1
       zone: dev_zone
-      target: ssh-keygen -q -Y sign -n hypergumbo-tracker-op -f <the account''s certificate>, the payload on stdin
+      target: ssh-keygen -q -Y sign -n hypergumbo-tracker-op -f <the account''s certificate>,
+        the payload on stdin
       commands:
       - tracker:verify
-      purpose: 'sign an op with the account''s own certified key (ADR-0066); the key stays with ssh-keygen and ssh-agent'
+      purpose: sign an op with the account's own certified key (ADR-0066); the key stays with
+        ssh-keygen and ssh-agent
     - function: SshSig.verify
       primitive: '*.write_text'
       family: fs_write
@@ -1703,16 +1700,18 @@ modules:
       zone: tmp_artifact
       commands:
       - tracker:verify
-      purpose: 'the signature to check, armored, in a private temporary directory removed after the call'
+      purpose: the signature to check, armored, in a private temporary directory removed after
+        the call
     - function: SshSig.verify
       primitive: subprocess.run
       family: process
       count: 1
       zone: dev_zone
-      target: ssh-keygen -Y verify -f <allowed_signers> -I <role>:<account> -n <namespace> [-r <krl>] [-Overify-time=<at>] -s <tmp sig>, the payload on stdin
+      target: ssh-keygen -Y verify -f <allowed_signers> -I <role>:<account> -n <namespace>
+        [-r <krl>] [-Overify-time=<at>] -s <tmp sig>, the payload on stdin
       commands:
       - tracker:verify
-      purpose: 'check an op''s signature against the anchors (ADR-0066)'
+      purpose: check an op's signature against the anchors (ADR-0066)
     - function: SshSig.verify
       primitive: tempfile.TemporaryDirectory
       family: fs_write
@@ -1720,7 +1719,23 @@ modules:
       zone: tmp_artifact
       commands:
       - tracker:verify
-      purpose: 'a private temporary directory for the signature file'
+      purpose: a private temporary directory for the signature file
+    - function: VerifiedCache.add
+      primitive: '*.mkdir'
+      family: fs_write
+      count: 1
+      zone: user_state
+      commands:
+      - tracker (any command that reads items, when signing.mode is warn or enforce)
+      purpose: 'append the key of an op whose signature verified to verified_ops under $XDG_STATE_HOME/hypergumbo-tracker/<repo-id>/ (ADR-0066 decision 5), so it is not checked again'
+    - function: VerifiedCache.add
+      primitive: '*.open[w]'
+      family: fs_write
+      count: 1
+      zone: user_state
+      commands:
+      - tracker (any command that reads items, when signing.mode is warn or enforce)
+      purpose: 'append the key of an op whose signature verified to verified_ops under $XDG_STATE_HOME/hypergumbo-tracker/<repo-id>/ (ADR-0066 decision 5), so it is not checked again'
     - function: _verified_krl
       primitive: '*.write_text'
       family: fs_write
@@ -1728,7 +1743,8 @@ modules:
       zone: tmp_artifact
       commands:
       - tracker:verify
-      purpose: 'an allowed_signers file naming the anchors for the revocation-list namespace, in a private temporary directory'
+      purpose: an allowed_signers file naming the anchors for the revocation-list namespace,
+        in a private temporary directory
     - function: _verified_krl
       primitive: tempfile.TemporaryDirectory
       family: fs_write
@@ -1736,7 +1752,7 @@ modules:
       zone: tmp_artifact
       commands:
       - tracker:verify
-      purpose: 'a private temporary directory for the anchors file'
+      purpose: a private temporary directory for the anchors file
   hypergumbo_tracker.stop_hook:
     zone: dev_zone
     commands:

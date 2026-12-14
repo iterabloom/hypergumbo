@@ -200,6 +200,16 @@ ops that arrived.
 `htrac verify` checks every op of the repository without the cache and exits
 non-zero on any failure. CI runs it (decision 7).
 
+As built: the check is a gate that `compile_ops` takes, and every production
+call names it (a test enforces this), so the checks a write makes before it
+appends (locks, statuses reserved to a person) see only ops that verified.
+The cache is `verified_ops` in the user's state directory for the clone,
+successes only. The tracker's SQLite read cache records the gate's
+fingerprint and is cleared when it changes. Ops from the edit-mode log are
+not checked: that log stays in one clone, and its file's owner is what
+decides who may write it; an edit-mode op written into an item's file is
+checked like any other.
+
 ### 6. Revocation
 
 Root revokes a certificate with an OpenSSH key revocation list (KRL), kept as
