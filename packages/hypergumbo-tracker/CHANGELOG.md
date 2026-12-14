@@ -12,6 +12,7 @@ This package is independently versioned from the main hypergumbo tool and licens
 - **The tracker can be adopted in any git repository**, with nothing of hypergumbo's: the README is a guide to it, the places and names hypergumbo's own setup assumed are config keys, and messages name the `htrac` command.
 - **Ops can be signed by the account that wrote them and checked when they are read** (ADR-0066): `htrac verify`, `htrac keys`, `htrac signing adopt`, and the config key `signing.mode`.
 - **The two roles are "person" and "agent"** (was "human" and "agent"). An agent's op records the person it acts for, and unread messages are counted per account.
+- **The TUI has a search pane** (`/`): type an item ID or a few words.
 - **The web server is an extra**: `pip install 'hypergumbo-tracker[serve]'`.
 - **Five security fixes**, two of them about what a committed config template can make the tracker do.
 
@@ -47,6 +48,10 @@ This package is independently versioned from the main hypergumbo tool and licens
 
 - **An agent's op records the person it acts for**, in a new op field `for`, from the new config key `actor_resolution.acts_for` (agent account → person). Only the host-protected config may set it. `show`, `check-messages`, the TUI and the web view read `alice_agent for alice`; an agent op without the field, every earlier op included, reads "for: not recorded". JSON output gains `for`.
 - **`htrac setup` can install git hooks that restore pending ops** after `git reset --hard` and `git checkout`, when the config sets `setup.install_recovery_hooks: true` (off when absent). It names each file it wrote, never modifies a hook file it did not write, and writes nothing when `core.hooksPath` points outside the repository's `.git`; there it prints the line to add. The hooks run the new `htrac git-hook <name>` command by the installed `htrac`'s absolute path, so a `hypergumbo_tracker` module inside the repository cannot stand in for it.
+
+#### TUI
+
+- **The TUI has a search pane** (`/`). Type an item ID, any prefix of one, or a few words: the list shows exactly the matches, ID matches first, then items ranked by TF-IDF over their title, description, tags, fields and discussion, with the last word matched as a prefix as you type. A "within filters" checkbox chooses whether the status and tag filters apply. Enter moves to the results; Esc closes the pane and leaves the item you were on selected and scrolled into view, still listed if the filters would hide it. The old text filter, which no key had opened since February, is removed.
 
 ### Changed
 

@@ -11,7 +11,7 @@ items. The layout adapts to terminal size using a tier system:
   and right detail panel. Cursor movement auto-updates the detail view.
   Tree toggle (t) switches between DataTable and Tree. Filter panel (f)
   toggles a side panel of status and tag checkboxes (digit keys 1-9 hide/show
-  each); it narrows by status and tag, not by free-text title or kind.
+  each); it narrows by status and tag. Free text is the search pane's job (/).
 - wide (> 120x38): Extra DataTable columns (created, updated, conflict),
   longer proquint IDs, split right panel with activity log below detail.
   Dynamic resize transitions between standard↔wide.
@@ -44,6 +44,20 @@ via ``self.notify(str(e), severity="error")``. After each write, and after
 every in-place rebuild (Mark Read / Mark Unread, status and tag toggles, the
 full-ID toggle, reorder), ``_rebuild_in_place()`` refreshes the tables and
 keeps the scroll offset, the cursor's item, and the cursor in view.
+
+The search pane (open with ``/``, close with Esc) is a second filter on the
+item list, docked above it. While its query is not empty the list holds
+exactly the hits, best first: item-ID matches (exact, prefix, substring),
+then keyword matches ranked by TF-IDF (``search.py``). Its "within filters"
+checkbox chooses whether the status/tag filters apply to the hits; by default
+they do not, so an ID search finds any item. Enter moves focus to the hits.
+In tree view the table stands in for the tree while the pane is open. The
+keyword index is built in a worker thread when the pane opens and after each
+reload while it is open; ID matches need no index and appear at once.
+Closing the pane restores the ordinary list with the cursor's item still
+selected and scrolled to mid-view; if the status/tag filters hide that item
+it stays listed (appended) until the cursor leaves it. Reordering is refused
+while the list shows hits, since their order is the ranking.
 
 Status visibility is toggled via the filter panel (open with ``f``): digit
 keys ``1``-``9`` (or clicking an entry) hide/show items by status or tag.  A
@@ -113,6 +127,7 @@ from textual.strip import Strip
 from textual.widget import Widget
 from textual.widgets import (
     Button,
+    Checkbox,
     DataTable,
     Footer,
     Header,
@@ -148,6 +163,7 @@ from hypergumbo_tracker.models import (
     default_status_for,
 )
 from hypergumbo_tracker.nav_history import NavigationHistory
+from hypergumbo_tracker.search import ItemSearchIndex, search as search_items
 from hypergumbo_tracker.store import (
     AmbiguousPrefixError,
     DiscussionRateLimitError,
@@ -2427,16 +2443,24 @@ class TrackerApp(App[None]):
         height: 1fr;
     }
 
-    #filter-input {
+    #search-pane {
         display: none;
         dock: top;
-        height: 1;
+        height: 3;
     }
 
-    #filter-status {
-        display: none;
-        dock: top;
-        height: 1;
+    #search-input {
+        width: 1fr;
+    }
+
+    #search-scope {
+        width: auto;
+    }
+
+    #search-status {
+        width: auto;
+        min-width: 12;
+        padding: 1 1 0 1;
     }
 
     #right-panel {
@@ -2535,6 +2559,7 @@ class TrackerApp(App[None]):
         ("escape", "back", "Back"),
         ("t", "toggle_tree", "Tree"),
         ("f", "toggle_filter_panel", "Filters"),
+        ("slash", "open_search", "Search"),
         ("less_than_sign", "move_up", "Move Up"),
         ("greater_than_sign", "move_down", "Move Down"),
         ("d", "discuss", "Discuss"),
@@ -2588,8 +2613,20 @@ class TrackerApp(App[None]):
         # means the ordinary single-item view.
         self._multi_selected: set[str] = set()
         self._tree_mode: bool = False
-        self._filter_active: bool = False
-        self._filter_text: str = ""
+        # Search pane (/): open flag, query, and whether the status/tag
+        # filters apply to the hits. The keyword index is built in a worker
+        # thread; ``_items_generation`` counts item reloads so a build that
+        # finishes after a newer reload is known to be stale.
+        self._search_open: bool = False
+        self._search_query: str = ""
+        self._search_within_filters: bool = False
+        self._search_index: ItemSearchIndex | None = None
+        self._search_index_generation: int = -1
+        self._search_index_building: bool = False
+        self._items_generation: int = 0
+        # The item found by the last search, kept listed (appended) while it
+        # stays selected even if the status/tag filters hide it.
+        self._pinned_id: str | None = None
         self._show_full_ids: bool = False
         self._hidden_statuses: set[str] = set()
         self._hidden_tags: set[str] = set()
@@ -2634,8 +2671,13 @@ class TrackerApp(App[None]):
         yield Header()
         yield Static("", id="edit-mode-banner")
         yield Static("Terminal too small", id="too-small-msg")
-        yield Input(placeholder="Filter...", id="filter-input")
-        yield Static("", id="filter-status")
+        with Horizontal(id="search-pane"):
+            yield Input(
+                placeholder="Search: item ID or keywords (Enter: go to results, Esc: close)",
+                id="search-input",
+            )
+            yield Checkbox("within filters", id="search-scope")
+            yield Static("", id="search-status")
         # Compact-only widgets
         yield DataTable(id="item-table", cursor_type="row")
         yield VerticalScroll(Static("", id="detail-content"), id="detail-view")
@@ -2756,6 +2798,13 @@ class TrackerApp(App[None]):
             self._layout_tier = new_tier
         self._apply_layout()
 
+    def _typing_search(self) -> bool:
+        """True when the open search pane's input has focus, which a layout
+        change must not take away."""
+        return self._search_open and isinstance(self.focused, Input) and (
+            self.focused.id == "search-input"
+        )
+
     def _apply_layout(self) -> None:
         """Show/hide widgets based on the current layout tier.
 
@@ -2767,7 +2816,7 @@ class TrackerApp(App[None]):
         detail = self.query_one("#detail-view")
         msg = self.query_one("#too-small-msg", Static)
         two_pane = self.query_one("#two-pane")
-        filter_input = self.query_one("#filter-input", Input)
+        search_pane = self.query_one("#search-pane")
         # Filter panel widgets
         activity_filter_row = self.query_one("#activity-filter-row")
         filter_panel_view = self.query_one("#filter-panel-view")
@@ -2781,7 +2830,7 @@ class TrackerApp(App[None]):
             table.display = False
             detail.display = False
             two_pane.display = False
-            filter_input.display = False
+            search_pane.display = False
             activity_filter_row.display = False
             std_filter_panel.display = False
             return
@@ -2793,7 +2842,7 @@ class TrackerApp(App[None]):
             table.display = False
             detail.display = False
             two_pane.display = True
-            filter_input.display = self._filter_active and self._layout_width >= 80
+            search_pane.display = self._search_open
 
             # Activity panel and filter panel in wide mode
             activity_view = self.query_one("#activity-view")
@@ -2826,23 +2875,24 @@ class TrackerApp(App[None]):
                 # Standard mode: filter panel below detail
                 std_filter_panel.display = self._filter_panel_visible
 
-            # Tree/table toggle within left panel
+            # Tree/table toggle within left panel. Search hits are a ranked
+            # flat list, so the table stands in for the tree while the
+            # search pane is open.
             std_table = self.query_one("#std-table", DataTable)
             tree = self.query_one("#item-tree", Tree)
-            if self._tree_mode:
+            if self._tree_mode and not self._search_open:
                 std_table.display = False
                 tree.display = True
-                if not self._filter_active:
-                    tree.focus()
+                tree.focus()
             else:
                 std_table.display = True
                 tree.display = False
-                if not self._filter_active:
+                if not self._typing_search():
                     std_table.focus()
         else:
             # Compact layout
             two_pane.display = False
-            filter_input.display = self._filter_active and self._layout_width >= 80
+            search_pane.display = self._search_open
             activity_filter_row.display = False
             std_filter_panel.display = False
             filter_panel_view.display = False
@@ -2853,7 +2903,7 @@ class TrackerApp(App[None]):
             else:
                 table.display = True
                 detail.display = False
-                if not self._filter_active:
+                if not self._typing_search():
                     table.focus()
 
     # ------------------------------------------------------------------
@@ -2864,57 +2914,51 @@ class TrackerApp(App[None]):
         """Load items from TrackerSet and populate the active table."""
         self._items = self._tracker_set.list_items()
         self._blockers_of, self._dependents_of = _build_dep_index(self._items)
+        self._items_generation += 1
+        if self._search_open:
+            self._ensure_search_index()
         if self._layout_tier in ("standard", "wide"):
             self._load_std_table()
             self._load_tree()
         else:
             self._populate_compact_table()
 
-    def _filtered_items(self) -> list[CompiledItem]:
-        """Return items matching the current filter text and status toggles.
-
-        Pipeline:
-        1. Exclude items whose status is in ``_hidden_statuses``
-        2. Apply text-based filter (title, status, tags, kind)
-        3. Apply custom display order (if any)
-        4. Append human-unread items that were filtered out (override)
-
-        Matches against title, status, tags, and kind (case-insensitive).
-        Empty filter returns all (non-hidden) items.
-
-        Items that are hidden by filters but have human-unread status are
-        appended at the end.  Their IDs are tracked in ``_unread_override_ids``
-        so the rendering code can style them differently (italic + blue dot).
-        """
-        # 1. Exclude hidden statuses
+    def _status_tag_visible(self) -> list[CompiledItem]:
+        """Items the status and tag filters show, in load order."""
         base = [i for i in self._items if i.status not in self._hidden_statuses]
-        # 1b. Exclude hidden tags (items with no tags are never hidden)
+        # Items with no tags are never hidden by a tag
         if self._hidden_tags:
             base = [
                 i for i in base
                 if not any(t in self._hidden_tags for t in i.tags)
             ]
-        # 1c. Exclude all tagged items if meta:tagged is active
+        # meta:tagged hides every tagged item
         if self._hide_tagged:
             base = [i for i in base if not i.tags]
-        # 2. Apply text filter
-        if self._filter_text:
-            needle = self._filter_text.lower()
-            result: list[CompiledItem] = []
-            for item in base:
-                if needle in item.title.lower():
-                    result.append(item)
-                elif needle in item.status.lower():
-                    result.append(item)
-                elif needle in item.kind.lower():
-                    result.append(item)
-                elif any(needle in tag.lower() for tag in item.tags):
-                    result.append(item)
-            base = result
-        # 3. Apply custom display order
+        return base
+
+    def _filtered_items(self) -> list[CompiledItem]:
+        """Return the ordinary list: items the status and tag toggles show.
+
+        Pipeline:
+        1. Keep items whose status and tags the filters show
+           (``_status_tag_visible``)
+        2. Apply custom display order (if any)
+        3. Append human-unread items that were filtered out (override)
+        4. Append the item the last search found (``_pinned_id``) while it
+           is still the selected item, if the filters hide it
+
+        Items that are hidden by filters but have human-unread status are
+        appended at the end.  Their IDs are tracked in ``_unread_override_ids``
+        so the rendering code can style them differently (italic + blue dot).
+
+        The pin lets the user close the search pane on an item the filters
+        hide and still see it where the cursor is; once the cursor leaves it,
+        the next rebuild drops it.
+        """
+        base = self._status_tag_visible()
         if self._custom_order:
             base = _apply_custom_order(base, self._custom_order)
-        # 4. Append human-unread items hidden by filters (override)
         visible_ids = {i.id for i in base}
         self._unread_override_ids = set()
         for item in self._items:
@@ -2922,8 +2966,37 @@ class TrackerApp(App[None]):
                 item, self._human_read_state, self._reader,
             ):
                 base.append(item)
+                visible_ids.add(item.id)
                 self._unread_override_ids.add(item.id)
+        pinned = self._pinned_id
+        if pinned is not None and pinned == self._selected_item_id and pinned not in visible_ids:
+            base.extend(i for i in self._items if i.id == pinned)
         return base
+
+    def _search_engaged(self) -> bool:
+        """True when the list shows search hits: the pane is open with a query."""
+        return self._search_open and bool(self._search_query.strip())
+
+    def _search_hits(self) -> list[CompiledItem]:
+        """The items matching the search query, best first.
+
+        ID matches are computed against the current items; keyword matches
+        come from the newest finished index (``None`` until the first build
+        ends). With *within filters* checked, only items the status and tag
+        filters show are kept.
+        """
+        within = (
+            {i.id for i in self._status_tag_visible()}
+            if self._search_within_filters else None
+        )
+        by_id = {i.id: i for i in self._items}
+        ids = search_items(self._search_query, list(by_id), self._search_index, within)
+        return [by_id[i] for i in ids]
+
+    def _listed_items(self) -> list[CompiledItem]:
+        """What the item table lists: the search hits while a search is
+        engaged, else the ordinary filtered list."""
+        return self._search_hits() if self._search_engaged() else self._filtered_items()
 
     def _hidden_ids(self) -> set[str]:
         """Return IDs present in _items but excluded by current filters.
@@ -2942,7 +3015,7 @@ class TrackerApp(App[None]):
         Wide mode adds conflict, created, and updated columns after title,
         and widens the ID column.
         """
-        items = self._filtered_items()
+        items = self._listed_items()
         table.clear(columns=True)
         hidden = self._hidden_ids()
 
@@ -3065,7 +3138,8 @@ class TrackerApp(App[None]):
         tree.root.expand_all()
 
     def _reload_active_table(self) -> None:
-        """Repopulate whichever view is active, using _filtered_items()."""
+        """Repopulate the table (``_listed_items()``) and the tree
+        (``_filtered_items()``: the tree is hidden while a search is open)."""
         if self._layout_tier in ("standard", "wide"):
             self._load_std_table()
             self._load_tree()
@@ -3248,7 +3322,11 @@ class TrackerApp(App[None]):
         item's dependency chain, those items are surfaced as "ghost" rows
         at the bottom of the table.  Ghost rows are tracked in
         ``_ghost_row_ids`` so they can be removed when the cursor moves.
+        While a search is engaged the table lists exactly the hits, so no
+        ghost rows are added.
         """
+        if self._search_engaged():
+            return
         try:
             table = self.query_one("#std-table", DataTable)
         except NoMatches:  # pragma: no cover — race: compose not finished
@@ -3494,39 +3572,105 @@ class TrackerApp(App[None]):
         self._show_std_detail(str(event.node.data))
 
     def on_input_changed(self, event: Input.Changed) -> None:
-        """Update filter and reload table when filter input changes.
+        """Re-run the search as the query changes.
 
-        Also shows/hides the filter status indicator based on whether
-        there is active filter text.
+        A changed query is a new search: the list is rebuilt from the top
+        with the cursor on the best hit. Setting the value the query already
+        has (``_close_search`` clears the query before the input) is a no-op.
         """
-        if event.input.id != "filter-input":
+        if event.input.id != "search-input" or event.value == self._search_query:
             return
-        self._filter_text = event.value
+        self._search_query = event.value
+        self._show_search_results()
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        """Enter in the search input moves focus to the hits."""
+        if event.input.id != "search-input":
+            return
+        table = self._active_table()
+        if table is not None:
+            table.focus()
+
+    def on_checkbox_changed(self, event: Checkbox.Changed) -> None:
+        """Toggle whether the status/tag filters apply to the search hits."""
+        if event.checkbox.id != "search-scope":
+            return
+        self._search_within_filters = event.value
+        if self._search_engaged():
+            self._show_search_results()
+
+    def _show_search_results(self) -> None:
+        """Rebuild the list for the current query and update the hit count."""
         self._reload_active_table()
-        filter_status = self.query_one("#filter-status", Static)
-        if event.value:
-            filter_status.update(f"Filtering: {event.value}")
-            filter_status.display = True
-        else:
-            filter_status.display = False
+        table = self._active_table()
+        if table is not None and table.row_count:
+            # populate leaves the cursor on row 0; make the best hit the
+            # selected item even if the highlight event is coalesced away.
+            self._selected_item_id = str(next(iter(table.rows)).value)
+        self._update_search_status()
+
+    def _update_search_status(self) -> None:
+        """Show the hit count, and whether the keyword index is (re)building."""
+        status = self.query_one("#search-status", Static)
+        parts: list[str] = []
+        if self._search_engaged():
+            n = len(self._search_hits())
+            parts.append(f"{n} hit" + ("" if n == 1 else "s"))
+        if self._search_index_building or self._search_index is None:
+            parts.append("indexing\u2026")
+        status.update(" \u00b7 ".join(parts))
+
+    def _ensure_search_index(self) -> None:
+        """Start a keyword-index build in a worker thread unless one is
+        running or the index matches the current items."""
+        if self._search_index_building:
+            return
+        if self._search_index_generation == self._items_generation:
+            return
+        self._search_index_building = True
+        self.run_worker(
+            partial(self._build_search_index, self._items_generation, list(self._items)),
+            thread=True, group="search-index",
+        )
+
+    def _build_search_index(self, generation: int, items: list[CompiledItem]) -> None:
+        """Worker thread: build the index, then hand it to the UI thread."""
+        index = ItemSearchIndex(items)
+        self.call_from_thread(self._search_index_ready, generation, index)
+
+    def _search_index_ready(self, generation: int, index: ItemSearchIndex) -> None:
+        """UI thread: adopt a finished index and refresh the hits.
+
+        The index replaces the previous one even when the items were reloaded
+        during the build (it is still newer); in that case another build
+        starts for the newer items. A refresh of the hits keeps the cursor's
+        item, since the user may already be moving among them.
+        """
+        self._search_index_building = False
+        self._search_index = index
+        self._search_index_generation = generation
+        if self._search_open:
+            self._ensure_search_index()
+            if self._search_engaged():
+                self._rebuild_in_place()
+            self._update_search_status()
 
     # ------------------------------------------------------------------
     # Actions
     # ------------------------------------------------------------------
 
     def action_back(self) -> None:
-        """Clear a multi-selection, else dismiss the filter, else return from
-        the compact detail view to the list."""
+        """Clear a multi-selection, else return from the compact detail view
+        to the list, else close the search pane."""
         if self._multi_selected:
             self._clear_multi_selection()
             return
-        if self._filter_active:
-            self._dismiss_filter()
+        if self._in_detail:
+            self._in_detail = False
+            self._apply_layout()
             return
-        if not self._in_detail:
-            return
-        self._in_detail = False
-        self._apply_layout()
+        if self._search_open:
+            self._close_search()
 
     def action_toggle_tree(self) -> None:
         """Toggle between DataTable and Tree view (standard only)."""
@@ -3563,15 +3707,66 @@ class TrackerApp(App[None]):
         if self._filter_panel_visible:
             self._refresh_filter_panel()
 
-    def _dismiss_filter(self) -> None:
-        """Hide filter input, clear filter text, hide status, and reload."""
-        self._filter_active = False
-        self._filter_text = ""
-        filter_input = self.query_one("#filter-input", Input)
-        filter_input.value = ""
-        self.query_one("#filter-status", Static).display = False
+    def action_open_search(self) -> None:
+        """Open the search pane (or return focus to it) and start indexing."""
+        if self._layout_tier == "too-small":
+            return
+        search_input = self.query_one("#search-input", Input)
+        if self._search_open:
+            search_input.focus()
+            return
+        self._search_open = True
+        self._apply_layout()
+        self._ensure_search_index()
+        self._update_search_status()
+        search_input.focus()
+
+    def _close_search(self) -> None:
+        """Close the search pane and go back to the ordinary list, keeping
+        the item the cursor was on selected and on screen.
+
+        That item is pinned (``_pinned_id``) so it is listed even if the
+        status/tag filters hide it. The list's scroll offset from before the
+        search is meaningless now, so the cursor row is centred instead.
+        """
+        found = self._selected_item_id if self._search_engaged() else None
+        self._search_open = False
+        self._search_query = ""
+        self.query_one("#search-input", Input).value = ""
+        if found is not None:
+            self._pinned_id = found
         self._apply_layout()
         self._reload_active_table()
+        self._restore_selection()
+        # Both run after the refresh: the rebuilt tree has no line layout
+        # until then, so a cursor move made now lands on the root.
+        if self._tree_mode and self._layout_tier in ("standard", "wide"):
+            self.call_after_refresh(self._select_tree_node, self._selected_item_id)
+        else:
+            self.call_after_refresh(self._center_cursor)
+
+    def _center_cursor(self) -> None:
+        """Scroll the active table so its cursor row is mid-viewport."""
+        table = self._active_table()
+        if table is None:  # pragma: no cover — runs after a refresh, so mounted
+            return
+        header = table.header_height if table.show_header else 0
+        height = table.scrollable_content_region.height - header
+        table.scroll_to(
+            y=max(0, table.cursor_row - height // 2), animate=False, immediate=True,
+        )
+
+    def _select_tree_node(self, item_id: str | None) -> None:
+        """Move the tree cursor to *item_id*'s node and scroll it into view."""
+        tree = self.query_one("#item-tree", Tree)
+        stack = list(tree.root.children)
+        while stack:
+            node = stack.pop()
+            if node.data == item_id:
+                tree.move_cursor(node)
+                tree.scroll_to_node(node, animate=False)
+                return
+            stack.extend(node.children)
 
     def action_toggle_full_ids(self) -> None:
         """Toggle between shortest-unique-prefix and full ID display."""
@@ -3681,6 +3876,9 @@ class TrackerApp(App[None]):
         boundaries the move is a no-op.  After moving, the custom order
         is persisted immediately and the table is refreshed.
         """
+        if self._search_engaged():
+            self.notify("Reordering is off while the list shows search hits")
+            return
         item = self._get_selected_item()
         if not item:
             return
