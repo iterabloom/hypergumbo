@@ -90,6 +90,7 @@ from hypergumbo_tracker.models import (
     ConfigValidationError,
     TrackerConfig,
     _parse_config_dict,
+    agent_patterns_for,
     resolve_actor,
 )
 from hypergumbo_tracker.store import _find_git_dir
@@ -142,7 +143,10 @@ def _config_chmod_fallback(path: Path, mode: int) -> None:
     ``store.py::_take_ownership_via_tmp`` uses the same pattern for the same
     reason.
     """
-    by, username = resolve_actor()
+    # ``path`` is ``.agent/tracker/config.yaml`` or
+    # ``.agent/tracker-workspace/config.yaml`` (config_lock's callers); either
+    # way the patterns are the tracker's, from the file the loader reads.
+    by, username = resolve_actor(agent_patterns_for(path.parent.parent / "tracker"))
     if by == "agent":
         raise OwnershipTransferRefused(
             f"refusing to rewrite {path} as agent user {username!r}: the "
@@ -228,32 +232,6 @@ def authoritative_config(
     if found is not None:
         return found, True
     return pc.PROTECTED_ROOT / pc.legible_repo_id(repo_root) / "config.yaml", True
-
-
-def _agent_patterns_from(config_path: Path) -> list[str]:
-    """``actor_resolution.agent_usernames`` from a config file, or the default.
-
-    Every check that resolves the actor goes through this one helper; they
-    have to agree, because a deployment that renames its agent account is
-    exactly the case where one divergent copy silently resolves the agent as
-    human.
-    """
-    patterns = ["*_agent"]
-    # ``exists()`` rather than ``is_file()`` deliberately: several callers run
-    # under tests that patch ``Path.stat`` wholesale, and ``is_file`` unwraps
-    # ``st_mode`` where ``exists`` only needs the call not to raise.
-    if config_path.exists():
-        try:
-            with open(config_path) as f:
-                raw = yaml.safe_load(f) or {}
-            actor_res = raw.get("actor_resolution", {})
-            if isinstance(actor_res, dict):
-                configured = actor_res.get("agent_usernames")
-                if isinstance(configured, list) and configured:
-                    patterns = configured
-        except (yaml.YAMLError, OSError):
-            pass
-    return patterns
 
 
 @dataclass
@@ -1223,7 +1201,7 @@ def _check_actor_resolution(
     teaches people to stop reading it.
     """
     config_path, _protected = authoritative_config(root, repo_root)
-    by, username = resolve_actor(_agent_patterns_from(config_path))
+    by, username = resolve_actor(agent_patterns_for(root / "tracker"))
 
     if by != "agent":
         return CheckResult(
@@ -1290,7 +1268,7 @@ def _check_config_ownership(
             message="Config ownership check skipped (no config.yaml yet)",
         )
 
-    by, username = resolve_actor(_agent_patterns_from(authoritative))
+    by, username = resolve_actor(agent_patterns_for(root / "tracker"))
     current_uid = os.getuid()
 
     # Check if any config is NOT owned by the current human user
@@ -1552,7 +1530,7 @@ def _check_install_provenance(
 
     pkg_dir = Path(hypergumbo_tracker.__file__).resolve().parent
     config_path, _protected = authoritative_config(root, repo_root)
-    by, username = resolve_actor(_agent_patterns_from(config_path))
+    by, username = resolve_actor(agent_patterns_for(root / "tracker"))
 
     in_checkout = repo_root is not None and str(pkg_dir).startswith(
         str(repo_root.resolve()) + os.sep
@@ -1624,7 +1602,7 @@ def _check_config_permissions(
             message="Config permissions check skipped (no config.yaml yet)",
         )
 
-    by, username = resolve_actor(_agent_patterns_from(authoritative))
+    by, username = resolve_actor(agent_patterns_for(root / "tracker"))
 
     wrong_mode: list[Path] = []
     for p in existing:

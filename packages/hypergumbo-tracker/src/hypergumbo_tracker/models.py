@@ -1057,24 +1057,28 @@ def _repo_root_for_config_dir(config_dir: Path) -> Path | None:
     return git_dir.parent if git_dir is not None else None
 
 
-def load_config(
+def config_source(
     config_dir: Path, *, protected_root: Path | None = None
-) -> TrackerConfig:
-    """Load tracker config from the given directory.
+) -> Path | None:
+    """The file ``load_config`` reads for ``config_dir``, or None for the
+    built-in defaults.
 
     Loading chain:
     0. ``/etc/hypergumbo-tracker/<repo-id>*/config.yaml`` — HOST-PROTECTED. When
        the host root exists at all, this layer is authoritative and the in-repo
-       config is ignored entirely; a repo with no config under it REFUSES to
-       load rather than falling back. See ``protected_config`` for why absence
-       is fatal (silent fallback is the downgrade attack) and why the in-repo
-       file cannot be protected by permissions.
+       config is ignored entirely; a repo with no config under it raises
+       ``ProtectedConfigError`` rather than falling back. See
+       ``protected_config`` for why absence is fatal (silent fallback is the
+       downgrade attack) and why the in-repo file cannot be protected by
+       permissions.
     1. config.yaml (gitignored, human-owned) — if it exists, use it
     2. config.yaml.template (tracked, shared governance) — fallback
-    3. Built-in defaults — if neither exists
+    3. Built-in defaults — if neither exists (returns None)
 
     This is a fallback chain (not a merge): whichever file is found first
-    is used in its entirety.
+    is used in its entirety. It is one function so that every reader of the
+    config, including the commands that run before a valid config exists
+    (``agent_patterns_for``), takes the same file.
 
     ``protected_root`` exists so tests can point the host layer at a tmp_path.
     It is NEVER read from the environment — the agent controls its own
@@ -1094,23 +1098,75 @@ def load_config(
             protected = find_protected_config(repo_root, root)
             if protected is None:
                 raise missing_config_error(repo_root, root)
-            with open(protected) as f:
-                return _parse_config_dict(yaml.safe_load(f) or {})
+            return protected
 
-    config_path = config_dir / "config.yaml"
-    template_path = config_dir / "config.yaml.template"
+    for name in ("config.yaml", "config.yaml.template"):
+        candidate = config_dir / name
+        if candidate.is_file():
+            return candidate
+    return None
 
+
+def load_config(
+    config_dir: Path, *, protected_root: Path | None = None
+) -> TrackerConfig:
+    """Load tracker config from the file ``config_source`` names.
+
+    Raises ``ProtectedConfigError`` where ``config_source`` does: the host
+    has opted into protection and this repository has no protected config.
+    """
+    source = config_source(config_dir, protected_root=protected_root)
     raw: dict[str, Any]
-    if config_path.is_file():
-        with open(config_path) as f:
-            raw = yaml.safe_load(f) or {}
-    elif template_path.is_file():
-        with open(template_path) as f:
-            raw = yaml.safe_load(f) or {}
-    else:
+    if source is None:
         raw = dict(_DEFAULT_CONFIG_RAW)
-
+    else:
+        with open(source) as f:
+            raw = yaml.safe_load(f) or {}
     return _parse_config_dict(raw)
+
+
+DEFAULT_AGENT_PATTERNS: tuple[str, ...] = ("*_agent",)
+
+
+def agent_patterns_for(
+    config_dir: Path, *, protected_root: Path | None = None
+) -> list[str]:
+    """``actor_resolution.agent_usernames`` from the file ``config_source``
+    names, read without validating the rest of it.
+
+    For the commands that decide who may act before a valid config can be
+    loaded: ``init`` (nothing exists yet), ``setup`` and ``configure`` (the
+    config may be the thing being repaired), and setup's ownership guard. Any
+    other source let the agent choose its own role: ``init`` once read the
+    in-repo file even on a protected host, so the agent passed its check by
+    writing a config whose patterns match nobody (WI-furub).
+
+    The built-in default is returned when there is no file, when the host is
+    protected and this repository has no protected config (or two), and when
+    the file is unreadable or does not hold a non-empty list: never the in-repo
+    file in place of a missing protected one.
+    """
+    from hypergumbo_tracker.protected_config import ProtectedConfigError
+
+    default = list(DEFAULT_AGENT_PATTERNS)
+    try:
+        source = config_source(config_dir, protected_root=protected_root)
+    except ProtectedConfigError:
+        return default
+    if source is None:
+        return default
+    try:
+        with open(source) as f:
+            raw = yaml.safe_load(f)
+    except (yaml.YAMLError, OSError):
+        return default
+    actor_res = raw.get("actor_resolution") if isinstance(raw, dict) else None
+    configured = (
+        actor_res.get("agent_usernames") if isinstance(actor_res, dict) else None
+    )
+    if isinstance(configured, list) and configured:
+        return [str(p) for p in configured]
+    return default
 
 
 # ---------------------------------------------------------------------------

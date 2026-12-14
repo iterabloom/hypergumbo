@@ -39,6 +39,7 @@ import yaml
 from hypergumbo_tracker.models import (
     ConfigValidationError,
     _parse_config_dict,
+    agent_patterns_for,
     resolve_actor,
 )
 from hypergumbo_tracker.setup import (
@@ -299,21 +300,9 @@ def run_configure(
 
     config_path = root / "tracker" / "config.yaml"
 
-    # Human-only enforcement
-    agent_patterns = ["*_agent"]
-    if authoritative.is_file():
-        try:
-            with open(authoritative) as f:
-                raw = yaml.safe_load(f) or {}
-            actor_res = raw.get("actor_resolution", {})
-            if isinstance(actor_res, dict):
-                patterns = actor_res.get("agent_usernames")
-                if isinstance(patterns, list) and patterns:
-                    agent_patterns = patterns
-        except (yaml.YAMLError, OSError):
-            pass
-
-    by, username = resolve_actor(agent_patterns)
+    # Human-only enforcement, with the patterns from the same file the loader
+    # reads (agent_patterns_for), never a copy of the lookup.
+    by, username = resolve_actor(agent_patterns_for(root / "tracker"))
     if by == "agent":
         print(
             f"error: configure requires human authority "
