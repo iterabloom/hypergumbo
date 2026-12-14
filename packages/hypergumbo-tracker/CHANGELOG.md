@@ -11,12 +11,16 @@ This package is independently versioned from the main hypergumbo tool and licens
 
 - **A config's `sync.remote` and `sync.branch` must be valid git remote and branch names** (git's `check-ref-format` rules, and never starting with `-`), as must `--base-branch`. A value such as `--upload-pack=<program>` in a committed config template made `htrac sync --prune --dry-run` run that program; such a config is now refused when loaded, and the git calls put `--` before the remote.
 - **`htrac guidance` sends nothing to openrouter.ai unless the tracker config turns the precedence gate on** (`stop_hook.precedence_gate.enabled: true`, off when absent). An `OPENROUTER_API_KEY` exported for other tools used to be enough to send item titles and `[[tag]]` prefaces there. The gate's model is the config's `stop_hook.precedence_gate.model`; the `TRACKER_PRECEDENCE_GATE_MODEL` environment variable is no longer read.
+- **On a host with the root-protected config, the agent account can no longer pass `htrac init`'s person-only check by writing an in-repo `config.yaml`.** `init` read the agent-account patterns from the in-repo file even where the loader ignores it, so a config whose patterns matched no account made the agent pass. Every check that asks whether an account is the agent (`init`, `setup`, `setup configure`, setup's ownership guard and the store) now reads the patterns from the file the config loader reads, and the protected config wins whenever the host has one.
+- **A committed `config.yaml.template` can no longer turn on the precedence gate.** Only the clone's own `config.yaml` or the host-protected config can, because the gate sends item titles to openrouter.ai and anyone with repository write can edit the template. A template that turns it on is read with the gate off, and `htrac setup` and `htrac guidance` say so in one line.
 
 ### Added
 
 - **`htrac setup` can install git hooks that restore pending ops automatically** after `git reset --hard` and `git checkout`, when the tracker config sets `setup.install_recovery_hooks: true` (off when absent, and off in a new repository's config). It writes `reference-transaction` and `post-checkout` into `.git/hooks/` and names each file it wrote. It never modifies a hook file it did not write, and writes nothing when `core.hooksPath` points outside the repository's `.git` directory; in both cases it prints the line to add instead. The hooks run the new `htrac git-hook <name>` command (the installed `htrac`, by its absolute path, never `python -m`, so a `hypergumbo_tracker` module inside the repository cannot stand in for it), which restores ops from the journal, prints nothing, always exits 0, and does nothing during a merge, pull, rebase or fetch, on a file checkout, or while `htrac sync` holds its recovery-suppression lock.
 
 ### Fixed
+
+- **`htrac discuss` no longer refuses a person's second message in a row** as coming "after an unread message from the human", their own. Only an agent is asked for `--ack-thread`.
 
 - **The `scripts/tracker` shim `htrac setup` writes falls back to `python3 -I`**, isolated, when no `hypergumbo-tracker` is on PATH. Plain `python3 -m` put the working directory first on `sys.path`, so a `hypergumbo_tracker` package in the repository it was typed in ran instead of the installed tracker.
 
