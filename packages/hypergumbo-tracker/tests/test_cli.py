@@ -239,7 +239,7 @@ class TestInitCommand:
         with pytest.raises(SystemExit) as exc:
             main(["--tracker-root", str(root), "init"])
         assert exc.value.code == EXIT_USER_ERROR
-        assert "requires a person's authority" in capsys.readouterr().err
+        assert "requires a person" in capsys.readouterr().err
         assert not (root / "tracker" / ".ops").exists(), "refused init must not create dirs"
 
     def test_init_reads_agent_patterns_from_an_existing_config(

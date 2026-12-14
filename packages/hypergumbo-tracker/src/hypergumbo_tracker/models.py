@@ -544,6 +544,10 @@ class TrackerConfig:
     - ``notices``: one line each for a setting the loader read and did not
       apply. ``htrac setup`` and ``htrac guidance`` print them. Not a config
       key.
+    - ``renamed_keys``: the keys the config spells by a former name, which
+      are read and applied (``stop_hook.human_only_statuses``, now
+      ``person_only_statuses``, ADR-0067). ``htrac setup`` reports them;
+      ``htrac setup configure`` rewrites them. Not a config key.
     - ``state_dir`` / ``guidance_dir`` (``paths.state_dir`` /
       ``paths.guidance_dir``): where this user's files outside the repository
       live (the ops journal, guidance output, reflection state,
@@ -593,6 +597,7 @@ class TrackerConfig:
     sync_branch: str = "dev"
     sync_github_token_env: tuple[str, ...] = ABSENT_GITHUB_TOKEN_ENV
     notices: tuple[str, ...] = ()
+    renamed_keys: tuple[str, ...] = ()
 
     @property
     def human_only_statuses(self) -> list[str]:
@@ -849,6 +854,11 @@ def _parse_config_dict(raw: dict[str, Any]) -> TrackerConfig:
             )
     else:
         person_only = stop_hook.get("human_only_statuses", [])
+    renamed_keys: tuple[str, ...] = ()
+    if "human_only_statuses" in stop_hook:
+        renamed_keys = (
+            "stop_hook.human_only_statuses is now stop_hook.person_only_statuses",
+        )
     if not isinstance(person_only, list):
         raise ConfigValidationError(
             "'stop_hook.person_only_statuses' must be a list"
@@ -983,6 +993,7 @@ def _parse_config_dict(raw: dict[str, Any]) -> TrackerConfig:
         blocking_statuses=blocking,
         resolved_statuses=resolved,
         person_only_statuses=person_only,
+        renamed_keys=renamed_keys,
         well_known_tags=well_known_tags,
         agent_usernames=agent_usernames,
         scope=scope,

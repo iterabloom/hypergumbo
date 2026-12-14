@@ -312,7 +312,7 @@ def run_configure(
     by, username = resolve_actor(agent_patterns_for(root / "tracker"))
     if not is_person(by):
         print(
-            f"error: configure requires a person's authority "
+            f"error: configure requires a person "
             f"(current user '{username}' is an agent)",
             file=sys.stderr,
         )

@@ -654,7 +654,7 @@ class TrackerSet:
         """
         by, actor = resolve_actor(self._config.agent_usernames)
         if not is_person(by):
-            raise PersonAuthorityError("stealth requires a person's authority")
+            raise PersonAuthorityError("stealth requires a person")
 
         full_id, store, t = self._resolve_id(item_id)
         if t != Tier.WORKSPACE:
@@ -690,7 +690,7 @@ class TrackerSet:
         """
         by, actor = resolve_actor(self._config.agent_usernames)
         if not is_person(by):
-            raise PersonAuthorityError("unstealth requires a person's authority")
+            raise PersonAuthorityError("unstealth requires a person")
 
         full_id, store, t = self._resolve_id(item_id)
         if t != Tier.STEALTH:
@@ -817,7 +817,7 @@ class TrackerSet:
         """
         by, actor = resolve_actor(self._config.agent_usernames)
         if not is_person(by):
-            raise PersonAuthorityError("reconcile_reset requires a person's authority")
+            raise PersonAuthorityError("reconcile_reset requires a person")
 
         # Find all tiers containing this item
         present_in: list[Tier] = []
