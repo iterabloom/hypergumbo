@@ -794,9 +794,10 @@ class TestTheIpcListenerVocabulary:
 
 #: The python ``ipc_listen`` rows (WI-gaziv): asyncio's Unix server and
 #: socketserver's six Unix server classes -- the Unix twins of the
-#: ``net_listen`` TCP servers.
+#: ``net_listen`` TCP servers. ``asyncio.streams`` is where typeshed declares
+#: start_unix_server, the name scip-python labels the call with (WI-zufis).
 PY_IPC_LISTEN_ROWS: frozenset[tuple[str, str]] = frozenset(
-    {("asyncio", "start_unix_server")}
+    {("asyncio", "start_unix_server"), ("asyncio.streams", "start_unix_server")}
     | {
         (f"socketserver.{cls}", method)
         for cls in (
