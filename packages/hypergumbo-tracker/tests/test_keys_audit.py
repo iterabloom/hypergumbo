@@ -225,7 +225,9 @@ def test_through_the_cli(
     clean: Clean, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture,
 ) -> None:
     monkeypatch.setattr(k, "writers", lambda repo: sorted(ACCOUNTS))
-    assert _cli(clean.h, "keys", "audit") == 1  # the real probe: no such accounts
+    # A fault that fails whichever account runs the audit (CI runs as root).
+    (clean.h.repo / ".agent" / "tracker" / "allowed_signers").unlink()
+    assert _cli(clean.h, "keys", "audit") == 1
     captured = capsys.readouterr()
     assert "[fail] " in captured.out and "check(s) failed" in captured.err
     assert _cli(clean.h, "--json", "keys", "audit") == 1
