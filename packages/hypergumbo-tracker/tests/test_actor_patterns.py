@@ -154,7 +154,7 @@ class TestInitOnAProtectedHost:
         with pytest.raises(SystemExit) as second:
             main(["init"])
         assert second.value.code == 1
-        assert "requires human authority" in capsys.readouterr().err
+        assert "requires a person's authority" in capsys.readouterr().err
         assert not (repo / ".agent" / "tracker" / ".ops").exists()
 
 

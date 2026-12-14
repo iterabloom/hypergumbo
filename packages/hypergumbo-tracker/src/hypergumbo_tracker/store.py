@@ -38,8 +38,8 @@ This module provides the core storage operations for the tracker:
   from a field in the kind's `fields_schema` only in spelling unless
   `force_field_key` is set. A removal in update() is never refused, because
   deleting an offending key is the remedy.
-- **Human-authority gates:** The actor is resolved from the OS uid
-  (`resolve_actor`). Agents get HumanAuthorityError for human-only statuses,
+- **Person-authority gates:** The actor is resolved from the OS uid
+  (`resolve_actor`). Agents get PersonAuthorityError for person-only statuses,
   discuss_clear, lock/unlock, freeze/unfreeze, repair_drift and edit-mode
   on/off, and LockedFieldError for touching a field locked on HEAD or any
   Lamport branch.
@@ -54,7 +54,7 @@ This module provides the core storage operations for the tracker:
   refreshes it. drift_check() compares ops file and sentinel byte-for-byte;
   repair_drift() restores the ops file from the sentinel via temp file plus
   rename.
-- **Edit mode and message ops:** Human-only edit_mode_on()/edit_mode_off()
+- **Edit mode and message ops:** Person-only edit_mode_on()/edit_mode_off()
   append to a global log, `.edit-mode/edit-mode.ops`, kept outside `.ops/` so
   sync never touches it and ignored entirely if an agent uid owns it. While a
   window is open, delete_msg()/undelete_msg()/edit_msg_text() append message
@@ -106,6 +106,7 @@ from ruamel.yaml.scalarstring import DoubleQuotedScalarString
 from hypergumbo_tracker import journal
 from hypergumbo_tracker.field_keys import check_field_key
 from hypergumbo_tracker.models import (
+    is_person,
     CompiledItem,
     DiscussionEntry,
     TrackerConfig,
@@ -144,8 +145,12 @@ class LockedFieldError(Exception):
     """Raised when an agent attempts to modify a field that is locked."""
 
 
-class HumanAuthorityError(Exception):
-    """Raised when an agent attempts an operation reserved for humans."""
+class PersonAuthorityError(Exception):
+    """Raised when an agent attempts an act reserved to a person (ADR-0067)."""
+
+
+#: The former name of ``PersonAuthorityError``, kept for code that catches it.
+HumanAuthorityError = PersonAuthorityError
 
 
 class CorruptFileError(Exception):
@@ -606,7 +611,7 @@ def _op_sort_key(op_dict: dict[str, Any]) -> tuple[int, str, int, str]:
     clock = op_dict.get("clock", 0)
     at = op_dict.get("at", "")
     by = op_dict.get("by", "agent")
-    actor_rank = 0 if by == "human" else 1
+    actor_rank = 0 if is_person(by) else 1
     nonce = op_dict.get("nonce", "")
     return (clock, at, actor_rank, nonce)
 
@@ -837,7 +842,7 @@ def _apply_edit_mode_message_ops(
         op_type = op.get("op")
         if op_type == "edit-mode-on":
             # By-human gate (defense in depth; OS-perm verification lives elsewhere)
-            if op.get("by") != "human":
+            if not is_person(op.get("by")):
                 continue
             at = _parse_iso_timestamp(op.get("at", ""))
             if at is None:
@@ -851,7 +856,7 @@ def _apply_edit_mode_message_ops(
             open_end = at + datetime.timedelta(seconds=ttl)
             open_cap = cap
         elif op_type == "edit-mode-off":
-            if op.get("by") != "human":
+            if not is_person(op.get("by")):
                 continue
             at = _parse_iso_timestamp(op.get("at", ""))
             if at is None:
@@ -932,7 +937,7 @@ def has_unread_human_messages(item: CompiledItem) -> bool:
     """
     if not item.discussion:
         return False
-    return item.discussion[-1].by == "human"
+    return is_person(item.discussion[-1].by)
 
 
 def unread_human_messages(item: CompiledItem) -> list[DiscussionEntry]:
@@ -945,7 +950,7 @@ def unread_human_messages(item: CompiledItem) -> list[DiscussionEntry]:
         return []
     result: list[DiscussionEntry] = []
     for entry in reversed(item.discussion):
-        if entry.by == "human":
+        if is_person(entry.by):
             result.append(entry)
         else:
             break
@@ -1334,10 +1339,10 @@ class Store:
 
         by, actor = resolve_actor(self._config.agent_usernames)
 
-        # Check human-only statuses
-        if by == "agent" and status in self._config.human_only_statuses:
-            raise HumanAuthorityError(
-                f"Status '{status}' requires human authority."
+        # Check person-only statuses
+        if not is_person(by) and status in self._config.person_only_statuses:
+            raise PersonAuthorityError(
+                f"Status '{status}' requires a person's authority."
             )
 
         nonce = _make_nonce()
@@ -1465,12 +1470,12 @@ class Store:
 
         by, actor = resolve_actor(self._config.agent_usernames)
 
-        # Check human-only statuses
-        if by == "agent" and set_fields:
+        # Check person-only statuses
+        if not is_person(by) and set_fields:
             new_status = set_fields.get("status")
-            if new_status and new_status in self._config.human_only_statuses:
-                raise HumanAuthorityError(
-                    f"Status '{new_status}' requires human authority."
+            if new_status and new_status in self._config.person_only_statuses:
+                raise PersonAuthorityError(
+                    f"Status '{new_status}' requires a person's authority."
                 )
 
         # Check per-kind allowed_statuses (reject deprecated with helpful message)
@@ -1546,7 +1551,7 @@ class Store:
                 )
 
         # Check locked fields
-        if by == "agent":
+        if not is_person(by):
             ops = _parse_ops_file(item_path)
             compiled = compile_ops(ops, item_id)
             all_fields_touched: set[str] = set()
@@ -1568,7 +1573,7 @@ class Store:
                 if field_name in locked:
                     raise LockedFieldError(
                         f"Field '{field_name}' on {item_id} is locked. "
-                        f"Ask the human to unlock it."
+                        f"Ask a person to unlock it."
                     )
 
         nonce = _make_nonce()
@@ -1606,12 +1611,12 @@ class Store:
         Args:
             item_id: Item ID or prefix.
             message: Discussion message (ignored if clear=True).
-            clear: If True, append a discuss_clear op (human-authority only).
+            clear: If True, append a discuss_clear op (person-authority only).
             summarize: If True, append a discuss_summarize op.
 
         Raises:
             ItemNotFoundError: If item doesn't exist.
-            HumanAuthorityError: If agent tries discuss_clear.
+            PersonAuthorityError: If agent tries discuss_clear.
             LockedFieldError: If discussion is locked for agent.
             DiscussionRateLimitError: If daily rate limit exceeded.
         """
@@ -1624,9 +1629,9 @@ class Store:
         by, actor = resolve_actor(self._config.agent_usernames)
 
         if clear:
-            if by == "agent":
-                raise HumanAuthorityError(
-                    "discuss_clear requires human authority"
+            if not is_person(by):
+                raise PersonAuthorityError(
+                    "discuss_clear requires a person's authority"
                 )
             op_dict: dict[str, Any] = {
                 "op": "discuss_clear",
@@ -1640,14 +1645,14 @@ class Store:
             return
 
         # Check locked discussion field for agents
-        if by == "agent":
+        if not is_person(by):
             ops = _parse_ops_file(item_path)
             compiled = compile_ops(ops, item_id)
             locked = compiled.locked_fields | self._cross_branch_locked_fields(item_path, item_id)
             if "discussion" in locked:
                 raise LockedFieldError(
                     f"Discussion on {item_id} is locked. "
-                    f"Ask the human to unlock it."
+                    f"Ask a person to unlock it."
                 )
 
             # Check rate limit
@@ -1694,14 +1699,14 @@ class Store:
     # -----------------------------------------------------------------------
 
     def edit_mode_on(self, ttl_seconds: int = 1800, cap_max: int = 500) -> None:
-        """Open an edit-mode window. Human-authority only.
+        """Open an edit-mode window. Reserved to a person.
 
         The window is half-open, `[start, start+ttl)`. ttl_seconds defaults
         to 30 min and may be 1 s to 60 min; cap_max (delete-msg +
         edit-msg-text ops allowed in the window) defaults to 500, the maximum.
 
         Raises:
-            HumanAuthorityError: If called by an agent.
+            PersonAuthorityError: If called by an agent.
             ValueError: If ttl_seconds or cap_max out of accepted range.
         """
         if ttl_seconds < 1 or ttl_seconds > 3600:
@@ -1709,8 +1714,8 @@ class Store:
         if cap_max < 1 or cap_max > 500:
             raise ValueError("cap_max must be in [1, 500]")
         by, actor = resolve_actor(self._config.agent_usernames)
-        if by == "agent":
-            raise HumanAuthorityError("edit-mode-on requires human authority")
+        if not is_person(by):
+            raise PersonAuthorityError("edit-mode-on requires a person's authority")
         op_dict: dict[str, Any] = {
             "op": "edit-mode-on",
             # microsecond precision keeps adjacent global-log ops well-ordered
@@ -1727,17 +1732,17 @@ class Store:
         self._append_global_op(op_dict)
 
     def edit_mode_off(self) -> None:
-        """Close any open edit-mode window early. Human-authority only.
+        """Close any open edit-mode window early. Reserved to a person.
 
         Idempotent — writing edit-mode-off when no window is open is harmless
         (the compile pass simply ignores terminator ops with no open window).
 
         Raises:
-            HumanAuthorityError: If called by an agent.
+            PersonAuthorityError: If called by an agent.
         """
         by, actor = resolve_actor(self._config.agent_usernames)
-        if by == "agent":
-            raise HumanAuthorityError("edit-mode-off requires human authority")
+        if not is_person(by):
+            raise PersonAuthorityError("edit-mode-off requires a person's authority")
         op_dict: dict[str, Any] = {
             "op": "edit-mode-off",
             "at": datetime.datetime.now(datetime.timezone.utc).strftime(
@@ -1761,7 +1766,7 @@ class Store:
         - ops_used: total delete-msg + edit-msg-text ops issued in this window
           across all items (uncapped undeletes excluded)
 
-        `tracker edit-mode status` prints this and is not human-gated. A
+        `tracker edit-mode status` prints this and is not person-gated. A
         message op attempted with no window open raises
         EditModeNotActiveError, so a caller that skips the status check
         still gets a clear refusal.
@@ -1773,7 +1778,7 @@ class Store:
         open_cap = 0
         open_ttl = 0
         for op in sorted(ops, key=_op_sort_key):
-            if op.get("by") != "human":
+            if not is_person(op.get("by")):
                 continue
             op_type = op.get("op")
             at = _parse_iso_timestamp(op.get("at", ""))
@@ -1914,7 +1919,7 @@ class Store:
         if not status["on"]:
             raise EditModeNotActiveError(
                 "Edit-mode is not active. This op cannot be applied. "
-                '(Human can run "htrac edit-mode on" to enable.)'
+                '(A person can run "htrac edit-mode on" to enable.)'
             )
 
         # Read current state to validate target message and tombstone status.
@@ -2004,10 +2009,10 @@ class Store:
     # -----------------------------------------------------------------------
 
     def lock(self, item_id: str, field_names: list[str]) -> None:
-        """Lock fields on an item. Human-authority only.
+        """Lock fields on an item. Reserved to a person.
 
         Raises:
-            HumanAuthorityError: If called by an agent.
+            PersonAuthorityError: If called by an agent.
             ItemNotFoundError: If item doesn't exist.
         """
         item_id = self._resolve_id(item_id)
@@ -2017,8 +2022,8 @@ class Store:
             raise ItemNotFoundError(f"Item not found: {item_id}")
 
         by, actor = resolve_actor(self._config.agent_usernames)
-        if by == "agent":
-            raise HumanAuthorityError("lock requires human authority")
+        if not is_person(by):
+            raise PersonAuthorityError("lock requires a person's authority")
 
         for f in field_names:
             normalized = f.lower()
@@ -2040,10 +2045,10 @@ class Store:
         self._append_op(item_path, op_dict)
 
     def unlock(self, item_id: str, field_names: list[str]) -> None:
-        """Unlock fields on an item. Human-authority only.
+        """Unlock fields on an item. Reserved to a person.
 
         Raises:
-            HumanAuthorityError: If called by an agent.
+            PersonAuthorityError: If called by an agent.
             ItemNotFoundError: If item doesn't exist.
         """
         item_id = self._resolve_id(item_id)
@@ -2053,8 +2058,8 @@ class Store:
             raise ItemNotFoundError(f"Item not found: {item_id}")
 
         by, actor = resolve_actor(self._config.agent_usernames)
-        if by == "agent":
-            raise HumanAuthorityError("unlock requires human authority")
+        if not is_person(by):
+            raise PersonAuthorityError("unlock requires a person's authority")
 
         for f in field_names:
             normalized = f.lower()
@@ -2080,13 +2085,13 @@ class Store:
     # -----------------------------------------------------------------------
 
     def freeze(self, item_id: str) -> None:
-        """Freeze an item by creating a sentinel file. Human-authority only.
+        """Freeze an item by creating a sentinel file. Reserved to a person.
 
         Copies the .ops file to .frozen. The sentinel blocks agent writes
         in _append_op(). The human can still modify the item.
 
         Raises:
-            HumanAuthorityError: If called by an agent.
+            PersonAuthorityError: If called by an agent.
             ItemNotFoundError: If item doesn't exist.
             ValueError: If item is already frozen.
         """
@@ -2096,8 +2101,8 @@ class Store:
             raise ItemNotFoundError(f"Item not found: {item_id}")
 
         by, actor = resolve_actor(self._config.agent_usernames)
-        if by == "agent":
-            raise HumanAuthorityError("freeze requires human authority")
+        if not is_person(by):
+            raise PersonAuthorityError("freeze requires a person's authority")
 
         fp = self.frozen_path(item_id)
         if fp.exists():
@@ -2108,10 +2113,10 @@ class Store:
         os.chmod(fp, 0o444)
 
     def unfreeze(self, item_id: str) -> None:
-        """Remove the freeze sentinel file. Human-authority only.
+        """Remove the freeze sentinel file. Reserved to a person.
 
         Raises:
-            HumanAuthorityError: If called by an agent.
+            PersonAuthorityError: If called by an agent.
             ItemNotFoundError: If item doesn't exist.
             ValueError: If item is not frozen.
         """
@@ -2121,8 +2126,8 @@ class Store:
             raise ItemNotFoundError(f"Item not found: {item_id}")
 
         by, actor = resolve_actor(self._config.agent_usernames)
-        if by == "agent":
-            raise HumanAuthorityError("unfreeze requires human authority")
+        if not is_person(by):
+            raise PersonAuthorityError("unfreeze requires a person's authority")
 
         fp = self.frozen_path(item_id)
         if not fp.exists():
@@ -2153,10 +2158,10 @@ class Store:
         """Restore the .ops file from the .frozen sentinel.
 
         The sentinel is authoritative — repair means reverting the ops
-        file to the approved frozen state. Human-authority only.
+        file to the approved frozen state. Reserved to a person.
 
         Raises:
-            HumanAuthorityError: If called by an agent.
+            PersonAuthorityError: If called by an agent.
             ValueError: If item is not frozen.
         """
         item_id = self._resolve_id(item_id)
@@ -2165,8 +2170,8 @@ class Store:
             raise ValueError(f"Item {item_id} is not frozen")
 
         by, actor = resolve_actor(self._config.agent_usernames)
-        if by == "agent":
-            raise HumanAuthorityError("repair-drift requires human authority")
+        if not is_person(by):
+            raise PersonAuthorityError("repair-drift requires a person's authority")
 
         import stat
         import tempfile
@@ -2302,7 +2307,7 @@ class Store:
                 except CorruptFileError:
                     raise CorruptFileError(
                         f"{filepath.name}: item is uncompilable (frozen). "
-                        f"A human must inspect the ops file before further writes."
+                        f"A person must inspect the ops file before further writes."
                     ) from None
 
         # Check freeze sentinel — block agent writes to frozen items
@@ -2311,10 +2316,10 @@ class Store:
             sentinel = self.frozen_path(item_id)
             if sentinel.exists():
                 by = op_dict.get("by", "")
-                if by == "agent":
+                if not is_person(by):
                     raise FrozenItemError(
                         f"Item {item_id} is frozen. "
-                        f"Ask the human to unfreeze it."
+                        f"Ask a person to unfreeze it."
                     )
 
         # Open with explicit mode (0o664 = rw-rw-r--) so both human and
@@ -2363,7 +2368,7 @@ class Store:
         if filepath.exists():
             item_id = filepath.stem.lstrip(".")
             sentinel = self.frozen_path(item_id)
-            if sentinel.exists() and op_dict.get("by") == "human":
+            if sentinel.exists() and is_person(op_dict.get("by")):
                 import shutil
                 sentinel.unlink()
                 shutil.copyfile(filepath, sentinel)

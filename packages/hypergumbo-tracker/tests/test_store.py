@@ -750,7 +750,7 @@ class TestStoreDiscuss:
     def test_discuss_clear_by_agent_raises(self, ops_dir: Path, mock_agent_uid: None) -> None:
         store = Store(ops_dir, config=_make_config())
         item_id = store.add(kind="invariant", fields=_INV_FIELDS, title="Clear Test")
-        with pytest.raises(HumanAuthorityError, match="human authority"):
+        with pytest.raises(HumanAuthorityError, match="a person's authority"):
             store.discuss(item_id, "", clear=True)
 
     def test_discuss_clear_by_human(self, ops_dir: Path, mock_human_uid: None) -> None:
@@ -849,7 +849,7 @@ class TestStoreLock:
     def test_lock_by_agent_raises(self, ops_dir: Path, mock_agent_uid: None) -> None:
         store = Store(ops_dir, config=_make_config())
         item_id = store.add(kind="invariant", fields=_INV_FIELDS, title="Lock Test")
-        with pytest.raises(HumanAuthorityError, match="human authority"):
+        with pytest.raises(HumanAuthorityError, match="a person's authority"):
             store.lock(item_id, ["priority"])
 
     def test_lock_by_human(self, ops_dir: Path, mock_human_uid: None) -> None:
@@ -863,7 +863,7 @@ class TestStoreLock:
     def test_unlock_by_agent_raises(self, ops_dir: Path, mock_agent_uid: None) -> None:
         store = Store(ops_dir, config=_make_config())
         item_id = store.add(kind="invariant", fields=_INV_FIELDS, title="Unlock Test")
-        with pytest.raises(HumanAuthorityError, match="human authority"):
+        with pytest.raises(HumanAuthorityError, match="a person's authority"):
             store.unlock(item_id, ["priority"])
 
     def test_unlock_by_human(self, ops_dir: Path, mock_human_uid: None) -> None:
@@ -3610,7 +3610,7 @@ class TestUnreadHumanMessages:
 
 
 class TestHumanOnlyStatuses:
-    """Tests for the human_only_statuses enforcement in Store."""
+    """Tests for the person_only_statuses enforcement in Store."""
 
     def test_agent_cannot_update_to_deleted(
         self, ops_dir: Path, mock_agent_uid: None
@@ -3619,7 +3619,7 @@ class TestHumanOnlyStatuses:
         config = _make_config()
         store = Store(ops_dir, config=config)
         item_id = store.add(kind="work_item", title="Deletable item")
-        with pytest.raises(HumanAuthorityError, match="requires human authority"):
+        with pytest.raises(HumanAuthorityError, match="requires a person's authority"):
             store.update(item_id, set_fields={"status": "deleted"})
 
     def test_human_can_update_to_deleted(
@@ -3639,7 +3639,7 @@ class TestHumanOnlyStatuses:
         """Agent trying to add an item with deleted status raises HumanAuthorityError."""
         config = _make_config()
         store = Store(ops_dir, config=config)
-        with pytest.raises(HumanAuthorityError, match="requires human authority"):
+        with pytest.raises(HumanAuthorityError, match="requires a person's authority"):
             store.add(kind="work_item", title="Born deleted", status="deleted")
 
     def test_human_can_create_with_deleted_status(
@@ -3693,11 +3693,11 @@ class TestHumanOnlyStatuses:
         item = store.get(item_id)
         assert item.status == "done"
 
-    def test_no_human_only_statuses_allows_all(
+    def test_no_person_only_statuses_allows_all(
         self, ops_dir: Path, mock_agent_uid: None
     ) -> None:
-        """When human_only_statuses is empty, agent can set any status."""
-        config = _make_config(human_only_statuses=[])
+        """When person_only_statuses is empty, agent can set any status."""
+        config = _make_config(person_only_statuses=[])
         store = Store(ops_dir, config=config)
         item_id = store.add(kind="work_item", title="No restrictions")
         # 'deleted' is still a valid status, just not restricted

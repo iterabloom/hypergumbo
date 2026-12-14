@@ -425,7 +425,7 @@ class TestConfigLoading:
             "done", "wont_do", "deleted", "satisfied", "holding",
         ]
         assert cfg.kinds["invariant"].deprecated_statuses == ["holding"]
-        assert cfg.human_only_statuses == ["deleted"]
+        assert cfg.person_only_statuses == ["deleted"]
         assert cfg.agent_usernames == ["*_agent"]
         assert cfg.lamport_branches == ["dev", "main"]
 
@@ -451,7 +451,7 @@ class TestConfigLoading:
             "todo_hard", "todo_soft", "in_progress",
             "needs_human_review", "done", "wont_do", "deleted",
         ]
-        assert cfg.human_only_statuses == ["deleted"]
+        assert cfg.person_only_statuses == ["deleted"]
         assert "deleted" in cfg.resolved_statuses
 
     def test_config_yaml_takes_priority_over_template(self, tmp_path: Path) -> None:
@@ -662,33 +662,60 @@ class TestConfigValidation:
         with pytest.raises(ConfigValidationError, match="allowed_statuses references unknown status 'nonexistent'"):
             _parse_config_dict(raw)
 
-    def test_human_only_statuses_parsed(self) -> None:
+    def test_person_only_statuses_parsed(self) -> None:
+        raw = self._minimal_config()
+        raw["statuses"] = ["todo_hard", "done", "deleted"]
+        raw["stop_hook"]["person_only_statuses"] = ["deleted"]
+        raw["stop_hook"]["resolved_statuses"] = ["done", "deleted"]
+        cfg = _parse_config_dict(raw)
+        assert cfg.person_only_statuses == ["deleted"]
+        assert cfg.person_only_statuses == ["deleted"]
+
+    def test_former_key_human_only_statuses_still_read(self) -> None:
+        """A config written for an older tracker keeps its reserved statuses."""
         raw = self._minimal_config()
         raw["statuses"] = ["todo_hard", "done", "deleted"]
         raw["stop_hook"]["human_only_statuses"] = ["deleted"]
         raw["stop_hook"]["resolved_statuses"] = ["done", "deleted"]
         cfg = _parse_config_dict(raw)
-        assert cfg.human_only_statuses == ["deleted"]
+        assert cfg.person_only_statuses == ["deleted"]
 
-    def test_human_only_statuses_defaults_empty(self) -> None:
-        cfg = _parse_config_dict(self._minimal_config())
-        assert cfg.human_only_statuses == []
-
-    def test_human_only_statuses_unknown_reference(self) -> None:
+    def test_both_keys_equal_is_accepted(self) -> None:
         raw = self._minimal_config()
-        raw["stop_hook"]["human_only_statuses"] = ["nonexistent"]
+        raw["statuses"] = ["todo_hard", "done", "deleted"]
+        raw["stop_hook"]["human_only_statuses"] = ["deleted"]
+        raw["stop_hook"]["person_only_statuses"] = ["deleted"]
+        raw["stop_hook"]["resolved_statuses"] = ["done", "deleted"]
+        assert _parse_config_dict(raw).person_only_statuses == ["deleted"]
+
+    def test_both_keys_different_is_refused(self) -> None:
+        raw = self._minimal_config()
+        raw["statuses"] = ["todo_hard", "done", "deleted"]
+        raw["stop_hook"]["human_only_statuses"] = ["deleted"]
+        raw["stop_hook"]["person_only_statuses"] = []
+        raw["stop_hook"]["resolved_statuses"] = ["done", "deleted"]
+        with pytest.raises(ConfigValidationError, match="both set, to different lists"):
+            _parse_config_dict(raw)
+
+    def test_person_only_statuses_defaults_empty(self) -> None:
+        cfg = _parse_config_dict(self._minimal_config())
+        assert cfg.person_only_statuses == []
+
+    def test_person_only_statuses_unknown_reference(self) -> None:
+        raw = self._minimal_config()
+        raw["stop_hook"]["person_only_statuses"] = ["nonexistent"]
         with pytest.raises(ConfigValidationError, match="unknown status 'nonexistent'"):
             _parse_config_dict(raw)
 
-    def test_human_only_statuses_blocking_overlap(self) -> None:
+    def test_person_only_statuses_blocking_overlap(self) -> None:
         raw = self._minimal_config()
-        raw["stop_hook"]["human_only_statuses"] = ["todo_hard"]
-        with pytest.raises(ConfigValidationError, match="human_only_statuses and blocking_statuses overlap"):
+        raw["stop_hook"]["person_only_statuses"] = ["todo_hard"]
+        with pytest.raises(ConfigValidationError, match="person_only_statuses and blocking_statuses overlap"):
             _parse_config_dict(raw)
 
-    def test_human_only_statuses_not_list(self) -> None:
+    def test_person_only_statuses_not_list(self) -> None:
         raw = self._minimal_config()
-        raw["stop_hook"]["human_only_statuses"] = "deleted"
+        raw["stop_hook"]["person_only_statuses"] = "deleted"
         with pytest.raises(ConfigValidationError, match="must be a list"):
             _parse_config_dict(raw)
 
@@ -852,7 +879,7 @@ class TestDefaultStatusKey:
 
         from hypergumbo_tracker.models import ConfigValidationError, _parse_config_dict
 
-        with pytest.raises(ConfigValidationError, match="'default_status' is human-only"):
+        with pytest.raises(ConfigValidationError, match="'default_status' is reserved to a person"):
             _parse_config_dict(make_test_config_dict(default_status="deleted"))
 
     @pytest.mark.parametrize("value", [["todo_soft"], {"todo_soft": 1}, 3, True])
