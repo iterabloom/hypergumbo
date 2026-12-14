@@ -944,6 +944,20 @@ def _check_gitignore(root: Path, repo_root: Path | None = None) -> CheckResult:
     )
 
 
+def _config_notices(root: Path) -> tuple[str, ...]:
+    """The settings ``load_config`` read and did not apply (``notices``).
+
+    A config the loader cannot load says nothing here: checks 7 and 10c
+    report why it cannot.
+    """
+    from hypergumbo_tracker.models import load_config
+
+    try:
+        return load_config(root / "tracker").notices
+    except Exception:  # reported by the checks that own it (7, 10c)
+        return ()
+
+
 def _check_config_template(root: Path) -> CheckResult:
     """Check #5: Create config.yaml.template from built-in defaults if missing.
 
@@ -953,6 +967,14 @@ def _check_config_template(root: Path) -> CheckResult:
     """
     template = root / "tracker" / "config.yaml.template"
     if template.exists():
+        notices = _config_notices(root)
+        if notices:
+            return CheckResult(
+                name="config_template",
+                status="warn",
+                message=notices[0],
+                details=list(notices[1:]),
+            )
         return CheckResult(
             name="config_template",
             status="ok",
