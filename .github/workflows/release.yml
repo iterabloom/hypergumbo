@@ -198,6 +198,7 @@ jobs:
   build-and-publish:
     needs: [security-audit, io-manifest]
     runs-on: ubuntu-latest
+    environment: pypi
     permissions:
       # `gh release create` writes a Release object + uploads assets.
       contents: write
