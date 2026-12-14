@@ -1,0 +1,3 @@
+Original commit body from ab4b85c792b7b8030508b7e31c2fc1a635570400:
+
+Fourth stage of ADR-0066 (WI-zolif), decision 9. htrac signing adopt (person only, with a key) signs a manifest of the payload digests of every op the repository holds: canonical JSON in .agent/tracker/manifests/ with its .sig, namespace hypergumbo-tracker-manifest. Under enforce an op with no accepted signature is applied only if a manifest that verifies for person:<actor> at its own time lists it; an op whose accepted signature fails stays rejected. A manifest signed by an agent key or edited after signing is not used. htrac verify now uses the gate check and reports unused manifests. Not yet: the htrac keys wizard (WI-mulat). Addresses WI-zolif-kovol-luloh-davun-ruzaj-pibad-kubub-kasot
