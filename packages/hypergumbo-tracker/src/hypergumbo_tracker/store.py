@@ -105,6 +105,13 @@ from ruamel.yaml.scalarstring import DoubleQuotedScalarString
 
 from hypergumbo_tracker import journal
 from hypergumbo_tracker.field_keys import check_field_key
+from hypergumbo_tracker.signing import (
+    SigningError,
+    SigningKey,
+    sign_op,
+    user_settings_path,
+    user_signing_key,
+)
 from hypergumbo_tracker.models import (
     is_person,
     CompiledItem,
@@ -386,6 +393,45 @@ def stamp_principal(op_dict: dict[str, Any], acts_for: dict[str, str]) -> None:
     principal = acts_for.get(str(op_dict.get("actor", "")))
     if principal:
         op_dict["for"] = principal
+
+
+#: ``Store._signing_key`` before the user's settings are read.
+_UNRESOLVED = object()
+
+def seal_op(item_id: str, op_dict: dict[str, Any], store: Store) -> str:
+    """The text of a new op, as every writer of an item op appends it.
+
+    Stamps ``for`` (ADR-0067), serializes, and, unless ``signing.mode`` is
+    ``off``, signs the op as it reads back from that text (ADR-0066 decision
+    2: values as ``compile()`` reads them) and serializes it again with the
+    ``sig`` field last. Without a usable key, ``enforce`` refuses the write
+    (``SigningError``) and ``warn`` writes the op unsigned and says so on
+    stderr, once per store (so once per command), so turning on ``warn`` before every account
+    has a key does not stop anyone writing.
+    """
+    stamp_principal(op_dict, store.config.acts_for)
+    op_dict.setdefault("nonce", _make_nonce())
+    text = _serialize_op(op_dict)
+    mode = store.config.signing_mode
+    if mode == "off":
+        return text
+    try:
+        key = store.signing_key()
+        if key is None:
+            raise SigningError(
+                "this account has no signing key: set signing.key in "
+                f"{user_settings_path()} (htrac keys setup makes one)"
+            )
+        written = _parse_ops_bytes(text.encode())[0]
+        op_dict["sig"] = sign_op(item_id, written, key)
+    except SigningError as e:
+        if mode == "enforce":
+            raise SigningError(f"not written (signing.mode is enforce): {e}") from e
+        if not store.warned_unsigned:
+            store.warned_unsigned = True
+            print(f"warning: ops are written unsigned: {e}", file=sys.stderr)
+        return text
+    return _serialize_op(op_dict)
 
 
 def _serialize_op(op_dict: dict[str, Any]) -> str:
@@ -1132,6 +1178,16 @@ class Store:
             config = load_config(ops_dir.parent)
         self._config = config
         self._last_list: list[str] = []
+        self._signing_key: SigningKey | None | object = _UNRESOLVED
+        #: Whether ``seal_op`` has said it wrote an op of this store unsigned.
+        self.warned_unsigned = False
+
+    def signing_key(self) -> SigningKey | None:
+        """This account's key (``signing.key`` in the user's settings), read
+        once per store; ``SigningError`` when the setting is unusable."""
+        if self._signing_key is _UNRESOLVED:
+            self._signing_key = user_signing_key()
+        return self._signing_key  # type: ignore[return-value]
 
     @property
     def ops_dir(self) -> Path:
@@ -1401,8 +1457,7 @@ class Store:
             "data": data,
         }
 
-        stamp_principal(op_dict, self._config.acts_for)
-        serialized = _serialize_op(op_dict)
+        serialized = seal_op(item_id, op_dict, self)
 
         # Write with flock.  Use os.open with explicit mode (0o664) and
         # temporarily clear umask so group-write is preserved for two-user
@@ -2355,8 +2410,9 @@ class Store:
 
                 clock = _compute_lamport_clock(filepath, self._config.lamport_branches)
                 op_dict["clock"] = clock
-                stamp_principal(op_dict, self._config.acts_for)
-                serialized = _serialize_op(op_dict)
+                serialized = seal_op(
+                    self._id_from_filename(filepath), op_dict, self,
+                )
                 f.write(serialized)
                 f.flush()
                 os.fsync(f.fileno())
