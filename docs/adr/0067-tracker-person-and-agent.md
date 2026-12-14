@@ -139,8 +139,10 @@ ops:
 - each reader has, per item, a **read position**: the newest discussion entry
   it has seen;
 - a reader's position moves to its own message when it posts, and to the end of
-  the thread when it acknowledges the thread (`discuss --ack-thread`, opening
-  the item in the TUI, or `show`);
+  the thread when it acknowledges the thread. An agent acknowledges only by
+  posting (`discuss`, with `--ack-thread` when the gate asks), so viewing an
+  item cannot clear its reply-first cycle; a person also by `show` or the
+  TUI's Mark Read (owner ruling, 2026-12-13);
 - a message is **unread to a reader** when it comes after that reader's position
   and someone else wrote it.
 
@@ -187,10 +189,12 @@ ops. The adoption manifest is where a person vouches for them.
 - An agent op says whom it was for, so an agent acting for one of several
   persons is no longer indistinguishable from the others.
 - No op is rewritten, and older tracker versions keep reading new ops as they
-  did (they ignore `for`; to be verified, below).
+  did: release 0.12.1, tested, ignores `for`.
 
 **Negative.**
 
+- A release up to 0.12.1 that reconciles or moves an item between tiers
+  drops `for` from the ops it rewrites (tested; see Open questions).
 - A rename across config, errors, CLI text, TUI and docs, with aliases kept for
   the old config key and exception name.
 - Read state moves from the shared ops into per-user state, so it is lost when
@@ -206,7 +210,10 @@ ops. The adoption manifest is where a person vouches for them.
 
 ## Open questions
 
-1. **Older versions and `for`.** Compile reads op fields by name, which suggests
-   an older `htrac` ignores an unknown `for`; this was read, not tested. The
-   implementation tests an older release against a new op before `for` is
-   written by default.
+None remain. The one left at acceptance, whether an older `htrac` ignores
+`for`, was tested against release 0.12.1: it compiles ops that carry `for`
+and ignores the field, but its serializer drops top-level fields it does not
+know when it rewrites an item's ops (moving or reconciling it between tiers),
+so an older release that reconciles an item loses `for` there. The release
+that adds `for` keeps unknown fields on rewrite, which also protects later
+fields (ADR-0066's `sig`) from that release on.
