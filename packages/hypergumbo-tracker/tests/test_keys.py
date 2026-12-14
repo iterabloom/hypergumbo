@@ -58,6 +58,9 @@ class Host:
         for home in self.homes.values():
             home.mkdir(parents=True)
         monkeypatch.setattr(k, "home_of", lambda a: self.homes[a])
+        # The accounts are not root (CI runs the tests as root); a test of
+        # root's path makes geteuid say 0 itself.
+        monkeypatch.setattr(os, "geteuid", lambda: 60001)
         self.monkeypatch = monkeypatch
 
     def env(self, account: str) -> dict[str, str]:
@@ -308,8 +311,8 @@ def test_outside_a_git_repository(tmp_path: Path, capsys: pytest.CaptureFixture)
 def test_keys_init_through_the_cli(
     host: Host, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture,
 ) -> None:
+    host.act_as("jgstern")
     monkeypatch.setenv("HOME", str(host.homes["jgstern"]))
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(host.homes["jgstern"] / ".config"))
     assert _cli(host, "keys", "init") == 0
     out = capsys.readouterr().out
     assert "public key: ssh-ed25519 " in out and "next, as root: htrac keys certify" in out
@@ -438,12 +441,13 @@ def test_writers_and_roles(tmp_path: Path) -> None:
     me = pwd.getpwuid(os.geteuid()).pw_name
     repo = tmp_path / "r"
     (repo / ".git").mkdir(parents=True)
-    assert k.writers(repo) == [me]
+    assert k.writers(repo) == ([] if me == "root" else [me])  # root is never a writer
     repo.chmod(0o775)
     import grp
 
     group = grp.getgrgid(repo.stat().st_gid)
     assert set(k.writers(repo)) >= ({me} | set(group.gr_mem)) - {"root"}
+    assert "root" not in k.writers(repo)
     assert k.proposed_role("x_agent", ["*_agent"]) == "agent"
     assert k.proposed_role("alice", ["*_agent"]) == "person"
     assert k._name_of(4_000_000_000) == "4000000000"
@@ -470,33 +474,41 @@ def test_accounts_and_keys(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
 
 
 def test_install_problem(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # tmp_path is under the system temp directory, which any account can
+    # write, whichever account runs the tests (CI runs them as root).
     mine = tmp_path / "f"
     mine.write_text("")
-    assert "not root" in k.install_problem([mine])
+    assert k.install_problem([mine]) is not None
+    assert k.install_problem([tmp_path / "gone"]) is not None
     keygen = Path(k._ssh_keygen())
     if keygen.is_absolute():
         assert k.install_problem([keygen]) is None
     assert k.install_problem([Path("/tmp")]) == "/tmp can be written by any account"
-    assert k.install_problem([tmp_path / "gone"]) is not None  # its parents are mine
-    assert k.install_problem() is not None  # this checkout is not root's
+    found = k.install_problem()  # this process's modules: a checkout, or root's own
+    assert found is None or isinstance(found, str)
     monkeypatch.setattr(k, "SELF_EXE", tmp_path / "no-proc")
     assert k.install_problem() == f"cannot tell which interpreter runs this ({tmp_path / 'no-proc'} is absent)"
 
     class Stat:
-        def __init__(self, mode: int, gid: int) -> None:
-            self.st_uid, self.st_mode, self.st_gid = 0, mode, gid
+        def __init__(self, mode: int, gid: int, uid: int) -> None:
+            self.st_uid, self.st_mode, self.st_gid = uid, mode, gid
 
     class Fake:
-        def __init__(self, mode: int, gid: int) -> None:
-            self.s = Stat(mode, gid)
+        def __init__(self, mode: int, gid: int, uid: int = 0) -> None:
+            self.s = Stat(mode, gid, uid)
 
         def stat(self) -> Stat:
             return self.s
 
         def __str__(self) -> str:
             return "/fake"
-    assert k._unsafe(Fake(0o775, os.getgid())).startswith("/fake can be written by group")
+    import grp
+
+    other = next(g.gr_gid for g in grp.getgrall() if g.gr_gid != 0)
+    assert k._unsafe(Fake(0o775, other)).startswith("/fake can be written by group")
     assert k._unsafe(Fake(0o775, 0)) is None
+    owner = next(p for p in pwd.getpwall() if p.pw_uid != 0)
+    assert k._unsafe(Fake(0o755, 0, owner.pw_uid)) == f"/fake is owned by {owner.pw_name}, not root"
 
 
 def test_run_stops_at_a_failure(tmp_path: Path) -> None:
@@ -517,7 +529,7 @@ def test_the_trust_root_setup_writes_is_the_one_verify_reads(host: Host) -> None
     k.run(host.setup())
     trust = TrustRoot(host.dir / "allowed_signers")
     key = signing.user_signing_key(host.env("jgstern"))
-    op = {"op": "update", "at": "2026-12-14T09:00:00Z", "by": "human", "actor": "jgstern",
+    op = {"op": "update", "at": NOW.strftime("%Y-%m-%dT%H:%M:%SZ"), "by": "human", "actor": "jgstern",
           "clock": 2, "nonce": "n"}
     op["sig"] = signing.sign_op("WI-a", op, key)
     assert signing.verify_op("WI-a", op, trust).ok
