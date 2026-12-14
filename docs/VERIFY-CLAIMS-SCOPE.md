@@ -146,11 +146,22 @@ grant on `numpy` answers for `numpy.ndarray`, because the audit that read
 `numpy` read its classes, and says nothing about `numpy.linalg`, a different
 module with its own surface; a grant on Go's `os` answers for `os.File` and
 not for `os/exec`. Audit accordingly: "complete" includes the methods of the
-module's types, and a type that performs I/O needs rows at the type key. How
-the gate tells a type from a child module is decided per language from facts
-the tool already holds (the resolver's symbol kind, Go's `/`, Python's
-standard-library list); where none applies, the slot must be granted exactly
-(ADR-0016 §7, "What a completeness grant vouches for").
+module's types, and a type that performs I/O needs rows at the type key.
+
+A grant answers for its types only when its row says the types were read, with
+the date: `types_read: "2026-12-14"` beside `retrieved:`. A grant without that
+line, which is every grant written before the rule, still answers for the
+module's own name alone. Add the line when you have read the module's classes,
+not before.
+
+How the gate tells a type from a child module is decided per language from
+facts the tool already holds (ADR-0016 §7, "What a completeness grant vouches
+for"). Read today: the producer's statement (scip-python marks a call on a
+type with the module the type is defined at) and Go's spelling (`os.File` is a
+member of `os`, `os/exec` a package). Not read yet: a statement from the
+tree-sitter Python arm, and Python's standard-library list, which names
+top-level modules only. Where none applies, the slot must be granted
+exactly.
 
 The **shipped catalogues make the same claim** — python's `module_completeness`
 block carries over a hundred dated audits — and a clean verdict that rests on

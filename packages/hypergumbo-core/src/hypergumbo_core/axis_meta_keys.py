@@ -1953,6 +1953,21 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 "The raw SCIP symbol string of the edge's source (the "
                 "enclosing definition), before ``resolve_symbol`` mapped it to "
                 "a hypergumbo id. Kept for index round-trip fidelity."),
+    MetaKeySpec("slot_type_owner", AXIS_EDGE_META,
+                "On an unresolved call edge whose module slot names a TYPE: "
+                "the owner path the type is defined at (``io`` for the slot "
+                "``io.TextIOWrapper``), stated by the producer that knows the "
+                "kind of each part of the slot, never inferred from its "
+                "spelling (ADR-0016 §7 oracle 1). scip-python stamps it from "
+                "the SCIP descriptors (namespace parts then type parts). Read "
+                "by ``IoBoundaryCatalog.module_io_is_enumerated``: a "
+                "``module_completeness`` grant on the owner vouches for the "
+                "types defined at it, never for a child module. Absent means "
+                "unknown, and the slot is matched exactly. PER CALL SITE: two "
+                "producers stating different owners leave "
+                "``slot_type_owner_values`` and no stamp.",
+                applicable_edge_types=_CALL_FAMILY_EDGE_TYPES,
+                per_call_site=True),
     MetaKeySpec("scip_dst_symbol", AXIS_EDGE_META,
                 "The raw SCIP symbol string of the edge's target (the "
                 "referenced symbol or the relationship's other end), before "
