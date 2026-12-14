@@ -166,6 +166,7 @@ sudo htrac keys setup [--mode warn|enforce]
 sudo htrac keys certify <account>  # a new account, or a new (rotated) key
 sudo htrac keys renew <account>    # the same key, a new expiry
 sudo htrac keys revoke <account>
+sudo htrac keys audit              # any account may run it; root sees everything
 ```
 
 - `keys init` makes `~/.ssh/hypergumbo_tracker_ed25519` (0600, no
@@ -192,6 +193,18 @@ sudo htrac keys revoke <account>
   no other account. Otherwise (an editable install in a checkout, or
   `--print`) it prints the commands as a script to review and run with
   `sudo sh`.
+- `keys audit` checks what the guarantee rests on, a line each, and exits 1
+  on a failure: every account that can write the repository has a current,
+  unrevoked certificate naming it with the role the config proposes, and
+  no certificate names anyone else; no agent account is in `sudo`, `wheel`
+  or `admin`, has sudoers rights (`sudo -l -U`), shares a uid, or gets an
+  ssh-agent forwarded in (`sshd -T`); each account's key and `~/.ssh`, and
+  the anchor's directory, are their owner's alone; no account's ssh-agent
+  socket is open to others; the in-repo `allowed_signers` and revocation
+  list are the host-protected ones. A certificate within 30 days of expiry
+  and a `signing.mode` below `enforce` are reported, not failed. What an
+  account other than root cannot see is reported as unchecked, and so are
+  the forge settings.
 - Root never writes into the repository: copy `allowed_signers` (and
   `revoked.krl`, `revoked.krl.sig`) into `.agent/tracker/` and commit them.
 

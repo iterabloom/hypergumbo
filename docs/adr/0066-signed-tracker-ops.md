@@ -375,8 +375,11 @@ account's key, which revokes every certificate of it; rotation is
 `keys init --rotate` and then `keys certify`. Root writes nothing into the
 repository: the in-repo copies are printed for the person to commit. The
 root-safety check covers every module the process has loaded and the
-interpreter. Each account's own `keys init` is not checked against sudo or
-shared uids here; that is `keys audit`, not yet built.
+interpreter. `keys audit` reads sudo rights with `sudo -l -U` and agent
+forwarding with `sshd -T -C user=...` (both root's to ask: another account
+gets "unchecked"), ssh-agent sockets in `ssh-agent`'s temporary
+directories and the per-user runtime directory, and does not read ACLs:
+a key file another account reaches through an ACL alone is not found.
 
 ### 12. Federation: peers pin each other's anchors
 

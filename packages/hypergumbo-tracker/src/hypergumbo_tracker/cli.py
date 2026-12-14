@@ -1520,7 +1520,8 @@ def _cmd_signing(args: argparse.Namespace, ts: TrackerSet) -> int:
 def _cmd_keys(args: argparse.Namespace, ts: TrackerSet) -> int:
     """Handle 'keys': the signing-key wizard (ADR-0066 decision 11).
 
-    ``init`` runs as the account whose key it is. The others are root's: they
+    ``init`` runs as the account whose key it is; ``audit`` reports, as any
+    account, what that account can see. The others are root's: they
     build a plan (``keys.Step``) from what is on the host, and run it only as
     root on a root-safe install after showing it and asking (``--yes`` skips
     the question); otherwise, and with ``--print``, they print it as a script
@@ -1548,6 +1549,18 @@ def _cmd_keys(args: argparse.Namespace, ts: TrackerSet) -> int:
 
     directory = k.protected_dir(repo_root)
     config = directory / "config.yaml"
+    if args.keys_action == "audit":
+        roles = {a: k.proposed_role(a, ts.config.agent_usernames) for a in k.writers(repo_root)}
+        findings = k.audit(repo_root, directory, roles, signing_mode=ts.config.signing_mode,
+                           now=_dt.datetime.now(_dt.timezone.utc))
+        if args.json:
+            print(json.dumps([{"status": f.status, "text": f.text} for f in findings], indent=2))
+        else:
+            for f in findings:
+                print(f"[{f.status}] {f.text}")
+        failed = sum(f.status == "fail" for f in findings)
+        print(f"{failed} check(s) failed", file=sys.stderr)
+        return EXIT_USER_ERROR if failed else EXIT_SUCCESS
     if not config.is_file():
         print(f"error: htrac keys keeps the keys beside the host-protected config, and "
               f"{config} does not exist: run 'htrac setup' for the commands that make it",
@@ -3393,6 +3406,11 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Root: revoke an account's key; its ops fail unless a person re-attests them",
     )
     p_krevoke.add_argument("account")
+    keys_sub.add_parser(
+        "audit",
+        help="Check what signed ops rest on, a line each; exit 1 on a failure "
+             "(root sees everything; another account, what it can read)",
+    )
 
     # --- verify ---
     sub.add_parser(

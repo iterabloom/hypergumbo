@@ -57,11 +57,16 @@ class Host:
         self.homes = {a: tmp_path / "home" / a for a in ACCOUNTS}
         for home in self.homes.values():
             home.mkdir(parents=True)
-        monkeypatch.setattr(k, "home_of", lambda a: self.homes[a])
+        monkeypatch.setattr(k, "home_of", self.home_of)
         # The accounts are not root (CI runs the tests as root); a test of
         # root's path makes geteuid say 0 itself.
         monkeypatch.setattr(os, "geteuid", lambda: 60001)
         self.monkeypatch = monkeypatch
+
+    def home_of(self, account: str) -> Path:
+        if account not in self.homes:
+            raise k.KeysError(f"this host has no account {account!r}")
+        return self.homes[account]
 
     def env(self, account: str) -> dict[str, str]:
         return {"XDG_CONFIG_HOME": str(self.homes[account] / ".config")}

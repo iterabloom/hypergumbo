@@ -608,3 +608,257 @@ def ops_of(tracker_set: Any, account: str) -> list[tuple[str, dict[str, Any]]]:
             item_id = store._id_from_filename(path)
             found += [(item_id, op) for op in _parse_ops_file(path) if op.get("actor") == account]
     return found
+
+
+# ---------------------------------------------------------------------------
+# keys audit: what the guarantee rests on, a line each
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Finding:
+    """One check's result: ``ok``; ``fail`` (the audit exits non-zero);
+    ``report`` (said, not failed); ``unchecked`` (this account cannot see
+    it, or nothing here checks it)."""
+
+    status: str
+    text: str
+
+
+def certificate_principals(path: Path) -> list[str] | None:
+    """The principals the certificate at *path* names, or None when it
+    cannot be read."""
+    try:
+        out = subprocess.run(  # noqa: S603  # nosec B603 - fixed argv
+            [_ssh_keygen(), "-L", "-f", str(path)], check=True, capture_output=True, text=True,
+        ).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    principals: list[str] = []
+    listing = False
+    for line in out.splitlines():
+        if line.strip().startswith("Principals:"):
+            listing = True
+        elif listing and line.startswith(" " * 16) and line.strip():
+            principals.append(line.strip())
+        elif listing:
+            break
+    return principals
+
+
+def is_revoked(krl: Path, certificate: Path) -> bool:
+    """Whether *krl* revokes *certificate* (``ssh-keygen -Q``)."""
+    done = subprocess.run(  # noqa: S603  # nosec B603 - fixed argv
+        [_ssh_keygen(), "-Q", "-f", str(krl), str(certificate)],
+        capture_output=True, text=True, check=False,
+    )
+    return done.returncode != 0
+
+
+def _group_members(name: str) -> set[str] | None:
+    try:
+        group = grp.getgrnam(name)
+    except KeyError:
+        return None
+    return set(group.gr_mem) | {p.pw_name for p in pwd.getpwall() if p.pw_gid == group.gr_gid}
+
+
+def _sudo_allowed(account: str) -> bool | None:
+    """Whether sudoers lets *account* run anything (``sudo -l -U``, which
+    only root may ask); None when it cannot be told."""
+    if os.geteuid() != 0:
+        return None
+    done = subprocess.run(  # noqa: S603  # nosec B603 - fixed argv
+        [shutil.which("sudo") or "sudo", "-n", "-l", "-U", account],
+        capture_output=True, text=True, check=False,
+    )
+    if "is not allowed to run sudo" in done.stdout:
+        return False
+    return True if done.returncode == 0 else None
+
+
+def _forwarding(account: str) -> bool | None:
+    """Whether ``sshd`` would forward an ssh-agent into *account*
+    (``sshd -T`` for that user, which only root may run); False when this
+    host runs no ``sshd``, None when it cannot be told."""
+    sshd = shutil.which("sshd") or "/usr/sbin/sshd"
+    if not Path(sshd).exists():
+        return False
+    if os.geteuid() != 0:
+        return None
+    done = subprocess.run(  # noqa: S603  # nosec B603 - fixed argv
+        [sshd, "-T", "-C", f"user={account},host=localhost,addr=127.0.0.1"],
+        capture_output=True, text=True, check=False,
+    )
+    if done.returncode != 0:
+        return None
+    return "allowagentforwarding yes" in done.stdout.lower()
+
+
+#: Where an ssh-agent's socket is found: ``ssh-agent``'s own directories
+#: under the temporary directory, and the per-user runtime directory's.
+_RUNTIME_AGENTS = ("openssh_agent", "ssh-agent.socket", "keyring/ssh", "gcr/ssh",
+                   "gnupg/S.gpg-agent.ssh")
+
+
+def _agent_sockets(uid: int) -> list[Path]:
+    # ssh-agent's own sockets live in the system temp directory.
+    tmp = Path("/tmp")  # noqa: S108  # nosec B108 - read only, never written
+    found = sorted(tmp.glob("ssh-*/agent.*"))
+    found += [Path("/run/user") / str(uid) / name for name in _RUNTIME_AGENTS]
+    sockets = []
+    for path in found:
+        try:
+            st = path.lstat()
+        except OSError:
+            continue
+        if st.st_uid == uid and (st.st_mode & 0o170000) == 0o140000:
+            sockets.append(path)
+    return sockets
+
+
+@dataclass
+class Probe:
+    """What the audit reads of the host, beyond the files it is given:
+    each a function, so a test can set up the fault it checks."""
+
+    passwd: Any = pwd.getpwall
+    group: Any = _group_members
+    sudo: Any = _sudo_allowed
+    forwarding: Any = _forwarding
+    sockets: Any = _agent_sockets
+    #: Whose the anchor must be.
+    root_uid: int = 0
+
+    def uid_of(self, account: str) -> int | None:
+        return next((p.pw_uid for p in self.passwd() if p.pw_name == account), None)
+
+
+def _private(path: Path, uid: int | None, what: str) -> Finding:
+    """Whether *path* is *uid*'s and no other account's to read."""
+    try:
+        st = path.stat()
+    except PermissionError:
+        return Finding("unchecked", f"{what}: {path} cannot be read from this account")
+    except FileNotFoundError:
+        return Finding("fail", f"{what}: {path} does not exist")
+    if uid is not None and st.st_uid != uid:
+        return Finding("fail", f"{what}: {path} is owned by {_name_of(st.st_uid)}")
+    if st.st_mode & 0o077:
+        return Finding("fail", f"{what}: {path} is {oct(st.st_mode & 0o777)[2:]}; other "
+                               "accounts can reach it")
+    return Finding("ok", f"{what}: {path} is its owner's alone")
+
+
+def audit(
+    repo_root: Path,
+    directory: Path,
+    accounts: Mapping[str, str],
+    *,
+    signing_mode: str,
+    now: datetime.datetime,
+    probe: Probe | None = None,
+) -> list[Finding]:
+    """Check what signed ops rest on (ADR-0066 decision 11), a finding
+    each: *accounts* are those that can write the repository, with the role
+    the config proposes."""
+    probe = probe or Probe()
+    out: list[Finding] = []
+    certs = directory / CERTS
+    krl = directory / KRL
+
+    # Every writer has a current certificate naming it with its role; every
+    # certificate names a writer.
+    for account, role in sorted(accounts.items()):
+        cert = certs / f"{account}-cert.pub"
+        if not cert.is_file():
+            out.append(Finding("fail", f"{account} can write the repository and has no "
+                                       "certificate (htrac keys certify)"))
+            continue
+        expiry = certificate_expiry(cert)
+        principals = certificate_principals(cert) or []
+        if principals != [f"{role}:{account}"]:
+            out.append(Finding("fail", f"{account} is certified as {', '.join(principals)}; "
+                                       f"the config proposes {role}:{account}"))
+        elif krl.is_file() and is_revoked(krl, cert):
+            out.append(Finding("fail", f"{account}'s certificate is revoked"))
+        elif expiry is not None and expiry <= now:
+            out.append(Finding("fail", f"{account}'s certificate expired on {expiry.date()}"))
+        elif expiry is not None and expiry - now <= RENEW_WITHIN:
+            out.append(Finding("report", f"{account}'s certificate expires on {expiry.date()} "
+                                         "(htrac keys renew)"))
+        else:
+            out.append(Finding("ok", f"{account} is certified as {role}:{account}"))
+    for cert in sorted(certs.glob("*-cert.pub")) if certs.is_dir() else []:
+        account = cert.name[: -len("-cert.pub")]
+        if account not in accounts:
+            out.append(Finding("fail", f"a certificate names {account}, who cannot write "
+                                       "the repository"))
+
+    # No agent can become another account.
+    passwd = list(probe.passwd())
+    for account, role in sorted(accounts.items()):
+        uid = probe.uid_of(account)
+        sharing = sorted(p.pw_name for p in passwd if p.pw_uid == uid and p.pw_name != account)
+        if sharing:
+            out.append(Finding("fail", f"{account} shares uid {uid} with {', '.join(sharing)}"))
+        if role != "agent":
+            continue
+        groups = [g for g in ("sudo", "wheel", "admin") if account in (probe.group(g) or set())]
+        if groups:
+            out.append(Finding("fail", f"agent {account} is in group {', '.join(groups)}"))
+        allowed = probe.sudo(account)
+        if allowed is None:
+            out.append(Finding("unchecked", f"agent {account}'s sudo rights (only root can "
+                                            "ask sudo -l -U)"))
+        elif allowed:
+            out.append(Finding("fail", f"sudoers lets agent {account} run commands"))
+        else:
+            out.append(Finding("ok", f"agent {account} has no sudo"))
+        forwarded = probe.forwarding(account)
+        if forwarded is None:
+            out.append(Finding("unchecked", f"agent forwarding into {account} (only root can "
+                                            "run sshd -T)"))
+        elif forwarded:
+            out.append(Finding("fail", f"sshd forwards an ssh-agent into agent {account}"))
+
+    # Each key is its owner's alone; so is the anchor; so are the agents.
+    for account in sorted(accounts):
+        uid = probe.uid_of(account)
+        try:
+            key = key_path(home_of(account))
+        except KeysError as e:
+            out.append(Finding("fail", str(e)))
+            continue
+        out.append(_private(key.parent, uid, f"{account}'s ~/.ssh"))
+        out.append(_private(key, uid, f"{account}'s key"))
+        for socket in probe.sockets(uid) if uid is not None else []:
+            open_to = socket.lstat().st_mode & 0o066 or socket.parent.stat().st_mode & 0o077
+            if open_to:
+                out.append(Finding("fail", f"{account}'s ssh-agent {socket} can be reached "
+                                           "by other accounts"))
+    if (directory / ANCHOR).exists():
+        out.append(_private(directory / ANCHOR, probe.root_uid, "the anchor's directory"))
+    else:
+        out.append(Finding("ok", "the anchor's key is not kept on this host"))
+
+    # The in-repo copies are the host-protected ones.
+    tracker = repo_root / ".agent" / "tracker"
+    for name in (ALLOWED_SIGNERS, KRL, KRL_SIG):
+        mine = directory / name
+        if not mine.is_file():
+            continue
+        theirs = tracker / name
+        if not theirs.is_file():
+            out.append(Finding("fail", f"{theirs} is missing: cp {mine} {tracker}/ and commit it"))
+        elif theirs.read_bytes() != mine.read_bytes():
+            out.append(Finding("fail", f"{theirs} differs from {mine}"))
+        else:
+            out.append(Finding("ok", f"{theirs} is the host-protected copy"))
+
+    out.append(Finding("ok" if signing_mode == "enforce" else "report",
+                       f"signing.mode is {signing_mode}"))
+    out.append(Finding("unchecked", "the forge settings of ADR-0066 decision 7 (the anchors "
+                                    "variable, the pinned revocation list, the required "
+                                    "check, the agent's token): not checked here"))
+    return out
