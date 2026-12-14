@@ -922,8 +922,13 @@ def _apply_edit_mode_message_ops(
 def has_unread_human_messages(item: CompiledItem) -> bool:
     """True if the item's discussion ends with a human message.
 
-    Single-agent assumption: a trailing human message means the agent
-    hasn't replied yet.  Empty discussions return False.
+    The rule for whose messages are unread to whom: a message by a person
+    (``by: human``) is unread TO THE AGENT until an agent message follows it.
+    Nothing here is unread to a person, so a person posting is never held up
+    by these entries, their own included (``discuss`` asks only an agent for
+    ``--ack-thread``; WI-lodap). The rule assumes two sides, every person on
+    one and every agent on the other; audit-findings 0034 (pair 2) proposes
+    keeping read state per reader instead. Empty discussions return False.
     """
     if not item.discussion:
         return False
