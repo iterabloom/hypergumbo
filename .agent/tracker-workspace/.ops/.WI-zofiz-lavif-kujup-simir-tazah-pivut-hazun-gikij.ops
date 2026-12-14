@@ -44,3 +44,18 @@
   clock: 4  # 3c8b
   nonce: 3c8b  # 3c8b
   message: "Owner approval (2026-12-13, in session): the stale comment in scripts/auto-pr (line 720, 'skip tracker recover') is fixed in this same PR, which may still be merged without --gov."  # 3c8b
+- op: update  # 9a02
+  at: '2026-12-14T00:21:19Z'  # 9a02
+  by: agent  # 9a02
+  actor: jgstern_agent  # 9a02
+  clock: 5  # 9a02
+  nonce: 9a02  # 9a02
+  set:  # 9a02
+    status: done  # 9a02
+- op: discuss  # 7ce4
+  at: '2026-12-14T00:21:19Z'  # 7ce4
+  by: agent  # 7ce4
+  actor: jgstern_agent  # 7ce4
+  clock: 6  # 7ce4
+  nonce: 7ce4  # 7ce4
+  message: "Merged in PR #2643 (owner approved the .githooks and scripts/auto-pr changes and merging without --gov, 2026-12-13).\n\nCLOSE WHEN, each part:\n1. \"setup with the opt-in installs the hooks in a fresh repo\": test_recovery_hooks.py fixture set_up_repo runs `htrac setup` (main([\"setup\"])) in a fresh `git init` repo whose config sets setup.install_recovery_hooks: true and asserts both hook files carry the marker.\n2. \"a test shows a git clean / stash / checkout followed by the hook restores the pending ops\": test_reset_hard_is_followed_by_the_pending_op_coming_back and test_a_forced_checkout_is_followed_by_the_pending_op_coming_back run real `git reset --hard` and `git checkout -f other` (git invoking the installed hooks) and find the pending op back; test_without_the_hooks_reset_hard_loses_the_op is the control. git clean and git stash fire no hook (documented; `htrac reconcile` covers them).\n3. \"hypergumbo's .githooks call the shared entry point\": on dev after merge, .githooks/reference-transaction and post-checkout run `./scripts/tracker git-hook <name> \"$@\"`; .githooks/test_hooks.sh checks the hand-off (65 passed).\nAll ran in scripts/prepr (15,326 passed) before the merge.\n\nAlso in the PR, found while building it: the hooks ran `python -m`, which imports a hypergumbo_tracker package planted in the repository (test_the_hook_never_imports_a_module_from_the_repository, red before); the same mechanism in scripts/tracker and setup's shim fallback (`python3 -I` now; tests red before). Python 3.10's isolated mode was not run here.\n\nNOT ASSERTED: recovery after git clean or git stash (no hook fires); the hooks on macOS or with core.hooksPath inside the git directory but outside hooks/ (not tested).\nRESIDUAL: none filed."  # 7ce4
