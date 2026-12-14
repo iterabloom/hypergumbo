@@ -49,6 +49,18 @@
 # at large — Azure blob storage in general — is deliberately NOT listed.
 - productionresultssa*.blob.core.windows.net
 
+## Language-model APIs
+# OpenRouter, for the tracker stop hook's precedence gate
+# (hypergumbo_tracker.stop_hook._call_openrouter). Approved by the owner on
+# 2026-12-14 (WI-puban).
+# SCOPE, stated because it is an exception to the Rules above: one POST to
+# https://openrouter.ai/api/v1/chat/completions, carrying OPENROUTER_API_KEY
+# as a bearer token, and a prompt holding tracker item IDs, their titles and
+# the [[tag]] that opens a person's message. It runs only when the tracker
+# config sets stop_hook.precedence_gate.enabled and the key is set; the
+# built-in default and an absent key are off. No other path on the host.
+- openrouter.ai
+
 ## Papers / scholarly
 - arxiv.org
 - openreview.net
