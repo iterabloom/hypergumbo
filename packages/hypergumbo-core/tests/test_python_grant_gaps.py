@@ -112,6 +112,10 @@ def _chains(tmp_path: Path, source: str, monkeypatch: pytest.MonkeyPatch) -> set
      ("fs_write", "os.removedirs")),
     ("import time\n\ndef stamp(t):\n    return time.localtime(t)\n",
      ("host_info_read", "time.localtime")),
+    # A read/write pair the analyzer decides by the mode argument, read from
+    # core's table: 'w' at position 0 is a write.
+    ("import argparse\n\ndef out():\n    return argparse.FileType('w')\n",
+     ("fs_write", "argparse.FileType")),
 ])
 def test_a_program_whose_only_io_is_a_found_name_reports_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str, chain: tuple[str, str],

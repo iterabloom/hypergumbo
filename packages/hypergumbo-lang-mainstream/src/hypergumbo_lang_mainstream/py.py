@@ -11416,27 +11416,11 @@ def _class_directly_extends_django_model(
     return any(base in DJANGO_MODEL_BASES for base in bases)
 
 
-# Where the mode argument sits for each dual-classified primitive, as
-# ``short name -> (positional index, keyword name)``.
-#
-# WHY A TABLE AND NOT A CATALOGUE FIELD. Which names NEED discrimination is
-# derived from the catalogue (``mode_discriminated_names``) so the data stays
-# the single source of truth. Where the argument SITS is Python call-signature
-# knowledge, which belongs with the Python analyzer — a catalogue shared across
-# many languages is the wrong home for "``open``'s mode is positional
-# argument 1". ``TestCatalogueParity`` enforces that this table covers every
-# name the live catalogue flags, so the two cannot drift apart silently.
-_MODE_ARG_POSITION: dict[str, tuple[int, str]] = {
-    "open": (1, "mode"),
-    # The archive/descriptor constructors are dual-classified like open and
-    # put mode in the same seat —
-    # GzipFile(filename, mode), TarFile(name, mode), ZipFile(file, mode),
-    # FileIO(file, mode). gzip.open / tarfile.open share the "open" entry.
-    "GzipFile": (1, "mode"),
-    "TarFile": (1, "mode"),
-    "ZipFile": (1, "mode"),
-    "FileIO": (1, "mode"),
-}
+# Where the mode argument sits for each dual-classified primitive comes from
+# core's table (``io_boundary.mode_argument_for``), the one home INV-kaduh
+# gave that fact so no analyzer keeps a private copy that drifts: this
+# analyzer kept one, and the next dual row (TarFile's classmethod
+# constructors, argparse.FileType) was missing from it.
 
 
 def _io_mode_literal(call_node: ast.Call) -> str | None:
@@ -11454,10 +11438,12 @@ def _io_mode_literal(call_node: ast.Call) -> str | None:
         else func.attr if isinstance(func, ast.Attribute)
         else None
     )
-    spec = _MODE_ARG_POSITION.get(short or "")
+    from hypergumbo_core.io_boundary import mode_argument_for
+
+    spec = mode_argument_for("python", short or "")
     if spec is None:
         return None
-    position, keyword = spec
+    position, keyword = spec.position, spec.keyword
     for kw in call_node.keywords:
         if kw.arg == keyword:
             value = kw.value

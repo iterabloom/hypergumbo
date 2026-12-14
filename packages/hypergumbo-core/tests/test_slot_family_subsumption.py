@@ -300,6 +300,9 @@ class TestShippedCatalogueHasTheShape:
             # noticed -- the subsumption mechanism handles it automatically,
             # which is exactly why nobody would otherwise look.
             "subprocess.Popen", "zipfile.ZipFile", "tarfile.TarFile",
+            # The constructor reads sys.argv[0] (WI-zihuh / INV-nipog), and
+            # the parser's own methods are rowed.
+            "argparse.ArgumentParser",
         }
 
     @pytest.mark.parametrize("language", ["bash", "go", "javascript", "rust"])
