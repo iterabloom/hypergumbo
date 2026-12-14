@@ -491,6 +491,10 @@ DEFAULT_PRECEDENCE_GATE_MODEL = "mistralai/mistral-small-3.2-24b-instruct"
 ABSENT_GITHUB_TOKEN_ENV: tuple[str, ...] = ("HG_GITHUB_TOKEN",)
 
 
+#: ``signing.mode`` values (ADR-0066 decision 9).
+SIGNING_MODES = ("off", "warn", "enforce")
+
+
 @dataclass
 class TrackerConfig:
     """Tracker configuration loaded from config.yaml or template.
@@ -521,6 +525,13 @@ class TrackerConfig:
       Built-in default: false. Off both ways because it writes into a
       directory git runs programs from, which the user must ask for (owner
       ruling D4).
+    - ``signing_mode`` (``signing.mode``): ``off``, ``warn`` or ``enforce``
+      (ADR-0066 decision 9). ``off``: nothing is signed or verified. ``warn``:
+      new ops are signed, every op is verified, failures are reported and
+      applied. ``enforce``: failures are not applied. Absent: ``off``.
+    - ``signing_accepted`` (``signing.accepted``): the signature schemes that
+      count (ADR-0066 decision 13); a signature of another scheme is ignored.
+      Absent: ``[sshsig]``.
     - ``default_status``: the status ``add`` gives an item when none is
       named. Must be a configured status, not one reserved to a person. A kind whose
       ``allowed_statuses`` exclude it (invariants) keeps the rule below.
@@ -597,6 +608,8 @@ class TrackerConfig:
     check_engineering_rules: bool = True
     create_wrapper_scripts: bool = True
     install_recovery_hooks: bool = False
+    signing_mode: str = "off"
+    signing_accepted: list[str] = field(default_factory=lambda: ["sshsig"])
     default_status: str | None = None
     precedence_gate_enabled: bool = False
     precedence_gate_model: str = DEFAULT_PRECEDENCE_GATE_MODEL
@@ -1012,6 +1025,23 @@ def _parse_config_dict(raw: dict[str, Any]) -> TrackerConfig:
         setup_section, "install_recovery_hooks", False, "setup",
     )
 
+    # Parse the signing policy (ADR-0066 decisions 9 and 13)
+    signing_section = _optional_section(raw, "signing", "signing")
+    signing_mode = signing_section.get("mode", "off")
+    if signing_mode not in SIGNING_MODES:
+        raise ConfigValidationError(
+            f"'signing.mode' must be one of {', '.join(SIGNING_MODES)}, "
+            f"got {signing_mode!r}"
+        )
+    signing_accepted = signing_section.get("accepted", ["sshsig"])
+    if (
+        not isinstance(signing_accepted, list)
+        or not all(isinstance(x, str) and x for x in signing_accepted)
+    ):
+        raise ConfigValidationError(
+            "'signing.accepted' must be a list of scheme names"
+        )
+
     # Parse where this user's files outside the repository live
     paths_section = _optional_section(raw, "paths", "paths")
     state_dir = _optional_directory(
@@ -1046,6 +1076,8 @@ def _parse_config_dict(raw: dict[str, Any]) -> TrackerConfig:
         check_engineering_rules=check_engineering_rules,
         create_wrapper_scripts=create_wrapper_scripts,
         install_recovery_hooks=install_recovery_hooks,
+        signing_mode=signing_mode,
+        signing_accepted=signing_accepted,
         default_status=default_status,
         precedence_gate_enabled=precedence_gate_enabled,
         precedence_gate_model=precedence_gate_model,
@@ -1101,6 +1133,7 @@ _DEFAULT_CONFIG_RAW: dict[str, Any] = {
         "install_recovery_hooks": False,
     },
     "paths": {"state_dir": STATE_DIR_XDG},
+    "signing": {"mode": "off", "accepted": ["sshsig"]},
     "sync": {
         "remote": "origin",
         "branch": "main",
