@@ -832,6 +832,12 @@ class TestCheckConfigOwnership:
         fake_stat = MagicMock()
         fake_stat.st_uid = real_stat.st_uid + 1  # Different from current uid
         with (
+            # Path.stat is patched for every path below; the patterns do not
+            # matter once resolve_actor is patched, so keep their lookup off it.
+            patch(
+                "hypergumbo_tracker.setup.agent_patterns_for",
+                return_value=["*_agent"],
+            ),
             patch(
                 "hypergumbo_tracker.setup.resolve_actor",
                 return_value=("agent", "myproject_agent"),
@@ -848,6 +854,12 @@ class TestCheckConfigOwnership:
         fake_stat = MagicMock()
         fake_stat.st_uid = real_stat.st_uid + 1  # Different from current uid
         with (
+            # Path.stat is patched for every path below; the patterns do not
+            # matter once resolve_actor is patched, so keep their lookup off it.
+            patch(
+                "hypergumbo_tracker.setup.agent_patterns_for",
+                return_value=["*_agent"],
+            ),
             patch(
                 "hypergumbo_tracker.setup.resolve_actor",
                 return_value=("human", "jgstern"),
@@ -890,6 +902,12 @@ class TestCheckConfigOwnership:
             return st
 
         with (
+            # Path.stat is patched for every path below; the patterns do not
+            # matter once resolve_actor is patched, so keep their lookup off it.
+            patch(
+                "hypergumbo_tracker.setup.agent_patterns_for",
+                return_value=["*_agent"],
+            ),
             patch(
                 "hypergumbo_tracker.setup.resolve_actor",
                 return_value=("human", "jgstern"),
@@ -912,6 +930,12 @@ class TestCheckConfigOwnership:
         fake_stat = MagicMock()
         fake_stat.st_uid = real_stat.st_uid + 1
         with (
+            # Path.stat is patched for every path below; the patterns do not
+            # matter once resolve_actor is patched, so keep their lookup off it.
+            patch(
+                "hypergumbo_tracker.setup.agent_patterns_for",
+                return_value=["*_agent"],
+            ),
             patch(
                 "hypergumbo_tracker.setup.resolve_actor",
                 return_value=("human", "jgstern"),
@@ -942,6 +966,12 @@ class TestCheckConfigOwnership:
         fake_stat = MagicMock()
         fake_stat.st_uid = real_stat.st_uid + 1
         with (
+            # Path.stat is patched for every path below; the patterns do not
+            # matter once resolve_actor is patched, so keep their lookup off it.
+            patch(
+                "hypergumbo_tracker.setup.agent_patterns_for",
+                return_value=["*_agent"],
+            ),
             patch(
                 "hypergumbo_tracker.setup.resolve_actor",
                 return_value=("human", "jgstern"),
