@@ -588,6 +588,26 @@ class TestCheckConfigValidation:
         assert result.status == "error"
         assert "YAML parse error" in result.message
 
+    def test_former_key_name_is_reported_as_renamed(self, tmp_path: Path) -> None:
+        """A config that spells person_only_statuses by its former name is
+        valid (the key is read) and reported, so the file can be moved to
+        the current name (ADR-0067)."""
+        from helpers import make_test_config_dict
+
+        raw = make_test_config_dict()
+        raw["stop_hook"]["human_only_statuses"] = raw["stop_hook"].pop(
+            "person_only_statuses",
+        )
+        root = _make_full_agent_dir(tmp_path)
+        _write_config(root, raw)
+        result = _check_config_validation(root)
+        assert result.status == "warn"
+        assert result.message == (
+            "Config validation passed; renamed: "
+            "stop_hook.human_only_statuses is now stop_hook.person_only_statuses"
+        )
+        assert "htrac setup configure" in result.details[-1]
+
 
 # ---------------------------------------------------------------------------
 # Check #8: Config drift

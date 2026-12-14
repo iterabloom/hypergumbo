@@ -2090,7 +2090,7 @@ def _cmd_init(args: argparse.Namespace) -> int:
     by, username = resolve_actor(agent_patterns_for(root / "tracker"))
     if not is_person(by):
         print(
-            f"error: init requires a person's authority "
+            f"error: init requires a person "
             f"(current user '{username}' is an agent)",
             file=sys.stderr,
         )
@@ -2258,7 +2258,7 @@ def _cmd_fork_setup(args: argparse.Namespace, ts: TrackerSet) -> int:
     """Handle 'fork-setup' subcommand — set scope to workspace."""
     by, _ = resolve_actor(ts.config.agent_usernames)
     if not is_person(by):
-        print("error: fork-setup requires a person's authority", file=sys.stderr)
+        print("error: fork-setup requires a person", file=sys.stderr)
         return EXIT_USER_ERROR
 
     # Write config.yaml with scope: workspace
