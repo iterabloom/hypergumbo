@@ -15,16 +15,16 @@ for focused LLM context.
 
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
-- **444** Python modules: 153 in the language packages, of which 121 register an analyzer; 65 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 11); 170 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 41 tracker
-- **77872** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 18280, of which 10432 are functions, methods or classes
-- **315562** edges, test code included, by type:
-  - calls: 175981
-  - contains: 72488
-  - imports: 28461
-  - references: 18077
-  - instantiates: 15106
-  - module_attr_ref: 3183
-  - other: 2266
+- **445** Python modules: 153 in the language packages, of which 121 register an analyzer; 65 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 11); 170 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 42 tracker
+- **78121** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 18390, of which 10505 are functions, methods or classes
+- **317053** edges, test code included, by type:
+  - calls: 176868
+  - contains: 72722
+  - imports: 28596
+  - references: 18192
+  - instantiates: 15188
+  - module_attr_ref: 3203
+  - other: 2284
 
 ## Package Architecture
 
@@ -1055,6 +1055,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_tracker.id_matching`**: Detect tracker item IDs embedded in free-text panes (descriptions, ...
 - **`hypergumbo_tracker.item_nav_render`**: Assemble the display content for the tracker TUI item-nav modal.
 - **`hypergumbo_tracker.journal`**: Out-of-repo write-ahead journal for tracker ops — the durability su...
+- **`hypergumbo_tracker.keys`**: Root sets up and maintains the tracker's signing keys (ADR-0066 dec...
 - **`hypergumbo_tracker.migration`**: Migration from markdown governance files to YAML tracker ops.
 - **`hypergumbo_tracker.models`**: Data model for the hypergumbo tracker.
 - **`hypergumbo_tracker.nav_history`**: Browser-style navigation history for the tracker TUI's item-nav modal.
@@ -1089,8 +1090,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: bb11432fed99
-  commit_count: 11378
+  commit: 4e4c5338c22a
+  commit_count: 11394
   hypergumbo: 11.0.0
   python: 3.12.3
 -->
