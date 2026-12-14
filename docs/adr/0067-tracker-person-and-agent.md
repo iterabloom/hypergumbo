@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # ADR-0067: The Tracker's Roles Are Person and Agent; an Op Says Whom It Is For; Read State Is Kept per Reader
 
-Status: Proposed
+Status: Accepted (owner, 2026-12-13: asked for implementation)
 Date: 2026-12-13
 Related: [audit-findings 0034](../audits/0034-tracker-by-field.md) (what `by: human | agent` names; the findings this ADR acts on), [ADR-0013](0013-structured-tracker.md) (the ops log, actor resolution, human-only statuses), [ADR-0062](0062-tracker-live-document-layer.md) (edit windows; awareness `human | agent`), [ADR-0066](0066-signed-tracker-ops.md) (signed ops; its certificates carry the role this ADR names), [ADR-0021](0021-tracker-federation.md) (`from_human` / `from_agent` authority rules)
 Implementation item: WI-jadaz
@@ -80,8 +80,10 @@ Everything a reader sees says **person**:
 
 The status value `needs_human_review` keeps its stored name, for the reason
 `by: human` does: it is data in ops and in every repository's config. Readers
-see it as **"needs a person's review"** wherever the tracker displays a status
-(owner ruling, 2026-12-13).
+see it as **"needs a person's review"** wherever the tracker shows a status as
+text to read (`show`, the TUI); where a status is a value to type (list
+columns, `--status`, JSON), it stays the stored name, so what a reader copies
+still works (owner ruling, 2026-12-13).
 
 ### 3. An agent's op says whom it is for
 
@@ -95,6 +97,10 @@ Where the value comes from:
   agent accounts to persons (`jgstern_agent: jgstern`). Only root edits it, for
   the reason only root edits `agent_usernames`: an account must not choose
   whom it speaks for.
+- **One person, any number of agents:** each agent account acts for exactly
+  one person; a person may have several agent accounts. Two persons directing
+  agents use separate agent accounts (owner ruling, 2026-12-13). The mapping is
+  many-to-one and never lists two persons for one agent account.
 - **Under ADR-0066:** the certificate root issues states it, and the
   certificate is authoritative; the config key is what the wizard proposes.
   (This settles ADR-0066's open question 4.)
@@ -204,6 +210,3 @@ ops. The adoption manifest is where a person vouches for them.
    an older `htrac` ignores an unknown `for`; this was read, not tested. The
    implementation tests an older release against a new op before `for` is
    written by default.
-2. **Agents acting for several persons.** `acts_for` maps an agent account to
-   one person. An agent account shared by several persons would need the
-   person chosen per session, which this ADR does not provide.
