@@ -3948,6 +3948,15 @@ _MODE_ARGUMENT_POSITIONS: dict[str, dict[str, ModeArgument]] = {
         "TarFile": ModeArgument(position=1, keyword="mode"),
         "ZipFile": ModeArgument(position=1, keyword="mode"),
         "FileIO": ModeArgument(position=1, keyword="mode"),
+        # TarFile's classmethod constructors (TarFile.open shares "open"):
+        # taropen(name, mode), gzopen/bz2open/xzopen(name, mode, ...).
+        "taropen": ModeArgument(position=1, keyword="mode"),
+        "gzopen": ModeArgument(position=1, keyword="mode"),
+        "bz2open": ModeArgument(position=1, keyword="mode"),
+        "xzopen": ModeArgument(position=1, keyword="mode"),
+        # argparse.FileType(mode='r', ...): the opener it returns reads or
+        # writes by the mode fixed here.
+        "FileType": ModeArgument(position=0, keyword="mode"),
     },
     # POSIX ``open(path, flags)`` / ``openat(dirfd, path, flags)`` take Go's
     # shape -- the mode is the NAMES of OR-ed flag macros (WI-bulub).

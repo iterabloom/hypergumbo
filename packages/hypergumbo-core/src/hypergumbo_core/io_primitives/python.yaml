@@ -288,6 +288,22 @@ fs_read:
   - module: tarfile
     functions: [open, TarFile]
     notes: "Dual-classified: mode-dependent."
+  - module: tarfile.TarFile
+    functions: [open, taropen, gzopen, bz2open, xzopen]
+    notes: >-
+      WI-zihuh / INV-nipog. The CLASSMETHOD constructors (function-kind: a
+      classmethod takes no receiver). tarfile.open IS TarFile.open; taropen,
+      gzopen, bz2open and xzopen open a path. Dual-classified with the
+      fs_write twin by the mode argument, at position 1 as for TarFile.
+  - module: tarfile.TarFile
+    methods: [add, gettarinfo]
+    notes: >-
+      WI-zihuh / INV-nipog. add reads a HOST file (or tree) into the
+      archive, the sibling of zipfile.ZipFile.write; gettarinfo stats and
+      readlinks the path.
+  - module: argparse.ArgumentParser
+    methods: [_read_args_from_files]
+    notes: "WI-zihuh / INV-nipog. Opens each @file argument (fromfile_prefix_chars); parse_args reaches it."
   - module: zipfile
     functions: [ZipFile, Path]
     notes: "Dual-classified: mode-dependent. zipfile.Path is the archive-membership path class, not pathlib's."
@@ -321,6 +337,15 @@ fs_read:
     functions: [version, metadata, distribution, distributions, entry_points, files, requires]
   - module: inspect
     functions: [getsource, getsourcefile, getsourcelines, getfile, getmodule]
+  - module: inspect
+    functions: [findsource, getcomments, getabsfile, getframeinfo, getouterframes, getinnerframes, stack, trace]
+    notes: >-
+      WI-zihuh / INV-nipog. findsource reads the source file through
+      linecache (checkcache stats it, getlines reads it); getcomments calls
+      it; getabsfile calls getsourcefile; getframeinfo calls findsource when
+      context > 0 (the default is 1), and getouterframes, getinnerframes,
+      stack and trace call getframeinfo for every frame. Checked against
+      CPython 3.12's inspect.py.
   - module: xml.etree.ElementTree
     functions: [parse, iterparse]
   - module: argparse
@@ -450,6 +475,33 @@ fs_write:
     methods: [write_text, write_bytes, mkdir, touch, unlink, rename, replace, symlink_to, rmdir, chmod]
   - module: os
     functions: [mkdir, makedirs, remove, unlink, rename, replace, symlink, link, chmod, chown, rmdir]
+  - module: os
+    functions: [removedirs, renames, lchmod, chflags, lchflags, lockf, sync]
+    notes: >-
+      WI-zihuh / INV-nipog. Host writes the os grant cleared unrowed:
+      removedirs deletes directories, renames creates and renames, lchmod and
+      chflags/lchflags change a file's mode and flags (pathlib.Path.lchmod is
+      rowed), lockf locks (fcntl.lockf is rowed), sync flushes every
+      filesystem (fsync is rowed).
+  - module: tarfile.TarFile
+    functions: [open, taropen, gzopen, bz2open, xzopen]
+    notes: "WI-zihuh. The write half of the fs_read row's mode-discriminated pair."
+  - module: tarfile.TarFile
+    methods: [_extract_member, makedir, makefile, makeunknown, makefifo, makedev, makelink, chown, chmod, utime, addfile]
+    notes: >-
+      WI-zihuh / INV-nipog. The extraction primitives extract/extractall call,
+      each a host write (makedirs, open "wb", mkfifo, mknod, symlink, link,
+      chown, chmod, utime), and addfile, which writes the archive. close and
+      __exit__ are NOT rowed: they write the end-of-archive blocks only in an
+      archive the constructor's mode row already classified fs_write.
+  - module: pathlib.Path
+    methods: [link_to]
+    notes: "WI-zihuh / INV-nipog. A hard link (3.8 to 3.11); hardlink_to is rowed under the same rule."
+  - module: argparse
+    functions: [FileType]
+    notes: >-
+      WI-zihuh / INV-nipog. FileType('w') returns an opener that WRITES: the
+      write half of the fs_read row, chosen by the mode argument at position 0.
   - module: shutil
     functions: [copy, copy2, copytree, move, rmtree, make_archive, unpack_archive]
   - module: tempfile
@@ -888,6 +940,30 @@ logging:
   - module: sys
     functions: [displayhook, excepthook, unraisablehook, breakpointhook]
     notes: "The interpreter hooks that write the standard streams - what keeps sys's completeness entry honest."
+  - module: threading
+    functions: [excepthook, __excepthook__]
+    notes: >-
+      WI-zihuh / INV-nipog. Called directly, it writes the thread's traceback
+      to sys.stderr, sys.excepthook's row. On CPython it is _thread's C
+      _excepthook, which does not go through the traceback module's rows.
+  - module: builtins
+    functions: [input]
+    simultaneous: true
+    notes: >-
+      WI-zihuh / INV-nipog. input(prompt) writes the prompt to stdout before
+      it reads stdin: simultaneous with the ipc_recv row.
+  - module: tarfile.TarFile
+    methods: [list]
+    notes: "WI-zihuh / INV-nipog. Prints the member table to stdout."
+  - module: argparse.ArgumentParser
+    methods: [exit, _print_message]
+    notes: "WI-zihuh / INV-nipog. exit prints its message to stderr; _print_message is the printers' writer (sys.stderr by default)."
+  - module: argparse.Action
+    methods: [__call__]
+    notes: >-
+      WI-zihuh / INV-nipog. The help and version actions print and exit; a
+      subparser action may print a usage error. A typed resolver labels
+      them here, since they declare no __call__ of their own in the stub.
   - module: builtins
     functions: [print, breakpoint, copyright, credits]
     notes: >-
@@ -940,7 +1016,7 @@ logging:
     methods: [print_help, print_usage, error]
     notes: "error prints usage to stderr then raises SystemExit."
   - module: logging
-    functions: [debug, info, warning, error, critical, exception, log]
+    functions: [debug, info, warning, warn, error, critical, fatal, exception, log]
     notes: >-
       WI-ragaz (audit-findings 0021 Step 5). basicConfig and StreamHandler were
       rowed here and write nothing at the call: they construct or configure the
@@ -1013,6 +1089,7 @@ ipc_recv:
   # ---------------------------------------------------------------
   - module: builtins
     functions: [input]
+    simultaneous: true
     notes: >-
       INV-muvis: reads STANDARD INPUT unconditionally, so the crossing is known at the call site. Stream-taking siblings stay where they are -- their boundary is a property of the argument (INV-bagok / INV-zumin class (b)), and moving them would assert an IPC crossing for every read over a file. input() reads a line from stdin and is the canonical untrusted
       source in Python. INV-foluz is the other half: py.py emits no call edge
@@ -1223,6 +1300,18 @@ env_read:
     methods: [parse_args, parse_known_args]
     simultaneous: true
     notes: "Reads sys.argv, consistent with the sys attribute row in this section (WI-zidam: simultaneous with its command_line_read twin)."
+  - module: argparse.ArgumentParser
+    methods: [parse_intermixed_args, parse_known_intermixed_args]
+    simultaneous: true
+    notes: "WI-zihuh / INV-nipog. Reach parse_known_args(args=None), which reads sys.argv; simultaneous with the command_line_read twin."
+  - module: argparse
+    functions: [ArgumentParser]
+    simultaneous: true
+    notes: "WI-zihuh / INV-nipog. The constructor reads sys.argv[0] for prog when prog is None; simultaneous with the command_line_read twin."
+  - module: os
+    functions: [getenvb]
+    attributes: [environb]
+    notes: "WI-zihuh / INV-nipog. The bytes environment."
   - module: os
     functions: [getenv, get_exec_path]
     attributes: [environ]
@@ -1249,11 +1338,11 @@ host_info_read:
       approximate uptime, which distinguishes machines. Arithmetic on an
       already-captured value is NOT a read and is refused. Enumerated
       against the Python 3.12.3 stdlib. REFUSED, with reasons:
-      sleep/mktime/strptime/tzset (no clock sampled);
+      sleep/strptime (no clock sampled, no timezone read);
       clock_settime/clock_settime_ns (a host WRITE, a different boundary
-      question); localtime/gmtime/ctime/asctime/strftime (an argument
-      REPLACES the read, and the catalogue matches on name not arity, so a
-      row would mark pure conversions too).
+      question); gmtime (an argument REPLACES the read, and it converts in
+      UTC). localtime/mktime/ctime/asctime/strftime/tzset moved to the
+      timezone row below (owner ruling 2026-12-14).
   - module: datetime.datetime
     functions: [now, utcnow, today]
     notes: >-
@@ -1267,9 +1356,50 @@ host_info_read:
       self-claim verdict (INV-fugus).
   - module: datetime.date
     functions: [today]
+  - module: time
+    functions: [localtime, mktime, ctime, asctime, strftime, tzset]
+    attributes: [timezone, altzone, daylight, tzname]
+    notes: >-
+      WI-zihuh. THE HOST'S TIMEZONE IS HOST INFORMATION (owner ruling
+      2026-12-14): a conversion to or from local time reads it (TZ, else
+      /etc/localtime), with or without a timestamp argument, and the
+      attributes hold what was read at import or by tzset. asctime and
+      strftime read it only with no time tuple (they call localtime()); the
+      catalogue matches on name, not arity, so those rows also mark calls
+      that pass one: the tightening direction. Rowed host_info_read alone,
+      for the information it yields, not env_read or fs_read for the channel
+      it comes through.
+  - module: datetime.datetime
+    functions: [fromtimestamp]
+    notes: >-
+      WI-zihuh. A naive result is local time: the host's timezone is read
+      (ruling 2026-12-14). With tz= it is not; the row matches the name, the
+      tightening direction. Function-kind: a classmethod takes no receiver.
+  - module: datetime.datetime
+    methods: [astimezone, timestamp]
+    notes: >-
+      WI-zihuh. astimezone() with no argument converts to the host's
+      timezone; timestamp() on a naive value reads it through mktime.
+  - module: datetime.date
+    functions: [fromtimestamp]
+    notes: "WI-zihuh. Converts to the host's local date: reads its timezone."
   - module: os
     functions: [getuid, getgid, geteuid, getegid, getgroups, getcwd, getcwdb, uname, getlogin, sysconf, confstr]
     notes: "Host- and user-identifying reads. THE REASON getpid / cpu_count / times WERE HELD OUT IS GONE (INV-tutar): they were excluded because env_read auto-derived the host_secret label and a pid is not a secret, which is the catalogue distorting itself to protect a consumer. Under host_info_read they would be ordinary rows; adding them is an ADDITION and is deliberately not folded into the split. urandom stays out for a different and still-live reason: hypergumbo ships a HAND-WRITTEN taint source for os.urandom and an auto-derived twin DISPLACES it, tripping the INV-faput caveat on every python repo (measured: rc 0 fixtures went rc 3). os.getrandom was REMOVED outright by the split -- a CSPRNG read is not an environment read under any reading."
+  - module: os
+    functions: [get_terminal_size, getresuid, getresgid, getgrouplist, getloadavg]
+    notes: >-
+      WI-zihuh / INV-nipog. Host and user description reads the os grant
+      cleared unrowed: the terminal query (shutil.get_terminal_size is
+      rowed), the real/effective/saved ids, a user's groups, the load
+      average.
+  - module: resource
+    functions: [getrlimit, getpagesize, getrusage]
+    notes: >-
+      WI-zihuh / INV-nipog. Host and process description reads of the kind
+      os.sysconf is rowed for. prlimit, which reads or sets ANOTHER process's
+      limits, is not rowed here: whether a cross-process act is ipc_send (the
+      os.kill row) is unruled.
   - module: pathlib.Path
     functions: [cwd, home]
     notes: >-
@@ -1327,6 +1457,9 @@ env_write:
   - module: os
     functions: [umask, chdir, fchdir, putenv, unsetenv, setuid, setgid, seteuid, setegid, setpgid, setsid, setpriority, nice]
     notes: "Process-state and environment mutation."
+  - module: os
+    functions: [setreuid, setregid, setresuid, setresgid, setgroups, initgroups, setpgrp, sched_setaffinity, sched_setparam, sched_setscheduler]
+    notes: "WI-zihuh / INV-nipog. Process identity and scheduling mutation, the setuid / setpriority precedent above."
   - module: os.environ
     functions: [setdefault, pop, popitem, update, clear]
     notes: "Mutation through the mapping; the read half sits under env_read (INV-ponad slot family)."
@@ -1771,9 +1904,10 @@ module_completeness:
     completeness: complete
     retrieved: "2026-10-14"
     notes: >-
-      today() is the one clock read and has its own row above; the other
-      classmethods (fromtimestamp, fromordinal, fromisoformat,
-      fromisocalendar) and the instance methods convert a supplied value.
+      today() (the clock) and fromtimestamp() (the host's timezone, owner
+      ruling 2026-12-14) have rows above; the other classmethods
+      (fromordinal, fromisoformat, fromisocalendar) and the instance methods
+      convert a supplied value.
       Undeclared, the first call into any of them (the tracker's
       fromisoformat) made datetime.date unclassifiable and withheld every
       self-claim verdict, as date.today() had (INV-fugus).
@@ -1928,7 +2062,13 @@ module_completeness:
     completeness: complete
     retrieved: "2026-08-15"
     notes: >-
-      Full I/O surface rowed above (fs/env/ipc/subprocess). The unrowed remainder is constants (O_*), pure helpers (fsencode), inert process-state reads (getpid, cpu_count) kept out of env_read so they do not auto-derive false host_secret taint sources, and the reaping calls (wait, waitpid, wait3, wait4, waitid), which return only an exit status and mint nothing (WI-lanos, 2026-10-23: ADR-0049 §Ruling 4); urandom keeps its hand-written shipped taint source instead of a row twin that displaces it.
+      I/O surface rowed above (fs/env/ipc/subprocess/host_info), re-read
+      against the stub on 2026-12-14, when removedirs, renames, lchmod,
+      chflags, lchflags, lockf, sync, getenvb/environb, get_terminal_size,
+      getres[ug]id, getgrouplist, getloadavg and the set*id / setgroups /
+      sched_set* mutators were found unrowed and rowed (INV-nipog). Not yet
+      ruled: tcsetpgrp, tcgetpgrp, login_tty, add_dll_directory,
+      device_encoding. The unrowed remainder is constants (O_*), pure helpers (fsencode), inert process-state reads (getpid, cpu_count) kept out of env_read so they do not auto-derive false host_secret taint sources, and the reaping calls (wait, waitpid, wait3, wait4, waitid), which return only an exit status and mint nothing (WI-lanos, 2026-10-23: ADR-0049 §Ruling 4); urandom keeps its hand-written shipped taint source instead of a row twin that displaces it.
   - module: os.environ
     completeness: complete
     retrieved: "2026-08-15"
@@ -1998,17 +2138,30 @@ module_completeness:
     completeness: complete
     retrieved: "2026-08-15"
     notes: >-
-      FileType rowed; ArgumentParser construction is pure.
+      FileType rowed (fs_read, and fs_write by mode). ArgumentParser
+      construction reads sys.argv[0] (rowed env_read + command_line_read).
+      NOT ROWED, disclosed (owner rulings 2026-12-14): a HelpFormatter reads
+      the terminal width (shutil.get_terminal_size) when it is built, which
+      add_argument, add_parser and the format_* methods reach -- the optparse
+      grant's disclosure; and BooleanOptionalAction's deprecated arguments
+      and nested argument groups warn through warnings.warn, an internal
+      DeprecationWarning that is not counted as I/O.
   - module: argparse.ArgumentParser
     completeness: complete
     retrieved: "2026-08-15"
     notes: >-
-      parse_args (env_read) and the help/error printers rowed; add_argument and formatting are pure.
+      parse_args and the parse_*intermixed* readers (env_read +
+      command_line_read), the help/error printers, exit and _print_message
+      (logging), and @file reading (fs_read) are rowed. add_argument and
+      formatting do no I/O except the terminal-width read the argparse grant
+      discloses. A usage error or -h/--version during parse_args writes
+      stdout/stderr: not rowed on parse_args (INV-nipog residual).
   - module: argparse.Action
     completeness: complete
     retrieved: "2026-08-15"
     notes: >-
-      Constructor and __call__ protocol; no I/O of its own.
+      Constructor and __call__ protocol. __call__ is rowed logging: the help
+      and version actions, which declare no __call__ in the stub, print there.
   - module: argparse.Namespace
     completeness: complete
     retrieved: "2026-12-07"
@@ -2165,12 +2318,13 @@ module_completeness:
     completeness: complete
     retrieved: "2026-09-14"
     notes: >-
-      extractall/extract (fs_write) are rowed above. `open`/`extractfile`
-      operate on members of an archive the constructor already opened, which
-      carries its own dual row at the `tarfile` module slot;
-      getmembers/getnames/list read the central directory the constructor has.
-      NOT a claim that TarFile is I/O-free -- it plainly is not, which is why
-      the rows come first.
+      Rowed above: extractall/extract and the extraction primitives (fs_write),
+      add/gettarinfo (fs_read, host files), list (logging), the open/taropen/
+      gzopen/bz2open/xzopen classmethod constructors (dual by mode), addfile.
+      extractfile, getmember(s), getnames and iteration read members lazily
+      from the archive the constructor opened (tar has no central directory),
+      which that constructor's row already carries. NOT a claim that TarFile
+      is I/O-free -- it plainly is not, which is why the rows come first.
   - module: zipfile.ZipFile
     completeness: complete
     retrieved: "2026-09-14"
@@ -2232,7 +2386,9 @@ module_completeness:
     completeness: complete
     retrieved: "2026-08-15"
     notes: >-
-      Source-reading surface rowed; the rest is live-object reflection.
+      Source-reading surface rowed, including findsource and the frame
+      functions that reach it (re-read against CPython 3.12, 2026-12-14);
+      the rest is live-object reflection.
   - module: sqlite3
     completeness: complete
     retrieved: "2026-08-15"
@@ -2337,7 +2493,9 @@ module_completeness:
     completeness: complete
     retrieved: "2026-08-15"
     notes: >-
-      Process-limit queries and settings; no vocabulary boundary.
+      The limit and usage reads are rowed host_info_read; setrlimit acts on
+      this process. prlimit on another process is unruled (see its row's
+      note).
   - module: signal
     completeness: complete
     retrieved: "2026-08-15"
@@ -2473,7 +2631,7 @@ module_completeness:
   - module: threading
     completeness: complete
     retrieved: "2026-09-06"
-    notes: "In-process concurrency: the probe's three signals are list.remove in Condition.wait/notify and a docstring mention of sys.stderr in Thread.__init__ (excepthook writes to stderr through the traceback module, whose print rows carry it)."
+    notes: "In-process concurrency: the probe's three signals are list.remove in Condition.wait/notify and a docstring mention of sys.stderr in Thread.__init__ (excepthook writes to stderr; called directly it is rowed logging, since CPython's C _excepthook does not go through the traceback module's rows)."
   - module: cProfile
     completeness: complete
     retrieved: "2026-09-06"
@@ -2632,4 +2790,10 @@ command_line_read:
     simultaneous: true
   - module: argparse.ArgumentParser
     methods: [parse_args, parse_known_args]
+    simultaneous: true
+  - module: argparse.ArgumentParser
+    methods: [parse_intermixed_args, parse_known_intermixed_args]
+    simultaneous: true
+  - module: argparse
+    functions: [ArgumentParser]
     simultaneous: true
