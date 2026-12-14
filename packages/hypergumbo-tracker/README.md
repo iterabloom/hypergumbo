@@ -145,17 +145,59 @@ Available now:
   owner is what decides who may write it.
 
 - `htrac signing adopt`, run by a person with a key, signs a manifest of
-  every op the repository holds at that moment, in
-  `.agent/tracker/manifests/` (commit it). Under `enforce` an op without a
-  signature is applied only if a manifest a person signed lists it, so a
-  repository's history stays readable and an unsigned op written later does
-  not count. A manifest signed by an agent's key, or edited after it was
-  signed, is not used, and `htrac verify` says so. To adopt signing: set
-  `signing.mode: warn`, give every account a key, run `htrac signing adopt`,
-  check `htrac verify`, then set `enforce`.
+  the ops the repository holds at that moment with no signature, in
+  `.agent/tracker/manifests/` (commit it). An op a manifest lists is applied
+  whatever its signature, so a repository's history stays readable under
+  `enforce`, and an unsigned op written later does not count. A signed op is
+  never swept into a manifest by `adopt`; `adopt --digests FILE` lists
+  exactly the ops of a file `htrac keys revoke` wrote. A manifest signed by
+  an agent's key, or edited after it was signed, is not used, and
+  `htrac verify` says so.
 
-Not yet built: the `htrac keys` wizard root uses to make the anchor and
-certificates (until then, `ssh-keygen -s` by hand).
+### Setting up the keys: `htrac keys`
+
+Each account makes its own key; root holds the anchor and certifies the
+keys, in the host-protected directory beside the repository's config
+(`/etc/hypergumbo-tracker/<id>/`, which `htrac setup` tells root to make).
+
+```
+htrac keys init                    # each account, not root
+sudo htrac keys setup [--mode warn|enforce]
+sudo htrac keys certify <account>  # a new account, or a new (rotated) key
+sudo htrac keys renew <account>    # the same key, a new expiry
+sudo htrac keys revoke <account>
+```
+
+- `keys init` makes `~/.ssh/hypergumbo_tracker_ed25519` (0600, no
+  passphrase, so an agent signs unattended; `--key` adopts another,
+  `--rotate` moves the old one aside), links
+  `~/.ssh/hypergumbo_tracker_ed25519-cert.pub` to the certificate root will
+  issue, and points the per-user `signing.key` at that link.
+- `keys setup` makes the anchor (or takes one, `--anchor`), writes
+  `allowed_signers`, certifies each account that can write the repository
+  (owners and group members of the checkout) as the role the config's
+  `agent_usernames` proposes, renews certificates within 30 days of expiry,
+  and sets `signing.mode`. Run again with nothing to change, it changes
+  nothing.
+- `keys revoke` adds the account's key to the anchor-signed `revoked.krl`
+  and keeps the account's ops that verified until then in a file, for a
+  person to re-attest with `htrac signing adopt --digests FILE`.
+- Every change is listed before it is made and asked about (`--yes` does
+  not ask), the file it replaces is kept beside it with a timestamp, and
+  `keys.log` gets a line for it. Root reads an account's public key as that
+  account (`runuser`), so a key file linked elsewhere reads nothing root
+  alone could.
+- The wizard runs as root only when every module it loaded, the
+  interpreter, and every directory above them are root's and writable by
+  no other account. Otherwise (an editable install in a checkout, or
+  `--print`) it prints the commands as a script to review and run with
+  `sudo sh`.
+- Root never writes into the repository: copy `allowed_signers` (and
+  `revoked.krl`, `revoked.krl.sig`) into `.agent/tracker/` and commit them.
+
+To adopt signing: `htrac keys init` in each account, `sudo htrac keys setup`
+(which sets `warn`), commit the anchors, `htrac signing adopt` as a person,
+check `htrac verify`, then `sudo htrac keys setup --mode enforce`.
 
 ## Running the agent as its own OS user
 

@@ -134,6 +134,41 @@ class TestAdopt:
         assert "this account has no signing key" in capsys.readouterr().err
 
 
+def test_adopt_leaves_out_signed_ops_and_reads_a_digests_file(
+    keys: Keys, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture, mock_human_uid: None,
+) -> None:
+    """Plain adopt lists only ops with no accepted signature, so a forged
+    signed op is not swept in; --digests lists exactly the file's ops."""
+    root, item_id = _old_tracker(tmp_path, keys)
+    path = TrackerSet(root).workspace.item_path(item_id)
+    forged: dict[str, Any] = {"op": "update", "at": _AT, "by": "human", "actor": "jgstern",
+                              "clock": 9, "nonce": "f0rg", "set": {"priority": 0},
+                              "sig": "sshsig:AAAA"}
+    path.write_text(path.read_text() + _serialize_op(forged))
+    _use_key(monkeypatch, tmp_path, _key(keys, "jgstern"))
+    assert _adopt(root) == 0
+    assert "a manifest of 2 op(s) in 1 item(s)" in capsys.readouterr().out
+    assert TrackerSet(root).get(item_id).priority == 2
+
+    from hypergumbo_tracker.cli import main
+
+    listed = tmp_path / "listed.digests"
+    listed.write_text(signing.payload_digest(item_id, forged) + "\n" + "f" * 64 + "\n")
+    with pytest.raises(SystemExit) as exc:
+        main(["--tracker-root", str(root), "signing", "adopt", "--digests", str(listed)])
+    assert exc.value.code == 0
+    out = capsys.readouterr().out
+    assert "a manifest of 1 op(s) in 1 item(s)" in out and "(1 of the file's are not here)" in out
+    assert TrackerSet(root).get(item_id).priority == 0
+    assert len(list((root / "tracker" / "manifests").glob("*.json"))) == 2
+    with pytest.raises(SystemExit) as exc:
+        main(["--tracker-root", str(root), "signing", "adopt", "--digests",
+              str(tmp_path / "missing")])
+    assert exc.value.code == 1
+    assert "cannot read" in capsys.readouterr().err
+
+
 class TestManifestsThatDoNotCount:
     def _tracker_dir(self, tmp_path: Path) -> Path:
         d = tmp_path / "tracker"
@@ -182,17 +217,18 @@ class TestManifestsThatDoNotCount:
         digests, problems = signing.load_manifests(d.parent, keys.trust)
         assert digests == frozenset() and problem in problems[0]
 
-    def test_a_manifest_does_not_rescue_a_bad_signature(self, keys: Keys) -> None:
-        """An op whose signature of an accepted scheme fails is rejected even
-        when a manifest lists it."""
+    def test_a_manifest_keeps_any_op_it_lists(self, keys: Keys) -> None:
+        """A listed op is applied whatever its signature: how a revoked
+        certificate's ops are re-attested (decision 6)."""
         op: dict[str, Any] = {"op": "update", "at": _AT, "by": "human",
                               "actor": "test_agent", "clock": 2, "nonce": "n"}
         op["sig"] = signing.sign_op("WI-a", op, _key(keys, "test_agent"))
         digest = signing.payload_digest("WI-a", op)
         gate = OpGate("enforce", ("sshsig",), keys.trust, "", VerifiedCache(None),
                       frozenset({digest}))
-        assert gate.check("WI-a", op) == "signature does not verify for person:test_agent"
-        assert gate.check("WI-a", {**op, "sig": "other:x"}) is None
+        assert gate.check("WI-a", op) is None
+        assert gate.check("WI-a", {**op, "nonce": "m"}) == (
+            "signature does not verify for person:test_agent")
         assert gate.check("WI-a", {**op, "nonce": "m", "sig": "other:x"}) == (
             "no signature of an accepted scheme")
 
