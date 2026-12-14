@@ -36,3 +36,10 @@
   clock: 3  # cc6c
   nonce: cc6c  # cc6c
   message: "Owner ruling (2026-12-13, in session): leaving needs_human_review unenforced (mechanically) is fine. The owner's list of acts they must do by hand is delete and unfreeze (both enforced: an agent's `update --status deleted` exits 1, unfreeze raises HumanAuthorityError); moving an item out of needs_human_review stays a convention (AGENTS.md approval workflow), not a mechanism.\nNOT ASSERTED: that an agent cannot leave needs_human_review; the repro in this item's description still shows it can (rc 0).\nRESIDUAL: none filed, by the ruling."  # cc6c
+- op: discuss  # 242d
+  at: '2026-12-14T00:03:53Z'  # 242d
+  by: agent  # 242d
+  actor: jgstern_agent  # 242d
+  clock: 4  # 242d
+  nonce: 242d  # 242d
+  message: "Owner, verbatim (2026-12-13): 'leaving needs_human_review unenforced (mechanically) is fine. ie it should be that way.' The absence of enforcement is the intended design, not a tolerated gap."  # 242d
