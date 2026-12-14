@@ -78,8 +78,10 @@ Everything a reader sees says **person**:
 | ADR-0021's `from_human` / `from_agent` | `from_person` / `from_agent` |
 | ADR-0062's awareness `human \| agent` | `person \| agent` |
 
-The status value `needs_human_review` is stored data in ops and in every
-repository's config; renaming it is not part of this ADR (§"Open questions").
+The status value `needs_human_review` keeps its stored name, for the reason
+`by: human` does: it is data in ops and in every repository's config. Readers
+see it as **"needs a person's review"** wherever the tracker displays a status
+(owner ruling, 2026-12-13).
 
 ### 3. An agent's op says whom it is for
 
@@ -193,17 +195,15 @@ ops. The adoption manifest is where a person vouches for them.
 **Neutral.**
 
 - The reserved set, the tie-break and the scrutiny policies behave as today.
-- `needs_human_review` keeps its name (open question 1).
+- `needs_human_review` keeps its stored name and is shown as "needs a
+  person's review".
 
 ## Open questions
 
-1. **`needs_human_review`.** Rename it (`needs_person_review`) with an alias
-   read from old ops and configs, or keep the stored name and show "needs a
-   person's review"? The second is consistent with decision 2.
-2. **Older versions and `for`.** Compile reads op fields by name, which suggests
+1. **Older versions and `for`.** Compile reads op fields by name, which suggests
    an older `htrac` ignores an unknown `for`; this was read, not tested. The
    implementation tests an older release against a new op before `for` is
    written by default.
-3. **Agents acting for several persons.** `acts_for` maps an agent account to
+2. **Agents acting for several persons.** `acts_for` maps an agent account to
    one person. An agent account shared by several persons would need the
    person chosen per session, which this ADR does not provide.
