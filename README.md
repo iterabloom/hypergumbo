@@ -115,7 +115,7 @@ Please report vulnerabilities as described in [SECURITY.md](https://github.com/i
 
 Hypergumbo is about 335,000 lines of Python, almost entirely generated over 11 months of full-time agentic coding steered by one human (me, josh-iterabloom, aka jgstern). There are also about 550,000 lines of agent-generated automated tests, for 100% line coverage.[^1] Is it safe to run hypergumbo (v11.0) even though its human author understands much less of it than would a typical human who had hypothetically written 335k lines of 100%-passing Python code in, say, 2016, before LLMs?
 
-I think so, and as of November [JOSH WILL INSERT DATE HERE]th 2026, I run it on my daily driver Mac Mini, which has all of my sensitive and important personal documents (eg tax returns, medical records) on it. (And I have iCloud enabled and I also back up the boot disk using Time Machine, but that's just common sense.)
+I think so, and as of December [JOSH WILL INSERT DATE HERE]th 2026, I run it on my daily driver Mac Mini, which has all of my sensitive and important personal documents (eg tax returns, medical records) on it. (And I have iCloud enabled and I also back up the boot disk using Time Machine, but that's just common sense.)
 
 Caveats. First of all, this is open source software (AGPL-3.0-or-later). Like all OSS, I make no guarantee this will not cause the sun to explode (or accidentally delete all your files, etc). That's a standard disclaimer that every open source license makes. I have of course done my best to make hypergumbo not do those things, but just like everyone else, I make no guarantee.
 
