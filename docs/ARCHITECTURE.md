@@ -15,15 +15,15 @@ for focused LLM context.
 
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
-- **445** Python modules: 153 in the language packages, of which 121 register an analyzer; 65 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 11); 170 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 42 tracker
-- **78272** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 18417, of which 10521 are functions, methods or classes
-- **317578** edges, test code included, by type:
-  - calls: 177172
-  - contains: 72853
-  - imports: 28644
-  - references: 18233
-  - instantiates: 15202
-  - module_attr_ref: 3211
+- **446** Python modules: 153 in the language packages, of which 121 register an analyzer; 65 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 11); 171 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 42 tracker
+- **78291** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 18422, of which 10522 are functions, methods or classes
+- **317632** edges, test code included, by type:
+  - calls: 177192
+  - contains: 72866
+  - imports: 28654
+  - references: 18238
+  - instantiates: 15205
+  - module_attr_ref: 3214
   - other: 2263
 
 ## Package Architecture
@@ -688,6 +688,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.in_repo_catalogues`**: In-repo catalogue data: the operator's opt-in, and what git says ab...
 - **`hypergumbo_core.install_steps`**: Copy-paste install steps for the opt-in backends' external binaries.
 - **`hypergumbo_core.installed_env`**: What is installed changes rarely: read it once per environment.
+- **`hypergumbo_core.interface_declarers`**: Which Python classes are INTERFACES: a call labelled by one names n...
 - **`hypergumbo_core.io_boundary`**: I/O boundary analysis — catalogue, matching, tagging and map (ADR-0...
 - **`hypergumbo_core.io_boundary_types`**: Canonical registry of I/O-boundary values — the io-boundary axis (A...
 - **`hypergumbo_core.io_primitive_kinds`**: Canonical registry of I/O-primitive kinds — the io-primitive-kind a...
@@ -1091,8 +1092,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: 2d8e17e6ebf9
-  commit_count: 11421
+  commit: 044dac8c76b6
+  commit_count: 11433
   hypergumbo: 11.0.0
   python: 3.12.3
 -->
