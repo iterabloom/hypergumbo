@@ -165,8 +165,12 @@ hypergumbo search <query>      # Search symbols
 hypergumbo symbols [path]      # Browse symbols with connectivity
 hypergumbo explain <symbol>    # Detailed symbol info
 hypergumbo test-coverage       # Analyze test coverage (transitive)
+hypergumbo dead-code-maybe     # Find code unreachable from entry points (candidates, not verdicts)
+hypergumbo repeat-finder       # Find structurally identical implementations (refactoring leads)
 hypergumbo jank [path]         # Churn over history, by package and quarter
 hypergumbo catalog             # List analysis passes (analyzers, linkers) and framework patterns
+hypergumbo config              # Show per-language configuration (dataflow, I/O, function summaries)
+hypergumbo compact --input F   # Crop a survey to its most central, connected symbols; summarize the rest
 ```
 
 Useful flags:
