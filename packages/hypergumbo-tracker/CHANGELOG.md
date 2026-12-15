@@ -7,99 +7,49 @@ This package is independently versioned from the main hypergumbo tool and licens
 
 ## [Unreleased]
 
-### Summary
-
-- **The tracker can be adopted in any git repository**, with nothing of hypergumbo's: the README is a guide to it, the places and names hypergumbo's own setup assumed are config keys, and messages name the `htrac` command.
-- **Ops (the tracker's change records) can be signed by the account that wrote them and checked when they are read** (ADR-0066): `htrac verify`, `htrac keys`, `htrac signing adopt`, and the config key `signing.mode`.
-- **The two roles are "person" and "agent"** (was "human" and "agent"). An agent's op records the person it acts for, and unread messages are counted per account.
-- **The TUI has a search pane** (`/`): type an item ID or a few words.
-- **The web server is an extra**: `pip install 'hypergumbo-tracker[serve]'`.
-- **Five security fixes**, two of them about what a committed config template can make the tracker do.
-
 ### Breaking and contract changes
 
-- **`htrac serve` needs the `[serve]` extra.** `pip install hypergumbo-tracker` no longer installs starlette, uvicorn, watchfiles, bcrypt, webauthn or httpx; `htrac serve` without the extra prints the install command and exits 1.
-- **A repository with no config file runs on the new built-in defaults**, so upgrading moves its journal and guidance files to `$XDG_STATE_HOME/hypergumbo-tracker/` and its sync target from `origin/dev` to `origin/main`. Ops journalled before the upgrade are restored from the original place. A config file without the `paths` and `sync` keys keeps both as they were.
-- **The precedence gate is off unless the config turns it on** (`stop_hook.precedence_gate.enabled: true`), and the `TRACKER_PRECEDENCE_GATE_MODEL` environment variable is no longer read: the model is the config's `stop_hook.precedence_gate.model`.
-- **The config key `stop_hook.human_only_statuses` is now `stop_hook.person_only_statuses`.** The former name is still read, and `htrac setup` reports it as renamed; a config that sets both to different lists is refused. In Python, `PersonAuthorityError` and `TrackerConfig.person_only_statuses` replace `HumanAuthorityError` and `human_only_statuses`, which remain as aliases.
-- **Releases up to 0.12.1 drop the new op field `for`** when they rewrite an item's ops (moving or reconciling it between tiers); they read ops that carry it.
-- **The `dev` extra no longer installs `pytest-textual-snapshot`, and asks for pytest `~=9.0.2`.** The plugin's `syrupy==4.8.0` requires `pytest<9`, so as a dependency it pulled pytest down a major; install it with `--no-deps`.
+- **`htrac serve` needs the `[serve]` extra** (`pip install 'hypergumbo-tracker[serve]'`).
+- **A repository with no config file runs on new built-in defaults**: its journal and guidance files move to `$XDG_STATE_HOME/hypergumbo-tracker/` and its sync target from `origin/dev` to `origin/main`. A config file without the `paths` and `sync` keys keeps both.
+- **The precedence gate is off unless the config turns it on**, and `TRACKER_PRECEDENCE_GATE_MODEL` is no longer read.
+- **`stop_hook.human_only_statuses` is now `stop_hook.person_only_statuses`**; the former name is still read, as are the Python aliases.
+- **Releases up to 0.12.1 drop the new op field `for`** when they rewrite an item's ops.
+- **The `dev` extra no longer installs `pytest-textual-snapshot`**; install it with `--no-deps`.
 
 ### Security
 
-- **A config's `sync.remote` and `sync.branch` must be valid git remote and branch names**, as must `--base-branch`. A value such as `--upload-pack=<program>` in a committed config template made `htrac sync --prune --dry-run` run that program; such a config is now refused when loaded, and the git calls put `--` before the remote.
-- **`htrac guidance` sends nothing to openrouter.ai unless the tracker config turns the precedence gate on.** An `OPENROUTER_API_KEY` exported for other tools used to be enough to send item titles and `[[tag]]` prefaces there.
-- **A committed `config.yaml.template` can no longer turn on the precedence gate.** Only the clone's own `config.yaml` or the host-protected config can, because anyone with repository write can edit the template. A template that turns it on is read with the gate off, and `htrac setup` and `htrac guidance` say so.
-- **On a host with the root-protected config, the agent account can no longer pass `htrac init`'s person-only check by writing an in-repo `config.yaml`.** Every check that asks whether an account is the agent (`init`, `setup`, `setup configure`, setup's ownership guard and the store) now reads the account patterns from the file the config loader reads, and the protected config wins whenever the host has one.
-- **The `scripts/tracker` shim `htrac setup` writes falls back to `python3 -I`**, isolated, when no `hypergumbo-tracker` is on PATH. Plain `python3 -m` put the working directory first on `sys.path`, so a `hypergumbo_tracker` package in the repository it was typed in ran instead of the installed tracker.
+- **A config's `sync.remote`, `sync.branch` and `--base-branch` must be valid git names.** `--upload-pack=<program>` in a committed template made `htrac sync --prune --dry-run` run that program.
+- **`htrac guidance` sends nothing to openrouter.ai unless the config turns the precedence gate on**; an exported `OPENROUTER_API_KEY` used to be enough. A committed `config.yaml.template` cannot turn it on.
+- **The agent account can no longer pass `htrac init`'s person-only check by writing an in-repo `config.yaml`** on a host with the root-protected config.
+- **The `scripts/tracker` shim falls back to `python3 -I`**, so a `hypergumbo_tracker` package in the repository cannot stand in.
 
 ### Added
 
-#### Signed ops (ADR-0066)
-
-- **`htrac verify` checks every op's signature** and exits 1 if any op is unsigned or does not verify for the account its `by` and `actor` name (`person:<account>` or `agent:<account>`).
-  - Signatures are OpenSSH's (`ssh-keygen -Y`) over the item ID and every field of the op.
-  - The trusted keys (the anchor that root certifies accounts with) come from the host-protected directory when the host has one, else from `.agent/tracker/allowed_signers`. A revocation list counts only with the anchor's signature over it.
-- **New ops are signed as they are written**, under the new config key `signing.mode` (`off`, `warn`, `enforce`; absent is `off`), with the account's key, named by `signing.key` in the user's own `$XDG_CONFIG_HOME/hypergumbo-tracker/config.yaml`. Without a usable key, `enforce` refuses the write and `warn` writes it unsigned and says so. `signing.accepted` names the accepted schemes.
-- **Ops are checked when items are read.** Under `warn` or `enforce`, every read checks each op's signature before applying it, so a forged unlock or status change does not count under `enforce`. Failures are listed in `htrac show` (`rejected_ops` in JSON), `htrac validate`, the TUI's warning column and the stop hook's guidance. Verified ops are remembered per user, so only new ones run `ssh-keygen`.
-- **`htrac signing adopt`**: a person signs a manifest of every op the repository holds, and under `enforce` an unsigned op is applied only if such a manifest lists it, so history written before signing stays readable. `htrac verify` honours manifests and reports any it did not use; `--digests FILE` re-attests a revoked account's ops.
-- **`htrac keys`** sets signing up. `init` makes each account's signing key. Root's `setup`, `certify`, `renew` and `revoke` make the anchor, certify the accounts that can write the repository, keep the signed revocation list and set `signing.mode`, all in the host-protected directory. Each change is shown and asked about, logged, and keeps the file it replaces. The wizard runs as root only from an install no other account can write; otherwise it prints its commands as a script.
-- **`htrac keys audit`** checks, a line each, that every account that can write the repository holds a current certificate for its role, that no agent account has sudo, a shared uid or a forwarded ssh-agent, that keys, `~/.ssh`, the anchor and agent sockets are their owner's alone, and that the committed anchors match the host-protected ones; it exits 1 on a failure.
-
-#### Roles and recovery
-
-- **An agent's op records the person it acts for**, in a new op field `for`, from the new config key `actor_resolution.acts_for` (agent account → person). Only the host-protected config may set it. `show`, `check-messages`, the TUI and the web view read `alice_agent for alice`; an agent op without the field, every earlier op included, reads "for: not recorded". JSON output gains `for`.
-- **`htrac setup` can install git hooks that restore pending ops** after `git reset --hard` and `git checkout`, when the config sets `setup.install_recovery_hooks: true` (off when absent).
-  - It names each file it wrote and never modifies a hook file it did not write. When `core.hooksPath` points outside the repository's `.git`, it writes nothing and prints the line to add.
-  - The hooks run the new `htrac git-hook <name>` command by the installed `htrac`'s absolute path, so a `hypergumbo_tracker` module inside the repository cannot stand in for it.
-
-#### TUI
-
-- **The TUI has a search pane** (`/`). Type an item ID, any prefix of one, or a few words, and the list shows exactly the matches.
-  - **Order:** ID matches first, then items ranked by TF-IDF over their title, description, tags, fields and discussion; the last word matches as a prefix as you type.
-  - **Filters:** a "within filters" checkbox chooses whether the status and tag filters apply.
-  - **Keys:** Enter moves to the results. Esc closes the pane and leaves the item you were on selected and scrolled into view, still listed if the filters would hide it.
-  - The old text filter, which no key had opened since February, is removed.
+- **Ops (the tracker's change records) can be signed and checked (ADR-0066).** With `signing.mode` `warn` or `enforce`, each new op is signed with the account's OpenSSH key and every read checks signatures, so a forged unlock or status change does not count under `enforce`.
+  - `htrac verify` checks every op and exits 1 on a failure.
+  - `htrac keys` makes keys and, as root, the anchor, certificates and revocation list; `htrac keys audit` checks the host's setup.
+  - `htrac signing adopt` signs a manifest of existing ops, so earlier history stays readable.
+- **The TUI has a search pane** (`/`): type an item ID or a few words. ID matches come first, then keyword matches ranked by TF-IDF; a checkbox applies your filters to them. The old text filter is removed.
+- **An agent's op records the person it acts for** (op field `for`; `actor_resolution.acts_for`, host-protected config only).
+- **`htrac setup` can install git hooks that restore pending ops** after `git reset --hard` and `git checkout` (`setup.install_recovery_hooks`; new `htrac git-hook`).
 
 ### Changed
 
-#### Roles and messages
-
-- **The tracker says "person" where it said "human"** (ADR-0067): in messages, help text, `show`, `check-messages`, `ready`, guidance, setup's checks and the generated AGENTS.md block.
-  - Nothing stored changes: ops still record `by: human`, so older and newer releases read each other's ops.
-  - `needs_human_review` keeps its stored name, which `--status`, list columns and JSON use; the TUI shows it as "needs a person's review" and `show` prints both.
-- **Unread messages are per account.** A message is unread to an account when someone else wrote it after that account's own last message or acknowledgement. Another agent's reply no longer answers for this one, and two persons each see the other's messages.
-  - `check-messages`, `ready`, `htrac guidance`, the `discuss --ack-thread` gate and the TUI's unread dot use the rule.
-  - An agent acknowledges a thread only by replying; a person also by `htrac show` or the TUI's Mark Read. A deleted message is no longer unread.
-
-#### Adopting the tracker in any repository
-
-- **The README is a guide for adopting the tracker in any git repository**: a quickstart from `pip install` to `htrac tui`, the in-repo and host-protected config modes, the extras, syncing, recovering pending ops, where per-user files live, a recommended two-account deployment, and every config key with its value when absent and its built-in default. The package metadata describes a standalone tracker; version 0.13.0.
-- **A newly set-up repository keeps its per-user files under `$XDG_STATE_HOME/hypergumbo-tracker/`** (`~/.local/state/hypergumbo-tracker/` when unset or relative): the ops journal, and per clone the guidance output, reflection state and `work_items.md`.
-  - New config keys: `paths.state_dir`, and `paths.guidance_dir` to name the guidance directory outright.
-  - A config without `paths.state_dir` keeps the old paths under `~/hypergumbo_lab_notebook/`, and `HYPERGUMBO_TRACKER_JOURNAL_ROOT` still overrides the journal root.
-  - `htrac recover` and `htrac reconcile` read the journal root the config names, then the original one, and say which root each restored op came from.
-- **`htrac sync` pushes to the remote and targets the branch the config's `sync` section names** (`sync.remote`, `sync.branch`). A newly set-up repository gets `origin` and `main`; a config without the section keeps `origin` and `dev`.
-- **The variables a GitHub token is read from are the new `sync.github_token_env` config key**, first set wins, each read from `.env` and then the environment.
-  - The built-in defaults list `HG_GITHUB_TOKEN`, `GITHUB_TOKEN` and `GH_TOKEN`. A config without the key reads `HG_GITHUB_TOKEN` alone, as before, so a `GITHUB_TOKEN` exported for other tools is not sent from such a repository.
-  - When none is set, the message names every variable it looked for and gives the line to put in the repository's `.env`; sync itself starts no program to find a token.
-- **A new item in a newly set-up repository is `todo_soft`, not `todo_hard`**, through a new `default_status` config key; both statuses block stopping. A config without the key keeps the old rule.
-- **`htrac setup` installs the `scripts/tracker` wrapper scripts and checks AGENTS.md for hypergumbo's engineering rules only when the config asks** (`setup.create_wrapper_scripts`, `setup.check_engineering_rules`). A config without the keys gets both, as before.
-- **Messages and the text `htrac setup` writes name the `htrac` command**, not hypergumbo's `scripts/tracker` wrapper, and the AGENTS.md block links the package's PyPI page. Messages about an in-flight pull request name the gate file, `.git/PR_PENDING`, instead of assuming hypergumbo's `auto-pr` script.
-- **The auto-sync banner is printed only after a command that changed the tracker**, not after `list`, `ready`, `show` and the other read-only commands. In a repository without the sync remote, one line says the changes stay in the clone.
-- **`htrac setup` says whether pending ops are restored automatically**, in a line of its own, with the journal's location and the command to run when they are not (`htrac reconcile`).
+- **The tracker says "person" where it said "human"** (ADR-0067). Stored data is unchanged: ops still record `by: human`, and `needs_human_review` keeps its name.
+- **Unread messages are per account**: another agent's reply no longer answers for this one, and a person marks a thread read with `htrac show` or the TUI.
+- **The tracker can be adopted in any git repository** (version 0.13.0). The README is its guide, with every config key and default. What hypergumbo's setup assumed is configurable: per-user file locations (`paths.state_dir`), the sync remote and branch (`sync.remote`, `sync.branch`), the token variables (`sync.github_token_env`), a new item's status (`default_status`; `todo_soft` in a new repository), and whether setup writes wrapper scripts and checks engineering rules. A config without a key behaves as before.
+- **Messages name the `htrac` command and the gate file `.git/PR_PENDING`.** The auto-sync banner follows only commands that changed the tracker, and `htrac setup` says whether pending ops are restored automatically.
 
 ### Fixed
 
-- **Lists read through the cache keep every field of a message.** A message read from the cache lost its nonce, whether it was deleted, its edit history and whom it was written for, so in `list`-based views a deleted message came back and acknowledgements did not match. An older cache file is rebuilt.
-- **Rewriting an item's ops keeps the fields this release does not know.** Moving or reconciling an item between tiers dropped any top-level op field outside the known set, so a field added by a later release would be lost by an older one.
-- **`htrac discuss` no longer refuses a person's second message in a row** as coming after an unread message, their own. Only an agent is asked for `--ack-thread`.
-- **The missing-token messages give the line to put in the repository's `.env`** (`NAME=<token>`) and say why a file and not an `export`: an exported variable is gone in a new terminal. They used to suggest `export GH_TOKEN="$(gh auth token)"`.
-- **The AGENTS.md block `htrac setup` writes names only statuses, kinds and commands your config accepts.** It told agents to resolve items as `holding` or `wontfix`, which the default config rejects, and its Quick Reference created `work_item` and `invariant` whatever kinds the config defined.
-- **`htrac setup` with a tracker config it cannot load keeps the repository's wrapper scripts and engineering-rule check**, and says the config could not be read and why. It used to follow a new repository's defaults.
-- **`htrac setup` in a repository with no `.agent/` says it is creating the tracker there**, instead of printing "Run 'init' first" and then creating it anyway.
-- **The TUI's New Item dialog preselects the status `htrac add` would give the item**, instead of the first status in the config.
-- **A `~user` in a config path that names no account is a config error when the config loads**; it was a traceback from `recover` and `setup`.
+- **Lists read through the cache no longer bring a deleted message back.**
+- **Rewriting an item's ops keeps fields this release does not know.**
+- **`htrac discuss` no longer refuses a person's second message in a row.**
+- **The missing-token message gives the line to put in `.env`**, not an `export`.
+- **The AGENTS.md block `htrac setup` writes names only statuses, kinds and commands your config accepts.**
+- **`htrac setup` handles a config it cannot load, and a repository with no `.agent/`.**
+- **The TUI's New Item dialog preselects the status `htrac add` would give.**
+- **A `~user` path naming no account is a config error**, not a traceback.
 
 ## [0.12.1] - 2026-12-09
 

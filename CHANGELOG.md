@@ -14,82 +14,57 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 ### Summary
 
-- **`repeat-finder` compares callables in 75 languages** (was 42), and says which ones it could not compare.
-- **With the scip-python backend, I/O on standard-library and third-party objects is classified**, so a claim checked on that map reaches a verdict where it used to be withheld.
-- **Python calls that do I/O inside modules the catalogue called fully read are now reported**, and so is a conversion to or from local time.
-- **The install commands no longer run a `pip.py` from the directory they are typed in.**
-- **Python analysis no longer slows down on a large tree** (a slowdown that shipped in 11.0.0): 208 s where it took 547 s on hypergumbo's own.
+`repeat-finder` reaches 75 languages; the scip-python backend classifies I/O on library objects; the install commands are safe to type in an untrusted directory; Python analysis is fast again.
 
 ### Changed
 
 - **`repeat-finder` finds clones in 75 languages instead of 42, and says which callables it could not compare.**
-  - **Newly compared:** Agda, CMake, Clojure, Common Lisp, CUDA, Circom, Dart, Elixir, Elm, Erlang, F#, Fortran, GDScript, GLSL, Haskell, Julia, Jupyter notebooks, Lean, LLVM IR, MATLAB, Nix, OCaml, Pony, PureScript, QML, R, Racket, Scheme, SCSS, Starlark, VHDL, Wolfram and Zig callables, and Puppet classes. Each is compared over its whole body: every equation of a Haskell function, every clause of an Elixir or Erlang one.
+  - **Newly compared:** Agda, CMake, Clojure, Common Lisp, CUDA, Circom, Dart, Elixir, Elm, Erlang, F#, Fortran, GDScript, GLSL, Haskell, Julia, Jupyter notebooks, Lean, LLVM IR, MATLAB, Nix, OCaml, Pony, PureScript, QML, R, Racket, Scheme, SCSS, Starlark, VHDL, Wolfram and Zig callables, and Puppet classes, each over its whole body.
   - **More kinds:** classes, constructors, getters, setters, subscripts, macros, subroutines, mixins and SQL procedures join functions and methods.
-  - **What is not compared is counted.** The command prints, per language and kind, how many callables it saw and how many it could not compare (JSON: `no_shape_groups`, `summary.not_compared_no_shape`), so a language it is blind to reads as blind, not as clone-free.
-  - **Never compared:** in the newly added languages, a declaration with no body (a type-class signature, a Zig `extern fn`, an LLVM `declare`); Cap'n Proto, protobuf and Thrift methods; gnuplot and Make. Java, C# and Kotlin, which already compared body-less members, are unchanged.
-  - **Lisps, Elixir and Wolfram:** `(if ...)` and `(max ...)` are no longer clones. These grammars spell control flow as ordinary symbols, so the comparison keeps the words `if`, `when`, `case` and their kin.
-  - **Unmeasured complexity:** a cluster whose complexity could not be measured no longer passes `--min-complexity` as if it were complex. It is counted in a labelled line and shown with `--include-unknown-complexity`; a test-only cluster stays in the test bucket.
+  - **What is not compared is counted**, per language and kind (JSON: `no_shape_groups`, `summary.not_compared_no_shape`): a declaration with no body in the new languages, Cap'n Proto, protobuf and Thrift methods, gnuplot and Make. A language it is blind to reads as blind, not as clone-free; Java, C# and Kotlin, which already compared body-less members, are unchanged.
+  - **Lisps, Elixir and Wolfram:** `(if ...)` and `(max ...)` are no longer clones.
+  - **Unmeasured complexity** no longer passes `--min-complexity`; `--include-unknown-complexity` shows those clusters.
   - The view has its own schema version (`REPEAT_FINDER_SCHEMA_VERSION`, 0.2.0).
-- **A catalogue entry that declares a module fully read can now cover the module's classes too (ADR-0016 §7).** A `module_completeness` grant says every unlisted call into its module does no I/O. With a `types_read:` date (when its author read the module's classes), it also passes a call on a class defined there: `io.TextIOWrapper.reconfigure` under `io`, Go's `os.File.Sync` under `os`. It never covers a child module.
-  - **For catalogue authors:** whether a name is a class is taken from what the analyzer knows, not guessed from its spelling (scip-python's edge meta `slot_type_owner`; Go's split of a member, `os.File`, from a package, `os/exec`). A verdict's `load_bearing_grants` names the grant that passed the class.
+- **A catalogue entry that declares a module fully read can cover the module's classes too (ADR-0016 §7)**, once it carries a `types_read:` date: `io.TextIOWrapper.reconfigure` passes under `io`, Go's `os.File.Sync` under `os`. It never covers a child module. Whether a name is a class is taken from what the analyzer knows, not guessed from its spelling, and a verdict's `load_bearing_grants` names the grant that passed.
 
 ### Fixed
 
-- **With the scip-python backend, I/O on standard-library and third-party objects is classified.** scip-python names a call after the module or class whose type stub declares it, not the one the program wrote. The catalogue had rows only at the public names, so these calls went unclassified and withheld every verdict that depended on them.
-  - **Private and base modules:** `sqlite3.connect` arrives as `sqlite3.dbapi2.connect`, a socket's `send` as `_socket.socket.send`, `os.path.exists` as `genericpath.exists`. Rows for 74 such calls now sit at the names scip-python uses, and `scripts/typeshed-declarers` records where the stubs declare each catalogued call, so a test catches a row added without its twin.
-  - **Classes:** 21 shipped Python grants were re-read for their types (see Changed), with rows added where a type does I/O: `os.DirEntry` stat checks, `gzip.GzipFile` reads and writes, `logging` handler emits, the concrete `io` streams, among others.
-  - **Interfaces:** a call on `os.environ`, `sys.stdout` or an open file arrives labelled with an interface every mapping or stream shares (`typing.Mapping.get`, `typing.IO.write`). It now states no module, so it is classified by the receiver the program wrote (`os.environ.get`), or disclosed as a call whose receiver (the object the method is called on) could not be typed.
-  - On hypergumbo's own tree, all 23 of its claims about itself now reach a verdict on the scip-python map; before, none did.
-- **Python calls that do I/O inside modules the catalogue had declared fully read are now reported.** Re-reading 19 such standard-library modules found calls that do I/O and had no entry, so each passed a "never does this" claim. Each is now a finding:
-  - `inspect.stack()` and the other frame and source functions read source files;
-  - `os.removedirs`, `renames`, `sync` and seven more write the host filesystem;
-  - `tarfile.TarFile.list` prints, and `add` reads host files;
-  - `argparse` opens `@file` arguments, and `input()` writes its prompt;
-  - the `os` identity and scheduling setters change process state.
-- **Converting to or from local time counts as reading host information.** `time.localtime`, `mktime`, `ctime`, `strftime`, `tzset`, `datetime.fromtimestamp`, `astimezone()` and a naive `timestamp()` read the host's timezone, so a "never reads host information" claim no longer passes over them. `gmtime` and UTC conversions are unaffected.
-- **`os.popen(...).close()` is no longer reported as reading from the child.** It only waits for the child and returns its exit status.
-- **The argparse, cobra and memberlist linkers no longer read registrations out of comments, docstrings and unclosed calls.** A docstring mentioning `.set_defaults(` with no closing parenthesis could make the argparse linker bind an unrelated function as a subcommand handler; on hypergumbo's own tree that made two "no subprocess" claims read violated. The linkers now read source with comments and docstrings blanked, and a call that never closes registers nothing.
-- **Python analysis no longer re-reads the I/O catalogue each time it looks up a module that is not a file of the repository** (a slowdown that shipped in 11.0.0). On hypergumbo's own tree (2,608 Python files) the Python pass takes 208 s where it took 547 s, and a cold run of the whole tool 563 s where it took 935 s; the symbols and edges are the same.
-- **An LLVM IR `define`, `declare` or global no longer carries a `display_label`.** The field is reserved for stand-in symbols (ADR-0032); the name and signature already say what the label repeated.
+- **With the scip-python backend, I/O on standard-library and third-party objects is classified.** scip-python names a call after the module or class whose type stub declares it, and the catalogue had entries only at the public names, so such calls withheld every verdict that depended on them.
+  - **Private and base modules:** `sqlite3.connect` arrives as `sqlite3.dbapi2.connect`; 74 such calls now have entries at the names scip-python uses.
+  - **Classes:** 21 shipped Python grants were re-read for their classes, with entries where a class does I/O (`os.DirEntry`, `gzip.GzipFile`, `logging` handlers, the `io` streams).
+  - **Interfaces:** a call on `os.environ`, `sys.stdout` or an open file arrives labelled with a shared interface (`typing.Mapping.get`); it is now classified by the receiver the program wrote.
+  - On hypergumbo's own tree, all 23 claims about itself now reach a verdict on the scip-python map; before, none did.
+- **Python calls that do I/O inside modules the catalogue had declared fully read are now reported.** Re-reading 19 standard-library modules found `inspect.stack()` and its kin reading source files, `os.removedirs`, `renames`, `sync` and seven more writing the filesystem, `tarfile.TarFile.list` printing, `argparse` opening `@file` arguments, and the `os` identity setters. Each passed a "never does this" claim; each is now a finding.
+- **Converting to or from local time counts as reading host information**: `time.localtime`, `mktime`, `strftime`, `datetime.fromtimestamp`, `astimezone()` and a naive `timestamp()`. `gmtime` and UTC conversions do not.
+- **`os.popen(...).close()` is no longer reported as reading from the child.**
+- **The argparse, cobra and memberlist linkers no longer read registrations out of comments, docstrings and unclosed calls.** A docstring mentioning `.set_defaults(` could bind an unrelated function as a subcommand handler.
+- **Python analysis no longer re-reads the I/O catalogue for every module that is not a file of the repository** (a slowdown that shipped in 11.0.0): on hypergumbo's own tree the Python pass takes 208 s where it took 547 s, and a cold run of the whole tool 563 s where it took 935 s.
+- **An LLVM IR `define`, `declare` or global no longer carries a `display_label`**, which ADR-0032 reserves for stand-in symbols.
 
 ### Security
 
-- **The install commands no longer run a `pip.py` from the directory they are typed in.** Typed in a directory holding a `pip.py` (or a folder named `hypergumbo_core` or `tree_sitter_lean`), `hypergumbo uninstall-embeddings` ran that file with pip's arguments and reported success: Python puts the working directory first on its import path for `python -m pip`. `install-embeddings`, `uninstall-embeddings`, `build-grammars`, `add-extras` and `remove-extras` now start pip in the filesystem root. No analysis command was affected.
-- **`install-rust-analyzer` and `uninstall-rust-analyzer` act on your default toolchain wherever you type them.** Typed inside a repository whose `rust-toolchain.toml` pins a toolchain, the install added rust-analyzer to that toolchain, while hypergumbo's own checks use your default one: it reported success and the backend still read as not installed. Both commands now start rustup in the filesystem root, and their help says which toolchain they change.
-- **`scripts/tracker` falls back to `python3 -I`**, isolated, when no `hypergumbo-tracker` is installed: plain `python3 -m` would import a `hypergumbo_tracker` package from the directory it was typed in.
-- **The tracker sends nothing to openrouter.ai unless its config turns the precedence gate on** (`stop_hook.precedence_gate.enabled`, off when absent), which hypergumbo's config does not. `SECURITY.md` says so, and the I/O allowlist lists the call as a reviewed entry: the owner allowed that one call in `ALLOWED_WEBSITES.md`.
-- **A tracker config whose `sync.remote` or `sync.branch` is not a valid git name is refused at load.** A `--upload-pack=` value in a committed template had run a program on `htrac sync --prune --dry-run`. Details in the tracker's changelog (0.13.0).
+- **The install commands no longer run a `pip.py` from the directory they are typed in.** In a directory holding a `pip.py` (or a folder named `hypergumbo_core` or `tree_sitter_lean`), `hypergumbo uninstall-embeddings` ran that file with pip's arguments and reported success. `install-embeddings`, `uninstall-embeddings`, `build-grammars`, `add-extras` and `remove-extras` now start pip in the filesystem root. No analysis command was affected.
+- **`install-rust-analyzer` and `uninstall-rust-analyzer` act on your default toolchain wherever you type them.** Inside a repository that pins a toolchain, the install went to that toolchain and reported success, and the backend still read as not installed. Their help now says which toolchain they change.
+- **`scripts/tracker` falls back to `python3 -I`** when no `hypergumbo-tracker` is installed, so a `hypergumbo_tracker` package in the current directory is not imported.
+- **The tracker sends nothing to openrouter.ai unless its config turns the precedence gate on**, which hypergumbo's does not; the owner allowed that one call (`ALLOWED_WEBSITES.md`).
+- **A tracker config whose `sync.remote` or `sync.branch` is not a valid git name is refused**: a `--upload-pack=` value in a committed template had run a program. See the tracker's changelog (0.13.0).
 
 ### Development tools and CI
 
-#### Checks on hypergumbo itself
-
-- **The scheduled run checks hypergumbo's claims about itself on the scip-python map as well.** `scripts/check-self-claims --map FILE` compares them with their own snapshot (23 of 23 `confirmed_with_caveats`; the receiver is untyped at 10.4% of method call sites, against 74% on the tree-sitter map) and refuses a map scip-python did not contribute to. A pull request still runs the quicker tree-sitter check.
-- **The scip-python indexer gets an 11000 MB node heap** (was 9000) in `scripts/typed-self-map` and the scheduled run: it ran out of heap at 8192 MB on this tree.
-- **A site report shows the code a site's function reaches.** `scripts/show-site-reach` prints the bodies behind the names `scripts/show-site` only lists, two calls deep, from a forward slice (`scripts/site-slices`). What it leaves out it lists with the reason, and it checks the slice against a plain reading of the source: a name the function uses that the slice lacks is printed.
-- **The I/O allowlist says what the code does for two backends.** Its scip-typescript entries call the backend on by default when installed (they said opt-in), and the scip-python entry lists every program that launch starts. `scripts/show-site` shows the entry of a site inside a nested function, where it printed "no entry".
-- **A test holds each language's callables that `repeat-finder` cannot compare to a stated reason** (no body, no parse tree, an opaque body), and another checks, per language, that two clones share a shape and a third body does not. Every analyzer gets its shapes from one shared step.
-
-#### Test runs and installs
-
-- **`scripts/prepr` runs one test run, right after the seconds-long checks**: the self-selected run, with your named test files and the early docs and source gates at its front. It used to run a quick step first and the self-selected run after both long analyses. smart-test fronts the tests the catalogue, docs and playbook rules select and last run's failures, so a red run ends within minutes of its start.
-- **CI and the local dev install take every package version from one file, `.ci/constraints.txt`**, so a tool has one version everywhere: ruff had three across the local install and two CI steps, and CI ran pytest 8.4.2 against a local 9.0.3. `scripts/refresh-ci-constraints` regenerates the file. The nightly matrix stays unpinned on purpose, as the early warning that a fresh install broke; the scip-java pipeline, build backends, container images and apt packages are not pinned either.
-- **`pytest-textual-snapshot` is installed with `--no-deps` everywhere**, at an exact pin: its `syrupy==4.8.0` requires `pytest<9`, which pulled CI's pytest down a major.
-- **Four tests that failed by timing or by the signals they inherited no longer do**: two of `auto-pr`'s signal tests, `prepr`'s waiting test and smart-test's cycle-log test.
-
-#### Repository
-
-- **CODEOWNERS names the owner's account that has a seat on the repository** (`@josh-iterabloom`), so a required code-owner review can take effect. It now also covers the CI definitions (`.woodpecker/`, `.github/workflows/`), so a pull request cannot change the checks that judge it without the owner, and leaves the tracker's ops directories without an owner so tracker syncs are not held for review.
-- **Hypergumbo's `reference-transaction` and `post-checkout` hooks run `tracker git-hook`**, the tracker's command for restoring pending ops after `git reset --hard` or `git checkout`, instead of carrying their own copy of when to restore. What they do is unchanged.
-- **The tracker's web server is its `[serve]` extra**, so CI, `scripts/dev-install` and `scripts/release-check`'s audit install `hypergumbo-tracker[serve]`. With hypergumbo's config, which sets none of the tracker's new keys, its paths, sync target (origin/dev), token variable (`HG_GITHUB_TOKEN`), wrapper scripts and new-item statuses are unchanged.
-- **The agents' network allowlist gains two hosts**: Chrome's developer documentation and openrouter.ai (the tracker's one call).
-- **The release workflow reads its PyPI credential through a GitHub environment.**
+- **The scheduled run checks hypergumbo's claims about itself on the scip-python map as well** (`scripts/check-self-claims --map FILE`: 23 of 23 `confirmed_with_caveats`, the receiver untyped at 10.4% of method call sites against 74% on the tree-sitter map). A pull request still runs the tree-sitter check.
+- **`scripts/show-site-reach` prints the code an I/O allowlist site's function reaches**, two calls deep, from a forward slice. What it leaves out it lists with the reason, and it checks the slice against a plain reading of the source.
+- **The I/O allowlist's backend entries say what the code does**: scip-typescript is on by default when installed, and the scip-python entry lists every program that launch starts.
+- **`scripts/prepr` runs one test run, right after the quick checks**, and smart-test fronts last run's failures, so a red run ends within minutes of its start.
+- **CI and the local dev install take every package version from `.ci/constraints.txt`** (`scripts/refresh-ci-constraints` regenerates it), so a tool has one version everywhere; the nightly matrix stays unpinned on purpose, as the early warning that a fresh install broke. `pytest-textual-snapshot` is installed with `--no-deps`.
+- **CODEOWNERS names an account that can review, and covers the CI definitions**, so a pull request cannot change the checks that judge it without the owner.
+- **Hypergumbo's git hooks run `tracker git-hook`** to restore pending ops, and CI and `scripts/dev-install` install `hypergumbo-tracker[serve]`.
+- **Also:** an 11000 MB heap for the scip-python indexer; a test that holds each language's uncompared callables to a stated reason; four timing-dependent tests fixed; two hosts added to the agents' network allowlist; the release workflow reads its PyPI credential through a GitHub environment.
 
 ### Documentation
 
-- **The README's security section is brought up to December 2026**: the sizes of the code and the tests, the count of allowlisted call sites, the self-check's figures as the scheduled check measures them and a third caveat on it (some claims take hypergumbo's own path checks on trust), who reviewed the allowlist and from what, what the three checks leave out, and when a sketch hands its text to gitleaks. An early agent instruction is quoted as `AGENTS.md` had it.
-- **The README lists four more commands** (`dead-code-maybe`, `repeat-finder`, `config`, `compact`), `hypergumbo catalog`'s help says it lists passes and framework patterns, and the `--backend` help says what the scip-python backend starts.
-- **ADR-0066** (tracker ops are signed by the account that wrote them) and **ADR-0067** (the tracker's roles are person and agent) are accepted; audit 0034 records what the tracker's `by: human|agent` names.
+- **The README's security section is brought up to December 2026**: sizes, the count of allowlisted call sites, the self-check's figures and caveats, who reviewed the allowlist and from what, and what the three checks leave out.
+- **The README lists four more commands**, and the `catalog` and `--backend` help texts say what those do.
+- **ADR-0066** (signed tracker ops) and **ADR-0067** (the tracker's roles are person and agent) are accepted; audit 0034 records what `by: human|agent` names.
 
 ## [11.0.0] - 2026-12-09
 
