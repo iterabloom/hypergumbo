@@ -16,15 +16,15 @@ for focused LLM context.
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
 - **445** Python modules: 153 in the language packages, of which 121 register an analyzer; 65 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 11); 170 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 42 tracker
-- **78121** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 18390, of which 10505 are functions, methods or classes
-- **317053** edges, test code included, by type:
-  - calls: 176868
-  - contains: 72722
-  - imports: 28596
-  - references: 18192
-  - instantiates: 15188
-  - module_attr_ref: 3203
-  - other: 2284
+- **78272** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 18417, of which 10521 are functions, methods or classes
+- **317578** edges, test code included, by type:
+  - calls: 177172
+  - contains: 72853
+  - imports: 28644
+  - references: 18233
+  - instantiates: 15202
+  - module_attr_ref: 3211
+  - other: 2263
 
 ## Package Architecture
 
@@ -576,6 +576,7 @@ The `scripts/` directory contains operational tooling. Descriptions are extracte
 | `smart-test-bed` | Score smart-test's selectors on a small repo, in seconds (WI-damom). |
 | `tracker-path-linter` | Scan tracker items for stale file-path references. |
 | `typed-self-map` | the scheduled suite's self-map gates, run locally before a pull request. |
+| `typeshed-declarers` | Write the table of the class each python.yaml type row's method is declared on. |
 | `verify-tracker-pr` | Check if a tracker sync PR's ops data is already |
 | `yaml-catalog-index` | Index hypergumbo's YAML catalogs (canonical-registry view). |
 
@@ -1090,8 +1091,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: 4e4c5338c22a
-  commit_count: 11394
+  commit: 2d8e17e6ebf9
+  commit_count: 11421
   hypergumbo: 11.0.0
   python: 3.12.3
 -->
