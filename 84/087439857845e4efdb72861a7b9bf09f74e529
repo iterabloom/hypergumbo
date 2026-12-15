@@ -1,0 +1,3 @@
+Original commit body from d2084d6ec55e0fa3b0dcb4ba8aefc4fe09d33b52:
+
+README review fixes, in both README copies (root and the meta-package's): the safety question names v11.0; the dated statement says December (the day is still the owner's placeholder); the command list gains dead-code-maybe, repeat-finder, config and compact, and says what catalog prints. CLI help: catalog lists analysis passes (analyzers, linkers) and framework patterns, not only language analyzers; the --backend help no longer says scip-python 'executes nothing' (it runs none of the repository's code but starts pip and python from PATH in the repository's directory, as SECURITY.md and safety_zones.backend_index_scip_python say). prepr: DONE.
