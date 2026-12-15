@@ -1,0 +1,16 @@
+Original commit body from 4db47834cf7573a31c748c823bf801de18ea7ca7:
+
+WI-zihuh step 5, owner ruling 2026-12-15: the scheduled run judges hypergumbo's claims about itself on the scip-python map; the per-PR check stays on tree-sitter; a scheduled check on a map without the typed pass fails loudly.
+
+- scripts/check-self-claims --map FILE reads the claims off a prebuilt map and compares them with their own snapshot, docs/hypergumbo.claims.expected.scip.json (23 of 23 confirmed_with_caveats). Exit 1 on a map the scip_python pass did not contribute to; exit 2 on a missing map.
+- .woodpecker/full-suite.yml self-tree-validation and scripts/typed-self-map run it on the map they already build, after the two ratchets and whatever those returned; drift or a check that could not judge fails the step.
+- Kept: the scheduled tree-sitter self-claims-gate step and the per-PR arm, against the tree-sitter snapshot. The scheduled step is the only place a source change that moves a tree-sitter verdict is seen.
+- SECURITY.md (generated) and the README sentence state the untyped-receiver share on both maps: scip-python 2,453 of 23,518 (10.4%), tree-sitter 14,311 of 19,300 (74.2%), both measured 2026-12-15.
+
+The two snapshots differ on three claims, caveats only: add-extras-no-host-fs gains user_supplied_sanitizer with credited flows nonzero; repo-content-no-subprocess and runtime-cli-no-subprocess lose untyped_receiver.
+
+prepr PREPR_FINAL=1 PREPR_SELF_CLAIMS=1: DONE. The typed self-map ran the new gate on a fresh scip map of this branch: self-claims rc=0, 23 claims unchanged; tree-sitter self-claims 23 unchanged.
+
+Not shown here: the scheduled step's own run (Python 3.11 container, its own installed set). The first scheduled run after merge is that evidence.
+
+Addresses WI-zihuh-tabos-diluh-bihos-tanur-jogas-zanun-fafud
