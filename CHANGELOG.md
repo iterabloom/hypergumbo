@@ -34,6 +34,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 ### Development tools and CI
 
+- **`scripts/prepr` runs one test run, right after the seconds-long checks and before the self-check and the typed self-map**: the self-selected run, with your named test files and the early docs and source gates at its front; it used to run a separate quick step first and the self-selected run after both long analyses. smart-test now fronts the tests every relation rule selects (the catalogue, docs, playbook and fixture greps among them) and last run's failures, so a red run ends within minutes of its start.
 - **CODEOWNERS names the owner's account that has a seat on the repository** (`@josh-iterabloom`), so a required code-owner review can take effect; the account it named could not review. It now also covers the CI definitions (`.woodpecker/`, `.github/workflows/`), so a pull request cannot change the checks that judge it without the owner, and leaves the tracker's ops directories without an owner so tracker syncs are not held for review.
 - **Hypergumbo's `reference-transaction` and `post-checkout` hooks run `tracker git-hook`**, the tracker's command for restoring pending ops after `git reset --hard` or `git checkout`, instead of carrying their own copy of when to restore (not during a merge, pull, rebase or fetch, not on a file checkout, not while a sync holds the suppression lock). What they do is unchanged.
 
