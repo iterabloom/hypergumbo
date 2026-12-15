@@ -1,0 +1,7 @@
+Original commit body from 7e9e7fbb031071a8b46590186f662f69660f7e22:
+
+The security section said every sketch does. The scan runs when a
+gitleaks binary is found (hypergumbo's own, else one on PATH outside the
+repository), and --no-secret-scan skips it.
+
+Signed-off-by: jgstern-agent <josh-agent@iterabloom.com>
