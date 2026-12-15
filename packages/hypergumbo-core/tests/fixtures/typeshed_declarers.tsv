@@ -366,6 +366,7 @@ os	module	write	os	write
 os	module	writev	os	writev
 os._Environ	type	copy	os._Environ	copy
 os._Environ	type	setdefault	os._Environ	setdefault
+os._wrap_close	type	close	os._wrap_close	close
 os._wrap_close	type	read	io.TextIOBase	read
 os._wrap_close	type	readline	io.TextIOWrapper	readline
 os._wrap_close	type	readlines	io.TextIOWrapper	readlines
