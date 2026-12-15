@@ -202,6 +202,14 @@ inspect	module	trace	inspect	trace
 io	module	FileIO	io	FileIO
 io	module	open	-	
 io	module	open_code	io	open_code
+io.BufferedRWPair	type	peek	io.BufferedRWPair	peek
+io.BufferedReader	type	peek	io.BufferedReader	peek
+io.BufferedWriter	type	write	io.BufferedWriter	write
+io.FileIO	type	read	io.FileIO	read
+io.FileIO	type	write	io.FileIO	write
+io.TextIOWrapper	type	readline	io.TextIOWrapper	readline
+io.TextIOWrapper	type	readlines	io.TextIOWrapper	readlines
+io.TextIOWrapper	type	writelines	io.TextIOWrapper	writelines
 json	module	dump	json	dump
 locale	module	getdefaultlocale	locale	getdefaultlocale
 locale	module	getlocale	locale	getlocale

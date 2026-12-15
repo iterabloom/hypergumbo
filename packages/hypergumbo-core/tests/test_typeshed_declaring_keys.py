@@ -15,13 +15,14 @@ The declaring keys come from ``fixtures/typeshed_declarers.tsv``, which
 (CI has no scip-python; ``--check`` there finds a stale table). The test
 reads the table, not the stubs.
 
-DEFERRED. A declarer in a generic module (``typing.IO``, ``typing.Mapping``,
-the ``io`` classes) is shared by receivers that have nothing to do with I/O
-or with each other: ``sys.stdout.write`` arrives as ``typing.IO.write``, and
-so does a write to any ``IO``-typed value; ``os.environ.get`` arrives as
-``typing.Mapping.get``, and so does every annotated mapping's ``get``. A row
-there would classify all of them, so those labels wait for the receiver to
-survive into the label (WI-pajoj).
+INTERFACES. A declarer that is an interface (``typing.IO``,
+``typing.Mapping``, the abstract ``io`` bases) is shared by receivers that
+have nothing to do with I/O or with each other: ``sys.stdout.write`` is
+declared at ``typing.IO.write``, and so is a write to any ``IO``-typed value;
+``os.environ.get`` at ``typing.Mapping.get``, and so is every annotated
+mapping's ``get``. A row there would classify all of them, and none is
+needed: the scip-python translator states no module for such a call
+(``interface_declarers``, WI-pajoj), so the label never reaches the lookup.
 
 AGREEMENT. Where every receiver row of a declaring name is in the same
 sections, the declaring row is in exactly those. Where they differ (the
@@ -39,19 +40,20 @@ from typing import ClassVar
 import yaml
 
 import hypergumbo_core
+from hypergumbo_core.interface_declarers import is_interface_declarer
 
 TABLE = Path(__file__).parent / "fixtures" / "typeshed_declarers.tsv"
 CATALOGUE = Path(hypergumbo_core.__file__).parent / "io_primitives" / "python.yaml"
 NOT_ROWS = frozenset({"ambiguous_names", "stdlib_modules", "stdlib_provenance",
                       "module_completeness"})
 
-# Generic declarers: a row there would classify every call on the type. The
-# receiver-identity question is WI-pajoj.
-GENERIC_MODULES = frozenset({"typing", "typing_extensions", "io", "_io",
-                             "builtins", "abc", "collections.abc", "_collections_abc"})
-DEFERRED_KEYS = frozenset({"typing.IO", "typing.Mapping", "typing.MutableMapping",
-                           "io.TextIOWrapper", "io.TextIOBase", "io.BufferedIOBase",
-                           "io.IOBase"})
+# ``file`` is the syntax arm's name for what ``open()`` returned; it has no
+# stub. The type-aware label for the same object's calls is the class the stub
+# declares them at, so the two are one receiver for the agreement rule below.
+SYNTHETIC_RECEIVERS = (
+    ("file", "readline", "io.TextIOWrapper"), ("file", "readlines", "io.TextIOWrapper"),
+    ("file", "writelines", "io.TextIOWrapper"),
+)
 
 
 def _table() -> list[tuple[str, str, str, str, str]]:
@@ -79,9 +81,9 @@ def _rows() -> dict[tuple[str, str], dict[str, set[str]]]:
     return found
 
 
-def _is_generic(dkey: str) -> bool:
-    return any(dkey == m or (dkey.startswith(m + ".") and dkey.count(".") == m.count(".") + 1)
-               for m in GENERIC_MODULES)
+def _is_interface(dkey: str) -> bool:
+    """Is the declaring key an interface, which no producer states?"""
+    return is_interface_declarer(dkey.rpartition(".")[0], dkey)
 
 
 class TestTheTableMatchesTheCatalogue:
@@ -107,19 +109,20 @@ class TestTheDeclaringKeyCarriesTheRow:
         return [t for t in _table()
                 if t[3] not in ("", "-") and (t[3], t[4]) != (t[0], t[2])]
 
-    def test_only_the_known_generic_declarers_are_deferred(self) -> None:
-        generic = {t[3] for t in self._moves() if _is_generic(t[3])}
-        assert generic <= DEFERRED_KEYS, (
-            f"new generic declarers {sorted(generic - DEFERRED_KEYS)}: a row there "
-            "classifies every call on the type; defer it here, with a reason"
-        )
+    def test_the_interfaces_the_stubs_move_rows_to_are_the_known_ones(self) -> None:
+        """The set the rule exempts on this catalogue, so a new member is seen."""
+        interfaces = {t[3] for t in self._moves() if _is_interface(t[3])}
+        assert interfaces == {"typing.IO", "typing.Mapping", "typing.MutableMapping",
+                              "io.TextIOBase", "io.BufferedIOBase", "io.IOBase"}
 
     def test_every_declaring_key_has_the_row(self) -> None:
         rows = _rows()
         by_target: dict[tuple[str, str], list[tuple[str, str, str]]] = defaultdict(list)
         for key, kind, name, dkey, dname in self._moves():
-            if not _is_generic(dkey):
+            if not _is_interface(dkey):
                 by_target[(dkey, dname)].append((key, kind, name))
+        for key, name, dkey in SYNTHETIC_RECEIVERS:
+            by_target[(dkey, name)].append((key, "type", name))
         problems = []
         for (dkey, dname), receivers in sorted(by_target.items()):
             # Either kind: with a module hint the lookup matches a method
@@ -162,7 +165,7 @@ class TestScipLabelsClassify:
                for n, m, c, _b in self.MEASURED}
         assert got == {(n, m): b for n, m, _c, b in self.MEASURED}
 
-    def test_the_generic_labels_stay_unrowed(self) -> None:
+    def test_the_interface_labels_stay_unrowed(self) -> None:
         # sys.stdout.write -> typing.IO.write; os.environ.get -> typing.Mapping.get.
         from hypergumbo_core.io_boundary import load_catalog
         cat = load_catalog("python", include_defaults=False)

@@ -306,6 +306,9 @@ class TestShippedCatalogueHasTheShape:
             # Constructors that open a file (fs_write / fs_read) whose objects'
             # methods are rowed too (WI-zihuh's type re-read).
             "logging.FileHandler", "gzip.GzipFile",
+            # io.FileIO(path) opens the path and its read / write are rowed
+            # (WI-pajoj's io stream rows).
+            "io.FileIO",
         }
 
     @pytest.mark.parametrize("language", ["bash", "go", "javascript", "rust"])

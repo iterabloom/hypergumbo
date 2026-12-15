@@ -140,6 +140,50 @@ class TestTheSourceIsAnInRepoSymbol:
         assert edges == []
 
 
+class TestACallDeclaredAtAnInterfaceStatesNoModule:
+    """WI-pajoj: ``os.environ.get`` arrives as ``typing/Mapping#get().``; the
+    declarer is what the receiver satisfies, not the receiver."""
+
+    STD = "scip-python python python-stdlib 3.11"
+
+    def _edges(self, *callees: str):
+        caller = f"{PKG} `m`/f()."
+        occurrences = [(caller, DEF, [0, 0, 20, 0])]
+        occurrences += [(callee, 0, [2 + i, 4, 8]) for i, callee in enumerate(callees)]
+        _, edges = translate_scip_python_to_hg(_index(_doc("m.py", [caller], occurrences)), run_id="r")
+        return edges
+
+    def test_the_edge_is_the_syntax_arms_module_less_one(self) -> None:
+        [edge] = self._edges(f"{self.STD} typing/Mapping#get().")
+        assert edge.dst == "python:external:0-0:get:unresolved"
+        assert edge.dst_ref is None and edge.is_resolved is False
+        assert edge.meta["interface_declarer"] == "typing.Mapping"
+        assert edge.meta["callee_name"] == "get" and edge.meta["call_construct"] == "method"
+        assert "slot_type_owner" not in edge.meta
+
+    def test_an_abstract_io_base_abstains_and_a_concrete_stream_does_not(self) -> None:
+        base, concrete = self._edges(f"{self.STD} io/TextIOBase#write().",
+                                     f"{self.STD} io/TextIOWrapper#readline().")
+        assert base.dst_ref is None and base.meta["interface_declarer"] == "io.TextIOBase"
+        assert concrete.dst_ref == ExternalRef(lang="python", module_path="io.TextIOWrapper", name="readline")
+        assert concrete.meta["slot_type_owner"] == "io" and "interface_declarer" not in concrete.meta
+
+    def test_a_function_of_an_interface_module_keeps_its_module(self) -> None:
+        [edge] = self._edges(f"{self.STD} typing/cast().")
+        assert edge.dst_ref == ExternalRef(lang="python", module_path="typing", name="cast")
+
+    def test_two_interfaces_declaring_one_name_each_keep_their_own(self) -> None:
+        """Both land on one module-less dst, so the edge is matched by its
+        symbol, not by its dst."""
+        first, second, again = self._edges(
+            f"{self.STD} typing/IO#close().", f"{self.STD} io/IOBase#close().",
+            f"{self.STD} typing/IO#close().",
+        )
+        assert first.dst == second.dst == "python:external:0-0:close:unresolved"
+        assert [e.meta["interface_declarer"] for e in (first, second, again)] == [
+            "typing.IO", "io.IOBase", "typing.IO"]
+
+
 class TestExternalEdgeCases:
     def test_a_repeated_external_callee_is_resolved_once_and_emitted_per_site(self) -> None:
         caller, callee = f"{PKG} `m`/f().", "scip-python python python-stdlib 3.11 pathlib/Path#glob()."

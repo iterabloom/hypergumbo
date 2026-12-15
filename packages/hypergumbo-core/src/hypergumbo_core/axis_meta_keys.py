@@ -1968,6 +1968,18 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 "``slot_type_owner_values`` and no stamp.",
                 applicable_edge_types=_CALL_FAMILY_EDGE_TYPES,
                 per_call_site=True),
+    MetaKeySpec("interface_declarer", AXIS_EDGE_META,
+                "On a module-less call edge: the interface whose stub "
+                "declares the callee (``typing.Mapping`` for "
+                "``os.environ.get``), stated by a type-aware producer that "
+                "resolved the call to a protocol or abstract base and so "
+                "learned nothing about the receiver's module "
+                "(``interface_declarers.is_interface_declarer``, WI-pajoj). "
+                "It is what the receiver satisfies, never where the code "
+                "that runs lives, so no consumer may read it as the module. "
+                "PER CALL SITE.",
+                applicable_edge_types=_CALL_FAMILY_EDGE_TYPES,
+                per_call_site=True),
     MetaKeySpec("scip_dst_symbol", AXIS_EDGE_META,
                 "The raw SCIP symbol string of the edge's target (the "
                 "referenced symbol or the relationship's other end), before "
