@@ -30,6 +30,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 ### Security
 
+- **The I/O allowlist no longer records the tracker's openrouter.ai call as an open finding.** The owner allowed that one call (it is listed in `ALLOWED_WEBSITES.md`), and it runs only when the tracker's config turns the precedence gate on and `OPENROUTER_API_KEY` is set; `SECURITY.md` drops it from its list of findings.
 - **`scripts/tracker` falls back to `python3 -I`**, isolated, when no `hypergumbo-tracker` is installed: plain `python3 -m` would import a `hypergumbo_tracker` package from the directory it was typed in.
 - **The tracker sends nothing to openrouter.ai from hypergumbo's own sessions unless its config turns the precedence gate on**, which hypergumbo's config does not (`stop_hook.precedence_gate.enabled`, off when absent); SECURITY.md says so. A tracker config whose `sync.remote` or `sync.branch` is not a valid git name is refused at load: a `--upload-pack=` value in a committed template had run a program on `htrac sync --prune --dry-run`. Details in the tracker's changelog (0.13.0).
 - **The install commands no longer run a `pip.py` from the directory they are typed in.** `install-embeddings`, `uninstall-embeddings`, `build-grammars`, `add-extras` and `remove-extras` start pip as `python -m pip`, and two checks as `python -c`, and Python puts the working directory first on its import path for both. Typed in a directory holding a file `pip.py` (or a folder named `hypergumbo_core` or `tree_sitter_lean`), `hypergumbo uninstall-embeddings` ran that file with pip's arguments and reported success. The nine launches now start in the filesystem root. No analysis command was affected.
@@ -50,6 +51,10 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **The I/O allowlist says what the code does for two backends.** Its scip-typescript entries call the backend on by default when installed (they said opt-in), and the scip-python entry lists every program that launch starts and where its script lives. `scripts/show-site` shows the entry of a site inside a nested function, where it printed "no entry".
 - **CI and the local dev install take every package version from one file, `.ci/constraints.txt`.** Each install in the per-PR and scheduled full-suite pipelines and in `scripts/dev-install` passes `-c .ci/constraints.txt`, so a tool has one version everywhere: before, ruff was 0.15.0 locally, the newest 0.15.x in the lint step and 0.17.7 in the pytest step, and CI ran pytest 8.4.2 against a local 9.0.3. `scripts/refresh-ci-constraints` regenerates the file from the install lines themselves, resolving them together and holding back any release that Python 3.11 or 3.12 cannot install. The nightly matrix stays unpinned on purpose, as the early warning that a fresh install broke. Not pinned: the scip-java pipeline (its image's Python 3.14 cannot be checked from a developer machine), build backends, container images and apt packages.
 - **`pytest-textual-snapshot` is installed with `--no-deps` everywhere**, at an exact pin: its `syrupy==4.8.0` requires `pytest<9`, which pulled CI's pytest down a major.
+
+### Documentation
+
+- **The README's security section is brought up to December 2026**: the sizes of the code and the tests (about 390,000 and 825,000 lines), the count of allowlisted call sites (about 360), and a third caveat on the self-check, that six of the 23 claims take hypergumbo's own path checks on trust.
 
 ## [11.0.0] - 2026-12-09
 
