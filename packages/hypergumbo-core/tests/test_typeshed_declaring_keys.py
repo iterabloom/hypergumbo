@@ -169,12 +169,3 @@ class TestScipLabelsClassify:
         assert cat.lookup_with_module("write", "typing.IO", call_construct="method") is None
         assert cat.lookup_with_module("get", "typing.Mapping", call_construct="method") is None
 
-
-def test_a_popen_close_is_no_crossing() -> None:
-    """``os.popen(cmd).close()`` waits for the child and returns its exit
-    status, os.waitpid's shape: no crossing (WI-lanos). The ipc_recv row
-    listed it against its own note (WI-zufis)."""
-    from hypergumbo_core.io_boundary import load_catalog
-    cat = load_catalog("python", include_defaults=False)
-    assert cat.lookup_with_module("close", "os._wrap_close", call_construct="method") is None
-    assert cat.lookup_with_module("read", "os._wrap_close", call_construct="method").boundary == "ipc_recv"

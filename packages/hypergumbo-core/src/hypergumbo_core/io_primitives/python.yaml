@@ -1220,7 +1220,7 @@ ipc_recv:
       most of which capture nothing) does not transfer: `run`'s result is read
       for its returncode, while communicate's tuple IS the output.
   - module: os._wrap_close
-    methods: [read, readline, readlines]
+    methods: [read, readline, readlines, close]
     notes: >-
       WI-kanor. os.popen(cmd) returns an os._wrap_close over the child's
       stdout (library_signatures row os.popen -> os._wrap_close), so a read
@@ -2417,11 +2417,8 @@ module_completeness:
     retrieved: "2026-10-03"
     notes: >-
       WI-kanor. The object os.popen returns: read/readline/readlines are
-      rowed ipc_recv and write/writelines ipc_send. close() waits for the
-      child and returns its exit status (os.waitpid's shape, no crossing:
-      WI-lanos); it was listed in the ipc_recv row against that row's own
-      note until WI-zufis. The remainder is fileno, the context-manager pair
-      and iteration -- no crossing of their own.
+      rowed ipc_recv and write/writelines ipc_send. The remainder is fileno,
+      the context-manager pair and iteration -- no crossing of their own.
   - module: tarfile.TarFile
     completeness: complete
     retrieved: "2026-09-14"

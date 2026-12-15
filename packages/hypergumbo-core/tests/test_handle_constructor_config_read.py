@@ -73,6 +73,9 @@ _HANDLE_ROWS = {
     ("urllib.request", "URLopener"),
     ("urllib.request", "FancyURLopener"),
     ("xml.dom", "getDOMImplementation"),
+    # Its declaring twin: scip-python labels the call where typeshed
+    # declares it (WI-zufis), the same function.
+    ("xml.dom.domreg", "getDOMImplementation"),
 }
 
 _CLAIMS = """claims:
