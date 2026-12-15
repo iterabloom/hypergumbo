@@ -3183,11 +3183,12 @@ fi
 # moved the median first failure from four fifths of the way through the file
 # list to one fifth, with a group that is a fiftieth of the files). Then
 # every other rule that names a test for its relation to the change: the
-# catalogue, docs, playbook and fixture greps, the confidence-site gate and
+# catalogue, docs and playbook greps, the confidence-site gate and
 # the early gates (WI-zakag: the run records of 2026-12-14 had six catalogue
 # failures, all selected by the catalogue grep and none fronted, at places
 # 617 to 1391). The rules that add a whole suite or directory (the root
-# suite, a conftest's directory) front nothing. Then everything else.
+# suite, a conftest's directory, every test under a changed fixture's
+# tests directory: 586 files on a fixture edit) front nothing. Then everything else.
 #
 # RUN_ORDER_FRONT keeps which rule names each file (group<TAB>file, the
 # first rule that names a file wins): for the cost order below, and for the
@@ -3211,7 +3212,6 @@ RUN_ORDER_FRONT=$( {
     printf '%s\n' "${CATALOGUE_GATE_TESTS:-}" | sed '/^$/d; s/^/catalogue_reads\t/'
     printf '%s\n' "${DOC_GATE_TESTS:-}" | sed '/^$/d; s/^/docs_reads\t/'
     printf '%s\n' "${PLAYBOOK_GATE_TESTS:-}" | sed '/^$/d; s/^/playbook_reads\t/'
-    printf '%s\n' "${FIXTURE_TESTS:-}" | sed '/^$/d; s/^/fixture_reads\t/'
     printf '%s\n' "${CONFIDENCE_GATE_TEST:-}" | sed '/^$/d; s/^/confidence_gate\t/'
     printf '%s\n' "${EARLY_GATE_TESTS:-}" | sed '/^$/d; s/^/early_gate\t/'
 } | awk -F'\t' 'NR==FNR { run[$0]; next } ($2 in run) && !seen[$2]++' \
