@@ -1,0 +1,27 @@
+Original commit body from ca91e23c241a702b960dfd89232d7a1c8fed25a8:
+
+Adds a fast search to `htrac tui`, the most common use being to type an item ID.
+
+## What it does
+- `/` opens a search pane docked above the item list. While its query is not empty, the list holds **exactly** the hits, best first:
+  1. item-ID matches: exact, then prefix (with or without the `WI-`/`INV-` kind prefix), then substring (4+ characters);
+  2. keyword matches ranked by TF-IDF over title (weighted), description, tags, string fields and live discussion. Every word must match, and each word also matches as a prefix, so the list narrows as you type.
+- A **within filters** checkbox chooses whether the status/tag filters apply to the hits (off by default, so an ID search finds any item).
+- **Enter** moves focus to the hits. **Esc** closes the pane and restores the ordinary list with the cursor's item still selected and centred in view; if the filters hide that item it stays listed (appended) until the cursor leaves it.
+- In tree view the hits show as a table while the pane is open; closing returns to the tree with the item's node selected.
+- Reordering (`<`/`>`) is refused while the list shows hits, since their order is the ranking.
+
+## How
+- New `hypergumbo_tracker/search.py` reuses `clusters.py`'s tokenizer and TF-IDF vectorizer, with no document-frequency cut (a word in one item is the most useful search term).
+- On this repo's tracker (4142 items, 2.8M tokens) an index build takes ~2 s and a query 0.2-18 ms, so ID matching runs without an index, and the keyword index builds in a Textual worker thread when the pane opens (and after reloads while it is open). Until a rebuild finishes, the previous index answers keyword queries, restricted to items that still exist.
+- Removes the old text filter input, which no key has opened since 181022920, and the tests that drove it by setting its private flag.
+
+## Checks
+- `scripts/prepr` (PREPR_FINAL=1) on the pre-rebase commits: quick tests, io-allowlist, claims coverage, typed self-map (PASS) and the self-selected run (3944 passed) all green. Its final step stopped because I had pinned PYTHONPATH to the tracker package alone, so the other packages' tests imported the main checkout's source. Re-run separately with every package pinned to the worktree: `check-package-coverage --serial` for the other 8 packages all PASSED (tracker had passed within prepr), and `smart-test tests/ packages/hypergumbo/tests -n 3`: 3627 passed.
+- Then rebased onto dev (31 commits, none touching the tracker; the two feature commits applied cleanly) and regenerated ARCHITECTURE.md and the test manifest.
+- The six TUI snapshot SVGs changed only by the footer's new `/ Search` entry.
+
+## Integration (second session, 2026-12-15)
+- dev had moved since the rebase above, so the two feature commits were cherry-picked onto dev `a70cefe6f` under this branch name; the tracker's `src` and `tests` trees are identical to `jgstern-agent/feat/htrac-tui-search` at `55a6e26c1`. The only conflict was the tracker changelog, whose Unreleased section had been reorganized: the search entry now sits under Added, "TUI", with a line in the Summary.
+- One commit added: completeness grants in hypergumbo's own overlay for `textual.scroll_view` and `textual.widgets._checkbox`. Without them the scip-python self-claims check, which the scheduled run now executes, read all 23 claims inconclusive on this branch (the pane calls `DataTable.scroll_to`, declared at `ScrollView`, and reads `Checkbox.Changed`). Both files were read whole in textual 7.5.0; neither does I/O.
+- `scripts/prepr` with `PREPR_FINAL=1 PREPR_SELF_CLAIMS=1` on the integrated branch: DONE. Self-selected run 5070 passed; tree-sitter self-claims 23 unchanged; typed self-map PASS, its scip-python self-claims 23 unchanged; every package at 100% coverage alone; tests no package owns 3660 passed. ARCHITECTURE.md and the manifest were regenerated there.
