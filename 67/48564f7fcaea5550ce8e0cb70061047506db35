@@ -1,0 +1,12 @@
+Original commit body from f36c51f34c064fd86d57e8f05e567d885cf0a8f3:
+
+With the scip-python backend, a standard-library call is labelled with the module or class where typeshed DECLARES it (`sock.send` -> `_socket.socket.send`, `sqlite3.connect` -> `sqlite3.dbapi2.connect`, `os.path.exists` -> `genericpath.exists`, `warnings.warn` -> `_warnings.warn`), so a row keyed on the public name missed it and the call read as untraced external I/O.
+
+- `scripts/typeshed-declarers` reads scip-python's bundled typeshed stubs and writes `tests/fixtures/typeshed_declarers.tsv` (with `--check` for staleness); `test_typeshed_declaring_keys.py` requires every python row whose name typeshed declares elsewhere to have a row at the declaring key with the same boundaries, and checks measured scip labels classify.
+- python.yaml: 74 declaring-key rows; scope gates admit the declaring modules; py.py lets a declaring twin share its public type's bare name; three launch twins join HIGH_RISK_PRIMITIVES.
+- Generic declarers (typing.IO, typing.Mapping, io base classes) are deferred to WI-pajoj.
+- `os._wrap_close.close` stays as rowed (a pinned test disagrees with the row's note; question to the owner).
+
+Evidence: a fixture program's io-boundaries under scip moves sqlite3.dbapi2.connect, _socket.socket.send, _socket.gethostbyname, genericpath.exists, os._Environ.copy, ctypes.LibraryLoader.LoadLibrary, socketserver.BaseServer.serve_forever and _warnings.warn from untraced into their boundaries. prepr PREPR_FINAL=1 PREPR_SELF_CLAIMS=1: DONE.
+
+Addresses WI-zufis-sikat-tukif-folip-ramom-futag-kalis-rinos
