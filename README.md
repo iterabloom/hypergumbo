@@ -166,7 +166,7 @@ hypergumbo symbols [path]      # Browse symbols with connectivity
 hypergumbo explain <symbol>    # Detailed symbol info
 hypergumbo test-coverage       # Analyze test coverage (transitive)
 hypergumbo jank [path]         # Churn over history, by package and quarter
-hypergumbo catalog             # List analysis passes
+hypergumbo catalog             # List analysis passes (analyzers, linkers) and framework patterns
 ```
 
 Useful flags:
