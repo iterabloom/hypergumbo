@@ -1,0 +1,5 @@
+Original commit body from b08ec5d5aeda857afc8fe965bd668fa440a6a35c:
+
+prepr's quick step and self-selected run become one smart-test run, right after the seconds-long checks and before check-self-claims and the typed self-map. smart-test runs the caller's named files (SMART_TEST_ALSO) and the early gates (call-anchor + allowlist-commands on a package-source change; docs prose gates on a source/docs/top-level .md change) in a local selected run, and fronts every rule that selects a test for its relation to the change (catalogue, docs, playbook and fixture greps, confidence gate, early gates, named files) plus last run's failures. Evidence: on 2026-12-14 the self-selected run stopped six of seven red pre-PR runs, its failures at places 617-1391 of its order, each after 20-35 min of analyses that feed it nothing. Governance text (AGENTS.md, the multi-package playbook, the transcript-hook summary) changes 'self-map before the self-selected tests' to 'after'; owner approved self-merge via auto-pr, 2026-12-15. prepr on itself: DONE; the real run fronted the named file, 7 early gates and a playbook reader.
+
+Addresses WI-zakag-pukov-hafaz-kitip-fosib-tuhuk-puzun-dihin
