@@ -1271,3 +1271,22 @@ module_completeness:
     notes: >-
       textual/widgets/_tree.py. Tree, TreeNode, TreeNodes: in-memory nodes
       and cursor; no I/O.
+  - module: textual.scroll_view
+    completeness: complete
+    retrieved: "2026-12-15"
+    types_read: "2026-12-15"
+    notes: >-
+      textual/scroll_view.py (textual 7.5.0, read whole). ScrollView, the
+      base of DataTable and Tree: scroll offsets, scrollbar positions and
+      refresh regions in memory. scroll_to calls Widget._scroll_to;
+      refresh_line / refresh_lines mark a region dirty. No I/O. tui.py
+      calls scroll_to on its tables.
+  - module: textual.widgets._checkbox
+    completeness: complete
+    retrieved: "2026-12-15"
+    types_read: "2026-12-15"
+    notes: >-
+      textual/widgets/_checkbox.py (textual 7.5.0, read whole, 26 lines).
+      Checkbox and its Changed message: two properties that return the
+      widget the message came from. No I/O. tui.py reads Changed.checkbox
+      and Changed.value in its search pane's handler.
