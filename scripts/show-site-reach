@@ -1,0 +1,344 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Print the code an I/O allowlist site's function REACHES, for a human reviewing the sheet.
+
+    scripts/show-site-reach gitleaks:257 --slice slices/hypergumbo_core.gitleaks__install_gitleaks.slice.json [--shared shared.tsv] [--whole]
+    scripts/show-site-reach --shared-from slices/ [--at-least 4]   # the helpers many functions reach, for --shared
+    scripts/show-site-reach --print-shared shared.tsv              # their bodies, once
+
+`scripts/show-site` prints the function around a site and NAMES what it reads and calls. A claim often rests on a body
+behind one of those names. This prints those bodies, from a forward slice of the function (`scripts/site-slices`, or
+`hypergumbo slice --entry F --max-hops 2 --exclude-imports --inline`). With --whole, show-site's own report comes first.
+
+THE SLICE IS HYPERGUMBO'S; EVERYTHING DONE WITH IT HERE IS NOT. This script imports the standard library, PyYAML and
+show-site. It reads the slice as a file, decides what to print by the rules below, and then CHECKS the slice against
+its own reading of the source: every module-level def and constant the function uses, in its own file or imported
+from another file of the repository, must be in the slice. A name that is not is printed under the cross-check. That is
+what makes a call the map missed visible, and it is why a reader may lean on the bodies printed here.
+
+WHAT IS PRINTED, AND WHAT IS ONLY NAMED. Nothing the slice reached is dropped silently; each thing is in one list.
+1. IN FULL: a first-party function or constant that DECIDES WHAT THE MARKED LINES DO, and what those functions reach
+   in turn. That is a function called in a statement of the enclosing function that feeds the marked lines (it assigns
+   a name the lines read, transitively) or guards them (the test of an enclosing `if`/`while`/`for`/`with`, or of an
+   `if` that returns or raises). Names are matched as written (`x`, `self.x`). A call on a name (`buf.append(v)`)
+   counts as assigning it, and so does a call made for its effect that is passed it (`fill(buf)` as a statement);
+   a call whose result is kept (`n = fill(buf)`) assigns `n` alone, which is the rule's known blind spot. What is
+   done WITH the marked lines' result is in the enclosing function, which show-site prints whole; a function that
+   only consumes that result is in list 4. With no marked line, everything is printed.
+2. OWN ROWS: a reached function that holds allowlist sites of its own is named with them and not followed. It is read
+   under its own row, where its body and what IT reaches are printed.
+3. SHARED: a helper named in the --shared file is printed once, by --print-shared, and named here.
+4. ELSEWHERE: a function the enclosing function calls that neither feeds nor guards the marked lines, one line each
+   with the line it is called at, not followed.
+5. OUTSIDE THE REPOSITORY: names only; there is no body to print.
+A class is one line: what runs is a method, and a method the slice reached is a node of its own.
+"""
+import argparse
+import ast
+import importlib.machinery
+import importlib.util
+import json
+import sys
+from collections import Counter, namedtuple
+from pathlib import Path
+
+import yaml
+
+Node = namedtuple("Node", "id name kind path start end")
+CALLABLE = ("function", "method")
+COMPOUND = (ast.If, ast.While, ast.For, ast.AsyncFor, ast.With, ast.AsyncWith, ast.Try, ast.Match)
+
+
+def load_show_site():
+    loader = importlib.machinery.SourceFileLoader("show_site", str(Path(__file__).with_name("show-site")))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("show_site", loader))
+    loader.exec_module(module)
+    return module
+
+
+ss = load_show_site()
+
+
+def read_slice(path: Path):
+    """(nodes by id, edges as (src, dst, lines), entry ids, the slice's depth in hops or None)."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    feature = data.get("feature", data)
+    if "nodes" not in feature or "edges" not in feature:
+        raise ValueError(f"{path.name} carries no nodes: write it with --inline, or with scripts/site-slices")
+    nodes = {}
+    for n in feature["nodes"]:
+        span = n.get("span") or {}
+        nodes[n["id"]] = Node(n["id"], n.get("name") or "", n.get("kind") or "", n.get("path") or "",
+                              span.get("start_line") or 0, span.get("end_line") or 0)
+    edges = []
+    for e in feature["edges"]:
+        lines = set((e.get("meta") or {}).get("call_lines") or []) | ({e["line"]} if e.get("line") else set())
+        edges.append((e["src"], e["dst"], lines))
+    hops = (feature.get("query") or {}).get("hops")
+    return nodes, edges, list(feature.get("entry_nodes") or []), hops
+
+
+def keys(node: ast.AST, ctx: type) -> set:
+    """Names as written in `node` with context `ctx`: `x`, `self.x`. A store also counts what a call may change."""
+    out = set()
+    for n in ast.walk(node):
+        if isinstance(n, ast.Name) and isinstance(n.ctx, ctx):
+            out.add(n.id)
+        elif isinstance(n, ast.Attribute) and isinstance(n.ctx, ctx):
+            out.add(ast.unparse(n))
+        if isinstance(n, ast.Call) and ctx is ast.Store and isinstance(n.func, ast.Attribute):
+            out.add(ast.unparse(n.func.value))  # buf.append(v) changes buf
+    if ctx is ast.Store and isinstance(node, ast.Expr) and isinstance(node.value, ast.Call):  # fill(buf), for its effect
+        passed = node.value.args + [k.value for k in node.value.keywords]
+        out |= {ast.unparse(a) for a in passed if isinstance(a, (ast.Name, ast.Attribute))}
+    return out
+
+
+def header(stmt: ast.stmt) -> list:
+    """The part of a statement that runs at its own line: all of a simple one, the test or items of a compound one."""
+    if isinstance(stmt, (ast.If, ast.While)):
+        return [stmt.test]
+    if isinstance(stmt, (ast.For, ast.AsyncFor)):
+        return [stmt.target, stmt.iter]
+    if isinstance(stmt, (ast.With, ast.AsyncWith)):
+        return list(stmt.items)
+    if isinstance(stmt, ast.Match):
+        return [stmt.subject]
+    return [] if isinstance(stmt, (ast.Try, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) else [stmt]
+
+
+def data_path_lines(fn: ast.AST, marked: list) -> set | None:
+    """The lines of the statements that feed or guard the marked lines; None when no line is marked."""
+    if not marked:
+        return None
+    stmts = [s for s in ast.walk(fn) if isinstance(s, ast.stmt) and s is not fn]
+    span = {id(s): (s.lineno, max(getattr(h, "end_lineno", s.lineno) for h in header(s)) if header(s) else s.lineno) for s in stmts}
+    loads = {id(s): set().union(*(keys(h, ast.Load) for h in header(s))) if header(s) else set() for s in stmts}
+    stores = {id(s): set().union(*(keys(h, ast.Store) for h in header(s))) if header(s) else set() for s in stmts}
+    on = {id(s) for s in stmts if header(s) and any(span[id(s)][0] <= m <= span[id(s)][1] for m in marked)}
+    for s in stmts:  # guards: a compound statement around a marked line, and an `if` that leaves the function
+        around = isinstance(s, COMPOUND) and any(s.lineno <= m <= s.end_lineno for m in marked)
+        leaves = isinstance(s, ast.If) and any(isinstance(b, (ast.Return, ast.Raise)) for b in s.body + s.orelse)
+        if around or leaves:
+            on.add(id(s))
+    want = set().union(*(loads[i] for i in on)) if on else set()
+    changed = True
+    while changed:
+        changed = False
+        for s in stmts:
+            if id(s) not in on and stores[id(s)] & want:
+                on.add(id(s))
+                want |= loads[id(s)]
+                changed = True
+    return {n for s in stmts if id(s) in on for n in range(span[id(s)][0], span[id(s)][1] + 1)}
+
+
+class Source:
+    """The repository's files, parsed once: a node's qualified def, its lines, a module-level binding."""
+
+    def __init__(self, root: Path):
+        self.root, self.trees, self.texts = root, {}, {}
+        self.allowlist = yaml.safe_load((root / ss.ALLOWLIST).read_text(encoding="utf-8"))["modules"]
+
+    def tree(self, path: str):
+        if path not in self.trees:
+            self.texts[path] = (self.root / path).read_text(encoding="utf-8").splitlines()
+            self.trees[path] = ast.parse("\n".join(self.texts[path]))
+        return self.trees[path]
+
+    def first_party(self, node: Node) -> bool:
+        return bool(node.path) and node.start > 0 and (self.root / node.path).is_file()
+
+    def own_rows(self, node: Node) -> list:
+        """The allowlist sites of the def at this node (and of defs nested in it), as `family primitive xN`."""
+        fn = ss.enclosing(self.tree(node.path), node.start)
+        block = self.allowlist.get(ss.dotted(self.root / node.path, self.root), {})
+        mine = [s for s in block.get("sites", []) if fn and (s["function"] + ".").startswith(fn.name + ".")]
+        return [f"{s['family']} {s['primitive']} x{s.get('count', 1)}" for s in mine]
+
+    def body(self, node: Node) -> list:
+        """The source lines of a constant (the statement that binds it) or of a def (decorators included), located
+        in the file as it is NOW. A def that is not where the slice says is a slice of another tree: refused."""
+        tree, name = self.tree(node.path), node.name.rsplit(".", 1)[-1]
+        if node.kind not in CALLABLE:
+            stmt = ss.bindings(tree)[name]
+            first, last = stmt.lineno, stmt.end_lineno
+        else:
+            found = [d for d in ast.walk(tree) if isinstance(d, ss.DEFS) and d.name == name and d.lineno <= node.end and node.start <= d.end_lineno]
+            if not found:
+                raise ValueError(f"{node.path} has no def {name} at lines {node.start}-{node.end}: the slice is of another tree")
+            first, last = min([found[0].lineno] + [d.lineno for d in found[0].decorator_list]), found[0].end_lineno
+        width = len(str(last))
+        return [ss.gutter(n, width, self.texts[node.path][n - 1]) for n in range(first, last + 1)]
+
+    def where(self, node: Node) -> str:
+        return f"{ss.dotted(self.root / node.path, self.root)}:{node.start}-{node.end}"
+
+
+def expected(src: Source, path: str, fn) -> list:
+    """(name, file, line) of each module-level def, class or constant the function loads outside annotations:
+    bound in its own file, or imported by name from another file of the repository."""
+    tree = src.tree(path)
+    nodes = list(ast.walk(fn.node))
+    notes = [getattr(n, "annotation", None) for n in nodes] + [n.returns for n in nodes if isinstance(n, ss.DEFS)]
+    in_annotation = {id(x) for a in notes if a for x in ast.walk(a)}
+    used = {n.id for n in nodes if isinstance(n, ast.Name) and id(n) not in in_annotation} - {fn.name} - ss.local_names(nodes)
+    out = []
+    for name, stmt in sorted(ss.bindings(tree).items()):
+        if name not in used:
+            continue
+        if not isinstance(stmt, ast.ImportFrom):
+            if not isinstance(stmt, ast.Import):
+                out.append((name, path, stmt.lineno))
+            continue
+        package = Path(path).parent
+        for _ in range(max(stmt.level - 1, 0)):
+            package = package.parent
+        base = package / Path(*(stmt.module or "").split(".")) if stmt.level else None
+        if base is None:  # an absolute import: a first-party package under packages/*/src, or not ours
+            hits = sorted(src.root.glob(f"packages/*/src/{(stmt.module or '').replace('.', '/')}.py"))
+            base = hits[0].relative_to(src.root).with_suffix("") if hits else None
+        target = next((p for p in (f"{base}.py", f"{base}/__init__.py") if base and (src.root / p).is_file()), None)
+        original = next((a.name for a in stmt.names if (a.asname or a.name) == name), name)
+        if target and (bound := ss.bindings(src.tree(target)).get(original)) is not None and not isinstance(bound, (ast.Import, ast.ImportFrom)):
+            out.append((original, target, bound.lineno))
+    return out
+
+
+def report(root: Path, ref: str, slice_path: Path, shared: dict) -> list:
+    module, _, where = ref.rpartition(":")
+    if not module or not where:
+        raise ValueError(f"{ref}: expected module:line or module:function")
+    marked = [int(w) for w in where.split(",")] if where.replace(",", "").isdigit() else []
+    path, _name, _note = ss.resolve(root, module)
+    rel = path.relative_to(root).as_posix()
+    src = Source(root)
+    fn = ss.enclosing(src.tree(rel), marked[0] if marked else where)
+    if fn is None:
+        raise ValueError(f"{ref} is not inside a function")
+    nodes, edges, entries, hops = read_slice(slice_path)
+    entries = [i for i in entries if i in nodes and nodes[i].path == rel and fn.start <= nodes[i].start <= nodes[i].end <= fn.end]
+    if not entries:
+        raise ValueError(f"{slice_path.name} is not a slice of {fn.name} ({rel}:{fn.start}-{fn.end})")
+    out_edges: dict = {}
+    for s, d, lines in edges:
+        out_edges.setdefault(s, {}).setdefault(d, set()).update(lines)
+    on_path = data_path_lines(fn.node, marked)
+
+    full, own, common, elsewhere, outside, classes, direct = [], [], [], [], set(), [], []
+    seen, frontier, depth = set(entries), list(entries), 0
+    while frontier:
+        depth += 1
+        reached: dict = {}
+        for s in frontier:
+            for d, lines in out_edges.get(s, {}).items():
+                if d not in seen and d in nodes:
+                    reached.setdefault(d, set()).update(lines)
+        frontier = []
+        for d in sorted(reached, key=lambda i: (nodes[i].path, nodes[i].start, nodes[i].name)):
+            seen.add(d)
+            node = nodes[d]
+            if not src.first_party(node):
+                outside.add(node.name)
+            elif node.kind == "class":
+                classes.append(node)
+            elif node.kind in CALLABLE and (rows := src.own_rows(node)):
+                own.append((node, rows))
+            elif (node.path, node.start, node.end) in shared:
+                common.append(node)
+            elif depth == 1 and node.kind in CALLABLE and on_path is not None and reached[d] and not reached[d] & on_path:
+                elsewhere.append((node, sorted(reached[d])))
+            elif node.kind in CALLABLE:
+                full.append((depth, node))
+                frontier.append(d)
+            elif node.name in ss.bindings(src.tree(node.path)):  # a module-level constant
+                (direct if depth == 1 and node.path == rel else full).append(node if depth == 1 and node.path == rel else (depth, node))
+
+    out = [f"reached from {fn.name} ({slice_path.name}; {len(nodes)} nodes in the slice)", ""]
+    out.append("in full: what feeds or guards the marked line(s), and what those reach" if marked else "in full: what the function reaches")
+    for hop, node in full:
+        out += ["", f"  hop {hop}  {node.name}  {src.where(node)}"] + ["  " + line for line in src.body(node)]
+    out += ["  nothing"] if not full else []
+    if direct:
+        out += ["", "constants the function reads from its own module (show-site prints them, under \"reads from this module\"):",
+                "  " + ", ".join(n.name for n in direct)]
+    sections = (
+        ("has allowlist rows of its own (read it there; not followed here):", [f"{n.name}  {src.where(n)}  {'; '.join(r)}" for n, r in own]),
+        ("shared helper (printed once, in the shared file):", [f"{n.name}  {src.where(n)}" for n in common]),
+        ("called in this function, neither feeding nor guarding the marked line(s) (not followed):",
+         [f"{n.name}  {src.where(n)}  {n.end - n.start + 1} lines  called at line {', '.join(map(str, at))}" for n, at in elsewhere]),
+        ("class (what runs is a method; a method the slice reached is listed in its own right):", [f"{n.name}  {src.where(n)}" for n in classes]),
+        ("outside the repository (names only):", [", ".join(sorted(outside))] if outside else []),
+    )
+    for title, rows in sections:
+        if rows:
+            out += ["", title] + ["  " + r for r in rows]
+    if hops and any(hop == hops for hop, _node in full):
+        out += ["", f"the slice is {hops} hops deep: a function printed at hop {hops} is not followed, and what it calls is not shown"]
+
+    have = {(n.path, n.name.rsplit(".", 1)[-1]) for n in nodes.values()}
+    want = expected(src, rel, fn)
+    missing = [(name, file, line) for name, file, line in want if (file, name) not in have]
+    out += ["", "cross-check against the plain reading of the source:"]
+    out += [f"  NOT IN THE SLICE: {name}  ({file}:{line})  -- the function uses it and the slice does not have it" for name, file, line in missing]
+    out += [f"  ok: all {len(want)} module-level name(s) the function uses are in the slice"] if not missing else []
+    return out
+
+
+def shared_from(directory: Path, at_least: int) -> list:
+    """`path<TAB>first<TAB>last<TAB>name<TAB>count` for each first-party callable at least that many slices reach."""
+    count, names = Counter(), {}
+    for path in sorted(directory.glob("*.slice.json")):
+        nodes, _edges, entries, _hops = read_slice(path)
+        for n in nodes.values():
+            if n.kind in CALLABLE and n.path and n.start and n.id not in entries:
+                count[(n.path, n.start, n.end)] += 1
+                names[(n.path, n.start, n.end)] = n.name
+    return [f"{p}\t{a}\t{b}\t{names[(p, a, b)]}\t{c}" for (p, a, b), c in sorted(count.items(), key=lambda x: (-x[1], x[0])) if c >= at_least]
+
+
+def read_shared(path: Path | None) -> dict:
+    rows = [line.split("\t") for line in path.read_text(encoding="utf-8").splitlines() if line] if path else []
+    return {(p, int(a), int(b)): name for p, a, b, name, *_ in rows}
+
+
+def print_shared(root: Path, shared: dict) -> list:
+    src, out = Source(root), ["shared helpers: each is reached from several site functions and printed here once", ""]
+    for (path, first, last), name in sorted(shared.items()):
+        node = Node("", name, "function", path, first, last)
+        rows = src.own_rows(node)
+        out += [f"{name}  {src.where(node)}" + (f"  (has allowlist rows of its own: {'; '.join(rows)})" if rows else "")]
+        out += ["  " + line for line in src.body(node)] + [""]
+    return out
+
+
+def main(argv: list | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
+    parser.add_argument("site", nargs="?", help="module:line[,line...] or module:function, as the reading sheet prints it")
+    parser.add_argument("--slice", type=Path, help="the forward slice of the site's function")
+    parser.add_argument("--shared", type=Path, help="helpers printed once elsewhere (a --shared-from listing)")
+    parser.add_argument("--whole", action="store_true", help="print show-site's report of the site first")
+    parser.add_argument("--shared-from", type=Path, help="a directory of slices: list the helpers many of them reach")
+    parser.add_argument("--at-least", type=int, default=4, help="with --shared-from: reached by at least this many slices")
+    parser.add_argument("--print-shared", type=Path, help="print the bodies of a --shared-from listing")
+    parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1], help="repository root")
+    args = parser.parse_args(argv)
+    try:
+        if args.shared_from:
+            lines = shared_from(args.shared_from, args.at_least)
+        elif args.print_shared:
+            lines = print_shared(args.root, read_shared(args.print_shared))
+        elif args.site and args.slice:
+            lines = (ss.report(args.root, args.site) + ["", "=" * 100, ""] if args.whole else [])
+            lines += report(args.root, args.site, args.slice, read_shared(args.shared))
+        else:
+            raise ValueError("give a site and --slice, or --shared-from, or --print-shared")
+        print("\n".join(lines))
+    except (ValueError, OSError, SyntaxError) as exc:
+        print(exc, file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
