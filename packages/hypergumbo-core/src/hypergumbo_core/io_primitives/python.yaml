@@ -406,6 +406,36 @@ fs_read:
       Receiver-type inference in py.py types `f = open(p)` as the `file`
       module so f.read()/f.readline()/f.readlines() classify here via the
       module-filter path (untyped receivers stay suppressed by ambiguous_names).
+  - module: io.TextIOWrapper
+    methods: [readline, readlines]
+    boundary_ruling: call_site_undecidable
+    notes: >-
+      WI-pajoj (2026-12-15). The label a type-aware producer gives
+      `f.readline()` on what open() returned: the stub declares readline and
+      readlines here (read is declared at io.TextIOBase, an interface no
+      producer states: interface_declarers). The object may wrap a file or a
+      pipe (os.popen returns one, typed os._wrap_close), so no single
+      boundary is true -- typing.TextIO's shape. THIS ROW STAYS FIRST so the
+      lookup keeps the boundary that mints no taint source; the ipc_recv twin
+      is below. The stub also makes io.StringIO a subclass, so readline on a
+      value typed StringIO carries this label and is over-reported here.
+  - module: io.FileIO
+    methods: [read]
+    notes: >-
+      WI-pajoj. The raw file object io.FileIO(path) / open(p, 'rb',
+      buffering=0) returns; the constructor row above opens the path.
+  - module: io.BufferedReader
+    methods: [peek]
+    boundary_ruling: call_site_undecidable
+    notes: >-
+      WI-pajoj. open(p, 'rb') returns one and so does a subprocess pipe;
+      peek reads from the underlying stream without advancing. read / read1 /
+      readinto are declared at io.BufferedIOBase, an interface. First of a
+      fs_read / ipc_recv pair, as io.TextIOWrapper's.
+  - module: io.BufferedRWPair
+    methods: [peek]
+    boundary_ruling: call_site_undecidable
+    notes: "WI-pajoj. A reader and a writer over two raw streams; peek as io.BufferedReader's."
   - module: ctypes.LibraryLoader
     methods: [LoadLibrary]
     notes: "WI-zufis: scip-python's label for these calls on ctypes.cdll, whose typeshed stub declares them at ctypes.LibraryLoader (scripts/typeshed-declarers)."
@@ -615,6 +645,23 @@ fs_write:
       Receiver-type inference in py.py types `f = open(p)` as the `file`
       module so f.write()/f.writelines() classify here via the module-filter
       path (untyped receivers stay suppressed by ambiguous_names).
+  - module: io.TextIOWrapper
+    methods: [writelines]
+    boundary_ruling: call_site_undecidable
+    notes: >-
+      WI-pajoj. The write half of the io.TextIOWrapper fs_read row: the stub
+      declares writelines here and write at io.TextIOBase (an interface). A
+      file or a pipe, so call_site_undecidable; this row is first and the
+      ipc_send twin is below.
+  - module: io.FileIO
+    methods: [write]
+    notes: "WI-pajoj. The raw file object's write; its read is under fs_read."
+  - module: io.BufferedWriter
+    methods: [write]
+    boundary_ruling: call_site_undecidable
+    notes: >-
+      WI-pajoj. open(p, 'wb') returns one and so does a subprocess stdin
+      pipe. First of a fs_write / ipc_send pair.
 
 # WI-harin: stdlib database / key-value-store primitives (sqlite3 / dbm /
 # shelve). Their calls arrive as bare untyped unresolved method calls
@@ -1019,6 +1066,14 @@ ipc_send:
       WI-kanor. The object os.popen(cmd, "w") returns (library_signatures row
       os.popen -> os._wrap_close); a write through it goes to the CHILD's
       stdin. The read twin is under ipc_recv.
+  - module: io.TextIOWrapper
+    methods: [writelines]
+    boundary_ruling: call_site_undecidable
+    notes: "WI-pajoj. The ipc_send twin of the fs_write io.TextIOWrapper row (a pipe to a child's stdin); that row stays first."
+  - module: io.BufferedWriter
+    methods: [write]
+    boundary_ruling: call_site_undecidable
+    notes: "WI-pajoj. The ipc_send twin of the fs_write io.BufferedWriter row (subprocess stdin); that row stays first."
   - module: multiprocessing.Process
     methods: [kill, terminate]
     notes: "2026-09-06 WI-dupok: signals the child (os.kill's row is the module-level form); start() is the launch and sits under subprocess."
@@ -1321,6 +1376,18 @@ ipc_recv:
       is os.waitpid -- not rowed: a bare exit status is not the child's
       message (WI-lanos, ADR-0049 §Ruling 4). Iterating the object (`for line in f:`) is
       no call and is not reached.
+  - module: io.TextIOWrapper
+    methods: [readline, readlines]
+    boundary_ruling: call_site_undecidable
+    notes: "WI-pajoj. The ipc_recv twin of the fs_read io.TextIOWrapper row (a pipe from a child's stdout); that row stays first."
+  - module: io.BufferedReader
+    methods: [peek]
+    boundary_ruling: call_site_undecidable
+    notes: "WI-pajoj. The ipc_recv twin of the fs_read io.BufferedReader row (subprocess stdout); that row stays first."
+  - module: io.BufferedRWPair
+    methods: [peek]
+    boundary_ruling: call_site_undecidable
+    notes: "WI-pajoj. The ipc_recv twin of the fs_read io.BufferedRWPair row; that row stays first."
   - module: asyncio.streams.StreamReader
     methods: [read, readexactly, readline, readuntil]
     boundary_ruling: call_site_undecidable
@@ -2535,8 +2602,23 @@ module_completeness:
   - module: io
     completeness: complete
     retrieved: "2026-08-15"
+    types_read: "2026-12-15"
     notes: >-
-      open/open_code/FileIO rowed; BytesIO/StringIO/TextIOWrapper operate on in-memory buffers or already-open objects.
+      open/open_code/FileIO rowed. Types (WI-pajoj, read against the stub
+      and io.py / _io): IOBase, RawIOBase, BufferedIOBase and TextIOBase are
+      interfaces, which a type-aware producer never states as a receiver's
+      module (interface_declarers), so their read / write / readline are
+      not rowed at them. The concrete streams are rowed where the stub
+      declares a method that moves bytes: FileIO read / write;
+      BufferedReader and BufferedRWPair peek; BufferedWriter write;
+      TextIOWrapper readline / readlines / writelines (a file or a pipe:
+      call_site_undecidable pairs). Not rowed, crossing nothing: seek, tell,
+      closefd, buffer, closed, line_buffering, write_through, reconfigure,
+      detach, BufferedRandom.seek, StringIO.getvalue,
+      IncrementalNewlineDecoder (decodes in memory), UnsupportedOperation.
+      BytesIO has its own entry. StringIO is in-memory, but the stub makes
+      it a subclass of TextIOWrapper, so its readline / readlines /
+      writelines carry that label and are over-reported there.
   # -------------------------------------------------------------------
   # WI-jabus, retrieved 2026-09-14. CLASS-QUALIFIED RECEIVERS.
   #

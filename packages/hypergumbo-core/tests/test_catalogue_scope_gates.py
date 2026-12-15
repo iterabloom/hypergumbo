@@ -428,6 +428,9 @@ CATALOGUE_SCOPE: dict[str, Scope] = {
         "_csv._writer", "abc.ABCMeta", "gzip.GzipFile", "logging.BufferingFormatter",
         "logging.FileHandler", "logging.Formatter", "logging.Handler", "logging.Logger",
         "logging.LoggerAdapter", "logging.StreamHandler", "ntpath", "os.DirEntry",
+        # WI-pajoj: the concrete io streams a type-aware producer labels.
+        "io.TextIOWrapper", "io.FileIO", "io.BufferedReader", "io.BufferedWriter",
+        "io.BufferedRWPair",
             # The names scip-python labels stdlib calls with: the module or
             # class whose typeshed stub DECLARES the callee (WI-zufis;
             # scripts/typeshed-declarers reads them from typeshed's stdlib
