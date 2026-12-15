@@ -119,7 +119,7 @@ I think so, and as of December [JOSH WILL INSERT DATE HERE]th 2026, I run it on 
 
 Caveats. First of all, this is open source software (AGPL-3.0-or-later). Like all OSS, I make no guarantee this will not cause the sun to explode (or accidentally delete all your files, etc). That's a standard disclaimer that every open source license makes. I have of course done my best to make hypergumbo not do those things, but just like everyone else, I make no guarantee.
 
-The second caveat is that hypergumbo is *deliberately* overambitious; it supports static analysis of over 100 programming languages (at least nominally). For some of the earlier months, the agent instructions included ["turn it up to 11"](https://www.youtube.com/watch?v=QJzJCjzfEEk) as the engineering philosophy. (I cut that one because iirc it was a spaghetti-inducing instruction.)[^2]
+The second caveat is that hypergumbo is *deliberately* overambitious; it supports static analysis of over 100 programming languages (at least nominally). For about ten weeks early on, the agent instructions included "PUSH IT TO THE LIMIT. Keep adding languages, frameworks, and features." (I cut that one because it rewarded looking busy over being effective.)[^2]
 
 **How I check what it touches.** Three separate checks:
 
