@@ -573,6 +573,8 @@ The `scripts/` directory contains operational tooling. Descriptions are extracte
 | `score-readability` | Score the reader load of Python source files, one function at a time. |
 | `scrub-transcript-corpus` | Backfill: redact known secrets across the whole retained transcript corpus. |
 | `show-site` | Print the code around one I/O allowlist site, for a human reviewing the sheet. |
+| `show-site-reach` | Print the code an I/O allowlist site's function REACHES, for a human reviewing the sheet. |
+| `site-slices` | Write one forward slice per function that holds an I/O allowlist site. |
 | `smart-test-bed` | Score smart-test's selectors on a small repo, in seconds (WI-damom). |
 | `tracker-path-linter` | Scan tracker items for stale file-path references. |
 | `typed-self-map` | the scheduled suite's self-map gates, run locally before a pull request. |
@@ -1092,8 +1094,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: 044dac8c76b6
-  commit_count: 11433
+  commit: 72709f8ff3a3
+  commit_count: 11458
   hypergumbo: 11.0.0
   python: 3.12.3
 -->
