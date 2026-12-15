@@ -1,0 +1,5 @@
+Original commit body from cd624c60c65cd3159de8b71fb47c83b748d1525d:
+
+The node heap ceiling for the scip-python indexer goes from 9000 to 11000 MB in scripts/typed-self-map and the scheduled run's self-tree-validation step (.woodpecker/full-suite.yml), with the test that pins the value. A hand-run of the indexer at 8192 MB on dev 81120cd23 ran out of heap; when that happens the map is built without the typed pass. Owner ruling 2026-12-15. node refuses an initial-heap flag in NODE_OPTIONS, so only the ceiling is set. The 13000 MB free-memory precondition in typed-self-map is unchanged. prepr: DONE.
+
+Addresses WI-zihuh-tabos-diluh-bihos-tanur-jogas-zanun-fafud
