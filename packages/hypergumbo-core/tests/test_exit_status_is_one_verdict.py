@@ -62,6 +62,7 @@ REMOVED: tuple[Key, ...] = (
     ("python", "os", "wait3", "function"),
     ("python", "os", "wait4", "function"),
     ("python", "os", "waitid", "function"),
+    ("python", "os._wrap_close", "close", "method"),
     ("rust", "std::process::Child", "wait", "method"),
     ("rust", "std::process::Child", "try_wait", "method"),
 )
