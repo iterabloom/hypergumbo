@@ -161,9 +161,21 @@ def _run_and_signal(
 # slept once for 60s would therefore sit on the signal for 60s and read as
 # "the trap never fired", when production (polling on `sleep 10`) sees the
 # trap within one tick.
+#
+# The loop counts in arithmetic, not over `$(seq 600)`. Under bash 5.2 a
+# signal that arrives while bash is parsing a command substitution breaks
+# its trap: bash reads the trap's text as a continuation of the unfinished
+# `$(`, prints "trap: line 2: unexpected EOF while looking for matching
+# `)'", runs no handler and exits 2, so the run records `unknown`. The
+# harness signals the moment the marker exists, which is when bash parses
+# the next line: one run in a few hundred under load hit it (measured on
+# bash 5.2.21: a TERM-trapped loop of `x=$(true)` failed so 4 times in 300,
+# an arithmetic loop 0 in 300). Production's poll loop does parse
+# command substitutions every tick, so this fixture no longer covers that
+# window: auto-pr's exposure to it is WI-moruk, not this test's.
 _ARM_AND_BLOCK = (
     '\ttouch "$REPO_ROOT/.git/armed"\n'
-    "\tfor _ in $(seq 600); do sleep 0.1; done\n"
+    "\ti=0; while (( i < 600 )); do sleep 0.1; i=$((i + 1)); done\n"
 )
 
 
