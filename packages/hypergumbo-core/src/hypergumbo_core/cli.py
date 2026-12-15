@@ -12244,7 +12244,7 @@ The output begins with passes suggested for your current directory."""
     p_catalog = sub.add_parser(
         "catalog",
         aliases=["catalogue"],
-        help="List available language analyzers",
+        help="List analysis passes (analyzers, linkers) and framework patterns",
         epilog=catalog_epilog,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
