@@ -118,8 +118,9 @@ class TestThePythonRows:
     def test_os_popen_returns_the_wrapper_it_rows(self) -> None:
         assert load_library_signatures("python")["os.popen"] == "os._wrap_close"
         rows = _python_rows("os._wrap_close")
-        for name in ("read", "readline", "readlines", "close"):
+        for name in ("read", "readline", "readlines"):
             assert rows[name] == {"ipc_recv"}, name
+        assert "close" not in rows, "close only reaps the child (WI-lanos)"
         for name in ("write", "writelines"):
             assert rows[name] == {"ipc_send"}, name
 

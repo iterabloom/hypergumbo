@@ -1220,7 +1220,7 @@ ipc_recv:
       most of which capture nothing) does not transfer: `run`'s result is read
       for its returncode, while communicate's tuple IS the output.
   - module: os._wrap_close
-    methods: [read, readline, readlines, close]
+    methods: [read, readline, readlines]
     notes: >-
       WI-kanor. os.popen(cmd) returns an os._wrap_close over the child's
       stdout (library_signatures row os.popen -> os._wrap_close), so a read
@@ -2417,8 +2417,11 @@ module_completeness:
     retrieved: "2026-10-03"
     notes: >-
       WI-kanor. The object os.popen returns: read/readline/readlines are
-      rowed ipc_recv and write/writelines ipc_send. The remainder is fileno,
-      the context-manager pair and iteration -- no crossing of their own.
+      rowed ipc_recv and write/writelines ipc_send. close() closes the pipe
+      and waits for the child, returning its exit status: os.waitpid's
+      shape, no crossing (WI-lanos, ADR-0049 Ruling 4: an exit status is
+      not the child's message). The remainder is fileno, the context-manager
+      pair and iteration -- no crossing of their own.
   - module: tarfile.TarFile
     completeness: complete
     retrieved: "2026-09-14"
@@ -2629,7 +2632,10 @@ module_completeness:
       a C module, so the surface was walked by hand over dir(builtins) on
       3.12 (144 public callables): 66 exception classes and the type
       constructors do no I/O; open (fs_read/fs_write), input (ipc_recv),
-      print/breakpoint/copyright/credits (logging), license (fs_read +
+      print/breakpoint/copyright/credits (logging; print(file=f) writes
+      through f, a crossing seen where f was opened -- open(..., 'w') is
+      fs_write -- and at f.write, so it is disclosed here and not rowed:
+      owner, 2026-12-15, INV-nipog), license (fs_read +
       logging) and help (logging + subprocess pager, `unruled` -- WI-kapak;
       its no-argument interactive stdin loop returns nothing to the caller
       and is disclosed on the row rather than rowed, per ADR-0049) carry
