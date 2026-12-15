@@ -127,7 +127,7 @@ def test_a_green_run_builds_with_the_scheduled_environment_and_asks_both_gates(t
     run, stv, tor = calls
     args, scip, node, ts, cache, hf = run.split("|")
     assert re.fullmatch(r"run run \. --out \S+/map/self-map\.json", args), args
-    assert scip == "SCIP=1" and node == "NODE=--max-old-space-size=9000"
+    assert scip == "SCIP=1" and node == "NODE=--max-old-space-size=11000"
     assert ts == "TS=", "a backend switched on in the calling shell reached the build"
     work = str(tmp_path / "xdg" / "hypergumbo-typed-self-map")
     assert cache.startswith(f"CACHE={work}/") and cache.endswith("/cache"), cache
