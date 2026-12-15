@@ -1,0 +1,5 @@
+Original commit body from a86f901b6c9775b2150d5cea4c4b666262410782:
+
+The scheduled full-suite run at 7080d1c3f went red on tests/test_autopr_signal_termination.py::test_a_sigtermed_run_declares_that_it_was_terminated. Under bash 5.2 a signal that lands while bash parses a command substitution breaks its trap ("unexpected EOF while looking for matching ')'", exit 2, no handler run), and the harness signals exactly when bash parses the fixture's $(seq 600). Reproduced 1-2 in 400 under load; a 5-line bash script reproduces it alone (4 in 300; 0 in 300 with an arithmetic loop). The fixture loop now counts in arithmetic: 0 of 1600 under load. auto-pr's own exposure to the window is filed as WI-moruk, not changed here.
+
+Addresses WI-moruk-safim-popip-mozil-napol-lofuv-fabob-hudaf
