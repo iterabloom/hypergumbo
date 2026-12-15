@@ -32,15 +32,47 @@
 # logic lives in scripts/check-self-claims-drift, pinned by
 # tests/test_check_self_claims_drift.py.
 #
+# TWO MAPS, TWO SNAPSHOTS (owner, 2026-12-15). With no --map the claims are
+# judged on the map verify-claims builds here, the default tree-sitter one:
+# the quick arm a pull request and `scripts/prepr` run. With --map FILE they
+# are judged on a map somebody already built with the scip-python backend
+# (the scheduled run's self-tree-validation step, `scripts/typed-self-map`),
+# where the receiver of nine method calls in ten is typed. The two maps do not
+# carry the same caveats, so each has its own snapshot and neither is compared
+# with the other's.
+#
+# A --map THE TYPED PASS DID NOT CONTRIBUTE TO IS REFUSED, exit 1. The
+# backend's two preconditions (the opt-in, the binary on PATH) and an indexer
+# killed for memory all fail silently into the plain map, and judged against
+# the typed snapshot that map would read as drift in every claim, or worse as
+# none. The refusal says which it was.
+#
 # Usage:
-#   scripts/check-self-claims            # verify against the snapshot
-#   scripts/check-self-claims --update   # re-record it (review the diff!)
+#   scripts/check-self-claims                      # the tree-sitter map and its snapshot
+#   scripts/check-self-claims --update             # re-record that snapshot (review the diff!)
+#   scripts/check-self-claims --map FILE           # a prebuilt scip-python map and ITS snapshot
+#   scripts/check-self-claims --map FILE --update
 set -euo pipefail
+
+MAP=""
+UPDATE=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --update) UPDATE="--update" ;;
+        --map)
+            [ $# -ge 2 ] || { echo "check-self-claims: --map needs a file" >&2; exit 2; }
+            MAP="$(realpath -m -- "$2")"; shift ;;
+        *) echo "check-self-claims: unknown argument: $1" >&2; exit 2 ;;
+    esac
+    shift
+done
 
 cd "$(git rev-parse --show-toplevel)"
 
 CLAIMS="docs/hypergumbo.claims.yaml"
 SNAPSHOT="docs/hypergumbo.claims.expected.json"
+TYPED_SNAPSHOT="docs/hypergumbo.claims.expected.scip.json"
+TYPED_PASS="scip_python"
 ACTUAL="$(mktemp)"
 trap 'rm -f "$ACTUAL"' EXIT
 
@@ -58,7 +90,28 @@ if ! "$PY_BIN" -c "import hypergumbo_core" 2>/dev/null; then
     exit 2
 fi
 
-echo "check-self-claims: analysing hypergumbo with hypergumbo ..." >&2
+INPUT=()
+if [ -n "$MAP" ]; then
+    if [ ! -s "$MAP" ]; then
+        echo "check-self-claims: no map at $MAP -- INFRASTRUCTURE failure (exit 2)." >&2
+        exit 2
+    fi
+    problem="$("$PY_BIN" -c 'import json, sys
+from hypergumbo_core.test_only_reachability import pass_contribution_problem
+print(pass_contribution_problem(json.load(open(sys.argv[1])), sys.argv[2]) or "")' \
+        "$MAP" "$TYPED_PASS")"
+    if [ -n "$problem" ]; then
+        echo "check-self-claims: FAIL: the map lacks $TYPED_PASS: $problem" >&2
+        echo "  The typed snapshot is not compared with a map the typed pass did not" >&2
+        echo "  contribute to. If the indexer was killed, that is a kill for memory." >&2
+        exit 1
+    fi
+    SNAPSHOT="$TYPED_SNAPSHOT"
+    INPUT=(--input "$MAP")
+    echo "check-self-claims: judging the claims on the $TYPED_PASS map $MAP ..." >&2
+else
+    echo "check-self-claims: analysing hypergumbo with hypergumbo ..." >&2
+fi
 # verify-claims exits 1 for violated / 3 for caveated / 4 for inconclusive. All
 # are expected states here — the snapshot decides pass/fail, not the exit code.
 # Its exit 2 is BAD INPUT (e.g. the claims file failed validation): it writes no
@@ -86,7 +139,7 @@ echo "check-self-claims: analysing hypergumbo with hypergumbo ..." >&2
 # `sketch` recompute its inputs") does not apply in CI: this step is its own
 # container and no step in either workflow runs `sketch` off that cache.
 "$PY_BIN" -m hypergumbo_core verify-claims . --claims "$CLAIMS" --json --minimal \
-    > "$ACTUAL" 2>/dev/null || true
+    ${INPUT[@]+"${INPUT[@]}"} > "$ACTUAL" 2>/dev/null || true
 
 if ! python3 -c "import json,sys; json.load(open(sys.argv[1]))" "$ACTUAL" 2>/dev/null; then
     echo "check-self-claims: verify-claims produced no parseable JSON." >&2
@@ -94,4 +147,4 @@ if ! python3 -c "import json,sys; json.load(open(sys.argv[1]))" "$ACTUAL" 2>/dev
     exit 2
 fi
 
-python3 scripts/check-self-claims-drift "$ACTUAL" "$SNAPSHOT" "${1:-}"
+CHECK_SELF_CLAIMS_MAP="$MAP" python3 scripts/check-self-claims-drift "$ACTUAL" "$SNAPSHOT" "$UPDATE"

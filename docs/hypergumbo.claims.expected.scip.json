@@ -1,0 +1,202 @@
+{
+  "add-extras-no-dev-zone": {
+    "caveats": [
+      "opaque_boundary",
+      "unknown_receiver_scope"
+    ],
+    "credited_flows": "zero",
+    "verdict": "confirmed_with_caveats"
+  },
+  "add-extras-no-host-fs": {
+    "caveats": [
+      "opaque_boundary",
+      "unknown_receiver_scope",
+      "untyped_receiver",
+      "user_supplied_sanitizer"
+    ],
+    "credited_flows": "nonzero",
+    "verdict": "confirmed_with_caveats"
+  },
+  "build-grammars-no-dev-zone": {
+    "caveats": [
+      "opaque_boundary",
+      "unknown_receiver_scope"
+    ],
+    "credited_flows": "zero",
+    "verdict": "confirmed_with_caveats"
+  },
+  "build-grammars-no-host-fs": {
+    "caveats": [
+      "opaque_boundary",
+      "unknown_receiver_scope",
+      "untyped_receiver",
+      "user_supplied_sanitizer"
+    ],
+    "credited_flows": "nonzero",
+    "verdict": "confirmed_with_caveats"
+  },
+  "build-grammars-no-install-artifact": {
+    "caveats": [
+      "opaque_boundary",
+      "unknown_receiver_scope"
+    ],
+    "credited_flows": "zero",
+    "verdict": "confirmed_with_caveats"
+  },
+  "install-embeddings-no-dev-zone": {
+    "caveats": [
+      "opaque_boundary",
+      "unknown_receiver_scope"
+    ],
+    "credited_flows": "zero",
+    "verdict": "confirmed_with_caveats"
+  },
+  "install-embeddings-no-host-fs": {
+    "caveats": [
+      "opaque_boundary",
+      "unknown_receiver_scope",
+      "untyped_receiver"
+    ],
+    "credited_flows": "zero",
+    "verdict": "confirmed_with_caveats"
+  },
+  "install-embeddings-no-install-artifact": {
+    "caveats": [
+      "opaque_boundary",
+      "unknown_receiver_scope"
+    ],
+    "credited_flows": "zero",
+    "verdict": "confirmed_with_caveats"
+  },
+  "install-gitleaks-no-dev-zone": {
+    "caveats": [
+      "opaque_boundary",
+      "unknown_receiver_scope"
+    ],
+    "credited_flows": "zero",
+    "verdict": "confirmed_with_caveats"
+  },
+  "install-gitleaks-no-host-fs": {
+    "caveats": [
+      "opaque_boundary",
+      "unknown_receiver_scope",
+      "untyped_receiver",
+      "user_supplied_sanitizer"
+    ],
+    "credited_flows": "nonzero",
+    "verdict": "confirmed_with_caveats"
+  },
+  "install-rust-analyzer-no-dev-zone": {
+    "caveats": [
+      "opaque_boundary",
+      "unknown_receiver_scope"
+    ],
+    "credited_flows": "zero",
+    "verdict": "confirmed_with_caveats"
+  },
+  "install-rust-analyzer-no-host-fs": {
+    "caveats": [
+      "opaque_boundary",
+      "unknown_receiver_scope",
+      "untyped_receiver"
+    ],
+    "credited_flows": "zero",
+    "verdict": "confirmed_with_caveats"
+  },
+  "install-rust-analyzer-no-install-artifact": {
+    "caveats": [
+      "opaque_boundary",
+      "unknown_receiver_scope"
+    ],
+    "credited_flows": "zero",
+    "verdict": "confirmed_with_caveats"
+  },
+  "repo-content-no-dev-zone": {
+    "caveats": [
+      "opaque_boundary",
+      "unknown_receiver_scope"
+    ],
+    "credited_flows": "zero",
+    "verdict": "confirmed_with_caveats"
+  },
+  "repo-content-no-host-fs": {
+    "caveats": [
+      "opaque_boundary",
+      "unknown_receiver_scope",
+      "untyped_receiver",
+      "user_supplied_sanitizer"
+    ],
+    "credited_flows": "nonzero",
+    "verdict": "confirmed_with_caveats"
+  },
+  "repo-content-no-install-artifact": {
+    "caveats": [
+      "opaque_boundary",
+      "unknown_receiver_scope"
+    ],
+    "credited_flows": "zero",
+    "verdict": "confirmed_with_caveats"
+  },
+  "repo-content-no-network": {
+    "caveats": [
+      "opaque_boundary",
+      "unknown_receiver_scope",
+      "untyped_receiver"
+    ],
+    "credited_flows": "zero",
+    "verdict": "confirmed_with_caveats"
+  },
+  "repo-content-no-subprocess": {
+    "caveats": [
+      "opaque_boundary",
+      "unknown_receiver_scope",
+      "user_supplied_sanitizer"
+    ],
+    "credited_flows": "nonzero",
+    "verdict": "confirmed_with_caveats"
+  },
+  "runtime-cli-no-dev-zone": {
+    "caveats": [
+      "opaque_boundary",
+      "unknown_receiver_scope"
+    ],
+    "credited_flows": "zero",
+    "verdict": "confirmed_with_caveats"
+  },
+  "runtime-cli-no-host-fs": {
+    "caveats": [
+      "opaque_boundary",
+      "unknown_receiver_scope",
+      "untyped_receiver",
+      "user_supplied_sanitizer"
+    ],
+    "credited_flows": "nonzero",
+    "verdict": "confirmed_with_caveats"
+  },
+  "runtime-cli-no-install-artifact": {
+    "caveats": [
+      "opaque_boundary",
+      "unknown_receiver_scope"
+    ],
+    "credited_flows": "zero",
+    "verdict": "confirmed_with_caveats"
+  },
+  "runtime-cli-no-network": {
+    "caveats": [
+      "opaque_boundary",
+      "unknown_receiver_scope",
+      "untyped_receiver"
+    ],
+    "credited_flows": "zero",
+    "verdict": "confirmed_with_caveats"
+  },
+  "runtime-cli-no-subprocess": {
+    "caveats": [
+      "opaque_boundary",
+      "unknown_receiver_scope",
+      "user_supplied_sanitizer"
+    ],
+    "credited_flows": "nonzero",
+    "verdict": "confirmed_with_caveats"
+  }
+}

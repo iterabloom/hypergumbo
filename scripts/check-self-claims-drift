@@ -45,6 +45,7 @@ snapshot or run output). ``--update`` rewrites the snapshot from the run.
 from __future__ import annotations
 
 import json
+import os
 import pathlib
 import sys
 
@@ -137,7 +138,12 @@ def main(argv: list[str]) -> int:
     print("  SECURITY.md describes these verdicts in prose. If this drift is",
           file=sys.stderr)
     print("  intended, update BOTH: re-record with", file=sys.stderr)
-    print("    scripts/check-self-claims --update", file=sys.stderr)
+    # The wrapper says which map it judged: the typed snapshot is re-recorded
+    # from a scip-python map, never from the map the wrapper builds itself.
+    typed = os.environ.get("CHECK_SELF_CLAIMS_MAP", "")
+    print("    scripts/check-self-claims "
+          + ("--map <a scip-python map> --update  (scripts/typed-self-map keeps a failing run's map)"
+             if typed else "--update"), file=sys.stderr)
     print("  and correct the corresponding text in SECURITY.md. Updating the",
           file=sys.stderr)
     print("  snapshot alone recreates the drift this gate exists to catch.",
