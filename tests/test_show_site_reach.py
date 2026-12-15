@@ -137,11 +137,13 @@ def repo(tmp_path: Path) -> Path:
     return root
 
 
-def _slice(tmp_path: Path, drop: tuple = (), entry: str = "get") -> Path:
+def _slice(tmp_path: Path, drop: tuple = (), entry: str = "get", moved: dict | None = None) -> Path:
+    """A slice of ``entry``; ``moved`` maps a node's name to the lines its span moved down by."""
     edges = [{"src": NODES[s]["id"], "dst": NODES[d]["id"], "line": line} for s, d, line in EDGES
              if s not in drop and d not in drop]
-    feature = {"entry_nodes": [NODES[entry]["id"]], "query": {"hops": 2},
-               "nodes": [n for name, n in NODES.items() if name not in drop], "edges": edges}
+    nodes = [n if name not in (moved or {}) else {**n, "span": {k: v + moved[name] for k, v in n["span"].items()}}
+             for name, n in NODES.items() if name not in drop]
+    feature = {"entry_nodes": [NODES[entry]["id"]], "query": {"hops": 2}, "nodes": nodes, "edges": edges}
     path = tmp_path / "get.slice.json"
     path.write_text(json.dumps({"view": "slice", "feature": feature}))
     return path
@@ -272,13 +274,7 @@ def test_a_slice_of_another_tree_is_refused_not_printed(repo: Path, tmp_path: Pa
 
 def test_a_decorated_def_prints_from_its_first_decorator(repo: Path, tmp_path: Path) -> None:
     (repo / SRC / "zones.py").write_text("import functools\n\n\n@functools.cache\n" + ZONES)
-    for name in ("check", "write_out"):
-        NODES[name]["span"] = {k: v + 4 for k, v in NODES[name]["span"].items()}
-    try:
-        text = _report(repo, tmp_path)
-    finally:
-        for name in ("check", "write_out"):
-            NODES[name]["span"] = {k: v - 4 for k, v in NODES[name]["span"].items()}
+    text = _report(repo, tmp_path, moved={"check": 4, "write_out": 4})
     printed = [line.split(None, 1)[1] for line in text.splitlines() if line.strip()[:1].isdigit()]
     assert printed[printed.index("def check(dest):") - 1] == "@functools.cache"
 
