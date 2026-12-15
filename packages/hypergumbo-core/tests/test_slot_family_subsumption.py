@@ -303,6 +303,9 @@ class TestShippedCatalogueHasTheShape:
             # The constructor reads sys.argv[0] (WI-zihuh / INV-nipog), and
             # the parser's own methods are rowed.
             "argparse.ArgumentParser",
+            # Constructors that open a file (fs_write / fs_read) whose objects'
+            # methods are rowed too (WI-zihuh's type re-read).
+            "logging.FileHandler", "gzip.GzipFile",
         }
 
     @pytest.mark.parametrize("language", ["bash", "go", "javascript", "rust"])
