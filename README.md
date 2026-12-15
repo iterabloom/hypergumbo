@@ -138,7 +138,7 @@ Finding the risky calls is mechanical. Deciding which kinds of call count as ris
 - hypergumbo has no sandbox of its own: a file crafted to exploit a parser bug would run with your permissions.
 - A sketch quotes the repository's text (its README, docstrings, names and, with source, whole files), and some of that text may be written as instructions to a language model. hypergumbo neither detects nor removes such text; the line under the sketch's title says that quoted text is data from the repository, not instructions to the reader.
 
-**On any repository, your own included:** every `sketch` hands gitleaks the sketch's text, which quotes your source. `install-gitleaks` installs gitleaks 8.30.0 only if the download matches the SHA-256 gitleaks published for it; gitleaks signs nothing, and a gitleaks you installed another way is used as it is.
+**On any repository, your own included:** when gitleaks is installed, every `sketch` hands it the sketch's text, which quotes your source (`--no-secret-scan` skips that). `install-gitleaks` installs gitleaks 8.30.0 only if the download matches the SHA-256 gitleaks published for it; gitleaks signs nothing, and a gitleaks you installed another way is used as it is.
 
 [More details: what a default run does, commands that download, compile or run other programs, the tracker (`htrac`), how these statements are checked, analysing a repository you don't trust, and running it confined.](https://github.com/iterabloom/hypergumbo/blob/dev/SECURITY.md#using-hypergumbo-safely)
 
