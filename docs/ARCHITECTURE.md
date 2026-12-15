@@ -15,15 +15,15 @@ for focused LLM context.
 
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
-- **446** Python modules: 153 in the language packages, of which 121 register an analyzer; 65 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 11); 171 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 42 tracker
-- **78291** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 18422, of which 10522 are functions, methods or classes
-- **317632** edges, test code included, by type:
-  - calls: 177192
-  - contains: 72866
-  - imports: 28654
-  - references: 18238
-  - instantiates: 15205
-  - module_attr_ref: 3214
+- **447** Python modules: 153 in the language packages, of which 121 register an analyzer; 65 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 11); 171 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 43 tracker
+- **78385** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 18451, of which 10547 are functions, methods or classes
+- **318040** edges, test code included, by type:
+  - calls: 177413
+  - contains: 72949
+  - imports: 28686
+  - references: 18287
+  - instantiates: 15227
+  - module_attr_ref: 3215
   - other: 2263
 
 ## Package Architecture
@@ -1070,6 +1070,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_tracker.race_log`**: Forensic log for transient I/O races on tracker ``.ops`` files.
 - **`hypergumbo_tracker.read_state`**: Which discussion messages are unread, and to whom (ADR-0067 decisio...
 - **`hypergumbo_tracker.screenshot_save`**: Screenshot save and auto-create tracker item (ADR-0020, WI-rujoz).
+- **`hypergumbo_tracker.search`**: Keyword and item-ID search over tracker items, for the TUI's search...
 - **`hypergumbo_tracker.serve`**: Starlette/uvicorn server for htrac serve (ADR-0019).
 - **`hypergumbo_tracker.serve_auth_config`**: Auth config schema for htrac serve (ADR-0019).
 - **`hypergumbo_tracker.serve_duress`**: DuressHandler Protocol for htrac serve (ADR-0019).
@@ -1094,8 +1095,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: 72709f8ff3a3
-  commit_count: 11458
+  commit: 9a33671d73ff
+  commit_count: 11465
   hypergumbo: 11.0.0
   python: 3.12.3
 -->
