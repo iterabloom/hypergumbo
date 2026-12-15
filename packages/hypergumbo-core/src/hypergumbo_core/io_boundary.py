@@ -566,6 +566,11 @@ HIGH_RISK_PRIMITIVES: frozenset[str] = frozenset({
     # multiprocessing launches its workers -- a fork or a spawn(Popen) per
     # Process.start(), and Pool() starts a set at once (WI-dupok).
     "multiprocessing.Process.start", "multiprocessing.Pool",
+    # The same launches at the names scip-python labels them with: where
+    # typeshed declares them (WI-zufis; python.yaml rows them as twins).
+    "asyncio.subprocess.create_subprocess_exec",
+    "asyncio.subprocess.create_subprocess_shell",
+    "multiprocessing.process.BaseProcess.start",
     # help() pages through pydoc.pipepager, which is
     # subprocess.Popen(shell=True) over the environment's pager on a tty.
     # A launch is a launch; the invariant above admits no "but it is only
