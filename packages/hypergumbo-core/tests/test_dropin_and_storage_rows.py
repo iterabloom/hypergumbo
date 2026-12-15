@@ -115,6 +115,9 @@ _STORAGE = (
 #: subclasses ``DictWriter``.
 _CSV_MIRROR = {
     "_csv.Writer": "defusedcsv.csv._ProxyWriter",
+    # scip-python's label for the same writer type (its 3.11 typeshed stub
+    # declares it _csv._writer); the drop-in it mirrors is the same.
+    "_csv._writer": "defusedcsv.csv._ProxyWriter",
     "csv.DictWriter": "defusedcsv.csv.DictWriter",
 }
 
