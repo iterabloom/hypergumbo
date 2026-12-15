@@ -66,6 +66,13 @@ sys.exit(int(os.environ.get({"check-self-tree-validation": "STV_RC",
                              "check-test-only-reachability": "TOR_RC"}[name], "0")))
 '''
 
+# The third gate is a shell wrapper, started with the build's interpreter in $PYTHON.
+CLAIMS_GATE = r'''#!/bin/bash
+echo "check-self-claims $* PYTHON=$(basename "$PYTHON")" >> "$CALLS"
+echo "check-self-claims-drift: OK - 23 claims unchanged"
+exit "${SC_RC:-0}"
+'''
+
 
 def _repo(tmp_path: Path) -> Path:
     repo = tmp_path / "repo"
@@ -73,6 +80,7 @@ def _repo(tmp_path: Path) -> Path:
     (repo / "scripts" / "typed-self-map").write_text(SCRIPT.read_text())
     for name in ("check-self-tree-validation", "check-test-only-reachability"):
         (repo / "scripts" / name).write_text(GATE)
+    (repo / "scripts" / "check-self-claims").write_text(CLAIMS_GATE)
     pkg = repo / "packages" / "hypergumbo-core" / "src" / "hypergumbo_core"
     pkg.mkdir(parents=True)
     (pkg / "__init__.py").write_text("")
@@ -124,7 +132,7 @@ def test_a_green_run_builds_with_the_scheduled_environment_and_asks_both_gates(t
     assert rc == 0, verdict
     assert verdict.startswith("typed self-map: PASS"), verdict
     assert "Python method calls typed: 9 of 10 (90.0%)" in verdict, verdict
-    run, stv, tor = calls
+    run, stv, tor, claims = calls
     args, scip, node, ts, cache, hf = run.split("|")
     assert re.fullmatch(r"run run \. --out \S+/map/self-map\.json", args), args
     assert scip == "SCIP=1" and node == "NODE=--max-old-space-size=11000"
@@ -136,6 +144,8 @@ def test_a_green_run_builds_with_the_scheduled_environment_and_asks_both_gates(t
                         r"\.ci/self-tree-validation-baselines\.json", stv), stv
     assert re.fullmatch(r"check-test-only-reachability --map \S+/self-map\.json "
                         r"--require-pass scip_python", tor), tor
+    assert re.fullmatch(r"check-self-claims --map \S+/self-map\.json PYTHON=python\S*", claims), claims
+    assert "self-claims rc=0 (check-self-claims-drift: OK - 23 claims unchanged)" in verdict
     assert not list((tmp_path / "xdg" / "hypergumbo-typed-self-map").iterdir()), \
         "a passing run leaves nothing beside its logs: no map, no sketch, no directory"
     assert (tmp_path / "logs" / "verdict.txt").read_text().strip() == verdict
@@ -213,10 +223,19 @@ def test_a_red_gate_fails_and_keeps_the_map(tmp_path: Path) -> None:
     rc, verdict, calls = _run(_repo(tmp_path), tmp_path, STV_RC="1")
     assert rc == 1 and verdict.startswith("typed self-map: FAIL"), verdict
     assert "self-tree-validation rc=1" in verdict
-    assert len(calls) == 3, "the second gate is asked even when the first is red"
+    assert len(calls) == 4, "every gate is asked even when the first is red"
     (kept,) = _maps(tmp_path)
     assert str(kept) in verdict
     assert not [p for p in _kept(tmp_path) if p.name == "cache"], "the results cache is kept"
+
+
+def test_drifted_claims_fail_and_say_how_the_typed_snapshot_is_recorded(tmp_path: Path) -> None:
+    rc, verdict, calls = _run(_repo(tmp_path), tmp_path, SC_RC="1")
+    assert len(calls) == 4, calls  # reach
+    assert rc == 1 and verdict.startswith("typed self-map: FAIL"), verdict
+    assert "self-claims rc=1" in verdict
+    (kept,) = _maps(tmp_path)
+    assert f"scripts/check-self-claims --map {kept} --update" in verdict
 
 
 def test_a_kept_map_goes_with_the_checkouts_next_run(tmp_path: Path) -> None:
@@ -353,7 +372,13 @@ def test_the_script_asks_the_gates_the_scheduled_step_asks() -> None:
     step, script = _scheduled_step(), SCRIPT.read_text()
     gates = re.findall(r"python (scripts/check-\S+) (.*?)(?: \|\| \w+=\$\?)?$", step, re.M)
     assert [g[0] for g in gates] == ["scripts/check-self-tree-validation",
-                                     "scripts/check-test-only-reachability"], gates
+                                     "scripts/check-test-only-reachability",
+                                     "scripts/check-self-claims"], gates
     for name, arguments in gates:
         local = arguments.replace("/tmp/self-tree.json", '"$MAP"')
-        assert f'"$PY" {name} {local} ' in script, (name, local)
+        if name == "scripts/check-self-claims":
+            # A shell wrapper: both start it with the build's interpreter in $PYTHON.
+            assert f"PYTHON=python {name} {arguments}" in step
+            assert f'PYTHON="$PY" bash {name} {local} ' in script, (name, local)
+        else:
+            assert f'"$PY" {name} {local} ' in script, (name, local)

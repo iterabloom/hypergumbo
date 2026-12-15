@@ -87,6 +87,13 @@ esac
 exit 97
 """
 
+#: Stand-in for ``scripts/check-self-claims``, which the step starts with the
+#: map it built (the claims judged on the typed map).
+_CLAIMS_STUB = """#!/bin/sh
+echo "check-self-claims $* PYTHON=$PYTHON" >> "$STUB_LOG"
+exit "$CLAIMS_RC"
+"""
+
 #: Stand-in for ``scripts/publish-scheduled-verdict``: the step's last command
 #: records that it passed (tests/test_scheduled_verdict_ci_wiring.py pins that
 #: wiring). Logged like the stub above, so a test can see whether it was reached.
@@ -121,7 +128,7 @@ def _out_path(command: str) -> str:
 
 
 def _run_step(tmp_path: Path, *, map_rc: int = 0, stv_rc: int = 0,
-              reach_rc: int = 0) -> tuple[int, str, list[str]]:
+              reach_rc: int = 0, claims_rc: int = 0) -> tuple[int, str, list[str]]:
     """Run the map step's commands from the map build on, as Woodpecker would."""
     bindir = tmp_path / "bin"
     bindir.mkdir()
@@ -132,6 +139,9 @@ def _run_step(tmp_path: Path, *, map_rc: int = 0, stv_rc: int = 0,
     marker.parent.mkdir()
     marker.write_text(_MARK_STUB)
     marker.chmod(0o755)
+    claims = tmp_path / "scripts" / "check-self-claims"
+    claims.write_text(_CLAIMS_STUB)
+    claims.chmod(0o755)
     log = tmp_path / "calls.log"
     log.touch()
     script = "\n".join(_tail_from_map_build(_map_step()[1])) + "\n"
@@ -140,6 +150,7 @@ def _run_step(tmp_path: Path, *, map_rc: int = 0, stv_rc: int = 0,
         "PATH": f"{bindir}{os.pathsep}{os.environ['PATH']}",
         "STUB_LOG": str(log),
         "MAP_RC": str(map_rc), "STV_RC": str(stv_rc), "REACH_RC": str(reach_rc),
+        "CLAIMS_RC": str(claims_rc),
     }
     proc = subprocess.run(
         ["/bin/sh", "-e", "-c", script], cwd=tmp_path, env=env,
@@ -197,6 +208,34 @@ def test_both_gates_run_and_pass_on_a_clean_tree(tmp_path: Path) -> None:
     assert len(_gate_calls(calls)) == 1, calls
     assert any("check-self-tree-validation" in c for c in calls), calls
     assert _mark_calls(calls) == ["publish-scheduled-verdict mark self-tree-validation"], calls
+
+
+def _claims_calls(calls: list[str]) -> list[str]:
+    return [c for c in calls if c.startswith("check-self-claims ")]
+
+
+def test_the_claims_are_judged_on_the_map_the_step_built(tmp_path: Path) -> None:
+    """Owner, 2026-12-15: the scheduled claims check reads the typed map."""
+    rc, out, calls = _run_step(tmp_path)
+    assert rc == 0, out
+    built = _out_path(next(c for c in calls if MAP_BUILD in c))
+    assert _claims_calls(calls) == [f"check-self-claims --map {built} PYTHON=python"], calls
+
+
+@pytest.mark.parametrize("claims_rc", [1, 2])
+def test_drifted_or_unjudged_claims_red_the_step(tmp_path: Path, claims_rc: int) -> None:
+    """Exit 1 is drift or a map without the typed pass; exit 2 is a check that
+    could not judge. Neither is a pass, and neither stops the other gates."""
+    rc, out, calls = _run_step(tmp_path, claims_rc=claims_rc)
+    assert _claims_calls(calls), calls  # reach
+    assert _gate_calls(calls) and any("check-self-tree-validation" in c for c in calls), calls
+    assert rc != 0, out
+    assert not _mark_calls(calls), "a red step must not record itself as passed"
+
+
+def test_a_red_ratchet_does_not_stop_the_claims_from_being_judged(tmp_path: Path) -> None:
+    rc, _out, calls = _run_step(tmp_path, stv_rc=1, reach_rc=1)
+    assert rc != 0 and _claims_calls(calls), calls
 
 
 def test_a_regression_reds_the_step(tmp_path: Path) -> None:

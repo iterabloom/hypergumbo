@@ -165,6 +165,16 @@ steps:
   #  • Both of the backend's preconditions (opt-in, binary on PATH) fail
   #    silently into the plain map, so the reachability gate is told to
   #    --require-pass scip_python and exits 1 when the pass contributed nothing.
+  #  • THE CLAIMS ARE JUDGED ON THIS MAP TOO (owner, 2026-12-15):
+  #    `check-self-claims --map` compares hypergumbo's claims about itself,
+  #    read off the typed map (the receiver of nine method calls in ten is
+  #    typed; on the plain map one in four), with
+  #    docs/hypergumbo.claims.expected.scip.json. It refuses a map the typed
+  #    pass did not contribute to (exit 1), and its exit 2 (no snapshot, no
+  #    parseable result) fails the step as well: a claims check that did not
+  #    run is not a pass. The `self-claims-gate` step below keeps judging the
+  #    plain map against the plain snapshot, which is what a pull request's
+  #    quick check and `scripts/prepr` compare with.
   #  • scip-python 0.6.6 is the version every recorded fixture was produced
   #    with (scip_python_install.SCIP_PYTHON_PINNED_VERSION). Bookworm's nodejs
   #    is 18; the package was published with node 16 and declares no engines.
@@ -193,8 +203,10 @@ steps:
           echo "WARNING: test-only-reachability skipped (exit 2: infrastructure, not a regression)"
           tor=0
         fi
-        echo "self-tree-validation exit=$stv  test-only-reachability exit=$tor"
-        if [ "$stv" != "0" ] || [ "$tor" != "0" ]; then exit 1; fi
+        sc=0
+        PYTHON=python scripts/check-self-claims --map /tmp/self-tree.json || sc=$?
+        echo "self-tree-validation exit=$stv  test-only-reachability exit=$tor  self-claims(typed map) exit=$sc"
+        if [ "$stv" != "0" ] || [ "$tor" != "0" ] || [ "$sc" != "0" ]; then exit 1; fi
       - scripts/publish-scheduled-verdict mark self-tree-validation
 
   # ── WI-vanun / WI-ninoz self-claim drift gate — THE ONLY ARM ───────────────
