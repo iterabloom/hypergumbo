@@ -156,8 +156,9 @@ steps:
   # from the analysed tree (ADR-0045 ruling 5), unlike rust-analyzer.
   #  • Cost, measured locally: map 8m47s (plain 5m32s), summed process-tree
   #    peak 10.3 GB (plain 3.9 GB). V8's default heap aborts at 4.2 GB, hence
-  #    NODE_OPTIONS. The CI VM has 16 GB, so this step must not share it with
-  #    the other heavy steps: it waits for test-all-packages and
+  #    NODE_OPTIONS. The ceiling is 11000 MB: 8192 MB is too small for this
+  #    tree, and the tree grows. The CI VM has 16 GB, so this step must not
+  #    share it with the other heavy steps: it waits for test-all-packages and
   #    self-claims-gate, and runs on their FAILURE too (a red test suite must
   #    not skip both ratchets: Woodpecker otherwise runs a step only while the
   #    workflow has succeeded so far).
@@ -174,7 +175,7 @@ steps:
       - status: [success, failure]
     environment:
       HYPERGUMBO_SCIP_PYTHON: "1"
-      NODE_OPTIONS: "--max-old-space-size=9000"
+      NODE_OPTIONS: "--max-old-space-size=11000"
     commands:
       - apt-get update && apt-get install -y --no-install-recommends nodejs npm
       - npm install -g @sourcegraph/scip-python@0.6.6
