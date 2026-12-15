@@ -1,0 +1,14 @@
+Original commit body from 7c732e5ac6c2cad49e0d28f1be7b21e884a7e75b:
+
+WI-pajoj. scip-python labels a method call by the class whose stub declares the callee. For an interface that names what the receiver satisfies, not the receiver: os.environ.get arrives as typing.Mapping.get, sys.stderr.write as typing.IO.write, a file's write as io.TextIOBase.write. On the scip map those labels were ten uncatalogued module slots that withheld every self-claim, and no row or grant can sit at them without classifying every mapping or stream.
+
+Owner ruling 2026-12-15: such a label is an abstention about the receiver's module. The translator emits the syntax arm's module-less edge (dst_ref None) with the interface in meta interface_declarer. ADR-0057 s15's existing fold joins it to the tree-sitter edge where that one names the receiver; elsewhere the call is an untyped receiver, disclosed under that caveat, and taint_refine's receiver binding applies again. No new merge rule, no gate exception. The set is hypergumbo_core.interface_declarers (every class of typing, typing_extensions, collections.abc; io's abstract bases), held to the interpreter by test.
+
+Catalogue: rows for the concrete io streams where their stubs declare a read or write (TextIOWrapper, FileIO, BufferedReader, BufferedRWPair, BufferedWriter; file-or-pipe pairs under call_site_undecidable), types_read on the io grant. Known over-report, in the row's note: the stub makes StringIO a subclass of TextIOWrapper. The stub test reads the interface rule in place of its deferred list. ADR-0016 s7 records the ruling.
+
+Measured on a scip-python map of this branch: 23 of 23 self-claims confirmed_with_caveats; untyped receivers 2,453 of 23,518 call sites (10.4%; tree-sitter 74.6%). Against the published tree-sitter snapshot three claims differ in caveats only, none toward violated.
+
+prepr PREPR_FINAL=1 PREPR_SELF_CLAIMS=1: DONE (tree-sitter self-claims 23 unchanged; typed self-map PASS, 12,904 of 13,084 Python method calls typed; every package alone).
+
+Addresses WI-pajoj-pojom-lifom-tasis-dodis-dupob-vuluh-saluj
+Addresses WI-zihuh-tabos-diluh-bihos-tanur-jogas-zanun-fafud
