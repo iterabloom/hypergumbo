@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Write one forward slice per function that holds an I/O allowlist site.
+
+    scripts/site-slices --map self-map.json --out slices/ [--hops 2]
+
+WHAT IT IS FOR. `scripts/show-site` prints the function around an allowlisted
+site and NAMES what it reads and calls. A claim often rests on a body behind
+one of those names (where a download's expected hash comes from; whether a
+wrapper checks its zone). `scripts/show-site-reach` prints those bodies, and
+this script gives it what to print: for each such function, hypergumbo's own
+forward slice from it, `--hops` deep, call and reference edges only.
+
+WHICH SIDE OF THE LINE THIS IS ON. `check-io-allowlist` finds the sites and
+imports nothing from hypergumbo; it is asked here for its list
+(`--list`), so the set of functions is its answer and not the map's. The
+slices ARE hypergumbo's: this script imports `hypergumbo_core.slice` and reads
+a map hypergumbo built. `show-site-reach` reads the files written here with the
+standard library alone and checks them against its own reading of the source,
+which is how a call the map missed is seen.
+
+ONE MAP LOAD. `hypergumbo slice --entry F --inline --input MAP` writes the
+same file for one function, and loads the map (hundreds of megabytes for this
+repository) each time; this loads it once.
+
+THE ENTRY is the outermost def around the site (as show-site prints it) AND
+every def nested in it: a nested def is a node of its own, and what it calls
+is reached from the function a reader is shown.
+
+Output: `<out>/<module>__<function>.slice.json`, the `hypergumbo slice
+--inline` envelope (feature.nodes, feature.edges, feature.entry_nodes,
+feature.node_depths, feature.limits_hit), and `<out>/index.tsv`
+(module, first line, last line, file: the function's lines, so a site's
+line finds its slice). Exit 2 when a listed site lies in no function of
+the map: the map is of another tree.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+from collections import defaultdict
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+CALLABLE = ("function", "method")
+
+
+def listed_sites(root: Path) -> dict[tuple[str, str], set[int]]:
+    """(package, dotted module) -> the lines `check-io-allowlist --list` names."""
+    listing = [sys.executable, str(root / "scripts" / "check-io-allowlist"), "--list"]
+    out = subprocess.run(listing, cwd=root, capture_output=True, text=True,  # noqa: S603  # nosec B603 - fixed argv
+                         check=True).stdout
+    sites: dict[tuple[str, str], set[int]] = defaultdict(set)
+    for row in out.splitlines():
+        package, module_line = row.split("\t")[:2]
+        module, _, line = module_line.rpartition(":")
+        sites[(package, module)].add(int(line))
+    return sites
+
+
+def source_path(root: Path, package: str, module: str) -> str:
+    base = root / "packages" / package / "src" / Path(*module.split("."))
+    path = base.with_suffix(".py") if base.with_suffix(".py").is_file() else base / "__init__.py"
+    return path.relative_to(root).as_posix()
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
+    parser.add_argument("--map", required=True, type=Path, help="behaviour map JSON (hypergumbo survey --out)")
+    parser.add_argument("--out", required=True, type=Path, help="directory to write the slices into")
+    parser.add_argument("--hops", type=int, default=2, help="traversal depth (default 2)")
+    parser.add_argument("--root", type=Path, default=ROOT, help="repository root")
+    args = parser.parse_args(argv)
+
+    from hypergumbo_core.cli import add_schema_envelope
+    from hypergumbo_core.ir import Edge, Symbol
+    from hypergumbo_core.slice import SliceQuery, slice_graph
+
+    behaviour_map = json.loads(args.map.read_text(encoding="utf-8"))
+    schema_version = behaviour_map.get("schema_version", "0.1.0")
+    raw_nodes = {n["id"]: n for n in behaviour_map.get("nodes", [])}
+    raw_edges = {e["id"]: e for e in behaviour_map.get("edges", [])}
+    nodes = [Symbol.from_dict(n) for n in raw_nodes.values()]
+    edges = [Edge.from_dict(e) for e in raw_edges.values()]
+    callables: dict[str, list] = defaultdict(list)
+    for node in nodes:
+        if node.kind in CALLABLE and node.span is not None:
+            callables[node.path].append(node)
+
+    entries: dict[tuple[str, str], list] = {}  # (module, outermost def) -> [outermost, nested...]
+    lost = []
+    for (package, module), lines in sorted(listed_sites(args.root).items()):
+        if not package.startswith("hypergumbo"):
+            continue  # a scripts/ site: not under packages/*/src, not in the map's shipped tree
+        path = source_path(args.root, package, module)
+        for line in sorted(lines):
+            around = [n for n in callables[path] if n.span.start_line <= line <= n.span.end_line]
+            if not around:
+                lost.append(f"{module}:{line}")
+                continue
+            outer = min(around, key=lambda n: (n.span.start_line, -n.span.end_line))
+            inside = [n for n in callables[path]
+                      if outer.span.start_line <= n.span.start_line and n.span.end_line <= outer.span.end_line]
+            name = raw_nodes[outer.id].get("qualified_name") or outer.name
+            entries[(module, name)] = sorted(inside, key=lambda n: n.span.start_line)
+    if lost:
+        print("site-slices: no function of the map contains " + ", ".join(lost)
+              + "; the map is of another tree", file=sys.stderr)
+        return 2
+
+    args.out.mkdir(parents=True, exist_ok=True)
+    index = []
+    for (module, name), members in sorted(entries.items()):
+        node_ids: set[str] = set()
+        edge_ids: set[str] = set()
+        depths: dict[str, int] = {}
+        limits: dict[str, dict] = {}
+        for member in members:
+            result = slice_graph(nodes, edges, SliceQuery(
+                entrypoint=member.id, max_hops=args.hops, exclude_imports=True, hub_threshold=None))
+            node_ids |= result.node_ids
+            edge_ids |= result.edge_ids
+            for node_id, depth in result.node_depths.items():
+                depths[node_id] = min(depth, depths.get(node_id, depth))
+            limits.update(result.limits_detail)
+        feature = {
+            "name": f"{module}:{name}",
+            "entry_nodes": [m.id for m in members],
+            "query": {"method": "bfs", "hops": args.hops, "reverse": False, "exclude_imports": True},
+            "node_ids": sorted(node_ids), "edge_ids": sorted(edge_ids),
+            "node_depths": {k: depths[k] for k in sorted(depths)},
+            "limits_hit": sorted(limits), "limits_detail": limits,
+            "nodes": [raw_nodes[i] for i in sorted(node_ids) if i in raw_nodes],
+            "edges": [raw_edges[i] for i in sorted(edge_ids) if i in raw_edges],
+        }
+        target = args.out / f"{module}__{name}.slice.json"
+        envelope = add_schema_envelope({"feature": feature}, view="slice", schema_version=schema_version)
+        target.write_text(json.dumps(envelope, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+        span = members[0].span
+        index.append(f"{module}\t{span.start_line}\t{span.end_line}\t{target.name}")
+    (args.out / "index.tsv").write_text("\n".join(index) + "\n", encoding="utf-8")
+    print(f"site-slices: {len(index)} slices in {args.out} ({args.hops} hops)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
