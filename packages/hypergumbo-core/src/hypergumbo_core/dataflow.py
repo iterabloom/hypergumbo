@@ -659,7 +659,9 @@ def annotate_dataflow_ast(
 
     # Build line -> access_mode map from AST
     line_modes: Dict[int, str] = {}
-    for node in ast.walk(tree):
+    from hypergumbo_core.ast_walk import walk_module
+
+    for node in walk_module(tree):
         if isinstance(node, ast.Assign):
             line_modes[node.lineno] = "write"
         elif isinstance(node, ast.AugAssign):

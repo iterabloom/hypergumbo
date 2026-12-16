@@ -81,7 +81,9 @@ non-goal is narrowed to a resident daemon.
      22 s against 24 to 28 s without the cache (three runs each). Most of
      the Python pass's time is `ast.walk` re-walking each module from many
      helpers (about half of a profiled run), which is a cold-run cost no
-     cache removes.
+     cache removes; `hypergumbo_core.ast_walk.walk_module` now walks each
+     module once and hands every helper the same nodes, which took the
+     Python pass from 22 to 24 s to 16 to 18 s there with the same output.
      Its second step records the second pass's reads
      (`hypergumbo_core.recorded_reads`): each file's cross-file tables are
      wrapped, every lookup is kept with a fingerprint of its answer (located,

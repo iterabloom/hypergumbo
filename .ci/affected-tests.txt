@@ -3,12 +3,13 @@
 # at five files, locally and in CI.
 # Mode: targeted
 # Baseline: 8011055
-# Changed source files: 12
-# Selected tests: 4
+# Changed source files: 13
+# Selected tests: 5
 #
 # === CHANGED_SOURCE_FILES ===
 packages/hypergumbo-core/src/hypergumbo_core/analyze/all_analyzers.py
 packages/hypergumbo-core/src/hypergumbo_core/analyzer_identity.py
+packages/hypergumbo-core/src/hypergumbo_core/ast_walk.py
 packages/hypergumbo-core/src/hypergumbo_core/graph_rows.py
 packages/hypergumbo-core/src/hypergumbo_core/identity_schemes.py
 packages/hypergumbo-core/src/hypergumbo_core/incremental.py
@@ -20,7 +21,8 @@ packages/hypergumbo-core/src/hypergumbo_core/repo_fingerprint.py
 packages/hypergumbo-core/src/hypergumbo_core/worker_count.py
 packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/py.py
 # === SELECTED_TESTS ===
-packages/hypergumbo-core/tests/test_recorded_reads.py
+packages/hypergumbo-core/tests/test_ast_walk.py
+packages/hypergumbo-core/tests/test_dataflow.py
+packages/hypergumbo-lang-mainstream/tests/test_py_pass1_cache.py
 packages/hypergumbo-lang-mainstream/tests/test_py_pass2_cache.py
 packages/hypergumbo-lang-mainstream/tests/test_py_pass2_reads.py
-packages/hypergumbo-lang-mainstream/tests/test_py_pass1_cache.py

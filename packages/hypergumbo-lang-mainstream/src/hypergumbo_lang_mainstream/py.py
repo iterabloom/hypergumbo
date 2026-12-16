@@ -426,6 +426,7 @@ from hypergumbo_core.import_scope import MODULES_ARE_FILES, ImportScope
 from hypergumbo_core.library_signatures import load_library_member_types, load_library_tuple_returns
 from hypergumbo_core.qualified_name_axis import QUALIFIED_NAME_SEPARATORS
 from hypergumbo_core.recorded_reads import Recorder, Repointer, translated
+from hypergumbo_core.ast_walk import walk_module
 from hypergumbo_core import resolved_by
 from hypergumbo_core.symbol_resolution import LookupResult, SymbolResolver
 from hypergumbo_lang_mainstream._pyscope import NestedDef, Scope, ScopeStack
@@ -1911,7 +1912,7 @@ def _extract_django_usage_contexts(
     """
     contexts: list[UsageContext] = []
 
-    for node in ast.walk(tree):
+    for node in walk_module(tree):
         if not isinstance(node, ast.Call):
             continue
 
@@ -2112,7 +2113,7 @@ def _scan_router_prefixes(
 
     prefixes: dict[str, str] = {}
 
-    for node in ast.walk(tree):
+    for node in walk_module(tree):
         # Match: var = APIRouter(prefix=X)
         if not isinstance(node, ast.Assign):
             continue
@@ -2365,7 +2366,7 @@ def _extract_flask_usage_contexts(
     contexts: list[UsageContext] = []
     _prefixes = router_prefixes or {}
 
-    for node in ast.walk(tree):
+    for node in walk_module(tree):
         if not isinstance(node, ast.Call):
             continue
 
@@ -2599,7 +2600,7 @@ def _extract_starlette_usage_contexts(
     if not starlette_names:
         return contexts
 
-    for node in ast.walk(tree):
+    for node in walk_module(tree):
         if not isinstance(node, ast.Call):
             continue
         if not isinstance(node.func, ast.Name):
@@ -2792,7 +2793,7 @@ def _extract_registration_usage_contexts(
     from hypergumbo_core.framework_patterns import usage_row_names_call
 
     contexts: list[UsageContext] = []
-    for node in ast.walk(tree):
+    for node in walk_module(tree):
         if not isinstance(node, ast.Call):
             continue
         name, callee_parts = _registration_callee_name(node.func)
@@ -2964,7 +2965,7 @@ def _py_import_bindings(tree: ast.AST) -> list[tuple[str, str]]:
     binds ``a`` to itself; ``from a import *`` binds nothing. Every import in
     the file is read, at any depth (``if TYPE_CHECKING:``, a function body)."""
     bindings: list[tuple[str, str]] = []
-    for node in ast.walk(tree):
+    for node in walk_module(tree):
         if isinstance(node, ast.ImportFrom):
             module = "." * node.level + (node.module or "")
             for alias in node.names:
@@ -2993,7 +2994,7 @@ def python_type_names(tree: ast.AST) -> FileTypeNames:
     spelling to fold. A string annotation (``"Foo"``) is a string and is left
     as written. The head of each annotation keeps the name it is cut to
     (``normalize_type``)."""
-    declared = {node.name for node in ast.walk(tree) if isinstance(node, ast.ClassDef)}
+    declared = {node.name for node in walk_module(tree) if isinstance(node, ast.ClassDef)}
     return file_type_names(_py_import_bindings(tree), declared=declared)
 
 
@@ -3715,7 +3716,7 @@ def _extract_scoped_imports(
       functions nested in it.
     """
     parent: dict[int, ast.AST] = {}
-    for node in ast.walk(tree):
+    for node in walk_module(tree):
         for child in ast.iter_child_nodes(node):
             parent[id(child)] = node
 
@@ -3732,7 +3733,7 @@ def _extract_scoped_imports(
     symbol_imports: dict[str, tuple[str, str]] = {}
     module_imports: dict[str, str] = {}
     own: dict[int, _ImportTables] = {}
-    for node in ast.walk(tree):
+    for node in walk_module(tree):
         if not isinstance(node, (ast.Import, ast.ImportFrom)):
             continue
         owner = _owner(node)
@@ -4048,7 +4049,7 @@ def _sys_path_edits(
             unread["outside the tree"] += 1
         else:
             edits.append(_SysPathEdit(position, directory))
-    for node in ast.walk(tree):
+    for node in walk_module(tree):
         if sys_path_call(node) is not None and id(node) not in top_calls:
             unread["in a function or class body, or inside an expression"] += 1
     return edits
@@ -4412,7 +4413,7 @@ def _import_scope(
             scope.add_named(modules.rel(target), original, alias=local)
     # The star imports, every one of them (the maps keep only the last ``*``).
     tree = analysis.tree if analysis.tree is not None else ast.Module(body=[], type_ignores=[])
-    for node in ast.walk(tree):
+    for node in walk_module(tree):
         if not isinstance(node, ast.ImportFrom):
             continue
         module = _resolve_relative_import(node.module, node.level, importing_module)
@@ -4483,7 +4484,7 @@ def _extract_import_edges(
             return None
         return module_to_file_id.get(f"{sys_path_dir}.{module}")
 
-    for node in ast.walk(tree):
+    for node in walk_module(tree):
         # Handle 'from X import Y, Z' style imports
         if isinstance(node, ast.ImportFrom):
             resolved_module = _resolve_relative_import(
@@ -5045,7 +5046,7 @@ def _extract_file_analysis_cached(
     PASS1_CACHE_STATS["miss"] += 1
     analysis, reason = _extract_file_analysis(py_file, repo_root, source_roots)
     if analysis is not None and analysis.tree is not None:
-        order = {id(node): i for i, node in enumerate(ast.walk(analysis.tree))}
+        order = {id(node): i for i, node in enumerate(walk_module(analysis.tree))}
         blob = pickle.dumps((
             dataclasses.replace(analysis, func_symbol_by_node_id={},
                                 class_symbol_by_node_id={}),
@@ -5166,7 +5167,7 @@ def _analyze_parsed_file(
     # immediate enclosing FunctionDef (if any), and emit a qualified
     # name like `outer.inner` or `outermost.middle.inner`.
     parent_map: dict[int, ast.AST] = {}
-    for _p in ast.walk(tree):
+    for _p in walk_module(tree):
         for _c in ast.iter_child_nodes(_p):
             parent_map[id(_c)] = _p
     func_symbol_by_node_id: dict[int, Symbol] = {}
@@ -5242,7 +5243,7 @@ def _analyze_parsed_file(
     # (``meta["decorator_receivers"]``).
     receiver_makers = _scan_receiver_makers(tree)
 
-    for node in ast.walk(tree):
+    for node in walk_module(tree):
         if isinstance(node, ast.ClassDef):
             class_name = node.name
             end_line = node.end_lineno or node.lineno
@@ -5916,7 +5917,7 @@ def _analyze_parsed_file(
     # Per-function LEGB "L" shadow sets (needs the AST nodes, so
     # a dedicated walk — func_symbol_by_node_id is keyed by node id only).
     local_names_by_func_id: dict[str, frozenset[str]] = {}
-    for _fn_node in ast.walk(tree):
+    for _fn_node in walk_module(tree):
         if isinstance(_fn_node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             _fn_sym = func_symbol_by_node_id.get(id(_fn_node))
             if _fn_sym is not None:
@@ -6441,7 +6442,7 @@ def _make_param_type_helpers(
 def _class_name_counts(tree: ast.AST) -> dict[str, int]:
     """Per-file class SHORT-NAME multiplicity (WI-supat), nested included."""
     counts: dict[str, int] = {}
-    for _cnode in ast.walk(tree):
+    for _cnode in walk_module(tree):
         if isinstance(_cnode, ast.ClassDef):
             counts[_cnode.name] = counts.get(_cnode.name, 0) + 1
     return counts
@@ -6508,7 +6509,7 @@ def _collect_class_field_maps(
     #: are deliberate (INV-nuhun, INV-tapat, INV-maluk). Nothing here touches that gate: it hands the gate the module
     #: hint it has always asked for, which is the only sound way past it.
     class_external_field_types: dict[str, dict[str, str]] = {}
-    for node in ast.walk(tree):
+    for node in walk_module(tree):
         if not isinstance(node, ast.ClassDef):
             continue
         init_method = None
@@ -7132,7 +7133,7 @@ def _collect_django_property_managers(
             analysis.symbol_by_name, analysis.imports, global_symbols,
             counts, resolver,
         )
-        for node in ast.walk(analysis.tree):
+        for node in walk_module(analysis.tree):
             if not isinstance(node, ast.ClassDef):
                 continue
             sym = analysis.class_symbol_by_node_id.get(id(node))
@@ -7245,7 +7246,7 @@ def _collect_django_setup_fields(
             analysis.symbol_by_name, analysis.imports, global_symbols,
             counts, resolver,
         )
-        for node in ast.walk(analysis.tree):
+        for node in walk_module(analysis.tree):
             if not isinstance(node, ast.ClassDef):
                 continue
             sym = analysis.class_symbol_by_node_id.get(id(node))
@@ -7390,7 +7391,7 @@ def _index_django_relations_in_file(
                 return next(iter(candidates.values()))
         return None
 
-    for node in ast.walk(tree):
+    for node in walk_module(tree):
         if not isinstance(node, ast.ClassDef):
             continue
         owner = analysis.class_symbol_by_node_id.get(id(node))
@@ -7970,7 +7971,7 @@ def _extract_edges(
     # where an import / builtin meaning is not live. Same walk, same keys.
     _value_names_by_func_id: dict[str, frozenset[str]] = {}
     if func_symbol_by_node_id:
-        for _snode in ast.walk(tree):
+        for _snode in walk_module(tree):
             if not isinstance(_snode, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
             _ssym = func_symbol_by_node_id.get(id(_snode))
@@ -9464,7 +9465,7 @@ def _extract_edges(
         chain.reverse()
         return chain
 
-    for node in ast.walk(tree):
+    for node in walk_module(tree):
         # The file's tables, unless the branch below enters a function that
         # (or whose enclosing function) imports for itself.
         if _in_function_view:
@@ -11273,7 +11274,7 @@ def _collect_call_site_param_types(
     """
     hints: dict[tuple[str, int], set[str]] = {}
     scopes: list[list[ast.stmt]] = [tree.body]
-    for node in ast.walk(tree):
+    for node in walk_module(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             scopes.append(node.body)
     for body in scopes:
@@ -11787,7 +11788,7 @@ def _receiver_value_bindings(
         return []
 
     if isinstance(scope, ast.Module):
-        for node in ast.walk(scope):
+        for node in walk_module(scope):
             if isinstance(node, ast.Global):
                 for name in node.names:
                     unknown(name)
