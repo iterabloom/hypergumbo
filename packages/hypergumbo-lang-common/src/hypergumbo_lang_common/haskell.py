@@ -109,6 +109,13 @@ ADR-0035 producer stable_id through ``overload_arity.declared_arity_stable_id``
 the class).
 Classes keep their table-formula ids. (history: WI-tusad)
 
+Shapes (spec section 6 ``shape_id``): the grammar gives a function no node
+of its own, so its shape is hashed from the run of its type signature and
+every equation of its name, in source order (:func:`_hs_declaration_run`). A
+type class is shaped from its whole declaration only when it holds a default
+method (:func:`_hs_class_has_code`); a class of signatures alone, a data type
+and an instance get none.
+
 ``Symbol.qualified_name`` is ``<Module>.<name>`` for every named top-level
 declaration (function, data, class, instance), the module as the file's
 ``module X.Y where`` header writes it, ``Main`` for a file with no header

@@ -86,15 +86,27 @@ Beyond the catalogue itself, this module owns the whole ADR-0016 pipeline:
   ``declared_by_an_included_header`` through the same rule (WI-rimon), so a
   call to a primitive an included header declares is not captured by a
   same-named definition in another file (a platform shim) and stays catalogued.
+- **One catalogue per call.** ``catalog_for_call`` answers which catalogue
+  speaks for a call: the callee's language, redirected for FFI (a cgo
+  ``go:C:`` call is the C catalogue's, with no module hint). The tagger, the
+  ``external_potential`` bucket and verify-claims' starvation proxy
+  (``method_starved_modules``) all ask it, so a call cannot vanish from one
+  view while another, keyed on a different language, still reports it.
 - **First-party detection.** ``is_definitionally_first_party`` answers, from
   each language's resolution rules in ``FIRST_PARTY_MODULE_GRAMMARS`` (Rust's
   ``crate``/``super``/``self``; relative specifiers in JS/TS, Python, and quoted
   C/C++/ObjC includes), whether a module
-  reference names this repository, which lets ``verify-claims``' coverage gate
-  stop reporting it as an unexamined dependency. A relative specifier counts
+  reference names this repository. A relative specifier counts
   only when it lands on source the analysis read: one through ``node_modules``
   / ``vendor``, or one climbing above the analysed root, stays reported
-  (INV-juvul). An unknown language suppresses nothing.
+  (INV-juvul). An unknown language suppresses nothing. It is one of the
+  three tests ``is_first_party_module`` combines, with ``is_analyzed_module``
+  (the module names source this analysis read) and
+  ``is_first_party_package`` (a name the repository's manifests publish).
+  That one predicate lets ``verify-claims``' coverage gate stop reporting
+  the module as an unexamined dependency and files it under
+  ``untraced_modules["first_party"]`` in io-boundaries, so the two views
+  never disagree about which modules are the repository's own.
 - **Catalogue status and the closed-world gate.** ``_validate_catalog_dict``
   checks a catalogue's ``status`` at load: ``provenance_declared`` requires an
   https ``stdlib_provenance.source_url`` on a host in
@@ -108,9 +120,13 @@ Beyond the catalogue itself, this module owns the whole ADR-0016 pipeline:
   a type defined at a granted owner when that grant's ``types_read:`` key
   records that the owner's types were read (``module_types_read``; the
   owner comes from ``type_owner_of``, ADR-0016 §7). It is the one predicate
-  that may treat silence as an examined negative. verify-claims asks it, and so does the ``external_potential``
-  synthesis, which drops a call into an enumerated module (as it drops a
-  ``stdlib_other`` symbol).
+  that may treat silence as an examined negative. verify-claims' gate and
+  the ``external_potential`` synthesis ask it through
+  ``unenumerated_disjuncts``, the one rule for a slot that could name
+  several modules: ALL of them must be enumerated, not ANY, so one
+  enumerated header cannot vouch for a file that also includes unenumerated
+  ones. The synthesis drops a call whose every module is enumerated (as it
+  drops a ``stdlib_other`` symbol).
 - **Row annotations**, each validated at load because each fails silently:
   ``abstains_to`` names the row an unstamped call falls back to (INV-fatok);
   ``requires_target_kind`` drops a row unless every collapsed site's
@@ -156,7 +172,10 @@ How It Works
    for it expecting the tagger's behaviour.)
 3. The boundary-tagging pass, ``tag_io_boundaries`` (ADR-0016 Phase 1b),
    uses those matches to stamp ``io_boundary``
-   and ``io_primitive`` onto edges in the graph, plus ``io_boundaries``
+   and ``io_primitive`` onto edges in the graph, ``io_unvouched`` when the
+   row is a community row hypergumbo does not vouch for (serialized as ``IoChain.unvouched``:
+   still a detection, but verify-claims counts the call as unexamined),
+   plus ``io_boundaries``
    (plural) when more than one boundary is true of the edge: a primitive
    that crosses several at once, collapsed call sites that span read and
    write, or a producer opacity stamp kept beside the catalogue row.

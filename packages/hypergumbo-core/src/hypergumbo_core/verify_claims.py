@@ -178,7 +178,11 @@ How It Works
    sink such as ``eval`` (INV-dudal), fed through one gate as
    ``opaque = launches + sorted(evaluations)`` and marked ``qualifying_only``
    when they are the sole blocker; and calls into modules no catalogue row
-   classifies (``_adjudicate_external_modules``). When some of those
+   classifies, or that only community rows classify: hypergumbo does not
+   vouch for those, so they do not count as examined
+   (``_adjudicate_external_modules``, ADR-0047), and the withheld reason
+   names the two groups apart (``_unclassified_modules_clause``). When some
+   of those
    unclassified modules are third-party dependency source,
    ``_untraced_dependency_clause`` appends to the withheld reason that N of
    them are untraced dependency source whose I/O is unknown, not absent

@@ -19,7 +19,11 @@ caller rolling its own suffix check. A consumer that opens the file
 itself hands a ``.gz`` map's gzip bytes to ``json.loads`` and fails.
 
 Two layers sit on that read path. :func:`load_behavior_map` stays permissive
-(it returns whatever JSON the file holds, for auxiliary artifacts too).
+(it returns whatever JSON the file holds, for auxiliary artifacts too). It,
+and so every load below, registers the map's ``module_sets`` table in the
+process-wide table (``module_sets.register_module_sets``: a handle that does
+not hash to its disjuncts is refused with a warning), so any later reader can
+expand the map's disjunctive module handles; the table is only added to.
 :func:`load_substrate` is the strict ``--input`` validator: it raises
 :class:`SubstrateError` (which ``cli.main`` turns into ``rc=2``) on malformed
 or empty JSON, a non-object root, a missing ``nodes`` key, or a ``view`` that

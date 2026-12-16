@@ -64,6 +64,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 - **The README's security section is brought up to December 2026**: sizes, the count of allowlisted call sites, the self-check's figures and caveats, who reviewed the allowlist and from what, and what the three checks leave out.
 - **The README lists four more commands**, and the `catalog` and `--backend` help texts say what those do.
+- **A staleness audit corrects 23 module docstrings and extends 13**, the tracker's among them.
 - **ADR-0066** (signed tracker ops) and **ADR-0067** (the tracker's roles are person and agent) are accepted; audit 0034 records what `by: human|agent` names.
 
 ## [11.0.0] - 2026-12-09

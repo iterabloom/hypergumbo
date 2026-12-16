@@ -25,7 +25,11 @@ Design rationale:
 - generate_guidance writes a markdown guidance file. "Unread" is asked of
   the account running the hook (``read_state.current_reader``) and counts
   only messages from persons. When no such message is unread, the file
-  lists blocking items sorted by priority; when any message from a person
+  lists blocking items sorted by priority, then, in a separate section
+  that blocks nothing (_signature_failure_section), the items holding ops
+  that failed their signature (ADR-0066 decision 8): a person's to look
+  at, not the agent's to fix, at most ten named, pointing to
+  ``htrac validate``. When any message from a person
   is unread to that account, it instead writes the REPLY-FIRST CYCLE
   document (_build_reply_first_guidance, WI-ripuz) that suppresses the
   TODO list.

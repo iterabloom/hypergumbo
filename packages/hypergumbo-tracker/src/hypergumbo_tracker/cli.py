@@ -21,6 +21,9 @@ Entry points:
     reconcile-reset, reconcile (flush pending ops, fast-forward, restore the
     journal), recover (deprecated: the journal-only part of reconcile),
     git-hook (what the recovery git hooks run; see git_hooks.py)
+  - **Signed ops (ADR-0066):** signing (adopt), keys (init / setup / certify
+    / renew / revoke / audit; see keys.py), verify (check every op's
+    signature against the anchors)
   - **Sync and setup:** sync, init, setup, fork-setup, migrate
   - **Surfaces:** tui, serve, textconv
   - **Agent governance:** count-todos, hash-todos, guidance

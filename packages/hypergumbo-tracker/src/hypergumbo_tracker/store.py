@@ -22,6 +22,20 @@ This module provides the core storage operations for the tracker:
   detection on add().
 - **CRUD:** add(), update(), discuss(), lock/unlock methods with advisory
   file locking (flock) around appends.
+- **Signed ops and principals (ADR-0066, ADR-0067):** Every writer of an
+  item op (add(), `_append_op`, TrackerSet's reconcile) goes through
+  `seal_op`. It stamps `for` on an agent's op from the config's `acts_for`
+  (`stamp_principal`) and, unless `signing.mode` is `off`, signs the op as
+  it reads back from its serialized text with the account's key
+  (`Store.signing_key`), appending `sig` last. Without a usable key,
+  `enforce` refuses the write (SigningError) and `warn` writes the op
+  unsigned, warning once per store. On read, compile_ops() screens the
+  item's ops through the store's `OpGate` and records each failure in
+  `rejected_ops`; under `warn` a failing op is still applied, under
+  `enforce` it is dropped, and an item left with no create op raises
+  RejectedCreateError. Ops in the global edit-mode log get the `for` stamp
+  but are neither signed nor screened. Op fields this release does not
+  know (such as `sig`) survive reserialization.
 - **Two-user sharing:** A human and an agent uid can share one tracker. Ops
   files are opened 0o664 and `.ops/` is made setgid 2775, with the umask
   cleared so the mode bits hold; `_ensure_dir_group_writable` repairs a

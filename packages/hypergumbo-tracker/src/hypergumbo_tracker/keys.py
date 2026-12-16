@@ -45,6 +45,18 @@ review and run as root. The wizard runs the tracker's code as root, so an
 install another account can write would hand it root: it runs the plan only
 when every module it has loaded, the interpreter, and every directory above
 them are root's and writable by no other account (``install_problem``).
+
+AN AUDIT, A LINE EACH. ``keys audit`` (``audit``), which any account may
+run, checks what signed ops rest on: one finding a line (``ok``, ``fail``,
+``report``, ``unchecked``), exit 1 when any check fails. Each account that
+can write the repository (``writers``) must hold a certificate naming it
+with the role the config proposes, neither revoked nor expired (near expiry
+is reported), and no certificate may name another account. No writer may
+share a uid; no agent may be in group sudo, wheel or admin, have sudo
+rights, or receive a forwarded ssh-agent (only root can ask the last two).
+Each writer's ``~/.ssh``, key and ssh-agent sockets, and the anchor's
+directory, must be their owner's alone, and the in-repo ``allowed_signers``
+and revocation list must match the host-protected ones.
 """
 
 from __future__ import annotations
