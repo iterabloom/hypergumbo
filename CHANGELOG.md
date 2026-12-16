@@ -17,6 +17,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **`prepare-release` and `bump-version` find the previous release by version**, so the compare link needs no `PREV_TAG`.
 - **The background test-graph rebuild clears its own checkout when a killed run left it locked.**
 - **`ci-debug logs` fetches each matrix leg's own log** and names the leg and its Python version.
+- **The I/O allowlist review is written down as steps from a fresh clone** (`docs/reviewing-the-io-allowlist.md`), each step one script: `build-reading-sheet` and `write-site-reports` are new, and `site-slices` reads a saved site list and refuses an untyped map.
 
 ## [11.1.0] - 2026-12-15
 
