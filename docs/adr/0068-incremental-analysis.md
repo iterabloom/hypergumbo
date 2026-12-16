@@ -121,9 +121,14 @@ non-goal is narrowed to a resident daemon.
      text (`read_masked_source`) is kept the same way behind
      `HYPERGUMBO_MASKED_TEXT_CACHE`, by the text, its language and the
      masking options: on the same tree the linker phase took 2.3 to 2.6 s
-     against 3.5 s, with byte-identical surveys. The linkers come next, one
-     at a time, each split into a per-file extraction kept by the file's
-     text and a match over the whole graph that runs every time.
+     against 3.5 s, with byte-identical surveys. Then the linkers, one at a
+     time, each split into a per-file extraction kept by the file's text
+     (`hypergumbo_core.kept_extract`, behind
+     `HYPERGUMBO_LINKER_EXTRACT_CACHE`) and a match over the whole graph
+     that runs every time. The subprocess linker, the slowest left on a
+     warm run, is the first: with both caches the linker phase took 1.2 to
+     1.3 s against 3.6 s, with byte-identical surveys. Every other linker
+     still runs whole.
 
 3. **The cache key names every input.** The repository fingerprint covers
    every file that can change the output, not an allowlist of 18 source

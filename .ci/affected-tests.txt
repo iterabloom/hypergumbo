@@ -3,8 +3,8 @@
 # at five files, locally and in CI.
 # Mode: targeted
 # Baseline: 8011055
-# Changed source files: 15
-# Selected tests: 4
+# Changed source files: 16
+# Selected tests: 5
 #
 # === CHANGED_SOURCE_FILES ===
 packages/hypergumbo-core/src/hypergumbo_core/analyze/all_analyzers.py
@@ -16,6 +16,7 @@ packages/hypergumbo-core/src/hypergumbo_core/graph_rows.py
 packages/hypergumbo-core/src/hypergumbo_core/identity_schemes.py
 packages/hypergumbo-core/src/hypergumbo_core/incremental.py
 packages/hypergumbo-core/src/hypergumbo_core/incremental_oracle.py
+packages/hypergumbo-core/src/hypergumbo_core/kept_extract.py
 packages/hypergumbo-core/src/hypergumbo_core/linkers/_text_filters.py
 packages/hypergumbo-core/src/hypergumbo_core/linkers/registry.py
 packages/hypergumbo-core/src/hypergumbo_core/recorded_reads.py
@@ -23,7 +24,8 @@ packages/hypergumbo-core/src/hypergumbo_core/repo_fingerprint.py
 packages/hypergumbo-core/src/hypergumbo_core/worker_count.py
 packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/py.py
 # === SELECTED_TESTS ===
-packages/hypergumbo-core/tests/test_masked_text_kept.py
-packages/hypergumbo-core/tests/test_linker_masked_source_cache.py
-packages/hypergumbo-core/tests/test_linkers_text_filters.py
-packages/hypergumbo-core/tests/test_linker_file_read_accounting.py
+packages/hypergumbo-core/tests/test_kept_extract.py
+packages/hypergumbo-core/tests/test_subprocess_kept_extract.py
+packages/hypergumbo-core/tests/test_subprocess_linker.py
+packages/hypergumbo-core/tests/test_subprocess_cli_scan_sharing.py
+packages/hypergumbo-core/tests/BRANCHES_test_subprocess_cli.py

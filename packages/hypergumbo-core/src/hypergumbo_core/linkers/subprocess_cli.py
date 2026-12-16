@@ -72,6 +72,10 @@ Why This Design
 - Follows same pattern as HTTP linker (client -> server matching)
 - Respects project boundaries (only links to same-project CLI)
 - Creates symbols for subprocess calls enabling slice traversal
+- Extraction and matching are apart (ADR-0068): what a file holds (its
+  subprocess calls, argparse pairs, fire targets) is read from its masked
+  text alone and kept across runs by that text (``kept_extract``); matching
+  those facts to the run's symbols runs every time
 """
 from __future__ import annotations
 
@@ -83,6 +87,7 @@ from pathlib import Path
 from typing import Iterator
 
 from .. import kept_work
+from ..kept_extract import kept_extract
 from ..analyze.base import make_symbol_id, sanitize_id_name_segment
 from ..discovery import find_files
 from ..ir import AnalysisRun, Edge, PASS_VERSION, Span, Symbol, make_pass_id
@@ -355,8 +360,16 @@ SUBPROCESS_VAR_PATTERN = re.compile(
 )
 
 
+# One subprocess call as read from a file's text alone: executable,
+# subcommand, line, call type, ``python -m`` flag, raw arguments.
+_CallFacts = tuple[str | None, str | None, int, str, bool, str]
+
+
 def _scan_python_file(file_path: Path, content: str) -> list[SubprocessCall]:
     """Scan a Python file for subprocess calls.
+
+    The scan reads ``content`` alone (``_calls_of_text``), so it is kept
+    across runs by that text (``kept_extract``); the path is joined here.
 
     Args:
         file_path: Path to the Python file
@@ -365,7 +378,24 @@ def _scan_python_file(file_path: Path, content: str) -> list[SubprocessCall]:
     Returns:
         List of detected SubprocessCall objects.
     """
-    calls: list[SubprocessCall] = []
+    return [
+        SubprocessCall(
+            executable=executable,
+            subcommand=subcommand,
+            line=line,
+            file_path=str(file_path),
+            call_type=call_type,
+            is_python_m=is_python_m,
+            raw_args=raw_args,
+        )
+        for executable, subcommand, line, call_type, is_python_m, raw_args
+        in kept_extract("subprocess-linker:calls", content, _calls_of_text)
+    ]
+
+
+def _calls_of_text(content: str) -> tuple[_CallFacts, ...]:
+    """The subprocess calls in ``content``, without a path (``_CallFacts``)."""
+    calls: list[_CallFacts] = []
 
     # Find literal list subprocess calls
     for match in SUBPROCESS_CALL_PATTERN.finditer(content):
@@ -376,19 +406,11 @@ def _scan_python_file(file_path: Path, content: str) -> list[SubprocessCall]:
 
         if executable:
             calls.append(
-                SubprocessCall(
-                    executable=executable,
-                    subcommand=subcommand,
-                    line=line_num,
-                    file_path=str(file_path),
-                    call_type="literal",
-                    is_python_m=is_python_m,
-                    raw_args=args_str,
-                )
+                (executable, subcommand, line_num, "literal", is_python_m, args_str)
             )
 
     # Find variable-based subprocess calls
-    literal_lines = {c.line for c in calls}
+    literal_lines = {c[2] for c in calls}
     for match in SUBPROCESS_VAR_PATTERN.finditer(content):
         line_num = content[: match.start()].count("\n") + 1
         # Skip if we already captured this as a literal
@@ -410,31 +432,14 @@ def _scan_python_file(file_path: Path, content: str) -> list[SubprocessCall]:
 
             if executable:
                 calls.append(
-                    SubprocessCall(
-                        executable=executable,
-                        subcommand=subcommand,
-                        line=line_num,
-                        file_path=str(file_path),
-                        call_type="variable",
-                        is_python_m=is_python_m,
-                        raw_args=args_str,
-                    )
+                    (executable, subcommand, line_num, "variable", is_python_m,
+                     args_str)
                 )
         else:
             # Variable not found, create call with unknown executable
-            calls.append(
-                SubprocessCall(
-                    executable=None,
-                    subcommand=None,
-                    line=line_num,
-                    file_path=str(file_path),
-                    call_type="variable",
-                    is_python_m=False,
-                    raw_args=var_name,
-                )
-            )
+            calls.append((None, None, line_num, "variable", False, var_name))
 
-    return calls
+    return tuple(calls)
 
 
 def _find_python_files(root: Path) -> Iterator[Path]:
@@ -606,7 +611,12 @@ def _scan_python_cli_facts(root: Path) -> _CliScanFacts:
 
 
 def _walk_python_cli_facts(root: Path, files: list[Path]) -> _CliScanFacts:
-    """The facts :func:`_scan_python_cli_facts` keeps for ``files``."""
+    """The facts :func:`_scan_python_cli_facts` keeps for ``files``.
+
+    What each file holds is read from its masked text alone
+    (``_cli_facts_of_text``) and kept across runs by that text
+    (``kept_extract``); the file's path is joined here.
+    """
     argparse_pairs: list[tuple[str, str, str]] = []
     fire_targets: set[tuple[str, str]] = set()
     for file_path in files:
@@ -614,43 +624,65 @@ def _walk_python_cli_facts(root: Path, files: list[Path]) -> _CliScanFacts:
             content = read_masked_source(
                 file_path, encoding="utf-8", errors="ignore"
             )
-            tree = ast.parse(content)
-        except (OSError, IOError, SyntaxError, ValueError):  # pragma: no cover - IO/parse errors hard to force
+        except (OSError, IOError):  # pragma: no cover - IO errors hard to force
+            continue
+        facts = kept_extract(
+            "subprocess-linker:cli-facts", content, _cli_facts_of_text,
+        )
+        if facts is None:
             continue
         rel_path = str(file_path.relative_to(root))
-        # parser-variable → subcommand name (from ``v = X.add_parser("name")``)
-        var_to_subcmd: dict[str, str] = {}
-        # parser-variable → handler name (from ``v.set_defaults(func=handler)``)
-        var_to_handler: dict[str, str] = {}
-        for node in ast.walk(tree):
-            # The fire probe sees EVERY Call node, independently of the
-            # argparse if/elif below. (``ast.walk`` also yields the Call inside
-            # an Assign, so ``cli = fire.Fire(Service)`` is probed too.)
-            if isinstance(node, ast.Call):
-                target = _fire_target_name(node)
-                if target is not None:
-                    fire_targets.add((rel_path, target))
-            # argparse: ``v = X.add_parser("name")`` is matched on the Assign,
-            # ``v.set_defaults(func=h)`` on the Call node itself.
-            if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
-                sub = _argparse_add_parser_name(node.value)
-                if sub is not None:
-                    for tgt in node.targets:
-                        if isinstance(tgt, ast.Name):
-                            var_to_subcmd[tgt.id] = sub
-            elif isinstance(node, ast.Call):
-                pair = _argparse_set_defaults_handler(node)
-                if pair is not None:
-                    var_to_handler[pair[0]] = pair[1]
-        for var, subcmd in var_to_subcmd.items():
-            handler_name = var_to_handler.get(var)
-            if handler_name:
-                argparse_pairs.append((rel_path, subcmd, handler_name))
+        pairs, fire_names = facts
+        argparse_pairs.extend((rel_path, subcmd, handler) for subcmd, handler in pairs)
+        fire_targets.update((rel_path, name) for name in fire_names)
 
     return _CliScanFacts(
         argparse_pairs=tuple(argparse_pairs),
         fire_targets=frozenset(fire_targets),
     )
+
+
+def _cli_facts_of_text(
+    content: str,
+) -> tuple[tuple[tuple[str, str], ...], tuple[str, ...]] | None:
+    """One file's argparse ``(subcommand, handler)`` pairs and ``fire.Fire``
+    target names, read from ``content`` alone; ``None`` when it does not
+    parse."""
+    try:
+        tree = ast.parse(content)
+    except (SyntaxError, ValueError):
+        return None
+    fire_names: set[str] = set()
+    # parser-variable → subcommand name (from ``v = X.add_parser("name")``)
+    var_to_subcmd: dict[str, str] = {}
+    # parser-variable → handler name (from ``v.set_defaults(func=handler)``)
+    var_to_handler: dict[str, str] = {}
+    for node in ast.walk(tree):
+        # The fire probe sees EVERY Call node, independently of the
+        # argparse if/elif below. (``ast.walk`` also yields the Call inside
+        # an Assign, so ``cli = fire.Fire(Service)`` is probed too.)
+        if isinstance(node, ast.Call):
+            target = _fire_target_name(node)
+            if target is not None:
+                fire_names.add(target)
+        # argparse: ``v = X.add_parser("name")`` is matched on the Assign,
+        # ``v.set_defaults(func=h)`` on the Call node itself.
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
+            sub = _argparse_add_parser_name(node.value)
+            if sub is not None:
+                for tgt in node.targets:
+                    if isinstance(tgt, ast.Name):
+                        var_to_subcmd[tgt.id] = sub
+        elif isinstance(node, ast.Call):
+            pair = _argparse_set_defaults_handler(node)
+            if pair is not None:
+                var_to_handler[pair[0]] = pair[1]
+    pairs = tuple(
+        (subcmd, var_to_handler[var])
+        for var, subcmd in var_to_subcmd.items()
+        if var_to_handler.get(var)
+    )
+    return pairs, tuple(sorted(fire_names))
 
 
 def _scan_argparse_commands(
