@@ -12,7 +12,14 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 ## [Unreleased]
 
+### Added
+
+- **`hypergumbo social`, a new optional package (`hypergumbo-social`, not released yet)** for sharing catalogue overlays without an account: `init` makes an ed25519 key, `publish` signs an overlay and sends it to the relays you list over your own Tor daemon's SOCKS port (or writes it to a folder), and `pull` installs overlays from authors you follow, read from relays' git mirrors or a folder, into each family's `<family>.d/` channel at the `community` tier. The package also ships the relay program, `hypergumbo-social-relay`. Core never imports it, ships no relay address, and makes no network call; the README lists what goes over the network and when.
+- **Installed packages can add a `hypergumbo` subcommand** through the `hypergumbo.commands` entry-point group. Built-in commands always win, and only the named plugin is loaded.
+
 ### Development tools and CI
+
+- **Scheduled CI installs `hypergumbo-social` and measures its coverage**, and `check-package-coverage` checks it alone. The release lists leave it out until it is released, and a test keeps every release list from naming it until all of them do.
 
 - **`prepare-release` and `bump-version` find the previous release by version**, so the compare link needs no `PREV_TAG`.
 - **The background test-graph rebuild clears its own checkout when a killed run left it locked.**

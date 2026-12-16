@@ -30,6 +30,12 @@ run in a test, so their membership is checked against the same set.
 
 ``hypergumbo-tracker`` is versioned independently (``--tracker``) and is
 excluded from the lockstep set; the test checks it moves to its own version.
+
+``hypergumbo-social`` is not released yet: its go-live, its version scheme and
+the PyPI checks it waits on are the owner's to decide. It is kept out of every
+release list until then, and ``test_unreleased_packages_reach_no_release_list``
+makes that a whole step rather than half of one: the day one release list
+names it, every list has to.
 """
 
 from __future__ import annotations
@@ -49,9 +55,11 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PACKAGES_DIR = REPO_ROOT / "packages"
 TRACKER = "hypergumbo-tracker"
+#: Packages built and tested in this repository that no release ships yet.
+UNRELEASED = frozenset({"hypergumbo-social"})
 
 
-def _manifests() -> dict[str, Path]:
+def _all_manifests() -> dict[str, Path]:
     """Distribution name -> pyproject.toml, for every Python package in packages/."""
     found = {}
     for pyproject in sorted(PACKAGES_DIR.glob("*/pyproject.toml")):
@@ -59,6 +67,11 @@ def _manifests() -> dict[str, Path]:
         if "name" in project:
             found[project["name"]] = pyproject
     return found
+
+
+def _manifests() -> dict[str, Path]:
+    """Every package a release ships."""
+    return {name: p for name, p in _all_manifests().items() if name not in UNRELEASED}
 
 
 def _lockstep() -> dict[str, Path]:
@@ -173,3 +186,21 @@ def test_release_check_coverage_measures_every_package():
     }
     missing = shipped - listed
     assert not missing, f"cov-paths.sh measures none of {sorted(missing)}"
+
+
+def test_unreleased_packages_reach_no_release_list():
+    """An unreleased package is in no release list, and bump-version leaves it."""
+    unreleased = {name: p for name, p in _all_manifests().items() if name in UNRELEASED}
+    assert unreleased.keys() == UNRELEASED, "an UNRELEASED name matches no package"
+    texts = {
+        "release-check": (REPO_ROOT / "scripts" / "release-check").read_text(),
+        "bump-version": (REPO_ROOT / "scripts" / "bump-version").read_text(),
+        "prepare-release": (REPO_ROOT / "scripts" / "prepare-release").read_text(),
+        "release.yml": (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text(),
+    }
+    named = sorted(
+        f"{where} names {p.parent.name}"
+        for where, text in texts.items() for p in unreleased.values()
+        if p.parent.name in text
+    )
+    assert not named, f"half-released: {named}; wire every release list or none"
