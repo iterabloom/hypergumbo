@@ -16,13 +16,13 @@ for focused LLM context.
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
 - **447** Python modules: 153 in the language packages, of which 121 register an analyzer; 65 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 11); 171 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 43 tracker
-- **78385** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 18451, of which 10547 are functions, methods or classes
-- **318040** edges, test code included, by type:
-  - calls: 177413
-  - contains: 72949
+- **78393** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 18452, of which 10548 are functions, methods or classes
+- **318105** edges, test code included, by type:
+  - calls: 177465
+  - contains: 72957
   - imports: 28686
-  - references: 18287
-  - instantiates: 15227
+  - references: 18288
+  - instantiates: 15231
   - module_attr_ref: 3215
   - other: 2263
 
@@ -480,6 +480,7 @@ The `scripts/` directory contains operational tooling. Descriptions are extracte
 | `audit-stale-timestamps` | Audit embedded timestamps in agent state files vs filesystem mtimes. |
 | `backfill-training-data-cohort-tags.py` | Backfill cohort metadata for v0 training corpus entries. |
 | `bakeoff-map` | bakeoff-map - Chronicle and map hypergumbo bakeoff artifacts. |
+| `build-reading-sheet` | Write the reading sheet for a review of hypergumbo's I/O allowlist: one table row per entry. |
 | `build-scip-proto` | Regenerate packages/hypergumbo-core/src/hypergumbo_core/scip/_generated/scip_pb2.py |
 | `build_combined_trend.py` | Build the cross-tranche combined trend report covering ALL completed dogfooding tranches. |
 | `catalogue_gate_terms.py` | Grep terms for ``scripts/smart-test``'s catalogue gate, derived per family. |
@@ -580,6 +581,7 @@ The `scripts/` directory contains operational tooling. Descriptions are extracte
 | `typed-self-map` | the scheduled suite's self-map gates, run locally before a pull request. |
 | `typeshed-declarers` | Write the table of the class each python.yaml type row's method is declared on. |
 | `verify-tracker-pr` | Check if a tracker sync PR's ops data is already |
+| `write-site-reports` | Write one report per row of the reading sheet: the code around the site, then the code its function reaches. |
 | `yaml-catalog-index` | Index hypergumbo's YAML catalogs (canonical-registry view). |
 
 ## Adding a New Analyzer
@@ -1095,8 +1097,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: b7283ebe930e
-  commit_count: 11475
-  hypergumbo: 11.0.0
+  commit: 557751f91643
+  commit_count: 11508
+  hypergumbo: 11.1.0
   python: 3.12.3
 -->
