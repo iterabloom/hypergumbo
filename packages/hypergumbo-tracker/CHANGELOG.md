@@ -49,6 +49,7 @@ This package is independently versioned from the main hypergumbo tool and licens
 - **The AGENTS.md block `htrac setup` writes names only statuses, kinds and commands your config accepts.**
 - **`htrac setup` handles a config it cannot load, and a repository with no `.agent/`.**
 - **The TUI's New Item dialog preselects the status `htrac add` would give.**
+- **Quitting the TUI, reordering or Mark Read no longer erases the race log's recorded path.**
 - **A `~user` path naming no account is a config error**, not a traceback.
 
 ## [0.12.1] - 2026-12-09

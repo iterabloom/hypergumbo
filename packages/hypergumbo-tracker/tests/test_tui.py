@@ -10907,3 +10907,58 @@ class TestMarkReadStoresTheAcknowledgement:
         app, item = await self._mark_read(tmp_path, _DEV_READER)
         assert not app._read_state_path.exists()
         assert app._human_read_state[item.id]["read"] is True
+
+
+class TestPreferenceSavesKeepTheRaceLogPath:
+    """Every preference save the app makes keeps ``race_log_path`` on disk.
+
+    The mount records the forensic race log's path so the user can always
+    find it; a later save that left the key out erased it until the next
+    mount. Each test drives one saving action through the running app and
+    reads the file it left (WI-kufis).
+    """
+
+    @staticmethod
+    def _recorded(app: Any) -> str:
+        return str(_load_tui_preferences(app._prefs_path)["race_log_path"])
+
+    async def test_quit_keeps_it(self, tmp_path: Path) -> None:
+        from hypergumbo_tracker.tui import TrackerApp
+
+        ts = _make_tracker_set(tmp_path)
+        app = TrackerApp(tracker_set=ts)
+        async with app.run_test(size=(80, 24)) as pilot:
+            await _wait_for_std_table(pilot, app)
+            assert self._recorded(app) == str(ts.race_log_path)
+            await pilot.press("q")
+            await pilot.pause()
+        assert self._recorded(app) == str(ts.race_log_path)
+
+    async def test_reorder_keeps_it(self, tmp_path: Path) -> None:
+        from hypergumbo_tracker.tui import TrackerApp
+
+        ts = _make_tracker_set(tmp_path)
+        app = TrackerApp(tracker_set=ts)
+        async with app.run_test(size=(80, 24)) as pilot:
+            await _wait_for_std_table(pilot, app)
+            assert self._recorded(app) == str(ts.race_log_path)
+            table = app.query_one("#std-table")
+            first_id = str(next(iter(table.rows.keys())).value)
+            await pilot.press("greater_than_sign")
+            await pilot.pause()
+            assert app._custom_order.index(first_id) == 1
+            assert self._recorded(app) == str(ts.race_log_path)
+
+    async def test_mark_read_keeps_it(self, tmp_path: Path) -> None:
+        from hypergumbo_tracker.tui import TrackerApp
+        from textual.widgets import Button
+
+        ts = _make_tracker_set_with_discussion(tmp_path)
+        app = TrackerApp(tracker_set=ts)
+        async with app.run_test(size=(160, 45)) as pilot:
+            await _wait_for_std_table(pilot, app)
+            assert self._recorded(app) == str(ts.race_log_path)
+            app.query_one("#mark-read", Button).press()
+            await pilot.pause()
+            assert app._human_read_state
+            assert self._recorded(app) == str(ts.race_log_path)
