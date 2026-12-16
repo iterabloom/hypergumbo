@@ -360,6 +360,11 @@ _CONSTRUCTION = ("fills a field of the instance being constructed, from that "
 _STORES_ITS_ARGUMENT = ("stores, on every call, a value computed from the call's own "
                         "argument: every caller runs the store itself")
 
+_COUNTS_DISK_HITS = ("adds to a hit-and-miss counter kept for measurement; the "
+                     "work it keeps is on disk, under the directory an environment "
+                     "variable names (ADR-0068), never in module state, and a test "
+                     "that sets the variable names a directory of its own")
+
 
 def _per_run(where: str) -> str:
     return f"lazy state on an object made for one analysis run ({where}): not kept across runs"
@@ -444,6 +449,8 @@ EXEMPT: dict[str, str] = {
         _per_run("an IncludeClosure is made per file or per run; read from its _index"),
     _MAIN + "include_closure.py::IncludeClosure._index":
         _per_run("an IncludeClosure is made per file or per run"),
+    _MAIN + "py.py::_extract_file_analysis_cached": _COUNTS_DISK_HITS,
+    _MAIN + "py.py::_pass2_cached": _COUNTS_DISK_HITS,
     _MAIN + "rust.py::RustAnalyzer.in_tree_crates": _per_run("reset when a run starts"),
     _MAIN + "scala.py::ScalaAnalyzer._project_package_readings":
         _per_run("reset when a run starts"),
