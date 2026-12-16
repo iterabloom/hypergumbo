@@ -1243,27 +1243,37 @@ def run_all_linkers(
                     future_to_linker[
                         pool.submit(_run_linker_with_cache, linker.func, lctx)
                     ] = linker
-                # Collected in SUBMISSION order (the registry's), never in
-                # the order the threads finish: the accumulated lists are
-                # what later priority groups and the output read (WI-sadod).
+                # Every sibling's outcome is gathered BEFORE any is folded
+                # into the accumulated lists or stamps an earlier edge: the
+                # siblings read those lists while they run, so folding one in
+                # as soon as it finished let a slower sibling see it or not
+                # depending on thread timing (WI-zukib). The pool has drained
+                # when this loop ends.
+                outcomes: list[tuple[RegisteredLinker, LinkerResult | Exception]] = []
                 for future, linker in future_to_linker.items():
                     try:
-                        result = future.result()
+                        outcomes.append((linker, future.result()))
                     except Exception as exc:
-                        # §17 fail-open (WI-madal L3): contain a crashing
-                        # linker; the rest of the priority group still lands.
-                        _record_linker_crash(limits, linker.name, exc)
-                        continue
-                    _stamp_pass_version(result, linker)
-                    _stamp_config_fingerprint(result, linker)
-                    results.append((linker.name, result))
-                    stamp_consumed(result, _pass_id_of(linker), accum_edges)
-                    stamp_refused(result, accum_edges, stubs_with_stated_candidates)
-                    all_linker_symbols.extend(result.symbols)
-                    if result.edges:
-                        accum_edges.extend(result.edges)
-                    if result.symbols:
-                        accum_symbols.extend(result.symbols)
+                        outcomes.append((linker, exc))
+            # Folded in SUBMISSION order (the registry's), never in the order
+            # the threads finished: the accumulated lists are what later
+            # priority groups and the output read (WI-sadod).
+            for linker, outcome in outcomes:
+                if isinstance(outcome, Exception):
+                    # §17 fail-open (WI-madal L3): contain a crashing
+                    # linker; the rest of the priority group still lands.
+                    _record_linker_crash(limits, linker.name, outcome)
+                    continue
+                _stamp_pass_version(outcome, linker)
+                _stamp_config_fingerprint(outcome, linker)
+                results.append((linker.name, outcome))
+                stamp_consumed(outcome, _pass_id_of(linker), accum_edges)
+                stamp_refused(outcome, accum_edges, stubs_with_stated_candidates)
+                all_linker_symbols.extend(outcome.symbols)
+                if outcome.edges:
+                    accum_edges.extend(outcome.edges)
+                if outcome.symbols:
+                    accum_symbols.extend(outcome.symbols)
 
     # Post-process: connect synthetic nodes to enclosing functions
     enclosure_ctx = LinkerContext(
