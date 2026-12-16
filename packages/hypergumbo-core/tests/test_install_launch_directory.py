@@ -37,7 +37,8 @@ from typing import Any, Callable
 
 import pytest
 
-from hypergumbo_core import build_grammars, cli
+from hypergumbo_core import backend_install, build_grammars, cli
+from hypergumbo_core.backend_install import BACKENDS
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 _REAL_RUN = subprocess.run
@@ -93,13 +94,13 @@ def _add_extras(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(cli, "_is_grammars_available", lambda: False)
     monkeypatch.setattr(cli, "_embeddings_ready", lambda: False)
     monkeypatch.setattr(cli, "_embedding_models_cached", lambda: False)
-    cli.main(["add-extras", "--quiet", "--skip", "gitleaks,rust-analyzer"])
+    cli.main(["add-extras", "--quiet", "--skip", "gitleaks," + ",".join(BACKENDS)])
 
 
 def _remove_extras(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(cli, "_is_grammars_available", lambda: True)
     monkeypatch.setattr(cli, "_embeddings_ready", lambda: True)
-    cli.main(["remove-extras", "--quiet", "--skip", "gitleaks,rust-analyzer"])
+    cli.main(["remove-extras", "--quiet", "--skip", "gitleaks," + ",".join(BACKENDS)])
 
 
 def _install_embeddings(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -115,6 +116,18 @@ def _uninstall_embeddings(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _build_grammars(monkeypatch: pytest.MonkeyPatch) -> None:
     cli.main(["build-grammars"])
+
+
+def _install_backend(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The program is here and its hypergumbo package is not: pip alone is started."""
+    real = backend_install._backend
+
+    def half(name: str) -> backend_install._Backend:
+        found = real(name)
+        return backend_install._Backend(lambda: False, lambda **_: True, found.install_program, found.private)
+
+    monkeypatch.setattr(backend_install, "_backend", half)
+    cli.main(["install-backend", "--quiet", "scip-python"])
 
 
 # Command -> the functions whose launches it must reach, and how many launches.
@@ -135,6 +148,7 @@ _COMMANDS: dict[str, tuple[Callable[[pytest.MonkeyPatch], None], dict[str, int]]
     "uninstall-embeddings --all": (_uninstall_embeddings, {
         "cli.cmd_uninstall_embeddings": 4,
     }),
+    "install-backend": (_install_backend, {"backend_install.install_backend": 1}),
     "build-grammars": (_build_grammars, {
         "build_grammars.build_grammar": len(build_grammars.SOURCE_GRAMMARS),
         "build_grammars._build_all_in": len(build_grammars.SOURCE_GRAMMARS),

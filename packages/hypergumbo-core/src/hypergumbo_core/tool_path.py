@@ -192,12 +192,27 @@ def _inside(path: Path, roots: "list[Path]") -> bool:
     return any(path == root or root in path.parents for root in roots)
 
 
+def backend_tools_root(environ: Optional[Mapping[str, str]] = None) -> Path:
+    """Where ``hypergumbo install-backend`` keeps the programs it installs.
+
+    ``$XDG_DATA_HOME/hypergumbo/backends``, ``~/.local/share`` by default. One
+    directory below it per program, and ``bin`` for what starts them. The user's
+    own ``PATH`` and shell files never name it: :func:`outside_path` does.
+    """
+    data = (os.environ if environ is None else environ).get("XDG_DATA_HOME")
+    base = Path(data) if data and os.path.isabs(data) else Path.home() / ".local" / "share"
+    return base / "hypergumbo" / "backends"
+
+
 def outside_path(repo_root: Optional[Path], environ: Mapping[str, str]) -> str:
     """``PATH`` with every entry that is relative, or inside ``repo_root`` or the
-    run's declared root, removed."""
+    run's declared root, removed, and hypergumbo's own backend programs last:
+    one the user installed wins."""
     roots = _roots(repo_root)
     kept = []
-    for entry in environ.get("PATH", "").split(os.pathsep):
+    own = backend_tools_root(environ) / "bin"
+    entries = environ.get("PATH", "").split(os.pathsep)
+    for entry in [*entries, str(own)] if own.is_dir() else entries:
         if not entry or not os.path.isabs(entry):
             continue
         if _inside(Path(entry).resolve(), roots):

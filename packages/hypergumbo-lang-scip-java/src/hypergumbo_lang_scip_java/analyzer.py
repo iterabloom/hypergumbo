@@ -52,7 +52,6 @@ from hypergumbo_core.analyze.registry import (
     MergeAnchor,
     register_analyzer,
 )
-from hypergumbo_core.install_steps import scip_java_install_steps
 from hypergumbo_core.ir import PASS_VERSION, AnalysisRun, Edge, Symbol
 from hypergumbo_core.pass_silence import (
     BACKEND_DISABLED,
@@ -133,7 +132,7 @@ def analyze_jvm_with_scip_impl(
         # went away after the gate found it.
         missing = isinstance(exc, (ScipJavaNotInstalled, ScipJavaNoBuild))
         steps = (
-            f"\n\n{scip_java_install_steps()}"
+            "\n\nTo set it up:  hypergumbo install-backend scip-java"
             if isinstance(exc, ScipJavaNotInstalled) and not isinstance(exc, ScipJavaRefused)
             else ""
         )

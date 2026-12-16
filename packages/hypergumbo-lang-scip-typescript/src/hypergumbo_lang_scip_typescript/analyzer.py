@@ -61,7 +61,6 @@ from hypergumbo_core.analyze.registry import (
     register_analyzer,
 )
 from hypergumbo_core.backend_selection import scip_typescript_enabled
-from hypergumbo_core.install_steps import scip_typescript_install_steps
 from hypergumbo_core.scip_typescript_install import scip_typescript_unavailable_reason
 from hypergumbo_core.ir import PASS_VERSION, AnalysisRun, Edge, Symbol
 from hypergumbo_core.pass_silence import (
@@ -174,7 +173,7 @@ def analyze_typescript_with_scip_impl(
         # so this warning is where that user learns how to install it.
         missing = isinstance(exc, ScipTypescriptNotInstalled)
         refused = isinstance(exc, ScipTypescriptRefused)
-        steps = f"\n\n{scip_typescript_install_steps()}" if missing and not refused else ""
+        steps = "\n\nTo set it up:  hypergumbo install-backend scip-typescript" if missing and not refused else ""
         emit(f"scip-typescript backend did not run on {repo_root}: {exc}{steps}")
         return AnalysisResult(
             skipped=True,

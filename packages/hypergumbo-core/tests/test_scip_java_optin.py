@@ -467,7 +467,7 @@ class TestTheFlag:
         parsed = build_parser().parse_args(["--backend", "scip-java", "cache-status"])
         assert parsed.backend == "scip-java"
 
-    def test_missing_integration_exits_two_naming_the_package(
+    def test_a_missing_package_exits_two_saying_how_to_set_it_up(
         self, capsys: pytest.CaptureFixture[str],
     ) -> None:
         with patch("hypergumbo_core.scip_java_install.is_scip_java_integration_installed",
@@ -477,9 +477,10 @@ class TestTheFlag:
         assert exc_info.value.code == 2
         assert ENV not in os.environ
         err = capsys.readouterr().err
-        assert "hypergumbo-lang-scip-java" in err and "'hypergumbo[scip-java]'" in err
+        assert "--backend scip-java isn't set up yet" in err
+        assert "hypergumbo install-backend scip-java" in err
 
-    def test_missing_launcher_exits_two_with_the_install_steps(
+    def test_a_missing_launcher_exits_two_the_same_way(
         self, capsys: pytest.CaptureFixture[str],
     ) -> None:
         with patch("hypergumbo_core.scip_java_install.is_scip_java_integration_installed",
@@ -491,8 +492,8 @@ class TestTheFlag:
         assert exc_info.value.code == 2
         assert ENV not in os.environ
         err = capsys.readouterr().err
-        assert "bootstrap org.scip-code:scip-java:0.14.2" in err
-        assert "executes its build scripts" in err
+        assert "--backend scip-java isn't set up yet" in err
+        assert "hypergumbo install-backend scip-java" in err
 
     def test_present_and_available_sets_the_transport_and_no_other(self) -> None:
         with patch("hypergumbo_core.scip_java_install.is_scip_java_integration_installed",

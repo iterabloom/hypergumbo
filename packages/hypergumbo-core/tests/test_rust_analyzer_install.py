@@ -450,11 +450,7 @@ class TestCmdInstallRustAnalyzer:
         out = capsys.readouterr().out
         assert "hypergumbo-lang-rust-analyzer:" in out
         assert "not installed" in out
-        # Install advice must be actionable on existing pipx installs:
-        # bare `pipx install 'hypergumbo[rust-analyzer]'` no-ops with
-        # "already installed" — needs --force or pipx inject.
-        assert "--force" in out
-        assert "pipx inject" in out
+        assert "hypergumbo install-backend rust-analyzer" in out
 
     def test_install_errors_when_integration_missing(
         self, capsys: pytest.CaptureFixture[str],
@@ -479,8 +475,7 @@ class TestCmdInstallRustAnalyzer:
         mock_install.assert_not_called()
         err = capsys.readouterr().err
         assert "hypergumbo-lang-rust-analyzer" in err
-        assert "--force" in err
-        assert "pipx inject" in err
+        assert "hypergumbo install-backend rust-analyzer" in err
 
 
 class TestIsRustAnalyzerIntegrationInstalled:

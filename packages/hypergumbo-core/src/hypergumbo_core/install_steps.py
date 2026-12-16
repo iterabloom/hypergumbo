@@ -1,12 +1,16 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Copy-paste install steps for the opt-in backends' external binaries.
+"""Copy-paste install steps for the backends' external binaries.
+
+``hypergumbo install-backend`` installs all of them. These steps are for the
+machines it has no download for (Alpine, Windows, a processor nothing is
+built for): :func:`steps_by_hand` gives a backend's.
 
 The SCIP backends run programs hypergumbo does not ship: ``scip-python``
 and ``scip-typescript`` (npm packages), ``rust-analyzer`` (a rustup
-component) and ``scip-java`` (a Coursier launcher). hypergumbo does not install any of them for the user — a global npm prefix and a Rust toolchain
-are machine-level choices — so when one is missing, the next best thing is
-the exact commands that install it, in order, ready to paste into a
-terminal, plus a reference page for the reader who wants the background.
+component) and ``scip-java`` (a Coursier launcher). Where hypergumbo cannot
+install one, the next best thing is the exact commands that do, in order,
+ready to paste into a terminal, plus a reference page for the reader who
+wants the background.
 
 "Exact" is the point, and it is why the steps are computed rather than
 fixed. A single canned line was wrong for real machines: ``npm install -g``
@@ -54,6 +58,7 @@ import sys
 from pathlib import Path
 from typing import Callable, Mapping, Optional
 
+from .backend_install import COURSIER_SHA256, COURSIER_URL
 from .scip_python_install import (
     SCIP_PYTHON_BINARY,
     SCIP_PYTHON_NPM_PACKAGE,
@@ -82,8 +87,8 @@ SCIP_JAVA_REFERENCE = "https://github.com/scip-code/scip-java#readme"
 COURSIER_REFERENCE = "https://get-coursier.io/docs/cli-installation"
 JDK_REFERENCE = "https://adoptium.net/installation/"
 
-#: The Coursier launcher's download (its own install page's Linux line).
-COURSIER_LAUNCHER_URL = "https://github.com/coursier/launchers/raw/master/coursier"
+#: The Coursier launcher, at the commit ``install-backend`` uses.
+COURSIER_LAUNCHER_URL = COURSIER_URL
 
 Which = Callable[[str], Optional[str]]
 
@@ -273,6 +278,7 @@ def scip_java_install_steps(
             "# Coursier, the launcher that fetches scip-java (no root needed):",
             'mkdir -p "$HOME/.local/bin"',
             f'curl -fL {COURSIER_LAUNCHER_URL} -o "$HOME/.local/bin/coursier"',
+            f'echo "{COURSIER_SHA256}  $HOME/.local/bin/coursier" | shasum -a 256 -c',
             'chmod +x "$HOME/.local/bin/coursier"',
         ]
         references.append(COURSIER_REFERENCE)
@@ -308,3 +314,13 @@ def scip_java_install_steps(
             'hypergumbo-cacerts -Djavax.net.ssl.trustStorePassword=changeit"',
         ]
     return _render(intro, commands, references, platform if platform is not None else sys.platform)
+
+
+def steps_by_hand(backend: str) -> str:
+    """The steps for ``backend``, by its ``--backend`` name."""
+    return {
+        "scip-python": scip_python_install_steps,
+        "scip-typescript": scip_typescript_install_steps,
+        "scip-java": scip_java_install_steps,
+        "rust-analyzer": rust_analyzer_install_steps,
+    }[backend]()

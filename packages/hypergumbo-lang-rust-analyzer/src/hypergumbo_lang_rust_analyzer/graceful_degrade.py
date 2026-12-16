@@ -63,7 +63,6 @@ from typing import Callable, List, Optional, Protocol, Tuple
 from google.protobuf.message import DecodeError
 
 from hypergumbo_core import kept_work
-from hypergumbo_core.install_steps import rust_analyzer_install_steps
 from hypergumbo_core.ir import Edge, Symbol
 from hypergumbo_core.safety_zones import tmp_artifact_dir
 
@@ -317,7 +316,7 @@ def try_analyze_with_rust_analyzer(
                             and not isinstance(exc, RustAnalyzerRefused)
                             and "install-steps" not in _LOGGED_FALLBACK):
                         _LOGGED_FALLBACK.add("install-steps")
-                        steps = f"\n\n{rust_analyzer_install_steps()}"
+                        steps = "\n\nTo set it up:  hypergumbo install-backend rust-analyzer"
                     emit(
                         f"rust-analyzer backend unavailable for {workspace}: "
                         f"{type(exc).__name__}: {detail} — falling through to rust.py{steps}",
