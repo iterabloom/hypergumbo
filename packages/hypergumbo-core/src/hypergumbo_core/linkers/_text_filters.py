@@ -22,7 +22,17 @@ literals are preserved, because several linkers (``database_query``,
 
 Parsed trees go through a contextvar-bound parse cache that
 ``run_all_linkers`` installs (the same dict as ``LinkerContext.parsed_trees``),
-so several linkers masking one file share a single parse.
+so several linkers masking one file share a single parse. The masked text
+goes through a second run-wide cache beside it (``LinkerContext.masked_sources``),
+so the next linker to read a file neither reads it from disk nor walks its tree
+for the mask ranges again (WI-badik). Its key is every argument that can change
+the text (path, grammar, encoding, decode error handler, whether string
+literals are masked), so a hit returns exactly what an uncached read would. The
+error handler drops out of the key for a file that decodes with no error,
+because no handler then runs. A file is assumed not to change during one linker
+phase, the assumption the parse cache already makes. A failed read raises and
+stores nothing. The cost is one masked copy of each file read through the
+masker, held as long as the ``LinkerContext`` that owns the dict.
 
 The module is also the linkers' counted file-read layer (WI-finij). Every
 reader here (``read_masked_source``, ``read_source_text`` for linkers that
@@ -82,6 +92,50 @@ def reset_active_parse_cache(
 ) -> None:
     """Restore the previous parse cache binding."""
     _active_parse_cache.reset(token)
+
+
+# When set, ``read_masked_source`` returns the masked text it produced earlier
+# in this linker phase instead of reading and masking the file again. Bound by
+# ``_run_linker_with_cache`` to ``LinkerContext.masked_sources``, which
+# ``run_all_linkers`` shares by reference across every linker context, as it
+# does ``parsed_trees``. Entries are only ever added, and two threads that miss
+# on one key compute and store the same text, so the plain dict is safe under
+# the cohort thread pool.
+#
+# Key: ``(path_str, grammar or "", encoding, errors, mask_string_literals_too)``,
+# with ``errors`` replaced by ``_CLEAN_DECODE`` when the file decoded with no
+# error. Value: the masked text.
+MaskedSourceKey = tuple[str, str, str, str, bool]
+
+# The ``errors`` slot of a key whose file decoded with no error. A decode error
+# handler (``replace``, ``ignore``, ...) runs only on bytes that fail to decode,
+# so a file that decodes cleanly gives the same text under every handler, and
+# one entry serves the linkers that read with ``errors="ignore"`` and those
+# that read with ``errors="replace"``. Not a valid handler name, so it cannot
+# collide with a caller's own ``errors``.
+_CLEAN_DECODE = "<no decode errors>"
+
+_active_masked_cache: contextvars.ContextVar[
+    Optional[dict[MaskedSourceKey, str]]
+] = contextvars.ContextVar("_active_masked_cache", default=None)
+
+
+def set_active_masked_cache(
+    cache: Optional[dict[MaskedSourceKey, str]],
+) -> contextvars.Token[Optional[dict[MaskedSourceKey, str]]]:
+    """Bind ``cache`` as the masked-text cache for ``read_masked_source``.
+
+    Returns the contextvar token; call ``reset_active_masked_cache(token)``
+    to restore the previous binding.
+    """
+    return _active_masked_cache.set(cache)
+
+
+def reset_active_masked_cache(
+    token: contextvars.Token[Optional[dict[MaskedSourceKey, str]]],
+) -> None:
+    """Restore the previous masked-text cache binding."""
+    _active_masked_cache.reset(token)
 
 
 # The per-invocation read log behind ``AnalysisRun.files_analyzed``.
@@ -394,13 +448,47 @@ def read_masked_source(
     keyed by ``(str(file_path), language)``. ``mask_string_literals_too``
     blanks every string as well, for a linker whose pattern is never
     inside one (:func:`mask_doc_regions`).
+
+    When a masked-text cache is bound (:func:`set_active_masked_cache`), a
+    call with the same path and arguments as an earlier one returns that
+    call's text without reading or masking again. The read is logged for
+    ``files_analyzed`` either way, because the count is of the files a linker
+    read, not of disk reads.
+
+    The file is first decoded strictly. If that succeeds, ``errors`` cannot
+    have changed the text, and the entry is stored for every handler; only a
+    file with bytes that do not decode is read a second time, with the
+    caller's ``errors``, and stored for that handler alone. A strict caller
+    still gets the ``UnicodeDecodeError`` from that second read.
     """
     note_source_read(file_path)
-    content = file_path.read_text(encoding=encoding, errors=errors)
     if language is None:
         language = language_from_path(file_path)
-    cache_key = (str(file_path), language) if language else None
-    return mask_doc_regions(
+    path_str = str(file_path)
+    clean_key: MaskedSourceKey = (
+        path_str, language or "", encoding, _CLEAN_DECODE,
+        mask_string_literals_too,
+    )
+    own_key: MaskedSourceKey = (
+        path_str, language or "", encoding, errors, mask_string_literals_too,
+    )
+    masked_cache = _active_masked_cache.get()
+    if masked_cache is not None:
+        for key in (clean_key, own_key):
+            cached = masked_cache.get(key)
+            if cached is not None:
+                return cached
+    try:
+        content = file_path.read_text(encoding=encoding, errors="strict")
+        store_key = clean_key
+    except UnicodeDecodeError:
+        content = file_path.read_text(encoding=encoding, errors=errors)
+        store_key = own_key
+    cache_key = (path_str, language) if language else None
+    masked = mask_doc_regions(
         content, language, cache_key=cache_key,
         mask_string_literals_too=mask_string_literals_too,
     )
+    if masked_cache is not None:
+        masked_cache[store_key] = masked
+    return masked

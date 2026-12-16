@@ -12,6 +12,10 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 ## [Unreleased]
 
+### Changed
+
+- **The linkers read and mask each source file once per run instead of once per linker.** The comment- and docstring-masked text is kept for the rest of the linker phase, whatever decode-error handling each linker asks for. On hypergumbo's own tree the linker phase takes about 97 s where it took 159 to 166 s (one 4-core machine, two runs each), with the same nodes, edges and pass cards.
+
 ### Development tools and CI
 
 - **`prepare-release` and `bump-version` find the previous release by version**, so the compare link needs no `PREV_TAG`.

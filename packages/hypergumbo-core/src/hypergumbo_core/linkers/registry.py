@@ -47,7 +47,9 @@ How It Works
 3. ``run_all_linkers()`` groups linkers by priority and dispatches
    each priority cohort to a ``ThreadPoolExecutor`` so independent
    linkers run in parallel. A shared ``parsed_trees`` cross-linker
-   parse cache (per-language) avoids re-parsing the same files.
+   parse cache (per-language) avoids re-parsing the same files, and a
+   shared ``masked_sources`` cache avoids re-reading and re-masking
+   them (WI-badik).
    Because cohort members share a pool, a linker's wall-clock
    ``duration_ms`` overlaps its siblings' and inflates while they hold
    the GIL; ``_run_linker_with_cache`` therefore also stamps ``cpu_ms``,
@@ -232,6 +234,15 @@ class LinkerContext:
     # entry point for the analyze pass to pre-populate trees.
     # Key: (absolute_path_str, language). Value: tree_sitter.Tree.
     parsed_trees: dict[tuple[str, str], Any] = field(default_factory=dict)
+
+    # Cross-linker masked-text cache, shared by reference like parsed_trees:
+    # the comment- and docstring-masked text ``read_masked_source`` returned
+    # for a file, so the next linker to read that file neither reads it from
+    # disk nor masks it again (WI-badik). Key and thread-safety argument:
+    # ``linkers/_text_filters._active_masked_cache``.
+    masked_sources: dict[tuple[str, str, str, str, bool], str] = field(
+        default_factory=dict
+    )
 
     # Cached indexes, built lazily
     _symbol_by_id: dict[str, "Symbol"] | None = field(
@@ -876,23 +887,27 @@ def _run_linker_with_cache(
     func: "Callable[[LinkerContext], LinkerResult]",
     ctx: LinkerContext,
 ) -> "LinkerResult":
-    """Invoke ``func(ctx)`` with the parse cache contextvar bound.
+    """Invoke ``func(ctx)`` with the masker's cache contextvars bound.
 
     Centralizes the contextvar plumbing so the masker in
-    ``linkers/_text_filters`` can read/write ``ctx.parsed_trees`` without
-    every linker passing the cache explicitly.
+    ``linkers/_text_filters`` can read/write ``ctx.parsed_trees`` and
+    ``ctx.masked_sources`` without every linker passing the caches
+    explicitly.
     """
     from ..analyze.edge_target import stamp_non_id_edge_endpoints
     from ..pass_silence import PREREQUISITE_ABSENT, derive_silence_reason
     from ._text_filters import (
+        reset_active_masked_cache,
         reset_active_parse_cache,
         reset_active_read_log,
+        set_active_masked_cache,
         set_active_parse_cache,
         set_active_read_log,
     )
 
     read_log: set[str] = set()
     token = set_active_parse_cache(ctx.parsed_trees)
+    masked_token = set_active_masked_cache(ctx.masked_sources)
     read_token = set_active_read_log(read_log)
     # Started HERE, on the thread that runs the linker body (this wrapper is
     # what the cohort pool submits), because the CPU half of the reading is
@@ -903,6 +918,7 @@ def _run_linker_with_cache(
             result = func(ctx)
     finally:
         reset_active_read_log(read_token)
+        reset_active_masked_cache(masked_token)
         reset_active_parse_cache(token)
     # Every linker invocation flows through this wrapper (serial dispatch,
     # parallel-pool submit, and run_linker by-name), so it is the one locus
@@ -1160,8 +1176,9 @@ def run_all_linkers(
         group = list(group_iter)
 
         # Snapshot accumulated state for this priority group. The
-        # parsed_trees dict is shared by reference across all per-linker
-        # contexts so trees parsed by one linker are reused by the next.
+        # parsed_trees and masked_sources dicts are shared by reference
+        # across all per-linker contexts so a file parsed or masked by one
+        # linker is reused by the next.
         running_ctx = LinkerContext(
             repo_root=ctx.repo_root,
             symbols=accum_symbols,
@@ -1172,6 +1189,7 @@ def run_all_linkers(
             detected_frameworks=ctx.detected_frameworks,
             detected_languages=ctx.detected_languages,
             parsed_trees=ctx.parsed_trees,
+            masked_sources=ctx.masked_sources,
             skipped_pass_codes=skipped_pass_codes,
         )
 
@@ -1217,6 +1235,7 @@ def run_all_linkers(
                         detected_frameworks=ctx.detected_frameworks,
                         detected_languages=ctx.detected_languages,
                         parsed_trees=ctx.parsed_trees,
+                        masked_sources=ctx.masked_sources,
                         linker_pass_id=linker.name,
                         linker_pass_version=linker.pass_version,
                         skipped_pass_codes=skipped_pass_codes,
