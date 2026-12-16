@@ -178,6 +178,17 @@ def _materialize_bed(dest: Path) -> None:
         shutil.copyfile(src, out)
 
 
+def _materialize_rev(repo: Path, subdir: str, rev: str, dest: Path) -> None:
+    """``subdir`` of ``repo`` as it stood at ``rev``, written to ``dest``."""
+    dest.mkdir(parents=True)
+    spec = f"{rev}:{subdir}" if subdir not in ("", ".") else rev
+    archive = subprocess.run(  # noqa: S603
+        ["git", "-C", str(repo), "archive", "--format=tar", spec],  # noqa: S607
+        capture_output=True, check=True).stdout
+    subprocess.run(["tar", "-x", "-C", str(dest)],  # noqa: S603, S607
+                   input=archive, check=True)
+
+
 def apply_ops(root: Path, edit: dict[str, Any]) -> dict[str, str]:
     """Apply one edit's ops to ``root``; the changes as the updater takes them."""
     changes: dict[str, str] = {}
@@ -295,11 +306,22 @@ def cmd_incremental(args: argparse.Namespace) -> int:
     base = work / "base"
     if base.exists():
         shutil.rmtree(base)
-    if args.bed:
+    if args.history is not None:
+        if args.bed or not args.revs:
+            raise SystemExit("--history needs --repo (a git repository) and --revs")
+        repo = Path(args.repo).resolve()
+        edits = oracle.history_edits(repo, args.history, args.revs)
+        if not edits:
+            raise SystemExit(f"no commit in {args.revs} touches {args.history}")
+        _materialize_rev(repo, args.history, f"{edits[0]['commit']}^", base)
+        args.chained = True  # a history step only makes sense on the one before
+    elif args.bed:
         _materialize_bed(base)
     else:
         _copy_tree(Path(args.repo).resolve(), base)
-    if args.edits:
+    if args.history is not None:
+        pass  # the edits are the history's, read above
+    elif args.edits:
         edits = _load_edits(args.edits if not args.bed or Path(args.edits).exists()
                             else str(BED / "edits.yaml"))
     elif args.bed:
@@ -331,7 +353,8 @@ def cmd_incremental(args: argparse.Namespace) -> int:
         row: dict[str, Any] = {"edit": edit["name"], "changes": changes}
         started = time.monotonic()
         try:
-            updated, plan = inc.update(tree, current, changes, work / f"inc-{number}")
+            updated, plan = inc.update(tree, current, changes, work / f"inc-{number}",
+                                       whole_share=args.whole_share)
         except inc.UpdateRefused as exc:
             row["refused"] = str(exc)
             print(f"{edit['name']}: refused ({exc})")
@@ -349,6 +372,7 @@ def cmd_incremental(args: argparse.Namespace) -> int:
             continue
         row["update_seconds"] = round(time.monotonic() - started, 2)
         row["redo"] = sorted(plan.redo)
+        row["whole"] = plan.whole
         row["context"] = len(plan.context)
         started = time.monotonic()
         full = inc.survey(tree, work / f"full-{number}")
@@ -358,7 +382,8 @@ def cmd_incremental(args: argparse.Namespace) -> int:
                                                        max_seeds=args.max_seeds)))
         row["report"] = report.as_dict()
         all_equal = all_equal and report.equal
-        print(_line(f"{edit['name']} (redo {len(plan.redo)}, context {len(plan.context)}, "
+        print(_line(f"{edit['name']} (redo {len(plan.redo)}, context {len(plan.context)}"
+                    f"{', surveyed whole' if plan.whole else ''}, "
                     f"update {row['update_seconds']} s, full {row['full_seconds']} s)",
                     report))
         rows.append(row)
@@ -404,6 +429,13 @@ def build_parser() -> argparse.ArgumentParser:
     incremental.add_argument("--seed", type=int, default=0)
     incremental.add_argument("--chained", action="store_true",
                              help="apply the edits in turn, updating the last graph")
+    incremental.add_argument("--history", metavar="SUBDIR",
+                             help="with --repo and --revs: replay the commits that "
+                                  "touch SUBDIR of that git repository, chained")
+    incremental.add_argument("--whole-share", type=float, default=inc.WHOLE_SHARE,
+                             help="survey the tree whole when an update would redo "
+                                  "this share of its Python files (above 1: never)")
+    incremental.add_argument("--revs", help="with --history: a git range, e.g. A..B")
     incremental.add_argument("--work", help="directory for the work (default: a temp dir)")
     incremental.add_argument("--keep", action="store_true", help="keep every survey")
     incremental.set_defaults(func=cmd_incremental)

@@ -17,6 +17,8 @@ candidate", which is the direction that drops a test.
 from __future__ import annotations
 
 import random
+import subprocess
+from pathlib import Path
 
 from hypergumbo_core import graph_rows, incremental_oracle as oracle
 
@@ -158,3 +160,38 @@ def test_list_and_mapping_field_values_compare_by_content() -> None:
                                               "resolved_by": {"k": [1, 2]}})])
     assert oracle.compare_graphs(with_meta(["x", "y"]), with_meta(["x", "y"])).equal
     assert not oracle.compare_graphs(with_meta(["x", "y"]), with_meta(["y", "x"])).equal
+
+
+def _git(root: Path, *args: str) -> str:
+    argv = ["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@example.com",
+            *args]
+    return subprocess.run(argv, capture_output=True, text=True, check=True).stdout
+
+
+def test_history_turns_each_commit_under_a_directory_into_one_edit(tmp_path: Path) -> None:
+    root = tmp_path
+    _git(root, "init", "-q")
+    pkg = root / "pkg"
+    pkg.mkdir()
+    (pkg / "a.py").write_text("def a():\n    return 1\n")
+    (root / "outside.py").write_text("x = 1\n")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "base")
+    base = _git(root, "rev-parse", "HEAD").strip()
+    (pkg / "a.py").write_text("def a():\n    return 2\n")
+    (pkg / "b.py").write_text("from a import a\n")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "edit a, add b")
+    (root / "outside.py").write_text("x = 2\n")
+    _git(root, "commit", "-qam", "outside only")
+    (pkg / "b.py").unlink()
+    _git(root, "commit", "-qam", "delete b")
+
+    edits = oracle.history_edits(root, "pkg", f"{base}..HEAD")
+
+    assert [e["name"] for e in edits] == ["edit a, add b", "delete b"]
+    first = {op["file"]: op for op in edits[0]["ops"]}
+    assert first["a.py"]["write"] == "def a():\n    return 2\n"
+    assert first["b.py"]["write"] == "from a import a\n"
+    assert edits[1]["ops"] == [{"file": "b.py", "delete": True}]
+    assert edits[0]["commit"] != edits[1]["commit"]

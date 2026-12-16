@@ -4,7 +4,7 @@
 # Mode: targeted
 # Baseline: 8011055
 # Changed source files: 10
-# Selected tests: 3
+# Selected tests: 2
 #
 # === CHANGED_SOURCE_FILES ===
 packages/hypergumbo-core/src/hypergumbo_core/analyze/all_analyzers.py
@@ -18,6 +18,5 @@ packages/hypergumbo-core/src/hypergumbo_core/linkers/registry.py
 packages/hypergumbo-core/src/hypergumbo_core/repo_fingerprint.py
 packages/hypergumbo-core/src/hypergumbo_core/worker_count.py
 # === SELECTED_TESTS ===
-packages/hypergumbo-core/tests/test_graph_rows.py
-packages/hypergumbo-core/tests/test_coverage_select_graph_rows.py
 packages/hypergumbo-core/tests/test_incremental.py
+packages/hypergumbo-core/tests/test_incremental_oracle.py

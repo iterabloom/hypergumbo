@@ -63,8 +63,12 @@ non-goal is narrowed to a resident daemon.
      kind, occurrence). It is proved at L2 and refuses, with a reason, any
      change it cannot bound: a manifest (`pyproject.toml`, `setup.cfg`, a
      `setup.py` outside any package), an added or deleted `__init__.py`, or
-     any other file an analyzer reads that is not Python. A refusal means a
-     full analysis, never an empty answer.
+     any other file an analyzer reads that is not Python, except Markdown,
+     whose file yields nodes and edges from itself alone and is redone by
+     itself. A refusal means a full analysis, never an empty answer. When an
+     update would redo half the tree's Python files or more it surveys the
+     tree whole, since the subset would cost as much. Its gate, L2 on history
+     replay, is `scripts/incremental-oracle incremental --history`.
    - **Track B, exact incremental surveys** (byte-identical to a full run).
      It needs the analyzer's second pass, the linkers and the post-processing
      made incremental through recorded reads (the plan's sections 5.3 to

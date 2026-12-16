@@ -155,6 +155,21 @@ def test_a_file_no_analyzer_reads_is_ignored(small_tree: Path):
     assert plan.redo == {"lonely.py"}
 
 
+def test_a_markdown_file_is_redone_alone(small_tree: Path):
+    """A Markdown file's nodes and edges come from that file alone (its links
+    point at external-shaped ids, and no linker reads Markdown), so it is
+    redone by itself, with no importers, and never refused."""
+    _write(small_tree, {"docs/guide.md": "# Guide\n\nSee [main](../main.py).\n"})
+    plan = inc.plan_update(small_tree, {"docs/guide.md": "modified",
+                                        "lonely.py": "modified"})
+    assert plan.refused is None
+    assert plan.redo == {"docs/guide.md", "lonely.py"}
+    (small_tree / "docs/guide.md").unlink()
+    gone = inc.plan_update(small_tree, {"docs/guide.md": "deleted"})
+    assert gone.refused is None
+    assert gone.deleted == {"docs/guide.md"} and gone.redo == frozenset()
+
+
 # --- ids and remapping --------------------------------------------------------
 
 
@@ -287,17 +302,46 @@ def test_update_surveys_only_the_redone_and_context_files(small_tree: Path, monk
     old = {"nodes": [_node("python:lonely.py:1-2:alone:function", "lonely.py")], "edges": []}
     work = small_tree.parent / "work"
     (work / "tree" / "stale").mkdir(parents=True)
-    merged, plan = inc.update(small_tree, old, {"providers.py": "modified"}, work)
+    # whole_share above 1: never survey whole (the next test covers that).
+    merged, plan = inc.update(small_tree, old, {"providers.py": "modified"}, work,
+                              whole_share=2.0)
     assert seen[0] == plan.redo | plan.context
     assert merged["nodes"] == old["nodes"]
     # Without a work directory a temporary one is used.
-    inc.update(small_tree, old, {"providers.py": "modified"})
+    inc.update(small_tree, old, {"providers.py": "modified"}, whole_share=2.0)
     assert len(seen) == 2
     # Nothing to redo (a file no analyzer reads) surveys nothing.
     merged, plan = inc.update(small_tree, old, {"README.txt": "modified"})
     assert (plan.redo, len(seen)) == (frozenset(), 2)
     with pytest.raises(inc.UpdateRefused):
         inc.update(small_tree, old, {"pyproject.toml": "modified"})
+
+
+def test_an_update_that_would_redo_most_files_surveys_the_whole_tree(
+        small_tree: Path, monkeypatch):
+    """When the redone and context files are at least ``whole_share`` of the
+    tree's Python files, the subset survey costs what a full one does (the
+    tracker's docstring commits redid all 139 of its files), so the tree is
+    surveyed whole and the plan says so."""
+    seen: list[Path] = []
+
+    def fake_survey(tree: Path, work: Path, *, workers=None) -> dict:
+        seen.append(tree)
+        return {"nodes": [_node("python:main.py:1-2:run:function", "main.py")], "edges": []}
+
+    monkeypatch.setattr(inc, "survey", fake_survey)
+    old = {"nodes": [], "edges": []}
+    merged, plan = inc.update(small_tree, old, {"providers.py": "modified"},
+                              small_tree.parent / "work", whole_share=0.5)
+    assert plan.whole and seen == [small_tree]
+    assert merged == {"nodes": [_node("python:main.py:1-2:run:function", "main.py")],
+                      "edges": []}
+    _, small = inc.update(small_tree, old, {"lonely.py": "modified"},
+                          small_tree.parent / "work2", whole_share=0.9)
+    assert not small.whole and seen[-1] != small_tree
+    # Without a work directory the whole survey runs in a temporary one.
+    _, plan = inc.update(small_tree, old, {"providers.py": "modified"}, whole_share=0.5)
+    assert plan.whole and seen[-1] == small_tree
 
 
 def test_survey_passes_the_worker_cap(tmp_path: Path, monkeypatch):
@@ -352,7 +396,9 @@ def test_six_step_sequence_answers_like_a_full_run(tmp_path: Path):
         _write(tree, step)
         changes = {p: ("deleted" if text is None else "modified" if p in before else "added")
                    for p, text in step.items()}
-        graph, plan = inc.update(tree, graph, changes, tmp_path / f"work-{number}")
+        # A six-file tree: any edit is half of it, so whole surveys are off.
+        graph, plan = inc.update(tree, graph, changes, tmp_path / f"work-{number}",
+                                 whole_share=2.0)
         full = inc.survey(tree, tmp_path / f"full-{number}")
         answers = compare_answers(graph, full)
         assert answers.equal, (number, plan, json.dumps(answers.as_dict())[:2000])

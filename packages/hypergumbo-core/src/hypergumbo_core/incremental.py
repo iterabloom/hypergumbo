@@ -44,6 +44,10 @@ and the caller falls back to a full analysis:
 * an ``__init__.py`` added or deleted, which changes what is a package;
 * any other analyzer input that is not Python (repofp-v4's definition), since
   only Python is made incremental here: another language is analysed whole.
+  The exception is a language in ``SELF_CONTAINED_LANGUAGES`` (Markdown),
+  whose file is redone by itself, importing and imported by nothing: on the
+  tracker package's history most commits touch ``CHANGELOG.md``, and
+  refusing them sent most real commits to a full analysis.
 
 A file no analyzer reads (a ``README.txt``) is ignored.
 
@@ -77,11 +81,13 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import dataclasses
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Optional
 
 from .repo_fingerprint import _EXCLUDED_DIR_NAMES, _is_analyzer_input
+from .taxonomy import get_language
 
 #: Files whose change refuses an update (module docstring).
 MANIFESTS = frozenset({"pyproject.toml", "setup.py", "setup.cfg"})
@@ -89,6 +95,10 @@ MANIFESTS = frozenset({"pyproject.toml", "setup.py", "setup.cfg"})
 SURVEY_FLAGS = ("--reproducible", "--no-sketch-fan-out", "--no-handler-slices", "--no-progress")
 #: Import levels copied beside a redone file.
 CONTEXT_DEPTH = 2
+#: The share of the tree's Python files at which an update surveys it whole.
+#: On the tracker package an update redoing 88 of 139 files took 31 s and a
+#: full survey 33 s, so past half the tree the subset saves nothing.
+WHOLE_SHARE = 0.5
 #: Node paths shared by many files rather than owned by one.
 SHARED_PATHS = frozenset({"<external>"})
 
@@ -109,6 +119,8 @@ class Plan:
     context: frozenset[str]
     deleted: frozenset[str]
     refused: Optional[str]
+    #: The update surveyed the tree whole: the subset would have been most of it.
+    whole: bool = False
 
 
 def module_names(rel: str) -> set[str]:
@@ -251,6 +263,19 @@ class ImportIndex:
         return out
 
 
+#: Languages whose files the updater redoes alone: every node and edge such a
+#: file yields comes from that file (the Markdown analyzer's links point at
+#: external-shaped ids, never at another file's node) and no linker or later
+#: pass reads it, so nothing outside it can change with it. A language joins
+#: only after its analyzer and the linkers have been read for that, and the
+#: oracle's history replay has shown it equal.
+SELF_CONTAINED_LANGUAGES = frozenset({"markdown"})
+
+
+def _self_contained(rel: str) -> bool:
+    return get_language(Path(rel)) in SELF_CONTAINED_LANGUAGES
+
+
 def _refusal(root: Path, changes: Mapping[str, str]) -> Optional[str]:
     for rel, kind in sorted(changes.items()):
         name = Path(rel).name
@@ -259,7 +284,7 @@ def _refusal(root: Path, changes: Mapping[str, str]) -> Optional[str]:
             return f"{rel} changed: it can move every source root"
         if name == "__init__.py" and kind in ("added", "deleted"):
             return f"{rel} {kind}: what is a package changed"
-        if rel.endswith(".py"):
+        if rel.endswith(".py") or _self_contained(rel):
             continue
         if _is_analyzer_input(root / rel):
             return f"{rel} changed: only Python is updated incrementally"
@@ -278,7 +303,10 @@ def plan_update(root: Path, changes: Mapping[str, str], *,
     deleted = {rel for rel, kind in python.items() if kind == "deleted"}
     index = ImportIndex.scan(root, extra_files=deleted)
     edited = {rel for rel in python if rel not in deleted}
+    alone = {rel: kind for rel, kind in changes.items() if _self_contained(rel)}
+    deleted |= {rel for rel, kind in alone.items() if kind == "deleted"}
     redo = (edited | index.importers_of(python)) - deleted
+    redo |= {rel for rel, kind in alone.items() if kind != "deleted"}
     context = index.closure(redo, context_depth) - redo - deleted
     context |= {rel for rel in _python_files(root) if Path(rel).name == "__init__.py"} - redo
     context |= {name for name in MANIFESTS if (root / name).is_file()} - redo
@@ -427,15 +455,27 @@ def analyze_subset(root: Path, plan: Plan, work: Path) -> dict[str, Any]:
 
 def update(root: Path, old: Mapping[str, Any], changes: Mapping[str, str],
            work: Optional[Path] = None, *,
-           context_depth: int = CONTEXT_DEPTH) -> tuple[dict[str, Any], Plan]:
+           context_depth: int = CONTEXT_DEPTH,
+           whole_share: float = WHOLE_SHARE) -> tuple[dict[str, Any], Plan]:
     """Patch ``old`` (the graph of ``root`` before ``changes``) into the graph
     of ``root`` now. Raises :class:`UpdateRefused` for a change this cannot
-    patch."""
+    patch. When the redone and context files are at least ``whole_share`` of
+    the tree's Python files, ``root`` is surveyed whole instead (the plan's
+    ``whole``): the subset would cost what the whole does."""
     plan = plan_update(root, changes, context_depth=context_depth)
     if plan.refused is not None:
         raise UpdateRefused(plan.refused)
     if not plan.redo:
         return merge(old, {"nodes": [], "edges": []}, plan), plan
+    subset_python = sum(1 for rel in plan.redo | plan.context if rel.endswith(".py"))
+    if subset_python >= whole_share * len(_python_files(root)):
+        plan = dataclasses.replace(plan, whole=True)
+        if work is None:
+            with tempfile.TemporaryDirectory(prefix="hg-incremental-") as tmp:
+                graph = survey(root, Path(tmp))
+        else:
+            graph = survey(root, work / "whole")
+        return {"nodes": graph.get("nodes", []), "edges": graph.get("edges", [])}, plan
     if work is None:
         with tempfile.TemporaryDirectory(prefix="hg-incremental-") as tmp:
             return merge(old, analyze_subset(root, plan, Path(tmp)), plan), plan

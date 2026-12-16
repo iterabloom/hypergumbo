@@ -36,7 +36,9 @@ bytes, when L0 is wanted). ``scripts/incremental-oracle`` is that caller.
 from __future__ import annotations
 
 import random
+import subprocess  # nosec B404 - git, for history replay
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Iterable, Mapping, Optional, Sequence
 
 from .graph_rows import FileWalker
@@ -200,3 +202,46 @@ def compare_surveys(
     levels.append(compare_graphs(candidate, reference))
     levels.append(compare_answers(candidate, reference, max_seeds=max_seeds))
     return Report(tuple(levels))
+
+
+def _git(root: Path, *args: str) -> str:
+    return subprocess.run(["git", "-C", str(root), *args],  # noqa: S603, S607
+                          capture_output=True, text=True, check=True).stdout
+
+
+def history_edits(root: Path, subdir: str, revs: str) -> list[dict[str, Any]]:
+    """Each commit of ``revs`` (oldest first) that touches ``subdir`` of the
+    git repository at ``root``, as one edit in the bed's ops format, with
+    paths relative to ``subdir``: a file the commit added or modified is
+    written whole as it stands in that commit, a file it deleted is deleted.
+
+    This is the oracle's history-replay tier: applied in order to ``subdir``
+    as it stood before the first commit, the edits reproduce each commit's
+    tree, so an incremental run chained on its own output can be compared
+    with a full run after every commit. Merges are followed along the first
+    parent, so a merge commit is the change-set its branch brought in.
+    A file that is not UTF-8 is written with replacement characters; the
+    analyzers read source as text, so such a file is no analyzer input of
+    the languages the updater patches.
+    """
+    prefix = "" if subdir in ("", ".") else subdir.rstrip("/") + "/"
+    edits: list[dict[str, Any]] = []
+    commits = _git(root, "rev-list", "--reverse", "--first-parent", revs, "--",
+                   subdir or ".").split()
+    for commit in commits:
+        listed = _git(root, "diff", "--name-status", "--no-renames", "-z",
+                      f"{commit}^", commit, "--", subdir or ".").split("\0")
+        ops: list[dict[str, Any]] = []
+        for status, name in zip(listed[0::2], listed[1::2], strict=False):
+            rel = name[len(prefix):]
+            if status.startswith("D"):
+                ops.append({"file": rel, "delete": True})
+            else:
+                blob = subprocess.run(  # noqa: S603
+                    ["git", "-C", str(root), "show", f"{commit}:{name}"],  # noqa: S607
+                    capture_output=True, check=True).stdout
+                ops.append({"file": rel, "write": blob.decode("utf-8", "replace")})
+        if ops:
+            edits.append({"name": _git(root, "log", "-1", "--format=%s", commit).strip(),
+                          "commit": commit, "ops": ops})
+    return edits
