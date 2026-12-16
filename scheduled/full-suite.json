@@ -2,11 +2,11 @@
   "schema": 1,
   "workflow": "full-suite",
   "leg": null,
-  "commit": "6918438d9ed2da93659bb47842f2946dd552eb10",
-  "pipeline": 7802,
-  "url": "https://ci.revolving-tactile.com.de/repos/1/pipeline/7802",
-  "finished_at": "2026-12-16T09:34:11Z",
-  "status": "failed",
+  "commit": "eae7ea6b44996170197fe42f2f6e8d68288079d4",
+  "pipeline": 7808,
+  "url": "https://ci.revolving-tactile.com.de/repos/1/pipeline/7808",
+  "finished_at": "2026-12-16T21:34:24Z",
+  "status": "passed",
   "steps": [
     {
       "name": "prepare-git",
@@ -18,7 +18,7 @@
     },
     {
       "name": "test-all-packages",
-      "result": "not_passed"
+      "result": "passed"
     },
     {
       "name": "self-tree-validation",
@@ -42,14 +42,10 @@
     }
   ],
   "coverage": {
-    "percent": 99.99920369485586,
+    "percent": 100.0,
     "statements": 125580,
-    "missing": 1,
-    "uncovered": {
-      "packages/hypergumbo-tracker/src/hypergumbo_tracker/tui.py": [
-        3772
-      ]
-    },
+    "missing": 0,
+    "uncovered": {},
     "uncovered_truncated": false
   }
 }
