@@ -1,0 +1,260 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+# ADR-0068: `hypergumbo split-suggest` — Proposing How To Split One Long File, For The Reader
+
+Status: Proposed (2026-12-16; owner asked for the ADR first and for implementation)
+Date: 2026-12-16
+Related: [ADR-0064](0064-shared-call-resolution.md) ("unresolved beats a guess"), [ADR-0065](0065-jank-churn-over-history.md) (a consumer subcommand's shape; joins never blended into one score), [ADR-0049](0049-deferred-crossings-are-disclosed-not-minted.md) (disclose, do not mint), [ADR-0037](0037-edge-resolution-semantics.md) (what `is_resolved` means), spec Appendix C (the read-view envelope)
+Implementation item: WI-rizur
+
+## Context
+
+Long files cost their readers first: the owner reviewing a change, a
+contributor meeting the file whole, and an agent reading it in pages. They
+also collide between branches (from 2026-11-12 to 12-12, 78 of 1,103 commits
+that touched package source touched `cli.py`, 59 touched `analyze/base.py`),
+pin test line numbers, and carry module docstrings that go stale when any one
+of their features changes (WI-rizur, note of 2026-12-12).
+
+The survey already holds what a split needs: every same-file call,
+construction and reference between a file's definitions, which other files
+use which definition, and the module-level state. A first probe (2026-12-01,
+`cli.py` surveyed alone) found Louvain parts over the same-file edges that
+read as features, a hub (`build_parser`) that pulls every part together, and
+a determinism defect: the same seeded library Louvain gave 15 parts in one
+process and 14 in another, because its node order followed Python's string
+hashing.
+
+A ceiling measurement (2026-12-12) showed that splitting for **test
+selection** is a different problem: the saving is concentrated in about ten
+Python files of this repository, and it depends on the importers' name sets,
+not on the same-file edges.
+
+## Decision
+
+### 1. One subcommand, `hypergumbo split-suggest FILE`, for the reader
+
+```
+hypergumbo split-suggest FILE [path] [--input SURVEY] [--min-part-lines N] [--format text|json] [--out FILE]
+```
+
+It reads a survey (`--input`, or the one `survey` cached) and never runs one.
+It proposes parts for ONE file and moves nothing. The objective is the
+reader's, **cohesion**: code that calls, constructs or names other code of
+the file stays in one part. The payload says so (`objective: "cohesion"`).
+
+The test-selection objective (the importers' name sets) is NOT part of v1.
+Its input exists in one language: only the Python analyzer emits an `imports`
+edge from the importing file to the imported symbol (section 7), and its
+benefit has been measured only through this repository's own Python test
+selector. It is recorded here in outline (section 8) and gated on a
+measurement. The two objectives are never blended into one score.
+
+### 2. Same-file edges alone decide the parts
+
+The units are the file's top-level definitions (members roll up to their
+type; a type covering 80% or more of the file's units is opened into its
+members, the one-class file of Java, C# and PHP; `file`, `module`, `package`
+and `namespace` nodes hold definitions and are not units). The links are the
+resolved edges between two units of the file: `calls`, `instantiates`,
+`references`, `decorated_by`, `extends`, `inherits`, `implements`,
+`module_attr_ref`, `dispatches_to`, `wraps`, `uses`. `contains` and
+`imports` are not links.
+
+Each unit's outside fingerprint (the other files that use it, the other files
+it uses) does NOT weigh in the partition. Measured on `cli.py`,
+`analyze/base.py` and `discovery.py` (hypergumbo-core survey, a stdlib
+prototype): blended at weight 0.25, 0.5 or 1.0, it moved 29 to 77 units per
+file, 2 to 25 of them away from their own same-file links, and `cli.py`'s cut
+edges went from 58 to 87 across that range; nothing in the spec grounds one
+weight over another. Fingerprint alone moved 124 to 204 units per file, 112
+to 188 of them away from their own links (modularity over the same-file
+edges 0.02 to 0.06). The fingerprint has two jobs instead: it
+places a unit that has no same-file link at all (marked `placed_by:
+"fingerprint"`; with nothing shared, `placed_by: "none"` in the `unconnected`
+part), and it is reported per part as its own columns.
+
+The partition is Louvain, written in the standard library, over sorted ids
+with ties broken by the smaller id and no random draw: byte-identical output
+in separate processes and whatever the input order.
+
+Hubs: a unit that uses units in three or more other parts goes to the
+**facade** (the module left at the file's path) with every unit that uses
+it; a unit used by three or more other parts goes to the **base** with every
+unit it uses. A part below `--min-part-lines` (default 200) merges into the
+part it has the most links with.
+
+### 3. Cycles between parts are reported, never merged
+
+Each cycle (a strongly connected group of parts over the cut links) is listed
+with the links that close it, whether each binds at **load** time (a
+decorator, a base type, a use whose source is not a function or method) or
+at **call** time, its consequence in the file's language, and break
+candidates (each direction between two parts of the cycle, fewest links
+first). There is no merge flag. Merging undoes the objective: on `cli.py`
+merging the cycles put 49% of the file back into one part. What a cycle costs
+depends on what a part is:
+
+| `split_unit` | Languages | A cycle costs |
+|---|---|---|
+| `module` | Python | `load_failure` when two parts have load-time links both ways; else `lazy_import_fixes` |
+| `es_module` | TypeScript, JavaScript | `load_failure` both ways at load; `load_order_hazard` with a load-time link; else `none` |
+| `file_same_package` | Go | `none` (one package, one namespace) |
+| `module_same_crate` | Rust | `none` |
+| `type_same_package` | Java, Kotlin, Scala, C# | `none` |
+| `header_source_pair` | C, C++ | `needs_complete_type` with a load-time link; else `needs_forward_declaration` |
+| `file_autoloaded` | PHP | `none` |
+
+`acyclic` is said over what was seen (`acyclic_over:
+"resolved_same_file_links"`): an edge the analyzer never recorded (getattr
+dispatch, a table of callbacks) can hide a cycle.
+
+### 4. Calls the run saw but did not bind are counted and named, never links
+
+An unresolved call (`is_resolved: false`) whose callee name matches a
+definition of the file is listed with its caller, line and candidates, and
+flagged `may_cross` when a candidate sits in another part than the caller.
+It never becomes a link: that would be the guess ADR-0064 rules out, and
+`unresolved_call_hops` says such pairs "join no emitted edge". An unresolved
+edge marked `superseded_by` (the twin a second resolver pass leaves beside a
+resolved edge, in Rust, C++, Java, Go, C# and PHP) is skipped. On three long
+Python files only 9 of 1,655 unresolved calls had a same-name candidate in the
+file; one of them, `GroupedSubcommandHelpFormatter -> _format_action`, names a
+method that argparse also defines, and a weak link would have bound it to the
+file's own.
+
+Calls never recorded cannot be counted from the graph. The report states the
+language's limit (section 7) and counts, from the file's text, the units
+whose name appears outside their own span with no same-file link into them.
+
+### 5. Ranking which files to split is a separate item
+
+Which files are worth splitting is a whole-repository question, and the
+reader's signal for it (how many unrelated features a file holds) is this
+command's own output. It is filed apart and built after this command; the
+test-selection ranking (the 2026-12-12 measurement) stays repository tooling.
+
+### 6. Output
+
+`view: "split_suggest"`, `SPLIT_SUGGEST_SCHEMA_VERSION` 0.1.0, in the read
+view envelope. The payload holds `file`, `language`, `objective`,
+`split_unit`, `settings`, `summary` (units, parts, modularity, links, cut
+links, cycles, `acyclic`, `acyclic_over`, how many units each placement
+rule placed), `opened_types`, `parts` (each with its role, units and
+`placed_by`, lines, the outside-file columns, `imports_from`,
+`imported_by`), `cut_links` and `cycles`. The text report and the move costs
+(section 6a) follow in the same release.
+
+6a. Move costs, per unit: how many outside files use it (each needs a
+re-export or a new import), for Python the test files that name it in a
+string (`"pkg.mod.name"`, the target of `mock.patch`, found by a text scan
+and labelled so), and the decorators it carries (registration order moves
+with the import order).
+
+### 7. Languages: v1 is evaluated on nine
+
+Python, Rust, C++, Java, TypeScript and Go (owner), and C#, C and PHP (each a
+separate analyzer with a large body of real code; JavaScript shares the
+TypeScript analyzer and gave the same results on the same fixture shapes, so
+`.js` files belong to the TypeScript evaluation).
+
+What each analyzer emits for this command (one small fixture per language,
+2026-12-16; a YES means "emitted on that fixture"):
+
+| Language | Same-file call edges | Methods tied to their type | Module-level variables | Importer → symbol edge | Notes |
+|---|---|---|---|---|---|
+| Python | yes | yes | yes | **yes** | the only name-level import edge |
+| Rust | yes | yes | yes | no (file → file) | methods are top-level units (no impl node) |
+| C++ | yes | partial | yes | no (to a header) | class in the `.h`, out-of-line methods in the `.cc`: their tie crosses files |
+| Java | yes | yes | as fields | partial (name kept, not linked) | one class per file: opened into members |
+| TypeScript | yes | yes | yes | no (file → file) | |
+| Go | yes | yes | `var` yes, `const` no | no (to a package) | |
+| C# | yes | yes | as fields | no (to a namespace) | `#if` blocks can cut a class's span (see below) |
+| C | yes | n/a | **no** | **no include edge** | globals have no node |
+| PHP | yes | yes | yes | partial (name kept, not linked) | one class per file: opened into members |
+
+Outside Python, reads of a module-level variable were not edges on any
+fixture, so variables are placed by fingerprint or left `unconnected`.
+
+The command on one real long file per language (surveyed alone, pinned to a
+tag; units / parts / modularity / same-file links / cut links / cycles /
+placed by fingerprint / unconnected):
+
+| Language | File | Result |
+|---|---|---|
+| Python | hypergumbo `cli.py` (15,391 lines; hypergumbo-core survey) | 257 / 13 / 0.68 / 401 / 153 / 1 (`lazy_import_fixes`) / 6 / 4 |
+| Python | the same `cli.py`, whole-repository survey | 257 / 12 / 0.68 / 401 / 147 / 0 / 6 / 4 |
+| Python | hypergumbo `analyze/base.py` | 203 / 16 / 0.77 / 244 / 36 / 1 (`lazy_import_fixes`) / 2 / 11 |
+| Python | hypergumbo `discovery.py` | 162 / 14 / 0.77 / 162 / 23 / 0 / 12 / 15 |
+| Rust | serde_json `de.rs` (2,697) | 116 / 9 / 0.41 / 271 / 162 / 0 / 0 / 14 |
+| C++ | rocksdb `db_impl.cc` (6,871) | 193 / 16 / 0.81 / 131 / 12 / 1 (`needs_forward_declaration`) / 4 / 70 |
+| C++ | rocksdb `db_impl.h` (3,115) | 209 (type opened) / 6 / 0.78 / 6 / 0 / 0 / 18 / 181 |
+| Java | OpenJDK `HashMap.java` (2,587) | 84 (type opened) / 7 / 0.54 / 86 / 11 / 0 / 0 / 29 |
+| TypeScript | VS Code `textModel.ts` (2,533) | 29 / 6 / 0.24 / 101 / 53 / 0 / 0 / 7 |
+| Go | Go `net/http/server.go` (3,908) | 198 / 11 / 0.68 / 207 / 53 / 1 (`none`) / 0 / 52 |
+| C# | Newtonsoft `JsonSerializerInternalReader.cs` (2,645) | 51 (type opened) / 5 / 0.33 / 140 / 12 / 0 / 0 / 3 |
+| C# | Newtonsoft `JsonTextReader.cs` (2,656) | 71 / 1 / 0 / **0** / 0 / 0 / 0 / 71 |
+| C | redis `networking.c` (4,578) | 153 / 10 / 0.59 / 260 / 117 / 1 (`needs_forward_declaration`) / 0 / 8 |
+| PHP | Laravel `Query/Builder.php` (4,440) | 261 (type opened) / 14 / 0.72 / 296 / 68 / 0 / 0 / 50 |
+
+Limits these runs show, which the command discloses or which are analyzer
+work:
+
+- **C#, `#if` inside a method:** in `JsonTextReader.cs` the preprocessor
+  blocks split an `else if` chain and the class span ends at line 244 of
+  2,656; 67 methods become top-level, no same-file call resolves, and the
+  command finds no link at all. An analyzer defect, not fixed here.
+- **C++ header and source:** a `.cc` file's methods have no same-file link to
+  their class; most of a header is fields with no links (181 of 209 units
+  unconnected in `db_impl.h`).
+- **Low modularity** (TypeScript 0.24, C# 0.33, Rust 0.41): files whose
+  definitions all call one another have no feature boundary for the graph to
+  find; the proposal still lists the cut links, and a reader should weigh it
+  by its modularity.
+- **Small parts that link only to the facade or the base** do not merge
+  (`analyze/base.py` keeps parts of 15 to 31 lines); they have no regular
+  neighbour to merge into.
+- **The partition follows the node ids' order.** The same `cli.py` with the
+  same 401 links gave 13 parts and one cycle from the hypergumbo-core survey,
+  and 12 parts and no cycle from the whole-repository survey: the ids carry
+  the path (`src/...` against `packages/hypergumbo-core/src/...`), and
+  Louvain breaks ties in id order. Each survey gives the same answer on every
+  run; two surveys rooted differently need not.
+- Nobody has yet read any proposal as a split. That is the evaluation's next
+  step (section 9).
+
+### 8. The test-selection objective, in outline
+
+`--objective importers`: parts that keep each importer's name set together,
+scored by the test files each part is loaded by. Its precondition, before it
+is built: on the ten Python files with the largest measured saving, it cuts
+differently from `cohesion`; and, per language, where name sets exist
+(Python's `imports` edges; Java's and PHP's import edges keep the name in
+`dst_ref.module_path` without linking it; elsewhere only cross-file call
+edges grouped by file).
+
+### 9. Evaluation still to do
+
+- The owner reads the `cli.py` and `analyze/base.py` proposals as splits.
+- Replay this repository's past splits of long files from the commit before
+  each, scored by pairwise same-part agreement (symbols joined on
+  `fingerprint`, since `stable_id` changes when a file moves).
+- The nine languages on more than one file each.
+
+## Consequences
+
+- One new package, `hypergumbo_core.split_suggest`, standard library only,
+  and one thin command in `cli.py`. No core dataclass changes.
+- `cli.py` grows by one command; the command is one of the tools for
+  shrinking it.
+- WI-rizur's close condition narrows to the reader's objective; ranking and
+  the importers objective become their own items.
+
+## Alternatives considered
+
+- **Blend the outside fingerprint into the partition**: rejected (section 2,
+  measured).
+- **Merge cycles by default, or behind a flag**: rejected (section 3).
+- **Use unresolved calls as weak links**: rejected (section 4).
+- **A graph library (networkx) for Louvain**: rejected; no such dependency
+  exists, and the library's order defect is the one measured in the probe.
+- **Ship both objectives at once**: rejected (section 1).
