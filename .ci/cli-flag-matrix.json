@@ -379,6 +379,13 @@
     "--show",
     "-h"
   ],
+  "ui-map": [
+    "--help",
+    "--input",
+    "--out",
+    "--path",
+    "-h"
+  ],
   "uninstall-embeddings": [
     "--all",
     "--help",

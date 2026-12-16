@@ -161,6 +161,7 @@ hypergumbo slice --entry X     # Subgraph from entry point
 hypergumbo io-boundaries       # Find all I/O (filesystem, network, subprocess, env, IPC, browser storage)
 hypergumbo verify-claims ...   # Verify security claims against analysis
 hypergumbo routes [path]       # List HTTP routes
+hypergumbo ui-map [path]       # Write ui_map.json for the DevTools extension (Phoenix LiveView)
 hypergumbo search <query>      # Search symbols
 hypergumbo symbols [path]      # Browse symbols with connectivity
 hypergumbo explain <symbol>    # Detailed symbol info

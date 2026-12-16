@@ -2654,6 +2654,41 @@ def _route_json_record(route: Mapping[str, Any]) -> dict[str, Any]:
 
 
 @_restores_declaration
+def cmd_ui_map(args: argparse.Namespace) -> int:
+    """Write ``ui_map.json``: which server code each UI trigger runs.
+
+    The map the HyperGumbo DevTools extension reads (schema
+    ``hypergumbo.ui_map/1``, :mod:`hypergumbo_core.ui_map`). The call
+    cascade under each handler comes from the survey, reused from the cache
+    or run here like any command that needs one; the triggers, clause heads
+    and routes are read from the source text.
+    """
+    from .ui_map import build_ui_map
+
+    repo_root = Path(args.path).resolve()
+    input_path, _was_cached, _generated = _get_or_run_analysis(
+        repo_root,
+        explicit_input=args.input,
+        show_progress=True,
+        minimal=True,
+    )
+    survey = _load_command_substrate(input_path)
+    ui_map = build_ui_map(repo_root, survey)
+    out_path = Path(args.out)
+    user_out_open_json_dump(out_path, ui_map)
+    counts = ", ".join(f"{n} {k}" for k, n in sorted(ui_map["trigger_counts"].items()))
+    print(
+        f"[hypergumbo ui-map] {len(ui_map['triggers'])} triggers ({counts or 'none'}), "
+        f"{len(ui_map['handlers'])} handlers -> {out_path}",
+        file=sys.stderr,
+    )
+    if not ui_map["frameworks"]:
+        print("[hypergumbo ui-map] no Phoenix LiveView found; the map is empty",
+              file=sys.stderr)
+    return 0
+
+
+@_restores_declaration
 def cmd_routes(args: argparse.Namespace) -> int:
     """Display API routes/endpoints from the behavior map."""
     repo_root = Path(args.path).resolve()
@@ -12141,6 +12176,34 @@ Auto-discovers cached results from 'hypergumbo survey', or specify --input."""
     _add_minimal_argument(p_routes)
     p_routes.set_defaults(func=cmd_routes)
 
+    # hypergumbo ui-map
+    ui_map_epilog = """\
+Examples:
+  hypergumbo ui-map .                      # writes ./ui_map.json
+  hypergumbo ui-map ~/src/app --out m.json
+
+Writes the map the HyperGumbo DevTools extension loads: for each element
+event (phx-click and the rest, JS.push, hook pushEvent) the handle_event
+clause it probably runs, that clause's call cascade and typed effects
+(database write, file delete, broadcast, ...), and how each was found.
+Phoenix LiveView only, so far.
+
+Auto-discovers cached results from 'hypergumbo survey', or specify --input."""
+
+    p_ui_map = sub.add_parser(
+        "ui-map",
+        help="Write ui_map.json for the DevTools extension (Phoenix LiveView)",
+        epilog=ui_map_epilog,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    _add_path_argument(p_ui_map)
+    _add_input_argument(p_ui_map)
+    p_ui_map.add_argument(
+        "--out", default="ui_map.json", metavar="FILE",
+        help="Where to write the map (default: ./ui_map.json)",
+    )
+    p_ui_map.set_defaults(func=cmd_ui_map)
+
     # hypergumbo explain
     explain_epilog = """\
 Examples:
@@ -13311,7 +13374,7 @@ what I could not check" -- and decide per repository whether that is acceptable.
     core_cmds = ["sketch", "survey", "slice", "search", "routes", "explain",
                  "catalog", "config", "test-coverage", "jank", "dead-code-maybe",
                  "repeat-finder", "symbols", "compact", "io-boundaries",
-                 "verify-claims"]
+                 "verify-claims", "ui-map"]
     for i, cmd in enumerate(core_cmds):
         _set_subparser_group(sub, cmd, "core", 0, suborder=i)
 
