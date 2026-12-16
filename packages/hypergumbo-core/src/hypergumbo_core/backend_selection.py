@@ -274,12 +274,32 @@ def resolve_scip_typescript_optin(
 #: The scip-typescript backend's built-in default, the tier below all the
 #: others: ON. The TypeScript compiler executes nothing of the analysed
 #: repository, and its probe and launch find no program the repository
-#: supplies (``tool_path``), so with the binary installed a run uses it. The
-#: other backends' default stays off. Read through :func:`scip_typescript_enabled`;
+#: supplies (``tool_path``), so with the binary installed a run uses it.
+#: rust-analyzer and scip-java run the repository's code, so for them
+#: installed means asked about (``backend_consent``). Read through :func:`scip_typescript_enabled`;
 #: :func:`resolve_scip_typescript_optin` keeps answering ``None`` for "no tier
 #: said", which the CLI's flag transport needs (``--backend rust-analyzer``
 #: says nothing about this backend and must not require its binary).
 SCIP_TYPESCRIPT_DEFAULT = True
+
+#: The scip-python backend's: ON too, for the same reason. It starts ``pip``
+#: and ``python`` with the repository as working directory, found outside it,
+#: and runs none of the project's code, so the repository may not choose the
+#: setting (ADR-0045 ruling 5's amendment) but a run need not ask.
+SCIP_PYTHON_DEFAULT = True
+
+
+def scip_python_enabled(
+    *,
+    flag_choice: Optional[str] = None,
+    environ: Optional[Mapping[str, str]] = None,
+    repo_root: Optional["Path"] = None,
+) -> bool:
+    """Whether the scip-python backend is on: the chain's answer, else the default."""
+    decision = resolve_scip_python_optin(
+        flag_choice=flag_choice, environ=environ, repo_root=repo_root,
+    )
+    return SCIP_PYTHON_DEFAULT if decision is None else decision
 
 
 def scip_typescript_enabled(
@@ -424,9 +444,9 @@ def resolved_backend_set(
             ra_available = is_available()
         if ra_available:
             names.append("rust_analyzer")
-    if resolve_scip_python_optin(
+    if scip_python_enabled(
         flag_choice=flag_choice, environ=environ, repo_root=repo_root,
-    ) is True:
+    ):
         if is_scip_python_available is None:
             from .scip_python_install import is_scip_python_available as _probe
 

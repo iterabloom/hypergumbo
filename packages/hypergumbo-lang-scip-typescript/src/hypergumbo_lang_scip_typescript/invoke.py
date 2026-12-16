@@ -68,6 +68,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from hypergumbo_core.discovery import find_files
+from hypergumbo_core.node_memory import with_heap_limit
 from hypergumbo_core.safety_zones import (
     backend_index_scip_typescript,
     tmp_artifact_mkdir,
@@ -76,9 +77,9 @@ from hypergumbo_core.safety_zones import (
 from hypergumbo_core.scip_typescript_install import SCIP_TYPESCRIPT_BINARY
 from hypergumbo_core.tool_path import Which, outside_environment, resolve_outside
 
-#: V8's fatal-error text when the heap limit is reached. The limit is the
-#: user's to set — it is memory on their machine — so the failure names the
-#: knob instead of raising it.
+#: V8's fatal-error text when the heap limit is reached. The limit is set from
+#: the machine's memory (:mod:`hypergumbo_core.node_memory`) unless the user set
+#: one; when it is still too small the failure names the knob.
 _NODE_HEAP_EXHAUSTED = b"JavaScript heap out of memory"
 
 #: What the indexer prints, at exit 1, when its projects held no file. It
@@ -214,7 +215,7 @@ def run_scip_typescript_index(
     try:
         completed = run(  # nosec B603 — argv is built here from a resolved binary
             argv, cwd=str(cwd), capture_output=True, timeout=timeout_sec, check=False,
-            env=outside_environment(repo_root, env),
+            env=with_heap_limit(outside_environment(repo_root, env)),
         )
     except subprocess.TimeoutExpired as exc:
         stderr = exc.stderr if isinstance(exc.stderr, bytes) else b""

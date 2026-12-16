@@ -124,6 +124,18 @@ class TestFailuresKeepTheirCode:
         assert result.skipped is True and result.skip_reason_code == DEPENDENCY_UNAVAILABLE
         assert len(logged) == 1 and "no pom.xml" in logged[0] and "--version" not in logged[0]
 
+    def test_it_says_the_build_is_running_before_it_runs(self, tmp_path: Path, capsys) -> None:
+        said: list = []
+
+        def index(repo_root: Path, *, scratch: Path, log: Any) -> bytes:
+            said.append(capsys.readouterr().err)
+            raise ScipJavaNoBuild("stop here")
+
+        analyze_jvm_with_scip_impl(tmp_path, gate=lambda **_: True, index=index, log=lambda _m: None)
+        assert said[0].startswith(f"scip-java is running the build of {tmp_path} as you")
+        analyze_jvm_with_scip_impl(tmp_path, gate=lambda **_: False, index=index)
+        assert capsys.readouterr().err == "", "nothing runs, nothing is said"
+
     @pytest.mark.parametrize("exc", [
         ScipJavaInvocationFailed("exited 1", b"BUILD FAILURE", returncode=1),
         DecodeError("truncated"),

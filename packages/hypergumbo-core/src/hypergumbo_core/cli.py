@@ -3699,8 +3699,8 @@ pre-scan's validation read this one tuple, so they cannot drift apart."""
 
 def _strip_backend_flag(
     argv: list[str], parser: argparse.ArgumentParser,
-) -> tuple[list[str], str | None]:
-    """Remove ``--backend X`` / ``--backend=X`` from argv, wherever it sits.
+) -> tuple[list[str], list[str]]:
+    """Remove every ``--backend X`` / ``--backend=X`` from argv, wherever it sits.
 
     ``--backend`` is registered on the root parser only, so argparse rejects
     it after the subcommand. ``main`` strips it here instead, which means
@@ -3712,31 +3712,42 @@ def _strip_backend_flag(
       another option) is "expected one argument";
     * a value outside ``BACKEND_CHOICES`` is "invalid choice".
 
+    The flag may be given more than once, one backend each: a repository with
+    Rust and Java needs an answer for both. ``tree-sitter`` means none of
+    them, so naming another beside it is an error.
+
     Every token is examined, the last one included: the ``=`` form carries
     its own value. The scan stops at ``--``, after which argparse reads
-    every token as a positional. Returns the remaining argv and the choice,
-    or the argv unchanged and ``None`` when the flag is absent.
+    every token as a positional. Returns the remaining argv and the choices
+    in the order given, each once.
     """
-    for idx, token in enumerate(argv):
-        if token == "--":
-            break
+    rest: list[str] = []
+    choices: list[str] = []
+    idx = 0
+    while idx < len(argv) and argv[idx] != "--":
+        token = argv[idx]
+        idx += 1
         if token == "--backend":
-            value = argv[idx + 1] if idx + 1 < len(argv) else None
+            value = argv[idx] if idx < len(argv) else None
             if value is None or value.startswith("-"):
                 parser.error("argument --backend: expected one argument")
-            rest = argv[:idx] + argv[idx + 2:]
+            idx += 1
         elif token.startswith("--backend="):
             value = token.split("=", 1)[1]
-            rest = argv[:idx] + argv[idx + 1:]
         else:
+            rest.append(token)
             continue
         if value not in BACKEND_CHOICES:
             parser.error(
                 f"argument --backend: invalid choice: {value!r} (choose from "
                 f"{', '.join(BACKEND_CHOICES)})"
             )
-        return rest, value
-    return argv, None
+        if value not in choices:
+            choices.append(value)
+    if "tree-sitter" in choices and len(choices) > 1:
+        parser.error("argument --backend: tree-sitter means no other backend, "
+                     "so it cannot be given with one")
+    return rest + argv[idx:], choices
 
 
 def _apply_backend_choice(choice: str, repo_root: "Path | None" = None) -> None:
@@ -11445,28 +11456,22 @@ For help on ALL commands:   hypergumbo --help --all"""
         choices=list(BACKEND_CHOICES),
         default=None,
         help=(
-            "Select an opt-in analysis backend for this run. 'rust-analyzer' "
-            "activates the SCIP-backed Rust analyzer (requires 'hypergumbo "
-            "install-rust-analyzer'; executes the crate's build.rs). "
-            "'scip-python' activates the SCIP-backed Python analyzer (pyright "
-            "via scip-python; runs none of the repository's code, but starts "
-            "pip and python from your PATH, in the repository's directory, to "
-            "list the installed packages; needs the scip-python npm package, "
-            "and prints its install steps when it is missing). "
-            "'scip-typescript' requires the SCIP-backed TypeScript and "
-            "JavaScript analyzer (the TypeScript compiler via scip-typescript; "
-            "executes nothing; needs the scip-typescript npm package, and "
-            "prints its install steps when it is missing); it is ON BY "
-            "DEFAULT whenever that package is installed. 'scip-java' "
-            "activates the SCIP-backed Java and Kotlin analyzer (the compilers "
-            "via scip-java; RUNS THE REPOSITORY'S MAVEN OR GRADLE BUILD, so it "
-            "executes the build's scripts and plugins; needs a JDK and the "
-            "scip-java launcher). 'tree-sitter' turns every one of these "
-            "backends off for this run. Default: the environment "
-            "(HYPERGUMBO_RUST_ANALYZER / HYPERGUMBO_SCIP_PYTHON / "
-            "HYPERGUMBO_SCIP_TYPESCRIPT / HYPERGUMBO_SCIP_JAVA; =0 turns one "
-            "off), then the per-repository trust grant or the config tiers, "
-            "then off (scip-typescript: on when installed)."
+            "Say which analysis backends this run uses; may be given more "
+            "than once. Every backend is used when it is installed "
+            "('hypergumbo install-backend NAME' installs one). 'scip-python' "
+            "(Python, through pyright) and 'scip-typescript' (TypeScript and "
+            "JavaScript, through the TypeScript compiler) run none of the "
+            "repository's code; scip-python starts pip and python from your "
+            "PATH, in the repository's directory, to list the installed "
+            "packages. 'rust-analyzer' (Rust) RUNS THE CRATE'S build.rs AND "
+            "PROC MACROS, and 'scip-java' (Java and Kotlin) RUNS THE "
+            "REPOSITORY'S MAVEN OR GRADLE BUILD: hypergumbo asks before "
+            "either, and naming one here is a yes in advance, for a run with "
+            "no terminal to ask. 'tree-sitter' turns all four off for this "
+            "run. Without the flag: the environment (HYPERGUMBO_RUST_ANALYZER "
+            "/ HYPERGUMBO_SCIP_PYTHON / HYPERGUMBO_SCIP_TYPESCRIPT / "
+            "HYPERGUMBO_SCIP_JAVA; =0 turns one off), then the per-repository "
+            "trust decision or the config tiers."
         ),
     )
 
@@ -15171,7 +15176,7 @@ def _main(argv: Optional[List[str]]) -> int:
     # missing exits with a clear error there, not at first engagement, so
     # the user's mental model ("--backend rust-analyzer ran, so the SCIP
     # backend ran") is corrected before any analysis (WI-jinoh / BUG-06).
-    argv, backend_choice = _strip_backend_flag(argv, parser)
+    argv, backend_choices = _strip_backend_flag(argv, parser)
 
     # If the first positional doesn't name a known subcommand AND clearly
     # isn't a path (no path separators, no leading dot/tilde, doesn't exist
@@ -15259,7 +15264,7 @@ def _main(argv: Optional[List[str]]) -> int:
               file=sys.stderr)
         return 2
     try:
-        return _dispatch(args, backend_choice, debug_flag)
+        return _dispatch(args, backend_choices, debug_flag)
     finally:
         restore_analysis_root(previous_root)
 
@@ -15283,7 +15288,21 @@ def _unresolvable_path(named: str) -> Optional[str]:
     return None
 
 
-def _dispatch(args: argparse.Namespace, backend_choice: Optional[str], debug_flag: bool) -> int:
+def _commands_that_analyse() -> "frozenset[Callable[[argparse.Namespace], int]]":
+    """The command functions that may analyse the repository they are given.
+
+    Each can start the type-checker backends, so each asks first
+    (``backend_consent``). ``test_backend_consent_cli`` derives this set from
+    the source: a command that calls an analysis entry point is in it.
+    """
+    return frozenset({
+        cmd_sketch, cmd_run, cmd_slice, cmd_search, cmd_routes, cmd_explain,
+        cmd_test_coverage, cmd_dead_code_maybe, cmd_repeat_finder, cmd_symbols,
+        cmd_io_boundaries, cmd_verify_claims,
+    })
+
+
+def _dispatch(args: argparse.Namespace, backend_choices: list[str], debug_flag: bool) -> int:
     """Run the parsed command under the root ``_main`` declared (see ``_main``)."""
     import logging
 
@@ -15292,8 +15311,20 @@ def _dispatch(args: argparse.Namespace, backend_choice: Optional[str], debug_fla
     # The --backend choice's binary check is a --version probe, handed the
     # declared root like every probe of the run (it then skips a PATH entry
     # inside the repository holding the named directory).
-    if backend_choice is not None:
+    for backend_choice in backend_choices:
         _apply_backend_choice(backend_choice, analysis_root())
+
+    # A backend that runs the repository's code needs an answer before the
+    # command looks for a cached survey: which backends run is part of that
+    # cache's key. With --input nothing is analysed, so nothing is asked.
+    if args.func in _commands_that_analyse() and not getattr(args, "input", None):
+        from .backend_consent import BackendConsentNeeded, settle_code_running_backends
+
+        try:
+            settle_code_running_backends(Path(args.path).resolve())
+        except BackendConsentNeeded as exc:
+            print(f"hypergumbo: error: {exc}", file=sys.stderr)
+            return 2
 
     # Configure logging if --debug is set (in any position)
     if debug_flag or getattr(args, "debug", False):
