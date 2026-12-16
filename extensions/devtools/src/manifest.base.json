@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "hypergumbo: Back end",
+  "description": "Shows what a selected element most likely does on the server, from a map of your own code made by hypergumbo. Phoenix LiveView for now.",
+  "version": "0.1.0",
+  "devtools_page": "devtools.html",
+  "options_ui": { "page": "options.html", "open_in_tab": true },
+  "background": { "service_worker": "background.js", "scripts": ["background.js"] },
+  "permissions": ["storage", "scripting"],
+  "optional_permissions": ["nativeMessaging"],
+  "optional_host_permissions": ["http://*/*", "https://*/*"],
+  "icons": { "16": "icons/icon-16.png", "48": "icons/icon-48.png", "128": "icons/icon-128.png" }
+}

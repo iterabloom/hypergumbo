@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<html><head><meta charset="utf-8"><title>Back end: settings</title>
+<link rel="stylesheet" href="sidebar.css">
+<style>body{max-width:760px;margin:0 auto;padding:16px;font-size:13px} section{margin:18px 0}</style>
+<script type="module" src="options.js"></script></head>
+<body>
+<h1>Back end: settings</h1>
+<section>
+  <h2>Maps</h2>
+  <p>Make a map from your code with <code>hypergumbo ui-map &lt;repo&gt;</code>, then load the <code>ui_map.json</code> it writes.</p>
+  <p><input type="file" id="file" accept=".json,application/json"></p>
+  <p id="load-status" class="muted"></p>
+  <div id="maps"></div>
+</section>
+<section>
+  <h2>Sites</h2>
+  <p>Each site can use its own map. A site marked as production shows a "production" badge in the pane. Watching frames needs your permission for that site; the extension then wraps the page's WebSocket to read event names and payload keys, never values, and changes nothing.</p>
+  <p><input id="host" placeholder="example.com or localhost:4000" size="30"> <button id="add-site">Add site</button></p>
+  <div id="sites"></div>
+</section>
+</body></html>
