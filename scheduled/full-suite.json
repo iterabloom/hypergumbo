@@ -2,11 +2,11 @@
   "schema": 1,
   "workflow": "full-suite",
   "leg": null,
-  "commit": "9cd25068c6526ed8dc19330f2a553fc9aefad5de",
-  "pipeline": 7742,
-  "url": "https://ci.revolving-tactile.com.de/repos/1/pipeline/7742",
-  "finished_at": "2026-12-15T21:35:16Z",
-  "status": "failed",
+  "commit": "94a107871ed8a2073b0a8380a676068bdf0134a1",
+  "pipeline": 7758,
+  "url": "https://ci.revolving-tactile.com.de/repos/1/pipeline/7758",
+  "finished_at": "2026-12-16T01:41:51Z",
+  "status": "passed",
   "steps": [
     {
       "name": "prepare-git",
@@ -18,7 +18,7 @@
     },
     {
       "name": "test-all-packages",
-      "result": "not_passed"
+      "result": "passed"
     },
     {
       "name": "self-tree-validation",
@@ -43,7 +43,7 @@
   ],
   "coverage": {
     "percent": 100.0,
-    "statements": 125403,
+    "statements": 125579,
     "missing": 0,
     "uncovered": {},
     "uncovered_truncated": false
