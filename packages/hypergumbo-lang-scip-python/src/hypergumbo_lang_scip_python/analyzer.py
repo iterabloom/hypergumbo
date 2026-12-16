@@ -44,7 +44,6 @@ from hypergumbo_core.analyze.registry import (
     as_emitted,
     register_analyzer,
 )
-from hypergumbo_core.install_steps import scip_python_install_steps
 from hypergumbo_core.ir import PASS_VERSION, AnalysisRun, Edge, Symbol
 from hypergumbo_core.pass_silence import (
     BACKEND_DISABLED,
@@ -123,7 +122,7 @@ def analyze_python_with_scip_impl(
         # A backend switched on by config never meets the CLI's exit-2 gate,
         # so this warning is where that user learns how to install it.
         steps = (
-            f"\n\n{scip_python_install_steps()}"
+            "\n\nTo set it up:  hypergumbo install-backend scip-python"
             if isinstance(exc, ScipPythonNotInstalled) and not isinstance(exc, ScipPythonRefused)
             else ""
         )

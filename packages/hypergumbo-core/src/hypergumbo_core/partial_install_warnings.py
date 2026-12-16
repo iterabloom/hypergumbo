@@ -445,8 +445,8 @@ def check_rust_analyzer_disclosure(
         message = (
             "rust-analyzer is not installed. Installing it gives hypergumbo "
             "far more precise Rust type and call-target resolution.\n"
-            "  Install:  rustup component add rust-analyzer\n"
-            "  Then enable per run with --backend rust-analyzer.\n"
+            "  Install:  hypergumbo install-backend rust-analyzer\n"
+            "  hypergumbo then asks before it uses it on a repository.\n"
             f"{caveat}\n{decline}"
         )
 

@@ -130,7 +130,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Mapping
 
-from .tool_path import neutral_directory, outside_path, resolve_outside
+from .tool_path import backend_tools_root, neutral_directory, outside_path, resolve_outside
 
 
 class SafetyZoneViolation(RuntimeError):
@@ -763,6 +763,79 @@ def install_artifact_unlink(path: Path) -> None:
     _safety_zone_barrier()
     _require_within_zone(path, _install_zone_root(), "install_artifact")
     path.unlink()
+
+
+def backend_tools_mkdir(path: Path) -> None:
+    """Create a directory for a backend's programs, parents included.
+
+    SAFETY ZONE: ``install_artifact``, below
+    :func:`~hypergumbo_core.tool_path.backend_tools_root`: where
+    ``install-backend`` keeps the programs it installs, apart from everything
+    the user installed. ENFORCED, as every ``backend_tools_*`` wrapper is.
+    """
+    _safety_zone_barrier()
+    _require_within_zone(path, backend_tools_root(), "install_artifact")
+    path.mkdir(parents=True, exist_ok=True)
+
+
+def backend_tools_write(path: Path, data: bytes, *, executable: bool = False) -> None:
+    """Write one file of a backend's programs. SAFETY ZONE: ``install_artifact``, ENFORCED."""
+    _safety_zone_barrier()
+    _require_within_zone(path, backend_tools_root(), "install_artifact")
+    path.write_bytes(data)
+    if executable:
+        path.chmod(0o755)
+
+
+def backend_tools_remove(path: Path) -> None:
+    """Delete one backend's directory, or one file. SAFETY ZONE: ``install_artifact``, ENFORCED."""
+    _safety_zone_barrier()
+    _require_within_zone(path, backend_tools_root(), "install_artifact")
+    if path.is_dir():
+        shutil.rmtree(path)
+    else:
+        path.unlink()
+
+
+def backend_tools_extract(archive: bytes, dest: Path) -> None:
+    """Unpack a ``.tar.gz`` of a program into ``dest``, without its top directory.
+
+    SAFETY ZONE: ``install_artifact``, ENFORCED for ``dest`` and again for every
+    member, as :func:`tmp_artifact_extract` says: an archive names its own
+    destinations. Node.js and the JDK hold symbolic links, which that wrapper
+    refuses outright. Here one is made when it is relative and what it names
+    lies inside ``dest``. Members are written one by one, each parent resolved
+    first, so a link made earlier cannot lead a later member out. A hard link
+    or a device is refused.
+    """
+    import io
+    import tarfile
+
+    _safety_zone_barrier()
+    _require_within_zone(dest, backend_tools_root(), "install_artifact")
+    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tf:
+        for member in tf:
+            parts = Path(member.name).parts[1:]
+            if not parts:
+                continue
+            target = dest.joinpath(*parts)
+            _require_within_zone(target.parent, dest, "install_artifact")
+            if member.isdir():
+                target.mkdir(parents=True, exist_ok=True)
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if member.issym():
+                if os.path.isabs(member.linkname):
+                    raise SafetyZoneViolation(f"refusing {member.name!r}: a link to {member.linkname!r}")
+                _require_within_zone(target.parent / member.linkname, dest, "install_artifact")
+                os.symlink(member.linkname, target)
+                continue
+            body = tf.extractfile(member) if member.isreg() else None
+            if body is None:
+                raise SafetyZoneViolation(f"refusing {member.name!r}: not a file, directory or symbolic link")
+            with open(target, "xb") as out:
+                shutil.copyfileobj(body, out)
+            target.chmod(member.mode & 0o755)
 
 
 # ---------------------------------------------------------------------------

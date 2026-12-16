@@ -140,3 +140,17 @@ class TestRustAnalyzer:
 
     def test_defaults_read_the_real_machine(self) -> None:
         assert "rust-analyzer --version" in rust_analyzer_install_steps()
+
+
+def test_every_backend_has_steps_and_coursier_is_the_pinned_one() -> None:
+    """The one launcher's commit and hash are in three places: here, the installer and CI."""
+    from pathlib import Path
+
+    from hypergumbo_core.backend_install import BACKENDS, COURSIER_SHA256, COURSIER_URL
+    from hypergumbo_core.install_steps import scip_java_install_steps, steps_by_hand
+
+    assert all(steps_by_hand(name) for name in BACKENDS)
+    steps = scip_java_install_steps(which=lambda _name: None)
+    assert COURSIER_URL in steps and f'echo "{COURSIER_SHA256}  $HOME/.local/bin/coursier"' in steps
+    workflow = (Path(__file__).resolve().parents[3] / ".woodpecker" / "scip-java.yml").read_text()
+    assert COURSIER_URL in workflow and COURSIER_SHA256 in workflow

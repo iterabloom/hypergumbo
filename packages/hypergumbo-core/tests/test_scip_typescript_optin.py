@@ -246,7 +246,7 @@ class TestTheFlag:
         parsed = build_parser().parse_args(["--backend", "scip-typescript", "cache-status"])
         assert parsed.backend == "scip-typescript"
 
-    def test_missing_integration_exits_two_naming_the_package(
+    def test_a_missing_package_exits_two_saying_how_to_set_it_up(
         self, capsys: pytest.CaptureFixture[str],
     ) -> None:
         with patch("hypergumbo_core.scip_typescript_install.is_scip_typescript_integration_installed",
@@ -256,10 +256,10 @@ class TestTheFlag:
         assert exc_info.value.code == 2
         assert ENV not in os.environ
         err = capsys.readouterr().err
-        assert "hypergumbo-lang-scip-typescript" in err and "not installed" in err
-        assert "pipx install 'hypergumbo[scip-typescript]' --force" in err
+        assert "--backend scip-typescript isn't set up yet" in err
+        assert "hypergumbo install-backend scip-typescript" in err
 
-    def test_missing_binary_exits_two_with_the_install_steps(
+    def test_a_missing_binary_exits_two_the_same_way(
         self, capsys: pytest.CaptureFixture[str],
     ) -> None:
         with patch("hypergumbo_core.scip_typescript_install.is_scip_typescript_integration_installed",
@@ -271,8 +271,8 @@ class TestTheFlag:
         assert exc_info.value.code == 2
         assert ENV not in os.environ
         err = capsys.readouterr().err
-        assert 'npm install -g --prefix "$HOME/.local" @sourcegraph/scip-typescript@0.4.0' in err
-        assert "executes nothing" in err
+        assert "--backend scip-typescript isn't set up yet" in err
+        assert "hypergumbo install-backend scip-typescript" in err
 
     def test_present_and_available_sets_the_transport_and_no_other(self) -> None:
         with patch("hypergumbo_core.scip_typescript_install.is_scip_typescript_integration_installed",
@@ -297,5 +297,5 @@ class TestTheFlag:
             with pytest.raises(SystemExit):
                 main(["--backend", "scip-python", "cache-status", "--quiet"])
         err = capsys.readouterr().err
-        assert "hypergumbo-lang-scip-python" in err and "'hypergumbo[scip-python]'" in err
+        assert "hypergumbo install-backend scip-python" in err
         assert ENV not in os.environ

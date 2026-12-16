@@ -455,9 +455,7 @@ from .catalogue_home import (
 )
 from .user_config import LayeredConfig
 from .rust_analyzer_install import (
-    install_rust_analyzer,
     is_rust_analyzer_available,
-    is_rust_analyzer_integration_installed,
     uninstall_rust_analyzer,
 )
 from .framework_patterns import (
@@ -3783,8 +3781,7 @@ def _apply_backend_choice(choice: str, repo_root: "Path | None" = None) -> None:
     """
     decision = resolve_rust_analyzer_optin(flag_choice=choice, environ={})
     if decision is True:
-        _ensure_rust_analyzer_integration_or_exit()
-        _ensure_rust_analyzer_binary_or_exit(repo_root)
+        _ensure_backend_or_exit("rust-analyzer", repo_root)
         os.environ[RUST_ANALYZER_ENV_VAR] = "1"
     elif decision is False:
         os.environ[RUST_ANALYZER_ENV_VAR] = "0"
@@ -3795,8 +3792,7 @@ def _apply_backend_choice(choice: str, repo_root: "Path | None" = None) -> None:
 
     py_decision = resolve_scip_python_optin(flag_choice=choice, environ={})
     if py_decision is True:
-        _ensure_scip_python_integration_or_exit()
-        _ensure_scip_python_binary_or_exit(repo_root)
+        _ensure_backend_or_exit("scip-python", repo_root)
         os.environ[SCIP_PYTHON_ENV_VAR] = "1"
     elif py_decision is False:
         os.environ[SCIP_PYTHON_ENV_VAR] = "0"
@@ -3805,8 +3801,7 @@ def _apply_backend_choice(choice: str, repo_root: "Path | None" = None) -> None:
 
     ts_decision = resolve_scip_typescript_optin(flag_choice=choice, environ={})
     if ts_decision is True:
-        _ensure_scip_typescript_integration_or_exit()
-        _ensure_scip_typescript_binary_or_exit(repo_root)
+        _ensure_backend_or_exit("scip-typescript", repo_root)
         os.environ[SCIP_TYPESCRIPT_ENV_VAR] = "1"
     elif ts_decision is False:
         os.environ[SCIP_TYPESCRIPT_ENV_VAR] = "0"
@@ -3816,192 +3811,48 @@ def _apply_backend_choice(choice: str, repo_root: "Path | None" = None) -> None:
 
     java_decision = resolve_scip_java_optin(flag_choice=choice, environ={})
     if java_decision is True:
-        _ensure_scip_java_integration_or_exit()
-        _ensure_scip_java_binary_or_exit(repo_root)
+        _ensure_backend_or_exit("scip-java", repo_root)
         os.environ[SCIP_JAVA_ENV_VAR] = "1"
     elif java_decision is False:
         os.environ[SCIP_JAVA_ENV_VAR] = "0"
 
 
-def _exit_integration_missing(backend: str) -> None:
-    """Exit 2 naming the Python wrapper package ``--backend <backend>`` needs.
+#: What the built-in analyzer reads in a backend's place.
+_BACKEND_LANGUAGES = {
+    "scip-python": "Python", "scip-typescript": "TypeScript and JavaScript",
+    "scip-java": "Java and Kotlin", "rust-analyzer": "Rust",
+}
 
-    Without this check a missing wrapper package would let the run finish
-    with the backend silently off (the BUG-06 shape).
+
+def _ensure_backend_or_exit(backend: str, repo_root: "Path | None" = None) -> None:
+    """Exit 2, saying how to set it up, when ``--backend <backend>`` cannot run.
+
+    Both halves are asked for: the hypergumbo package, and the program
+    answering ``--version``. Without this check a missing half would let the
+    run finish with the backend silently off, and the user believing it ran
+    (WI-jinoh / BUG-06).
+
+    When the only copy of the program found is the analysed repository's, the
+    message says where it is and why it is not run
+    (``tool_path.found_only_inside``): installing a program the user already
+    has is not the remedy.
     """
-    print(
-        f"hypergumbo: error: --backend {backend} requested but the "
-        f"hypergumbo-lang-{backend} Python integration package is not "
-        "installed.\n"
-        "\n"
-        "Install via:\n"
-        f"  pipx install 'hypergumbo[{backend}]' --force\n"
-        f"(or 'pipx inject hypergumbo hypergumbo-lang-{backend}' to add it "
-        "to an existing install).",
-        file=sys.stderr,
-    )
-    sys.exit(2)
-
-
-def _ensure_scip_java_integration_or_exit() -> None:
-    """Exit 2 naming the missing Python wrapper package for scip-java."""
-    from .scip_java_install import is_scip_java_integration_installed
-
-    if not is_scip_java_integration_installed():
-        _exit_integration_missing("scip-java")
-
-
-def _binary_remedy(
-    binary: str, repo_root: "Path | None", install_steps: "Callable[[], str]",
-) -> str:
-    """What a ``--backend`` binary check tells the user to do.
-
-    The install steps, unless the only copy found is the analysed
-    repository's: then where it was and why it is not run
-    (``tool_path.found_only_inside``), since installing a program the user
-    already has is not the remedy.
-    """
+    from .backend_install import is_backend_installed
     from .tool_path import found_only_inside
 
-    refused = found_only_inside(binary, repo_root, os.environ)
-    if refused is None:
-        return install_steps()
-    return (f"{refused[0].upper()}{refused[1:]}. Put a directory outside the "
-            f"repository that holds {binary} before it on PATH.")
-
-
-def _ensure_scip_java_binary_or_exit(repo_root: "Path | None" = None) -> None:
-    """Exit 2 when the ``scip-java`` launcher is missing or does not answer ``--version``."""
-    from .install_steps import scip_java_install_steps
-    from .scip_java_install import is_scip_java_available
-
-    if is_scip_java_available(repo_root=repo_root):
+    if is_backend_installed(backend, repo_root=repo_root):
         return
+    refused = found_only_inside(backend, repo_root, os.environ)
+    if refused is not None:
+        remedy = (f"{refused[0].upper()}{refused[1:]}. Put a directory outside the "
+                  f"repository that holds {backend} before it on PATH, or run: "
+                  f"hypergumbo install-backend {backend}")
+    else:
+        remedy = f"To set it up:  hypergumbo install-backend {backend}"
     print(
-        "hypergumbo: error: --backend scip-java needs the 'scip-java' "
-        "launcher.\n"
-        "\n"
-        f"{_binary_remedy('scip-java', repo_root, scip_java_install_steps)}\n"
-        "\n"
-        "(scip-java runs the repository's Maven or Gradle build: indexing "
-        "executes its build scripts and the plugins its build declares.)",
-        file=sys.stderr,
-    )
-    sys.exit(2)
-
-
-def _ensure_scip_typescript_integration_or_exit() -> None:
-    """Exit 2 naming the missing Python wrapper package for scip-typescript."""
-    from .scip_typescript_install import is_scip_typescript_integration_installed
-
-    if not is_scip_typescript_integration_installed():
-        _exit_integration_missing("scip-typescript")
-
-
-def _ensure_scip_typescript_binary_or_exit(repo_root: "Path | None" = None) -> None:
-    """Exit 2 when the ``scip-typescript`` binary is missing or does not answer ``--version``."""
-    from .install_steps import scip_typescript_install_steps
-    from .scip_typescript_install import is_scip_typescript_available
-
-    if is_scip_typescript_available(repo_root=repo_root):
-        return
-    print(
-        "hypergumbo: error: --backend scip-typescript needs the "
-        "'scip-typescript' binary.\n"
-        "\n"
-        f"{_binary_remedy('scip-typescript', repo_root, scip_typescript_install_steps)}\n"
-        "\n"
-        "(scip-typescript runs the TypeScript compiler and executes nothing "
-        "from the analysed repository.)",
-        file=sys.stderr,
-    )
-    sys.exit(2)
-
-
-def _ensure_scip_python_integration_or_exit() -> None:
-    """Exit 2 naming the missing Python wrapper package (the BUG-06 shape, for scip-python)."""
-    from .scip_python_install import is_scip_python_integration_installed
-
-    if not is_scip_python_integration_installed():
-        _exit_integration_missing("scip-python")
-
-
-def _ensure_scip_python_binary_or_exit(repo_root: "Path | None" = None) -> None:
-    """Exit 2 when the ``scip-python`` binary is missing or does not answer ``--version``."""
-    from .install_steps import scip_python_install_steps
-    from .scip_python_install import is_scip_python_available
-
-    if is_scip_python_available(repo_root=repo_root):
-        return
-    print(
-        "hypergumbo: error: --backend scip-python needs the 'scip-python' "
-        "binary.\n"
-        "\n"
-        f"{_binary_remedy('scip-python', repo_root, scip_python_install_steps)}\n"
-        "\n"
-        "(scip-python bundles pyright and executes nothing from the "
-        "analysed repository.)",
-        file=sys.stderr,
-    )
-    sys.exit(2)
-
-
-def _ensure_rust_analyzer_integration_or_exit() -> None:
-    """Exit with a clear error when the SCIP integration package is missing.
-
-    ``hypergumbo-lang-rust-analyzer`` is an optional extra, and without it
-    ``--backend rust-analyzer`` would silently no-op. This helper is the
-    single choke point that turns that silent fall-through into a non-zero
-    exit with a message naming the missing package. (WI-jinoh / BUG-06)
-    """
-    from .rust_analyzer_install import is_rust_analyzer_integration_installed
-
-    if is_rust_analyzer_integration_installed():
-        return
-    print(
-        "hypergumbo: error: --backend rust-analyzer requested but the "
-        "hypergumbo-lang-rust-analyzer Python integration package is "
-        "not installed.\n"
-        "\n"
-        "The rustup binary alone is not enough \u2014 the SCIP backend also "
-        "needs the Python wrapper, which ships behind the "
-        "[rust-analyzer] extra. Install via:\n"
-        "  pipx install 'hypergumbo[rust-analyzer]' --force\n"
-        "(or 'pipx inject hypergumbo hypergumbo-lang-rust-analyzer' to "
-        "add the wrapper to an existing install without reinstalling.)",
-        file=sys.stderr,
-    )
-    sys.exit(2)
-
-
-def _ensure_rust_analyzer_binary_or_exit(repo_root: "Path | None" = None) -> None:
-    """Exit with a clear error when the rust-analyzer binary is non-functional.
-
-    Companion gate to :func:`_ensure_rust_analyzer_integration_or_exit`.
-    Both fire from the ``--backend rust-analyzer`` parse path so the
-    user finds out about engagement-blockers at parse time rather than
-    after a full analysis silently produces tree-sitter output.
-
-    Failure mode this catches: ``shutil.which("rust-analyzer")`` resolves
-    a rustup proxy at ``~/.cargo/bin/rust-analyzer``, but the proxy
-    errors with ``error: Unknown binary 'rust-analyzer' in official
-    toolchain ...`` because the matching rustup component is not
-    installed. The integration-package check passes, the existence
-    check passes \u2014 only an actual ``--version`` smoke test surfaces
-    the brokenness. Without this gate, ``--backend rust-analyzer``
-    would silently degrade to tree-sitter and the user would think they
-    got SCIP analysis when they didn't.
-    """
-    from .install_steps import rust_analyzer_install_steps
-    from .rust_analyzer_install import is_rust_analyzer_available
-
-    if is_rust_analyzer_available(repo_root=repo_root):
-        return
-    print(
-        "hypergumbo: error: --backend rust-analyzer needs the "
-        "'rust-analyzer' binary.\n"
-        "\n"
-        f"{_binary_remedy('rust-analyzer', repo_root, rust_analyzer_install_steps)}",
+        f"hypergumbo: error: --backend {backend} isn't set up yet.\n\n{remedy}\n\n"
+        f"You can also leave out --backend {backend}: hypergumbo then reads "
+        f"{_BACKEND_LANGUAGES[backend]} with its built-in analyzer.",
         file=sys.stderr,
     )
     sys.exit(2)
@@ -4193,11 +4044,8 @@ def cmd_install_rust_analyzer(args: argparse.Namespace) -> int:
             print(
                 "\nThe SCIP backend also requires the "
                 "hypergumbo-lang-rust-analyzer Python integration package, "
-                "which ships behind the [rust-analyzer] extra. Install via:\n"
-                "  pipx install 'hypergumbo[rust-analyzer]' --force\n"
-                "(or 'pipx inject hypergumbo hypergumbo-lang-rust-analyzer' "
-                "to add the wrapper to an existing install without "
-                "reinstalling.)",
+                "which this installs too:\n"
+                "  hypergumbo install-backend rust-analyzer",
             )
         return 0 if (available and integration_installed) else 1
 
@@ -4206,19 +4054,107 @@ def cmd_install_rust_analyzer(args: argparse.Namespace) -> int:
             "hypergumbo: error: cannot enable the SCIP backend \u2014 the "
             "hypergumbo-lang-rust-analyzer Python integration package is "
             "not installed. Installing the rustup binary alone would "
-            "leave --backend rust-analyzer as a silent no-op. The "
-            "integration package ships behind the [rust-analyzer] extra. "
-            "Install via:\n"
-            "  pipx install 'hypergumbo[rust-analyzer]' --force\n"
-            "(or 'pipx inject hypergumbo hypergumbo-lang-rust-analyzer' "
-            "to add the wrapper to an existing install without "
-            "reinstalling.)",
+            "leave --backend rust-analyzer as a silent no-op. To install "
+            "both:\n"
+            "  hypergumbo install-backend rust-analyzer",
             file=sys.stderr,
         )
         return 2
 
     success = install_rust_analyzer(quiet=args.quiet)
     return 0 if success else 1
+
+
+def _rust_may_be_set_up(read: "Callable[[], str] | None" = None) -> Optional[bool]:
+    """Ask, before anything is downloaded, when Rust would lack a C compiler.
+
+    True: go on. False: skip Rust. None: there is no terminal to ask, and the
+    command should stop. Most Rust projects need a C compiler to build, and
+    installing one changes the whole system, so hypergumbo shows the command
+    (``c_compiler``) and never runs it.
+    """
+    from .backend_consent import _at_a_terminal
+    from .backend_install import is_backend_installed
+    from .c_compiler import advice, has_c_compiler, install_command
+
+    if has_c_compiler() or is_backend_installed("rust-analyzer"):
+        return True
+    print(f"No C compiler found. Most Rust projects need one to build.\n{advice(install_command())}\n",
+          file=sys.stderr)
+    if not _at_a_terminal():
+        return None
+    while True:
+        print("Set up Rust?  [y] I've installed it, check again   [N] skip Rust\n> ",
+              end="", file=sys.stderr, flush=True)
+        line = (read or sys.stdin.readline)()
+        if not line:
+            return None
+        answer = line.strip().lower()
+        if answer in ("", "n", "no"):
+            return False
+        if answer in ("y", "yes"):
+            if has_c_compiler():
+                return True
+            print("Still no C compiler (looked for cc, gcc and clang).", file=sys.stderr)
+
+
+_RUST_NEEDS_AN_ANSWER = (
+    "hypergumbo: error: there is no terminal to ask whether to set up Rust without a C "
+    "compiler. Install one first, or leave Rust out{how}."
+)
+
+
+def cmd_install_backend(args: argparse.Namespace) -> int:
+    """Install one or more type-checker backends (``backend_install``)."""
+    from .backend_install import (
+        SIZES_MB, CannotInstall, InstallFailed, install_backend, is_backend_installed,
+    )
+    from .install_steps import steps_by_hand
+
+    names = list(dict.fromkeys(args.backends))
+    if args.check:
+        states = {name: is_backend_installed(name) for name in names}
+        for name, here in states.items():
+            print(f"{name}: " + ("\u2713 installed" if here else "\u2717 not installed"))
+        return 0 if all(states.values()) else 1
+    if "rust-analyzer" in names:
+        go_on = _rust_may_be_set_up()
+        if go_on is None:
+            print(_RUST_NEEDS_AN_ANSWER.format(how=""), file=sys.stderr)
+            return 2
+        if not go_on:
+            names.remove("rust-analyzer")
+            print("rust-analyzer: skipped")
+
+    def say(line: str) -> None:
+        if not args.quiet:
+            print(f"  {line}")
+
+    exit_code = 0
+    for name in names:
+        if is_backend_installed(name):
+            print(f"{name}: already installed")
+            continue
+        download, disk = SIZES_MB[name]
+        say(f"{name} can download up to about {download} MB and use {disk} MB of disk.")
+        try:
+            install_backend(name, say)
+        except InstallFailed as exc:
+            print(f"hypergumbo: error: {name}: {exc}", file=sys.stderr)
+            exit_code = 1
+        except CannotInstall as exc:
+            print(f"hypergumbo: error: {name}: {exc}\n\n{steps_by_hand(name)}", file=sys.stderr)
+            exit_code = 1
+        else:
+            print(f"{name}: installed. {_BACKEND_LANGUAGES[name]} {_backend_from_now_on(name)}")
+    return exit_code
+
+
+def _backend_from_now_on(name: str) -> str:
+    """What installing ``name`` changes about later runs."""
+    if name in ("rust-analyzer", "scip-java"):
+        return "repositories will be analysed with it once you say yes: it runs their code."
+    return "will be analysed with it from now on."
 
 
 def cmd_uninstall_rust_analyzer(args: argparse.Namespace) -> int:
@@ -4229,11 +4165,10 @@ def cmd_uninstall_rust_analyzer(args: argparse.Namespace) -> int:
     return 0 if success else 1
 
 
-# add-extras / remove-extras umbrella over the four per-component paths
-# (grammars, gitleaks, embeddings, rust-analyzer; WI-josif). Each row is
-# (component_name, is_available, install_fn, uninstall_fn). The table is the
-# single source of truth — adding a fifth component is a one-line change in
-# `_extras_components`.
+# add-extras / remove-extras umbrella over the per-component paths (grammars,
+# gitleaks, embeddings, and the type-checker backends; WI-josif). Each row is
+# (component_name, is_available, install_fn, uninstall_fn), and the table is
+# the single source of truth.
 def _extras_components() -> list[tuple[str, Callable[..., Any], Callable[..., Any], Callable[..., Any]]]:
     """Return the rows the add-extras / remove-extras umbrella iterates over.
 
@@ -4266,13 +4201,31 @@ def _extras_components() -> list[tuple[str, Callable[..., Any], Callable[..., An
             cli_mod._install_embeddings_impl,
             cli_mod._uninstall_embeddings_impl,
         ),
-        (
-            "rust-analyzer",
-            cli_mod._is_rust_analyzer_fully_available,
-            cli_mod._install_rust_analyzer_with_bug06_gate,
-            uninstall_rust_analyzer,
-        ),
+        *(_backend_row(name) for name in _BACKEND_LANGUAGES),
     ]
+
+
+def _backend_row(name: str) -> tuple[str, Callable[..., Any], Callable[..., Any], Callable[..., Any]]:
+    """The extras row of one type-checker backend."""
+    from . import backend_install
+
+    def install(quiet: bool = False) -> bool:
+        try:
+            backend_install.install_backend(name, (lambda _line: None) if quiet else print)
+        except backend_install.InstallFailed as exc:
+            print(f"Error: {name}: {exc}", file=sys.stderr)
+            return False
+        return True
+
+    def uninstall(quiet: bool = False) -> bool:
+        removed = backend_install.remove_backend(name)
+        if not removed and name == "rust-analyzer":
+            return uninstall_rust_analyzer(quiet=quiet)
+        if not removed and not quiet:
+            print(f"{name} was not installed by hypergumbo, so it stays.")
+        return True
+
+    return name, lambda: backend_install.is_backend_installed(name), install, uninstall
 
 
 def _pretty_extras_name(name: str) -> str:
@@ -4332,53 +4285,6 @@ def _uninstall_grammars(quiet: bool = False) -> bool:
     if not quiet:
         print("  Done!")
     return True
-
-
-def _is_rust_analyzer_fully_available() -> bool:
-    """Holistic SCIP-backend readiness check: both the rustup binary AND the
-    ``hypergumbo-lang-rust-analyzer`` Python integration package present.
-
-    Used as the rust-analyzer row's ``is_available`` predicate so
-    ``add-extras --check`` reports ``rust-analyzer: ✗ not installed`` in
-    the edge case where the rustup binary is on PATH but the integration
-    package is missing — e.g., a user installed ``rust-analyzer`` via a
-    system package manager, or pipx-uninstalled the ``[rust-analyzer]``
-    extra after a prior install left the rustup binary behind. Without
-    this holistic check, ``--check`` would report ``✓ installed`` on the
-    binary alone while ``--backend rust-analyzer`` would still hit the
-    BUG-06 runtime gate at use time. The dedicated
-    ``install-rust-analyzer --check`` subcommand prints both lines
-    separately for richer diagnostics; this predicate collapses them
-    into a single boolean for the umbrella's status table.
-    """
-    return is_rust_analyzer_available() and is_rust_analyzer_integration_installed()
-
-
-def _install_rust_analyzer_with_bug06_gate(quiet: bool = False) -> bool:
-    """Install the rust-analyzer rustup component, gated on BUG-06 / WI-jinoh.
-
-    Mirrors ``cmd_install_rust_analyzer``'s gate: refuses to install the
-    rustup binary alone when the ``hypergumbo-lang-rust-analyzer`` Python
-    integration package is missing — installing the binary alone would
-    leave ``--backend rust-analyzer`` a silent no-op. Returns True on
-    soft-skip so ``cmd_add_extras`` doesn't report it as a failure (the
-    user got a clear pointer to
-    ``pipx install 'hypergumbo[rust-analyzer]' --force`` and there is
-    nothing useful for the umbrella to install in this state).
-    """
-    if not is_rust_analyzer_integration_installed():
-        if not quiet:
-            print(
-                "hypergumbo-lang-rust-analyzer Python integration package is "
-                "not installed; skipping rust-analyzer rustup binary install. "
-                "Install via:\n"
-                "  pipx install 'hypergumbo[rust-analyzer]' --force\n"
-                "(or 'pipx inject hypergumbo hypergumbo-lang-rust-analyzer' "
-                "to add the wrapper to an existing install without "
-                "reinstalling.)",
-            )
-        return True
-    return install_rust_analyzer(quiet=quiet)
 
 
 def _embedding_models_cached() -> bool:
@@ -5497,16 +5403,19 @@ def cmd_uninstall_embeddings(args: argparse.Namespace) -> int:
     return 0
 
 
+def _skipped_extras(args: argparse.Namespace) -> set[str]:
+    """The component names ``--skip`` lists."""
+    return {s.strip() for s in (getattr(args, "skip", None) or "").split(",") if s.strip()}
+
+
 def cmd_add_extras(args: argparse.Namespace) -> int:
     """Install (or check) every optional extras component in one call.
 
-    By default builds grammars and installs gitleaks, embeddings, and the
-    rust-analyzer rustup component. Components already installed are
-    skipped with a message. The rust-analyzer step gates on the SCIP
-    integration package (BUG-06 / WI-jinoh) via
-    ``_install_rust_analyzer_with_bug06_gate`` so the rustup binary is
-    not installed alone when the integration is missing — the user
-    gets a pointer to ``pipx install 'hypergumbo[rust-analyzer]'`` instead.
+    Components already installed are passed over. One this machine cannot have
+    (``backend_install.CannotInstall``) is skipped, the reason in the summary,
+    and is no failure; anything that went wrong is, and the exit code is 1.
+    Whether to set up Rust without a C compiler is asked before the first
+    download, so nobody finds a question waiting later.
 
     ``--check`` prints a status table and exits 0 iff every component is
     installed; exit 1 otherwise so scripts can gate on it.
@@ -5514,9 +5423,18 @@ def cmd_add_extras(args: argparse.Namespace) -> int:
     ``--skip COMPONENT[,COMPONENT...]`` omits the named components from
     both the status table and the install loop.
     """
-    skip = set()
-    if getattr(args, "skip", None):
-        skip = {s.strip() for s in args.skip.split(",") if s.strip()}
+    from .backend_install import CannotInstall
+
+    skip = _skipped_extras(args)
+    outcomes: list[tuple[str, str, str]] = []
+    if "rust-analyzer" not in skip and not getattr(args, "check", False):
+        go_on = _rust_may_be_set_up()
+        if go_on is None:
+            print(_RUST_NEEDS_AN_ANSWER.format(how=" with --skip rust-analyzer"), file=sys.stderr)
+            return 2
+        if not go_on:
+            skip.add("rust-analyzer")
+            outcomes.append(("skipped", "rust-analyzer", "no C compiler"))
 
     rows = [row for row in _extras_components() if row[0] not in skip]
 
@@ -5533,23 +5451,31 @@ def cmd_add_extras(args: argparse.Namespace) -> int:
                 all_present = False
         return 0 if all_present else 1
 
-    exit_code = 0
     for name, row_available, install, _uninstall in rows:
         if not args.quiet:
             print(f"=== {_pretty_extras_name(name)} ===")
+        detail = _backend_from_now_on(name) if name in _BACKEND_LANGUAGES else ""
         if row_available():
-            if not args.quiet:
-                print(f"{name} already installed. Skipping.")
-        elif not install(quiet=args.quiet):
-            exit_code = 1
+            outcomes.append(("already here", name, ""))
+        else:
+            try:
+                installed = install(quiet=args.quiet)
+            except CannotInstall as exc:
+                outcomes.append(("skipped", name, str(exc)))
+            else:
+                outcomes.append(("installed", name, detail) if installed else ("FAILED", name, "see above"))
         if not args.quiet:
             print()
 
     if not args.quiet:
         print("=== Summary ===")
-        print("All extras installed. Run 'hypergumbo remove-extras' to uninstall.")
+        for state, name, detail in outcomes:
+            print(f"  {state:<13} {name:<16} {detail}".rstrip())
+        if any(state == "skipped" for state, _name, _detail in outcomes):
+            print("\nTo add a backend later:  hypergumbo install-backend NAME")
+        print("\nRun 'hypergumbo remove-extras' to uninstall.")
 
-    return exit_code
+    return 1 if any(state == "FAILED" for state, _name, _detail in outcomes) else 0
 
 
 def cmd_remove_extras(args: argparse.Namespace) -> int:
@@ -5557,17 +5483,13 @@ def cmd_remove_extras(args: argparse.Namespace) -> int:
 
     The grammars row pip-uninstalls the three source-built tree-sitter
     grammars (lean, wolfram, circom). Re-adding requires git + a C
-    compiler again. The rust-analyzer step removes only the
-    rustup-managed binary; the SCIP integration package
-    (``hypergumbo-lang-rust-analyzer``) is pipx-extra-managed and removed
-    via ``pipx uninstall-injected hypergumbo hypergumbo-lang-rust-analyzer``.
+    compiler again. A backend's program is removed when hypergumbo installed
+    it (rust-analyzer's, through the user's rustup, as ``add-extras`` added
+    it); one the user installed stays.
 
     ``--skip COMPONENT[,COMPONENT...]`` omits the named components.
     """
-    skip = set()
-    if getattr(args, "skip", None):
-        skip = {s.strip() for s in args.skip.split(",") if s.strip()}
-
+    skip = _skipped_extras(args)
     rows = [row for row in _extras_components() if row[0] not in skip]
 
     exit_code = 0
@@ -12309,6 +12231,25 @@ The output begins with passes suggested for your current directory."""
     )
     p_uninstall_gitleaks.set_defaults(func=cmd_uninstall_gitleaks)
 
+    # hypergumbo install-backend
+    p_install_backend = sub.add_parser(
+        "install-backend",
+        help=(
+            "Install type-checker backends (scip-python, scip-typescript, "
+            "scip-java, rust-analyzer) and what they need, in hypergumbo's own folder"
+        ),
+    )
+    p_install_backend.add_argument(
+        "backends", nargs="+", choices=list(_BACKEND_LANGUAGES), metavar="NAME",
+        help=f"One or more of {', '.join(_BACKEND_LANGUAGES)}",
+    )
+    p_install_backend.add_argument(
+        "--check", action="store_true",
+        help="Say whether each is installed, without installing; exit 1 iff one is not",
+    )
+    p_install_backend.add_argument("--quiet", action="store_true", help="Print the outcome only")
+    p_install_backend.set_defaults(func=cmd_install_backend)
+
     # hypergumbo install-rust-analyzer
     p_install_ra = sub.add_parser(
         "install-rust-analyzer",
@@ -12528,7 +12469,7 @@ Clearing it forces re-analysis on next run (slower but ensures fresh results).""
     # WI-josif).
     p_add_extras = sub.add_parser(
         "add-extras",
-        help="Install all optional extras (grammars, gitleaks, embeddings, rust-analyzer)",
+        help="Install all optional extras (grammars, gitleaks, embeddings, and every type-checker backend)",
     )
     p_add_extras.add_argument(
         "--check",
@@ -12541,7 +12482,7 @@ Clearing it forces re-analysis on next run (slower but ensures fresh results).""
         metavar="COMPONENTS",
         help=(
             "Comma-separated list of components to skip "
-            "(grammars,gitleaks,embeddings,rust-analyzer)"
+            "(grammars,gitleaks,embeddings," + ",".join(_BACKEND_LANGUAGES) + ")"
         ),
     )
     p_add_extras.add_argument(
@@ -12554,7 +12495,7 @@ Clearing it forces re-analysis on next run (slower but ensures fresh results).""
     # hypergumbo remove-extras
     p_remove_extras = sub.add_parser(
         "remove-extras",
-        help="Uninstall optional extras (gitleaks, embeddings, rust-analyzer)",
+        help="Uninstall optional extras (grammars, gitleaks, embeddings, and the backends hypergumbo installed)",
     )
     p_remove_extras.add_argument(
         "--skip",
@@ -12562,7 +12503,7 @@ Clearing it forces re-analysis on next run (slower but ensures fresh results).""
         metavar="COMPONENTS",
         help=(
             "Comma-separated list of components to skip "
-            "(grammars,gitleaks,embeddings,rust-analyzer)"
+            "(grammars,gitleaks,embeddings," + ",".join(_BACKEND_LANGUAGES) + ")"
         ),
     )
     p_remove_extras.add_argument(
@@ -13324,7 +13265,7 @@ what I could not check" -- and decide per repository whether that is acceptable.
     extras_cmds = ["add-extras", "remove-extras", "build-grammars",
                    "install-gitleaks", "uninstall-gitleaks",
                    "install-embeddings", "uninstall-embeddings",
-                   "install-rust-analyzer", "uninstall-rust-analyzer"]
+                   "install-backend", "install-rust-analyzer", "uninstall-rust-analyzer"]
     for i, cmd in enumerate(extras_cmds):
         _set_subparser_group(sub, cmd, "extras", 1, suborder=i)
 

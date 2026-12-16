@@ -99,6 +99,19 @@ if TYPE_CHECKING:
 # Model name constant
 _EMBEDDING_MODEL = "microsoft/unixcoder-base"
 
+#: The one revision of it that is fetched and loaded, and what its files hash
+#: to. The weights are a pickle, a format that can run code when it is loaded,
+#: so they are compared with these before anything loads them.
+EMBEDDING_MODEL_REVISION = "5604afdc964f6c53782a6813140ade5216b99006"
+EMBEDDING_MODEL_SHA256 = {
+    "config.json": "a7c07558348da020fb6055541fd593f21a6f0142a398da17bc452d50d3aef927",
+    "merges.txt": "3b84414c9f8804a621da0fd4bfe77104ef536c350baaaf3c99003356b0cc85f4",
+    "pytorch_model.bin": "6732b60037b086557e4c731c3748c99b4fec735d9ffe3c4c70061fd142e6b9d9",
+    "special_tokens_map.json": "c611b1f7d416eb001ee4f293d903ea8c88e703463f1d403f1866a0352743fd00",
+    "tokenizer_config.json": "44b6e7a4fd703a619b6f8c297a8799f71ac14fdcb7f2d1ad8d8211649abed5e4",
+    "vocab.json": "81c76e8f61bb1df102044d9b3d72070e3b2ac4d484b087ecb23b8633d6874f4b",
+}
+
 # Regex pattern for IPv6 CIDR (contains :: and /prefix, e.g., fd00:200::/40)
 _IPV6_CIDR_PATTERN = re.compile(r"[0-9a-fA-F:]*::[0-9a-fA-F:]*/\d+")
 
@@ -300,7 +313,7 @@ def _load_st_model_offline_first(st_cls, model_name, **kwargs):
     prior_offline = os.environ.get("HF_HUB_OFFLINE")
     os.environ["HF_HUB_OFFLINE"] = "1"
     try:
-        model = st_cls(model_name, local_files_only=True, **kwargs)
+        model = st_cls(model_name, revision=EMBEDDING_MODEL_REVISION, local_files_only=True, **kwargs)
     except (OSError, ValueError) as exc:
         if prior_offline is None:
             os.environ.pop("HF_HUB_OFFLINE", None)
@@ -320,27 +333,22 @@ def _load_st_model_offline_first(st_cls, model_name, **kwargs):
 
 
 def _hf_model_is_cached(model_name: str) -> bool:
-    """Filesystem-only probe: is ``model_name`` already in the HF Hub cache?
+    """Filesystem-only probe: is the pinned ``model_name`` already in the HF Hub cache?
 
     Checks the standard hub layout
-    ``$HF_HOME/hub/models--<org>--<name>/snapshots/<rev>/`` for a non-empty
-    revision directory, WITHOUT importing huggingface_hub or touching the
+    ``$HF_HOME/hub/models--<org>--<name>/snapshots/<rev>/`` for every file of
+    :data:`EMBEDDING_MODEL_REVISION`, WITHOUT importing huggingface_hub or touching the
     network. Used by :func:`fetch_embedding_models` to skip models that are
     already downloaded.
     """
     hf_home = os.environ.get("HF_HOME") or os.path.join(
         os.path.expanduser("~"), ".cache", "huggingface",
     )
-    snapshots = os.path.join(
+    snapshot = os.path.join(
         hf_home, "hub", "models--" + model_name.replace("/", "--"), "snapshots",
+        EMBEDDING_MODEL_REVISION,
     )
-    if not os.path.isdir(snapshots):
-        return False
-    for rev in os.listdir(snapshots):
-        rev_dir = os.path.join(snapshots, rev)
-        if os.path.isdir(rev_dir) and os.listdir(rev_dir):
-            return True
-    return False
+    return all(os.path.isfile(os.path.join(snapshot, name)) for name in EMBEDDING_MODEL_SHA256)
 
 
 #: The values huggingface_hub reads as true (``constants.ENV_VARS_TRUE_VALUES``,
@@ -1470,27 +1478,47 @@ def _get_results_cache_dir(
 EMBEDDING_MODELS: tuple[str, ...] = (_EMBEDDING_MODEL,)
 
 
-def fetch_embedding_models(st_cls: "Callable[..., object] | None" = None) -> None:
-    """Download every model in :data:`EMBEDDING_MODELS` that is not cached.
+def _check_model_files(snapshot: Path) -> None:
+    """Raise ``RuntimeError`` unless every file of the model is the pinned one."""
+    import hashlib
+
+    for name, expected in EMBEDDING_MODEL_SHA256.items():
+        digest = hashlib.sha256()
+        with open(snapshot / name, "rb") as body:
+            while block := body.read(1 << 20):
+                digest.update(block)
+        if digest.hexdigest() != expected:
+            raise RuntimeError(
+                f"{snapshot / name} is not the file this version of hypergumbo expects, so the "
+                f"model was not used. Delete {snapshot.parent.parent} to fetch it again.")
+
+
+def fetch_embedding_models(download: "Callable[..., str] | None" = None) -> None:
+    """Download every model in :data:`EMBEDDING_MODELS` that is not cached, and check it.
 
     THE ONE PLACE A MODEL IS FETCHED (INV-gujus). Called only from the install
     path -- ``install-embeddings`` and ``add-extras``, in a fresh interpreter
     so a library pip just installed imports cleanly -- never from analysis,
     whose loader (:func:`_load_st_model_offline_first`) is cache-only. Lifts
     ``HF_HUB_OFFLINE`` for the duration, since the caller asked for a download.
+
+    The files are downloaded without loading them, by the pinned revision, and
+    compared with :data:`EMBEDDING_MODEL_SHA256`: a model that was changed since
+    is refused before its weights are ever opened.
     """
     # Lifted BEFORE the import: huggingface_hub freezes the switch then.
     prior_offline = os.environ.pop("HF_HUB_OFFLINE", None)
-    load: Callable[..., object]
-    if st_cls is not None:
-        load = st_cls
+    fetch: Callable[..., str]
+    if download is not None:
+        fetch = download
     else:  # pragma: no cover - the real library; tests inject it
-        from sentence_transformers import SentenceTransformer
-        load = SentenceTransformer
+        from huggingface_hub import snapshot_download
+        fetch = snapshot_download
     try:
         for name in EMBEDDING_MODELS:
             if not _hf_model_is_cached(name):
-                load(name)
+                _check_model_files(Path(fetch(
+                    name, revision=EMBEDDING_MODEL_REVISION, allow_patterns=list(EMBEDDING_MODEL_SHA256))))
     finally:
         if prior_offline is not None:
             os.environ["HF_HUB_OFFLINE"] = prior_offline
