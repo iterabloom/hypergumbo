@@ -12,14 +12,16 @@ items. The layout adapts to terminal size using a tier system:
   Tree toggle (t) switches between DataTable and Tree. Filter panel (f)
   toggles a side panel of status and tag checkboxes (digit keys 1-9 hide/show
   each); it narrows by status and tag. Free text is the search pane's job (/).
-- wide (> 120x38): Extra DataTable columns (created, updated, conflict),
-  longer proquint IDs, split right panel with activity log below detail.
+- wide (> 120x38): Extra DataTable columns (created, updated, and a
+  conflict column that also flags ops whose signature failed), longer
+  proquint IDs, split right panel with activity log below detail.
   Dynamic resize transitions between standard↔wide.
 
 Two separate DataTable instances exist for compact (#item-table) and standard
 (#std-table) to avoid reparenting complexity. Both use _populate_table() for
 shared population logic. _format_detail_lines() is shared between compact
-stacked detail and standard right-panel detail.
+stacked detail and standard right-panel detail. The detail view also counts
+an item's ops whose signature failed (ADR-0066).
 
 The tier computation, ID truncation, and shortest-unique-prefix computation
 are pure functions for easy unit testing. IDs are auto-shortened to the
@@ -87,9 +89,15 @@ members), chain members hidden by the status/tag filters are appended as
 italic ghost rows, and a chain summary bar gives the direct and transitive
 counts.
 
-An item is unread for the human (blue-dot title) when its last discussion
-entry is not by the human. A Mark Read / Mark Unread override holds until the
-discussion length changes, after which automatic detection applies again.
+An item is unread (blue-dot title) when it holds a discussion entry unread
+to the account running the TUI, by the rule the CLI uses
+(``read_state.Reader``): the entry comes after that account's own last
+message or stored acknowledgement, someone else wrote it, and it is not
+deleted. A Mark Read / Mark Unread override holds until the discussion length
+changes, after which automatic detection applies again. When a person runs
+the TUI, Mark Read also stores the acknowledgement ``htrac show`` stores
+(``read_state.json``), so the CLI agrees; an agent acknowledges only by
+posting.
 Unread items hidden by the status/tag filters are still appended to the end
 of the list.
 
@@ -2400,9 +2408,8 @@ class TrackerApp(App[None]):
       detail for the highlighted item. Filter panel (f) hides items by
       status or tag.
     - **wide** (>120x38): Standard layout enhanced with extra DataTable
-      columns (conflict, created, updated), longer proquint IDs, split
-      right panel with activity log below detail, and filter status
-      indicator.
+      columns (conflict, created, updated), longer proquint IDs, and
+      split right panel with activity log below detail.
     """
 
     DEFAULT_CSS = """
@@ -4570,8 +4577,8 @@ class TrackerApp(App[None]):
         preserves cursor position via ``_restore_selection`` and scroll
         offset via the capture/restore helpers) and follows up with
         ``_update_status_filter_bar`` so newly-introduced statuses
-        surface in the filter bar. Filter text, ``#chat-input`` text,
-        and focus are all untouched by ``_load_items``.
+        surface in the filter bar. ``#chat-input`` text and focus are
+        untouched by ``_load_items``.
         """
         if len(self.screen_stack) > 1:
             return

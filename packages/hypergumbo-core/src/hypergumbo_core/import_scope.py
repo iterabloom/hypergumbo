@@ -57,7 +57,8 @@ uniform.
 ## Mapping to py.py's pre-existing ``_extract_imports``
 
 Python's ``_extract_imports`` (in ``hypergumbo_lang_mainstream/py.py``)
-builds two dicts of exactly the shape backing this class:
+builds two dicts of exactly the shape of this class's two binding
+tables (``_named`` and ``_modules``):
 
 - ``symbol_imports: dict[str, tuple[str, str]]`` — ``local_name ->
   (module, original_name)`` for ``from X import Y [as Z]``. Equivalent
@@ -114,7 +115,7 @@ class CanonicalName:
 class ImportScope:
     """Per-file scope of name bindings from import-like constructs.
 
-    Backing representation is two dicts mirroring py.py's existing
+    Two of the backing collections mirror py.py's existing
     ``(symbol_imports, module_imports)`` shape:
 
     - ``_named: dict[local_name, CanonicalName]`` — explicit name
@@ -124,7 +125,11 @@ class ImportScope:
       bindings (``import X``, ``import * as ns from "X"``,
       ``use X``).
 
-    Wildcard imports populate ``_named`` with each known export.
+    Wildcard imports with a known export list (``add_wildcard``)
+    populate ``_named`` with each export; an open wildcard
+    (``add_open_wildcard``) records only its module, in ``_wildcards``.
+    Re-exports and Dart namespace groups have collections of their own
+    (``_reexports``, ``_reexport_alls``, ``_namespace_groups``).
     Aliased-module bindings populate ``_modules`` with the alias.
 
     Resolution precedence in :py:meth:`resolve` is: explicit named

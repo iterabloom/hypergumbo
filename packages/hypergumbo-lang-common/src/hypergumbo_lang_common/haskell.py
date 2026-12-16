@@ -11,7 +11,8 @@ This analyzer uses tree-sitter to parse Haskell files and extract:
   (``Yesod Foo``, ``Yesod (App a)``: :func:`_instance_head`)
 - Import statements, and the module's export list — parsed into a tri-state
   that drives ``is_exported`` (an explicit list, an open module, or absent),
-  with an instance following the visibility of its class
+  with an instance exported when the list names its class or its type, each
+  looked up as a word of the instance's name
 - Function call relationships (including external edges for I/O boundary
   matching). A resolved call's confidence interpolates in the ast_call band
   from the resolver grade times a short-name penalty (1-char x 0.15, 2-char
@@ -521,8 +522,8 @@ def _extract_symbols_from_file(
         # WI-buvun: is_exported tri-state. No export list = all top-level
         # bindings are exported (Haskell default). With a list, only
         # names explicitly in it are exported. Instances aren't named in
-        # the export list the same way, so they follow the class they
-        # implement — if that's exported, they're externally reachable.
+        # the export list the same way, so one is exported when the list
+        # names its class or its type.
         if exported_names is None:
             is_exported = True
         elif kind == "instance":

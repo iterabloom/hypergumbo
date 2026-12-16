@@ -61,7 +61,12 @@ Beyond the catalogue itself, this module owns the whole ADR-0016 pipeline:
   untraced dependency, ``stdlib`` a runtime module the catalogue has not
   enumerated, ``unknown`` a language whose standard library is not enumerated
   (every language but Python today), where hypergumbo cannot tell the two
-  apart and does not guess. These chains keep the ``external_potential``
+  apart and does not guess. A fourth group, ``first_party``, takes the
+  modules ``is_first_party_module`` calls the repository's own, whatever
+  their stamp, so an unresolved call into the repository's own package is
+  not listed as a dependency. A slot naming several modules (a C / C++
+  ``#include`` set) is listed one module per disjunct the catalogue has not
+  enumerated. These chains keep the ``external_potential``
   boundary; what they add is their cause, and a text view that does not hide
   them under "No I/O boundary calls detected."
 - **One row-choice rule.** ``named_lookup_arm`` is how BOTH ``lookup_with_module``
@@ -98,9 +103,12 @@ Beyond the catalogue itself, this module owns the whole ADR-0016 pipeline:
   catalogue loads as ``CATALOG_STATUS_UNSUPPORTED``, and
   ``in_progress_languages`` names the languages whose results must be
   disclosed as possibly incomplete. Coverage is claimed per module in
-  ``module_completeness``; ``module_io_is_enumerated`` is an exact match
-  against it and the one predicate that may treat silence as an examined
-  negative. verify-claims asks it, and so does the ``external_potential``
+  ``module_completeness``; ``module_io_is_enumerated`` matches a module
+  exactly against it, never a child module, and also accepts a slot naming
+  a type defined at a granted owner when that grant's ``types_read:`` key
+  records that the owner's types were read (``module_types_read``; the
+  owner comes from ``type_owner_of``, ADR-0016 §7). It is the one predicate
+  that may treat silence as an examined negative. verify-claims asks it, and so does the ``external_potential``
   synthesis, which drops a call into an enumerated module (as it drops a
   ``stdlib_other`` symbol).
 - **Row annotations**, each validated at load because each fails silently:

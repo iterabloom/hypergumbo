@@ -27,8 +27,8 @@ of compiled item state for fast queries. Key design decisions:
   added to the model cannot be dropped on the way through the cache.
 - **Discussion-only optimization:** When the appended ops are all
   discuss/discuss_clear/discuss_summarize, the item is still fully
-  recompiled, but only the discussion/updated_at/source_* columns are
-  UPDATEd.
+  recompiled, but only the discussion/updated_at/rejected_ops/source_*
+  columns are UPDATEd.
 
 See ADR-0013 for the full design specification.
 """
@@ -273,8 +273,8 @@ class Cache:
 
         Discussion-only optimization (ADR-0013 §818-829): when new bytes
         appended to an ops file contain only discuss/discuss_clear/discuss_summarize
-        ops, only the discussion and updated_at columns are updated instead of
-        a full INSERT OR REPLACE. This avoids rewriting all columns when only
+        ops, only the discussion, updated_at, rejected_ops, source_mtime and
+        source_size columns are updated instead of a full INSERT OR REPLACE. This avoids rewriting all columns when only
         discussion changed.
         """
         assert self._conn is not None
@@ -389,7 +389,8 @@ class Cache:
     ) -> None:
         """Update only discussion-related columns in the cache row.
 
-        Updates: discussion, updated_at, source_mtime, source_size.
+        Updates: discussion, updated_at, source_mtime, source_size,
+        rejected_ops.
         Leaves all other fields untouched.
         """
         assert self._conn is not None

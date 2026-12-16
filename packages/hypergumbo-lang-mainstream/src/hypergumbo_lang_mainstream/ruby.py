@@ -104,8 +104,10 @@ How It Works
      other call is REPORTED with its
      facts (``make_unresolved_edge``) and the shared linkers decide with
      the file's table: a project constant whose class lacks the method, or
-     whose method two files declare, gives ``qualifier`` (``Const.m``,
-     ``Const.new`` -> ``initialize``) or ``receiver_type_hint`` (a call on
+     whose method two files declare, gives ``qualifier`` (``Const.m``;
+     ``Const.new`` -> ``initialize`` only when two files declare it or the
+     class records an ancestor, else the construction has its type edge
+     alone, ``_draw_construction``) or ``receiver_type_hint`` (a call on
      an instance) holding the class's FULL path, so the inherited-calls
      linker identifies the class by it and walks its ancestors; a send to
      ``self`` gives ``enclosing_class`` (the class's ``Symbol.name``, which
@@ -115,7 +117,8 @@ How It Works
      or a top-level ``def`` of another file, is not the callee by any rule
      of Ruby's. A constant the
      project does not declare (``JSON.parse``)
-     yields an unresolved ``calls`` edge with
+     yields an unresolved ``calls`` edge (an ``instantiates`` edge to the
+     constant's ``new`` for ``Pathname.new``) with
      ``meta["receiver"] = "constant_external"`` and an ``ExternalRef`` whose
      module is the constant as written, less a root ``::`` (``Net::HTTP``,
      the owner path ADR-0051 asks for; WI-surar). A send to ``self`` from

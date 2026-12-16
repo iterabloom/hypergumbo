@@ -11,8 +11,12 @@ This module provides the core storage operations for the tracker:
   globally unique for merge=union correctness.
 - **Proquint IDs:** Content-hash IDs using SHA-256 + proquint encoding.
   Same logical item → same ID, natural deduplication.
-- **compile_ops():** Pure function that folds an op log into current item state.
-  LWW for scalars, accumulation for sets, Lamport-clock-ordered.
+- **compile_ops():** Folds an op log into current item state.
+  LWW for scalars, accumulation for sets, Lamport-clock-ordered. With signing
+  off (the default) it is a pure function of the ops. With a gate, the item's
+  ops first pass `gate.screen`, so the result also depends on the gate's
+  verdicts, and a check may run `ssh-keygen` and append to the user's
+  verified-ops cache.
 - **Lamport clock:** Cross-branch causal ordering via git cat-file --batch.
 - **SimHash:** Fast locality-sensitive fingerprinting for near-duplicate
   detection on add().
@@ -676,7 +680,7 @@ def _item_text_for_simhash(data: dict[str, Any]) -> str:
 
 
 # ---------------------------------------------------------------------------
-# compile() — pure function
+# compile() — fold an op log (gate-screened when signing is on)
 # ---------------------------------------------------------------------------
 
 

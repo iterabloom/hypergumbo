@@ -5,7 +5,7 @@ Provides the full argparse CLI for tracker operations and the git textconv
 driver for rendering .ops files as readable text.
 
 Entry points:
-- main(): Primary CLI with 44 top-level subcommands, grouped by what they
+- main(): Primary CLI with 47 top-level subcommands, grouped by what they
   touch:
 
   - **Items:** add, update, delete, show, list, ready, log, discuss, deps,
@@ -38,7 +38,9 @@ Design rationale:
 - TUI subcommand launches Textual app (requires textual optional dep).
 - Auto-sync lives here: after a successful command in _MUTATION_COMMANDS (or
   a ``tags`` editorial verb), main() calls _maybe_auto_sync(). It syncs once
-  pending ops exceed the threshold, waits while the pull-request gate file
+  pending ops reach the threshold (``TRACKER_AUTO_SYNC_THRESHOLD``, default
+  80; zero or less turns it off) and a sync remote is configured, waits while
+  the pull-request gate file
   .git/PR_PENDING exists (hypergumbo's auto-pr writes it), and stops retrying after failures via a
   .git/TRACKER_SYNC_FAILED circuit breaker. --no-auto-sync disables it;
   ``tui`` runs its own sync only when it changed data.

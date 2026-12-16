@@ -1,12 +1,15 @@
 # SPDX-License-Identifier: MPL-2.0
 """Where the tracker keeps one user's files outside the repository.
 
-Four kinds of file belong to the user running the tracker rather than to the
-repository, so they live outside the checkout, where no git command can touch
-them: the ops journal (``journal.py``), the guidance files ``htrac guidance``
-writes, the reflection state ``htrac setup`` reads (``stop_hook_state.json`` in
-the guidance directory) and the ``work_items.md`` that ``htrac migrate`` reads
-(also in the guidance directory).
+Several kinds of file belong to the user running the tracker rather than to
+the repository, so they live outside the checkout, where no git command can
+touch them: the ops journal (``journal.py``), the guidance files ``htrac
+guidance`` writes, the reflection state ``htrac setup`` reads
+(``stop_hook_state.json`` in the guidance directory), the ``work_items.md``
+that ``htrac migrate`` reads (also in the guidance directory), and three files
+that always sit under ``$XDG_STATE_HOME`` whatever ``paths`` says: the TUI
+preferences, the read state (``read_state.py``) and the verified-ops cache
+(``signing.py``).
 
 Two layouts, chosen by the tracker config's ``paths`` section:
 
@@ -18,9 +21,11 @@ Two layouts, chosen by the tracker config's ``paths`` section:
   (``~`` expanded). Under the base: the journal at ``journal/<repo-id>/`` and
   the guidance directory at ``<repo-id>/guidance/``, where ``<repo-id>`` is the
   journal's key for the clone (``sha256`` of the git toplevel's absolute path,
-  12 hex digits). The TUI keeps its preferences at
-  ``$XDG_STATE_HOME/hypergumbo-tracker/<repo-id>/`` already, so one clone's
-  per-user files sit together. The guidance directory is per clone so that the
+  12 hex digits). The TUI preferences, the read state and the verified-ops
+  cache are kept at ``$XDG_STATE_HOME/hypergumbo-tracker/<repo-id>/`` whatever
+  ``paths.state_dir`` says (built with ``xdg_state_home`` and
+  ``clone_toplevel``), so under ``xdg`` one clone's per-user files sit
+  together. The guidance directory is per clone so that the
   reflection-state check reads this repository's state, never another's.
   XDG *state* rather than *data*: the specification puts there what should
   persist between restarts but is not important or portable enough for the data

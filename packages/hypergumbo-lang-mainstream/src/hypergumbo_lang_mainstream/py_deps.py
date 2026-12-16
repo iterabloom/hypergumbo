@@ -86,8 +86,8 @@ which fixed the same monorepo gap for file discovery (WI-davan E1).
 Workspace-member subtraction (INV-nuzas, ADR-0041 §1): the walk also reads
 each pyproject's OWN distribution name (``_extract_distribution_name``:
 ``[project].name``, else ``[tool.poetry].name``). Those names go through the
-same dist-to-import resolution and are removed from the final set, after the
-stdlib carve-out, so a monorepo sibling one package depends on (e.g.
+same dist-to-import resolution and are removed from the final set, so a
+monorepo sibling one package depends on (e.g.
 ``hypergumbo_core``) is treated as first-party source, never stamped as a
 direct external dependency.
 
@@ -432,11 +432,9 @@ def parse_python_dependencies(repo_root: Path) -> DependencyManifest:
     ``libs/<lib>/pyproject.toml``, etc., per WI-zujip). Returns an empty
     manifest when no pyproject is present anywhere.
 
-    Stdlib module names are filtered out via the single-source
-    ``python.yaml`` stdlib catalog (ADR-0041 §3,
-    ``io_boundary.load_catalog("python").is_stdlib_module``) so a user who
-    erroneously declares ``os`` (or any other stdlib name) in pyproject
-    doesn't accidentally have it stamped direct. Same dependency declared by
+    A declared distribution whose import name the standard library also has
+    stays in the manifest, so its import is stamped direct (module docstring,
+    "A stdlib-named declaration"). Same dependency declared by
     multiple packages collapses to one entry (set-union semantics).
 
     Returns:
@@ -487,9 +485,8 @@ def parse_python_dependencies(repo_root: Path) -> DependencyManifest:
     # in-repo packages (``hypergumbo_core`` et al.) as external (tier-3)
     # dependency nodes. (Pre-ADR-0041 this read "external tier-2 direct
     # dependency"; ADR-0041 §1 made tier-3 the sole external tier and moved
-    # direct/transitive onto the ``directness`` meta stamp.) Applied AFTER the
-    # stdlib carve-out so the final
-    # resolved import-name set is filtered.
+    # direct/transitive onto the ``directness`` meta stamp.) Applied to the
+    # resolved import-name set.
     workspace_import_names = _resolve_import_names(workspace_dist_names)
     import_names -= workspace_import_names
 

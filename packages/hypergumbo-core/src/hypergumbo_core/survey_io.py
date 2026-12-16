@@ -4,13 +4,14 @@
 ``behavior_map_io`` is a deprecation shim that re-exports these names
 (warning on import) for one minor version and is then removed (ADR-0042).
 
-Symmetric counterpart to ``safety_zones.user_out_open_json_dump_gzip``,
-which is the producer for ``hypergumbo run --gzip``. The producer
-writes ``.json`` or ``.json.gz`` purely on path-suffix routing; this
-loader uses the same path-suffix rule rather than magic-byte sniffing
-so behavior is identical to ``json.loads(path.read_text())`` for plain
-files and only diverges when the caller explicitly hands over a
-``.gz`` path.
+Read-side counterpart to ``safety_zones.user_out_open_json_dump_gzip``,
+the writer for ``hypergumbo survey --gzip``. The producer compresses on
+the ``--gzip`` flag, appending ``.gz`` to an ``--out`` path that lacks
+it; an ``--out`` path ending in ``.gz`` without the flag is written as
+plain JSON. This loader routes on the ``.gz`` suffix rather than
+sniffing magic bytes, so behavior is identical to
+``json.loads(path.read_text())`` for plain files and only diverges when
+the caller hands over a ``.gz`` path.
 
 Centralizes the read path so every CLI subcommand and bakeoff/analysis
 script that consumes ``--input`` honors ``--gzip`` outputs without each
@@ -263,7 +264,8 @@ def find_behavior_map(directory: Union[Path, str], basename: str = "hg.json") ->
     one is the freshly-written copy). Returns ``None`` if neither
     exists.
 
-    Used by bakeoff scripts and ``analyze-artifacts`` to discover
+    Used by the bakeoff scripts (``bakeoff-broad``,
+    ``bakeoff-broad-reflect``, ``bakeoff-deep``) to discover
     hypergumbo outputs without each caller hardcoding the ``hg.json``
     basename twice (once plain, once ``.gz``).
     """
