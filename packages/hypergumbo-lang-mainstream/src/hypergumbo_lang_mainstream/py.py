@@ -361,6 +361,15 @@ file's bytes and path, the repo and source roots, the analyzer identity) and
 loads it on a later run. The pass is pure in those inputs: its symbols carry
 no run id, and the second pass, which mutates them, runs after the entry is
 written. Off by default; the oracle's L0 comparison is its gate.
+
+SECOND-PASS READS (ADR-0068 step 8). The second pass reads tables that every
+file's first pass fed (the global symbol table, the import map, inferred
+parameter types and so on). ``_pass2_tables`` hands those tables to the pass
+through one dict; when ``PASS2_TAP`` returns a ``Recorder`` for a file, each
+table is wrapped so its lookups are recorded with fingerprints of their
+answers, and a later run can replay them to tell whether the file's edges can
+have changed. The wrappers only observe, so a recorded survey is
+byte-identical to a plain one. Off by default (``PASS2_TAP`` is None).
 """
 import ast
 import builtins
@@ -373,7 +382,7 @@ import warnings
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path, PurePath
-from typing import Callable, Iterable, Iterator, Mapping, NamedTuple, Sequence, TypeVar, cast
+from typing import Any, Callable, Iterable, Iterator, Mapping, NamedTuple, Sequence, TypeVar, cast
 
 from hypergumbo_core.axis_meta_keys import call_family_edge_types
 from hypergumbo_core.dataflow import annotate_dataflow_ast, get_dataflow_config
@@ -405,6 +414,7 @@ from hypergumbo_core.analyze.registry import (
 from hypergumbo_core.import_scope import MODULES_ARE_FILES, ImportScope
 from hypergumbo_core.library_signatures import load_library_member_types, load_library_tuple_returns
 from hypergumbo_core.qualified_name_axis import QUALIFIED_NAME_SEPARATORS
+from hypergumbo_core.recorded_reads import Recorder
 from hypergumbo_core import resolved_by
 from hypergumbo_core.symbol_resolution import LookupResult, SymbolResolver
 from hypergumbo_lang_mainstream._pyscope import NestedDef, Scope, ScopeStack
@@ -13231,6 +13241,32 @@ def extract_nodes(py_file: Path, global_symbols: dict[str, Symbol] | None = None
     )
 
 
+#: ADR-0068 step 8. When set, called once per file before its second pass
+#: with the tables other files built (``_pass2_tables``); a
+#: :class:`~hypergumbo_core.recorded_reads.Recorder` it returns records every
+#: read the file's second pass makes of them, and the file's own symbols as
+#: that pass found them (other files' passes mutate them, e.g.
+#: ``re_exported``). None (the default) reads the tables directly.
+PASS2_TAP: Callable[[Path, dict[str, object]], "Recorder | None"] | None = None
+
+
+def _pass2_tables(py_file: Path, analysis: FileAnalysis, **tables: Any) -> dict[str, Any]:
+    """The tables a file's second pass reads that other files built, by name,
+    each behind a recording facade when :data:`PASS2_TAP` returns a recorder
+    for this file. The file's own pass-1 tables are not wrapped: its bytes
+    decide them, except its symbols, which are recorded whole as
+    ``own.symbols``. Values are typed Any because a recording facade stands
+    in for the table it wraps."""
+    tap = PASS2_TAP
+    if tap is None:
+        return tables
+    recorder = tap(py_file, {**tables, "own.symbols": analysis.symbols})
+    if recorder is None:
+        return tables
+    recorder.read_whole("own.symbols", analysis.symbols)
+    return {name: recorder.wrap(name, target) for name, target in tables.items()}
+
+
 # ADR-0057 §10 (WI-kokiz): this analyzer declares its merge anchor so a second
 # Python producer (pyright / scip-python, WI-nanom) can pair with its records:
 # a method is named ``Class.method`` here, so the declaration key is the last
@@ -13562,12 +13598,26 @@ def analyze_python(
 
         # Extract call edges (WI-higap: run_id plumbed at construction so
         # Edge.__post_init__ enforcement passes without orchestrator backfill).
-        call_edges = _extract_edges(
-            analysis.tree, analysis.symbol_by_name, analysis.imports, global_symbols,
-            analysis.module_imports, resolver, _sym_by_path_name,
-            imports_by_path=_imports_by_path,
-            run_id=run.execution_id,
+        # ADR-0068 step 8: with PASS2_TAP set, every table other files built is
+        # read through a recording facade for this file (_pass2_tables).
+        cross = _pass2_tables(
+            py_file, analysis,
+            global_symbols=global_symbols, resolver=resolver,
+            sym_by_path_name=_sym_by_path_name, imports_by_path=_imports_by_path,
             property_getter_by_path_name=_property_getter_by_path_name,
+            module_to_file_id=module_to_file_id,
+            interprocedural_param_types=interprocedural_param_types,
+            class_maps=_class_maps_by_file.get(py_file),
+            field_maps=(_field_types_by_class_id, _external_field_types_by_class_id),
+            django_index=_django_index, call_resolver=call_resolvers[py_file],
+        )
+        call_edges = _extract_edges(
+            analysis.tree, analysis.symbol_by_name, analysis.imports,
+            cross["global_symbols"],
+            analysis.module_imports, cross["resolver"], cross["sym_by_path_name"],
+            imports_by_path=cross["imports_by_path"],
+            run_id=run.execution_id,
+            property_getter_by_path_name=cross["property_getter_by_path_name"],
             nested_by_parent_id=analysis.nested_by_parent_id,
             func_symbol_by_node_id=analysis.func_symbol_by_node_id,
             class_symbol_by_node_id=analysis.class_symbol_by_node_id,
@@ -13577,14 +13627,12 @@ def analyze_python(
             method_to_enclosing_class_id=analysis.method_to_enclosing_class_id,
             methods_by_class_id=analysis.methods_by_class_id,
             local_classes_by_func_id=analysis.local_classes_by_func_id,
-            module_to_file_id=module_to_file_id,
-            interprocedural_param_types=interprocedural_param_types,
-            class_maps=_class_maps_by_file.get(py_file),
-            field_maps_by_class_id=(
-                _field_types_by_class_id, _external_field_types_by_class_id,
-            ),
-            django_index=_django_index,
-            call_resolver=call_resolvers[py_file],
+            module_to_file_id=cross["module_to_file_id"],
+            interprocedural_param_types=cross["interprocedural_param_types"],
+            class_maps=cross["class_maps"],
+            field_maps_by_class_id=cross["field_maps"],
+            django_index=cross["django_index"],
+            call_resolver=cross["call_resolver"],
         )
         # ADR-0015: annotate edges with access_mode from Python AST context.
         # Pass source + python.yaml config so library_patterns (e.g. .append,
@@ -13600,8 +13648,8 @@ def analyze_python(
 
         # Extract import edges
         import_edges = _extract_import_edges(
-            analysis.tree, str(py_file), module_name, global_symbols, resolver,
-            module_to_file_id=module_to_file_id,
+            analysis.tree, str(py_file), module_name, cross["global_symbols"],
+            cross["resolver"], module_to_file_id=cross["module_to_file_id"],
             run_id=run.execution_id,
         )
         all_edges.extend(import_edges)

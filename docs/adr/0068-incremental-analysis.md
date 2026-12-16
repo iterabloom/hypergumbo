@@ -82,6 +82,15 @@ non-goal is narrowed to a resident daemon.
      the Python pass's time is `ast.walk` re-walking each module from many
      helpers (about half of a profiled run), which is a cold-run cost no
      cache removes.
+     Its second step records the second pass's reads
+     (`hypergumbo_core.recorded_reads`): each file's cross-file tables are
+     wrapped, every lookup is kept with a fingerprint of its answer (located,
+     and location-free with spans and line numbers dropped), and replaying
+     the lookups against a later run's tables says whether the file's edges
+     can have changed. A recorded survey of `hypergumbo-tracker` is
+     byte-identical to a plain one. Two tables are read whole by most files
+     (the interprocedural parameter types by 137 of 139, the import table by
+     91), so reuse needs those reads narrowed to the keys used first.
 
 3. **The cache key names every input.** The repository fingerprint covers
    every file that can change the output, not an allowlist of 18 source
