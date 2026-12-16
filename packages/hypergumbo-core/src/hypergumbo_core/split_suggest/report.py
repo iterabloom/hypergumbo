@@ -15,14 +15,21 @@ WHAT EVERY PAYLOAD SAYS, whatever it found:
 * ``acyclic`` and ``acyclic_over``: a cycle is reported, never merged, and
   "acyclic" is a statement about the links that were seen;
 * ``opened_types``: types opened into their members (:mod:`.units`), so a
-  reader knows the proposal changes a type, not only a module.
+  reader knows the proposal changes a type, not only a module;
+* ``unresolved_calls`` and ``not_seen``: what the links could not show
+  (:mod:`.unseen`), and per unit and part the costs of moving it
+  (:mod:`.costs`). None of these weighs in the partition.
+
+The file's own text and the test files' text come in through ``source`` and
+``read_text``, so this module reads no file itself; without them the text
+checks say they were not made.
 """
 from __future__ import annotations
 
 from collections import defaultdict
 from typing import Any, Mapping, Sequence
 
-from . import cycles, graph, units
+from . import costs, cycles, graph, units, unseen
 from .partition import HUB_PARTS, MIN_PART_LINES, part_fingerprint_summary, propose
 
 SPLIT_SUGGEST_SCHEMA_VERSION = "0.1.0"
@@ -36,6 +43,7 @@ class SplitError(ValueError):
 
 def build(
     behavior_map: Mapping[str, Any], path: str, min_part_lines: int = MIN_PART_LINES,
+    source: str | None = None, read_text: costs.ReadText | None = None,
 ) -> dict[str, Any]:
     """The payload for ``path`` (repository-relative, as the survey writes it)."""
     nodes: Sequence[Mapping[str, Any]] = behavior_map.get("nodes") or []
@@ -51,6 +59,9 @@ def build(
     cut = cycles.cut_links(fg.links, proposal.part_of)
     lines_of = {p.id: p.lines for p in proposal.parts}
     found = cycles.find(cut, proposal.part_of, fu.language, lines_of)
+    calls = unseen.unresolved_calls(nodes, edges, fu, proposal.part_of)
+    not_seen = unseen.mentioned_without_link(fu, fg.links, source)
+    unit_costs = costs.unit_costs(nodes, edges, fu, read_text)
 
     imports_from: dict[str, set[str]] = defaultdict(set)
     for link in cut:
@@ -68,7 +79,9 @@ def build(
             **part_fingerprint_summary(part, fg),
             "imports_from": sorted(imports_from.get(part.id, set())),
             "imported_by": sorted(imported_by.get(part.id, set())),
-            "units": [{**u.as_dict(), "placed_by": proposal.placed_by[u.id]} for u in part.units],
+            "move_costs": costs.part_costs((u.id for u in part.units), unit_costs),
+            "units": [{**u.as_dict(), "placed_by": proposal.placed_by[u.id],
+                       "costs": unit_costs[u.id]} for u in part.units],
         })
     placed: defaultdict[str, int] = defaultdict(int)
     for how in proposal.placed_by.values():
@@ -97,9 +110,15 @@ def build(
             "placed_by_fingerprint": placed["fingerprint"],
             "placed_by_none": placed["none"],
             "nodes_without_span": fu.no_span,
+            "unresolved_calls": calls["unresolved_calls"],
+            "unresolved_naming_a_definition_here": calls["naming_a_definition_here"],
+            "unresolved_may_cross": calls["may_cross"],
+            "mentioned_without_link": len(not_seen["units"]) if not_seen["checked"] else None,
         },
         "opened_types": fu.opened_types,
         "parts": parts,
         "cut_links": [link.as_dict() for link in cut],
         "cycles": found,
+        "unresolved_calls": calls,
+        "not_seen": not_seen,
     }

@@ -1,0 +1,246 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The parts of ``split-suggest`` that are not the partition (ADR-0068 rulings 4, 6a).
+
+Unresolved calls (:mod:`hypergumbo_core.split_suggest.unseen`), mentions with
+no link, move costs (:mod:`.costs`) and the text report (:mod:`.text`). The
+behavior maps are written by hand, as in ``test_split_suggest.py``, whose
+helpers these tests reuse.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from hypergumbo_core.cli import main
+from hypergumbo_core.split_suggest import costs, report, text, units, unseen
+from hypergumbo_core.split_suggest.graph import Link
+
+from test_split_suggest import F, edge, node, two_features
+
+
+def unresolved(src: dict[str, Any], callee: str, line: Any = 3, **extra: Any) -> dict[str, Any]:
+    return {"src": src["id"], "dst": f"unresolved:{callee}", "type": "calls", "line": line,
+            "is_resolved": False, "meta": {"callee_name": callee}, **extra}
+
+
+# ---------------------------------------------------------------- unresolved calls
+
+
+def test_short_name_cuts_after_the_last_separator() -> None:
+    assert unseen.short_name("a.b.c") == "c"
+    assert unseen.short_name("ns::T::run") == "run"
+    assert unseen.short_name("Foo#bar") == "bar"
+    assert unseen.short_name("plain") == "plain"
+
+
+def test_unresolved_calls_name_candidates_and_say_which_may_cross() -> None:
+    nodes, edges = two_features()
+    a0, a1, b1 = nodes[0], nodes[1], nodes[4]
+    outside = node("far", 1, 5, path="pkg/far.py")
+    nodes.append(outside)
+    edges += [
+        unresolved(a0, "self.b1"),                                  # other part: may cross
+        {**unresolved(a0, "x"), "meta": {}, "dst_ref": {"name": "Thing.a1"}},  # same part
+        unresolved(a0, "nowhere"),                                  # no candidate here
+        unresolved(a1, "a1", line="?"),                             # only itself
+        {**unresolved(a0, "b1"), "meta": {"callee_name": "b1", "superseded_by": "e9"}},
+        {**unresolved(a0, "b1"), "type": "references"},             # not the call family
+        unresolved(outside, "b1"),                                  # not from this file
+        {**unresolved(a0, "y"), "meta": None, "dst_ref": None},     # no name at all
+    ]
+    payload = report.build({"nodes": nodes, "edges": edges}, F)
+    calls = payload["unresolved_calls"]
+    assert calls["unresolved_calls"] == 5
+    assert calls["superseded_skipped"] == 1
+    assert calls["naming_a_definition_here"] == 2
+    assert calls["may_cross"] == 1
+    crossing = [c for c in calls["calls"] if c["may_cross"]]
+    assert crossing[0]["candidates"] == [b1["id"]]
+    assert crossing[0]["callee"] == "self.b1"
+    same = [c for c in calls["calls"] if not c["may_cross"]][0]
+    assert same["callee"] == "Thing.a1" and same["line"] == 3
+    assert payload["summary"]["unresolved_may_cross"] == 1
+
+
+def test_unresolved_call_with_a_line_that_is_not_a_number() -> None:
+    nodes, edges = two_features()
+    edges.append(unresolved(nodes[0], "b1", line="?"))
+    calls = report.build({"nodes": nodes, "edges": edges}, F)["unresolved_calls"]["calls"]
+    assert calls[0]["line"] is None
+
+
+# ---------------------------------------------------------------- mentions
+
+
+def _fu() -> units.FileUnits:
+    nodes = [node("alpha", 1, 3), node("beta", 5, 7), node("go", 9, 9), node("gamma", 11, 12)]
+    return units.file_units(nodes, F)
+
+
+def test_mentions_outside_a_units_lines_with_no_link_in_are_listed() -> None:
+    fu = _fu()
+    ids = {u.name: u.id for u in fu.units}
+    source = "\n".join([
+        "def alpha():", "    beta_x = 1", "    return 0", "",
+        "def beta():", "    alpha", "    return 0", "",
+        "go()", "", "def gamma():", "  # gamma is a comment here",
+        "TABLE = {'b': beta, 'g': go}", "// alpha", "x = gamma",
+    ])
+    links = [Link(ids["beta"], ids["alpha"], "calls", 6, "call")]
+    found = unseen.mentioned_without_link(fu, links, source)
+    assert found["checked"] is True
+    assert [u["name"] for u in found["units"]] == ["beta", "gamma"]
+    beta = found["units"][0]
+    assert beta["lines"] == [13] and beta["mentions"] == 1
+    assert found["units"][1]["lines"] == [15]
+    assert found["limits"] == unseen.LIMITS["python"]
+
+
+def test_mentions_not_checked_without_the_text_and_default_limits() -> None:
+    fu = units.file_units([node("alpha", 1, 3, lang="cobol")], F)
+    found = unseen.mentioned_without_link(fu, [], None)
+    assert found == {"checked": False, "reason": "the file could not be read", "units": [],
+                     "limits": ["no audit of this language's analyzer for split-suggest yet"]}
+
+
+# ---------------------------------------------------------------- costs
+
+
+@pytest.mark.parametrize(("path", "module"), [
+    ("packages/hypergumbo-core/src/hypergumbo_core/cli.py", "hypergumbo_core.cli"),
+    ("pkg/big.py", "pkg.big"),
+    ("pkg/__init__.py", "pkg"),
+    ("my-scripts/x.py", None),
+    ("main.go", None),
+    ("__init__.py", None),
+])
+def test_module_name(path: str, module: str | None) -> None:
+    assert costs.module_name(path) == module
+
+
+def test_patch_strings_find_the_quoted_dotted_name() -> None:
+    texts = {
+        "t/a.py": 'patch("pkg.big.helper")',
+        "t/b.py": "patch('pkg.big.helper.attr')",
+        "t/c.py": "pkg.big.helper  # not quoted",
+        "t/d.py": 'patch("pkg.big.helpers")',
+    }
+    assert costs.patch_strings("pkg.big", ["helper", "helper", "other"], texts) == {
+        "helper": ["t/a.py", "t/b.py"]}
+
+
+def test_unit_costs_count_users_tests_patches_and_decorators() -> None:
+    nodes, edges = two_features()
+    a0, b0 = nodes[0], nodes[3]
+    user = node("user", 1, 5, path="pkg/user.py")
+    tester = node("test_a0", 1, 5, path="tests/test_big.py")
+    other_test = node("test_x", 1, 5, path="tests/test_other.py")
+    deco = node("register", 1, 5, path="pkg/reg.py")
+    nameless = {"id": "anon", "kind": "function"}
+    nodes += [user, tester, other_test, deco, nameless]
+    edges += [
+        edge(user, a0), edge(user, a0, "imports"), edge(tester, a0),
+        edge(a0, deco, "decorated_by"),
+        edge(user, b0, resolved=False),           # unresolved: no user
+        edge(user, b0, "contains"),               # not a link type
+        {"src": "anon", "dst": a0["id"], "type": "calls"},  # a source with no path
+    ]
+    read = {"tests/test_big.py": 'mock.patch("pkg.big.a0")'}
+    fu = units.file_units(nodes, F)
+    got = costs.unit_costs(nodes, edges, fu, read.get)
+    assert got[a0["id"]] == {"outside_user_files": 1, "outside_test_files": 1,
+                             "patch_string_files": ["tests/test_big.py"], "decorators": 1}
+    assert got[b0["id"]]["outside_user_files"] == 0
+    assert costs.part_costs([a0["id"], b0["id"]], got) == {
+        "units_used_outside": 1, "patch_strings": 1, "decorated_units": 1}
+    assert costs.unit_costs(nodes, edges, fu)[a0["id"]]["patch_string_files"] == []
+
+
+def test_no_patch_scan_outside_python() -> None:
+    nodes = [node("a", 1, 5, lang="go", path="x.go"),
+             node("t", 1, 5, lang="python", path="tests/test_x.py")]
+    fu = units.file_units(nodes, "x.go")
+    calls: list[str] = []
+    got = costs.unit_costs(nodes, [], fu, lambda p: calls.append(p) or "")
+    assert calls == [] and got[nodes[0]["id"]]["patch_string_files"] == []
+
+
+# ---------------------------------------------------------------- text report
+
+
+def _payload_with_everything() -> dict[str, Any]:
+    nodes, edges = two_features()
+    a0, a1, b0 = nodes[0], nodes[1], nodes[3]
+    edges.append(edge(b0, a1, line=9))
+    edges.append({**edge(nodes[4], nodes[2], "decorated_by"), "line": 11})
+    user = node("user", 1, 5, path="pkg/user.py")
+    tester = node("test_a0", 1, 5, path="tests/test_big.py")
+    nodes += [user, tester]
+    edges += [edge(user, a0), edge(tester, b0)]
+    edges += [unresolved(a0, f"b{i % 3}", line=i) for i in range(10)]
+    source = "\n".join(f"x{i}" for i in range(1, 2000))
+    return report.build({"nodes": nodes, "edges": edges}, F, source=source,
+                        read_text={"tests/test_big.py": "patch('pkg.big.b0')"}.get)
+
+
+def test_text_report_names_parts_cycles_calls_and_costs() -> None:
+    out = text.render(_payload_with_everything())
+    assert out.startswith("split-suggest: pkg/big.py (python; one part is a module)\n")
+    assert "Nothing is moved." in out
+    assert "lazy_import_fixes; cheapest break" in out
+    assert "10 calls from this file not bound to a definition; 10 name a definition here" in out
+    assert "... and 2 more (see --format json)" in out
+    assert "0 definitions without a link in" in out
+    assert "used by 1 outside file" in out
+    assert "1 test file, patched by name in 1 test file" in out
+    assert "1 decorator" in out
+    assert out.endswith("\n")
+
+
+def test_text_report_for_a_quiet_file() -> None:
+    payload = report.build({"nodes": [node("a", 1, 5), node("bb", 6, 9)], "edges": []}, F)
+    out = text.render(payload)
+    assert "None among the links seen" in out
+    assert "Text not checked: the file could not be read." in out
+    assert "No definition outside the facade is used from other files" in out
+    assert "1 call" not in out and "0 calls from this file" in out
+
+
+def test_text_report_lists_opened_types_long_lists_and_escapes_names() -> None:
+    nodes = [node("Big", 1, 2000, kind="class")]
+    nodes += [node(f"m{i}\x1b", 10 + i * 100, 90 + i * 100, kind="method") for i in range(12)]
+    source = "\n".join(f"m{i}\x1b" for i in range(12)) + "\n" * 2000 + "\n".join(
+        f"m{i}\x1b" for i in range(12))
+    edges = [unresolved(nodes[1], "Big"), unresolved(nodes[2], "q")]
+    payload = report.build({"nodes": nodes, "edges": edges}, F, source=source)
+    payload["parts"][0]["units"][0]["costs"]["outside_user_files"] = 1
+    for u in payload["parts"][0]["units"][:10]:
+        u["costs"]["decorators"] = 1
+    out = text.render(payload)
+    assert "Opened into their members: Big." in out
+    assert "\x1b" not in out
+    assert "... and 4 more" in out          # the mention list
+    assert "... and 2 more" in out          # the costs list
+
+
+# ---------------------------------------------------------------- CLI
+
+
+def test_cli_prints_text_by_default_and_reads_the_file(
+        tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    nodes, edges = two_features()
+    survey = tmp_path / "survey.json"
+    survey.write_text(json.dumps({"nodes": nodes, "edges": edges}))
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "big.py").write_text("a0\n" * 5)
+    monkeypatch.chdir(tmp_path)
+    out = tmp_path / "split.txt"
+    assert main(["split-suggest", F, str(tmp_path), "--input", str(survey),
+                 "--out", str(out)]) == 0
+    printed = capsys.readouterr().out
+    assert printed.startswith("split-suggest: pkg/big.py")
+    assert "Text not checked" not in printed
+    assert out.read_text() == printed
