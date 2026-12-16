@@ -367,7 +367,8 @@ def test_cli_prints_and_writes_the_document(tmp_path: Path, capsys: pytest.Captu
     survey = _write_map(tmp_path)
     out = tmp_path / "split.json"
     monkeypatch.chdir(tmp_path)
-    rc = main(["split-suggest", F, str(tmp_path), "--input", str(survey), "--out", str(out)])
+    rc = main(["split-suggest", F, str(tmp_path), "--input", str(survey), "--out", str(out),
+               "--format", "json"])
     assert rc == 0
     printed = json.loads(capsys.readouterr().out)
     assert printed["view"] == "split_suggest"
@@ -381,7 +382,8 @@ def test_cli_turns_an_existing_path_into_a_repo_relative_one(
     (tmp_path / "pkg").mkdir()
     (tmp_path / "pkg" / "big.py").write_text("")
     monkeypatch.chdir(tmp_path / "pkg")
-    rc = main(["split-suggest", "big.py", "--path", str(tmp_path), "--input", str(survey)])
+    rc = main(["split-suggest", "big.py", "--path", str(tmp_path), "--input", str(survey),
+               "--format", "json"])
     assert rc == 0
     assert json.loads(capsys.readouterr().out)["file"] == F
     rc = main(["split-suggest", str(tmp_path.parent / "elsewhere.py"), "--path", str(tmp_path),

@@ -9330,9 +9330,13 @@ def cmd_split_suggest(args: argparse.Namespace) -> int:
     it never runs one, because the proposal needs the whole repository's
     edges and a fresh run would be slow and silent about it), turns FILE into
     the repository-relative path the survey writes, and prints the
-    ``split_suggest`` document. ``--out`` also writes it.
+    report (``--format text``, the default) or the ``split_suggest`` document
+    (``--format json``). ``--out`` also writes what was printed. The file's own
+    text and the survey's test files are read from under the repository root
+    for the checks that are not edges (unrecorded uses, patch strings).
     """
     from .split_suggest import report as split_report
+    from .split_suggest import text as split_text
     from .terminal_text import visible
 
     repo_root = Path(args.path).resolve()
@@ -9350,17 +9354,30 @@ def cmd_split_suggest(args: argparse.Namespace) -> int:
             rel = target.as_posix()
     else:
         rel = target.as_posix()
+
+    def read_text(relative: str) -> str | None:
+        try:
+            return (repo_root / relative).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return None
+
     try:
-        payload = split_report.build(behavior_map, rel, min_part_lines=args.min_part_lines)
+        payload = split_report.build(
+            behavior_map, rel, min_part_lines=args.min_part_lines,
+            source=read_text(rel), read_text=read_text)
     except split_report.SplitError as exc:
         print(f"hypergumbo split-suggest: {visible(str(exc))}", file=sys.stderr)
         return 2
-    document = add_schema_envelope(
-        payload, view=split_report.VIEW,
-        schema_version=split_report.SPLIT_SUGGEST_SCHEMA_VERSION)
+    if args.format == "json":
+        document = add_schema_envelope(
+            payload, view=split_report.VIEW,
+            schema_version=split_report.SPLIT_SUGGEST_SCHEMA_VERSION)
+        rendered = json.dumps(document, indent=2) + "\n"
+    else:
+        rendered = split_text.render(payload)
     if args.out:
-        user_out_write(Path(args.out), json.dumps(document, indent=2) + "\n")
-    print(json.dumps(document, indent=2))
+        user_out_write(Path(args.out), rendered)
+    print(rendered, end="")
     return 0
 
 
@@ -13022,10 +13039,10 @@ Auto-discovers cached results from 'hypergumbo survey', or specify --input.
     _add_input_argument(p_split)
     p_split.add_argument("--min-part-lines", type=int, default=200, metavar="N",
                          help="Merge a part below N lines into its best neighbour (default: 200)")
-    p_split.add_argument("--format", choices=["json"], default="json",
-                         help="Output format (default: json)")
+    p_split.add_argument("--format", choices=["text", "json"], default="text",
+                         help="Output format (default: text)")
     p_split.add_argument("--out", metavar="FILE", default=None,
-                         help="Also write the split_suggest document to FILE")
+                         help="Also write what is printed to FILE")
     p_split.set_defaults(func=cmd_split_suggest)
 
     # hypergumbo dead-code-maybe
