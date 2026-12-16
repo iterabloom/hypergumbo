@@ -3,11 +3,12 @@
 
 The README's security section says that every place in hypergumbo's source that writes or deletes a file, starts a
 process, opens a network connection, imports code by a name computed at run time, or changes the environment is
-listed in a reviewed allowlist, [`docs/hypergumbo.io-allowlist.yaml`](hypergumbo.io-allowlist.yaml), and that a human
-read every entry of hypergumbo itself. This page shows how that reading is prepared and done, from a fresh clone, so
-that anyone can repeat it and check the machine's part.
+listed in an allowlist, [`docs/hypergumbo.io-allowlist.yaml`](hypergumbo.io-allowlist.yaml), and that its author
+reviewed every entry of hypergumbo itself, with an LLM. This page shows how that review is prepared and done, from a
+fresh clone, so that anyone can repeat it and check the machine's part.
 
-Each step is one command whose output you can open and read before going on. The scripts are short; their opening
+Each step is a few commands whose output you can open and read before going on. Run them all in one shell: they
+share the variable `R`, the directory every output goes to. The scripts are short; their opening
 docstrings say what each one does and what it does not. The tracker package (`hypergumbo_tracker`) has its own entries
 in the same file; this review leaves them out, as the README does.
 
@@ -137,12 +138,12 @@ What to check, by family:
   `add-extras`). Where an embedding model is loaded during analysis, it is loaded from the local cache only and
   never fetched.
 - **process:** each program started is the one the row names, and the program and its options are fixed by
-  hypergumbo, not read from the analysed repository, unless the row says so. Read the target column of each analysis backend: two of them run
-  the analysed repository's own code (rust-analyzer its `build.rs` and proc macros, scip-java its Maven or Gradle
+  hypergumbo, not read from the analysed repository, unless the row says so. Read the target column of each analysis
+  backend: two of them run the analysed repository's own code (rust-analyzer its `build.rs` and proc macros, scip-java its Maven or Gradle
   build). Check what turns each one on.
 - **fs_write:** each write lands inside the zone the row names. The `safety_zones` rows come first: check that each
-  wrapper's zone matches its name and that the wrappers that delete check their zone. Each other row should write
-  only through a wrapper or to the zone it names.
+  wrapper's zone matches its name and that the wrappers that delete check their zone. Every other row writes
+  only through a wrapper, or to the zone it names.
 - **dynamic_import:** the name imported is one hypergumbo defines, never one read from the analysed repository.
 - **env_write:** the variable is one of this process, set from a value hypergumbo defines or saved itself, never from
   the analysed repository; one set during analysis is restored afterwards, or gives way to a value you set.
