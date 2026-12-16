@@ -66,11 +66,7 @@ def _canon(value: Any, located: bool, depth: int = 0) -> Any:
     if value is None or isinstance(value, (bool, int, float)):
         return value
     if isinstance(value, str):
-        if not located:
-            match = _SPAN_ID.match(value)
-            if match:
-                return f"{match[1]}:*:{match[2]}"
-        return value
+        return value if located else location_free_id(value)
     if isinstance(value, bytes):
         return ("bytes", value)
     if isinstance(value, enum.Enum):
@@ -173,24 +169,102 @@ class Recorder:
                 continue
             args, kwargs = read.args, dict(read.kwargs)
             if translate is not None and not located:
-                args = _translated(args, translate)
-                kwargs = {k: _translated(v, translate) for k, v in kwargs.items()}
+                args = translated(args, translate)
+                kwargs = {k: translated(v, translate) for k, v in kwargs.items()}
             now = _perform(target, read.op, args, kwargs)
             then = read.answer if located else read.answer_free
             if fingerprint(now, located=located) != then:
                 differ.append(read)
         return differ
 
+    def matches(self, tables: Mapping[str, Any]) -> bool:
+        """Whether :meth:`replay` against ``tables`` would find nothing,
+        stopping at the first read that differs."""
+        tables = _flatten(tables)
+        for name in sorted(self.whole):
+            target = tables.get(name, _MISSING)
+            if target is _MISSING or fingerprint(target) != self._whole_answers[name][0]:
+                return False
+        for read in self.reads:
+            target = tables.get(read.table, _MISSING)
+            if target is _MISSING:
+                return False
+            now = _perform(target, read.op, read.args, dict(read.kwargs))
+            if fingerprint(now) != read.answer:
+                return False
+        return True
 
-def _translated(value: Any, translate: Callable[[str], str]) -> Any:
-    """``value`` with every string in it, inside tuples and lists too,
-    passed through ``translate``."""
+    def repointed(self, tables: Mapping[str, Any],
+                  translate: Callable[[str], str]) -> "Recorder | None":
+        """The location-free replay (``translate`` re-pointing keys) and the
+        refresh in one pass: None when a read differs once locations are
+        dropped, else a recorder of the same reads with their arguments
+        re-pointed and their answers as ``tables`` gives them, which is what
+        recording them against ``tables`` would hold. An entry reused after
+        a location-free match is stored again with it, so the next unchanged
+        run matches it exactly."""
+        fresh = Recorder()
+        fresh.writes = set(self.writes)
+        tables = _flatten(tables)
+        for name in sorted(self.whole):
+            target = tables.get(name, _MISSING)
+            if target is _MISSING or fingerprint(target, located=False) != self._whole_answers[name][1]:
+                return None
+            fresh._read_whole(name, target)
+        for read in self.reads:
+            target = tables.get(read.table, _MISSING)
+            if target is _MISSING:
+                return None
+            args = translated(read.args, translate)
+            kwargs = {k: translated(v, translate) for k, v in read.kwargs}
+            now = _perform(target, read.op, args, kwargs)
+            fresh._record(read.table, read.op, args, kwargs, now)
+            if fresh.reads[-1].answer_free != read.answer_free:
+                return None
+        return fresh
+
+
+def location_free_id(value: str) -> str:
+    """A node id (``lang:path:start-end:name:kind``) with its span dropped,
+    or ``value`` itself when it is not one."""
+    match = _SPAN_ID.match(value)
+    return f"{match[1]}:*:{match[2]}" if match else value
+
+
+class Repointer:
+    """Maps an earlier run's node id to the later run's id for the same
+    location-free node (path, name and kind), given the later run's ids.
+
+    A string that is not a node id, or whose location-free key no later id
+    has, passes through unchanged. A key that two later ids share is
+    :meth:`ambiguous`: it passes through unchanged too, and a caller that
+    must re-point it refuses instead."""
+
+    def __init__(self, later_ids: Iterable[str]) -> None:
+        by_key: dict[str, set[str]] = {}
+        for node_id in later_ids:
+            by_key.setdefault(location_free_id(node_id), set()).add(node_id)
+        self._unique = {key: next(iter(ids)) for key, ids in by_key.items() if len(ids) == 1}
+        self._shared = frozenset(key for key, ids in by_key.items() if len(ids) > 1)
+
+    def __call__(self, value: str) -> str:
+        return self._unique.get(location_free_id(value), value)
+
+    def ambiguous(self, value: str) -> bool:
+        return location_free_id(value) in self._shared
+
+
+def translated(value: Any, translate: Callable[[str], str]) -> Any:
+    """``value`` with every string in it, inside tuples, lists and dicts
+    (keys too), passed through ``translate``."""
     if isinstance(value, str):
         return translate(value)
     if isinstance(value, tuple):
-        return tuple(_translated(v, translate) for v in value)
+        return tuple(translated(v, translate) for v in value)
     if isinstance(value, list):
-        return [_translated(v, translate) for v in value]
+        return [translated(v, translate) for v in value]
+    if isinstance(value, dict):
+        return {translated(k, translate): translated(v, translate) for k, v in value.items()}
     return value
 
 

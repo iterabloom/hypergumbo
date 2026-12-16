@@ -99,6 +99,16 @@ non-goal is narrowed to a resident daemon.
      with a key that named a moved node re-pointed at its new id, it reached
      only its own 8. So exact reuse (step 9) pays only once stored edges are
      re-pointed the same way, which is what it does.
+     Step 9 is built behind `HYPERGUMBO_PY_PASS2_CACHE`: a file's edges are
+     reused as stored when its bytes and every recorded read are unchanged,
+     reused with moved nodes' ids re-pointed (and their edge ids minted
+     again) when the reads match once locations are dropped, and redone
+     otherwise. Its gate, L0 on history replay with the cache carried from
+     commit to commit, held on all eleven commits replayed.
+     A survey of an unchanged tree took 28 to 30 s against 37 to 39 s; when
+     about 70 files are reused with re-pointed ids it saves nothing yet,
+     because a re-pointed reuse replays every read twice and fingerprints
+     each answer, which costs about what the pass does.
 
 3. **The cache key names every input.** The repository fingerprint covers
    every file that can change the output, not an allowlist of 18 source

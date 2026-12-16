@@ -224,3 +224,76 @@ def test_a_symbols_line_span_is_a_location() -> None:
     b = Measured("python:m.py:1-6:f:function", (1, 6), 6)
     assert rr.fingerprint(a, located=False) == rr.fingerprint(b, located=False)
     assert rr.fingerprint(a) != rr.fingerprint(b)
+
+
+def test_a_repointer_maps_a_moved_node_and_flags_what_it_cannot_map() -> None:
+    """Given the later run's node ids, an earlier id is mapped to the one id
+    with the same location-free key. Two later ids sharing a key make it
+    ambiguous; a string that names no node, or no node of the later run,
+    passes through unchanged."""
+    later = ["python:s.py:11-41:Store:class", "python:s.py:50-51:f:function",
+             "python:s.py:60-61:f:function"]
+    point = rr.Repointer(later)
+    assert point("python:s.py:10-40:Store:class") == later[0]
+    assert point("python:s.py:9-9:f:function") == "python:s.py:9-9:f:function"
+    assert point.ambiguous("python:s.py:9-9:f:function")
+    assert not point.ambiguous("python:s.py:10-40:Store:class")
+    assert point("os.getcwd") == "os.getcwd" and not point.ambiguous("os.getcwd")
+    assert point("python:gone.py:1-2:g:function") == "python:gone.py:1-2:g:function"
+    assert rr.location_free_id("python:s.py:10-40:Store:class") == "python:s.py:*:Store:class"
+    assert rr.location_free_id("os.getcwd") == "os.getcwd"
+    assert rr.translated({"a": ["python:s.py:10-40:Store:class"], "python:s.py:10-40:Store:class": 1},
+                         point) == {"a": [later[0]], later[0]: 1}
+
+
+def test_a_recorder_survives_pickling_and_replays_the_same() -> None:
+    import pickle
+
+    rec = rr.Recorder()
+    view = rec.wrap("globals", _table())
+    view.get(("m", "f"))
+    rec.read_whole("own", [1])
+    again = pickle.loads(pickle.dumps(rec))  # noqa: S301 - our own bytes
+    assert again.replay({"globals": _table(), "own": [1]}) == []
+    assert [d.op for d in again.replay({"globals": {}, "own": [1]})] == ["get"]
+
+
+def test_a_refreshed_recorder_answers_as_the_later_run_does() -> None:
+    """After a location-free match, the refreshed recorder holds the same
+    reads with their keys re-pointed and their answers as the later tables
+    give them, so the next unchanged run matches it exactly."""
+    old_id, new_id = "python:s.py:10-40:Store:class", "python:s.py:11-41:Store:class"
+    rec = rr.Recorder()
+    rec.wrap("fields", {old_id: _Sym(old_id, "Store", (10, 40))}).get(old_id)
+    rec.read_whole("own", [old_id])
+    later = {"fields": {new_id: _Sym(new_id, "Store", (11, 41))}, "own": [new_id]}
+    point = rr.Repointer([new_id])
+    assert rec.replay(later) and not rec.replay(later, located=False, translate=point)
+    fresh = rec.repointed(later, point)
+    assert fresh is not None
+    assert fresh.replay(later) == [] and fresh.whole == {"own"}
+    assert [r.args for r in fresh.reads] == [(new_id,)]
+
+
+def test_matching_stops_at_the_first_difference_and_re_pointing_refreshes_in_one_pass() -> None:
+    """``matches`` answers whether :meth:`replay` would find nothing,
+    stopping at the first read that differs; ``repointed`` is the
+    location-free replay and the refresh in one pass: the refreshed recorder
+    when every read matches once locations are dropped, else None."""
+    old_id, new_id = "python:s.py:10-40:Store:class", "python:s.py:11-41:Store:class"
+    rec = rr.Recorder()
+    view = rec.wrap("fields", {old_id: _Sym(old_id, "Store", (10, 40)), "k": 1})
+    view.get(old_id)
+    view.get("k")
+    rec.read_whole("own", [old_id])
+    same = {"fields": {old_id: _Sym(old_id, "Store", (10, 40)), "k": 1}, "own": [old_id]}
+    later = {"fields": {new_id: _Sym(new_id, "Store", (11, 41)), "k": 1}, "own": [new_id]}
+    point = rr.Repointer([new_id])
+    assert rec.matches(same) and not rec.matches(later) and not rec.matches({})
+    assert not rec.matches({"own": [old_id]})
+    assert not rec.matches({"fields": {old_id: _Sym(old_id, "Store", (10, 40)), "k": 2}, "own": [old_id]})
+    fresh = rec.repointed(later, point)
+    assert fresh is not None and fresh.matches(later)
+    assert rec.repointed(dict(later, own=[new_id, "x"]), point) is None
+    assert rec.repointed({"fields": {new_id: 2, "k": 1}, "own": [new_id]}, point) is None
+    assert rec.repointed({"own": [new_id]}, point) is None

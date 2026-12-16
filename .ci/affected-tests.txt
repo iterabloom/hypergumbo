@@ -4,7 +4,7 @@
 # Mode: targeted
 # Baseline: 8011055
 # Changed source files: 12
-# Selected tests: 3
+# Selected tests: 4
 #
 # === CHANGED_SOURCE_FILES ===
 packages/hypergumbo-core/src/hypergumbo_core/analyze/all_analyzers.py
@@ -21,5 +21,6 @@ packages/hypergumbo-core/src/hypergumbo_core/worker_count.py
 packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/py.py
 # === SELECTED_TESTS ===
 packages/hypergumbo-core/tests/test_recorded_reads.py
+packages/hypergumbo-lang-mainstream/tests/test_py_pass2_cache.py
 packages/hypergumbo-lang-mainstream/tests/test_py_pass2_reads.py
 packages/hypergumbo-lang-mainstream/tests/test_py_pass1_cache.py

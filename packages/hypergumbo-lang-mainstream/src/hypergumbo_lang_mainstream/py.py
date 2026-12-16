@@ -370,6 +370,17 @@ table is wrapped so its lookups are recorded with fingerprints of their
 answers, and a later run can replay them to tell whether the file's edges can
 have changed. The wrappers only observe, so a recorded survey is
 byte-identical to a plain one. Off by default (``PASS2_TAP`` is None).
+
+SECOND-PASS REUSE (ADR-0068 step 9). With ``HYPERGUMBO_PY_PASS2_CACHE``
+naming a directory, ``_pass2_cached`` stores each file's second-pass edges
+with the recorder of its reads, keyed like the first pass. A later run reuses
+the edges as stored when the file's bytes are unchanged and every read
+answers the same (``Recorder.matches``); when the reads answer the same once
+locations are dropped and keys naming moved nodes are re-pointed
+(``Recorder.repointed``), it reuses them with those nodes' ids re-pointed and
+their edge ids minted again (``_repointed``), and stores the refreshed entry;
+otherwise it redoes the file. Off by default; the gate is the oracle's L0
+comparison over replayed history.
 """
 import ast
 import builtins
@@ -387,7 +398,7 @@ from typing import Any, Callable, Iterable, Iterator, Mapping, NamedTuple, Seque
 from hypergumbo_core.axis_meta_keys import call_family_edge_types
 from hypergumbo_core.dataflow import annotate_dataflow_ast, get_dataflow_config
 from hypergumbo_core.discovery import find_files
-from hypergumbo_core.ir import AnalysisRun, Edge, ExternalRef, NodeId, PASS_VERSION, ShapeId, Span, StableId, Symbol, UsageContext, make_pass_id
+from hypergumbo_core.ir import AnalysisRun, Edge, ExternalRef, NodeId, PASS_VERSION, ShapeId, Span, StableId, Symbol, UsageContext, _compute_edge_key, make_pass_id, mint_edge_id
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
     assemble_stable_id,
@@ -414,7 +425,7 @@ from hypergumbo_core.analyze.registry import (
 from hypergumbo_core.import_scope import MODULES_ARE_FILES, ImportScope
 from hypergumbo_core.library_signatures import load_library_member_types, load_library_tuple_returns
 from hypergumbo_core.qualified_name_axis import QUALIFIED_NAME_SEPARATORS
-from hypergumbo_core.recorded_reads import Recorder
+from hypergumbo_core.recorded_reads import Recorder, Repointer, translated
 from hypergumbo_core import resolved_by
 from hypergumbo_core.symbol_resolution import LookupResult, SymbolResolver
 from hypergumbo_lang_mainstream._pyscope import NestedDef, Scope, ScopeStack
@@ -13267,6 +13278,161 @@ def _pass2_tables(py_file: Path, analysis: FileAnalysis, **tables: Any) -> dict[
     return {name: recorder.wrap(name, target) for name, target in tables.items()}
 
 
+#: ADR-0068 step 9: second-pass reuse counters for the current process
+#: (``hit``: reused as stored; ``repointed``: reused with moved nodes'
+#: ids re-pointed; ``stale``: a recorded read answered differently; ``miss``:
+#: no usable entry). Tests and measurements read them.
+PASS2_CACHE_STATS: Counter[str] = Counter()
+
+#: The environment variable naming the second-pass cache's directory.
+PASS2_CACHE_ENV = "HYPERGUMBO_PY_PASS2_CACHE"
+
+_Pass2Edges = tuple[list[Edge], list[Edge]]
+
+
+def _pass2_cached(
+    py_file: Path,
+    analysis: FileAnalysis,
+    key_inputs: tuple[Path | None, list[Path] | None],
+    run_id: str,
+    tables: dict[str, Any],
+    compute: Callable[[dict[str, Any]], _Pass2Edges],
+    repointer: Callable[[], Repointer],
+) -> _Pass2Edges:
+    """A file's second-pass edges, through the second-pass cache when
+    ``HYPERGUMBO_PY_PASS2_CACHE`` names a directory (ADR-0068 step 9).
+
+    An entry, keyed like the first pass's (the file's bytes and path, the
+    repo and source roots, the analyzer identity), holds the edges and the
+    :class:`Recorder` of every read the pass made of ``tables`` (the tables
+    other files built) and of the file's own symbols. It is reused as stored
+    when every read answers the same now; reused with node ids re-pointed
+    (:class:`Repointer`) when the reads answer the same once locations are
+    dropped and the keys that named moved nodes are re-pointed; and redone
+    otherwise. A pass that wrote to a shared table is never stored.
+    ``PASS2_TAP``, a measurement hook, turns the cache off.
+    """
+    value = os.environ.get(PASS2_CACHE_ENV)
+    if not value or PASS2_TAP is not None:
+        return compute(_pass2_tables(py_file, analysis, **tables))
+    key = _pass1_key(py_file, *key_inputs, analysis.source.encode("utf-8", "surrogatepass"))
+    entry = Path(value) / key[:2] / f"{key}.pass2.pickle"
+    probe = {**tables, "own.symbols": analysis.symbols}
+    try:
+        recorder, call_edges, import_edges = pickle.loads(entry.read_bytes())  # noqa: S301 - own entries
+    except Exception:  # a missing, damaged or foreign entry is a miss
+        PASS2_CACHE_STATS["miss"] += 1
+    else:
+        if recorder.matches(probe):
+            PASS2_CACHE_STATS["hit"] += 1
+            for edge in (*call_edges, *import_edges):
+                edge.origin_run_id = run_id
+            return call_edges, import_edges
+        point = repointer()
+        fresh = recorder.repointed(probe, point)
+        if fresh is not None:
+            moved = _repointed([*call_edges, *import_edges], point, run_id)
+            if moved is not None:
+                PASS2_CACHE_STATS["repointed"] += 1
+                result = moved[:len(call_edges)], moved[len(call_edges):]
+                _pass2_store(entry, fresh, result)
+                return result
+        PASS2_CACHE_STATS["stale"] += 1
+    recorder = Recorder()
+    recorder.read_whole("own.symbols", analysis.symbols)
+    result = compute({name: recorder.wrap(name, target) for name, target in tables.items()})
+    if recorder.reusable:
+        _pass2_store(entry, recorder, result)
+    return result
+
+
+def _pass2_store(entry: Path, recorder: Recorder, result: _Pass2Edges) -> None:
+    """Write a second-pass cache entry; a read whose arguments do not
+    pickle leaves it unstored."""
+    try:
+        blob = pickle.dumps((recorder, *result), protocol=pickle.HIGHEST_PROTOCOL)
+    except Exception:
+        return
+    entry.parent.mkdir(parents=True, exist_ok=True)
+    partial = entry.with_name(f"{entry.name}.{os.getpid()}.tmp")
+    partial.write_bytes(blob)
+    os.replace(partial, entry)
+
+
+def _repointed(edges: list[Edge], point: Repointer, run_id: str) -> list[Edge] | None:
+    """``edges`` with every node id ``point`` re-points replaced, their ids
+    and keys minted again; None when an endpoint is ambiguous or an edge's id
+    or key was not minted from its endpoints (it could not be minted again)."""
+    for edge in edges:
+        ends = (edge.src, edge.dst, *(edge.derived_from or ()))
+        if any(point.ambiguous(end) for end in ends):
+            return None
+        src, dst = point(edge.src), point(edge.dst)
+        if (src, dst) != (edge.src, edge.dst):
+            if edge.id != mint_edge_id(edge.src, edge.dst, edge.edge_type, edge.line):
+                return None
+            if edge.edge_key not in (None, _compute_edge_key(edge.src, edge.dst, edge.edge_type)):
+                return None
+            edge.id = mint_edge_id(src, dst, edge.edge_type, edge.line)
+            if edge.edge_key is not None:
+                edge.edge_key = _compute_edge_key(src, dst, edge.edge_type)
+            edge.src, edge.dst = NodeId(src), dst
+        if edge.derived_from is not None:
+            edge.derived_from = [point(i) for i in edge.derived_from]
+        if edge.meta is not None:
+            edge.meta = translated(edge.meta, point)
+        edge.origin_run_id = run_id
+    return edges
+
+
+def _second_pass_edges(
+    py_file: Path, analysis: FileAnalysis, module_name: str, run_id: str,
+    dataflow_config: Any, cross: dict[str, Any],
+) -> _Pass2Edges:
+    """One file's second pass: its call edges, annotated with access modes,
+    and its import edges, read from ``cross`` (the tables other files
+    built, possibly behind recording facades)."""
+    call_edges = _extract_edges(
+        analysis.tree, analysis.symbol_by_name, analysis.imports,
+        cross["global_symbols"],
+        analysis.module_imports, cross["resolver"], cross["sym_by_path_name"],
+        imports_by_path=cross["imports_by_path"],
+        run_id=run_id,
+        property_getter_by_path_name=cross["property_getter_by_path_name"],
+        nested_by_parent_id=analysis.nested_by_parent_id,
+        func_symbol_by_node_id=analysis.func_symbol_by_node_id,
+        class_symbol_by_node_id=analysis.class_symbol_by_node_id,
+        enclosing_func_id=analysis.enclosing_func_id,
+        local_names_by_func_id=analysis.local_names_by_func_id,
+        own_imports_by_func_id=analysis.own_imports_by_func_id,
+        method_to_enclosing_class_id=analysis.method_to_enclosing_class_id,
+        methods_by_class_id=analysis.methods_by_class_id,
+        local_classes_by_func_id=analysis.local_classes_by_func_id,
+        module_to_file_id=cross["module_to_file_id"],
+        interprocedural_param_types=cross["interprocedural_param_types"],
+        class_maps=cross["class_maps"],
+        field_maps_by_class_id=cross["field_maps"],
+        django_index=cross["django_index"],
+        call_resolver=cross["call_resolver"],
+    )
+    # ADR-0015: annotate edges with access_mode from Python AST context.
+    # Pass source + python.yaml config so library_patterns (e.g. .append,
+    # .write, .send → write) can fall back when the AST positional walk
+    # leaves a call edge unclassified.  Without the source and config,
+    # library_patterns would be dead code for Python.
+    call_edges = annotate_dataflow_ast(
+        call_edges, analysis.tree,
+        source=analysis.source,
+        config=dataflow_config,
+    )
+    import_edges = _extract_import_edges(
+        analysis.tree, str(py_file), module_name, cross["global_symbols"],
+        cross["resolver"], module_to_file_id=cross["module_to_file_id"],
+        run_id=run_id,
+    )
+    return call_edges, import_edges
+
+
 # ADR-0057 §10 (WI-kokiz): this analyzer declares its merge anchor so a second
 # Python producer (pyright / scip-python, WI-nanom) can pair with its records:
 # a method is named ``Class.method`` here, so the declaration key is the last
@@ -13587,6 +13753,10 @@ def analyze_python(
     # Load python.yaml dataflow config once for library_patterns fallback
     # in annotate_dataflow_ast (per-file is wasteful — it's a static config).
     py_dataflow_config = get_dataflow_config("python")
+    # ADR-0068 step 9: this run's node ids, for re-pointing a reused second
+    # pass's edges at nodes that moved; built once, only when one is needed.
+    later_ids = functools.cache(lambda: Repointer(
+        symbol.id for each in file_analyses.values() for symbol in each.symbols))
     for py_file, analysis in file_analyses.items():
         module_name = _module_name_from_path(py_file, repo_root, source_roots)
 
@@ -13596,62 +13766,28 @@ def analyze_python(
             symbol.origin_run_id = run.execution_id
         all_symbols.extend(analysis.symbols)
 
-        # Extract call edges (WI-higap: run_id plumbed at construction so
+        # The second pass (WI-higap: run_id plumbed at construction so
         # Edge.__post_init__ enforcement passes without orchestrator backfill).
-        # ADR-0068 step 8: with PASS2_TAP set, every table other files built is
-        # read through a recording facade for this file (_pass2_tables).
-        cross = _pass2_tables(
-            py_file, analysis,
-            global_symbols=global_symbols, resolver=resolver,
-            sym_by_path_name=_sym_by_path_name, imports_by_path=_imports_by_path,
-            property_getter_by_path_name=_property_getter_by_path_name,
-            module_to_file_id=module_to_file_id,
-            interprocedural_param_types=interprocedural_param_types,
-            class_maps=_class_maps_by_file.get(py_file),
-            field_maps=(_field_types_by_class_id, _external_field_types_by_class_id),
-            django_index=_django_index, call_resolver=call_resolvers[py_file],
-        )
-        call_edges = _extract_edges(
-            analysis.tree, analysis.symbol_by_name, analysis.imports,
-            cross["global_symbols"],
-            analysis.module_imports, cross["resolver"], cross["sym_by_path_name"],
-            imports_by_path=cross["imports_by_path"],
-            run_id=run.execution_id,
-            property_getter_by_path_name=cross["property_getter_by_path_name"],
-            nested_by_parent_id=analysis.nested_by_parent_id,
-            func_symbol_by_node_id=analysis.func_symbol_by_node_id,
-            class_symbol_by_node_id=analysis.class_symbol_by_node_id,
-            enclosing_func_id=analysis.enclosing_func_id,
-            local_names_by_func_id=analysis.local_names_by_func_id,
-            own_imports_by_func_id=analysis.own_imports_by_func_id,
-            method_to_enclosing_class_id=analysis.method_to_enclosing_class_id,
-            methods_by_class_id=analysis.methods_by_class_id,
-            local_classes_by_func_id=analysis.local_classes_by_func_id,
-            module_to_file_id=cross["module_to_file_id"],
-            interprocedural_param_types=cross["interprocedural_param_types"],
-            class_maps=cross["class_maps"],
-            field_maps_by_class_id=cross["field_maps"],
-            django_index=cross["django_index"],
-            call_resolver=cross["call_resolver"],
-        )
-        # ADR-0015: annotate edges with access_mode from Python AST context.
-        # Pass source + python.yaml config so library_patterns (e.g. .append,
-        # .write, .send → write) can fall back when the AST positional walk
-        # leaves a call edge unclassified.  Without the source and config,
-        # library_patterns would be dead code for Python.
-        call_edges = annotate_dataflow_ast(
-            call_edges, analysis.tree,
-            source=analysis.source,
-            config=py_dataflow_config,
+        # ADR-0068 steps 8 and 9: the tables other files built are read
+        # through a recording facade when PASS2_TAP or the second-pass cache
+        # asks for one, and the cache can answer for the whole pass.
+        call_edges, import_edges = _pass2_cached(
+            py_file, analysis, (repo_root, source_roots), run.execution_id,
+            {
+                "global_symbols": global_symbols, "resolver": resolver,
+                "sym_by_path_name": _sym_by_path_name, "imports_by_path": _imports_by_path,
+                "property_getter_by_path_name": _property_getter_by_path_name,
+                "module_to_file_id": module_to_file_id,
+                "interprocedural_param_types": interprocedural_param_types,
+                "class_maps": _class_maps_by_file.get(py_file),
+                "field_maps": (_field_types_by_class_id, _external_field_types_by_class_id),
+                "django_index": _django_index, "call_resolver": call_resolvers[py_file],
+            },
+            functools.partial(_second_pass_edges, py_file, analysis, module_name,
+                              run.execution_id, py_dataflow_config),
+            later_ids,
         )
         all_edges.extend(call_edges)
-
-        # Extract import edges
-        import_edges = _extract_import_edges(
-            analysis.tree, str(py_file), module_name, cross["global_symbols"],
-            cross["resolver"], module_to_file_id=cross["module_to_file_id"],
-            run_id=run.execution_id,
-        )
         all_edges.extend(import_edges)
 
         # Collect usage contexts
