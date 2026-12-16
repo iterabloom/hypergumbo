@@ -328,7 +328,7 @@ OP_TYPE_MAP: dict[str, type] = {
     "reconcile": ReconcileOp,
 }
 
-# Ops that only a person can perform (ADR-0067; the name predates it)
+# Ops that only a person can perform (ADR-0067)
 PERSON_AUTHORITY_OPS: frozenset[str] = frozenset({
     "lock",
     "unlock",
@@ -370,8 +370,8 @@ def dict_to_op(d: dict[str, Any]) -> Op:
 class DiscussionEntry:
     """A single discussion entry in a compiled item.
 
-    WI-zonur fields (`nonce`, `is_tombstoned`, `edit_history`) drive the
-    edit-mode rendering: `nonce` is the source-of-truth identity used by
+    The fields `nonce`, `is_tombstoned` and `edit_history` drive the
+    edit-mode rendering (history: WI-zonur): `nonce` is the source-of-truth identity used by
     `delete-msg`/`undelete-msg`/`edit-msg-text` ops; `is_tombstoned` is True
     when a surviving delete-msg targets this entry's nonce (overridden by a
     later undelete-msg); `edit_history` holds prior message texts oldest-first
@@ -551,7 +551,7 @@ class TrackerConfig:
       titles and the tag to openrouter.ai, so it is OFF unless the config turns
       it on, absent key included (owner ruling D1, the one exception to the
       absent-key rule above), and it also needs ``OPENROUTER_API_KEY``. A key
-      set for other tools no longer sends tracker text anywhere by itself.
+      set for other tools does not by itself send tracker text anywhere.
       Only the clone's own ``config.yaml`` or the host-protected config can
       turn it on: when the config in force is the committed
       ``config.yaml.template``, ``load_config`` keeps the gate off and says so
@@ -579,7 +579,7 @@ class TrackerConfig:
       ``work_items.md``; see ``user_state``). ``state_dir`` is ``xdg``
       (``$XDG_STATE_HOME/hypergumbo-tracker``) or an absolute directory (``~``
       expanded); ``guidance_dir`` likewise names the guidance directory
-      outright. Absent ``state_dir``: the original paths under
+      outright. Absent ``state_dir``: the shared paths under
       ``~/hypergumbo_lab_notebook/``. Built-in default: ``xdg``. Absent
       ``guidance_dir``: derived from ``state_dir``; it has no built-in value.
     - ``sync_remote`` / ``sync_branch`` (``sync.remote`` / ``sync.branch``):
@@ -1177,9 +1177,9 @@ def _repo_root_for_config_dir(config_dir: Path) -> Path | None:
     for a RELATIVE path is ``Path('.')`` — so it never sees the ``.git`` one
     level up and returns None. ``load_config`` treats None as "outside a repo"
     and falls through to the in-repo config, which is the file the agent can
-    write. Since the agent controls its own argv, ``--tracker-root ./.agent``
-    was a one-flag downgrade of the whole protected-config layer. Resolving
-    first collapses that case into the absolute one, leaving None to mean only
+    write. Since the agent controls its own argv, without the ``resolve()``
+    ``--tracker-root ./.agent`` alone would bypass the whole protected-config
+    layer. Resolving first collapses that case into the absolute one, leaving None to mean only
     what it is documented to mean: genuinely outside any git repository.
 
     Lazy import: ``store`` imports this module, so a top-level import here
@@ -1309,9 +1309,9 @@ def agent_patterns_for(
     For the commands that decide who may act before a valid config can be
     loaded: ``init`` (nothing exists yet), ``setup`` and ``configure`` (the
     config may be the thing being repaired), and setup's ownership guard. Any
-    other source let the agent choose its own role: ``init`` once read the
-    in-repo file even on a protected host, so the agent passed its check by
-    writing a config whose patterns match nobody (WI-furub).
+    other source lets the agent choose its own role: reading the in-repo file
+    on a protected host would let the agent pass the check by writing a
+    config whose patterns match nobody (history: WI-furub).
 
     The built-in default is returned when there is no file, when the host is
     protected and this repository has no protected config (or two), and when

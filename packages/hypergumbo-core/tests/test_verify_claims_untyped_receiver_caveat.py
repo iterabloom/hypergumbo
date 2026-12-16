@@ -572,7 +572,7 @@ class TestUnknownReceiverScope:
     def test_all_typed_receivers_stays_bare_confirmed(self) -> None:
         """FALSIFIABILITY CONTROL, and the reason this is a caveat rather than a
         blanket. A caveat that is always present is discounted by its reader --
-        the failure ``_repo_supplied_sanitizer_caveat`` documents -- so the
+        the failure ``_sanitizer_attribution`` documents -- so the
         guarantee has to be capable of being CLEAN. Every receiver here is typed,
         so the verdict must stay bare ``confirmed`` at rc 0."""
         coverage = _coverage([
