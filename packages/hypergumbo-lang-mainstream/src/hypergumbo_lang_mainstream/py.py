@@ -353,11 +353,22 @@ stable id hashes is written through the file's ``from ... import`` and ``import 
 (``python_type_names``, read once per file and set with ``resolving_type_names``), so an
 imported and a qualified spelling of one type hash alike; a name nothing
 binds, or the file declares, is hashed as written.
+
+FIRST-PASS CACHE (ADR-0068, WI-kukor). With ``HYPERGUMBO_PY_PASS1_CACHE``
+naming a directory, ``_extract_file_analysis_cached`` stores each file's
+first-pass ``FileAnalysis`` under a hash of everything that pass reads (the
+file's bytes and path, the repo and source roots, the analyzer identity) and
+loads it on a later run. The pass is pure in those inputs: its symbols carry
+no run id, and the second pass, which mutates them, runs after the entry is
+written. Off by default; the oracle's L0 comparison is its gate.
 """
 import ast
 import builtins
+import dataclasses
 import functools
+import hashlib
 import os
+import pickle  # nosec B403 - our own cache entries, keyed by content hash
 import warnings
 from collections import Counter
 from dataclasses import dataclass, field
@@ -4947,6 +4958,84 @@ def _extract_file_analysis(
     # file's imports.
     with resolving_type_names(python_type_names(tree)):
         return _analyze_parsed_file(py_file, repo_root, source_roots, source, tree), None
+
+
+#: What the first-pass cache did in this process: ``hit`` and ``miss`` counts
+#: (tests read it; nothing else does).
+PASS1_CACHE_STATS: Counter[str] = Counter()
+
+#: The variable naming the first-pass cache directory; unset, nothing is
+#: stored or loaded.
+PASS1_CACHE_ENV = "HYPERGUMBO_PY_PASS1_CACHE"
+
+
+def _pass1_key(py_file: Path, repo_root: Path | None,
+               source_roots: list[Path] | None, data: bytes) -> str:
+    """Everything a file's first pass reads: its bytes, its path, the repo
+    root and source roots (they decide its module name and relative imports),
+    and the analyzer identity (every analyzer package's code and catalogues,
+    and the Python version)."""
+    from hypergumbo_core.analyzer_identity import compute_analyzer_identity_hash
+
+    digest = hashlib.sha256()
+    for part in (compute_analyzer_identity_hash(), str(py_file), str(repo_root),
+                 "\n".join(str(r) for r in source_roots or ())):
+        digest.update(part.encode("utf-8", "surrogatepass"))
+        digest.update(b"\0")
+    digest.update(data)
+    return digest.hexdigest()
+
+
+def _extract_file_analysis_cached(
+    py_file: Path,
+    repo_root: Path | None,
+    source_roots: list[Path] | None,
+) -> tuple[FileAnalysis | None, str | None]:
+    """:func:`_extract_file_analysis`, through the first-pass cache when
+    ``HYPERGUMBO_PY_PASS1_CACHE`` names a directory (ADR-0068, WI-kukor).
+
+    An entry is the file's :class:`FileAnalysis` pickled as the first pass
+    left it, before the second pass mutates its symbols. The two tables keyed
+    by AST node ids (``func_symbol_by_node_id``, ``class_symbol_by_node_id``)
+    are stored by each node's position in ``ast.walk`` order and rebuilt
+    against the loaded tree, whose nodes have new ids. A file that does not
+    parse is never stored; an entry that does not load is a miss and is
+    written again.
+    """
+    value = os.environ.get(PASS1_CACHE_ENV)
+    if not value:
+        return _extract_file_analysis(py_file, repo_root, source_roots)
+    try:
+        data = py_file.read_bytes()
+    except OSError:
+        return _extract_file_analysis(py_file, repo_root, source_roots)
+    key = _pass1_key(py_file, repo_root, source_roots, data)
+    entry = Path(value) / key[:2] / f"{key}.pickle"
+    try:
+        loaded, funcs, classes = pickle.loads(entry.read_bytes())  # noqa: S301 - own entries
+        nodes = list(ast.walk(loaded.tree))
+        loaded.func_symbol_by_node_id = {id(nodes[i]): sym for i, sym in funcs.items()}
+        loaded.class_symbol_by_node_id = {id(nodes[i]): sym for i, sym in classes.items()}
+    except Exception:  # a missing, damaged or foreign entry is a miss
+        pass
+    else:
+        PASS1_CACHE_STATS["hit"] += 1
+        return loaded, None
+    PASS1_CACHE_STATS["miss"] += 1
+    analysis, reason = _extract_file_analysis(py_file, repo_root, source_roots)
+    if analysis is not None and analysis.tree is not None:
+        order = {id(node): i for i, node in enumerate(ast.walk(analysis.tree))}
+        blob = pickle.dumps((
+            dataclasses.replace(analysis, func_symbol_by_node_id={},
+                                class_symbol_by_node_id={}),
+            {order[k]: sym for k, sym in analysis.func_symbol_by_node_id.items()},
+            {order[k]: sym for k, sym in analysis.class_symbol_by_node_id.items()},
+        ), protocol=pickle.HIGHEST_PROTOCOL)
+        entry.parent.mkdir(parents=True, exist_ok=True)
+        partial = entry.with_name(f"{entry.name}.{os.getpid()}.tmp")
+        partial.write_bytes(blob)
+        os.replace(partial, entry)
+    return analysis, reason
 
 
 def _analyze_parsed_file(
@@ -13189,7 +13278,7 @@ def analyze_python(
     file_analyses: dict[Path, FileAnalysis] = {}
     files_skipped = 0
     for py_file in find_python_files(repo_root, max_files=max_files):
-        analysis, fail_reason = _extract_file_analysis(py_file, repo_root, source_roots)
+        analysis, fail_reason = _extract_file_analysis_cached(py_file, repo_root, source_roots)
         if analysis is not None:
             file_analyses[py_file] = analysis
         else:

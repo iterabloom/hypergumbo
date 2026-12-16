@@ -72,8 +72,16 @@ non-goal is narrowed to a resident daemon.
    - **Track B, exact incremental surveys** (byte-identical to a full run).
      It needs the analyzer's second pass, the linkers and the post-processing
      made incremental through recorded reads (the plan's sections 5.3 to
-     5.7). It is not built by this ADR; WI-kukor's per-file first-pass cache
-     is its first step and stays behind the oracle's L0 gate.
+     5.7). It is not built by this ADR. Its first step, WI-kukor's per-file
+     first-pass cache, is built behind `HYPERGUMBO_PY_PASS1_CACHE` and is
+     byte-identical to a run without it on `hypergumbo-tracker` (L0).
+     Measured there: parsing is about 0.6 s of an 8 s first pass, and the
+     first pass about a third of a 24 s Python pass, the second pass and the
+     whole-repository indexes the rest; a warm run's Python pass took 19 to
+     22 s against 24 to 28 s without the cache (three runs each). Most of
+     the Python pass's time is `ast.walk` re-walking each module from many
+     helpers (about half of a profiled run), which is a cold-run cost no
+     cache removes.
 
 3. **The cache key names every input.** The repository fingerprint covers
    every file that can change the output, not an allowlist of 18 source
