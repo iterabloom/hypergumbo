@@ -7,6 +7,8 @@ This package is independently versioned from the main hypergumbo tool and licens
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-15
+
 ### Breaking and contract changes
 
 - **`htrac serve` needs the `[serve]` extra** (`pip install 'hypergumbo-tracker[serve]'`).

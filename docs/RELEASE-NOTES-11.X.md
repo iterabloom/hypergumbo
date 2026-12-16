@@ -82,7 +82,7 @@ codes and a configuration key differ from 10.x.
 
 ---
 
-## Unreleased
+## 11.1.0 — 2026-12-15
 
 > `repeat-finder --json` carries its own `schema_version`, 0.2.0 (it carried
 > the shared read-view version, 0.1.0). No `SCHEMA_VERSION`,
