@@ -1,0 +1,37 @@
+- op: create  # ffde
+  at: '2026-12-16T01:59:37Z'  # ffde
+  by: agent  # ffde
+  actor: jgstern_agent  # ffde
+  clock: 1  # ffde
+  nonce: ffde  # ffde
+  data:  # ffde
+    kind: work_item  # ffde
+    title: "Tracker TUI quit, reorder and Mark Read drop race_log_path from tui_preferences.json"  # ffde
+    status: todo_hard  # ffde
+    priority: 3  # ffde
+    parent:  # ffde
+    tags:  # ffde
+    - tracker  # ffde
+    - tui  # ffde
+    - archaeology_round5  # ffde
+    isbefore: []  # ffde
+    duplicate_of: []  # ffde
+    not_duplicate_of: []  # ffde
+    pr_ref:  # ffde
+    description: "Three saves of the tracker TUI's preferences drop the recorded `race_log_path` from `tui_preferences.json`, so the forensic race log's path is lost after every quit, reorder and Mark Read/Unread until the next mount writes it again. The `_PREFS_DEFAULTS` comment promises the user \"can always find the forensic log\"; the comment above the reorder save says \"Pass ALL v2 fields\" and names `race_log_path` among them.\n\nMECHANISM: `_save_tui_preferences` writes `race_log_path` only when its argument is not None. Of the five call sites in packages/hypergumbo-tracker/src/hypergumbo_tracker/tui.py, the mount (L632) and the tier refresh (L2758) pass it; the reorder save in `action_move` (L3918), `action_quit` (L4167) and `_save_human_read_state` (L4752) do not.\n\nREPRO (dev e4767e2a9; ~/hypergumbo_lab_notebook/archaeology_round5_12152026/repros/race_log_drop.py): save with `race_log_path=\"/x/race.log\"`, then save in the quit shape (v2 fields, no `race_log_path=`); `_load_tui_preferences` then returns \"\" and the key is absent on disk.\n\nEXTENT: the five `_save_tui_preferences` call sites in tui.py, all checked. Not checked: other writers of tui_preferences.json outside tui.py (none found by grep).\n\nFound by archaeology round 5 (group G02, tui.py).\n\nCLOSE WHEN: a quit, a reorder and a Mark Read each leave `race_log_path` in tui_preferences.json, pinned by a test that drives each through the app (not the save function alone)."  # ffde
+    fields: {}  # ffde
+- op: update  # 6c0b
+  at: '2026-12-16T02:44:50Z'  # 6c0b
+  by: agent  # 6c0b
+  actor: jgstern_agent  # 6c0b
+  clock: 2  # 6c0b
+  nonce: 6c0b  # 6c0b
+  set:  # 6c0b
+    status: done  # 6c0b
+- op: discuss  # 1ba3
+  at: '2026-12-16T02:44:50Z'  # 1ba3
+  by: agent  # 1ba3
+  actor: jgstern_agent  # 1ba3
+  clock: 3  # 1ba3
+  nonce: 1ba3  # 1ba3
+  message: "Fixed in PR #2693 (merged, dev 08ff3bdf5). Root cause: the app saved its preferences from four call sites, each passing the v2 fields by hand, and _save_tui_preferences writes a v2 key only when it is passed; the reorder save (action_move), action_quit and _save_human_read_state left out race_log_path. Fix keyed on that mechanism: TrackerApp._save_preferences is the one place the app saves and passes every field, race_log_path included; the mount, reorder, quit and read-state saves all call it. The only other caller of _save_tui_preferences is load_tui_preferences_migrating, which already passed it.\n\nBehavioral evidence: TestPreferenceSavesKeepTheRaceLogPath in packages/hypergumbo-tracker/tests/test_tui.py drives each save through the running app (press q; press > to reorder; press the Mark Read button) and reads tui_preferences.json afterwards. Before the fix all three failed with race_log_path == '' after the action (and the path present after mount); on dev 08ff3bdf5 all three pass (3 passed). The filed repro (repros/race_log_drop.py) exercises _save_tui_preferences directly and still drops the key, by that function's contract (a key not passed is not written); the defect was the call sites, which the tests cover.\n\nNOT ASSERTED: writers of tui_preferences.json outside tui.py (none found by grep)."  # 1ba3

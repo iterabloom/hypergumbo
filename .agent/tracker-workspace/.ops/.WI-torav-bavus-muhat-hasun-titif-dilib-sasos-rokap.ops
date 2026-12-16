@@ -1,0 +1,22 @@
+- op: create  # 459e
+  at: '2026-12-16T01:59:45Z'  # 459e
+  by: agent  # 459e
+  actor: jgstern_agent  # 459e
+  clock: 1  # 459e
+  nonce: 459e  # 459e
+  data:  # 459e
+    kind: work_item  # 459e
+    title: "No test checks that verify-claims' coverage gate withholds a blind confirmed verdict for every constraint kind"  # 459e
+    status: todo_hard  # 459e
+    priority: 4  # 459e
+    parent:  # 459e
+    tags:  # 459e
+    - verify_claims  # 459e
+    - test_gap  # 459e
+    - archaeology_round5  # 459e
+    isbefore: []  # 459e
+    duplicate_of: []  # 459e
+    not_duplicate_of: []  # 459e
+    pr_ref:  # 459e
+    description: "`_require_coverage_to_confirm` (packages/hypergumbo-core/src/hypergumbo_core/verify_claims.py) promises to downgrade a confirmed verdict on a blind analysis for EVERY constraint kind, \"including kinds added later\". No test checks that: the gate is tested one kind at a time, and nothing enumerates the constraint kinds and asserts each one's confirmed verdict on a blind analysis comes back withheld.\n\nTODAY the rule holds by structure: `verify_claims` applies the gate at one call site (L7248) after both the taint and the `verify_claim` branches, so every claim passes through it. A refactor that moved the call into a branch, or a new kind routed around that loop, would break it silently.\n\nThe module docstring of `_require_coverage_to_confirm` cited `test_every_constraint_kind_is_coverage_gated`, which was never written (cited in c07f42c8b); archaeology round 5 removed the citation.\n\nFound by archaeology round 5 (group G01, verify_claims.py).\n\nCLOSE WHEN: a test enumerates every constraint kind verify-claims accepts (from the claim parser's own list, so a new kind joins it automatically) and asserts that a claim of each kind which would be confirmed reads not-confirmed when the analysis is blind."  # 459e
+    fields: {}  # 459e
