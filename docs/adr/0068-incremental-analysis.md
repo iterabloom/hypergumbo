@@ -1,0 +1,107 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+# ADR-0068: Incremental Analysis, Proved Against a Full Run at Three Levels
+
+Status: Proposed
+Date: 2026-12-16
+Related: WI-kukor (per-file first-pass cache), WI-madut and WI-zagij (wont_do under the 2026-08-17 ruling; this ADR would supersede them), WI-juvar, WI-zukib, WI-vopod (determinism), INV-pamum (repo fingerprint scheme), WI-bibal (stored graph rows), WI-kazig (deleted-module case)
+
+## Context
+
+The spec lists "no incremental analysis daemon (full re-analysis is
+acceptable)" as a non-goal (§2) and its roadmap calls incremental analysis
+"not on roadmap, 18+ month effort". Since then three things changed:
+
+1. **A cold survey of this repository costs minutes** (562.7 s on
+   2026-12-13, after WI-hobov), and smart-test needs a graph of the tree under
+   test to select tests. The stored graph rows of WI-bibal let a graph of an
+   older tree answer, but smart-test refuses that graph whenever a file was
+   added that nothing else in the change mentions, and then pays a full
+   analysis.
+2. **An external study (December 2026)** built a file-level graph updater
+   outside hypergumbo. It answered every file query the same way as a full
+   rebuild on 12 real changes in Flask, chi and Express, in seconds where the
+   rebuild took minutes. On a six-step stress sequence it dropped a test file
+   when a module was deleted, until the files importing each edited module
+   were re-analysed too. Its full edge sets matched a rebuild in only 3 of 12
+   cases.
+3. **`survey --reproducible` exists** (WI-sazap), so two surveys can be
+   compared byte for byte, and the selection index keeps graphs as rows.
+
+What a file's output depends on is wider than its own bytes. The plan
+"Plan: incremental call graph updates for HyperGumbo" (2026-12-16) lists the
+dependencies read in the code: source roots computed from the whole tree,
+other files' bytes read during resolution, last-write-wins global tables,
+the cross-file agreement rule on parameter hints (a dependency from caller to
+callee), name-based resolution in every tree-sitter analyzer, about 65
+linkers of which most match across files, and whole-graph post-processing.
+Node ids carry line numbers, so inserting a line changes the id of every node
+below it and of every edge pointing there.
+
+## Decision
+
+Incremental analysis is allowed, on three conditions, and the spec's
+non-goal is narrowed to a resident daemon.
+
+1. **An oracle comes first and judges every step.** Reuse is compared with a
+   full run at three levels (`hypergumbo_core/incremental_oracle.py`):
+   **L0** the bytes of two `--reproducible` surveys, **L1** the node and edge
+   sets keyed by identity, **L2** the files the reverse walk names for every
+   file as a seed. (These are the oracle's levels, not the
+   `reproducibility_context.level` of a survey.) Each consumer is gated on the
+   level it needs: anything that stands in for the survey file needs L0;
+   slice, taint and centrality need L1; smart-test selection and navigation
+   need L2. `scripts/incremental-oracle full` measures full against full,
+   because if two full runs disagree no cache can be proved against them.
+
+2. **Two tracks, built in this order.**
+   - **Track A, the graph updater** (`hypergumbo_core/incremental.py`). It
+     patches a stored graph for a change: it re-analyses the changed Python
+     files, the files that import them (through re-exporting `__init__`
+     modules) and the modules they import as context, replaces the rows those
+     files own, and keeps every other row, re-pointing kept edges whose
+     target moved within an edited file by a location-free key (path, name,
+     kind, occurrence). It is proved at L2 and refuses, with a reason, any
+     change it cannot bound: a manifest (`pyproject.toml`, `setup.py`,
+     `setup.cfg`), an added or deleted `__init__.py`, a source file of a
+     language other than Python, or a non-source file the old graph has nodes
+     in. A refusal means a full analysis, never an empty answer.
+   - **Track B, exact incremental surveys** (byte-identical to a full run).
+     It needs the analyzer's second pass, the linkers and the post-processing
+     made incremental through recorded reads (the plan's sections 5.3 to
+     5.7). It is not built by this ADR; WI-kukor's per-file first-pass cache
+     is its first step and stays behind the oracle's L0 gate.
+
+3. **The cache key names every input.** The repository fingerprint covers
+   every file that can change the output, not an allowlist of 18 source
+   extensions, under a new scheme name (`hypergumbo-repofp-v4`, which also
+   settles INV-pamum); the analyzer identity includes the Python version,
+   because `ast.parse` and `ast.unparse` depend on it.
+
+State is kept on disk (the selection index's graph rows, extended with node
+ids so a graph can be updated from its rows alone). No resident process is
+started. Python first; every other language is re-analysed whole (Track A:
+refused) until its own purity and reuse work is done.
+
+## Consequences
+
+- smart-test can update the stored graph instead of paying a full analysis
+  when a file is added, once the updater has been shown equal at L2 on the
+  oracle's scripted tiers and on history replay. Until then it is opt-in.
+- Determinism becomes a requirement with a test: a linker priority group's
+  members all read the graph as it stood before the group (WI-zukib), and
+  `HYPERGUMBO_MAX_WORKERS` lets the oracle vary the thread count.
+- Every future change to Python import resolution has to keep the updater's
+  dependency rule sound (importers and re-export chains), or extend it. The
+  oracle's adversarial fixtures are where that shows.
+- Track B carries a permanent tax on analyzer work (every table read in pass
+  2 recorded) and is a separate decision.
+
+## Alternatives considered
+
+- **Keep full re-analysis only.** Every added file costs a cold survey in
+  smart-test; the study's measurements show that dominates the workflow.
+- **A per-file first-pass cache alone (WI-kukor).** Saves at most about 67 s
+  of a 563 s cold survey here and leaves the linkers and pass 2 whole.
+- **A resident daemon holding the graph in memory.** Faster for tiny edits
+  (the study spent 7.3 of 9.4 s loading the old JSON map) but a new kind of
+  process to keep correct; left to a later decision.
