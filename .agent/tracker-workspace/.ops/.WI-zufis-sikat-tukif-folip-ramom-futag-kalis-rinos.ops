@@ -1,0 +1,38 @@
+- op: create  # d99e
+  at: '2026-12-14T10:53:55Z'  # d99e
+  by: agent  # d99e
+  actor: jgstern_agent  # d99e
+  clock: 1  # d99e
+  nonce: d99e  # d99e
+  data:  # d99e
+    kind: work_item  # d99e
+    title: "python.yaml rows keyed at a class the typeshed stub does not declare the method on are unreachable under scip-python (typing.TextIO vs typing.IO, logging.Handler, os._wrap_close)"  # d99e
+    status: todo_hard  # d99e
+    priority: 3  # d99e
+    parent:  # d99e
+    tags:  # d99e
+    - catalogue  # d99e
+    - verify_claims  # d99e
+    - analysis_quality  # d99e
+    isbefore: []  # d99e
+    duplicate_of: []  # d99e
+    not_duplicate_of: []  # d99e
+    pr_ref:  # d99e
+    description: "**Problem.** Some python.yaml rows sit at a type key the scip-python backend never produces, because the typeshed stub declares the method on a different class, and scip-python labels a call by the declaring class. Under the scip-python map those calls land on an unrowed slot.\n\n**Members (checked against scip-python 0.6.6's bundled typeshed, 2026-12-14).**\n- `typing.TextIO` rows (`read/readline/readlines` fs_read, `write/writelines` fs_write, call_site_undecidable, WI-jabus): typing.pyi's `class TextIO(IO[str])` declares only properties and `__enter__`; the 26 stream methods are declared on `typing.IO`. So `sys.stdout.write`, `sys.stdin.read` land on `typing.IO.*`, which has no row.\n- `os._wrap_close` ipc rows: the stub declares only `close` on `_wrap_close`, so `os.popen(...).read()/.write()` resolve to io classes (audit report, unverified); the existing `os._wrap_close` ipc_recv row lists `close` while its own note says close is not rowed.\n- logging: `emit`/`flush`/`close` are declared only on `logging.Handler`, and no row is keyed at `logging.Handler` or `logging.Logger` (verified by grep).\n\n**Why it matters now.** Today these slots are ungranted, so they withhold (protective). ADR-0016 §7's type rule (WI-zihuh) lets a grant whose row carries `types_read:` clear them; a grant on `typing`, `io` or `logging` must not get `types_read` until rows sit at the declaring keys. Keep the tree-sitter keys too: that arm types a receiver from its annotation (`TextIO`).\n\n**Extent not checked.** Other stdlib type-key rows (e.g. `pathlib.Path` methods PurePath declares; `zipfile`, `sqlite3`, `socket.socket`, `subprocess.Popen` rows) were not compared with the stub's declaring class.\n\nCLOSE WHEN: for every python.yaml row keyed at a type, the declaring class in the bundled typeshed has the same row (or the row is shown already at the declaring key), checked by a test that reads the stubs."  # d99e
+    fields: {}  # d99e
+- op: update  # 0516
+  at: '2026-12-15T03:37:49Z'  # 0516
+  by: agent  # 0516
+  actor: jgstern_agent  # 0516
+  clock: 2  # 0516
+  nonce: '0516'  # 0516
+  set:  # 0516
+    status: done  # 0516
+    title: "python.yaml rows keyed at a type also sit at the concrete stdlib class typeshed declares them on (generic declarers: WI-pajoj)"  # 0516
+- op: discuss  # c292
+  at: '2026-12-15T03:37:49Z'  # c292
+  by: agent  # c292
+  actor: jgstern_agent  # c292
+  clock: 3  # c292
+  nonce: c292  # c292
+  message: "Done in PR #2670 (dev 6748564f7). Narrowed to what was shown: rows whose declaring class is a CONCRETE stdlib module or class.\n\nEvidence (behavioral, production path): a fixture program analysed with the scip-python backend (HYPERGUMBO_SCIP_PYTHON=1) — its io-boundaries on dev before the PR left sqlite3.dbapi2.connect, _socket.socket.send, _socket.gethostbyname, genericpath.exists, os._Environ.copy, ctypes.LibraryLoader.LoadLibrary, socketserver.BaseServer.serve_forever and _warnings.warn as untraced external calls; on the branch each lands in its boundary. TestScipLabelsClassify pins the measured scip labels classifying through load_catalog().lookup_with_module.\n\nFiled repro re-run on dev 6748564f7: `smart-test packages/hypergumbo-core/tests/test_typeshed_declaring_keys.py` → 6 passed; `scripts/typeshed-declarers --check` → table is current. The test reads scip-python 0.6.6's bundled typeshed (scripts/typeshed-declarers writes tests/fixtures/typeshed_declarers.tsv) and requires, for every python row whose name typeshed declares elsewhere, a row at the declaring key with the same boundaries (or a non-empty subset where the receivers' rows disagree). 74 declaring-key rows added.\n\nAlso in the PR: py.py lets a declaring twin share its public type's bare name (receiver typing); asyncio.subprocess.create_subprocess_exec/_shell and multiprocessing.process.BaseProcess.start are HIGH_RISK_PRIMITIVES like their public twins; os._wrap_close.close stays rowed ipc_recv, as WI-kanor's test pins it (its own note says close only reaps; that disagreement is open).\n\nNOT ASSERTED: rows whose declaring class is generic (typing.IO, typing.Mapping, typing.MutableMapping, io.TextIOWrapper/TextIOBase/BufferedIOBase/IOBase, and anything in typing, typing_extensions, io, _io, builtins, abc, collections.abc) — the test exempts them; scip loses the receiver there (sys.stdout.write → typing.IO.write). Aliases (logging.fatal, io.open, unittest.main, threading.excepthook) and os.path.realpath produce no scip edge, so no row can catch them. Labels were measured on scip-python 0.6.6 only. logging.Handler/Logger type rows are not added (WI-zihuh PR 3).\nRESIDUAL: WI-pajoj (generic declarers lose the receiver under scip)."  # c292

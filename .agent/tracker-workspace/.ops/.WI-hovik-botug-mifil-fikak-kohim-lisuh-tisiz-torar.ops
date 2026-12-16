@@ -1,0 +1,21 @@
+- op: create  # e404
+  at: '2026-12-14T17:33:18Z'  # e404
+  by: agent  # e404
+  actor: jgstern_agent  # e404
+  clock: 1  # e404
+  nonce: e404  # e404
+  data:  # e404
+    kind: work_item  # e404
+    title: "Nine regex linkers read unmasked source: check whether a pattern in a comment or docstring makes an edge"  # e404
+    status: todo_hard  # e404
+    priority: 2  # e404
+    parent:  # e404
+    tags:  # e404
+    - linkers  # e404
+    - verify_claims  # e404
+    isbefore: []  # e404
+    duplicate_of: []  # e404
+    not_duplicate_of: []  # e404
+    pr_ref:  # e404
+    description: "**Mechanism.** A linker that runs a regex over source read raw (`_text_filters.read_source_text` / `read_source_bytes`, no tree-sitter parse) can take a pattern written in a docstring, comment or string as code. INV-lafop showed the cost: argparse_dispatch read a docstring's unclosed ``.set_defaults(`` and invented a dispatch edge that turned two self-claims violated. That was fixed for argparse_dispatch, go_cobra and go_memberlist (PR #2667).\n\n**Swept extent.** Linkers under packages/*/src/*/linkers/ that read through read_source_text/read_source_bytes and name no parser (grep on dev 1f33fde92): annotation_convention, crypto_flow, grpc, ipc, js_module, otp, phoenix_ipc, solidity_abi, view_template_django. Not checked: whether each matches with a regex, whether a comment-borne match can make an edge, and whether any reads raw text on purpose (read_source_text's docstring says it exists for linkers that must see comments).\n\nCLOSE WHEN: each of the nine is either moved to read_masked_source with a test that a pattern in a comment/docstring makes no edge, or has a one-line reason in its module docstring for reading comments, checked by a test."  # e404
+    fields: {}  # e404

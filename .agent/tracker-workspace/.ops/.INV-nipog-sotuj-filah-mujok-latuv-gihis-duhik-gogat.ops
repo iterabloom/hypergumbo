@@ -1,0 +1,38 @@
+- op: create  # 91b8
+  at: '2026-12-14T10:54:06Z'  # 91b8
+  by: agent  # 91b8
+  actor: jgstern_agent  # 91b8
+  clock: 1  # 91b8
+  nonce: 91b8  # 91b8
+  data:  # 91b8
+    kind: invariant  # 91b8
+    title: "A shipped python completeness grant clears I/O-performing functions that have no row (inspect.findsource, os.removedirs, tarfile.TarFile.list, pathlib.Path.link_to, ...)"  # 91b8
+    status: violated  # 91b8
+    priority: 2  # 91b8
+    parent:  # 91b8
+    tags:  # 91b8
+    - security  # 91b8
+    - catalogue  # 91b8
+    - verify_claims  # 91b8
+    isbefore: []  # 91b8
+    duplicate_of: []  # 91b8
+    not_duplicate_of: []  # 91b8
+    pr_ref:  # 91b8
+    description: "**Invariant.** A shipped `module_completeness` grant in python.yaml claims every call into its module with no row does no I/O. That claim is false for at least six granted modules today: each has an I/O-performing function or method with no row, so a call to it is an examined negative and a clean verdict passes over it.\n\n**Repro (one member).** `python3 -c \"import inspect; print('linecache' in inspect.getsource(inspect.findsource))\"` prints True: `inspect.findsource` reads the source file, and `inspect.getframeinfo` / `stack` / `getouterframes` / `getinnerframes` / `trace` / `getcomments` / `getabsfile` reach it. python.yaml rows only `getsource, getsourcefile, getsourcelines, getfile, getmodule` under `module: inspect` and grants `inspect` complete (retrieved 2026-08-15). A program whose only file read is `inspect.stack()` confirms \"never reads the host filesystem\".\n\n**Mechanism.** The grants were written against a reading of each module that missed functions; nothing checks a grant against the module. Members found by the ADR-0016 §7 re-read of 19 stdlib grants (reports in `~/hg_wt_scratch/zihuh_audit_{A,B,C}.md`, 2026-12-14; each member below checked against the stub or CPython 3.12 source):\n- inspect: findsource family above (verified).\n- os: removedirs, renames, chflags, sync, getenvb, setresuid, sched_setaffinity have no row anywhere in python.yaml (verified by grep); the audit lists about 25 (setre*/setres*/setgroups/sched_set*, environb, ...), not all verified.\n- tarfile.TarFile (granted exactly): `list` prints to stdout (verified: `print(` in its source); per the audit also add/gettarinfo (read host files), the make*/chown/chmod/utime extraction writes, the open classmethods.\n- pathlib.Path (granted exactly): `link_to` (3.8-3.11, stub-declared) has no row (verified).\n- logging: `warn`, `fatal` (audit, unverified); threading: `excepthook`/`__excepthook__` called directly write stderr (audit, unverified); builtins: `input(prompt)` writes the prompt, `print(file=f)` writes a file (audit, unverified); argparse: ArgumentParser exit/_print_message/error paths/parse_*intermixed*/_read_args_from_files, FileType('w') writes (audit, unverified).\n\n**Extent not checked.** The other 127 python.yaml grants; the 64 grants in docs/io-primitives-overlays/hypergumbo-self.yaml; rust (21), c (15), javascript (10), haskell (2), objc (1), swift (1).\n\nCLOSE WHEN: every member listed above has a row (or a recorded ruling that it is not I/O), and the 19 re-read grants each name in their notes the functions they were checked against; the unchecked extent moves to a residual item."  # 91b8
+    fields:  # 91b8
+      statement: "Every function or method an I/O catalogue's module_completeness grant covers that performs I/O has a row; a call to an unrowed name in a granted module does no I/O."  # 91b8
+      root_cause: "Grants were written from a reading of each module that missed functions, and nothing checks a grant against the module's surface."  # 91b8
+- op: discuss  # 77cf
+  at: '2026-12-14T22:04:40Z'  # 77cf
+  by: agent  # 77cf
+  actor: jgstern_agent  # 77cf
+  clock: 2  # 77cf
+  nonce: 77cf  # 77cf
+  message: "PR #2668 merged (dev 7080d1c3f). Members ROWED, each with a parametrized test in packages/hypergumbo-core/tests/test_python_grant_gaps.py: inspect findsource/getcomments/getabsfile/getframeinfo/getouterframes/getinnerframes/stack/trace (fs_read); os removedirs/renames/lchmod/chflags/lchflags/lockf/sync (fs_write), getenvb+environb (env_read), setreuid/setregid/setresuid/setresgid/setgroups/initgroups/setpgrp/sched_setaffinity/sched_setparam/sched_setscheduler (env_write), get_terminal_size/getresuid/getresgid/getgrouplist/getloadavg (host_info_read); resource getrlimit/getpagesize/getrusage; tarfile.TarFile open/taropen/gzopen/bz2open/xzopen (fs_read + fs_write, mode-discriminated), add/gettarinfo (fs_read), _extract_member/make*/chown/chmod/utime/addfile (fs_write), list (logging); pathlib.Path.link_to (fs_write); logging warn/fatal; threading excepthook/__excepthook__; builtins input (logging + ipc_recv, simultaneous); argparse FileType (mode-discriminated), ArgumentParser exit/_print_message (logging), _read_args_from_files (fs_read), parse_intermixed_args/parse_known_intermixed_args and the constructor (env_read + command_line_read); argparse.Action.__call__ (logging). Owner rulings applied: timezone reads are host_info_read; an internally emitted DeprecationWarning and argparse's terminal-width read are disclosed in the grant notes, not rowed.\n\nBehavioral evidence: the filed repro's program (inspect.stack() as the only read) is reported fs_read by io-boundaries on dev 7080d1c3f (test_python_grant_gaps end-to-end class; on e3b55b07f the same program produced no chain), as are os.removedirs, time.localtime and argparse.FileType('w').\n\nSTILL OPEN against CLOSE WHEN, so the item stays violated: (1) builtins print(file=f) writes a file but is rowed logging only, and no ruling is recorded; (2) grant notes were revised for 9 of the 19 re-read grants (argparse, argparse.Action, argparse.ArgumentParser, datetime.date, inspect, os, resource, tarfile.TarFile, threading); the other 10 do not yet name the functions they were checked against. The unchecked extent (127 other python grants, the self overlay's 64, rust/c/javascript/haskell/objc/swift) still moves to a residual item at closure."  # 77cf
+- op: discuss  # cfd3
+  at: '2026-12-15T03:46:41Z'  # cfd3
+  by: agent  # cfd3
+  actor: jgstern_agent  # cfd3
+  clock: 3  # cfd3
+  nonce: cfd3  # cfd3
+  message: "OWNER RULING (2026-12-15, in session): print(file=f) stays rowed as logging only; the builtins grant note discloses it instead of a row — print(file=f) writes through f, whose crossing is seen where the file is opened (open(..., 'w') is rowed fs_write) and at f.write. Options rejected: fs_write as a second boundary on every print (makes every stdout print a file write); an argument-keyed row on file= (keyword-keyed rows not checked as supported). Same shape as the argparse terminal-width and DeprecationWarning disclosures. To do: the note edit, in the next python catalogue PR."  # cfd3

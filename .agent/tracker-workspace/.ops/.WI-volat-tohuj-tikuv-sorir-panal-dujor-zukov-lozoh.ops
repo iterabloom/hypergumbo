@@ -1,0 +1,22 @@
+- op: create  # d2a1
+  at: '2026-12-16T00:18:26Z'  # d2a1
+  by: agent  # d2a1
+  actor: jgstern_agent  # d2a1
+  clock: 1  # d2a1
+  nonce: d2a1  # d2a1
+  data:  # d2a1
+    kind: work_item  # d2a1
+    title: "htrac keys: the root-safety check trusts a path group root can write without checking that group root has no member but root"  # d2a1
+    status: todo_hard  # d2a1
+    priority: 4  # d2a1
+    parent:  # d2a1
+    tags:  # d2a1
+    - docstring_audit  # d2a1
+    - tracker  # d2a1
+    - security  # d2a1
+    isbefore: []  # d2a1
+    duplicate_of: []  # d2a1
+    not_duplicate_of: []  # d2a1
+    pr_ref:  # d2a1
+    description: "Found by the 2026-12-15 docstring staleness audit (dev e71bcc2fd): a reviewer flagged it and a default-REJECT verifier re-reproduced it on a fixture of its own (reports under ~/hypergumbo_lab_notebook/staleness_audit_12152026/review and verify). Corpus impact not measured. MECHANISM: keys.py ~545 `if st.st_mode & 0o020 and st.st_gid != 0:` treats a root:root 0775 path as safe; the module docstring says a plan runs only when every path is root's \"and writable by no other account\". Deliberate (tests/test_keys.py ~514 asserts it), and on this host group root has no member but root, but the code never checks that assumption. CLOSE WHEN: the check either refuses a group-root-writable path when group root has another member, or the docstring states the assumption it rests on. r26, v05 (reproduced on a root:root 775 directory)."  # d2a1
+    fields: {}  # d2a1

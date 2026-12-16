@@ -1,0 +1,21 @@
+- op: create  # a8e9
+  at: '2026-12-14T19:32:19Z'  # a8e9
+  by: agent  # a8e9
+  actor: jgstern_agent  # a8e9
+  clock: 1  # a8e9
+  nonce: a8e9  # a8e9
+  data:  # a8e9
+    kind: work_item  # a8e9
+    title: "Row local-timezone reads as host_info_read in every catalogue, not only python"  # a8e9
+    status: todo_hard  # a8e9
+    priority: 3  # a8e9
+    parent:  # a8e9
+    tags:  # a8e9
+    - io_catalogue  # a8e9
+    - cross_language  # a8e9
+    isbefore: []  # a8e9
+    duplicate_of: []  # a8e9
+    not_duplicate_of: []  # a8e9
+    pr_ref:  # a8e9
+    description: "**Ruling (owner, 2026-12-14).** Reading the host's local timezone (TZ variable, /etc/localtime, the zoneinfo database) is host_info_read. Applied to python.yaml in the python grant gaps PR: time localtime/mktime/ctime/asctime/strftime/tzset, the time.timezone/altzone/daylight/tzname values, datetime fromtimestamp/astimezone/timestamp.\n\n**Mechanism.** Every catalogue's local-time conversions read the zone the same way, and a \"never reads host information\" claim passes over them while they are unrowed. test_clock_surface_vocabulary.py's TestTheRefusalsStayRefused still refuses C (\"time\", \"mktime\") as host_info_read (it refuses it as a clock read, and the check sees only the boundary); TestTimezoneReadsAreHostInfo covers python only.\n\n**Swept extent.** Python: done. Not checked: C (localtime, localtime_r, mktime, strftime with %Z, tzset, ctime), C++ (<chrono> current_zone, zoned_time), Rust (chrono Local, time::OffsetDateTime::now_local), Go (time.Local, time.Now().Local/In, LoadLocation), Java (ZoneId.systemDefault, TimeZone.getDefault), JS (Date#getTimezoneOffset, toLocale*, Intl.DateTimeFormat().resolvedOptions), Ruby (Time.now.zone, Time#localtime), PHP (date_default_timezone_get, date, localtime), erlang/elixir (calendar:local_time, :calendar.universal_time_to_local_time), and the other catalogues.\n\nCLOSE WHEN: each catalogue's local-timezone reads are rowed host_info_read (or recorded as having none), C's mktime refusal moves to a TestTimezoneReadsAreHostInfo entry, and that class is parametrized over every language."  # a8e9
+    fields: {}  # a8e9

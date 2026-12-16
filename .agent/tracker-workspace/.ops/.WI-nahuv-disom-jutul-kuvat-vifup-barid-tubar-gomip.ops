@@ -1,0 +1,27 @@
+- op: create  # cc2e
+  at: '2026-12-15T03:37:59Z'  # cc2e
+  by: agent  # cc2e
+  actor: jgstern_agent  # cc2e
+  clock: 1  # cc2e
+  nonce: cc2e  # cc2e
+  data:  # cc2e
+    kind: work_item  # cc2e
+    title: "ci-debug trace crashes when the selection index holds a path from another worktree"  # cc2e
+    status: todo_hard  # cc2e
+    priority: 3  # cc2e
+    parent:  # cc2e
+    tags:  # cc2e
+    - ci_debug  # cc2e
+    isbefore: []  # cc2e
+    duplicate_of: []  # cc2e
+    not_duplicate_of: []  # cc2e
+    pr_ref:  # cc2e
+    description: "**Repro.** After `git worktree remove ~/hg_wt/zufis`, `scripts/ci-debug trace` on the red full-suite run at 7080d1c3f (2026-12-15) crashed: scripts/scheduled-trace line 197 ran `git log --format=%H <green>..<red> -- /home/jgstern_agent/hg_wt/zufis/packages/hypergumbo-core/src/hypergumbo_core/analyze/registry.py` and git refused the path (outside the repository), raising CalledProcessError.\n\n**Mechanism.** `touched_files(index, test, root)` returns the files the selection index recorded a test touching, and a record made in a linked worktree carries that worktree's absolute paths. `History.changing` passes them to git unchanged, so one record from another checkout, or from a removed one, ends the whole trace. Not checked: which other readers of the index take its paths as repository-relative.\n\nCLOSE WHEN: `ci-debug trace` on a red run whose index rows came from another (or a removed) worktree reports its findings, shown by a test that seeds such a row."  # cc2e
+    fields: {}  # cc2e
+- op: discuss  # 42a8
+  at: '2026-12-15T23:55:11Z'  # 42a8
+  by: agent  # 42a8
+  actor: jgstern_agent  # 42a8
+  clock: 2  # 42a8
+  nonce: 42a8  # 42a8
+  message: "Second occurrence, 2026-12-15 22:21 UTC: ci-debug trace on the red full-suite run at 9cd25068c (pipeline 7742, failed step test-all-packages) crashed the same way, this time on paths under a worktree that still EXISTED (~/hg_wt/tuisearch), so the worktree need not have been removed: an index written from any linked worktree is enough. Traceback at scripts/scheduled-trace line 714 (trace). WI-gimir-kanil-zupag-tolar-narib-zabah-supat-nahot is my duplicate of this item."  # 42a8

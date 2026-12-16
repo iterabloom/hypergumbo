@@ -1,0 +1,22 @@
+- op: create  # 2d3b
+  at: '2026-12-16T00:17:58Z'  # 2d3b
+  by: agent  # 2d3b
+  actor: jgstern_agent  # 2d3b
+  clock: 1  # 2d3b
+  nonce: 2d3b  # 2d3b
+  data:  # 2d3b
+    kind: work_item  # 2d3b
+    title: "fsharp: a static member val auto-property gets a shape_id and gives its class one"  # 2d3b
+    status: todo_hard  # 2d3b
+    priority: 3  # 2d3b
+    parent:  # 2d3b
+    tags:  # 2d3b
+    - docstring_audit  # 2d3b
+    - fsharp  # 2d3b
+    - analysis_quality  # 2d3b
+    isbefore: []  # 2d3b
+    duplicate_of: []  # 2d3b
+    not_duplicate_of: []  # 2d3b
+    pr_ref:  # 2d3b
+    description: "Found by the 2026-12-15 docstring staleness audit (dev e71bcc2fd): a reviewer flagged it and a default-REJECT verifier re-reproduced it on a fixture of its own (reports under ~/hypergumbo_lab_notebook/staleness_audit_12152026/review and verify). Corpus impact not measured. REPRO: `type Auto() = static member val Count = 0` gives property Auto.Count hgshapeid4:2628e97ce0197dae and class Auto hgshapeid4:4d0deb6e2213a940; `type Plain() = member val Tag = 0` gives None for both (same with `with get, set`). MECHANISM: the grammar parses the static form as a `method_or_prop_defn` named `val` (fsharp.py ~927-930 already special-cases it for the kind); `_fsharp_member_has_body` (~618-625) counts any `method_or_prop_defn` child as a body, against its own docstring (\"an auto-property ... hold[s] none\") and the module docstring (a property \"with a body\"); `_fsharp_type_has_code` (~648-656) inherits it. CLOSE WHEN: the REPRO's static auto-property and its class get no shape_id, while a property with a body still does. r22, v08."  # 2d3b
+    fields: {}  # 2d3b

@@ -18,3 +18,10 @@
     pr_ref:  # 2205
     description: "In F#, `let rec f x = ... and g y = ...` emits f only: g, the `and` partner, emits no symbol, and f's span covers g's lines. The grammar gives the whole group as one function_or_value_defn whose children run `let, rec, <f lhs>, =, <f body>, and, <g lhs>, =, <g body>`; the analyzer reads the first binding only.\nRepro: a .fs file with `let rec isEven n = if n = 0 then true else isOdd (n - 1)\\nand isOdd n = if n = 0 then false else isEven (n - 1)`; run hypergumbo: isEven is a function spanning both lines, isOdd is absent, and calls to isOdd do not resolve.\nThe module docstring's \"Not emitted\" paragraph does not list it, and no test covers it. f's shape_id was already narrowed to its own binding (fsharp `_fsharp_own_definition`). OCaml emits each let_binding of a `let rec ... and` group.\nNot checked: `let ... and ...` without rec, and `and` partners of members.\nCLOSE WHEN: each binding of a `let rec ... and ...` group is emitted with its own span, and a call to a partner resolves to it."  # 2205
     fields: {}  # 2205
+- op: discuss  # 75c3
+  at: '2026-12-16T00:19:01Z'  # 75c3
+  by: agent  # 75c3
+  actor: jgstern_agent  # 75c3
+  clock: 2  # 75c3
+  nonce: 75c3  # 75c3
+  message: "2026-12-15 docstring audit (r22, v08) re-reproduced on dev e71bcc2fd: only `f` of `let rec f ... and g ...` is emitted, its span covers g, and g's call is credited to f. The fsharp module docstring's \"Not emitted\" list now names the partner."  # 75c3

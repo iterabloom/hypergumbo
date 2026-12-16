@@ -1,0 +1,23 @@
+- op: create  # b89d
+  at: '2026-12-16T00:17:36Z'  # b89d
+  by: agent  # b89d
+  actor: jgstern_agent  # b89d
+  clock: 1  # b89d
+  nonce: b89d  # b89d
+  data:  # b89d
+    kind: work_item  # b89d
+    title: "python: a route or registration handler declared in a function with parameters binds to a module-level namesake"  # b89d
+    status: todo_hard  # b89d
+    priority: 3  # b89d
+    parent:  # b89d
+    tags:  # b89d
+    - docstring_audit  # b89d
+    - python  # b89d
+    - call_graph  # b89d
+    - analysis_quality  # b89d
+    isbefore: []  # b89d
+    duplicate_of: []  # b89d
+    not_duplicate_of: []  # b89d
+    pr_ref:  # b89d
+    description: "Found by the 2026-12-15 docstring staleness audit (dev e71bcc2fd): a reviewer flagged it and a default-REJECT verifier re-reproduced it on a fixture of its own (reports under ~/hypergumbo_lab_notebook/staleness_audit_12152026/review and verify). Corpus impact not measured. REPRO: urls.py with a module-level `def index`, then `def build(prefix): def index(r): ...; return [path(\"a/\", index)]`, and the same shape under `def build0():` with path(\"b/\"). The UsageContext symbol_ref and route handler_ref for /a/ name the module-level index (urls.py:4-5:index); /b/ correctly names build0.index. MECHANISM: nested-function registry keys use the signature label of each enclosing def (py.py ~5470 `python_scope_labels(...)`, so `build(prefix).index`), while `_scopes_at` builds plain-name prefixes (`build.index`, py.py ~5609-5611); `_resolve_local_ref` misses the scoped key (~640) and falls back to the bare module-level key (~645). The module docstring (L64-68), the FileAnalysis.symbol_by_name comment and the registration comment all describe the plain-name chain as the key, so the intent is plain names. EXTENT: route extractors and `_extract_registration_usage_contexts` (same `_scopes_at`, read only). A def with an empty signature, no decorator and no async keeps the bare name and binds correctly. Not checked: other consumers of symbol_by_name keyed by plain chains. CLOSE WHEN: the REPRO binds /a/ to build(prefix)'s local index, and a nested function's registry key matches the chain `_scopes_at` builds (or the two are derived from one function). r02, v11."  # b89d
+    fields: {}  # b89d

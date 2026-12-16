@@ -1,0 +1,51 @@
+- op: create  # d604
+  at: '2026-12-14T02:03:47Z'  # d604
+  by: agent  # d604
+  actor: jgstern_agent  # d604
+  clock: 1  # d604
+  nonce: d604  # d604
+  data:  # d604
+    kind: work_item  # d604
+    title: "CODEOWNERS names @josh-iterabloom (the account with a seat), covers CI paths, and leaves the tracker's ops directories ownerless"  # d604
+    status: needs_human_review  # d604
+    priority: 2  # d604
+    parent:  # d604
+    tags:  # d604
+    - governance  # d604
+    - security  # d604
+    isbefore: []  # d604
+    duplicate_of: []  # d604
+    not_duplicate_of: []  # d604
+    pr_ref:  # d604
+    description: "GOVERNANCE PROPOSAL (CODEOWNERS is a governance file: owner approval required before any PR).\n\nWHY: CODEOWNERS names @jgstern on every line. The owner's admin account on iterabloom/hypergumbo is @josh-iterabloom; @jgstern is another account of the owner's that has no seat (a seat costs a third GitHub Business license), so GitHub ignores those entries and a \"require review from code owners\" rule would protect nothing (owner, 2026-12-13). Context: the forge settings ADR-0066 relies on (decision 7) and the governance-file rule, which today is a convention, not enforced by GitHub.\n\nPROPOSED CHANGE (one PR):\n1. CODEOWNERS: @jgstern -> @josh-iterabloom on all 14 entries and in the header comment.\n2. CODEOWNERS: add `/.woodpecker/` and `/.github/workflows/` owned by @josh-iterabloom, so a PR that changes CI cannot merge without the owner once code-owner review is required (the agent authored all 16 workflow commits since 2026-09; they would then wait for the owner).\n3. CODEOWNERS: add, after `/.agent/`, owner-less carve-outs `/.agent/tracker/.ops/` and `/.agent/tracker-workspace/.ops/`, so tracker auto-sync PRs (57 since 2026-12-01) do not wait for review. Nothing new is exposed: tracker data merges without review today; signed ops (ADR-0066) are its protection.\n4. tests/test_codeowners_governance.py: docstring names @josh-iterabloom; test_every_codeowners_entry_has_an_owner allows owner-less lines only for exactly those two ops paths.\nAGENTS.md is NOT touched (its governance list stays as is; CODEOWNERS covering more than it is allowed by the existing test).\n\nTAKES EFFECT only when branch protection (or a ruleset) on dev and main has \"Require review from Code Owners\" on (the owner's setting 4).\n\nCLOSE WHEN: the PR is merged with the owner's approval, and a test shows the two carve-outs are the only owner-less lines."  # d604
+    fields: {}  # d604
+- op: update  # ee3c
+  at: '2026-12-14T02:04:04Z'  # ee3c
+  by: agent  # ee3c
+  actor: jgstern_agent  # ee3c
+  clock: 2  # ee3c
+  nonce: ee3c  # ee3c
+  set:  # ee3c
+    status: todo_hard  # ee3c
+- op: discuss  # 9a58
+  at: '2026-12-14T02:04:04Z'  # 9a58
+  by: agent  # 9a58
+  actor: jgstern_agent  # 9a58
+  clock: 3  # 9a58
+  nonce: 9a58  # 9a58
+  message: "Owner approval (2026-12-13, in session): 'i give my approval. you can merge with auto-pr without --gov whenever convenient'. Approves the change as described (all four parts)."  # 9a58
+- op: update  # f38e
+  at: '2026-12-14T02:12:23Z'  # f38e
+  by: agent  # f38e
+  actor: jgstern_agent  # f38e
+  clock: 4  # f38e
+  nonce: f38e  # f38e
+  set:  # f38e
+    status: done  # f38e
+- op: discuss  # 2245
+  at: '2026-12-14T02:12:23Z'  # 2245
+  by: agent  # 2245
+  actor: jgstern_agent  # 2245
+  clock: 5  # 2245
+  nonce: '2245'  # 2245
+  message: "Merged in PR #2649 with the owner's approval (auto-pr without --gov, as approved). Verified on origin/dev: CODEOWNERS has 16 entries naming @josh-iterabloom and none naming @jgstern; the two ops directories are owner-less, below /.agent/. tests/test_codeowners_governance.py: test_only_the_tracker_ops_directories_are_ownerless (the two, and their order), test_every_owner_is_the_seated_account, test_ci_definitions_are_owned; all three failed on the old file and pass. NOT ASSERTED: that GitHub enforces it (needs the owner's branch protection or ruleset with 'Require review from Code Owners'); that GitHub parses the file without errors (the repository's CODEOWNERS errors view would show it; not checked). RESIDUAL: none filed; the forge settings are the owner's."  # 2245

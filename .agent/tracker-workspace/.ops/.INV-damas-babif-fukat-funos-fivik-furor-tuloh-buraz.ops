@@ -36,3 +36,10 @@
   clock: 3  # ff36
   nonce: ff36  # ff36
   message: "RE-CHECK 2026-11-02 on dev ae02786fca (WI-jomik acceptance sweep, after PR #2004: shared resolvers no longer guess among tied candidates; PR #2006: a Rust method call never binds a free function). VERDICT: STILL_REPRODUCES. Repro run: The item’s repro at /home/jgstern_agent/hypergumbo_lab_notebook/jomik_member_recheck_11022026/scratch_B/damas: Data/Lib.agda defines mapper; Use.agda has open import Data.Lib renaming (mapper to lm), go x = lm x, go2 x = mapper x. Run with hypergumbo survey.. Observed: Only one references edge: agda:Use.agda:8-8:go2:function -> agda:Data/Lib.agda:3-3:mapper:function L9. Node agda:Use.agda:5-5:go:function exists but has no outgoing references edge.. Note: My fixture uses {A : Set} -> A -> A signatures instead of Agda.Builtin.Nat; the shape is otherwise the filed one. Fixtures: /home/jgstern_agent/hypergumbo_lab_notebook/jomik_member_recheck_11022026/scratch_*/."  # ff36
+- op: discuss  # 2fe0
+  at: '2026-12-16T00:19:01Z'  # 2fe0
+  by: agent  # 2fe0
+  actor: jgstern_agent  # 2fe0
+  clock: 4  # 2fe0
+  nonce: 2fe0  # 2fe0
+  message: "2026-12-15 docstring audit (r24, v09) re-reproduced on dev e71bcc2fd: with `open import A renaming (double to twice)`, quad n = twice (twice n) has no edge to A.double; quad2 = double n does. agda.py ~854-857 still discards the aliases. The module docstring is left stating the intent."  # 2fe0
