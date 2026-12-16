@@ -1,0 +1,23 @@
+- op: create  # 6a0e
+  at: '2026-12-16T02:31:26Z'  # 6a0e
+  by: agent  # 6a0e
+  actor: jgstern_agent  # 6a0e
+  clock: 1  # 6a0e
+  nonce: 6a0e  # 6a0e
+  data:  # 6a0e
+    kind: work_item  # 6a0e
+    title: "load_catalog keeps no result between calls (4-7 ms each, a fresh object every time), so any per-lookup caller brings back the 11.0.0 slowdown"  # 6a0e
+    status: todo_soft  # 6a0e
+    priority: 3  # 6a0e
+    parent:  # 6a0e
+    tags:  # 6a0e
+    - perf  # 6a0e
+    - performance  # 6a0e
+    - io_catalogue  # 6a0e
+    - structural  # 6a0e
+    isbefore: []  # 6a0e
+    duplicate_of: []  # 6a0e
+    not_duplicate_of: []  # 6a0e
+    pr_ref:  # 6a0e
+    description: "CONDITION. `hypergumbo_core.io_boundary.load_catalog(language, overlay_paths, include_defaults)` keeps no result between calls. Each call re-reads the catalogue files (its own, its parent's, every default overlay and every overlay path), deep-copies the parsed YAML out of `yaml_catalogs.parse_yaml_once`, and builds a new `IoBoundaryCatalog`. So any caller that asks once per lookup, per symbol or per edge pays the whole cost each time, and nothing stops a new caller from doing so.\n\nREPRO (dev 2601c91e7, 2026-12-15, editable install, after one warm-up call):\n\n    python3 -c \"\n    import time\n    from hypergumbo_core.io_boundary import load_catalog\n    load_catalog('python')\n    for lang in ('python','c','javascript'):\n        t=time.perf_counter()\n        for _ in range(50): load_catalog(lang)\n        print(lang, (time.perf_counter()-t)/50*1000, 'ms/call')\n    print(load_catalog('python') is load_catalog('python'))\n    \"\n\nObserved: python 5.57 ms, c 4.02 ms, javascript 6.80 ms a call; a new object each call (`False`).\n\nWHY IT MATTERS. This is how the 11.0.0 slowdown happened (c13fb62fd; fixed in 20d102da5, PR #2628, WI-hobov). `_ModuleFiles._started_from_outside` in py.py called `load_catalog(\"python\")` once per lookup of a module outside the repository: 87,730 calls and 340.8 s of a 546.6 s Python pass on this repository. The fix moved that one caller out of the loop. The loader itself is unchanged, so the next per-lookup call in any analyzer, linker or core pass brings the same cost back, and no test or gate would catch it.\n\nSWEPT EXTENT (code reading, 2026-12-15). Every current call site is outside the hot path, called at most once per language per run or per command:\n- At module import: haskell.py (_derive_haskell_gated_names, _derive_haskell_prelude_exports), js_ts.py (_derive_js_constructor_types, _derive_js_assignable_rows), py.py:1078.\n- Cached by the caller: jvm_implicit_imports._catalogued_callables (lru_cache), c._c_ambiguous_names (_C_AMBIGUOUS_CACHE), io_boundary.declared_by_an_included_header (_INCLUDED_HEADER_CATALOGS), the cli.py:13520 ecosystem pass (a per-language dict).\n- Once per pass or command: py.py _ModuleFiles.__init__, py_deps.py:387, linkers/dependency.py:408, cli.py:6146 (per language), taint.py:2328 (per language), verify_claims.py:4148 (per language), catalogue_inventory.py:213, is_language_supported, in_progress_languages, kind_assertion_census.\n- taint._io_primitive_names falls back to load_catalog only when a caller passes no io_names; the production callers (cli.py:8320/8333/8368) always pass it.\nNOT CHECKED: per-call cost in paths other than file loading (regex compiles, tree walks); loaders not named load_/read_/get_.\n\nDESIGN CONSTRAINTS FOR THE FIX.\n- IoBoundaryCatalog is a mutable @dataclass (io_boundary.py:1050). A shared cached instance would let one caller's change leak into every other caller, the hazard parse_yaml_once avoids by deep-copying. Either freeze what a catalogue exposes or return a copy that is cheaper than a rebuild.\n- The cache key must cover what decides the result: language, include_defaults, overlay_paths, and the contents of the default-overlay and user-overlay files (an overlay edited between two calls in one process, as in tests or a long-lived `serve`, must be seen). Keying on file contents follows parse_yaml_once's rule (\"a path is never a key\").\n- Errors must not be cached: a bad overlay must raise on every call, naming that call's file.\n- Tests that patch catalogue files or overlay directories may depend on today's no-cache behaviour (compare INV-goga). Sweep them for that.\n\nCLOSE WHEN: a second load_catalog call with the same arguments and unchanged files does no file reads and no YAML deep-copy (a test counts the reads, as the test of 20d102da5 counts loads), a call made after an overlay file changes returns the changed catalogue, a caller that changes the returned catalogue does not change what the next caller gets, and the repro above shows warm calls under 0.1 ms."  # 6a0e
+    fields: {}  # 6a0e
