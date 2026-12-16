@@ -2753,19 +2753,10 @@ class TrackerApp(App[None]):
         # Record the forensic race-log path in prefs so the user can
         # always locate it. Persisted lazily — only when the path in
         # prefs disagrees with the live value.
-        expected_rlp = str(self._tracker_set.race_log_path)
-        if prefs.get("race_log_path", "") != expected_rlp:
-            _save_tui_preferences(
-                self._prefs_path,
-                self._hidden_statuses,
-                self._custom_order,
-                hidden_tags=self._hidden_tags,
-                toggle_sessions=self._toggle_sessions,
-                last_filters=self._last_filters,
-                hide_tagged=self._hide_tagged,
-                human_read_state=self._human_read_state,
-                race_log_path=expected_rlp,
-            )
+        if prefs.get("race_log_path", "") != str(
+            self._tracker_set.race_log_path,
+        ):
+            self._save_preferences()
         self._refresh_tier()
         self._load_items()
         self._update_status_filter_bar()
@@ -3910,19 +3901,7 @@ class TrackerApp(App[None]):
         self._custom_order[a_idx], self._custom_order[b_idx] = (
             self._custom_order[b_idx], self._custom_order[a_idx]
         )
-        # Pass ALL v2 fields. The v1-schema fallback (when no v2 kwargs
-        # are passed) drops human_read_state, hidden_tags, toggle_sessions,
-        # last_filters, hide_tagged, and race_log_path from the file. The
-        # next TUI session that loads the file would see those as
-        # defaults / empty, silently corrupting user state.
-        if not _save_tui_preferences(
-            self._prefs_path, self._hidden_statuses, self._custom_order,
-            hidden_tags=self._hidden_tags,
-            toggle_sessions=self._toggle_sessions,
-            last_filters=self._last_filters,
-            hide_tagged=self._hide_tagged,
-            human_read_state=self._human_read_state,
-        ):
+        if not self._save_preferences():
             self.notify("Could not save display order (permission denied)",
                         severity="warning")
         self._selected_item_id = item.id
@@ -4164,14 +4143,7 @@ class TrackerApp(App[None]):
         sessions = list(self._toggle_sessions)
         if self._current_session_counts:
             sessions.append(self._current_session_counts)
-        if not _save_tui_preferences(
-            self._prefs_path, self._hidden_statuses, self._custom_order,
-            hidden_tags=self._hidden_tags,
-            toggle_sessions=sessions,
-            last_filters=self._last_filters,
-            hide_tagged=self._hide_tagged,
-            human_read_state=self._human_read_state,
-        ):
+        if not self._save_preferences(toggle_sessions=sessions):
             self.notify("Could not save preferences (permission denied)",
                         severity="warning")
         await super().action_quit()
@@ -4749,13 +4721,31 @@ class TrackerApp(App[None]):
 
     def _save_human_read_state(self) -> None:
         """Persist the human read state to the preferences file."""
-        _save_tui_preferences(
+        self._save_preferences()
+
+    def _save_preferences(
+        self, *, toggle_sessions: list[dict[str, int]] | None = None,
+    ) -> bool:
+        """Write every preference the app holds; False if the write failed.
+
+        The one place the app saves its preferences, so no save can leave a
+        key out: ``_save_tui_preferences`` writes a v2 key only when it is
+        passed, and a key left out is erased from the file. That includes
+        ``race_log_path``, the forensic race log's path, which the user must
+        always be able to find (history: WI-kufis). *toggle_sessions*
+        replaces the stored sessions (quit appends the current one).
+        """
+        return _save_tui_preferences(
             self._prefs_path, self._hidden_statuses, self._custom_order,
             hidden_tags=self._hidden_tags,
-            toggle_sessions=self._toggle_sessions,
+            toggle_sessions=(
+                self._toggle_sessions if toggle_sessions is None
+                else toggle_sessions
+            ),
             last_filters=self._last_filters,
             hide_tagged=self._hide_tagged,
             human_read_state=self._human_read_state,
+            race_log_path=str(self._tracker_set.race_log_path),
         )
 
     # ------------------------------------------------------------------
