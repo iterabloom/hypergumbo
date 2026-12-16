@@ -1,0 +1,198 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Propose parts for one file: Louvain, then hubs, orphans and small parts.
+
+THE STEPS, in order.
+
+1. LOUVAIN over the units that have at least one same-file link
+   (:mod:`.louvain`), weights = how many links join two units.
+2. HUBS. A unit that uses units in :data:`HUB_PARTS` or more other parts (a
+   parser builder that names every command) would pull every part into one;
+   it goes to the FACADE, the module left at the file's old path, with every
+   unit that uses it, so no part has to import the facade. A unit used by
+   :data:`HUB_PARTS` or more other parts (the shared loader every command
+   calls) goes to the BASE module, with every unit it uses, so the base
+   imports no part. Hubs are only looked for when Louvain found at least
+   :data:`HUB_PARTS` parts. A unit that is both goes to the base; if that
+   leaves the base and the facade in a cycle, :mod:`.cycles` says so.
+3. SMALL PARTS. A part with fewer than ``min_part_lines`` lines merges into
+   the part it has the most links with (ties: the earlier part), smallest
+   first, until none is left or none can merge. The facade and the base never
+   merge: they are roles, not features.
+4. ORPHANS. A unit with no same-file link is placed by its outside
+   fingerprint (:mod:`.graph`): into the part whose units' fingerprints share
+   the most with it (Jaccard over the union; ties: the earlier part), marked
+   ``placed_by: fingerprint``. With nothing shared it goes to the
+   ``unconnected`` part, marked ``placed_by: none``. Orphans are placed after
+   the small parts merge, so a lone orphan never keeps a part alive.
+
+Parts are numbered by their first unit's line; each is named after its
+largest unit, a hint for the reader, not a proposal of a module name.
+"""
+from __future__ import annotations
+
+from collections import defaultdict
+from dataclasses import dataclass, field
+from typing import Any, Mapping
+
+from . import louvain
+from .graph import FileGraph, jaccard, pair
+from .units import FileUnits, Unit
+
+#: A unit touching this many other parts is a hub.
+HUB_PARTS = 3
+
+#: Default floor below which a part merges into its best neighbour.
+MIN_PART_LINES = 200
+
+FACADE = "facade"
+BASE = "base"
+UNCONNECTED = "unconnected"
+
+
+@dataclass
+class Part:
+    """One proposed module."""
+
+    id: str  # axis: identity
+    role: str  # axis: bounded-enum — "part", "facade", "base", "unconnected"
+    units: list[Unit] = field(default_factory=list)
+
+    @property
+    def lines(self) -> int:
+        """Lines of the units it holds."""
+        return sum(u.lines for u in self.units)
+
+    @property
+    def name_hint(self) -> str:
+        """The largest unit's name (the earliest on a tie)."""
+        if not self.units:
+            return ""
+        return max(self.units, key=lambda u: (u.lines, -u.start_line)).name
+
+
+@dataclass
+class Proposal:
+    """Where every unit of the file goes, and why."""
+
+    parts: list[Part]
+    part_of: dict[str, str]
+    placed_by: dict[str, str]
+    modularity: float
+    louvain_parts: int
+
+
+def _directed(graph: FileGraph) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
+    uses: dict[str, set[str]] = defaultdict(set)
+    used_by: dict[str, set[str]] = defaultdict(set)
+    for link in graph.links:
+        uses[link.src_unit].add(link.dst_unit)
+        used_by[link.dst_unit].add(link.src_unit)
+    return uses, used_by
+
+
+def _closure(start: set[str], step: Mapping[str, set[str]], exclude: set[str]) -> set[str]:
+    seen = set(start)
+    todo = sorted(start)
+    while todo:
+        for nxt in sorted(step.get(todo.pop(), set())):
+            if nxt not in seen and nxt not in exclude:
+                seen.add(nxt)
+                todo.append(nxt)
+    return seen
+
+
+def _hubs(
+    group: dict[str, int], uses: Mapping[str, set[str]], used_by: Mapping[str, set[str]],
+) -> tuple[set[str], set[str]]:
+    """(base, facade) unit sets, closures included (module docstring, step 2)."""
+    if len(set(group.values())) < HUB_PARTS:
+        return set(), set()
+    in_hubs = {u for u in group
+               if len({group[s] for s in used_by.get(u, set()) if group[s] != group[u]}) >= HUB_PARTS}
+    out_hubs = {u for u in group
+                if len({group[d] for d in uses.get(u, set()) if group[d] != group[u]}) >= HUB_PARTS}
+    base = _closure(in_hubs, uses, set())
+    facade = _closure(out_hubs - base, used_by, base)
+    return base, facade
+
+
+def _merge_small(groups: dict[int, set[str]], graph: FileGraph, lines: Mapping[str, int],
+                 min_part_lines: int) -> dict[int, set[str]]:
+    def size(g: int) -> int:
+        return sum(lines[u] for u in groups[g])
+
+    while True:
+        small = sorted((g for g in groups if size(g) < min_part_lines), key=lambda g: (size(g), g))
+        merged = False
+        for g in small:
+            ties: dict[int, float] = defaultdict(float)
+            for other, members in groups.items():
+                if other == g:
+                    continue
+                for a in groups[g]:
+                    for b in members:
+                        ties[other] += graph.weights.get(pair(a, b), 0.0)
+            best = sorted((g2 for g2, w in ties.items() if w > 0), key=lambda g2: (-ties[g2], g2))
+            if best:
+                groups[best[0]] |= groups.pop(g)
+                merged = True
+                break
+        if not merged:
+            return groups
+
+
+def propose(fu: FileUnits, graph: FileGraph, min_part_lines: int = MIN_PART_LINES) -> Proposal:
+    """The proposal for ``fu`` (module docstring)."""
+    linked = sorted({link.src_unit for link in graph.links} | {link.dst_unit for link in graph.links})
+    community = louvain.partition(linked, graph.weights)
+    modularity = louvain.modularity(graph.weights, community)
+    uses, used_by = _directed(graph)
+    base, facade = _hubs(community, uses, used_by)
+    groups: dict[int, set[str]] = defaultdict(set)
+    for unit, c in community.items():
+        if unit not in base and unit not in facade:
+            groups[c].add(unit)
+    lines = {u.id: u.lines for u in fu.units}
+    groups = _merge_small(dict(groups), graph, lines, min_part_lines)
+
+    by_id = {u.id: u for u in fu.units}
+    placed_by = dict.fromkeys(linked, "same_file_links")
+    fingerprint_of = {g: frozenset().union(*(graph.fingerprints.get(u, frozenset()) for u in m))
+                      for g, m in groups.items()}
+    unconnected: set[str] = set()
+    for unit in sorted(u.id for u in fu.units if u.id not in placed_by):
+        own = graph.fingerprints.get(unit, frozenset())
+        scored = sorted(((jaccard(own, fingerprint_of[g]), g) for g in groups), key=lambda t: (-t[0], t[1]))
+        if scored and scored[0][0] > 0:
+            groups[scored[0][1]].add(unit)
+            placed_by[unit] = "fingerprint"
+        else:
+            unconnected.add(unit)
+            placed_by[unit] = "none"
+
+    def first_line(units: set[str]) -> int:
+        return min(by_id[u].start_line for u in units)
+
+    parts: list[Part] = []
+    for n, g in enumerate(sorted(groups, key=lambda g: (first_line(groups[g]), g)), start=1):
+        parts.append(Part(f"part-{n}", "part", _ordered(groups[g], by_id)))
+    for role, members in ((FACADE, facade), (BASE, base), (UNCONNECTED, unconnected)):
+        if members:
+            parts.append(Part(role, role, _ordered(members, by_id)))
+    part_of = {u.id: p.id for p in parts for u in p.units}
+    return Proposal(parts=parts, part_of=part_of, placed_by=placed_by,
+                    modularity=modularity, louvain_parts=len(set(community.values())))
+
+
+def _ordered(ids: set[str], by_id: Mapping[str, Unit]) -> list[Unit]:
+    return sorted((by_id[i] for i in ids), key=lambda u: (u.start_line, u.id))
+
+
+def part_fingerprint_summary(part: Part, graph: FileGraph) -> dict[str, Any]:
+    """Per part: how many outside files use it and how many it uses (a column, never a weight)."""
+    users: set[str] = set()
+    callees: set[str] = set()
+    for unit in part.units:
+        for tag in graph.fingerprints.get(unit.id, frozenset()):
+            (users if tag.startswith("u:") else callees).add(tag[2:])
+    return {"outside_user_files": len(users), "outside_used_files": len(callees)}

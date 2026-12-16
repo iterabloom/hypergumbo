@@ -214,6 +214,7 @@ hypergumbo test-coverage       # Analyze test coverage (transitive)
 hypergumbo dead-code-maybe     # Find code unreachable from entry points (candidates, not verdicts)
 hypergumbo repeat-finder       # Find structurally identical implementations (refactoring leads)
 hypergumbo jank [path]         # Churn over history, by package and quarter
+hypergumbo split-suggest FILE  # Propose how to split one long file into parts
 hypergumbo catalog             # List analysis passes (analyzers, linkers) and framework patterns
 hypergumbo config              # Show per-language configuration (dataflow, I/O, function summaries)
 hypergumbo compact --input F   # Crop a survey to its most central, connected symbols; summarize the rest
