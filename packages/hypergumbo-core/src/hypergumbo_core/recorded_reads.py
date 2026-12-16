@@ -16,8 +16,9 @@ This module is the facade that makes that checkable:
   (:meth:`Recorder.replay` takes the tuple under ``name`` and splits it the
   same way). :meth:`Recorder.read_whole` records a whole read the caller
   makes itself, such as a file's own symbols as the pass found them.
-* Reading a table whole (iterating it, ``len``, ``items``) adds its name to
-  ``whole``; writing to it adds it to ``writes``. A recorder with writes is not
+* Asking whether a table is empty (``if table:``, ``table or {}``) or how
+  big it is (``len``) records that one answer. Reading it whole (iterating
+  it, ``keys``, ``items``) adds its name to ``whole``; writing to it adds it to ``writes``. A recorder with writes is not
   ``reusable``: the file changed shared state another file may read. A whole
   read is replayable only by comparing the whole table, which
   :meth:`Recorder.replay` does.
@@ -30,7 +31,8 @@ sorted), dataclasses by their fields less ``origin_run_id`` (it names the run,
 not the analysis). An AST node is described by its type and position. Any
 other object is described by its identity, so it never compares equal across
 runs: an unknown is a change, never a silent stale hit. ``located=False``
-also drops spans and line numbers and the span part of a node id
+also drops spans, line numbers and ``line_span`` (a span's height) and the
+span part of a node id
 (``lang:path:start-end:name:kind``), which is the location-free comparison the
 plan's dirty-set measurement asks for: a line shift above a definition then
 changes nothing a caller read.
@@ -51,7 +53,8 @@ from typing import Any, Callable, Iterable, Mapping
 
 _SPAN_ID = re.compile(r"^([^:]+:.*):\d+-\d+:([^:]*:[^:]*)$")
 _LOCATION_FIELDS = frozenset({"span", "line", "lineno", "start_line", "end_line",
-                              "col_offset", "end_lineno", "end_col_offset"})
+                              "col_offset", "end_lineno", "end_col_offset",
+                              "line_span"})
 _RUN_FIELDS = frozenset({"origin_run_id"})
 _MISSING: Any = object()
 _MAX_DEPTH = 40
@@ -147,9 +150,15 @@ class Recorder:
             self._whole_answers[table] = (fingerprint(target),
                                           fingerprint(target, located=False))
 
-    def replay(self, tables: Mapping[str, Any], *, located: bool = True) -> list[Read]:
+    def replay(self, tables: Mapping[str, Any], *, located: bool = True,
+               translate: Callable[[str], str] | None = None) -> list[Read]:
         """The reads whose answers differ when re-run against ``tables``
-        (a table missing from ``tables`` makes every read of it differ)."""
+        (a table missing from ``tables`` makes every read of it differ).
+
+        ``translate``, used only when ``located`` is False, maps each string
+        in a read's arguments before the read is re-run: a key that named a
+        node by its located id is re-pointed at the later run's id for the
+        same location-free node."""
         differ: list[Read] = []
         tables = _flatten(tables)
         for name in sorted(self.whole):
@@ -162,11 +171,27 @@ class Recorder:
             if target is _MISSING:
                 differ.append(read)
                 continue
-            now = _perform(target, read.op, read.args, dict(read.kwargs))
+            args, kwargs = read.args, dict(read.kwargs)
+            if translate is not None and not located:
+                args = _translated(args, translate)
+                kwargs = {k: _translated(v, translate) for k, v in kwargs.items()}
+            now = _perform(target, read.op, args, kwargs)
             then = read.answer if located else read.answer_free
             if fingerprint(now, located=located) != then:
                 differ.append(read)
         return differ
+
+
+def _translated(value: Any, translate: Callable[[str], str]) -> Any:
+    """``value`` with every string in it, inside tuples and lists too,
+    passed through ``translate``."""
+    if isinstance(value, str):
+        return translate(value)
+    if isinstance(value, tuple):
+        return tuple(_translated(v, translate) for v in value)
+    if isinstance(value, list):
+        return [_translated(v, translate) for v in value]
+    return value
 
 
 def _flatten(tables: Mapping[str, Any]) -> dict[str, Any]:
@@ -187,6 +212,10 @@ def _perform(target: Any, op: str, args: tuple[Any, ...], kwargs: dict[str, Any]
             return target[args[0]]
         if op == "in":
             return args[0] in target
+        if op == "bool":
+            return bool(target)
+        if op == "len":
+            return len(target)
         if op == "get":
             answer = target.get(args[0], _MISSING)
             return ("missing",) if answer is _MISSING else answer
@@ -228,10 +257,14 @@ class _RecordingMapping:
         return iter(self._whole())
 
     def __len__(self) -> int:
-        return len(self._whole())
+        answer = len(self._target)
+        self._rec._record(self._name, "len", (), {}, answer)
+        return answer
 
     def __bool__(self) -> bool:
-        return bool(self._whole())
+        answer = bool(self._target)
+        self._rec._record(self._name, "bool", (), {}, answer)
+        return answer
 
     def keys(self) -> Iterable[Any]:
         keys: Iterable[Any] = self._whole().keys()

@@ -133,7 +133,7 @@ def test_replay_covers_every_operation_and_a_missing_or_changed_table() -> None:
     assert bool(view) and view.copy() == table
     assert rec.writes == set() and rec.reusable
     assert rec.replay({"t": dict(table)}) == []
-    assert {d.op for d in rec.replay({})} == {"whole", "[]", "in"}
+    assert {d.op for d in rec.replay({})} == {"whole", "[]", "in", "bool"}
     changed = dict(table, extra=2)
     assert [d.op for d in rec.replay({"t": changed})] == ["whole"]
     assert rec.wrap("none", None) is None
@@ -165,3 +165,62 @@ def test_a_tuple_of_tables_is_wrapped_item_by_item_and_a_whole_read_can_be_decla
     assert rec.replay({"maps": ({"a": 1}, {"b": 2}), "own": [1, 2]}) == []
     assert [d.table for d in rec.replay({"maps": ({"a": 1}, {"b": 3}), "own": [1]})] == [
         "own", "maps[1]"]
+
+
+def test_asking_whether_a_table_is_empty_or_how_big_is_not_a_whole_read() -> None:
+    """``x or {}`` and ``if x:`` on a table read only its emptiness, and
+    ``len`` only its size; counting them as whole reads tied every file that
+    guards a lookup that way to every change in the table."""
+    rec = rr.Recorder()
+    view = rec.wrap("t", {"a": 1})
+    assert bool(view) and len(view) == 1
+    assert rec.whole == set()
+    assert [(r.op, r.args) for r in rec.reads] == [("bool", ()), ("len", ())]
+    assert rec.replay({"t": {"b": 2}}) == []
+    assert [d.op for d in rec.replay({"t": {}})] == ["bool", "len"]
+    assert [d.op for d in rec.replay({"t": {"a": 1, "b": 2}})] == ["len"]
+
+
+def test_a_location_free_replay_can_re_point_keys_that_name_a_moved_node() -> None:
+    """A table keyed by node id misses after its node moves, though nothing
+    else changed; ``translate`` maps a recorded key to the later run's id
+    for the same location-free node, so the location-free replay matches."""
+    old_id = "python:s.py:10-40:Store:class"
+    new_id = "python:s.py:11-41:Store:class"
+    rec = rr.Recorder()
+    view = rec.wrap("fields", {old_id: {"_dir": "Path"}})
+    assert view.get(old_id) == {"_dir": "Path"}
+    later = {"fields": {new_id: {"_dir": "Path"}}}
+    assert [d.op for d in rec.replay(later, located=False)] == ["get"]
+    moved = {old_id: new_id}
+    assert rec.replay(later, located=False, translate=lambda s: moved.get(s, s)) == []
+    assert [d.op for d in rec.replay(later, translate=lambda s: moved.get(s, s))] == ["get"]
+
+
+    class Index:
+        def __init__(self, known: str) -> None:
+            self.known = known
+
+        def has(self, ids: list[str], limit: int = 0) -> bool:
+            return self.known in ids
+
+    rec = rr.Recorder()
+    assert rec.wrap("index", Index(old_id)).has([old_id, "x"], limit=1)
+    assert rec.replay({"index": Index(new_id)}, located=False,
+                      translate=lambda s: moved.get(s, s)) == []
+
+
+def test_a_symbols_line_span_is_a_location() -> None:
+    """``line_span`` is the span's height, so a comment added inside a
+    function changes it; the location-free fingerprint drops it with the
+    span."""
+    @dataclass
+    class Measured:
+        id: str
+        span: tuple[int, int]
+        line_span: int
+
+    a = Measured("python:m.py:1-5:f:function", (1, 5), 5)
+    b = Measured("python:m.py:1-6:f:function", (1, 6), 6)
+    assert rr.fingerprint(a, located=False) == rr.fingerprint(b, located=False)
+    assert rr.fingerprint(a) != rr.fingerprint(b)

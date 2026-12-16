@@ -90,7 +90,15 @@ non-goal is narrowed to a resident daemon.
      can have changed. A recorded survey of `hypergumbo-tracker` is
      byte-identical to a plain one. Two tables are read whole by most files
      (the interprocedural parameter types by 137 of 139, the import table by
-     91), so reuse needs those reads narrowed to the keys used first.
+     91). Those were emptiness guards (`x or {}`); emptiness and size are now
+     reads of their own, and no file reads another file's table whole.
+     Replayed over ten commits (step 4's measurement), the recorded reads
+     never missed a file whose edges changed. Compared with locations, a
+     comment-only commit touching 8 files reached 82 (75 with really changed
+     edges, all through moved line numbers); compared without locations,
+     with a key that named a moved node re-pointed at its new id, it reached
+     only its own 8. So exact reuse (step 9) pays only once stored edges are
+     re-pointed the same way, which is what it does.
 
 3. **The cache key names every input.** The repository fingerprint covers
    every file that can change the output, not an allowlist of 18 source
