@@ -18,11 +18,21 @@ MODES
     every run with the first. Before any incremental code can be trusted at
     L0, two full runs have to agree there; this measures whether they do.
 
-``incremental --repo PATH --edits EDITS.json``
-    Mode 2, incremental against full: apply each edit to a scratch copy of the
-    tree in turn, update the graph from the previous step's graph (chained, as
-    a real user would), survey the edited tree in full, and compare. Added by
-    the graph updater (``hypergumbo_core/incremental.py``).
+``incremental (--repo PATH | --bed) (--edits EDITS.yaml | --generate N)``
+    Mode 2, incremental against full, for the Track A graph updater
+    (``hypergumbo_core/incremental.py``). The base tree is surveyed once; each
+    edit is applied to a fresh copy of it, the base graph is updated from the
+    edit's changes alone, the edited copy is surveyed in full, and the two
+    graphs are compared at L1 and L2 (L0 is Track B's target, not this one's).
+    ``--chained`` applies the edits one after another instead, each update
+    starting from the previous one's graph, as a user editing all day would.
+    Edits use the smart-test bed's format (``{file, old, new}``,
+    ``{file, append}``, ``{file, delete: true}``, ``{file, write}``);
+    ``--bed`` takes the bed's tree, and ``--generate N --seed S`` writes N
+    adversarial edits for the tree: line shifts, a renamed definition whose
+    callers stay, a deleted module, an added module called from an old one,
+    and a new call into a sibling module. A refused update is reported as
+    refused, not as a disagreement.
 
 Each mode prints one line per comparison and writes the whole report as JSON
 to ``--report`` when given. Exit 0 when every comparison agrees at every level
@@ -35,8 +45,10 @@ time and never beside a test run.
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import os
+import random
 import shutil
 import subprocess
 import sys
@@ -45,7 +57,12 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
+from hypergumbo_core import incremental as inc
 from hypergumbo_core import incremental_oracle as oracle
+
+BED = Path(__file__).resolve().parent.parent / "tests" / "fixtures" / "smart-test-bed"
+_SKIP_DIRS = {".git", "__pycache__", "node_modules", ".venv", "venv", ".mypy_cache",
+              ".pytest_cache", ".ruff_cache"}
 
 SURVEY_FLAGS = ("--reproducible", "--no-sketch-fan-out", "--no-handler-slices",
                 "--no-progress")
@@ -150,6 +167,212 @@ def cmd_full(args: argparse.Namespace) -> int:
     return 0 if all_equal else 1
 
 
+def _copy_tree(src: Path, dest: Path) -> None:
+    shutil.copytree(src, dest, ignore=shutil.ignore_patterns(*_SKIP_DIRS), symlinks=True)
+
+
+def _materialize_bed(dest: Path) -> None:
+    for src in sorted((BED / "tree").rglob("*.in")):
+        out = dest / src.relative_to(BED / "tree").with_suffix("")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src, out)
+
+
+def apply_ops(root: Path, edit: dict[str, Any]) -> dict[str, str]:
+    """Apply one edit's ops to ``root``; the changes as the updater takes them."""
+    changes: dict[str, str] = {}
+    for op in edit["ops"]:
+        rel = op["file"]
+        path = root / rel
+        existed = path.exists()
+        if op.get("delete"):
+            path.unlink()
+            kind = "deleted"
+        else:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if "write" in op:
+                path.write_text(op["write"])
+            elif "append" in op:
+                path.write_text(path.read_text() + op["append"])
+            else:
+                text = path.read_text()
+                if text.count(op["old"]) != 1:
+                    raise RuntimeError(f"{edit['name']}: `old` occurs "
+                                       f"{text.count(op['old'])} times in {rel}")
+                path.write_text(text.replace(op["old"], op["new"]))
+            kind = "modified" if existed else "added"
+        prior = changes.get(rel)
+        if prior == "added" and kind == "deleted":
+            changes.pop(rel)
+        else:
+            changes[rel] = "added" if prior == "added" else kind
+    return changes
+
+
+def _top_functions(text: str) -> list[tuple[str, int]]:
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return []
+    return [(n.name, n.lineno) for n in tree.body
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and not n.name.startswith("__")]
+
+
+def generate_edits(root: Path, count: int, seed: int) -> list[dict[str, Any]]:
+    """Adversarial edits for a Python tree (module docstring), each against the
+    base tree. Only files in a package (a directory with ``__init__.py``) are
+    edited, so relative imports in added code resolve."""
+    rng = random.Random(seed)  # noqa: S311 - a reproducible choice, not a secret
+    files = sorted(p.relative_to(root).as_posix() for p in root.rglob("*.py")
+                   if not (set(p.relative_to(root).parts) & _SKIP_DIRS))
+    packaged = [f for f in files if Path(f).name != "__init__.py"
+                and (root / Path(f).parent / "__init__.py").exists()]
+    texts = {f: (root / f).read_text(encoding="utf-8", errors="replace") for f in packaged}
+    called: list[tuple[str, str]] = []
+    everything = "\n".join((root / f).read_text(encoding="utf-8", errors="replace")
+                           for f in files)
+    for f in packaged:
+        for name, _ in _top_functions(texts[f]):
+            if texts[f].count(f"def {name}(") == 1 and everything.count(f"{name}(") > 1:
+                called.append((f, name))
+    index = inc.ImportIndex(texts)
+    imported = [f for f in packaged if index.importers_of({f})]
+    kinds = ["shift", "rename", "delete", "add-module", "add-call"]
+    edits: list[dict[str, Any]] = []
+    for number in range(count):
+        kind = kinds[number % len(kinds)]
+        name = f"{kind}-{number}"
+        if kind == "shift":
+            f = rng.choice(packaged)
+            edits.append({"name": name, "ops": [{"file": f, "write": "\n\n\n" + texts[f]}]})
+        elif kind == "rename" and called:
+            f, fn = rng.choice(called)
+            edits.append({"name": name, "ops": [
+                {"file": f, "old": f"def {fn}(", "new": f"def {fn}_renamed_{number}("}]})
+        elif kind == "delete" and imported:
+            f = rng.choice(imported)
+            edits.append({"name": name, "ops": [{"file": f, "delete": True}]})
+        elif kind == "add-module":
+            f = rng.choice(packaged)
+            new = (Path(f).parent / f"_oracle_new_{number}.py").as_posix()
+            edits.append({"name": name, "ops": [
+                {"file": new, "write": f"def oracle_new_{number}():\n    return {number}\n"},
+                {"file": f, "append": f"\n\ndef _oracle_uses_{number}():\n"
+                                      f"    from ._oracle_new_{number} import oracle_new_{number}\n"
+                                      f"    return oracle_new_{number}()\n"}]})
+        else:
+            sibling = [(g, fn) for g, fn in called
+                       if Path(g).parent in {Path(x).parent for x in packaged}]
+            if not sibling:
+                continue
+            g, fn = rng.choice(sibling)
+            peers = [x for x in packaged if Path(x).parent == Path(g).parent and x != g]
+            if not peers:
+                continue
+            f = rng.choice(peers)
+            edits.append({"name": name, "ops": [
+                {"file": f, "append": f"\n\ndef _oracle_calls_{number}():\n"
+                                      f"    from .{Path(g).stem} import {fn}\n"
+                                      f"    return {fn}\n"}]})
+    return edits
+
+
+def _load_edits(path: str) -> list[dict[str, Any]]:
+    text = Path(path).read_text()
+    if path.endswith((".yaml", ".yml")):
+        import yaml  # the bed's own format; PyYAML is a core dependency
+
+        loaded: list[dict[str, Any]] = yaml.safe_load(text)
+        return loaded
+    loaded_json: list[dict[str, Any]] = json.loads(text)
+    return loaded_json
+
+
+def cmd_incremental(args: argparse.Namespace) -> int:
+    work = Path(args.work or tempfile.mkdtemp(prefix="hg-oracle-inc-"))
+    work.mkdir(parents=True, exist_ok=True)
+    base = work / "base"
+    if base.exists():
+        shutil.rmtree(base)
+    if args.bed:
+        _materialize_bed(base)
+    else:
+        _copy_tree(Path(args.repo).resolve(), base)
+    if args.edits:
+        edits = _load_edits(args.edits if not args.bed or Path(args.edits).exists()
+                            else str(BED / "edits.yaml"))
+    elif args.bed:
+        edits = _load_edits(str(BED / "edits.yaml"))
+    else:
+        edits = generate_edits(base, args.generate, args.seed)
+    (work / "edits.json").write_text(json.dumps(edits, indent=1))
+    started = time.monotonic()
+    graph = inc.survey(base, work / "base-survey")
+    base_seconds = time.monotonic() - started
+    print(f"base: {base_seconds:.1f} s, {len(graph['nodes'])} nodes, "
+          f"{len(graph['edges'])} edges, {len(edits)} edits")
+    rows: list[dict[str, Any]] = []
+    all_equal = True
+    tree = work / "tree"
+    if args.chained:
+        if tree.exists():
+            shutil.rmtree(tree)
+        _copy_tree(base, tree)
+    for number, edit in enumerate(edits):
+        if not args.chained:
+            if tree.exists():
+                shutil.rmtree(tree)
+            _copy_tree(base, tree)
+            current = graph
+        else:
+            current = graph
+        changes = apply_ops(tree, edit)
+        row: dict[str, Any] = {"edit": edit["name"], "changes": changes}
+        started = time.monotonic()
+        try:
+            updated, plan = inc.update(tree, current, changes, work / f"inc-{number}")
+        except inc.UpdateRefused as exc:
+            row["refused"] = str(exc)
+            print(f"{edit['name']}: refused ({exc})")
+            rows.append(row)
+            if args.chained:
+                graph = inc.survey(tree, work / f"full-{number}")
+            continue
+        except subprocess.CalledProcessError as exc:
+            row["error"] = str(exc)
+            print(f"{edit['name']}: subset survey failed ({exc})")
+            rows.append(row)
+            all_equal = False
+            if args.chained:
+                graph = inc.survey(tree, work / f"full-{number}")
+            continue
+        row["update_seconds"] = round(time.monotonic() - started, 2)
+        row["redo"] = sorted(plan.redo)
+        row["context"] = len(plan.context)
+        started = time.monotonic()
+        full = inc.survey(tree, work / f"full-{number}")
+        row["full_seconds"] = round(time.monotonic() - started, 2)
+        report = oracle.Report((oracle.compare_graphs(updated, full),
+                                oracle.compare_answers(updated, full,
+                                                       max_seeds=args.max_seeds)))
+        row["report"] = report.as_dict()
+        all_equal = all_equal and report.equal
+        print(_line(f"{edit['name']} (redo {len(plan.redo)}, context {len(plan.context)}, "
+                    f"update {row['update_seconds']} s, full {row['full_seconds']} s)",
+                    report))
+        rows.append(row)
+        if args.chained:
+            graph = updated
+        if not args.keep:
+            shutil.rmtree(work / f"full-{number}", ignore_errors=True)
+            shutil.rmtree(work / f"inc-{number}", ignore_errors=True)
+    _write(args.report, {"mode": "incremental", "chained": args.chained,
+                         "base_seconds": round(base_seconds, 1), "edits": rows,
+                         "equal": all_equal})
+    return 0 if all_equal else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--hg", default=shutil.which("hypergumbo") or "hypergumbo",
@@ -170,6 +393,20 @@ def build_parser() -> argparse.ArgumentParser:
     full.add_argument("--work", help="directory for the surveys (default: a new temp dir)")
     full.add_argument("--keep", action="store_true", help="keep every run's survey")
     full.set_defaults(func=cmd_full)
+    incremental = sub.add_parser("incremental",
+                                 help="mode 2: the graph updater against full surveys")
+    where = incremental.add_mutually_exclusive_group(required=True)
+    where.add_argument("--repo")
+    where.add_argument("--bed", action="store_true", help="the smart-test bed's tree")
+    incremental.add_argument("--edits", help="edits file (YAML or JSON, the bed's format)")
+    incremental.add_argument("--generate", type=int, default=10,
+                             help="without --edits, generate this many edits")
+    incremental.add_argument("--seed", type=int, default=0)
+    incremental.add_argument("--chained", action="store_true",
+                             help="apply the edits in turn, updating the last graph")
+    incremental.add_argument("--work", help="directory for the work (default: a temp dir)")
+    incremental.add_argument("--keep", action="store_true", help="keep every survey")
+    incremental.set_defaults(func=cmd_incremental)
     return parser
 
 

@@ -28,6 +28,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 ### Development tools and CI
 
+- **`scripts/incremental-oracle incremental` checks the Track A graph updater against full surveys** (ADR-0068). `hypergumbo_core.incremental` patches a graph for Python edits by re-analysing the edited files and their importers beside what they import, and refuses manifest, package and non-Python changes. On the smart-test bed's 23 edits and the field report's six-step sequence every update matched a full survey's nodes, edges and file answers (one edit, a JSON fixture, was refused); on 10 generated edits to `hypergumbo-tracker` (line shifts, renames, deleted and added modules, new calls) all ten matched, each update taking 7 to 18 s where a full survey took 35 to 40 s.
 - **`scripts/incremental-oracle` compares a candidate graph with a full run at three levels**: the bytes of two `--reproducible` surveys, the node and edge sets, and the files the reverse walk names for every file as a seed. Its `full` mode surveys one tree several times with different worker caps and compares every run with the first. ADR-0068 (proposed) sets out incremental analysis on that basis.
 - **`prepare-release` and `bump-version` find the previous release by version**, so the compare link needs no `PREV_TAG`.
 - **The background test-graph rebuild clears its own checkout when a killed run left it locked.**

@@ -61,10 +61,10 @@ non-goal is narrowed to a resident daemon.
      files own, and keeps every other row, re-pointing kept edges whose
      target moved within an edited file by a location-free key (path, name,
      kind, occurrence). It is proved at L2 and refuses, with a reason, any
-     change it cannot bound: a manifest (`pyproject.toml`, `setup.py`,
-     `setup.cfg`), an added or deleted `__init__.py`, a source file of a
-     language other than Python, or a non-source file the old graph has nodes
-     in. A refusal means a full analysis, never an empty answer.
+     change it cannot bound: a manifest (`pyproject.toml`, `setup.cfg`, a
+     `setup.py` outside any package), an added or deleted `__init__.py`, or
+     any other file an analyzer reads that is not Python. A refusal means a
+     full analysis, never an empty answer.
    - **Track B, exact incremental surveys** (byte-identical to a full run).
      It needs the analyzer's second pass, the linkers and the post-processing
      made incremental through recorded reads (the plan's sections 5.3 to
