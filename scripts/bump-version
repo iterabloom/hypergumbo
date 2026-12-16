@@ -50,6 +50,8 @@ fi
 
 # Get project root
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=scripts/lib/release-tags.sh
+source "$SCRIPT_DIR/lib/release-tags.sh"
 PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
 cd "$PROJECT_ROOT"
 
@@ -202,8 +204,8 @@ if [[ -n "$TRACKER_VERSION" ]]; then
         echo "  Updated: $TRACKER_INIT"
     fi
 else
-    # No --tracker flag: warn if tracker source changed since last tag
-    LAST_TAG=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || echo "")
+    # No --tracker flag: warn if tracker source changed since the previous release
+    LAST_TAG=$(previous_release_tag "$NEW_VERSION")
     if [[ -n "$LAST_TAG" && -f "$TRACKER_PYPROJECT" ]]; then
         TRACKER_CHANGES=$(git diff --name-only "$LAST_TAG"..HEAD -- packages/hypergumbo-tracker/src/ 2>/dev/null || echo "")
         if [[ -n "$TRACKER_CHANGES" ]]; then

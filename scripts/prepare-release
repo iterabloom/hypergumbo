@@ -112,6 +112,8 @@ fi
 
 # Get project root
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=scripts/lib/release-tags.sh
+source "$SCRIPT_DIR/lib/release-tags.sh"
 PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
 cd "$PROJECT_ROOT"
 
@@ -286,7 +288,7 @@ if grep -q "^## Version History" CHANGELOG.md; then
         exit 1
     fi
     REPO_URL=$(sed -n 's#^\[Unreleased\]: \(.*\)/compare/.*#\1#p' CHANGELOG.md | head -1)
-    PREV_TAG="${PREV_TAG:-$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)}"
+    PREV_TAG="${PREV_TAG:-$(previous_release_tag "$VERSION")}"
     if [[ -n "$REPO_URL" && -n "$PREV_TAG" ]] && ! grep -q "^\[$VERSION\]:" CHANGELOG.md; then
         if ! $DRY_RUN; then
             sed -i "s#^\[Unreleased\]: .*#[Unreleased]: $REPO_URL/compare/v$VERSION...HEAD\n[$VERSION]: $REPO_URL/compare/$PREV_TAG...v$VERSION#" CHANGELOG.md

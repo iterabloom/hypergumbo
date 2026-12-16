@@ -79,8 +79,9 @@ def _pins(text: str) -> list[tuple[str, str]]:
 
 
 def test_bump_version_moves_every_package_and_every_internal_pin(tmp_path: Path):
-    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "lib").mkdir(parents=True)
     shutil.copy2(REPO_ROOT / "scripts" / "bump-version", tmp_path / "scripts")
+    shutil.copy2(REPO_ROOT / "scripts" / "lib" / "release-tags.sh", tmp_path / "scripts" / "lib")
     for pyproject in PACKAGES_DIR.glob("*/pyproject.toml"):
         rel = pyproject.relative_to(REPO_ROOT)
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
