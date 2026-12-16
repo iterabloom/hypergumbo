@@ -1,0 +1,168 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Which catalogue families may be shared, and how an overlay is checked.
+
+WHICH FAMILIES. Exactly the ones hypergumbo-core's registry marks
+user-extensible: a ``user_channel`` in ``yaml_catalogs.YAML_CATALOGS``
+(:func:`accepted_families`). The list is read from the registry, never kept
+here, so a family that gains or loses its channel is accepted or refused with
+no edit in this package. A test pins that every accepted family has a
+validator below, so a newly extensible family fails loudly here instead of
+being published unchecked.
+
+HOW AN OVERLAY IS CHECKED. Through the family's OWN loader in core, the code
+that will read the file once it is installed (:func:`validate_overlay`). A
+second, hand-written schema here would drift from the loader and pass files the
+loader refuses; asking the loader means a malformed overlay is refused before it
+leaves the publisher's machine, and again before it reaches a reader's
+catalogue home. Several of these readers are module-private in core (taint's
+per-file loaders, function summaries' ``_read_summary_file``,
+library_signatures' ``_rows_from``): they are the only per-file entry points
+those families have, and the tests here call them for real, so a rename in core
+fails this package's tests rather than passing a bad overlay.
+
+THE TIER STAMP. :func:`stamp_community` rewrites an overlay so its top-level
+``provenance:`` says ``community``. The loaders take a file's trust tier from
+that line (ADR-0061 ruling 3): community rows can add a detection but never
+count as examined, while a file with NO line counts as vouched for by the user.
+Everything ``pull`` installs goes through this stamp, whatever the payload
+claimed, so a network peer can never vouch on the reader's behalf. The overlay
+is re-emitted from its parsed form, which also drops comments and any YAML
+tags or anchors the author wrote; what lands on disk is plain data.
+"""
+
+from __future__ import annotations
+
+import tempfile
+from pathlib import Path
+from typing import Callable, Dict, Tuple
+
+import yaml
+
+__all__ = [
+    "VALIDATORS",
+    "OverlayError",
+    "accepted_families",
+    "stamp_community",
+    "validate_overlay",
+]
+
+COMMUNITY = "community"
+
+
+class OverlayError(ValueError):
+    """An overlay is for a family that cannot be shared, or does not load."""
+
+
+def accepted_families() -> Tuple[str, ...]:
+    """The user-extensible families, from core's registry, sorted."""
+    from hypergumbo_core.yaml_catalogs import YAML_CATALOGS
+
+    return tuple(sorted(s.directory for s in YAML_CATALOGS if s.user_channel))
+
+
+def _frameworks(path: Path) -> None:
+    from hypergumbo_core.framework_patterns import FrameworkPatternDef
+    from hypergumbo_core.yaml_catalogs import read_catalogue_yaml
+
+    data = read_catalogue_yaml(path, what="framework pattern file")
+    FrameworkPatternDef.from_dict(data)
+
+
+def _dataflow_patterns(path: Path) -> None:
+    from hypergumbo_core.yaml_catalogs import CatalogueError, read_catalogue_yaml
+
+    # The loader reads only ``library_patterns`` from a user file
+    # (dataflow._with_user_library_patterns) and refuses it unless it is a
+    # list of mappings; the same check, the same refusal.
+    data = read_catalogue_yaml(path, what="dataflow pattern file")
+    rows = data.get("library_patterns") or []
+    if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
+        raise CatalogueError(
+            f"dataflow pattern file {path}: 'library_patterns:' must be a list of mappings.")
+
+
+def _io_primitives(path: Path) -> None:
+    from hypergumbo_core.io_boundary import load_overlay_catalog
+
+    load_overlay_catalog(path)
+
+
+def _taint_sources(path: Path) -> None:
+    from hypergumbo_core.taint import _load_source_yaml
+
+    _load_source_yaml(path)
+
+
+def _taint_sinks(path: Path) -> None:
+    from hypergumbo_core.taint import _load_sink_yaml
+
+    _load_sink_yaml(path)
+
+
+def _taint_sanitizers(path: Path) -> None:
+    from hypergumbo_core.taint import _load_sanitizer_yaml
+
+    _load_sanitizer_yaml(path)
+
+
+def _function_summaries(path: Path) -> None:
+    from hypergumbo_core.function_summaries import _read_summary_file
+
+    _read_summary_file(path)
+
+
+def _library_signatures(path: Path) -> None:
+    from hypergumbo_core.library_signatures import _rows_from
+
+    for section in ("signatures", "package_variables", "tuple_returns", "member_types"):
+        _rows_from(path, section)
+
+
+#: family -> a check that raises when the file would not load.
+VALIDATORS: Dict[str, Callable[[Path], None]] = {
+    "frameworks": _frameworks,
+    "dataflow_patterns": _dataflow_patterns,
+    "io_primitives": _io_primitives,
+    "taint_sources": _taint_sources,
+    "taint_sinks": _taint_sinks,
+    "taint_sanitizers": _taint_sanitizers,
+    "function_summaries": _function_summaries,
+    "library_signatures": _library_signatures,
+}
+
+
+def validate_overlay(family: str, text: str) -> None:
+    """Raise :class:`OverlayError` unless ``text`` is a loadable ``family`` overlay."""
+    if family not in accepted_families():
+        raise OverlayError(
+            f"family {family!r} cannot be shared; shareable families: "
+            f"{', '.join(accepted_families())}")
+    validator = VALIDATORS.get(family)
+    if validator is None:  # pragma: no cover - pinned by test_every_family_has_a_validator
+        raise OverlayError(f"no validator for family {family!r}")
+    with tempfile.TemporaryDirectory(prefix="hg-social-") as tmp:
+        path = Path(tmp) / "overlay.yaml"
+        path.write_text(text, encoding="utf-8")
+        try:
+            validator(path)
+        except Exception as exc:  # every loader refusal, whatever its type
+            raise OverlayError(f"{family} overlay does not load: {exc}") from exc
+
+
+def stamp_community(text: str) -> str:
+    """``text`` re-emitted with ``provenance: community`` at the top level.
+
+    Raises :class:`OverlayError` for a document that is not a mapping, which no
+    family's loader accepts anyway.
+    """
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise OverlayError(f"overlay is not YAML ({exc})") from exc
+    if not isinstance(data, dict):
+        raise OverlayError("overlay is not a YAML mapping")
+    stamped = {"provenance": COMMUNITY}
+    stamped.update((k, v) for k, v in data.items() if k != "provenance")
+    header = "# Installed by `hypergumbo social pull`. Delete the provenance line\n" \
+             "# below only if you have read these rows and vouch for them.\n"
+    return header + yaml.safe_dump(stamped, sort_keys=False, allow_unicode=True)

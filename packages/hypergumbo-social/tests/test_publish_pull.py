@@ -1,0 +1,212 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""publish --to-dir and pull --from-dir, with the community-tier guarantee."""
+
+from __future__ import annotations
+
+import pytest
+import yaml
+
+from hypergumbo_core.catalogue_home import analysis_channel_token, user_channel_files
+from hypergumbo_core.function_summaries import clear_summary_cache, load_function_summaries
+from hypergumbo_social.envelope import build_envelope, mirror_path, serialize
+from hypergumbo_social.families import OverlayError
+from hypergumbo_social.paths import catalogue_home
+from hypergumbo_social.publish import PublishError, prepare, write_to_dir
+from hypergumbo_social.pull import PREFIX, PullReport, collect, install, installed_name, merge
+
+from .conftest import SAMPLE_FILES, sample_overlay
+from .helpers import new_identity, summary_overlay
+
+
+def _publish(tmp_path, ident, family, text, name="o.yaml"):
+    src = tmp_path / name
+    src.write_text(text)
+    return prepare(ident, family, src)
+
+
+def _pull(roots, followed, home):
+    report = PullReport()
+    envelopes = merge(collect(root, report) for root in roots)
+    return install(envelopes, set(followed), home, report)
+
+
+@pytest.mark.parametrize("family", sorted(SAMPLE_FILES))
+def test_publish_each_family_and_republish_is_a_noop(tmp_path, family):
+    ident = new_identity()
+    env = _publish(tmp_path, ident, family, sample_overlay(family))
+    path, written = write_to_dir(env, tmp_path / "mirror")
+    assert written and path == tmp_path / "mirror" / mirror_path(env)
+    again = _publish(tmp_path, ident, family, sample_overlay(family))
+    assert write_to_dir(again, tmp_path / "mirror")[1] is False or again != env
+
+
+def test_republish_same_bytes_is_a_noop(tmp_path):
+    env = _publish(tmp_path, new_identity(), "function_summaries", summary_overlay("x.f"))
+    write_to_dir(env, tmp_path / "m")
+    assert write_to_dir(env, tmp_path / "m")[1] is False
+
+
+def test_publish_refuses_malformed_yaml_and_unreadable_and_oversized(tmp_path, monkeypatch):
+    ident = new_identity()
+    with pytest.raises(OverlayError):
+        _publish(tmp_path, ident, "frameworks", "id: [unclosed\n")
+    with pytest.raises(PublishError, match="cannot read"):
+        prepare(ident, "frameworks", tmp_path / "missing.yaml")
+    monkeypatch.setattr("hypergumbo_social.publish.MAX_ENVELOPE_BYTES", 10)
+    with pytest.raises(PublishError, match="at most 10"):
+        _publish(tmp_path, ident, "function_summaries", summary_overlay("x.f"))
+
+
+def test_pulled_overlay_changes_analysis_output_as_community_tier(xdg, tmp_path):
+    clear_summary_cache()
+    assert "zz_social_test.helper" not in load_function_summaries()
+    ident = new_identity()
+    env = _publish(tmp_path, ident, "function_summaries", summary_overlay("zz_social_test.helper"))
+    write_to_dir(env, tmp_path / "m")
+    report = _pull([tmp_path / "m"], {ident.public_key_hex}, catalogue_home())
+    assert len(report.installed) == 1
+    clear_summary_cache()
+    summary = load_function_summaries()["zz_social_test.helper"]
+    assert summary.community is True and summary.user_supplied is False
+    clear_summary_cache()
+
+
+@pytest.mark.parametrize("claimed", ["builtin", ""])
+def test_hostile_or_missing_provenance_is_installed_as_community(xdg, tmp_path, claimed):
+    ident = new_identity()
+    env = _publish(tmp_path, ident, "function_summaries",
+                   summary_overlay("zz.hostile", provenance=claimed))
+    write_to_dir(env, tmp_path / "m")
+    report = _pull([tmp_path / "m"], {ident.public_key_hex}, catalogue_home())
+    (installed,) = report.installed
+    assert installed.name == installed_name(env)
+    assert yaml.safe_load(installed.read_text())["provenance"] == "community"
+
+
+def test_tampered_and_unfollowed_envelopes_install_nothing(xdg, tmp_path):
+    mine, stranger = new_identity(), new_identity()
+    good = _publish(tmp_path, stranger, "function_summaries", summary_overlay("zz.s"))
+    write_to_dir(good, tmp_path / "m")
+    tampered = dict(_publish(tmp_path, mine, "function_summaries", summary_overlay("zz.t")))
+    path, _ = write_to_dir(tampered, tmp_path / "m")
+    tampered["payload"] = summary_overlay("zz.evil")
+    path.write_bytes(serialize(tampered))
+    report = _pull([tmp_path / "m"], {mine.public_key_hex}, catalogue_home())
+    assert report.installed == []
+    assert report.not_followed == 1
+    assert any("payload_sha256" in r for r in report.rejected)
+
+
+def test_misplaced_symlinked_oversized_files_are_rejected(xdg, tmp_path):
+    ident = new_identity()
+    env = _publish(tmp_path, ident, "function_summaries", summary_overlay("zz.m"))
+    root = tmp_path / "m"
+    wrong = root / "feeds" / ident.public_key_hex / ("0" * 64 + ".json")
+    wrong.parent.mkdir(parents=True)
+    wrong.write_bytes(serialize(env))
+    (wrong.parent / "link.json").symlink_to(wrong)
+    (wrong.parent / "big.json").write_bytes(b" " * (64 * 1024 + 1))
+    report = PullReport()
+    assert collect(root, report) == {}
+    assert len(report.rejected) == 3
+    assert collect(tmp_path / "empty", report) == {}
+
+
+def test_payload_that_stops_loading_once_stamped_is_rejected(xdg, tmp_path, monkeypatch):
+    ident = new_identity()
+    env = _publish(tmp_path, ident, "function_summaries", summary_overlay("zz.x"))
+    write_to_dir(env, tmp_path / "m")
+
+    def refuse(family, text):
+        raise OverlayError("nope")
+
+    monkeypatch.setattr("hypergumbo_social.pull.validate_overlay", refuse)
+    report = _pull([tmp_path / "m"], {ident.public_key_hex}, catalogue_home())
+    assert report.installed == [] and "nope" in report.rejected[0]
+
+
+def test_unshareable_family_in_a_signed_envelope_is_rejected(xdg, tmp_path):
+    ident = new_identity()
+    env = build_envelope(ident, "cfg_nodes", "a: 1\n")
+    write_to_dir(env, tmp_path / "m")
+    report = _pull([tmp_path / "m"], {ident.public_key_hex}, catalogue_home())
+    assert "cannot be shared" in report.rejected[0]
+
+
+def test_two_mirrors_merge_by_content_and_repull_is_unchanged(xdg, tmp_path):
+    ident = new_identity()
+    a = _publish(tmp_path, ident, "function_summaries", summary_overlay("zz.a"))
+    b = _publish(tmp_path, ident, "function_summaries", summary_overlay("zz.b"))
+    for root, envs in [("m1", [a, b]), ("m2", [a])]:
+        for e in envs:
+            write_to_dir(e, tmp_path / root)
+    roots = [tmp_path / "m1", tmp_path / "m2"]
+    report = _pull(roots, {ident.public_key_hex}, catalogue_home())
+    assert len(report.installed) == 2
+    again = _pull(roots, {ident.public_key_hex}, catalogue_home())
+    assert again.installed == [] and again.unchanged == 2
+
+
+def test_unfollow_then_pull_removes_that_authors_files_only(xdg, tmp_path):
+    keep, drop = new_identity(), new_identity()
+    for ident, fn in [(keep, "zz.keep"), (drop, "zz.drop")]:
+        write_to_dir(_publish(tmp_path, ident, "function_summaries", summary_overlay(fn)),
+                     tmp_path / "m")
+    both = {keep.public_key_hex, drop.public_key_hex}
+    _pull([tmp_path / "m"], both, catalogue_home())
+    report = _pull([tmp_path / "m"], {keep.public_key_hex}, catalogue_home())
+    assert [p.name.split("--")[1] for p in report.removed] == [drop.public_key_hex[:8]]
+    left = list((catalogue_home() / "function_summaries.d").glob(f"{PREFIX}*"))
+    assert [p.name.split("--")[1] for p in left] == [keep.public_key_hex[:8]]
+
+
+def test_pull_changes_the_survey_cache_key(xdg, tmp_path):
+    ident = new_identity()
+    before = analysis_channel_token()
+    write_to_dir(_publish(tmp_path, ident, "frameworks", sample_overlay("frameworks")),
+                 tmp_path / "m")
+    _pull([tmp_path / "m"], {ident.public_key_hex}, catalogue_home())
+    assert analysis_channel_token() != before
+
+
+@pytest.mark.parametrize("family", sorted(SAMPLE_FILES))
+def test_pulled_files_sort_before_the_users_own(xdg, tmp_path, family):
+    """The landing ruling rests on this: lowest precedence first, so the user wins."""
+    ident = new_identity()
+    write_to_dir(_publish(tmp_path, ident, family, sample_overlay(family)), tmp_path / "m")
+    _pull([tmp_path / "m"], {ident.public_key_hex}, catalogue_home())
+    channel = user_channel_files(family)[0].parent
+    (channel / "a-users-own.yaml").write_text("x: 1\n")
+    names = [p.name for p in user_channel_files(family)]
+    assert names[0].startswith(PREFIX) and names[-1] == "a-users-own.yaml"
+
+
+def test_users_own_summary_wins_a_clash_with_a_pulled_one(xdg, tmp_path):
+    ident = new_identity()
+    write_to_dir(_publish(tmp_path, ident, "function_summaries",
+                          summary_overlay("zz.clash")), tmp_path / "m")
+    _pull([tmp_path / "m"], {ident.public_key_hex}, catalogue_home())
+    mine = catalogue_home() / "function_summaries.d" / "mine.yaml"
+    mine.write_text("summaries:\n  - function: \"zz.clash\"\n    param_to_return: {1: true}\n")
+    clear_summary_cache()
+    summary = load_function_summaries()["zz.clash"]
+    assert summary.user_supplied is True and summary.community is False
+    clear_summary_cache()
+
+
+def test_stem_keyed_families_do_not_read_pulled_files(xdg, tmp_path):
+    """KNOWN GAP, pinned so it cannot change silently: the frameworks loader
+    picks a user file by its stem (the framework id), and a pulled file's
+    ``00-social--...`` stem names no framework, so a pulled framework file is
+    installed but not read as the definition of any framework. The same holds
+    for dataflow_patterns and library_signatures (stem = language). Owner
+    decision needed: see the package README."""
+    from hypergumbo_core import framework_patterns
+
+    ident = new_identity()
+    text = sample_overlay("frameworks").replace("id: flask", "id: zzsocialfw")
+    write_to_dir(_publish(tmp_path, ident, "frameworks", text), tmp_path / "m")
+    _pull([tmp_path / "m"], {ident.public_key_hex}, catalogue_home())
+    framework_patterns._PATTERN_CACHE.clear()
+    assert framework_patterns.load_framework_patterns("zzsocialfw") is None
+    framework_patterns._PATTERN_CACHE.clear()

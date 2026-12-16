@@ -1,0 +1,69 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Where hypergumbo-social keeps its files: one function per location.
+
+Every location is derived from hypergumbo-core's own XDG resolution
+(:func:`hypergumbo_core.catalogue_home.user_catalogue_home`) rather than
+re-derived here, so the social files and the catalogue channels they install
+into cannot end up in two different homes. ``environ`` and ``home`` are
+injectable for the same reason core's are: tests never touch the real
+``~/.config``.
+
+Layout::
+
+    $XDG_CONFIG_HOME/hypergumbo/social/identity.key   signing key (0600)
+    $XDG_CONFIG_HOME/hypergumbo/social/follows.toml   followed author keys
+    $XDG_CONFIG_HOME/hypergumbo/social/relays.toml    the user's relay list
+    $XDG_CACHE_HOME/hypergumbo/social/mirrors/        cloned relay mirrors
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import Mapping, Optional
+
+from hypergumbo_core.catalogue_home import user_catalogue_home
+
+__all__ = [
+    "cache_dir",
+    "catalogue_home",
+    "follows_path",
+    "identity_path",
+    "relays_path",
+    "social_dir",
+]
+
+Env = Optional[Mapping[str, str]]
+
+
+def catalogue_home(environ: Env = None, home: Optional[Path] = None) -> Path:
+    """``$XDG_CONFIG_HOME/hypergumbo/``: where the ``<family>.d/`` channels live."""
+    return user_catalogue_home(environ, home)
+
+
+def social_dir(environ: Env = None, home: Optional[Path] = None) -> Path:
+    """``$XDG_CONFIG_HOME/hypergumbo/social/``."""
+    return catalogue_home(environ, home) / "social"
+
+
+def identity_path(environ: Env = None, home: Optional[Path] = None) -> Path:
+    """The signing key file."""
+    return social_dir(environ, home) / "identity.key"
+
+
+def follows_path(environ: Env = None, home: Optional[Path] = None) -> Path:
+    """The follow list."""
+    return social_dir(environ, home) / "follows.toml"
+
+
+def relays_path(environ: Env = None, home: Optional[Path] = None) -> Path:
+    """The relay list."""
+    return social_dir(environ, home) / "relays.toml"
+
+
+def cache_dir(environ: Env = None, home: Optional[Path] = None) -> Path:
+    """``$XDG_CACHE_HOME/hypergumbo/social/``, or ``~/.cache/...`` without it."""
+    env = os.environ if environ is None else environ
+    base = env.get("XDG_CACHE_HOME")
+    root = Path(base) if base else (home or Path.home()) / ".cache"
+    return root / "hypergumbo" / "social"

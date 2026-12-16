@@ -1,0 +1,121 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+# hypergumbo-social
+
+Share hypergumbo catalogue overlays (framework patterns, I/O primitives, taint
+rows, function summaries, library signatures) with other hypergumbo users
+without revealing who you are or what code you run.
+
+This is an **optional** package. `hypergumbo-core` does not depend on it,
+import it or name it; installing it adds the `hypergumbo social` command
+through an entry point. Many workplaces ban software that talks to Tor, and
+keeping this package separate keeps hypergumbo itself usable there.
+
+**Status: pre-alpha.** Nothing here has been run against the real Tor network.
+
+## How it works
+
+- **Identity.** `hypergumbo social init` makes one ed25519 signing key. Its
+  public key (64 hex characters) is your whole identity; there is no account.
+- **Publishing.** `hypergumbo social publish overlay.yaml --family frameworks`
+  checks the overlay with that family's own loader, shows you the exact text,
+  asks before going on, signs it, and sends it **over Tor** to every relay in
+  your relay list.
+- **Relays.** A relay is a small program anyone can run
+  (`hypergumbo-social-relay`) behind a Tor onion service. It checks each
+  envelope, keeps it in a git repository, commits in batches (hourly by
+  default) and pushes the repository to an ordinary git host: its mirror.
+- **Reading.** `hypergumbo social pull` clones or fetches **every** listed
+  relay's mirror whole, over ordinary HTTPS, merges them by content hash, keeps
+  only envelopes from authors you follow, and installs them into your
+  catalogue home as `community`-tier files.
+
+## Network behaviour: everything this package sends, and to where
+
+Nothing happens at install or import time: no network, no Tor, no key
+generation, no files written. Every action below happens only when you run the
+command named.
+
+| Command | Sends | To | Over |
+|---|---|---|---|
+| `social publish --via-tor` | One signed envelope: the overlay file **you named**, your public key, the family name, a timestamp, the license id and a signature | Each relay in your relay list (`social relays list`) | Tor, through your local `tor` daemon's SOCKS port (SOCKS5 with the host name resolved by Tor) |
+| `social pull` | A git clone or fetch request (nothing about you or whom you follow: the whole mirror is fetched) | Each mirror URL in your relay list | HTTPS (or `file://` for local tests) |
+| `social publish --to-dir`, `social pull --from-dir` | Nothing | A local directory | No network |
+| `social init`, `whoami`, `follow`, `unfollow`, `following`, `relays ...` | Nothing | — | No network |
+
+What is **never** sent: anything from the repository you analyse, any survey,
+sketch or behavior map, your follow list, your relay list, your private key,
+any file other than the one overlay you named, and your IP address to a relay
+(publishing only goes over Tor).
+
+No relay address and no mirror URL ships in this package: there is no default
+relay list. Relays come only from your own `social relays add`. A shipped list
+would be hard-coded onion addresses, and would make its author an authority in
+a network meant to have none. The PyPI release is never used to host overlays.
+
+## Trust: what an installed overlay can and cannot do
+
+Every file `pull` writes carries `provenance: community`, whatever the
+publisher wrote. hypergumbo reads a catalogue file's trust tier from that line:
+community rows can **add** a detection but never count as examined, and they
+never displace a built-in row. A file with no provenance line counts as
+vouched for by you, so `pull` never writes one. If you have read an installed
+overlay and vouch for it, delete its provenance line yourself.
+
+Installed files are named `00-social--<author8>--<sha8>.yaml` inside the
+family's existing `<family>.d/` directory, so they sort before your own files
+and your own rows win a clash. `unfollow` followed by `pull` removes the files
+of authors you no longer follow.
+
+**Known limit:** the `frameworks`, `dataflow_patterns` and
+`library_signatures` loaders select a user file by its file name (a framework
+id or a language name). A pulled file's `00-social--...` name matches none, so
+those loaders do not read pulled files of those families today; see the test
+`test_stem_keyed_families_do_not_read_pulled_files`.
+
+## Commands
+
+```
+hypergumbo social init                      # make your identity
+hypergumbo social whoami                    # print your public key
+hypergumbo social follow <pubkey> [--label NAME]
+hypergumbo social unfollow <pubkey>
+hypergumbo social following
+hypergumbo social relays add <56-char>.onion [--mirror https://...]
+hypergumbo social relays remove <address>
+hypergumbo social relays list
+hypergumbo social publish FILE --family F (--to-dir DIR | --via-tor) [--yes] [--socks HOST:PORT]
+hypergumbo social pull (--from-dir DIR | --from-git)
+```
+
+## Running a relay
+
+```
+hypergumbo-social-relay --repo /srv/hg-relay --port 8080 --mirror-remote origin
+```
+
+1. Install `tor` and add an onion service that forwards port 80 to the relay's
+   local port (`HiddenServiceDir` / `HiddenServicePort 80 127.0.0.1:8080` in
+   `torrc`). Bind the relay to `127.0.0.1` only (the default).
+2. **Back up the onion service's key directory** (`HiddenServiceDir`). It is
+   your relay's address; losing it means every client has to re-add you.
+3. Create the git repository and set its mirror remote
+   (`git -C /srv/hg-relay remote add origin https://...`) to a git host you
+   choose. Publish the onion address and the mirror URL wherever you like;
+   nothing in this package names any operator.
+4. The relay accepts `POST /envelope`, checks the signature, a 64 KiB size cap,
+   a per-author cap (20 a day by default), that the family is shareable and
+   that the payload parses, and stores accepted envelopes at
+   `feeds/<author>/<sha256>.json`. It commits and pushes once per batch
+   interval, never once per upload, so commit times do not reveal upload
+   times. It never records a client address.
+
+Consider running a Tor relay too: a hypergumbo relay uses the Tor network, and
+volunteer relays are what keep it running.
+
+## Testing against a private Tor network
+
+`scripts/chutney-roundtrip.sh` in this package runs two relays as onion
+services in a chutney network on localhost and publishes through it. It needs
+the `tor` binary (`sudo apt install tor`) and a clone of
+`https://github.com/torproject/chutney` pinned to the commit named in the
+script. Never `pip install chutney`: that name on PyPI is an unrelated project.
