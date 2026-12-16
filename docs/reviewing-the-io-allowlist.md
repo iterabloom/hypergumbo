@@ -68,10 +68,11 @@ allowlist and the list from step 1 disagree.
 
 ```bash
 HYPERGUMBO_SCIP_PYTHON=1 NODE_OPTIONS=--max-old-space-size=11000 \
-    python -m hypergumbo_core run . --out "$R/self-map.json"
+    python -m hypergumbo_core survey . --out "$R/self-map.json"
 ```
 
-This is the one step that uses hypergumbo's own analysis. It writes a map of every function in the repository and of
+This is the one step that uses hypergumbo's own analysis (`python -m hypergumbo_core` is the `hypergumbo` command;
+the packages installed in step 0 do not include the one that adds the short name). It writes a map of every function in the repository and of
 which function calls which. `HYPERGUMBO_SCIP_PYTHON=1` adds the scip-python pass, which works out which class each
 method call goes to; without it, the map misses what such calls reach. `NODE_OPTIONS` gives scip-python the memory
 this repository needs.
