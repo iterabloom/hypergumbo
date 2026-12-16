@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# hypergumbo's in-repo self-audit catalogue — see README.md in this folder.
+#
+# `hypergumbo browser-bridge` (install / uninstall / status / serve) as a
+# synthetic taint source. It is its own entry point, apart from the runtime
+# CLI, because it is the one subcommand that writes into a browser's
+# per-user native-messaging folder and, when serving the DevTools extension,
+# starts two programs: the user's editor and hypergumbo-tracker. Its claims
+# in docs/hypergumbo.claims.yaml name the zones it may reach (browser_host,
+# editor_launch, tracker_launch, plus the runtime analysis zones for the map
+# it builds) and prohibit the rest. Added with the bridge; the claims await
+# the owner's review.
+taint_label: browser_bridge_entry
+
+sources:
+  python:
+    - module: hypergumbo_core.cli
+      start_at: callee
+      functions:
+        - cmd_browser_bridge

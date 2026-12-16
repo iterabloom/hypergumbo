@@ -583,7 +583,7 @@ class TestFixtureCorners:
             (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
             (tmp_path / rel).write_text(text)
         b = UiMapBuilder(tmp_path, None)
-        b.read()
+        b.read_sources()
         assert b._resolve_module_name("Row", "a/page.ex", 2) == "App.A.Row"
         assert b._resolve_module_name("Nope", "a/page.ex", 2) == "Nope"
         assert b._resolve_module_name("Nope", "none.ex", 2) == "Nope"
@@ -869,14 +869,14 @@ class TestBuilderPieces:
 
     def test_receiver_pushes_are_read_once_per_clause(self, app: Path) -> None:
         b = UiMapBuilder(app, _survey())
-        b.read()
+        b.read_sources()
         _mod, clause, src = b.info_clauses[0]
         first = b._receiver_pushes(clause, src)
         assert b._receiver_pushes(clause, src) is first
 
     def test_module_kinds_without_a_survey(self, app: Path) -> None:
         b = UiMapBuilder(app, None)
-        b.read()
+        b.read_sources()
         kinds = {m.name: m.kind for mods in b.modules.values() for m in mods}
         assert kinds["AppWeb.SongLive"] == "live_view"
         assert kinds["AppWeb.FormComponent"] == "live_component"

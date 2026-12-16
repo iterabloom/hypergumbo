@@ -227,7 +227,7 @@ class UiMapBuilder:
 
     # --- reading -------------------------------------------------------------
 
-    def read(self) -> None:
+    def read_sources(self) -> None:
         for path in sorted(find_non_test_files(self.root, SCANNED_GLOBS)):
             language = get_language(path)
             if language is None:  # pragma: no cover - globs match known languages
@@ -958,7 +958,7 @@ class UiMapBuilder:
     # --- the whole map -------------------------------------------------------
 
     def build(self) -> dict[str, Any]:
-        self.read()
+        self.read_sources()
         self.hooks()
         triggers = self.triggers()
         handlers = {h.hid: self.handler_entry(h) for h in self.handlers}

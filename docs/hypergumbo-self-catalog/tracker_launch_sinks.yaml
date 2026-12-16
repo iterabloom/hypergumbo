@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# hypergumbo's in-repo self-audit catalogue — tracker_launch zone sinks.
+#
+# The DevTools extension's "Send to tracker": hypergumbo-tracker --json
+# --no-auto-sync list / add / discuss, run in a registered repository, one
+# item per handler clause. --no-auto-sync means it never pushes. A new launch
+# for ADR-0016's launch list, pending the owner's ruling.
+zone: tracker_launch
+trust_level: untrusted
+
+sinks:
+  python:
+    - module: hypergumbo_core.safety_zones
+      functions:
+        - tracker_launch

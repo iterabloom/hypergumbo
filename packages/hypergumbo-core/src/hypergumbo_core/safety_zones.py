@@ -128,7 +128,7 @@ import subprocess  # nosec B404
 from contextlib import contextmanager
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Mapping, Optional
 
 from .tool_path import neutral_directory, outside_path, resolve_outside
 
@@ -1297,3 +1297,131 @@ def developer_checkout_write(path: Path, content: str) -> None:
     _safety_zone_barrier()
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(content, encoding="utf-8")
+
+
+# ---------------------------------------------------------------------------
+# The browser bridge (``hypergumbo browser-bridge``): three zones of its own.
+#
+# The bridge is a native-messaging host that a browser starts for the
+# hypergumbo DevTools extension. ``install`` writes the host manifest into a
+# browser's per-user folder and a launcher and settings file beside it
+# (``browser_host``); the running host can open a file of a registered
+# repository in the editor the user named at install (``editor_launch``) and
+# file a report through the tracker installed beside hypergumbo
+# (``tracker_launch``). One wrapper per activity, so a claim can permit the
+# manifest writes and still prohibit the launches.
+# ---------------------------------------------------------------------------
+
+
+def _browser_host_zone_roots() -> "list[Path]":
+    """Roots of the ``browser_host`` zone, resolved at call time.
+
+    Every browser's per-user native-messaging folder this platform has, and
+    the bridge's own folder (``$XDG_DATA_HOME/hypergumbo/browser-bridge``).
+    The table lives in :mod:`hypergumbo_core.browser_bridge.hosts`, imported
+    here lazily so this module stays import-light.
+    """
+    from .browser_bridge.hosts import zone_roots
+
+    return zone_roots(os.environ, Path.home(), None)
+
+
+def _browser_host_root(path: Path) -> Path:
+    """The ``browser_host`` root that holds ``path``, for :func:`_require_within_zone`.
+
+    The zone has several roots (one folder per browser, and the bridge's
+    own), so the root to check against is the one ``path`` resolves into.
+    A path in none of them is refused here, with every root named.
+    """
+    roots = _browser_host_zone_roots()
+    resolved = path.resolve()
+    for root in roots:
+        if resolved.is_relative_to(root.resolve()):
+            return root
+    raise SafetyZoneViolation(
+        f"refusing {path}: outside every 'browser_host' root "
+        f"({', '.join(str(r) for r in roots) or 'none on this platform'})",
+    )
+
+
+def browser_host_write(path: Path, content: str, *, executable: bool = False) -> None:
+    """Write a native-messaging host manifest, the bridge's launcher or its settings.
+
+    SAFETY ZONE: ``browser_host``. Only ``hypergumbo browser-bridge install``
+    writes here. ENFORCED: ``path`` (symlinks resolved) must be inside a
+    browser's per-user native-messaging folder or the bridge's own folder,
+    else :class:`SafetyZoneViolation`. Creates the parent directory.
+
+    PUBLISHED WHOLE (a hidden sibling renamed over the target): a browser
+    reads the manifest whenever the extension connects, and a half-written
+    one would make it refuse the host. The launcher is ``0o755``, everything
+    else ``0o644``; the settings hold no secret, only paths and ids.
+    """
+    _safety_zone_barrier()
+    _require_within_zone(path, _browser_host_root(path), "browser_host")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    target = Path(os.path.realpath(path))
+    scratch = _scratch_sibling(target)
+    try:
+        scratch.write_text(content, encoding="utf-8")
+        os.chmod(scratch, 0o755 if executable else 0o644)
+        os.replace(scratch, target)
+    except BaseException:
+        if os.path.lexists(scratch):
+            os.unlink(scratch)
+        raise
+
+
+def browser_host_unlink(path: Path) -> bool:
+    """Remove a file ``browser-bridge install`` wrote. False: there was none.
+
+    SAFETY ZONE: ``browser_host``, ENFORCED as :func:`browser_host_write` is.
+    """
+    _safety_zone_barrier()
+    _require_within_zone(path, _browser_host_root(path), "browser_host")
+    if not os.path.lexists(path):
+        return False
+    os.unlink(path)
+    return True
+
+
+def editor_launch(argv: "list[str]") -> None:
+    """Start the user's editor on one file of a registered repository.
+
+    SAFETY ZONE: ``editor_launch``. Reached only from the running bridge, on
+    the extension's "Open in editor". ``argv[0]`` is the absolute path the
+    user's ``--editor`` resolved to at install, outside every repository;
+    the file is checked by the caller to be a regular file inside a
+    repository registered at install, and the line to be a positive integer.
+    No shell: each word is one argument. The editor is detached (its own
+    session, no stdin, output discarded), so it outlives the bridge and can
+    never write into the bridge's message stream.
+    """
+    _safety_zone_barrier()
+    subprocess.Popen(  # noqa: S603  # nosec B603
+        argv,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        cwd=neutral_directory(),
+        start_new_session=True,
+        close_fds=True,
+    )
+
+
+def tracker_launch(argv: "list[str]", *, cwd: Path, input: Optional[str] = None,
+                   env: "Mapping[str, str] | None" = None) -> "subprocess.CompletedProcess[str]":
+    """Run ``hypergumbo-tracker`` in a registered repository to file a report.
+
+    SAFETY ZONE: ``tracker_launch``. Reached only from the running bridge, on
+    the extension's "Send to tracker", after the user confirmed the text. The
+    tracker is the one installed beside this hypergumbo (resolved outside the
+    repository by the caller); it runs with ``--no-auto-sync`` so it pushes
+    nothing, and writes only that repository's tracker. Text arrives on stdin
+    or as one argument, never through a shell.
+    """
+    _safety_zone_barrier()
+    return subprocess.run(  # noqa: S603  # nosec B603
+        argv, cwd=str(cwd), input=input, env=dict(env) if env is not None else None,
+        capture_output=True, text=True, check=False, timeout=120,
+    )

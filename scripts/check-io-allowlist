@@ -374,6 +374,10 @@ ZONES: dict[str, str] = {
     "analyser_backend": "an external analyser indexing the target repo",
     "dev_zone": "development tooling: tracker store, forge API, git push",
     "dev_ui": "the tracker's local web/TUI interface",
+    "browser_host": "native-messaging host manifests and the bridge's launcher and settings",
+    "browser_channel": "the native-messaging pipe to the browser that started the bridge",
+    "editor_launch": "the user's editor, opened by the browser bridge on a registered repo's file",
+    "tracker_launch": "hypergumbo-tracker, run by the browser bridge in a registered repo",
     "in_process": "no effect outside this interpreter",
     "analysed_repo": "INSIDE the analysed repository (ADR-0047 r9: forbidden)",
 }
@@ -863,7 +867,8 @@ HEADER = """\
 #   <analysis>   any `hypergumbo` subcommand that builds an analysis:
 #                sketch survey slice search routes explain symbols
 #                test-coverage dead-code-maybe repeat-finder io-boundaries
-#                verify-claims (compact and backend-agreement only read one,
+#                verify-claims ui-map browser-bridge (browser-bridge serve,
+#                for the map; compact and backend-agreement only read one,
 #                and are named on the entries they reach)
 #   <any>        after ANY `hypergumbo` subcommand (cli.main)
 #   tracker:X    `hypergumbo-tracker X` (alias htrac / scripts/tracker)

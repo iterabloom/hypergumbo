@@ -96,6 +96,27 @@ write (no analysed repository can install or replace a tool binary).
 
 **repo-content-no-dev-zone** — ✓ confirmed WITH CAVEATS (rests on an entry this repository supplied about itself) — Data the analysed repository chose does not reach dev-zone code paths.
 
+### Entry-point category: ``browser_bridge_entry``
+
+Prohibited zones (claim: zero unsanitized reach):
+
+- ``dev_zone``
+- ``host_fs``
+- ``install_artifact``
+- ``network``
+
+**browser-bridge-no-host-fs** — browser-bridge writes only through browser_host_write /
+browser_host_unlink, which refuse any path outside the browsers'
+native-messaging folders and $XDG_DATA_HOME/hypergumbo/browser-bridge.
+
+**browser-bridge-no-network** — browser-bridge talks to the browser only over the stdin/stdout pipe the
+browser opened, and starts no network send; the tracker it runs is
+started with --no-auto-sync.
+
+**browser-bridge-no-install-artifact** — browser-bridge installs no third-party software.
+
+**browser-bridge-no-dev-zone** — browser-bridge does not transitively reach dev-zone code paths.
+
 ### Entry-point category: ``build_grammars_entry``
 
 Prohibited zones (claim: zero unsanitized reach):
@@ -174,7 +195,7 @@ cmd_io_boundaries, cmd_verify_claims, cmd_catalog,
 cmd_test_coverage, cmd_dead_code_maybe, cmd_config,
 cmd_cache_status, cmd_cache_clear, cmd_trust_backend,
 cmd_trust_catalogues, cmd_init_catalogs, cmd_backend_agreement,
-cmd_repeat_finder, cmd_catalog_inventory, and the one-time repo-tier
+cmd_repeat_finder, cmd_catalog_inventory, cmd_ui_map, and the one-time repo-tier
 offer main() makes after any of them) do not write to arbitrary
 filesystem paths. All writes go through the safety_zones wrappers in
 their respective peer zones: cache_write (user_cache), user_out_write

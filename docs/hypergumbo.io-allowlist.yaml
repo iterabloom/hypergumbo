@@ -17,7 +17,8 @@
 #   <analysis>   any `hypergumbo` subcommand that builds an analysis:
 #                sketch survey slice search routes explain symbols
 #                test-coverage dead-code-maybe repeat-finder io-boundaries
-#                verify-claims (compact and backend-agreement only read one,
+#                verify-claims ui-map browser-bridge (browser-bridge serve,
+#                for the map; compact and backend-agreement only read one,
 #                and are named on the entries they reach)
 #   <any>        after ANY `hypergumbo` subcommand (cli.main)
 #   tracker:X    `hypergumbo-tracker X` (alias htrac / scripts/tracker)
@@ -33,6 +34,7 @@ modules:
     - survey
     - 'slice, search, routes, explain, symbols, test-coverage, dead-code-maybe, repeat-finder,
       io-boundaries, verify-claims (the results-cache lookup imports the module, --minimal included)'
+    - ui-map, browser-bridge (run_survey imports the module, --minimal included)
     - cache-status
     - cache-clear
     - install-embeddings
@@ -195,6 +197,15 @@ modules:
       commands:
       - remove-extras
       purpose: remove the source-built grammars
+    - function: cmd_browser_bridge
+      primitive: os.fdopen[w]
+      family: fs_write
+      count: 1
+      zone: browser_channel
+      commands:
+      - browser-bridge serve
+      purpose: 'the native-messaging stream: a duplicate of the stdout the browser gave the host,
+        kept for frames before fd 1 is pointed at stderr; opens no file'
     - function: cmd_install_embeddings
       primitive: subprocess.run
       family: process
@@ -816,6 +827,86 @@ modules:
       - trust-catalogues
       - 'init-catalogs (the repo-tier offer answer)'
       purpose: 'user_state wrapper: trust grants and in-repo catalogue grants (0600 before the content is written) and the repo-tier offer answer under $XDG_STATE_HOME/hypergumbo (INV-kuroj)'
+    - function: browser_host_unlink
+      primitive: os.unlink
+      family: fs_write
+      count: 1
+      zone: browser_host
+      commands:
+      - browser-bridge uninstall
+      purpose: 'browser_host wrapper (zone-enforced): the host manifest in a browser''s per-user native-messaging folder, and the bridge''s launcher and settings.json under $XDG_DATA_HOME/hypergumbo/browser-bridge'
+    - function: browser_host_write
+      primitive: '*.mkdir'
+      family: fs_write
+      count: 1
+      zone: browser_host
+      commands:
+      - browser-bridge install
+      - browser-bridge uninstall
+      purpose: 'browser_host wrapper (zone-enforced): the host manifest in a browser''s per-user native-messaging folder, and the bridge''s launcher and settings.json under $XDG_DATA_HOME/hypergumbo/browser-bridge'
+    - function: browser_host_write
+      primitive: '*.write_text'
+      family: fs_write
+      count: 1
+      zone: browser_host
+      commands:
+      - browser-bridge install
+      - browser-bridge uninstall
+      purpose: 'browser_host wrapper (zone-enforced): the host manifest in a browser''s per-user native-messaging folder, and the bridge''s launcher and settings.json under $XDG_DATA_HOME/hypergumbo/browser-bridge'
+    - function: browser_host_write
+      primitive: os.chmod
+      family: fs_write
+      count: 1
+      zone: browser_host
+      commands:
+      - browser-bridge install
+      - browser-bridge uninstall
+      purpose: 'browser_host wrapper (zone-enforced): the host manifest in a browser''s per-user native-messaging folder, and the bridge''s launcher and settings.json under $XDG_DATA_HOME/hypergumbo/browser-bridge'
+    - function: browser_host_write
+      primitive: os.replace
+      family: fs_write
+      count: 1
+      zone: browser_host
+      commands:
+      - browser-bridge install
+      - browser-bridge uninstall
+      purpose: 'browser_host wrapper (zone-enforced): the host manifest in a browser''s per-user native-messaging folder, and the bridge''s launcher and settings.json under $XDG_DATA_HOME/hypergumbo/browser-bridge'
+    - function: browser_host_write
+      primitive: os.unlink
+      family: fs_write
+      count: 1
+      zone: browser_host
+      commands:
+      - browser-bridge install
+      - browser-bridge uninstall
+      purpose: 'browser_host wrapper (zone-enforced): the host manifest in a browser''s per-user native-messaging folder, and the bridge''s launcher and settings.json under $XDG_DATA_HOME/hypergumbo/browser-bridge'
+    - function: editor_launch
+      primitive: subprocess.Popen
+      family: process
+      count: 1
+      zone: editor_launch
+      target: the editor named at browser-bridge install (--editor or --editor-command), resolved
+        then to an absolute path outside any repository; arguments are its file-and-line words
+        with a regular file inside a registered repository and a positive line; no shell, detached,
+        started in the filesystem root. A NEW LAUNCH, for the owner's review with the browser-bridge
+        claims
+      commands:
+      - browser-bridge serve (the extension's Open in editor)
+      purpose: 'editor_launch wrapper: open a clause of a registered repository in the user''s editor'
+    - function: tracker_launch
+      primitive: subprocess.run
+      family: process
+      count: 1
+      zone: tracker_launch
+      target: hypergumbo-tracker --json --no-auto-sync list --tag ui_clause_<hash>, then add --kind
+        work_item --description-stdin or discuss -- <id> <text>; the tracker installed beside this
+        interpreter or found outside the repository, run in the registered repository, PATH
+        limited to entries outside it; pushes nothing. A NEW LAUNCH, for the owner's review with
+        the browser-bridge claims
+      commands:
+      - browser-bridge serve (the extension's Send to tracker)
+      purpose: 'tracker_launch wrapper: file a browser report in a registered repository''s tracker,
+        one item per handler clause'
   hypergumbo_core.selection_index:
     zone: dev_zone
     commands:
@@ -917,6 +1008,8 @@ modules:
       - survey
       - 'on a results-cache miss without --minimal: slice, search, routes, explain, symbols,
         test-coverage, dead-code-maybe, repeat-finder, io-boundaries, verify-claims'
+      - 'ui-map, browser-bridge (reached statically only: both survey with --minimal, which
+        skips the embedding pre-compute)'
       purpose: set HF_HUB_OFFLINE=1 before any runtime model load, so the loader can never download
         during analysis (INV-gujus); a value the user set is kept only if huggingface_hub reads it
         as offline (1/ON/YES/TRUE), and 0, false or no is replaced
@@ -930,6 +1023,8 @@ modules:
       - survey
       - 'on a results-cache miss without --minimal: slice, search, routes, explain, symbols,
         test-coverage, dead-code-maybe, repeat-finder, io-boundaries, verify-claims'
+      - 'ui-map, browser-bridge (reached statically only: both survey with --minimal, which
+        skips the embedding pre-compute)'
       purpose: 'the SentenceTransformer CLASS is handed to _load_st_model_offline_first, which
         loads from the local HF cache only (local_files_only=True, HF_HUB_OFFLINE=1) and degrades
         when the model is absent; it never downloads (INV-gujus)'
@@ -943,6 +1038,8 @@ modules:
       - survey
       - 'on a results-cache miss without --minimal: slice, search, routes, explain, symbols,
         test-coverage, dead-code-maybe, repeat-finder, io-boundaries, verify-claims'
+      - 'ui-map, browser-bridge (reached statically only: both survey with --minimal, which
+        skips the embedding pre-compute)'
       purpose: 'set HF_HUB_OFFLINE=1 for the cache-only load; on a miss, put the caller''s prior value
         back before raising (the second write); on success leave it set for the rest of the process,
         replacing any value the caller had (INV-dasig)'
@@ -956,6 +1053,8 @@ modules:
       - survey
       - 'on a results-cache miss without --minimal: slice, search, routes, explain, symbols,
         test-coverage, dead-code-maybe, repeat-finder, io-boundaries, verify-claims'
+      - 'ui-map, browser-bridge (reached statically only: both survey with --minimal, which
+        skips the embedding pre-compute)'
       purpose: 'on a miss with no prior value, remove HF_HUB_OFFLINE again: the other half of the
         restore'
     - function: _restore_no_proxy
@@ -968,6 +1067,8 @@ modules:
       - survey
       - 'on a results-cache miss without --minimal: slice, search, routes, explain, symbols,
         test-coverage, dead-code-maybe, repeat-finder, io-boundaries, verify-claims'
+      - 'ui-map, browser-bridge (reached statically only: both survey with --minimal, which
+        skips the embedding pre-compute)'
       purpose: restore NO_PROXY and no_proxy to the values _sanitize_no_proxy_for_httpx saved, deleting
         them where they were unset
     - function: _restore_no_proxy
@@ -980,6 +1081,8 @@ modules:
       - survey
       - 'on a results-cache miss without --minimal: slice, search, routes, explain, symbols,
         test-coverage, dead-code-maybe, repeat-finder, io-boundaries, verify-claims'
+      - 'ui-map, browser-bridge (reached statically only: both survey with --minimal, which
+        skips the embedding pre-compute)'
       purpose: restore NO_PROXY and no_proxy to the values _sanitize_no_proxy_for_httpx saved, deleting
         them where they were unset
     - function: _sanitize_no_proxy_for_httpx
@@ -992,6 +1095,8 @@ modules:
       - survey
       - 'on a results-cache miss without --minimal: slice, search, routes, explain, symbols,
         test-coverage, dead-code-maybe, repeat-finder, io-boundaries, verify-claims'
+      - 'ui-map, browser-bridge (reached statically only: both survey with --minimal, which
+        skips the embedding pre-compute)'
       purpose: drop IPv6 CIDR entries from NO_PROXY / no_proxy for the duration of a model load (httpx
         cannot parse them); the originals go to _restore_no_proxy
     - function: fetch_embedding_models

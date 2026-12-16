@@ -162,6 +162,7 @@ hypergumbo io-boundaries       # Find all I/O (filesystem, network, subprocess, 
 hypergumbo verify-claims ...   # Verify security claims against analysis
 hypergumbo routes [path]       # List HTTP routes
 hypergumbo ui-map [path]       # Write ui_map.json for the DevTools extension (Phoenix LiveView)
+hypergumbo browser-bridge install # Let the DevTools extension refresh the map, open files, file reports
 hypergumbo search <query>      # Search symbols
 hypergumbo symbols [path]      # Browse symbols with connectivity
 hypergumbo explain <symbol>    # Detailed symbol info

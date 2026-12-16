@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# hypergumbo's in-repo self-audit catalogue — browser_host zone sinks.
+#
+# What `hypergumbo browser-bridge install` and `uninstall` write:
+#   <browser's NativeMessagingHosts folder>/io.hypergumbo.bridge.json   the host manifest
+#   $XDG_DATA_HOME/hypergumbo/browser-bridge/hypergumbo-browser-bridge  the launcher, 0755
+#   $XDG_DATA_HOME/hypergumbo/browser-bridge/settings.json              repos and editor
+# The wrappers resolve the path and refuse anything outside those folders
+# (SafetyZoneViolation), so a claim can permit this zone by name without
+# permitting host_fs.
+zone: browser_host
+trust_level: untrusted
+
+sinks:
+  python:
+    - module: hypergumbo_core.safety_zones
+      functions:
+        - browser_host_write
+        - browser_host_unlink

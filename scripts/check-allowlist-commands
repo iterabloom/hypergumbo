@@ -60,8 +60,9 @@ RESOLUTION (static), each rule pinned by a test in
 * Command C reaches ``reach(cmd_C) | reach(main)``, where ``main``'s edges into
   any ``cmd_*`` are cut: ``main`` stands for what runs around dispatch.
 
-``<analysis>`` in an entry means the twelve subcommands that BUILD an analysis
-(:data:`ANALYSIS`); ``compact`` and ``backend-agreement`` only read one and are
+``<analysis>`` in an entry means the fourteen subcommands that BUILD an analysis
+(:data:`ANALYSIS`; ``browser-bridge`` builds one when the extension asks its
+``serve`` for a map); ``compact`` and ``backend-agreement`` only read one and are
 named where they reach. A command string is a subcommand list with optional
 conditions: text in parentheses and after `` with `` is a condition, and a
 ``...: a, b`` prefix is one too; ``scripts/X``, ``library`` and ``python -m``
@@ -97,7 +98,8 @@ EXCLUDED_PACKAGES = ("hypergumbo-tracker",)
 
 ANALYSIS = frozenset(
     "sketch survey slice search routes explain symbols test-coverage "
-    "dead-code-maybe repeat-finder io-boundaries verify-claims".split())
+    "dead-code-maybe repeat-finder io-boundaries verify-claims ui-map "
+    "browser-bridge".split())
 DISTINCT = 3
 ALWAYS_RESOLVE = frozenset({"analyze"})
 # A method name a builtin type has (``d.get``, ``s.add``, ``p.read_text``) says

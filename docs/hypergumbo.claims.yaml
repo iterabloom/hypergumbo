@@ -64,6 +64,7 @@ extra_catalogs:
     - hypergumbo-self-catalog/install_rust_analyzer_sources.yaml
     - hypergumbo-self-catalog/add_extras_sources.yaml
     - hypergumbo-self-catalog/repo_content_sources.yaml
+    - hypergumbo-self-catalog/browser_bridge_sources.yaml
   sinks:
     - hypergumbo-self-catalog/user_cache_sinks.yaml
     - hypergumbo-self-catalog/user_out_sinks.yaml
@@ -75,6 +76,9 @@ extra_catalogs:
     - hypergumbo-self-catalog/user_state_sinks.yaml
     - hypergumbo-self-catalog/user_config_sinks.yaml
     - hypergumbo-self-catalog/developer_checkout_sinks.yaml
+    - hypergumbo-self-catalog/browser_host_sinks.yaml
+    - hypergumbo-self-catalog/editor_launch_sinks.yaml
+    - hypergumbo-self-catalog/tracker_launch_sinks.yaml
   sanitizers:
     - hypergumbo-self-catalog/zone_barrier_sanitizers.yaml
   # The third-party half of the boundary catalogue. ADR-0016 §27 keeps the
@@ -394,6 +398,52 @@ claims:
     constraint:
       taint_flow:
         source_taint: add_extras_entry
+        prohibited_sink_zone: dev_zone
+
+  # =========================================================================
+  # browser-bridge (install / uninstall / status / serve)
+  # Allowed: browser_host (host manifest, launcher, settings), editor_launch
+  #          and tracker_launch (serve only), and the runtime analysis zones
+  #          for the map that serve builds (user_cache, user_out,
+  #          tmp_artifact, repo_inspection, analyser_backend).
+  # Prohibited: host_fs, network, install_artifact, dev_zone.
+  # PENDING THE OWNER'S REVIEW: added with the bridge; verify-claims has not
+  # been run on this tree, and the two launches are new to ADR-0016's list.
+  # =========================================================================
+  - id: browser-bridge-no-host-fs
+    text: |
+      browser-bridge writes only through browser_host_write /
+      browser_host_unlink, which refuse any path outside the browsers'
+      native-messaging folders and $XDG_DATA_HOME/hypergumbo/browser-bridge.
+    constraint:
+      taint_flow:
+        source_taint: browser_bridge_entry
+        prohibited_sink_zone: host_fs
+
+  - id: browser-bridge-no-network
+    text: |
+      browser-bridge talks to the browser only over the stdin/stdout pipe the
+      browser opened, and starts no network send; the tracker it runs is
+      started with --no-auto-sync.
+    constraint:
+      taint_flow:
+        source_taint: browser_bridge_entry
+        prohibited_sink_zone: network
+
+  - id: browser-bridge-no-install-artifact
+    text: |
+      browser-bridge installs no third-party software.
+    constraint:
+      taint_flow:
+        source_taint: browser_bridge_entry
+        prohibited_sink_zone: install_artifact
+
+  - id: browser-bridge-no-dev-zone
+    text: |
+      browser-bridge does not transitively reach dev-zone code paths.
+    constraint:
+      taint_flow:
+        source_taint: browser_bridge_entry
         prohibited_sink_zone: dev_zone
 
   # =========================================================================

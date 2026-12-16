@@ -2688,6 +2688,65 @@ def cmd_ui_map(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_browser_bridge(args: argparse.Namespace) -> int:
+    """The DevTools extension's bridge: ``install``, ``uninstall``, ``status``, ``serve``.
+
+    ``install`` and ``uninstall`` register the native-messaging host with one
+    browser (:mod:`hypergumbo_core.browser_bridge.install`); every file goes
+    through the ``browser_host`` safety zone. ``serve`` is what the browser
+    starts: it keeps the real stdout for the message stream and points file
+    descriptor 1 at stderr first, so nothing the analysis prints (nor any
+    program it starts) can write into a frame.
+    """
+    import os
+
+    from .browser_bridge import config as bridge_config
+    from .browser_bridge import hosts, install, server
+    from .safety_zones import browser_host_unlink, browser_host_write
+
+    environ = dict(os.environ)
+    home = Path.home()
+    try:
+        if args.bridge_command == "install":
+            program = None
+            first = (args.editor if args.editor_command is None
+                     else (args.editor_command.split() or [""])[0])
+            if first:
+                from .tool_path import resolve_outside
+
+                program, _why = resolve_outside(first, None, environ)
+            editor = bridge_config.editor_template(args.editor, args.editor_command, program)
+            lines = install.install(
+                args.browser, extension_id=args.extension_id,
+                repos=[Path(r) for r in args.repo or []], editor=editor,
+                environ=environ, home=home, platform=None,
+                python=install.default_python(), write=browser_host_write,
+                dry_run=args.dry_run)
+        elif args.bridge_command == "uninstall":
+            lines = install.uninstall(args.browser, environ=environ, home=home, platform=None,
+                                      write=browser_host_write, unlink=browser_host_unlink)
+        elif args.bridge_command == "status":
+            lines = install.status(environ, home, None)
+        else:
+            launcher, settings_path = install.paths(environ, home)
+            settings = bridge_config.load(settings_path)
+            wire_fd = os.dup(1)
+            os.dup2(2, 1)
+            sys.stdout = sys.stderr
+            with os.fdopen(wire_fd, "wb") as out:
+                caller = list(args.caller)
+                if caller[:1] == ["--"]:
+                    caller = caller[1:]
+                return server.serve(caller, settings,
+                                    server.default_effects(environ), sys.stdin.buffer, out)
+    except (hosts.HostError, bridge_config.ConfigError) as exc:
+        print(f"[hypergumbo browser-bridge] {exc}", file=sys.stderr)
+        return 2
+    for line in lines:
+        print(line)
+    return 0
+
+
 @_restores_declaration
 def cmd_routes(args: argparse.Namespace) -> int:
     """Display API routes/endpoints from the behavior map."""
@@ -12204,6 +12263,58 @@ Auto-discovers cached results from 'hypergumbo survey', or specify --input."""
     )
     p_ui_map.set_defaults(func=cmd_ui_map)
 
+    # hypergumbo browser-bridge
+    bridge_epilog = """\
+Examples:
+  hypergumbo browser-bridge install --browser firefox --repo . --editor code
+  hypergumbo browser-bridge install --browser chrome --extension-id <32 letters> --repo .
+  hypergumbo browser-bridge status
+  hypergumbo browser-bridge uninstall --browser chrome
+
+The bridge lets the hypergumbo DevTools extension rebuild a map, show which
+commit a repository is at, open a clause in your editor and file a report in
+the repository's tracker. A browser starts it; it opens no port. install
+writes a launcher and settings under $XDG_DATA_HOME/hypergumbo/browser-bridge
+and the host manifest in the browser's per-user folder (Linux and macOS).
+"""
+    p_bridge = sub.add_parser(
+        "browser-bridge",
+        help="Register the DevTools extension's bridge with a browser",
+        epilog=bridge_epilog,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    bridge_sub = p_bridge.add_subparsers(dest="bridge_command", required=True)
+    from .browser_bridge.hosts import BROWSERS as _BRIDGE_BROWSERS
+    from .browser_bridge.config import EDITORS as _BRIDGE_EDITORS
+
+    p_bridge_install = bridge_sub.add_parser(
+        "install", help="Write the host manifest for one browser")
+    p_bridge_install.add_argument("--browser", required=True, choices=_BRIDGE_BROWSERS)
+    p_bridge_install.add_argument(
+        "--extension-id", metavar="ID",
+        help="The extension's id (Chrome family: required, from its extensions page; "
+             "Firefox: defaults to the build's add-on id)")
+    p_bridge_install.add_argument(
+        "--repo", action="append", metavar="PATH",
+        help="A repository the bridge may act on (repeatable; kept across installs)")
+    editor_group = p_bridge_install.add_mutually_exclusive_group()
+    editor_group.add_argument("--editor", choices=sorted(_BRIDGE_EDITORS),
+                              help="The editor \"Open in editor\" starts")
+    editor_group.add_argument(
+        "--editor-command", metavar="COMMAND",
+        help="Any other editor, as words with {file} and {line}, e.g. \"nvim-qt +{line} {file}\"")
+    p_bridge_install.add_argument("--dry-run", action="store_true",
+                                  help="Print what would be written, write nothing")
+    p_bridge_uninstall = bridge_sub.add_parser(
+        "uninstall", help="Remove the host manifest for one browser")
+    p_bridge_uninstall.add_argument("--browser", required=True, choices=_BRIDGE_BROWSERS)
+    bridge_sub.add_parser("status", help="Show what is installed")
+    p_bridge_serve = bridge_sub.add_parser(
+        "serve", help="Run the host (the browser starts this; not for a terminal)")
+    p_bridge_serve.add_argument("caller", nargs=argparse.REMAINDER,
+                                help="What the browser passes: its caller")
+    p_bridge.set_defaults(func=cmd_browser_bridge)
+
     # hypergumbo explain
     explain_epilog = """\
 Examples:
@@ -13382,7 +13493,8 @@ what I could not check" -- and decide per repository whether that is acceptable.
     extras_cmds = ["add-extras", "remove-extras", "build-grammars",
                    "install-gitleaks", "uninstall-gitleaks",
                    "install-embeddings", "uninstall-embeddings",
-                   "install-rust-analyzer", "uninstall-rust-analyzer"]
+                   "install-rust-analyzer", "uninstall-rust-analyzer",
+                   "browser-bridge"]
     for i, cmd in enumerate(extras_cmds):
         _set_subparser_group(sub, cmd, "extras", 1, suborder=i)
 

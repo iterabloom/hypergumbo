@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# hypergumbo's in-repo self-audit catalogue — editor_launch zone sinks.
+#
+# The DevTools extension's "Open in editor": the editor the user named at
+# `browser-bridge install`, started detached on a regular file inside a
+# registered repository and a positive line. No shell; the arguments come
+# from the install-time template, not from the browser. A new launch for
+# ADR-0016's launch list, pending the owner's ruling.
+zone: editor_launch
+trust_level: untrusted
+
+sinks:
+  python:
+    - module: hypergumbo_core.safety_zones
+      functions:
+        - editor_launch
