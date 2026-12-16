@@ -33,3 +33,25 @@
   clock: 3  # 1ca8
   nonce: 1ca8  # 1ca8
   message: "Recurred at 11.0.0 (2026-12-09): prepare-release --dry-run printed 'Would add [11.0.0] (v6.1.0...v11.0.0)'. Ran with PREV_TAG=v10.0.0 and the commit carried [11.0.0]: .../compare/v10.0.0...v11.0.0 (checked in the release commit). After the release, git describe --tags --abbrev=0 --match 'v*' origin/dev still answers v6.1.0, so 12.0.0 needs the same override until this is fixed."  # 1ca8
+- op: discuss  # 5401
+  at: '2026-12-16T04:23:06Z'  # 5401
+  by: agent  # 5401
+  actor: jgstern_agent  # 5401
+  clock: 4  # 5401
+  nonce: '5401'  # 5401
+  message: "Recurred at 11.1.0 (2026-12-15, dev before release commit of PR #2698): prepare-release --dry-run printed 'Would add [11.1.0] (v6.1.0...v11.1.0)'. Ran with PREV_TAG=v11.0.0; the release commit's CHANGELOG has '[11.1.0]: .../compare/v11.0.0...v11.1.0'. Third release in a row needing the override (9.1.0, 11.0.0, 11.1.0). A duplicate filed today (WI-havur) is closed against this item."  # 5401
+- op: update  # a10b
+  at: '2026-12-16T05:14:32Z'  # a10b
+  by: agent  # a10b
+  actor: jgstern_agent  # a10b
+  clock: 5  # a10b
+  nonce: a10b  # a10b
+  set:  # a10b
+    status: done  # a10b
+- op: discuss  # b73b
+  at: '2026-12-16T05:14:32Z'  # b73b
+  by: agent  # b73b
+  actor: jgstern_agent  # b73b
+  clock: 6  # b73b
+  nonce: b73b  # b73b
+  message: "Fixed in PR #2700 (merged, dev 3670c8018). Root cause: both scripts took the previous release from `git describe` on dev, and release tags sit on main's merge commits, which are never ancestors of dev. Fix keyed on that mechanism: scripts/lib/release-tags.sh previous_release_tag answers the highest vX.Y.Z tag below the version being released, by numeric version sort (pre-release and non-release tags never answered); prepare-release (PREV_TAG, still overridable) and bump-version (LAST_TAG for the tracker warning) both call it, and neither script runs `git describe` any more.\n\nBehavioral evidence, re-running the filed repro on dev 3670c8018: `git describe --tags --abbrev=0 --match 'v*'` still prints v6.1.0, and the shipped PREV_TAG line of prepare-release, run verbatim in this repository with VERSION=11.2.0, prints v11.1.0. tests/test_release_previous_tag.py (8 passed on dev) builds a repository whose newer release tags sit off the checked-out branch and runs the helper, prepare-release's PREV_TAG line, and bump-version itself; before the fix the line answered v6.1.0 and bump-version warned \"changed since v6.1.0\".\n\nNOT ASSERTED: tag-release and the release workflow were not checked for the same lookup (grep of scripts/ found `git describe` for a previous tag only in these two scripts); a release run end to end without PREV_TAG has not happened yet."  # b73b
