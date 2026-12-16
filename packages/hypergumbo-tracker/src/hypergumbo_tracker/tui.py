@@ -645,7 +645,8 @@ def _load_tui_preferences(path: Path) -> dict[str, Any]:
     """Load TUI preferences from disk. Returns defaults on missing/corrupt file.
 
     Supports version 1 (hidden_statuses, display_order only) and version 2
-    (adds hidden_tags, toggle_sessions, last_filters).  Missing v2 keys in a
+    (adds hidden_tags, toggle_sessions, last_filters, hide_tagged,
+    human_read_state and, when recorded, race_log_path).  Missing v2 keys in a
     v1 file are filled with defaults.  A legacy ``toggle_counts`` flat dict
     is migrated to a single-element ``toggle_sessions`` list.
 
@@ -701,12 +702,16 @@ def _save_tui_preferences(
     human_read_state: dict[str, dict[str, object]] | None = None,
     race_log_path: str | None = None,
 ) -> bool:
-    """Persist TUI preferences to disk (v2 schema).
+    """Persist TUI preferences to disk.
 
-    Writes a JSON file with ``version``, ``hidden_statuses``,
-    ``display_order``, ``hidden_tags``, ``toggle_sessions``,
-    ``last_filters``, and ``human_read_state`` keys.  Creates parent
-    directories as needed.
+    Writes a JSON file with ``version``, ``hidden_statuses`` and
+    ``display_order``. When any v2 keyword argument is passed (for
+    *hide_tagged*, when it is true) it writes
+    version 2 and adds ``hidden_tags``, ``toggle_sessions``,
+    ``last_filters``, ``hide_tagged``, ``human_read_state`` and, when
+    *race_log_path* is not ``None``, ``race_log_path``; otherwise it
+    writes version 1 with only the first three keys, dropping every v2
+    key from the file.  Creates parent directories as needed.
 
     ``toggle_sessions`` is capped to the most recent 9 entries.
 

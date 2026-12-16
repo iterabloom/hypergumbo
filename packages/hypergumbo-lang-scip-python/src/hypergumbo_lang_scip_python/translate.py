@@ -63,7 +63,7 @@ from hypergumbo_core.scip.resolve import MonikerResolver
 DROPPED_KINDS = frozenset({"parameter", "declaration"})
 
 #: The generated protobuf module carries no type information; read it as Any
-#: (the same accommodation the Rust translation makes).
+#: (the same accommodation the Java and TypeScript translations make).
 _generated: Any = scip_pb2
 
 

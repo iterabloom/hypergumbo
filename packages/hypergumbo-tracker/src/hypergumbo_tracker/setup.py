@@ -59,8 +59,8 @@ Entry point: ``run_setup(root, repo_root, *, with_policy_template=False)``
 returns a list of CheckResult; the keyword drives policy-template scaffolding.
 ``format_results`` and ``results_to_json`` (both in this module) render them;
 the ``setup`` handler in cli.py prints the result. ``generate_human_shim(root)``
-prints a copy-paste command block for the human when the agent declines to
-continue. ``config_lock`` / ``config_unlock`` (0444 / 0644; they raise
+returns a copy-paste command block for the human, which that handler prints
+when the agent declines to continue. ``config_lock`` / ``config_unlock`` (0444 / 0644; they raise
 ``OwnershipTransferRefused`` internally and swallow it) are shared with
 configure.py, migration.py and cli.py.
 """
@@ -406,8 +406,7 @@ def _offered_statuses(config: TrackerConfig) -> list[str]:
 
     A status some kind lists in ``deprecated_statuses`` is left out: the
     tracker still reads it from old ops, but rejects it on new writes for that
-    kind, so recommending it (as the text once recommended ``holding``) sends
-    an agent into a refusal.
+    kind, so recommending it sends an agent into a refusal.
     """
     deprecated = {
         s
@@ -3326,7 +3325,7 @@ def _check_sync_prerequisites(
     except FileNotFoundError:  # pragma: no cover — git always available in CI
         problems.append("git not found")
 
-    # 2. The origin's forge token
+    # 2. The token for the sync remote's forge
     env_vars = _load_env(repo_root)
     names = config.sync_github_token_env
     api_base = api_base_from_url(origin_url) if origin_url else ""

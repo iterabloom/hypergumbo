@@ -93,11 +93,11 @@ io-boundaries vocabulary each raise :class:`ClaimsFileError` (→ CLI exit 2)
 rather than tracebacking or silently producing a degraded verdict stream. So
 does a field of the wrong type (``boundary``, ``source_taint`` and
 ``prohibited_sink_zone`` must be strings, ``must_not_exist`` a boolean,
-``max_chains`` an integer): each used to crash past the loader into the CLI's
-internal-error net, which then exited 1, the code for ``violated``, or -- for
-a string ``must_not_exist`` -- to be read as a flag. A claim's ``id`` and
-``text`` must be strings and ``max_chains`` 0 or more (WI-nidun): a negative
-limit read every boundary as violated. A file with no claims loads to ``[]``
+``max_chains`` an integer): unchecked, each would crash past the loader into
+the CLI's internal-error net, which exits 1, the code for ``violated``, or --
+for a string ``must_not_exist`` -- be read as a flag. A claim's ``id`` and
+``text`` must be strings and ``max_chains`` 0 or more: a negative limit would
+read every boundary as violated (history: WI-nidun). A file with no claims loads to ``[]``
 here; the CLI refuses it (exit 2).
 ``validate_taint_flow_vocabulary`` extends the same discipline to the taint
 half (INV-todas): an unresolvable ``source_taint`` or ``prohibited_sink_zone``
@@ -512,10 +512,9 @@ CONFIRMING_VERDICTS: frozenset[str] = frozenset({
     "confirmed_with_caveats",
 })
 
-# The process exit codes of ``hypergumbo verify-claims`` (owner rulings
-# 2026-11-15 and 2026-11-16, WI-tajup). Defined here, beside the verdict
-# vocabulary they encode, so the CLI, its help text and its tests read one
-# table. No two outcomes share a code: a CI gate reads ``$?``, not stdout.
+# The process exit codes of ``hypergumbo verify-claims`` (history: WI-tajup).
+# Defined here, beside the verdict vocabulary they encode, so the CLI, its
+# help text and its tests read one table. No two outcomes share a code: a CI gate reads ``$?``, not stdout.
 #
 # ``2`` IS INPUT THE COMMAND COULD NOT USE, and no verdict maps to it, so a
 # gate can tell a typo in the claims file from a regression (1) and from an
@@ -734,7 +733,7 @@ CAVEAT_ACCESSOR_NAME_RECEIVER = "accessor_name_receiver"
 #: an analysis whose receivers are all typed keeps a bare ``confirmed``, which
 #: ``test_all_typed_receivers_stays_bare_confirmed`` pins, because a caveat that
 #: is always there is discounted by its reader (see
-#: :func:`_repo_supplied_sanitizer_caveat`).
+#: :func:`_sanitizer_attribution`).
 #:
 #: NOT MERGEABLE, and that is why it is absent from :func:`_merge_caveat`'s
 #: re-render branch: its counts are computed ONCE over the whole analysis in
@@ -877,16 +876,16 @@ CHOICE_SHAPED_SOURCE_LABEL = "untrusted_input"
 #:
 #: WHY IT IS DECLARED RATHER THAN FIXED, and the number is the reason. Under a
 #: 5% finding-weighted share, the source half is not worth a per-row
-#: ``value_shape`` field, and the measured share is an order of magnitude under
-#: that line on a cohort chosen to favour the property, while the analysis
-#: plainly SEES the population: the rows are found, resolved and walked, and
-#: reaching one almost never produces a finding. The emitted caveat detail
-#: carries the measurement and its date.
+#: ``value_shape`` field, and the share of findings rooted at such sources is
+#: an order of magnitude under that line, while the analysis plainly SEES the
+#: population: the rows are found, resolved and walked, and reaching one
+#: almost never produces a finding. The emitted caveat detail carries the
+#: measurement and its date.
 #:
-#: WHY IT RIDES THE **VIOLATED** PATH, alone among the caveats here. Every other
-#: caveat qualifies a CLEAN verdict, where the risk is a false all-clear. This
-#: one qualifies a REPORTED finding, because that is where the blindness costs
-#: the reader something: a finding rooted at a choice-shaped source can only
+#: WHY IT RIDES THE **VIOLATED** PATH. Most caveats qualify a CLEAN verdict,
+#: where the risk is a false all-clear; this one (like the three
+#: withheld-community kinds below) qualifies a REPORTED finding, because that
+#: is where this blindness costs the reader something: a finding rooted at a choice-shaped source can only
 #: ever be a SELECTION finding, never an injected payload, and a claim whose
 #: question is injection is reading a stronger fact than the label states.
 CAVEAT_CHOICE_SHAPED_SOURCE = "choice_shaped_source"
@@ -2873,12 +2872,12 @@ def catalog_provenance(
     # above lists what the overlay FILES vouch for; this lists what THIS
     # verdict rested on, shipped catalogue and overlay alike -- the modules the
     # gate declared examined negatives because a grant said so. Empty when the
-    # caller has no coverage to hand (older callers) and when nothing was
-    # load-bearing, so the key is always present and a consumer can rely on it.
-    # WI-pogar: each row also names the modules only an OVERLAY vouched for
+    # caller passes no ``load_bearing`` and when nothing was load-bearing, so
+    # the key is always present and a consumer can rely on it. Each row also
+    # names the modules only an OVERLAY vouched for
     # (``BoundaryCoverage.untraced_vouched_grants``) -- source this analysis
     # did not read, confirmed on a grant rather than a trace. Always present,
-    # empty when every grant was the built-in catalogue's.
+    # empty when every grant was the built-in catalogue's (WI-pogar).
     _untraced = untraced_vouched or {}
     bearing = [
         {"language": lang, "modules": sorted(mods),
@@ -3335,13 +3334,13 @@ def _require_field_type(
     """Raise :class:`ClaimsFileError` when ``mapping[key]`` is present, not
     null and not of type ``expected`` (WI-tajup).
 
-    THE SHAPES THIS CATCHES each crashed past the loader -- ``boundary:
+    THE SHAPES THIS CATCHES would each crash past the loader -- ``boundary:
     [net_send]`` and a list ``source_taint`` are unhashable, ``max_chains:
     five`` fails the ``<=`` -- into the CLI's internal-error net, which exits
-    1, the code for ``violated``; a string ``must_not_exist`` was read as a
-    flag (``"no"`` is truthy). A ``bool`` is refused where an ``int`` is
+    1, the code for ``violated``; a string ``must_not_exist`` would be read as
+    a flag (``"no"`` is truthy). A ``bool`` is refused where an ``int`` is
     expected even though it is one in Python: ``max_chains: true`` is a typo,
-    not a limit of 1. Null stays "absent", as the loader has always read it.
+    not a limit of 1. Null means "absent".
     """
     value = mapping.get(key)
     if value is None:
@@ -3369,9 +3368,9 @@ def _parse_claim(entry: object, index: int) -> Claim:
             f"claim #{index + 1} must be a mapping, "
             f"got {type(entry).__name__}.",
         )
-    # A claim's ``id`` and ``text`` are strings (WI-nidun, owner ruling of
-    # 2026-11-19): ``id: 5`` was emitted as an int ``claim_id`` in the JSON
-    # envelope. The id is checked before ``claim_id`` is built from it, so
+    # A claim's ``id`` and ``text`` must be strings: unchecked, ``id: 5``
+    # would be emitted as an int ``claim_id`` in the JSON envelope (history:
+    # WI-nidun). The id is checked before ``claim_id`` is built from it, so
     # its message names the claim by position.
     _require_field_type(entry, "id", str, "a string", f"#{index + 1}")
     claim_id = entry.get("id") or f"#{index + 1}"
@@ -3406,8 +3405,8 @@ def _parse_claim(entry: object, index: int) -> Claim:
     _require_field_type(constraint, "max_chains", int, "an integer", claim_id)
     max_chains = constraint.get("max_chains")
     if max_chains is not None and max_chains < 0:
-        # A negative limit read every boundary as violated, a chain count of
-        # 0 included (WI-nidun, owner ruling of 2026-11-19).
+        # A negative limit would read every boundary as violated, a chain
+        # count of 0 included (history: WI-nidun).
         raise ClaimsFileError(
             f"'max_chains' in claim '{claim_id}' must be 0 or more, got "
             f"{max_chains}.",
@@ -3524,8 +3523,8 @@ def load_claims(path: Path) -> list[Claim]:
             f"claims file is not valid UTF-8 text: {path}",
         ) from exc
     except OSError as exc:
-        # A permission refusal reached the CLI's internal-error net, which
-        # then exited 1 -- the code for ``violated`` (WI-tajup).
+        # Uncaught, a permission refusal would reach the CLI's internal-error
+        # net, which exits 1 -- the code for ``violated`` (history: WI-tajup).
         raise ClaimsFileError(
             f"could not read claims file {path}: {exc.strerror or exc}",
         ) from exc
@@ -3668,8 +3667,8 @@ _EXTERNAL_DST_TERMINAL_SLOTS: frozenset[str] = frozenset({
 #: therefore includes ``imports``. An import performs no I/O — ``import
 #: requests`` is not a network send, ``requests.get(...)`` is — so counting
 #: import edges here reports every module a repo merely MENTIONS as an
-#: unexamined I/O risk (on poetry, import edges alone would contribute 231 of
-#: 258 reported modules). ``instantiates`` IS included because a constructor
+#: unexamined I/O risk, and on a real repository those would be most of the
+#: reported modules. ``instantiates`` IS included because a constructor
 #: is a genuine classification opportunity — ``socket.socket()`` is a catalogued
 #: primitive.
 #: The ``calls`` + ``instantiates`` half is the CALL FAMILY and is read from
@@ -5010,8 +5009,8 @@ def method_starved_modules(
     while ``Process(cmd)`` itself classifies as nothing, unless the name the
     analyzer emits is rowed (WI-narij).
 
-    WHY NOT THE SIMPLER PREDICATES (measured with
-    ``scripts/measure-blind-language-signal.py``, six fixtures):
+    WHY NOT THE SIMPLER PREDICATES (``scripts/measure-blind-language-signal.py``
+    compares them):
 
     * "did the language emit ANY call edge"; a Kotlin repo that writes a
       socket payload to disk emits a few and passes.
@@ -5130,8 +5129,8 @@ def method_starved_modules(
         # Needed because ``call_construct`` IS NOT STAMPED ON AN ASSOCIATED-
         # FUNCTION CALL TO AN EXTERNAL TYPE. In Rust every edge into
         # ``std::fs::File`` / ``std::process::Command`` / ``std::path::Path``
-        # carries ``call_construct: None``, while the same repos stamp it on
-        # many other edges. So a construct-only test cannot see that
+        # carries ``call_construct: None``, while the rust analyzer stamps it
+        # on many other edges. So a construct-only test cannot see that
         # ``File::open`` — catalogued, and matched perfectly by the
         # classification path — was called at all.
         #
@@ -5357,7 +5356,9 @@ def _call_production_coverage(
     """Decide whether the I/O boundary analysis can support a clean verdict.
 
     Coverage is derived from *call-edge production*, not from
-    ``limits.skipped_languages`` (a dead field — WI-nihir) or from the bare
+    ``limits.skipped_languages`` (which lists only languages no analyzer
+    pass ran for, so a pass that ran and emitted no call edges is absent from
+    it) or from the bare
     fact that an analyzer pass ran (``analysis_runs`` records that a pass
     executed, not that it produced the call structure ``io_boundary`` needs).
     A supported language that was analyzed but emitted zero call edges (of
@@ -6857,8 +6858,9 @@ def _verify_taint_claim_uncredited(
         )
 
     # WI-jivih / arc T8. A DECLARED BLINDNESS, surfaced on the path where
-    # it costs the reader something. Every other caveat in this module qualifies
-    # a CLEAN verdict; this one qualifies a REPORTED finding, because a finding
+    # it costs the reader something. Most caveats in this module qualify a
+    # CLEAN verdict; this one (like the withheld-community kinds) qualifies a
+    # REPORTED finding, because a finding
     # rooted at a choice-shaped source can only ever be a SELECTION finding and
     # a claim whose question is injection reads a stronger fact than the label
     # states. Disclosure only -- the verdict VALUE and evidence_count are
@@ -7003,7 +7005,6 @@ def _require_coverage_to_confirm(
     This is a backstop, not the only check. ``verify_claim`` keeps its own
     per-kind coverage tests because they produce a better-worded reason; this
     catches any constraint kind that has none, including kinds added later.
-    ``test_every_constraint_kind_is_coverage_gated`` enumerates them.
     """
     # CONFIRMING_VERDICTS, not ``== "confirmed"``. Blindness DOMINATES a
     # caveat: "the analysis could not look" is a strictly worse state than
