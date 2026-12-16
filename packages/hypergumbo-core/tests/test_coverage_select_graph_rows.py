@@ -19,6 +19,7 @@ with no output would read as "no test depends on this change".
 from __future__ import annotations
 
 import json
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -501,3 +502,82 @@ def test_a_store_waits_for_another_writer_longer_than_sqlite_would(repo: Path) -
         if storing.poll() is None:
             storing.kill()
     assert storing.returncode == 0 and "stored graph 1" in stderr, stderr
+
+
+# --- graph-update: patching the stored graph (ADR-0068 Track A) -------------
+
+_HG_MISSING = pytest.mark.skipif(shutil.which("hypergumbo") is None,
+                                 reason="needs the hypergumbo command")
+
+
+@pytest.fixture
+def surveyed(tmp_path: Path) -> Path:
+    """A small Python repository, committed, with a graph stored from a real
+    survey of exactly that commit."""
+    from hypergumbo_core import incremental
+
+    root = tmp_path / "repo"
+    for rel, text in {
+        "pkg/__init__.py": "",
+        "pkg/a.py": "def f():\n    return 1\n",
+        "tests/test_a.py": "from pkg.a import f\n\n\ndef test_f():\n    assert f()\n",
+    }.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text)
+    (tmp_path / "logs").mkdir()
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "one")
+    full = incremental.survey(root, tmp_path / "full")
+    stored = _helper(root, "graph-store", "--survey", str(_survey(root, "tree1", full)))
+    assert stored.returncode == 0, stored.stderr
+    return root
+
+
+@_HG_MISSING
+def test_graph_update_patches_the_stored_graph_for_an_added_file(surveyed: Path) -> None:
+    (surveyed / "pkg/b.py").write_text("from pkg.a import f\n\n\ndef g():\n    return f()\n")
+    done = _helper(surveyed, "graph-update")
+    assert done.returncode == 0, done.stderr
+    assert "patched graph 2 from graph 1: 1 file(s) redone" in done.stderr
+    listing = _helper(surveyed, "graph-list").stdout
+    assert "graph 2:" in listing and "patched from graph 1" in listing
+    out = surveyed.parent / "walk.txt"
+    walked = _helper(surveyed, "graph-walk", "--changed-files",
+                     str(_changed(surveyed, "pkg/a.py")), "--output", str(out))
+    assert walked.returncode == 0, walked.stderr
+    assert out.read_text().splitlines() == ["pkg/a.py", "pkg/b.py", "tests/test_a.py"]
+
+
+@_HG_MISSING
+def test_graph_select_updates_the_graph_when_a_file_was_added(surveyed: Path) -> None:
+    """An added file nothing mentions is exit 5 (the graph cannot answer for
+    it); with ``--update-added`` the graph is patched and answers."""
+    (surveyed / "pkg/b.py").write_text("from pkg.a import f\n\n\ndef g():\n    return f()\n")
+    done, files, _ = _select(surveyed, "pkg/a.py")
+    assert done.returncode == 5, done.stderr
+    done, files, report = _select(surveyed, "pkg/a.py", extra=("--update-added",))
+    assert done.returncode == 0, done.stderr
+    assert files == ["pkg/a.py", "pkg/b.py", "tests/test_a.py"]
+    assert report["id"] == 2 and report["patched_from"] == 1
+    assert "patched graph 2 from graph 1" in done.stderr
+
+
+@_HG_MISSING
+def test_graph_update_refuses_a_change_it_cannot_patch(surveyed: Path) -> None:
+    (surveyed / "pyproject.toml").write_text("[project]\nname = 'x'\n")
+    done = _helper(surveyed, "graph-update")
+    assert done.returncode == 7
+    assert "pyproject.toml changed" in done.stderr
+    assert "graph 2:" not in _helper(surveyed, "graph-list").stdout
+    # graph-select keeps its own refusal, with the updater's reason beside it.
+    (surveyed / "pkg/b.py").write_text("X = 1\n")
+    done, files, _ = _select(surveyed, "pkg/a.py", extra=("--update-added",))
+    assert (done.returncode, files) == (5, None)
+    assert "not patched: pyproject.toml changed" in done.stderr
+
+
+def test_graph_update_with_no_stored_graph_is_exit_3(repo: Path) -> None:
+    done = _helper(repo, "graph-update")
+    assert done.returncode == 3
+    assert "no usable stored graph" in done.stderr or "no index" in done.stderr

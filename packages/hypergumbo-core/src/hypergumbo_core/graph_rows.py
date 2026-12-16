@@ -13,14 +13,20 @@ every fresh slice; an edited test file always runs), so the analysis does not
 have to be on the path of every test run -- provided an older graph is still
 there to walk.
 
-WHAT IS KEPT. Only what the walk reads: for each node, an id number and the
+WHAT IS KEPT. What the walk reads: for each node, an id number and the
 file it is in; for each edge, the pair (source, target). No names, no stable
 ids, no edge types, because the walk follows every edge type and answers in
-files. A graph of 68,798 nodes and 274,523 distinct edges is about 4 MB of
-rows where its survey is 349 MB, and it is read back in a fraction of a second.
+files. Beside those, each id number's text (FORMAT 3), which the walk does
+not read but the incremental updater (ADR-0068) needs to patch a graph from
+its rows: the text of a node id holds its file, name, kind and span. A graph
+of 68,798 nodes and 274,523 distinct edges was about 4 MB of rows without the
+ids, where its survey is 349 MB. With them, hypergumbo-tracker's graph (7,619
+nodes, 33,840 distinct pairs, 0.6 MB of id text) is 1.2 MB of rows beside a
+40 MB survey, stored in 0.07 s and loaded with its ids in 0.02 s.
 
 WHERE. In the selection index's SQLite file, in tables of this module's own
-(``graph``, ``graph_path``, ``graph_node``, ``graph_edge``, ``graph_dirty``, ``graph_format``):
+(``graph``, ``graph_path``, ``graph_node``, ``graph_edge``, ``graph_ident``, ``graph_dirty``,
+``graph_format``):
 :func:`ensure_schema` adds them to an open index. That file is one per
 machine, outside every checkout, so a graph stored by a run in one checkout
 can be walked from another, which a per-checkout survey cache cannot offer.
@@ -101,8 +107,9 @@ KEEP_PER_BUILD = 2
 #: Analyzer builds whose graphs are kept.
 KEEP_BUILDS = 4
 
-#: The layout of this module's tables. 1 had no ``git_tree`` and no number.
-FORMAT = 2
+#: The layout of this module's tables. 1 had no ``git_tree`` and no number;
+#: 2 kept no node ids and no ``base``.
+FORMAT = 3
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS graph (
@@ -111,6 +118,7 @@ CREATE TABLE IF NOT EXISTS graph (
     build TEXT NOT NULL,
     head  TEXT NOT NULL,
     git_tree TEXT,
+    base  INTEGER,
     at    TEXT NOT NULL,
     nodes INTEGER NOT NULL,
     edges INTEGER NOT NULL,
@@ -128,6 +136,12 @@ CREATE TABLE IF NOT EXISTS graph_node (
     node  INTEGER NOT NULL,
     path  INTEGER,
     PRIMARY KEY (graph, seq)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS graph_ident (
+    graph INTEGER NOT NULL,
+    num   INTEGER NOT NULL,
+    ident TEXT NOT NULL,
+    PRIMARY KEY (graph, num)
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS graph_dirty (
     graph INTEGER NOT NULL,
@@ -147,6 +161,7 @@ _DROP = (
     "DELETE FROM graph_path WHERE graph = ?",
     "DELETE FROM graph_node WHERE graph = ?",
     "DELETE FROM graph_edge WHERE graph = ?",
+    "DELETE FROM graph_ident WHERE graph = ?",
     "DELETE FROM graph_dirty WHERE graph = ?",
     "DELETE FROM graph WHERE id = ?",
 )
@@ -156,6 +171,7 @@ _DROP_TABLES = (
     "DROP TABLE IF EXISTS graph_path",
     "DROP TABLE IF EXISTS graph_node",
     "DROP TABLE IF EXISTS graph_edge",
+    "DROP TABLE IF EXISTS graph_ident",
     "DROP TABLE IF EXISTS graph_dirty",
     "DROP TABLE IF EXISTS graph",
 )
@@ -173,7 +189,9 @@ class StoredGraph:
     the analyzer identity. ``head`` is the commit checked out when the graph
     was made, ``git_tree`` the id of that commit's tree (None when it was not
     recorded) and ``dirty_files`` the files that differed from the commit
-    then, sorted; none means the graph is of exactly that commit.
+    then, sorted; none means the graph is of exactly that commit. ``base`` is
+    the stored graph this one was patched from by the incremental updater
+    (ADR-0068), None for a graph made by a whole analysis.
     """
 
     id: int
@@ -185,6 +203,7 @@ class StoredGraph:
     at: str
     nodes: int
     edges: int
+    base: Optional[int] = None
 
 
 class FileWalker(Generic[K]):
@@ -282,13 +301,14 @@ def stored_graphs(conn: sqlite3.Connection) -> list[StoredGraph]:
     for graph_id, path in conn.execute("SELECT graph, path FROM graph_dirty ORDER BY path"):
         dirty.setdefault(int(graph_id), []).append(str(path))
     rows: list[Sequence[Any]] = conn.execute(
-        "SELECT id, tree, build, head, git_tree, at, nodes, edges "
+        "SELECT id, tree, build, head, git_tree, at, nodes, edges, base "
         "FROM graph ORDER BY id DESC").fetchall()
     return [StoredGraph(id=int(ident), tree=str(tree), build=str(build), head=str(head),
                         git_tree=None if git_tree is None else str(git_tree),
                         dirty_files=tuple(dirty.get(int(ident), ())), at=str(at),
-                        nodes=int(nodes), edges=int(edges))
-            for ident, tree, build, head, git_tree, at, nodes, edges in rows]
+                        nodes=int(nodes), edges=int(edges),
+                        base=None if base is None else int(base))
+            for ident, tree, build, head, git_tree, at, nodes, edges, base in rows]
 
 
 def newest_graph(
@@ -334,6 +354,7 @@ def store_graph(
     git_tree: Optional[str],
     dirty_files: Iterable[str],
     at: str,
+    base: Optional[int] = None,
 ) -> StoredGraph:
     """Store one graph as rows, replacing the graph of the same ``tree`` and
     ``build``, and drop the graphs that are no longer kept.
@@ -341,8 +362,10 @@ def store_graph(
     ``nodes`` is every ``(id, path)`` in the graph's order; ``edges`` every
     ``(source id, target id)``. A repeated pair is stored once.
     ``dirty_files`` is every file that differed from ``head`` when the graph
-    was made (module docstring). The caller commits; until it does, this
-    connection holds the file's write lock.
+    was made (module docstring); ``base`` the graph this one was patched
+    from, when it was. Every id's text is kept, so the graph can be patched
+    from its rows (:func:`load_survey_shaped`). The caller commits; until it
+    does, this connection holds the file's write lock.
     """
     dirty = tuple(sorted(set(dirty_files)))
     numbers: dict[str, int] = {}
@@ -367,9 +390,11 @@ def store_graph(
     if old is not None:
         _drop(conn, int(old[0]))
     conn.execute(
-        "INSERT INTO graph (id, tree, build, head, git_tree, at, nodes, edges) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        (graph_id, tree, build, head, git_tree, at, len(node_rows), len(pairs)))
+        "INSERT INTO graph (id, tree, build, head, git_tree, base, at, nodes, edges) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (graph_id, tree, build, head, git_tree, base, at, len(node_rows), len(pairs)))
+    conn.executemany("INSERT INTO graph_ident (graph, num, ident) VALUES (?, ?, ?)",
+                     ((graph_id, number, ident) for ident, number in numbers.items()))
     conn.executemany("INSERT INTO graph_dirty (graph, path) VALUES (?, ?)",
                      ((graph_id, path) for path in dirty))
     conn.executemany("INSERT INTO graph_path (graph, num, path) VALUES (?, ?, ?)",
@@ -381,7 +406,7 @@ def store_graph(
     _prune(conn)
     return StoredGraph(id=graph_id, tree=tree, build=build, head=head, git_tree=git_tree,
                        dirty_files=dirty,
-                       at=at, nodes=len(node_rows), edges=len(pairs))
+                       at=at, nodes=len(node_rows), edges=len(pairs), base=base)
 
 
 @dataclass(frozen=True)
@@ -411,6 +436,27 @@ def load_graph(conn: sqlite3.Connection, graph_id: int) -> LoadedGraph:
             "SELECT dst, src FROM graph_edge WHERE graph = ?", (graph_id,)):
         reverse.setdefault(dst, []).append(src)
     return LoadedGraph(nodes=nodes, reverse=reverse)
+
+
+def load_survey_shaped(conn: sqlite3.Connection, graph_id: int) -> dict[str, Any]:
+    """Stored graph ``graph_id`` as ``{"nodes": [{"id", "path"}], "edges":
+    [{"src", "dst"}]}``, nodes in their stored order: the shape the
+    incremental updater (``incremental.merge``) patches. Raises
+    :class:`GraphNotStored` as :func:`load_graph` does."""
+    if conn.execute("SELECT 1 FROM graph WHERE id = ?", (graph_id,)).fetchone() is None:
+        raise GraphNotStored(f"graph {graph_id} is not in the index")
+    idents: dict[int, str] = dict(conn.execute(
+        "SELECT num, ident FROM graph_ident WHERE graph = ?", (graph_id,)))
+    path_names: dict[int, str] = dict(conn.execute(
+        "SELECT num, path FROM graph_path WHERE graph = ?", (graph_id,)))
+    nodes = [{"id": idents[int(node)], "path": None if path is None else path_names[path]}
+             for node, path in conn.execute(
+                 "SELECT node, path FROM graph_node WHERE graph = ? ORDER BY seq", (graph_id,))]
+    edges = [{"src": idents[int(src)], "dst": idents[int(dst)]}
+             for dst, src in conn.execute(
+                 "SELECT dst, src FROM graph_edge WHERE graph = ? ORDER BY dst, src",
+                 (graph_id,))]
+    return {"nodes": nodes, "edges": edges}
 
 
 def walk(

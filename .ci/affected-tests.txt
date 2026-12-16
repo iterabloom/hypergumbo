@@ -2,12 +2,22 @@
 # Written by hand, not by smart-test: the owner capped the tests for this change
 # at five files, locally and in CI.
 # Mode: targeted
-# Baseline: a8145c8
-# Changed source files: 1
-# Selected tests: 2
+# Baseline: 8011055
+# Changed source files: 10
+# Selected tests: 3
 #
 # === CHANGED_SOURCE_FILES ===
+packages/hypergumbo-core/src/hypergumbo_core/analyze/all_analyzers.py
+packages/hypergumbo-core/src/hypergumbo_core/analyzer_identity.py
+packages/hypergumbo-core/src/hypergumbo_core/graph_rows.py
+packages/hypergumbo-core/src/hypergumbo_core/identity_schemes.py
 packages/hypergumbo-core/src/hypergumbo_core/incremental.py
+packages/hypergumbo-core/src/hypergumbo_core/incremental_oracle.py
+packages/hypergumbo-core/src/hypergumbo_core/linkers/_text_filters.py
+packages/hypergumbo-core/src/hypergumbo_core/linkers/registry.py
+packages/hypergumbo-core/src/hypergumbo_core/repo_fingerprint.py
+packages/hypergumbo-core/src/hypergumbo_core/worker_count.py
 # === SELECTED_TESTS ===
+packages/hypergumbo-core/tests/test_graph_rows.py
+packages/hypergumbo-core/tests/test_coverage_select_graph_rows.py
 packages/hypergumbo-core/tests/test_incremental.py
-packages/hypergumbo-core/tests/test_incremental_oracle.py

@@ -86,7 +86,11 @@ refused) until its own purity and reuse work is done.
 
 - smart-test can update the stored graph instead of paying a full analysis
   when a file is added, once the updater has been shown equal at L2 on the
-  oracle's scripted tiers and on history replay. Until then it is opt-in.
+  oracle's scripted tiers and on history replay. Until then it is opt-in:
+  `scripts/coverage-select graph-update` patches the newest usable graph,
+  and `graph-select --update-added` patches it only when an added file
+  would otherwise stop the selection (exit 5). The patched graph is stored
+  as a graph of its own that names the one it came from.
 - Determinism becomes a requirement with a test: a linker priority group's
   members all read the graph as it stood before the group (WI-zukib), and
   `HYPERGUMBO_MAX_WORKERS` lets the oracle vary the thread count.

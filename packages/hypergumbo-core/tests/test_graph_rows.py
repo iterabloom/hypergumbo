@@ -366,3 +366,31 @@ def test_rows_cli_and_oracle_agree_on_generated_graphs(
     graph = _store(conn, nodes, edges)
     assert graph_rows.walk(conn, graph.id, changed, max_hops=max_hops) == want
     assert _cli(tmp_path_factory.mktemp("cli"), changed, nodes, edges, max_hops) == want
+
+
+def test_stored_rows_keep_node_ids_and_load_in_the_survey_shape() -> None:
+    """FORMAT 3 keeps each node's id text, so a stored graph can be patched by
+    the incremental updater (ADR-0068) without its survey."""
+    conn = _conn()
+    nodes = [("python:a.py:1-2:f:function", "a.py"), ("ext", None),
+             ("python:b.py:3-4:g:function", "b.py")]
+    edges = [("python:b.py:3-4:g:function", "python:a.py:1-2:f:function"),
+             ("python:a.py:1-2:f:function", "ext"), ("loose", "ext")]
+    graph = _store(conn, nodes, edges)
+    loaded = graph_rows.load_survey_shaped(conn, graph.id)
+    assert loaded["nodes"] == [{"id": ident, "path": path} for ident, path in nodes]
+    assert sorted((e["src"], e["dst"]) for e in loaded["edges"]) == sorted(edges)
+    with pytest.raises(graph_rows.GraphNotStored):
+        graph_rows.load_survey_shaped(conn, graph.id + 1)
+
+
+def test_a_patched_graph_names_the_graph_it_was_patched_from() -> None:
+    conn = _conn()
+    first = _store(conn, [("a", "a.py")], [])
+    patched = graph_rows.store_graph(
+        conn, nodes=[("a", "a.py"), ("n", "n.py")], edges=[("n", "a")], tree="t2",
+        build="b1", head="h2", git_tree="gt2", dirty_files=(), at="2026-12-16T00:00:00+00:00",
+        base=first.id)
+    assert (first.base, patched.base) == (None, first.id)
+    assert [g.base for g in graph_rows.stored_graphs(conn)] == [first.id, None]
+    assert graph_rows.walk(conn, patched.id, ["a.py"]) == ["a.py", "n.py"]

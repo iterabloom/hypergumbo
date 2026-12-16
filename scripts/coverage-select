@@ -81,7 +81,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import prepr_gate  # noqa: E402
 
-from hypergumbo_core import graph_rows, graph_select
+from hypergumbo_core import graph_rows, graph_select, incremental
+from hypergumbo_core.repo_fingerprint import compute_repo_fingerprint
 from hypergumbo_core import budget_report, pass_cache
 from hypergumbo_core.import_closure import build as build_import_graph, module_name
 from hypergumbo_core.prose_only import (
@@ -733,6 +734,8 @@ WALK_FAILED = 4
 #: graph-select's two more: a stored graph exists and may not answer.
 SELECT_ADDED_FILE = 5
 SELECT_TOO_FAR_BEHIND = 6
+#: graph-update's own: the change is one the incremental updater cannot patch.
+UPDATE_REFUSED = 7
 
 #: The oldest stored graph smart-test selects from, in commits: the largest
 #: age at which a stored graph was compared with a fresh one and lost no test
@@ -796,6 +799,110 @@ def _added_lines(root: Path, tree: str, tracked: list[str],
     return out
 
 
+def _choose_graph(
+    conn: sqlite3.Connection, root: Path, *, build: str | None, max_age: int,
+    exclude_tree: str | None = None,
+) -> tuple[graph_rows.StoredGraph | None, int | None, list[str]]:
+    """The newest usable stored graph, its age in commits, and why each newer
+    one was passed over (:func:`_select_from_stored` says what usable is)."""
+    passed_over: list[str] = []
+    for graph in graph_rows.stored_graphs(conn):
+        if build is not None and graph.build != build:
+            passed_over.append(f"graph {graph.id} is from another analyzer build")
+        elif exclude_tree is not None and graph.tree == exclude_tree:
+            passed_over.append(f"graph {graph.id} is of this very tree")
+        elif graph.git_tree is None or not _git_knows(root, f"{graph.git_tree}^{{tree}}"):
+            passed_over.append(f"graph {graph.id}: git does not have its tree")
+        else:
+            age = _graph_age(root, graph)
+            if age is None:
+                passed_over.append(f"graph {graph.id}: its age is not known")
+            elif age > max_age:
+                passed_over.append(f"graph {graph.id} is {age} commits old (limit {max_age})")
+            else:
+                return graph, age, passed_over
+    return None, None, passed_over
+
+
+def _changes_since(root: Path, graph: graph_rows.StoredGraph) -> dict[str, str]:
+    """What differs between the tree ``graph`` was made of and the working
+    tree, as the incremental updater takes it (path -> added, modified or
+    deleted). A file that was uncommitted when the graph was made is
+    compared with nothing git keeps, so it counts as modified while it is
+    here, deleted when it is gone."""
+    assert graph.git_tree is not None
+    changes: dict[str, str] = {}
+    listed = _git_z(root, "diff", "--name-status", "--no-renames", "-z", graph.git_tree)
+    for status, name in zip(listed[0::2], listed[1::2], strict=False):
+        changes[name] = {"A": "added", "D": "deleted"}.get(status[:1], "modified")
+    for name in _git_z(root, "ls-files", "--others", "--exclude-standard", "-z"):
+        changes.setdefault(name, "added")
+    for name in graph.dirty_files:
+        changes[name] = "modified" if (root / name).exists() else "deleted"
+    return {name: kind for name, kind in changes.items() if not name.endswith(".ops")}
+
+
+def _update_graph(root: Path, index: Path, graph: graph_rows.StoredGraph) -> tuple[
+        graph_rows.StoredGraph | None, str]:
+    """Patch ``graph`` into a graph of the working tree with the incremental
+    updater (ADR-0068 Track A) and store it, named as patched from ``graph``.
+    Returns the stored graph and one line about it, or None and the reason
+    the updater refused. The index is not held while the subset is analysed.
+
+    The patched graph keeps ``graph``'s build: the caller chose ``graph`` for
+    the analyzer build it runs, which is also the one that analyses the
+    subset."""
+    with contextlib.closing(open_index(index)) as conn:
+        graph_rows.ensure_schema(conn)
+        old = graph_rows.load_survey_shaped(conn, graph.id)
+    changes = _changes_since(root, graph)
+    try:
+        patched, plan = incremental.update(root, old, changes)
+    except incremental.UpdateRefused as exc:
+        return None, str(exc)
+    head = _head(root)
+    with contextlib.closing(open_index(index, timeout=STORE_WAIT_SECONDS)) as conn:
+        graph_rows.ensure_schema(conn)
+        stored = graph_rows.store_graph(
+            conn, nodes=[(str(n["id"]), n.get("path") or None) for n in patched["nodes"]],
+            edges=[(str(e["src"]), str(e["dst"])) for e in patched["edges"]],
+            tree="patched-" + compute_repo_fingerprint(root), build=graph.build, head=head,
+            git_tree=_tree_of(root, head), dirty_files=_dirty_files(root), at=_now(),
+            base=graph.id)
+        conn.commit()
+    return stored, (f"patched graph {stored.id} from graph {graph.id}: "
+                    f"{len(plan.redo)} file(s) redone, {len(plan.context)} beside them, "
+                    f"{len(changes)} change(s) since it")
+
+
+def cmd_graph_update(args: argparse.Namespace) -> int:
+    """Patch the newest usable stored graph into one of the working tree.
+    Exit 0 stored, 3 no graph to patch, 7 the change cannot be patched, 4 the
+    update failed; the line about it goes to stderr."""
+    root = Path(args.repo_root).resolve()
+    index = Path(args.index)
+    try:
+        if not index.exists():
+            print("[coverage-select] graph-update: no index, so no stored graph",
+                  file=sys.stderr)
+            return WALK_NO_GRAPH
+        with contextlib.closing(open_index(index)) as conn:
+            graph_rows.ensure_schema(conn)
+            chosen, _, passed_over = _choose_graph(conn, root, build=args.build,
+                                                   max_age=args.max_age)
+        if chosen is None:
+            print("[coverage-select] graph-update: no usable stored graph"
+                  + (": " + "; ".join(passed_over) if passed_over else ""), file=sys.stderr)
+            return WALK_NO_GRAPH
+        stored, line = _update_graph(root, index, chosen)
+        print(f"[coverage-select] graph-update: {line}", file=sys.stderr)
+        return 0 if stored is not None else UPDATE_REFUSED
+    except Exception as exc:
+        print(f"[coverage-select] graph-update FAILED: {type(exc).__name__}: {exc}",
+              file=sys.stderr)
+        return WALK_FAILED
+
+
 @dataclass(frozen=True)
 class _FromStored:
     """What the stored graphs answer for this tree. ``code`` is graph-select's
@@ -822,25 +929,8 @@ def _select_from_stored(
         return _FromStored(WALK_NO_GRAPH, "no index, so no stored graph")
     with contextlib.closing(open_index(index)) as conn:
         graph_rows.ensure_schema(conn)
-        passed_over: list[str] = []
-        chosen: graph_rows.StoredGraph | None = None
-        age: int | None = None
-        for graph in graph_rows.stored_graphs(conn):
-            if build is not None and graph.build != build:
-                passed_over.append(f"graph {graph.id} is from another analyzer build")
-            elif exclude_tree is not None and graph.tree == exclude_tree:
-                passed_over.append(f"graph {graph.id} is of this very tree")
-            elif graph.git_tree is None or not _git_knows(root, f"{graph.git_tree}^{{tree}}"):
-                passed_over.append(f"graph {graph.id}: git does not have its tree")
-            else:
-                age = _graph_age(root, graph)
-                if age is None:
-                    passed_over.append(f"graph {graph.id}: its age is not known")
-                elif age > max_age:
-                    passed_over.append(f"graph {graph.id} is {age} commits old (limit {max_age})")
-                else:
-                    chosen = graph
-                    break
+        chosen, age, passed_over = _choose_graph(
+            conn, root, build=build, max_age=max_age, exclude_tree=exclude_tree)
         if chosen is None or chosen.git_tree is None:
             return _FromStored(WALK_NO_GRAPH, "no usable stored graph"
                                + (": " + "; ".join(passed_over) if passed_over else ""))
@@ -882,6 +972,7 @@ def _graph_facts(stored: _FromStored) -> dict[str, object]:
         "git_tree": graph.git_tree if graph else None,
         "build": graph.build if graph else None,
         "age_commits": stored.age,
+        "patched_from": graph.base if graph else None,
         "dirty": bool(graph.dirty_files) if graph else None,
         "seeds": len(selection.seeds) if selection else None,
         "extra_seeds": len(selection.extra_seeds) if selection else None,
@@ -914,6 +1005,17 @@ def cmd_graph_select(args: argparse.Namespace) -> int:
         stored = _select_from_stored(
             root, Path(args.index), changed, build=args.build, max_age=args.max_age,
             max_extra_tests=args.max_extra_tests)
+        if (stored.code == SELECT_ADDED_FILE and args.update_added
+                and stored.graph is not None):
+            patched, line = _update_graph(root, Path(args.index), stored.graph)
+            if patched is None:
+                stored = _FromStored(stored.code, f"{stored.reason}; not patched: {line}",
+                                     stored.graph, stored.age, stored.selection)
+            else:
+                print(f"[coverage-select] graph-select: {line}", file=sys.stderr)
+                stored = _select_from_stored(
+                    root, Path(args.index), changed, build=args.build,
+                    max_age=args.max_age, max_extra_tests=args.max_extra_tests)
         if args.report:
             Path(args.report).write_text(json.dumps(
                 {"code": stored.code, "reason": stored.reason, **_graph_facts(stored)},
@@ -995,7 +1097,8 @@ def _dirt(graph: graph_rows.StoredGraph) -> str:
 
 def _described(root: Path, graph: graph_rows.StoredGraph) -> str:
     age = _graph_age(root, graph)
-    return (f"graph {graph.id}: head {graph.head[:9]}{_dirt(graph)}, "
+    patched = f", patched from graph {graph.base}" if graph.base is not None else ""
+    return (f"graph {graph.id}: head {graph.head[:9]}{_dirt(graph)}{patched}, "
             f"{'age not known' if age is None else f'{age} commit(s) old'}, "
             f"build {graph.build}, {graph.nodes} nodes, {graph.edges} edges, stored {graph.at}")
 
@@ -2134,7 +2237,18 @@ def main(argv: list[str] | None = None) -> int:
                       help="refuse a graph whose age adds more test files than this")
     gsel.add_argument("--report", default=None,
                       help="write what was decided, as JSON, whatever the exit code")
+    gsel.add_argument("--update-added", action="store_true",
+                      help="when a file added since the graph leaves it unable to "
+                           "answer (exit 5), patch the graph with the incremental "
+                           "updater (ADR-0068) and select from the patched one")
     gsel.set_defaults(func=cmd_graph_select)
+
+    gup = sub.add_parser("graph-update")
+    gup.add_argument("--build", default=None,
+                     help="patch the newest graph of this analyzer build only")
+    gup.add_argument("--max-age", type=int, default=MAX_GRAPH_AGE,
+                     help="the oldest graph to patch, in commits")
+    gup.set_defaults(func=cmd_graph_update)
 
     sub.add_parser("graph-list").set_defaults(func=cmd_graph_list)
 
