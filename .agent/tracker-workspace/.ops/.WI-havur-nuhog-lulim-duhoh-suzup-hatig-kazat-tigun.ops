@@ -1,0 +1,21 @@
+- op: create  # 5aed
+  at: '2026-12-16T03:02:21Z'  # 5aed
+  by: agent  # 5aed
+  actor: jgstern_agent  # 5aed
+  clock: 1  # 5aed
+  nonce: 5aed  # 5aed
+  data:  # 5aed
+    kind: work_item  # 5aed
+    title: "prepare-release compares against v6.1.0: the previous tag is looked up from dev, where tags after v6 are unreachable"  # 5aed
+    status: todo_hard  # 5aed
+    priority: 3  # 5aed
+    parent:  # 5aed
+    tags:  # 5aed
+    - release  # 5aed
+    - scripts  # 5aed
+    isbefore: []  # 5aed
+    duplicate_of: []  # 5aed
+    not_duplicate_of: []  # 5aed
+    pr_ref:  # 5aed
+    description: "scripts/prepare-release finds the previous release tag with `git describe --tags --abbrev=0 --match 'v*'` run on dev (L289). Release tags from v7.0.0 on are made on main and are not reachable from dev, so it finds v6.1.0: a dry run of `prepare-release 11.1.0` on dev 2026-12-15 printed \"Would add [11.1.0] (v6.1.0...v11.1.0)\", where the changelog's link should compare v11.0.0...v11.1.0. The PREV_TAG environment override works around it (used for 11.1.0).\n\nREPRO: on dev, `git describe --tags --abbrev=0 --match 'v*'` prints v6.1.0 while `git tag --sort=-v:refname | head -1` prints v11.0.0; `./scripts/prepare-release 11.1.0 --dry-run` shows the v6.1.0 compare link.\n\nEXTENT: the one PREV_TAG line. Not checked: whether tag-release or the release workflow derive a previous tag the same way.\n\nCLOSE WHEN: prepare-release run on dev, without PREV_TAG, writes the compare link from the highest existing release tag below VERSION, pinned by a test."  # 5aed
+    fields: {}  # 5aed
