@@ -88,7 +88,7 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass
-from typing import Any, Hashable, Iterable, Mapping, Optional, Sequence, TypeVar
+from typing import Any, Generic, Hashable, Iterable, Mapping, Optional, Sequence, TypeVar
 
 from .paths import normalize_path, path_ends_with
 
@@ -187,6 +187,65 @@ class StoredGraph:
     edges: int
 
 
+class FileWalker(Generic[K]):
+    """The reverse file walk with its indexes built once, for a caller that
+    walks one graph from many seeds (the incremental oracle seeds every file).
+
+    :func:`dependent_files` is one walk through a :class:`FileWalker`, so the
+    two cannot answer differently.
+    """
+
+    def __init__(
+        self,
+        nodes: Iterable[tuple[K, Optional[str]]],
+        reverse: Mapping[K, Iterable[K]],
+    ) -> None:
+        self._by_path: dict[str, list[tuple[K, str]]] = {}
+        self._path_of: dict[K, Optional[str]] = {}
+        for node, path in nodes:
+            self._path_of[node] = path
+            if path:
+                self._by_path.setdefault(normalize_path(path), []).append((node, path))
+        self._reverse = reverse
+
+    def files(self, changed_files: Sequence[str], max_hops: int = MAX_HOPS) -> list[str]:
+        """The files of the nodes that reach a node of ``changed_files``,
+        sorted (the rules are in the module docstring)."""
+        by_path = self._by_path
+        seeds: list[tuple[K, str]] = []
+        for changed in changed_files:
+            wanted = normalize_path(changed)
+            if wanted in by_path:
+                seeds.extend(by_path[wanted])
+                continue
+            for file_path, members in by_path.items():
+                if path_ends_with(file_path, wanted) or path_ends_with(wanted, file_path):
+                    seeds.extend(members)
+        if not seeds:
+            return []
+
+        files = {path for _node, path in seeds}
+        visited: set[K] = set()
+        level = {node for node, _path in seeds}
+        hops = 0
+        while level and hops < max_hops:
+            following: set[K] = set()
+            for node in level:
+                if node in visited:
+                    # Reached again through a node of this same level.
+                    continue
+                visited.add(node)
+                path = self._path_of.get(node)
+                if path:
+                    files.add(path)
+                for caller in self._reverse.get(node, ()):
+                    if caller not in visited:
+                        following.add(caller)
+            level = following
+            hops += 1
+        return sorted(files)
+
+
 def dependent_files(
     changed_files: Sequence[str],
     nodes: Iterable[tuple[K, Optional[str]]],
@@ -200,45 +259,7 @@ def dependent_files(
     are in the module docstring; the paths returned are spelled as ``nodes``
     spells them.
     """
-    by_path: dict[str, list[tuple[K, str]]] = {}
-    path_of: dict[K, Optional[str]] = {}
-    for node, path in nodes:
-        path_of[node] = path
-        if path:
-            by_path.setdefault(normalize_path(path), []).append((node, path))
-
-    seeds: list[tuple[K, str]] = []
-    for changed in changed_files:
-        wanted = normalize_path(changed)
-        if wanted in by_path:
-            seeds.extend(by_path[wanted])
-            continue
-        for file_path, members in by_path.items():
-            if path_ends_with(file_path, wanted) or path_ends_with(wanted, file_path):
-                seeds.extend(members)
-    if not seeds:
-        return []
-
-    files = {path for _node, path in seeds}
-    visited: set[K] = set()
-    level = {node for node, _path in seeds}
-    hops = 0
-    while level and hops < max_hops:
-        following: set[K] = set()
-        for node in level:
-            if node in visited:
-                # Reached again through a node of this same level.
-                continue
-            visited.add(node)
-            path = path_of.get(node)
-            if path:
-                files.add(path)
-            for caller in reverse.get(node, ()):
-                if caller not in visited:
-                    following.add(caller)
-        level = following
-        hops += 1
-    return sorted(files)
+    return FileWalker(nodes, reverse).files(changed_files, max_hops)
 
 
 def ensure_schema(conn: sqlite3.Connection) -> None:

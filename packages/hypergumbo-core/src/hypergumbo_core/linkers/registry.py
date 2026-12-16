@@ -146,7 +146,6 @@ In cli.py:
 
 from __future__ import annotations
 
-import os
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from itertools import groupby
@@ -157,6 +156,7 @@ from ..candidates import listed
 from ..pass_clock import PassClock
 from ..pass_silence import silence_reason_for_candidates
 from ..run_status import worker_pass
+from ..worker_count import worker_count
 
 if TYPE_CHECKING:
     from ..import_scope import ImportScope
@@ -1221,8 +1221,8 @@ def run_all_linkers(
             # race conditions (lazy _ensure_indexes is not thread-safe).
             # parsed_trees is shared (dict.get/__setitem__ are atomic in
             # CPython, and the cache is content-stable per file).
-            worker_count = min(len(group), os.cpu_count() or 1)
-            with ThreadPoolExecutor(max_workers=worker_count) as pool:
+            pool_size = worker_count(len(group))
+            with ThreadPoolExecutor(max_workers=pool_size) as pool:
                 future_to_linker = {}
                 for linker in group:
                     lctx = LinkerContext(

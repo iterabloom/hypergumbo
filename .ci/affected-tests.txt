@@ -2,16 +2,19 @@
 # Written by hand, not by smart-test: the owner capped the tests for this change
 # at five files, locally and in CI.
 # Mode: targeted
-# Baseline: 8011055911ba03e2633978f2e649056747bee6c4
-# Changed source files: 2
+# Baseline: 4bf1ae73312572ca699de3945bc3b5fab8873f71
+# Changed source files: 5
 # Selected tests: 5
 #
 # === CHANGED_SOURCE_FILES ===
-packages/hypergumbo-core/src/hypergumbo_core/linkers/_text_filters.py
+packages/hypergumbo-core/src/hypergumbo_core/analyze/all_analyzers.py
+packages/hypergumbo-core/src/hypergumbo_core/graph_rows.py
+packages/hypergumbo-core/src/hypergumbo_core/incremental_oracle.py
 packages/hypergumbo-core/src/hypergumbo_core/linkers/registry.py
+packages/hypergumbo-core/src/hypergumbo_core/worker_count.py
 # === SELECTED_TESTS ===
-packages/hypergumbo-core/tests/test_linker_masked_source_cache.py
-packages/hypergumbo-core/tests/test_linker_parse_cache.py
-packages/hypergumbo-core/tests/test_linker_file_read_accounting.py
-packages/hypergumbo-core/tests/test_linkers_text_filters.py
-packages/hypergumbo-core/tests/test_linker_docstring_fp_regression.py
+packages/hypergumbo-core/tests/test_incremental_oracle.py
+packages/hypergumbo-core/tests/test_graph_rows.py
+packages/hypergumbo-core/tests/test_worker_count.py
+packages/hypergumbo-core/tests/test_linker_registry.py
+packages/hypergumbo-core/tests/test_coverage_select_graph_rows.py

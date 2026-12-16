@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The incremental-equals-full oracle, as a command.
+
+Every form of analysis reuse is judged against a full run of the same tree
+(``hypergumbo_core/incremental_oracle.py`` says at which three levels and
+why). This command runs the surveys and hands them to those comparators.
+
+MODES
+
+``compare CANDIDATE REFERENCE``
+    Compare two survey files at L0 (bytes), L1 (graph) and L2 (file answers).
+
+``full --repo PATH [--runs N] [--workers 1,4]``
+    Mode 1, full against full. Survey one tree several times with
+    ``--reproducible``, each run with its own empty cache and a worker cap
+    (``HYPERGUMBO_MAX_WORKERS``) taken in turn from ``--workers``, and compare
+    every run with the first. Before any incremental code can be trusted at
+    L0, two full runs have to agree there; this measures whether they do.
+
+``incremental --repo PATH --edits EDITS.json``
+    Mode 2, incremental against full: apply each edit to a scratch copy of the
+    tree in turn, update the graph from the previous step's graph (chained, as
+    a real user would), survey the edited tree in full, and compare. Added by
+    the graph updater (``hypergumbo_core/incremental.py``).
+
+Each mode prints one line per comparison and writes the whole report as JSON
+to ``--report`` when given. Exit 0 when every comparison agrees at every level
+it was asked for, 1 when one does not, 2 on a usage or run failure.
+
+THE SURVEY COMMAND is the installed ``hypergumbo`` unless ``--hg`` names
+another. A survey of a large repository takes minutes; run one oracle at a
+time and never beside a test run.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import Any, Optional
+
+from hypergumbo_core import incremental_oracle as oracle
+
+SURVEY_FLAGS = ("--reproducible", "--no-sketch-fan-out", "--no-handler-slices",
+                "--no-progress")
+
+
+def survey(hg: str, repo: Path, out: Path, *, workers: Optional[int] = None,
+           extra: tuple[str, ...] = ()) -> float:
+    """Survey ``repo`` into ``out`` with an empty cache of its own; the wall
+    seconds it took. Raises ``RuntimeError`` when the survey fails."""
+    cache = Path(tempfile.mkdtemp(prefix="hg-oracle-cache-"))
+    env = {**os.environ, "XDG_CACHE_HOME": str(cache), "HF_HUB_OFFLINE": "1"}
+    if workers is not None:
+        env["HYPERGUMBO_MAX_WORKERS"] = str(workers)
+    started = time.monotonic()
+    try:
+        done = subprocess.run(  # noqa: S603
+            [hg, "survey", str(repo), "--out", str(out), *SURVEY_FLAGS, *extra],
+            env=env, capture_output=True, text=True)
+    finally:
+        shutil.rmtree(cache, ignore_errors=True)
+    if done.returncode != 0 or not out.exists():
+        raise RuntimeError(f"survey of {repo} failed (exit {done.returncode}): "
+                           f"{done.stderr.strip()[-400:]}")
+    return time.monotonic() - started
+
+
+def _load(path: Path) -> tuple[bytes, dict[str, Any]]:
+    raw = path.read_bytes()
+    return raw, json.loads(raw)
+
+
+def _line(name: str, report: oracle.Report) -> str:
+    parts = []
+    for level in report.levels:
+        if level.equal:
+            parts.append(f"{level.level} equal")
+        elif level.level == "L0":
+            parts.append(f"L0 differs at byte {level.detail['first_difference']}")
+        elif level.level == "L1":
+            d = level.detail
+            parts.append(f"L1 nodes -{d['nodes_missing']}/+{d['nodes_extra']} "
+                         f"edges -{d['edges_missing']}/+{d['edges_extra']}")
+        else:
+            d = level.detail
+            parts.append(f"L2 {d['seeds_differing']}/{d['seeds_compared']} seeds differ "
+                         f"({d['seeds_missing_files']} miss a file)")
+    return f"{name}: " + "; ".join(parts)
+
+
+def _write(report_path: Optional[str], data: dict[str, Any]) -> None:
+    if report_path:
+        Path(report_path).write_text(json.dumps(data, indent=2, sort_keys=True) + "\n",
+                                     encoding="utf-8")
+
+
+def cmd_compare(args: argparse.Namespace) -> int:
+    cand_raw, cand = _load(Path(args.candidate))
+    ref_raw, ref = _load(Path(args.reference))
+    report = oracle.compare_surveys(cand, ref, candidate_bytes=cand_raw,
+                                    reference_bytes=ref_raw, max_seeds=args.max_seeds)
+    print(_line("compare", report))
+    _write(args.report, report.as_dict())
+    return 0 if report.equal else 1
+
+
+def cmd_full(args: argparse.Namespace) -> int:
+    repo = Path(args.repo).resolve()
+    workers = [int(w) for w in args.workers.split(",")] if args.workers else [0]
+    work = Path(args.work or tempfile.mkdtemp(prefix="hg-oracle-full-"))
+    work.mkdir(parents=True, exist_ok=True)
+    runs: list[dict[str, Any]] = []
+    first: Optional[tuple[bytes, dict[str, Any]]] = None
+    all_equal = True
+    for index in range(args.runs):
+        cap = workers[index % len(workers)] or None
+        out = work / f"run{index}.json"
+        try:
+            seconds = survey(args.hg, repo, out, workers=cap)
+        except RuntimeError as exc:
+            print(exc, file=sys.stderr)
+            return 2
+        raw, loaded = _load(out)
+        row: dict[str, Any] = {"run": index, "workers": cap, "seconds": round(seconds, 1),
+                               "nodes": len(loaded.get("nodes", ())),
+                               "edges": len(loaded.get("edges", ()))}
+        if first is None:
+            first = (raw, loaded)
+            print(f"run {index} (workers {cap or 'default'}): {seconds:.1f} s, "
+                  f"{row['nodes']} nodes, {row['edges']} edges (the reference)")
+        else:
+            report = oracle.compare_surveys(loaded, first[1], candidate_bytes=raw,
+                                            reference_bytes=first[0],
+                                            max_seeds=args.max_seeds)
+            row["report"] = report.as_dict()
+            all_equal = all_equal and report.equal
+            print(_line(f"run {index} (workers {cap or 'default'}, {seconds:.1f} s) "
+                        f"against run 0", report))
+        runs.append(row)
+        if not args.keep and index > 0:
+            out.unlink(missing_ok=True)
+    _write(args.report, {"mode": "full", "repo": str(repo), "runs": runs, "equal": all_equal})
+    return 0 if all_equal else 1
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--hg", default=shutil.which("hypergumbo") or "hypergumbo",
+                        help="the hypergumbo command to survey with")
+    parser.add_argument("--report", help="write the whole report as JSON here")
+    parser.add_argument("--max-seeds", type=int, default=None,
+                        help="compare file answers for a fixed sample of this many files")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    compare = sub.add_parser("compare", help="compare two survey files")
+    compare.add_argument("candidate")
+    compare.add_argument("reference")
+    compare.set_defaults(func=cmd_compare)
+    full = sub.add_parser("full", help="mode 1: full surveys of one tree against each other")
+    full.add_argument("--repo", required=True)
+    full.add_argument("--runs", type=int, default=2)
+    full.add_argument("--workers", default="",
+                      help="comma-separated worker caps used in turn (0: no cap)")
+    full.add_argument("--work", help="directory for the surveys (default: a new temp dir)")
+    full.add_argument("--keep", action="store_true", help="keep every run's survey")
+    full.set_defaults(func=cmd_full)
+    return parser
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    args = build_parser().parse_args(argv)
+    return int(args.func(args))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

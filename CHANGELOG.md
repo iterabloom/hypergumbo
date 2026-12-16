@@ -12,12 +12,17 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 ## [Unreleased]
 
+### Added
+
+- **`HYPERGUMBO_MAX_WORKERS` caps the analyzer and linker thread pools.** It changes how many threads run, never what is analysed; it lets one tree be surveyed with different worker counts to show the output does not depend on them.
+
 ### Changed
 
 - **The linkers read and mask each source file once per run instead of once per linker.** The comment- and docstring-masked text is kept for the rest of the linker phase, whatever decode-error handling each linker asks for. On hypergumbo's own tree the linker phase takes about 97 s where it took 159 to 166 s (one 4-core machine, two runs each), with the same nodes, edges and pass cards.
 
 ### Development tools and CI
 
+- **`scripts/incremental-oracle` compares a candidate graph with a full run at three levels**: the bytes of two `--reproducible` surveys, the node and edge sets, and the files the reverse walk names for every file as a seed. Its `full` mode surveys one tree several times with different worker caps and compares every run with the first. ADR-0068 (proposed) sets out incremental analysis on that basis.
 - **`prepare-release` and `bump-version` find the previous release by version**, so the compare link needs no `PREV_TAG`.
 - **The background test-graph rebuild clears its own checkout when a killed run left it locked.**
 
