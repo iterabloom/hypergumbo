@@ -12,6 +12,10 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 ## [Unreleased]
 
+### Development tools and CI
+
+- **`prepare-release` and `bump-version` find the previous release by version**, so the compare link needs no `PREV_TAG`.
+
 ## [11.1.0] - 2026-12-15
 
 ### Summary
