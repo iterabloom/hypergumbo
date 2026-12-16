@@ -3275,6 +3275,7 @@ Initial public release with comprehensive static analysis capabilities.
 
 | Version | Date       | Highlights                                                   |
 | ------- | ---------- | ------------------------------------------------------------ |
+| Unreleased | — | `repeat-finder` in 75 languages, with its own `schema_version` 0.2.0; I/O on library objects classified under the scip-python backend; catalogue grants cover a module's classes (`types_read:`); install commands safe in an untrusted directory; the Python pass faster again |
 | 11.0.0 | 2026-12-09 | **Breaking:** `stable_id_scheme` v21, schema 0.29.2 (one construction edge shape; per-site `<key>_values`; ambiguous calls left unresolved with `candidates`), crash exits 70 and broken pipe 141, `[backends] scip_python` refused in an analysed repository. Calls resolve by one set of rules in 28 languages; scip-typescript and scip-java backends; `hypergumbo jank` |
 | 10.0.0 | 2026-11-16 | **Breaking:** `stable_id_scheme` v15 with labelled identity values, `verify-claims` inconclusive exits 4 (bad input 2), schema 0.21.0 (`module_sets`), git-ignored untracked files not analysed. Imports and calls reach your own code; every command agrees on test code |
 | 9.2.0 | 2026-10-20 | `compact` leaves out test code by default; fewer false taint all-clears (same-line sinks, C escapes, transitive headers); calls resolve more precisely in eight languages; base classes bind only to the in-repo class an import names; each `.php` file analysed as PHP or Hack, not both |
