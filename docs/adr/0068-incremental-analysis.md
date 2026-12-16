@@ -109,8 +109,17 @@ non-goal is narrowed to a resident daemon.
      commit to commit, held on all eleven commits replayed.
      A survey of an unchanged tree took 28 to 30 s against 37 to 39 s; when
      about 70 files are reused with re-pointed ids it saves nothing yet,
-     because a re-pointed reuse replays every read twice and fingerprints
-     each answer, which costs about what the pass does.
+     because a re-pointed reuse replays every read and fingerprints each
+     answer, which costs about what the pass does.
+     Step 11 starts with the fingerprint post-pass, the one whole-graph step
+     whose result depends only on a file's bytes and a span: behind
+     `HYPERGUMBO_FINGERPRINT_CACHE` it keeps, per file's bytes under the
+     analyzer identity, every span's fingerprint, and reads them back on a
+     later run. On `hypergumbo-tracker` the post-pass took 0.2 to 0.3 s
+     against 2.6 s, and the surveys were byte-identical to plain ones, on
+     the tree and over replayed commits. The linkers come next, one at a
+     time, each split into a per-file extraction kept by the file's bytes
+     and a match over the whole graph that runs every time.
 
 3. **The cache key names every input.** The repository fingerprint covers
    every file that can change the output, not an allowlist of 18 source

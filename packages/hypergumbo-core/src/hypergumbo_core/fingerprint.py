@@ -84,12 +84,27 @@ token-canonical walk that ignores renames would be ``hgfp3:``). The tag is
 ``SYMBOL_FINGERPRINT_PREFIX``, derived from ``SYMBOL_FINGERPRINT_SCHEME`` by
 ``identity_schemes.value_label``, so bumping the scheme constant is the one
 edit that bumps it.
+
+Kept across runs
+----------------
+A fingerprint depends only on the file's bytes, the span and the language
+(and on this code, the grammars and the interpreter, which the analyzer
+identity names). When ``HYPERGUMBO_FINGERPRINT_CACHE`` names a directory, the
+post-pass keeps one JSON entry per file's bytes under that identity, holding
+every span asked of those bytes with its fingerprint (or null), and a later
+run reads a span back instead of parsing and walking the file again (ADR-0068,
+plan step 11). A span not in the entry is computed and added; an entry that
+cannot be read is treated as empty and written again; a directory that cannot
+be written costs only the saving. Output is the same either way: a read-back
+value is exactly what the computation stored for the same inputs.
 """
 from __future__ import annotations
 
 import ast
 import bisect
 import hashlib
+import json
+import os
 import textwrap
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Iterable
@@ -632,6 +647,72 @@ def _compute_fingerprint(
     return _tree_sitter_context_fingerprint(tree, source, *byte_range)
 
 
+FINGERPRINT_CACHE_ENV = "HYPERGUMBO_FINGERPRINT_CACHE"
+
+_SpanKey = tuple[str | None, int, int]
+
+
+class _KeptFingerprints:
+    """The entries under ``HYPERGUMBO_FINGERPRINT_CACHE`` this pass reads and
+    writes, one per file's bytes (module docstring, "Kept across runs")."""
+
+    def __init__(self, directory: Path) -> None:
+        from .analyzer_identity import compute_analyzer_identity_hash
+
+        self.directory = directory
+        self.identity = compute_analyzer_identity_hash()
+        self.entries: dict[Path, dict[_SpanKey, str | None]] = {}
+        self.changed: set[Path] = set()
+        self.path_of: dict[Path, Path] = {}
+
+    @classmethod
+    def from_env(cls) -> "_KeptFingerprints | None":
+        value = os.environ.get(FINGERPRINT_CACHE_ENV)
+        return cls(Path(value)) if value else None
+
+    def entry_path(self, source: bytes) -> Path:
+        digest = hashlib.sha256(self.identity.encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(source)
+        key = digest.hexdigest()
+        return self.directory / key[:2] / f"{key}.json"
+
+    def spans(
+        self, file: Path, source: bytes,
+    ) -> tuple[Path, dict[_SpanKey, str | None]]:
+        """The entry for ``file``'s ``source`` (hashed and loaded once per
+        file), and its path."""
+        path = self.path_of.get(file)
+        if path is None:
+            path = self.path_of[file] = self.entry_path(source)
+        spans = self.entries.get(path)
+        if spans is None:
+            spans = {}
+            try:
+                rows = json.loads(path.read_text(encoding="utf-8"))
+                for language, start, end, value in rows:
+                    spans[(language, start, end)] = value
+            except (OSError, ValueError, TypeError):
+                spans = {}
+            self.entries[path] = spans
+        return path, spans
+
+    def save(self) -> None:
+        for path in sorted(self.changed):
+            rows = sorted(
+                ([lang, start, end, value]
+                 for (lang, start, end), value in self.entries[path].items()),
+                key=lambda row: (row[0] or "", row[1], row[2]),
+            )
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                partial = path.with_suffix(f".{os.getpid()}.part")
+                partial.write_text(json.dumps(rows), encoding="utf-8")
+                os.replace(partial, path)
+            except OSError:
+                continue
+
+
 def stamp_symbol_fingerprints(
     symbols: Iterable[Symbol],
     repo_root: Path,
@@ -661,6 +742,7 @@ def stamp_symbol_fingerprints(
     """
     source_cache: dict[Path, bytes | None] = {}
     tree_cache: dict[Any, Any] = {}
+    kept = _KeptFingerprints.from_env()
     for sym in symbols:
         if sym.fingerprint is not None:
             # Preserve an existing fingerprint ONLY if it is already canonical
@@ -704,9 +786,25 @@ def stamp_symbol_fingerprints(
                 source_cache[abs_path] = None
                 continue
             source_cache[abs_path] = source
-        fp = _compute_fingerprint(sym.language, span, source, tree_cache, abs_path)
+        if kept is None:
+            fp = _compute_fingerprint(
+                sym.language, span, source, tree_cache, abs_path,
+            )
+        else:
+            entry, spans = kept.spans(abs_path, source)
+            span_key = (sym.language, span.start_line, span.end_line)
+            if span_key in spans:
+                fp = spans[span_key]
+            else:
+                fp = _compute_fingerprint(
+                    sym.language, span, source, tree_cache, abs_path,
+                )
+                spans[span_key] = fp
+                kept.changed.add(entry)
         if fp is not None:
             sym.fingerprint = fp
+    if kept is not None:
+        kept.save()
 
 
 def compute_symbol_fingerprint(
