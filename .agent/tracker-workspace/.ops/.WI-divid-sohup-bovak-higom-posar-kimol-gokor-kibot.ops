@@ -36,3 +36,10 @@
   clock: 3  # 9033
   nonce: '9033'  # 9033
   message: "2026-11-24 docstring audit (dev 7e204b35b): still reproduces (`public struct S : IBase {}` gives struct S meta=None; record struct gets base_classes). Line references moved: class/record _extract_base_list at csharp.py:1143, interface :1203, struct branch :1242-1278. The module docstring (L25) keeps stating the intent. r25, v07."  # 9033
+- op: discuss  # ed7b
+  at: '2026-12-16T00:19:01Z'  # ed7b
+  by: agent  # ed7b
+  actor: jgstern_agent  # ed7b
+  clock: 4  # ed7b
+  nonce: ed7b  # ed7b
+  message: "2026-12-15 docstring audit (r09, v07) re-reproduced on dev e71bcc2fd: `struct Point : IShape` gets no base_classes; `record struct RS(int A) : IShape` gets [IShape]. The csharp module docstring (L62-65) is left stating the intent."  # ed7b

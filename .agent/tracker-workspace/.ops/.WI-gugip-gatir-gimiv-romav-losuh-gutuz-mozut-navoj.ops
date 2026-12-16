@@ -1,0 +1,22 @@
+- op: create  # b248
+  at: '2026-12-16T00:18:05Z'  # b248
+  by: agent  # b248
+  actor: jgstern_agent  # b248
+  clock: 1  # b248
+  nonce: b248  # b248
+  data:  # b248
+    kind: work_item  # b248
+    title: "haskell: instance is_exported splits the name on spaces, so Show (App a) is unexported while App is exported"  # b248
+    status: todo_hard  # b248
+    priority: 3  # b248
+    parent:  # b248
+    tags:  # b248
+    - docstring_audit  # b248
+    - haskell  # b248
+    - analysis_quality  # b248
+    isbefore: []  # b248
+    duplicate_of: []  # b248
+    not_duplicate_of: []  # b248
+    pr_ref:  # b248
+    description: "Found by the 2026-12-15 docstring staleness audit (dev e71bcc2fd): a reviewer flagged it and a default-REJECT verifier re-reproduced it on a fixture of its own (reports under ~/hypergumbo_lab_notebook/staleness_audit_12152026/review and verify). Corpus impact not measured. REPRO: `module M (Foo, App(..)) where` ... `instance Show (App a)` gives is_exported=False. MECHANISM: haskell.py ~531-532 `parts = name.split()` / `any(p in exported_names for p in parts)`; a parenthesised type head splits into `(App` and `a)`, which never match. The comment at ~529-530 states the intent (\"class/type name; match either\"). Not asserted: a qualified class (`Y.Yesod`), since what the export-list reader spells for a qualified export was not checked. Also open for the fix: Haskell exports every instance whatever the export list says, so whether is_exported=False is ever right for an instance is a design question. CLOSE WHEN: the REPRO's instance is exported, by a rule that reads the instance head's class and type names from the tree rather than by splitting text. r23, v08."  # b248
+    fields: {}  # b248

@@ -1,0 +1,21 @@
+- op: create  # 2e15
+  at: '2026-12-15T03:11:56Z'  # 2e15
+  by: agent  # 2e15
+  actor: jgstern_agent  # 2e15
+  clock: 1  # 2e15
+  nonce: '2e15'  # 2e15
+  data:  # 2e15
+    kind: work_item  # 2e15
+    title: "auto-pr records a kill as INV-rahib's violation when the signal lands while bash parses a command substitution"  # 2e15
+    status: todo_hard  # 2e15
+    priority: 3  # 2e15
+    parent:  # 2e15
+    tags:  # 2e15
+    - auto_pr  # 2e15
+    - flaky  # 2e15
+    isbefore: []  # 2e15
+    duplicate_of: []  # 2e15
+    not_duplicate_of: []  # 2e15
+    pr_ref:  # 2e15
+    description: "**Mechanism.** Under bash 5.2 (measured 5.2.21), a signal that arrives while bash is parsing a command substitution breaks its trap: bash reads the trap's text as a continuation of the unfinished `$(`, prints `trap: line 2: unexpected EOF while looking for matching ')'`, runs no handler and exits 2. auto-pr's TERM/INT/HUP traps (`_autopr_install_traps`, WI-katap) then never declare `terminated_*`, and the EXIT trap records `final_state=unknown`, exit 2, no abort site: INV-rahib's violation signal for an external kill.\n\n**Repro.** `set -Eeuo pipefail; on_term() { echo TRAPPED >&2; exit 143; }; trap 'on_term TERM 15' TERM; echo READY; while :; do x=$(true); done`, SIGTERMed 300 times after a random 0-20 ms: 4 exit 2 with the EOF error; the same loop over `i=$((i+1))`: 0 in 300. Scripts: ~/hg_wt_scratch/sigflake/ (min.sh, drive.py).\n\n**Extent.** auto-pr's CI poll (scripts/lib/forgejo-api.sh) runs `$(ci_job_summary)` and `$(date +%s)` every tick; auto-pr has 119 command substitutions. The window is small beside the sleeps and network calls: 0 of 2342 runs in this checkout's AUTOPR_HISTORY.jsonl show unknown with exit 2. The test fixture that exposed it (tests/test_autopr_signal_termination.py) no longer covers the window: its loop was rewritten without `$(...)` to stop the scheduled-run flake. NOT CHECKED: whether bash 5.3 fixes it; CI's bash version; whether any trap text survives it; whether the EXIT trap can tell this exit 2 from a real one.\n\nCLOSE WHEN: an external SIGTERM during a command substitution in auto-pr is recorded as terminated (or the run says the cause is unknowable rather than reporting the violation signal), shown by a test that signals inside a `$(...)` parse, or the owner rules the exposure acceptable."  # 2e15
+    fields: {}  # 2e15

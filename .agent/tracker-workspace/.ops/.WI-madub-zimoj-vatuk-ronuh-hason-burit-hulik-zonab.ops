@@ -1,0 +1,28 @@
+- op: create  # bef6
+  at: '2026-12-15T17:01:35Z'  # bef6
+  by: agent  # bef6
+  actor: jgstern_agent  # bef6
+  clock: 1  # bef6
+  nonce: bef6  # bef6
+  data:  # bef6
+    kind: work_item  # bef6
+    title: "A function that declares a module-level name global and assigns it gets no edge to that name"  # bef6
+    status: todo_hard  # bef6
+    priority: 3  # bef6
+    parent:  # bef6
+    tags:  # bef6
+    - python  # bef6
+    - call_graph  # bef6
+    isbefore: []  # bef6
+    duplicate_of: []  # bef6
+    not_duplicate_of: []  # bef6
+    pr_ref:  # bef6
+    description: "**Repro (tree-sitter backend, 2026-12-15, dev 3c721ed1a).** A file `m.py`:\n\n    LIMIT = 3\n    SEEN: frozenset = frozenset()\n\n    def plain():\n        return LIMIT\n\n    def declared():\n        global SEEN\n        if not SEEN:\n            SEEN = frozenset({LIMIT})\n        return SEEN\n\n`hypergumbo survey . --out map.json` gives `plain -references-> LIMIT` and `declared -references-> LIMIT`, and no edge from `declared` to `SEEN`, which it reads twice and writes once. The scip-python self map has the same gap at `hypergumbo_core.dataflow_scope.ensure_def_use_extractors_registered` and `_EXPECTED_DEF_USE_LANGUAGES` (line 294): the node exists, no edge reaches it.\n\n**Mechanism.** Not located. The shape that fails is a module-level name the function declares `global` and assigns; a name it only reads is linked. The likely cause is that an assignment in the function makes the name local to the reference pass, with the `global` statement not consulted.\n\n**Extent.** Found by the cross-check of `scripts/show-site-reach` over the 74 functions of hypergumbo_core that hold allowlisted I/O sites: 1 miss of this shape, 0 of any other. Not checked: `nonlocal`; a name declared `global` and only read; other languages' equivalents; how many functions of the repository declare `global`.\n\n**Consequence.** A forward slice from such a function lacks the variable, and a reverse slice from the variable lacks the function: module state changed through `global` is invisible to both.\n\nCLOSE WHEN: the repro above yields a reference (or write) edge from `declared` to `SEEN`, under both the tree-sitter and scip-python backends, and the cross-check of `show-site-reach` reports no miss for `ensure_def_use_extractors_registered`."  # bef6
+    fields: {}  # bef6
+- op: discuss  # 2105
+  at: '2026-12-15T17:32:27Z'  # 2105
+  by: agent  # 2105
+  actor: jgstern_agent  # 2105
+  clock: 2  # 2105
+  nonce: '2105'  # 2105
+  message: "Mechanism located, and the extent widened (2026-12-15, dev 125d08670).\n\nMECHANISM. `_collect_local_bindings` in hypergumbo_lang_mainstream/py.py (the set that suppresses `references` edges to module-level variables) adds every name the function stores to its local set and never consults the function's `global` statements. The docstring of `_collect_scope_local_names` says so of it: \"variable-reference shadow suppression, which does not treat global/nonlocal\". So a name declared `global` and stored is taken for a local shadow, and every read and write of it in that function loses its edge.\n\nPROBE (one file, five functions, both backends):\n- `global SEEN; return SEEN` (read only): edge present under both.\n- `global SEEN; SEEN = ...` (plain assignment): no edge under tree-sitter, none under scip-python.\n- `global COUNT; COUNT += 1`: no edge under tree-sitter; under scip-python an edge from the scip pass, with no access_mode.\n- `BOX.append(1)` with no global statement: edge present, access_mode read (the call edge says mutate).\n- `COUNT = 5; return COUNT` with no global statement (a true local shadow): no edge, which is right.\n\nNOT EXPLAINED: why the scip-python self map has no edge for `ensure_def_use_extractors_registered`, which reads the name twice and assigns it once, when the scip pass does add one for the augmented assignment in the probe.\n\nSECOND GAP, same repro: no edge anywhere says a function WRITES a module-level variable. The only edges to it are `references` with access_mode read. A fix has to decide what the edge for a store says.\n\nEXTENT. `global` statements under packages/*/src: 36 (hypergumbo-core 23, hypergumbo-tracker 6, hypergumbo-lang-mainstream 4, hypergumbo-lang-extended1 2, hypergumbo-lang-common 1). Not counted: how many of them store the name. Not checked: `nonlocal`, other languages."  # 2105

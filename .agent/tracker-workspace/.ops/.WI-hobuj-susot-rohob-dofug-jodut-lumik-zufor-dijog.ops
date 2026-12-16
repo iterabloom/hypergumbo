@@ -59,3 +59,10 @@
   clock: 6  # 4b0d
   nonce: 4b0d  # 4b0d
   message: "Folds in WI-busad (owner-approved 2026-11-01, root-cause sweep 2026-11-01 (dev b27eb0e0d0; lab ~/hypergumbo_lab_notebook/tracker_hygiene_sweep_2026-11-01T223538Z/); WI-busad closed wont_do with duplicate_of here). WI-hobuj's wire-or-delete decision names screenshot_save explicitly; WI-busad is that one module (plus the TUI save path, which follows the wiring choice). Same audit, filed 5 s apart. Read WI-busad's thread for its repro and evidence."  # 4b0d
+- op: discuss  # 3c09
+  at: '2026-12-16T00:19:01Z'  # 3c09
+  by: agent  # 3c09
+  actor: jgstern_agent  # 3c09
+  clock: 7  # 3c09
+  nonce: 3c09  # 3c09
+  message: "2026-12-15 docstring audit (r28, v05): svg_detection.py still has no production caller (checked packages/*/src, scripts, .agent/hooks, .woodpecker, .github, pyproject entry points, importlib uses; git log: never wired). The TUI uses preview.extract_svg_paths, which disagrees with svg_detection on docs/x.svg and .hidden.svg. The module docstring now says it has no production caller."  # 3c09

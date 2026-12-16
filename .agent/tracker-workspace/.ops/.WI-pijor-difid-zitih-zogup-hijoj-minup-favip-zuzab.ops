@@ -1,0 +1,21 @@
+- op: create  # 5c2c
+  at: '2026-12-15T10:38:54Z'  # 5c2c
+  by: agent  # 5c2c
+  actor: jgstern_agent  # 5c2c
+  clock: 1  # 5c2c
+  nonce: 5c2c  # 5c2c
+  data:  # 5c2c
+    kind: work_item  # 5c2c
+    title: "scip-python: readline/readlines/writelines on an io.StringIO are labelled io.TextIOWrapper and reported as file I/O"  # 5c2c
+    status: todo_hard  # 5c2c
+    priority: 4  # 5c2c
+    parent:  # 5c2c
+    tags:  # 5c2c
+    - catalogue  # 5c2c
+    - analysis_quality  # 5c2c
+    isbefore: []  # 5c2c
+    duplicate_of: []  # 5c2c
+    not_duplicate_of: []  # 5c2c
+    pr_ref:  # 5c2c
+    description: "**Mechanism.** scip-python labels a call by the class whose stub declares the callee. typeshed (the 3.11 stubs scip-python 0.6.6 bundles) declares `class StringIO(TextIOWrapper)`, so `readline`, `readlines` and `writelines` on a value statically typed `io.StringIO` carry the label `io.TextIOWrapper.<name>`, which python.yaml rows as fs_read / fs_write (with ipc twins) since a TextIOWrapper is what `open()` returns. An in-memory buffer's call is then reported as file I/O on a scip-python map. Over-report, never a false all-clear.\n\n**Repro.** `import io; b = io.StringIO(); b.writelines([\"x\"])` analysed with `--backend scip-python`; `hypergumbo io-boundaries` lists an fs_write at the writelines line. (Not run: the mechanism is read from the stub; hypergumbo's own shipped code has no such site on the scip map of 2026-12-15.)\n\n**Extent.** io.TextIOWrapper's three rowed methods. Not swept: other concrete stdlib classes whose stub subclasses differ in I/O character (BufferedRandom under BufferedReader/BufferedWriter is the same medium; none other read).\n\n**Ways in.** Where the tree-sitter arm names the receiver (`io.StringIO`), prefer it at that site (ADR-0057 s11 keeps both today: two complete keys); or stamp the receiver's static type from the SCIP occurrence that precedes the method's.\n\nCLOSE WHEN: the repro reports no fs_write on a scip-python run, and `f = open(p, \"w\"); f.writelines(x)` still does."  # 5c2c
+    fields: {}  # 5c2c

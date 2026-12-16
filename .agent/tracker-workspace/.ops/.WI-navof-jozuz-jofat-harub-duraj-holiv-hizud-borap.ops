@@ -1,0 +1,21 @@
+- op: create  # 90ea
+  at: '2026-12-16T00:18:12Z'  # 90ea
+  by: agent  # 90ea
+  actor: jgstern_agent  # 90ea
+  clock: 1  # 90ea
+  nonce: 90ea  # 90ea
+  data:  # 90ea
+    kind: work_item  # 90ea
+    title: "htrac stop hook: the REPLY-FIRST header gives the number of items as the number of unread messages"  # 90ea
+    status: todo_hard  # 90ea
+    priority: 3  # 90ea
+    parent:  # 90ea
+    tags:  # 90ea
+    - docstring_audit  # 90ea
+    - tracker  # 90ea
+    isbefore: []  # 90ea
+    duplicate_of: []  # 90ea
+    not_duplicate_of: []  # 90ea
+    pr_ref:  # 90ea
+    description: "Found by the 2026-12-15 docstring staleness audit (dev e71bcc2fd): a reviewer flagged it and a default-REJECT verifier re-reproduced it on a fixture of its own (reports under ~/hypergumbo_lab_notebook/staleness_audit_12152026/review and verify). Corpus impact not measured. REPRO: one item holding 3 unread messages from a person; `_build_reply_first_guidance` prints \"1 unread message(s) from a person across 1 item(s)\", then \"(3 unread)\" on the item line. MECHANISM: stop_hook.py ~603-604 uses `unread_total` twice, and `unread_total = len(all_unread)` (~561-562) counts items. Present since the original commit; the tests use one message per item. CLOSE WHEN: the header's message count is the sum of the items' unread messages, with a test holding more than one message per item. r28, v05."  # 90ea
+    fields: {}  # 90ea

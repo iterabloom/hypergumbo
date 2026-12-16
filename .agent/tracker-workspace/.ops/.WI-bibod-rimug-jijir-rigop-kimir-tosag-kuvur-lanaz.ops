@@ -1,0 +1,28 @@
+- op: create  # f61c
+  at: '2026-12-15T16:14:01Z'  # f61c
+  by: agent  # f61c
+  actor: jgstern_agent  # f61c
+  clock: 1  # f61c
+  nonce: f61c  # f61c
+  data:  # f61c
+    kind: work_item  # f61c
+    title: "The untyped-receiver count includes tree-sitter stubs the typed producer superseded (1,004 of 2,446 on the scip self map)"  # f61c
+    status: todo_hard  # f61c
+    priority: 3  # f61c
+    parent:  # f61c
+    tags:  # f61c
+    - verify_claims  # f61c
+    - analysis_quality  # f61c
+    isbefore: []  # f61c
+    duplicate_of: []  # f61c
+    not_duplicate_of: []  # f61c
+    pr_ref:  # f61c
+    description: "**Mechanism.** `verify_claims.unknown_receiver_scope` counts every method-construct call edge whose dst is the module-less placeholder as an untyped receiver. On a two-producer map the tree-sitter arm's placeholder edge stays in the graph beside the typed arm's answer for the same call: ADR-0057 s14 demotes a superseded stub and stamps `meta.superseded_by`, never deletes it, and s11 keeps two edges where both state a target. The count reads neither fact, so a call the typed arm resolved is counted once in the numerator (its stub) and twice in the denominator.\n\n**Measured** on the scip-python self map of dev 987276b5a (shipped-artifact scope, scripts ~/hg_wt_scratch/zihuh3/untyped{1,3,4}.py), 2,446 edges counted untyped of 23,511:\n- 1,004 are stubs stamped `superseded_by`: the typed arm resolved the call to an in-repo method (`self._check_grammar_available()`, `analyzer.analyze()`, `symbol.compute_stable_id()`).\n- 109 have a same-site, same-callee twin that states a module (mostly `builtins.dict.get` beside `(x or {}).get`), which s15's fold did not absorb. Not investigated why (two calls on a line, or a multi-line call).\n- 763 carry `interface_declarer` (an abstention by the 2026-12-15 ruling); 379 of those are also stamped `receiver_builtin_value`.\n- 570 have nothing: no producer typed the call (`get` on Any-typed data 82, tree-sitter `child_by_field_name` on `Any` nodes 68, str methods on values read out of untyped dicts, sqlite cursor chains).\nCounting call sites rather than edges, the untyped share is about 1,333 of 22,400 (6%), not 10.4%; with nothing known at all, 570 (2.5%).\n\n**Extent.** The same predicate feeds `untyped_receiver_sites` (the boundary-scoped caveat), not measured here. Single-producer maps are unaffected: no stub is superseded there.\n\n**Not decided.** Whether a superseded stub leaves the count (s14 records that supersession claims were once wrong one time in ten, before the anchored-producer conditions), and whether the 379 builtin-value receivers do. Either changes a published figure and may change which claims carry `untyped_receiver`, so both snapshots would be re-recorded.\n\nCLOSE WHEN: on a two-producer map a call the typed arm resolved is counted once and as typed, pinned by a test with a superseded stub; SECURITY.md's two figures are re-measured."  # f61c
+    fields: {}  # f61c
+- op: discuss  # b25b
+  at: '2026-12-15T16:19:39Z'  # b25b
+  by: agent  # b25b
+  actor: jgstern_agent  # b25b
+  clock: 2  # b25b
+  nonce: b25b  # b25b
+  message: "Owner, 2026-12-15: yes to dropping superseded placeholders from the untyped count, because it is more accurate; not now. Parked until the owner says go. The published 10.4% stands meanwhile and overstates."  # b25b

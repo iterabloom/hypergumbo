@@ -1,0 +1,21 @@
+- op: create  # 9a99
+  at: '2026-12-14T15:09:33Z'  # 9a99
+  by: agent  # 9a99
+  actor: jgstern_agent  # 9a99
+  clock: 1  # 9a99
+  nonce: 9a99  # 9a99
+  data:  # 9a99
+    kind: work_item  # 9a99
+    title: "python library_signatures: socket.socket.makefile and accept return types are wrong for the common call"  # 9a99
+    status: todo_hard  # 9a99
+    priority: 3  # 9a99
+    parent:  # 9a99
+    tags:  # 9a99
+    - catalogue  # 9a99
+    - analysis_quality  # 9a99
+    isbefore: []  # 9a99
+    duplicate_of: []  # 9a99
+    not_duplicate_of: []  # 9a99
+    pr_ref:  # 9a99
+    description: "**Problem.** Two python library_signatures rows (packages/hypergumbo-core/src/hypergumbo_core/library_signatures/python.yaml:45-46) give return types that are wrong for the common call:\n- `socket.socket.makefile: io.BufferedRWPair` holds only for mode 'rwb'. Checked on CPython 3.12 with a socketpair: 'r', 'w' and 'rw' return io.TextIOWrapper, 'rb' io.BufferedReader, 'rwb' io.BufferedRWPair.\n- `socket.socket.accept: socket.socket`: accept returns a (socket, address) tuple; the socket is its first element.\n\n**Why it matters.** A receiver typed from these signatures is typed wrong: a makefile('w') stream's write would be looked up on BufferedRWPair, and `conn, addr = s.accept()` cannot take a tuple's type. py.py's use of these two rows was not traced.\n\nCLOSE WHEN: the two rows state the right type (makefile's by its mode argument or as the text type for the default modes; accept's as a tuple whose first element is socket.socket, or removed if the signature format cannot say it), with a test reading a call of each."  # 9a99
+    fields: {}  # 9a99

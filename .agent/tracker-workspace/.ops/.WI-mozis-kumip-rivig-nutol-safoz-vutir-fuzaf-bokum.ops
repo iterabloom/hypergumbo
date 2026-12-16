@@ -1,0 +1,22 @@
+- op: create  # ce70
+  at: '2026-12-16T00:17:51Z'  # ce70
+  by: agent  # ce70
+  actor: jgstern_agent  # ce70
+  clock: 1  # ce70
+  nonce: ce70  # ce70
+  data:  # ce70
+    kind: work_item  # ce70
+    title: "csharp: an interface member with no access modifier (implicitly public) gets is_exported=False"  # ce70
+    status: todo_hard  # ce70
+    priority: 3  # ce70
+    parent:  # ce70
+    tags:  # ce70
+    - docstring_audit  # ce70
+    - csharp  # ce70
+    - analysis_quality  # ce70
+    isbefore: []  # ce70
+    duplicate_of: []  # ce70
+    not_duplicate_of: []  # ce70
+    pr_ref:  # ce70
+    description: "Found by the 2026-12-15 docstring staleness audit (dev e71bcc2fd): a reviewer flagged it and a default-REJECT verifier re-reproduced it on a fixture of its own (reports under ~/hypergumbo_lab_notebook/staleness_audit_12152026/review and verify). Corpus impact not measured. REPRO: `public interface IShape { double Area(); }` gives method IShape.Area is_exported=False. C# makes an interface member public by default. MECHANISM: the export rule reads the `public` keyword only (csharp.py module docstring L191-194 states that rule); interface members carry no keyword. The Java twin was WI-fimim (done). EXTENT: interface methods, properties, events and indexers without a modifier. Not checked: explicit `private`/`protected` default-interface members (C# 8). CLOSE WHEN: a modifier-less member of a public interface is exported, a member of a non-public interface is not, and the module docstring states the interface rule. Found by verifier v07 (not by a reviewer)."  # ce70
+    fields: {}  # ce70

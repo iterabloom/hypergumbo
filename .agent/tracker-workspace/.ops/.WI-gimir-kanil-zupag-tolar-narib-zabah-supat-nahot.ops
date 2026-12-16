@@ -1,0 +1,37 @@
+- op: create  # 02d4
+  at: '2026-12-15T23:47:19Z'  # 02d4
+  by: agent  # 02d4
+  actor: jgstern_agent  # 02d4
+  clock: 1  # 02d4
+  nonce: 02d4  # 02d4
+  data:  # 02d4
+    kind: work_item  # 02d4
+    title: "ci-debug trace crashes on a red scheduled run when its test-to-files index was written from another worktree"  # 02d4
+    status: todo_hard  # 02d4
+    priority: 3  # 02d4
+    parent:  # 02d4
+    tags:  # 02d4
+    - ci_infrastructure  # 02d4
+    - developer_experience  # 02d4
+    isbefore: []  # 02d4
+    duplicate_of: []  # 02d4
+    not_duplicate_of: []  # 02d4
+    pr_ref:  # 02d4
+    description: "**Observed 2026-12-15 22:21 UTC.** `scripts/ci-debug trace`, run from the main checkout on a red scheduled run (pipeline 7742, red at 9cd25068c, last green 48e9358c1, failed step test-all-packages), printed its first line and then a traceback from `scripts/scheduled-trace` (line 714, `trace(...)`): `subprocess.CalledProcessError` from `git -C <main checkout> log --format=%H 48e9358c..9cd25068 -- <paths>`, where every path was under ANOTHER worktree of the repository (`~/hg_wt/tuisearch/packages/hypergumbo-core/src/...`), which that git call rejects as outside the repository. The red run's failing tests could therefore not be read with the tool.\n\n**Mechanism.** Not located. The paths come from whatever index `scheduled-trace` reads to map a test to the files it touches (`touched_files(index, test, root)`); that index held absolute paths of a worktree where a test run had last written it. Not checked: which file the index is, and whether a run in the main checkout rewrites it.\n\n**Repro.** Run `scripts/smart-test` or `scripts/prepr` in a linked worktree with PYTHONPATH pinned to it, then `scripts/ci-debug trace` from the main checkout while the last scheduled run is red.\n\nCLOSE WHEN: the repro prints the per-failure commits (paths made relative to the repository, or the index keyed by repository-relative path), and a test covers an index written from another worktree."  # 02d4
+    fields: {}  # 02d4
+- op: update  # c88b
+  at: '2026-12-15T23:55:10Z'  # c88b
+  by: agent  # c88b
+  actor: jgstern_agent  # c88b
+  clock: 2  # c88b
+  nonce: c88b  # c88b
+  set: {}  # c88b
+  add:  # c88b
+    duplicate_of: [WI-nahuv-disom-jutul-kuvat-vifup-barid-tubar-gomip]  # c88b
+- op: discuss  # bc11
+  at: '2026-12-15T23:55:11Z'  # bc11
+  by: agent  # bc11
+  actor: jgstern_agent  # bc11
+  clock: 3  # bc11
+  nonce: bc11  # bc11
+  message: "Filed by mistake: this is WI-nahuv-disom-jutul-kuvat-vifup-barid-tubar-gomip, which I filed earlier the same day and did not search for before filing. Marked duplicate-of; the status change (fold) is the owner's. Its one new fact is recorded on WI-nahuv."  # bc11

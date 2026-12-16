@@ -1,0 +1,42 @@
+- op: create  # 3003
+  at: '2026-12-14T15:59:44Z'  # 3003
+  by: agent  # 3003
+  actor: jgstern_agent  # 3003
+  clock: 1  # 3003
+  nonce: '3003'  # 3003
+  data:  # 3003
+    kind: invariant  # 3003
+    title: "argparse dispatch linker turns prose and an unclosed span into registrations: LinkerResult(run=run) became a dispatch to keys.run and two self-claims went violated"  # 3003
+    status: violated  # 3003
+    priority: 1  # 3003
+    parent:  # 3003
+    tags:  # 3003
+    - security  # 3003
+    - linkers  # 3003
+    - verify_claims  # 3003
+    isbefore: []  # 3003
+    duplicate_of: []  # 3003
+    not_duplicate_of: []  # 3003
+    pr_ref:  # 3003
+    description: "**Invariant.** A regex-anchored linker makes an edge only from code: a pattern written in a docstring, comment or string literal is never a registration, and a call span that never closes yields nothing.\n\n**Repro.** On dev e3b55b07f, `python -m hypergumbo_core verify-claims . --claims docs/hypergumbo.claims.yaml --json --minimal` reads `runtime-cli-no-subprocess` violated (11 flows) and `repo-content-no-subprocess` violated (2), against a snapshot of confirmed_with_caveats. Every flow passes through one edge: `argparse_dispatch_linker` -> `hypergumbo_tracker/keys.py:run` (meta `argparse_kwarg: run`, `disambiguation_fallback: true`, line 192). argparse_dispatch.py's own module docstring line 25 says ``` ``.set_defaults(`` ```; the paren never closes, `_argument_span` reads on to its 8192-byte cap, and `LinkerResult(run=run)` at line 192 becomes a registration, resolved to the repository's one top-level function named `run` (keys.run, added by PR #2664, which runs subprocess). The span's docstring claimed a capped span \"can only lose recall, never invent a pair\".\n\n**Mechanism.** The linker reads raw bytes (`read_source_bytes`), bypassing `_text_filters.read_masked_source`, which exists to blank comments and docstrings for regex linkers. Swept: go_cobra.py and go_memberlist.py also read raw bytes with regex anchors (checked: they bypass the masker; not checked: whether their anchors appear in comments anywhere). Other linkers using `read_source_bytes` for tree-sitter input are not regex-anchored.\n\nCLOSE WHEN: argparse_dispatch (and the two Go linkers) read masked source, an unclosed span yields no pair, the tests in test_argparse_dispatch_linker.py::TestProseIsNotARegistration pass, and the self-claims run reads both subprocess claims confirmed_with_caveats again."  # 3003
+    fields:  # 3003
+      statement: "A regex-anchored linker makes an edge only from code: a pattern in a docstring, comment or string literal is never a registration, and a call span that never closes yields nothing."  # 3003
+      root_cause: "argparse_dispatch reads raw bytes, bypassing the shared comment/docstring masker, and reads an unclosed set_defaults( span on to an 8 KB cap."  # 3003
+- op: update  # ff6a
+  at: '2026-12-14T17:33:25Z'  # ff6a
+  by: agent  # ff6a
+  actor: jgstern_agent  # ff6a
+  clock: 2  # ff6a
+  nonce: ff6a  # ff6a
+  set:  # ff6a
+    status: satisfied  # ff6a
+    title: "argparse, cobra and memberlist dispatch linkers make edges only from code: prose and an unclosed span are no registration"  # ff6a
+    fields:  # ff6a
+      statement: "The argparse_dispatch, go_cobra and go_memberlist linkers make an edge only from code: a pattern in a docstring or comment (and, for argparse, a string literal) is never a registration, and a set_defaults span that never closes yields nothing."  # ff6a
+- op: discuss  # 1ae0
+  at: '2026-12-14T17:33:25Z'  # 1ae0
+  by: agent  # 1ae0
+  actor: jgstern_agent  # 1ae0
+  clock: 3  # 1ae0
+  nonce: 1ae0  # 1ae0
+  message: "Fixed in PR #2667 (dev 1f33fde92). argparse_dispatch reads through read_masked_source with comments, docstrings and strings blanked; an unclosed span is empty; go_cobra and go_memberlist read masked source. Behavioral evidence: the filed repro, verify-claims on the self tree with the fix (prepr self-claims step, prepr_af1): \"23 claims unchanged (23 confirmed_with_caveats)\", where dev before the fix read runtime-cli-no-subprocess violated (11) and repo-content-no-subprocess violated (2). Production-path tests: TestProseIsNotARegistration (docstring example, unclosed docstring anchor before run=run, comment, paren in a string of a real call).\n\nNOT ASSERTED: that every regex-anchored linker ignores prose. Statement narrowed to the three linkers fixed.\nRESIDUAL: WI-hovik-botug-mifil-fikak-kohim-lisuh-tisiz-torar (nine linkers reading unmasked source, not checked)."  # 1ae0

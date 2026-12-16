@@ -1,0 +1,22 @@
+- op: create  # 02ce
+  at: '2026-12-16T00:18:47Z'  # 02ce
+  by: agent  # 02ce
+  actor: jgstern_agent  # 02ce
+  clock: 1  # 02ce
+  nonce: 02ce  # 02ce
+  data:  # 02ce
+    kind: work_item  # 02ce
+    title: "survey --out <path>.gz without --gzip writes plain JSON under a .gz name that every --input consumer refuses"  # 02ce
+    status: todo_hard  # 02ce
+    priority: 3  # 02ce
+    parent:  # 02ce
+    tags:  # 02ce
+    - docstring_audit  # 02ce
+    - cli  # 02ce
+    - ux  # 02ce
+    isbefore: []  # 02ce
+    duplicate_of: []  # 02ce
+    not_duplicate_of: []  # 02ce
+    pr_ref:  # 02ce
+    description: "Found by the 2026-12-15 docstring staleness audit (dev e71bcc2fd): a reviewer flagged it and a default-REJECT verifier re-reproduced it on a fixture of its own (reports under ~/hypergumbo_lab_notebook/staleness_audit_12152026/review and verify). Corpus impact not measured. REPRO: two-function repo; `hypergumbo survey repo --out out.json.gz` exits 0 and reports 5 artifacts; out.json.gz and out.json.{4k,16k,64k}.gz are plain JSON (first bytes 7b0a). `hypergumbo slice repo --input out.json.gz --entry g` exits 2: \"Not a gzipped file\". MECHANISM: the producer compresses on the --gzip flag (cli.py ~1560-1568, ~14977-14983) while the loader routes on the .gz suffix (survey_io.py ~243). The --gzip help says \"Pair with --out foo.json.gz\", which makes the flagless pairing easy to hit. WI-makom (done) was the reverse case. CLOSE WHEN: a .gz --out path without --gzip either writes gzip or is refused before the survey runs, and the survey_io module docstring states the rule. r19, v10."  # 02ce
+    fields: {}  # 02ce
