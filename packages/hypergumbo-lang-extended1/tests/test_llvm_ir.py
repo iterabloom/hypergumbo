@@ -87,8 +87,9 @@ define i32 @add(i32 %a, i32 %b) {
         func = next((s for s in result.symbols if s.name == "add"), None)
         assert func is not None
         assert func.kind == "function"
-        # ADR-0032: canonical_name → display_label for @-sigil-form expressions.
-        assert func.display_label == "@add"
+        # ADR-0032: display_label is for synthetic stand-ins; a real-source
+        # declaration leaves it None (the spec validator's cross_field check).
+        assert func.display_label is None
         assert "i32 @add" in func.signature
 
     def test_detects_multiple_functions(self, tmp_path: Path) -> None:
@@ -535,3 +536,66 @@ define void @main() {
         # not pinned here (it differed between two machines); the mark is the
         # same either way, because the search was by name alone.
         assert calls["far"].resolved_by == "name"
+
+
+class TestLlvmIrShapeId:
+    """A ``define`` carries the shape of its whole ``fn_define``; a
+    ``declare`` has no body and carries none (WI-gifak)."""
+
+    def test_defines_carry_a_body_shape_and_declares_none(self, tmp_path: Path) -> None:
+        make_llvm_file(tmp_path, "s.ll", """define i32 @one(i32 %x) {
+entry:
+  %c = icmp sgt i32 %x, 10
+  br i1 %c, label %a, label %b
+a:
+  ret i32 1
+b:
+  ret i32 2
+}
+
+define i32 @two(i32 %y) {
+entry:
+  %c = icmp sgt i32 %y, 20
+  br i1 %c, label %a, label %b
+a:
+  ret i32 3
+b:
+  ret i32 4
+}
+
+define i32 @three(i32 %z) {
+entry:
+  %d = sub i32 %z, 1
+  ret i32 %d
+}
+
+declare i32 @ext(i32)
+declare i32 @ext2(i32)
+@g = global i32 0
+""")
+        result = analyze_llvm_ir(tmp_path)
+        by_name = {s.name: s for s in result.symbols}
+        # Reach: the three defines, the two declares and the global.
+        assert {"one", "two", "three", "ext", "ext2", "g"} <= set(by_name)
+        assert by_name["one"].shape_id
+        assert by_name["one"].shape_id == by_name["two"].shape_id
+        assert by_name["three"].shape_id and by_name["three"].shape_id != by_name["one"].shape_id
+        # No body, no shape; a global is not a callable.
+        assert by_name["ext"].kind == "declaration" and by_name["ext"].shape_id is None
+        assert by_name["ext2"].shape_id is None
+        assert by_name["g"].shape_id is None
+
+
+def test_no_llvm_symbol_carries_a_display_label(tmp_path: Path) -> None:
+    """A define, a declare and a global are real-source declarations: none
+    carries a display_label (ADR-0032), so the spec validator's cross_field
+    check stays quiet on an .ll file."""
+    (tmp_path / "m.ll").write_text(
+        "@g = global i32 0\n"
+        "declare i32 @ext(i32)\n"
+        "define i32 @f(i32 %x) {\nentry:\n  ret i32 %x\n}\n"
+    )
+    result = analyze_llvm_ir(tmp_path)
+    labelled = [s.name for s in result.symbols if s.display_label is not None]
+    assert {s.kind for s in result.symbols} >= {"function"}
+    assert labelled == []

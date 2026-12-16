@@ -1,0 +1,72 @@
+- op: create  # 5cf7
+  at: '2026-12-14T19:42:15Z'  # 5cf7
+  by: agent  # 5cf7
+  actor: jgstern_agent  # 5cf7
+  clock: 1  # 5cf7
+  nonce: 5cf7  # 5cf7
+  data:  # 5cf7
+    kind: work_item  # 5cf7
+    title: "scip-python labels calls on generic stub types by the generic declarer (typing.IO.write for sys.stdout.write): the receiver is lost and the call stays unclassified"  # 5cf7
+    status: todo_hard  # 5cf7
+    priority: 2  # 5cf7
+    parent:  # 5cf7
+    tags:  # 5cf7
+    - catalogue  # 5cf7
+    - verify_claims  # 5cf7
+    - analysis_quality  # 5cf7
+    isbefore: []  # 5cf7
+    duplicate_of: []  # 5cf7
+    not_duplicate_of: []  # 5cf7
+    pr_ref:  # 5cf7
+    description: "**Mechanism.** scip-python labels a call by the class whose typeshed stub declares the callee. For calls on a generic type that class is shared by unrelated receivers, so the label loses the receiver: measured on scip-python 0.6.6, `sys.stdout.write(s)` arrives as `typing.IO.write` and `os.environ.get(k)` as `typing.Mapping.get`. A row at `typing.IO` or `typing.Mapping` would classify every call on any IO- or Mapping-typed value, so no row is placed there, and under the scip map these calls stay unclassified (io-boundaries lists `typing.IO` and `typing.Mapping` as untraced stdlib modules; a claim over them withholds rather than clears).\n\n**Members** (`DEFERRED_KEYS` in packages/hypergumbo-core/tests/test_typeshed_declaring_keys.py, from scripts/typeshed-declarers): typing.IO (sys.stdout/stderr/stdin write/read*, typing.TextIO's rows), typing.Mapping / typing.MutableMapping (os.environ get/keys/items/values/clear/pop/popitem/update), io.TextIOWrapper / io.TextIOBase (os._wrap_close read/write), io.BufferedIOBase / io.IOBase (http.client.HTTPResponse read*).\n\n**Ways in, not chosen.** (a) In the producer merge, keep the tree-sitter edge for the same call site when it carries the receiver (`sys.stdout`, `os.environ`) and the scip one names a generic declarer. (b) Stamp the receiver: the SCIP index has a reference occurrence for `sys`/`stdout` on the same line, which translate could attach to the call edge.\n\nCLOSE WHEN: on a scip-python run, `sys.stdout.write`, `os.environ.get` and `os.popen(c).read()` classify as their receiver rows do, and DEFERRED_KEYS is empty."  # 5cf7
+    fields: {}  # 5cf7
+- op: discuss  # becf
+  at: '2026-12-15T07:02:43Z'  # becf
+  by: agent  # becf
+  actor: jgstern_agent  # becf
+  clock: 2  # becf
+  nonce: becf  # becf
+  message: "Investigation 2026-12-15 (scip-python map of dev 81120cd23, shipped code only, tests excluded; scripts ~/hg_wt_scratch/zihuh3/pajoj{1..5}.py). 947 call edges land on the 10 generic slots. Three populations:\n(1) 91 sites where the tree-sitter analyzer's own edge at the same site and callee names the receiver: os.environ (30), file (36), sys.stderr/stdin/stdout (21), typing.TextIO (3), io.StringIO (1). The scip edge is a less specific duplicate the merge did not fold (dsts differ); the call is already classified by its twin. Pure artifact.\n(2) 847 sites where the tree-sitter edge had no receiver and was folded into the scip edge, so the generic declarer is the only label. About 780 are collection methods on plain dict/list/set locals (MutableMapping.setdefault 432, Mapping.get 158, update 68, items 53, MutableSequence.reverse 27, MutableSet.pop 21, ...): no I/O. Inside them: 19 env reads through an injected mapping (env.get / environ.get on a parameter whose default is os.environ: backend_trust, install_steps, tool_path, user_config, signing, user_state, ...) and 47 real stream/file I/O on handles (with path.open() as f: f.write; self._stream.write in run_status; journal/store/sync writes).\n(3) 9 scip-only sites.\nWhat the SCIP index carries (probe with scip-python 0.6.6, ~/hg_wt_scratch/pajoj_probe): the receiver's occurrence precedes the method's on the same line. Module attributes resolve with their declared type in external_symbols docs (os/environ. -> _Environ[str], sys/stderr. -> TextIO). An inferred local's SymbolInformation documents its type (out = {} -> builtins.dict). An annotated local (index: dict = {}) and a with-target (with open() as fh) get no SymbolInformation. A parameter annotated generically (env: Mapping[str, str] = os.environ; stream: IO[str]) is generic by the author's own annotation: no static type is more specific; only dataflow (the default, the arguments passed) can tell.\nWhy no catalogue grant can close it: typing.MutableMapping.setdefault is also shelve.Shelf.setdefault (disk), typing.Mapping.get is os.environ.get, typing.IO.write is sys.stderr.write. The label names a protocol, not a type.\nShapes, not chosen: (i) fold same-site same-callee edges with a concrete receiver outranking a generic declarer (closes population 1; ADR-0057 s10 wants an audits table for a built-in attribute exception); (ii) treat a generic declarer with no concrete twin as an untyped receiver whose protocol is known, i.e. the untyped_receiver caveat tree-sitter's untyped receivers already carry, instead of an unknown module that withholds (gate semantics: owner); (iii) stamp receiver types from SCIP local symbol docs and receiver occurrences (recovers inferred dict locals and module attributes, not annotated locals, with-targets or generic parameters)."  # becf
+- op: discuss  # 0328
+  at: '2026-12-15T07:17:23Z'  # 0328
+  by: agent  # 0328
+  actor: jgstern_agent  # 0328
+  clock: 3  # 0328
+  nonce: '0328'  # 0328
+  message: "Correction and additions 2026-12-15 (probe ~/hg_wt_scratch/pajoj_probe/proj2, scripts pajoj6-9.py).\nCORRECTION: the env-read sites in population 2 are not \"a parameter whose default is os.environ\". The shapes read: (a) environ: Optional[Mapping[str, str]] = None followed by env = os.environ if environ is None else environ (backend_trust.trust_store_root, install_steps, safety_zones._git_launch's base); (b) a required environ: Mapping[str, str] parameter the caller fills (tool_path.outside_path, install_steps._on_path, _profile). safety_zones:918 child.update and lua.py:616 env.update are updates of plain dicts, not environment access. Not every one of the 19 was read.\nCHECKED: on the tree-sitter map these calls are python:external:0-0:get (untyped receiver). taint_refine gives no hint: Mapping, MutableMapping and Optional are in _UNPINNABLE_GENERIC_OUTERS on purpose, and a conditional-expression RHS yields none. So tree-sitter counts them under untyped_receiver; neither map classifies them.\nCHECKED: taint_refine.refine_external_edges rewrites only dsts whose module is the \"external\" placeholder, so it never touches a scip-merged edge. Probe: env = os.environ; env.get(\"F\") is os.environ.get after refine on the tree-sitter map and stays typing.Mapping.get on the scip map: a classification the scip map loses. On hypergumbo's own shipped code that shape does not occur at a generic-labelled site (the DDG gives a concrete hint at 29 of them: 23 builtins.dict, 4 typing.Any, 2 builtins.object, none an I/O receiver).\nMEASURED: of the 847 merged generic-labelled calls, the Python analyzer already stamped receiver_builtin_value on 402 (the receiver is a literal or builtin value: MutableMapping 352, MutableSequence 29, MutableSet 19, Mapping 2) and receiver_produced_by on 30; 415 carry neither (Mapping 213, MutableMapping 147, io/IO 47, others 8)."  # 0328
+- op: discuss  # 5382
+  at: '2026-12-15T07:24:20Z'  # 5382
+  by: agent  # 5382
+  actor: jgstern_agent  # 5382
+  clock: 4  # 5382
+  nonce: '5382'  # 5382
+  message: "On shape (i), the same-site fold (2026-12-15): ADR-0057 already rules on it, and against it as a default. s11: on an edge src, dst and edge_type are identity; two external stubs merge iff their external identity key (language, module, name) matches, and a disagreement is two edges whose origins are the provenance of the disagreement. s15 folds only when exactly one producer states a module (an abstention filled); os.environ.get vs typing.Mapping.get are two complete keys, so it does not apply. s14 (six conditions) says a complete key contradicted is a contest that s10 settles only by a committed docs/audits backend_agreement table, none exists, so keep both; and records why name-and-line pairing is not trusted (45 of 419 false supersessions; 24 of 27 same-line pairs on aardvark-dns were different calls). So (i) as a fold needs an owner ruling and an audit table.\nTwo shapes that stay inside the ADR: (i-a) the s14 pattern: keep both edges, stamp the declarer-labelled one with a positive claim naming its receiver-labelled twin, and let the gate read the stamp; nothing deleted. (i-b) at the producer: scip-python's label on these calls is the class that DECLARES the callee, not the receiver's module (translate.py's docstring says \"names the receiver module\", which is false for a generic declarer). If the translator abstains on the module for a generic declarer (dst_ref None, declarer kept in meta), s15's existing fold applies unchanged where tree-sitter names the receiver, and elsewhere the call is an ordinary untyped receiver with its protocol recorded. Not checked: how the first-phase fold treats two partial edges at one site; a mechanical test for \"generic declarer\" in the translator."  # 5382
+- op: discuss  # 682d
+  at: '2026-12-15T07:39:56Z'  # 682d
+  by: agent  # 682d
+  actor: jgstern_agent  # 682d
+  clock: 5  # 682d
+  nonce: 682d  # 682d
+  message: "OWNER RULING 2026-12-15: a call that scip-python labels only by an interface (the generic class whose stub declares the callee: typing.Mapping, typing.IO, io.TextIOBase, ...) is an ABSTENTION about the receiver's module, not a statement of it. Consequence chosen: fix at the producer. The scip-python translator states no module for such a call (dst_ref None, the interface kept as a separate fact on the edge), so ADR-0057 s15's existing fold applies where the tree-sitter arm names the receiver, the call is an ordinary untyped receiver elsewhere, and taint_refine's receiver binding applies again. No new merge rule and no gate exception. Not covered by the ruling: io.TextIOWrapper is a concrete type and gets rows; labelling the 402 builtin-value receivers as builtins is optional precision."  # 682d
+- op: discuss  # 141c
+  at: '2026-12-15T08:12:03Z'  # 141c
+  by: agent  # 141c
+  actor: jgstern_agent  # 141c
+  clock: 6  # 141c
+  nonce: 141c  # 141c
+  message: "Measured 2026-12-15 on a scip-python map of the fix branch (jgstern-agent/fix/scip-interface-abstains, from dev fff189c5e; map built with the 11000 MB heap, 17 min, scip pass present): all 23 self-claims read confirmed_with_caveats. Untyped receivers: 2,453 of 23,518 method call sites (10.4%); the tree-sitter gate's figure of 2026-12-13 is 14,062 of 18,852 (74.6%). Drift against the published tree-sitter snapshot is caveats only, on three claims: add-extras-no-host-fs gains user_supplied_sanitizer with credited flows zero -> nonzero (the typed map constructs flows the sanitizer then removes); repo-content-no-subprocess and runtime-cli-no-subprocess lose untyped_receiver. No verdict moved toward violated.\nThe branch holds: the translator's abstention for interface declarers (hypergumbo_core.interface_declarers; edge meta interface_declarer), type-key rows for the concrete io streams with types_read on the io grant, the stub test reading the interface rule in place of DEFERRED_KEYS, ADR-0016 s7 paragraph. Not yet through prepr."  # 141c
+- op: update  # 8b1a
+  at: '2026-12-15T10:39:01Z'  # 8b1a
+  by: agent  # 8b1a
+  actor: jgstern_agent  # 8b1a
+  clock: 7  # 8b1a
+  nonce: 8b1a  # 8b1a
+  set:  # 8b1a
+    status: done  # 8b1a
+- op: discuss  # ca37
+  at: '2026-12-15T10:39:01Z'  # ca37
+  by: agent  # ca37
+  actor: jgstern_agent  # ca37
+  clock: 8  # ca37
+  nonce: ca37  # ca37
+  message: "Closed on its CLOSE WHEN. PR merged: dev edc849fd7 (interface abstention in the scip-python translator, hypergumbo_core.interface_declarers, io stream rows).\nFiled repro re-run on merged dev (03345a583), scip-python 0.6.6, ~/hg_wt_scratch/pajoj_probe/proj3/repro.py, `python -m hypergumbo_core --backend scip-python run .` then the production lookup (IoBoundaryCatalog.lookup_with_module) on each external call edge, producers python + scip both present:\n  sys.stdout.write(\"x\")        -> sys.stdout.write, logging\n  os.environ.get(\"HOME\", \"\")   -> os.environ.get, env_read\n  os.popen(c).read()           -> os._wrap_close.read, ipc_recv (os.popen itself: subprocess)\n  env = os.environ; env.get()  -> os.environ.get, env_read\nEach is one edge with origin [python, scip] and meta interface_declarer naming what scip-python declared it at (typing.IO, typing.Mapping, io.TextIOBase): the receiver rows classify them.\nDEFERRED_KEYS no longer exists: test_typeshed_declaring_keys reads the interface rule instead, and pins the interfaces the stubs move rows to (typing.IO, typing.Mapping, typing.MutableMapping, io.TextIOBase, io.BufferedIOBase, io.IOBase); io.TextIOWrapper, the one concrete member of the old list, has rows. Full-map measurement is in the note above (23 of 23 confirmed_with_caveats, 10.4% untyped).\nNOT ASSERTED: that a receiver the tree-sitter arm does not name is recovered (it is an untyped receiver, disclosed); that typing-family labels from a third-party stub package behave the same (only python-stdlib labels were run); anything for languages other than Python.\nRESIDUAL: WI-gufiv-gomiv-pilar-sinob-faduj-vadat-ginar-talag (environment read through a mapping argument); the io.StringIO over-report item filed today (WI-pijor-difid-zitih-zogup-hijoj-minup-favip-zuzab)."  # ca37

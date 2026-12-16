@@ -1,0 +1,22 @@
+- op: create  # 20e9
+  at: '2026-12-15T21:13:18Z'  # 20e9
+  by: agent  # 20e9
+  actor: jgstern_agent  # 20e9
+  clock: 1  # 20e9
+  nonce: '20e9'  # 20e9
+  data:  # 20e9
+    kind: work_item  # 20e9
+    title: "A pull request that adds a test which writes shared state passes its pre-PR run: the kept-work guard is not selected when a test file changes"  # 20e9
+    status: todo_hard  # 20e9
+    priority: 2  # 20e9
+    parent:  # 20e9
+    tags:  # 20e9
+    - smart_test  # 20e9
+    - test_selection  # 20e9
+    - test_infrastructure  # 20e9
+    isbefore: []  # 20e9
+    duplicate_of: []  # 20e9
+    not_duplicate_of: []  # 20e9
+    pr_ref:  # 20e9
+    description: "**What happened (2026-12-15).** Pull request \"a site report shows the code its function reaches\" (dev 37d89ab80) added `tests/test_show_site_reach.py`, one test of which rewrote a module-level table and restored it. `packages/hypergumbo-core/tests/test_kept_work_guard.py` (`test_live_tree_is_clean`, `test_the_script_says_the_same`) fails on exactly that: it reads every test file for a test that writes state without a kept-work mark. The pull request's own run selected 5 tests and its pre-PR run passed; the guard was not among them. Six later pull requests merged over it the same day, none selecting the guard. It was caught when another branch's pre-PR run happened to select it, a few minutes after the 21:00 UTC scheduled run had started on the broken tree. Fixed in dev a70cefe6f.\n\n**Mechanism.** The guard's subject is every test file (`kept_work_guard._SCANNED` globs the test directories), and nothing in smart-test's selection says so: a pull request that adds or changes a test file selects that file and what imports the changed source, not a test whose input is the set of all test files. `scripts/prepr` does not run `scripts/check-kept-work` as a step either. Not checked: which other tests read the whole set of test files (or of scripts) and are likewise unselected when one is added.\n\n**Repro.** On a branch from dev, add to any test file under `tests/` a test that assigns into a module-level dict and restores it in `finally`; run `scripts/prepr`. Observed on 2026-12-15: verdict DONE. `scripts/smart-test packages/hypergumbo-core/tests/test_kept_work_guard.py` on the same tree fails.\n\nCLOSE WHEN: the repro's pre-PR run stops on the guard (by selection of the guard's tests whenever a test file changes, or by `check-kept-work` as a prepr step), and a test pins that."  # 20e9
+    fields: {}  # 20e9

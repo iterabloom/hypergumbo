@@ -508,9 +508,13 @@ def test_the_cycle_log_collects_after_the_record_and_cannot_fail_the_run(tmp_pat
         f"printf '%s' '{stub}' > \"$TOOLS_ROOT/scripts/cycle-log\"",
         'chmod +x "$TOOLS_ROOT/scripts/cycle-log"'])
     assert "|run-record|" in call
-    # It runs in the background: the run has ended before it writes.
+    # It runs in the background: the run has ended before it writes. The
+    # stub's `>>` creates the file before it writes the line, so wait for
+    # the line, not the file.
     deadline = time.monotonic() + 10
-    while not cycles.exists() and time.monotonic() < deadline:
+    while time.monotonic() < deadline and not (
+        cycles.exists() and cycles.read_text().endswith("\n")
+    ):
         time.sleep(0.05)
     assert cycles.read_text().splitlines() == [f"--repo-root|{tmp_path}|collect|--quiet"]
 

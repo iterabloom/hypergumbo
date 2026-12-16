@@ -45,8 +45,6 @@ from hypergumbo_tracker.store import (
     _serialize_op,
     _tokenize,
     compile_ops,
-    has_unread_human_messages,
-    unread_human_messages,
 )
 
 
@@ -598,6 +596,43 @@ class TestStoreAdd:
         item = store.get(item_id)
         assert item.status == "violated"  # First blocking status in allowed_statuses
 
+    def test_add_default_status_from_built_in_defaults(
+        self, ops_dir: Path, mock_agent_uid: None,
+    ) -> None:
+        """A fresh repository's config (the built-in defaults): todo_soft."""
+        from hypergumbo_tracker.models import _DEFAULT_CONFIG_RAW, _parse_config_dict
+
+        store = Store(ops_dir, config=_parse_config_dict(_DEFAULT_CONFIG_RAW))
+        item = store.get(store.add(kind="work_item", title="Fresh Repo Item"))
+        assert item.status == "todo_soft"
+
+    def test_add_default_status_configured(self, ops_dir: Path, mock_agent_uid: None) -> None:
+        store = Store(ops_dir, config=_make_config(default_status="in_progress"))
+        item = store.get(store.add(kind="work_item", title="Configured Default"))
+        assert item.status == "in_progress"
+
+    def test_add_default_status_kind_excludes_it(
+        self, ops_dir: Path, mock_agent_uid: None,
+    ) -> None:
+        """An invariant keeps an invariant status when default_status is not one."""
+        store = Store(ops_dir, config=_make_config(default_status="todo_soft"))
+        item_id = store.add(kind="invariant", fields=_INV_FIELDS, title="Inv Default")
+        assert store.get(item_id).status == "violated"
+
+    def test_add_default_status_kind_allows_it(
+        self, ops_dir: Path, mock_agent_uid: None,
+    ) -> None:
+        store = Store(ops_dir, config=_make_config(default_status="needs_human_review"))
+        item_id = store.add(kind="invariant", fields=_INV_FIELDS, title="Inv Review")
+        assert store.get(item_id).status == "needs_human_review"
+
+    def test_add_explicit_status_beats_default_status(
+        self, ops_dir: Path, mock_agent_uid: None,
+    ) -> None:
+        store = Store(ops_dir, config=_make_config(default_status="todo_soft"))
+        item_id = store.add(kind="work_item", title="Explicit", status="todo_hard")
+        assert store.get(item_id).status == "todo_hard"
+
     def test_add_disallowed_status_for_kind(self, ops_dir: Path, mock_agent_uid: None) -> None:
         store = Store(ops_dir, config=_make_config())
         with pytest.raises(ValueError, match="not allowed for kind 'invariant'"):
@@ -713,7 +748,7 @@ class TestStoreDiscuss:
     def test_discuss_clear_by_agent_raises(self, ops_dir: Path, mock_agent_uid: None) -> None:
         store = Store(ops_dir, config=_make_config())
         item_id = store.add(kind="invariant", fields=_INV_FIELDS, title="Clear Test")
-        with pytest.raises(HumanAuthorityError, match="human authority"):
+        with pytest.raises(HumanAuthorityError, match="requires a person"):
             store.discuss(item_id, "", clear=True)
 
     def test_discuss_clear_by_human(self, ops_dir: Path, mock_human_uid: None) -> None:
@@ -812,7 +847,7 @@ class TestStoreLock:
     def test_lock_by_agent_raises(self, ops_dir: Path, mock_agent_uid: None) -> None:
         store = Store(ops_dir, config=_make_config())
         item_id = store.add(kind="invariant", fields=_INV_FIELDS, title="Lock Test")
-        with pytest.raises(HumanAuthorityError, match="human authority"):
+        with pytest.raises(HumanAuthorityError, match="requires a person"):
             store.lock(item_id, ["priority"])
 
     def test_lock_by_human(self, ops_dir: Path, mock_human_uid: None) -> None:
@@ -826,7 +861,7 @@ class TestStoreLock:
     def test_unlock_by_agent_raises(self, ops_dir: Path, mock_agent_uid: None) -> None:
         store = Store(ops_dir, config=_make_config())
         item_id = store.add(kind="invariant", fields=_INV_FIELDS, title="Unlock Test")
-        with pytest.raises(HumanAuthorityError, match="human authority"):
+        with pytest.raises(HumanAuthorityError, match="requires a person"):
             store.unlock(item_id, ["priority"])
 
     def test_unlock_by_human(self, ops_dir: Path, mock_human_uid: None) -> None:
@@ -3497,83 +3532,12 @@ class TestPreWriteValidation:
 
 
 # ---------------------------------------------------------------------------
-# Unread human message helpers
-# ---------------------------------------------------------------------------
-
-
-class TestUnreadHumanMessages:
-    """Tests for has_unread_human_messages() and unread_human_messages()."""
-
-    def _make_entry(self, by: str, message: str = "msg") -> DiscussionEntry:
-        return DiscussionEntry(by=by, actor=f"{by}_user", at="2026-01-01T00:00:00Z", message=message)
-
-    def _make_item(self, discussion: list[DiscussionEntry]) -> CompiledItem:
-        return CompiledItem(
-            id="WI-test", kind="work_item", title="Test",
-            status="todo_hard", discussion=discussion,
-        )
-
-    def test_empty_discussion(self) -> None:
-        item = self._make_item([])
-        assert has_unread_human_messages(item) is False
-        assert unread_human_messages(item) == []
-
-    def test_only_agent_entries(self) -> None:
-        item = self._make_item([self._make_entry("agent")])
-        assert has_unread_human_messages(item) is False
-        assert unread_human_messages(item) == []
-
-    def test_only_human_entries(self) -> None:
-        h1 = self._make_entry("human", "first")
-        h2 = self._make_entry("human", "second")
-        item = self._make_item([h1, h2])
-        assert has_unread_human_messages(item) is True
-        assert unread_human_messages(item) == [h1, h2]
-
-    def test_human_after_agent(self) -> None:
-        a = self._make_entry("agent")
-        h = self._make_entry("human", "question")
-        item = self._make_item([a, h])
-        assert has_unread_human_messages(item) is True
-        assert unread_human_messages(item) == [h]
-
-    def test_agent_after_human(self) -> None:
-        h = self._make_entry("human")
-        a = self._make_entry("agent")
-        item = self._make_item([h, a])
-        assert has_unread_human_messages(item) is False
-        assert unread_human_messages(item) == []
-
-    def test_multiple_trailing_human(self) -> None:
-        a = self._make_entry("agent")
-        h1 = self._make_entry("human", "q1")
-        h2 = self._make_entry("human", "q2")
-        h3 = self._make_entry("human", "q3")
-        item = self._make_item([a, h1, h2, h3])
-        assert has_unread_human_messages(item) is True
-        msgs = unread_human_messages(item)
-        assert len(msgs) == 3
-        assert msgs[0].message == "q1"
-        assert msgs[1].message == "q2"
-        assert msgs[2].message == "q3"
-
-    def test_interleaved_ending_agent(self) -> None:
-        h1 = self._make_entry("human")
-        a1 = self._make_entry("agent")
-        h2 = self._make_entry("human")
-        a2 = self._make_entry("agent")
-        item = self._make_item([h1, a1, h2, a2])
-        assert has_unread_human_messages(item) is False
-        assert unread_human_messages(item) == []
-
-
-# ---------------------------------------------------------------------------
 # Human-only statuses
 # ---------------------------------------------------------------------------
 
 
 class TestHumanOnlyStatuses:
-    """Tests for the human_only_statuses enforcement in Store."""
+    """Tests for the person_only_statuses enforcement in Store."""
 
     def test_agent_cannot_update_to_deleted(
         self, ops_dir: Path, mock_agent_uid: None
@@ -3582,7 +3546,7 @@ class TestHumanOnlyStatuses:
         config = _make_config()
         store = Store(ops_dir, config=config)
         item_id = store.add(kind="work_item", title="Deletable item")
-        with pytest.raises(HumanAuthorityError, match="requires human authority"):
+        with pytest.raises(HumanAuthorityError, match="requires a person"):
             store.update(item_id, set_fields={"status": "deleted"})
 
     def test_human_can_update_to_deleted(
@@ -3602,7 +3566,7 @@ class TestHumanOnlyStatuses:
         """Agent trying to add an item with deleted status raises HumanAuthorityError."""
         config = _make_config()
         store = Store(ops_dir, config=config)
-        with pytest.raises(HumanAuthorityError, match="requires human authority"):
+        with pytest.raises(HumanAuthorityError, match="requires a person"):
             store.add(kind="work_item", title="Born deleted", status="deleted")
 
     def test_human_can_create_with_deleted_status(
@@ -3656,11 +3620,11 @@ class TestHumanOnlyStatuses:
         item = store.get(item_id)
         assert item.status == "done"
 
-    def test_no_human_only_statuses_allows_all(
+    def test_no_person_only_statuses_allows_all(
         self, ops_dir: Path, mock_agent_uid: None
     ) -> None:
-        """When human_only_statuses is empty, agent can set any status."""
-        config = _make_config(human_only_statuses=[])
+        """When person_only_statuses is empty, agent can set any status."""
+        config = _make_config(person_only_statuses=[])
         store = Store(ops_dir, config=config)
         item_id = store.add(kind="work_item", title="No restrictions")
         # 'deleted' is still a valid status, just not restricted

@@ -22,15 +22,25 @@ Design rationale:
   circuit breaker does NOT use it: stop_logic.sh hashes file mtimes in the
   progress sentinel directories instead, so progress means changed work
   product rather than changed tracker state.
-- generate_guidance writes a markdown guidance file. With no unread human
-  messages it lists blocking items sorted by priority; when any unread
-  human message exists it instead writes the REPLY-FIRST CYCLE document
-  (_build_reply_first_guidance, WI-ripuz) that suppresses the TODO list.
+- generate_guidance writes a markdown guidance file. "Unread" is asked of
+  the account running the hook (``read_state.current_reader``) and counts
+  only messages from persons. When no such message is unread, the file
+  lists blocking items sorted by priority, then, in a separate section
+  that blocks nothing (_signature_failure_section), the items holding ops
+  that failed their signature (ADR-0066 decision 8): a person's to look
+  at, not the agent's to fix, at most ten named, pointing to
+  ``htrac validate``. When any message from a person
+  is unread to that account, it instead writes the REPLY-FIRST CYCLE
+  document (_build_reply_first_guidance, WI-ripuz) that suppresses the
+  TODO list.
   In that branch, items whose first unread message starts with a
   ``[[preface]]`` tag go through an LLM precedence gate (WI-mofaz) that
-  makes an outbound OpenRouter call when OPENROUTER_API_KEY is set; a
-  missing key or failed call means "do not elevate". This replaces the
-  grep-based guidance generation formerly in stop_logic.sh.
+  makes an outbound OpenRouter call only when the tracker config turns it
+  on (``stop_hook.precedence_gate.enabled``; off by default and when the
+  key is absent) AND OPENROUTER_API_KEY is set; the model is the config's
+  ``stop_hook.precedence_gate.model``. Gate off, a missing key or a failed
+  call all mean "do not elevate". This replaces the grep-based guidance
+  generation formerly in stop_logic.sh.
 
 See ADR-0013 for the full design specification.
 """
@@ -48,8 +58,15 @@ import urllib.request
 from pathlib import Path
 from typing import Callable
 
-from hypergumbo_tracker.models import CompiledItem, TrackerConfig, Tier, load_config
-from hypergumbo_tracker.store import has_unread_human_messages, unread_human_messages
+from hypergumbo_tracker import user_state
+from hypergumbo_tracker.models import (
+    DEFAULT_PRECEDENCE_GATE_MODEL,
+    CompiledItem,
+    TrackerConfig,
+    Tier,
+    load_config,
+)
+from hypergumbo_tracker.read_state import Reader, current_reader
 from hypergumbo_tracker.trackerset import TrackerSet
 
 # [[preface]] detector (WI-mofaz Phase 2). Must be anchored at char 0 of an
@@ -59,10 +76,6 @@ from hypergumbo_tracker.trackerset import TrackerSet
 _PREFACE_RE = re.compile(r"^\[\[([^\[\]\s]+)\]\]")
 
 _OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
-_PRECEDENCE_GATE_MODEL = os.environ.get(
-    "TRACKER_PRECEDENCE_GATE_MODEL",
-    "mistralai/mistral-small-3.2-24b-instruct",
-)
 
 
 def count_todos(
@@ -224,8 +237,8 @@ def generate_guidance(
 
     Args:
         tracker_root: Path to the .agent/ directory.
-        guidance_dir: Directory to write guidance file. Defaults to
-            ~/hypergumbo_lab_notebook/guidance_log/.
+        guidance_dir: Directory to write guidance file. Defaults to the
+            config's guidance directory (``user_state.guidance_dir``).
         config: Optional TrackerConfig. Loaded from tracker_root if None.
 
     Returns:
@@ -233,12 +246,13 @@ def generate_guidance(
     """
     if config is None:
         config = load_config(tracker_root / "tracker")
+    for notice in config.notices:
+        print(f"hypergumbo-tracker: {notice}", file=sys.stderr)
 
     if guidance_dir is None:
-        guidance_dir = (
-            Path(os.environ.get("HOME", str(Path.home())))
-            / "hypergumbo_lab_notebook"
-            / "guidance_log"
+        guidance_dir = user_state.guidance_dir(
+            config.state_dir, config.guidance_dir,
+            user_state.clone_toplevel(tracker_root),
         )
 
     guidance_dir.mkdir(parents=True, exist_ok=True)
@@ -279,7 +293,9 @@ def generate_guidance(
     violated_items.sort(key=lambda i: (i.priority, i.id))
     soft_items.sort(key=lambda i: (i.priority, i.id))
 
-    # Scan for unread human messages
+    # Messages from a person unread to the account running the hook
+    # (read_state): the agent, when a vendor hook runs it.
+    reader = current_reader(ts)
     blocking_ids = (
         {i.id for i in hard_items}
         | {i.id for i in violated_items}
@@ -289,7 +305,7 @@ def generate_guidance(
     unread_non_blocking: list[CompiledItem] = []
 
     for item in all_items:
-        if has_unread_human_messages(item):
+        if reader.has_unread(item):
             if item.id in blocking_ids:
                 items_with_unread_blocking.add(item.id)
             else:
@@ -315,6 +331,12 @@ def generate_guidance(
                 all_items=all_items,
                 items_with_unread_blocking=items_with_unread_blocking,
                 unread_non_blocking=unread_non_blocking,
+                reader=reader,
+                gate_model=(
+                    config.precedence_gate_model
+                    if config.precedence_gate_enabled
+                    else None
+                ),
             )
         )
         return str(filepath.resolve())
@@ -331,6 +353,9 @@ def generate_guidance(
     if violated_items:
         lines.append(f"- Invariant Violations: {len(violated_items)}")
     lines.append(f"- Soft TODO Items: {len(soft_items)}")
+    signature_failures = [i for i in all_items if i.rejected_ops]
+    if signature_failures:
+        lines.append(f"- Items with ops that failed their signature: {len(signature_failures)}")
     lines.append("")
 
     if hard_items:
@@ -351,6 +376,9 @@ def generate_guidance(
             lines.append(f"- [{item.id}] P{item.priority} {item.title}")
         lines.append("")
 
+    if signature_failures:
+        lines.extend(_signature_failure_section(signature_failures))
+
     lines.append("## Guidance")
     lines.append(
         "Hard TODO items: investigate deeply; assume the item is "
@@ -369,6 +397,30 @@ def generate_guidance(
 
     filepath.write_text("\n".join(lines))
     return str(filepath.resolve())
+
+
+#: How many items with failed signatures the guidance names.
+_SIGNATURE_FAILURES_SHOWN = 10
+
+
+def _signature_failure_section(items: list[CompiledItem]) -> list[str]:
+    """Items holding ops whose signature failed (ADR-0066 decision 8): a
+    person's to look at, not the agent's to fix, so they are listed apart
+    from the TODO items and block nothing. A repository adopting signing
+    under ``warn`` has such ops on most items, so the list is cut short and
+    names ``htrac validate``, which gives every op."""
+    items = sorted(items, key=lambda i: (i.priority, i.id))
+    lines = ["## Ops That Failed Their Signature (a person must look)"]
+    for item in items[:_SIGNATURE_FAILURES_SHOWN]:
+        reasons = sorted({r["reason"] for r in item.rejected_ops})
+        lines.append(
+            f"- [{item.id}] {len(item.rejected_ops)} op(s): {'; '.join(reasons)}"
+        )
+    if len(items) > _SIGNATURE_FAILURES_SHOWN:
+        lines.append(f"- ... and {len(items) - _SIGNATURE_FAILURES_SHOWN} more")
+    lines.append("`htrac validate` lists every op. Do not rewrite or delete ops to clear this.")
+    lines.append("")
+    return lines
 
 
 def _extract_preface(message: str) -> str | None:
@@ -393,21 +445,21 @@ def _extract_preface(message: str) -> str | None:
     return m.group(1)
 
 
-def _call_openrouter(prompt: str) -> str:
+def _call_openrouter(prompt: str, model: str = DEFAULT_PRECEDENCE_GATE_MODEL) -> str:
     """Minimal OpenRouter call for the precedence gate (WI-mofaz Phase 2).
 
     Returns the model's text response, or empty string on any failure
     (missing API key, network error, malformed JSON). Intentionally
     fail-soft: the caller treats an empty response as "do not elevate".
-    The OpenRouter domain is already covered by ALLOWED_WEBSITES.md and
-    used by .agent/hooks/_shared/on_transcript_change.py.
+    Reached only when the config turns the gate on: see
+    :func:`_build_reply_first_guidance`.
     """
     api_key = os.environ.get("OPENROUTER_API_KEY", "")
     if not api_key:
         return ""
 
     payload = json.dumps({
-        "model": _PRECEDENCE_GATE_MODEL,
+        "model": model,
         "messages": [{"role": "user", "content": prompt}],
         "max_tokens": 16,
     }).encode()
@@ -451,10 +503,10 @@ def _precedence_gate(
         return False
 
     prompt_lines = [
-        f"A human has prefaced their message with the tag [[{preface}]].",
+        f"A person has prefaced their message with the tag [[{preface}]].",
         f"The message is on tracker item {item_id}: \"{item_title}\".",
         "",
-        f"There are {len(other_ids)} other unread human message(s) on these items:",
+        f"There are {len(other_ids)} other unread message(s) from a person on these items:",
     ]
     for oid, otitle in zip(other_ids, other_titles, strict=True):
         prompt_lines.append(f"- {oid}: \"{otitle}\"")
@@ -485,8 +537,17 @@ def _build_reply_first_guidance(
     all_items: list[CompiledItem],
     items_with_unread_blocking: set[str],
     unread_non_blocking: list[CompiledItem],
+    reader: Reader,
+    gate_model: str | None = None,
 ) -> str:
     """Render the REPLY-FIRST CYCLE guidance document (WI-ripuz, WI-mofaz).
+
+    ``reader`` is the account the hook runs as; the messages listed are the
+    ones from persons unread to it (``read_state``).
+
+    ``gate_model`` is the OpenRouter model of the precedence gate, or None
+    when the config leaves the gate off: then no prefaced message is sent
+    anywhere and nothing is escalated.
 
     Called from generate_guidance when any unread human messages exist.
     Deliberately omits the hard/violated/soft TODO listings and the
@@ -508,27 +569,34 @@ def _build_reply_first_guidance(
     unread_total = len(all_unread)
 
     # Phase 2: preface detection + precedence gate. Every item in all_unread
-    # was selected because has_unread_human_messages returned True, so
-    # unread_human_messages is guaranteed non-empty here.
+    # was selected because the reader has unread messages there, so
+    # reader.unread(item) is non-empty here.
     preface_tags: dict[str, str] = {}
     for item in all_unread:
-        msgs = unread_human_messages(item)
+        msgs = reader.unread(item)
         tag = _extract_preface(msgs[0].message)
         if tag is not None:
             preface_tags[item.id] = tag
 
     elevated: dict[str, str] = {}  # id -> tag (preserves preface_tags order)
-    for item_id, tag in preface_tags.items():
-        others = [i for i in all_unread if i.id != item_id]
-        this = next(i for i in all_unread if i.id == item_id)
-        if _precedence_gate(
-            tag,
-            item_id,
-            this.title,
-            [i.id for i in others],
-            [i.title for i in others],
-        ):
-            elevated[item_id] = tag
+    if gate_model is not None:
+        model: str = gate_model
+
+        def ask(prompt: str) -> str:
+            return _call_openrouter(prompt, model)
+
+        for item_id, tag in preface_tags.items():
+            others = [i for i in all_unread if i.id != item_id]
+            this = next(i for i in all_unread if i.id == item_id)
+            if _precedence_gate(
+                tag,
+                item_id,
+                this.title,
+                [i.id for i in others],
+                [i.title for i in others],
+                api_caller=ask,
+            ):
+                elevated[item_id] = tag
 
     elevated_items = [i for i in all_unread if i.id in elevated]
     elevated_items.sort(key=lambda i: (i.priority, i.id))
@@ -539,7 +607,7 @@ def _build_reply_first_guidance(
     lines.append(f"# REPLY-FIRST CYCLE — {ts}")
     lines.append("")
     lines.append(
-        f"**{unread_total} unread human message(s) across "
+        f"**{unread_total} unread message(s) from a person across "
         f"{unread_total} item(s).**"
     )
     lines.append("")
@@ -551,7 +619,7 @@ def _build_reply_first_guidance(
     )
     lines.append("")
     lines.append(
-        "1. `scripts/tracker show <ID>` — load the full thread + description"
+        "1. `htrac show <ID>` — load the full thread + description"
     )
     lines.append("2. Classify: approval, directive, or question")
     lines.append(
@@ -559,14 +627,14 @@ def _build_reply_first_guidance(
         "WebSearch on allowlisted domains) BEFORE drafting"
     )
     lines.append(
-        "4. `scripts/tracker discuss <ID>` — post the reply"
+        "4. `htrac discuss <ID>` — post the reply"
     )
     lines.append("")
 
     if elevated_items:
         lines.append("## Escalated (preface precedence gate → YES)")
         for item in elevated_items:
-            msgs = unread_human_messages(item)
+            msgs = reader.unread(item)
             tag = elevated[item.id]
             lines.append(
                 f"- [{item.id}] P{item.priority} [[{tag}]] {item.title} "
@@ -574,7 +642,7 @@ def _build_reply_first_guidance(
             )
         lines.append("")
         lines.append(
-            "Reply to the escalated item(s) above first — the human's "
+            "Reply to the escalated item(s) above first — the person's "
             "preface tag was judged to carry precedence over the other "
             "unreads. Then continue with the listing below."
         )
@@ -583,7 +651,7 @@ def _build_reply_first_guidance(
     if remaining_blocked:
         lines.append("## Blocking items with unread messages")
         for item in remaining_blocked:
-            msgs = unread_human_messages(item)
+            msgs = reader.unread(item)
             lines.append(
                 f"- [{item.id}] P{item.priority} {item.title} "
                 f"({len(msgs)} unread)"
@@ -593,7 +661,7 @@ def _build_reply_first_guidance(
     if remaining_non_blocking:
         lines.append("## Non-blocking items with unread messages")
         for item in remaining_non_blocking:
-            msgs = unread_human_messages(item)
+            msgs = reader.unread(item)
             lines.append(
                 f"- [{item.id}] P{item.priority} {item.title} "
                 f"({len(msgs)} unread)"

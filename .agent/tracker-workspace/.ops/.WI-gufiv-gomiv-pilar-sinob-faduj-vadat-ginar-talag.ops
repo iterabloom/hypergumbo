@@ -1,0 +1,22 @@
+- op: create  # d3e8
+  at: '2026-12-15T07:27:00Z'  # d3e8
+  by: agent  # d3e8
+  actor: jgstern_agent  # d3e8
+  clock: 1  # d3e8
+  nonce: d3e8  # d3e8
+  data:  # d3e8
+    kind: work_item  # d3e8
+    title: "An environment read through a mapping argument (env = os.environ if environ is None else environ; env.get) is not classified as an environment read"  # d3e8
+    status: todo_hard  # d3e8
+    priority: 4  # d3e8
+    parent:  # d3e8
+    tags:  # d3e8
+    - taint  # d3e8
+    - analysis_quality  # d3e8
+    - verify_claims  # d3e8
+    isbefore: []  # d3e8
+    duplicate_of: []  # d3e8
+    not_duplicate_of: []  # d3e8
+    pr_ref:  # d3e8
+    description: "**Mechanism.** A function that takes the environment as a mapping argument reads it through a receiver no analysis resolves. Shapes in hypergumbo's own shipped code: (a) `environ: Optional[Mapping[str, str]] = None` then `env = os.environ if environ is None else environ; env.get(...)` (backend_trust.trust_store_root, install_steps._npm_indexer_install_steps, safety_zones._git_launch); (b) a required `environ: Mapping[str, str]` parameter the caller fills with os.environ (tool_path.outside_path, install_steps._on_path, _profile). On the tree-sitter map the call is `python:external:0-0:get` (untyped receiver); taint_refine gives no hint because Mapping / MutableMapping / Optional are in _UNPINNABLE_GENERIC_OUTERS and a conditional-expression RHS yields none. On the scip-python map it is `typing.Mapping.get`. Neither classifies it as an environment read. The allowlist scan's families do not cover environment reads and strace does not see getenv, so none of the three self-checks sees these.\n\n**Extent.** About 15 call sites of 19 candidates on the scip map of dev 81120cd23 (not every one read; two of the 19 are plain-dict updates). Not swept: other languages; stream parameters (`stream: IO[str] = sys.stderr`), which have the same shape.\n\n**Bearing on the self-claims.** None today: all 23 claims take their source from a CLI entry point (`*_entry`) or `analysed_repo_content`, and none forbids a host_env zone. It bears on a user's claim whose source is the environment: the read is counted under untyped_receiver rather than found.\n\n**Ways in.** (1) taint_refine: a conditional-expression RHS binds the receiver to either branch (may-binding; over-approximates, the safe direction for a no-env-read claim); a parameter default likewise. Small. (2) Bind callers' arguments to the callee's parameters for receiver identity. Interprocedural; ADR-0017's design is per-function.\n\nCLOSE WHEN: on a fixture with shapes (a) and (b), verify-claims reports the environment read at `env.get(...)` for (a), and the item records a decision on (b)."  # d3e8
+    fields: {}  # d3e8

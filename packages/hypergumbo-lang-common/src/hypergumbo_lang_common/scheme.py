@@ -17,7 +17,12 @@ Implementation approach:
   variable.
 
 Key constructs extracted:
-- (define (name args) body) - function definitions
+- (define (name args) body) - function definitions, each with a ``shape_id``
+  hashed from the whole form, body included (spec §6 ``shape_id``). The
+  grammar gives a form as a list of symbols, so the shape keeps the text of
+  the control-flow forms (:data:`SCHEME_SHAPE_KEYWORDS`): ``(if c a b)`` and
+  ``(max c a b)`` are two skeletons. The analyzer runs its own loop,
+  so it calls the shared shape step (``stamp_shape_ids``) once per file.
 - (define name value) - variable definitions
 - (name args) - function calls
 
@@ -51,12 +56,13 @@ from hypergumbo_core.discovery import find_files
 from hypergumbo_core.ir import AnalysisRun, Edge, NodeId, PASS_VERSION, Span, Symbol, make_pass_id
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
+    FileAnalysis,
     TreeSitterAnalyzer,
     ancestor_labels,
     make_symbol_id,
     populate_docstrings_from_tree,
     SymbolsAt,
-    distinguish_same_line_ids,
+    stamp_shape_ids,
     symbol_declared_by,
     symbols_at,
 )
@@ -78,6 +84,27 @@ if TYPE_CHECKING:
     import tree_sitter
 
 PASS_ID = make_pass_id("scheme")
+
+#: The words whose text a function's ``shape_id`` keeps
+#: (``FileAnalysis.shape_keywords``): the R7RS-small expression types that
+#: branch, bind, sequence or loop (section 4.1 ``lambda``, ``if``; 4.2
+#: ``cond``, ``case``, ``and``, ``or``, ``when``, ``unless``, the ``let``
+#: family, ``begin``, ``do``, ``case-lambda``, ``guard``, ``parameterize``,
+#: ``delay``). The grammar gives each as a plain symbol, so without them
+#: ``(if c a b)`` and ``(max c a b)`` would be one skeleton. Ordinary
+#: procedure names are never listed. Racket extends this set.
+SCHEME_SHAPE_KEYWORDS: frozenset[str] = frozenset({
+    "lambda", "if", "cond", "case", "and", "or", "when", "unless", "let",
+    "let*", "letrec", "letrec*", "let-values", "let*-values", "begin", "do",
+    "case-lambda", "guard", "parameterize", "delay", "delay-force",
+})
+
+#: Where those words count (``FileAnalysis.shape_keyword_heads``): only as the
+#: first named child of a ``list`` (brackets parse as ``list`` too), a form's
+#: operator; a parameter or an argument spelled ``case`` is a name. A list
+#: whose first element is not an operator is read the same way: a ``let``
+#: binding ``(case 1)`` keeps ``case`` (a known residual). Racket shares it.
+SCHEME_SHAPE_KEYWORD_HEADS: frozenset[str] = frozenset({"list"})
 
 
 def find_scheme_files(root: Path) -> Iterator[Path]:
@@ -210,10 +237,15 @@ def _extract_scheme_symbols(
     node: "tree_sitter.Node",
     path: Path,
     repo_root: Path,
-    symbols: list[Symbol],
+    analysis: FileAnalysis,
     analyzer: "SchemeAnalyzer",
 ) -> None:
-    """Extract symbols from a syntax tree node (recursive)."""
+    """Add the symbols under a syntax tree node to ``analysis`` (recursive).
+
+    A function hands over its whole ``define`` form, the body included, for
+    its ``shape_id`` (``add_symbol``'s ``shape_from``: shape only, the
+    docstring stays :func:`populate_docstrings_from_tree`'s).
+    """
     if _is_define_form(node):
         if _is_function_define(node):
             name = _get_function_name(node)
@@ -261,7 +293,7 @@ def _extract_scheme_symbols(
                     ),
                     line_span=node.end_point[0] - node.start_point[0] + 1,
                 )
-                symbols.append(sym)
+                analysis.add_symbol(sym, shape_from=node)
         else:
             name = _get_variable_name(node)
             if name:
@@ -292,12 +324,12 @@ def _extract_scheme_symbols(
                     ),
                     origin=PASS_ID,
                 )
-                symbols.append(sym)
+                analysis.add_symbol(sym)
         return  # Don't recursively process define children
 
     # Recursively process children
     for child in node.children:
-        _extract_scheme_symbols(child, path, repo_root, symbols, analyzer)
+        _extract_scheme_symbols(child, path, repo_root, analysis, analyzer)
 
 
 # Scheme special forms and builtins that should not generate call edges
@@ -443,20 +475,24 @@ class SchemeAnalyzer(TreeSitterAnalyzer):
         # the lookup sees, not the one collected last (ADR-0064).
         symbol_registry: dict[str, Symbol] = HolderRegistry()
 
-        # Pass 1: Collect all symbols
+        # Pass 1: Collect all symbols. One FileAnalysis per file: its
+        # ``add_symbol`` gives a second same-name declaration on one line its
+        # ``@<column>`` (ADR-0036 Ruling 1) before the edge pass reads an id
+        # off a symbol, and the shared shape step hashes what it was handed.
         for path in scheme_files:
+            analysis = FileAnalysis(
+                shape_keywords=SCHEME_SHAPE_KEYWORDS,
+                shape_keyword_heads=SCHEME_SHAPE_KEYWORD_HEADS,
+            )
             try:
                 content = path.read_bytes()
                 tree = parser.parse(content)
-                before = len(symbols)
-                _extract_scheme_symbols(tree.root_node, path, repo_root, symbols, self)
-                # Two same-name declarations on one line are two symbols with one
-                # location id: the later takes its ``@<column>`` (ADR-0036 Ruling 1),
-                # before the edge pass reads an id off a symbol.
-                distinguish_same_line_ids(symbols[before:])
-                populate_docstrings_from_tree(tree.root_node, content, symbols[before:])
+                _extract_scheme_symbols(tree.root_node, path, repo_root, analysis, self)
+                stamp_shape_ids(analysis)
+                populate_docstrings_from_tree(tree.root_node, content, analysis.symbols)
             except Exception:  # pragma: no cover
                 pass
+            symbols.extend(analysis.symbols)
 
         # Build symbol registry
         for sym in symbols:

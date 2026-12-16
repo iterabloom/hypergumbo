@@ -2,7 +2,7 @@
 """Rot-guard: CODEOWNERS mirrors AGENTS.md's governance surface (GitHub syntax).
 
 AGENTS.md §Governance Files is the authoritative list of paths whose changes
-require human (@jgstern) approval and which the agent must not self-merge. The
+require the owner's (@josh-iterabloom) approval and which the agent must not self-merge. The
 root ``CODEOWNERS`` file is the forge-enforced mirror of that list. These two
 must not drift: adding a governance file to AGENTS.md without adding it to
 CODEOWNERS silently drops it from the review gate.
@@ -10,7 +10,10 @@ CODEOWNERS silently drops it from the review gate.
 Three assertions lock the contract:
 
   1. every path AGENTS.md names as governance is covered by a CODEOWNERS entry;
-  2. every CODEOWNERS entry designates at least one ``@owner``;
+  2. every CODEOWNERS entry designates at least one ``@owner``, except the
+     tracker's ops directories, which are deliberately owner-less (auto-sync
+     merges them without review; signed ops, ADR-0066, are their protection)
+     and must come after ``/.agent/`` because GitHub applies the last match;
   3. the patterns are GitHub gitignore-globs, not Forgejo/Gitea regex — this
      file was migrated from regex (``\\.githooks/.*``) to GitHub glob
      (``/.githooks/``) during the Codeberg → GitHub migration (PR-E), and must
@@ -74,10 +77,42 @@ def test_codeowners_covers_agents_governance_list() -> None:
     )
 
 
+#: Owner-less on purpose: tracker auto-sync PRs touch only these, and a
+#: required code-owner review would hold every one of them for the owner.
+OWNERLESS = ("/.agent/tracker/.ops/", "/.agent/tracker-workspace/.ops/")
+
+#: The owner's account with a seat on the repository. GitHub ignores an
+#: owner without write access, which would leave the gate empty.
+OWNER = "@josh-iterabloom"
+
+
 def test_every_codeowners_entry_has_an_owner() -> None:
     for pattern, owners in _codeowners_entries():
+        if pattern in OWNERLESS:
+            continue
         assert owners, f"CODEOWNERS entry {pattern!r} designates no owner"
         assert all(o.startswith("@") for o in owners), (pattern, owners)
+
+
+def test_only_the_tracker_ops_directories_are_ownerless() -> None:
+    entries = _codeowners_entries()
+    ownerless = [p for p, owners in entries if not owners]
+    assert sorted(ownerless) == sorted(OWNERLESS)
+    order = [p for p, _ in entries]
+    for path in OWNERLESS:
+        assert order.index(path) > order.index("/.agent/"), (
+            f"{path} must follow /.agent/: GitHub applies the last match"
+        )
+
+
+def test_every_owner_is_the_seated_account() -> None:
+    owners = {o for _, os_ in _codeowners_entries() for o in os_}
+    assert owners == {OWNER}
+
+
+def test_ci_definitions_are_owned() -> None:
+    owned = {p for p, owners in _codeowners_entries() if owners}
+    assert {"/.woodpecker/", "/.github/workflows/"} <= owned
 
 
 def test_codeowners_uses_github_glob_not_forgejo_regex() -> None:

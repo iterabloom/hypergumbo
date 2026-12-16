@@ -576,3 +576,61 @@ class Counter
         assert marks["Counter"] == "same_file"
         assert marks["Other"] == "name"
         assert marks["missing"] is None
+
+
+class TestPonyShapeId:
+    """Constructors, methods and behaviours with a body, and classes with
+    members, carry the shape of their declaration; a body-less ``fun`` of an
+    interface carries none (WI-gifak)."""
+
+    def test_bodied_declarations_carry_a_shape(self, tmp_path: Path) -> None:
+        make_pony_file(tmp_path, "s.pony", """interface Shape
+  fun area(): F64
+  fun perimeter(): F64
+
+class A
+  new create() => None
+  fun one(a: I32): I32 =>
+    if a > 1 then 1 else 2 end
+  fun two(b: I32): I32 =>
+    if b > 3 then 3 else 4 end
+  fun three(c: I32): I32 =>
+    var n = c
+    while n > 0 do n = n - 1 end
+    n
+
+class B
+  new create() => None
+  fun one(a: I32): I32 =>
+    if a > 1 then 1 else 2 end
+  fun two(b: I32): I32 =>
+    if b > 3 then 3 else 4 end
+  fun three(c: I32): I32 =>
+    var n = c
+    while n > 0 do n = n - 1 end
+    n
+
+class Empty
+
+actor Main
+  new create(env: Env) => None
+  be go() => None
+""")
+        result = analyze_pony(tmp_path)
+        by_name = {s.name: s for s in result.symbols}
+        # Reach.
+        assert {"Shape.area", "A.one", "A.two", "A.three", "A.create", "B",
+                "Empty", "Main", "Main.go"} <= set(by_name)
+        assert by_name["A.one"].shape_id and by_name["A.one"].shape_id == by_name["A.two"].shape_id
+        assert by_name["A.three"].shape_id and by_name["A.three"].shape_id != by_name["A.one"].shape_id
+        assert by_name["A.create"].kind == "constructor" and by_name["A.create"].shape_id
+        assert by_name["Main.go"].meta.get("is_behaviour") and by_name["Main.go"].shape_id
+        # Two classes of one skeleton share a shape.
+        assert by_name["A"].shape_id and by_name["A"].shape_id == by_name["B"].shape_id
+        # No body, no shape: an interface's ``fun`` and a class with no members.
+        assert by_name["Shape.area"].shape_id is None
+        assert by_name["Shape.perimeter"].shape_id is None
+        assert by_name["Empty"].shape_id is None
+        # Kinds repeat-finder does not compare are not given one.
+        assert by_name["Shape"].shape_id is None
+        assert by_name["Main"].shape_id is None

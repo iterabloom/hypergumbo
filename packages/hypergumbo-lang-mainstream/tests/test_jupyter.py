@@ -339,3 +339,31 @@ class TestAnalyzeJupyter:
         assert "inner" in names
         # Should detect the call from outer to inner
         assert any("outer" in e.src and "inner" in e.dst for e in result.edges)
+
+
+class TestJupyterShapeIds:
+    """Functions, methods and classes take py.py's own ``ast`` shape
+    (WI-gifak decision D1), under the language ``jupyter``."""
+
+    def test_every_def_and_class_carries_python_shape(self, tmp_path: Path) -> None:
+        import ast
+
+        from hypergumbo_lang_mainstream.py import _compute_shape_id
+
+        cells = [
+            "def alpha(x):\n    if x > 1:\n        return 1\n    return 2",
+            "def beta(y):\n    if y > 2:\n        return 3\n    return 4",
+            "def gamma(z):\n    while z:\n        z -= 1\n    return z",
+            "class Box:\n    def run(self):\n        return 1",
+        ]
+        _make_notebook(tmp_path, "shapes.ipynb", [_code_cell(c) for c in cells])
+        syms = {s.name: s for s in analyze_jupyter(tmp_path).symbols}
+        assert syms["alpha"].shape_id == syms["beta"].shape_id
+        assert syms["gamma"].shape_id != syms["alpha"].shape_id
+        box = ast.parse(cells[3]).body[0]
+        assert isinstance(box, ast.ClassDef)
+        assert syms["Box"].shape_id == _compute_shape_id(box, "class")
+        run = box.body[0]
+        assert isinstance(run, ast.FunctionDef)
+        assert syms["Box.run"].shape_id == _compute_shape_id(run, "method")
+        assert syms["Box.run"].language == "jupyter"

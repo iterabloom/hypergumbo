@@ -36,8 +36,11 @@ from hypergumbo_core.analyze.base import (
     ArityFlags,
     FileAnalysis,
     TreeSitterAnalyzer,
+    compute_shape_id,
+    cst_structure,
     make_file_id,
     make_symbol_id,
+    stamp_shape_ids,
 )
 from hypergumbo_core.ir import PASS_VERSION, AnalysisRun, Edge, Span, Symbol, UsageContext
 from hypergumbo_core.symbol_resolution import NameResolver
@@ -804,7 +807,7 @@ def _make_tree(
 
 
 class TestComputeShapeId:
-    """Tests for TreeSitterAnalyzer.compute_shape_id() and _cst_structure()."""
+    """Tests for TreeSitterAnalyzer.compute_shape_id() and the shared cst_structure()."""
 
     def setup_method(self) -> None:
         self.analyzer = StubAnalyzer()
@@ -812,7 +815,7 @@ class TestComputeShapeId:
     def test_leaf_node_returns_type_name(self) -> None:
         """A named leaf node should produce just its type name."""
         node = MockNode(type="identifier", is_named=True, children=[])
-        structure = self.analyzer._cst_structure(node)
+        structure = cst_structure(node)
         assert structure == "identifier"
 
     def test_nested_structure_produces_s_expression(self) -> None:
@@ -824,7 +827,7 @@ class TestComputeShapeId:
             _make_tree("parameters", MockNode(type="identifier")),
             _make_tree("block", _make_tree("return_statement", MockNode(type="integer"))),
         )
-        structure = self.analyzer._cst_structure(tree)
+        structure = cst_structure(tree)
         # Closing parens are space-separated tokens (consistent for hashing)
         assert structure == (
             "(function_definition identifier (parameters identifier )"
@@ -842,7 +845,7 @@ class TestComputeShapeId:
             MockNode(type=":", is_named=False),
             _make_tree("block", MockNode(type="pass_statement")),
         )
-        structure = self.analyzer._cst_structure(tree)
+        structure = cst_structure(tree)
         assert structure == (
             "(function_definition identifier"
             " (parameters identifier ) (block pass_statement ) )"
@@ -857,7 +860,7 @@ class TestComputeShapeId:
             MockNode(type="block_comment"),
             MockNode(type="return_statement"),
         )
-        structure = self.analyzer._cst_structure(tree)
+        structure = cst_structure(tree)
         # Only return_statement should remain, making block a parent of one child
         assert structure == "(block return_statement )"
 
@@ -869,7 +872,7 @@ class TestComputeShapeId:
             MockNode(type="expression_statement"),
             MockNode(type="MISSING"),
         )
-        structure = self.analyzer._cst_structure(tree)
+        structure = cst_structure(tree)
         assert structure == "(block expression_statement )"
 
     def test_compute_shape_id_format(self) -> None:
@@ -900,7 +903,7 @@ class TestComputeShapeId:
     def test_hash_matches_manual_computation(self) -> None:
         """The hash should match a manual sha256 of the structure string."""
         node = _make_tree("block", MockNode(type="expression_statement"))
-        structure = self.analyzer._cst_structure(node)
+        structure = cst_structure(node)
         expected = hashlib.sha256(structure.encode()).hexdigest()[:16]
         assert self.analyzer.compute_shape_id(node) == f"{SHAPE_ID_PREFIX}{expected}"
 
@@ -912,21 +915,21 @@ class TestComputeShapeId:
             MockNode(type="string_content", is_named=False),
             MockNode(type='"', is_named=False),
         )
-        structure = self.analyzer._cst_structure(node)
+        structure = cst_structure(node)
         assert structure == "string"
 
     def test_skip_type_as_root_produces_empty(self) -> None:
         """A skip-type node (ERROR, comment) as root produces empty structure."""
         error_node = MockNode(type="ERROR")
-        assert self.analyzer._cst_structure(error_node) == ""
+        assert cst_structure(error_node) == ""
 
         comment_node = MockNode(type="comment")
-        assert self.analyzer._cst_structure(comment_node) == ""
+        assert cst_structure(comment_node) == ""
 
     def test_anonymous_root_produces_empty(self) -> None:
         """An anonymous root node produces empty structure."""
         anon = MockNode(type=";", is_named=False)
-        assert self.analyzer._cst_structure(anon) == ""
+        assert cst_structure(anon) == ""
 
     def test_deeply_nested_does_not_recurse(self) -> None:
         """Deeply nested trees should work without hitting recursion limits."""
@@ -1989,3 +1992,144 @@ class TestPassTwoSeesEveryFileSymbol:
         analyzer.seen = []
         analyzer.analyze(tmp_path)
         assert analyzer.file_symbols({}) == []
+
+
+# ---------------------------------------------------------------------------
+# WI-gifak stage 2: the one shape step
+# ---------------------------------------------------------------------------
+
+
+class TestTheOneShapeStep:
+    """``stamp_shape_ids`` is the shape step of every loop that has nodes, and
+    ``compute_shape_id`` takes one node or a run of sibling nodes."""
+
+    @staticmethod
+    def _sym(name: str) -> Symbol:
+        return Symbol(
+            id=f"x:a.x:1-2:{name}:function", name=name, kind="function",
+            language="x", path="a.x", span=Span(1, 2, 0, 1),
+        )
+
+    def test_a_run_of_one_node_shapes_like_the_node(self) -> None:
+        node = _make_tree("function_definition", _make_tree("identifier"), _make_tree("block"))
+        assert compute_shape_id([node]) == compute_shape_id(node)
+        assert compute_shape_id(node) == StubAnalyzer().compute_shape_id(node)
+
+    def test_a_run_of_siblings_is_hashed_in_order(self) -> None:
+        signature = _make_tree("function_signature", _make_tree("identifier"), _make_tree("formal_parameter_list"))
+        body = _make_tree("function_body", _make_tree("block", _make_tree("if_statement")))
+        assert compute_shape_id([signature, body]) != compute_shape_id(body)
+        assert compute_shape_id([signature, body]) != compute_shape_id([body, signature])
+
+    def test_the_step_shapes_from_the_node_or_from_shape_from(self) -> None:
+        analysis = FileAnalysis()
+        plain = analysis.add_symbol(self._sym("plain"), _make_tree("function_definition", _make_tree("block")))
+        split_body = _make_tree("arrow_function", _make_tree("statement_block", _make_tree("if_statement")))
+        split = analysis.add_symbol(
+            self._sym("split"), _make_tree("lexical_declaration", _make_tree("identifier")),
+            shape_from=split_body,
+        )
+        only_shape = analysis.add_symbol(
+            self._sym("only"), shape_from=[_make_tree("function_signature"), _make_tree("function_body")],
+        )
+        bare = analysis.add_symbol(self._sym("bare"))
+        stamp_shape_ids(analysis)
+        assert plain.shape_id == compute_shape_id(analysis.node_for_symbol[plain.id])
+        assert split.shape_id == compute_shape_id(split_body)
+        assert only_shape.shape_id == compute_shape_id(
+            [_make_tree("function_signature"), _make_tree("function_body")])
+        assert only_shape.id not in analysis.node_for_symbol
+        assert bare.shape_id is None
+
+    def test_the_step_never_replaces_a_shape_set_by_hand(self) -> None:
+        analysis = FileAnalysis()
+        sym = self._sym("hand")
+        sym.shape_id = f"{SHAPE_ID_PREFIX}0000000000000000"
+        analysis.add_symbol(sym, _make_tree("function_definition", _make_tree("block")))
+        stamp_shape_ids(analysis)
+        assert sym.shape_id == f"{SHAPE_ID_PREFIX}0000000000000000"
+
+    def test_the_step_does_nothing_without_nodes(self) -> None:
+        analysis = FileAnalysis()
+        sym = analysis.add_symbol(self._sym("none"))
+        stamp_shape_ids(analysis)
+        assert sym.shape_id is None
+
+    def test_two_symbols_of_one_id_shape_only_the_last(self) -> None:
+        # Built by hand: add_symbol re-keys a clash, but an analyzer that fills
+        # the list and the map itself can leave two symbols with one id.
+        first, last = self._sym("dup"), self._sym("dup")
+        node = _make_tree("function_definition", _make_tree("block"))
+        analysis = FileAnalysis(symbols=[first, last], node_for_symbol={first.id: node})
+        assert first.id == last.id
+        stamp_shape_ids(analysis)
+        assert last.shape_id == compute_shape_id(node)
+        assert first.shape_id is None
+
+    def test_an_empty_run_has_no_shape(self) -> None:
+        with pytest.raises(ValueError):
+            compute_shape_id([])
+        analysis = FileAnalysis()
+        sym = analysis.add_symbol(self._sym("empty"), shape_from=[])
+        assert sym.id not in analysis.shape_from_for_symbol
+        stamp_shape_ids(analysis)
+        assert sym.shape_id is None
+
+
+class TestShapeKeywords:
+    """A grammar that spells control flow as plain symbols needs the words."""
+
+    @staticmethod
+    def _form(src: bytes):
+        import tree_sitter_language_pack as tslp
+        tree = tslp.get_parser("clojure").parse(src)
+        return tree.root_node.named_children[0]
+
+    def test_without_keywords_if_and_max_share_a_skeleton(self) -> None:
+        a, b = self._form(b"(if (> x 1) 1 2)"), self._form(b"(max (> x 1) 1 2)")
+        assert compute_shape_id(a) == compute_shape_id(b)
+
+    def test_a_named_keyword_tells_them_apart(self) -> None:
+        a, b = self._form(b"(if (> x 1) 1 2)"), self._form(b"(max (> x 1) 1 2)")
+        words, heads = frozenset({"if", "when"}), frozenset({"list_lit"})
+        assert compute_shape_id(a, words, heads) != compute_shape_id(b, words, heads)
+        assert "sym_lit=if" in cst_structure(a, words, heads)
+        # the same keyword in two clones still matches
+        c = self._form(b"(if (> y 9) 3 4)")
+        assert compute_shape_id(a, words, heads) == compute_shape_id(c, words, heads)
+
+    def test_a_keyword_counts_only_at_the_head_of_a_form(self) -> None:
+        words, heads = frozenset({"if"}), frozenset({"list_lit"})
+        named_if = self._form(b"(defn p [if] (+ if 1))")
+        named_x = self._form(b"(defn p [x] (+ x 1))")
+        assert compute_shape_id(named_if, words, heads) == compute_shape_id(
+            named_x, words, heads)
+        assert "=if" not in cst_structure(named_if, words, heads)
+
+    def test_a_case_folding_language_compares_heads_lower_cased(self) -> None:
+        words, heads = frozenset({"if"}), frozenset({"list_lit"})
+        upper, mixed, lower = (self._form(t) for t in (
+            b"(IF (> x 1) 1 2)", b"(If (> x 1) 1 2)", b"(if (> x 1) 1 2)"))
+        call = self._form(b"(max (> x 1) 1 2)")
+        folded = {compute_shape_id(f, words, heads, casefold=True)
+                  for f in (upper, mixed, lower)}
+        assert len(folded) == 1
+        assert folded != {compute_shape_id(call, words, heads, casefold=True)}
+        assert "sym_lit=if" in cst_structure(upper, words, heads, casefold=True)
+        # Without the fold, the text is kept as written.
+        assert compute_shape_id(upper, words, heads) != compute_shape_id(lower, words, heads)
+
+    def test_keywords_without_heads_are_refused(self) -> None:
+        with pytest.raises(ValueError):
+            compute_shape_id(self._form(b"(if a b c)"), frozenset({"if"}))
+
+    def test_the_step_reads_the_analysis_keywords(self) -> None:
+        analysis = FileAnalysis()
+        analysis.shape_keywords = frozenset({"if"})
+        analysis.shape_keyword_heads = frozenset({"list_lit"})
+        sym = TestTheOneShapeStep._sym("k")
+        analysis.add_symbol(sym, shape_from=self._form(b"(if (> x 1) 1 2)"))
+        stamp_shape_ids(analysis)
+        assert sym.shape_id == compute_shape_id(
+            self._form(b"(if (> x 1) 1 2)"), frozenset({"if"}), frozenset({"list_lit"}))
+        assert sym.shape_id != compute_shape_id(self._form(b"(if (> x 1) 1 2)"))

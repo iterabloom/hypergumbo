@@ -18,6 +18,15 @@ tree-sitter-language-pack:
    step 2 by (line, kind, name); the symbols themselves are not re-derived
    from the tree, so no symbol id moves with the grammar.
 
+Shapes (WI-gifak decision D2)
+-----------------------------
+A ``function`` symbol takes the ``shape_id`` of the ``function_declaration``
+the grammar gives on its line with its name (``_stamp_function_shapes``,
+step 3's tree): name, parameters and body, so two functions of one
+skeleton share a shape and a different body does not. The other kinds
+(component, property, signal, id) carry none; ``repeat-finder`` does not
+compare them. QML functions carry no complexity figure.
+
 Symbols Extracted
 -----------------
 - **component**: Root QML type (Rectangle, Item, ApplicationWindow)
@@ -127,6 +136,7 @@ from hypergumbo_core.discovery import find_files
 from hypergumbo_core.ir import PASS_VERSION, AnalysisRun, Edge, NodeId, Span, Symbol, make_pass_id
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
+    compute_shape_id,
     make_symbol_id,
     make_unresolved_edge,
 )
@@ -401,6 +411,35 @@ def _site(
     return _Site(caller, handled, objects[_key(ancestor)], levels)
 
 
+def _stamp_function_shapes(
+    program: "tree_sitter.Node", source: bytes, symbols: list[Symbol],
+) -> None:
+    """Give each ``function`` symbol the ``shape_id`` of its
+    ``function_declaration`` (WI-gifak decision D2).
+
+    The symbols come from line patterns, so the declaration is found the way
+    the call reader finds a caller: the node starting on the symbol's line
+    with its name (:func:`_declaration_key`). That node holds the name, the
+    parameters and the ``statement_block`` body, so the shape covers the
+    body. A function the grammar does not see as a declaration there (a
+    line the pattern matches inside a string or a broken file) keeps none.
+
+    The shared walker is called by hand here because this analyzer keeps no
+    ``FileAnalysis``: it is not a ``TreeSitterAnalyzer``, and its symbols do
+    not come from the tree the shape is read from.
+    """
+    functions = {(s.span.start_line if s.span is not None else 0, s.kind, s.name): s
+                 for s in symbols if s.kind == "function"}
+    stack = [program]
+    while stack:
+        node = stack.pop()
+        stack.extend(node.named_children)
+        if node.type == "function_declaration":
+            sym = functions.get(_declaration_key(node, source))
+            if sym is not None:
+                sym.shape_id = compute_shape_id(node)
+
+
 def _read_calls(
     tree: "tree_sitter.Tree", source: bytes, symbols: list[Symbol],
     tree_types: dict[str, str], run_id: str,
@@ -575,6 +614,7 @@ def analyze_qml(
 
         source = content.encode("utf-8")
         tree = parser.parse(source)
+        _stamp_function_shapes(tree.root_node, source, [sym for sym, _ in scoped])
         edges.extend(_read_calls(
             tree, source, [sym for sym, _ in scoped],
             _tree_types(qml_file, tree.root_node, source, components), run.execution_id,

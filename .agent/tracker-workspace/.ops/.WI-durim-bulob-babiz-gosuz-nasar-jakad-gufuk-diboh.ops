@@ -1,0 +1,22 @@
+- op: create  # bdcd
+  at: '2026-12-13T19:46:13Z'  # bdcd
+  by: agent  # bdcd
+  actor: jgstern_agent  # bdcd
+  clock: 1  # bdcd
+  nonce: bdcd  # bdcd
+  data:  # bdcd
+    kind: work_item  # bdcd
+    title: "A package-qualified control head (clojure.core/if-not, cl:if) shares a shape with a qualified call: false clones complexity counts as branches"  # bdcd
+    status: todo_hard  # bdcd
+    priority: 2  # bdcd
+    parent:  # bdcd
+    tags:  # bdcd
+    - repeat_finder  # bdcd
+    - shape_id  # bdcd
+    - found_by_gifak  # bdcd
+    isbefore: []  # bdcd
+    duplicate_of: []  # bdcd
+    not_duplicate_of: []  # bdcd
+    pr_ref:  # bdcd
+    description: "A package-qualified control head hashes as an ordinary call, so it shares a shape with a qualified function call: a false clone that complexity counts as a branch.\nREPRO (checked by running, ~/hg_wt_scratch/rf_decisions/case/rf_clj.txt): Clojure (defn a [x] (clojure.core/if-not (> x 1) 1 2)) and (defn b [x] (clojure.core/max (> x 1) 1 2)) share one shape_id, and the cluster shows in `hypergumbo repeat-finder . ` at the default --min-complexity 2 (complexity strips the namespace through sym_name and counts if-not). Common Lisp (cl:if ...) = (cl:max ...) the same way.\nMECHANISM: cyclomatic's homoiconic specs read a head's bare name (Clojure's sym_name child; CL's package prefix), but cst_structure compares the whole head node's text against shape_keywords, so a qualified head never matches a keyword. The shape and the complexity disagree on what a control form is: the same mechanism as the CL case fold (fixed by reading cyclomatic's flag), here for qualification.\nSWEPT: the six languages that keep keyword text (clojure, commonlisp, scheme, racket, elixir, wolfram). Checked by running: clojure, commonlisp. Not checked: Elixir Kernel.if, Wolfram System`If, Racket/Scheme module prefixes.\nCLOSE WHEN: the shape step reads a head's text the way complexity does (one shared head-name function, or the shape reading cyclomatic's), and tests show a qualified control head is not a clone of a qualified call in each of the six languages that has qualified heads."  # bdcd
+    fields: {}  # bdcd

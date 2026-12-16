@@ -1,0 +1,21 @@
+- op: create  # ceeb
+  at: '2026-12-13T10:12:47Z'  # ceeb
+  by: agent  # ceeb
+  actor: jgstern_agent  # ceeb
+  clock: 1  # ceeb
+  nonce: ceeb  # ceeb
+  data:  # ceeb
+    kind: work_item  # ceeb
+    title: "LLVM IR conditional br does not count in cyclomatic complexity"  # ceeb
+    status: todo_hard  # ceeb
+    priority: 3  # ceeb
+    parent:  # ceeb
+    tags:  # ceeb
+    - llvm_ir  # ceeb
+    - found_by_gifak  # ceeb
+    isbefore: []  # ceeb
+    duplicate_of: []  # ceeb
+    not_duplicate_of: []  # ceeb
+    pr_ref:  # ceeb
+    description: "REPRO (from the WI-gifak stage-3 group D worker, ~/hg_wt/GIFAK_S3_D.md): an LLVM IR `define` whose body has a conditional `br i1 %c, label %a, label %b` reports cyclomatic_complexity 1.\n\nMECHANISM: not investigated; the complexity counter's decision node types for llvm_ir apparently do not include a conditional branch (or switch).\n\nCLOSE WHEN: a define with one conditional br reports 2 (test), switch and indirectbr are checked, and the decision types are listed."  # ceeb
+    fields: {}  # ceeb

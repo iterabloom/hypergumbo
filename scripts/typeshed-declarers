@@ -1,0 +1,345 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Write the table of the class each python.yaml type row's method is declared on.
+
+WHY. scip-python names a call by the class whose typeshed stub DECLARES the
+method, not by the receiver's class: ``socket.socket().send(b)`` arrives as
+``_socket.socket.send`` because socket.pyi's ``class socket(_socket.socket)``
+inherits ``send``, and ``sys.stdout.write`` arrives as ``typing.IO.write``. A
+python.yaml row keyed at the receiver's class (``socket.socket``) never
+matches such a call, so under the scip map the call lands on an unrowed slot
+(WI-zufis). The tree-sitter producer keys by the receiver it can see, so the
+receiver-keyed rows stay; the declaring class needs its own row.
+
+WHAT IT WRITES. One line per catalogue key, and for a key that names a type
+(or a module attribute annotated with one, such as ``sys.stdout``), one line
+per rowed name with the class that declares it::
+
+    key  kind  name  declaring_key  declared_name
+
+``kind`` is ``module`` (a stub module: rows there are functions, and the
+declarer is the MODULE that defines the name -- ``sqlite3.connect`` is
+defined in ``sqlite3.dbapi2``, re-exported by ``import *``, and scip labels
+it there; ``from X import a as b`` gives ``declared_name`` a), ``type``
+(a stub class), ``instance`` (an annotated module attribute: its calls are
+keyed ``functions:`` and ``methods:`` alike), or ``nostub`` (the bundled
+typeshed has no such module: a third-party key, or one this reader cannot
+place). ``declaring_key`` is ``module.Class`` (or the defining module),
+``declared_name`` the name there; the key is ``-`` when no stub class in the
+receiver's bases declares the name, or a module name is not defined by a
+stub or is an alias: no scip label to check.
+
+WHY A COMMITTED TABLE. The stubs that matter are the ones scip-python bundles
+(``dist/typeshed-fallback``), at that release's typeshed revision: a newer
+typeshed moves classes (``io`` became ``_io``), and the label follows the
+bundle. CI has no scip-python, so the test
+(``test_typeshed_declaring_keys.py``) reads this table, and this script is
+rerun whenever a type-keyed row is added: ``--check`` fails when the table
+is stale.
+
+HOW IT READS A STUB. ``ast`` over the ``.pyi``, descending into ``if``/``try``
+blocks (version guards): classes, ``from X import Y`` / ``import X`` names,
+``from X import *`` re-exports, and module-level annotations. A method is
+found by a depth-first walk of the bases, left to right, which is the MRO for
+the single-inheritance and mixin shapes these stubs use.
+"""
+from __future__ import annotations
+
+import argparse
+import ast
+import os
+import sys
+from pathlib import Path
+
+import yaml
+
+REPO = Path(__file__).resolve().parent.parent
+CATALOGUE = REPO / "packages/hypergumbo-core/src/hypergumbo_core/io_primitives/python.yaml"
+TABLE = REPO / "packages/hypergumbo-core/tests/fixtures/typeshed_declarers.tsv"
+DEFAULT_SCIP = Path(os.path.expanduser(
+    "~/.local/npm-scip/lib/node_modules/@sourcegraph/scip-python"))
+
+# Sections of python.yaml whose entries are not I/O rows.
+NOT_ROWS = frozenset({"ambiguous_names", "stdlib_modules", "stdlib_provenance",
+                      "module_completeness"})
+
+
+# scip-python runs pyright with the host's platform; this table is for a
+# Linux host. A ``sys.platform`` guard is decided for it, so ``os.path``
+# resolves through posixpath, not ntpath. Version guards are walked whole
+# (both branches; the first definition of a name wins).
+PLATFORM = "linux"
+
+
+def _platform_guard(test: ast.expr) -> bool | None:
+    """The value of a ``sys.platform`` test on PLATFORM, or None if ``test``
+    is not one."""
+    if (isinstance(test, ast.Compare) and len(test.ops) == 1
+            and _dotted(test.left) == "sys.platform"
+            and isinstance(test.comparators[0], ast.Constant)):
+        value = test.comparators[0].value
+        if isinstance(test.ops[0], ast.Eq):
+            return PLATFORM == value
+        if isinstance(test.ops[0], ast.NotEq):
+            return PLATFORM != value
+        return None
+    if (isinstance(test, ast.Call) and isinstance(test.func, ast.Attribute)
+            and test.func.attr == "startswith"
+            and _dotted(test.func.value) == "sys.platform"
+            and test.args and isinstance(test.args[0], ast.Constant)):
+        return PLATFORM.startswith(test.args[0].value)
+    return None
+
+
+def _walk(body: list[ast.stmt]):
+    for node in body:
+        if isinstance(node, ast.If):
+            decided = _platform_guard(node.test)
+            if decided is not False:
+                yield from _walk(node.body)
+            if decided is not True:
+                yield from _walk(node.orelse)
+        elif isinstance(node, ast.Try):
+            yield from _walk(node.body)
+            for h in node.handlers:
+                yield from _walk(h.body)
+            yield from _walk(node.orelse)
+            yield from _walk(node.finalbody)
+        else:
+            yield node
+
+
+class Stub:
+    def __init__(self, module: str, tree: ast.Module) -> None:
+        self.module = module
+        self.classes: dict[str, ast.ClassDef] = {}
+        self.imports: dict[str, str] = {}
+        self.stars: list[str] = []
+        self.annotations: dict[str, ast.expr] = {}
+        self.aliases: dict[str, str] = {}
+        self.tree_body = tree.body
+        for node in _walk(tree.body):
+            if isinstance(node, ast.ClassDef):
+                self.classes.setdefault(node.name, node)
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                base = node.module
+                if node.level:
+                    pkg = module.split(".")
+                    base = ".".join(pkg[: len(pkg) - node.level + 1] + [node.module])
+                for a in node.names:
+                    if a.name == "*":
+                        self.stars.append(base)
+                    else:
+                        self.imports.setdefault(a.asname or a.name, f"{base}.{a.name}")
+            elif isinstance(node, ast.Import):
+                for a in node.names:
+                    local = a.asname or a.name.split(".")[0]
+                    self.imports.setdefault(local, a.name if a.asname else local)
+            elif (isinstance(node, ast.Assign) and len(node.targets) == 1
+                    and isinstance(node.targets[0], ast.Name)
+                    and isinstance(node.value, (ast.Name, ast.Attribute))):
+                target = _dotted(node.value)
+                if target:
+                    self.aliases.setdefault(node.targets[0].id, target)
+            elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                self.annotations.setdefault(node.target.id, node.annotation)
+
+
+class Typeshed:
+    def __init__(self, stdlib: Path) -> None:
+        self.stdlib = stdlib
+        self._stubs: dict[str, Stub | None] = {}
+
+    def load(self, module: str) -> Stub | None:
+        if module not in self._stubs:
+            self._stubs[module] = None
+            base = self.stdlib.joinpath(*module.split("."))
+            for p in (base.with_suffix(".pyi"), base / "__init__.pyi"):
+                if p.is_file():
+                    self._stubs[module] = Stub(module, ast.parse(p.read_text(encoding="utf-8")))
+                    break
+        return self._stubs[module]
+
+    def resolve(self, stub: Stub, name: str, depth: int = 0) -> tuple[str, str] | None:
+        """A (possibly dotted) name used in ``stub`` -> (module, class)."""
+        if depth > 12:
+            return None
+        head, _, rest = name.partition(".")
+        if not rest and head in stub.classes:
+            return stub.module, head
+        if head in stub.imports:
+            target = stub.imports[head] + (f".{rest}" if rest else "")
+            if self.load(target) is not None:
+                return None  # a module, not a class
+            mod, _, cls = target.rpartition(".")
+            other = self.load(mod) if mod else None
+            if other is not None:
+                return self.resolve(other, cls, depth + 1)
+            return None
+        if not rest:
+            for star in stub.stars:
+                other = self.load(star)
+                if other is not None:
+                    found = self.resolve(other, head, depth + 1)
+                    if found is not None:
+                        return found
+            if stub.module != "builtins":
+                b = self.load("builtins")
+                if b is not None and head in b.classes:
+                    return "builtins", head
+        return None
+
+    def declarer(self, module: str, cls: str, name: str,
+                 seen: set[tuple[str, str]] | None = None) -> tuple[str, str] | None:
+        seen = set() if seen is None else seen
+        if (module, cls) in seen:
+            return None
+        seen.add((module, cls))
+        stub = self.load(module)
+        node = stub.classes.get(cls) if stub is not None else None
+        if node is None:
+            return None
+        for n in _walk(node.body):
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == name:
+                return module, cls
+        for base in node.bases:
+            bname = _dotted(base)
+            target = self.resolve(stub, bname) if bname else None
+            if target is not None:
+                found = self.declarer(*target, name, seen)
+                if found is not None:
+                    return found
+        return None
+
+    def definer(self, module: str, name: str, depth: int = 0) -> tuple[str, str] | None:
+        """``(module, name)`` where a stub defines the top-level ``name`` that
+        ``module`` exports, following ``from X import name``, ``import *``
+        or None when no stub defines it or the definition is an alias
+        (``fatal = critical``), which scip makes no call edge for."""
+        stub = self.load(module)
+        if stub is None or depth > 12:
+            return None
+        for n in _walk(stub.tree_body):
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and n.name == name:
+                return module, name
+        if name in stub.annotations:
+            return module, name
+        if name in stub.aliases:
+            # ``fatal = critical``, ``open = builtins.open``: a variable, and
+            # scip-python makes no call edge for one (measured on 0.6.6:
+            # logging.fatal, io.open, unittest.main, threading.excepthook
+            # make none), so there is no scip label to check.
+            return None
+        if name in stub.imports:
+            mod, _, attr = stub.imports[name].rpartition(".")
+            return self.definer(mod, attr, depth + 1) if mod else None
+        for star in stub.stars:
+            found = self.definer(star, name, depth + 1)
+            if found is not None:
+                return found
+        return None
+
+    def classify(self, key: str) -> tuple[str, tuple[str, str] | None]:
+        """``(kind, (module, class) or None)`` for a catalogue key."""
+        if self.load(key) is not None:
+            return "module", None
+        parts = key.split(".")
+        for i in range(len(parts) - 1, 0, -1):
+            stub = self.load(".".join(parts[:i]))
+            if stub is None:
+                continue
+            rest = parts[i:]
+            if len(rest) != 1:
+                return "nostub", None
+            name = rest[0]
+            target = self.resolve(stub, name)
+            if target is not None:
+                return "type", target
+            if name in stub.annotations:
+                tname = _dotted(stub.annotations[name])
+                target = self.resolve(stub, tname) if tname else None
+                if target is not None:
+                    return "instance", target
+            return "nostub", None
+        return "nostub", None
+
+
+def _dotted(e: ast.expr) -> str | None:
+    if isinstance(e, ast.Subscript):
+        return _dotted(e.value)
+    if isinstance(e, ast.Name):
+        return e.id
+    if isinstance(e, ast.Attribute):
+        head = _dotted(e.value)
+        return f"{head}.{e.attr}" if head else None
+    return None
+
+
+def rows(catalogue: Path):
+    data = yaml.safe_load(catalogue.read_text(encoding="utf-8"))
+    for section, entries in data.items():
+        if section in NOT_ROWS or not isinstance(entries, list):
+            continue
+        for row in entries:
+            if isinstance(row, dict) and "module" in row:
+                yield section, row
+
+
+def build(scip: Path, catalogue: Path) -> list[str]:
+    ts = Typeshed(scip / "dist/typeshed-fallback/stdlib")
+    names: dict[str, set[str]] = {}
+    for _section, row in rows(catalogue):
+        bucket = names.setdefault(row["module"], set())
+        bucket.update(row.get("functions") or [])
+        bucket.update(row.get("methods") or [])
+    lines = []
+    for key in sorted(names):
+        kind, target = ts.classify(key)
+        if kind == "module":
+            for name in sorted(names[key]):
+                d = ts.definer(key, name)
+                lines.append(f"{key}\t{kind}\t{name}\t" + ("-\t" if d is None else "\t".join(d)))
+            continue
+        if target is None:
+            lines.append(f"{key}\t{kind}\t\t\t")
+            continue
+        for name in sorted(names[key]):
+            d = ts.declarer(*target, name)
+            lines.append(f"{key}\t{kind}\t{name}\t{'.'.join(d) if d else '-'}\t{name if d else ''}")
+    return lines
+
+
+def header(scip: Path) -> list[str]:
+    import json
+    version = json.loads((scip / "package.json").read_text())["version"]
+    return [f"# generated by scripts/typeshed-declarers from scip-python {version}'s "
+            "bundled typeshed; do not edit by hand",
+            "# key\tkind\tname\tdeclaring_key\tdeclared_name"]
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--scip", type=Path, default=DEFAULT_SCIP,
+                    help="the scip-python package directory (default: %(default)s)")
+    ap.add_argument("--check", action="store_true",
+                    help="exit 1 when the committed table differs from a fresh one")
+    args = ap.parse_args()
+    if not (args.scip / "dist/typeshed-fallback/stdlib").is_dir():
+        print(f"typeshed-declarers: no bundled typeshed under {args.scip}", file=sys.stderr)
+        return 2
+    text = "\n".join(header(args.scip) + build(args.scip, CATALOGUE)) + "\n"
+    if args.check:
+        current = TABLE.read_text(encoding="utf-8") if TABLE.is_file() else ""
+        if current != text:
+            print(f"typeshed-declarers: {TABLE.relative_to(REPO)} is stale; "
+                  "rerun scripts/typeshed-declarers", file=sys.stderr)
+            return 1
+        print("typeshed-declarers: table is current")
+        return 0
+    TABLE.write_text(text, encoding="utf-8")
+    print(f"typeshed-declarers: wrote {TABLE.relative_to(REPO)}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

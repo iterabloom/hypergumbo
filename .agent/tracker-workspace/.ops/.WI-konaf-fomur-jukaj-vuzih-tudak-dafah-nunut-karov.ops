@@ -1,0 +1,44 @@
+- op: create  # 760d
+  at: '2026-12-13T07:14:52Z'  # 760d
+  by: agent  # 760d
+  actor: jgstern_agent  # 760d
+  clock: 1  # 760d
+  nonce: 760d  # 760d
+  data:  # 760d
+    kind: work_item  # 760d
+    title: "install-rust-analyzer typed in a repository that pins a toolchain adds the component to that toolchain, not the default one the availability probe asks about (the two rustup launches inherit the working directory)"  # 760d
+    status: todo_soft  # 760d
+    priority: 2  # 760d
+    parent:  # 760d
+    tags:  # 760d
+    - install  # 760d
+    - rust_analyzer  # 760d
+    - security  # 760d
+    isbefore: []  # 760d
+    duplicate_of: []  # 760d
+    not_duplicate_of: []  # 760d
+    pr_ref:  # 760d
+    description: "CONDITION. `hypergumbo install-rust-analyzer` (and the rust-analyzer step of `add-extras`; `uninstall-rust-analyzer` and `remove-extras` likewise) starts `rustup component add rust-analyzer` with hypergumbo's own working directory. rustup acts on the ACTIVE toolchain, and a `rust-toolchain.toml` in that directory or above it names the active toolchain. So, typed inside a repository that pins a toolchain, the command adds the component to the repository's toolchain, not the user's default, while the availability probe (`tool_probe`, asked from the filesystem root since WI-nofog) answers for the default toolchain. The install can report success and the backend still probe as unavailable.\n\nREPRO (dev 0e23f5fe8, rustup 1.29.0; output in ~/hypergumbo_lab_notebook/sotat_12132026/rustup_rows18_19.txt). Nothing was installed or removed: the check asks rustup which toolchain it would act on.\n  In a directory whose rust-toolchain.toml says `channel = \"1.60.0\"` (installed here, not the default):\n    rustup show active-toolchain                 -> 1.60.0-x86_64-unknown-linux-gnu (overridden by '<dir>/rust-toolchain.toml')\n    rustup component remove zzz-not-a-component  -> error: Missing manifest in toolchain '1.60.0-x86_64-unknown-linux-gnu'\n  In a directory with no toolchain file, and from /:\n    rustup show active-toolchain                 -> stable-x86_64-unknown-linux-gnu (default)\n    rustup component remove zzz-not-a-component  -> error: toolchain 'stable-x86_64-unknown-linux-gnu' does not contain component ...\n  The two launch lines pass no cwd: rust_analyzer_install.py, `install_rust_analyzer` (`run([rustup, \"component\", \"add\", \"rust-analyzer\"], capture_output=True, timeout=300.0)`) and `uninstall_rust_analyzer` (`component remove`). Reading-sheet rows 18 and 19.\n\nMECHANISM. A child of an install command reads per-directory configuration from the directory the command was typed in. Sibling of INV-sotat (the same commands' `python -m pip` / `python -c` launches, where the directory supplied the module that ran); here the directory supplies the toolchain the command acts on. No code of the directory was seen to run.\n\nEXTENT. Swept 2026-12-13: the two rustup launches above are the only launches of the install commands, besides INV-sotat's nine, that pass no working directory (the gitleaks install downloads and copies, it launches nothing; the probes go through tool_probe from the root). NOT CHECKED: whether `rustup component add` under a toolchain file naming a toolchain that is NOT installed downloads that toolchain first (rustup's documented behaviour for other commands; not run here, it needs the network); a `path = ...` toolchain (rustup's custom-toolchain form) under `component add`; how `rustup` itself is found by these commands (`shutil.which` over the whole PATH; WI-nofog lists that as not asserted for commands that analyse no repository); which toolchain the opted-in index run (`rust-analyzer scip`, launched for the workspace) uses when the repository pins one, and so whether a default-toolchain install serves such a repository at all.\n\nDECISION NEEDED BEFORE A FIX (the owner's): which toolchain the install command should act on. Starting the two launches from `tool_path.neutral_directory()` makes the install agree with the probe (the default toolchain), which is the cost WI-nofog accepted for the probe. The other reading is that a user typing the command inside their Rust repository wants the component on that repository's toolchain; then the probe is what disagrees.\n\nCLOSE WHEN: the two launches run where the decision says, a test with a toolchain file in the working directory shows which toolchain each acts on (through the injectable runner, or a real rustup asked a harmless question as in the repro), and the allowlist rows 18-19 and the install command's help say which toolchain is installed to."  # 760d
+    fields: {}  # 760d
+- op: discuss  # 4cde
+  at: '2026-12-13T08:27:30Z'  # 4cde
+  by: agent  # 4cde
+  actor: jgstern_agent  # 4cde
+  clock: 2  # 4cde
+  nonce: 4cde  # 4cde
+  message: "OWNER RULING 2026-12-13 (in chat, on my recommendation): THE INSTALL ACTS ON THE USER'S DEFAULT TOOLCHAIN. This settles \"DECISION NEEDED BEFORE A FIX\".\nWHY: the default toolchain is the only one hypergumbo uses. The availability probe asks from the filesystem root (tool_probe: cwd=neutral_directory()), and the index run starts `rust-analyzer scip <workspace>` in a scratch working directory, not the workspace (hypergumbo_lang_rust_analyzer/invoke.py, module docstring step 2 and the `cwd` parameter: read, not run), so the rustup proxy answers for the default toolchain in both. A component added to a repository's pinned toolchain can never serve either. That also answers the description's last NOT CHECKED point (which toolchain the index run uses).\nTHE FIX THE RULING NAMES: `install_rust_analyzer` and `uninstall_rust_analyzer` start rustup with cwd=tool_path.neutral_directory(), as INV-sotat's nine launches now do (#2633), and the two commands' help says the component is added to, or removed from, the default toolchain.\nCLOSE WHEN, as ruled: both launches pass that directory; a test with a rust-toolchain.toml in the working directory shows the launch does not start there (through the injectable runner, and one real rustup asked a harmless question as in the repro); allowlist rows 18-19, SECURITY.md (which today says rustup \"runs in the directory you type them in\") and the help text say the default toolchain; the reading sheet is rebuilt.\nSTATUS: unchanged (todo_soft, P2). Ready to queue; not queued."  # 4cde
+- op: update  # e5e6
+  at: '2026-12-13T09:34:44Z'  # e5e6
+  by: agent  # e5e6
+  actor: jgstern_agent  # e5e6
+  clock: 3  # e5e6
+  nonce: e5e6  # e5e6
+  set:  # e5e6
+    status: done  # e5e6
+- op: discuss  # 7921
+  at: '2026-12-13T09:34:44Z'  # 7921
+  by: agent  # 7921
+  actor: jgstern_agent  # 7921
+  clock: 4  # 7921
+  nonce: '7921'  # 7921
+  message: "Fixed in PR #2635 (merged as 41c70dcaf + manifest c0266fbf9). Both rustup launches in rust_analyzer_install.py (`rustup component add rust-analyzer`, `rustup component remove rust-analyzer`) now pass cwd=tool_path.neutral_directory() (\"/\"), so they act on the user's default toolchain, as the probe already did, wherever the command is typed (the owner's ruling).\n\nEVIDENCE (behaviour). Filed repro re-run on merged dev c0266fbf9, from ~/hg_wt_scratch/konaf_12132026/pinned (a rust-toolchain.toml naming 1.60.0): rustup asked from there with no cwd says \"1.60.0-x86_64-unknown-linux-gnu (overridden by .../pinned/rust-toolchain.toml)\"; through install_rust_analyzer and uninstall_rust_analyzer (the argv swapped for `rustup show active-toolchain`, a harmless question) the cwd passed is '/' and rustup says \"stable-x86_64-unknown-linux-gnu (default)\". Output: ~/hypergumbo_lab_notebook/sotat_12132026/konaf_real_rustup_merged.txt.\nTests: test_rust_analyzer_install.py::TestRustupStartsOutsideTheTypedDirectory (install and uninstall): the runner is told the neutral directory, and a real launch of a planted `rustup` from a directory holding a toolchain file runs in '/' and does not see the file. Red before the fix (4 failed), green after (36 passed); removing cwd from either launch turns its two tests red.\nAllowlist rows 18-19 (docs/hypergumbo.io-allowlist.yaml), SECURITY.md and both commands' --help now say \"default toolchain\"; check-io-allowlist, check-allowlist-commands and generate-security-md --check pass.\n\nNOT ASSERTED: whether `rustup component add` under a toolchain file naming an uninstalled toolchain downloads it (moot now: the launches no longer see the file); a `path = ...` custom toolchain; how `rustup` is found (shutil.which over PATH, WI-nofog's residual); which toolchain the opted-in `rust-analyzer scip` index run uses for a repository that pins one, and so whether a default-toolchain install serves it.\nRESIDUAL: none filed. The index-run question above is outside this item's close condition (it is about the analysis launch, not the install)."  # 7921

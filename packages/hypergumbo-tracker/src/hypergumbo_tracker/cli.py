@@ -5,7 +5,7 @@ Provides the full argparse CLI for tracker operations and the git textconv
 driver for rendering .ops files as readable text.
 
 Entry points:
-- main(): Primary CLI with 43 top-level subcommands, grouped by what they
+- main(): Primary CLI with 47 top-level subcommands, grouped by what they
   touch:
 
   - **Items:** add, update, delete, show, list, ready, log, discuss, deps,
@@ -15,11 +15,15 @@ Entry points:
   - **Messages:** check-messages, delete-msg, undelete-msg, edit-msg-text
   - **Tags:** tags (with describe / deprecate / rename subcommands)
   - **Edit mode:** edit-mode (on / off / status) — opens, closes or inspects
-    the human-only, time-boxed window that authorizes the message ops above
+    the person-only, time-boxed window that authorizes the message ops above
     (WI-zonur)
   - **Integrity and recovery:** validate, repair-drift, cache-rebuild,
     reconcile-reset, reconcile (flush pending ops, fast-forward, restore the
-    journal), recover (deprecated: the journal-only part of reconcile)
+    journal), recover (deprecated: the journal-only part of reconcile),
+    git-hook (what the recovery git hooks run; see git_hooks.py)
+  - **Signed ops (ADR-0066):** signing (adopt), keys (init / setup / certify
+    / renew / revoke / audit; see keys.py), verify (check every op's
+    signature against the anchors)
   - **Sync and setup:** sync, init, setup, fork-setup, migrate
   - **Surfaces:** tui, serve, textconv
   - **Agent governance:** count-todos, hash-todos, guidance
@@ -37,8 +41,10 @@ Design rationale:
 - TUI subcommand launches Textual app (requires textual optional dep).
 - Auto-sync lives here: after a successful command in _MUTATION_COMMANDS (or
   a ``tags`` editorial verb), main() calls _maybe_auto_sync(). It syncs once
-  pending ops exceed the threshold, waits for an in-flight auto-pr
-  (.git/PR_PENDING), and stops retrying after failures via a
+  pending ops reach the threshold (``TRACKER_AUTO_SYNC_THRESHOLD``, default
+  80; zero or less turns it off) and a sync remote is configured, waits while
+  the pull-request gate file
+  .git/PR_PENDING exists (hypergumbo's auto-pr writes it), and stops retrying after failures via a
   .git/TRACKER_SYNC_FAILED circuit breaker. --no-auto-sync disables it;
   ``tui`` runs its own sync only when it changed data.
 
@@ -67,26 +73,39 @@ from hypergumbo_tracker.priority_trend import (
     render_svg,
     rounded_mean,
 )
+from hypergumbo_tracker import user_state
+from hypergumbo_tracker.read_state import (
+    Reader,
+    acknowledge,
+    current_reader,
+    read_state_path,
+)
 from hypergumbo_tracker.models import (
+    author_label,
+    is_person,
+    status_label,
     CompiledItem,
+    ConfigValidationError,
     DiscussionEntry,
     Tier,
+    TrackerConfig,
+    agent_patterns_for,
     load_config,
+    ref_name_problem,
     resolve_actor,
 )
+from hypergumbo_tracker.signing import SigningError
 from hypergumbo_tracker.store import (
     AmbiguousPrefixError,
     CorruptFileError,
     EditModeNotActiveError,
     FrozenItemError,
-    HumanAuthorityError,
+    PersonAuthorityError,
     ItemExistsError,
     ItemNotFoundError,
     LockedFieldError,
     _parse_ops_file,
     compile_ops,
-    has_unread_human_messages,
-    unread_human_messages,
 )
 from hypergumbo_tracker.trackerset import (
     TierMovementError,
@@ -161,11 +180,11 @@ def _get_cache_dir(tracker_root: Path) -> Path | None:
 # ---------------------------------------------------------------------------
 
 
-def _find_tracker_root(start: Path | None = None) -> Path:
-    """Find the .agent/ directory by walking up from start (or cwd).
+def _locate_tracker_root(start: Path | None = None) -> Path | None:
+    """The first .agent/ directory walking up from start (or cwd), or None.
 
-    Returns the first .agent/ directory found. Raises SystemExit(1) if
-    no tracker root is found.
+    Says nothing: :func:`_find_tracker_root` reports the absence for commands
+    that need a tracker, and ``setup`` (which creates one) reports its own.
     """
     current = start or Path.cwd()
     while True:
@@ -174,9 +193,19 @@ def _find_tracker_root(start: Path | None = None) -> Path:
             return candidate
         parent = current.parent
         if parent == current:
-            break
+            return None
         current = parent
 
+
+def _find_tracker_root(start: Path | None = None) -> Path:
+    """Find the .agent/ directory by walking up from start (or cwd).
+
+    Returns the first .agent/ directory found. Raises SystemExit(1) if
+    no tracker root is found.
+    """
+    found = _locate_tracker_root(start)
+    if found is not None:
+        return found
     print("error: no .agent/ directory found. Run 'init' first.", file=sys.stderr)
     raise SystemExit(EXIT_USER_ERROR)
 
@@ -196,6 +225,15 @@ def _format_item_short(item: CompiledItem, idx: int | None = None) -> str:
     return "  ".join(parts)
 
 
+def _status_text(status: str) -> str:
+    """A status in ``show``: the stored name first, because it is the value a
+    reader types and what scripts match (``status: [a-z_]+``), then the text
+    to read where it differs (ADR-0067: ``needs_human_review (needs a
+    person's review)``)."""
+    label = status_label(status)
+    return status if label == status else f"{status} ({label})"
+
+
 def _format_item_full(
     item: CompiledItem,
     *,
@@ -213,7 +251,7 @@ def _format_item_full(
     """
     lines: list[str] = []
     lines.append(f"{item.id}  {item.title}")
-    lines.append(f"  status: {item.status}  priority: P{item.priority}  "
+    lines.append(f"  status: {_status_text(item.status)}  priority: P{item.priority}  "
                  f"tags: [{', '.join(item.tags)}]")
     lines.append(f"  parent: {item.parent or 'null'}  "
                  f"isbefore: [{', '.join(item.isbefore)}]  "
@@ -237,7 +275,7 @@ def _format_item_full(
             prefix = "[summary] " if entry.is_summary else ""
             tomb = "[DELETED] " if entry.is_tombstoned else ""
             lines.append(
-                f"    {tomb}[{entry.at}] {entry.actor} ({entry.by}): "
+                f"    {tomb}[{entry.at}] {author_label(entry.by, entry.actor, entry.principal)}: "
                 f"{prefix}{entry.message}",
             )
             if include_history and entry.edit_history:
@@ -260,6 +298,15 @@ def _format_item_full(
         lines.append("  *** FROZEN ***")
     if item.cross_tier_conflict:
         lines.append("  *** CROSS-TIER CONFLICT ***")
+    if item.rejected_ops:
+        lines.append(
+            f"  *** {len(item.rejected_ops)} OP(S) FAILED THEIR SIGNATURE "
+            "(ADR-0066; htrac validate lists them) ***"
+        )
+        for r in item.rejected_ops:
+            lines.append(
+                f"    {r['op']} by {r['actor']} at {r['at']} (nonce {r['nonce']}): {r['reason']}"
+            )
     return "\n".join(lines)
 
 
@@ -287,8 +334,8 @@ def _item_to_dict(
     discussion_payload = []
     for d in discussion_entries:
         entry: dict[str, Any] = {
-            "by": d.by, "actor": d.actor, "at": d.at,
-            "message": d.message, "is_summary": d.is_summary,
+            "by": d.by, "actor": d.actor, "for": d.principal or None,
+            "at": d.at, "message": d.message, "is_summary": d.is_summary,
             "nonce": d.nonce, "is_tombstoned": d.is_tombstoned,
         }
         if include_history:
@@ -315,6 +362,7 @@ def _item_to_dict(
         "created_at": item.created_at,
         "updated_at": item.updated_at,
         "cross_tier_conflict": item.cross_tier_conflict,
+        "rejected_ops": item.rejected_ops,
     }
     if hidden > 0:
         result["hidden_deleted"] = hidden
@@ -346,7 +394,22 @@ def _cmd_show(args: argparse.Namespace, ts: TrackerSet) -> int:
             include_deleted=include_deleted,
             include_history=include_history,
         ))
+    _acknowledge_if_person(ts, [item])
     return EXIT_SUCCESS
+
+
+def _acknowledge_if_person(ts: TrackerSet, items: list[CompiledItem]) -> None:
+    """A person who has been shown a thread has read it; an agent has read
+    one only when it replies (owner ruling, 2026-12-13), so viewing cannot
+    clear an agent's reply-first cycle. A failure to save is not the
+    command's failure: the thread then stays unread, the safe side."""
+    by, _ = resolve_actor(ts.config.agent_usernames)
+    if not is_person(by):
+        return
+    try:
+        acknowledge(read_state_path(ts._tracker_root), items)
+    except OSError:
+        pass
 
 
 _OPEN_STATUSES = [
@@ -397,8 +460,8 @@ def _cmd_ready(args: argparse.Namespace, ts: TrackerSet) -> int:
     if limit:
         items = items[:limit]
 
-    # Scan all items for unread human messages (regardless of status)
-    unread_items = _collect_unread_human_messages(ts)
+    # Items with messages from a person unread to this account (any status)
+    unread_items = _collect_unread_messages(ts)
 
     if args.json:
         result: dict[str, Any] = {
@@ -419,25 +482,37 @@ def _cmd_ready(args: argparse.Namespace, ts: TrackerSet) -> int:
                 print(_format_item_short(item, idx))
         if unread_items:
             print()
-            print(f"--- {len(unread_items)} item(s) with unread human message(s) ---")
+            print(f"--- {len(unread_items)} item(s) with unread message(s) from a person ---")
             for item, count in unread_items:
                 print(f"  {item.id}  [{item.status}]  {item.title}  "
                       f"({count} unread)")
             print()
-            print("  View:  scripts/tracker show <ID>")
-            print("  Reply: scripts/tracker discuss <ID> \"your reply\"")
+            print("  View:  htrac show <ID>")
+            print("  Reply: htrac discuss <ID> \"your reply\"")
     return EXIT_SUCCESS
 
 
-def _collect_unread_human_messages(
+def _reader(ts: TrackerSet) -> Reader:
+    """The account running this command, as a reader (``read_state``)."""
+    return current_reader(ts)
+
+
+def _before_first_unread(
+    item: CompiledItem, unread: list[DiscussionEntry], n: int = 3,
+) -> list[DiscussionEntry]:
+    """The *n* entries before the first unread one: the context a reply
+    needs. Unread entries need not be the trailing ones (another reader's
+    messages may follow them), so the cut is by position, not count."""
+    first = next(i for i, e in enumerate(item.discussion) if e is unread[0])
+    return item.discussion[:first][-n:]
+
+
+def _collect_unread_messages(
     ts: TrackerSet,
 ) -> list[tuple[CompiledItem, int]]:
-    """Collect items with unread human messages across all tiers.
-
-    Returns a list of (item, unread_count) tuples sorted by priority then ID.
-    Scans all tiers based on tracker config scope, checking each item's
-    discussion for trailing human-authored messages (indicating the agent
-    hasn't replied yet).
+    """Items holding messages from a person unread to the account running
+    this command (``read_state``), across the tiers the config's scope
+    covers, as (item, unread_count) sorted by priority then ID.
     """
     tiers_to_check: list[Tier]
     if ts.config.scope == "workspace":
@@ -445,12 +520,13 @@ def _collect_unread_human_messages(
     else:
         tiers_to_check = list(Tier)
 
+    reader = _reader(ts)
     results: list[tuple[CompiledItem, int]] = []
     for t in tiers_to_check:
         store = ts._tier_stores[t]
         for item in store._compile_all():
-            if has_unread_human_messages(item):
-                msgs = unread_human_messages(item)
+            msgs = reader.unread(item)
+            if msgs:
                 results.append((item, len(msgs)))
 
     results.sort(key=lambda r: (r[0].priority, r[0].id))
@@ -505,8 +581,8 @@ def _resolve_ref(
             f"{full_id} but the writing item is in tier '{writer_tier.value}'. "
             f"Stealth items are gitignored; CI cannot resolve cross-tier "
             f"references from canonical/workspace into stealth. "
-            f"Either move the writing item to stealth (`tracker stealth ...`) "
-            f"or move the target out of stealth (`tracker unstealth ...`).",
+            f"Either move the writing item to stealth (`htrac stealth ...`) "
+            f"or move the target out of stealth (`htrac unstealth ...`).",
             file=sys.stderr,
         )
         raise ItemNotFoundError(
@@ -869,7 +945,7 @@ def _cmd_update(args: argparse.Namespace, ts: TrackerSet) -> int:
 
     # --note is shorthand for a follow-up discuss call
     if args.note:
-        _warn_unread_human_messages(args.item_id, ts)
+        _warn_unread_messages(args.item_id, ts)
         ts.discuss(args.item_id, message=args.note)
 
     # Compute and display changes for the primary item
@@ -937,34 +1013,29 @@ def _cmd_update(args: argparse.Namespace, ts: TrackerSet) -> int:
     return EXIT_SUCCESS
 
 
-def _warn_unread_human_messages(item_id: str, ts: TrackerSet) -> bool:
-    """Check for unread human messages and print them.
+def _warn_unread_messages(item_id: str, ts: TrackerSet) -> bool:
+    """Print the messages from a person unread to this account, if any.
 
-    Checks whether the most recent discussion entry is from a human.
-    If so, prints the unread message and the full prior transcript to
-    stdout so the agent can reply via ``tracker discuss``.
+    Unread per reader (``read_state``): after this account's own last
+    message or acknowledgement, and written by someone else. Prints them and
+    the transcript before them so the reply can be written from the thread.
 
-    Uses the single-agent heuristic from AGENTS.md: a trailing human
-    message means the agent hasn't replied yet.
-
-    Returns True if unread human messages were found, False otherwise.
+    Returns True if there were any.
     """
     try:
         item = ts.get(item_id)
     except (ItemNotFoundError, AmbiguousPrefixError):
         return False  # Item resolution will fail properly in the caller
-    if not has_unread_human_messages(item):
+    unread = _reader(ts).unread(item)
+    if not unread:
         return False
 
-    unread = unread_human_messages(item)
-    # Build the prior transcript (everything before the unread messages)
-    prior_count = len(item.discussion) - len(unread)
-    prior = item.discussion[:prior_count]
+    prior = _before_first_unread(item, unread, n=len(item.discussion))
 
     print()
     print(
         "Your addition to the Activity/Discussion for this item "
-        "comes after an unread message from the human:"
+        "comes after an unread message from a person:"
     )
     for entry in unread:
         print(f"  [{entry.at}] {entry.actor}: {entry.message}")
@@ -976,7 +1047,7 @@ def _warn_unread_human_messages(item_id: str, ts: TrackerSet) -> bool:
         )
         for entry in prior:
             prefix = "(summary) " if entry.is_summary else ""
-            print(f"  [{entry.at}] {entry.actor} ({entry.by}): {prefix}{entry.message}")
+            print(f"  [{entry.at}] {author_label(entry.by, entry.actor, entry.principal)}: {prefix}{entry.message}")
     print()
     # argparse with an `nargs="?"` positional + optional flag rejects
     # `--ack-thread "<msg>"` (flag before positional), so show the working
@@ -1014,7 +1085,7 @@ def _cmd_discuss(args: argparse.Namespace, ts: TrackerSet) -> int:
             print(f"Discussion ({len(discussion)} entries):")
             for i, entry in enumerate(discussion, 1):
                 if hasattr(entry, "at"):
-                    print(f"\n  [{i}] {entry.at}  {entry.by}  {entry.actor}")
+                    print(f"\n  [{i}] {entry.at}  {author_label(entry.by, entry.actor, entry.principal)}")
                     for line in entry.message.splitlines():
                         print(f"      {line}")
                 elif isinstance(entry, dict):  # pragma: no cover
@@ -1025,9 +1096,14 @@ def _cmd_discuss(args: argparse.Namespace, ts: TrackerSet) -> int:
                     print(f"\n  [{i}] {entry}")  # pragma: no cover
         return EXIT_SUCCESS
 
-    # Gate on unread human messages: require --ack-thread to proceed
-    if not args.clear and args.summarize is None:
-        has_unread = _warn_unread_human_messages(args.item_id, ts)
+    # Gate on messages from a person unread to this agent: require
+    # --ack-thread to proceed. The gate is the agent's (it must read a
+    # person's messages before replying); a person posting is never gated
+    # (WI-lodap). Posting moves the poster's own position, so the reply
+    # itself is the acknowledgement (read_state).
+    poster, _ = resolve_actor(ts.config.agent_usernames)
+    if not is_person(poster) and not args.clear and args.summarize is None:
+        has_unread = _warn_unread_messages(args.item_id, ts)
         if has_unread and not args.ack_thread:
             return EXIT_USER_ERROR
 
@@ -1173,7 +1249,7 @@ def _parse_ttl_value(text: str) -> int:
 
 
 def _cmd_edit_mode(args: argparse.Namespace, ts: TrackerSet) -> int:
-    """Handle 'edit-mode' subcommand (on / off / status). Human-only for on/off."""
+    """Handle 'edit-mode' subcommand (on / off / status). On/off are reserved to a person."""
     action = args.edit_mode_action
     if action == "on":
         ttl = _parse_ttl_value(args.ttl) if args.ttl else 1800
@@ -1305,7 +1381,7 @@ def _cmd_unstealth(args: argparse.Namespace, ts: TrackerSet) -> int:
 
 
 def _cmd_delete(args: argparse.Namespace, ts: TrackerSet) -> int:
-    """Handle 'delete' subcommand — set item status to deleted (human only).
+    """Handle 'delete' subcommand — set item status to deleted (person only).
 
     Also sweeps dangling isbefore references (INV-vudit), in two cleanup
     actions:
@@ -1371,6 +1447,295 @@ def _cmd_delete(args: argparse.Namespace, ts: TrackerSet) -> int:
     return EXIT_SUCCESS
 
 
+def _cmd_signing(args: argparse.Namespace, ts: TrackerSet) -> int:
+    """Handle 'signing adopt': a person vouches for ops (ADR-0066 decisions
+    6 and 9).
+
+    Writes a manifest of payload digests, signed with the person's key under
+    the manifest namespace, to ``.agent/tracker/manifests/``; a listed op is
+    then applied whatever its signature. Without ``--digests`` it lists every
+    op in every tier with no signature of an accepted scheme: the ops written
+    before signing, which stay readable, while an unsigned op written after
+    the manifest does not, and a signed op whose signature fails is not swept
+    in. With ``--digests FILE`` (written by root's ``htrac keys revoke``, the
+    ops of a revoked certificate that verified until then) it lists exactly
+    those of the file the repository holds. Reserved to a person: it says
+    what it is about to sign before it asks the key (decision 10), and the
+    manifest is a file to commit like any other.
+    """
+    import datetime as _dt
+
+    from hypergumbo_tracker.signing import (
+        parse_sig,
+        payload_digest,
+        user_signing_key,
+        write_manifest,
+    )
+
+    by, actor = resolve_actor(ts.config.agent_usernames)
+    if not is_person(by):
+        print(f"error: signing adopt requires a person; {actor} is an agent account",
+              file=sys.stderr)
+        return EXIT_USER_ERROR
+    key = user_signing_key()
+    if key is None:
+        print("error: this account has no signing key (signing.key in the user's "
+              "settings; htrac keys setup makes one)", file=sys.stderr)
+        return EXIT_USER_ERROR
+    wanted: set[str] | None = None
+    if args.digests:
+        try:
+            wanted = set(Path(args.digests).read_text().split())
+        except OSError as e:
+            print(f"error: cannot read {args.digests}: {e}", file=sys.stderr)
+            return EXIT_USER_ERROR
+    accepted = set(ts.config.signing_accepted)
+    digests: list[str] = []
+    items: dict[str, int] = {}
+    for t in Tier:
+        store = ts._tier_stores[t]
+        for path in store._list_item_files():
+            item_id = store._id_from_filename(path)
+            for op in _parse_ops_file(path):
+                digest = payload_digest(item_id, op)
+                if wanted is None:
+                    if any(s in accepted for s, _ in parse_sig(op.get("sig"))):
+                        continue
+                elif digest not in wanted:
+                    continue
+                digests.append(digest)
+                items[item_id] = items.get(item_id, 0) + 1
+    at = _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    if wanted is None:
+        what = (f"every op the repository holds at {at} with no signature of an "
+                "accepted scheme")
+    else:
+        what = (f"the ops {args.digests} lists that the repository holds "
+                f"({len(wanted) - len(set(digests))} of the file's are not here)")
+    print(f"Signing as person:{actor} a manifest of {len(digests)} op(s) in "
+          f"{len(items)} item(s): {what}. A listed op is applied whatever its "
+          "signature.")
+    for item_id, count in sorted(items.items()):
+        print(f"  {item_id}: {count} op(s)")
+    path = write_manifest(ts._tracker_root / "tracker", actor, at, digests, key)
+    print(f"Wrote {path} and {path.name}.sig; commit both.")
+    return EXIT_SUCCESS
+
+
+def _cmd_keys(args: argparse.Namespace, ts: TrackerSet) -> int:
+    """Handle 'keys': the signing-key wizard (ADR-0066 decision 11).
+
+    ``init`` runs as the account whose key it is; ``audit`` reports, as any
+    account, what that account can see. The others are root's: they
+    build a plan (``keys.Step``) from what is on the host, and run it only as
+    root on a root-safe install after showing it and asking (``--yes`` skips
+    the question); otherwise, and with ``--print``, they print it as a script
+    to review and run as root. The mechanics, and why root reads an
+    account's key as that account, are in the ``keys`` module docstring.
+    """
+    import datetime as _dt
+    import pwd
+
+    from hypergumbo_tracker import keys as k
+    from hypergumbo_tracker.models import _repo_root_for_config_dir
+
+    tracker_dir = ts._tracker_root / "tracker"
+    repo_root = _repo_root_for_config_dir(tracker_dir)
+    if repo_root is None:
+        print("error: htrac keys needs the tracker to be in a git repository", file=sys.stderr)
+        return EXIT_USER_ERROR
+    if args.keys_action == "init":
+        for line in k.init(
+            repo_root, account=pwd.getpwuid(os.geteuid()).pw_name, home=Path.home(),
+            key=Path(args.key).expanduser() if args.key else None, rotate=args.rotate,
+        ):
+            print(line)
+        return EXIT_SUCCESS
+
+    directory = k.protected_dir(repo_root)
+    config = directory / "config.yaml"
+    if args.keys_action == "audit":
+        roles = {a: k.proposed_role(a, ts.config.agent_usernames) for a in k.writers(repo_root)}
+        findings = k.audit(repo_root, directory, roles, signing_mode=ts.config.signing_mode,
+                           now=_dt.datetime.now(_dt.timezone.utc))
+        if args.json:
+            print(json.dumps([{"status": f.status, "text": f.text} for f in findings], indent=2))
+        else:
+            for f in findings:
+                print(f"[{f.status}] {f.text}")
+        failed = sum(f.status == "fail" for f in findings)
+        print(f"{failed} check(s) failed", file=sys.stderr)
+        return EXIT_USER_ERROR if failed else EXIT_SUCCESS
+    if not config.is_file():
+        print(f"error: htrac keys keeps the keys beside the host-protected config, and "
+              f"{config} does not exist: run 'htrac setup' for the commands that make it",
+              file=sys.stderr)
+        return EXIT_USER_ERROR
+    printing = bool(args.print)
+    why = None
+    if not printing and os.geteuid() != 0:
+        printing, why = True, "not running as root"
+    if not printing:
+        problem = k.install_problem()
+        if problem is not None:
+            printing, why = True, f"refusing to run as root: {problem}"
+    host = k.Host(directory, _dt.datetime.now(_dt.timezone.utc), as_root=True)
+    agents = ts.config.agent_usernames
+    after: list[str] = []
+
+    if args.keys_action == "setup":
+        accounts: dict[str, str] = {}
+        for account in k.writers(repo_root):
+            known = k.has_key(account)
+            if known is False:
+                print(f"skipped {account}: no key yet ({account} runs 'htrac keys init')")
+                continue
+            accounts[account] = k.proposed_role(account, agents)
+        for account, role in sorted(accounts.items()):
+            print(f"  {account}: can write the repository; certified as {role}:{account}")
+        steps = k.plan_setup(host, accounts, config=config, mode=args.mode,
+                             days=args.days, anchor=Path(args.anchor) if args.anchor else None)
+        after = [
+            f"Then, as the person: cp {directory / 'allowed_signers'} "
+            f"{tracker_dir}/ and commit it (CI and other clones verify against it).",
+            "Each person with a key runs 'htrac signing adopt' once, so the ops written "
+            "before signing stay readable under enforce (ADR-0066 decision 9).",
+            "The forge settings of ADR-0066 decision 7 (the anchors variable, a required "
+            "check) are the owner's to make.",
+        ]
+    elif args.keys_action in ("certify", "renew"):
+        role = args.role or k.proposed_role(args.account, agents)
+        steps = k.plan_certify(host, args.account, role, args.days,
+                               renew=args.keys_action == "renew")
+    else:
+        from hypergumbo_tracker.signing import build_gate, payload_digest
+
+        gate = build_gate("enforce", ts.config.signing_accepted, ts._tracker_root)
+        ops = k.ops_of(ts, args.account)
+        kept = [(item, op) for item, op in ops
+                if gate is not None and gate.trust is not None and gate.check(item, op) is None]
+        steps = k.plan_revoke(host, args.account,
+                              [payload_digest(item, op) for item, op in kept])
+        print(f"{args.account} wrote {len(ops)} op(s); {len(kept)} verify now and fail "
+              "once the key is revoked:")
+        counts: dict[str, int] = {}
+        for item, _ in kept:
+            counts[item] = counts.get(item, 0) + 1
+        for item, count in sorted(counts.items()):
+            print(f"  {item}: {count} op(s)")
+        if kept:
+            after.append("To keep them, a person re-attests them: htrac signing adopt "
+                         f"--digests {k.digests_file(host, args.account)}")
+        after.append(f"Then, as the person: cp {directory / 'revoked.krl'} "
+                     f"{directory / 'revoked.krl.sig'} {tracker_dir}/ and commit both.")
+
+    if not steps:
+        print("Nothing to change.")
+        return EXIT_SUCCESS
+    if printing:
+        if why:
+            print(f"({why}: printing the commands to review and run as root instead)",
+                  file=sys.stderr)
+        print(k.script(steps), end="")
+    else:
+        for n, step in enumerate(steps, 1):
+            print(f"{n}. {step.says}")
+        if not args.yes:
+            try:
+                answer = input(f"Make these {len(steps)} change(s)? [y/N] ")
+            except EOFError:
+                answer = ""
+            if answer.strip().lower() not in ("y", "yes"):
+                print("Nothing changed.")
+                return EXIT_USER_ERROR
+        k.run(steps)
+        print(f"Done; {directory / k.LOG} has a line for each change.")
+    for line in after:
+        print(line)
+    return EXIT_SUCCESS
+
+
+def _cmd_verify(args: argparse.Namespace, ts: TrackerSet) -> int:
+    """Handle 'verify': check every op's signature, without a cache
+    (ADR-0066 decision 5). Exit 0 only when every op verifies.
+
+    The anchors are read where the config is read (``find_trust_root``). An
+    op fails when it carries no signature of a scheme the config accepts and
+    no manifest a person signed lists it (decision 9), or when its signature
+    does not verify for the principal its ``by`` and ``actor`` name at its
+    ``at``: the gate reads apply (``OpGate.check``), without its cache. The
+    edit-mode log is local to a clone and not shared through git, so it is
+    not checked here.
+    """
+    from hypergumbo_tracker.protected_config import ProtectedConfigError
+    from hypergumbo_tracker.signing import (
+        OpGate,
+        TrustError,
+        VerifiedCache,
+        find_trust_root,
+        load_manifests,
+    )
+
+    try:
+        source = find_trust_root(ts._tracker_root / "tracker")
+    except (TrustError, ProtectedConfigError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return EXIT_USER_ERROR
+    if source is None:
+        print(
+            "error: no anchors to verify against: no allowed_signers where the "
+            "config is read (run 'htrac keys setup' as root)",
+            file=sys.stderr,
+        )
+        return EXIT_USER_ERROR
+    manifested, manifest_problems = load_manifests(
+        ts._tracker_root / "tracker", source.root,
+    )
+    gate = OpGate(
+        "enforce", tuple(ts.config.signing_accepted), source.root, "",
+        VerifiedCache(None), manifested, manifest_problems,
+    )
+    for problem in manifest_problems:
+        print(f"warning: manifest not used: {problem}", file=sys.stderr)
+
+    failures: list[dict[str, Any]] = []
+    total = 0
+    for t in Tier:
+        store = ts._tier_stores[t]
+        for path in store._list_item_files():
+            item_id = store._id_from_filename(path)
+            try:
+                ops = _parse_ops_file(path)
+            except CorruptFileError as e:
+                failures.append({"item": item_id, "op": None, "reason": str(e)})
+                continue
+            for index, op in enumerate(ops):
+                total += 1
+                reason = gate.check(item_id, op)
+                if reason is not None:
+                    failures.append({
+                        "item": item_id, "op": index, "type": op.get("op"),
+                        "at": op.get("at"), "reason": reason,
+                    })
+
+    if args.json:
+        print(json.dumps(
+            {"anchors": source.where, "ops": total, "failed": failures,
+             "manifested": len(manifested),
+             "manifest_problems": list(manifest_problems)},
+            indent=2, default=str,
+        ))
+    else:
+        for f in failures:
+            where = f"op {f['op']} ({f['type']}, {f['at']})" if f["op"] is not None else "file"
+            print(f"{f['item']} {where}: {f['reason']}")
+        print(
+            f"{total} op(s) checked against the {source.where} anchors: "
+            f"{len(failures)} failed"
+        )
+    return EXIT_SUCCESS if not failures else EXIT_USER_ERROR
+
+
 def _cmd_validate(args: argparse.Namespace, ts: TrackerSet) -> int:
     """Handle 'validate' subcommand."""
     from hypergumbo_tracker.validation import validate_all, validate_ops_file
@@ -1385,7 +1750,9 @@ def _cmd_validate(args: argparse.Namespace, ts: TrackerSet) -> int:
             if not path.exists():
                 result.errors.append(f"{f}: file not found")
                 continue
-            result.merge(validate_ops_file(path, ts.config, check_locks=args.check_locks))
+            result.merge(validate_ops_file(
+                path, ts.config, check_locks=args.check_locks, gate=ts.canonical.gate,
+            ))
     else:
         result = validate_all(
             tracker_root,
@@ -1909,7 +2276,10 @@ def _cmd_priority_trend(args: argparse.Namespace, ts: TrackerSet) -> int:
         return EXIT_USER_ERROR
     ops_by_item: dict[str, list[dict[str, Any]]] = {}
     for t in _analysis_tiers(ts):
-        for item_id, ops in ts._tier_stores[t].item_ops():
+        store = ts._tier_stores[t]
+        for item_id, ops in store.item_ops():
+            if store.gate is not None:
+                ops, _ = store.gate.screen(item_id, ops)
             ops_by_item.setdefault(item_id, []).extend(ops)
     points = priority_trend(ops_by_item, ts.config.resolved_statuses, since=args.since, until=args.until)
     out = args.out if args.out is not None or args.json or args.csv else PRIORITY_TREND_DEFAULT_OUT
@@ -1951,29 +2321,31 @@ def _iso_day(value: str) -> datetime.date:
 
 
 def _cmd_check_messages(args: argparse.Namespace, ts: TrackerSet) -> int:
-    """Handle 'check-messages' subcommand — show items with unread human messages."""
+    """Handle 'check-messages' subcommand — show items with unread messages from a person."""
     tiers_to_check: list[Tier]
     if ts.config.scope == "workspace":
         tiers_to_check = [Tier.WORKSPACE, Tier.STEALTH]
     else:
         tiers_to_check = list(Tier)
 
-    results: list[tuple[CompiledItem, list[DiscussionEntry]]] = []
+    reader = _reader(ts)
+    results: list[tuple[CompiledItem, list[DiscussionEntry], list[DiscussionEntry]]] = []
     for t in tiers_to_check:
         store = ts._tier_stores[t]
         for item in store._compile_all():
-            if has_unread_human_messages(item):
-                msgs = unread_human_messages(item)
+            msgs = reader.unread(item)
+            if msgs:
+                prior = _before_first_unread(item, msgs)
                 if args.autolimit is not None and args.autolimit > 0:
                     msgs = msgs[-args.autolimit:]
-                results.append((item, msgs))
+                results.append((item, msgs, prior))
 
     # Sort by (priority, id)
     results.sort(key=lambda r: (r[0].priority, r[0].id))
 
     if args.json:
         out = []
-        for item, msgs in results:
+        for item, msgs, prior in results:
             entry: dict[str, Any] = {
                 "id": item.id,
                 "title": item.title,
@@ -1983,28 +2355,25 @@ def _cmd_check_messages(args: argparse.Namespace, ts: TrackerSet) -> int:
                 "description": item.description or "",
                 "pr_ref": item.pr_ref,
                 "unread_messages": [
-                    {"by": m.by, "actor": m.actor, "at": m.at,
-                     "message": m.message, "is_summary": m.is_summary}
+                    {"by": m.by, "actor": m.actor, "for": m.principal or None,
+                     "at": m.at, "message": m.message, "is_summary": m.is_summary}
                     for m in msgs
                 ],
             }
             # Include prior discussion (last 3 entries before unread)
-            if item.discussion:
-                all_disc = list(item.discussion)
-                unread_count = len(msgs)
-                prior = all_disc[: max(0, len(all_disc) - unread_count)][-3:]
+            if prior:
                 entry["prior_discussion"] = [
-                    {"by": d.by, "actor": d.actor, "at": d.at,
-                     "message": d.message}
+                    {"by": d.by, "actor": d.actor, "for": d.principal or None,
+                     "at": d.at, "message": d.message}
                     for d in prior
                 ]
             out.append(entry)
         print(json.dumps(out, indent=2))
     else:
         if not results:
-            print("(no unread human messages)")
+            print("(no unread messages from a person)")
         else:
-            for i, (item, msgs) in enumerate(results):
+            for i, (item, msgs, prior) in enumerate(results):
                 if i > 0:
                     print()
                 tier_str = item.tier.value if item.tier else "unknown"
@@ -2019,23 +2388,16 @@ def _cmd_check_messages(args: argparse.Namespace, ts: TrackerSet) -> int:
                 if item.pr_ref:
                     print(f"  pr_ref: {item.pr_ref}")
                 # Prior discussion (last 3 before unread)
-                if item.discussion:
-                    all_disc = list(item.discussion)
-                    unread_count = len(msgs)
-                    prior = all_disc[: max(0, len(all_disc) - unread_count)][-3:]
-                    if prior:
-                        print("  prior discussion:")
-                        for d in prior:
-                            actor = d.actor if hasattr(d, "actor") else ""
-                            by = d.by if hasattr(d, "by") else ""
-                            at = d.at if hasattr(d, "at") else ""
-                            msg_preview = d.message[:200] if hasattr(d, "message") else str(d)
-                            if len(d.message) > 200:
-                                msg_preview += "..."
-                            print(f"    [{at}] {actor} ({by}): {msg_preview}")
+                if prior:
+                    print("  prior discussion:")
+                    for d in prior:
+                        msg_preview = d.message[:200]
+                        if len(d.message) > 200:
+                            msg_preview += "..."
+                        print(f"    [{d.at}] {author_label(d.by, d.actor, d.principal)}: {msg_preview}")
                 # Unread messages
                 for m in msgs:
-                    print(f"  [{m.at}] {m.actor} ({m.by}): {m.message}")
+                    print(f"  [{m.at}] {author_label(m.by, m.actor, m.principal)}: {m.message}")
 
     return EXIT_SUCCESS
 
@@ -2048,35 +2410,18 @@ def _cmd_init(args: argparse.Namespace) -> int:
     ``config.yaml`` whether or not the file already existed — so an agent
     running ``init`` against an established, human-owned config would hit the
     cross-user chmod path, whose fallback rewrites the file and hands ownership
-    to the caller. The guard mirrors
-    ``handle_setup_configure``'s, including its bootstrap: when no config exists
-    yet there is nothing to read ``agent_usernames`` from, so ``resolve_actor``
-    falls back to its ``["*_agent"]`` default, which is precisely the case
-    ``init`` runs in.
+    to the caller. The patterns come from ``agent_patterns_for``, the file
+    ``load_config`` would read: on a protected host never the in-repo file,
+    which the agent can write (WI-furub). When no config exists yet the
+    built-in ``["*_agent"]`` applies, which is the case ``init`` runs in.
     """
     root = Path(args.tracker_root) if args.tracker_root else Path.cwd() / ".agent"
 
-    import yaml  # lazy: cli.py has no other YAML dependency
-
-    agent_patterns = ["*_agent"]
-    existing_config = root / "tracker" / "config.yaml"
-    if existing_config.exists():
-        try:
-            with open(existing_config) as f:
-                raw = yaml.safe_load(f) or {}
-            actor_res = raw.get("actor_resolution", {})
-            if isinstance(actor_res, dict):
-                patterns = actor_res.get("agent_usernames")
-                if isinstance(patterns, list) and patterns:
-                    agent_patterns = patterns
-        except (yaml.YAMLError, OSError):
-            pass
-
-    by, username = resolve_actor(agent_patterns)
-    if by == "agent":
+    by, username = resolve_actor(agent_patterns_for(root / "tracker"))
+    if not is_person(by):
         print(
-            f"error: init requires human authority "
-            f"(current user '{username}' is agent)",
+            f"error: init requires a person "
+            f"(current user '{username}' is an agent)",
             file=sys.stderr,
         )
         return EXIT_USER_ERROR
@@ -2142,29 +2487,30 @@ def _cmd_setup(args: argparse.Namespace) -> int:
         if args.setup_root:
             root = Path(args.setup_root)
         else:
-            try:
-                root = _find_tracker_root()
-            except SystemExit:
-                root = Path.cwd() / ".agent"
+            root = _locate_tracker_root() or Path.cwd() / ".agent"
 
         return run_configure(root)
 
+    # The existing .agent/ above cwd, or a new one in cwd. Setup is the
+    # command that bootstraps a tracker, so a missing one is not an error: it
+    # says what it creates once it is committed to creating it (after the
+    # continue-as-agent question below; stderr under --json, which keeps
+    # stdout one JSON document).
+    creating = False
     if args.setup_root:
         root = Path(args.setup_root)
     else:
-        # Try to find existing .agent/ or default to cwd/.agent
-        try:
-            root = _find_tracker_root()
-        except SystemExit:
-            root = Path.cwd() / ".agent"
+        located = _locate_tracker_root()
+        creating = located is None
+        root = located if located is not None else Path.cwd() / ".agent"
 
-    # Warn if running as agent — config ownership and human-only fixes
+    # Warn if running as agent — config ownership and person-only fixes
     # work best when the human user runs setup.
-    by, username = resolve_actor()
-    if by == "agent" and sys.stdin.isatty() and not args.json:
+    by, username = resolve_actor(agent_patterns_for(root / "tracker"))
+    if not is_person(by) and sys.stdin.isatty() and not args.json:
         print(
             f"Warning: running as '{username}' (detected as agent).\n"
-            "Setup works best when run as the human user, because it can\n"
+            "Setup works best when run from the person's account, because it can\n"
             "auto-fix config ownership and file permissions.\n"
         )
         try:
@@ -2174,6 +2520,13 @@ def _cmd_setup(args: argparse.Namespace) -> int:
         if answer not in ("y", "yes"):
             print(generate_human_shim(root))
             return EXIT_SUCCESS
+
+    if creating:
+        print(
+            f"setup: no .agent/ directory here or above; creating the "
+            f"tracker in {root}",
+            file=sys.stderr if args.json else sys.stdout,
+        )
 
     results = run_setup(
         root,
@@ -2234,8 +2587,8 @@ def _cmd_reconcile_reset(args: argparse.Namespace, ts: TrackerSet) -> int:
 def _cmd_fork_setup(args: argparse.Namespace, ts: TrackerSet) -> int:
     """Handle 'fork-setup' subcommand — set scope to workspace."""
     by, _ = resolve_actor(ts.config.agent_usernames)
-    if by == "agent":
-        print("error: fork-setup requires human authority", file=sys.stderr)
+    if not is_person(by):
+        print("error: fork-setup requires a person", file=sys.stderr)
         return EXIT_USER_ERROR
 
     # Write config.yaml with scope: workspace
@@ -2329,9 +2682,21 @@ def _cmd_migrate(args: argparse.Namespace) -> int:
 
     tracker_root = Path(args.tracker_root) if args.tracker_root else Path.cwd() / ".agent"
     ledger_path = Path(args.ledger) if args.ledger else tracker_root / "invariant-ledger.md"
-    work_items_path = Path(args.work_items) if args.work_items else (
-        Path.home() / "hypergumbo_lab_notebook" / "guidance_log" / "work_items.md"
-    )
+    if args.work_items:
+        work_items_path = Path(args.work_items)
+    else:
+        config = _user_state_config(tracker_root, "migrate")
+        if config is None:
+            print(
+                "migrate: pass --work-items: where work_items.md is by default "
+                "depends on that config",
+                file=sys.stderr,
+            )
+            return EXIT_USER_ERROR
+        work_items_path = user_state.guidance_dir(
+            config.state_dir, config.guidance_dir,
+            user_state.clone_toplevel(tracker_root),
+        ) / user_state.WORK_ITEMS_FILENAME
 
     result = migrate(
         ledger_path,
@@ -2474,8 +2839,37 @@ def _cmd_tui(args: argparse.Namespace, ts: TrackerSet) -> int:
     return EXIT_SUCCESS
 
 
+#: The modules ``htrac serve`` needs that the base install does not bring: the
+#: ``serve`` extra of ``pyproject.toml`` (a test keeps the two lists equal).
+SERVE_DEPENDENCIES = ("starlette", "uvicorn", "watchfiles", "bcrypt", "webauthn")
+
+
+def _require_serve_extra() -> None:
+    """Exit 1 with the install command when a ``serve`` dependency is missing.
+
+    Every module is looked up front (found, not imported), because ``serve``
+    imports ``uvicorn`` and ``watchfiles`` only once the server starts: a
+    missing one would otherwise surface as a traceback after "Starting htrac
+    serve".
+    """
+    import importlib.util
+
+    missing = [
+        name for name in SERVE_DEPENDENCIES if importlib.util.find_spec(name) is None
+    ]
+    if missing:
+        print(
+            "error: htrac serve needs the web server dependencies, which are "
+            f"not installed (missing: {', '.join(missing)}). Install them "
+            "with: pip install 'hypergumbo-tracker[serve]'",
+            file=sys.stderr,
+        )
+        raise SystemExit(EXIT_USER_ERROR)
+
+
 def _cmd_serve(args: argparse.Namespace, ts: TrackerSet) -> int:
     """Handle 'serve' subcommand — start/stop/status the web server."""
+    _require_serve_extra()
     from hypergumbo_tracker.serve import (
         DEFAULT_PORT,
         default_pid_path,
@@ -2513,14 +2907,76 @@ def _cmd_serve(args: argparse.Namespace, ts: TrackerSet) -> int:
     return EXIT_SUCCESS
 
 
+def _user_state_config(agent_dir: Path, command: str) -> TrackerConfig | None:
+    """The config deciding where this user's files live, or None (said why).
+
+    ``agent_dir`` is the ``.agent/`` directory. The commands that read those
+    files without opening the tracker (``recover``, ``reconcile``, ``migrate``)
+    load the config only for ``paths``; when it cannot be loaded they say so on
+    stderr and decide for themselves.
+    """
+    import yaml
+
+    from hypergumbo_tracker.protected_config import ProtectedConfigError
+
+    try:
+        return load_config(agent_dir / "tracker")
+    except (
+        ConfigValidationError, ProtectedConfigError, yaml.YAMLError, OSError,
+        AttributeError, TypeError, ValueError,
+    ) as exc:
+        print(
+            f"{command}: the tracker config could not be loaded ({exc})",
+            file=sys.stderr,
+        )
+        return None
+
+
+def _journal_roots(
+    repo_root: Path, tracker_root: str | None, command: str
+) -> list[Path]:
+    """The journal roots ``recover`` and ``reconcile`` read for ``repo_root``.
+
+    The ``HYPERGUMBO_TRACKER_JOURNAL_ROOT`` override, else the root for the
+    config's ``paths.state_dir`` (the one the store mirrors every op to, since
+    it writes only with that config loaded), then the original root
+    (``~/hypergumbo_lab_notebook/tracker-ops-journal``) when that is another
+    one: a repository with no config file runs on the built-in defaults, whose
+    ``state_dir`` moved its journal on upgrade, and ops journalled before that
+    are under the original root. A config that cannot be loaded now may have
+    loaded then, so both built-in roots are read. Each root holds only this
+    clone's ops, under its repo id. A ``state_dir`` naming a directory cannot
+    be guessed when the config does not load.
+    """
+    from . import journal
+
+    if os.environ.get(journal.JOURNAL_ROOT_ENV):
+        return [journal.journal_root()]
+    agent_dir = Path(tracker_root) if tracker_root else repo_root / ".agent"
+    config = _user_state_config(agent_dir, command)
+    if config is None:
+        print(
+            f"{command}: reading both default journal roots",
+            file=sys.stderr,
+        )
+        return [
+            journal.journal_root(None),
+            journal.journal_root(user_state.STATE_DIR_XDG),
+        ]
+    active = journal.journal_root(config.state_dir)
+    legacy = journal.journal_root(None)
+    return [active] if active == legacy else [active, legacy]
+
+
 def _cmd_recover(args: argparse.Namespace) -> int:
     """Handle 'recover' — restore pending ops from the out-of-repo journal.
 
     The journal (``journal.py``) is the durable write-ahead log that survives
     any working-tree-destroying git command (``reset --hard``, ``checkout``,
     ``clean``). ``recover`` union-restores its ops back into the worktree
-    ``.ops`` files. Run it after such a command dropped pending ops; it is also
-    the primitive the reference-transaction hook calls automatically. Idempotent
+    ``.ops`` files. Run it after such a command dropped pending ops; the
+    recovery git hooks (``git-hook``, ``git_hooks.py``) run the same restore
+    automatically. Idempotent
     and safe to run any time. Returns 0 (including a no-op), 1 if not in a git
     repository.
     """
@@ -2536,25 +2992,26 @@ def _cmd_recover(args: argparse.Namespace) -> int:
         )
         return EXIT_USER_ERROR
     print(
-        "recover: DEPRECATED — use `tracker reconcile`, which also flushes "
+        "recover: DEPRECATED — use `htrac reconcile`, which also flushes "
         "pending ops and fast-forwards. `recover` restores the journal and "
         "leaves the repo behind, which is how the other two steps get skipped.",
         file=sys.stderr,
     )
-    result = journal.recover(git_dir.parent)
-    if result.restored:
-        print(
-            f"Recovered {len(result.restored)} ops file(s) from "
-            f"{result.journal_dir}:",
-            file=sys.stderr,
-        )
-        for rel in result.restored:
-            print(f"  {rel}", file=sys.stderr)
-    else:
-        print(
-            f"recover: nothing to restore (journal: {result.journal_dir})",
-            file=sys.stderr,
-        )
+    for root in _journal_roots(git_dir.parent, args.tracker_root, "recover"):
+        result = journal.recover(git_dir.parent, root)
+        if result.restored:
+            print(
+                f"Recovered {len(result.restored)} ops file(s) from "
+                f"{result.journal_dir}:",
+                file=sys.stderr,
+            )
+            for rel in result.restored:
+                print(f"  {rel}", file=sys.stderr)
+        else:
+            print(
+                f"recover: nothing to restore (journal: {result.journal_dir})",
+                file=sys.stderr,
+            )
     return EXIT_SUCCESS
 
 
@@ -2592,7 +3049,7 @@ def _cmd_reconcile(args: argparse.Namespace) -> int:
     back to doing it manually.
 
     Returns 0 on success (including a full no-op), 1 outside a repository or
-    while an auto-pr holds its gate, and ``do_sync``'s own exit code if the flush
+    while the pull-request gate file .git/PR_PENDING exists, and ``do_sync``'s own exit code if the flush
     fails.
     """
     from . import journal
@@ -2611,10 +3068,11 @@ def _cmd_reconcile(args: argparse.Namespace) -> int:
 
     if (git_dir / "PR_PENDING").exists():
         print(
-            "reconcile: .git/PR_PENDING exists — an auto-pr is in flight. It "
-            "copies the ops dirs aside and restores them around its own rebase, "
-            "so syncing or fast-forwarding underneath it makes the two fight "
-            "over the same files. Wait for it to finish, then re-run.",
+            f"reconcile: a pull request is in flight: {_sync.PR_GATE_DESCRIPTION} "
+            "exists. Its writer may set the ops dirs aside and restore them "
+            "around a rebase (auto-pr does), so syncing or fast-forwarding "
+            "underneath it makes the two fight over the same files. Wait until "
+            "the file is removed, then re-run.",
             file=sys.stderr,
         )
         return EXIT_USER_ERROR
@@ -2669,19 +3127,21 @@ def _cmd_reconcile(args: argparse.Namespace) -> int:
             )
 
     # 3. Union-restore anything the journal holds that the worktree lacks.
-    recovered = journal.recover(repo_root)
-    if recovered.restored:
-        print(
-            f"reconcile: restored {len(recovered.restored)} ops file(s) from "
-            f"{recovered.journal_dir}:",
-            file=sys.stderr,
-        )
-        for rel in recovered.restored:
-            print(f"  {rel}", file=sys.stderr)
-    else:
-        print(
-            f"reconcile: nothing to restore (journal: {recovered.journal_dir})",
-            file=sys.stderr,
+    for root in _journal_roots(repo_root, args.tracker_root, "reconcile"):
+        recovered = journal.recover(repo_root, root)
+        if recovered.restored:
+            print(
+                f"reconcile: restored {len(recovered.restored)} ops file(s) "
+                f"from {recovered.journal_dir}:",
+                file=sys.stderr,
+            )
+            for rel in recovered.restored:
+                print(f"  {rel}", file=sys.stderr)
+        else:
+            print(
+                "reconcile: nothing to restore "
+                f"(journal: {recovered.journal_dir})",
+                file=sys.stderr,
         )
     return EXIT_SUCCESS
 
@@ -2689,6 +3149,20 @@ def _cmd_reconcile(args: argparse.Namespace) -> int:
 # ---------------------------------------------------------------------------
 # Argparse setup
 # ---------------------------------------------------------------------------
+
+
+def _branch_argument(value: str) -> str:
+    """argparse type for ``--base-branch``: a valid git branch name.
+
+    The value becomes a git argument (``git fetch <remote> <branch>``), so it
+    gets the config's ``sync.branch`` check (``models.ref_name_problem``).
+    """
+    problem = ref_name_problem(value, branch=True)
+    if problem is not None:
+        raise argparse.ArgumentTypeError(
+            f"not a valid git branch name: {value!r} ({problem})"
+        )
+    return value
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -2752,7 +3226,11 @@ def _build_parser() -> argparse.ArgumentParser:
     p_add = sub.add_parser("add", help="Add a new item")
     p_add.add_argument("--kind", required=True, help="Item kind")
     p_add.add_argument("--title", required=True, help="Item title")
-    p_add.add_argument("--status", help="Initial status")
+    p_add.add_argument(
+        "--status",
+        help="Initial status (default: the config's default_status, else the "
+        "first blocking status the kind allows)",
+    )
     p_add.add_argument("--priority", type=int, help="Priority 0-4")
     p_add.add_argument("--parent", help="Parent item ID")
     p_add.add_argument("--tag", action="append", help="Tag (repeatable)")
@@ -2828,33 +3306,33 @@ def _build_parser() -> argparse.ArgumentParser:
     p_discuss = sub.add_parser("discuss", help="Add discussion to an item")
     p_discuss.add_argument("item_id", help="Item ID or prefix")
     p_discuss.add_argument("message", nargs="?", default="", help="Discussion message")
-    p_discuss.add_argument("--clear", action="store_true", help="Clear discussion (human only)")
+    p_discuss.add_argument("--clear", action="store_true", help="Clear discussion (person only)")
     p_discuss.add_argument("--summarize", type=str, default=None, metavar="TEXT",
                            help="Replace discussion with summary text")
     p_discuss.add_argument("--ack-thread", action="store_true",
-                           help="Acknowledge unread human messages (required when replying to a human thread)")
+                           help="Acknowledge unread messages from a person (required when replying to them)")
 
     # --- lock ---
-    p_lock = sub.add_parser("lock", help="Lock fields on an item (human only)")
+    p_lock = sub.add_parser("lock", help="Lock fields on an item (person only)")
     p_lock.add_argument("item_id", help="Item ID or prefix")
     p_lock.add_argument("fields", nargs="+", help="Field names to lock")
 
     # --- unlock ---
-    p_unlock = sub.add_parser("unlock", help="Unlock fields (human only)")
+    p_unlock = sub.add_parser("unlock", help="Unlock fields (person only)")
     p_unlock.add_argument("item_id", help="Item ID or prefix")
     p_unlock.add_argument("fields", nargs="+", help="Field names to unlock")
 
     # --- freeze ---
-    p_freeze = sub.add_parser("freeze", help="Freeze an item (human only)")
+    p_freeze = sub.add_parser("freeze", help="Freeze an item (person only)")
     p_freeze.add_argument("item_id", help="Item ID or prefix")
 
     # --- unfreeze ---
-    p_unfreeze = sub.add_parser("unfreeze", help="Unfreeze an item (human only)")
+    p_unfreeze = sub.add_parser("unfreeze", help="Unfreeze an item (person only)")
     p_unfreeze.add_argument("item_id", help="Item ID or prefix")
 
     # --- repair-drift ---
     p_repair_drift = sub.add_parser(
-        "repair-drift", help="Repair drift: restore .ops from .frozen (human only)",
+        "repair-drift", help="Repair drift: restore .ops from .frozen (person only)",
     )
     p_repair_drift.add_argument("item_id", help="Item ID or prefix")
 
@@ -2867,16 +3345,84 @@ def _build_parser() -> argparse.ArgumentParser:
     p_demote.add_argument("item_id", help="Item ID or prefix")
 
     # --- stealth ---
-    p_stealth = sub.add_parser("stealth", help="Stealth: workspace → stealth (human only)")
+    p_stealth = sub.add_parser("stealth", help="Stealth: workspace → stealth (person only)")
     p_stealth.add_argument("item_id", help="Item ID or prefix")
 
     # --- unstealth ---
-    p_unstealth = sub.add_parser("unstealth", help="Unstealth: stealth → workspace (human only)")
+    p_unstealth = sub.add_parser("unstealth", help="Unstealth: stealth → workspace (person only)")
     p_unstealth.add_argument("item_id", help="Item ID or prefix")
 
     # --- delete ---
-    p_delete = sub.add_parser("delete", help="Delete an item (human only)")
+    p_delete = sub.add_parser("delete", help="Delete an item (person only)")
     p_delete.add_argument("item_id", help="Item ID or prefix")
+
+    # --- signing ---
+    p_signing = sub.add_parser(
+        "signing", help="Signed ops (ADR-0066): adopt (person only)",
+    )
+    signing_sub = p_signing.add_subparsers(dest="signing_action", required=True)
+    p_adopt = signing_sub.add_parser(
+        "adopt",
+        help="Sign a manifest of the unsigned ops the repository holds now, so "
+             "they stay readable under signing.mode enforce (person only)",
+    )
+    p_adopt.add_argument(
+        "--digests", metavar="FILE",
+        help="Sign only the ops this file lists (written by 'htrac keys revoke')",
+    )
+
+    # --- keys ---
+    p_keys = sub.add_parser(
+        "keys", help="Signing keys (ADR-0066 decision 11): init (each account), "
+                     "setup | certify | renew | revoke (root)",
+    )
+    keys_sub = p_keys.add_subparsers(dest="keys_action", required=True)
+    p_kinit = keys_sub.add_parser(
+        "init", help="Make this account's signing key (or adopt one) and point "
+                     "signing.key at the certificate root will issue",
+    )
+    p_kinit.add_argument("--key", help="Adopt this private key instead of making one")
+    p_kinit.add_argument("--rotate", action="store_true",
+                         help="Move the existing key aside and make a new one")
+    root_parent = argparse.ArgumentParser(add_help=False)
+    root_parent.add_argument("--print", action="store_true",
+                             help="Print the commands as a script instead of running them")
+    root_parent.add_argument("--yes", action="store_true", help="Do not ask before changing")
+    root_parent.add_argument("--days", type=int, default=365,
+                             help="How long a certificate is valid (default 365)")
+    p_ksetup = keys_sub.add_parser(
+        "setup", parents=[root_parent],
+        help="Root: the anchor, a certificate for each account that can write the "
+             "repository, and signing.mode",
+    )
+    p_ksetup.add_argument("--mode", choices=["warn", "enforce"], default="warn",
+                          help="signing.mode to set (default warn)")
+    p_ksetup.add_argument("--anchor", help="Take this anchor key instead of making one")
+    for name, text in (
+        ("certify", "Root: certify an account's key as it is now (new, rotated, or a new account)"),
+        ("renew", "Root: reissue an account's certificate for the key already certified"),
+    ):
+        p = keys_sub.add_parser(name, parents=[root_parent], help=text)
+        p.add_argument("account")
+        p.add_argument("--role", choices=["person", "agent"],
+                       help="The role (default: the one the config proposes)")
+    p_krevoke = keys_sub.add_parser(
+        "revoke", parents=[root_parent],
+        help="Root: revoke an account's key; its ops fail unless a person re-attests them",
+    )
+    p_krevoke.add_argument("account")
+    keys_sub.add_parser(
+        "audit",
+        help="Check what signed ops rest on, a line each; exit 1 on a failure "
+             "(root sees everything; another account, what it can read)",
+    )
+
+    # --- verify ---
+    sub.add_parser(
+        "verify",
+        help="Check every op's signature against the anchors (ADR-0066); "
+             "exit 1 on any failure",
+    )
 
     # --- validate ---
     p_validate = sub.add_parser("validate", help="Validate tracker data")
@@ -2902,11 +3448,12 @@ def _build_parser() -> argparse.ArgumentParser:
     # --- guidance ---
     p_guidance = sub.add_parser("guidance", help="Generate stop hook guidance file")
     p_guidance.add_argument("--guidance-dir", dest="guidance_dir",
-                            help="Directory for guidance output (default: ~/hypergumbo_lab_notebook/guidance_log/)")
+                            help="Directory for guidance output (default: the config's "
+                                 "guidance directory, see paths.state_dir)")
 
     # --- check-messages ---
     p_checkmsg = sub.add_parser("check-messages",
-                                help="Show items with unread human discussion messages")
+                                help="Show items with unread discussion messages from a person")
     p_checkmsg.add_argument("--autolimit", type=int, default=None,
                             help="Limit to last N unread messages per item")
 
@@ -2943,14 +3490,28 @@ def _build_parser() -> argparse.ArgumentParser:
         help="DEPRECATED (use `reconcile`): restore pending ops from the "
         "out-of-repo journal only, leaving the repo behind the upstream",
     )
+    p_git_hook = sub.add_parser(
+        "git-hook",
+        help="What the reference-transaction and post-checkout git hooks run: "
+        "restore pending ops the git command dropped. Silent; always exits 0",
+    )
+    p_git_hook.add_argument(
+        "hook_name", metavar="HOOK",
+        help="reference-transaction or post-checkout (anything else does nothing)",
+    )
+    p_git_hook.add_argument(
+        "hook_args", metavar="ARG", nargs=argparse.REMAINDER,
+        help="the arguments git passed the hook",
+    )
     p_reconcile = sub.add_parser(
         "reconcile",
         help="Flush pending ops, fast-forward, and restore the journal — the "
         "three steps a failed post-merge pull leaves behind",
     )
     p_reconcile.add_argument(
-        "--base-branch", dest="base_branch", default="dev",
-        help="Target branch for the flush (default: dev)",
+        "--base-branch", dest="base_branch", default=None,
+        type=_branch_argument,
+        help="Target branch for the flush (default: the config's sync.branch)",
     )
     p_reconcile.add_argument(
         "--timeout", type=int, default=300,
@@ -2984,17 +3545,18 @@ def _build_parser() -> argparse.ArgumentParser:
 
     # --- reconcile-reset ---
     p_recon = sub.add_parser("reconcile-reset",
-                             help="Reset cross-tier conflict (human only)")
+                             help="Reset cross-tier conflict (person only)")
     p_recon.add_argument("item_id", help="Item ID")
 
     # --- fork-setup ---
-    sub.add_parser("fork-setup", help="Set scope to workspace (human only)")
+    sub.add_parser("fork-setup", help="Set scope to workspace (person only)")
 
     # --- migrate ---
     p_migrate = sub.add_parser("migrate", help="Migrate markdown governance files to YAML ops")
     p_migrate.add_argument("--ledger", help="Path to invariant-ledger.md (default: .agent/)")
     p_migrate.add_argument("--work-items", dest="work_items",
-                           help="Path to work_items.md (default: ~/hypergumbo_lab_notebook/)")
+                           help="Path to work_items.md (default: work_items.md in the "
+                                "config's guidance directory)")
     p_migrate.add_argument("--dry-run", dest="dry_run", action="store_true",
                            help="Report what would be done without writing files")
 
@@ -3003,8 +3565,9 @@ def _build_parser() -> argparse.ArgumentParser:
         "sync", help="Push tracker changes via streamlined PR workflow"
     )
     p_sync.add_argument(
-        "--base-branch", dest="base_branch", default="dev",
-        help="Target branch (default: dev)",
+        "--base-branch", dest="base_branch", default=None,
+        type=_branch_argument,
+        help="Target branch (default: the config's sync.branch)",
     )
     p_sync.add_argument(
         "--timeout", type=int, default=300,
@@ -3325,7 +3888,7 @@ def _cmd_batch(args: argparse.Namespace, ts: TrackerSet) -> int:
                 })
         except (
             ItemNotFoundError, AmbiguousPrefixError,
-            HumanAuthorityError, LockedFieldError, FrozenItemError,
+            PersonAuthorityError, LockedFieldError, FrozenItemError,
         ) as e:
             failed += 1
             msg = f"line {line_num}: {e}"
@@ -3415,12 +3978,13 @@ def _maybe_auto_sync(tracker_root: Path) -> None:
     (default: ``AUTO_SYNC_DEFAULT_THRESHOLD``, 80; 0 = disabled).  Runs ``preflight_check()`` and
     ``do_sync()`` if the threshold is exceeded.  All output goes to stderr
     to preserve ``--json`` stdout.  Exceptions are caught and logged — this
-    function never raises.
+    function never raises.  In a repository without the sync remote (the
+    config's ``sync.remote``) it does nothing.
 
     PR Wait Gate
     ~~~~~~~~~~~~
-    Before syncing, checks for ``.git/PR_PENDING`` (created by ``auto-pr``
-    while polling CI).  If present, waits up to 15 minutes for the
+    Before syncing, checks for ``.git/PR_PENDING``, the pull-request gate file
+    (hypergumbo's ``auto-pr`` creates it while polling CI; any tool may).  If present, waits up to 15 minutes for the
     in-flight PR to finish.  This prevents sync from advancing ``dev``
     while a feature PR is mid-CI-poll, which would cause the feature PR to
     fail with a 405 "head behind base branch" on merge.
@@ -3436,10 +4000,13 @@ def _maybe_auto_sync(tracker_root: Path) -> None:
     """
     from hypergumbo_tracker.sync import (
         AUTO_SYNC_DEFAULT_THRESHOLD,
+        PR_GATE_DESCRIPTION,
         do_sync,
         pending_sync_lines,
         preflight_check,
         prune_superseded_sync_branches,
+        remote_configured,
+        sync_target,
     )
 
     try:
@@ -3481,6 +4048,12 @@ def _maybe_auto_sync(tracker_root: Path) -> None:
         except ValueError:
             return
 
+        # No sync remote, nothing to sync to: the reminder says the changes
+        # stay local, rather than every command past the threshold reporting
+        # a failed preflight.
+        if not remote_configured(repo_root, sync_target(repo_root)[0]):
+            return
+
         lines = pending_sync_lines(repo_root)
         if lines < threshold:
             return
@@ -3493,7 +4066,8 @@ def _maybe_auto_sync(tracker_root: Path) -> None:
         pr_pending = git_dir / "PR_PENDING"
         if pr_pending.exists():
             print(
-                "auto-sync: waiting for in-flight PR to finish...",
+                "auto-sync: a pull request is in flight: waiting for "
+                f"{PR_GATE_DESCRIPTION} to be removed...",
                 file=sys.stderr,
             )
             deadline = time.monotonic() + _SYNC_PR_WAIT_TIMEOUT
@@ -3501,13 +4075,13 @@ def _maybe_auto_sync(tracker_root: Path) -> None:
                 time.sleep(_SYNC_PR_WAIT_INTERVAL)
             if pr_pending.exists():
                 print(
-                    "auto-sync: timed out waiting for in-flight PR, "
-                    "skipping sync",
+                    "auto-sync: timed out waiting for .git/PR_PENDING to be "
+                    "removed, skipping sync",
                     file=sys.stderr,
                 )
                 return
             print(
-                "auto-sync: in-flight PR finished, proceeding with sync",
+                "auto-sync: .git/PR_PENDING removed, proceeding with sync",
                 file=sys.stderr,
             )
 
@@ -3658,9 +4232,13 @@ def _warn_recover_suppressed(tracker_root: Path) -> None:
 def _print_sync_reminder(tracker_root: Path | None = None) -> None:
     """Print a short reminder about automatic sync to stderr.
 
-    Shows how many tracker lines are pending and the auto-sync threshold
-    so agents remember NOT to push or sync manually — the tracker handles
-    that automatically when the threshold is exceeded.
+    Called after a command that changed the tracker (``main`` decides), never
+    after a read-only one, where it informed nobody. Shows how many tracker
+    lines are pending and the auto-sync threshold so agents remember NOT to
+    push or sync manually — the tracker handles that automatically when the
+    threshold is exceeded. In a repository without the sync remote (the
+    config's ``sync.remote``) nothing is synced, so it says instead, in one
+    line, that the changes stay local.
 
     Never raises; silently no-ops if git or pending_sync_lines fails.
 
@@ -3672,6 +4250,8 @@ def _print_sync_reminder(tracker_root: Path | None = None) -> None:
     from hypergumbo_tracker.sync import (
         AUTO_SYNC_DEFAULT_THRESHOLD,
         pending_sync_lines,
+        remote_configured,
+        sync_target,
     )
 
     try:
@@ -3701,6 +4281,14 @@ def _print_sync_reminder(tracker_root: Path | None = None) -> None:
         except ValueError:
             threshold = AUTO_SYNC_DEFAULT_THRESHOLD
 
+        remote, _branch = sync_target(repo_root)
+        if not remote_configured(repo_root, remote):
+            print(
+                f"[tracker] No remote '{remote}' (sync.remote): tracker "
+                "changes stay in this clone; auto-sync starts once it exists.",
+                file=sys.stderr,
+            )
+            return
         lines = pending_sync_lines(repo_root)
         print(
             f"[tracker] Auto-sync is AUTOMATIC — do NOT push or sync manually."
@@ -3738,12 +4326,17 @@ def main(argv: list[str] | None = None) -> None:
         raise SystemExit(_cmd_migrate(args))
     if args.command == "recover":
         raise SystemExit(_cmd_recover(args))
+    if args.command == "git-hook":
+        from hypergumbo_tracker import git_hooks
+
+        raise SystemExit(git_hooks.run_hook([args.hook_name, *args.hook_args]))
     if args.command == "reconcile":
         raise SystemExit(_cmd_reconcile(args))
     if args.command == "sync":
         raise SystemExit(_cmd_sync(args))
     if args.command == "serve" and (args.stop or args.status):
         # --stop and --status don't need TrackerSet, but need tracker_root for PID path
+        _require_serve_extra()
         from hypergumbo_tracker.serve import (
             default_pid_path,
             get_server_status,
@@ -3832,6 +4425,9 @@ def main(argv: list[str] | None = None) -> None:
         "unstealth": _cmd_unstealth,
         "delete": _cmd_delete,
         "validate": _cmd_validate,
+        "verify": _cmd_verify,
+        "signing": _cmd_signing,
+        "keys": _cmd_keys,
         "count-todos": _cmd_count_todos,
         "hash-todos": _cmd_hash_todos,
         "guidance": _cmd_guidance,
@@ -3863,8 +4459,8 @@ def main(argv: list[str] | None = None) -> None:
         print(f"error: {e}", file=sys.stderr)
         raise SystemExit(EXIT_USER_ERROR) from e
     except (
-        HumanAuthorityError, LockedFieldError, FrozenItemError, TierMovementError,
-        EditModeNotActiveError,
+        PersonAuthorityError, LockedFieldError, FrozenItemError, TierMovementError,
+        EditModeNotActiveError, SigningError,
     ) as e:
         print(f"error: {e}", file=sys.stderr)
         raise SystemExit(EXIT_USER_ERROR) from e
@@ -3884,14 +4480,14 @@ def main(argv: list[str] | None = None) -> None:
         args.command == "tags"
         and getattr(args, "tags_action", None) is not None
     )
-    if (
+    mutated = (
         exit_code == EXIT_SUCCESS
         and (args.command in _MUTATION_COMMANDS or is_mutation_tags)
-        and not args.no_auto_sync
-    ):
+    )
+    if mutated and not args.no_auto_sync:
         _maybe_auto_sync(tracker_root)
 
-    if exit_code == EXIT_SUCCESS:
+    if mutated:
         _print_sync_reminder(tracker_root)
 
     # Last on stderr, so the most consequential line is the one closest to
@@ -3932,7 +4528,9 @@ def _render_textconv(path: str) -> str:
 
     try:
         ops = _parse_ops_file(filepath)
-        item = compile_ops(ops, item_id)
+        # A blob git hands over for a diff, with no tracker around it: the
+        # rendering judges nothing, so no gate (``htrac verify`` does that).
+        item = compile_ops(ops, item_id, gate=None)
     except CorruptFileError as e:
         # A textconv driver must NEVER write to stderr or exit non-zero on
         # content it cannot compile: git aborts the ENTIRE diff in that case,

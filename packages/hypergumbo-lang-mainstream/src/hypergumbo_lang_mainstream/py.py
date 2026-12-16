@@ -1036,6 +1036,27 @@ def _lookup_symbol_by_module(
 # guard. RE-EVALUATION TRIGGER, so this stays a decision rather than an
 # assumption: revisit if a taint entry ever declares a receiver type in the
 # module slot with a plain method name beside it.
+def _is_declaring_twin(twin: str, public: str) -> bool:
+    """``twin`` is where typeshed declares ``public`` (WI-zufis): the same leaf
+    in a submodule of ``public``'s module (``sqlite3.dbapi2.Connection`` for
+    ``sqlite3.Connection``) or in its ``_``-prefixed twin (``_socket.socket``
+    for ``socket.socket``). python.yaml rows the twin with the same
+    boundaries, a test (test_typeshed_declaring_keys) holds it so."""
+    twin_mod, public_mod = twin.rsplit(".", 1)[0], public.rsplit(".", 1)[0]
+    return twin_mod.startswith(public_mod + ".") or twin_mod == "_" + public_mod
+
+
+def _the_type_its_twins_declare(claimants: list[str]) -> str | None:
+    """The one claimant every other claimant of a leaf is a declaring twin of,
+    or None. A bare ``socket(...)`` then mints ``socket.socket`` rather than
+    being withheld: the twins name the same class (or its stub base) with
+    the same rows, so choosing the public one mis-types nothing."""
+    for public in claimants:
+        if all(c == public or _is_declaring_twin(c, public) for c in claimants):
+            return public
+    return None
+
+
 def _derive_external_constructor_types() -> dict[str, str]:
     """``{constructor key: catalog module}`` for every catalogued receiver type.
 
@@ -1050,7 +1071,9 @@ def _derive_external_constructor_types() -> dict[str, str]:
     ``DictWriter``, so a bare ``DictWriter(...)`` stays untyped while both dotted
     forms resolve. A colliding type added to the YAML degrades the same way, to
     "unreachable" (safe) instead of "attributed to its namesake" (a false positive
-    nobody would look for).
+    nobody would look for). The one resolved collision is a type and its own
+    declaring twins (:func:`_the_type_its_twins_declare`): one class, one set
+    of rows.
     """
     from hypergumbo_core.io_boundary import load_catalog
 
@@ -1067,6 +1090,10 @@ def _derive_external_constructor_types() -> dict[str, str]:
     for leaf, claimants in leaves.items():
         if len(claimants) == 1:
             derived[leaf] = claimants[0]
+            continue
+        public = _the_type_its_twins_declare(claimants)
+        if public is not None:
+            derived[leaf] = public
     # NOT catalogue-derived: the synthetic ``file`` module carries no dot and
     # hangs off no constructor name the YAML names, so deriving alone would drop
     # ``open`` and take ``f.read()`` / ``f.write()`` with it.
@@ -4071,6 +4098,11 @@ class _ModuleFiles:
         self.analyses = analyses
         self.repo_root = repo_root
         self._declared_modules = declared_modules
+        # Read here, once for the table: ``load_catalog`` reads its files on
+        # every call, and ``_started_from_outside`` is asked for every lookup
+        # of a module no path entry holds (each library module a file names).
+        from hypergumbo_core.io_boundary import load_catalog
+        self._is_stdlib_module = load_catalog("python").is_stdlib_module
         self.module_of: dict[Path, str] = {}
         self._files_by_module: dict[str, list[Path]] = {}
         self._sys_dir: dict[Path, str | None] = {}
@@ -4193,8 +4225,7 @@ class _ModuleFiles:
         top = module.split(".", 1)[0]
         if top in self._declared_modules:
             return False
-        from hypergumbo_core.io_boundary import load_catalog
-        return not load_catalog("python").is_stdlib_module(top)
+        return not self._is_stdlib_module(top)
 
     def _ancestors(self, importer: Path) -> list[Path]:
         """``importer``'s directory, then each directory above it up to the
@@ -10596,7 +10627,14 @@ def _external_constructor_type(
         # INV-kipor: a table name bound ELSEWHERE is refused the catalogued type;
         # it is still a construction of whatever the import supplied, so
         # ``from decoy import Path`` types a ``decoy.Path`` -- honest, and no row.
-        return claimed if bound == claimed else _bound_call_type(bound)
+        # A binding to a CATALOGUED declaring twin of the claimed type
+        # (``from _socket import socket``, WI-zufis) is no decoy: it is typed
+        # as itself, a type with the same rows.
+        if bound == claimed or (
+            bound in EXTERNAL_CONSTRUCTOR_TYPES and _is_declaring_twin(bound, claimed)
+        ):
+            return bound
+        return _bound_call_type(bound)
     if isinstance(func, ast.Attribute):
         chain = _unwind_attribute_chain(func)
         if chain is None:
@@ -11412,27 +11450,11 @@ def _class_directly_extends_django_model(
     return any(base in DJANGO_MODEL_BASES for base in bases)
 
 
-# Where the mode argument sits for each dual-classified primitive, as
-# ``short name -> (positional index, keyword name)``.
-#
-# WHY A TABLE AND NOT A CATALOGUE FIELD. Which names NEED discrimination is
-# derived from the catalogue (``mode_discriminated_names``) so the data stays
-# the single source of truth. Where the argument SITS is Python call-signature
-# knowledge, which belongs with the Python analyzer — a catalogue shared across
-# many languages is the wrong home for "``open``'s mode is positional
-# argument 1". ``TestCatalogueParity`` enforces that this table covers every
-# name the live catalogue flags, so the two cannot drift apart silently.
-_MODE_ARG_POSITION: dict[str, tuple[int, str]] = {
-    "open": (1, "mode"),
-    # The archive/descriptor constructors are dual-classified like open and
-    # put mode in the same seat —
-    # GzipFile(filename, mode), TarFile(name, mode), ZipFile(file, mode),
-    # FileIO(file, mode). gzip.open / tarfile.open share the "open" entry.
-    "GzipFile": (1, "mode"),
-    "TarFile": (1, "mode"),
-    "ZipFile": (1, "mode"),
-    "FileIO": (1, "mode"),
-}
+# Where the mode argument sits for each dual-classified primitive comes from
+# core's table (``io_boundary.mode_argument_for``), the one home INV-kaduh
+# gave that fact so no analyzer keeps a private copy that drifts: this
+# analyzer kept one, and the next dual row (TarFile's classmethod
+# constructors, argparse.FileType) was missing from it.
 
 
 def _io_mode_literal(call_node: ast.Call) -> str | None:
@@ -11450,10 +11472,12 @@ def _io_mode_literal(call_node: ast.Call) -> str | None:
         else func.attr if isinstance(func, ast.Attribute)
         else None
     )
-    spec = _MODE_ARG_POSITION.get(short or "")
+    from hypergumbo_core.io_boundary import mode_argument_for
+
+    spec = mode_argument_for("python", short or "")
     if spec is None:
         return None
-    position, keyword = spec
+    position, keyword = spec.position, spec.keyword
     for kw in call_node.keywords:
         if kw.arg == keyword:
             value = kw.value

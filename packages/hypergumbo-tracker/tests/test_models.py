@@ -425,7 +425,7 @@ class TestConfigLoading:
             "done", "wont_do", "deleted", "satisfied", "holding",
         ]
         assert cfg.kinds["invariant"].deprecated_statuses == ["holding"]
-        assert cfg.human_only_statuses == ["deleted"]
+        assert cfg.person_only_statuses == ["deleted"]
         assert cfg.agent_usernames == ["*_agent"]
         assert cfg.lamport_branches == ["dev", "main"]
 
@@ -451,7 +451,7 @@ class TestConfigLoading:
             "todo_hard", "todo_soft", "in_progress",
             "needs_human_review", "done", "wont_do", "deleted",
         ]
-        assert cfg.human_only_statuses == ["deleted"]
+        assert cfg.person_only_statuses == ["deleted"]
         assert "deleted" in cfg.resolved_statuses
 
     def test_config_yaml_takes_priority_over_template(self, tmp_path: Path) -> None:
@@ -662,33 +662,60 @@ class TestConfigValidation:
         with pytest.raises(ConfigValidationError, match="allowed_statuses references unknown status 'nonexistent'"):
             _parse_config_dict(raw)
 
-    def test_human_only_statuses_parsed(self) -> None:
+    def test_person_only_statuses_parsed(self) -> None:
+        raw = self._minimal_config()
+        raw["statuses"] = ["todo_hard", "done", "deleted"]
+        raw["stop_hook"]["person_only_statuses"] = ["deleted"]
+        raw["stop_hook"]["resolved_statuses"] = ["done", "deleted"]
+        cfg = _parse_config_dict(raw)
+        assert cfg.person_only_statuses == ["deleted"]
+        assert cfg.person_only_statuses == ["deleted"]
+
+    def test_former_key_human_only_statuses_still_read(self) -> None:
+        """A config written for an older tracker keeps its reserved statuses."""
         raw = self._minimal_config()
         raw["statuses"] = ["todo_hard", "done", "deleted"]
         raw["stop_hook"]["human_only_statuses"] = ["deleted"]
         raw["stop_hook"]["resolved_statuses"] = ["done", "deleted"]
         cfg = _parse_config_dict(raw)
-        assert cfg.human_only_statuses == ["deleted"]
+        assert cfg.person_only_statuses == ["deleted"]
 
-    def test_human_only_statuses_defaults_empty(self) -> None:
-        cfg = _parse_config_dict(self._minimal_config())
-        assert cfg.human_only_statuses == []
-
-    def test_human_only_statuses_unknown_reference(self) -> None:
+    def test_both_keys_equal_is_accepted(self) -> None:
         raw = self._minimal_config()
-        raw["stop_hook"]["human_only_statuses"] = ["nonexistent"]
+        raw["statuses"] = ["todo_hard", "done", "deleted"]
+        raw["stop_hook"]["human_only_statuses"] = ["deleted"]
+        raw["stop_hook"]["person_only_statuses"] = ["deleted"]
+        raw["stop_hook"]["resolved_statuses"] = ["done", "deleted"]
+        assert _parse_config_dict(raw).person_only_statuses == ["deleted"]
+
+    def test_both_keys_different_is_refused(self) -> None:
+        raw = self._minimal_config()
+        raw["statuses"] = ["todo_hard", "done", "deleted"]
+        raw["stop_hook"]["human_only_statuses"] = ["deleted"]
+        raw["stop_hook"]["person_only_statuses"] = []
+        raw["stop_hook"]["resolved_statuses"] = ["done", "deleted"]
+        with pytest.raises(ConfigValidationError, match="both set, to different lists"):
+            _parse_config_dict(raw)
+
+    def test_person_only_statuses_defaults_empty(self) -> None:
+        cfg = _parse_config_dict(self._minimal_config())
+        assert cfg.person_only_statuses == []
+
+    def test_person_only_statuses_unknown_reference(self) -> None:
+        raw = self._minimal_config()
+        raw["stop_hook"]["person_only_statuses"] = ["nonexistent"]
         with pytest.raises(ConfigValidationError, match="unknown status 'nonexistent'"):
             _parse_config_dict(raw)
 
-    def test_human_only_statuses_blocking_overlap(self) -> None:
+    def test_person_only_statuses_blocking_overlap(self) -> None:
         raw = self._minimal_config()
-        raw["stop_hook"]["human_only_statuses"] = ["todo_hard"]
-        with pytest.raises(ConfigValidationError, match="human_only_statuses and blocking_statuses overlap"):
+        raw["stop_hook"]["person_only_statuses"] = ["todo_hard"]
+        with pytest.raises(ConfigValidationError, match="person_only_statuses and blocking_statuses overlap"):
             _parse_config_dict(raw)
 
-    def test_human_only_statuses_not_list(self) -> None:
+    def test_person_only_statuses_not_list(self) -> None:
         raw = self._minimal_config()
-        raw["stop_hook"]["human_only_statuses"] = "deleted"
+        raw["stop_hook"]["person_only_statuses"] = "deleted"
         with pytest.raises(ConfigValidationError, match="must be a list"):
             _parse_config_dict(raw)
 
@@ -727,3 +754,203 @@ class TestActorResolution:
     def test_multiple_patterns(self, mock_agent_uid: None) -> None:
         by, actor = resolve_actor(["bot_*", "*_agent"])
         assert by == "agent"
+
+
+class TestSetupSectionKeys:
+    """The ``setup:`` keys: absent keeps the old behaviour, defaults carry the new."""
+
+    def test_absent_section_keeps_old_behaviour(self) -> None:
+        from helpers import make_test_config_dict
+
+        from hypergumbo_tracker.models import _parse_config_dict
+
+        config = _parse_config_dict(make_test_config_dict())
+        assert config.check_engineering_rules is True
+        assert config.create_wrapper_scripts is True
+
+    def test_null_section_is_empty(self) -> None:
+        from helpers import make_test_config_dict
+
+        from hypergumbo_tracker.models import _parse_config_dict
+
+        config = _parse_config_dict(make_test_config_dict(setup=None))
+        assert config.check_engineering_rules is True
+
+    def test_built_in_defaults_carry_the_new_value(self) -> None:
+        from hypergumbo_tracker.models import _DEFAULT_CONFIG_RAW, _parse_config_dict
+
+        assert _DEFAULT_CONFIG_RAW["setup"]["check_engineering_rules"] is False
+        assert _parse_config_dict(_DEFAULT_CONFIG_RAW).check_engineering_rules is False
+        assert _DEFAULT_CONFIG_RAW["setup"]["create_wrapper_scripts"] is False
+        assert _parse_config_dict(_DEFAULT_CONFIG_RAW).create_wrapper_scripts is False
+
+    def test_section_must_be_a_mapping(self) -> None:
+        from helpers import make_test_config_dict
+
+        from hypergumbo_tracker.models import ConfigValidationError, _parse_config_dict
+
+        with pytest.raises(ConfigValidationError, match="'setup' must be a mapping"):
+            _parse_config_dict(make_test_config_dict(setup=["x"]))
+
+    def test_value_must_be_boolean(self) -> None:
+        from helpers import make_test_config_dict
+
+        from hypergumbo_tracker.models import ConfigValidationError, _parse_config_dict
+
+        with pytest.raises(
+            ConfigValidationError, match=r"'setup\.check_engineering_rules' must be true or false",
+        ):
+            _parse_config_dict(
+                make_test_config_dict(setup={"check_engineering_rules": "yes"})
+            )
+
+    def test_create_wrapper_scripts_must_be_boolean(self) -> None:
+        from helpers import make_test_config_dict
+
+        from hypergumbo_tracker.models import ConfigValidationError, _parse_config_dict
+
+        with pytest.raises(
+            ConfigValidationError, match=r"'setup\.create_wrapper_scripts' must be true or false",
+        ):
+            _parse_config_dict(
+                make_test_config_dict(setup={"create_wrapper_scripts": 1})
+            )
+
+    def test_install_recovery_hooks_is_off_absent_and_by_default(self) -> None:
+        """Writing into a directory git runs programs from is opt-in either
+        way: absent and built-in default are both false."""
+        from helpers import make_test_config_dict
+
+        from hypergumbo_tracker.models import _DEFAULT_CONFIG_RAW, _parse_config_dict
+
+        assert _parse_config_dict(make_test_config_dict()).install_recovery_hooks is False
+        assert _DEFAULT_CONFIG_RAW["setup"]["install_recovery_hooks"] is False
+        assert _parse_config_dict(_DEFAULT_CONFIG_RAW).install_recovery_hooks is False
+        on = make_test_config_dict(setup={"install_recovery_hooks": True})
+        assert _parse_config_dict(on).install_recovery_hooks is True
+
+    def test_install_recovery_hooks_must_be_boolean(self) -> None:
+        from helpers import make_test_config_dict
+
+        from hypergumbo_tracker.models import ConfigValidationError, _parse_config_dict
+
+        with pytest.raises(
+            ConfigValidationError,
+            match=r"'setup\.install_recovery_hooks' must be true or false",
+        ):
+            _parse_config_dict(
+                make_test_config_dict(setup={"install_recovery_hooks": "yes"})
+            )
+
+
+class TestDefaultStatusKey:
+    """``default_status``: absent keeps the blocking-status rule (ruling D5)."""
+
+    def test_absent(self) -> None:
+        from helpers import make_test_config_dict
+
+        from hypergumbo_tracker.models import _parse_config_dict
+
+        assert _parse_config_dict(make_test_config_dict()).default_status is None
+
+    def test_built_in_default_is_todo_soft(self) -> None:
+        from hypergumbo_tracker.models import _DEFAULT_CONFIG_RAW, _parse_config_dict
+
+        assert _parse_config_dict(_DEFAULT_CONFIG_RAW).default_status == "todo_soft"
+
+    def test_set(self) -> None:
+        from helpers import make_test_config_dict
+
+        from hypergumbo_tracker.models import _parse_config_dict
+
+        raw = make_test_config_dict(default_status="todo_hard")
+        assert _parse_config_dict(raw).default_status == "todo_hard"
+
+    def test_unknown_status_rejected(self) -> None:
+        from helpers import make_test_config_dict
+
+        from hypergumbo_tracker.models import ConfigValidationError, _parse_config_dict
+
+        with pytest.raises(ConfigValidationError, match="'default_status' references unknown"):
+            _parse_config_dict(make_test_config_dict(default_status="wontfix"))
+
+    def test_human_only_status_rejected(self) -> None:
+        from helpers import make_test_config_dict
+
+        from hypergumbo_tracker.models import ConfigValidationError, _parse_config_dict
+
+        with pytest.raises(ConfigValidationError, match="'default_status' is reserved to a person"):
+            _parse_config_dict(make_test_config_dict(default_status="deleted"))
+
+    @pytest.mark.parametrize("value", [["todo_soft"], {"todo_soft": 1}, 3, True])
+    def test_a_value_that_is_not_a_name_is_a_validation_error(self, value: object) -> None:
+        """Not a TypeError (``[todo_soft] in set`` is unhashable): ``setup
+        configure`` and setup's checks catch only ConfigValidationError."""
+        from helpers import make_test_config_dict
+
+        from hypergumbo_tracker.models import ConfigValidationError, _parse_config_dict
+
+        with pytest.raises(ConfigValidationError, match="'default_status' must be a status name"):
+            _parse_config_dict(make_test_config_dict(default_status=value))
+
+    def test_repo_with_no_config_gets_todo_soft(self, tmp_path: Path) -> None:
+        """No config.yaml and no template: load_config falls back to the defaults."""
+        from hypergumbo_tracker.models import load_config
+
+        assert load_config(tmp_path).default_status == "todo_soft"
+
+
+class TestPrecedenceGateKeys:
+    """``stop_hook.precedence_gate``: off unless turned on, absent included."""
+
+    def test_absent_is_off_with_the_default_model(self) -> None:
+        from helpers import make_test_config_dict
+
+        from hypergumbo_tracker.models import (
+            DEFAULT_PRECEDENCE_GATE_MODEL,
+            _parse_config_dict,
+        )
+
+        config = _parse_config_dict(make_test_config_dict())
+        assert config.precedence_gate_enabled is False
+        assert config.precedence_gate_model == DEFAULT_PRECEDENCE_GATE_MODEL
+
+    def test_built_in_defaults_name_both_keys(self) -> None:
+        from hypergumbo_tracker.models import (
+            _DEFAULT_CONFIG_RAW,
+            DEFAULT_PRECEDENCE_GATE_MODEL,
+        )
+
+        assert _DEFAULT_CONFIG_RAW["stop_hook"]["precedence_gate"] == {
+            "enabled": False, "model": DEFAULT_PRECEDENCE_GATE_MODEL,
+        }
+
+    def test_on_with_model(self) -> None:
+        from helpers import make_test_config_dict
+
+        from hypergumbo_tracker.models import _parse_config_dict
+
+        raw = make_test_config_dict()
+        raw["stop_hook"]["precedence_gate"] = {"enabled": True, "model": "a/b"}
+        config = _parse_config_dict(raw)
+        assert config.precedence_gate_enabled is True
+        assert config.precedence_gate_model == "a/b"
+
+    @pytest.mark.parametrize(
+        ("gate", "message"),
+        [
+            ("on", "'stop_hook.precedence_gate' must be a mapping"),
+            ({"enabled": "yes"}, "'stop_hook.precedence_gate.enabled' must be true or false"),
+            ({"model": ""}, "'stop_hook.precedence_gate.model' must be a non-empty string"),
+            ({"model": 3}, "'stop_hook.precedence_gate.model' must be a non-empty string"),
+        ],
+    )
+    def test_invalid(self, gate: Any, message: str) -> None:
+        from helpers import make_test_config_dict
+
+        from hypergumbo_tracker.models import ConfigValidationError, _parse_config_dict
+
+        raw = make_test_config_dict()
+        raw["stop_hook"]["precedence_gate"] = gate
+        with pytest.raises(ConfigValidationError, match=message):
+            _parse_config_dict(raw)

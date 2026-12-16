@@ -334,3 +334,58 @@ class TestWolframResolvedBy:
         calls = {e.dst.split(":")[-2]: e for e in result.edges if e.edge_type == "calls"}
         assert calls["f"].resolved_by == "name"
         assert calls["Sin"].resolved_by is None
+
+
+class TestWolframShapeId:
+    """A function carries the shape of its whole assignment, right-hand side
+    included; a variable carries none (WI-gifak)."""
+
+    def test_functions_carry_a_body_shape(self, tmp_path: Path) -> None:
+        (tmp_path / "s.wl").write_text(
+            "one[a_] := If[a > 1, 1, 2]\n"
+            "two[b_] := If[b > 3, 3, 4]\n"
+            "three[c_] := Module[{t = c}, While[t > 0, t--]; t]\n"
+            "four := 5\n"
+            "x = 6\n"
+        )
+        result = analyze_wolfram(tmp_path)
+        by_name = {s.name: s for s in result.symbols}
+        # Reach.
+        assert {"one", "two", "three", "four", "x"} <= set(by_name)
+        assert by_name["one"].shape_id and by_name["one"].shape_id == by_name["two"].shape_id
+        assert by_name["three"].shape_id and by_name["three"].shape_id != by_name["one"].shape_id
+        # A delayed value is a function: its right-hand side is its body.
+        assert by_name["four"].kind == "function" and by_name["four"].shape_id
+        assert by_name["x"].kind == "variable" and by_name["x"].shape_id is None
+
+    def test_a_control_flow_head_is_part_of_the_shape(self, tmp_path: Path) -> None:
+        """``If[...]`` and ``Max[...]`` with the same arguments are one
+        ``call`` skeleton to a walker that drops text; the control-flow heads
+        are kept as keywords, so they differ while two ``If`` clones still
+        share one shape."""
+        (tmp_path / "k.wl").write_text(
+            "one[a_] := If[a > 1, 2, 3]\n"
+            "two[b_] := If[b > 4, 5, 6]\n"
+            "other[c_] := Max[c > 1, 2, 3]\n"
+            "loop[d_] := While[d > 1, d--]\n"
+            "call[e_] := Print[e > 1, e--]\n"
+        )
+        result = analyze_wolfram(tmp_path)
+        by_name = {s.name: s for s in result.symbols}
+        assert {"one", "two", "other", "loop", "call"} <= set(by_name)  # reach
+        assert by_name["one"].shape_id and by_name["one"].shape_id == by_name["two"].shape_id
+        assert by_name["other"].shape_id and by_name["other"].shape_id != by_name["one"].shape_id
+        assert by_name["loop"].shape_id and by_name["loop"].shape_id != by_name["call"].shape_id
+
+    def test_a_name_spelled_like_a_keyword_is_still_a_name(self, tmp_path: Path) -> None:
+        """A keyword's text counts only as a call's head: a parameter or a
+        local spelled ``Return`` is an ordinary name, so the definition has the
+        shape of the same definition written with ``x``."""
+        (tmp_path / "n.wl").write_text(
+            "kw[Return_] := Module[{Break = Return}, If[Break > 1, Break, 0]]\n"
+            "plain[x_] := Module[{y = x}, If[y > 1, y, 0]]\n"
+        )
+        result = analyze_wolfram(tmp_path)
+        by_name = {s.name: s for s in result.symbols}
+        assert {"kw", "plain"} <= set(by_name)  # reach
+        assert by_name["kw"].shape_id and by_name["kw"].shape_id == by_name["plain"].shape_id

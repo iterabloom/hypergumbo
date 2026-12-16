@@ -22,7 +22,9 @@ Key features:
   write-through on mutations, and corruption recovery.
 - **Journal:** Out-of-repo mirror of every op, written inside the store's
   own file lock, so no in-repo git command can lose a pending op.
-  ``recover`` union-restores from it; the git hooks call it automatically.
+  ``recover`` union-restores from it; the recovery git hooks
+  (``git_hooks``, which ``htrac setup`` installs on the config's opt-in) call
+  it automatically.
 
 Beyond storage, the package ships the surfaces that consume it:
 
@@ -65,4 +67,4 @@ __all__ = [
     "validate_all",
     "validate_ops_file",
 ]
-__version__ = "0.12.1"
+__version__ = "0.13.0"

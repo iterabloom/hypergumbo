@@ -29,6 +29,8 @@ from unittest.mock import MagicMock, call, patch
 
 import pytest
 
+from helpers import make_test_config
+
 from hypergumbo_tracker.journal import (
     RecoverSuppressionLock,
     _flock_is_held,
@@ -71,6 +73,20 @@ from hypergumbo_tracker.sync_log import (
     init_sync_log,
     write_log,
 )
+
+
+@pytest.fixture(autouse=True)
+def _hypergumbo_sync_target(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Sync to ``origin``/``dev``, as a config without a ``sync`` section does.
+
+    These tests build repositories with no tracker config, which load the
+    built-in defaults (``origin``/``main``); what they pin is hypergumbo's
+    sync, whose config has no ``sync`` section. ``test_sync_target`` tests
+    the section itself.
+    """
+    from hypergumbo_tracker import sync
+
+    monkeypatch.setattr(sync, "sync_target", lambda _repo_root: ("origin", "dev"))
 
 
 @pytest.fixture
@@ -1543,7 +1559,11 @@ class TestPreflightCheck:
         )
         result = preflight_check(tmp_path)
         assert not result.ok
-        assert "auto-pr in flight" in result.error
+        assert result.error == (
+            "a pull request is in flight: .git/PR_PENDING, the pull-request gate "
+            "file (hypergumbo's auto-pr writes it while its pull request is in "
+            "flight) exists. Wait until it is removed."
+        )
 
     @patch("hypergumbo_tracker.sync._git")
     @patch("hypergumbo_tracker.sync._load_env")
@@ -3859,14 +3879,14 @@ class TestCmdSync:
             "hypergumbo_tracker.sync.preflight_check"
         ) as mock_pre:
             mock_pre.return_value = PreflightResult(
-                ok=False, error="auto-pr in flight"
+                ok=False, error="a pull request is in flight"
             )
             with pytest.raises(SystemExit) as exc_info:
                 main(["sync"])
 
         assert exc_info.value.code == 1
         captured = capsys.readouterr()
-        assert "auto-pr in flight" in captured.err
+        assert "a pull request is in flight" in captured.err
 
     @patch("subprocess.run")
     def test_sync_success(
@@ -4278,13 +4298,17 @@ class TestPendingSyncLines:
         assert "HEAD" in diff_call.args[1:]
 
 
+#: A config without a ``sync`` section: remote ``origin``, branch ``dev``.
+_ORIGIN_DEV = make_test_config()
+
+
 class TestSyncSetupCheck:
     """Tests for _check_sync_prerequisites — setup wizard check #21."""
 
     def test_no_repo_root(self, tmp_path: Path) -> None:
         from hypergumbo_tracker.setup import _check_sync_prerequisites
 
-        result = _check_sync_prerequisites(tmp_path, repo_root=None)
+        result = _check_sync_prerequisites(tmp_path, repo_root=None, config=_ORIGIN_DEV)
         assert result.status == "ok"
         assert "skipped" in result.message.lower()
 
@@ -4299,7 +4323,7 @@ class TestSyncSetupCheck:
         with patch("subprocess.run") as mock_run:
             mock_run.return_value = _make_completed_process(returncode=1)
             result = _check_sync_prerequisites(
-                tmp_path, repo_root=tmp_path
+                tmp_path, repo_root=tmp_path, config=_ORIGIN_DEV
             )
 
         assert result.status == "warn"
@@ -4326,7 +4350,7 @@ class TestSyncSetupCheck:
                 _make_completed_process(stdout="u@e.com\n"),  # user.email
             ]
             result = _check_sync_prerequisites(
-                tmp_path, repo_root=tmp_path
+                tmp_path, repo_root=tmp_path, config=_ORIGIN_DEV
             )
 
         assert result.status == "warn"
@@ -4353,7 +4377,7 @@ class TestSyncSetupCheck:
                 _make_completed_process(stdout=""),  # user.email (empty)
             ]
             result = _check_sync_prerequisites(
-                tmp_path, repo_root=tmp_path
+                tmp_path, repo_root=tmp_path, config=_ORIGIN_DEV
             )
 
         assert result.status == "warn"
@@ -4380,7 +4404,7 @@ class TestSyncSetupCheck:
                 _make_completed_process(stdout="u@e.com\n"),  # user.email
             ]
             result = _check_sync_prerequisites(
-                tmp_path, repo_root=tmp_path
+                tmp_path, repo_root=tmp_path, config=_ORIGIN_DEV
             )
 
         assert result.status == "ok"
@@ -4410,7 +4434,7 @@ class TestSyncSetupCheck:
                 _make_completed_process(stdout="u@e.com\n"),  # user.email
             ]
             result = _check_sync_prerequisites(
-                tmp_path, repo_root=tmp_path
+                tmp_path, repo_root=tmp_path, config=_ORIGIN_DEV
             )
 
         assert result.status == "ok"
@@ -4447,7 +4471,7 @@ class TestSyncSetupCheckForgeToken:
                 _make_completed_process(stdout="User\n"),
                 _make_completed_process(stdout="u@e.com\n"),
             ]
-            return _check_sync_prerequisites(tmp_path, repo_root=tmp_path)
+            return _check_sync_prerequisites(tmp_path, repo_root=tmp_path, config=_ORIGIN_DEV)
 
     @pytest.mark.parametrize("origin", [
         "https://github.com/o/r.git",
@@ -4535,10 +4559,14 @@ class TestSyncSetupCheckForgeToken:
         present: str,
     ) -> None:
         """The setup check and sync read one table, so they cannot disagree."""
-        from hypergumbo_tracker.sync import FORGE_TOKEN_VARS
+        from hypergumbo_tracker.sync import FORGEJO_TOKEN_VARS
 
         result = self._run(tmp_path, monkeypatch, origin, f"{present}=t\n")
-        assert (result.status == "ok") == (FORGE_TOKEN_VARS[backend] == present)
+        read = (
+            _ORIGIN_DEV.sync_github_token_env if backend == "github"
+            else FORGEJO_TOKEN_VARS
+        )
+        assert (result.status == "ok") == (present in read)
 
 
 # ---------------------------------------------------------------------------

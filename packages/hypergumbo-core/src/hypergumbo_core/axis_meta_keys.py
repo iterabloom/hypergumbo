@@ -1953,6 +1953,33 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 "The raw SCIP symbol string of the edge's source (the "
                 "enclosing definition), before ``resolve_symbol`` mapped it to "
                 "a hypergumbo id. Kept for index round-trip fidelity."),
+    MetaKeySpec("slot_type_owner", AXIS_EDGE_META,
+                "On an unresolved call edge whose module slot names a TYPE: "
+                "the owner path the type is defined at (``io`` for the slot "
+                "``io.TextIOWrapper``), stated by the producer that knows the "
+                "kind of each part of the slot, never inferred from its "
+                "spelling (ADR-0016 §7 oracle 1). scip-python stamps it from "
+                "the SCIP descriptors (namespace parts then type parts). Read "
+                "by ``IoBoundaryCatalog.module_io_is_enumerated``: a "
+                "``module_completeness`` grant on the owner vouches for the "
+                "types defined at it, never for a child module. Absent means "
+                "unknown, and the slot is matched exactly. PER CALL SITE: two "
+                "producers stating different owners leave "
+                "``slot_type_owner_values`` and no stamp.",
+                applicable_edge_types=_CALL_FAMILY_EDGE_TYPES,
+                per_call_site=True),
+    MetaKeySpec("interface_declarer", AXIS_EDGE_META,
+                "On a module-less call edge: the interface whose stub "
+                "declares the callee (``typing.Mapping`` for "
+                "``os.environ.get``), stated by a type-aware producer that "
+                "resolved the call to a protocol or abstract base and so "
+                "learned nothing about the receiver's module "
+                "(``interface_declarers.is_interface_declarer``, WI-pajoj). "
+                "It is what the receiver satisfies, never where the code "
+                "that runs lives, so no consumer may read it as the module. "
+                "PER CALL SITE.",
+                applicable_edge_types=_CALL_FAMILY_EDGE_TYPES,
+                per_call_site=True),
     MetaKeySpec("scip_dst_symbol", AXIS_EDGE_META,
                 "The raw SCIP symbol string of the edge's target (the "
                 "referenced symbol or the relationship's other end), before "

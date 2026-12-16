@@ -609,3 +609,73 @@ let classify x = if x > 0 then 1 else 0
         for s in result.symbols:
             if s.kind != "function":
                 assert s.cyclomatic_complexity is None, (s.kind, s.name)
+
+
+class TestFsharpShapeIds:
+    """A declaration that holds code has a shape (WI-gifak); an abstract slot
+    and a type of slots alone have none (no body)."""
+
+    def test_code_has_a_shape_and_a_slot_has_none(self, tmp_path: Path) -> None:
+        make_fsharp_file(tmp_path, "Demo.fs", """module Demo
+
+type Shape(r: float) =
+    member this.Scale(k: float) =
+        if k > 1.0 then r * k else r
+    abstract member Describe : unit -> string
+    default this.Describe() = "shape"
+    new() = Shape(1.0)
+
+[<AbstractClass>]
+type Slots() =
+    abstract member Go : int -> int
+
+let run x =
+    if x > 10 then 1 else 2
+
+""")
+        symbols = analyze_fsharp(tmp_path).symbols
+        shaped = {(s.kind, s.name) for s in symbols if s.shape_id}
+        assert {
+            ("class", "Shape"), ("method", "Shape.Scale"), ("method", "Shape.Describe"),
+            ("constructor", "Shape.new"), ("function", "run"),
+        } <= shaped
+        unshaped = [
+            (s.kind, s.name, "abstract" in s.modifiers) for s in symbols
+            if s.shape_id is None and s.kind != "file"
+        ]
+        assert sorted(unshaped) == [
+            ("class", "Slots", True),
+            ("method", "Shape.Describe", True),
+            ("method", "Slots.Go", True),
+            ("module", "Demo", False),
+        ]
+
+    def test_and_partners_are_not_in_a_functions_shape(self, tmp_path: Path) -> None:
+        """``let rec f ... and g ...`` is one ``function_or_value_defn`` holding
+        both; f's shape is its own definition only, so three functions with
+        one own body and different ``and`` partners, and a lone one, share it."""
+        make_fsharp_file(tmp_path, "Demo.fs", """module Demo
+
+let rec alpha x =
+    if x > 10 then 1 else 2
+and helper y = y
+
+let rec alpha2 x =
+    if x > 10 then 1 else 2
+and helper2 y =
+    match y with
+    | 1 -> 2
+    | _ -> 3
+
+let rec alpha3 x =
+    if x > 10 then 1 else 2
+and helper3 y = y + 1
+and other3 z = z
+
+let alpha4 x =
+    if x > 10 then 1 else 2
+
+""")
+        by_name = {s.name: s for s in analyze_fsharp(tmp_path).symbols}
+        shapes = {by_name[n].shape_id for n in ("alpha", "alpha2", "alpha3", "alpha4")}
+        assert len(shapes) == 1 and None not in shapes, shapes

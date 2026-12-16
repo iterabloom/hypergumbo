@@ -1,22 +1,5 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
-
-# WI-gokuv: the hooks test the recovery-suppression LOCK, not the file. A helper
-# that HOLDS the lock for the duration of one command, the way auto-pr and
-# do_sync hold it for a run. `flock -x <fd>` in a subshell that keeps the fd open
-# is the whole mechanism; when the subshell exits the OS drops it, which is the
-# property the conversion exists for.
-with_recover_lock_held() {
-  local marker="$1"; shift
-  (
-    exec 9>"$marker"
-    flock -x 9 || exit 1
-    printf 'pid=%s started=%s holder=test\n' "$$" "$(date +%s)" >"$marker"
-    "$@"
-  )
-}
-
-# SPDX-License-Identifier: AGPL-3.0-or-later
 set -u
 
 # ==============================================================================
@@ -749,13 +732,15 @@ else
   echo "⚠️  Skipping stop hook tests: $STOP_HOOK not found"
 fi
 
-# 8b. reference-transaction hook tests (auto-recover dropped tracker ops)
+# 8b. reference-transaction hook tests (restore dropped tracker ops)
 # ------------------------------------------------------------------------------
-# The reference-transaction hook fires `tracker recover` after a ref update so a
-# working-tree-rewriting command (git reset --hard / git checkout — both update
-# the worktree BEFORE the ref, so the hook fires after the ops are dropped) is
-# self-healed from the out-of-repo journal. This is a REQUIRED hook (committed to
-# .githooks/), so its absence is a failure, not a skip.
+# The hook hands git's arguments and stdin to `scripts/tracker git-hook
+# reference-transaction`, which decides whether to restore pending ops from the
+# out-of-repo journal (states, reflog actions, fetches, the suppression lock:
+# packages/hypergumbo-tracker/tests/test_git_hooks.py tests those decisions, and
+# test_recovery_hooks.py a real reset --hard followed by the restore). These
+# tests pin the hand-off with a stub tracker that records what it received. This
+# is a REQUIRED hook (committed to .githooks/), so its absence is a failure.
 
 REFTX_HOOK="$SCRIPT_DIR/reference-transaction"
 
@@ -764,7 +749,6 @@ echo "========================================================"
 echo "REFERENCE-TRANSACTION HOOK TESTS"
 echo "========================================================"
 
-# TEST: the hook file exists (required hook).
 echo "--------------------------------------------------------"
 echo "TEST: reference-transaction hook file exists"
 if [[ -f "$REFTX_HOOK" ]]; then
@@ -775,13 +759,23 @@ else
   ((FAIL_COUNT++))
 fi
 
+# A sandbox repo with the real hook installed via core.hooksPath and a stub
+# scripts/tracker that appends its arguments, then its stdin, to a log. The
+# stub's exit status comes from $REFTX_DIR/.stub-status so a test can make it
+# fail. Paths are baked in absolutely so the stub works from any CWD.
+make_stub_tracker() {
+  local dir="$1"
+  cat > "$dir/scripts/tracker" <<TRK
+#!/bin/bash
+echo "ARGS \$*" >> "$dir/.tracker-calls"
+while IFS= read -r line; do echo "STDIN \$line" >> "$dir/.tracker-calls"; done
+exit "\$(cat "$dir/.stub-status" 2>/dev/null || echo 0)"
+TRK
+  chmod +x "$dir/scripts/tracker"
+}
+
 if [[ -f "$REFTX_HOOK" ]]; then
   REFTX_DIR="$(mktemp -d -t hypergumbo-reftx-test.XXXXXX)"
-
-  # Sandbox git repo: real reference-transaction hook installed via core.hooksPath,
-  # plus a stub scripts/tracker that records each invocation (and drops a sentinel
-  # on `recover`). The log/sentinel paths are baked in absolutely so the stub works
-  # regardless of the CWD git hands the hook.
   git -C "$REFTX_DIR" init -q
   git -C "$REFTX_DIR" config user.email test@example.com
   git -C "$REFTX_DIR" config user.name "Test"
@@ -789,112 +783,66 @@ if [[ -f "$REFTX_HOOK" ]]; then
   cp "$REFTX_HOOK" "$REFTX_DIR/.githooks/reference-transaction"
   chmod +x "$REFTX_DIR/.githooks/reference-transaction"
   git -C "$REFTX_DIR" config core.hooksPath .githooks
-
-  cat > "$REFTX_DIR/scripts/tracker" <<TRK
-#!/bin/bash
-echo "\$*" >> "$REFTX_DIR/.tracker-calls"
-[[ "\$1" == "recover" ]] && : > "$REFTX_DIR/.recover-ran"
-exit 0
-TRK
-  chmod +x "$REFTX_DIR/scripts/tracker"
+  make_stub_tracker "$REFTX_DIR"
 
   reftx_calls() { cat "$REFTX_DIR/.tracker-calls" 2>/dev/null; }
-  reset_reftx_log() { rm -f "$REFTX_DIR/.tracker-calls" "$REFTX_DIR/.recover-ran"; }
+  reset_reftx_log() { rm -f "$REFTX_DIR/.tracker-calls" "$REFTX_DIR/.stub-status"; }
 
-  # TEST: state=committed → hook invokes `tracker recover`.
   echo "--------------------------------------------------------"
-  echo "TEST: reference-transaction committed → calls 'tracker recover'"
+  echo "TEST: reference-transaction committed → hands args and stdin to 'tracker git-hook'"
   reset_reftx_log
-  ( cd "$REFTX_DIR" && echo "" | ./.githooks/reference-transaction committed ) >/dev/null 2>&1
-  if reftx_calls | grep -qx "recover"; then
-    echo "  ✅ PASS (recover invoked on committed)"
+  ( cd "$REFTX_DIR" && printf '0000 1111 refs/heads/dev\n' | ./.githooks/reference-transaction committed ) >/dev/null 2>&1
+  if reftx_calls | grep -qx "ARGS git-hook reference-transaction committed" \
+     && reftx_calls | grep -qx "STDIN 0000 1111 refs/heads/dev"; then
+    echo "  ✅ PASS (arguments and ref lines handed over)"
     ((PASS_COUNT++))
   else
-    echo "  ❌ FAIL (expected 'recover' on committed; got: $(reftx_calls))"
+    echo "  ❌ FAIL (expected the git-hook call with the ref line; got: $(reftx_calls))"
     ((FAIL_COUNT++))
   fi
 
+  for state in prepared aborted; do
+    echo "--------------------------------------------------------"
+    echo "TEST: reference-transaction $state → no tracker call"
+    reset_reftx_log
+    ( cd "$REFTX_DIR" && echo "" | ./.githooks/reference-transaction "$state" ) >/dev/null 2>&1
+    if [[ -z "$(reftx_calls)" ]]; then
+      echo "  ✅ PASS (no call on $state)"
+      ((PASS_COUNT++))
+    else
+      echo "  ❌ FAIL ($state should be a no-op; got: $(reftx_calls))"
+      ((FAIL_COUNT++))
+    fi
+  done
 
-  # TEST: recover-suppression lock HELD → hook SKIPS recover.
-  # The tracker's own git operations (do_sync, auto-pr) hold this lock for their
-  # whole run so the hook does not restore journalled-uncommitted ops mid-merge —
-  # which otherwise collides with the very ff that reconciles them.
+  # A real `git reset --hard` fires the hook in the committed state: the wiring
+  # from git to the tracker, end to end.
   echo "--------------------------------------------------------"
-  echo "TEST: reference-transaction committed + recover lock HELD → skips recover"
-  reset_reftx_log
-  with_recover_lock_held "$REFTX_DIR/.git/tracker-recover-disabled" \
-    bash -c 'cd "$1" && echo "" | ./.githooks/reference-transaction committed' _ "$REFTX_DIR" >/dev/null 2>&1
-  if [[ -z "$(reftx_calls)" ]]; then
-    echo "  ✅ PASS (recover skipped while the lock is held)"
-    ((PASS_COUNT++))
-  else
-    echo "  ❌ FAIL (a held lock must suppress recover; got: $(reftx_calls))"
-    ((FAIL_COUNT++))
-  fi
-  rm -f "$REFTX_DIR/.git/tracker-recover-disabled"
-
-  # TEST: the file left behind with NO live holder → hook still recovers.
-  # This is the shape a SIGKILLed auto-pr leaves, and the exact state that used
-  # to disable self-healing silently for ten hours (WI-pohir). It must now be
-  # inert — this is the difference arm that makes the test above mean something.
-  echo "--------------------------------------------------------"
-  echo "TEST: reference-transaction committed + UNHELD leftover file → still recovers"
-  reset_reftx_log
-  touch "$REFTX_DIR/.git/tracker-recover-disabled"
-  ( cd "$REFTX_DIR" && echo "" | ./.githooks/reference-transaction committed ) >/dev/null 2>&1
-  if [[ -n "$(reftx_calls)" ]]; then
-    echo "  ✅ PASS (a leftover file suppresses nothing)"
-    ((PASS_COUNT++))
-  else
-    echo "  ❌ FAIL (an unheld leftover file must NOT suppress recover)"
-    ((FAIL_COUNT++))
-  fi
-  rm -f "$REFTX_DIR/.git/tracker-recover-disabled"
-
-  # TEST: state=prepared → no tracker call.
-  echo "--------------------------------------------------------"
-  echo "TEST: reference-transaction prepared → no tracker call"
-  reset_reftx_log
-  ( cd "$REFTX_DIR" && echo "" | ./.githooks/reference-transaction prepared ) >/dev/null 2>&1
-  if [[ -z "$(reftx_calls)" ]]; then
-    echo "  ✅ PASS (no call on prepared)"
-    ((PASS_COUNT++))
-  else
-    echo "  ❌ FAIL (prepared should be a no-op; got: $(reftx_calls))"
-    ((FAIL_COUNT++))
-  fi
-
-  # TEST: state=aborted → no tracker call.
-  echo "--------------------------------------------------------"
-  echo "TEST: reference-transaction aborted → no tracker call"
-  reset_reftx_log
-  ( cd "$REFTX_DIR" && echo "" | ./.githooks/reference-transaction aborted ) >/dev/null 2>&1
-  if [[ -z "$(reftx_calls)" ]]; then
-    echo "  ✅ PASS (no call on aborted)"
-    ((PASS_COUNT++))
-  else
-    echo "  ❌ FAIL (aborted should be a no-op; got: $(reftx_calls))"
-    ((FAIL_COUNT++))
-  fi
-
-  # TEST: a real `git reset --hard` fires the hook (state=committed) → recover runs.
-  # This proves the wiring end-to-end: git reset --hard updates the worktree, THEN
-  # the ref, firing reference-transaction committed → our hook → tracker recover.
-  echo "--------------------------------------------------------"
-  echo "TEST: real 'git reset --hard' fires hook → recover runs"
+  echo "TEST: real 'git reset --hard' fires hook → tracker git-hook runs"
   git -C "$REFTX_DIR" commit -q --allow-empty -m c1
   git -C "$REFTX_DIR" commit -q --allow-empty -m c2
   reset_reftx_log   # clear the calls the two commits themselves triggered
   git -C "$REFTX_DIR" reset --hard HEAD~1 -q >/dev/null 2>&1
-  if [[ -f "$REFTX_DIR/.recover-ran" ]]; then
-    echo "  ✅ PASS (reset --hard triggered hook → recover)"
+  if reftx_calls | grep -qx "ARGS git-hook reference-transaction committed"; then
+    echo "  ✅ PASS (reset --hard reached tracker git-hook)"
     ((PASS_COUNT++))
   else
-    echo "  ❌ FAIL (reset --hard did not trigger recover)"
+    echo "  ❌ FAIL (reset --hard did not reach tracker git-hook; got: $(reftx_calls))"
     ((FAIL_COUNT++))
   fi
 
-  # TEST: missing scripts/tracker → hook still exits 0 (must never block a git op).
+  echo "--------------------------------------------------------"
+  echo "TEST: a failing tracker → hook still exits 0"
+  reset_reftx_log
+  echo 3 > "$REFTX_DIR/.stub-status"
+  if ( cd "$REFTX_DIR" && echo "" | ./.githooks/reference-transaction committed ) >/dev/null 2>&1; then
+    echo "  ✅ PASS (hook exits 0 when the tracker fails)"
+    ((PASS_COUNT++))
+  else
+    echo "  ❌ FAIL (hook must exit 0 whatever the tracker does)"
+    ((FAIL_COUNT++))
+  fi
+
   echo "--------------------------------------------------------"
   echo "TEST: missing scripts/tracker → hook exits 0 (degrades silently)"
   REFTX_NOTRK="$(mktemp -d -t hypergumbo-reftx-notrk.XXXXXX)"
@@ -910,59 +858,16 @@ TRK
   fi
   rm -rf "$REFTX_NOTRK"
 
-  # TEST: GIT_REFLOG_ACTION=merge → skip recover (a constructive merge/pull/rebase
-  # brings ops rather than dropping them; recover would restore a journalled op
-  # untracked and abort the merge's own ff).
-  echo "--------------------------------------------------------"
-  echo "TEST: reference-transaction committed + GIT_REFLOG_ACTION=merge → skips recover"
-  reset_reftx_log
-  ( cd "$REFTX_DIR" && echo "" | GIT_REFLOG_ACTION="merge origin/dev" ./.githooks/reference-transaction committed ) >/dev/null 2>&1
-  if [[ -z "$(reftx_calls)" ]]; then
-    echo "  ✅ PASS (recover skipped for merge reflog action)"
-    ((PASS_COUNT++))
-  else
-    echo "  ❌ FAIL (merge reflog action should skip recover; got: $(reftx_calls))"
-    ((FAIL_COUNT++))
-  fi
-
-  # TEST: stdin lists only remote-tracking refs → skip recover (a fetch never
-  # drops working-tree ops, so there is nothing to recover).
-  echo "--------------------------------------------------------"
-  echo "TEST: reference-transaction committed + only remote-tracking refs → skips recover"
-  reset_reftx_log
-  ( cd "$REFTX_DIR" && printf '%s %s %s\n' 0000 1111 refs/remotes/origin/dev | env -u GIT_REFLOG_ACTION ./.githooks/reference-transaction committed ) >/dev/null 2>&1
-  if [[ -z "$(reftx_calls)" ]]; then
-    echo "  ✅ PASS (recover skipped for fetch — only remote-tracking refs)"
-    ((PASS_COUNT++))
-  else
-    echo "  ❌ FAIL (remote-tracking-only update should skip recover; got: $(reftx_calls))"
-    ((FAIL_COUNT++))
-  fi
-
-  # TEST: a LOCAL ref update (refs/heads) with no merge/pull/rebase reflog action
-  # still recovers — preserves the reset --hard durability path.
-  echo "--------------------------------------------------------"
-  echo "TEST: reference-transaction committed + local refs/heads → still recovers"
-  reset_reftx_log
-  ( cd "$REFTX_DIR" && printf '%s %s %s\n' 0000 1111 refs/heads/dev | env -u GIT_REFLOG_ACTION ./.githooks/reference-transaction committed ) >/dev/null 2>&1
-  if reftx_calls | grep -qx "recover"; then
-    echo "  ✅ PASS (local ref update still recovers — reset --hard path intact)"
-    ((PASS_COUNT++))
-  else
-    echo "  ❌ FAIL (local ref update must still recover; got: $(reftx_calls))"
-    ((FAIL_COUNT++))
-  fi
-
   rm -rf "$REFTX_DIR"
 fi
 
-# 8c. post-checkout hook tests (branch checkout self-heals dropped tracker ops)
+# 8c. post-checkout hook tests (branch checkout restores dropped tracker ops)
 # ------------------------------------------------------------------------------
 # `git checkout <branch>` retargets HEAD as a SYMBOLIC ref, which does NOT fire
-# `reference-transaction` — so the reference-transaction hook can't self-heal a
-# checkout that drops pending ops. post-checkout fires after a branch switch and
-# closes that gap. Only on branch checkouts ($3 == 1), and skipped while the
-# tracker's own reconciliation holds the recover-disabled marker.
+# reference-transaction, so post-checkout covers it. The hook hands its three
+# arguments to `scripts/tracker git-hook post-checkout` on a branch checkout
+# (flag 1) only; the tracker decides the rest (the suppression lock:
+# test_git_hooks.py).
 
 PCO_HOOK="$SCRIPT_DIR/post-checkout"
 
@@ -978,73 +883,46 @@ if [[ -f "$PCO_HOOK" ]]; then
   cp "$PCO_HOOK" "$PCO_DIR/.githooks/post-checkout"
   chmod +x "$PCO_DIR/.githooks/post-checkout"
   git -C "$PCO_DIR" config core.hooksPath .githooks
+  make_stub_tracker "$PCO_DIR"
 
-  cat > "$PCO_DIR/scripts/tracker" <<TRK
-#!/bin/bash
-[[ "\$1" == "recover" ]] && : > "$PCO_DIR/.recover-ran"
-exit 0
-TRK
-  chmod +x "$PCO_DIR/scripts/tracker"
+  pco_calls() { cat "$PCO_DIR/.tracker-calls" 2>/dev/null; }
+  reset_pco() { rm -f "$PCO_DIR/.tracker-calls" "$PCO_DIR/.stub-status"; }
 
-  pco_ran() { [[ -f "$PCO_DIR/.recover-ran" ]]; }
-  reset_pco() { rm -f "$PCO_DIR/.recover-ran"; }
-
-  # TEST: branch checkout (flag 1) → recover runs.
   echo "--------------------------------------------------------"
-  echo "TEST: post-checkout branch switch (flag=1) → calls 'tracker recover'"
+  echo "TEST: post-checkout (flag=1) → hands its arguments to 'tracker git-hook'"
   reset_pco
   ( cd "$PCO_DIR" && ./.githooks/post-checkout 0000000 1111111 1 ) >/dev/null 2>&1
-  if pco_ran; then
-    echo "  ✅ PASS (recover invoked on branch checkout)"
+  if pco_calls | grep -qx "ARGS git-hook post-checkout 0000000 1111111 1"; then
+    echo "  ✅ PASS (arguments handed over)"
     ((PASS_COUNT++))
   else
-    echo "  ❌ FAIL (branch checkout should self-heal via recover)"
+    echo "  ❌ FAIL (expected the git-hook call; got: $(pco_calls))"
     ((FAIL_COUNT++))
   fi
 
-  # TEST: file checkout (flag 0) → no recover (`git checkout -- file`).
   echo "--------------------------------------------------------"
-  echo "TEST: post-checkout file checkout (flag=0) → no recover"
+  echo "TEST: post-checkout (flag=0, a file checkout) → starts no tracker"
   reset_pco
   ( cd "$PCO_DIR" && ./.githooks/post-checkout 0000000 1111111 0 ) >/dev/null 2>&1
-  if ! pco_ran; then
-    echo "  ✅ PASS (no recover on file checkout)"
+  if [[ -z "$(pco_calls)" ]]; then
+    echo "  ✅ PASS (no tracker call)"
     ((PASS_COUNT++))
   else
-    echo "  ❌ FAIL (file checkout must not trigger recover)"
+    echo "  ❌ FAIL (expected no call; got: $(pco_calls))"
     ((FAIL_COUNT++))
   fi
 
-  # TEST: branch checkout + recover lock HELD → skip recover.
   echo "--------------------------------------------------------"
-  echo "TEST: post-checkout branch switch + recover lock HELD → skips recover"
+  echo "TEST: post-checkout with a failing tracker → exits 0"
   reset_pco
-  with_recover_lock_held "$PCO_DIR/.git/tracker-recover-disabled" \
-    bash -c 'cd "$1" && ./.githooks/post-checkout 0000000 1111111 1' _ "$PCO_DIR" >/dev/null 2>&1
-  if ! pco_ran; then
-    echo "  ✅ PASS (recover skipped while the lock is held)"
+  echo 3 > "$PCO_DIR/.stub-status"
+  if ( cd "$PCO_DIR" && ./.githooks/post-checkout 0000000 1111111 1 ) >/dev/null 2>&1; then
+    echo "  ✅ PASS (exit 0; post-checkout's status would become git checkout's)"
     ((PASS_COUNT++))
   else
-    echo "  ❌ FAIL (a held lock must suppress recover on checkout)"
+    echo "  ❌ FAIL (post-checkout must exit 0 whatever the tracker does)"
     ((FAIL_COUNT++))
   fi
-  rm -f "$PCO_DIR/.git/tracker-recover-disabled"
-
-  # TEST: UNHELD leftover file → post-checkout still recovers. The difference
-  # arm for the test above; see the reference-transaction pair for why.
-  echo "--------------------------------------------------------"
-  echo "TEST: post-checkout branch switch + UNHELD leftover file → still recovers"
-  reset_pco
-  touch "$PCO_DIR/.git/tracker-recover-disabled"
-  ( cd "$PCO_DIR" && ./.githooks/post-checkout 0000000 1111111 1 ) >/dev/null 2>&1
-  if pco_ran; then
-    echo "  ✅ PASS (a leftover file suppresses nothing)"
-    ((PASS_COUNT++))
-  else
-    echo "  ❌ FAIL (an unheld leftover file must NOT suppress recover)"
-    ((FAIL_COUNT++))
-  fi
-  rm -f "$PCO_DIR/.git/tracker-recover-disabled"
 
   rm -rf "$PCO_DIR"
 else

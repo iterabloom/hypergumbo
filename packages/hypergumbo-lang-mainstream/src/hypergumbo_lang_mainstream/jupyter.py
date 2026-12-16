@@ -40,6 +40,15 @@ method takes py.py's method formula (``py.python_method_stable_id``: kind
 ``method``, its class's id as owner; owner ruling 2026-11-30), so a notebook
 cell and the same code in a module hash every def alike on their own anchors.
 
+Shapes (WI-gifak decision D1)
+-----------------------------
+Every function, method and class takes py.py's own ``ast`` shape
+(``py._compute_shape_id``: the kind, the def or class node type and the
+skeleton of its body), as a ``.py`` module's does. The language stays
+``jupyter``, and ``repeat-finder`` compares within one language, so a
+notebook function clusters with notebook functions only, never with the same
+code in a module.
+
 Why This Design
 ---------------
 Notebooks are JSON containers around code cells. Rather than duplicating the
@@ -84,6 +93,7 @@ from hypergumbo_lang_mainstream.py import (
     _class_body_defs,
     _compute_cyclomatic_complexity,
     _compute_line_span,
+    _compute_shape_id,
     _compute_stable_id,
     _python_visibility_modifiers,
     python_callable_stable_id,
@@ -303,6 +313,8 @@ def _analyze_notebook_file(
             # INV-loguk: Python-AST CC/LOC over the function node.
             cyclomatic_complexity=_compute_cyclomatic_complexity(node),
             line_span=_compute_line_span(node),
+            # WI-gifak decision D1: py.py's own ``ast`` shape of the def.
+            shape_id=_compute_shape_id(node, kind),
         )
 
     # A method is emitted by its class (as ``Class.m``); the walk reaching
@@ -344,6 +356,7 @@ def _analyze_notebook_file(
                     node, containing_stable_id=file_stable_id, name=class_name,
                     qualified_name=".".join(scope_chain(node) + [class_name]),
                 ),
+                shape_id=_compute_shape_id(node, "class"),
             )
             symbols.append(class_symbol)
             symbol_by_name[class_name] = class_symbol

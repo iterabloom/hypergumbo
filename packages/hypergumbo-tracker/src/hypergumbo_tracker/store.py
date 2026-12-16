@@ -11,13 +11,31 @@ This module provides the core storage operations for the tracker:
   globally unique for merge=union correctness.
 - **Proquint IDs:** Content-hash IDs using SHA-256 + proquint encoding.
   Same logical item → same ID, natural deduplication.
-- **compile_ops():** Pure function that folds an op log into current item state.
-  LWW for scalars, accumulation for sets, Lamport-clock-ordered.
+- **compile_ops():** Folds an op log into current item state.
+  LWW for scalars, accumulation for sets, Lamport-clock-ordered. With signing
+  off (the default) it is a pure function of the ops. With a gate, the item's
+  ops first pass `gate.screen`, so the result also depends on the gate's
+  verdicts, and a check may run `ssh-keygen` and append to the user's
+  verified-ops cache.
 - **Lamport clock:** Cross-branch causal ordering via git cat-file --batch.
 - **SimHash:** Fast locality-sensitive fingerprinting for near-duplicate
   detection on add().
 - **CRUD:** add(), update(), discuss(), lock/unlock methods with advisory
   file locking (flock) around appends.
+- **Signed ops and principals (ADR-0066, ADR-0067):** Every writer of an
+  item op (add(), `_append_op`, TrackerSet's reconcile) goes through
+  `seal_op`. It stamps `for` on an agent's op from the config's `acts_for`
+  (`stamp_principal`) and, unless `signing.mode` is `off`, signs the op as
+  it reads back from its serialized text with the account's key
+  (`Store.signing_key`), appending `sig` last. Without a usable key,
+  `enforce` refuses the write (SigningError) and `warn` writes the op
+  unsigned, warning once per store. On read, compile_ops() screens the
+  item's ops through the store's `OpGate` and records each failure in
+  `rejected_ops`; under `warn` a failing op is still applied, under
+  `enforce` it is dropped, and an item left with no create op raises
+  RejectedCreateError. Ops in the global edit-mode log get the `for` stamp
+  but are neither signed nor screened. Op fields this release does not
+  know (such as `sig`) survive reserialization.
 - **Two-user sharing:** A human and an agent uid can share one tracker. Ops
   files are opened 0o664 and `.ops/` is made setgid 2775, with the umask
   cleared so the mode bits hold; `_ensure_dir_group_writable` repairs a
@@ -38,8 +56,8 @@ This module provides the core storage operations for the tracker:
   from a field in the kind's `fields_schema` only in spelling unless
   `force_field_key` is set. A removal in update() is never refused, because
   deleting an offending key is the remedy.
-- **Human-authority gates:** The actor is resolved from the OS uid
-  (`resolve_actor`). Agents get HumanAuthorityError for human-only statuses,
+- **Person-authority gates:** The actor is resolved from the OS uid
+  (`resolve_actor`). Agents get PersonAuthorityError for person-only statuses,
   discuss_clear, lock/unlock, freeze/unfreeze, repair_drift and edit-mode
   on/off, and LockedFieldError for touching a field locked on HEAD or any
   Lamport branch.
@@ -54,7 +72,7 @@ This module provides the core storage operations for the tracker:
   refreshes it. drift_check() compares ops file and sentinel byte-for-byte;
   repair_drift() restores the ops file from the sentinel via temp file plus
   rename.
-- **Edit mode and message ops:** Human-only edit_mode_on()/edit_mode_off()
+- **Edit mode and message ops:** Person-only edit_mode_on()/edit_mode_off()
   append to a global log, `.edit-mode/edit-mode.ops`, kept outside `.ops/` so
   sync never touches it and ignored entirely if an agent uid owns it. While a
   window is open, delete_msg()/undelete_msg()/edit_msg_text() append message
@@ -105,10 +123,20 @@ from ruamel.yaml.scalarstring import DoubleQuotedScalarString
 
 from hypergumbo_tracker import journal
 from hypergumbo_tracker.field_keys import check_field_key
+from hypergumbo_tracker.signing import (
+    OpGate,
+    SigningError,
+    SigningKey,
+    sign_op,
+    user_settings_path,
+    user_signing_key,
+)
 from hypergumbo_tracker.models import (
+    is_person,
     CompiledItem,
     DiscussionEntry,
     TrackerConfig,
+    default_status_for,
     load_config,
     resolve_actor,
 )
@@ -143,12 +171,22 @@ class LockedFieldError(Exception):
     """Raised when an agent attempts to modify a field that is locked."""
 
 
-class HumanAuthorityError(Exception):
-    """Raised when an agent attempts an operation reserved for humans."""
+class PersonAuthorityError(Exception):
+    """Raised when an agent attempts an act reserved to a person (ADR-0067)."""
+
+
+#: The former name of ``PersonAuthorityError``, kept for code that catches it.
+HumanAuthorityError = PersonAuthorityError
 
 
 class CorruptFileError(Exception):
     """Raised when an ops file cannot be parsed or compiled."""
+
+
+class RejectedCreateError(CorruptFileError):
+    """An item's create op failed its signature under ``enforce``, so the
+    item has no state to compile (ADR-0066 decision 8). Reported by
+    ``htrac validate``, never silently skipped there."""
 
 
 class DiscussionRateLimitError(Exception):
@@ -173,7 +211,7 @@ class CycleError(Exception):
 # ---------------------------------------------------------------------------
 
 # Canonical field order for op serialization
-_COMMON_FIELD_ORDER = ["op", "at", "by", "actor", "clock", "nonce"]
+_COMMON_FIELD_ORDER = ["op", "at", "by", "actor", "for", "clock", "nonce"]
 
 _CREATE_DATA_FIELD_ORDER = [
     "kind", "title", "status", "priority", "parent", "tags",
@@ -263,7 +301,9 @@ def _prepare_op_for_yaml(op_dict: dict[str, Any]) -> CommentedMap:
 
     Applies double-quoting to fields that need it (title, description, message,
     fields.* string values) and canonical field ordering.
-    Common fields (op, at, by, actor, clock, nonce) never need double-quoting.
+    Common fields (op, at, by, actor, clock, nonce) never need double-quoting;
+    ``for`` is an account name like ``actor``. Any field not named here is
+    kept, double-quoted when a string, after the known ones.
     """
     op_type = op_dict.get("op", "")
     result = CommentedMap()
@@ -353,7 +393,70 @@ def _prepare_op_for_yaml(op_dict: dict[str, Any]) -> CommentedMap:
         if "reason" in op_dict:
             result["reason"] = _double_quote(op_dict["reason"])
 
+    # Fields this release does not know are kept, after the ones it does:
+    # ops are rewritten when an item moves or is reconciled between tiers,
+    # and a field added by a later release (``sig``, ADR-0066) must survive
+    # that. Releases up to 0.12.1 drop them (ADR-0067, open question 1).
+    for key, val in op_dict.items():
+        if key not in result:
+            result[key] = _double_quote(val) if isinstance(val, str) else val
+
     return result
+
+
+def stamp_principal(op_dict: dict[str, Any], acts_for: dict[str, str]) -> None:
+    """Record whom an agent op is for (ADR-0067 decision 3), in place.
+
+    Every writer of a new op calls this just before serializing it, so the
+    field cannot depend on which command wrote the op. A person's op is for
+    its author and gets no field; an agent account root has not mapped gets
+    none either, and reads as "for: not recorded". An op that already says
+    whom it is for keeps it (ops are copied between tiers, never re-authored).
+    """
+    if "for" in op_dict or is_person(op_dict.get("by")):
+        return
+    principal = acts_for.get(str(op_dict.get("actor", "")))
+    if principal:
+        op_dict["for"] = principal
+
+
+#: ``Store._signing_key`` before the user's settings are read.
+_UNRESOLVED = object()
+
+def seal_op(item_id: str, op_dict: dict[str, Any], store: Store) -> str:
+    """The text of a new op, as every writer of an item op appends it.
+
+    Stamps ``for`` (ADR-0067), serializes, and, unless ``signing.mode`` is
+    ``off``, signs the op as it reads back from that text (ADR-0066 decision
+    2: values as ``compile()`` reads them) and serializes it again with the
+    ``sig`` field last. Without a usable key, ``enforce`` refuses the write
+    (``SigningError``) and ``warn`` writes the op unsigned and says so on
+    stderr, once per store (so once per command), so turning on ``warn`` before every account
+    has a key does not stop anyone writing.
+    """
+    stamp_principal(op_dict, store.config.acts_for)
+    op_dict.setdefault("nonce", _make_nonce())
+    text = _serialize_op(op_dict)
+    mode = store.config.signing_mode
+    if mode == "off":
+        return text
+    try:
+        key = store.signing_key()
+        if key is None:
+            raise SigningError(
+                "this account has no signing key: set signing.key in "
+                f"{user_settings_path()} (htrac keys setup makes one)"
+            )
+        written = _parse_ops_bytes(text.encode())[0]
+        op_dict["sig"] = sign_op(item_id, written, key)
+    except SigningError as e:
+        if mode == "enforce":
+            raise SigningError(f"not written (signing.mode is enforce): {e}") from e
+        if not store.warned_unsigned:
+            store.warned_unsigned = True
+            print(f"warning: ops are written unsigned: {e}", file=sys.stderr)
+        return text
+    return _serialize_op(op_dict)
 
 
 def _serialize_op(op_dict: dict[str, Any]) -> str:
@@ -591,7 +694,7 @@ def _item_text_for_simhash(data: dict[str, Any]) -> str:
 
 
 # ---------------------------------------------------------------------------
-# compile() — pure function
+# compile() — fold an op log (gate-screened when signing is on)
 # ---------------------------------------------------------------------------
 
 
@@ -605,30 +708,68 @@ def _op_sort_key(op_dict: dict[str, Any]) -> tuple[int, str, int, str]:
     clock = op_dict.get("clock", 0)
     at = op_dict.get("at", "")
     by = op_dict.get("by", "agent")
-    actor_rank = 0 if by == "human" else 1
+    actor_rank = 0 if is_person(by) else 1
     nonce = op_dict.get("nonce", "")
     return (clock, at, actor_rank, nonce)
 
 
-def compile_ops(ops: list[dict[str, Any]], item_id: str = "") -> CompiledItem:
+def _principal_of(op_dict: dict[str, Any]) -> str:
+    """An op's ``for``, or "" when it records none. A person's op is for its
+    author, so a ``for`` on one is not read; a value that is not one account
+    name reads as not recorded rather than failing the compile."""
+    principal = op_dict.get("for")
+    if is_person(op_dict.get("by")) or not isinstance(principal, str):
+        return ""
+    return principal
+
+
+def compile_ops(
+    ops: list[dict[str, Any]],
+    item_id: str = "",
+    *,
+    gate: OpGate | None = None,
+    local_ops: list[dict[str, Any]] | None = None,
+) -> CompiledItem:
     """Compile an op log (list of op dicts) into a CompiledItem.
 
-    Pure function: deterministic given the same input ops (regardless of
-    order in the file). Sorts ops by (clock, timestamp, actor_rank) and
-    folds them to produce current state.
+    Deterministic given the same input ops (regardless of order in the
+    file) and the same gate verdicts. Sorts ops by (clock, timestamp,
+    actor_rank) and folds them to produce current state.
 
     Args:
         ops: List of parsed op dicts from an ops file.
         item_id: The item's ID (used for the compiled item's id field).
+        gate: The signature gate (ADR-0066 decisions 5 and 8), or None when
+            ``signing.mode`` is ``off``. Every production call passes it
+            by name, None included where it says why
+            (``test_signing.py::test_every_production_compile_names_its_gate``),
+            so no caller compiles past it by omission. The item's ops go through
+            ``gate.screen``; its rejections become ``rejected_ops``.
+        local_ops: Ops from this clone's edit-mode log, applied without the
+            gate: that log never leaves the clone, and its file's owner is
+            what ``Store._read_edit_mode_ops`` checks. An edit-mode op
+            inside the item's own file is screened like any other.
 
     Returns:
         CompiledItem with all fields populated from the op log.
 
     Raises:
-        CorruptFileError: If no create op is found.
+        CorruptFileError: If no create op is found, including when the
+            gate rejected the item's create op under ``enforce``.
     """
     if not ops:
         raise CorruptFileError("Empty op log — no create op found")
+    rejected: list[dict[str, Any]] = []
+    if gate is not None:
+        ops, rejected = gate.screen(item_id, ops)
+        refused_create = next((r for r in rejected if r["op"] == "create"), None)
+        if refused_create is not None and gate.mode != "warn" and not any(
+            o.get("op") == "create" for o in ops
+        ):
+            raise RejectedCreateError(
+                f"create op rejected (signing.mode enforce): {refused_create['reason']}"
+            )
+    ops = ops + (local_ops or [])
 
     # Sort by Lamport clock order
     sorted_ops = sorted(ops, key=_op_sort_key)
@@ -728,6 +869,7 @@ def compile_ops(ops: list[dict[str, Any]], item_id: str = "") -> CompiledItem:
                 at=op_dict.get("at", ""),
                 message=op_dict.get("message", ""),
                 nonce=op_dict.get("nonce", ""),
+                principal=_principal_of(op_dict),
             ))
 
         elif op_type == "discuss_clear":
@@ -741,6 +883,7 @@ def compile_ops(ops: list[dict[str, Any]], item_id: str = "") -> CompiledItem:
                 message=op_dict.get("message", ""),
                 is_summary=True,
                 nonce=op_dict.get("nonce", ""),
+                principal=_principal_of(op_dict),
             )]
 
         elif op_type == "lock":
@@ -767,6 +910,7 @@ def compile_ops(ops: list[dict[str, Any]], item_id: str = "") -> CompiledItem:
     if item.updated_at < item.created_at:
         item.updated_at = item.created_at
 
+    item.rejected_ops = rejected
     return item
 
 
@@ -836,7 +980,7 @@ def _apply_edit_mode_message_ops(
         op_type = op.get("op")
         if op_type == "edit-mode-on":
             # By-human gate (defense in depth; OS-perm verification lives elsewhere)
-            if op.get("by") != "human":
+            if not is_person(op.get("by")):
                 continue
             at = _parse_iso_timestamp(op.get("at", ""))
             if at is None:
@@ -850,7 +994,7 @@ def _apply_edit_mode_message_ops(
             open_end = at + datetime.timedelta(seconds=ttl)
             open_cap = cap
         elif op_type == "edit-mode-off":
-            if op.get("by") != "human":
+            if not is_person(op.get("by")):
                 continue
             at = _parse_iso_timestamp(op.get("at", ""))
             if at is None:
@@ -911,40 +1055,6 @@ def _apply_edit_mode_message_ops(
             entry.edit_history.append(entry.message)
             entry.message = new_text
             cap_used[ws] += 1
-
-
-# ---------------------------------------------------------------------------
-# Unread human message helpers
-# ---------------------------------------------------------------------------
-
-
-def has_unread_human_messages(item: CompiledItem) -> bool:
-    """True if the item's discussion ends with a human message.
-
-    Single-agent assumption: a trailing human message means the agent
-    hasn't replied yet.  Empty discussions return False.
-    """
-    if not item.discussion:
-        return False
-    return item.discussion[-1].by == "human"
-
-
-def unread_human_messages(item: CompiledItem) -> list[DiscussionEntry]:
-    """Return trailing consecutive human-authored discussion entries.
-
-    Scans backward from end, collecting by=="human" entries until
-    hitting an agent entry or the start.  Returns chronological order.
-    """
-    if not item.discussion:
-        return []
-    result: list[DiscussionEntry] = []
-    for entry in reversed(item.discussion):
-        if entry.by == "human":
-            result.append(entry)
-        else:
-            break
-    result.reverse()
-    return result
 
 
 # ---------------------------------------------------------------------------
@@ -1116,12 +1226,28 @@ class Store:
             parent directory.
     """
 
-    def __init__(self, ops_dir: Path, config: TrackerConfig | None = None) -> None:
+    def __init__(
+        self, ops_dir: Path, config: TrackerConfig | None = None,
+        gate: OpGate | None = None,
+    ) -> None:
         self._ops_dir = ops_dir
+        #: The signature gate every compile of this store's items passes
+        #: (ADR-0066); None when ``signing.mode`` is ``off``.
+        self.gate = gate
         if config is None:
             config = load_config(ops_dir.parent)
         self._config = config
         self._last_list: list[str] = []
+        self._signing_key: SigningKey | None | object = _UNRESOLVED
+        #: Whether ``seal_op`` has said it wrote an op of this store unsigned.
+        self.warned_unsigned = False
+
+    def signing_key(self) -> SigningKey | None:
+        """This account's key (``signing.key`` in the user's settings), read
+        once per store; ``SigningError`` when the setting is unusable."""
+        if self._signing_key is _UNRESOLVED:
+            self._signing_key = user_signing_key()
+        return self._signing_key  # type: ignore[return-value]
 
     @property
     def ops_dir(self) -> Path:
@@ -1283,20 +1409,7 @@ class Store:
 
         kind_config = self._config.kinds[kind]
         if status is None:
-            # Pick default: first blocking status that's in allowed_statuses
-            # (so invariants don't default to todo_hard)
-            if kind_config.allowed_statuses is not None:
-                status = next(
-                    (s for s in self._config.blocking_statuses
-                     if s in kind_config.allowed_statuses),
-                    kind_config.allowed_statuses[0],
-                )
-            else:
-                status = (
-                    self._config.blocking_statuses[0]
-                    if self._config.blocking_statuses
-                    else "todo_hard"
-                )
+            status = default_status_for(self._config, kind)
 
         # Check per-kind allowed_statuses (reject deprecated with helpful message)
         if kind_config.allowed_statuses is not None and status not in kind_config.allowed_statuses:
@@ -1341,10 +1454,10 @@ class Store:
 
         by, actor = resolve_actor(self._config.agent_usernames)
 
-        # Check human-only statuses
-        if by == "agent" and status in self._config.human_only_statuses:
-            raise HumanAuthorityError(
-                f"Status '{status}' requires human authority."
+        # Check person-only statuses
+        if not is_person(by) and status in self._config.person_only_statuses:
+            raise PersonAuthorityError(
+                f"Status '{status}' requires a person."
             )
 
         nonce = _make_nonce()
@@ -1404,7 +1517,7 @@ class Store:
             "data": data,
         }
 
-        serialized = _serialize_op(op_dict)
+        serialized = seal_op(item_id, op_dict, self)
 
         # Write with flock.  Use os.open with explicit mode (0o664) and
         # temporarily clear umask so group-write is preserved for two-user
@@ -1439,7 +1552,7 @@ class Store:
                 os.fsync(f.fileno())
                 # Durability: mirror to the out-of-repo journal inside the
                 # flock so no working-tree git op can lose this create op.
-                journal.mirror_op(item_path, serialized)
+                journal.mirror_op(item_path, serialized, self._config.state_dir)
             finally:
                 fcntl.flock(f.fileno(), fcntl.LOCK_UN)
 
@@ -1472,18 +1585,18 @@ class Store:
 
         by, actor = resolve_actor(self._config.agent_usernames)
 
-        # Check human-only statuses
-        if by == "agent" and set_fields:
+        # Check person-only statuses
+        if not is_person(by) and set_fields:
             new_status = set_fields.get("status")
-            if new_status and new_status in self._config.human_only_statuses:
-                raise HumanAuthorityError(
-                    f"Status '{new_status}' requires human authority."
+            if new_status and new_status in self._config.person_only_statuses:
+                raise PersonAuthorityError(
+                    f"Status '{new_status}' requires a person."
                 )
 
         # Check per-kind allowed_statuses (reject deprecated with helpful message)
         if set_fields and "status" in set_fields:
             ops = _parse_ops_file(item_path)
-            compiled = compile_ops(ops, item_id)
+            compiled = compile_ops(ops, item_id, gate=self.gate)
             kind_config = self._config.kinds.get(compiled.kind)
             if kind_config and kind_config.allowed_statuses is not None:
                 new_status = set_fields["status"]
@@ -1539,7 +1652,7 @@ class Store:
             custom_keys.extend(k for k, v in nested.items() if v is not None)
         if custom_keys:
             kind_for_fields = compile_ops(
-                _parse_ops_file(item_path), item_id,
+                _parse_ops_file(item_path), item_id, gate=self.gate,
             ).kind
             kind_config_for_fields = self._config.kinds.get(kind_for_fields)
             declared = (
@@ -1553,9 +1666,9 @@ class Store:
                 )
 
         # Check locked fields
-        if by == "agent":
+        if not is_person(by):
             ops = _parse_ops_file(item_path)
-            compiled = compile_ops(ops, item_id)
+            compiled = compile_ops(ops, item_id, gate=self.gate)
             all_fields_touched: set[str] = set()
             if set_fields:
                 all_fields_touched.update(set_fields.keys())
@@ -1575,7 +1688,7 @@ class Store:
                 if field_name in locked:
                     raise LockedFieldError(
                         f"Field '{field_name}' on {item_id} is locked. "
-                        f"Ask the human to unlock it."
+                        f"Ask a person to unlock it."
                     )
 
         nonce = _make_nonce()
@@ -1613,12 +1726,12 @@ class Store:
         Args:
             item_id: Item ID or prefix.
             message: Discussion message (ignored if clear=True).
-            clear: If True, append a discuss_clear op (human-authority only).
+            clear: If True, append a discuss_clear op (person-authority only).
             summarize: If True, append a discuss_summarize op.
 
         Raises:
             ItemNotFoundError: If item doesn't exist.
-            HumanAuthorityError: If agent tries discuss_clear.
+            PersonAuthorityError: If agent tries discuss_clear.
             LockedFieldError: If discussion is locked for agent.
             DiscussionRateLimitError: If daily rate limit exceeded.
         """
@@ -1631,9 +1744,9 @@ class Store:
         by, actor = resolve_actor(self._config.agent_usernames)
 
         if clear:
-            if by == "agent":
-                raise HumanAuthorityError(
-                    "discuss_clear requires human authority"
+            if not is_person(by):
+                raise PersonAuthorityError(
+                    "discuss_clear requires a person"
                 )
             op_dict: dict[str, Any] = {
                 "op": "discuss_clear",
@@ -1647,14 +1760,14 @@ class Store:
             return
 
         # Check locked discussion field for agents
-        if by == "agent":
+        if not is_person(by):
             ops = _parse_ops_file(item_path)
-            compiled = compile_ops(ops, item_id)
+            compiled = compile_ops(ops, item_id, gate=self.gate)
             locked = compiled.locked_fields | self._cross_branch_locked_fields(item_path, item_id)
             if "discussion" in locked:
                 raise LockedFieldError(
                     f"Discussion on {item_id} is locked. "
-                    f"Ask the human to unlock it."
+                    f"Ask a person to unlock it."
                 )
 
             # Check rate limit
@@ -1662,7 +1775,7 @@ class Store:
 
         # Emit soft cap warning
         ops = _parse_ops_file(item_path)
-        compiled = compile_ops(ops, item_id)
+        compiled = compile_ops(ops, item_id, gate=self.gate)
         if len(compiled.discussion) >= _DISCUSSION_SOFT_CAP:
             warnings.warn(
                 f"Discussion on {item_id} has {len(compiled.discussion)} entries "
@@ -1701,14 +1814,14 @@ class Store:
     # -----------------------------------------------------------------------
 
     def edit_mode_on(self, ttl_seconds: int = 1800, cap_max: int = 500) -> None:
-        """Open an edit-mode window. Human-authority only.
+        """Open an edit-mode window. Reserved to a person.
 
         The window is half-open, `[start, start+ttl)`. ttl_seconds defaults
         to 30 min and may be 1 s to 60 min; cap_max (delete-msg +
         edit-msg-text ops allowed in the window) defaults to 500, the maximum.
 
         Raises:
-            HumanAuthorityError: If called by an agent.
+            PersonAuthorityError: If called by an agent.
             ValueError: If ttl_seconds or cap_max out of accepted range.
         """
         if ttl_seconds < 1 or ttl_seconds > 3600:
@@ -1716,8 +1829,8 @@ class Store:
         if cap_max < 1 or cap_max > 500:
             raise ValueError("cap_max must be in [1, 500]")
         by, actor = resolve_actor(self._config.agent_usernames)
-        if by == "agent":
-            raise HumanAuthorityError("edit-mode-on requires human authority")
+        if not is_person(by):
+            raise PersonAuthorityError("edit-mode-on requires a person")
         op_dict: dict[str, Any] = {
             "op": "edit-mode-on",
             # microsecond precision keeps adjacent global-log ops well-ordered
@@ -1734,17 +1847,17 @@ class Store:
         self._append_global_op(op_dict)
 
     def edit_mode_off(self) -> None:
-        """Close any open edit-mode window early. Human-authority only.
+        """Close any open edit-mode window early. Reserved to a person.
 
         Idempotent — writing edit-mode-off when no window is open is harmless
         (the compile pass simply ignores terminator ops with no open window).
 
         Raises:
-            HumanAuthorityError: If called by an agent.
+            PersonAuthorityError: If called by an agent.
         """
         by, actor = resolve_actor(self._config.agent_usernames)
-        if by == "agent":
-            raise HumanAuthorityError("edit-mode-off requires human authority")
+        if not is_person(by):
+            raise PersonAuthorityError("edit-mode-off requires a person")
         op_dict: dict[str, Any] = {
             "op": "edit-mode-off",
             "at": datetime.datetime.now(datetime.timezone.utc).strftime(
@@ -1768,7 +1881,7 @@ class Store:
         - ops_used: total delete-msg + edit-msg-text ops issued in this window
           across all items (uncapped undeletes excluded)
 
-        `tracker edit-mode status` prints this and is not human-gated. A
+        `tracker edit-mode status` prints this and is not person-gated. A
         message op attempted with no window open raises
         EditModeNotActiveError, so a caller that skips the status check
         still gets a clear refusal.
@@ -1780,7 +1893,7 @@ class Store:
         open_cap = 0
         open_ttl = 0
         for op in sorted(ops, key=_op_sort_key):
-            if op.get("by") != "human":
+            if not is_person(op.get("by")):
                 continue
             op_type = op.get("op")
             at = _parse_iso_timestamp(op.get("at", ""))
@@ -1921,12 +2034,14 @@ class Store:
         if not status["on"]:
             raise EditModeNotActiveError(
                 "Edit-mode is not active. This op cannot be applied. "
-                '(Human can run "tracker edit-mode on" to enable.)'
+                '(A person can run "htrac edit-mode on" to enable.)'
             )
 
         # Read current state to validate target message and tombstone status.
-        ops = _parse_ops_file(item_path) + self._read_edit_mode_ops()
-        compiled = compile_ops(ops, item_id)
+        compiled = compile_ops(
+            _parse_ops_file(item_path), item_id, gate=self.gate,
+            local_ops=self._read_edit_mode_ops(),
+        )
         target_entry: DiscussionEntry | None = next(
             (d for d in compiled.discussion if d.nonce == target_nonce),
             None,
@@ -1989,6 +2104,7 @@ class Store:
         self._ensure_dir_group_writable(self._ops_dir)
         self._ensure_edit_mode_dir()
         log_path = self.edit_mode_log_path()
+        stamp_principal(op_dict, self._config.acts_for)
         op_text = _serialize_op(op_dict) + "\n"
         # Open in append mode with O_CREAT so the file is created if absent.
         fd = os.open(
@@ -2011,10 +2127,10 @@ class Store:
     # -----------------------------------------------------------------------
 
     def lock(self, item_id: str, field_names: list[str]) -> None:
-        """Lock fields on an item. Human-authority only.
+        """Lock fields on an item. Reserved to a person.
 
         Raises:
-            HumanAuthorityError: If called by an agent.
+            PersonAuthorityError: If called by an agent.
             ItemNotFoundError: If item doesn't exist.
         """
         item_id = self._resolve_id(item_id)
@@ -2024,8 +2140,8 @@ class Store:
             raise ItemNotFoundError(f"Item not found: {item_id}")
 
         by, actor = resolve_actor(self._config.agent_usernames)
-        if by == "agent":
-            raise HumanAuthorityError("lock requires human authority")
+        if not is_person(by):
+            raise PersonAuthorityError("lock requires a person")
 
         for f in field_names:
             normalized = f.lower()
@@ -2047,10 +2163,10 @@ class Store:
         self._append_op(item_path, op_dict)
 
     def unlock(self, item_id: str, field_names: list[str]) -> None:
-        """Unlock fields on an item. Human-authority only.
+        """Unlock fields on an item. Reserved to a person.
 
         Raises:
-            HumanAuthorityError: If called by an agent.
+            PersonAuthorityError: If called by an agent.
             ItemNotFoundError: If item doesn't exist.
         """
         item_id = self._resolve_id(item_id)
@@ -2060,8 +2176,8 @@ class Store:
             raise ItemNotFoundError(f"Item not found: {item_id}")
 
         by, actor = resolve_actor(self._config.agent_usernames)
-        if by == "agent":
-            raise HumanAuthorityError("unlock requires human authority")
+        if not is_person(by):
+            raise PersonAuthorityError("unlock requires a person")
 
         for f in field_names:
             normalized = f.lower()
@@ -2087,13 +2203,13 @@ class Store:
     # -----------------------------------------------------------------------
 
     def freeze(self, item_id: str) -> None:
-        """Freeze an item by creating a sentinel file. Human-authority only.
+        """Freeze an item by creating a sentinel file. Reserved to a person.
 
         Copies the .ops file to .frozen. The sentinel blocks agent writes
         in _append_op(). The human can still modify the item.
 
         Raises:
-            HumanAuthorityError: If called by an agent.
+            PersonAuthorityError: If called by an agent.
             ItemNotFoundError: If item doesn't exist.
             ValueError: If item is already frozen.
         """
@@ -2103,8 +2219,8 @@ class Store:
             raise ItemNotFoundError(f"Item not found: {item_id}")
 
         by, actor = resolve_actor(self._config.agent_usernames)
-        if by == "agent":
-            raise HumanAuthorityError("freeze requires human authority")
+        if not is_person(by):
+            raise PersonAuthorityError("freeze requires a person")
 
         fp = self.frozen_path(item_id)
         if fp.exists():
@@ -2115,10 +2231,10 @@ class Store:
         os.chmod(fp, 0o444)
 
     def unfreeze(self, item_id: str) -> None:
-        """Remove the freeze sentinel file. Human-authority only.
+        """Remove the freeze sentinel file. Reserved to a person.
 
         Raises:
-            HumanAuthorityError: If called by an agent.
+            PersonAuthorityError: If called by an agent.
             ItemNotFoundError: If item doesn't exist.
             ValueError: If item is not frozen.
         """
@@ -2128,8 +2244,8 @@ class Store:
             raise ItemNotFoundError(f"Item not found: {item_id}")
 
         by, actor = resolve_actor(self._config.agent_usernames)
-        if by == "agent":
-            raise HumanAuthorityError("unfreeze requires human authority")
+        if not is_person(by):
+            raise PersonAuthorityError("unfreeze requires a person")
 
         fp = self.frozen_path(item_id)
         if not fp.exists():
@@ -2160,10 +2276,10 @@ class Store:
         """Restore the .ops file from the .frozen sentinel.
 
         The sentinel is authoritative — repair means reverting the ops
-        file to the approved frozen state. Human-authority only.
+        file to the approved frozen state. Reserved to a person.
 
         Raises:
-            HumanAuthorityError: If called by an agent.
+            PersonAuthorityError: If called by an agent.
             ValueError: If item is not frozen.
         """
         item_id = self._resolve_id(item_id)
@@ -2172,8 +2288,8 @@ class Store:
             raise ValueError(f"Item {item_id} is not frozen")
 
         by, actor = resolve_actor(self._config.agent_usernames)
-        if by == "agent":
-            raise HumanAuthorityError("repair-drift requires human authority")
+        if not is_person(by):
+            raise PersonAuthorityError("repair-drift requires a person")
 
         import stat
         import tempfile
@@ -2305,11 +2421,11 @@ class Store:
             if existing_ops:
                 item_id = filepath.stem.lstrip(".")
                 try:
-                    compile_ops(existing_ops, item_id)
+                    compile_ops(existing_ops, item_id, gate=self.gate)
                 except CorruptFileError:
                     raise CorruptFileError(
                         f"{filepath.name}: item is uncompilable (frozen). "
-                        f"A human must inspect the ops file before further writes."
+                        f"A person must inspect the ops file before further writes."
                     ) from None
 
         # Check freeze sentinel — block agent writes to frozen items
@@ -2318,10 +2434,10 @@ class Store:
             sentinel = self.frozen_path(item_id)
             if sentinel.exists():
                 by = op_dict.get("by", "")
-                if by == "agent":
+                if not is_person(by):
                     raise FrozenItemError(
                         f"Item {item_id} is frozen. "
-                        f"Ask the human to unfreeze it."
+                        f"Ask a person to unfreeze it."
                     )
 
         # Open with explicit mode (0o664 = rw-rw-r--) so both human and
@@ -2356,13 +2472,15 @@ class Store:
 
                 clock = _compute_lamport_clock(filepath, self._config.lamport_branches)
                 op_dict["clock"] = clock
-                serialized = _serialize_op(op_dict)
+                serialized = seal_op(
+                    self._id_from_filename(filepath), op_dict, self,
+                )
                 f.write(serialized)
                 f.flush()
                 os.fsync(f.fileno())
                 # Durability: mirror to the out-of-repo journal inside the
                 # flock so no working-tree git op can lose this appended op.
-                journal.mirror_op(filepath, serialized)
+                journal.mirror_op(filepath, serialized, self._config.state_dir)
             finally:
                 fcntl.flock(f.fileno(), fcntl.LOCK_UN)
 
@@ -2370,7 +2488,7 @@ class Store:
         if filepath.exists():
             item_id = filepath.stem.lstrip(".")
             sentinel = self.frozen_path(item_id)
-            if sentinel.exists() and op_dict.get("by") == "human":
+            if sentinel.exists() and is_person(op_dict.get("by")):
                 import shutil
                 sentinel.unlink()
                 shutil.copyfile(filepath, sentinel)
@@ -2443,7 +2561,7 @@ class Store:
                 ops = _parse_ops_bytes(content)
                 if ops:
                     try:
-                        compiled = compile_ops(ops, item_id)
+                        compiled = compile_ops(ops, item_id, gate=self.gate)
                         locked |= compiled.locked_fields
                     except CorruptFileError:
                         pass
@@ -2468,7 +2586,7 @@ class Store:
 
             try:
                 ops = _parse_ops_file(path)
-                compile_ops(ops, existing_id)
+                compile_ops(ops, existing_id, gate=self.gate)
             except CorruptFileError:
                 continue
 
@@ -2728,8 +2846,10 @@ class Store:
         item_path = self.item_path(item_id)
         if not item_path.exists():
             raise ItemNotFoundError(f"Item not found: {item_id}")
-        ops = _parse_ops_file(item_path) + self._read_edit_mode_ops()
-        item = compile_ops(ops, item_id)
+        item = compile_ops(
+            _parse_ops_file(item_path), item_id, gate=self.gate,
+            local_ops=self._read_edit_mode_ops(),
+        )
         item.frozen = self.is_frozen(item_id)
         return item
 
@@ -2742,8 +2862,10 @@ class Store:
         for path in self._list_item_files():
             item_id = self._id_from_filename(path)
             try:
-                ops = _parse_ops_file(path) + edit_mode_ops
-                item = compile_ops(ops, item_id)
+                item = compile_ops(
+                    _parse_ops_file(path), item_id, gate=self.gate,
+                    local_ops=edit_mode_ops,
+                )
                 item.frozen = self.is_frozen(item_id)
                 items.append(item)
             except CorruptFileError:
@@ -2804,7 +2926,7 @@ class Store:
                     continue
                 # Cache miss — parse, compile, upsert
                 ops = _parse_ops_file(path)
-                item = compile_ops(ops, item_id)
+                item = compile_ops(ops, item_id, gate=self.gate)
                 item.frozen = self.is_frozen(item_id)
                 stat = path.stat()
                 cache.upsert(item_id, item, stat.st_mtime, stat.st_size)

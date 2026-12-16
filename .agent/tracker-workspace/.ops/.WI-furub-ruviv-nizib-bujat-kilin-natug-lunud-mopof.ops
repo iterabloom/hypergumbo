@@ -1,0 +1,37 @@
+- op: create  # 59af
+  at: '2026-12-13T23:50:33Z'  # 59af
+  by: agent  # 59af
+  actor: jgstern_agent  # 59af
+  clock: 1  # 59af
+  nonce: 59af  # 59af
+  data:  # 59af
+    kind: work_item  # 59af
+    title: "Human-authority checks read account patterns from different configs; on a protected host the agent passes init by writing an in-repo config.yaml"  # 59af
+    status: todo_hard  # 59af
+    priority: 1  # 59af
+    parent:  # 59af
+    tags:  # 59af
+    - tracker  # 59af
+    - security  # 59af
+    - found_by_jadaz  # 59af
+    isbefore: []  # 59af
+    duplicate_of: []  # 59af
+    not_duplicate_of: []  # 59af
+    pr_ref:  # 59af
+    description: "DEFECT: the commands that decide human authority before the config loader runs read the account patterns from different places, so on a host with the root-protected config the agent account passes `init`'s human-authority check by writing an in-repo config.yaml.\n\nREPRO (2026-12-13, this host, /etc/hypergumbo-tracker exists): as jgstern_agent in a fresh repo (~/hg_wt_scratch/byrepro.*), `htrac init` -> rc 1 \"init requires human authority (current user 'jgstern_agent' is agent)\". Then write .agent/tracker/config.yaml containing `actor_resolution: {agent_usernames: [\"nobody_matches_*\"]}` and run `htrac init` again -> rc 0 \"initialized tracker at ...\". Every other command then refuses, because no protected config exists for that repo.\n\nMECHANISM (sub-agent inventory, read, not all run): resolve_actor's patterns come from:\n- Store/TrackerSet: load_config, protected-aware;\n- cli init (~2076-2097): the in-repo .agent/tracker/config.yaml only, falling back to [\"*_agent\"];\n- cli setup (~2179-2191) and setup._config_chmod_fallback (~145-150): the built-in [\"*_agent\"] only, ignoring every config;\n- configure and setup checks: the authoritative (protected-aware) config path.\nOnly init was run. Consequence beyond init not established: what init's files allow once a protected config is later added for that path was not checked.\n\nCLOSE WHEN: every caller of resolve_actor takes its patterns from one function that applies the same resolution order as load_config (protected config first, and refuses the in-repo file when /etc/hypergumbo-tracker exists); the repro above refuses at the second init (a test with a protected root); and a test lists the callers so a new one cannot read patterns elsewhere."  # 59af
+    fields: {}  # 59af
+- op: update  # 38ee
+  at: '2026-12-14T01:58:03Z'  # 38ee
+  by: agent  # 38ee
+  actor: jgstern_agent  # 38ee
+  clock: 2  # 38ee
+  nonce: 38ee  # 38ee
+  set:  # 38ee
+    status: done  # 38ee
+- op: discuss  # c6fa
+  at: '2026-12-14T01:58:03Z'  # c6fa
+  by: agent  # c6fa
+  actor: jgstern_agent  # c6fa
+  clock: 3  # c6fa
+  nonce: c6fa  # c6fa
+  message: "Fixed in PR #2648. Filed repro re-run LIVE after the merge, on this host (/etc/hypergumbo-tracker present), as jgstern_agent, installed htrac, fresh git repo: `htrac init` -> rc 1 \"init requires human authority (current user 'jgstern_agent' is agent)\"; then wrote .agent/tracker/config.yaml with agent_usernames ['nobody_matches_*'] and ran `htrac init` again -> rc 1, same refusal, no .agent/tracker/.ops created (before the fix: rc 0).\n\nCLOSE WHEN, each part: (1) one function: models.config_source names the file load_config reads (protected first; the in-repo file never read once the host root exists); agent_patterns_for reads the patterns from it; every resolve_actor caller (init, setup, setup configure, setup's ownership guard and four setup checks, store, trackerset) takes the loaded config's agent_usernames or agent_patterns_for. (2) test_actor_patterns.py::TestInitOnAProtectedHost::test_the_agent_cannot_pass_init_by_writing_an_in_repo_config (production path, main([\"init\"])). (3) test_every_caller_takes_its_patterns_from_the_config_chain scans the package's resolve_actor calls (AST) and fails on any other argument. check-package-coverage tracker: 100%.\n\nNOT ASSERTED: what init's files would allow had a protected config been added later for a repo initialised before the fix (not checked); callers outside packages/hypergumbo-tracker/src (none found by grep; the AST test covers only the package).\nRESIDUAL: none filed."  # c6fa

@@ -650,3 +650,19 @@ class TestEveryClassNameIsReadInFull:
         result = analyze_puppet(tmp_path)
         names = [n for n, _, _ in _names_bound(result, "includes", "require")]
         assert names == (["alpha", "beta"] if "beta" in statement else ["alpha"])
+
+
+def test_a_class_takes_the_shape_of_its_body(tmp_path: Path) -> None:
+    """WI-gifak: a class's shape covers its block (one signature, two bodies,
+    two shapes); defined types and resources carry none."""
+    (tmp_path / "init.pp").write_text(
+        "class up ($x = 1) {\n  if $x > 1 {\n    notice('a')\n  }\n}\n"
+        "class down ($x = 1) {\n  package { 'nginx': ensure => present }\n}\n"
+        "define mytype($p) {\n  file { $p: }\n}\n"
+    )
+    symbols = analyze_puppet(tmp_path).symbols
+    by_name = {s.name: s for s in symbols}
+    assert by_name["up"].shape_id and by_name["down"].shape_id
+    assert by_name["up"].shape_id != by_name["down"].shape_id
+    assert by_name["mytype"].shape_id is None
+    assert all(s.shape_id is None for s in symbols if s.kind == "resource")

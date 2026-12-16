@@ -23,9 +23,12 @@ visible twice changes nothing more. ``keep_newlines`` keeps ``\\n`` as a line
 break, for text that is several lines by nature (git's error output); a
 single value (a path, a name) keeps none.
 
-The callers are ``hypergumbo jank``'s error line and its text report. Other
-commands print repository paths and names too; they are not routed here
-yet.
+The callers are ``hypergumbo jank``'s error line and its text report, the
+line saying why git did not answer for a work tree
+(``discovery.vcs_unanswered``), and the sentence saying a tool was not run
+because the only copy found is the repository's
+(``tool_path.found_only_inside``). Other commands print repository paths
+and names too; they are not routed here yet.
 """
 from __future__ import annotations
 

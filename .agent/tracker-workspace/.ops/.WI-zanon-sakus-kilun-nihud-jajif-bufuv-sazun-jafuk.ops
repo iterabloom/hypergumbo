@@ -1,0 +1,22 @@
+- op: create  # 073d
+  at: '2026-12-13T17:36:18Z'  # 073d
+  by: agent  # 073d
+  actor: jgstern_agent  # 073d
+  clock: 1  # 073d
+  nonce: 073d  # 073d
+  data:  # 073d
+    kind: work_item  # 073d
+    title: "hypergumbo-tracker lists requests and idna as base dependencies that no module imports"  # 073d
+    status: todo_soft  # 073d
+    priority: 3  # 073d
+    parent:  # 073d
+    tags:  # 073d
+    - tracker  # 073d
+    - htrac_standalone  # 073d
+    - found_by_htrac  # 073d
+    isbefore: []  # 073d
+    duplicate_of: []  # 073d
+    not_duplicate_of: []  # 073d
+    pr_ref:  # 073d
+    description: "requests and idna are base dependencies of hypergumbo-tracker, but no source module imports requests (found by the round-2 worker; not re-checked here).\nCLOSE WHEN: the base dependency list holds only what non-serve modules import, checked by a test like test_serve_extra.py's import scan."  # 073d
+    fields: {}  # 073d

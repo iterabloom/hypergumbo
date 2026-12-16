@@ -115,14 +115,63 @@ class TestFindHandlerRegistrations:
             ("func", "cmd_b", 2),
         ]
 
-    def test_unclosed_call_at_eof_does_not_crash(self) -> None:
-        # Pathological input: file ends mid-call. The span scanner caps
-        # at EOF and the kwarg is still captured (trailing newline is a
-        # valid terminator).
+    def test_an_unclosed_call_yields_nothing(self) -> None:
+        # A span that never closes is not a call: a broken file, or prose.
+        # Reading on to a byte cap captured whatever kwargs followed --
+        # ``LinkerResult(run=run)`` 167 lines below a docstring's
+        # ``.set_defaults(`` became a registration of the repository's one
+        # top-level ``run`` function (INV-lafop).
         src = b"p.set_defaults(func=cmd_x,\n"
-        assert _find_handler_registrations(src) == [
-            ("func", "cmd_x", 1),
-        ]
+        assert _find_handler_registrations(src) == []
+        prose = b'"""Scan for a ``.set_defaults(`` call."""\n' + b"x\n" * 50 + b"LinkerResult(run=run)\n"
+        assert _find_handler_registrations(prose) == []
+
+
+class TestProseIsNotARegistration:
+    """A registration written in a docstring or comment, or a paren inside
+    a string literal, never makes an edge: the linker reads the source with
+    comments and strings blanked (``_text_filters``), as the other regex
+    linkers do."""
+
+    def _run(self, tmp_path: Path, source: str, *names: str) -> list:
+        path = tmp_path / "cli.py"
+        path.write_text(source)
+        lines = source.count("\n") + 1
+        syms = [_make_symbol(path, "outer", "function", 1, lines)]
+        syms += [_make_symbol(path, n, "function", 1, 1) for n in names]
+        ctx = LinkerContext(repo_root=tmp_path, symbols=syms, detected_languages={"python"})
+        return [e for e in argparse_dispatch_linker(ctx).edges if e.edge_type == "dispatches_to"]
+
+    def test_a_docstring_example_is_not_a_registration(self, tmp_path: Path) -> None:
+        src = (
+            '"""Bridges ``parser.set_defaults(func=handler)`` to handlers."""\n'
+            "import argparse\n\n"
+            "def handler(args):\n    return 0\n"
+        )
+        assert self._run(tmp_path, src, "handler") == []
+
+    def test_an_unclosed_docstring_anchor_does_not_reach_later_code(self, tmp_path: Path) -> None:
+        src = (
+            '"""1. Scan for a ``.set_defaults(`` call in a file."""\n'
+            "import argparse\n\n"
+            "def run(steps):\n    return steps\n\n"
+            "def linker():\n    run = 1\n    return dict(run=run)\n"
+        )
+        assert self._run(tmp_path, src, "run") == []
+
+    def test_a_comment_is_not_a_registration(self, tmp_path: Path) -> None:
+        src = "import argparse\n# p.set_defaults(func=handler)\ndef handler(a):\n    return 0\n"
+        assert self._run(tmp_path, src, "handler") == []
+
+    def test_a_paren_in_a_string_does_not_unbalance_a_real_call(self, tmp_path: Path) -> None:
+        src = (
+            "import argparse\n"
+            "def handler(a):\n    return 0\n"
+            "def build(p):\n"
+            "    p.set_defaults(func=handler, help=\"a ( b\")\n"
+        )
+        edges = self._run(tmp_path, src, "handler")
+        assert [e.meta["handler_name"] for e in edges] == ["handler"]
 
 
 def _make_symbol(

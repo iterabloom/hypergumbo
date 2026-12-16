@@ -1,0 +1,21 @@
+- op: create  # 41b7
+  at: '2026-12-13T03:30:10Z'  # 41b7
+  by: agent  # 41b7
+  actor: jgstern_agent  # 41b7
+  clock: 1  # 41b7
+  nonce: 41b7  # 41b7
+  data:  # 41b7
+    kind: work_item  # 41b7
+    title: "docs/CACHE.md gives the results-cache path with the analyzer-identity and state-hash levels reversed, and names the retired hypergumbo.results.json"  # 41b7
+    status: todo_soft  # 41b7
+    priority: 3  # 41b7
+    parent:  # 41b7
+    tags:  # 41b7
+    - documentation  # 41b7
+    - cache  # 41b7
+    isbefore: []  # 41b7
+    duplicate_of: []  # 41b7
+    not_duplicate_of: []  # 41b7
+    pr_ref:  # 41b7
+    description: "`docs/CACHE.md` describes a results-cache layout the tool does not write.\n\n## Repro\n\n```\nfind ~/.cache/hypergumbo -maxdepth 5 -name survey.json | head -2\n```\n\nObserved 2026-12-12 (dev `2e478a859`, hypergumbo 11.0.0):\n\n```\n~/.cache/hypergumbo/8c999b3eea194c00/results/d50b66b27dda96db/39cab5cc2b4fbcbe/survey.json\n~/.cache/hypergumbo/fe5ae6442068a14e/results/d50b66b27dda96db-scip_typescript/0bbcd8cb107c13ed/survey.json\n```\n\nThe level under `results/` is the state hash with its run-config suffix\n(`-scip_typescript`), and the level under that is the analyzer identity.\nThat is the order `analyzer_identity.py`'s docstring and `cli.py:791` give:\n`<fingerprint>/results/<state_hash>[-<run-config suffixes>]/<analyzer_identity>/`.\n\n## Mechanism and extent\n\nThe document was not updated when the analyzer-identity level and the\nsurvey rename (ADR-0042) landed. Four places in `docs/CACHE.md`:\n\n- line 61: `results/<analyzer_identity>/<state_hash>/` — the two levels\n  are reversed.\n- lines 13-15 (the tree diagram): `results/<state_hash>/hypergumbo.results.json`\n  — no analyzer-identity level, and the retired file name.\n- line 85: \"stores in `results/<state_hash>/`\" — no analyzer-identity level.\n- line 126: `results/<state>/hypergumbo.results.json` — no analyzer-identity\n  level, and the retired file name.\n\nSwept: `docs/`, `README.md` and `packages/*/src` for the reversed form\n`results/<analyzer_identity>`; `docs/CACHE.md` line 61 is the only hit.\nNot checked: whether the rest of `docs/CACHE.md` (fingerprint derivation,\nstate hash inputs, embeddings directory, eviction) matches the code; other\ndocuments for the retired file names.\n\nA reader was misled by this on 2026-12-12: a refresh of WI-dunoz quoted\nline 61 as the cache layout.\n\nCLOSE WHEN: every path in `docs/CACHE.md` that names a level under\n`results/` reads `<state_hash>[-<run-config suffixes>]/<analyzer_identity>/`,\nand the file names it gives are ones a `hypergumbo survey` run leaves in\nthat directory."  # 41b7
+    fields: {}  # 41b7

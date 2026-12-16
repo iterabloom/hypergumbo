@@ -1,0 +1,22 @@
+- op: create  # 0f3f
+  at: '2026-12-14T08:19:22Z'  # 0f3f
+  by: agent  # 0f3f
+  actor: jgstern_agent  # 0f3f
+  clock: 1  # 0f3f
+  nonce: 0f3f  # 0f3f
+  data:  # 0f3f
+    kind: work_item  # 0f3f
+    title: "Commands reserved to a person print the change in full before the key signs it (ADR-0066 decision 10)"  # 0f3f
+    status: todo_hard  # 0f3f
+    priority: 3  # 0f3f
+    parent:  # 0f3f
+    tags:  # 0f3f
+    - tracker  # 0f3f
+    - htrac_standalone  # 0f3f
+    - security  # 0f3f
+    isbefore: []  # 0f3f
+    duplicate_of: []  # 0f3f
+    not_duplicate_of: []  # 0f3f
+    pr_ref:  # 0f3f
+    description: "ADR-0066 decision 10 (and WI-zolif's \"NOT STOPPED\" mitigation): a signature proves which account signed, not that its holder read what was signed. Every command reserved to a person must print the change in full (item, title, field, old value -> new value) before it asks the key to sign, so a key set to confirm (ssh-add -c, a hardware touch) gates each signature on a person who has seen it.\n\nSTATE: ops are signed at write by store.seal_op with no such print (PR #2660); only `htrac signing adopt` says what it signs before signing (PR #2662).\n\nEXTENT: the person-only acts are models.PERSON_AUTHORITY_OPS plus status changes into config.person_only_statuses; writers: Store.update/lock/unlock/delete/freeze paths, trackerset promote/demote/reconcile, the TUI's person actions. Not checked: serve (web) writes.\n\nCLOSE WHEN: each person-only command, run under signing.mode warn/enforce with a key, prints item, title, field and old -> new value on stderr before ssh-keygen is called (a test per command family asserting the print precedes the signature), and nothing is printed for an agent or with signing.mode off."  # 0f3f
+    fields: {}  # 0f3f

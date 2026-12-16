@@ -1,0 +1,130 @@
+- op: create  # c155
+  at: '2026-12-13T23:22:19Z'  # c155
+  by: agent  # c155
+  actor: jgstern_agent  # c155
+  clock: 1  # c155
+  nonce: c155  # c155
+  data:  # c155
+    kind: work_item  # c155
+    title: "Concept audit of the tracker's by: human|agent field: what it names (accountability, authority, precedence, attention) and words for it that are plain and collide with no nearby term"  # c155
+    status: todo_soft  # c155
+    priority: 2  # c155
+    parent:  # c155
+    tags:  # c155
+    - tracker  # c155
+    - concept_audit  # c155
+    - security  # c155
+    isbefore: []  # c155
+    duplicate_of: []  # c155
+    not_duplicate_of: []  # c155
+    pr_ref:  # c155
+    description: "GOAL: a fundamental concept audit (the what-if-we-dont-know-what-we-are-talking-about playbook) of the tracker's `by: human | agent` field, deciding what it should name and what it should be called, before ADR-0066 (signed ops, WI-zolif) encodes it in certificates.\n\nSUSPECT: one field carries several meanings (owner discussion, 2026-12-13):\n- kind of being (the literal reading; unknowable to the tracker: it sees an OS account, and in a one-account setup the agent is labelled human);\n- authority (human-only statuses, locks, approval, init);\n- accountability (who answers for the op);\n- precedence (store.py actor_rank: human=0 sorts first on a tie);\n- attention (check-messages: a thread is unread when its last entry is by human; the stop hook nags on it).\n\nOWNER POSITION: the consideration that matters is whether the author is answerable and accountable for its actions; \"human\" conveys that but insinuates private phenomenology, which the owner does not take to be the key consideration. Accountability is a relationship: a delegated account acts for an accountable one (alice_agent for alice), which matters once there are several people (\"whose agent\").\n\nNAMING CRITERIA (owner): widely understandable, and not easily confused with similar terms from nearby domains. Collisions found: agent (ssh-agent, user agent), principal (SSH/Kerberos), authority (certificate authority), owner (file owner, repo owner), delegate (OAuth, DNS), proxy (network), role (RBAC), accountable/responsible (confused with each other).\nCANDIDATE to test, not adopted: no category noun; record `author` and `on_behalf_of` (an author acting on its own behalf answers for itself). Open: whether approval rights need their own name, and whether precedence and the unread heuristic belong to accountability at all.\n\nCLOSE WHEN: the audit's verdict table (per meaning: keep, rename, split, drop) is filed under docs/audits/ with the chosen names, and ADR-0066 is revised to use them."  # c155
+    fields: {}  # c155
+- op: update  # 398a
+  at: '2026-12-13T23:22:30Z'  # 398a
+  by: agent  # 398a
+  actor: jgstern_agent  # 398a
+  clock: 2  # 398a
+  nonce: 398a  # 398a
+  set: {}  # 398a
+  add:  # 398a
+    isbefore: [WI-zolif-kovol-luloh-davun-ruzaj-pibad-kubub-kasot]  # 398a
+- op: discuss  # 32e9
+  at: '2026-12-13T23:28:22Z'  # 32e9
+  by: agent  # 32e9
+  actor: jgstern_agent  # 32e9
+  clock: 3  # 32e9
+  nonce: '32e9'  # 32e9
+  message: "Owner refinement (2026-12-13): \"accountability\" is too vague. Agents can give an account of their actions (explain them, reasonably accurately), so explanation is not the distinction. What differs for humans is that they are expected, to varying extents, to answer comprehensively and generally for acts they caused, even indirectly.\n\nConsequence for the audit: separate (a) giving an account (answerability: explaining what was done and why; agents do this) from (b) being where responsibility comes to rest for an outcome, direct or indirect. Literature (cited from memory, not checked here): Shoemaker, \"Attributability, Answerability, and Accountability\", Ethics 2011; the \"responsibility gap\" in AI ethics.\n\nCandidate structure: (b) is a position, not a property. With `on_behalf_of`, every chain of authors ends at one acting on its own behalf; that end answers for everything below it. Rules then follow from position: approvals and closings come from a chain's end; an agent account is never one; every op traces to whoever answers for it. A name should describe the position, not a virtue; candidate nouns that fail the collision test: \"responsible party\" (RACI's \"responsible\" = the one doing the work), \"sponsor\", \"guarantor\", \"signatory\". Possibly no noun is needed."  # 32e9
+- op: discuss  # 7ec4
+  at: '2026-12-13T23:32:41Z'  # 7ec4
+  by: agent  # 7ec4
+  actor: jgstern_agent  # 7ec4
+  clock: 4  # 7ec4
+  nonce: 7ec4  # 7ec4
+  message: "Owner correction (2026-12-13): \"humans are agents\". The sentence \"an agent can never be the end of a chain\" used \"agent\" in exactly the loaded sense under audit. Restated: an account that acts on someone else's behalf is by definition not the end of its chain. Which accounts may act on their own behalf (be where responsibility rests) is a deployment decision recorded where keys are certified (root, per ADR-0066's anchor), not a claim the tracker's vocabulary makes about what kind of being holds a key. The audit should not let any name imply that an AI can never hold that position, nor that every person does."  # 7ec4
+- op: discuss  # 22a3
+  at: '2026-12-13T23:57:21Z'  # 22a3
+  by: agent  # 22a3
+  actor: jgstern_agent  # 22a3
+  clock: 5  # 22a3
+  nonce: 22a3  # 22a3
+  message: "Owner point (2026-12-13): in practice the owner spends most of their time logged in as the agent account (jgstern_agent), because that is how the agentic harness runs; they log in as jgstern only for sudo or the tracker TUI. So the OS account identifies the session, not the decider. Consequence recorded in audit 0034 (\"How the accounts are used in practice\"): the owner's in-session decisions reach the tracker as agent-written notes (\"Owner approval (in session)\"), indistinguishable from invented approvals; the ADR needs a way for the owner to sign the acts that need it without switching accounts each time (batch countersigning from their own account/TUI; ADR-0019's authenticated channel; a touch-to-sign key, weakest). Also: conversation state spans channels; session chat never reaches the tracker."  # 22a3
+- op: discuss  # 30ed
+  at: '2026-12-14T00:25:36Z'  # 30ed
+  by: agent  # 30ed
+  actor: jgstern_agent  # 30ed
+  clock: 6  # 30ed
+  nonce: 30ed  # 30ed
+  message: "Owner ruling (2026-12-13): the acts the code restricts beyond the owner's list (lock, unlock, freeze, discuss --clear, stealth/unstealth, edit mode, reconcile-reset, repair-drift, fork-setup, init, configure) STAY restricted, but the set should no longer be called 'human' only (human_only_statuses, HumanAuthorityError, 'requires human authority', '(human only)' in help and docs). Name to be chosen with the rest of the vocabulary."  # 30ed
+- op: discuss  # 2deb
+  at: '2026-12-14T00:29:46Z'  # 2deb
+  by: agent  # 2deb
+  actor: jgstern_agent  # 2deb
+  clock: 7  # 2deb
+  nonce: 2deb  # 2deb
+  message: "Owner candidate (2026-12-13): 'person' in place of 'human' (person_only_statuses, 'requires a person's authority', '(person only)'). Checked: no conflicting use of 'person' in the repository (only generic uses: DCO, code of conduct); nearby 'personal access token' and 'persona' (ADR-0009, AI personas) are mild. Its legal sense (bearer of rights and duties, answerable; includes legal persons) fits the accountability criterion, and it pairs with 'agent' in its legal sense (one who acts on behalf of a principal). Not yet adopted; awaiting the owner's confirmation."  # 2deb
+- op: discuss  # c35d
+  at: '2026-12-14T00:31:29Z'  # c35d
+  by: agent  # c35d
+  actor: jgstern_agent  # c35d
+  clock: 8  # c35d
+  nonce: c35d  # c35d
+  message: "Owner ruling (2026-12-13): 'person' replaces 'human' as the name for the restricted set and the account acting on its own behalf ('yes, go with person'). Whether 'agent' stays as the name for an account acting on a person's behalf is undecided ('maybe... I'm unsure')."  # c35d
+- op: discuss  # b67d
+  at: '2026-12-14T01:38:23Z'  # b67d
+  by: agent  # b67d
+  actor: jgstern_agent  # b67d
+  clock: 9  # b67d
+  nonce: b67d  # b67d
+  message: "Owner ruling (2026-12-13): keep 'agent', defined as an account acting on a person's behalf (the legal sense: one who acts for a principal). It names a relationship, not a kind of being, like 'person'. Vocabulary now settled: person (acts on its own behalf; where responsibility rests) and agent (acts on a person's behalf). In ADR-0066 docs, the program is always written 'ssh-agent' in full; the role appears as agent:<account>. Remaining for this item: the ADR that applies audit 0034 (attribution with 'for', derived authority, per-reader read state, renaming human -> person, and how old by: human|agent ops map)."  # b67d
+- op: discuss  # 4664
+  at: '2026-12-14T01:40:26Z'  # 4664
+  by: agent  # 4664
+  actor: jgstern_agent  # 4664
+  clock: 10  # 4664
+  nonce: '4664'  # 4664
+  message: "Owner ruling (2026-12-13), old ops: option A. Old ops are never rewritten and keep by:. by: human reads as a person acting for themselves (author = actor). by: agent reads as an agent whose 'for' is NOT RECORDED (shown so), never guessed from config or the repository owner. A person may fill it for a range with one signed statement (e.g. 'ops by jgstern_agent before adoption were for jgstern'), naturally in ADR-0066's adoption manifest. Also to state in the ADR: per-reader read state for old threads starts at each reader's own last message; single-account machines' agent ops recorded as by: human map as person ops and cannot be recovered (the manifest is where a person vouches for them)."  # 4664
+- op: discuss  # f0f7
+  at: '2026-12-14T03:08:40Z'  # f0f7
+  by: agent  # f0f7
+  actor: jgstern_agent  # f0f7
+  clock: 11  # f0f7
+  nonce: f0f7  # f0f7
+  message: "ADR-0067 merged as Proposed (PR #2652): person/agent by relationship; displayed 'person' with stored by: human kept; agent ops gain 'for' (root-protected acts_for mapping, or the ADR-0066 certificate); old agent ops 'for: not recorded'; read state per reader. Open: needs_human_review's name, older versions and 'for' (to test), agents shared by several persons. This item stays open for the implementation."  # f0f7
+- op: discuss  # 69a8
+  at: '2026-12-14T03:36:33Z'  # 69a8
+  by: agent  # 69a8
+  actor: jgstern_agent  # 69a8
+  clock: 12  # 69a8
+  nonce: 69a8  # 69a8
+  message: "Owner ruling (2026-12-13): needs_human_review keeps its stored name and is displayed as 'needs a person's review' (ADR-0067 open question 1 becomes a decision)."  # 69a8
+- op: discuss  # a208
+  at: '2026-12-14T03:38:06Z'  # a208
+  by: agent  # a208
+  actor: jgstern_agent  # a208
+  clock: 13  # a208
+  nonce: a208  # a208
+  message: "Owner ruling (2026-12-13), ADR-0067 open question 2: one or more agent accounts per person; each agent account acts for exactly one person (acts_for is many-to-one: agent account -> person). Two persons directing agents need separate agent accounts. Open question 1 (older versions ignoring 'for') stays a verification task for the implementation."  # a208
+- op: discuss  # cafd
+  at: '2026-12-14T04:44:24Z'  # cafd
+  by: agent  # cafd
+  actor: jgstern_agent  # cafd
+  clock: 14  # cafd
+  nonce: cafd  # cafd
+  message: "Owner ruling (2026-12-13), ADR-0067 decision 5: for an agent account, only posting (or discuss --ack-thread, which posts) moves its read position; htrac show does not, so viewing an item cannot clear the stop hook's REPLY-FIRST cycle. For a person, htrac show and the TUI's Mark Read store an acknowledgement. Progress: PR #2656 merged (person vocabulary: decisions 2 and 4). The for field (decision 3) and per-reader read state (decision 5) are built and tested, going up together next. Release 0.12.1, tested: compiles ops carrying for and ignores the field, but its serializer drops unknown top-level fields when it rewrites ops (tier moves and reconciles); the next PR makes the current serializer keep them."  # cafd
+- op: update  # c425
+  at: '2026-12-14T06:52:26Z'  # c425
+  by: agent  # c425
+  actor: jgstern_agent  # c425
+  clock: 15  # c425
+  nonce: c425  # c425
+  set:  # c425
+    status: done  # c425
+- op: discuss  # 1607
+  at: '2026-12-14T06:52:26Z'  # 1607
+  by: agent  # 1607
+  actor: jgstern_agent  # 1607
+  clock: 16  # 1607
+  nonce: '1607'  # 1607
+  message: "Closed on its CLOSE WHEN line. (1) The verdict table with the chosen names is filed: docs/audits/0034-tracker-by-field.md (role names person and agent; by: human stays the stored value). (2) ADR-0066 uses them: PR #2659 (CI passed; merging now) rewrites its Vocabulary paragraph to cite audit 0034 and ADR-0067 (\"A person is an account acting on its own behalf ... an agent is an account acting on a person's behalf\"; by: human is the stored person role) and replaces the remaining reader-facing \"human\" wording (the Context lines and the federation sentence's from_human -> from_person).\nThe decisions were then built: PR #2656 (displays say person; status label \"needs a person's review\"; person_only_statuses with the old key accepted; is_person as the one comparison, AST-enforced), PR #2657 (op field for from actor_resolution.acts_for, read only from the host-protected config; unread is per account; show and Mark Read acknowledge for a person only, per the owner's ruling). Behavioural evidence: tests/test_person_vocabulary.py, tests/test_acts_for.py, tests/test_read_state.py, run in CI on both PRs; release 0.12.1 tested by hand: it compiles ops carrying for and ignores the field.\nNOT ASSERTED: that releases up to 0.12.1 keep for when they rewrite ops; they drop unknown fields on tier moves and reconciles (ADR-0067 consequence).\nRESIDUAL: the owner adds actor_resolution.acts_for to the host-protected config under /etc (until then agent ops read \"for: not recorded\"); the governance files .agent/tracker/config.yaml.template and .agent/hooks/* still say human_only_statuses / \"unread human message(s)\" (they work through the alias)."  # 1607

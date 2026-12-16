@@ -13,8 +13,8 @@ Install strategy
 
 1. **rustup component** — ``rustup component add rust-analyzer`` on a
    developer machine that already has ``rustup`` will install the
-   matching rust-analyzer for the active toolchain and surface it via
-   the rustup shim that's already on ``PATH``. This is the upstream-
+   matching rust-analyzer for the user's DEFAULT toolchain and surface it
+   via the rustup shim that's already on ``PATH``. This is the upstream-
    blessed path: it picks up a version compatible with the installed
    Rust toolchain automatically and handles updates through the usual
    ``rustup update`` flow.
@@ -30,7 +30,19 @@ binary download, extraction, XDG cache install, PATH wiring) is tracked
 as a follow-up WI if the rustup-only path proves insufficient.
 
 Uninstall is symmetric: when we installed via rustup, we remove via
-``rustup component remove rust-analyzer``. Components installed outside
+``rustup component remove rust-analyzer``.
+
+Which toolchain
+---------------
+rustup acts on the ACTIVE toolchain, and a ``rust-toolchain.toml`` in its
+working directory or above names that toolchain. Both launches start in
+:func:`~hypergumbo_core.tool_path.neutral_directory` (the filesystem root),
+so they act on the user's default toolchain whatever directory the command
+is typed in. That is the only toolchain hypergumbo uses: the availability
+probe asks from the root, and the index run starts ``rust-analyzer scip`` in
+a scratch directory, not the workspace (``hypergumbo_lang_rust_analyzer.invoke``),
+so the rustup proxy answers for the default toolchain in both. A component
+added to a repository's pinned toolchain could serve neither. Components installed outside
 this module (e.g. a system package or a hand-copied binary) are left
 alone — we never clobber user-managed installs.
 
@@ -56,7 +68,7 @@ import sys
 from pathlib import Path
 from typing import Callable, Mapping, Optional
 
-from .tool_path import Which
+from .tool_path import Which, neutral_directory
 from .tool_probe import unavailable_reason
 
 
@@ -122,7 +134,11 @@ def install_rust_analyzer(
     which: Optional[Callable[[str], Optional[str]]] = None,
     runner: Optional[Callable[..., subprocess.CompletedProcess]] = None,
 ) -> bool:
-    """Install ``rust-analyzer`` via rustup, returning success.
+    """Install ``rust-analyzer`` into the default toolchain via rustup.
+
+    Returns success. rustup starts in the filesystem root, so a toolchain
+    file of the directory the command was typed in is not read (see the
+    module docstring, "Which toolchain").
 
     When ``rustup`` is not on ``PATH`` the function prints the copy-paste
     steps from :mod:`install_steps` and returns False — explicitly
@@ -153,6 +169,7 @@ def install_rust_analyzer(
             [rustup, "component", "add", "rust-analyzer"],
             capture_output=True,
             timeout=300.0,
+            cwd=neutral_directory(),
         )
     except subprocess.TimeoutExpired:
         print(
@@ -186,7 +203,10 @@ def uninstall_rust_analyzer(
     which: Optional[Callable[[str], Optional[str]]] = None,
     runner: Optional[Callable[..., subprocess.CompletedProcess]] = None,
 ) -> bool:
-    """Remove ``rust-analyzer`` via rustup, returning success.
+    """Remove ``rust-analyzer`` from the default toolchain via rustup.
+
+    Returns success. rustup starts in the filesystem root, as for the
+    install.
 
     Non-rustup installs (system package manager, hand-copied binary)
     are left alone — uninstall is a no-op success in that branch so the
@@ -214,6 +234,7 @@ def uninstall_rust_analyzer(
             [rustup, "component", "remove", "rust-analyzer"],
             capture_output=True,
             timeout=120.0,
+            cwd=neutral_directory(),
         )
     except subprocess.TimeoutExpired:
         print(

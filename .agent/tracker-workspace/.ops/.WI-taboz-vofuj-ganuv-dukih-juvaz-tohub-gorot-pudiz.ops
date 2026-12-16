@@ -1,0 +1,21 @@
+- op: create  # fa75
+  at: '2026-12-11T21:15:36Z'  # fa75
+  by: agent  # fa75
+  actor: jgstern_agent  # fa75
+  clock: 1  # fa75
+  nonce: fa75  # fa75
+  data:  # fa75
+    kind: work_item  # fa75
+    title: "scip-java pipeline installs with no constraints file: its image builds on Python 3.14, which scripts/refresh-ci-constraints does not check"  # fa75
+    status: todo_hard  # fa75
+    priority: 4  # fa75
+    parent:  # fa75
+    tags:  # fa75
+    - ci_infrastructure  # fa75
+    - testing  # fa75
+    isbefore: []  # fa75
+    duplicate_of: []  # fa75
+    not_duplicate_of: []  # fa75
+    pr_ref:  # fa75
+    description: "RESIDUAL of WI-kirup-godok-zuvog-divom-habof-sanut-hudun-dalig (closed 2026-12-11, PR #2623).\n\nWHAT. .woodpecker/scip-java.yml installs hypergumbo-core, -lang-mainstream and -lang-scip-java into a venv on its image's own Python (gradle:9.6.1-jdk21 + apt python3, 3.14 per the step's own comment) with no constraints file, so each run resolves those packages' dependencies against PyPI on the day it runs. Every other CI install of the per-PR and full-suite pipelines, and scripts/dev-install, takes its versions from .ci/constraints.txt; tests/test_ci_constraints.py lists scip-java among the UNPINNED pipelines and holds it to no constraints file.\n\nWHY IT WAS LEFT OUT. scripts/refresh-ci-constraints resolves on the Python that runs it and then looks each pin up for every Python in CHECKED_PYTHONS (3.11, 3.12) with `pip install --dry-run --no-deps --python-version`, lowering what a Python cannot install. Pins for 3.14 can be looked up the same way, but the step BUILDS some packages from source on 3.14 (tree-sitter-cmake publishes source only; the step installs gcc for it), and whether a pinned source package builds on 3.14 cannot be checked by a dry run. Adding 3.14 to CHECKED_PYTHONS would also lower every pin to what 3.14 can install, for every other pipeline.\n\nFIX SHAPE (not designed): either (a) add \"3.14\" to CHECKED_PYTHONS and pass -c in scip-java.yml, accepting that the lowering applies everywhere and that source builds are checked only by the pipeline's own run; or (b) pin the scip-java image to a Python the file is checked for (a python:3.11/3.12 image with a JDK added), then pass -c; or (c) keep it unpinned and say why in scip-java.yml's header. Choosing is the owner's call if (b) changes the image.\n\nCLOSE WHEN: .woodpecker/scip-java.yml's installs pass -c .ci/constraints.txt and tests/test_ci_constraints.py holds it among the pinned pipelines with a scip-java run green; or the owner rules (c) and the pipeline's header says so."  # fa75
+    fields: {}  # fa75

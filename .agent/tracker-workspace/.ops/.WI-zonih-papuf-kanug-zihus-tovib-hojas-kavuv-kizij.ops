@@ -1,0 +1,22 @@
+- op: create  # 9ab3
+  at: '2026-12-13T17:36:11Z'  # 9ab3
+  by: agent  # 9ab3
+  actor: jgstern_agent  # 9ab3
+  clock: 1  # 9ab3
+  nonce: 9ab3  # 9ab3
+  data:  # 9ab3
+    kind: work_item  # 9ab3
+    title: "TUI preferences ignore a configured paths.state_dir"  # 9ab3
+    status: todo_soft  # 9ab3
+    priority: 3  # 9ab3
+    parent:  # 9ab3
+    tags:  # 9ab3
+    - tracker  # 9ab3
+    - htrac_standalone  # 9ab3
+    - found_by_htrac  # 9ab3
+    isbefore: []  # 9ab3
+    duplicate_of: []  # 9ab3
+    not_duplicate_of: []  # 9ab3
+    pr_ref:  # 9ab3
+    description: "The TUI keeps its preferences under the XDG state directory even when paths.state_dir names another absolute directory, so a repository that moves its per-user files keeps its TUI preferences elsewhere.\nCLOSE WHEN: TUI preferences resolve through the same paths.state_dir as the journal and guidance (test with a custom absolute state_dir)."  # 9ab3
+    fields: {}  # 9ab3

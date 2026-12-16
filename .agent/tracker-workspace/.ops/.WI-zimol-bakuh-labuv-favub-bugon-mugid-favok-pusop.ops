@@ -1,0 +1,22 @@
+- op: create  # ec30
+  at: '2026-12-14T08:19:29Z'  # ec30
+  by: agent  # ec30
+  actor: jgstern_agent  # ec30
+  clock: 1  # ec30
+  nonce: ec30  # ec30
+  data:  # ec30
+    kind: work_item  # ec30
+    title: "An agent op's for field is checked against root's statement of whom the agent acts for"  # ec30
+    status: todo_hard  # ec30
+    priority: 3  # ec30
+    parent:  # ec30
+    tags:  # ec30
+    - tracker  # ec30
+    - htrac_standalone  # ec30
+    - security  # ec30
+    isbefore: []  # ec30
+    duplicate_of: []  # ec30
+    not_duplicate_of: []  # ec30
+    pr_ref:  # ec30
+    description: "An agent op's `for` field (ADR-0067 decision 3) is covered by the agent's signature but checked against nothing at read: an agent account holding its own key can sign `for: bob` even when root mapped it to alice in actor_resolution.acts_for. Its signature verifies (agent:<actor> is right); the delegation it claims is unchecked.\n\nOPEN (owner's choice): (a) root states the delegation in the certificate (a second principal such as `for:alice`, checked with `ssh-keygen -Y verify -I`), so it travels with the key and CI can check it; or (b) the gate checks `for` against the host-protected acts_for at read, which CI (no /etc) cannot do. UNRESOLVED beats a guess: not built until the owner picks.\n\nCLOSE WHEN: the owner's choice is in ADR-0066/0067, and a forged `for` (an agent signing for a person root did not map it to) is rejected under enforce by a test through a real ssh-keygen certificate."  # ec30
+    fields: {}  # ec30

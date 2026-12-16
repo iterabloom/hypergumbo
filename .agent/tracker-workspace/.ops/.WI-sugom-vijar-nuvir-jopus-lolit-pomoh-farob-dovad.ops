@@ -1,0 +1,21 @@
+- op: create  # 95e1
+  at: '2026-12-13T10:12:24Z'  # 95e1
+  by: agent  # 95e1
+  actor: jgstern_agent  # 95e1
+  clock: 1  # 95e1
+  nonce: '95e1'  # 95e1
+  data:  # 95e1
+    kind: work_item  # 95e1
+    title: "Dart body-less declaration takes the next declaration's body (span, complexity)"  # 95e1
+    status: todo_hard  # 95e1
+    priority: 3  # 95e1
+    parent:  # 95e1
+    tags:  # 95e1
+    - dart  # 95e1
+    - found_by_gifak  # 95e1
+    isbefore: []  # 95e1
+    duplicate_of: []  # 95e1
+    not_duplicate_of: []  # 95e1
+    pr_ref:  # 95e1
+    description: "REPRO (from the WI-gifak stage-3 group E worker, ~/hg_wt/GIFAK_S3_E.md): in Dart,\n    external int a();\n    int b() => 1;\ngives `a` the body of `b`: a's span runs to line 2 and its complexity is read from b's body.\n\nMECHANISM: dart.py `_find_next_sibling_by_type` scans every later sibling for a `function_body`, not only the next named sibling, so a body-less declaration takes the next declaration's body. The stage-3 shape code guards against it (it accepts the body only when it is the head's next named sibling); spans, end lines and complexity still use the scan.\n\nEFFECT: wrong span, end line and complexity on body-less Dart declarations followed by another; fixing it moves node ids (span is in the id), which is why the worker left it.\n\nCLOSE WHEN: a body-less Dart declaration's span and complexity are its own (test with the repro), node-id moves are accounted for in the change, and other callers of the helper are checked."  # 95e1
+    fields: {}  # 95e1

@@ -416,6 +416,36 @@ CATALOGUE_SCOPE: dict[str, Scope] = {
             # Lib/http/client.py); its module's connection classes are
             # admitted above. (WI-tumol)
             "http.client.HTTPResponse",
+            # The re-read of the python completeness grants (WI-zihuh /
+            # INV-nipog) rowed I/O in modules and classes it had cleared:
+            # `resource` and `threading` are CPython stdlib modules
+            # (sys.stdlib_module_names on 3.12; getrlimit/getrusage,
+            # excepthook), and `argparse.Action` is the class in CPython's
+            # Lib/argparse.py whose __call__ the help/version actions print
+            # from; argparse is admitted above.
+            "argparse.Action", "resource", "threading",
+        # WI-zihuh: type keys and twins the scip-python map names.
+        "_csv._writer", "abc.ABCMeta", "gzip.GzipFile", "logging.BufferingFormatter",
+        "logging.FileHandler", "logging.Formatter", "logging.Handler", "logging.Logger",
+        "logging.LoggerAdapter", "logging.StreamHandler", "ntpath", "os.DirEntry",
+        # WI-pajoj: the concrete io streams a type-aware producer labels.
+        "io.TextIOWrapper", "io.FileIO", "io.BufferedReader", "io.BufferedWriter",
+        "io.BufferedRWPair",
+            # The names scip-python labels stdlib calls with: the module or
+            # class whose typeshed stub DECLARES the callee (WI-zufis;
+            # scripts/typeshed-declarers reads them from typeshed's stdlib
+            # tree, so each is CPython's -- a private C module in
+            # sys.stdlib_module_names, `_socket` / `_warnings`, or a
+            # submodule or base class of an admitted module).
+            "_socket", "_socket.socket", "_warnings", "genericpath",
+            "asyncio.streams", "asyncio.streams.StreamReader",
+            "asyncio.streams.StreamWriter", "asyncio.subprocess",
+            "ctypes.LibraryLoader", "multiprocessing.process.BaseProcess",
+            "multiprocessing.queues.Queue", "os._Environ",
+            "socketserver.BaseServer", "sqlite3.dbapi2",
+            "sqlite3.dbapi2.Connection", "sqlite3.dbapi2.Cursor",
+            "unittest.loader.TestLoader", "unittest.runner.TextTestRunner",
+            "xml.dom.domreg",
         }),
     ),
     "rust": Scope(

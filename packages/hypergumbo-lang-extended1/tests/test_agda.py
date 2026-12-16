@@ -1034,3 +1034,136 @@ class TestAgdaAnonymousModules:
             kind="function", lang="agda", path="Anon.agda",
             name=name.rsplit(".", 1)[-1], qualified_name=chain, arity=None,
         )
+
+
+class TestAgdaShapeId:
+    """A function's shape is computed from its signature and its clauses, a
+    run of sibling nodes; a declaration with no clause carries none
+    (WI-gifak decision D8)."""
+
+    SOURCE = """module S where
+
+data Nat : Set where
+  zero : Nat
+  suc : Nat -> Nat
+
+one : Nat -> Nat
+one zero = suc zero
+one (suc n) = n
+
+two : Nat -> Nat
+two zero = suc zero
+two (suc m) = m
+
+three : Nat -> Nat
+three n = suc (suc n)
+
+four : Nat -> Nat
+
+_+_ : Nat -> Nat -> Nat
+zero + n = n
+(suc m) + n = suc (m + n)
+
+delta : Nat -> Nat
+delta n with n
+... | zero = zero
+... | suc k = k
+
+postulate
+  P : Set
+"""
+
+    def _by_name(self, tmp_path: Path) -> dict:
+        from hypergumbo_lang_extended1.agda import analyze_agda
+
+        (tmp_path / "S.agda").write_text(self.SOURCE)
+        return {s.name: s for s in analyze_agda(tmp_path).symbols}
+
+    def test_definitions_carry_the_shape_of_signature_and_clauses(
+        self, tmp_path: Path,
+    ) -> None:
+        by_name = self._by_name(tmp_path)
+        # Reach.
+        assert {"one", "two", "three", "four", "_+_", "delta", "zero", "P"} <= set(by_name)
+        assert by_name["one"].shape_id and by_name["one"].shape_id == by_name["two"].shape_id
+        # Same signature, another body: another shape.
+        assert by_name["three"].shape_id and by_name["three"].shape_id != by_name["one"].shape_id
+        # A mixfix operator's clauses and a with block's ``...`` clauses count.
+        assert by_name["_+_"].shape_id
+        assert by_name["delta"].shape_id
+        # No clause, no shape: a signature alone, a constructor, a postulate.
+        assert by_name["four"].shape_id is None
+        assert by_name["zero"].shape_id is None
+        assert by_name["P"].shape_id is None
+
+    def test_the_run_is_the_signature_and_its_clauses_in_source_order(self) -> None:
+        from hypergumbo_lang_extended1.agda import AgdaAnalyzer, _definition_run
+
+        source = self.SOURCE.encode()
+        tree = AgdaAnalyzer()._create_parser().parse(source)
+        sigs = {
+            n.children[0].text.decode().strip(): n
+            for n in tree.root_node.children
+            if n.type == "function" and n.children[0].children
+            and n.children[0].children[0].type == "function_name"
+        }
+        def lines(name: str) -> list[int] | None:
+            run = _definition_run(sigs[name], name, source)
+            return None if run is None else [n.start_point[0] + 1 for n in run]
+        assert lines("one") == [7, 8, 9]
+        assert lines("three") == [15, 16]
+        assert lines("four") is None
+        assert lines("_+_") == [20, 21, 22]
+        assert lines("delta") == [24, 25, 26, 27]
+
+    MIXFIX = """module M where
+
+data Nat : Set where
+  zero : Nat
+  suc : Nat -> Nat
+
+_+_ : Nat -> Nat -> Nat
+zero + n = n
+suc m + n = suc (m + n)
+
+_*_ : Nat -> Nat -> Nat
+zero * n = zero
+suc m * n = n + (m * n)
+"""
+
+    def test_a_mixfix_hole_may_hold_an_application(self, tmp_path: Path) -> None:
+        """``suc m + n`` fills the first hole of ``_+_`` with two atoms: the
+        clause is part of the run, so ``_+_`` and ``_*_``, whose first clauses
+        have one skeleton and whose second do not, get two shapes."""
+        from hypergumbo_lang_extended1.agda import (
+            AgdaAnalyzer, _definition_run, analyze_agda,
+        )
+
+        source = self.MIXFIX.encode()
+        tree = AgdaAnalyzer()._create_parser().parse(source)
+        sigs = {
+            n.children[0].text.decode().strip(): n
+            for n in tree.root_node.children
+            if n.type == "function" and n.children[0].children
+            and n.children[0].children[0].type == "function_name"
+        }
+        for name in ("_+_", "_*_"):
+            run = _definition_run(sigs[name], name, source)
+            assert run is not None and len(run) == 3, (name, run)
+        (tmp_path / "M.agda").write_text(self.MIXFIX)
+        by_name = {s.name: s for s in analyze_agda(tmp_path).symbols}
+        assert by_name["_+_"].shape_id and by_name["_*_"].shape_id
+        assert by_name["_+_"].shape_id != by_name["_*_"].shape_id
+
+    def test_clause_matching_by_the_name_parts_positions(self) -> None:
+        from hypergumbo_lang_extended1.agda import _mixfix_matches
+
+        assert _mixfix_matches("_+_", ["suc", "m", "+", "n"])
+        assert _mixfix_matches("_+_", ["zero", "+", "n"])
+        assert _mixfix_matches("if_then_else_", ["if", "b", "then", "x", "else", "y", "z"])
+        assert not _mixfix_matches("_+_", ["+", "n"])  # an empty hole
+        assert not _mixfix_matches("_+_", ["m", "+"])
+        assert not _mixfix_matches("_+_", ["m", "*", "n"])
+        assert not _mixfix_matches("if_then_else_", ["b", "then", "x", "else", "y"])
+        assert not _mixfix_matches("run", ["run", "x"])  # not mixfix
+        assert not _mixfix_matches("_", ["x"])

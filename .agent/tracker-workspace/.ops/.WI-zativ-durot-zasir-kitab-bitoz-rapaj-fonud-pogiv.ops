@@ -1,0 +1,22 @@
+- op: create  # f4aa
+  at: '2026-12-13T17:35:56Z'  # f4aa
+  by: agent  # f4aa
+  actor: jgstern_agent  # f4aa
+  clock: 1  # f4aa
+  nonce: f4aa  # f4aa
+  data:  # f4aa
+    kind: work_item  # f4aa
+    title: "htrac sync reads commit statuses only, so a repository whose CI is GitHub Actions (or none) waits out the 300 s timeout on every sync"  # f4aa
+    status: todo_soft  # f4aa
+    priority: 3  # f4aa
+    parent:  # f4aa
+    tags:  # f4aa
+    - tracker  # f4aa
+    - htrac_standalone  # f4aa
+    - found_by_htrac  # f4aa
+    isbefore: []  # f4aa
+    duplicate_of: []  # f4aa
+    not_duplicate_of: []  # f4aa
+    pr_ref:  # f4aa
+    description: "sync polls a pull request's CI through commit statuses only (sync.py). GitHub Actions reports check runs, not statuses, so on a GitHub repository whose only CI is Actions, or with no CI, every sync waits out its 300 s CI timeout, the pull request stays open, the command that started auto-sync blocks for those 300 s, and auto-sync then pauses 30 minutes. Found by reading sync.py; not run against a live forge. The README states it as a limit.\nCLOSE WHEN: sync reads check runs as well as statuses (or treats a repository with no CI as passing at once, said in its output), shown by tests over both API shapes."  # f4aa
+    fields: {}  # f4aa

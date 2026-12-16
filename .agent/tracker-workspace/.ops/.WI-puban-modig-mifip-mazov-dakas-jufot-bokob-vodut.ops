@@ -20,3 +20,32 @@
     pr_ref:  # 1d14
     description: "**Found by the independent I/O allowlist gate (WI-vumum, `scripts/check-io-allowlist`).** For human decision — touches governance (ALLOWED_WEBSITES.md), so no implementation without approval.\n\n`hypergumbo_tracker.stop_hook._call_openrouter` POSTs to OpenRouter (constant https URL) with `OPENROUTER_API_KEY` when that variable is set, sending the text of unread human tracker messages that start with `[[preface]]` (WI-mofaz precedence gate). It runs from the stop hook (`tracker guidance`), i.e. inside agent sessions.\n\n`openrouter.ai` does not appear in ALLOWED_WEBSITES.md (case-insensitive grep, 2026-10-10). AGENTS.md: \"Any network access must be limited to the allowlisted domains in ALLOWED_WEBSITES.md.\" The code path is dormant without the key, so this is a policy disagreement, not an observed violation.\n\nOptions: (a) add openrouter.ai to ALLOWED_WEBSITES.md with the use-case (governance edit, human approval); (b) remove/disable the outbound call; (c) document that the key must not be set in agent sessions."  # 1d14
     fields: {}  # 1d14
+- op: discuss  # c3d3
+  at: '2026-12-13T08:43:45Z'  # c3d3
+  by: agent  # c3d3
+  actor: jgstern_agent  # c3d3
+  clock: 2  # c3d3
+  nonce: c3d3  # c3d3
+  message: "Related, filed 12-13: WI-gigas-kirad-pijiz-jafaf-mofag-bihum-sisok-vudub (owner ruling D1 of the htrac standalone plan: the precedence gate runs only when the tracker config turns it on, default off, and the key is set). That item does NOT settle this one: turning the gate on in this repo would still need openrouter.ai on ALLOWED_WEBSITES.md (governance). Fact checked 12-13: no human message in the tracker has ever started with [[."  # c3d3
+- op: discuss  # 9247
+  at: '2026-12-14T06:14:08Z'  # 9247
+  by: agent  # 9247
+  actor: jgstern_agent  # 9247
+  clock: 3  # 9247
+  nonce: '9247'  # 9247
+  message: "Owner approved (2026-12-14): add openrouter.ai to ALLOWED_WEBSITES.md (option a). Done in PR #2658, a governance PR: CI passed, not self-merged; it waits for the owner's merge. The entry sits under a new \"Language-model APIs\" section and states its scope as an exception to the file's Rules (which forbid posting credentials or tokens in headers): one POST to https://openrouter.ai/api/v1/chat/completions with OPENROUTER_API_KEY as a bearer token, carrying a prompt of tracker item IDs, their titles and the message's [[tag]], only when stop_hook.precedence_gate.enabled is true and the key is set (WI-gigas made both conditions required).\nLeft open for the owner: AGENTS.md's Secrets rule names only HG_GITHUB_TOKEN and FORGEJO_TOKEN as keys scripts may use; it does not list OPENROUTER_API_KEY. Not changed (AGENTS.md is a governance file).\nCLOSE when PR #2658 merges."  # 9247
+- op: update  # 2dfe
+  at: '2026-12-14T06:53:14Z'  # 2dfe
+  by: agent  # 2dfe
+  actor: jgstern_agent  # 2dfe
+  clock: 4  # 2dfe
+  nonce: 2dfe  # 2dfe
+  set:  # 2dfe
+    status: done  # 2dfe
+- op: discuss  # 9161
+  at: '2026-12-14T06:53:14Z'  # 9161
+  by: agent  # 9161
+  actor: jgstern_agent  # 9161
+  clock: 5  # 9161
+  nonce: '9161'  # 9161
+  message: "Owner chose option (a) on 2026-12-14 and merged PR #2658: ALLOWED_WEBSITES.md on dev (420ad8f8e) lists '- openrouter.ai' under 'Language-model APIs', with the scope of the one allowed call stated as an exception to the file's rules. The stop hook's call was already gated on stop_hook.precedence_gate.enabled plus the key (WI-gigas), so the code is unchanged. NOT ASSERTED: that AGENTS.md's Secrets rule covers OPENROUTER_API_KEY (it names only HG_GITHUB_TOKEN and FORGEJO_TOKEN). RESIDUAL: that AGENTS.md line is the owner's call (governance file); asked in the session, no item filed."  # 9161

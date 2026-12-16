@@ -1,0 +1,23 @@
+- op: create  # b8d5
+  at: '2026-12-16T00:18:40Z'  # b8d5
+  by: agent  # b8d5
+  actor: jgstern_agent  # b8d5
+  clock: 1  # b8d5
+  nonce: b8d5  # b8d5
+  data:  # b8d5
+    kind: work_item  # b8d5
+    title: "wolfram: a call to a name with several definitions lands on the wolfram:builtin stand-in, not on any of its definitions"  # b8d5
+    status: todo_hard  # b8d5
+    priority: 3  # b8d5
+    parent:  # b8d5
+    tags:  # b8d5
+    - docstring_audit  # b8d5
+    - wolfram  # b8d5
+    - call_graph  # b8d5
+    - analysis_quality  # b8d5
+    isbefore: []  # b8d5
+    duplicate_of: []  # b8d5
+    not_duplicate_of: []  # b8d5
+    pr_ref:  # b8d5
+    description: "Found by the 2026-12-15 docstring staleness audit (dev e71bcc2fd): a reviewer flagged it and a default-REJECT verifier re-reproduced it on a fixture of its own (reports under ~/hypergumbo_lab_notebook/staleness_audit_12152026/review and verify). Corpus impact not measured. REPRO: run[x_Integer] / run[x_String] / helper[y_] := run[y] / fib[0] / fib[1] / fib[n_] := fib[n-1]+fib[n-2]. The survey gives helper -> wolfram:builtin:0-0:run:external_symbol and fib -> wolfram:builtin:0-0:fib:external_symbol (is_resolved False after finalize, confidence 0.4); a single-definition callee resolves. MECHANISM: wolfram.py ~497-503 `resolver.lookup(func_name)` with no caller_path and no candidates; a same-name tie is unresolved (`_choose_among`), and the else branch treats it as found nowhere. The module docstring says the builtin id is for \"a callee found nowhere\" and that overloads and rules are separate symbols. CLOSE WHEN: a call to a name with several in-tree definitions does not land on the builtin stand-in (it binds, or stays unresolved with the definitions as candidates), and a recursive multi-rule call keeps its self-edge. r24, v09."  # b8d5
+    fields: {}  # b8d5

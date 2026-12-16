@@ -1,0 +1,46 @@
+- op: create  # 7ea2
+  at: '2026-12-11T21:21:03Z'  # 7ea2
+  by: agent  # 7ea2
+  actor: jgstern_agent  # 7ea2
+  clock: 1  # 7ea2
+  nonce: 7ea2  # 7ea2
+  data:  # 7ea2
+    kind: work_item  # 7ea2
+    title: "Homelab CI step 4: a sync job brings GitHub's dev up to the homelab dev with no CI re-run, and brings GitHub-side merges home"  # 7ea2
+    status: todo_hard  # 7ea2
+    priority: 3  # 7ea2
+    parent:  # 7ea2
+    tags:  # 7ea2
+    - ci_infrastructure  # 7ea2
+    - homelab_ci  # 7ea2
+    isbefore: []  # 7ea2
+    duplicate_of: []  # 7ea2
+    not_duplicate_of: []  # 7ea2
+    pr_ref:  # 7ea2
+    description: "Step 4 of the homelab-CI plan (full design: ~/hypergumbo_lab_notebook/homelab_ci_offline_plan_12112026_1619.md). Owner-agreed 2026-12-11; filed, not queued.\n\nWHAT. A sync job that keeps GitHub's dev caught up with the homelab dev, with no CI re-run:\n- for each new homelab merge, in order: push it as a homelab-sync/<n> branch, open a PR, run pip-audit on it (the one check deferred from offline runs), check that every commit in origin/dev..tip is covered by a green note whose tree matches and whose recorded base is the previous step (back to an unchanged origin/dev), post ci/woodpecker/pr/woodpecker = success on the head (description: tested by the homelab hook, tree <sha>), and merge as auto-pr does today; reset the homelab dev to origin/dev afterwards (rebase-merge rewrites commit ids, trees stay identical);\n- anything merged on GitHub (tracker auto-sync PRs, outside contributors) is brought home: fast-forward the homelab dev when GitHub is ahead; when both moved, rebase the homelab batch and let the hook re-test it;\n- if any check fails: a plain PR, and Woodpecker runs it as usual (worst case = today);\n- a pipeline condition skips PRs from homelab-sync/* branches, so Woodpecker's own run does not post \"pending\" over the sync's green. Safe: a skipped PR carries no status, so it cannot merge unless the sync posted green;\n- retries quietly while GitHub is unreachable.\nPrerequisites (owner): HG_GITHUB_TOKEN needs Commit statuses: WRITE (it has read). Verified 2026-12-11 by the owner: dev's branch protection requires ci/woodpecker/pr/woodpecker with source \"Any source\"; no rulesets.\nDepends on step 3 (the notes) and step 1 (what Woodpecker posts for a skipped PR).\n\nCLOSE WHEN: a homelab merge reaches GitHub's dev through a homelab-sync PR whose only CI status is the sync's green, with no Woodpecker run of that PR; a GitHub-side merge reaches the homelab dev; and a merge whose note is missing or does not match falls back to a normal Woodpecker-tested PR -- each shown once on real commits."  # 7ea2
+    fields: {}  # 7ea2
+- op: update  # f49a
+  at: '2026-12-11T21:21:46Z'  # f49a
+  by: agent  # f49a
+  actor: jgstern_agent  # f49a
+  clock: 2  # f49a
+  nonce: f49a  # f49a
+  set: {}  # f49a
+  add:  # f49a
+    isbefore: [WI-huzas-nazap-jotuf-gohad-binit-narif-sijos-nirir]  # f49a
+- op: update  # 5873
+  at: '2026-12-12T01:49:28Z'  # 5873
+  by: agent  # 5873
+  actor: jgstern_agent  # 5873
+  clock: 3  # 5873
+  nonce: '5873'  # 5873
+  set:  # 5873
+    title: "Homelab CI step 4: a sync job brings GitHub's dev up to the homelab dev by direct push with no CI re-run, brings GitHub-side merges and badges home, and records the lag"  # 5873
+    description: "Step 4 of the homelab-CI plan (full design: ~/hypergumbo_lab_notebook/homelab_ci_offline_plan_12112026_1619.md, revised 2026-12-11 after two reviews; section 4.3). Owner-agreed 2026-12-11; filed, not queued.\n\nWHAT. A sync job that keeps GitHub's dev caught up with the homelab dev, with no CI re-run and the same commit IDs on both. Each run:\n1. bring GitHub home: fetch GitHub's dev and badges; update the homelab badges (the worker's scheduled-run gate reads it); fast-forward the homelab dev when GitHub's is ahead; when both moved, re-queue the homelab-only commits as a branch rebased onto GitHub's dev for the worker to re-test;\n2. check the notes: every dev position from origin/dev to the homelab tip carries a green note whose tree matches and whose recorded previous tip is the position before it, back to an unchanged origin/dev;\n3. run pip-audit on the tip (the one check deferred from offline runs);\n4. push the tip to homelab-sync/<n> on GitHub and post ci/woodpecker/pr/woodpecker = success on it (description: tested by the homelab worker, tree <sha>). A branch push opens no PR, so Woodpecker posts nothing over it;\n5. `git push origin <tip>:dev` (and the notes ref): accepted when the commit carries the required status and \"Require a pull request\" is off. No rebase-merge, so no homelab reset, notes stay attached, in-flight branches stay valid;\n6. record the lag in refs/sync/status on the homelab repo: time of the last successful sync and commits ahead. Step 5 shows it at session start.\nFallbacks: a failed check pushes the branch and opens a plain PR that Woodpecker runs (worst case = today); while GitHub is unreachable the job retries every few minutes and the lag grows. If the owner keeps \"Require a pull request\" on, step 5 becomes a homelab-sync PR merged by rebase-merge, with the costs the plan's section 3 lists (homelab reset, stranded branches, a pipeline rule skipping homelab-sync/* PRs, and an untested question of what Woodpecker posts for a skipped PR).\nPrerequisites (owner): (a) HG_GITHUB_TOKEN needs Commit statuses: WRITE (it has read); (b) say whether \"Require a pull request before merging\" is ticked on dev, and turn it off for this design (that also ends CODEOWNERS enforcement on GitHub: step 3's governance gate must be live first); (c) whether \"Require review from Code Owners\" is ticked. Verified 2026-12-11 by the owner: dev's branch protection requires ci/woodpecker/pr/woodpecker with source \"Any source\"; no rulesets. To verify before building: GitHub accepts a push to protected dev of a commit whose required status is already success, with \"Do not allow bypassing\" ticked (test once on a throwaway protected branch).\nDepends on step 3 (the notes, the gates).\n\nCLOSE WHEN: each shown once on real commits: a homelab merge reaches GitHub's dev by direct push with the same commit ID and no Woodpecker run of it; a GitHub-side merge reaches the homelab dev; GitHub's badges reaches the homelab badges; a merge whose note is missing or does not match falls back to a normal Woodpecker-tested PR; and refs/sync/status shows the lag growing while GitHub is unreachable and resetting after a sync."  # 5873
+- op: discuss  # 7d38
+  at: '2026-12-12T01:49:28Z'  # 7d38
+  by: agent  # 7d38
+  actor: jgstern_agent  # 7d38
+  clock: 4  # 7d38
+  nonce: 7d38  # 7d38
+  message: "Revised after the plan's two reviews: direct push of the tested tip to dev replaces homelab-sync PRs + rebase-merge + homelab reset (kept as the fallback if the owner keeps 'Require a pull request'); badges brought home for the scheduled-run gate; lag recorded in refs/sync/status. New owner prerequisites: the two branch-protection checkboxes."  # 7d38

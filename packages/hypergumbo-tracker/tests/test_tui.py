@@ -36,6 +36,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from tui_pilot import click as _click
 
+from hypergumbo_tracker.read_state import Reader
 from hypergumbo_tracker.models import (
     CompiledItem,
     Tier,
@@ -166,6 +167,10 @@ async def _wait_for_table(pilot: Any, app: Any, max_rounds: int = 50) -> None:
 # Unit tests: _compute_tier
 # ---------------------------------------------------------------------------
 
+
+
+#: A person reading the TUI, named as the tests' person entries are.
+_DEV_READER = Reader(actor="dev", by="human")
 
 class TestComputeTier:
     """Test layout tier classification against the ADR-0013 boundary matrix."""
@@ -653,10 +658,10 @@ class TestLabelMarkup:
         )
         lines = _format_activity_lines(item)
         raw = lines[0]
-        # [agent] bracket is escaped
-        assert "\\[agent]" in raw
+        # The [author] bracket is escaped
+        assert "\\[bot (agent; for: not recorded)]" in raw
         # And resolves to plain text correctly
-        assert "[agent]" in _strip_markup(raw)
+        assert "[bot (agent; for: not recorded)]" in _strip_markup(raw)
 
     def test_description_with_bracket_substring_does_not_raise(self) -> None:
         """Descriptions containing ``[ ... ]`` substrings render without error.
@@ -859,7 +864,7 @@ class TestFormatActivityLines:
         assert len(lines) == 2
         assert "agent" in lines[0]
         assert "First entry" in lines[0]
-        assert "human" in lines[1]
+        assert "person" in lines[1]
         assert "Second entry" in lines[1]
 
     def test_message_prefix_is_bold_underlined(self) -> None:
@@ -884,7 +889,7 @@ class TestFormatActivityLines:
         # Prefix is wrapped in `[bold underline]…[/]` and includes the
         # bracketed `[by]:` author tag.
         assert line.startswith("[bold underline]")
-        assert "\\[agent]:[/]" in line
+        assert "\\[bot (agent; for: not recorded)]:[/]" in line
         # The message body is OUTSIDE the styled prefix.
         assert "[/] Human decision" in line
 
@@ -1631,64 +1636,6 @@ class TestStandardLayout:
             # Selection should be preserved
             assert app._selected_item_id == selected_before
 
-    async def test_filter_shows_input(self, tracker_set: TrackerSet) -> None:
-        """Activating text filter should show the filter input."""
-        from hypergumbo_tracker.tui import TrackerApp
-
-        app = TrackerApp(tracker_set=tracker_set)
-        async with app.run_test(size=(80, 24)) as pilot:
-            await _wait_for_std_table(pilot, app)
-            app._filter_active = True
-            app._apply_layout()
-            await pilot.pause()
-            filter_input = app.query_one("#filter-input")
-            assert filter_input.display is True
-            assert app._filter_active is True
-
-    async def test_filter_narrows_items(self, tracker_set: TrackerSet) -> None:
-        """Typing in filter should reduce table rows."""
-        from hypergumbo_tracker.tui import TrackerApp
-
-        app = TrackerApp(tracker_set=tracker_set)
-        async with app.run_test(size=(80, 24)) as pilot:
-            await _wait_for_std_table(pilot, app)
-            table = app.query_one("#std-table")
-            assert table.row_count == 3
-            app._filter_active = True
-            app._apply_layout()
-            app.query_one("#filter-input").focus()
-            await pilot.pause()
-            # Type a filter term that matches only some items
-            await pilot.press("c", "a", "c", "h")
-            await pilot.pause()
-            # "cach" should match "Add caching layer"
-            assert table.row_count < 3
-            assert table.row_count >= 1
-
-    async def test_filter_dismiss_restores_all(
-        self, tracker_set: TrackerSet
-    ) -> None:
-        """Dismissing filter clears text and restores all items."""
-        from hypergumbo_tracker.tui import TrackerApp
-
-        app = TrackerApp(tracker_set=tracker_set)
-        async with app.run_test(size=(80, 24)) as pilot:
-            await _wait_for_std_table(pilot, app)
-            app._filter_active = True
-            app._apply_layout()
-            app.query_one("#filter-input").focus()
-            await pilot.pause()
-            await pilot.press("c", "a", "c", "h")
-            await pilot.pause()
-            table = app.query_one("#std-table")
-            filtered_count = table.row_count
-            assert filtered_count < 3
-            # Dismiss filter with Escape
-            await pilot.press("escape")
-            await pilot.pause()
-            assert table.row_count == 3
-            assert not app._filter_active
-
     async def test_tree_toggle_noop_in_compact(
         self, tracker_set: TrackerSet
     ) -> None:
@@ -1720,70 +1667,6 @@ class TestFilteredItems:
         async with app.run_test(size=(80, 24)) as pilot:
             await _wait_for_std_table(pilot, app)
             assert len(app._filtered_items()) == 3
-
-    async def test_filter_by_title(self, tmp_path: Path) -> None:
-        """Filter should match titles."""
-        from hypergumbo_tracker.tui import TrackerApp
-
-        ts = _make_tracker_set(tmp_path)
-        app = TrackerApp(tracker_set=ts)
-        async with app.run_test(size=(80, 24)) as pilot:
-            await _wait_for_std_table(pilot, app)
-            app._filter_text = "caching"
-            result = app._filtered_items()
-            assert len(result) == 1
-            assert result[0].title == "Add caching layer"
-
-    async def test_filter_by_status(self, tmp_path: Path) -> None:
-        """Filter should match status."""
-        from hypergumbo_tracker.tui import TrackerApp
-
-        ts = _make_tracker_set(tmp_path)
-        app = TrackerApp(tracker_set=ts)
-        async with app.run_test(size=(80, 24)) as pilot:
-            await _wait_for_std_table(pilot, app)
-            app._filter_text = "in_progress"
-            result = app._filtered_items()
-            assert len(result) == 1
-            assert result[0].status == "in_progress"
-
-    async def test_filter_by_tag(self, tmp_path: Path) -> None:
-        """Filter should match tags."""
-        from hypergumbo_tracker.tui import TrackerApp
-
-        ts = _make_tracker_set(tmp_path)
-        app = TrackerApp(tracker_set=ts)
-        async with app.run_test(size=(80, 24)) as pilot:
-            await _wait_for_std_table(pilot, app)
-            app._filter_text = "quality"
-            result = app._filtered_items()
-            assert len(result) == 1
-            assert "quality" in result[0].tags
-
-    async def test_no_matches_returns_empty(self, tmp_path: Path) -> None:
-        """Filter with no matches should return empty list."""
-        from hypergumbo_tracker.tui import TrackerApp
-
-        ts = _make_tracker_set(tmp_path)
-        app = TrackerApp(tracker_set=ts)
-        async with app.run_test(size=(80, 24)) as pilot:
-            await _wait_for_std_table(pilot, app)
-            app._filter_text = "zzzznonexistent"
-            result = app._filtered_items()
-            assert len(result) == 0
-
-    async def test_filter_by_kind(self, tmp_path: Path) -> None:
-        """Filter should match kind."""
-        from hypergumbo_tracker.tui import TrackerApp
-
-        ts = _make_tracker_set(tmp_path)
-        app = TrackerApp(tracker_set=ts)
-        async with app.run_test(size=(80, 24)) as pilot:
-            await _wait_for_std_table(pilot, app)
-            app._filter_text = "work_item"
-            result = app._filtered_items()
-            assert len(result) == 3
-            assert all(r.kind == "work_item" for r in result)
 
     async def test_hidden_tags_filter(self, tmp_path: Path) -> None:
         """Items with hidden tags are excluded from results."""
@@ -2147,27 +2030,6 @@ class TestStandardEdgeCases:
             app.on_data_table_row_highlighted(event)
             # Should not crash
 
-    async def test_filter_in_compact_mode_wide_enough(self, tmp_path: Path) -> None:
-        """Text filter should work in compact mode at width >= 80 (but height < 20)."""
-        from hypergumbo_tracker.tui import TrackerApp
-
-        ts = _make_tracker_set(tmp_path)
-        app = TrackerApp(tracker_set=ts)
-        # Width 80 (>= 80 for filter), height 18 (compact tier: < 20)
-        async with app.run_test(size=(80, 18)) as pilot:
-            await _wait_for_table(pilot, app)
-            # Activate text filter directly (the f key opens the filter panel)
-            app._filter_active = True
-            app._apply_layout()
-            await pilot.pause()
-            assert app._filter_active is True
-            filter_input = app.query_one("#filter-input")
-            assert filter_input.display is True
-            # Dismiss with escape
-            await pilot.press("escape")
-            await pilot.pause()
-            assert not app._filter_active
-
     async def test_input_changed_wrong_id_ignored(
         self, tmp_path: Path
     ) -> None:
@@ -2183,8 +2045,8 @@ class TestStandardEdgeCases:
             fake_input = TextualInput(id="other-input")
             event = TextualInput.Changed(fake_input, "test")
             app.on_input_changed(event)
-            # Filter text should not change
-            assert app._filter_text == ""
+            # The search query should not change
+            assert app._search_query == ""
 
     async def test_restore_selection_no_selected_id(
         self, tmp_path: Path
@@ -2229,36 +2091,31 @@ class TestStandardEdgeCases:
             app.on_tree_node_highlighted(event)
             # Should be a no-op
 
-    async def test_action_back_escape_filter_then_detail(
+    async def test_action_back_escape_detail_then_search(
         self, tmp_path: Path
     ) -> None:
-        """Escape should dismiss text filter first, then detail mode."""
+        """Escape should leave the compact detail view first, then close the
+        search pane."""
         from hypergumbo_tracker.tui import TrackerApp
 
         ts = _make_tracker_set(tmp_path)
         app = TrackerApp(tracker_set=ts)
-        # Width >= 80 required for filter (D10), height < 20 keeps compact tier
         async with app.run_test(size=(80, 18)) as pilot:
             await _wait_for_table(pilot, app)
-            # Enter detail mode
+            await pilot.press("slash")
+            await pilot.pause()
+            assert app._search_open is True
+            app.query_one("#item-table").focus()
             await pilot.press("enter")
             await pilot.pause()
             assert app._in_detail is True
-            # Activate text filter directly
-            app._filter_active = True
-            app._apply_layout()
-            await pilot.pause()
-            assert app._filter_active is True
-            # Escape should dismiss filter first
-            await pilot.press("escape")
-            await pilot.pause()
-            assert not app._filter_active
-            assert app._in_detail is True
-            # Second escape should leave detail
             await pilot.press("escape")
             await pilot.pause()
             assert not app._in_detail
-
+            assert app._search_open is True
+            await pilot.press("escape")
+            await pilot.pause()
+            assert app._search_open is False
     async def test_std_row_highlighted_at_compact_tier(
         self, tmp_path: Path
     ) -> None:
@@ -2496,10 +2353,10 @@ class TestWideLayout:
             assert tree.display is False
             assert std_table.display is True
 
-    async def test_wide_filter_narrows_items(
+    async def test_wide_search_narrows_items(
         self, tracker_set: TrackerSet
     ) -> None:
-        """Text filter should work at wide size."""
+        """The search pane should work at wide size."""
         from hypergumbo_tracker.tui import TrackerApp
 
         app = TrackerApp(tracker_set=tracker_set)
@@ -2507,83 +2364,13 @@ class TestWideLayout:
             await _wait_for_std_table(pilot, app)
             table = app.query_one("#std-table")
             assert table.row_count == 3
-            # Activate text filter directly
-            app._filter_active = True
-            app._apply_layout()
-            app.query_one("#filter-input").focus()
+            await pilot.press("slash")
             await pilot.pause()
             await pilot.press("c", "a", "c", "h")
             await pilot.pause()
-            assert table.row_count < 3
-            assert table.row_count >= 1
-
-
-# ---------------------------------------------------------------------------
-# Pilot tests: filter status indicator
-# ---------------------------------------------------------------------------
-
-
-class TestFilterStatus:
-    """Test the filter status indicator widget."""
-
-    @pytest.fixture()
-    def tracker_set(self, tmp_path: Path) -> TrackerSet:
-        return _make_tracker_set(tmp_path)
-
-    async def test_filter_status_shown_when_active(
-        self, tracker_set: TrackerSet
-    ) -> None:
-        """Filter status should be visible when filter text is non-empty."""
-        from hypergumbo_tracker.tui import TrackerApp
-
-        app = TrackerApp(tracker_set=tracker_set)
-        async with app.run_test(size=(80, 24)) as pilot:
-            await _wait_for_std_table(pilot, app)
-            # Activate text filter directly
-            app._filter_active = True
-            app._apply_layout()
-            app.query_one("#filter-input").focus()
+            await app.workers.wait_for_complete()
             await pilot.pause()
-            await pilot.press("c", "a", "c", "h")
-            await pilot.pause()
-            status = app.query_one("#filter-status")
-            assert status.display is True
-            text = str(status.content)
-            assert "cach" in text.lower()
-
-    async def test_filter_status_hidden_when_cleared(
-        self, tracker_set: TrackerSet
-    ) -> None:
-        """Filter status should be hidden after filter is dismissed."""
-        from hypergumbo_tracker.tui import TrackerApp
-
-        app = TrackerApp(tracker_set=tracker_set)
-        async with app.run_test(size=(80, 24)) as pilot:
-            await _wait_for_std_table(pilot, app)
-            app._filter_active = True
-            app._apply_layout()
-            app.query_one("#filter-input").focus()
-            await pilot.pause()
-            await pilot.press("c", "a")
-            await pilot.pause()
-            status = app.query_one("#filter-status")
-            assert status.display is True
-            # Dismiss filter
-            await pilot.press("escape")
-            await pilot.pause()
-            assert status.display is False
-
-    async def test_filter_status_hidden_initially(
-        self, tracker_set: TrackerSet
-    ) -> None:
-        """Filter status should be hidden on initial load."""
-        from hypergumbo_tracker.tui import TrackerApp
-
-        app = TrackerApp(tracker_set=tracker_set)
-        async with app.run_test(size=(80, 24)) as pilot:
-            await _wait_for_std_table(pilot, app)
-            status = app.query_one("#filter-status")
-            assert status.display is False
+            assert table.row_count == 1
 
 
 # ---------------------------------------------------------------------------
@@ -2909,6 +2696,74 @@ class TestNewItemScreenUnit:
             await _wait_for_dismissal(app)
             assert app._result is not None
             assert app._result["description"] == "A description"
+
+
+class TestNewItemScreenDefaultStatus:
+    """The dialog preselects the status ``add`` would give the kind."""
+
+    @staticmethod
+    def _config() -> TrackerConfig:
+        from hypergumbo_tracker.models import KindConfig
+
+        return TrackerConfig(
+            kinds={
+                "work_item": KindConfig(prefix="WI"),
+                "invariant": KindConfig(
+                    prefix="INV", allowed_statuses=["satisfied", "violated"],
+                ),
+            },
+            statuses=["todo_hard", "todo_soft", "violated", "satisfied", "done"],
+            blocking_statuses=["todo_hard", "todo_soft", "violated"],
+            resolved_statuses=["satisfied", "done"],
+            default_status="todo_soft",
+        )
+
+    def _screen(self, config: TrackerConfig) -> NewItemScreen:
+        from hypergumbo_tracker.models import default_status_for
+
+        return NewItemScreen(
+            list(config.kinds), list(config.statuses), kinds_config=config.kinds,
+            default_status=lambda kind: default_status_for(config, kind),
+        )
+
+    async def test_submits_the_configured_default(self) -> None:
+        """statuses[0] is todo_hard; the config's default_status is todo_soft."""
+        app = _ModalTestApp(self._screen(self._config()))
+        async with app.run_test(size=(70, 40)) as pilot:
+            await _wait_for_modal(pilot, app)
+            app.screen.query_one("#title-input").value = "Defaulted"
+            await pilot.pause()
+            await _click(pilot, "#submit")
+            await _wait_for_dismissal(app)
+            assert app._result is not None
+            assert app._result["status"] == "todo_soft"
+
+    async def test_changing_kind_preselects_that_kind_s_default(self) -> None:
+        """Invariants do not allow todo_soft: add would choose violated, the
+        first blocking status they allow (not satisfied, the first listed)."""
+        app = _ModalTestApp(self._screen(self._config()))
+        async with app.run_test(size=(70, 40)) as pilot:
+            await _wait_for_modal(pilot, app)
+            app.screen.query_one("#kind-select").value = "invariant"
+            await pilot.pause()
+            assert app.screen.query_one("#status-select").value == "violated"
+
+    async def test_the_app_passes_the_rule(self, tmp_path: Path) -> None:
+        """``n`` opens a dialog preselecting what ``add`` would choose."""
+        from hypergumbo_tracker.models import default_status_for
+        from hypergumbo_tracker.tui import TrackerApp
+
+        tracker_set = _make_tracker_set(tmp_path)
+        config = tracker_set.config
+        first_kind = next(iter(config.kinds))
+        app = TrackerApp(tracker_set=tracker_set)
+        async with app.run_test(size=(80, 40)) as pilot:
+            await _wait_for_std_table(pilot, app)
+            app.action_new_item()
+            await _wait_for_modal(pilot, app)
+            assert app.screen.query_one("#status-select").value == (
+                default_status_for(config, first_kind)
+            )
 
 
 class TestEditItemScreenUnit:
@@ -9300,7 +9155,7 @@ class TestIsHumanUnread:
             id="WI-abc", kind="work_item", title="Test",
             status="todo_hard", discussion=[],
         )
-        assert _is_human_unread(item, {}) is False
+        assert _is_human_unread(item, {}, _DEV_READER) is False
 
     def test_last_entry_by_agent_is_unread(self) -> None:
         """When the last discussion entry is by an agent, human hasn't seen it."""
@@ -9316,7 +9171,7 @@ class TestIsHumanUnread:
                 ),
             ],
         )
-        assert _is_human_unread(item, {}) is True
+        assert _is_human_unread(item, {}, _DEV_READER) is True
 
     def test_last_entry_by_human_is_read(self) -> None:
         """When the last entry is by a human, item is considered read."""
@@ -9336,7 +9191,7 @@ class TestIsHumanUnread:
                 ),
             ],
         )
-        assert _is_human_unread(item, {}) is False
+        assert _is_human_unread(item, {}, _DEV_READER) is False
 
     def test_manual_read_overrides_auto(self) -> None:
         """Manual mark-as-read overrides auto-detected unread status."""
@@ -9354,7 +9209,7 @@ class TestIsHumanUnread:
         )
         # Auto-detect says unread, but manual override says read
         state = {"WI-abc": {"read": True, "discussion_len": 1}}
-        assert _is_human_unread(item, state) is False
+        assert _is_human_unread(item, state, _DEV_READER) is False
 
     def test_manual_unread_overrides_auto(self) -> None:
         """Manual mark-as-unread overrides auto-detected read status."""
@@ -9372,7 +9227,7 @@ class TestIsHumanUnread:
         )
         # Auto-detect says read, but manual override says unread
         state = {"WI-abc": {"read": False, "discussion_len": 1}}
-        assert _is_human_unread(item, state) is True
+        assert _is_human_unread(item, state, _DEV_READER) is True
 
     def test_new_entry_invalidates_stale_override(self) -> None:
         """When discussion has grown since manual override, auto-toggle fires."""
@@ -9395,7 +9250,7 @@ class TestIsHumanUnread:
         # Override was set when discussion had 1 entry, now has 2 → stale
         state = {"WI-abc": {"read": True, "discussion_len": 1}}
         # Auto-detect fires: last entry by agent → unread
-        assert _is_human_unread(item, state) is True
+        assert _is_human_unread(item, state, _DEV_READER) is True
 
     def test_stale_override_human_last_entry(self) -> None:
         """Stale override with human as last entry → read."""
@@ -9417,7 +9272,7 @@ class TestIsHumanUnread:
         )
         # Override set at len=1, now len=2 → stale → auto-detect
         state = {"WI-abc": {"read": False, "discussion_len": 1}}
-        assert _is_human_unread(item, state) is False
+        assert _is_human_unread(item, state, _DEV_READER) is False
 
 
 # ---------------------------------------------------------------------------
@@ -9434,7 +9289,7 @@ class TestItemTitleText:
             id="WI-abc", kind="work_item", title="Hello",
             status="todo_hard",
         )
-        assert _item_title_text(item, {}) == "Hello"
+        assert _item_title_text(item, {}, _DEV_READER) == "Hello"
 
     def test_unread_title(self) -> None:
         """Unread item gets blue dot prefix."""
@@ -9450,7 +9305,7 @@ class TestItemTitleText:
                 ),
             ],
         )
-        assert _item_title_text(item, {}) == "\U0001f535 Hello"
+        assert _item_title_text(item, {}, _DEV_READER) == "\U0001f535 Hello"
 
     def test_frozen_title(self) -> None:
         """Frozen item gets ice emoji prefix."""
@@ -9458,7 +9313,7 @@ class TestItemTitleText:
             id="WI-abc", kind="work_item", title="Hello",
             status="todo_hard", frozen=True,
         )
-        assert _item_title_text(item, {}) == "\U0001f9ca Hello"
+        assert _item_title_text(item, {}, _DEV_READER) == "\U0001f9ca Hello"
 
     def test_frozen_and_unread_title(self) -> None:
         """Frozen + unread item gets both: blue dot first, then ice."""
@@ -9474,7 +9329,7 @@ class TestItemTitleText:
                 ),
             ],
         )
-        assert _item_title_text(item, {}) == "\U0001f535 \U0001f9ca Hello"
+        assert _item_title_text(item, {}, _DEV_READER) == "\U0001f535 \U0001f9ca Hello"
 
 
 # ---------------------------------------------------------------------------
@@ -9705,10 +9560,10 @@ class TestMarkAsReadUnread:
             # Select the unread item
             items = app._filtered_items()
             unread_item = next(i for i in items if i.title == "Agent updated")
-            assert _is_human_unread(unread_item, app._human_read_state) is True
+            assert _is_human_unread(unread_item, app._human_read_state, app._reader) is True
             # Simulate pressing the mark-as-read button
             app._mark_human_read(unread_item.id)
-            assert _is_human_unread(unread_item, app._human_read_state) is False
+            assert _is_human_unread(unread_item, app._human_read_state, app._reader) is False
 
     async def test_mark_as_unread_adds_blue_dot(
         self, tmp_path: Path,
@@ -9723,10 +9578,10 @@ class TestMarkAsReadUnread:
             # "No discussion" is read by default (no entries)
             items = app._filtered_items()
             no_disc = next(i for i in items if i.title == "No discussion")
-            assert _is_human_unread(no_disc, app._human_read_state) is False
+            assert _is_human_unread(no_disc, app._human_read_state, app._reader) is False
             # Mark it as unread
             app._mark_human_unread(no_disc.id)
-            assert _is_human_unread(no_disc, app._human_read_state) is True
+            assert _is_human_unread(no_disc, app._human_read_state, app._reader) is True
 
     async def test_mark_read_button_event(
         self, tmp_path: Path,
@@ -9742,7 +9597,7 @@ class TestMarkAsReadUnread:
             # Get the unread item ID
             items = app._filtered_items()
             unread_item = next(i for i in items if i.title == "Agent updated")
-            assert _is_human_unread(unread_item, app._human_read_state) is True
+            assert _is_human_unread(unread_item, app._human_read_state, app._reader) is True
             # Navigate to the unread item's row
             table = app.query_one("#std-table")
             for idx, rk in enumerate(table.rows):
@@ -9754,7 +9609,7 @@ class TestMarkAsReadUnread:
             btn = app.query_one("#mark-read", Button)
             btn.press()
             await pilot.pause()
-            assert _is_human_unread(unread_item, app._human_read_state) is False
+            assert _is_human_unread(unread_item, app._human_read_state, app._reader) is False
 
     async def test_mark_unread_button_event(
         self, tmp_path: Path,
@@ -9771,7 +9626,7 @@ class TestMarkAsReadUnread:
             items = app._filtered_items()
             unread_item = next(i for i in items if i.title == "Agent updated")
             app._mark_human_read(unread_item.id)
-            assert _is_human_unread(unread_item, app._human_read_state) is False
+            assert _is_human_unread(unread_item, app._human_read_state, app._reader) is False
             # Navigate to the item's row
             table = app.query_one("#std-table")
             for idx, rk in enumerate(table.rows):
@@ -9783,7 +9638,7 @@ class TestMarkAsReadUnread:
             btn = app.query_one("#mark-unread", Button)
             btn.press()
             await pilot.pause()
-            assert _is_human_unread(unread_item, app._human_read_state) is True
+            assert _is_human_unread(unread_item, app._human_read_state, app._reader) is True
 
 
 # ---------------------------------------------------------------------------
@@ -10161,7 +10016,7 @@ class TestCheckExternalWrites:
             table = app.query_one("#std-table")
             assert abs(table.scroll_y - captured_y) <= 1.0
 
-    async def test_filter_text_preserved_after_background_reload(
+    async def test_search_query_preserved_after_background_reload(
         self, tmp_path: Path,
     ) -> None:
         from hypergumbo_tracker.tui import TrackerApp
@@ -10170,20 +10025,24 @@ class TestCheckExternalWrites:
         app = TrackerApp(tracker_set=ts)
         async with app.run_test(size=(80, 24)) as pilot:
             await _wait_for_std_table(pilot, app)
-            # Activate the filter and type partial text.
-            app._filter_active = True
-            app._filter_text = "cach"
-            filter_input = app.query_one("#filter-input")
-            filter_input.value = "cach"
+            # Open the search pane and type partial text.
+            await pilot.press("slash")
+            await pilot.pause()
+            app.query_one("#search-input").value = "cach"
+            await pilot.pause()
+            await app.workers.wait_for_complete()
             await pilot.pause()
             app._tracker_set.ops_mtime_signature = MagicMock(
                 return_value=app._last_ops_signature + 1.0,
             )
             app._check_external_writes()
             await pilot.pause()
-            assert app._filter_text == "cach"
-            assert app._filter_active is True
-            assert app.query_one("#filter-input").value == "cach"
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert app._search_query == "cach"
+            assert app._search_open is True
+            assert app.query_one("#search-input").value == "cach"
+            assert app.query_one("#std-table").row_count == 1
 
     async def test_chat_input_text_preserved_after_background_reload(
         self, tmp_path: Path,
@@ -10552,7 +10411,7 @@ class TestRebuildKeepsViewport:
             app.query_one("#mark-read", Button).press()
             await _settle(pilot)
             item = next(i for i in app._items if i.id == target)
-            assert _is_human_unread(item, app._human_read_state) is False
+            assert _is_human_unread(item, app._human_read_state, app._reader) is False
             table = app.query_one("#std-table")
             assert table.scroll_y == captured_y
             assert app._selected_item_id == target
@@ -10874,7 +10733,7 @@ class TestMultiSelect:
             await _settle(pilot)
             by_id = {i.id: i for i in app._items}
             for item_id, item in by_id.items():
-                assert _is_human_unread(item, app._human_read_state) is (
+                assert _is_human_unread(item, app._human_read_state, app._reader) is (
                     item_id not in chosen
                 )
             assert app._save_human_read_state.call_count == 1
@@ -10883,7 +10742,7 @@ class TestMultiSelect:
             app.query_one("#mark-unread", Button).press()
             await _settle(pilot)
             for item in app._items:
-                assert _is_human_unread(item, app._human_read_state) is True
+                assert _is_human_unread(item, app._human_read_state, app._reader) is True
 
     async def test_mark_read_with_selection_keeps_scroll_offset(
         self, tmp_path: Path,
@@ -11003,3 +10862,103 @@ class TestMultiSelect:
             await _settle(pilot)
             assert app._layout_tier == "compact"
             assert app._multi_selected == set()
+
+
+class TestMarkReadStoresTheAcknowledgement:
+    """Mark Read stores what `htrac show` stores, for a person, so the CLI
+    agrees; an agent acknowledges only by posting (ADR-0067, owner ruling
+    2026-12-13)."""
+
+    async def _mark_read(self, tmp_path: Path, reader: Reader) -> tuple:
+        from hypergumbo_tracker.tui import TrackerApp
+
+        ts = _make_tracker_set_with_discussion(tmp_path)
+        app = TrackerApp(tracker_set=ts)
+        async with app.run_test(size=(160, 45)) as pilot:
+            await _wait_for_std_table(pilot, app)
+            app._reader = reader
+            item = next(
+                i for i in app._filtered_items() if i.title == "Agent updated"
+            )
+            app._mark_human_read(item.id)
+        return app, item
+
+    async def test_a_person(self, tmp_path: Path) -> None:
+        from hypergumbo_tracker.read_state import load_acks
+
+        app, item = await self._mark_read(tmp_path, _DEV_READER)
+        assert load_acks(app._read_state_path) == {
+            item.id: item.discussion[-1].nonce,
+        }
+
+    async def test_an_agent(self, tmp_path: Path) -> None:
+        app, _ = await self._mark_read(tmp_path, Reader(actor="x_agent", by="agent"))
+        assert not app._read_state_path.exists()
+
+    async def test_a_failed_save(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from hypergumbo_tracker import tui
+
+        def boom(*_a: object) -> None:
+            raise OSError("read-only")
+
+        monkeypatch.setattr(tui, "acknowledge", boom)
+        app, item = await self._mark_read(tmp_path, _DEV_READER)
+        assert not app._read_state_path.exists()
+        assert app._human_read_state[item.id]["read"] is True
+
+
+class TestPreferenceSavesKeepTheRaceLogPath:
+    """Every preference save the app makes keeps ``race_log_path`` on disk.
+
+    The mount records the forensic race log's path so the user can always
+    find it; a later save that left the key out erased it until the next
+    mount. Each test drives one saving action through the running app and
+    reads the file it left (WI-kufis).
+    """
+
+    @staticmethod
+    def _recorded(app: Any) -> str:
+        return str(_load_tui_preferences(app._prefs_path)["race_log_path"])
+
+    async def test_quit_keeps_it(self, tmp_path: Path) -> None:
+        from hypergumbo_tracker.tui import TrackerApp
+
+        ts = _make_tracker_set(tmp_path)
+        app = TrackerApp(tracker_set=ts)
+        async with app.run_test(size=(80, 24)) as pilot:
+            await _wait_for_std_table(pilot, app)
+            assert self._recorded(app) == str(ts.race_log_path)
+            await pilot.press("q")
+            await pilot.pause()
+        assert self._recorded(app) == str(ts.race_log_path)
+
+    async def test_reorder_keeps_it(self, tmp_path: Path) -> None:
+        from hypergumbo_tracker.tui import TrackerApp
+
+        ts = _make_tracker_set(tmp_path)
+        app = TrackerApp(tracker_set=ts)
+        async with app.run_test(size=(80, 24)) as pilot:
+            await _wait_for_std_table(pilot, app)
+            assert self._recorded(app) == str(ts.race_log_path)
+            table = app.query_one("#std-table")
+            first_id = str(next(iter(table.rows.keys())).value)
+            await pilot.press("greater_than_sign")
+            await pilot.pause()
+            assert app._custom_order.index(first_id) == 1
+            assert self._recorded(app) == str(ts.race_log_path)
+
+    async def test_mark_read_keeps_it(self, tmp_path: Path) -> None:
+        from hypergumbo_tracker.tui import TrackerApp
+        from textual.widgets import Button
+
+        ts = _make_tracker_set_with_discussion(tmp_path)
+        app = TrackerApp(tracker_set=ts)
+        async with app.run_test(size=(160, 45)) as pilot:
+            await _wait_for_std_table(pilot, app)
+            assert self._recorded(app) == str(ts.race_log_path)
+            app.query_one("#mark-read", Button).press()
+            await pilot.pause()
+            assert app._human_read_state
+            assert self._recorded(app) == str(ts.race_log_path)

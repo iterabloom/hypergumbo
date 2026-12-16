@@ -1,0 +1,21 @@
+- op: create  # 5f74
+  at: '2026-12-13T10:12:32Z'  # 5f74
+  by: agent  # 5f74
+  actor: jgstern_agent  # 5f74
+  clock: 1  # 5f74
+  nonce: 5f74  # 5f74
+  data:  # 5f74
+    kind: work_item  # 5f74
+    title: "Haddock above a Haskell signature is not the docstring; Elm takes the wrong comment"  # 5f74
+    status: todo_hard  # 5f74
+    priority: 3  # 5f74
+    parent:  # 5f74
+    tags:  # 5f74
+    - haskell  # 5f74
+    - found_by_gifak  # 5f74
+    isbefore: []  # 5f74
+    duplicate_of: []  # 5f74
+    not_duplicate_of: []  # 5f74
+    pr_ref:  # 5f74
+    description: "REPRO (from the WI-gifak stage-3 group B worker, ~/hg_wt/GIFAK_S3_B.md): a Haddock comment `-- | ...` or `{-| ... -}` above a Haskell type signature is not picked up as the function's docstring; in Elm, a comment placed between the type annotation and the declaration is taken instead of the one above the annotation.\n\nMECHANISM (stated by the worker, not re-checked): the docstring is looked up above the function's first equation / value declaration, not above the signature or annotation that the grammar gives as a preceding sibling.\n\nNOT CHECKED: purescript, agda, other languages whose declarations are split into signature + body siblings (the same shape as WI-gifak decision D8).\n\nCLOSE WHEN: a Haddock comment above a signature becomes the function's docstring, Elm takes the comment above the annotation, and the D8 languages are checked."  # 5f74
+    fields: {}  # 5f74

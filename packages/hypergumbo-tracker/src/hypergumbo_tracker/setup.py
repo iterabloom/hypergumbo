@@ -7,8 +7,10 @@ Auto-fix covers directory creation, gitattributes (both the tracker-local
 and repo-root files), .gitignore entries, config.yaml.template creation,
 config copy, config ownership and permissions, group
 permissions, ``core.sharedRepository``, the textconv driver,
-``safe.directory``, the wrapper shim, the managed AGENTS.md block, and
-``core.hooksPath``.
+``safe.directory``, the wrapper shims (when the config's
+``setup.create_wrapper_scripts`` asks for them), the managed AGENTS.md block,
+``core.hooksPath``, and the journal-recovery git hooks (when the config's
+``setup.install_recovery_hooks`` asks for them).
 
 Each check returns a CheckResult with status ok/fixed/warn/error. The wizard
 is idempotent: running it twice with no changes between runs produces no
@@ -18,6 +20,15 @@ that disagree about one file cannot converge — e.g. check #10b setting
 config.yaml to 0444 while check #12's group sweep puts group-write back, both
 reporting "fixed" on every run — so ``_MODE_MANAGED_FILENAMES`` arbitrates
 which check owns a file's mode.
+
+**Generated text follows the loaded config.** The managed AGENTS.md block and
+the ``--with-policy-template`` status table name only statuses the config the
+tracker loads offers (:func:`render_managed_block_content`,
+:func:`render_policy_template`); a status a kind deprecates is left out.
+``run_setup`` loads that config after the core checks (which create it in a
+fresh repository) and falls back to the built-in defaults when it cannot be
+loaded. ``MANAGED_BLOCK_CONTENT`` / ``_POLICY_TEMPLATE`` are the renderings for
+the built-in defaults.
 
 **Host-protected deployments.** When ``/etc/hypergumbo-tracker`` is in force
 the in-repo ``config.yaml`` is ignored by the loader entirely. Every check that
@@ -30,12 +41,15 @@ The check sequence covers four areas:
    config validation, ownership, home traversability, group permissions,
    textconv driver, data integrity.
 2. **Agentic infrastructure** (checks 16-21): wrapper scripts, agent
-   instructions, hook integration, autonomous mode consistency, reflection
-   state validity. NOT read-only — the wrapper-shim, AGENTS.md-block and
-   ``core.hooksPath`` checks all write to the repo and return
-   ``status="fixed"``.
-3. **Sync prerequisites** (check 22): remote origin, the token sync needs
-   for its forge (HG_GITHUB_TOKEN for github, FORGEJO_TOKEN for forgejo),
+   instructions, hook integration, whether journal-recovery hooks exist
+   (written into the git directory only on the config's opt-in, never over
+   a hook setup did not write), autonomous mode consistency, reflection
+   state validity. NOT read-only — the wrapper-shim, AGENTS.md-block,
+   ``core.hooksPath`` and recovery-hook checks all write to the repo and
+   return ``status="fixed"``.
+3. **Sync prerequisites** (check 22): the sync remote, the token sync needs
+   for its forge (the config's ``sync.github_token_env`` names a GitHub
+   token's variables),
    git identity — advisory check for ``htrac sync`` workflow.
 4. **Install provenance** (check 23): who can modify the running tracker
    code. Advisory, and an accident guard rather than a security control —
@@ -45,8 +59,8 @@ Entry point: ``run_setup(root, repo_root, *, with_policy_template=False)``
 returns a list of CheckResult; the keyword drives policy-template scaffolding.
 ``format_results`` and ``results_to_json`` (both in this module) render them;
 the ``setup`` handler in cli.py prints the result. ``generate_human_shim(root)``
-prints a copy-paste command block for the human when the agent declines to
-continue. ``config_lock`` / ``config_unlock`` (0444 / 0644; they raise
+returns a copy-paste command block for the human, which that handler prints
+when the agent declines to continue. ``config_lock`` / ``config_unlock`` (0444 / 0644; they raise
 ``OwnershipTransferRefused`` internally and swallow it) are shared with
 configure.py, migration.py and cli.py.
 """
@@ -70,19 +84,25 @@ from typing import Any
 
 import yaml
 
+from hypergumbo_tracker import git_hooks, user_state
 from hypergumbo_tracker.models import (
+    is_person,
+    _DEFAULT_CONFIG_RAW,
     ConfigValidationError,
+    TrackerConfig,
     _parse_config_dict,
+    agent_patterns_for,
     resolve_actor,
 )
 from hypergumbo_tracker.store import _find_git_dir
 from hypergumbo_tracker.sync import (
-    NO_FORGE_TOKEN_MESSAGE,
+    _git,
     _load_env,
     api_base_from_url,
     forge_backend,
     forge_token,
     missing_forge_token_message,
+    no_forge_token_message,
 )
 from hypergumbo_tracker.validation import ValidationResult, validate_all
 
@@ -124,8 +144,11 @@ def _config_chmod_fallback(path: Path, mode: int) -> None:
     ``store.py::_take_ownership_via_tmp`` uses the same pattern for the same
     reason.
     """
-    by, username = resolve_actor()
-    if by == "agent":
+    # ``path`` is ``.agent/tracker/config.yaml`` or
+    # ``.agent/tracker-workspace/config.yaml`` (config_lock's callers); either
+    # way the patterns are the tracker's, from the file the loader reads.
+    by, username = resolve_actor(agent_patterns_for(path.parent.parent / "tracker"))
+    if not is_person(by):
         raise OwnershipTransferRefused(
             f"refusing to rewrite {path} as agent user {username!r}: the "
             f"copy-and-rename fallback would transfer ownership of the "
@@ -212,32 +235,6 @@ def authoritative_config(
     return pc.PROTECTED_ROOT / pc.legible_repo_id(repo_root) / "config.yaml", True
 
 
-def _agent_patterns_from(config_path: Path) -> list[str]:
-    """``actor_resolution.agent_usernames`` from a config file, or the default.
-
-    Every check that resolves the actor goes through this one helper; they
-    have to agree, because a deployment that renames its agent account is
-    exactly the case where one divergent copy silently resolves the agent as
-    human.
-    """
-    patterns = ["*_agent"]
-    # ``exists()`` rather than ``is_file()`` deliberately: several callers run
-    # under tests that patch ``Path.stat`` wholesale, and ``is_file`` unwraps
-    # ``st_mode`` where ``exists`` only needs the call not to raise.
-    if config_path.exists():
-        try:
-            with open(config_path) as f:
-                raw = yaml.safe_load(f) or {}
-            actor_res = raw.get("actor_resolution", {})
-            if isinstance(actor_res, dict):
-                configured = actor_res.get("agent_usernames")
-                if isinstance(configured, list) and configured:
-                    patterns = configured
-        except (yaml.YAMLError, OSError):
-            pass
-    return patterns
-
-
 @dataclass
 class CheckResult:
     """Result of a single setup check.
@@ -259,6 +256,10 @@ class CheckResult:
 # Tracker concept definitions for AGENTS.md scanning (check #17)
 # ---------------------------------------------------------------------------
 
+#: Optional keys of a concept: ``requires_status`` (asked for only when the
+#: config offers that status) and ``engineering_rule`` (asked for only when
+#: ``setup.check_engineering_rules`` is on).
+
 TRACKER_CONCEPTS: dict[str, dict[str, Any]] = {
     "context_protection": {
         "description": "Agents should use CLI (not read .ops files directly)",
@@ -269,7 +270,7 @@ TRACKER_CONCEPTS: dict[str, dict[str, Any]] = {
         ],
         "suggestion": (
             "Add to your agent instructions:\n"
-            "  Always use `scripts/tracker show <ID>` to read tracker item state.\n"
+            "  Always use `htrac show <ID>` to read tracker item state.\n"
             "  Never read .ops files directly — they are internal operation logs\n"
             "  that will pollute your context window."
         ),
@@ -282,7 +283,7 @@ TRACKER_CONCEPTS: dict[str, dict[str, Any]] = {
         ],
         "suggestion": (
             "Add to your agent instructions:\n"
-            "  Use `scripts/tracker ready` (not `list`) to pick your next work item.\n"
+            "  Use `htrac ready` (not `list`) to pick your next work item.\n"
             "  `ready` filters to actionable items sorted by priority."
         ),
     },
@@ -298,6 +299,7 @@ TRACKER_CONCEPTS: dict[str, dict[str, Any]] = {
         ),
     },
     "structural_fix_protocol": {
+        "engineering_rule": True,
         "description": (
             "Assume a bug is a symptom of a deeper issue affecting multiple "
             "disparate parts of the codebase"
@@ -315,6 +317,7 @@ TRACKER_CONCEPTS: dict[str, dict[str, Any]] = {
         ),
     },
     "tdd_protocol": {
+        "engineering_rule": True,
         "description": "Agents should follow TDD (Red/Green/Refactor)",
         "patterns": [
             r"red.*green.*refactor",
@@ -328,6 +331,7 @@ TRACKER_CONCEPTS: dict[str, dict[str, Any]] = {
         ),
     },
     "coverage_requirement": {
+        "engineering_rule": True,
         "description": "Test coverage target should be explicit",
         "patterns": [
             r"100%.*coverage",
@@ -350,22 +354,42 @@ TRACKER_CONCEPTS: dict[str, dict[str, Any]] = {
         "suggestion": (
             "Add to your agent instructions:\n"
             "  Batch tracker operations into fewer commits rather than committing\n"
-            "  after every `scripts/tracker update` call."
+            "  after every `htrac update` call."
         ),
     },
     "human_review_status": {
-        "description": "Agents should know about needs_human_review for non-blocking items",
+        "requires_status": "needs_human_review",
+        "description": "Agents should know about needs_human_review, the status for a person's review",
         "patterns": [
             r"needs_human_review",
         ],
+        # ``{stopping}`` is filled from the config (:func:`concept_suggestion`).
         "suggestion": (
             "Add to your agent instructions:\n"
             "  Use `needs_human_review` status for governance proposals, architectural\n"
-            "  questions, or anything requiring human judgment. This status does NOT\n"
-            "  block stopping — the human triages these items in the TUI."
+            "  questions, or anything requiring a person's judgment. This status {stopping}\n"
+            "  — a person triages these items in the TUI."
         ),
     },
 }
+
+
+def concept_suggestion(name: str, config: TrackerConfig) -> str:
+    """The text ``htrac setup`` suggests for the missing concept ``name``.
+
+    Fixed text, except where it states what the config decides: whether
+    ``needs_human_review`` blocks stopping is whether
+    ``stop_hook.blocking_statuses`` lists it.
+    """
+    suggestion: str = TRACKER_CONCEPTS[name]["suggestion"]
+    if name != "human_review_status":
+        return suggestion
+    stopping = (
+        "BLOCKS stopping (stop_hook.blocking_statuses lists it)"
+        if "needs_human_review" in config.blocking_statuses
+        else "does NOT block stopping"
+    )
+    return suggestion.format(stopping=stopping)
 
 # ---------------------------------------------------------------------------
 # Managed AGENTS.md block — injected/updated by _check_agents_md
@@ -377,15 +401,72 @@ MANAGED_BLOCK_BEGIN = (
 )
 MANAGED_BLOCK_END = "<!-- END tracker-governance -->"
 
-MANAGED_BLOCK_CONTENT = """\
+def _offered_statuses(config: TrackerConfig) -> list[str]:
+    """The statuses the generated text may recommend, in config order.
+
+    A status some kind lists in ``deprecated_statuses`` is left out: the
+    tracker still reads it from old ops, but rejects it on new writes for that
+    kind, so recommending it sends an agent into a refusal.
+    """
+    deprecated = {
+        s
+        for kind in config.kinds.values()
+        for s in (kind.deprecated_statuses or [])
+    }
+    return [s for s in config.statuses if s not in deprecated]
+
+
+def _agent_resolutions(config: TrackerConfig) -> list[str]:
+    """Resolved statuses an agent may set: offered, and not reserved to a person."""
+    offered = set(_offered_statuses(config))
+    return [
+        s for s in config.resolved_statuses
+        if s in offered and s not in config.person_only_statuses
+    ]
+
+
+def _resolution_example(config: TrackerConfig) -> tuple[str, str] | None:
+    """(example item ID, status) for the block's "resolve an item" commands.
+
+    The first kind, in config order, that allows one of the resolved statuses
+    an agent may set, with the first such status: an example the tracker
+    accepts (``update`` refuses a status the item's kind does not allow).
+    None when no kind allows any.
+    """
+    resolutions = _agent_resolutions(config)
+    for kind in config.kinds.values():
+        for status in resolutions:
+            if kind.allowed_statuses is None or status in kind.allowed_statuses:
+                return f"{kind.prefix}-foo", status
+    return None
+
+
+def render_managed_block_content(config: TrackerConfig) -> str:
+    """The managed AGENTS.md block for ``config``.
+
+    The text is written into an adopting repository and agents act on it, so
+    every status and kind it names comes from the config the tracker loads:
+    the resolution example is an item of a configured kind set to a resolved
+    status that kind allows (:func:`_resolution_example`), the Quick Reference
+    creates the configured kinds, and the ``needs_human_review`` paragraph
+    appears only when that status exists. A config where no kind allows a
+    resolved status an agent may set gets no resolution paragraph and no
+    "Resolve item" row, rather than an example the tracker would reject.
+    """
+    resolutions = _agent_resolutions(config)
+    offered = _offered_statuses(config)
+    example = _resolution_example(config)
+    closing = f"close {example[0]}, " if example else ""
+    parts = [
+        """\
 ### Tracker (Tool Usage)
 
-The project uses [htrac](https://codeberg.org/iterabloom/hypergumbo), a \
+The project uses [htrac](https://pypi.org/project/hypergumbo-tracker/), a \
 YAML-backed structured tracker. These rules govern correct tool usage in any \
 repo that adopts the tracker.
 
-**Agent Context Protection:** Always use `scripts/tracker show <ID>` or \
-`scripts/tracker --json show <ID>` to read tracker item state. `--json` is a \
+**Agent Context Protection:** Always use `htrac show <ID>` or \
+`htrac --json show <ID>` to read tracker item state. `--json` is a \
 GLOBAL flag and goes BEFORE the subcommand; the trailing form exits 2 with a \
 usage error on stderr and empty stdout, which a JSON consumer misreads as a \
 missing item. Always refuse \
@@ -399,91 +480,191 @@ branches, commits, pushes, polls CI, and merges when pending ops exceed the \
 threshold. Do NOT include `.agent/tracker-workspace/.ops/` or \
 `.agent/tracker/.ops/` in feature branch commits.
 
-**Task Selection:** Use `scripts/tracker ready` (not `list`) to pick your \
+**Task Selection:** Use `htrac ready` (not `list`) to pick your \
 next work item. `ready` filters to actionable items sorted by priority.
 
 **Batching:** Batch tracker operations into fewer commits rather than \
-committing after every `scripts/tracker update` call. Perform all tracker \
+committing after every `htrac update` call. Perform all tracker \
 updates for a logical unit of work, then commit once with a summary message.
 
 **Commit Convention:** Tracker-only changes use a `tracker:` \
 conventional-commit prefix:
 ```
-tracker: close INV-foo, update 3 work items
+tracker: """
+        + closing
+        + """update 3 items
 ```
-
+"""
+    ]
+    if example is not None:
+        item_id, status = example
+        named = ", ".join(f"`{s}`" for s in resolutions)
+        parts.append(
+            f"""
 **Resolution Rationale:** When changing a tracker item to a resolved state \
-(`done`, `holding`, `wontfix`), always record WHY by following up with a \
+({named}), always record WHY by following up with a \
 discussion entry:
 ```bash
-scripts/tracker update WI-foo --status done
-scripts/tracker discuss WI-foo "Fixed in PR #1234. Root cause was X."
+htrac update {item_id} --status {status}
+htrac discuss {item_id} "Fixed in PR #1234. Root cause was X."
 ```
-Alternatively, combine: `scripts/tracker update WI-foo --status done \
+Alternatively, combine: `htrac update {item_id} --status {status} \
 --note "Fixed in PR #1234."` (`--note` is shorthand for `discuss`). \
 Omitting the rationale loses context about why work was completed or deferred.
-
-**Unread Messages:** Use `scripts/tracker check-messages` to see items \
-with unread human discussion messages.
+"""
+        )
+    rows = [
+        "| `htrac ready` | Pick next work item |",
+        "| `htrac show <ID>` | Read item state |",
+        *(
+            f"| `htrac add --kind {kind} ...` | Create {kind.replace('_', ' ')} |"
+            for kind in config.kinds
+        ),
+    ]
+    if example is not None:
+        rows.append(
+            f"| `htrac update <ID> --status {example[1]} "
+            f'--note "..."` | Resolve item |'
+        )
+    rows += [
+        '| `htrac discuss <ID> "message"` | Add discussion |',
+        "| `htrac check-messages` | Check unread messages |",
+        "| `htrac count-todos` | Count blocking items |",
+        "| `htrac batch <file>` | Batch operations |",
+    ]
+    parts.append(
+        """
+**Unread Messages:** Use `htrac check-messages` to see items \
+with unread discussion messages from a person.
 
 **Quick Reference:**
 | Command | Purpose |
 |---------|---------|
-| `scripts/tracker ready` | Pick next work item |
-| `scripts/tracker show <ID>` | Read item state |
-| `scripts/tracker add --kind work_item ...` | Create work item |
-| `scripts/tracker add --kind invariant ...` | Create invariant |
-| `scripts/tracker update <ID> --status done --note "..."` | Resolve item |
-| `scripts/tracker discuss <ID> "message"` | Add discussion |
-| `scripts/tracker check-messages` | Check unread messages |
-| `scripts/tracker count-todos` | Count blocking items |
-| `scripts/tracker batch <file>` | Batch operations |
-
+"""
+        + "\n".join(rows)
+        + "\n"
+    )
+    if "needs_human_review" in offered:
+        parts.append(
+            """
 **`needs_human_review` status:** Use this for governance proposals, \
-architectural questions, or anything requiring human judgment. Items with \
-this status are visible in the TUI for human triage.
-
+architectural questions, or anything requiring a person's judgment. Items \
+with this status are visible in the TUI for a person to triage.
+"""
+        )
+    parts.append(
+        """
 Configure which statuses block agent stopping, and what each status means \
-for agent behavior, in your project's governance policy.\
-"""
+for agent behavior, in your project's governance policy."""
+    )
+    return "".join(parts)
 
-_POLICY_TEMPLATE = """\
-### Tracker Status Policy
 
-> **This section is yours** — `htrac setup` will never modify it. Customize
-> the status semantics, stopping behavior, and investigation depth for your
-> project.
+#: What a status asks of an agent, for the status names the built-in default
+#: config and hypergumbo's own config define. A status not named here gets a
+#: line from its category (:func:`_status_behaviour`), so a repository's own
+#: statuses still get a row.
+_STATUS_BEHAVIOUR: dict[str, str] = {
+    "violated": "Investigate deeply; assume structural",
+    "todo_hard": "Investigate deeply; assume structural",
+    "todo_soft": "Resolve normally",
+    "pending_validation": "Fix deployed; validate it",
+    "in_progress": "Being worked on",
+    "needs_human_review": "Do not work on; await a person's review",
+    "satisfied": "Holds, with positive evidence",
+    "done": "Resolved",
+    "wont_do": "Decided against",
+}
 
-| Status | Blocks stopping? | Agent behavior |
-|--------|-----------------|----------------|
-| `violated` | Yes | Investigate deeply; assume structural |
-| `todo_hard` | Yes | Investigate deeply; assume structural |
-| `todo_soft` | Yes | Resolve normally |
-| `needs_human_review` | No | Do not work on; await human triage |
-| `done` | No | Resolved |
-| `holding` | No | Parked; revisit later |
-| `wontfix` | No | Decided against |
 
-**Decision tree for choosing a status:**
-- Is this a structural/invariant issue? → `violated` or `todo_hard`
-- Is this a normal backlog item? → `todo_soft`
-- Does this need human judgment? → `needs_human_review`
-"""
+def _status_behaviour(config: TrackerConfig, status: str) -> str:
+    """The "Agent behavior" cell of ``status``'s row in the policy table."""
+    behaviour = _STATUS_BEHAVIOUR.get(status)
+    if behaviour is None:
+        if status in config.blocking_statuses:
+            behaviour = "Work on it before stopping"
+        elif status in config.resolved_statuses:
+            behaviour = "Resolved"
+        else:
+            behaviour = "Not blocking"
+    if status in config.person_only_statuses:
+        behaviour += " (person only)"
+    return behaviour
+
+
+#: The decision-tree questions of the policy template, each with the statuses
+#: that answer it, most specific first. A question none of whose statuses the
+#: config offers is left out.
+_DECISION_TREE: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("Is this a structural/invariant issue?", ("violated", "todo_hard")),
+    ("Is this a normal backlog item?", ("todo_soft",)),
+    ("Does this need a person's judgment?", ("needs_human_review",)),
+)
+
+
+def render_policy_template(config: TrackerConfig) -> str:
+    """The project-owned status policy section scaffolded for ``config``.
+
+    One table row per status the config offers (deprecated ones left out),
+    with "Blocks stopping?" read from ``stop_hook.blocking_statuses``.
+    """
+    offered = _offered_statuses(config)
+    lines = [
+        "### Tracker Status Policy",
+        "",
+        "> **This section is yours** — `htrac setup` will never modify it. Customize",
+        "> the status semantics, stopping behavior, and investigation depth for your",
+        "> project.",
+        "",
+        "| Status | Blocks stopping? | Agent behavior |",
+        "|--------|-----------------|----------------|",
+    ]
+    for status in offered:
+        blocks = "Yes" if status in config.blocking_statuses else "No"
+        lines.append(
+            f"| `{status}` | {blocks} | {_status_behaviour(config, status)} |"
+        )
+    tree = []
+    for question, candidates in _DECISION_TREE:
+        present = [f"`{s}`" for s in candidates if s in offered]
+        if present:
+            tree.append(f"- {question} → {' or '.join(present)}")
+    if tree:
+        lines += ["", "**Decision tree for choosing a status:**", *tree]
+    return "\n".join(lines) + "\n"
+
+
+_BUILT_IN_CONFIG = _parse_config_dict(_DEFAULT_CONFIG_RAW)
+
+#: The managed block and policy template for the built-in default config: what
+#: a fresh repository gets. :func:`_check_agents_md` renders them for the
+#: config actually loaded.
+MANAGED_BLOCK_CONTENT = render_managed_block_content(_BUILT_IN_CONFIG)
+_POLICY_TEMPLATE = render_policy_template(_BUILT_IN_CONFIG)
 
 
 def _inject_managed_block(
     content: str,
     *,
     with_policy_template: bool = False,
+    config: TrackerConfig | None = None,
 ) -> tuple[str, str]:
     """Inject or replace the managed tracker-governance block in AGENTS.md.
+
+    ``config`` decides the statuses the block and the policy template name
+    (None: the built-in defaults).
 
     Returns (new_content, action) where action is one of:
     - "injected" if the block was newly inserted
     - "updated" if existing block content was replaced
     - "" if the block already matches (no change needed)
     """
-    block = f"{MANAGED_BLOCK_BEGIN}\n{MANAGED_BLOCK_CONTENT}\n{MANAGED_BLOCK_END}"
+    if config is None:
+        config = _BUILT_IN_CONFIG
+    block = (
+        f"{MANAGED_BLOCK_BEGIN}\n{render_managed_block_content(config)}\n"
+        f"{MANAGED_BLOCK_END}"
+    )
 
     begin_idx = content.find(MANAGED_BLOCK_BEGIN)
     end_idx = content.find(MANAGED_BLOCK_END)
@@ -499,7 +680,7 @@ def _inject_managed_block(
     # No delimiters — find insertion point
     suffix = ""
     if with_policy_template:
-        suffix = "\n\n" + _POLICY_TEMPLATE
+        suffix = "\n\n" + render_policy_template(config)
 
     # Look for an existing ### Tracker or ## Tracker section
     tracker_heading = re.search(
@@ -763,6 +944,20 @@ def _check_gitignore(root: Path, repo_root: Path | None = None) -> CheckResult:
     )
 
 
+def _config_notices(root: Path) -> tuple[str, ...]:
+    """The settings ``load_config`` read and did not apply (``notices``).
+
+    A config the loader cannot load says nothing here: checks 7 and 10c
+    report why it cannot.
+    """
+    from hypergumbo_tracker.models import load_config
+
+    try:
+        return load_config(root / "tracker").notices
+    except Exception:  # reported by the checks that own it (7, 10c)
+        return ()
+
+
 def _check_config_template(root: Path) -> CheckResult:
     """Check #5: Create config.yaml.template from built-in defaults if missing.
 
@@ -772,6 +967,14 @@ def _check_config_template(root: Path) -> CheckResult:
     """
     template = root / "tracker" / "config.yaml.template"
     if template.exists():
+        notices = _config_notices(root)
+        if notices:
+            return CheckResult(
+                name="config_template",
+                status="warn",
+                message=notices[0],
+                details=list(notices[1:]),
+            )
         return CheckResult(
             name="config_template",
             status="ok",
@@ -916,7 +1119,7 @@ def _check_config_validation(
                 status="error",
                 message="Config validation failed: not a YAML mapping",
             )
-        _parse_config_dict(raw)
+        parsed = _parse_config_dict(raw)
     except yaml.YAMLError as e:
         return CheckResult(
             name="config_validation",
@@ -944,6 +1147,19 @@ def _check_config_validation(
             details=[f"Fix the errors in {config_path}"],
         )
 
+    if parsed.renamed_keys:
+        # Read and applied under the former name, so not an error; reported
+        # so the file moves to the current name (ADR-0067).
+        return CheckResult(
+            name="config_validation",
+            status="warn",
+            message=f"Config validation passed; renamed: {parsed.renamed_keys[0]}",
+            details=[
+                *[f"renamed: {r}" for r in parsed.renamed_keys[1:]],
+                f"The former name is still read. Rename it in {config_path}, "
+                "or run 'htrac setup configure', which writes the current name.",
+            ],
+        )
     return CheckResult(
         name="config_validation",
         status="ok",
@@ -1020,22 +1236,22 @@ def _check_actor_resolution(
     teaches people to stop reading it.
     """
     config_path, _protected = authoritative_config(root, repo_root)
-    by, username = resolve_actor(_agent_patterns_from(config_path))
+    by, username = resolve_actor(agent_patterns_for(root / "tracker"))
 
-    if by != "agent":
+    if is_person(by):
         return CheckResult(
             name="actor_resolution",
             status="ok",
-            message=f"Actor resolution: '{username}' is human",
+            message=f"Actor resolution: '{username}' is a person",
         )
 
-    blocked = "Human-only commands (lock, stealth, discuss --clear) are blocked."
+    blocked = "Commands reserved to a person (lock, stealth, discuss --clear) are blocked."
     if _detect_shared_group(root) is not None:
         return CheckResult(
             name="actor_resolution",
             status="ok",
             message=f"Actor resolution: '{username}' is the agent account (two-user setup)",
-            details=[blocked, "Run those from the human account."],
+            details=[blocked, "Run those from the person's account."],
         )
 
     return CheckResult(
@@ -1087,11 +1303,11 @@ def _check_config_ownership(
             message="Config ownership check skipped (no config.yaml yet)",
         )
 
-    by, username = resolve_actor(_agent_patterns_from(authoritative))
+    by, username = resolve_actor(agent_patterns_for(root / "tracker"))
     current_uid = os.getuid()
 
     # Check if any config is NOT owned by the current human user
-    if by == "agent":
+    if not is_person(by):
         wrong_owner = [p for p in existing if p.stat().st_uid == current_uid]
         if wrong_owner:
             return CheckResult(
@@ -1100,7 +1316,7 @@ def _check_config_ownership(
                 message="config.yaml is owned by the agent user",
                 details=[
                     "Config controls governance settings and should be owned",
-                    "by the human user. As the human user, run:",
+                    "by the person's account. From the person's account, run:",
                     f"  sudo chown $(whoami) {' '.join(str(p) for p in wrong_owner)}",
                 ],
             )
@@ -1152,7 +1368,7 @@ def _check_config_ownership(
     return CheckResult(
         name="config_ownership",
         status="ok",
-        message="config.yaml owned by human user",
+        message="config.yaml owned by the person's account",
     )
 
 
@@ -1330,7 +1546,7 @@ def _check_install_provenance(
     not pedantic.** The check lives inside the artifact it is checking, so an
     agent that can rewrite the package can rewrite this function too. It cannot
     defend against a hostile agent and does not claim to. What it does is catch
-    the ordinary mistake: a human running human-authority commands out of the
+    the ordinary mistake: a human running person-authority commands out of the
     agent's virtualenv (history: INV-hivog).
 
     Why it matters at all: commands gated on human authority (``init``,
@@ -1349,14 +1565,14 @@ def _check_install_provenance(
 
     pkg_dir = Path(hypergumbo_tracker.__file__).resolve().parent
     config_path, _protected = authoritative_config(root, repo_root)
-    by, username = resolve_actor(_agent_patterns_from(config_path))
+    by, username = resolve_actor(agent_patterns_for(root / "tracker"))
 
     in_checkout = repo_root is not None and str(pkg_dir).startswith(
         str(repo_root.resolve()) + os.sep
     )
     shape = "editable, from the checkout" if in_checkout else "installed"
 
-    if by == "agent":
+    if not is_person(by):
         return CheckResult(
             name="install_provenance",
             status="ok",
@@ -1368,19 +1584,19 @@ def _check_install_provenance(
         return CheckResult(
             name="install_provenance",
             status="ok",
-            message=f"Human-authority code is writable only by {username} ({shape})",
+            message=f"The code that decides a person's authority is writable only by {username} ({shape})",
         )
 
     return CheckResult(
         name="install_provenance",
         status="warn",
-        message="Human-authority commands are running from code another user can modify",
+        message="Commands reserved to a person are running from code another account can modify",
         details=[
             f"Running: {pkg_dir} ({shape})",
             *(f"  {p}" for p in problems[:6]),
             "",
             "Install the tracker under your OWN account, non-editable, from a",
-            "commit you have reviewed -- then run human-authority commands from",
+            "commit you have reviewed -- then run commands reserved to a person from",
             "that copy only, by absolute path. 'htrac setup' prints the exact",
             "commands when run as the agent.",
             "NOTE: this check cannot detect a hostile agent -- it lives in the",
@@ -1421,7 +1637,7 @@ def _check_config_permissions(
             message="Config permissions check skipped (no config.yaml yet)",
         )
 
-    by, username = resolve_actor(_agent_patterns_from(authoritative))
+    by, username = resolve_actor(agent_patterns_for(root / "tracker"))
 
     wrong_mode: list[Path] = []
     for p in existing:
@@ -1436,14 +1652,14 @@ def _check_config_permissions(
             message="config.yaml is read-only (0444)",
         )
 
-    if by == "agent":
+    if not is_person(by):
         return CheckResult(
             name="config_permissions",
             status="warn",
             message="config.yaml is not read-only (0444)",
             details=[
                 "Config controls governance settings and should be read-only.",
-                "As the human user, run:",
+                "From the person's account, run:",
                 *(f"  chmod 444 {p}" for p in wrong_mode),
             ],
         )
@@ -2190,9 +2406,11 @@ if command -v hypergumbo-tracker &>/dev/null; then
     exec hypergumbo-tracker "$@"
 fi
 
-# Fallback: try running as module
-if python3 -c "import hypergumbo_tracker" &>/dev/null 2>&1; then
-    exec python3 -m hypergumbo_tracker.cli "$@"
+# Fallback: run the module, isolated (-I): plain -c/-m put the working
+# directory first on sys.path, so a hypergumbo_tracker package in the
+# repository this is typed in would run instead of the installed one.
+if python3 -I -c "import hypergumbo_tracker" &>/dev/null 2>&1; then
+    exec python3 -I -m hypergumbo_tracker.cli "$@"
 fi
 
 echo "error: hypergumbo-tracker is not installed." >&2
@@ -2236,16 +2454,45 @@ def _install_shim(path: Path, content: str) -> str | None:
     return "installed"
 
 
-def _check_tracker_wrapper(repo_root: Path | None) -> CheckResult:
+def _check_tracker_wrapper(
+    repo_root: Path | None, config: TrackerConfig | None = None,
+) -> CheckResult:
     """Check #16: Install scripts/tracker and scripts/tracker-textconv shims.
 
-    Auto-creates missing shims and fixes permissions on existing ones.
+    Only when the config asks (``setup.create_wrapper_scripts``; absent key:
+    yes, the behaviour of every config written before the key; built-in
+    default: no). ``config`` None means the built-in defaults. The package's
+    console scripts make the shims unnecessary outside the hypergumbo
+    monorepo: agents run ``htrac``, and git's textconv driver runs
+    ``hypergumbo-tracker textconv`` when no ``scripts/tracker-textconv``
+    exists (:func:`_resolve_textconv_command`). With the key off the check
+    says so in a line of its own, and leaves any shim already there alone.
+
+    When on, auto-creates missing shims and fixes permissions on existing ones.
     """
     if repo_root is None:
         return CheckResult(
             name="tracker_wrapper",
             status="ok",
             message="Tracker wrapper check skipped (no git repo)",
+        )
+    if config is None:
+        config = _BUILT_IN_CONFIG
+    if not config.create_wrapper_scripts:
+        present = [
+            name for name in ("tracker", "tracker-textconv")
+            if (repo_root / "scripts" / name).exists()
+        ]
+        state = (
+            "present, not managed" if present else "not installed"
+        )
+        return CheckResult(
+            name="tracker_wrapper",
+            status="ok",
+            message=(
+                f"Wrapper shims {state} (setup.create_wrapper_scripts is off): "
+                "use the htrac command"
+            ),
         )
 
     actions: list[str] = []
@@ -2280,6 +2527,7 @@ def _check_agents_md(
     repo_root: Path | None,
     *,
     with_policy_template: bool = False,
+    config: TrackerConfig | None = None,
 ) -> CheckResult:
     """Check #17: Inject/update managed tracker-governance block in AGENTS.md.
 
@@ -2288,9 +2536,19 @@ def _check_agents_md(
     or appends.
     If no AGENTS.md or CLAUDE.md: creates a minimal AGENTS.md with the block.
 
+    The block and the policy template name only statuses ``config`` offers
+    (None: the built-in defaults; :func:`run_setup` passes the loaded config),
+    and a concept tied to a status (``requires_status``) is not asked for when
+    the config lacks that status. The engineering-rule concepts
+    (``engineering_rule``: structural fix, TDD, coverage) are hypergumbo's own
+    rules, not tracker usage: they are asked for only when the config's
+    ``setup.check_engineering_rules`` is on (absent key: on).
+
     After injection, scans for tracker concepts and warns about any still
     missing (concepts outside the managed block).
     """
+    if config is None:
+        config = _BUILT_IN_CONFIG
     if repo_root is None:
         return CheckResult(
             name="agents_md",
@@ -2316,10 +2574,11 @@ def _check_agents_md(
         target_path = repo_root / "AGENTS.md"
         block = (
             f"# Agent Instructions\n\n"
-            f"{MANAGED_BLOCK_BEGIN}\n{MANAGED_BLOCK_CONTENT}\n{MANAGED_BLOCK_END}\n"
+            f"{MANAGED_BLOCK_BEGIN}\n{render_managed_block_content(config)}\n"
+            f"{MANAGED_BLOCK_END}\n"
         )
         if with_policy_template:
-            block += "\n" + _POLICY_TEMPLATE + "\n"
+            block += "\n" + render_policy_template(config) + "\n"
         block += (
             "\n<!-- Add your project-specific agent policy below this line. -->\n"
         )
@@ -2331,6 +2590,7 @@ def _check_agents_md(
         # File exists — inject or update
         new_content, action = _inject_managed_block(
             agents_content, with_policy_template=with_policy_template,
+            config=config,
         )
         if action:
             assert target_path is not None  # for type checker
@@ -2343,7 +2603,13 @@ def _check_agents_md(
 
     # Concept scan (post-injection) — warn about anything still missing
     missing: list[str] = []
+    offered = _offered_statuses(config)
     for concept_name, concept in TRACKER_CONCEPTS.items():
+        required = concept.get("requires_status")
+        if required is not None and required not in offered:
+            continue
+        if concept.get("engineering_rule") and not config.check_engineering_rules:
+            continue
         found = False
         for pattern in concept["patterns"]:
             if re.search(pattern, agents_content, re.IGNORECASE):
@@ -2358,7 +2624,7 @@ def _check_agents_md(
             details.append(
                 f"Missing concept '{concept_name}': {concept['description']}"
             )
-            details.append(concept["suggestion"])
+            details.append(concept_suggestion(concept_name, config))
 
     if action:
         return CheckResult(
@@ -2498,6 +2764,274 @@ def _check_precommit_hook(repo_root: Path | None) -> CheckResult:
             "  htrac validate || exit 1",
         ],
     )
+
+
+#: The git hooks that restore journalled ops after a ref update or a checkout
+#: (``git_hooks``), the order setup writes them in.
+_RECOVERY_HOOKS = git_hooks.HOOK_NAMES
+
+#: The second line of every hook file setup writes. A file carrying it is
+#: setup's to rewrite; a file without it is someone else's and is never touched.
+RECOVERY_HOOK_MARKER = "# installed by htrac setup: journal recovery"
+
+
+def _installed_htrac() -> str | None:
+    """The absolute path of the installed ``htrac`` command, or None.
+
+    Looked for in the scripts directory of the running installation (a
+    virtualenv's ``bin``, or the system's), then in the user scheme's
+    (``pip install --user``). The hooks run this command and never ``python
+    -m``: git runs a hook at the top of the working tree, and ``-m`` puts that
+    directory first on ``sys.path``, so a ``hypergumbo_tracker`` package the
+    repository holds would be imported instead of the installed one. A console
+    script puts its own directory there instead.
+    """
+    import sysconfig
+
+    for scripts in (
+        sysconfig.get_path("scripts"),
+        sysconfig.get_path("scripts", f"{os.name}_user"),
+    ):
+        candidate = Path(scripts) / "htrac"
+        if os.access(candidate, os.X_OK):
+            return str(candidate)
+    return None
+
+
+def _recovery_hook_script(name: str, htrac: str | None) -> str:
+    """The POSIX-sh hook ``name`` setup writes.
+
+    It runs the installed ``htrac git-hook`` by its absolute path (``htrac``,
+    from :func:`_installed_htrac`), so the hook works whatever ``PATH`` the
+    program running git has, and falls back to ``htrac`` on ``PATH`` when that
+    file is gone or was not found. Never ``python -m`` (see
+    :func:`_installed_htrac`). Its output is discarded and it exits 0 whatever
+    happens. Before starting anything, the reference-transaction hook returns
+    in every state but ``committed`` (git runs it two or three times per ref
+    update, and only ``committed`` comes after the working tree changed), and
+    the post-checkout hook on a file checkout (flag ``0``).
+    """
+    lines = [
+        "#!/bin/sh",
+        RECOVERY_HOOK_MARKER,
+        "# Puts back pending hypergumbo-tracker ops a git command dropped, from",
+        "# the ops journal outside the repository. Prints nothing and never fails",
+        "# the git command. `htrac setup` rewrites this file while the tracker",
+        "# config's setup.install_recovery_hooks is true; delete it to remove it.",
+    ]
+    if name == "reference-transaction":
+        lines.append('[ "$1" = committed ] || exit 0')
+    else:
+        lines.append('[ "$3" = 1 ] || exit 0')
+    if htrac is not None:
+        lines += [
+            f"cmd={shlex.quote(htrac)}",
+            'if [ -x "$cmd" ]; then',
+            f'    "$cmd" git-hook {name} "$@" >/dev/null 2>&1',
+            "elif command -v htrac >/dev/null 2>&1; then",
+        ]
+    else:
+        lines.append("if command -v htrac >/dev/null 2>&1; then")
+    lines += [
+        f'    htrac git-hook {name} "$@" >/dev/null 2>&1',
+        "fi",
+        "exit 0",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def _recovery_hook_line(name: str) -> str:
+    """The line to add to someone else's hook ``name`` for the same effect."""
+    return f'htrac git-hook {name} "$@" >/dev/null 2>&1 || true'
+
+
+def _runs_recovery(text: str) -> bool:
+    """True iff a hook script's text runs the tracker's journal restore."""
+    if RECOVERY_HOOK_MARKER in text:
+        return True
+    return ("recover" in text or "git-hook" in text) and (
+        "tracker" in text or "htrac" in text
+    )
+
+
+def _inside_git_dir(repo_root: Path, hook_dir: Path) -> bool:
+    """True iff ``hook_dir`` is under the repository's (common) git directory.
+
+    Only there is a hook this clone's alone. Anywhere else ``core.hooksPath``
+    points at a directory that is shared: in the working tree it is a project
+    file everyone who clones gets, and outside the repository (a global hooks
+    directory) every repository using it runs it.
+    """
+    try:
+        result = _git(repo_root, "rev-parse", "--git-common-dir", check=False)
+    except OSError:  # pragma: no cover - git missing; check 1 reports it
+        return False
+    common = result.stdout.strip()
+    if result.returncode != 0 or not common:  # pragma: no cover - checked by check 1
+        return False
+    return hook_dir.resolve().is_relative_to((repo_root / common).resolve())
+
+
+def _install_recovery_hooks(
+    repo_root: Path, hook_dir: Path,
+) -> tuple[list[str], list[str]]:
+    """Write the recovery hooks into ``hook_dir``; return (written, refused).
+
+    ``written`` names each file created or rewritten, absolute. ``refused``
+    holds the lines saying what was left alone and what to add instead: a hook
+    file of that name that setup did not write is never modified, and nothing
+    is written when ``hook_dir`` is outside the repository's git directory
+    (:func:`_inside_git_dir`); there, a hook that already runs the restore
+    (hypergumbo's ``.githooks``) needs nothing. A file setup wrote is
+    rewritten only when its text differs (another interpreter) or it lost its
+    execute bit, so a second run writes nothing.
+    """
+    written: list[str] = []
+    refused: list[str] = []
+    if not _inside_git_dir(repo_root, hook_dir):
+        for name in _RECOVERY_HOOKS:
+            path = hook_dir / name
+            if not _runs_recovery(_read_or_empty(path)):
+                refused.append(
+                    f"To restore ops after git drops them, add to {path}: "
+                    f"{_recovery_hook_line(name)}"
+                )
+        if refused:
+            refused.insert(0, (
+                f"core.hooksPath puts git's hooks in {hook_dir}, outside this "
+                "repository's git directory, where a hook is shared (a project "
+                "file, or every repository's): htrac setup writes none there."
+            ))
+        return written, refused
+    htrac = _installed_htrac()
+    for name in _RECOVERY_HOOKS:
+        path = hook_dir / name
+        script = _recovery_hook_script(name, htrac)
+        if path.exists() or path.is_symlink():
+            # A symlink is never ours: writing it would rewrite its target.
+            text = _read_or_empty(path)
+            if path.is_symlink() or RECOVERY_HOOK_MARKER not in text:
+                if not _runs_recovery(text):
+                    where = (
+                        ", before anything that reads stdin"
+                        if name == "reference-transaction" else ""
+                    )
+                    refused.append(
+                        f"Left {path} alone (htrac setup did not write it). "
+                        f"To restore ops from it, add{where}: "
+                        f"{_recovery_hook_line(name)}"
+                    )
+                continue
+            if text == script and os.access(path, os.X_OK):
+                continue
+        hook_dir.mkdir(parents=True, exist_ok=True)
+        path.write_text(script)
+        path.chmod(0o755)
+        written.append(str(path))
+    return written, refused
+
+
+def _read_or_empty(path: Path) -> str:
+    try:
+        return path.read_text()
+    except (OSError, UnicodeDecodeError):
+        return ""
+
+
+def _check_recovery_hooks(
+    repo_root: Path | None, config: TrackerConfig,
+) -> CheckResult:
+    """Check #19c: say whether pending ops are restored automatically.
+
+    Every op is mirrored to the out-of-repo journal (``journal.py``), but only
+    a git hook puts journalled ops back after a ``git reset --hard`` or
+    ``git checkout``. When the config's ``setup.install_recovery_hooks`` is
+    true, setup first writes the ``reference-transaction`` and
+    ``post-checkout`` hooks (:func:`_install_recovery_hooks`; never over a
+    hook it did not write, never outside the repository's git directory) and
+    names every file it wrote. A hook counts when a script of either name in
+    the directory git runs hooks from (``git rev-parse --git-path hooks``:
+    ``core.hooksPath`` when set, else ``.git/hooks``) runs the tracker's
+    restore (``htrac git-hook``, or ``recover``). A script anywhere else never
+    runs, so it does not count.
+    Said either way, in a line of its own, because silence would read as
+    "fine": without the hooks the user must run ``htrac reconcile``. No hook
+    fires for ``git clean`` or ``git stash``, so that advice stands with them.
+    The result is ``fixed`` when a file was written and ``warn`` when the
+    config asked for hooks that could not all be written.
+    """
+    if repo_root is None:
+        return CheckResult(
+            name="recovery_hooks",
+            status="ok",
+            message="Recovery hook check skipped (no git repo)",
+        )
+
+    from hypergumbo_tracker import journal
+
+    hook_dir = _hooks_dir(repo_root)
+    written: list[str] = []
+    refused: list[str] = []
+    if config.install_recovery_hooks:
+        written, refused = _install_recovery_hooks(repo_root, hook_dir)
+    found = []
+    for name in _RECOVERY_HOOKS:
+        hook = hook_dir / name
+        if _runs_recovery(_read_or_empty(hook)):
+            found.append(str(
+                hook.relative_to(repo_root) if hook.is_relative_to(repo_root)
+                else hook
+            ))
+    journal_dir = journal.journal_root(config.state_dir) / journal._repo_id(
+        repo_root.resolve()
+    )
+    where = f"Pending ops are mirrored to the journal at {journal_dir}"
+    wrote = [f"Wrote {path}" for path in written]
+    if found:
+        return CheckResult(
+            name="recovery_hooks",
+            status="warn" if refused else ("fixed" if written else "ok"),
+            message=f"Automatic recovery: installed ({', '.join(found)})",
+            details=[
+                *wrote, *refused, where,
+                "No hook fires for git clean or git stash: run "
+                "`htrac reconcile` after them.",
+            ],
+        )
+    how = (
+        [] if config.install_recovery_hooks else [
+            "To have htrac setup install the hooks, set "
+            "setup.install_recovery_hooks: true in the tracker config.",
+        ]
+    )
+    return CheckResult(
+        name="recovery_hooks",
+        status="warn",
+        message=(
+            "Automatic recovery: not installed; run `htrac reconcile` after "
+            "git reset --hard, git checkout, git clean or git stash"
+        ),
+        details=[
+            *refused, where + "; `htrac reconcile` restores them from it.", *how,
+        ],
+    )
+
+
+def _hooks_dir(repo_root: Path) -> Path:
+    """The directory git runs ``repo_root``'s hooks from.
+
+    Asked of git (``rev-parse --git-path hooks``), which applies
+    ``core.hooksPath`` from every config level and the worktree's git
+    directory. When git cannot answer, ``.git/hooks``.
+    """
+    try:
+        result = _git(repo_root, "rev-parse", "--git-path", "hooks", check=False)
+    except OSError:  # pragma: no cover - git missing; check 1 reports it
+        return repo_root / ".git" / "hooks"
+    path = result.stdout.strip()
+    if result.returncode != 0 or not path:
+        return repo_root / ".git" / "hooks"
+    return repo_root / path
 
 
 def _check_hooks_path(repo_root: Path | None) -> CheckResult:
@@ -2646,11 +3180,15 @@ def _check_autonomous_mode(repo_root: Path | None) -> CheckResult:
     )
 
 
-def _check_reflection_state(repo_root: Path | None) -> CheckResult:
+def _check_reflection_state(
+    repo_root: Path | None, config: TrackerConfig,
+) -> CheckResult:
     """Check #21: Validate stop hook state file schema and freshness.
 
     Reads stop_hook_state.json (written only by the stop hook; history:
-    INV-jofaf).
+    INV-jofaf) from this clone's guidance directory (``user_state``), so a
+    repository on the per-user state directory never reads another
+    repository's state.
     Parses the file, checks that it has the expected keys, validates the
     timestamp, and warns if the reflection is unreasonably stale (>7 days).
     Advisory only.
@@ -2662,9 +3200,9 @@ def _check_reflection_state(repo_root: Path | None) -> CheckResult:
             message="Reflection state check skipped (no git repo)",
         )
 
-    state_file = (
-        Path.home() / "hypergumbo_lab_notebook" / "guidance_log" / "stop_hook_state.json"
-    )
+    state_file = user_state.guidance_dir(
+        config.state_dir, config.guidance_dir, repo_root,
+    ) / user_state.REFLECTION_STATE_FILENAME
     if not state_file.exists():
         return CheckResult(
             name="reflection_state",
@@ -2746,18 +3284,18 @@ def _check_reflection_state(repo_root: Path | None) -> CheckResult:
 
 
 def _check_sync_prerequisites(
-    root: Path, repo_root: Path | None
+    root: Path, repo_root: Path | None, config: TrackerConfig,
 ) -> CheckResult:
     """Check #22: Verify prerequisites for ``htrac sync``.
 
     Advisory check (status is ``ok`` or ``warn``, never ``error``) since
     sync is an optional workflow.  Verifies:
-    1. Remote ``origin`` exists.
-    2. The token sync presents to the origin's forge is present in ``.env``
-       or the environment: ``HG_GITHUB_TOKEN`` for github, ``FORGEJO_TOKEN``
-       for forgejo (``sync.FORGE_TOKEN_VARS``). Its ``.env`` parser and
+    1. The sync remote (the config's ``sync.remote``) exists.
+    2. The token sync presents to the remote's forge is present in ``.env``
+       or the environment: a variable the config's ``sync.github_token_env``
+       lists for github, ``FORGEJO_TOKEN`` for forgejo. Its ``.env`` parser and
        messages are sync's own, so the check and sync cannot disagree. With
-       no origin, either token satisfies this half.
+       no such remote, either token satisfies this half.
     3. Git identity configured (``user.name``, ``user.email``).
     """
     if repo_root is None:
@@ -2770,33 +3308,38 @@ def _check_sync_prerequisites(
     problems: list[str] = []
     origin_url = ""
 
-    # 1. Remote origin
+    # 1. The sync remote
+    remote = config.sync_remote
     try:
-        remote_result = subprocess.run(  # nosec B603, B607
-            ["git", "remote", "get-url", "origin"],  # noqa: S607
+        remote_result = subprocess.run(  # noqa: S603  # nosec B603, B607
+            ["git", "remote", "get-url", "--", remote],  # noqa: S607
             capture_output=True,
             text=True,
             cwd=str(repo_root),
             check=False,
         )
         if remote_result.returncode != 0:
-            problems.append("No remote 'origin' configured")
+            problems.append(f"No remote '{remote}' configured")
         else:
             origin_url = remote_result.stdout.strip()
     except FileNotFoundError:  # pragma: no cover — git always available in CI
         problems.append("git not found")
 
-    # 2. The origin's forge token
+    # 2. The token for the sync remote's forge
     env_vars = _load_env(repo_root)
+    names = config.sync_github_token_env
     api_base = api_base_from_url(origin_url) if origin_url else ""
     if origin_url and not api_base:
-        problems.append("Could not parse a forge API URL from remote 'origin'")
+        problems.append(f"Could not parse a forge API URL from remote '{remote}'")
     if api_base:
         backend = forge_backend(api_base)
-        if not forge_token(backend, env_vars):
-            problems.append(missing_forge_token_message(backend))
-    elif not (forge_token("github", env_vars) or forge_token("forgejo", env_vars)):
-        problems.append(NO_FORGE_TOKEN_MESSAGE)
+        if not forge_token(backend, env_vars, names):
+            problems.append(missing_forge_token_message(backend, names))
+    elif not (
+        forge_token("github", env_vars, names)
+        or forge_token("forgejo", env_vars, names)
+    ):
+        problems.append(no_forge_token_message(names))
 
     # 3. Git identity
     if not problems or "git not found" not in problems:
@@ -2841,6 +3384,48 @@ def _check_sync_prerequisites(
 # ---------------------------------------------------------------------------
 # Top-level runner
 # ---------------------------------------------------------------------------
+
+
+#: The top-level keys whose ABSENCE keeps a deployment's original behaviour
+#: (``models.TrackerConfig``'s docstring lists them). A config that cannot be
+#: read says nothing about them, so setup takes them as absent.
+_ABSENT_BEHAVIOUR_KEYS = ("default_status", "setup", "paths", "sync")
+
+#: The built-in config with those keys left out: what setup follows when the
+#: tracker's config cannot be read (statuses and kinds from the built-in
+#: defaults, the absent-key behaviour for the rest).
+_UNREADABLE_CONFIG = _parse_config_dict({
+    key: value for key, value in _DEFAULT_CONFIG_RAW.items()
+    if key not in _ABSENT_BEHAVIOUR_KEYS
+})
+
+
+def _loaded_config_or_defaults(root: Path) -> tuple[TrackerConfig, str | None]:
+    """The config the tracker loads for ``root``, and why it could not, if not.
+
+    The checks that write into the repository (the AGENTS.md block, among
+    others) follow the config the tracker will enforce, host-protected layer
+    included. When it cannot be loaded (invalid, unparseable, or a
+    host-protected config not yet in place) they follow ``_UNREADABLE_CONFIG``:
+    the keys added with an absent-key behaviour behave as absent, so an
+    existing repository whose config breaks keeps its wrapper scripts and its
+    rule check rather than switching to what a new repository gets. The second
+    value is the reason, one line, which ``run_setup`` adds to checks 16 and
+    17 (the two that read the ``setup`` keys); checks 19c, 21 and 22 (which
+    read ``paths`` and ``sync``) say they show the absent-key defaults;
+    checks 6, 7 and 10c report the config itself.
+    """
+    from hypergumbo_tracker.models import load_config
+    from hypergumbo_tracker.protected_config import ProtectedConfigError
+
+    try:
+        return load_config(root / "tracker"), None
+    except (
+        ConfigValidationError, ProtectedConfigError, yaml.YAMLError, OSError,
+        AttributeError, TypeError, ValueError,
+    ) as exc:
+        reason = (str(exc).strip().splitlines() or [type(exc).__name__])[0]
+        return _UNREADABLE_CONFIG, reason
 
 
 def run_setup(
@@ -2888,17 +3473,40 @@ def run_setup(
     results.append(_check_textconv(root, repo_root))       # 14
     results.append(_check_existing_data(root))             # 15
 
-    # Part 2: Agentic infrastructure
-    results.append(_check_tracker_wrapper(repo_root))      # 16
-    results.append(_check_agents_md(                         # 17
-        repo_root, with_policy_template=with_policy_template,
-    ))
+    # Part 2: Agentic infrastructure. Read the config only now: checks 5-6
+    # have just created it in a fresh repository.
+    config, unreadable = _loaded_config_or_defaults(root)
+    following_config = [
+        _check_tracker_wrapper(repo_root, config),             # 16
+        _check_agents_md(                                      # 17
+            repo_root, with_policy_template=with_policy_template, config=config,
+        ),
+    ]
+    if unreadable is not None:
+        for result in following_config:
+            result.details.append(
+                f"The tracker config could not be read ({unreadable}): "
+                "setup.create_wrapper_scripts and "
+                "setup.check_engineering_rules are taken as absent (on)."
+            )
+    results.extend(following_config)
     results.append(_check_stop_hook(repo_root))            # 18
     results.append(_check_precommit_hook(repo_root))       # 19
     results.append(_check_hooks_path(repo_root))           # 19b
+    recovery = _check_recovery_hooks(repo_root, config)    # 19c
+    results.append(recovery)
     results.append(_check_autonomous_mode(repo_root))      # 20
-    results.append(_check_reflection_state(repo_root))     # 21
-    results.append(_check_sync_prerequisites(root, repo_root))  # 22
+    following_paths = [
+        recovery,
+        _check_reflection_state(repo_root, config),            # 21
+        _check_sync_prerequisites(root, repo_root, config),    # 22
+    ]
+    results.extend(following_paths[1:])
+    if unreadable is not None:
+        for result in following_paths:
+            result.details.append(
+                "(config unreadable: showing the defaults for an absent key)"
+            )
     results.append(_check_install_provenance(root, repo_root))  # 23
 
     return results
@@ -3025,8 +3633,8 @@ def _human_install_lines(repo_root: Path | None, pkg_dir: Path) -> list[str]:
     """
     lines = [
         "# ── One-time: install the tracker under YOUR account ───",
-        "# Human-authority commands (init, lock, stealth, reconcile-reset,",
-        "# fork-setup, configure, setup) decide in CODE what human authority",
+        "# Commands reserved to a person (init, lock, stealth, reconcile-reset,",
+        "# fork-setup, configure, setup) decide in CODE what a person's authority",
         "# means. Run them from the agent's venv and that code is the agent's",
         "# to rewrite. This install is non-editable and lives under your home.",
     ]
@@ -3073,7 +3681,7 @@ def generate_human_shim(root: Path) -> str:
 
     Every invocation it prints is an absolute path into the human's own copy;
     the agent's venv is never mentioned. Telling the human to ``source`` the
-    agent's virtualenv would have them run human-authority commands out of an
+    agent's virtualenv would have them run person-authority commands out of an
     agent-writable install (history: INV-hivog).
     """
     # Find repo root (git root or parent of .agent/)
@@ -3100,7 +3708,7 @@ def generate_human_shim(root: Path) -> str:
     needs_traversal = str(repo_root).startswith(str(agent_home))
 
     lines: list[str] = []
-    lines.append("# ── Paste into the human user's terminal ──────────────")
+    lines.append("# ── Paste into a terminal of the person's account ─────")
 
     if needs_traversal:
         lines.append(f"sudo chmod o+rx {agent_home}")

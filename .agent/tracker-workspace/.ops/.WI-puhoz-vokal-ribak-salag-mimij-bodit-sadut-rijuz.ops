@@ -1,0 +1,22 @@
+- op: create  # 5cb5
+  at: '2026-12-14T08:19:36Z'  # 5cb5
+  by: agent  # 5cb5
+  actor: jgstern_agent  # 5cb5
+  clock: 1  # 5cb5
+  nonce: 5cb5  # 5cb5
+  data:  # 5cb5
+    kind: work_item  # 5cb5
+    title: "CI runs htrac verify against a forge-pinned anchor and revocation list, as a required check (ADR-0066 decision 7)"  # 5cb5
+    status: todo_hard  # 5cb5
+    priority: 3  # 5cb5
+    parent:  # 5cb5
+    tags:  # 5cb5
+    - tracker  # 5cb5
+    - htrac_standalone  # 5cb5
+    - security  # 5cb5
+    isbefore: []  # 5cb5
+    duplicate_of: []  # 5cb5
+    not_duplicate_of: []  # 5cb5
+    pr_ref:  # 5cb5
+    description: "ADR-0066 decision 7: CI runs `htrac verify` against an anchor no repository write can change: the anchors from the forge variable HTRAC_TRACKER_ANCHORS (else the base branch's in-repo copy, said so), the revocation list pinned by HTRAC_TRACKER_KRL_SHA256; the job a required status check on the protected branches; the agent's forge token unable to change workflows or settings.\n\nOWNER'S: the agent does not edit .github/workflows/ or forge settings. `htrac verify` exists (PR #2660) and honours manifests (PR #2662). What the CI job needs from the tracker and is not built: reading anchors from an environment variable and refusing a KRL whose digest differs from a pinned one (a small `htrac verify --anchors-env/--krl-sha256` addition, agent's to build on request).\n\nCLOSE WHEN: a pull request carrying a forged op fails the required check on the forge (owner-run), and the two forge settings are recorded as made."  # 5cb5
+    fields: {}  # 5cb5

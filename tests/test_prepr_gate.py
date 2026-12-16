@@ -405,9 +405,11 @@ def test_a_pre_pr_run_waits_for_a_live_run_and_not_for_one_queued_behind_it(bed)
     assert first.startswith("prepr: waiting up to 1 min for test runs of this repository to end "
                             "(none starts meanwhile): "), first
     assert str(b.wt) in first and "smart-test since" in first, first
-    waiting = b.summary()[-1]
-    assert waiting.startswith("WAITING to start since ") and str(b.wt) in waiting, (
+    # The summary line follows the stderr line (prepr writes them in that
+    # order): wait for it rather than read the instant the first appears.
+    assert _until(lambda: b.summary()[-1].startswith("WAITING to start since ")), (
         "while it waits, the summary's last line is an earlier run's verdict", b.summary())
+    assert str(b.wt) in b.summary()[-1], b.summary()
     assert not b.steps(), "a step ran beside the live run"
     queued = b.smart_test(b.worktrees[1], "tests/test_mark.py", log="queued.log")
     assert _until(lambda: _waiting_line(b.read("queued.log")))

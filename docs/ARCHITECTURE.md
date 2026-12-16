@@ -15,16 +15,16 @@ for focused LLM context.
 
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
-- **440** Python modules: 153 in the language packages, of which 121 register an analyzer; 65 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 11); 170 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 37 tracker
-- **76681** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 18014, of which 10303 are functions, methods or classes
-- **310790** edges, test code included, by type:
-  - calls: 173373
-  - contains: 71431
-  - imports: 27987
-  - references: 17704
-  - instantiates: 14973
-  - module_attr_ref: 3109
-  - other: 2213
+- **447** Python modules: 153 in the language packages, of which 121 register an analyzer; 65 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 11); 171 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 43 tracker
+- **78385** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 18451, of which 10547 are functions, methods or classes
+- **318040** edges, test code included, by type:
+  - calls: 177413
+  - contains: 72949
+  - imports: 28686
+  - references: 18287
+  - instantiates: 15227
+  - module_attr_ref: 3215
+  - other: 2263
 
 ## Package Architecture
 
@@ -283,19 +283,19 @@ The project's own symbols with the highest `score = in_degree * (1 + ln(1 + out_
 | Symbol | Kind | Score | Location |
 |--------|------|-------|----------|
 | `Symbol` | class | 2325.1 | hypergumbo_core/ir.py |
-| `node_text` | function | 1811.7 | hypergumbo_core/analyze/base.py |
+| `node_text` | function | 1815.1 | hypergumbo_core/analyze/base.py |
 | `Span` | class | 1330.3 | hypergumbo_core/ir.py |
 | `Edge.create` | method | 1139.9 | hypergumbo_core/ir.py |
 | `TreeSitterAnalyzer` | class | 1037.6 | hypergumbo_core/analyze/base.py |
-| `iter_tree` | function | 923.5 | hypergumbo_core/analyze/base.py |
+| `iter_tree` | function | 925.9 | hypergumbo_core/analyze/base.py |
 | `Edge` | class | 908.4 | hypergumbo_core/ir.py |
 | `AnalysisRun` | class | 859.2 | hypergumbo_core/ir.py |
 | `make_symbol_id` | function | 717.7 | hypergumbo_core/analyze/base.py |
+| `FileAnalysis` | class | 710.0 | hypergumbo_core/analyze/base.py |
 | `AnalysisResult` | class | 613.3 | hypergumbo_core/analyze/base.py |
 | `find_files` | function | 597.3 | hypergumbo_core/discovery.py |
-| `FileAnalysis` | class | 591.8 | hypergumbo_core/analyze/base.py |
 | `register_analyzer` | function | 579.9 | hypergumbo_core/analyze/registry.py |
-| `find_child_by_type` | function | 539.0 | hypergumbo_core/analyze/base.py |
+| `find_child_by_type` | function | 546.0 | hypergumbo_core/analyze/base.py |
 | `compute_cyclomatic_complexity` | function | 499.5 | hypergumbo_core/analyze/cyclomatic.py |
 
 ## Pattern System
@@ -564,6 +564,7 @@ The `scripts/` directory contains operational tooling. Descriptions are extracte
 | `prepr` | the pre-PR run. Every PR is expected to pass it before auto-pr. |
 | `prose-only-files` | Print the ``.py`` files that differ from a commit in comments or docstrings only. |
 | `publish-scheduled-verdict` | Publish a scheduled CI run's verdict to the ``badges`` branch. |
+| `refresh-ci-constraints` | Regenerate .ci/constraints.txt from the install lines of CI and scripts/dev-install. |
 | `refresh-stdlib-modules` | Refresh the ``stdlib_modules`` section of an IO-primitive YAML catalog. |
 | `regenerate-backend-agreement-table` | Regenerate ``docs/audits/0019-backend-agreement-rust-aardvark-dns.md``. |
 | `repin-line-citations` | Re-pin ``path=`` / ``line=`` / ``anchor=`` citations whose line moved. |
@@ -572,9 +573,12 @@ The `scripts/` directory contains operational tooling. Descriptions are extracte
 | `score-readability` | Score the reader load of Python source files, one function at a time. |
 | `scrub-transcript-corpus` | Backfill: redact known secrets across the whole retained transcript corpus. |
 | `show-site` | Print the code around one I/O allowlist site, for a human reviewing the sheet. |
+| `show-site-reach` | Print the code an I/O allowlist site's function REACHES, for a human reviewing the sheet. |
+| `site-slices` | Write one forward slice per function that holds an I/O allowlist site. |
 | `smart-test-bed` | Score smart-test's selectors on a small repo, in seconds (WI-damom). |
 | `tracker-path-linter` | Scan tracker items for stale file-path references. |
 | `typed-self-map` | the scheduled suite's self-map gates, run locally before a pull request. |
+| `typeshed-declarers` | Write the table of the class each python.yaml type row's method is declared on. |
 | `verify-tracker-pr` | Check if a tracker sync PR's ops data is already |
 | `yaml-catalog-index` | Index hypergumbo's YAML catalogs (canonical-registry view). |
 
@@ -686,6 +690,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.in_repo_catalogues`**: In-repo catalogue data: the operator's opt-in, and what git says ab...
 - **`hypergumbo_core.install_steps`**: Copy-paste install steps for the opt-in backends' external binaries.
 - **`hypergumbo_core.installed_env`**: What is installed changes rarely: read it once per environment.
+- **`hypergumbo_core.interface_declarers`**: Which Python classes are INTERFACES: a call labelled by one names n...
 - **`hypergumbo_core.io_boundary`**: I/O boundary analysis — catalogue, matching, tagging and map (ADR-0...
 - **`hypergumbo_core.io_boundary_types`**: Canonical registry of I/O-boundary values — the io-boundary axis (A...
 - **`hypergumbo_core.io_primitive_kinds`**: Canonical registry of I/O-primitive kinds — the io-primitive-kind a...
@@ -1049,10 +1054,12 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_tracker.configure`**: Interactive CLI config editor for hypergumbo tracker.
 - **`hypergumbo_tracker.embeddings`**: Tier 2 embedding-based near-duplicate detection for the hypergumbo ...
 - **`hypergumbo_tracker.field_keys`**: What may and may not be stored under a custom field key (INV-varil,...
+- **`hypergumbo_tracker.git_hooks`**: Git hook entry point: put back pending ops a git command dropped.
 - **`hypergumbo_tracker.hotspot_markup`**: Wrap detected item IDs in Textual ``[@click=...]`` action markup.
 - **`hypergumbo_tracker.id_matching`**: Detect tracker item IDs embedded in free-text panes (descriptions, ...
 - **`hypergumbo_tracker.item_nav_render`**: Assemble the display content for the tracker TUI item-nav modal.
 - **`hypergumbo_tracker.journal`**: Out-of-repo write-ahead journal for tracker ops — the durability su...
+- **`hypergumbo_tracker.keys`**: Root sets up and maintains the tracker's signing keys (ADR-0066 dec...
 - **`hypergumbo_tracker.migration`**: Migration from markdown governance files to YAML tracker ops.
 - **`hypergumbo_tracker.models`**: Data model for the hypergumbo tracker.
 - **`hypergumbo_tracker.nav_history`**: Browser-style navigation history for the tracker TUI's item-nav modal.
@@ -1061,7 +1068,9 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_tracker.priority_trend`**: Mean priority of the open items, day by day, replayed from the op l...
 - **`hypergumbo_tracker.protected_config`**: Host-level protected tracker config: the only location an agent can...
 - **`hypergumbo_tracker.race_log`**: Forensic log for transient I/O races on tracker ``.ops`` files.
+- **`hypergumbo_tracker.read_state`**: Which discussion messages are unread, and to whom (ADR-0067 decisio...
 - **`hypergumbo_tracker.screenshot_save`**: Screenshot save and auto-create tracker item (ADR-0020, WI-rujoz).
+- **`hypergumbo_tracker.search`**: Keyword and item-ID search over tracker items, for the TUI's search...
 - **`hypergumbo_tracker.serve`**: Starlette/uvicorn server for htrac serve (ADR-0019).
 - **`hypergumbo_tracker.serve_auth_config`**: Auth config schema for htrac serve (ADR-0019).
 - **`hypergumbo_tracker.serve_duress`**: DuressHandler Protocol for htrac serve (ADR-0019).
@@ -1069,6 +1078,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_tracker.serve_sessions`**: In-memory session management for htrac serve (ADR-0019).
 - **`hypergumbo_tracker.serve_webauthn`**: WebAuthn/FIDO2 registration and authentication for htrac serve (ADR...
 - **`hypergumbo_tracker.setup`**: Idempotent setup wizard for the hypergumbo tracker.
+- **`hypergumbo_tracker.signing`**: Signing and verifying tracker ops (ADR-0066).
 - **`hypergumbo_tracker.stop_hook`**: Stop hook helpers for the hypergumbo tracker.
 - **`hypergumbo_tracker.store`**: Store for the hypergumbo tracker — YAML I/O, compile, CRUD, Lamport...
 - **`hypergumbo_tracker.svg_detection`**: SVG path detection in discussion messages (ADR-0020).
@@ -1078,14 +1088,15 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_tracker.tag_catalog`**: Tag catalog: persistent metadata for tracker tags (WI-lifal).
 - **`hypergumbo_tracker.trackerset`**: TrackerSet: multi-tier unified view over canonical, workspace, and ...
 - **`hypergumbo_tracker.tui`**: Textual TUI for the hypergumbo tracker.
+- **`hypergumbo_tracker.user_state`**: Where the tracker keeps one user's files outside the repository.
 - **`hypergumbo_tracker.validation`**: Op log and cross-file validation for the hypergumbo tracker.
 
 ---
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: bf8ae2e396de
-  commit_count: 11201
-  hypergumbo: 10.0.0
+  commit: b7283ebe930e
+  commit_count: 11475
+  hypergumbo: 11.0.0
   python: 3.12.3
 -->

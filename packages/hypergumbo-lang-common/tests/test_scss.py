@@ -506,3 +506,23 @@ class TestScssCyclomaticComplexity:
         for s in result.symbols:
             if s.kind not in ('mixin', 'function'):
                 assert s.cyclomatic_complexity is None, (s.kind, s.name)
+
+
+def test_mixins_and_functions_take_the_shape_of_their_body(tmp_path: Path) -> None:
+    """WI-gifak: a mixin's and a function's shape covers its block: one
+    signature, two bodies, two shapes; variables and rule sets carry none."""
+    (tmp_path / "shape.scss").write_text(
+        "$gap: 4px;\n"
+        "@mixin up($a) { color: $a; @if $a { margin: 0; } }\n"
+        "@mixin down($a) { color: $a; }\n"
+        "@function f($x) { @if $x > 1 { @return 1; } @return 2; }\n"
+        "@function g($x) { @while $x > 0 { $x: $x - 1; } @return $x; }\n"
+        ".card { color: red; }\n"
+    )
+    by_name = {s.name: s for s in analyze_scss(tmp_path).symbols}
+    assert by_name["up"].shape_id and by_name["down"].shape_id
+    assert by_name["up"].shape_id != by_name["down"].shape_id
+    assert by_name["f"].shape_id and by_name["g"].shape_id
+    assert by_name["f"].shape_id != by_name["g"].shape_id
+    assert by_name["$gap"].shape_id is None
+    assert by_name[".card"].shape_id is None

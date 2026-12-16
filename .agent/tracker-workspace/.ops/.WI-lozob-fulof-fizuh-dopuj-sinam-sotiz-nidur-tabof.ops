@@ -1,0 +1,37 @@
+- op: create  # 3763
+  at: '2026-12-13T08:42:11Z'  # 3763
+  by: agent  # 3763
+  actor: jgstern_agent  # 3763
+  clock: 1  # 3763
+  nonce: '3763'  # 3763
+  data:  # 3763
+    kind: work_item  # 3763
+    title: "htrac setup installs the scripts/tracker and tracker-textconv wrapper shims only when the repo's config asks (hypergumbo asks)"  # 3763
+    status: todo_soft  # 3763
+    priority: 3  # 3763
+    parent:  # 3763
+    tags:  # 3763
+    - tracker  # 3763
+    - htrac_standalone  # 3763
+    - setup  # 3763
+    isbefore: []  # 3763
+    duplicate_of: []  # 3763
+    not_duplicate_of: []  # 3763
+    pr_ref:  # 3763
+    description: "GOAL: htrac setup installs the scripts/tracker and scripts/tracker-textconv wrapper shims only when the repo asks for them; hypergumbo asks.\n\nPer ~/hypergumbo_lab_notebook/htrac_standalone_packaging_plan_12042026_2246.md §3 WP-6 (last sentence), §5 Step 1.\n\nFACTS (dev 693c725c2): _check_tracker_wrapper (setup.py:2239, check 16) writes the shims unasked (WI-gavak, done, made it automatic for the monorepo). The package already ships console scripts (htrac, hypergumbo-tracker-textconv: cli.py:3970), so an outside repo needs no shim.\n\nTO DO: a config key (the plan's create_wrapper_scripts; default off); hypergumbo's config sets it on, through the same /etc copy as the other config changes; with it off, setup reports the shims as not installed (a line, not silence) and the .gitattributes textconv driver points at the console script.\n\nCLOSE WHEN: tests show a fresh repo gets no shim and a working textconv through the console script, and a repo with the key on gets both shims as today."  # 3763
+    fields: {}  # 3763
+- op: update  # 1871
+  at: '2026-12-13T17:35:30Z'  # 1871
+  by: agent  # 1871
+  actor: jgstern_agent  # 1871
+  clock: 2  # 1871
+  nonce: '1871'  # 1871
+  set:  # 1871
+    status: done  # 1871
+- op: discuss  # 9647
+  at: '2026-12-13T17:35:30Z'  # 9647
+  by: agent  # 9647
+  actor: jgstern_agent  # 9647
+  clock: 3  # 9647
+  nonce: '9647'  # 9647
+  message: "Merged in PR #2638 (dev 117fd5b08; tracker 0.13.0). Two independent reviews of the branch, every finding fixed. PREPR_FINAL=1 DONE (htrac_12132026/prepr_final), then PARTIAL after a test-only CI fix (prepr_rerun2). Hypergumbo's own checkout checked live on dev (htrac_12132026/hypergumbo_live_check.txt): sync target ('origin','dev'), journal root ~/hypergumbo_lab_notebook/tracker-ops-journal, a read-only command prints no banner.\n\nCLOSE WHEN met (e7d28221a, setup.create_wrapper_scripts): tests show a fresh repo gets no shim and a working textconv through the console script (test_standalone_integration.py asserts .git/config's only tracker entry is diff.tracker.textconv=hypergumbo-tracker textconv), and a repo with the key on gets both shims as before."  # 9647

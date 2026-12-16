@@ -4,18 +4,30 @@ build-backend = "hatchling.build"
 
 [project]
 name = "hypergumbo-tracker"
-version = "0.12.1"
-description = "YAML-backed structured tracker for agent governance"
+version = "0.13.0"
+description = "A git-native work tracker for repositories where AI agents and humans share the backlog (htrac)"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MPL-2.0" }
 authors = [{ name = "Hypergumbo contributors" }]
-keywords = ["tracker", "agent-governance", "yaml", "cli"]
+keywords = [
+  "issue-tracker", "work-tracker", "git", "ai-agents", "agent-governance",
+  "backlog", "yaml", "cli", "tui",
+]
 classifiers = [
   "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
   "License :: OSI Approved :: Mozilla Public License 2.0 (MPL 2.0)",
+  "Operating System :: POSIX",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Software Development :: Bug Tracking",
+  "Topic :: Software Development :: Version Control :: Git",
 ]
 dependencies = [
   "ruamel.yaml>=0.18",
@@ -23,12 +35,6 @@ dependencies = [
   "proquint~=0.2.1",
   "rich~=14.3.2",
   "textual~=7.5",
-  "starlette>=1.3.1",  # >=1.3.1: CVE-2026-54282/54283
-  "uvicorn>=0.30",
-  "httpx>=0.27",
-  "watchfiles>=1.0",
-  "bcrypt>=4.0",
-  "webauthn>=2.0",
   # CVE-2026-4539
   "pygments~=2.20.0",
   # CVE-2026-25645
@@ -40,12 +46,27 @@ dependencies = [
 
 [project.optional-dependencies]
 dedup = ["onnxruntime~=1.17", "tokenizers~=0.21"]
+# `htrac serve`, the web server. Without it the command prints this install line
+# (cli.SERVE_DEPENDENCIES lists the same modules).
+serve = [
+  "starlette>=1.3.1",  # >=1.3.1: CVE-2026-54282/54283
+  "uvicorn>=0.30",
+  "watchfiles>=1.0",
+  "bcrypt>=4.0",
+  "webauthn>=2.0",
+]
 dev = [
-  "pytest>=8.0,<10",
+  "pytest~=9.0.2",
+  # starlette's TestClient, used by the serve tests (install the serve extra too).
+  "httpx>=0.27",
   "pytest-cov~=7.0.0",
   "pytest-xdist~=3.8.0",
   "pytest-asyncio>=1.0",
-  "pytest-textual-snapshot~=1.1",
+  # pytest-textual-snapshot is NOT listed: its 1.1.0 requires syrupy==4.8.0, which
+  # requires pytest<9, so as a dependency it drags pytest down a major. Every install
+  # adds it with --no-deps at an exact pin (scripts/dev-install, the CI steps);
+  # jinja2 is the one requirement of it nothing else here brings.
+  "jinja2>=3.0.0",
   "hypothesis~=6.100",
   "mypy~=2.1.0",
   "types-PyYAML~=6.0.12",

@@ -70,6 +70,12 @@ binding's id. Calls are anchored on the enclosing binding by its declaration
 position, never its name; a call in no emitted binding (``let () = ...``) has
 the file for its caller.
 
+A binding's ``shape_id`` (spec section 6) is hashed from its ``let_binding``:
+name, parameters and body, without the ``and`` bindings its
+``value_definition`` also holds. It is handed to the shared shape step through
+``FileAnalysis.add_symbol``'s ``shape_from``, so the docstring keeps coming
+from the position lookup.
+
 Calls (ADR-0064, batch 5e)
 --------------------------
 A compilation unit is a file: ``foo.ml`` is the module ``Foo``, and every
@@ -106,8 +112,8 @@ from hypergumbo_core.import_scope import MODULES_ARE_FILES, ImportScope
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
     FileAnalysis,
+    ShapeSource,
     SymbolsAt,
-    distinguish_same_line_ids,
     TreeSitterAnalyzer,
     find_child_by_type,
     iter_tree,
@@ -330,6 +336,7 @@ def _extract_symbols_from_tree(
         meta: Optional[dict[str, object]] = None,
         stable_id: Optional[StableId] = None,
         declared: bool = True,
+        shape_from: Optional[ShapeSource] = None,
     ) -> None:
         start_line = node.start_point[0] + 1
         end_line = node.end_point[0] + 1
@@ -367,7 +374,10 @@ def _extract_symbols_from_tree(
             ),
             line_span=(end_line - start_line + 1) if kind == "function" else None,
         )
-        analysis.symbols.append(sym)
+        # Two same-name declarations on one line are two symbols with one
+        # location id: the later takes its ``@<column>`` (ADR-0036 Ruling 1),
+        # before the edge pass reads an id off a symbol.
+        analysis.add_symbol(sym, shape_from=shape_from)
         analysis.symbol_by_name[name] = sym
 
     for node in iter_tree(tree.root_node):
@@ -391,6 +401,9 @@ def _extract_symbols_from_tree(
                         name=name.rsplit(".", 1)[-1], qualified_name=chain,
                         arity=declared_arity(meta),
                     ),
+                    # The binding alone: name, parameters and body. Its
+                    # ``value_definition`` also holds the ``and`` bindings.
+                    shape_from=let_binding,
                 )
 
         elif node.type == "type_definition":
@@ -412,10 +425,6 @@ def _extract_symbols_from_tree(
                 if name:
                     add_symbol(node, ".".join([*_ocaml_module_chain(node, source), name]), "module")
 
-    # Two same-name declarations on one line are two symbols with one
-    # location id: the later takes its ``@<column>`` (ADR-0036 Ruling 1),
-    # before the edge pass reads an id off a symbol.
-    distinguish_same_line_ids(analysis.symbols)
     return analysis
 
 

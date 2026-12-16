@@ -461,6 +461,12 @@ EXEMPT: dict[str, str] = {
     _TRACKER + "serve.py::broadcast_state_snapshot":
         "the connected clients of a running server: a dead connection is removed",
     _TRACKER + "serve.py::create_app": _SETTER,
+    _TRACKER + "signing.py::OpGate.fingerprint": _per_run(
+        "the signature gate a TrackerSet builds for itself; the digest of the "
+        "anchor files it read"),
+    _TRACKER + "signing.py::VerifiedCache._loaded": _per_run(
+        "the verified-ops cache of one gate; its file is under $XDG_STATE_HOME, "
+        "which the tracker's conftest pins to a new directory for every test"),
     _TRACKER + "serve.py::start_watcher": "the watcher task of a running server",
     _TRACKER + "serve.py::stop_watcher": "the watcher task of a running server",
     _TRACKER + "sync_log.py::_close_log": _SETTER,

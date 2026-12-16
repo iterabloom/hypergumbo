@@ -114,7 +114,9 @@ def item_timeline(
         prefix = [op for d, op in dated if d is None or d <= day]
         state: int | None
         try:
-            item = compile_ops(prefix, item_id)
+            # The caller screened the item's ops through its store's gate
+            # once (``_cmd_priority_trend``); each day's prefix is a subset.
+            item = compile_ops(prefix, item_id, gate=None)
         except CorruptFileError:
             state = None
         else:

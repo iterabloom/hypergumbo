@@ -1,0 +1,53 @@
+- op: create  # 530e
+  at: '2026-12-11T21:21:10Z'  # 530e
+  by: agent  # 530e
+  actor: jgstern_agent  # 530e
+  clock: 1  # 530e
+  nonce: 530e  # 530e
+  data:  # 530e
+    kind: work_item  # 530e
+    title: "Homelab CI step 5: auto-pr and tracker auto-sync merge through the homelab repo; the vPR queue is removed (governance)"  # 530e
+    status: todo_hard  # 530e
+    priority: 3  # 530e
+    parent:  # 530e
+    tags:  # 530e
+    - ci_infrastructure  # 530e
+    - homelab_ci  # 530e
+    isbefore: []  # 530e
+    duplicate_of: []  # 530e
+    not_duplicate_of: []  # 530e
+    pr_ref:  # 530e
+    description: "Step 5 of the homelab-CI plan (full design: ~/hypergumbo_lab_notebook/homelab_ci_offline_plan_12112026_1619.md). Owner-agreed 2026-12-11 in outline, including replacing the vPR queue. GOVERNANCE: scripts/auto-pr and the forge library (scripts/lib/forgejo-api.sh) are governance files; per AGENTS.md this waits as needs_human_review for explicit approval of the concrete change before any PR.\n\nWHAT. Route everyday merging through the homelab repo:\n- auto-pr pushes the branch to the homelab repo (a remote, say `homelab`) and waits for the hook's verdict (dev moved, or the failure note) instead of opening a GitHub PR and polling CI; exit codes keep their meanings;\n- the vPR queue (.git/PR_QUEUE, `auto-pr list/flush/status`, the queued_vpr terminal state) is removed: the homelab dev ahead of GitHub's IS the queue, and the sync job drains it;\n- the tracker's auto-sync pushes its PRs the same way, so tracker merges stop landing on GitHub first;\n- AGENTS.md and the playbooks that describe auto-pr, the vPR queue and the PR_PENDING gate are rewritten to match.\nOverlaps WI-hajif (deferred by the owner 2026-09-25: the forge-library rename and the Forgejo/AGit arm removal touch the same code) and INV-rahib (auto-pr's terminal states include queued_vpr). Depends on steps 3 and 4.\n\nCLOSE WHEN: the owner has approved the concrete change; auto-pr and tracker auto-sync merge through the homelab repo with GitHub reachable and with it unreachable (both shown); the vPR queue code and its docs are gone; and the tests for auto-pr's terminal states pass."  # 530e
+    fields: {}  # 530e
+- op: update  # 44d7
+  at: '2026-12-11T21:21:47Z'  # 44d7
+  by: agent  # 44d7
+  actor: jgstern_agent  # 44d7
+  clock: 2  # 44d7
+  nonce: 44d7  # 44d7
+  set:  # 44d7
+    status: needs_human_review  # 44d7
+  add:  # 44d7
+    not_duplicate_of: [WI-biguz-zimof-nujun-lahal-vijuh-nuhoj-dupom-vanor, WI-buzis-mipur-tamof-pokig-dunoh-sumag-kubah-nolad, WI-rimip-buduh-dugol-sasod-lohag-rukov-lafab-monib, WI-rizug-bojon-lunav-nakak-volan-tobit-jukug-sobig]  # 44d7
+- op: discuss  # 59bf
+  at: '2026-12-11T21:21:47Z'  # 59bf
+  by: agent  # 59bf
+  actor: jgstern_agent  # 59bf
+  clock: 3  # 59bf
+  nonce: 59bf  # 59bf
+  message: "APPROVAL REQUESTED (governance). The owner agreed to this plan in outline on 2026-12-11, including replacing the vPR queue. AGENTS.md still asks for explicit approval of the concrete change to governance files before a PR, so this item waits here, and nothing is built until steps 3 and 4 exist.\n\nThe change to approve when it is time: scripts/auto-pr (push to the homelab remote and wait for the hook's verdict instead of a GitHub PR + CI poll; remove the vPR queue: .git/PR_QUEUE, list/flush/status, the queued_vpr state), scripts/lib/forgejo-api.sh where it carries the queue, the tracker's auto-sync push path, and AGENTS.md plus the playbooks that describe auto-pr, the vPR queue and PR_PENDING. Full design: ~/hypergumbo_lab_notebook/homelab_ci_offline_plan_12112026_1619.md. Overlaps WI-hajif, deferred by the owner on 2026-09-25: say whether this goes first, after, or together."  # 59bf
+- op: update  # e949
+  at: '2026-12-12T01:49:29Z'  # e949
+  by: agent  # e949
+  actor: jgstern_agent  # e949
+  clock: 4  # e949
+  nonce: e949  # e949
+  set:  # e949
+    description: "Step 5 of the homelab-CI plan (full design: ~/hypergumbo_lab_notebook/homelab_ci_offline_plan_12112026_1619.md, revised 2026-12-11 after two reviews; section 4.4). Owner-agreed 2026-12-11 in outline, including replacing the vPR queue. GOVERNANCE: scripts/auto-pr, the forge library (scripts/lib/forgejo-api.sh), .agent/hooks/, AGENTS.md and CODEOWNERS are governance files; per AGENTS.md this waits as needs_human_review for explicit approval of the concrete change before any PR.\n\nWHAT. Route everyday merging through the homelab repo:\n- auto-pr pushes the branch to the homelab repo (a remote, say `homelab`) and waits for the worker's verdict (dev moved, a failure result, or stale) instead of opening a GitHub PR and polling CI; on stale it rebases, pushes again and waits; exit codes keep their meanings; --gov becomes \"push, test, and wait for the owner's approval ref\";\n- the vPR queue (.git/PR_QUEUE, `auto-pr list/flush/status`, the queued_vpr terminal state) is removed: the homelab dev ahead of GitHub's IS the queue, and the sync job drains it;\n- the tracker's auto-sync pushes the same way (otherwise tracker merges land on GitHub first and the homelab batch is re-tested on top of them many times a day);\n- the session-start hook shows the sync lag from refs/sync/status, with a warning past a threshold (say 12 hours or 20 commits while GitHub is reachable);\n- the homelab worker, hooks and sync script are added to AGENTS.md's governance list and to CODEOWNERS (they now enforce what CODEOWNERS and auto-pr --gov enforce);\n- AGENTS.md and the playbooks that describe auto-pr, the vPR queue and the PR_PENDING gate are rewritten to match, including the out-of-date \"fast-forward is the default merge\" text (on GitHub it is rebase-merge, scripts/auto-pr:1950).\nOverlaps WI-hajif (deferred by the owner 2026-09-25: the forge-library rename and the Forgejo/AGit arm removal touch the same code) and INV-rahib (auto-pr's terminal states include queued_vpr). Depends on steps 3 and 4.\n\nCLOSE WHEN: the owner has approved the concrete change; auto-pr and tracker auto-sync merge through the homelab repo with GitHub reachable and with it unreachable (both shown); a stale result is retried by auto-pr to a merge (shown); the session-start line shows the lag; the homelab scripts are in AGENTS.md's governance list and CODEOWNERS; the vPR queue code and its docs are gone; and the tests for auto-pr's terminal states pass."  # e949
+- op: discuss  # 409e
+  at: '2026-12-12T01:49:37Z'  # 409e
+  by: agent  # 409e
+  actor: jgstern_agent  # 409e
+  clock: 5  # 409e
+  nonce: 409e  # 409e
+  message: "APPROVAL REQUEST UPDATED (replaces the list in the previous message; the plan was revised 2026-12-11 after two reviews). The concrete change to approve when it is time: scripts/auto-pr (push to the homelab remote and wait for the worker's verdict instead of a GitHub PR + CI poll; on a stale result rebase, push again and wait; --gov becomes push, test and wait for the owner's approval ref; remove the vPR queue: .git/PR_QUEUE, list/flush/status, the queued_vpr state); scripts/lib/forgejo-api.sh where it carries the queue; the tracker's auto-sync push path; NEW: the session-start hook shows the homelab sync lag (refs/sync/status) with a warning past a threshold; NEW: the homelab worker, hooks and sync script are added to AGENTS.md's governance list and to CODEOWNERS, since they take over what CODEOWNERS and auto-pr --gov enforce; AGENTS.md and the playbooks for auto-pr, the vPR queue and PR_PENDING, including the out-of-date \"fast-forward is the default merge\" text. Two owner decisions now sit before step 3/4 rather than here: the governance-gate approval mechanism (approval ref pushed with the owner's key, proposed, or a signed commit) and the dev branch-protection settings (\"Require a pull request\", \"Require review from Code Owners\"). The WI-hajif ordering question still stands."  # 409e

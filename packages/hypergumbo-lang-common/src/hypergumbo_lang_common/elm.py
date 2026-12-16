@@ -51,6 +51,11 @@ instead of riding the backstop floor key; so does a type alias, kind
 ``type_alias`` since stable-id scheme v21 (decision C8: Gleam's, PureScript's
 and Rust's alias kind; it was ``type``). Modules and custom types keep their
 table-formula ids.
+
+Shapes (spec section 6 ``shape_id``, WI-gifak D8). The grammar gives a
+function's type annotation and its ``value_declaration`` as siblings, so its
+``shape_id`` is hashed from the run of the two (:func:`_elm_declaration_run`),
+handed to the shared step through ``FileAnalysis.shape_from_for_symbol``.
 """
 from __future__ import annotations
 
@@ -64,6 +69,7 @@ from hypergumbo_core.analyze.base import (
     tie_candidates,
     AnalysisResult,
     FileAnalysis,
+    ShapeSource,
     TreeSitterAnalyzer,
     find_child_by_type,
     iter_tree,
@@ -132,15 +138,35 @@ def _elm_parameters(
     ]
 
 
+def _elm_declaration_run(
+    node: "tree_sitter.Node", name: str, source: bytes,
+) -> list["tree_sitter.Node"]:
+    """A function's type annotation, when it has one, and its declaration.
+
+    Elm requires the annotation to sit right before the declaration it types
+    (a comment may come between them).
+    """
+    previous = node.prev_named_sibling
+    while previous is not None and previous.type in ("line_comment", "block_comment"):
+        previous = previous.prev_named_sibling
+    if previous is not None and previous.type == "type_annotation":
+        annotated = find_child_by_type(previous, "lower_case_identifier")
+        if annotated is not None and node_text(annotated, source) == name:
+            return [previous, node]
+    return [node]
+
+
 def _extract_symbols_from_file(
     tree: "tree_sitter.Tree",
     source: bytes,
     file_path: str,
     run_id: str,
+    shapes: dict[str, ShapeSource],
 ) -> tuple[list[Symbol], str]:
     """Extract all symbols from a parsed Elm file.
 
-    Returns (symbols, module_name).
+    Returns (symbols, module_name). ``shapes`` receives, per function id, what
+    its ``shape_id`` is hashed from (:func:`_elm_declaration_run`).
 
     Detects:
     - module_declaration (module name)
@@ -194,6 +220,7 @@ def _extract_symbols_from_file(
                         end_col=node.end_point[1],
                     )
                     sym_id = make_symbol_id("elm", file_path, start_line, end_line, func_name, "function")
+                    shapes[sym_id] = _elm_declaration_run(node, func_name, source)
                     meta: dict[str, object] = {
                         PARAMETERS_KEY: _elm_parameters(decl_left, source),
                     }
@@ -475,7 +502,9 @@ class ElmAnalyzer(TreeSitterAnalyzer):
     ) -> FileAnalysis:
         """Extract symbols from an Elm file."""
         analysis = FileAnalysis()
-        symbols, module_name = _extract_symbols_from_file(tree, source, rel_path, run.execution_id)
+        symbols, module_name = _extract_symbols_from_file(
+            tree, source, rel_path, run.execution_id, analysis.shape_from_for_symbol,
+        )
         analysis.symbols = symbols
         for sym in symbols:
             analysis.symbol_by_name[sym.name] = sym

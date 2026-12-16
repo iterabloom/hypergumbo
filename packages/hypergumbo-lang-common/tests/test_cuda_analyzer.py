@@ -367,3 +367,19 @@ def test_unresolved_call_ends_at_a_stand_in(tmp_path) -> None:
     plain = calls[("launch", "cuda:external:0-0:cudaDeviceSynchronize:unresolved")]
     assert "mechanism" not in plain.meta and plain.is_resolved is False
     assert non_id_edge_endpoints(result.symbols, result.edges) == []
+
+
+def test_a_definition_takes_the_shape_of_its_body(tmp_path):
+    """WI-gifak: a definition's shape covers its body, so two definitions of
+    one signature and different bodies differ, and a defaulted or deleted
+    member (no body) has no shape at all."""
+    (tmp_path / "shape.cu").write_text(
+        "__device__ int up(int x) { if (x > 1) { return 1; } return 2; }\n"
+        "__device__ int down(int x) { while (x > 0) { x--; } return x; }\n"
+        "struct S { S() = default; void f() = delete; };\n"
+    )
+    by_name = {s.name: s for s in analyze_cuda_files(tmp_path).symbols}
+    assert by_name["up"].shape_id and by_name["down"].shape_id
+    assert by_name["up"].shape_id != by_name["down"].shape_id
+    assert by_name["S"].shape_id is None
+    assert by_name["f"].shape_id is None

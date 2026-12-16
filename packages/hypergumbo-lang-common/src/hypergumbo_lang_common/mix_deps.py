@@ -44,9 +44,10 @@ manifest owns one rule for every caller.
 Walk
 ----
 Every ``mix.exs`` / ``mix.lock`` under the repo (umbrella ``apps/*/``),
-skipping ``discovery.manifest_walk_skip()`` names (``_build`` among them),
-dot-dirs, and directories a discovery content rule claims (Mix ``deps/``), so a fetched
-dependency's own ``mix.exs`` cannot declare deps on the project's behalf.
+skipping ``discovery.manifest_walk_skip()`` names, dot-dirs, and directories
+a discovery content rule claims (Mix ``deps/``, and ``_build/`` beside a
+``mix.exs``), so a fetched dependency's own ``mix.exs`` cannot declare deps on
+the project's behalf.
 """
 from __future__ import annotations
 

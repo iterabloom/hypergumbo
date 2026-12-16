@@ -1,0 +1,22 @@
+- op: create  # d173
+  at: '2026-12-14T15:09:26Z'  # d173
+  by: agent  # d173
+  actor: jgstern_agent  # d173
+  clock: 1  # d173
+  nonce: d173  # d173
+  data:  # d173
+    kind: work_item  # d173
+    title: "A network socket or pipe handed to a stream-typed helper passes the network/ipc claims (server accept+makefile, os.pipe+fdopen)"  # d173
+    status: todo_hard  # d173
+    priority: 2  # d173
+    parent:  # d173
+    tags:  # d173
+    - security  # d173
+    - catalogue  # d173
+    - verify_claims  # d173
+    isbefore: []  # d173
+    duplicate_of: []  # d173
+    not_duplicate_of: []  # d173
+    pr_ref:  # d173
+    description: "**Problem.** A network socket or a pipe handed to a stream-typed helper passes the network / ipc claims. Measured 2026-12-14 by a scratch survey (fixtures and claims in ~/hg_wt_scratch/st/, report ~/hg_wt_scratch/stream_twins_report.md):\n- Server side: `s = socket.create_server(...)`, `conn, _ = s.accept()`, `f = conn.makefile('w')`, then `emit(f)` with `def emit(out: TextIO): out.write(secret)`: net_send and secret-to-network read clean, qualified only by the generic unknown_receiver_scope caveat. Nothing rows `socket.socket.makefile`, and the tuple-unpacked `conn` is untyped.\n- Pipes: `r, w = os.pipe()`, `os.fdopen(w, 'w')` passed to the same helper: ipc_send and secret-to-ipc read bare `confirmed`. `os.pipe` is deliberately unrowed (plumbing) and python's `os.write` is fs_write only.\n- Client side holds: create_connection / connect are net_send, so the claim is violated there.\n\n**Mechanism.** The network or pipe is decided where the stream is created, and these two creation paths are not decided: a server's accepted connection made into a file, and a pipe descriptor wrapped by fdopen. The stream write itself cannot know its medium (typing.TextIO's rows are call_site_undecidable and fall back to fs_write).\n\n**Extent not checked.** Other languages' accept/makefile/fdopen analogues; asyncio servers; subprocess pipes beyond Popen(stdin=PIPE).\n\nCLOSE WHEN: both fixture shapes above make a \"never sends over the network\" / \"never writes to another process\" claim violated or name the site, re-run with the fixtures in the report."  # d173
+    fields: {}  # d173

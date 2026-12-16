@@ -524,3 +524,88 @@ class TestCommonLispSignatureExtraction:
         assert len(methods) == 1
         sig = methods[0].signature
         assert sig is not None
+
+
+class TestCommonLispShapeId:
+    """A ``defun`` / ``defmacro`` / ``defmethod`` takes its ``shape_id`` from
+    its whole form, body included; a ``defgeneric`` has no body and takes none
+    (spec §6 ``shape_id``, WI-gifak)."""
+
+    def test_clones_share_a_shape_and_another_body_does_not(self, tmp_path: Path) -> None:
+        make_lisp_file(tmp_path, "shapes.lisp", (
+            "(defun alpha (x) (if (> x 10) 1 2))\n"
+            "(defun beta (y) (if (> y 20) 3 4))\n"
+            "(defun gamma (z) (loop while (> z 0) do (setf z (- z 1))) z)\n"
+            "(DEFUN UP (y) (+ y 1))\n"
+            "(defgeneric area (shape) (:documentation \"Area.\"))\n"
+            "(defmethod area ((c circle)) (* 3 (r c)))\n"
+            "(defmethod area ((s square)) (call-next-method))\n"
+            "(defmacro unless2 (c &body b) `(if ,c nil (progn ,@b)))\n"
+            "(defvar *limit* 10)\n"
+        ))
+        result = analyze_commonlisp(tmp_path)
+        by_name = {s.name: s for s in result.symbols if s.kind == "function"}
+        assert {"alpha", "beta", "gamma", "up"} <= {n.lower() for n in by_name}  # reach
+        assert by_name["alpha"].shape_id is not None
+        assert by_name["alpha"].shape_id == by_name["beta"].shape_id
+        assert by_name["gamma"].shape_id != by_name["alpha"].shape_id
+        # The uppercase spelling parses as a plain list: shaped all the same.
+        upper = next(s for n, s in by_name.items() if n.lower() == "up")
+        assert upper.shape_id is not None
+        methods = [s for s in result.symbols if s.kind == "method"]
+        assert len(methods) == 2
+        assert all(m.shape_id for m in methods)
+        assert methods[0].shape_id != methods[1].shape_id
+        assert next(s for s in result.symbols if s.kind == "macro").shape_id
+        generic = next(s for s in result.symbols if s.kind == "generic")
+        assert generic.shape_id is None
+        variable = next(s for s in result.symbols if s.kind == "variable")
+        assert variable.shape_id is None
+
+
+def test_commonlisp_shape_keeps_its_control_forms(tmp_path: Path) -> None:
+    """An ``if`` form and a ``max`` call of the same arguments are two shapes
+    (``_COMMONLISP_CONTROL_WORDS``); ordinary function names are not kept.
+    The reader folds case, and so does the shape step
+    (``FileAnalysis.shape_keyword_casefold``): ``if``, ``IF`` and ``If`` are
+    one shape. A mixed-case ``If`` once hashed as a plain call, a false clone
+    of ``(max ...)`` that complexity (which folds case) counted as a branch."""
+    make_lisp_file(tmp_path, "kw.lisp", (
+        "(defun a (x) (if (> x 10) 1 2))\n"
+        "(defun b (y) (if (> y 20) 3 4))\n"
+        "(defun c (x) (max (> x 10) 1 2))\n"
+        "(defun d (x) (min (> x 10) 1 2))\n"
+        "(defun e (x) (IF (> x 10) 1 2))\n"
+        "(defun f (x) (MAX (> x 10) 1 2))\n"
+        "(defun g (x) (If (> x 10) 1 2))\n"
+        "(defun h (x) (Max (> x 10) 1 2))\n"
+    ))
+    symbols = [s for s in analyze_commonlisp(tmp_path).symbols if s.kind == "function"]
+    by_name = {s.name: s.shape_id for s in symbols}
+    assert by_name["a"] is not None  # reach
+    assert by_name["a"] == by_name["b"] == by_name["e"] == by_name["g"]
+    assert by_name["c"] == by_name["d"] == by_name["f"] == by_name["h"]
+    assert by_name["c"] != by_name["a"]
+    # The shape and the complexity read the same forms as control flow.
+    cc = {s.name: s.cyclomatic_complexity for s in symbols}
+    assert cc["g"] == cc["a"] and cc["h"] == cc["c"]
+
+
+def test_commonlisp_shape_ignores_a_name_spelled_like_a_control_form(tmp_path: Path) -> None:
+    """A control word counts only as a list's operator
+    (``_COMMONLISP_SHAPE_KEYWORD_HEADS``): a variable named ``block`` that is
+    not first in a list is a name. KNOWN RESIDUAL, asserted so it is seen: a
+    lambda list is a list too, so a FIRST parameter named ``block`` is read
+    as an operator and that callable's shape depends on the name."""
+    make_lisp_file(tmp_path, "names.lisp", (
+        "(defun q-block (x block) (+ block x))\n"
+        "(defun q-x (x y) (+ y x))\n"
+        "(defun p-block (block) (+ block 1))\n"
+        "(defun p-x (x) (+ x 1))\n"
+    ))
+    by_name = {s.name: s.shape_id for s in analyze_commonlisp(tmp_path).symbols
+               if s.kind == "function"}
+    assert by_name["q-block"] is not None  # reach
+    assert by_name["q-block"] == by_name["q-x"]
+    # The residual: ``(block)`` heads its lambda list.
+    assert by_name["p-block"] != by_name["p-x"]

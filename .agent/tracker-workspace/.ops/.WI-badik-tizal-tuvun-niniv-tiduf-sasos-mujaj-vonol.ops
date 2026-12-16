@@ -1,0 +1,32 @@
+- op: create  # c7db
+  at: '2026-12-13T04:49:23Z'  # c7db
+  by: agent  # c7db
+  actor: jgstern_agent  # c7db
+  clock: 1  # c7db
+  nonce: c7db  # c7db
+  data:  # c7db
+    kind: work_item  # c7db
+    title: "The linkers read and mask the same source file 3.9 times in a cold survey of this repository (12,492 reads over 3,195 files); the masked text is not kept between linkers"  # c7db
+    status: todo_soft  # c7db
+    priority: 3  # c7db
+    parent:  # c7db
+    tags:  # c7db
+    - perf  # c7db
+    - performance  # c7db
+    - linker  # c7db
+    - self_analysis  # c7db
+    isbefore: []  # c7db
+    duplicate_of: []  # c7db
+    not_duplicate_of: []  # c7db
+    pr_ref:  # c7db
+    description: "CONDITION. In a cold survey of this repository the linkers read and mask the same source file 3.9 times on average: 12,492 reads through `linkers/_text_filters.read_masked_source` over 3,195 distinct files, the most-read file 16 times. `mask_doc_regions` ran 10,750 times and took 97.5 thread-seconds (summed over the linker threads, so it includes time a thread waited for the interpreter lock: an upper bound on the work, not wall time). The linker phase is 136.1 s of the 562.7 s run; on 2026-08-17 the linkers took about 29 s (the figure in the description of WI-hobov).\n\nMEASURED (dev f1005c856, 2026-12-13, one run, the machine otherwise idle; ~/hypergumbo_lab_notebook/hobov_12122026/survey_direct_timers.py and .log; the phase figure from fixed_phase_split.txt).\n\nMECHANISM, as read in the code. `read_masked_source` is the linkers' replacement for `read_text` (36 lines under hypergumbo_core call it). Each call reads the file and masks its comments and docstrings again. The parsed tree is shared between linkers through the active parse cache (`set_active_parse_cache`, keyed (path, language)); the masked text and the mask ranges (`_collect_mask_ranges`, a walk of the whole tree) are not kept, so every linker that reads a file pays the read, the walk and the rebuild of the text. A sampling profile of the linker phase (survey_sample_profile.py; survey_profile_report.txt) has 64.5% of its non-idle thread-samples under `read_masked_source`; a sampler over-counts file reads, which is why the timer above was taken.\n\nNOT ESTABLISHED.\n- How much of the 136 s keeping the masked text per (path, language) for the run would save. The 97.5 thread-seconds bound the masking; about three quarters of the calls are repeats. Not built, not timed.\n- Why the phase grew 4.7 times against 2.3 times the files since 2026-08-17 (more linkers reading Python files, more files per linker, or the masking itself): no like-for-like run of August's linkers was made.\n- The cost in memory of keeping one masked copy of every file for the phase (51 MB of Python source here). WI-jogop (wont_do) is the same trade in `stamp_symbol_fingerprints`.\n- Linkers that read through `read_source_text` or their own `read_text`: not counted here.\n- One run: no variance.\n\nCHECKED AND NOT A CAUSE: `stamp_symbol_fingerprints` calls `Path.resolve()` once per symbol (87,079 calls); they take 2.1 s of its 43.2 s. The sampling profile had put 19% of the non-linker, non-analyzer samples there.\n\nREPRO. From the repository root, nothing else running (about 9 minutes):\n  .venv/bin/python ~/hypergumbo_lab_notebook/hobov_12122026/survey_direct_timers.py .\n\nRELATED. WI-hobov (this is its residual for the linker phase). WI-nuran (done): the cross-linker parse cache this would sit beside. The owner parked analysis-efficiency work on 2026-08-17; this item records a measurement and asks for nothing until it is queued.\n\nCLOSE WHEN: either a change lands that keeps the masked text for the run, with the linker phase of a cold survey of this repository re-measured and recorded here and the masked text shown equal to what each linker got before, or the owner rules the present cost accepted."  # c7db
+    fields: {}  # c7db
+- op: update  # 0082
+  at: '2026-12-13T04:49:42Z'  # 0082
+  by: agent  # 0082
+  actor: jgstern_agent  # 0082
+  clock: 2  # 0082
+  nonce: '0082'  # 0082
+  set: {}  # 0082
+  add:  # 0082
+    not_duplicate_of: [INV-jahuf-zujit-numub-lotos-pubuk-rafuf-vovor-jipun, INV-pogob-rubok-gufuf-busaf-josut-jorav-bolar-dituv, INV-varil-povuk-jizoz-jafah-kanoz-buduk-nazas-murut, WI-buzis-mipur-tamof-pokig-dunoh-sumag-kubah-nolad, WI-kugib-vubal-lirur-nuvin-duzan-tuvug-tajuv-luvop, WI-mubup-fabud-hadov-ludug-bokal-kagah-lidib-sopah, WI-nakut-pinas-nihaz-gohan-sirit-liror-lomop-vuduv, WI-nusil-dihag-lukup-mapar-ronag-dumoh-ritah-nirok, WI-rilah-nojas-sigod-zifig-lovib-losok-fizuz-diluz, WI-sitaf-rumur-jilod-sosas-tisut-tigut-tagot-fosaj, WI-sulas-liram-gukot-dikuf-nuvit-viral-huhal-jilam, WI-tavir-nifij-bivuk-balal-pinog-rukol-vuhiv-bilip, WI-vomab-dupiv-lobuz-himih-katuj-hulad-mizig-lupah, WI-zajuv-hisam-pisis-nufom-kudom-mavis-kulud-vokab]  # 0082

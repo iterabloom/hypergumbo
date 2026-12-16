@@ -1,0 +1,103 @@
+- op: create  # 1d9f
+  at: '2026-12-13T20:02:07Z'  # 1d9f
+  by: agent  # 1d9f
+  actor: jgstern_agent  # 1d9f
+  clock: 1  # 1d9f
+  nonce: 1d9f  # 1d9f
+  data:  # 1d9f
+    kind: work_item  # 1d9f
+    title: "Tracker ops are signed by the account that wrote them and verified against a root-owned key list, so authorship survives git (design, ADR first)"  # 1d9f
+    status: todo_soft  # 1d9f
+    priority: 2  # 1d9f
+    parent:  # 1d9f
+    tags:  # 1d9f
+    - tracker  # 1d9f
+    - htrac_standalone  # 1d9f
+    - security  # 1d9f
+    - design  # 1d9f
+    isbefore: []  # 1d9f
+    duplicate_of: []  # 1d9f
+    not_duplicate_of: []  # 1d9f
+    pr_ref:  # 1d9f
+    description: "DESIGN (needs an ADR before code): every tracker op is signed by the OS account that wrote it, and compile verifies the signature against a root-owned list of keys, so authorship survives git.\n\nWHY. Today an op records `by` (human/agent) and `actor` (the OS username from os.getuid()) at write time, and compile trusts them as written (store.py ~608 sort rank, ~840 message rules). The uid is non-forgeable only on the machine and at the moment of the write: the ops files are git-tracked text, so an account that can write the repository can write `by: human` directly, and once ops are committed and pulled, file ownership says nothing (store.py `_path_is_agent_owned` guards only the edit-mode and freeze logs, which stay local, for that reason). A signature is the part of identity that travels with the op.\n\nASSUMPTION (owner, 2026-12-13): whoever holds root is trusted, for this version. So the allowed-keys list lives in the root-owned host-protected config (/etc/hypergumbo-tracker/<id>/), keys are ordinary per-account SSH keys readable only by their owner, and hardware-backed keys (ed25519-sk) are out of scope.\n\nTHREATS IT MUST STOP:\n1. Agent as human: an agent writes `by: human` (directly in the file, or replayed). Stopped: no human key.\n2. Human as another human: each human key maps to one actor in the allowed list.\n3. Agent as another agent: each agent account has its own key; agents share no account and have no sudo (setup should check).\n4. Replay: a genuine signed op copied to another item, branch position or time. The signed payload covers the item id, the op's data, by, actor, clock and nonce, not the message text alone.\nNOT STOPPED, stated: an account signing what it did not intend (a misled agent signs as itself; a human signs what an agent asked without reading it). Mitigation in the UX: human-only commands show exactly what will be signed (item, field, old -> new) before signing.\n\nSKETCH: `ssh-keygen -Y sign -n hypergumbo-tracker` over a canonical serialization of the op (git uses the same mechanism for signed commits; allowed_signers format); fields `sig` and `key` on the op; compile verifies with `ssh-keygen -Y verify` against allowed_signers in the protected config, which maps key -> actor and role. An op whose signature fails or whose key is not listed for its claimed actor/role is not applied and is reported (never silently dropped). Ops written before signing: compiled as today, shown as unverified; a config key decides from which clock on signatures are required.\n\nOPEN: verification cost at compile (cache verified ops by hash); key rotation and revocation (a revoked key's earlier ops); CI verifying without the protected config (a copy of allowed_signers in the repo, signed by a root-held key?); the web interface's (serve) passkey logins writing ops as which key.\n\nCLOSE WHEN: an ADR records the scheme, and tests show each of threats 1-4 rejected on a forged op written directly into an ops file and pulled through git, with a legitimately signed op accepted."  # 1d9f
+    fields: {}  # 1d9f
+- op: update  # 4dc6
+  at: '2026-12-13T22:58:37Z'  # 4dc6
+  by: agent  # 4dc6
+  actor: jgstern_agent  # 4dc6
+  clock: 2  # 4dc6
+  nonce: 4dc6  # 4dc6
+  set: {}  # 4dc6
+  add:  # 4dc6
+    isbefore: [WI-mulat-zukut-bovah-mitol-gatov-huboj-nuzab-nomam]  # 4dc6
+- op: discuss  # 547d
+  at: '2026-12-14T00:43:42Z'  # 547d
+  by: agent  # 547d
+  actor: jgstern_agent  # 547d
+  clock: 3  # 547d
+  nonce: 547d  # 547d
+  message: "Owner approved (2026-12-13) the CI-anchoring revision: root-held anchor certifies each account's key (principal person:<account> or agent:<account>), CI reads the anchor and the KRL digest from forge settings, required check, agent token without workflow/settings permission, federation peers pin anchors. Owner also asked for crypto-agility: added decision 13 (signatures name their scheme; accepted schemes are policy; a broken scheme is retired by a manifest signed with its successor, never by date). Written into ADR-0066 on branch jgstern-agent/docs/adr-signed-tracker-ops (~/hg_wt/zolif), rebased on dev, not pushed; ADR tests 4 passed."  # 547d
+- op: discuss  # 42e2
+  at: '2026-12-14T00:55:02Z'  # 42e2
+  by: agent  # 42e2
+  actor: jgstern_agent  # 42e2
+  clock: 4  # 42e2
+  nonce: '42e2'  # 42e2
+  message: "ADR-0066 merged as Proposed in PR #2646 (owner asked for it to be pushed, 2026-12-13). Implementation not started; WI-zolif stays open for it."  # 42e2
+- op: discuss  # 00c8
+  at: '2026-12-14T02:22:32Z'  # 00c8
+  by: agent  # 00c8
+  actor: jgstern_agent  # 00c8
+  clock: 5  # 00c8
+  nonce: 00c8  # 00c8
+  message: "Forge facts established 2026-12-13 (for ADR-0066 decision 7; owner-confirmed where noted):\n- The agent acts on GitHub as its own account, jgstern-agent (owner). Role on iterabloom/hypergumbo was Maintain (owner); lowering to Write recommended. The owner's account is josh-iterabloom (admin).\n- HG_GITHUB_TOKEN is a fine-grained token ('maintain-hypergumbo'). Owner set (2026-12-13): commit statuses and Actions read-only; security events, Pages, merge queues, code quality, license compliance no access; Workflows no access (the repository has an Actions secret). Contents and pull requests write. ci-debug status works after the change.\n- git push to origin uses SSH (git@github.com) with a key on the jgstern-agent account (ssh -T: 'Hi jgstern-agent!'), so pushes carry the account's role, not the token's permissions: removing Workflows from the token does not stop pushing workflow files to a branch, where a push-triggered workflow can read the Actions secret. Recommended to the owner: move the secret into an Environment limited to protected branches (the job then needs `environment:`, a workflow change the owner makes).\n- Pull-request CI is Woodpecker, whose pipeline file comes from the PR branch; ADR-0066's verify job should be a GitHub Actions workflow on pull_request_target (base-branch workflow), which the owner adds since the agent no longer changes workflows.\n- CODEOWNERS (PR #2649) names @josh-iterabloom and covers .woodpecker/ and .github/workflows/; enforcement needs the owner's branch protection/ruleset 'Require review from Code Owners' (not confirmed set).\n- The 'mirror' remote (Codeberg) embeds a credential in its URL in .git/config; it was printed into the session transcript by `git remote -v` on 2026-12-13; the owner was advised to revoke it."  # 00c8
+- op: discuss  # bc92
+  at: '2026-12-14T03:01:04Z'  # bc92
+  by: agent  # bc92
+  actor: jgstern_agent  # bc92
+  clock: 6  # bc92
+  nonce: bc92  # bc92
+  message: "Owner (2026-12-13): created the 'pypi' environment (tag rule v*, owner as required reviewer, admin bypass off) and merged release.yml with 'environment: pypi' on the build-and-publish job, the job that reads PYPI_TOKEN (verified on origin/dev, d82378b91). Not verifiable from here: that the repository-level PYPI_TOKEN secret was deleted after being added to the environment (if both exist, any branch's workflow can still read the repository-level one)."  # bc92
+- op: discuss  # d42e
+  at: '2026-12-14T03:01:59Z'  # d42e
+  by: agent  # d42e
+  actor: jgstern_agent  # d42e
+  clock: 7  # d42e
+  nonce: d42e  # d42e
+  message: "Owner confirmed (2026-12-13): PYPI_TOKEN exists only as a 'pypi' environment secret; the repository-level copy is gone."  # d42e
+- op: discuss  # 8b9f
+  at: '2026-12-14T03:03:22Z'  # 8b9f
+  by: agent  # 8b9f
+  actor: jgstern_agent  # 8b9f
+  clock: 8  # 8b9f
+  nonce: 8b9f  # 8b9f
+  message: "Owner (2026-12-13): jgstern-agent's role on iterabloom/hypergumbo lowered from Maintain to Write. First auto-pr after the change: the ADR-0067 PR."  # 8b9f
+- op: discuss  # e4fa
+  at: '2026-12-14T03:08:40Z'  # e4fa
+  by: agent  # e4fa
+  actor: jgstern_agent  # e4fa
+  clock: 9  # e4fa
+  nonce: e4fa  # e4fa
+  message: "First auto-pr under the Write role and the narrowed token (PR #2652, ADR-0067): SSH push, PR create, CI status poll, merge and remote branch deletion all succeeded; no 403/405 in the log."  # e4fa
+- op: discuss  # 246c
+  at: '2026-12-14T07:11:04Z'  # 246c
+  by: agent  # 246c
+  actor: jgstern_agent  # 246c
+  clock: 10  # 246c
+  nonce: 246c  # 246c
+  message: "Stage 1+2 merged as PR #2660: signing.py (ssh-keygen -Y sign/verify over canonical JSON of item ID + every op field but sig; principal person:/agent:<actor> per by, checked at the op's at; KRL counted only with the anchor's signature), find_trust_root (host-protected dir, else .agent/tracker/allowed_signers), htrac verify (exit 1 on any failure), config keys signing.mode / signing.accepted, and signing at write (store.seal_op on every item writer; key = signing.key in $XDG_CONFIG_HOME/hypergumbo-tracker/config.yaml; enforce refuses a write without a usable key, warn writes unsigned and says so). Remaining: verification at read with rejected_ops and the verification cache (design in progress), the manifest for pre-signing ops (htrac signing adopt), for via certificate (decision on the principal form still open), CI workflow (owner's), and WI-mulat's keys wizard."  # 246c
+- op: update  # 4e6f
+  at: '2026-12-14T08:24:55Z'  # 4e6f
+  by: agent  # 4e6f
+  actor: jgstern_agent  # 4e6f
+  clock: 11  # 4e6f
+  nonce: 4e6f  # 4e6f
+  set:  # 4e6f
+    status: done  # 4e6f
+- op: discuss  # d8af
+  at: '2026-12-14T08:24:55Z'  # d8af
+  by: agent  # d8af
+  actor: jgstern_agent  # d8af
+  clock: 12  # d8af
+  nonce: d8af  # d8af
+  message: "Closed on its CLOSE WHEN line. (1) The ADR records the scheme: ADR-0066 (Accepted), with \"As built\" notes for decisions 5, 8 and 9. (2) Threats 1-4 rejected on forged ops written directly into an ops file and pulled through git, a legitimately signed op accepted: tests/test_signing_through_git.py::test_threats_1_to_4_are_rejected_after_a_pull (PR #2663; CI green; local run \"1 passed\"). Two real git clones and real ssh-keygen certificates; clone B writes into .WI-t.ops, commits, pushes; clone A pulls and, under signing.mode enforce, rejects exactly: agent as person (person:alice_agent), person as another person (person:bob), agent as another agent (agent:other_agent), a genuine op of another item copied in (fails for person:alice: the item id is signed), a genuine op re-dated (fails for agent:alice_agent); the signed create and update apply (title, status, priority as signed).\nBuilt: PR #2660 (signing library, htrac verify, signing at write), PR #2661 (checked at every read incl. write-side lock/status checks; rejected_ops in show/validate/TUI/stop hook; per-user verified-ops cache; read-cache fix), PR #2662 (htrac signing adopt: person-signed manifests keep pre-signing ops readable under enforce).\nNOT ASSERTED: that the anchors and certificates exist on this host (no htrac keys wizard yet; WI-mulat), that CI checks anything (no workflow), that `for` is checked, that a person reads what they sign.\nRESIDUAL: WI-mulat-zukut-bovah-mitol-gatov-huboj-nuzab-nomam (keys wizard), WI-jirid-guvog-pafir-rizof-rivup-tizid-habug-tanos (decision 10: print before signing), WI-zimol-bakuh-labuv-favub-bugon-mugid-favok-pusop (for checked; owner's choice), WI-puhoz-vokal-ribak-salag-mimij-bodit-sadut-rijuz (CI verify job; owner's), WI-sadah-rosap-doros-noguh-gukij-torag-vahut-piloz (web-written ops, federation)."  # d8af

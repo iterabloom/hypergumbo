@@ -873,3 +873,40 @@ class TestZigExplicitReceiverIsNotOwnType:
         }
         assert calls, "the fixture must produce the two call edges"
         assert calls == {"Store.viaBare": "own_type", "Store.viaOther": "name"}
+
+
+class TestZigShapeId:
+    """A function or method with a body carries the shape of its whole
+    declaration; an ``extern fn`` has no body and carries none (WI-gifak)."""
+
+    def test_bodied_callables_carry_a_shape_and_an_extern_does_not(
+        self, tmp_path: Path,
+    ) -> None:
+        (tmp_path / "s.zig").write_text(
+            "const S = struct {\n"
+            "    x: i32,\n"
+            "    pub fn get(self: S) i32 {\n"
+            "        return self.x;\n"
+            "    }\n"
+            "};\n"
+            "fn one(a: i32) i32 {\n    if (a > 1) { return 1; }\n    return 2;\n}\n"
+            "fn two(b: i32) i32 {\n    if (b > 3) { return 3; }\n    return 4;\n}\n"
+            "fn three(c: i32) i32 {\n    while (c > 0) { c -= 1; }\n    return c;\n}\n"
+            "extern fn ext(a: i32) i32;\n"
+            "extern fn ext2(b: i32) i32;\n"
+        )
+        result = analyze_zig(tmp_path)
+        by_name = {s.name: s for s in result.symbols}
+        # Reach: every callable of the sample is emitted.
+        assert {"S.get", "one", "two", "three", "ext", "ext2"} <= set(by_name)
+        assert by_name["S.get"].kind == "method"
+        assert by_name["S.get"].shape_id
+        # Same skeleton, other names and literals: one shape. Another body
+        # with the same signature: another shape.
+        assert by_name["one"].shape_id and by_name["one"].shape_id == by_name["two"].shape_id
+        assert by_name["three"].shape_id and by_name["three"].shape_id != by_name["one"].shape_id
+        # No body, no shape.
+        assert by_name["ext"].shape_id is None
+        assert by_name["ext2"].shape_id is None
+        # Non-callables are not given one by this change.
+        assert by_name["S"].shape_id is None

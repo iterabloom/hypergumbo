@@ -42,6 +42,19 @@ are two identities and deleting the first parent moves nothing (INV-punig;
 ADR-0035 §1, scheme v9). Variables are top-level by construction. A
 top-level symbol hashes no scope and keeps its value.
 
+Shapes
+------
+A mixin's and a function's ``shape_id`` (spec §6, for ``repeat-finder``;
+WI-gifak) is the skeleton of its whole ``mixin_statement`` /
+``function_statement``: name, parameters and the block of rules and
+directives it holds. tree-sitter-scss parses a ``@mixin`` or ``@function``
+only with its block (one without is an ``ERROR`` node, and no symbol), so
+every emitted one has a body to shape. Each is handed over as
+``FileAnalysis.add_symbol``'s ``shape_from``, and ``analyze()``, which
+replaces the base loop, runs the shared shape step (``stamp_shape_ids``) once
+per file. Variables and rule sets carry no shape: ``repeat-finder`` does not
+compare them.
+
 Why This Design
 ---------------
 - SCSS variables reveal design tokens and theming
@@ -65,6 +78,7 @@ from hypergumbo_core.analyze.base import (
     make_doc_symbol_ids,
     make_file_id,
     populate_docstrings_from_tree,
+    stamp_shape_ids,
     FileAnalysis,
 )
 from hypergumbo_core.analyze.registry import register_analyzer
@@ -290,7 +304,7 @@ def _extract_mixin(
         cyclomatic_complexity=compute_cyclomatic_complexity(node, "scss"),
         line_span=node.end_point[0] - node.start_point[0] + 1,
     )
-    declared.add_symbol(symbol)
+    declared.add_symbol(symbol, shape_from=node)
     # The id it holds after ``add_symbol`` (a same-line twin's carries its column).
     mixin_definitions[mixin_name] = symbol.id
 
@@ -350,7 +364,7 @@ def _extract_function(
         cyclomatic_complexity=compute_cyclomatic_complexity(node, "scss"),
         line_span=node.end_point[0] - node.start_point[0] + 1,
     )
-    declared.add_symbol(symbol)
+    declared.add_symbol(symbol, shape_from=node)
 
 
 def _extract_rule_set(
@@ -506,6 +520,8 @@ class ScssAnalyzer(TreeSitterAnalyzer):
                     tree.root_node, path, repo_root,
                     declared, edges, run.execution_id, mixin_definitions,
                 )
+                # This analyze() replaces the base loop: run its shape step here.
+                stamp_shape_ids(declared)
                 symbols.extend(declared.symbols)
                 populate_docstrings_from_tree(tree.root_node, content, declared.symbols)
                 files_analyzed += 1

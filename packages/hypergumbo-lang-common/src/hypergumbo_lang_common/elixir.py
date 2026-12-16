@@ -10,7 +10,15 @@ This analyzer uses tree-sitter to parse Elixir files and extract:
   ``meta["parameters"]``; the stable_id is the ADR-0035 producer formula over
   the module scope chain and that arity
   (``overload_arity.declared_arity_stable_id``), so adding or deleting a
-  clause, or a function of another arity, moves no other id
+  clause, or a function of another arity, moves no other id. Its
+  ``shape_id`` is hashed from the run of its clause calls (head and body,
+  ``do`` block or ``do:``), in source order (spec §6 ``shape_id``). The
+  grammar gives ``if``, ``case`` and every other macro as a call of an
+  identifier, so the shape keeps the text of the control-flow forms
+  (``_ELIXIR_SHAPE_KEYWORDS``): ``if`` and ``unless``, or ``if`` and a
+  ``max`` call, of the same arguments are two skeletons.
+  A protocol's ``def`` head, a ``@callback`` and a Phoenix route marker have
+  no body and get no shape
 - ``defstruct`` fields as ``field`` symbols owned by the enclosing module
   (``_extract_defstruct_field_names``), with a producer stable_id over that
   module's scope chain; they are data anchors and never enter call
@@ -255,6 +263,7 @@ from hypergumbo_core.analyze.base import (
     make_symbol_id,
     make_unresolved_edge,
     node_text,
+    ShapeSource,
     symbol_declared_by,
     SymbolsAt,
     symbols_at as index_symbols_at,
@@ -481,6 +490,29 @@ if TYPE_CHECKING:
     from hypergumbo_core.symbol_resolution import NameResolver
 
 PASS_ID = make_pass_id("elixir")
+
+#: The words whose text a function's ``shape_id`` keeps
+#: (``FileAnalysis.shape_keywords``): the control-flow forms of
+#: ``Kernel.SpecialForms`` (``case``, ``cond``, ``for``, ``receive``, ``try``,
+#: ``with``, ``fn``) and the ``Kernel`` macros ``if``, ``unless``, ``raise``,
+#: ``reraise`` (not ``throw/1``, a ``Kernel`` function), plus the block words
+#: ``rescue``, ``catch``,
+#: ``after``. The grammar gives ``if`` and its kin as a call of an
+#: identifier, so without them ``if c, do: a`` and ``max c, do: a`` would be
+#: one skeleton. ``fn`` and the block words are their own node types in the
+#: grammar already; listing them costs nothing. ``and`` / ``or`` are
+#: operators there, not identifiers. Ordinary function names are never
+#: listed (this is not ``_ELIXIR_LANGUAGE_FORMS``, which screens calls and
+#: holds ``quote``, ``defstruct`` and the like).
+_ELIXIR_SHAPE_KEYWORDS: frozenset[str] = frozenset({
+    "if", "unless", "case", "cond", "with", "for", "receive", "try",
+    "rescue", "catch", "after", "raise", "reraise", "fn",
+})
+
+#: Where those words count (``FileAnalysis.shape_keyword_heads``): only as the
+#: first named child of a ``call``, the macro it calls. A parameter or a
+#: variable spelled ``case`` is an identifier in another place: a name.
+_ELIXIR_SHAPE_KEYWORD_HEADS: frozenset[str] = frozenset({"call"})
 
 
 def find_elixir_files(repo_root: Path) -> Iterator[Path]:
@@ -3100,11 +3132,18 @@ def _extract_symbols_from_tree(
     file_path: str,
     run_id: str,
     protocols: Optional[set[str]] = None,
+    shapes: Optional[dict[str, ShapeSource]] = None,
 ) -> tuple[list[Symbol], dict[str, Symbol], dict[str, list[Symbol]]]:
     """Extract symbols from a parsed Elixir tree.
 
     ``protocols``, when given, collects the full name of every ``defprotocol``
     in the file (``ElixirAnalyzer.register_symbol`` reads it).
+
+    ``shapes``, when given (``FileAnalysis.shape_from_for_symbol``), maps each
+    function or macro symbol to its ``def`` clause calls, in source order, for
+    the shared shape step (spec §6 ``shape_id``): each call holds the head and
+    the ``do`` block or ``do:`` keyword. A protocol's ``def`` head and a
+    ``@callback`` have no body and get none.
 
     The clauses of one name/arity become ONE function symbol
     (``_function_symbol``), placed where its first clause is.
@@ -3229,6 +3268,8 @@ def _extract_symbols_from_tree(
             key, func_name, clauses[key], source, file_path, run_id,
         )
         symbols[position] = function
+        if shapes is not None:
+            shapes[function.id] = [node for node, _keyword in clauses[key]]
         # By short name for local calls.
         symbol_by_name[func_name] = function
         if function.kind == "function":
@@ -3754,9 +3795,13 @@ class ElixirAnalyzer(TreeSitterAnalyzer):
         """Extract symbols from an Elixir file."""
         # Stash run_id for extract_usage_contexts_from_file
         self._current_run_id = run.execution_id
-        analysis = FileAnalysis()
+        analysis = FileAnalysis(
+            shape_keywords=_ELIXIR_SHAPE_KEYWORDS,
+            shape_keyword_heads=_ELIXIR_SHAPE_KEYWORD_HEADS,
+        )
         symbols, symbol_by_name, _symbols_by_name = _extract_symbols_from_tree(
             tree, source, rel_path, run.execution_id, protocols=self._protocols,
+            shapes=analysis.shape_from_for_symbol,
         )
         analysis.symbols = symbols
         analysis.symbol_by_name = symbol_by_name

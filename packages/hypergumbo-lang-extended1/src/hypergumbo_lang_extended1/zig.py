@@ -33,6 +33,11 @@ Inner = struct`` shared one bare-name table key, so deleting the first moved
 the second's id); top-level ones keep their values. Variables (module level
 only) keep the backstop's table formula.
 
+Shape (spec §6 ``shape_id``, WI-gifak): a function or method with a body
+carries the shape of its whole ``function_declaration``, computed by the
+shared shape step from the node handed to ``FileAnalysis.add_symbol``. An
+``extern fn`` declaration has no body and carries none.
+
 The enclosing function of a call is the ``function_declaration`` that
 contains it, found by POSITION in this file (``symbol_declared_by``;
 INV-musij, WI-kosar). Before, it was looked up by name through the repo-wide
@@ -78,7 +83,6 @@ from hypergumbo_core.analyze.base import (
     node_text,
     symbol_declared_by,
     symbols_at,
-    distinguish_same_line_ids,
 )
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.analyze.cyclomatic import compute_cyclomatic_complexity
@@ -252,7 +256,7 @@ def _extract_symbols_from_tree(
     root_node: "tree_sitter.Node",
     source: bytes,
     rel_path: str,
-    symbols: list[Symbol],
+    analysis: FileAnalysis,
     symbol_table: dict[str, Symbol],
     run: "AnalysisRun",
     analyzer: TreeSitterAnalyzer,
@@ -262,6 +266,15 @@ def _extract_symbols_from_tree(
     This avoids nested function closure issues with loop variables.
     ``chain`` is every container and function enclosing a node, outermost
     first: the scope the stable_id hashes (WI-tusad).
+
+    Every symbol goes through ``analysis.add_symbol``, which gives a second
+    declaration on one line its ``@<column>`` id as it is added (ADR-0036
+    Ruling 1). A function or method with a ``body`` hands its whole
+    ``function_declaration`` over as ``shape_from`` (name, parameters,
+    return type and body), so the shared shape step hashes it (WI-gifak). An
+    ``extern fn`` has no body and so no shape: a node holding only a name
+    and parameter types would give every such declaration of one signature
+    one shape.
     """
     file_anchor = analyzer._file_anchor(rel_path)
 
@@ -322,7 +335,9 @@ def _extract_symbols_from_tree(
                     cyclomatic_complexity=compute_cyclomatic_complexity(node, "zig"),
                     line_span=end_line - start_line + 1,
                 )
-                symbols.append(sym)
+                analysis.add_symbol(
+                    sym, shape_from=node if node.child_by_field_name("body") else None,
+                )
                 symbol_table[qualified_name] = sym
                 child_chain = (*chain, name)
 
@@ -379,7 +394,7 @@ def _extract_symbols_from_tree(
                         origin=PASS_ID,
                         origin_run_id=run.execution_id,
                     )
-                    symbols.append(sym)
+                    analysis.add_symbol(sym)
                     symbol_table[var_name] = sym
 
                     # Process nested declarations with updated container
@@ -417,7 +432,7 @@ def _extract_symbols_from_tree(
                         origin=PASS_ID,
                         origin_run_id=run.execution_id,
                     )
-                    symbols.append(sym)
+                    analysis.add_symbol(sym)
 
         elif node.type == "container_field":
             # WI-jusus: struct/union members are data anchors. `container` is
@@ -448,7 +463,7 @@ def _extract_symbols_from_tree(
                     origin_run_id=run.execution_id,
                     signature=_zig_field_type(node, source),
                 )
-                symbols.append(sym)
+                analysis.add_symbol(sym)
 
         elif node.type == "test_declaration":
             # Extract test name from string
@@ -474,7 +489,7 @@ def _extract_symbols_from_tree(
                     origin=PASS_ID,
                     origin_run_id=run.execution_id,
                 )
-                symbols.append(sym)
+                analysis.add_symbol(sym)
 
         # Add children to stack (in reverse to maintain order)
         for child in reversed(node.children):
@@ -703,14 +718,13 @@ class ZigAnalyzer(TreeSitterAnalyzer):
         analysis = FileAnalysis()
         symbol_table: dict[str, Symbol] = {}
 
+        # ``add_symbol`` gives the later of two same-name declarations on one
+        # line its ``@<column>`` (ADR-0036 Ruling 1), before the edge pass
+        # reads an id off a symbol.
         _extract_symbols_from_tree(
-            tree.root_node, source, rel_path, analysis.symbols, symbol_table, run,
+            tree.root_node, source, rel_path, analysis, symbol_table, run,
             self,
         )
-        # Two same-name declarations on one line are two symbols with one
-        # location id: the later takes its ``@<column>`` (ADR-0036 Ruling 1),
-        # before the edge pass reads an id off a symbol.
-        distinguish_same_line_ids(analysis.symbols)
 
         # Populate symbol_by_name for callable symbols
         for sym in analysis.symbols:

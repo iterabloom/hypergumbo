@@ -14,7 +14,7 @@ pip install hypergumbo
 
 > Requires Python 3.10+. For optional extras (embeddings, gitleaks, grammars), run `hypergumbo add-extras` after installing.
 
-> Installing on a personal machine? Read the [Security](https://github.com/iterabloom/hypergumbo/blob/dev/README.md#security-as-of-2026-11) section first: what hypergumbo reads, writes and downloads, which commands run other code, and how its claims are checked.
+> Installing on a personal machine? Read the [Security](https://github.com/iterabloom/hypergumbo/blob/dev/README.md#security-as-of-2026-12) section first: what hypergumbo reads, writes and downloads, which commands run other code, and how its claims are checked.
 
 > Intel Mac users: Some tree-sitter packages lack x86_64 wheels. See [docs/INTEL_MAC.md](https://github.com/iterabloom/hypergumbo/blob/dev/docs/INTEL_MAC.md) for a Docker-based workaround.
 
@@ -109,25 +109,25 @@ hypergumbo . -t 4000   # good balance for most LLMs
 hypergumbo . -t 8000   # detailed with many symbols
 ```
 
-## Security (as of 2026-11)
+## Security (as of 2026-12)
 
 Please report vulnerabilities as described in [SECURITY.md](https://github.com/iterabloom/hypergumbo/blob/dev/SECURITY.md#reporting-a-vulnerability).
 
-Hypergumbo is about 335,000 lines of Python, almost entirely generated over 11 months of full-time agentic coding steered by one human (me, josh-iterabloom, aka jgstern). There are also about 550,000 lines of agent-generated automated tests, for 100% line coverage.[^1] Is it safe to run hypergumbo (v10.0) even though its human author understands much less of it than would a typical human who had hypothetically written 335k lines of 100%-passing Python code in, say, 2016, before LLMs?
+Hypergumbo is about 390,000 lines of Python, almost entirely generated over 12 months of full-time agentic coding steered by one human (me, josh-iterabloom, aka jgstern). There are also about 825,000 lines of agent-generated automated tests, for 100% line coverage.[^1] Is it safe to run hypergumbo (v11.0) even though its human author understands much less of it than would a typical human who had hypothetically written 390k lines of 100%-passing Python code in, say, 2016, before LLMs?
 
-I think so, and as of November [JOSH WILL INSERT DATE HERE]th 2026, I run it on my daily driver Mac Mini, which has all of my sensitive and important personal documents (eg tax returns, medical records) on it. (And I have iCloud enabled and I also back up the boot disk using Time Machine, but that's just common sense.)
+I think so, and as of December [JOSH WILL INSERT DATE HERE]th 2026, I run it on my daily driver Mac Mini, which has all of my sensitive and important personal documents (eg tax returns, medical records) on it. (And I have iCloud enabled and I also back up the boot disk using Time Machine, but that's just common sense.)
 
 Caveats. First of all, this is open source software (AGPL-3.0-or-later). Like all OSS, I make no guarantee this will not cause the sun to explode (or accidentally delete all your files, etc). That's a standard disclaimer that every open source license makes. I have of course done my best to make hypergumbo not do those things, but just like everyone else, I make no guarantee.
 
-The second caveat is that hypergumbo is *deliberately* overambitious; it supports static analysis of over 100 programming languages (at least nominally). For some of the earlier months, the agent instructions included ["turn it up to 11"](https://www.youtube.com/watch?v=QJzJCjzfEEk) as the engineering philosophy. (I cut that one because iirc it was a spaghetti-inducing instruction.)[^2]
+The second caveat is that hypergumbo is *deliberately* overambitious; it supports static analysis of over 100 programming languages (at least nominally). For about ten weeks early on, the agent instructions included "PUSH IT TO THE LIMIT. Keep adding languages, frameworks, and features." (I cut that one because it rewarded looking busy over being effective.)[^2]
 
 **How I check what it touches.** Three separate checks:
 
-1. **Every risky call, found mechanically.** A scan that doesn't use hypergumbo at all (`scripts/check-io-allowlist`, standard library and PyYAML only) finds every place in the source that writes or deletes a file, starts a process, opens a network connection or a server, imports code dynamically, or changes the environment: about 300 places today. Each one must be listed in a reviewed allowlist with its purpose and the commands that reach it. An unlisted place fails CI, and so does a command list that disagrees with a call graph of the code.
-2. **hypergumbo checks itself.** Its own dataflow analysis (inspired by [Joern](https://joern.io/)) checks 23 claims about its own source, such as "analysis commands never touch the network". All 23 currently pass *with caveats*: the analysis can't see inside the programs it launches, and it couldn't work out the receiver type of 74% of the method calls in its own code. With the optional scip-python backend that falls to 7%, but the self-check can't use it yet, because it then reaches library types the catalogue doesn't yet vouch for.
+1. **Every risky call, found mechanically.** A scan that doesn't use hypergumbo at all (`scripts/check-io-allowlist`, standard library and PyYAML only) finds every place in the source that writes or deletes a file, starts a process, opens a network connection or a server, imports code dynamically, or changes the environment: about 360 places today. Each one must be listed in a reviewed allowlist with its purpose and the commands that reach it. An unlisted place fails CI, and so does a command list that disagrees with a call graph of the code.
+2. **hypergumbo checks itself.** Its own dataflow analysis (inspired by [Joern](https://joern.io/)) checks 23 claims about its own source, such as "analysis commands never touch the network". All 23 currently pass *with caveats*: the analysis can't see inside the programs it launches, seven of the claims take hypergumbo's own path checks on trust, and it can't work out the receiver type of every method call in its own code. With the scip-python analysis, which the daily CI check uses as of 12/16/2026, that is 10% of them.
 3. **Watching it run.** At each release, the installed tool runs over six real repositories under `strace`, which watches the process itself. So it also sees what dependencies and compiled extensions do, but only on the runs it watched.
 
-Finding the risky calls is mechanical. Deciding which kinds of call count as risky, and whether each listed place is benign, rests on judgement. Those judgements were made by me and an LLM, from research on the Python standard library, and LLM-assisted reviews have found bugs in places that were already listed. That's how I've been thinking about security: hypergumbo is a black box, or perhaps a grey box, and I don't know everything going on inside it. But if we know every place it writes, connects or executes, and what each of those does, that's most of what matters. That is a big "if", but it's the sort of thing that can keep improving through small contributions from many contributors.
+Finding the risky calls is mechanical. Deciding which kinds of call count as risky, and whether each listed place is benign, rests on judgement. The kinds were chosen by me and an LLM, from research on the Python standard library. The listed places in hypergumbo itself (104 entries; the tracker package's 202 are not included) I reviewed with an LLM on December Xth, 2026 [LINK TO TRANSCRIPT FORTHCOMING], from reports that include hypergumbo's own slices of the code. LLM-assisted reviews have found bugs in places that were already listed. That's how I've been thinking about security: hypergumbo is a black box, or perhaps a grey box, and I don't know everything going on inside it. But if we know every place it writes, connects or executes, and what each of those does, that's most of what matters; the rest is what it reads and where that ends up, what its dependencies and the programs it starts do, and whether its answers are right. That is a big "if", but it's the sort of thing that can keep improving through small contributions from many contributors.
 
 **Before you point it at code you don't trust:**
 
@@ -138,7 +138,7 @@ Finding the risky calls is mechanical. Deciding which kinds of call count as ris
 - hypergumbo has no sandbox of its own: a file crafted to exploit a parser bug would run with your permissions.
 - A sketch quotes the repository's text (its README, docstrings, names and, with source, whole files), and some of that text may be written as instructions to a language model. hypergumbo neither detects nor removes such text; the line under the sketch's title says that quoted text is data from the repository, not instructions to the reader.
 
-**On any repository, your own included:** every `sketch` hands gitleaks the sketch's text, which quotes your source. `install-gitleaks` installs gitleaks 8.30.0 only if the download matches the SHA-256 gitleaks published for it; gitleaks signs nothing, and a gitleaks you installed another way is used as it is.
+**On any repository, your own included:** when gitleaks is installed, every `sketch` hands it the sketch's text, which quotes your source (`--no-secret-scan` skips that). `install-gitleaks` installs gitleaks 8.30.0 only if the download matches the SHA-256 gitleaks published for it; gitleaks signs nothing, and a gitleaks you installed another way is used as it is.
 
 [More details: what a default run does, commands that download, compile or run other programs, the tracker (`htrac`), how these statements are checked, analysing a repository you don't trust, and running it confined.](https://github.com/iterabloom/hypergumbo/blob/dev/SECURITY.md#using-hypergumbo-safely)
 
@@ -165,8 +165,12 @@ hypergumbo search <query>      # Search symbols
 hypergumbo symbols [path]      # Browse symbols with connectivity
 hypergumbo explain <symbol>    # Detailed symbol info
 hypergumbo test-coverage       # Analyze test coverage (transitive)
+hypergumbo dead-code-maybe     # Find code unreachable from entry points (candidates, not verdicts)
+hypergumbo repeat-finder       # Find structurally identical implementations (refactoring leads)
 hypergumbo jank [path]         # Churn over history, by package and quarter
-hypergumbo catalog             # List analysis passes
+hypergumbo catalog             # List analysis passes (analyzers, linkers) and framework patterns
+hypergumbo config              # Show per-language configuration (dataflow, I/O, function summaries)
+hypergumbo compact --input F   # Crop a survey to its most central, connected symbols; summarize the rest
 ```
 
 Useful flags:

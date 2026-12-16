@@ -1,14 +1,14 @@
 # SPDX-License-Identifier: MPL-2.0
 """Interactive CLI config editor for hypergumbo tracker.
 
-Provides ``run_configure(root)`` which walks the human user through
+Provides ``run_configure(root)`` which walks a person through
 each section of config.yaml (statuses, kinds, stop_hook, well_known_tags,
 actor_resolution, lamport_branches), validates the result, shows a
 diff summary, asks for a y/N confirmation, and writes with 0444
 enforcement. When a workspace ``tracker-workspace/config.yaml`` exists it
 offers to overwrite and re-lock that file with the same content too.
 
-Human-only: agents are rejected at the top of run_configure().
+Reserved to a person: agents are rejected at the top of run_configure().
 
 Host-protected deployments are rejected too, and deliberately: when
 ``/etc/hypergumbo-tracker`` is in force the loader ignores the in-repo
@@ -37,8 +37,10 @@ from typing import Any
 import yaml
 
 from hypergumbo_tracker.models import (
+    is_person,
     ConfigValidationError,
     _parse_config_dict,
+    agent_patterns_for,
     resolve_actor,
 )
 from hypergumbo_tracker.setup import (
@@ -186,9 +188,15 @@ def _configure_stop_hook(
         "resolved_statuses", resolved, input_fn=input_fn,
     )
 
-    human_only = list(stop_hook.get("human_only_statuses", []))
-    stop_hook["human_only_statuses"] = _edit_list(
-        "human_only_statuses", human_only, input_fn=input_fn,
+    # The reserved statuses are written under their current name and the
+    # former one (human_only_statuses, read as an alias) is dropped, so an
+    # edited config never holds both (ADR-0067).
+    person_only = list(stop_hook.get(
+        "person_only_statuses", stop_hook.get("human_only_statuses", []),
+    ))
+    stop_hook.pop("human_only_statuses", None)
+    stop_hook["person_only_statuses"] = _edit_list(
+        "person_only_statuses", person_only, input_fn=input_fn,
     )
 
     scope = stop_hook.get("scope", "all")
@@ -299,25 +307,13 @@ def run_configure(
 
     config_path = root / "tracker" / "config.yaml"
 
-    # Human-only enforcement
-    agent_patterns = ["*_agent"]
-    if authoritative.is_file():
-        try:
-            with open(authoritative) as f:
-                raw = yaml.safe_load(f) or {}
-            actor_res = raw.get("actor_resolution", {})
-            if isinstance(actor_res, dict):
-                patterns = actor_res.get("agent_usernames")
-                if isinstance(patterns, list) and patterns:
-                    agent_patterns = patterns
-        except (yaml.YAMLError, OSError):
-            pass
-
-    by, username = resolve_actor(agent_patterns)
-    if by == "agent":
+    # Reserved to a person, with the patterns from the same file the loader
+    # reads (agent_patterns_for), never a copy of the lookup.
+    by, username = resolve_actor(agent_patterns_for(root / "tracker"))
+    if not is_person(by):
         print(
-            f"error: configure requires human authority "
-            f"(current user '{username}' is agent)",
+            f"error: configure requires a person "
+            f"(current user '{username}' is an agent)",
             file=sys.stderr,
         )
         return 1

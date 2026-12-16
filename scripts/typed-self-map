@@ -6,12 +6,14 @@
 #
 # WHAT IT IS THE TWIN OF. The scheduled full suite (.woodpecker/full-suite.yml, step
 # `self-tree-validation`) builds a behaviour map of this repository with the scip-python
-# backend and runs two gates on it: check-self-tree-validation and
+# backend and runs three gates on it: check-self-tree-validation,
 # check-test-only-reachability --require-pass scip_python (a production function or method
-# reachable only from tests; methods are judged only on a typed map). Pull-request CI runs
-# neither: it builds no map. A red there is found up to twelve hours after the merge and
+# reachable only from tests; methods are judged only on a typed map), and
+# check-self-claims --map (hypergumbo's claims about itself, judged on the typed map against
+# docs/hypergumbo.claims.expected.scip.json). Pull-request CI runs none of them on this map:
+# it builds no map. A red there is found up to twelve hours after the merge and
 # stops every merge until a fix names it (scripts/scheduled-gate). This script builds the map
-# with the scheduled step's switches and command and runs the same two gates, so a pull
+# with the scheduled step's switches and command and runs the same three gates, so a pull
 # request can know before it is sent. tests/test_typed_self_map.py holds the script to the
 # step's environment block, its build command and its gate commands.
 #
@@ -23,13 +25,13 @@
 # ADDS an analyzer package, that package is imported from the worktree but is registered
 # only if it is installed, so its analyzers are missing from this map.
 #
-# WHO RUNS IT. scripts/prepr, after its cheap checks and right before its self-selected run,
+# WHO RUNS IT. scripts/prepr, after its cheap checks and its test run,
 # when PREPR_FINAL=1 or when the change adds a function nothing else in production names.
 # It takes 15 to 20 minutes on six cores against the one to two hours that follow it, and
 # the steps prepr runs after it change no source. It can be run by hand at any time.
 #
 # THE VERDICT is the last line it prints (also <log-dir>/verdict.txt), and the exit code:
-#   0  PASS      the map was built and both gates passed; the map is removed
+#   0  PASS      the map was built and all three gates passed; the map is removed
 #   1  FAIL      a gate went red (the map is kept), the build failed, or it was KILLED
 #   2  NOT RUN   it refused to start; the line says why
 #   75 GAVE UP   it waited 3 hours behind a pre-PR run of another checkout; nothing was built
@@ -198,7 +200,7 @@ REAL_CACHE="${XDG_CACHE_HOME:-$HOME/.cache}"
 [ -n "$LOGDIR" ] || LOGDIR=$WORK
 mkdir -p "$WORK/map"
 # WITH_PARENT comes from scripts/lib/test-gate.sh (step 1b): the build ends when this script dies.
-HYPERGUMBO_SCIP_PYTHON=1 NODE_OPTIONS=--max-old-space-size=9000 \
+HYPERGUMBO_SCIP_PYTHON=1 NODE_OPTIONS=--max-old-space-size=11000 \
   XDG_CACHE_HOME="$WORK/cache" HF_HOME="${HF_HOME:-$REAL_CACHE/huggingface}" \
   setsid ${WITH_PARENT[@]+"${WITH_PARENT[@]}"} "$PY" -m hypergumbo_core run . --out "$MAP" > "$LOGDIR/run.log" 2>&1 &
 BUILD=$!
@@ -218,12 +220,14 @@ if [ $rc != 0 ] || [ ! -s "$MAP" ]; then
   exit 1
 fi
 
-# 5. The two gates.
+# 5. The three gates. Each is asked whatever the others returned.
 "$PY" scripts/check-self-tree-validation "$MAP" .ci/self-tree-validation-baselines.json > "$LOGDIR/stv.log" 2>&1; stv=$?
 "$PY" scripts/check-test-only-reachability --map "$MAP" --require-pass scip_python > "$LOGDIR/reach.log" 2>&1; tor=$?
+PYTHON="$PY" bash scripts/check-self-claims --map "$MAP" > "$LOGDIR/claims.log" 2>&1; sc=$?
 typed=$(grep -o 'Python method calls typed: .*' "$LOGDIR/reach.log" 2>/dev/null | head -1 | cut -c1-80)
-detail="self-tree-validation rc=$stv, test-only-reachability rc=$tor ($(tail -1 "$LOGDIR/reach.log" | cut -c1-140)${typed:+; $typed}); map built in $took s"
-if [ $stv != 0 ] || [ $tor != 0 ]; then
+detail="self-tree-validation rc=$stv, test-only-reachability rc=$tor ($(tail -1 "$LOGDIR/reach.log" | cut -c1-140)${typed:+; $typed}), self-claims rc=$sc ($(grep -v '^ *$' "$LOGDIR/claims.log" | tail -1 | cut -c1-100)); map built in $took s"
+if [ $stv != 0 ] || [ $tor != 0 ] || [ $sc != 0 ]; then
+  [ $sc != 0 ] && detail="$detail; the claims' drift is in $LOGDIR/claims.log, and the typed snapshot is re-recorded with scripts/check-self-claims --map $MAP --update"
   [ $tor = 2 ] && detail="$detail; rc=2 is no map or no baseline: nothing was judged"
   # The gate's own words for a map the typed pass did not contribute to. The usual cause on a
   # machine short of memory is the kernel killing the indexer while the build goes on.

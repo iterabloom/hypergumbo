@@ -1,0 +1,38 @@
+- op: create  # 6f8f
+  at: '2026-12-13T08:42:48Z'  # 6f8f
+  by: agent  # 6f8f
+  actor: jgstern_agent  # 6f8f
+  clock: 1  # 6f8f
+  nonce: 6f8f  # 6f8f
+  data:  # 6f8f
+    kind: work_item  # 6f8f
+    title: "The tracker's auto-sync banner is not printed on read-only commands or in a repo with no remote"  # 6f8f
+    status: todo_soft  # 6f8f
+    priority: 3  # 6f8f
+    parent:  # 6f8f
+    tags:  # 6f8f
+    - tracker  # 6f8f
+    - htrac_standalone  # 6f8f
+    - autosync  # 6f8f
+    - tracker_ux  # 6f8f
+    isbefore: []  # 6f8f
+    duplicate_of: []  # 6f8f
+    not_duplicate_of: []  # 6f8f
+    pr_ref:  # 6f8f
+    description: "GOAL: the tracker's auto-sync banner is printed only where it informs: not on every read-only command, and not in a repository with no remote to sync to.\n\nPer ~/hypergumbo_lab_notebook/htrac_standalone_packaging_plan_12042026_2246.md §4 gap 8.\n\nFACTS: cli.py:3706 prints \"[tracker] Auto-sync is AUTOMATIC — do NOT push or sync manually.\" with the pending line count and threshold. On 12-04 (plan §6 Run B, a fresh repo with no origin) every command printed it, read-only ones included (list, ready, count-todos). Not re-run on dev 693c725c2.\n\nTO DECIDE: which commands print it (mutating ones only? only when pending lines are near the threshold?) and what a repo with no remote is told instead (once). Hypergumbo's agents rely on the banner's instruction not to push tracker ops: keep it where a mutation happens.\n\nCLOSE WHEN: tests show a read-only command in a repo with no remote prints no banner, and a mutating command in hypergumbo's setup still prints it."  # 6f8f
+    fields: {}  # 6f8f
+- op: update  # 6eb9
+  at: '2026-12-13T17:35:33Z'  # 6eb9
+  by: agent  # 6eb9
+  actor: jgstern_agent  # 6eb9
+  clock: 2  # 6eb9
+  nonce: 6eb9  # 6eb9
+  set:  # 6eb9
+    status: done  # 6eb9
+- op: discuss  # 149e
+  at: '2026-12-13T17:35:33Z'  # 149e
+  by: agent  # 149e
+  actor: jgstern_agent  # 149e
+  clock: 3  # 149e
+  nonce: 149e  # 149e
+  message: "Merged in PR #2638 (dev 117fd5b08; tracker 0.13.0). Two independent reviews of the branch, every finding fixed. PREPR_FINAL=1 DONE (htrac_12132026/prepr_final), then PARTIAL after a test-only CI fix (prepr_rerun2). Hypergumbo's own checkout checked live on dev (htrac_12132026/hypergumbo_live_check.txt): sync target ('origin','dev'), journal root ~/hypergumbo_lab_notebook/tracker-ops-journal, a read-only command prints no banner.\n\nCLOSE WHEN met (46100874b): test_sync_banner.py shows a read-only command in a repo with no remote prints no banner and a mutating command with hypergumbo's setup still prints it; live on dev, `tracker list` printed no banner and this closing update printed it."  # 149e

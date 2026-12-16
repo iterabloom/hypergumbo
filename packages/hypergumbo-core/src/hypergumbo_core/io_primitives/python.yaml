@@ -84,6 +84,7 @@ ambiguous_names:
   - bind          # socket.bind vs any .bind()
   - start         # Process.start vs any .start()
   - next          # Scanner.next vs builtins.next()
+  - list          # tarfile.TarFile.list (prints) vs builtin list(); flagged by test_ambiguous_names_completeness
   - dump          # json.dump vs any .dump()
   - input         # fileinput.input (fs_read) vs builtins.input (ipc_recv):
   # WI-jabus: the class-qualified receiver rows added for the self-claims gate
@@ -193,6 +194,10 @@ ambiguous_names:
   - eval          # builtins.eval vs model.eval() / any .eval()
   - exec          # builtins.exec vs any .exec() (Qt dialogs, DB cursors)
   - compile       # builtins.compile vs re.compile / any .compile()
+  # WI-zihuh (2026-12-15): logging.Formatter / Handler / BufferingFormatter
+  # .format rows (host_info_read, the asctime read). `format` is a builtin
+  # and a str method; only a logging-hinted call may match.
+  - format        # logging.Formatter.format vs builtins.format, str.format
 
 fs_read:
   # ---------------------------------------------------------------
@@ -279,15 +284,49 @@ fs_read:
     notes: "open is dual-classified. resolve/readlink follow symlinks; the is_* family stats the filesystem."
   - module: os.path
     functions: [islink, lexists, getctime, samefile]
+  - module: os.path
+    functions: [ismount, sameopenfile]
+    notes: >-
+      WI-zihuh (2026-12-15). Found unrowed under the os.path and posixpath
+      grants when ntpath was mirrored: posixpath.ismount lstats the path and
+      its parent (CPython 3.12 posixpath.py), and genericpath.sameopenfile
+      fstats both descriptors (os.fstat is rowed).
   - module: posixpath
-    functions: [exists, isfile, isdir, islink, lexists, getsize, getmtime, getatime, getctime, realpath, samefile]
-    notes: "posixpath IS os.path on POSIX; a call addressed through this name must classify identically. `abspath` REMOVED (INV-nular F7, WI-jojaf, 2026-09-06): it normalises against os.getcwd() and touches no file; realpath, which follows symlinks, stays."
+    functions: [exists, isfile, isdir, islink, lexists, getsize, getmtime, getatime, getctime, realpath, samefile, ismount, sameopenfile]
+    notes: "posixpath IS os.path on POSIX; a call addressed through this name must classify identically. `abspath` REMOVED (INV-nular F7, WI-jojaf, 2026-09-06): it normalises against os.getcwd() and touches no file; realpath, which follows symlinks, stays. ismount and sameopenfile added 2026-12-15 (WI-zihuh): lstat / fstat, as on the os.path row."
+  - module: ntpath
+    functions: [exists, isfile, isdir, islink, lexists, getsize, getmtime, getatime, getctime, realpath, samefile, ismount, sameopenfile, isjunction, isdevdrive]
+    notes: >-
+      WI-zihuh (2026-12-15). ntpath IS os.path on Windows, and scip-python
+      labels some os.path calls here (typeshed's os/path.pyi platform branch;
+      on this tree, 103 os.path.realpath calls). Mirrors the posixpath row so
+      a call classifies identically. On Windows ntpath's own isjunction lstats
+      the path, isdevdrive asks the volume (nt._path_isdevdrive), ismount asks
+      for the volume path, and realpath resolves through _getfinalpathname
+      (CPython 3.12 ntpath.py); abspath and relpath reach the current
+      directory only, unrowed as on posixpath (INV-nular F7).
   - module: gzip
     functions: [open, GzipFile]
     notes: "Dual-classified: mode-dependent, like builtins.open."
   - module: tarfile
     functions: [open, TarFile]
     notes: "Dual-classified: mode-dependent."
+  - module: tarfile.TarFile
+    functions: [open, taropen, gzopen, bz2open, xzopen]
+    notes: >-
+      WI-zihuh / INV-nipog. The CLASSMETHOD constructors (function-kind: a
+      classmethod takes no receiver). tarfile.open IS TarFile.open; taropen,
+      gzopen, bz2open and xzopen open a path. Dual-classified with the
+      fs_write twin by the mode argument, at position 1 as for TarFile.
+  - module: tarfile.TarFile
+    methods: [add, gettarinfo]
+    notes: >-
+      WI-zihuh / INV-nipog. add reads a HOST file (or tree) into the
+      archive, the sibling of zipfile.ZipFile.write; gettarinfo stats and
+      readlinks the path.
+  - module: argparse.ArgumentParser
+    methods: [_read_args_from_files]
+    notes: "WI-zihuh / INV-nipog. Opens each @file argument (fromfile_prefix_chars); parse_args reaches it."
   - module: zipfile
     functions: [ZipFile, Path]
     notes: "Dual-classified: mode-dependent. zipfile.Path is the archive-membership path class, not pathlib's."
@@ -321,6 +360,15 @@ fs_read:
     functions: [version, metadata, distribution, distributions, entry_points, files, requires]
   - module: inspect
     functions: [getsource, getsourcefile, getsourcelines, getfile, getmodule]
+  - module: inspect
+    functions: [findsource, getcomments, getabsfile, getframeinfo, getouterframes, getinnerframes, stack, trace]
+    notes: >-
+      WI-zihuh / INV-nipog. findsource reads the source file through
+      linecache (checkcache stats it, getlines reads it); getcomments calls
+      it; getabsfile calls getsourcefile; getframeinfo calls findsource when
+      context > 0 (the default is 1), and getouterframes, getinnerframes,
+      stack and trace call getframeinfo for every frame. Checked against
+      CPython 3.12's inspect.py.
   - module: xml.etree.ElementTree
     functions: [parse, iterparse]
   - module: argparse
@@ -358,6 +406,65 @@ fs_read:
       Receiver-type inference in py.py types `f = open(p)` as the `file`
       module so f.read()/f.readline()/f.readlines() classify here via the
       module-filter path (untyped receivers stay suppressed by ambiguous_names).
+  - module: io.TextIOWrapper
+    methods: [readline, readlines]
+    boundary_ruling: call_site_undecidable
+    notes: >-
+      WI-pajoj (2026-12-15). The label a type-aware producer gives
+      `f.readline()` on what open() returned: the stub declares readline and
+      readlines here (read is declared at io.TextIOBase, an interface no
+      producer states: interface_declarers). The object may wrap a file or a
+      pipe (os.popen returns one, typed os._wrap_close), so no single
+      boundary is true -- typing.TextIO's shape. THIS ROW STAYS FIRST so the
+      lookup keeps the boundary that mints no taint source; the ipc_recv twin
+      is below. The stub also makes io.StringIO a subclass, so readline on a
+      value typed StringIO carries this label and is over-reported here.
+  - module: io.FileIO
+    methods: [read]
+    notes: >-
+      WI-pajoj. The raw file object io.FileIO(path) / open(p, 'rb',
+      buffering=0) returns; the constructor row above opens the path.
+  - module: io.BufferedReader
+    methods: [peek]
+    boundary_ruling: call_site_undecidable
+    notes: >-
+      WI-pajoj. open(p, 'rb') returns one and so does a subprocess pipe;
+      peek reads from the underlying stream without advancing. read / read1 /
+      readinto are declared at io.BufferedIOBase, an interface. First of a
+      fs_read / ipc_recv pair, as io.TextIOWrapper's.
+  - module: io.BufferedRWPair
+    methods: [peek]
+    boundary_ruling: call_site_undecidable
+    notes: "WI-pajoj. A reader and a writer over two raw streams; peek as io.BufferedReader's."
+  - module: ctypes.LibraryLoader
+    methods: [LoadLibrary]
+    notes: "WI-zufis: scip-python's label for these calls on ctypes.cdll, whose typeshed stub declares them at ctypes.LibraryLoader (scripts/typeshed-declarers)."
+  - module: genericpath
+    functions: [exists, getatime, getctime, getmtime, getsize, isdir, isfile, samefile, sameopenfile]
+    notes: "WI-zufis: scip-python's label for these calls on os.path / posixpath, whose typeshed stub declares them at genericpath (scripts/typeshed-declarers). sameopenfile (os.fstat of both descriptors) added 2026-12-15, WI-zihuh."
+  - module: os.DirEntry
+    methods: [stat, is_dir, is_file, is_symlink, inode]
+    notes: >-
+      WI-zihuh (2026-12-15), before the os grant's types_read. A DirEntry
+      caches what readdir returned, and these calls stat the entry when that
+      is not enough: stat() always on its first call on Unix; is_dir() and
+      is_file() when the entry is a symlink to follow or d_type is
+      DT_UNKNOWN; is_symlink() when d_type is DT_UNKNOWN; inode() on Windows.
+      Checked on CPython 3.12 / Linux: a file grown after scandir reports its
+      new size through stat(), and a symlink whose target was removed after
+      scandir answers is_dir() False -- the stat happened at the call. Matched
+      by name, so the cached calls are marked too: the tightening direction,
+      the pathlib.Path is_* precedent. name and path are attributes.
+  - module: gzip.GzipFile
+    methods: [read, read1, peek, readline]
+    notes: >-
+      WI-zihuh (2026-12-15). The object gzip.open / GzipFile(path) returns, so
+      the `file` rows' shape: a read returns the decompressed file content.
+      Matched by name, so a GzipFile over a caller's in-memory buffer is
+      marked too, the tightening direction. The write half is under fs_write.
+  - module: unittest.loader.TestLoader
+    methods: [discover]
+    notes: "WI-zufis: scip-python's label for these calls on unittest.TestLoader, whose typeshed stub declares them at unittest.loader.TestLoader (scripts/typeshed-declarers)."
 
 fs_write:
   - module: urllib.request
@@ -450,6 +557,33 @@ fs_write:
     methods: [write_text, write_bytes, mkdir, touch, unlink, rename, replace, symlink_to, rmdir, chmod]
   - module: os
     functions: [mkdir, makedirs, remove, unlink, rename, replace, symlink, link, chmod, chown, rmdir]
+  - module: os
+    functions: [removedirs, renames, lchmod, chflags, lchflags, lockf, sync]
+    notes: >-
+      WI-zihuh / INV-nipog. Host writes the os grant cleared unrowed:
+      removedirs deletes directories, renames creates and renames, lchmod and
+      chflags/lchflags change a file's mode and flags (pathlib.Path.lchmod is
+      rowed), lockf locks (fcntl.lockf is rowed), sync flushes every
+      filesystem (fsync is rowed).
+  - module: tarfile.TarFile
+    functions: [open, taropen, gzopen, bz2open, xzopen]
+    notes: "WI-zihuh. The write half of the fs_read row's mode-discriminated pair."
+  - module: tarfile.TarFile
+    methods: [_extract_member, makedir, makefile, makeunknown, makefifo, makedev, makelink, chown, chmod, utime, addfile]
+    notes: >-
+      WI-zihuh / INV-nipog. The extraction primitives extract/extractall call,
+      each a host write (makedirs, open "wb", mkfifo, mknod, symlink, link,
+      chown, chmod, utime), and addfile, which writes the archive. close and
+      __exit__ are NOT rowed: they write the end-of-archive blocks only in an
+      archive the constructor's mode row already classified fs_write.
+  - module: pathlib.Path
+    methods: [link_to]
+    notes: "WI-zihuh / INV-nipog. A hard link (3.8 to 3.11); hardlink_to is rowed under the same rule."
+  - module: argparse
+    functions: [FileType]
+    notes: >-
+      WI-zihuh / INV-nipog. FileType('w') returns an opener that WRITES: the
+      write half of the fs_read row, chosen by the mode argument at position 0.
   - module: shutil
     functions: [copy, copy2, copytree, move, rmtree, make_archive, unpack_archive]
   - module: tempfile
@@ -471,6 +605,30 @@ fs_write:
       under ADR-0049 Ruling 3 with this executor row as the represented
       crossing; the csv slot's completeness entry keeps the factory call
       examined.
+  - module: _csv._writer
+    methods: [writerow, writerows]
+    notes: >-
+      WI-zihuh (2026-12-15). scip-python's label for the _csv.Writer calls:
+      the 3.11 typeshed stub declares the writer type as _csv._writer. Same
+      row as _csv.Writer above, so one call classifies the same under both
+      backends. Unlike print(file=f), which carries its own logging row and
+      discloses the write through f (owner, 2026-12-15), writerow's only
+      crossing is the write into f, and the csv rows carry it here.
+  - module: gzip.GzipFile
+    methods: [write]
+    notes: >-
+      WI-zihuh (2026-12-15). The write half of the gzip.GzipFile read row:
+      write compresses the data into the file the constructor opened (or a
+      caller's object, the json.dump precedent). flush, close and a
+      write-mode seek pad or finish an archive the constructor's mode row
+      already classified, and are not rowed (the tarfile.TarFile close
+      precedent).
+  - module: logging.FileHandler
+    methods: [_open]
+    notes: >-
+      WI-zihuh (2026-12-15). Opens the log file (open(filename, mode)): the
+      FileHandler constructor calls it, and emit does when delay=True. The
+      constructor's own row already carries the open.
   - module: csv.DictWriter
     methods: [writerow, writerows, writeheader]
     notes: >-
@@ -487,6 +645,23 @@ fs_write:
       Receiver-type inference in py.py types `f = open(p)` as the `file`
       module so f.write()/f.writelines() classify here via the module-filter
       path (untyped receivers stay suppressed by ambiguous_names).
+  - module: io.TextIOWrapper
+    methods: [writelines]
+    boundary_ruling: call_site_undecidable
+    notes: >-
+      WI-pajoj. The write half of the io.TextIOWrapper fs_read row: the stub
+      declares writelines here and write at io.TextIOBase (an interface). A
+      file or a pipe, so call_site_undecidable; this row is first and the
+      ipc_send twin is below.
+  - module: io.FileIO
+    methods: [write]
+    notes: "WI-pajoj. The raw file object's write; its read is under fs_read."
+  - module: io.BufferedWriter
+    methods: [write]
+    boundary_ruling: call_site_undecidable
+    notes: >-
+      WI-pajoj. open(p, 'wb') returns one and so does a subprocess stdin
+      pipe. First of a fs_write / ipc_send pair.
 
 # WI-harin: stdlib database / key-value-store primitives (sqlite3 / dbm /
 # shelve). Their calls arrive as bare untyped unresolved method calls
@@ -581,6 +756,15 @@ db_read:
   # disambiguates. See the type-verified carve-out note above. Since WI-fasap
   # the lazy combinators (``filter``/``all``/``order_by``...) are ``db_compose``
   # there, and the evaluation (``__iter__``/``__getitem__``) is the read.
+  - module: sqlite3.dbapi2
+    functions: [connect]
+    notes: "WI-zufis: scip-python's label for these calls on sqlite3, whose typeshed stub declares them at sqlite3.dbapi2 (scripts/typeshed-declarers)."
+  - module: sqlite3.dbapi2.Connection
+    methods: [iterdump]
+    notes: "WI-zufis: scip-python's label for these calls on sqlite3.Connection, whose typeshed stub declares them at sqlite3.dbapi2.Connection (scripts/typeshed-declarers)."
+  - module: sqlite3.dbapi2.Cursor
+    methods: [fetchall, fetchmany, fetchone]
+    notes: "WI-zufis: scip-python's label for these calls on sqlite3.Cursor, whose typeshed stub declares them at sqlite3.dbapi2.Cursor (scripts/typeshed-declarers)."
 
 db_write:
   # ---------------------------------------------------------------
@@ -614,6 +798,12 @@ db_write:
   # (``Model.objects.create()``/``bulk_create()``/``update()``) and instance
   # writes (``models.Model``-subclass ``self.save()``/``self.delete()``).
   # Latent — same type-verified module-filter path as the read block above.
+  - module: sqlite3.dbapi2.Connection
+    methods: [backup, commit, execute, executemany, executescript, rollback]
+    notes: "WI-zufis: scip-python's label for these calls on sqlite3.Connection, whose typeshed stub declares them at sqlite3.dbapi2.Connection (scripts/typeshed-declarers)."
+  - module: sqlite3.dbapi2.Cursor
+    methods: [execute, executemany, executescript]
+    notes: "WI-zufis: scip-python's label for these calls on sqlite3.Cursor, whose typeshed stub declares them at sqlite3.dbapi2.Cursor (scripts/typeshed-declarers)."
 
 net_send:
   - module: socket.socket
@@ -678,6 +868,18 @@ net_send:
   # tier-3 boundary calls surface as their own bucket, sub-grouped by
   # is_stdlib, without the catalog having to enumerate them. See
   # INV-miniz / Plan C / stop-stripping plan PRs for the rationale.
+  - module: _socket.socket
+    methods: [connect, connect_ex, send, sendall, sendto]
+    notes: "WI-zufis: scip-python's label for these calls on socket.socket, whose typeshed stub declares them at _socket.socket (scripts/typeshed-declarers)."
+  - module: _socket.socket
+    methods: [sendmsg]
+    notes: "WI-zufis: scip-python's label for these calls on socket.socket / ssl.SSLSocket, whose typeshed stub declares them at _socket.socket (scripts/typeshed-declarers)."
+  - module: asyncio.streams
+    functions: [open_connection]
+    notes: "WI-zufis: scip-python's label for these calls on asyncio, whose typeshed stub declares them at asyncio.streams (scripts/typeshed-declarers)."
+  - module: asyncio.streams.StreamWriter
+    methods: [close, write, writelines]
+    notes: "WI-zufis: scip-python's label for these calls on asyncio.StreamWriter, whose typeshed stub declares them at asyncio.streams.StreamWriter (scripts/typeshed-declarers)."
 
 net_recv:
   # 2026-09-06 owner ruling (WI-dozul): A DNS LOOKUP IS A NETWORK RECEIVE.
@@ -746,6 +948,23 @@ net_recv:
       (rarely called directly) reads them off the socket into the object's
       attributes. `resp.status` / `resp.headers` are attribute reads and
       `for line in resp:` is no call: neither is reached by a row.
+  - module: _socket
+    functions: [gethostbyaddr, gethostbyname, gethostbyname_ex, getnameinfo]
+    notes: "WI-zufis: scip-python's label for these calls on socket, whose typeshed stub declares them at _socket (scripts/typeshed-declarers)."
+  - module: _socket.socket
+    methods: [recv, recv_into, recvfrom]
+    notes: "WI-zufis: scip-python's label for these calls on socket.socket, whose typeshed stub declares them at _socket.socket (scripts/typeshed-declarers)."
+  - module: _socket.socket
+    methods: [recvmsg]
+    notes: "WI-zufis: scip-python's label for these calls on socket.socket / ssl.SSLSocket, whose typeshed stub declares them at _socket.socket (scripts/typeshed-declarers)."
+  - module: _socket.socket
+    methods: [recvmsg_into]
+    notes: "WI-zufis: scip-python's label for these calls on ssl.SSLSocket, whose typeshed stub declares them at _socket.socket (scripts/typeshed-declarers)."
+  - module: asyncio.streams.StreamReader
+    methods: [read, readexactly, readline, readuntil]
+    boundary_ruling: call_site_undecidable
+    abstains_to: net_recv
+    notes: "WI-zufis: scip-python's label for these calls on asyncio.StreamReader, whose typeshed stub declares them at asyncio.streams.StreamReader (scripts/typeshed-declarers)."
 
 # ADR-0049 DEFERRED CROSSINGS. The call ARRANGES a crossing whose data arrives
 # in a scope it does not name; net_listen mints no taint and shadows net_recv,
@@ -772,6 +991,12 @@ net_listen:
       SETUP. Returns a Server object; the bytes arrive at the client-connected
       callback, and asyncio.StreamReader.read* -- still net_recv -- is where a
       program reads them. start_unix_server is ipc_listen (below).
+  - module: asyncio.streams
+    functions: [start_server]
+    notes: "WI-zufis: scip-python's label for these calls on asyncio, whose typeshed stub declares them at asyncio.streams (scripts/typeshed-declarers)."
+  - module: socketserver.BaseServer
+    methods: [handle_request, serve_forever]
+    notes: "WI-zufis: scip-python's label for these calls on http.server.HTTPServer / socketserver.TCPServer / socketserver.ThreadingUnixDatagramServer / socketserver.ThreadingUnixStreamServer / socketserver.UnixDatagramServer / socketserver.UnixStreamServer / xmlrpc.server.SimpleXMLRPCServer, whose typeshed stub declares them at socketserver.BaseServer (scripts/typeshed-declarers). WI-gaziv: a call that may bind either medium stays net_listen, and BaseServer's is either (the Unix servers' rows are ipc_listen)."
 
 # WI-gaziv (owner ruling 2026-10-26, ADR-0050 section 1's medium axiom): a
 # Unix-domain socket server is LOCAL IPC, not network ingress. ipc_listen is
@@ -807,6 +1032,9 @@ ipc_listen:
   - module: socketserver.ForkingUnixDatagramServer
     methods: [serve_forever, handle_request]
     notes: "Python 3.12+."
+  - module: asyncio.streams
+    functions: [start_unix_server]
+    notes: "WI-zufis: scip-python's label for these calls on asyncio, whose typeshed stub declares them at asyncio.streams (scripts/typeshed-declarers)."
 
 ipc_send:
   # ---------------------------------------------------------------
@@ -838,9 +1066,23 @@ ipc_send:
       WI-kanor. The object os.popen(cmd, "w") returns (library_signatures row
       os.popen -> os._wrap_close); a write through it goes to the CHILD's
       stdin. The read twin is under ipc_recv.
+  - module: io.TextIOWrapper
+    methods: [writelines]
+    boundary_ruling: call_site_undecidable
+    notes: "WI-pajoj. The ipc_send twin of the fs_write io.TextIOWrapper row (a pipe to a child's stdin); that row stays first."
+  - module: io.BufferedWriter
+    methods: [write]
+    boundary_ruling: call_site_undecidable
+    notes: "WI-pajoj. The ipc_send twin of the fs_write io.BufferedWriter row (subprocess stdin); that row stays first."
   - module: multiprocessing.Process
     methods: [kill, terminate]
     notes: "2026-09-06 WI-dupok: signals the child (os.kill's row is the module-level form); start() is the launch and sits under subprocess."
+  - module: multiprocessing.process.BaseProcess
+    methods: [kill, terminate]
+    notes: "WI-zufis: scip-python's label for these calls on multiprocessing.Process, whose typeshed stub declares them at multiprocessing.process.BaseProcess (scripts/typeshed-declarers)."
+  - module: multiprocessing.queues.Queue
+    methods: [put, put_nowait]
+    notes: "WI-zufis: scip-python's label for these calls on multiprocessing.Queue, whose typeshed stub declares them at multiprocessing.queues.Queue (scripts/typeshed-declarers)."
 
 logging:
   # 2026-09-06 WI-dupok: writers to sys.stdout / sys.stderr by default
@@ -888,6 +1130,30 @@ logging:
   - module: sys
     functions: [displayhook, excepthook, unraisablehook, breakpointhook]
     notes: "The interpreter hooks that write the standard streams - what keeps sys's completeness entry honest."
+  - module: threading
+    functions: [excepthook, __excepthook__]
+    notes: >-
+      WI-zihuh / INV-nipog. Called directly, it writes the thread's traceback
+      to sys.stderr, sys.excepthook's row. On CPython it is _thread's C
+      _excepthook, which does not go through the traceback module's rows.
+  - module: builtins
+    functions: [input]
+    simultaneous: true
+    notes: >-
+      WI-zihuh / INV-nipog. input(prompt) writes the prompt to stdout before
+      it reads stdin: simultaneous with the ipc_recv row.
+  - module: tarfile.TarFile
+    methods: [list]
+    notes: "WI-zihuh / INV-nipog. Prints the member table to stdout."
+  - module: argparse.ArgumentParser
+    methods: [exit, _print_message]
+    notes: "WI-zihuh / INV-nipog. exit prints its message to stderr; _print_message is the printers' writer (sys.stderr by default)."
+  - module: argparse.Action
+    methods: [__call__]
+    notes: >-
+      WI-zihuh / INV-nipog. The help and version actions print and exit; a
+      subparser action may print a usage error. A typed resolver labels
+      them here, since they declare no __call__ of their own in the stub.
   - module: builtins
     functions: [print, breakpoint, copyright, credits]
     notes: >-
@@ -940,7 +1206,7 @@ logging:
     methods: [print_help, print_usage, error]
     notes: "error prints usage to stderr then raises SystemExit."
   - module: logging
-    functions: [debug, info, warning, error, critical, exception, log]
+    functions: [debug, info, warning, warn, error, critical, fatal, exception, log]
     notes: >-
       WI-ragaz (audit-findings 0021 Step 5). basicConfig and StreamHandler were
       rowed here and write nothing at the call: they construct or configure the
@@ -980,6 +1246,31 @@ logging:
     notes: "Runs pdb over the script: the debugger reads commands from stdin and prints to stdout."
   - module: xml.etree.ElementTree
     functions: [dump]
+  # WI-zihuh (2026-12-15), before the logging grant's types_read. The Logger
+  # and LoggerAdapter emitters are the method form of the module-level
+  # emitters above and carry the same boundary (audit-findings 0021's
+  # configured-destination rule): _log builds a record and handle /
+  # callHandlers pass it to every handler, or to logging.lastResort (stderr)
+  # when there is none. Handler.handle calls emit, which the stub declares on
+  # Handler only, so a typed resolver labels StreamHandler / FileHandler
+  # emits there (the argparse.Action __call__ shape); handleError prints the
+  # traceback to sys.stderr. Read against CPython 3.12 logging/__init__.py.
+  - module: logging.Logger
+    methods: [debug, info, warning, warn, error, exception, critical, fatal, log, _log, handle, callHandlers]
+  - module: logging.LoggerAdapter
+    methods: [debug, info, warning, warn, error, exception, critical, log, _log]
+  - module: logging.Handler
+    methods: [handle, emit, handleError]
+  - module: logging.StreamHandler
+    methods: [emit]
+  - module: logging.FileHandler
+    methods: [emit]
+  - module: abc.ABCMeta
+    methods: [_dump_registry]
+    notes: >-
+      WI-zihuh (2026-12-15). The debug helper prints the ABC registry with
+      print(..., file=file), so to sys.stdout by default (CPython 3.12 abc.py
+      and _py_abc.py): the builtins.print row's shape.
   # WI-tolif: stdio writes are terminal output / log destinations, not
   # inter-process communication in any threat-model sense — same reason
   # Go's log/slog/fmt sit in `logging` rather than `ipc_send`.  Keeping
@@ -988,6 +1279,12 @@ logging:
   - module: sys
     attributes: [stdout, stderr]
     notes: "Terminal / log output; redirectable to file or pipe but not by itself an IPC channel"
+  - module: _warnings
+    functions: [warn, warn_explicit]
+    notes: "WI-zufis: scip-python's label for these calls on warnings, whose typeshed stub declares them at _warnings (scripts/typeshed-declarers)."
+  - module: unittest.runner.TextTestRunner
+    methods: [run]
+    notes: "WI-zufis: scip-python's label for these calls on unittest.TextTestRunner, whose typeshed stub declares them at unittest.runner.TextTestRunner (scripts/typeshed-declarers)."
 
 ipc_recv:
   - module: asyncio.StreamReader
@@ -1013,6 +1310,7 @@ ipc_recv:
   # ---------------------------------------------------------------
   - module: builtins
     functions: [input]
+    simultaneous: true
     notes: >-
       INV-muvis: reads STANDARD INPUT unconditionally, so the crossing is known at the call site. Stream-taking siblings stay where they are -- their boundary is a property of the argument (INV-bagok / INV-zumin class (b)), and moving them would assert an IPC crossing for every read over a file. input() reads a line from stdin and is the canonical untrusted
       source in Python. INV-foluz is the other half: py.py emits no call edge
@@ -1068,7 +1366,7 @@ ipc_recv:
       most of which capture nothing) does not transfer: `run`'s result is read
       for its returncode, while communicate's tuple IS the output.
   - module: os._wrap_close
-    methods: [read, readline, readlines, close]
+    methods: [read, readline, readlines]
     notes: >-
       WI-kanor. os.popen(cmd) returns an os._wrap_close over the child's
       stdout (library_signatures row os.popen -> os._wrap_close), so a read
@@ -1078,6 +1376,26 @@ ipc_recv:
       is os.waitpid -- not rowed: a bare exit status is not the child's
       message (WI-lanos, ADR-0049 §Ruling 4). Iterating the object (`for line in f:`) is
       no call and is not reached.
+  - module: io.TextIOWrapper
+    methods: [readline, readlines]
+    boundary_ruling: call_site_undecidable
+    notes: "WI-pajoj. The ipc_recv twin of the fs_read io.TextIOWrapper row (a pipe from a child's stdout); that row stays first."
+  - module: io.BufferedReader
+    methods: [peek]
+    boundary_ruling: call_site_undecidable
+    notes: "WI-pajoj. The ipc_recv twin of the fs_read io.BufferedReader row (subprocess stdout); that row stays first."
+  - module: io.BufferedRWPair
+    methods: [peek]
+    boundary_ruling: call_site_undecidable
+    notes: "WI-pajoj. The ipc_recv twin of the fs_read io.BufferedRWPair row; that row stays first."
+  - module: asyncio.streams.StreamReader
+    methods: [read, readexactly, readline, readuntil]
+    boundary_ruling: call_site_undecidable
+    abstains_to: net_recv
+    notes: "WI-zufis: scip-python's label for these calls on asyncio.StreamReader, whose typeshed stub declares them at asyncio.streams.StreamReader (scripts/typeshed-declarers)."
+  - module: multiprocessing.queues.Queue
+    methods: [get, get_nowait]
+    notes: "WI-zufis: scip-python's label for these calls on multiprocessing.Queue, whose typeshed stub declares them at multiprocessing.queues.Queue (scripts/typeshed-declarers)."
 
 subprocess:
   - module: platform
@@ -1178,6 +1496,12 @@ subprocess:
   - module: os
     functions: [fork, forkpty]
     notes: "Unix only"
+  - module: asyncio.subprocess
+    functions: [create_subprocess_exec, create_subprocess_shell]
+    notes: "WI-zufis: scip-python's label for these calls on asyncio, whose typeshed stub declares them at asyncio.subprocess (scripts/typeshed-declarers)."
+  - module: multiprocessing.process.BaseProcess
+    methods: [start]
+    notes: "WI-zufis: scip-python's label for these calls on multiprocessing.Process, whose typeshed stub declares them at multiprocessing.process.BaseProcess (scripts/typeshed-declarers)."
 
 env_read:
   - module: urllib.request
@@ -1219,10 +1543,25 @@ env_read:
     functions: [expandvars]
   - module: posixpath
     functions: [expandvars]
+  - module: ntpath
+    functions: [expandvars]
+    notes: "WI-zihuh (2026-12-15). Reads os.environ for each $name / %name% (CPython 3.12 ntpath.py); the posixpath row's twin."
   - module: argparse.ArgumentParser
     methods: [parse_args, parse_known_args]
     simultaneous: true
     notes: "Reads sys.argv, consistent with the sys attribute row in this section (WI-zidam: simultaneous with its command_line_read twin)."
+  - module: argparse.ArgumentParser
+    methods: [parse_intermixed_args, parse_known_intermixed_args]
+    simultaneous: true
+    notes: "WI-zihuh / INV-nipog. Reach parse_known_args(args=None), which reads sys.argv; simultaneous with the command_line_read twin."
+  - module: argparse
+    functions: [ArgumentParser]
+    simultaneous: true
+    notes: "WI-zihuh / INV-nipog. The constructor reads sys.argv[0] for prog when prog is None; simultaneous with the command_line_read twin."
+  - module: os
+    functions: [getenvb]
+    attributes: [environb]
+    notes: "WI-zihuh / INV-nipog. The bytes environment."
   - module: os
     functions: [getenv, get_exec_path]
     attributes: [environ]
@@ -1234,6 +1573,22 @@ env_read:
       launcher, as stdin is, so it is untrusted_input (command_line_read) as
       well as host_secret (env_read: an argument may carry a credential).
       Declared under both, `simultaneous`.
+  - module: os._Environ
+    methods: [copy]
+    notes: "WI-zufis: scip-python's label for these calls on os.environ, whose typeshed stub declares them at os._Environ (scripts/typeshed-declarers)."
+  - module: os._Environ
+    methods: [__getitem__, __iter__, __or__, __ror__]
+    notes: >-
+      WI-zihuh (2026-12-15), before the os grant's types_read: the other read
+      methods the stub declares on os._Environ, each reading the environment
+      (a value, the names -- keys() is rowed on os.environ -- or a merged copy,
+      CPython 3.12 os.py). __len__ counts entries, the os.environ grant's
+      remaining mapping ops. get / keys / items / values are not declared
+      there: scip-python labels them at typing.Mapping, deferred to WI-pajoj.
+  - module: xml.dom.domreg
+    functions: [getDOMImplementation]
+    returns_handle: true
+    notes: "WI-zufis: scip-python's label for these calls on xml.dom, whose typeshed stub declares them at xml.dom.domreg (scripts/typeshed-declarers)."
 
 # INV-tutar: host DESCRIPTION reads. Split out of env_read because
 # AUTO_SOURCE_LABEL_MAP derives a taint LABEL from the boundary, and
@@ -1249,11 +1604,11 @@ host_info_read:
       approximate uptime, which distinguishes machines. Arithmetic on an
       already-captured value is NOT a read and is refused. Enumerated
       against the Python 3.12.3 stdlib. REFUSED, with reasons:
-      sleep/mktime/strptime/tzset (no clock sampled);
+      sleep/strptime (no clock sampled, no timezone read);
       clock_settime/clock_settime_ns (a host WRITE, a different boundary
-      question); localtime/gmtime/ctime/asctime/strftime (an argument
-      REPLACES the read, and the catalogue matches on name not arity, so a
-      row would mark pure conversions too).
+      question); gmtime (an argument REPLACES the read, and it converts in
+      UTC). localtime/mktime/ctime/asctime/strftime/tzset moved to the
+      timezone row below (owner ruling 2026-12-14).
   - module: datetime.datetime
     functions: [now, utcnow, today]
     notes: >-
@@ -1267,9 +1622,50 @@ host_info_read:
       self-claim verdict (INV-fugus).
   - module: datetime.date
     functions: [today]
+  - module: time
+    functions: [localtime, mktime, ctime, asctime, strftime, tzset]
+    attributes: [timezone, altzone, daylight, tzname]
+    notes: >-
+      WI-zihuh. THE HOST'S TIMEZONE IS HOST INFORMATION (owner ruling
+      2026-12-14): a conversion to or from local time reads it (TZ, else
+      /etc/localtime), with or without a timestamp argument, and the
+      attributes hold what was read at import or by tzset. asctime and
+      strftime read it only with no time tuple (they call localtime()); the
+      catalogue matches on name, not arity, so those rows also mark calls
+      that pass one: the tightening direction. Rowed host_info_read alone,
+      for the information it yields, not env_read or fs_read for the channel
+      it comes through.
+  - module: datetime.datetime
+    functions: [fromtimestamp]
+    notes: >-
+      WI-zihuh. A naive result is local time: the host's timezone is read
+      (ruling 2026-12-14). With tz= it is not; the row matches the name, the
+      tightening direction. Function-kind: a classmethod takes no receiver.
+  - module: datetime.datetime
+    methods: [astimezone, timestamp]
+    notes: >-
+      WI-zihuh. astimezone() with no argument converts to the host's
+      timezone; timestamp() on a naive value reads it through mktime.
+  - module: datetime.date
+    functions: [fromtimestamp]
+    notes: "WI-zihuh. Converts to the host's local date: reads its timezone."
   - module: os
     functions: [getuid, getgid, geteuid, getegid, getgroups, getcwd, getcwdb, uname, getlogin, sysconf, confstr]
     notes: "Host- and user-identifying reads. THE REASON getpid / cpu_count / times WERE HELD OUT IS GONE (INV-tutar): they were excluded because env_read auto-derived the host_secret label and a pid is not a secret, which is the catalogue distorting itself to protect a consumer. Under host_info_read they would be ordinary rows; adding them is an ADDITION and is deliberately not folded into the split. urandom stays out for a different and still-live reason: hypergumbo ships a HAND-WRITTEN taint source for os.urandom and an auto-derived twin DISPLACES it, tripping the INV-faput caveat on every python repo (measured: rc 0 fixtures went rc 3). os.getrandom was REMOVED outright by the split -- a CSPRNG read is not an environment read under any reading."
+  - module: os
+    functions: [get_terminal_size, getresuid, getresgid, getgrouplist, getloadavg]
+    notes: >-
+      WI-zihuh / INV-nipog. Host and user description reads the os grant
+      cleared unrowed: the terminal query (shutil.get_terminal_size is
+      rowed), the real/effective/saved ids, a user's groups, the load
+      average.
+  - module: resource
+    functions: [getrlimit, getpagesize, getrusage]
+    notes: >-
+      WI-zihuh / INV-nipog. Host and process description reads of the kind
+      os.sysconf is rowed for. prlimit, which reads or sets ANOTHER process's
+      limits, is not rowed here: whether a cross-process act is ipc_send (the
+      os.kill row) is unruled.
   - module: pathlib.Path
     functions: [cwd, home]
     notes: >-
@@ -1284,6 +1680,27 @@ host_info_read:
     functions: [expanduser]
   - module: posixpath
     functions: [expanduser]
+  - module: ntpath
+    functions: [expanduser]
+    notes: "WI-zihuh (2026-12-15). Reads USERPROFILE / HOMEDRIVE / HOMEPATH / USERNAME from os.environ (CPython 3.12 ntpath.py); the posixpath row's twin."
+  # WI-zihuh (2026-12-15), before the logging grant's types_read. A record is
+  # stamped with the clock when it is made (LogRecord.__init__: time.time(),
+  # the WI-tubij clock rule), and Formatter.formatTime converts that stamp to
+  # local time through Formatter.converter = time.localtime, the host's
+  # timezone (ruling 2026-12-14). Formatter.format, Handler.format and
+  # BufferingFormatter.format reach formatTime only when the format string
+  # uses %(asctime)s; matched by name, the tightening direction of the
+  # asctime / strftime rows. Read against CPython 3.12 logging/__init__.py.
+  - module: logging
+    functions: [LogRecord, makeLogRecord]
+  - module: logging.Logger
+    methods: [makeRecord]
+  - module: logging.Formatter
+    methods: [formatTime, format]
+  - module: logging.Handler
+    methods: [format]
+  - module: logging.BufferingFormatter
+    methods: [format]
   - module: pwd
     functions: [getpwuid, getpwnam, getpwall]
   - module: grp
@@ -1320,6 +1737,9 @@ host_info_read:
   - module: socket
     functions: [gethostname, getservbyname, getservbyport, getprotobyname, if_nameindex, if_nametoindex, if_indextoname, has_dualstack_ipv6]
     notes: "gethostname reads the local hostname from the kernel (c files unistd.gethostname the same way, and platform.node is the same fact one module over). getservbyname/getservbyport/getprotobyname read /etc/services and /etc/protocols -- LOCAL system tables, the pwd/grp precedent in this section. if_* enumerate the host's network interfaces. has_dualstack_ipv6 probes a kernel capability, as platform.system does."
+  - module: _socket
+    functions: [gethostname, getprotobyname, getservbyname, getservbyport, if_indextoname, if_nameindex, if_nametoindex]
+    notes: "WI-zufis: scip-python's label for these calls on socket, whose typeshed stub declares them at _socket (scripts/typeshed-declarers)."
 
 env_write:
   # 2026-08-15 stdlib climb - this catalogue's first env_write section
@@ -1327,6 +1747,9 @@ env_write:
   - module: os
     functions: [umask, chdir, fchdir, putenv, unsetenv, setuid, setgid, seteuid, setegid, setpgid, setsid, setpriority, nice]
     notes: "Process-state and environment mutation."
+  - module: os
+    functions: [setreuid, setregid, setresuid, setresgid, setgroups, initgroups, setpgrp, sched_setaffinity, sched_setparam, sched_setscheduler]
+    notes: "WI-zihuh / INV-nipog. Process identity and scheduling mutation, the setuid / setpriority precedent above."
   - module: os.environ
     functions: [setdefault, pop, popitem, update, clear]
     notes: "Mutation through the mapping; the read half sits under env_read (INV-ponad slot family)."
@@ -1342,6 +1765,19 @@ env_write:
   - module: socket
     functions: [sethostname]
     notes: "Privileged mutation of the host's name. See the comment above on why it is filed here."
+  - module: _socket
+    functions: [sethostname]
+    notes: "WI-zufis: scip-python's label for these calls on socket, whose typeshed stub declares them at _socket (scripts/typeshed-declarers)."
+  - module: os._Environ
+    methods: [setdefault]
+    notes: "WI-zufis: scip-python's label for these calls on os.environ, whose typeshed stub declares them at os._Environ (scripts/typeshed-declarers)."
+  - module: os._Environ
+    methods: [__setitem__, __delitem__, __ior__]
+    notes: >-
+      WI-zihuh (2026-12-15). The mutation methods the stub declares on
+      os._Environ: __setitem__ calls putenv, __delitem__ unsetenv, and __ior__
+      update, which sets each key (CPython 3.12 os.py). The env_read twin
+      above holds the reads.
 
 stdlib_modules:
   # BEGIN generated by scripts/refresh-stdlib-modules python
@@ -1734,9 +2170,14 @@ module_completeness:
   - module: ast
     completeness: complete
     retrieved: "2026-08-15"
+    types_read: "2026-12-15"
     notes: >-
       Parses source STRINGS; ast.parse never opens a path. main (the -m entry)
-      rowed under logging.
+      rowed under logging. Types read 2026-12-15 (CPython 3.12 ast.py):
+      NodeVisitor, NodeTransformer, _Unparser (writes into its own list) and
+      the node classes do no I/O; NodeVisitor.visit_Constant's
+      DeprecationWarning for a visit_Num-style method is internal, the
+      argparse ruling.
   - module: re
     completeness: complete
     retrieved: "2026-08-15"
@@ -1758,12 +2199,25 @@ module_completeness:
   - module: collections
     completeness: complete
     retrieved: "2026-08-15"
+    types_read: "2026-12-15"
+    notes: >-
+      Types read 2026-12-15 (CPython 3.12 collections/__init__.py, and the
+      C deque / defaultdict method lists): ChainMap, Counter, OrderedDict,
+      UserDict, UserList, UserString, deque, defaultdict and the view types
+      operate on in-memory containers; none does I/O.
   - module: collections.Counter
     completeness: complete
     retrieved: "2026-08-15"
   - module: datetime
     completeness: complete
     retrieved: "2026-08-15"
+    types_read: "2026-12-15"
+    notes: >-
+      Types read 2026-12-15 (the C type method lists, 3.12): date and
+      datetime carry their own entries and clock / timezone rows; timezone
+      has its own entry; time, timedelta and tzinfo convert or hold supplied
+      values (time.strftime formats a fixed 1900-01-01 tuple and takes %Z
+      from its tzinfo), no I/O.
   - module: datetime.datetime
     completeness: complete
     retrieved: "2026-08-15"
@@ -1771,9 +2225,10 @@ module_completeness:
     completeness: complete
     retrieved: "2026-10-14"
     notes: >-
-      today() is the one clock read and has its own row above; the other
-      classmethods (fromtimestamp, fromordinal, fromisoformat,
-      fromisocalendar) and the instance methods convert a supplied value.
+      today() (the clock) and fromtimestamp() (the host's timezone, owner
+      ruling 2026-12-14) have rows above; the other classmethods
+      (fromordinal, fromisoformat, fromisocalendar) and the instance methods
+      convert a supplied value.
       Undeclared, the first call into any of them (the tracker's
       fromisoformat) made datetime.date unclassifiable and withheld every
       self-claim verdict, as date.today() had (INV-fugus).
@@ -1791,7 +2246,14 @@ module_completeness:
   - module: hashlib
     completeness: complete
     retrieved: "2026-08-15"
-    notes: file_digest reads a caller-opened object; it opens nothing.
+    types_read: "2026-12-15"
+    notes: >-
+      file_digest reads a caller-opened object; it opens nothing. Types read
+      2026-12-15: hashlib defines none at runtime (the hash objects are
+      _hashlib's); the stub's _Hash / _VarLenHash / _BlakeHash (update,
+      digest, hexdigest, copy) hash in memory. Its private protocols
+      _BytesIOLike / _FileDigestFileObj stand for whatever object the caller
+      passes to file_digest (the generic-declarer shape, WI-pajoj).
   - module: typing.Any
     completeness: complete
     retrieved: "2026-08-15"
@@ -1811,12 +2273,35 @@ module_completeness:
   - module: functools
     completeness: complete
     retrieved: "2026-08-15"
+    types_read: "2026-12-15"
+    notes: >-
+      Types read 2026-12-15 (CPython 3.12 functools.py and the C
+      _lru_cache_wrapper's methods): partial, partialmethod, cached_property,
+      singledispatchmethod, _lru_cache_wrapper (cache_info, cache_clear) and
+      _CacheInfo do no I/O of their own; calling a partial or a cached
+      function runs the wrapped callable, whose I/O is its own (the
+      ThreadPoolExecutor precedent).
   - module: heapq
     completeness: complete
     retrieved: "2026-08-15"
+  - module: _heapq
+    completeness: complete
+    retrieved: "2026-12-15"
+    notes: >-
+      WI-zihuh. The C module heapq re-exports, and scip-python's label for
+      heapq.heappush and its peers (typeshed declares them at _heapq). Heap
+      operations on a caller's list, as heapq's grant; it defines no type.
   - module: bisect
     completeness: complete
     retrieved: "2026-08-15"
+  - module: _bisect
+    completeness: complete
+    retrieved: "2026-12-15"
+    notes: >-
+      WI-zihuh. The C module bisect re-exports, and scip-python's label for
+      bisect.bisect_right and its peers (typeshed declares them at _bisect).
+      Binary search and insertion on a caller's sequence, as bisect's grant;
+      it defines no type.
   - module: itertools
     completeness: complete
     retrieved: "2026-08-15"
@@ -1867,6 +2352,12 @@ module_completeness:
   - module: contextvars
     completeness: complete
     retrieved: "2026-08-15"
+    types_read: "2026-12-15"
+    notes: >-
+      Types read 2026-12-15 (the C types' method lists): ContextVar (get,
+      set, reset), Token and Context (get, items, keys, values, copy, run)
+      hold in-process state; Context.run calls the callable it is given,
+      whose I/O is its own.
   - module: statistics
     completeness: complete
     retrieved: "2026-08-15"
@@ -1886,6 +2377,20 @@ module_completeness:
       Error do no I/O, and the DictWriter constructor stores its arguments.
       This entry covers the csv SLOT only: the write surfaces live at their
       own slots (_csv.Writer and csv.DictWriter, rowed fs_write).
+  - module: _csv
+    completeness: complete
+    retrieved: "2026-12-15"
+    types_read: "2026-12-15"
+    notes: >-
+      WI-zihuh. The C module csv re-exports, and scip-python's label for
+      csv.writer / csv.reader (typeshed declares them at _csv). Functions:
+      writer and reader build objects over a caller's file or iterable;
+      register_dialect, unregister_dialect, get_dialect, list_dialects and
+      field_size_limit touch module state. Types (the stub's _writer /
+      _reader, the runtime's Writer / Reader, Dialect, Error): writerow /
+      writerows write into the caller's file and are rowed fs_write at both
+      _csv.Writer and _csv._writer; the reader pulls lines from the caller's
+      iterable (tomllib's rule); Dialect holds settings.
   - module: gc
     completeness: complete
     retrieved: "2026-08-15"
@@ -1927,8 +2432,25 @@ module_completeness:
   - module: os
     completeness: complete
     retrieved: "2026-08-15"
+    types_read: "2026-12-15"
     notes: >-
-      Full I/O surface rowed above (fs/env/ipc/subprocess). The unrowed remainder is constants (O_*), pure helpers (fsencode), inert process-state reads (getpid, cpu_count) kept out of env_read so they do not auto-derive false host_secret taint sources, and the reaping calls (wait, waitpid, wait3, wait4, waitid), which return only an exit status and mint nothing (WI-lanos, 2026-10-23: ADR-0049 §Ruling 4); urandom keeps its hand-written shipped taint source instead of a row twin that displaces it.
+      Types read 2026-12-15 (stub and CPython 3.12 os.py; DirEntry checked
+      live): DirEntry.stat / is_dir / is_file / is_symlink / inode rowed
+      fs_read; _Environ's declared reads and writes rowed env_read /
+      env_write beside its copy / setdefault rows; _wrap_close has its own
+      entry; stat_result, statvfs_result, terminal_size, times_result,
+      uname_result, waitid_result and sched_param are value records;
+      PathLike is a protocol; _ScandirIterator's next entry and close
+      continue the directory read os.scandir's row carries (the
+      tarfile.TarFile lazy-member precedent); _AddedDllDirectory.close undoes
+      add_dll_directory and shares its unruled status below.
+      I/O surface rowed above (fs/env/ipc/subprocess/host_info), re-read
+      against the stub on 2026-12-14, when removedirs, renames, lchmod,
+      chflags, lchflags, lockf, sync, getenvb/environb, get_terminal_size,
+      getres[ug]id, getgrouplist, getloadavg and the set*id / setgroups /
+      sched_set* mutators were found unrowed and rowed (INV-nipog). Not yet
+      ruled: tcsetpgrp, tcgetpgrp, login_tty, add_dll_directory,
+      device_encoding. The unrowed remainder is constants (O_*), pure helpers (fsencode), inert process-state reads (getpid, cpu_count) kept out of env_read so they do not auto-derive false host_secret taint sources, and the reaping calls (wait, waitpid, wait3, wait4, waitid), which return only an exit status and mint nothing (WI-lanos, 2026-10-23: ADR-0049 §Ruling 4); urandom keeps its hand-written shipped taint source instead of a row twin that displaces it.
   - module: os.environ
     completeness: complete
     retrieved: "2026-08-15"
@@ -1939,6 +2461,7 @@ module_completeness:
     retrieved: "2026-08-15"
     notes: >-
       All fs queries rowed; join/basename/dirname/split are pure string work.
+      ismount and sameopenfile were found unrowed on 2026-12-15 and rowed.
   - module: os.pathsep
     completeness: complete
     retrieved: "2026-12-05"
@@ -1949,6 +2472,17 @@ module_completeness:
     retrieved: "2026-08-15"
     notes: >-
       Mirror of os.path.
+  - module: ntpath
+    completeness: complete
+    retrieved: "2026-12-15"
+    notes: >-
+      WI-zihuh. Mirror of posixpath, so an os.path call scip-python labels
+      ntpath classifies as it does under posixpath. Read against CPython 3.12
+      ntpath.py: the fs queries (with isjunction and isdevdrive), expandvars
+      and expanduser are rowed; join, split*, normcase, normpath, isabs,
+      basename, dirname, commonpath and commonprefix are string work;
+      abspath and relpath reach the current directory, unrowed as on
+      posixpath (INV-nular F7). It defines no type.
   - module: sys
     completeness: complete
     retrieved: "2026-08-15"
@@ -1997,18 +2531,41 @@ module_completeness:
   - module: argparse
     completeness: complete
     retrieved: "2026-08-15"
+    types_read: "2026-12-15"
     notes: >-
-      FileType rowed; ArgumentParser construction is pure.
+      FileType rowed (fs_read, and fs_write by mode). ArgumentParser
+      construction reads sys.argv[0] (rowed env_read + command_line_read).
+      NOT ROWED, disclosed (owner rulings 2026-12-14): a HelpFormatter reads
+      the terminal width (shutil.get_terminal_size) when it is built, which
+      add_argument, add_parser and the format_* methods reach -- the optparse
+      grant's disclosure; and BooleanOptionalAction's deprecated arguments
+      and nested argument groups warn through warnings.warn, an internal
+      DeprecationWarning that is not counted as I/O. Types read 2026-12-15
+      (CPython 3.12 argparse.py): ArgumentParser, Action and Namespace have
+      their own entries; _ActionsContainer, _ArgumentGroup and
+      _MutuallyExclusiveGroup (add_argument, add_argument_group,
+      set_defaults) and _SubParsersAction.add_parser (it builds a parser with
+      prog set, so sys.argv is not read) reach only the disclosed width read
+      and warnings; the help, version and subparser actions' __call__ is
+      argparse.Action's logging row; HelpFormatter's format methods return
+      strings; a FileType instance's __call__ opens with the mode its
+      constructor took, the crossing that constructor's row carries.
   - module: argparse.ArgumentParser
     completeness: complete
     retrieved: "2026-08-15"
     notes: >-
-      parse_args (env_read) and the help/error printers rowed; add_argument and formatting are pure.
+      parse_args and the parse_*intermixed* readers (env_read +
+      command_line_read), the help/error printers, exit and _print_message
+      (logging), and @file reading (fs_read) are rowed. add_argument and
+      formatting do no I/O except the terminal-width read the argparse grant
+      discloses. A usage error or -h/--version during parse_args writes
+      stdout/stderr: not rowed on parse_args (INV-nipog residual).
   - module: argparse.Action
     completeness: complete
     retrieved: "2026-08-15"
     notes: >-
-      Constructor and __call__ protocol; no I/O of its own.
+      Constructor and __call__ protocol. __call__ is rowed logging: the help
+      and version actions, which declare no __call__ in the stub, print there.
   - module: argparse.Namespace
     completeness: complete
     retrieved: "2026-12-07"
@@ -2045,8 +2602,23 @@ module_completeness:
   - module: io
     completeness: complete
     retrieved: "2026-08-15"
+    types_read: "2026-12-15"
     notes: >-
-      open/open_code/FileIO rowed; BytesIO/StringIO/TextIOWrapper operate on in-memory buffers or already-open objects.
+      open/open_code/FileIO rowed. Types (WI-pajoj, read against the stub
+      and io.py / _io): IOBase, RawIOBase, BufferedIOBase and TextIOBase are
+      interfaces, which a type-aware producer never states as a receiver's
+      module (interface_declarers), so their read / write / readline are
+      not rowed at them. The concrete streams are rowed where the stub
+      declares a method that moves bytes: FileIO read / write;
+      BufferedReader and BufferedRWPair peek; BufferedWriter write;
+      TextIOWrapper readline / readlines / writelines (a file or a pipe:
+      call_site_undecidable pairs). Not rowed, crossing nothing: seek, tell,
+      closefd, buffer, closed, line_buffering, write_through, reconfigure,
+      detach, BufferedRandom.seek, StringIO.getvalue,
+      IncrementalNewlineDecoder (decodes in memory), UnsupportedOperation.
+      BytesIO has its own entry. StringIO is in-memory, but the stub makes
+      it a subclass of TextIOWrapper, so its readline / readlines /
+      writelines carry that label and are over-reported there.
   # -------------------------------------------------------------------
   # WI-jabus, retrieved 2026-09-14. CLASS-QUALIFIED RECEIVERS.
   #
@@ -2158,19 +2730,23 @@ module_completeness:
     completeness: complete
     retrieved: "2026-10-03"
     notes: >-
-      WI-kanor. The object os.popen returns: read/readline/readlines/close are
-      rowed ipc_recv and write/writelines ipc_send. The remainder is fileno,
-      the context-manager pair and iteration -- no crossing of their own.
+      WI-kanor. The object os.popen returns: read/readline/readlines are
+      rowed ipc_recv and write/writelines ipc_send. close() closes the pipe
+      and waits for the child, returning its exit status: os.waitpid's
+      shape, no crossing (WI-lanos, ADR-0049 Ruling 4: an exit status is
+      not the child's message). The remainder is fileno, the context-manager
+      pair and iteration -- no crossing of their own.
   - module: tarfile.TarFile
     completeness: complete
     retrieved: "2026-09-14"
     notes: >-
-      extractall/extract (fs_write) are rowed above. `open`/`extractfile`
-      operate on members of an archive the constructor already opened, which
-      carries its own dual row at the `tarfile` module slot;
-      getmembers/getnames/list read the central directory the constructor has.
-      NOT a claim that TarFile is I/O-free -- it plainly is not, which is why
-      the rows come first.
+      Rowed above: extractall/extract and the extraction primitives (fs_write),
+      add/gettarinfo (fs_read, host files), list (logging), the open/taropen/
+      gzopen/bz2open/xzopen classmethod constructors (dual by mode), addfile.
+      extractfile, getmember(s), getnames and iteration read members lazily
+      from the archive the constructor opened (tar has no central directory),
+      which that constructor's row already carries. NOT a claim that TarFile
+      is I/O-free -- it plainly is not, which is why the rows come first.
   - module: zipfile.ZipFile
     completeness: complete
     retrieved: "2026-09-14"
@@ -2211,7 +2787,22 @@ module_completeness:
   - module: logging
     completeness: complete
     retrieved: "2026-08-15"
+    types_read: "2026-12-15"
     notes: >-
+      Types read 2026-12-15 (CPython 3.12 logging/__init__.py): the Logger
+      and LoggerAdapter emitters, Handler.handle / emit / handleError and
+      StreamHandler / FileHandler.emit rowed logging; FileHandler._open rowed
+      fs_write; the record's clock stamp (LogRecord, makeLogRecord,
+      Logger.makeRecord) and the asctime conversion (Formatter.formatTime /
+      format, Handler.format, BufferingFormatter.format) rowed
+      host_info_read. The emitters' own clock stamp is not rowed on them, as
+      on the module-level emitters. Handler.flush / close and
+      StreamHandler.setStream flush writes emit already counted (the file
+      flush precedent); Logger.warn's DeprecationWarning is internal (the
+      argparse ruling); a stack_info or exc_info record reads source lines
+      through traceback / linecache, the traceback grant's disclosure;
+      Filter, Filterer, Manager, PlaceHolder and the format styles are
+      in-process.
       Module-level emitters rowed logging; the FileHandler constructor rowed fs_write (it opens the log file). getLogger, Formatter, basicConfig and StreamHandler are declared NOT I/O: each constructs or configures the facility and writes nothing at the call (WI-ragaz, audit-findings 0021). DISCLOSED RESIDUAL: basicConfig(filename=...) constructs a FileHandler and so opens the file -- 13 of 477 basicConfig calls in the 2026-10-03 corpus pass filename= lexically -- and a name-matched row cannot see the keyword; the log written there is `logging` by audit-findings 0021's configured-destination rule. Logger METHOD calls ride the untyped-receiver residual, disclosed there.
   - module: importlib
     completeness: complete
@@ -2231,8 +2822,16 @@ module_completeness:
   - module: inspect
     completeness: complete
     retrieved: "2026-08-15"
+    types_read: "2026-12-15"
     notes: >-
-      Source-reading surface rowed; the rest is live-object reflection.
+      Source-reading surface rowed, including findsource and the frame
+      functions that reach it (re-read against CPython 3.12, 2026-12-14);
+      the rest is live-object reflection. Types read 2026-12-15: Signature,
+      Parameter, BoundArguments, BlockFinder (over lines the caller holds),
+      _ClassFinder, the FrameInfo / Traceback / ArgInfo / FullArgSpec /
+      ClosureVars / Attribute records and the BufferFlags / _ParameterKind
+      enums read no file; the reads happen in the rowed functions that build
+      them.
   - module: sqlite3
     completeness: complete
     retrieved: "2026-08-15"
@@ -2273,13 +2872,31 @@ module_completeness:
   - module: gzip
     completeness: complete
     retrieved: "2026-08-15"
+    types_read: "2026-12-15"
     notes: >-
       open/GzipFile rowed dual; compress/decompress are pure bytes work.
+      Types read 2026-12-15 (CPython 3.12 gzip.py): GzipFile read / read1 /
+      peek / readline rowed fs_read and write fs_write; flush, close, seek
+      and rewind finish, pad or re-read the file the constructor opened (not
+      rowed, the tarfile.TarFile close precedent); fileno, mtime and the
+      readable / writable / seekable queries are state. _GzipReader,
+      _PaddedFile and _WriteBufferStream are GzipFile's private plumbing over
+      that same file; BadGzipFile is an exception.
   - module: tarfile
     completeness: complete
     retrieved: "2026-08-15"
+    types_read: "2026-12-15"
     notes: >-
-      open/TarFile rowed dual; is_tarfile stats via the rowed surface.
+      open/TarFile rowed dual; is_tarfile stats via the rowed surface. Types
+      read 2026-12-15 (CPython 3.12 tarfile.py): TarFile has its own entry;
+      TarInfo's fromtarfile and ExFileObject read members from the archive
+      the TarFile constructor opened, which that row carries (the TarFile
+      entry's lazy-member precedent), and the rest of TarInfo (frombuf,
+      tobuf, the is* queries, replace, get_info) is header arithmetic. NOT
+      ROWED, disclosed: the private _Stream and _LowLevelFile, which
+      TarFile.open builds for the stream modes, open the path with os.open
+      inside that rowed call; a direct call to either is not rowed. The
+      exception classes do no I/O.
   - module: zipfile
     completeness: complete
     retrieved: "2026-08-15"
@@ -2303,13 +2920,19 @@ module_completeness:
   - module: pwd
     completeness: complete
     retrieved: "2026-08-15"
+    types_read: "2026-12-15"
     notes: >-
-      All three readers rowed (host user database).
+      All three readers rowed (host user database). Its one type,
+      struct_passwd, is the record those readers return; its pw_* fields
+      are values already read (types read 2026-12-15).
   - module: grp
     completeness: complete
     retrieved: "2026-08-15"
+    types_read: "2026-12-15"
     notes: >-
-      All three readers rowed (host group database).
+      All three readers rowed (host group database). Its one type,
+      struct_group, is the record those readers return; its gr_* fields are
+      values already read (types read 2026-12-15).
   - module: platform
     completeness: complete
     retrieved: "2026-08-15"
@@ -2336,8 +2959,12 @@ module_completeness:
   - module: resource
     completeness: complete
     retrieved: "2026-08-15"
+    types_read: "2026-12-15"
     notes: >-
-      Process-limit queries and settings; no vocabulary boundary.
+      The limit and usage reads are rowed host_info_read; setrlimit acts on
+      this process. prlimit on another process is unruled (see its row's
+      note). Its one type, struct_rusage, is the record getrusage returns;
+      its ru_* fields are values already read (types read 2026-12-15).
   - module: signal
     completeness: complete
     retrieved: "2026-08-15"
@@ -2358,7 +2985,18 @@ module_completeness:
   - module: builtins
     completeness: complete
     retrieved: "2026-09-03"
+    types_read: "2026-12-15"
     notes: >-
+      Types read 2026-12-15: the methods of str, bytes, bytearray, int,
+      float, complex, bool, list, tuple, dict, set, frozenset, memoryview,
+      range, slice, object, type, super, property, classmethod, staticmethod,
+      enumerate, zip, map, filter, reversed and the exception classes compute
+      in memory; map / filter / property and the like call the callables they
+      hold, whose I/O is their own, and str.encode / bytes.decode may import
+      an encodings module (the import machinery, as __import__ below). The
+      stub's private protocols (_SupportsWriteAndFlush.flush, _PathLike,
+      _GetItemIterable, _SupportsPow*, _SupportsRound*) stand for whatever
+      object a caller passes (the generic-declarer shape, WI-pajoj).
       INV-bofab. Enumerated because INV-foluz (a33de088bc) made every bare
       builtin call name this module, and an unenumerated module withholds
       every verdict on every Python repo -- hypergumbo's own 18 self-claims
@@ -2366,7 +3004,10 @@ module_completeness:
       a C module, so the surface was walked by hand over dir(builtins) on
       3.12 (144 public callables): 66 exception classes and the type
       constructors do no I/O; open (fs_read/fs_write), input (ipc_recv),
-      print/breakpoint/copyright/credits (logging), license (fs_read +
+      print/breakpoint/copyright/credits (logging; print(file=f) writes
+      through f, a crossing seen where f was opened -- open(..., 'w') is
+      fs_write -- and at f.write, so it is disclosed here and not rowed:
+      owner, 2026-12-15, INV-nipog), license (fs_read +
       logging) and help (logging + subprocess pager, `unruled` -- WI-kapak;
       its no-argument interactive stdin loop returns nothing to the caller
       and is disclosed on the row rather than rowed, per ADR-0049) carry
@@ -2473,7 +3114,8 @@ module_completeness:
   - module: threading
     completeness: complete
     retrieved: "2026-09-06"
-    notes: "In-process concurrency: the probe's three signals are list.remove in Condition.wait/notify and a docstring mention of sys.stderr in Thread.__init__ (excepthook writes to stderr through the traceback module, whose print rows carry it)."
+    types_read: "2026-12-15"
+    notes: "In-process concurrency: the probe's three signals are list.remove in Condition.wait/notify and a docstring mention of sys.stderr in Thread.__init__ (excepthook writes to stderr; called directly it is rowed logging, since CPython's C _excepthook does not go through the traceback module's rows). Types read 2026-12-15 (CPython 3.12 threading.py): Thread and Timer start / join / is_alive / run start or wait on a thread of this process, and the target's I/O is its own (the ThreadPoolExecutor precedent); an uncaught exception in the thread reaches excepthook, rowed. Lock, RLock, Condition, Semaphore, BoundedSemaphore, Event (own entry), Barrier and local are in-process; the isSet / notifyAll / getName-family DeprecationWarnings are internal (the argparse ruling)."
   - module: cProfile
     completeness: complete
     retrieved: "2026-09-06"
@@ -2517,7 +3159,13 @@ module_completeness:
   - module: enum
     completeness: complete
     retrieved: "2026-09-06"
-    notes: "Class machinery; the probe's 160 NATIVE members are the metaclass and descriptor slots."
+    types_read: "2026-12-15"
+    notes: "Class machinery; the probe's 160 NATIVE members are the metaclass and descriptor slots. Types read 2026-12-15 (CPython 3.12 enum.py): Enum, IntEnum, StrEnum, Flag, IntFlag, ReprEnum, EnumType, auto, member, nonmember, property and verify build and look up members in memory; global_enum writes into the defining module's namespace (process state). The DeprecationWarnings in Enum._generate_next_value_ and _EnumDict.__setitem__ are internal (the argparse ruling)."
+  - module: abc
+    completeness: complete
+    retrieved: "2026-12-15"
+    types_read: "2026-12-15"
+    notes: "WI-zihuh. Read against CPython 3.12 abc.py and _py_abc.py: abstractmethod, get_cache_token, update_abstractmethods and the ABC / ABCMeta / abstract* classes build classes and check subclasses in memory; ABCMeta._dump_registry prints the registry to stdout and is rowed logging."
   - module: string
     completeness: complete
     retrieved: "2026-09-06"
@@ -2632,4 +3280,10 @@ command_line_read:
     simultaneous: true
   - module: argparse.ArgumentParser
     methods: [parse_args, parse_known_args]
+    simultaneous: true
+  - module: argparse.ArgumentParser
+    methods: [parse_intermixed_args, parse_known_intermixed_args]
+    simultaneous: true
+  - module: argparse
+    functions: [ArgumentParser]
     simultaneous: true

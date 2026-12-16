@@ -473,3 +473,38 @@ end module mymod
         for s in result.symbols:
             if s.kind not in ("function", "subroutine"):
                 assert s.cyclomatic_complexity is None, (s.kind, s.name)
+
+
+def test_a_procedure_takes_the_shape_of_its_body(tmp_path) -> None:
+    """WI-gifak: a function's or subroutine's shape covers its body (one
+    signature, two bodies, two shapes); a procedure declared in an interface
+    block has no body and no shape."""
+    (tmp_path / "shape.f90").write_text(
+        "module m\n"
+        "  interface\n"
+        "    subroutine ext(y)\n"
+        "      real :: y\n"
+        "    end subroutine ext\n"
+        "  end interface\n"
+        "contains\n"
+        "  subroutine up(y)\n"
+        "    real :: y\n"
+        "    if (y > 1) then\n"
+        "      y = 1\n"
+        "    end if\n"
+        "  end subroutine up\n"
+        "  subroutine down(y)\n"
+        "    real :: y\n"
+        "    y = 2\n"
+        "  end subroutine down\n"
+        "  integer function f(x)\n"
+        "    integer :: x\n"
+        "    f = x\n"
+        "  end function f\n"
+        "end module m\n"
+    )
+    by_name = {s.name: s for s in analyze_fortran_files(tmp_path).symbols}
+    assert by_name["up"].shape_id and by_name["down"].shape_id and by_name["f"].shape_id
+    assert by_name["up"].shape_id != by_name["down"].shape_id
+    assert by_name["ext"].shape_id is None
+    assert by_name["m"].shape_id is None

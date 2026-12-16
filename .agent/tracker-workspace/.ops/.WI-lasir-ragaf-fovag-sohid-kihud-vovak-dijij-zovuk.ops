@@ -1,0 +1,37 @@
+- op: create  # dc20
+  at: '2026-12-13T08:42:03Z'  # dc20
+  by: agent  # dc20
+  actor: jgstern_agent  # dc20
+  clock: 1  # dc20
+  nonce: dc20  # dc20
+  data:  # dc20
+    kind: work_item  # dc20
+    title: "htrac setup checks an adopting repo's AGENTS.md for hypergumbo's engineering rules (structural fix, TDD, 100% coverage) only when the repo opts in (ruling D2)"  # dc20
+    status: todo_soft  # dc20
+    priority: 3  # dc20
+    parent:  # dc20
+    tags:  # dc20
+    - tracker  # dc20
+    - htrac_standalone  # dc20
+    - setup  # dc20
+    isbefore: []  # dc20
+    duplicate_of: []  # dc20
+    not_duplicate_of: []  # dc20
+    pr_ref:  # dc20
+    description: "GOAL: htrac setup recommends hypergumbo's own engineering rules (structural fix, TDD, 100% coverage) only to a repo that opts in.\n\nPer ~/hypergumbo_lab_notebook/htrac_standalone_packaging_plan_12042026_2246.md §5 Step 1, owner ruling D2 (2026-12-13, plan §8): OPT-IN.\n\nFACTS (dev 693c725c2): setup never writes these rules into a repo. Its AGENTS.md check (_check_agents_md, setup.py:2279) scans the file against TRACKER_CONCEPTS (setup.py:262), which mixes tracker-usage concepts (context_protection, task_selection, commit_convention) with hypergumbo's rules (structural_fix_protocol at :300, tdd_protocol at :317, a 100% coverage pattern at :333), and for each one absent it reports \"Missing concept '<name>'\" with suggested text (setup.py ~2345-2360), making the check a warning.\n\nTO DO: split the two groups; the rules group is checked only when the repo opts in (a config key, default off). The tracker-usage concepts stay. Hypergumbo is unaffected: its AGENTS.md states the rules and holds no managed block, so no governance file changes.\n\nCLOSE WHEN: tests show a fresh repo's setup reports no missing engineering-rule concept, the same repo with the opt-in on reports them as today, and the tracker-usage concepts are checked in both."  # dc20
+    fields: {}  # dc20
+- op: update  # 6474
+  at: '2026-12-13T17:35:30Z'  # 6474
+  by: agent  # 6474
+  actor: jgstern_agent  # 6474
+  clock: 2  # 6474
+  nonce: '6474'  # 6474
+  set:  # 6474
+    status: done  # 6474
+- op: discuss  # 15e6
+  at: '2026-12-13T17:35:30Z'  # 15e6
+  by: agent  # 15e6
+  actor: jgstern_agent  # 15e6
+  clock: 3  # 15e6
+  nonce: '15e6'  # 15e6
+  message: "Merged in PR #2638 (dev 117fd5b08; tracker 0.13.0). Two independent reviews of the branch, every finding fixed. PREPR_FINAL=1 DONE (htrac_12132026/prepr_final), then PARTIAL after a test-only CI fix (prepr_rerun2). Hypergumbo's own checkout checked live on dev (htrac_12132026/hypergumbo_live_check.txt): sync target ('origin','dev'), journal root ~/hypergumbo_lab_notebook/tracker-ops-journal, a read-only command prints no banner.\n\nCLOSE WHEN met (c53e23d00, setup.check_engineering_rules): tests show a fresh repo's setup reports no missing engineering-rule concept, the same repo with the opt-in on reports them as before, and the tracker-usage concepts are checked in both; an unreadable config treats the key as absent (on) and says so (test_setup_unreadable_config.py)."  # 15e6

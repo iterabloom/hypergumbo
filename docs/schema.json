@@ -1940,6 +1940,12 @@
             "inherited_field_receiver_values": {
               "description": "Every distinct ``inherited_field_receiver`` among the call sites that collapsed into this edge, sorted, capped at ``ir._CALL_LINES_CAP``. Written ONLY when the values disagreed (by ``ir._absorb_call_site`` when collapsed sites disagree, and by ``ir._absorb_same_site`` when two producers' accounts of one site do), in which case the singular ``inherited_field_receiver`` is removed \u2014 its presence would state one site's value of the whole relationship (INV-vukiv). A site that carried no ``inherited_field_receiver`` is listed as ``null``, sorted first and never capped away, so one site's value cannot read as every site's (INV-rajak). Absence of this key therefore means every collapsed site agreed, exactly as absence of ``call_lines`` means there was one site."
             },
+            "interface_declarer": {
+              "description": "On a module-less call edge: the interface whose stub declares the callee (``typing.Mapping`` for ``os.environ.get``), stated by a type-aware producer that resolved the call to a protocol or abstract base and so learned nothing about the receiver's module (``interface_declarers.is_interface_declarer``, WI-pajoj). It is what the receiver satisfies, never where the code that runs lives, so no consumer may read it as the module. PER CALL SITE."
+            },
+            "interface_declarer_values": {
+              "description": "Every distinct ``interface_declarer`` among the call sites that collapsed into this edge, sorted, capped at ``ir._CALL_LINES_CAP``. Written ONLY when the values disagreed (by ``ir._absorb_call_site`` when collapsed sites disagree, and by ``ir._absorb_same_site`` when two producers' accounts of one site do), in which case the singular ``interface_declarer`` is removed \u2014 its presence would state one site's value of the whole relationship (INV-vukiv). A site that carried no ``interface_declarer`` is listed as ``null``, sorted first and never capped away, so one site's value cannot read as every site's (INV-rajak). Absence of this key therefore means every collapsed site agreed, exactly as absence of ``call_lines`` means there was one site."
+            },
             "io_boundaries": {
               "description": "The FULL set of boundaries a single call crosses, for primitives that cross more than one simultaneously (``simultaneous: true`` in the io_primitives YAML \u2014 e.g. scala's ``Process.run``, which spawns AND pipes). The scalar ``io_boundary`` names one of them; this names all of them. Written by ``io_boundary.tag_io_boundaries``."
             },
@@ -2119,6 +2125,12 @@
             },
             "server_framework": {
               "description": "Server-side framework of a WebSocket edge \u2014 same vocabulary as ``client_framework``, naming the endpoint that accepts the connection."
+            },
+            "slot_type_owner": {
+              "description": "On an unresolved call edge whose module slot names a TYPE: the owner path the type is defined at (``io`` for the slot ``io.TextIOWrapper``), stated by the producer that knows the kind of each part of the slot, never inferred from its spelling (ADR-0016 \u00a77 oracle 1). scip-python stamps it from the SCIP descriptors (namespace parts then type parts). Read by ``IoBoundaryCatalog.module_io_is_enumerated``: a ``module_completeness`` grant on the owner vouches for the types defined at it, never for a child module. Absent means unknown, and the slot is matched exactly. PER CALL SITE: two producers stating different owners leave ``slot_type_owner_values`` and no stamp."
+            },
+            "slot_type_owner_values": {
+              "description": "Every distinct ``slot_type_owner`` among the call sites that collapsed into this edge, sorted, capped at ``ir._CALL_LINES_CAP``. Written ONLY when the values disagreed (by ``ir._absorb_call_site`` when collapsed sites disagree, and by ``ir._absorb_same_site`` when two producers' accounts of one site do), in which case the singular ``slot_type_owner`` is removed \u2014 its presence would state one site's value of the whole relationship (INV-vukiv). A site that carried no ``slot_type_owner`` is listed as ``null``, sorted first and never capped away, so one site's value cannot read as every site's (INV-rajak). Absence of this key therefore means every collapsed site agreed, exactly as absence of ``call_lines`` means there was one site."
             },
             "source_path": {
               "description": "Component ``imports`` edge (astro / blade / handlebars / svelte / vue): the repo-relative path of the file containing the reference."

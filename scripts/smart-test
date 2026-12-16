@@ -3127,20 +3127,68 @@ UNION_RUN_SET="$AFFECTED_TESTS"
 # hold it to the same rule as the manifest before pytest sees it.
 require_selection_on_disk "the local run set" "$AFFECTED_TESTS"
 
+# ── THE EARLY GATES, AND FILES THE CALLER NAMES (WI-zakag) ──────────────────
+# A local selected run also runs what scripts/prepr ran in a separate quick
+# step before its self-check and typed self-map: the source gates when a
+# package source changed (the call-anchor gates and the allowlist-commands
+# live tree, which the slice does not reach), the docs prose gates when
+# package source, docs/ or a top-level .md changed (README, CLI docs, spec
+# and ADR prose checks the code), and any test files the caller names in
+# SMART_TEST_ALSO (space- or newline-separated; a name that is not a file is
+# left out). Added after the manifest and narrowing, so they are this run's
+# and never the published manifest's, and fronted below. Not in target mode:
+# the paths are this repository's.
+EARLY_GATE_TESTS=""
+NAMED_TESTS=""
+if [[ "${TARGET_MODE:-false}" != "true" ]]; then
+    EARLY_GATE_TESTS=$(cd "$REPO_ROOT" && {
+        if echo "$CHANGED_FILES" | grep -qE '^packages/[^/]+/src/'; then
+            ls packages/*/tests/test_call_anchor_gate*.py tests/test_check_allowlist_commands.py
+        fi
+        if echo "$CHANGED_FILES" | grep -qE '^(packages/[^/]+/src/|docs/|[^/]+\.md$)'; then
+            ls tests/test_readme_prose.py packages/hypergumbo-core/tests/test_readme_prose.py \
+                tests/test_cli_docs_prose_gate.py tests/test_spec*.py \
+                packages/hypergumbo-core/tests/test_spec*.py tests/test_adr*.py
+        fi
+    } 2>/dev/null | sort -u || true)
+    NAMED_TESTS=$(cd "$REPO_ROOT" && for f in ${SMART_TEST_ALSO:-}; do
+        if [[ -f "$f" ]]; then echo "$f"; fi; done | sort -u || true)
+    if [[ -n "$EARLY_GATE_TESTS$NAMED_TESTS" ]]; then
+        AFFECTED_TESTS=$(printf '%s\n%s\n%s\n' "$AFFECTED_TESTS" "$EARLY_GATE_TESTS" "$NAMED_TESTS" \
+            | sed '/^$/d' | sort -u)
+    fi
+fi
+
+# LAST RUN'S FAILURES in this checkout (pytest's own record), fronted: a
+# repeat of a failure shows first. They are not added to the run.
+LAST_FAILED_TESTS=""
+if [[ -s "$REPO_ROOT/.pytest_cache/v/cache/lastfailed" ]]; then
+    LAST_FAILED_TESTS=$(python3 -c 'import json, sys
+for k in json.load(open(sys.argv[1])): print(k.split("::")[0])' \
+        "$REPO_ROOT/.pytest_cache/v/cache/lastfailed" 2>/dev/null | sort -u || true)
+fi
+
 # ── FAILURE-FIRST RUN ORDER (WI-fipuf) ───────────────────────────────────────
 # ORDERS, NEVER REMOVES. The run set is exactly $AFFECTED_TESTS; only the
 # order pytest receives it in changes, so nothing here can drop a test, and
 # the manifest (snapshotted above) is untouched.
 #
-# First the tests most likely to fail on this change: the changed test files,
-# then the tests the coverage index saw executing a changed block, then the
+# First the tests most likely to fail on this change: last run's failures in
+# this checkout, the changed test files, the files the caller named, then the
+# tests the coverage index saw executing a changed block, then the
 # tests that cite a changed file by path, then the tests recorded READING a
 # changed file as data (the read-record union's answer: the repository-wide
 # checks, which import nothing they check and so sat at the end of the
 # alphabet. Replayed over the red self-selected runs on record, fronting them
 # moved the median first failure from four fifths of the way through the file
 # list to one fifth, with a group that is a fiftieth of the files). Then
-# everything else, as before.
+# every other rule that names a test for its relation to the change: the
+# catalogue, docs and playbook greps, the confidence-site gate and
+# the early gates (WI-zakag: the run records of 2026-12-14 had six catalogue
+# failures, all selected by the catalogue grep and none fronted, at places
+# 617 to 1391). The rules that add a whole suite or directory (the root
+# suite, a conftest's directory, every test under a changed fixture's
+# tests directory: 586 files on a fixture edit) front nothing. Then everything else.
 #
 # RUN_ORDER_FRONT keeps which rule names each file (group<TAB>file, the
 # first rule that names a file wins): for the cost order below, and for the
@@ -3155,10 +3203,17 @@ require_selection_on_disk "the local run set" "$AFFECTED_TESTS"
 # failure, so the sooner the likely failure runs, the less of a red run is
 # waited for. A green run takes as long as it did.
 RUN_ORDER_FRONT=$( {
+    printf '%s\n' "${LAST_FAILED_TESTS:-}" | sed '/^$/d; s/^/failed_last\t/'
     printf '%s\n' "${CHANGED_TEST_FILES:-}" | sed '/^$/d; s/^/changed_test\t/'
+    printf '%s\n' "${NAMED_TESTS:-}" | sed '/^$/d; s/^/named\t/'
     printf '%s\n' "${COVERAGE_UNION_ADDS:-}" | sed '/^$/d; s/^/ran_changed_block\t/'
     printf '%s\n' "${CITATION_GATE_TESTS:-}" | sed '/^$/d; s/^/cites_changed\t/'
     printf '%s\n' "${READ_TESTS:-}" | sed '/^$/d; s/^/reads_changed\t/'
+    printf '%s\n' "${CATALOGUE_GATE_TESTS:-}" | sed '/^$/d; s/^/catalogue_reads\t/'
+    printf '%s\n' "${DOC_GATE_TESTS:-}" | sed '/^$/d; s/^/docs_reads\t/'
+    printf '%s\n' "${PLAYBOOK_GATE_TESTS:-}" | sed '/^$/d; s/^/playbook_reads\t/'
+    printf '%s\n' "${CONFIDENCE_GATE_TEST:-}" | sed '/^$/d; s/^/confidence_gate\t/'
+    printf '%s\n' "${EARLY_GATE_TESTS:-}" | sed '/^$/d; s/^/early_gate\t/'
 } | awk -F'\t' 'NR==FNR { run[$0]; next } ($2 in run) && !seen[$2]++' \
         <(echo "$AFFECTED_TESTS") -)
 RUN_ORDER=$( {

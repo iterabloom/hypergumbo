@@ -7,9 +7,11 @@ working-tree-destroying command — ``git reset --hard``, ``git checkout`` to a
 stale base, ``git clean -fd``. Hardening one path at a time (auto-pr's rebase,
 auto-sync's cleanup) leaves every other path exposed (history: WI-buhov,
 INV-dalup, INV-lovih). This module closes the whole class structurally instead:
-every op is mirror-appended to a journal at a location **git cannot see** (default
-``~/hypergumbo_lab_notebook/tracker-ops-journal/<repo-id>/``), so there is no
-in-repo git command that can lose it. The journal is the durable write-ahead
+every op is mirror-appended to a journal at a location **git cannot see**
+(``<journal-root>/<repo-id>/``; the root follows the config's ``paths.state_dir``,
+see ``user_state``: ``$XDG_STATE_HOME/hypergumbo-tracker/journal`` for the built-in
+defaults, ``~/hypergumbo_lab_notebook/tracker-ops-journal`` for a config without
+the key), so there is no in-repo git command that can lose it. The journal is the durable write-ahead
 log; the working-tree ``.ops`` files are a derived cache that :func:`recover`
 rebuilds by op-block union.
 
@@ -51,8 +53,10 @@ durable source the Python restorers read from.
 The module also owns the recovery-suppression lock (WI-pohir, WI-gokuv):
 ``do_sync`` and ``auto-pr`` hold an flock on ``.git/tracker-recover-disabled``
 (:class:`RecoverSuppressionLock`) during their own git operations, so the
-githooks skip :func:`recover` and cannot restore an uncommitted op as an
-untracked file mid-merge. Because it is a lock rather than a flag, a killed
+recovery git hooks (``git_hooks``) skip :func:`recover` and cannot restore an
+uncommitted op as an untracked file mid-merge. Those hooks are what restores
+ops automatically; the package writes them only when ``htrac setup`` is asked
+to (``setup.install_recovery_hooks``). Because it is a lock rather than a flag, a killed
 holder releases it; :func:`recover_suppression_status` reports whether
 suppression is live, and whether it is orphaned, for the CLI warning.
 """
@@ -67,9 +71,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final, TextIO
 
+from .user_state import default_journal_root
+
 #: Env override for the journal root — used by tests and to relocate the WAL.
 JOURNAL_ROOT_ENV = "HYPERGUMBO_TRACKER_JOURNAL_ROOT"
-_DEFAULT_ROOT_PARTS = ("hypergumbo_lab_notebook", "tracker-ops-journal")
 
 
 @dataclass
@@ -85,16 +90,17 @@ class RecoverResult:
     restored: list[str] = field(default_factory=list)
 
 
-def journal_root() -> Path:
+def journal_root(state_dir: str | None = None) -> Path:
     """Return the journal root directory.
 
     Honors the :data:`JOURNAL_ROOT_ENV` override (tests, relocation); otherwise
-    ``~/hypergumbo_lab_notebook/tracker-ops-journal``.
+    the root for the config's ``paths.state_dir`` (``state_dir``; None, the
+    key's absence, is ``~/hypergumbo_lab_notebook/tracker-ops-journal``).
     """
     override = os.environ.get(JOURNAL_ROOT_ENV)
     if override:
         return Path(override)
-    return Path.home().joinpath(*_DEFAULT_ROOT_PARTS)
+    return default_journal_root(state_dir)
 
 
 def _repo_id(repo_root: Path) -> str:
@@ -112,11 +118,14 @@ def _repo_root_for(ops_filepath: Path) -> Path | None:
     return git_dir.parent.resolve()
 
 
-def journal_path_for(ops_filepath: Path) -> Path | None:
+def journal_path_for(
+    ops_filepath: Path, state_dir: str | None = None
+) -> Path | None:
     """Journal mirror path for an in-repo ``.ops`` file, or None if unresolvable.
 
     None when ``ops_filepath`` is not under a git repo (mirroring is then a
-    no-op — there is no durable home to compute).
+    no-op — there is no durable home to compute). ``state_dir`` is the config's
+    ``paths.state_dir`` (:func:`journal_root`).
     """
     repo_root = _repo_root_for(ops_filepath)
     if repo_root is None:
@@ -125,19 +134,22 @@ def journal_path_for(ops_filepath: Path) -> Path | None:
         rel = ops_filepath.resolve().relative_to(repo_root)
     except ValueError:  # pragma: no cover - the ops file is always under its repo
         return None
-    return journal_root() / _repo_id(repo_root) / rel
+    return journal_root(state_dir) / _repo_id(repo_root) / rel
 
 
-def mirror_op(ops_filepath: Path, serialized: str) -> None:
+def mirror_op(
+    ops_filepath: Path, serialized: str, state_dir: str | None = None
+) -> None:
     """Best-effort mirror-append ``serialized`` to the out-of-repo journal.
 
     ``serialized`` must be the exact bytes appended to the in-repo ``.ops`` file
     so the journal is byte-faithful and op-block-union recovery is lossless. Never
     raises: a journal failure degrades silently rather than failing the
-    already-committed in-repo mutation.
+    already-committed in-repo mutation. ``state_dir`` is the writing store's
+    ``paths.state_dir``.
     """
     try:
-        jpath = journal_path_for(ops_filepath)
+        jpath = journal_path_for(ops_filepath, state_dir)
         if jpath is None:
             return
         jpath.parent.mkdir(parents=True, exist_ok=True)
@@ -253,10 +265,12 @@ def _locked_union_restore(worktree_file: Path, journal_content: str) -> bool:
             fcntl.flock(f.fileno(), fcntl.LOCK_UN)
 
 
-def recover(repo_root: Path) -> RecoverResult:
+def recover(repo_root: Path, root: Path | None = None) -> RecoverResult:
     """Union-restore journalled ops back into ``repo_root``'s worktree ``.ops``.
 
-    For each journal file under ``<journal_root>/<repo_id>/``: op-block-union its
+    ``root`` is the journal root to read (default :func:`journal_root` for a
+    config without ``paths.state_dir``). For each journal file under
+    ``<root>/<repo_id>/``: op-block-union its
     content into the corresponding worktree ``.ops`` file, recreating the file if
     the worktree lost it entirely. The per-file rewrite takes Store's ``LOCK_EX``
     flock (:func:`_locked_union_restore`), so it serializes with concurrent Store
@@ -266,7 +280,7 @@ def recover(repo_root: Path) -> RecoverResult:
     worktree, never the reverse: the journal is the durable, append-only source.
     """
     repo_root = repo_root.resolve()
-    jdir = journal_root() / _repo_id(repo_root)
+    jdir = (journal_root() if root is None else root) / _repo_id(repo_root)
     result = RecoverResult(journal_dir=jdir)
     if not jdir.is_dir():
         return result
@@ -295,8 +309,8 @@ def recover(repo_root: Path) -> RecoverResult:
 # ---------------------------------------------------------------------------
 
 #: The path ``do_sync`` and ``auto-pr`` hold while their own git operations run.
-#: While it is HELD, ``.githooks/reference-transaction`` and
-#: ``.githooks/post-checkout`` skip :func:`recover`, so that a concurrent
+#: While it is HELD, the ``reference-transaction`` and ``post-checkout``
+#: hooks (``git_hooks``) skip :func:`recover`, so that a concurrent
 #: restore cannot put a journalled-but-uncommitted op back as an untracked file
 #: and abort the very fast-forward that was about to commit it.
 #:
@@ -389,7 +403,7 @@ class SuppressionStatus:
             f"lock fd and is still holding it — every git and curl subprocess "
             f"inherits it, and bash has no close-on-exec escape.\n"
             f"  While it is held, the reference-transaction and post-checkout "
-            f"hooks skip `tracker recover`, so a `git reset --hard` or `git "
+            f"hooks skip their restore, so a `git reset --hard` or `git "
             f"checkout` drops pending .ops with nothing to restore them. The "
             f"journal still holds the data — degraded safety, not loss.\n"
             f"  It clears itself when that child exits, which is normally "

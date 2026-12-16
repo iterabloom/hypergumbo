@@ -260,3 +260,62 @@ class TestUnresolvedCalls:
         assert call_edges[0].is_resolved is False
         assert call_edges[0].confidence == 0.50
         assert call_edges[0].dst == external_target("scheme", "unknown-function")[0]
+
+
+class TestSchemeShapeId:
+    """A function's ``shape_id`` is hashed from its whole ``define`` form, body
+    included, by the shared shape step the analyzer calls per file (spec §6
+    ``shape_id``, WI-gifak)."""
+
+    def test_clones_share_a_shape_and_another_body_does_not(self, tmp_path: Path) -> None:
+        (tmp_path / "shapes.scm").write_text(
+            "(define (alpha x) (if (> x 10) 1 2))\n"
+            "(define (beta y) (if (> y 20) 3 4))\n"
+            "(define (gamma z) (let loop ((n z)) (when (> n 0) (loop (- n 1)))))\n"
+            "(define limit 10)\n"
+        )
+        (tmp_path / "other.scm").write_text("(define (delta w) (if (> w 30) 5 6))\n")
+        result = analyze_scheme(tmp_path)
+        by_name = {s.name: s for s in result.symbols if s.kind == "function"}
+        assert {"alpha", "beta", "gamma", "delta"} <= set(by_name)  # reach
+        assert by_name["alpha"].shape_id is not None
+        assert by_name["alpha"].shape_id == by_name["beta"].shape_id
+        assert by_name["delta"].shape_id == by_name["alpha"].shape_id
+        assert by_name["gamma"].shape_id != by_name["alpha"].shape_id
+        variable = next(s for s in result.symbols if s.kind == "variable")
+        assert variable.shape_id is None
+
+
+def test_scheme_shape_keeps_its_control_forms(tmp_path: Path) -> None:
+    """An ``if`` form and a ``max`` call of the same arguments are two shapes
+    (``SCHEME_SHAPE_KEYWORDS``); ordinary procedure names are not kept."""
+    (tmp_path / "kw.scm").write_text(
+        "(define (a x) (if (> x 10) 1 2))\n"
+        "(define (b y) (if (> y 20) 3 4))\n"
+        "(define (c x) (max (> x 10) 1 2))\n"
+        "(define (d x) (min (> x 10) 1 2))\n"
+    )
+    by_name = {s.name: s.shape_id for s in analyze_scheme(tmp_path).symbols
+               if s.kind == "function"}
+    assert by_name["a"] is not None  # reach
+    assert by_name["a"] == by_name["b"]
+    assert by_name["c"] != by_name["a"]
+    assert by_name["c"] == by_name["d"]
+
+
+def test_scheme_shape_ignores_a_name_spelled_like_a_control_form(tmp_path: Path) -> None:
+    """A control word counts only as a list's operator
+    (``SCHEME_SHAPE_KEYWORD_HEADS``): a parameter named ``case`` is a name.
+    KNOWN RESIDUAL, asserted so it is seen: a ``let`` binding is a list
+    too, so a local bound as ``(case y)`` is read as an operator."""
+    (tmp_path / "names.scm").write_text(
+        "(define (p-case case) (+ case 1))\n"
+        "(define (p-x x) (+ x 1))\n"
+        "(define (q-case y) (let ((case y)) case))\n"
+        "(define (q-x y) (let ((z y)) z))\n"
+    )
+    by_name = {s.name: s.shape_id for s in analyze_scheme(tmp_path).symbols
+               if s.kind == "function"}
+    assert by_name["p-case"] is not None  # reach
+    assert by_name["p-case"] == by_name["p-x"]
+    assert by_name["q-case"] != by_name["q-x"]

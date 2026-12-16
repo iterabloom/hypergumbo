@@ -114,6 +114,22 @@ over the chain (no arity: Agda resolves names by scope, never by argument
 count, so the chain alone separates same-name declarations). Reference edges
 take their source from the declaration the clause or signature belongs to,
 looked up by chain within the file, not by a repo-wide bare-name lookup.
+
+Shape (spec §6 ``shape_id``, WI-gifak)
+--------------------------------------
+No one node spans a definition: the grammar gives the type signature and each
+pattern clause as SIBLING ``function`` nodes (decision D8). A function's shape
+is computed by the shared shape step from the run the signature heads
+(:func:`_definition_run`): the signature, then every later sibling clause that
+defines the name, prefix (``run x = ...``) or mixfix (``zero + n = ...``,
+``suc m + n = ...``: a hole may hold an application of several atoms),
+each with the ``...`` clauses of its ``with`` block, in source order; a
+clause's ``where`` block is inside it. The run goes to
+``FileAnalysis.add_symbol`` as ``shape_from``, which also gives the later of
+two same-name declarations on one line its ``@<column>`` id. A function with
+no clause carries none, and neither does a data constructor, a postulate or a
+``primitive``: each is a type signature with no body, and a shape of the
+signature alone would put every declaration of one type in one cluster.
 """
 from __future__ import annotations
 
@@ -322,7 +338,7 @@ def _extract_symbols_from_file(
     source: bytes,
     file_path: str,
     run_id: str,
-) -> list[Symbol]:
+) -> FileAnalysis:
     """Extract all symbols from a parsed Agda file.
 
     Detects:
@@ -332,7 +348,7 @@ def _extract_symbols_from_file(
     - record: Record type definitions
     - field: Record field declarations
     """
-    symbols: list[Symbol] = []
+    analysis = FileAnalysis()
 
     def add_symbol(
         node: "tree_sitter.Node",
@@ -340,8 +356,10 @@ def _extract_symbols_from_file(
         kind: str,
         meta: dict[str, Any] | None = None,
         signature: Optional[str] = None,
+        shape_from: Optional[list["tree_sitter.Node"]] = None,
     ) -> None:
-        """Add one symbol for the declaration ``node``."""
+        """Add one symbol for the declaration ``node``; ``shape_from`` is the
+        run its ``shape_id`` is computed from (:func:`_definition_run`)."""
         if not name:
             return  # pragma: no cover - callers pass a non-empty name
         raw = name
@@ -391,7 +409,7 @@ def _extract_symbols_from_file(
         )
         if meta:
             sym.meta = meta
-        symbols.append(sym)
+        analysis.add_symbol(sym, shape_from=shape_from)
 
     def _is_inside_data(node: "tree_sitter.Node") -> bool:
         """Check if node is inside a data declaration."""
@@ -442,7 +460,10 @@ def _extract_symbols_from_file(
                         elif _is_inside_postulate(node):
                             add_symbol(node, name, "function", {"is_postulate": True}, signature=sig)
                         else:
-                            add_symbol(node, name, "function", signature=sig)
+                            add_symbol(
+                                node, name, "function", signature=sig,
+                                shape_from=_definition_run(node, name, source),
+                            )
 
         elif node.type == "data":
             # Data type definition
@@ -480,7 +501,86 @@ def _extract_symbols_from_file(
             for fname in _declared_name_list(written) or written[:1]:
                 add_symbol(node, fname, "field", signature=sig)
 
-    return symbols
+    return analysis
+
+
+def _clause_matches(clause: "tree_sitter.Node", name: str, source: bytes) -> bool:
+    """Whether the pattern clause ``clause`` defines ``name``.
+
+    A prefix clause (``run x = ...``, ``_+_ m n = ...``) opens with the name.
+    A mixfix one (``zero + n = ...``, ``suc m + n = ...``) writes the name's
+    parts between its holes (:func:`_mixfix_matches`).
+    """
+    lhs = find_child_by_type(clause, "lhs")
+    if lhs is None:
+        return False  # pragma: no cover - a function node always has an lhs
+    atoms = [node_text(c, source).strip() for c in lhs.children if c.type == "atom"]
+    if atoms and atoms[0] == name:
+        return True
+    return _mixfix_matches(name, atoms)
+
+
+def _mixfix_matches(name: str, atoms: list[str]) -> bool:
+    """Whether ``atoms``, a clause's left-hand side, spell the mixfix ``name``.
+
+    The name's parts (``+`` in ``_+_``; ``if``, ``then``, ``else`` in
+    ``if_then_else_``) must be atoms, in order, at positions that leave every
+    hole at least one atom: a hole holds a pattern, which may be an
+    application of several atoms (``suc m`` in ``suc m + n``). A name with no
+    hole is not mixfix.
+    """
+    tokens = name.replace("_", " _ ").split()
+    if "_" not in tokens or tokens == ["_"]:
+        return False
+
+    def match(t: int, a: int) -> bool:
+        if t == len(tokens):
+            return a == len(atoms)
+        if tokens[t] != "_":
+            return a < len(atoms) and atoms[a] == tokens[t] and match(t + 1, a + 1)
+        # A hole takes one atom or more; the last hole takes all that is left.
+        return any(match(t + 1, end) for end in range(a + 1, len(atoms) + 1))
+
+    return match(0, 0)
+
+
+def _definition_run(
+    signature: "tree_sitter.Node", name: str, source: bytes,
+) -> Optional[list["tree_sitter.Node"]]:
+    """The run of sibling nodes a function's ``shape_id`` is computed from.
+
+    The grammar gives a definition as SIBLING ``function`` nodes: the type
+    signature, then one pattern clause per equation (WI-gifak decision D8).
+    The run is the signature and every later sibling clause that defines
+    ``name`` (:func:`_clause_matches`), each followed by the ``...`` clauses of
+    its ``with`` block, in source order. None when no clause defines it: a
+    signature alone has no body, and a shape from it would put every
+    declaration of one type in one cluster.
+    """
+    parent = signature.parent
+    if parent is None:
+        return None  # pragma: no cover - a signature always has a parent
+    run: list["tree_sitter.Node"] = [signature]
+    continuing = False
+    after = False
+    for sibling in parent.children:
+        if sibling == signature:
+            after = True
+            continue
+        if not after or sibling.type != "function":
+            continue
+        rhs = find_child_by_type(sibling, "rhs")
+        if rhs is not None and _is_type_signature(rhs, source):
+            continuing = False
+            continue
+        if _clause_matches(sibling, name, source):
+            run.append(sibling)
+            continuing = True
+        elif continuing and _clause_matches(sibling, "...", source):
+            run.append(sibling)
+        else:
+            continuing = False
+    return run if len(run) > 1 else None
 
 
 def _extract_renamings(
@@ -714,10 +814,8 @@ class AgdaAnalyzer(TreeSitterAnalyzer):
         file_path: Path, rel_path: str, run: "AnalysisRun",
     ) -> FileAnalysis:
         """Extract module, function, data, and record symbols from an Agda file."""
-        analysis = FileAnalysis()
-        symbols = _extract_symbols_from_file(tree, source, rel_path, run.execution_id)
-        analysis.symbols = symbols
-        for sym in symbols:
+        analysis = _extract_symbols_from_file(tree, source, rel_path, run.execution_id)
+        for sym in analysis.symbols:
             analysis.symbol_by_name[sym.name] = sym
         return analysis
 

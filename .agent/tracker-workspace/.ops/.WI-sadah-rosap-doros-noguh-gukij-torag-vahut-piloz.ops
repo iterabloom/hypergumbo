@@ -1,0 +1,22 @@
+- op: create  # 289f
+  at: '2026-12-14T08:19:44Z'  # 289f
+  by: agent  # 289f
+  actor: jgstern_agent  # 289f
+  clock: 1  # 289f
+  nonce: 289f  # 289f
+  data:  # 289f
+    kind: work_item  # 289f
+    title: "Ops written through htrac serve, and federated peers' ops, are signed and verified as decided (ADR-0066 decision 12)"  # 289f
+    status: todo_hard  # 289f
+    priority: 3  # 289f
+    parent:  # 289f
+    tags:  # 289f
+    - tracker  # 289f
+    - htrac_standalone  # 289f
+    - security  # 289f
+    isbefore: []  # 289f
+    duplicate_of: []  # 289f
+    not_duplicate_of: []  # 289f
+    pr_ref:  # 289f
+    description: "Ops written through the web interface (`htrac serve`, ADR-0019) are written by the server's account after a passkey or password login. Under signing.mode warn/enforce they are signed with the server account's key (seal_op), so they read as that account, not as the person who logged in; and peers (ADR-0021 federation, ADR-0066 decision 12) do not yet pin each other's anchors.\n\nOPEN: which key signs a web-written op (the server's, with the logged-in person recorded and unsigned? a per-person key the browser holds?), and how a peer's anchor is pinned. Design first.\n\nCLOSE WHEN: an ADR section decides both, and a test shows a web-written op attributed as decided and a peer's op verified against its pinned anchor."  # 289f
+    fields: {}  # 289f

@@ -1,0 +1,20 @@
+- op: create  # a0b7
+  at: '2026-12-13T11:09:06Z'  # a0b7
+  by: agent  # a0b7
+  actor: jgstern_agent  # a0b7
+  clock: 1  # a0b7
+  nonce: a0b7  # a0b7
+  data:  # a0b7
+    kind: work_item  # a0b7
+    title: "Two code analyzers (graphql directive, VHDL architecture) set display_label on real-source symbols, which ADR-0032 reserves for synthetic stand-ins"  # a0b7
+    status: todo_hard  # a0b7
+    priority: 3  # a0b7
+    parent:  # a0b7
+    tags:  # a0b7
+    - found_by_gifak  # a0b7
+    isbefore: []  # a0b7
+    duplicate_of: []  # a0b7
+    not_duplicate_of: []  # a0b7
+    pr_ref:  # a0b7
+    description: "ADR-0032 reserves Symbol.display_label for synthetic stand-ins (\"Real-source-declaration Symbols leave it None\"), and spec_validator's cross_field check warns on a Class A symbol (language set, protocol_origin None, kind not file/external_symbol) that carries one. Two code analyzers still set it on real-source declarations:\n- graphql.py ~206: a `directive` definition gets display_label=\"@<name>\" (language graphql).\n- vhdl.py ~654: an `architecture` gets display_label=\"<arch>(<entity>)\" (language vhdl).\nRepro: analyze a .graphql file with `directive @auth on FIELD_DEFINITION`, or a .vhd file with an architecture, then read validation_report: one cross_field warning \"has display_label=... but is Class A\" per symbol.\nMechanism: the same as the LLVM IR analyzer's \"@name\", removed in the repeat-finder shapes PR when its new .ll fixture brought the warning into the typed self-map. The self-map does not see these two because the repository holds no .graphql or VHDL file.\nSwept: `grep -rn \"display_label=\" packages/*/src` (code analyzers and linkers); the linker sites are Class B (protocol_origin set) and json_config's npm-run entries are kind \"file\" (exempt). Not checked: producers that build Symbols through a helper with display_label passed by variable.\nDecide per site: drop the label (the name already carries the identifier), or, if a display form is wanted for real-source symbols, amend ADR-0032 and the validator together.\nCLOSE WHEN: no code analyzer sets display_label on a Class A symbol, checked by a test that runs every analyzer's fixture through the cross_field check, or ADR-0032 and the validator are amended to allow it."  # a0b7
+    fields: {}  # a0b7

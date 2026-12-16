@@ -303,12 +303,27 @@ class TestConfigureStopHook:
             "",              # blocking: done removing
             "",              # resolved: done adding
             "",              # resolved: done removing
-            "",              # human_only: done adding
-            "",              # human_only: done removing
+            "",              # person_only: done adding
+            "",              # person_only: done removing
             "workspace",     # change scope
         ])
         _configure_stop_hook(config, input_fn=inp)
         assert config["stop_hook"]["scope"] == "workspace"
+
+    def test_former_key_is_written_under_the_current_name(self) -> None:
+        """Editing a config that uses human_only_statuses keeps its list and
+        writes it as person_only_statuses, so the file never holds both."""
+        config: dict[str, Any] = {
+            "stop_hook": {
+                "blocking_statuses": ["todo_hard"],
+                "resolved_statuses": ["done", "deleted"],
+                "human_only_statuses": ["deleted"],
+            },
+        }
+        inp = _make_input_fn(["", "", "", "", "", "", ""])
+        _configure_stop_hook(config, input_fn=inp)
+        assert config["stop_hook"]["person_only_statuses"] == ["deleted"]
+        assert "human_only_statuses" not in config["stop_hook"]
 
     def test_keep_scope(self, capsys: pytest.CaptureFixture) -> None:
         config: dict[str, Any] = {

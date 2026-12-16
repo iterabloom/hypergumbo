@@ -1,0 +1,47 @@
+- op: create  # ccd1
+  at: '2026-12-13T08:41:12Z'  # ccd1
+  by: agent  # ccd1
+  actor: jgstern_agent  # ccd1
+  clock: 1  # ccd1
+  nonce: ccd1  # ccd1
+  data:  # ccd1
+    kind: work_item  # ccd1
+    title: "End-to-end test: a fresh repo adopts hypergumbo-tracker (init, setup, add, list, show, ready, count-todos) with no hypergumbo path, URL or command leaking into it, with and without a protected root"  # ccd1
+    status: todo_soft  # ccd1
+    priority: 2  # ccd1
+    parent:  # ccd1
+    tags:  # ccd1
+    - tracker  # ccd1
+    - htrac_standalone  # ccd1
+    - testing  # ccd1
+    isbefore:  # ccd1
+    - WI-kujas-ligad-podip-kobav-jatij-hufup-mitup-hagud  # ccd1
+    duplicate_of: []  # ccd1
+    not_duplicate_of: []  # ccd1
+    pr_ref:  # ccd1
+    description: "GOAL: a test proves a fresh repository can adopt hypergumbo-tracker with nothing from hypergumbo leaking into it.\n\nPer ~/hypergumbo_lab_notebook/htrac_standalone_packaging_plan_12042026_2246.md §5 Step 8 (WP-9), §7. No such test exists (checked 12-04; still none at dev 693c725c2).\n\nTHE TEST: new packages/hypergumbo-tracker/tests/test_standalone_integration.py. A fresh git repo in tmp_path; run init -> setup -> add -> list -> show -> ready -> count-todos through the CLI entry point; check the directory structure; audit every generated file's content: no hypergumbo_lab_notebook, codeberg, iterabloom, and no scripts/tracker outside opt-in shims; the generated AGENTS.md block names no status absent from the config (WI-mudov's fix). Run it in two modes: (a) no protected root (patch protected_config.PROTECTED_ROOT to a non-existent dir) and (b) a protected root present (PROTECTED_ROOT patched to a tmp dir holding the config). Redirect HOME, XDG_* and HYPERGUMBO_TRACKER_JOURNAL_ROOT into tmp_path so no real per-user state is read: the 12-04 manual run read \"Reflection state is stale (131 days old)\" from the hypergumbo notebook in a brand-new repo. The actor must resolve as a human (patch the username, as the 12-04 run did with 'alice'), since init refuses an *_agent account.\n\nAssert reach first: the test must fail if a generated file is missing, not pass vacuously on an empty directory.\n\nDEPENDS ON the items that remove the leaked strings and paths (isbefore edges).\n\nCLOSE WHEN: the test is merged, runs in both modes in the tracker package's own suite at 100% coverage, and was seen red before the fixes it depends on (or against a planted leak)."  # ccd1
+    fields: {}  # ccd1
+- op: update  # a8de
+  at: '2026-12-13T08:43:29Z'  # a8de
+  by: agent  # a8de
+  actor: jgstern_agent  # a8de
+  clock: 2  # a8de
+  nonce: a8de  # a8de
+  set: {}  # a8de
+  add:  # a8de
+    not_duplicate_of: [WI-kosim-valop-ritav-rugor-zihid-tomuk-pizos-balat]  # a8de
+- op: update  # ffab
+  at: '2026-12-13T17:35:34Z'  # ffab
+  by: agent  # ffab
+  actor: jgstern_agent  # ffab
+  clock: 3  # ffab
+  nonce: ffab  # ffab
+  set:  # ffab
+    status: done  # ffab
+- op: discuss  # 38c1
+  at: '2026-12-13T17:35:34Z'  # 38c1
+  by: agent  # 38c1
+  actor: jgstern_agent  # 38c1
+  clock: 4  # 38c1
+  nonce: 38c1  # 38c1
+  message: "Merged in PR #2638 (dev 117fd5b08; tracker 0.13.0). Two independent reviews of the branch, every finding fixed. PREPR_FINAL=1 DONE (htrac_12132026/prepr_final), then PARTIAL after a test-only CI fix (prepr_rerun2). Hypergumbo's own checkout checked live on dev (htrac_12132026/hypergumbo_live_check.txt): sync target ('origin','dev'), journal root ~/hypergumbo_lab_notebook/tracker-ops-journal, a read-only command prints no banner.\n\nCLOSE WHEN met (9c964be04, 96299112e, efd17b1d0): tests/test_standalone_integration.py runs init, setup, add, list, show, ready, count-todos in a fresh repo in both modes (in-repo and host-protected), in the tracker package's suite at 100% (check-package-coverage hypergumbo-tracker alone: 100%); it was seen red at 8e016642b and 2b08cd7fa and against a planted codeberg / needs_human_review leak. It failed once in CI because the checkout path holds 'iterabloom'; the install path is now cut from the check, pinned by a test that is red with the cut disabled."  # 38c1

@@ -559,3 +559,19 @@ class TestCallEdgeEndpoints:
             ("starlark:external:0-0:print:unresolved", False),
         ]
         assert non_id_edge_endpoints(result.symbols, result.edges) == []
+
+
+def test_a_function_takes_the_shape_of_its_body(tmp_path: Path) -> None:
+    """WI-gifak: a def's shape covers its body (one signature, two bodies, two
+    shapes); targets and variables carry none."""
+    (tmp_path / "defs.bzl").write_text(
+        "VERSION = 1\n"
+        "def up(x):\n    if x > 1:\n        return 1\n    return 2\n\n"
+        "def down(x):\n    for i in x:\n        pass\n    return x\n\n"
+        'cc_library(name = "lib")\n'
+    )
+    by_name = {s.name: s for s in analyze_starlark(tmp_path).symbols}
+    assert by_name["up"].shape_id and by_name["down"].shape_id
+    assert by_name["up"].shape_id != by_name["down"].shape_id
+    assert by_name["VERSION"].shape_id is None
+    assert by_name["lib"].shape_id is None

@@ -3,7 +3,7 @@
 
 All notable changes to hypergumbo are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-- Released **tool** is at: v11.0.0
+- Released **tool** is at: v11.1.0
 - Released **schema** is at: v0.29.2
 
 This changelog tracks the **tool version** (package releases). The **schema version** is tracked separately in `schema.py` as `SCHEMA_VERSION`. The schema version changes when `docs/schema.json` has significant updates: breaking changes to the behavior map output format (minor bump) or additions like new type definitions for YAML validation (patch bump).
@@ -11,6 +11,63 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 > **Looking for the reader-friendly summary?** See **[docs/RELEASE-NOTES-11.X.md](docs/RELEASE-NOTES-11.X.md)** for the audience-organized release notes of the current line — each opens with a TL;DR naming the breaking changes. Earlier lines: [10.x](docs/RELEASE-NOTES-10.X.md), [9.x](docs/RELEASE-NOTES-9.X.md), [8.x](docs/RELEASE-NOTES-8.X.md), [7.x](docs/RELEASE-NOTES-7.X.md), [6.x](docs/RELEASE-NOTES-6.X.md), [5.x](docs/RELEASE-NOTES-5.X.md). This file is the **implementer log**: structured, mechanism-level entries per release.
 
 ## [Unreleased]
+
+## [11.1.0] - 2026-12-15
+
+### Summary
+
+`repeat-finder` reaches 75 languages; the scip-python backend classifies I/O on library objects; the install commands are safe to type in an untrusted directory; Python analysis is fast again.
+
+### Changed
+
+- **`repeat-finder` finds clones in 75 languages instead of 42, and says which callables it could not compare.**
+  - **Newly compared:** Agda, CMake, Clojure, Common Lisp, CUDA, Circom, Dart, Elixir, Elm, Erlang, F#, Fortran, GDScript, GLSL, Haskell, Julia, Jupyter notebooks, Lean, LLVM IR, MATLAB, Nix, OCaml, Pony, PureScript, QML, R, Racket, Scheme, SCSS, Starlark, VHDL, Wolfram and Zig callables, and Puppet classes, each over its whole body.
+  - **More kinds:** classes, constructors, getters, setters, subscripts, macros, subroutines, mixins and SQL procedures join functions and methods.
+  - **What is not compared is counted**, per language and kind (JSON: `no_shape_groups`, `summary.not_compared_no_shape`): a declaration with no body in the new languages, Cap'n Proto, protobuf and Thrift methods, gnuplot and Make. A language it is blind to reads as blind, not as clone-free; Java, C# and Kotlin, which already compared body-less members, are unchanged.
+  - **Lisps, Elixir and Wolfram:** `(if ...)` and `(max ...)` are no longer clones.
+  - **Unmeasured complexity** no longer passes `--min-complexity`; `--include-unknown-complexity` shows those clusters.
+  - The view has its own schema version (`REPEAT_FINDER_SCHEMA_VERSION`, 0.2.0).
+- **A catalogue entry that declares a module fully read can cover the module's classes too (ADR-0016 §7)**, once it carries a `types_read:` date: `io.TextIOWrapper.reconfigure` passes under `io`, Go's `os.File.Sync` under `os`. It never covers a child module. Whether a name is a class is taken from what the analyzer knows, not guessed from its spelling, and a verdict's `load_bearing_grants` names the grant that passed.
+
+### Fixed
+
+- **With the scip-python backend, I/O on standard-library and third-party objects is classified.** scip-python names a call after the module or class whose type stub declares it, and the catalogue had entries only at the public names, so such calls withheld every verdict that depended on them.
+  - **Private and base modules:** `sqlite3.connect` arrives as `sqlite3.dbapi2.connect`; 74 such calls now have entries at the names scip-python uses.
+  - **Classes:** 21 shipped Python grants were re-read for their classes, with entries where a class does I/O (`os.DirEntry`, `gzip.GzipFile`, `logging` handlers, the `io` streams).
+  - **Interfaces:** a call on `os.environ`, `sys.stdout` or an open file arrives labelled with a shared interface (`typing.Mapping.get`); it is now classified by the receiver the program wrote.
+  - On hypergumbo's own tree, all 23 claims about itself now reach a verdict on the scip-python map; before, none did.
+- **Python calls that do I/O inside modules the catalogue had declared fully read are now reported.** Re-reading 19 standard-library modules found `inspect.stack()` and its kin reading source files, `os.removedirs`, `renames`, `sync` and seven more writing the filesystem, `tarfile.TarFile.list` printing, `argparse` opening `@file` arguments, and the `os` identity setters. Each passed a "never does this" claim; each is now a finding.
+- **Converting to or from local time counts as reading host information**: `time.localtime`, `mktime`, `strftime`, `datetime.fromtimestamp`, `astimezone()` and a naive `timestamp()`. `gmtime` and UTC conversions do not.
+- **`os.popen(...).close()` is no longer reported as reading from the child.**
+- **The argparse, cobra and memberlist linkers no longer read registrations out of comments, docstrings and unclosed calls.** A docstring mentioning `.set_defaults(` could bind an unrelated function as a subcommand handler.
+- **Python analysis no longer re-reads the I/O catalogue for every module that is not a file of the repository** (a slowdown that shipped in 11.0.0): on hypergumbo's own tree the Python pass takes 208 s where it took 547 s, and a cold run of the whole tool 563 s where it took 935 s.
+- **An LLVM IR `define`, `declare` or global no longer carries a `display_label`**, which ADR-0032 reserves for stand-in symbols.
+
+### Security
+
+- **The install commands no longer run a `pip.py` from the directory they are typed in.** In a directory holding a `pip.py` (or a folder named `hypergumbo_core` or `tree_sitter_lean`), `hypergumbo uninstall-embeddings` ran that file with pip's arguments and reported success. `install-embeddings`, `uninstall-embeddings`, `build-grammars`, `add-extras` and `remove-extras` now start pip in the filesystem root. No analysis command was affected.
+- **`install-rust-analyzer` and `uninstall-rust-analyzer` act on your default toolchain wherever you type them.** Inside a repository that pins a toolchain, the install went to that toolchain and reported success, and the backend still read as not installed. Their help now says which toolchain they change.
+- **`scripts/tracker` falls back to `python3 -I`** when no `hypergumbo-tracker` is installed, so a `hypergumbo_tracker` package in the current directory is not imported.
+- **The tracker sends nothing to openrouter.ai unless its config turns the precedence gate on**, which hypergumbo's does not; the owner allowed that one call (`ALLOWED_WEBSITES.md`).
+- **A tracker config whose `sync.remote` or `sync.branch` is not a valid git name is refused**: a `--upload-pack=` value in a committed template had run a program. See the tracker's changelog (0.13.0).
+
+### Development tools and CI
+
+- **The scheduled run checks hypergumbo's claims about itself on the scip-python map as well** (`scripts/check-self-claims --map FILE`: 23 of 23 `confirmed_with_caveats`, the receiver untyped at 10.4% of method call sites against 74% on the tree-sitter map). A pull request still runs the tree-sitter check.
+- **`scripts/show-site-reach` prints the code an I/O allowlist site's function reaches**, two calls deep, from a forward slice. What it leaves out it lists with the reason, and it checks the slice against a plain reading of the source.
+- **The I/O allowlist's backend entries say what the code does**: scip-typescript is on by default when installed, and the scip-python entry lists every program that launch starts.
+- **`scripts/prepr` runs one test run, right after the quick checks**, and smart-test fronts last run's failures, so a red run ends within minutes of its start.
+- **CI and the local dev install take every package version from `.ci/constraints.txt`** (`scripts/refresh-ci-constraints` regenerates it), so a tool has one version everywhere; the nightly matrix stays unpinned on purpose, as the early warning that a fresh install broke. `pytest-textual-snapshot` is installed with `--no-deps`.
+- **CODEOWNERS names an account that can review, and covers the CI definitions**, so a pull request cannot change the checks that judge it without the owner.
+- **Hypergumbo's git hooks run `tracker git-hook`** to restore pending ops, and CI and `scripts/dev-install` install `hypergumbo-tracker[serve]`.
+- **Also:** an 11000 MB heap for the scip-python indexer; a test that holds each language's uncompared callables to a stated reason; four timing-dependent tests fixed; two hosts added to the agents' network allowlist; the release workflow reads its PyPI credential through a GitHub environment.
+
+### Documentation
+
+- **The README's security section is brought up to December 2026**: sizes, the count of allowlisted call sites, the self-check's figures and caveats, who reviewed the allowlist and from what, and what the three checks leave out.
+- **The README lists four more commands**, and the `catalog` and `--backend` help texts say what those do.
+- **A staleness audit corrects 23 module docstrings and extends 13**, the tracker's among them, and comments in 7 files state present rules, not history.
+- **ADR-0066** (signed tracker ops) and **ADR-0067** (the tracker's roles are person and agent) are accepted; audit 0034 records what `by: human|agent` names.
 
 ## [11.0.0] - 2026-12-09
 
@@ -3220,6 +3277,7 @@ Initial public release with comprehensive static analysis capabilities.
 
 | Version | Date       | Highlights                                                   |
 | ------- | ---------- | ------------------------------------------------------------ |
+| 11.1.0 | 2026-12-15 | `repeat-finder` in 75 languages, with its own `schema_version` 0.2.0; I/O on library objects classified under the scip-python backend; catalogue grants cover a module's classes (`types_read:`); install commands safe in an untrusted directory; the Python pass faster again |
 | 11.0.0 | 2026-12-09 | **Breaking:** `stable_id_scheme` v21, schema 0.29.2 (one construction edge shape; per-site `<key>_values`; ambiguous calls left unresolved with `candidates`), crash exits 70 and broken pipe 141, `[backends] scip_python` refused in an analysed repository. Calls resolve by one set of rules in 28 languages; scip-typescript and scip-java backends; `hypergumbo jank` |
 | 10.0.0 | 2026-11-16 | **Breaking:** `stable_id_scheme` v15 with labelled identity values, `verify-claims` inconclusive exits 4 (bad input 2), schema 0.21.0 (`module_sets`), git-ignored untracked files not analysed. Imports and calls reach your own code; every command agrees on test code |
 | 9.2.0 | 2026-10-20 | `compact` leaves out test code by default; fewer false taint all-clears (same-line sinks, C escapes, transitive headers); calls resolve more precisely in eight languages; base classes bind only to the in-repo class an import names; each `.php` file analysed as PHP or Hack, not both |
@@ -3258,7 +3316,8 @@ Initial public release with comprehensive static analysis capabilities.
 | 0.6.0   | 2025-12-29 | Lean, Wolfram, Agda analyzers; release automation            |
 | 0.5.0   | 2025-12-26 | Initial release: 32 analyzers, 12 linkers                    |
 
-[Unreleased]: https://github.com/iterabloom/hypergumbo/compare/v11.0.0...HEAD
+[Unreleased]: https://github.com/iterabloom/hypergumbo/compare/v11.1.0...HEAD
+[11.1.0]: https://github.com/iterabloom/hypergumbo/compare/v11.0.0...v11.1.0
 [11.0.0]: https://github.com/iterabloom/hypergumbo/compare/v10.0.0...v11.0.0
 [10.0.0]: https://github.com/iterabloom/hypergumbo/compare/v9.2.0...v10.0.0
 [9.2.0]: https://github.com/iterabloom/hypergumbo/compare/v9.1.0...v9.2.0

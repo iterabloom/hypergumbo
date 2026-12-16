@@ -1,0 +1,75 @@
+- op: create  # c6df
+  at: '2026-12-15T00:56:38Z'  # c6df
+  by: agent  # c6df
+  actor: jgstern_agent  # c6df
+  clock: 1  # c6df
+  nonce: c6df  # c6df
+  data:  # c6df
+    kind: work_item  # c6df
+    title: "prepr: run the tests a changed data file affects, and last run's failures, in the quick step"  # c6df
+    status: todo_hard  # c6df
+    priority: 3  # c6df
+    parent:  # c6df
+    tags:  # c6df
+    - prepr  # c6df
+    - tooling  # c6df
+    isbefore: []  # c6df
+    duplicate_of: []  # c6df
+    not_duplicate_of: []  # c6df
+    pr_ref:  # c6df
+    description: "**Problem.** A pre-PR run (`scripts/prepr`) finds fast test failures late. The tests that read a changed data file (an I/O catalogue YAML, docs, playbooks) run only in step 7, the self-selected run, after the security self-check (5) and the typed self-map (6), 20-35 minutes each. On 2026-12-14 six runs over two catalogue PRs stopped there, each on a new fast test that reads the catalogue being edited; each fix cost a full rerun of about an hour.\n\n**Change.**\n1. smart-test: a mode that runs ONLY its data-derived unions -- the tests it already selects because a data file changed (`CATALOGUE_GATE_TESTS` from `scripts/catalogue_gate_terms.py`, the root-suite union, the docs and playbook unions; scripts/smart-test, about lines 2450-2540) -- without the import-graph selection.\n2. prepr step 2 (quick tests): when the change touches a data file, run that mode; and always run last run's failures in this checkout (`--lf --last-failed-no-failures none`; pytest's record survives prepr runs and the fail-grace stop is graceful, so it is written).\n3. The verdict line names what step 2 ran.\n\n**Not measured.** How long the data-derived set takes (a similar grep finds about 208 test files; the root suite is about 78 s).\n\nCLOSE WHEN: a prepr run on a change that edits a catalogue YAML runs the data-derived tests and last run's failures in step 2, shown by a test of prepr and by one real run's log, and its verdict says so."  # c6df
+    fields: {}  # c6df
+- op: update  # 2c59
+  at: '2026-12-15T01:06:15Z'  # 2c59
+  by: agent  # 2c59
+  actor: jgstern_agent  # 2c59
+  clock: 2  # 2c59
+  nonce: 2c59  # 2c59
+  set:  # 2c59
+    title: "prepr runs smart-test's front group (the tests its rules name as likely failures) and last run's failures in the quick step; every selection rule fronts its tests"  # 2c59
+    description: "**Problem.** A pre-PR run (`scripts/prepr`) finds fast test failures late. On 2026-12-14 six runs over two catalogue PRs stopped in step 7 (the self-selected smart-test run), after the security self-check and the typed self-map (20-35 minutes each); each fix cost a full rerun of about an hour.\n\n**Evidence (~/hypergumbo_lab_notebook/run_records.jsonl, `order.failed_at`).** smart-test already orders a run failure-first by WHY it selected each test (changed test file, ran a changed block, cites a changed file, read a changed file), then by cost, and records where failures stood. The day's catalogue failures were named by NO front rule and sat late: positions 617/1275, 686/1275, 1251/1275, 636 and 695/1042, 1112/1201, 1386 and 1391/1461 (test files in run order). Earlier failures that the `reads_changed` rule fronted stood at 93, 101, 155. Every one of the late ones reads the I/O catalogue the change edited, and smart-test selected each through its catalogue grep union (`CATALOGUE_GATE_TESTS`, scripts/smart-test about lines 2450-2540), which is not a front rule.\n\n**Change.**\n1. smart-test: every selection rule that names a test for its relation to the changed files (the catalogue, docs and playbook unions as well as the four existing front rules) is a front rule, so a rule added later is fronted without a second edit. Also find why `reads_changed` missed tests that load the edited catalogue (unverified guess: the catalogue is cached once per worker process, so the read is recorded against whichever test loaded it first).\n2. prepr step 2 (quick tests) runs smart-test's front group, the files its rules name as likely failures whatever those rules are, plus last run's failures in this checkout (`--lf --last-failed-no-failures none`; pytest's record survives prepr runs, and the fail-grace stop is graceful, so it is written).\n3. The verdict line names what step 2 ran.\n\n**Measured.** The catalogue-gate files alone (262) in step 2: 10,075 tests in 2 min 4 s (prepr_z4, 2026-12-15).\n\nCLOSE WHEN: on a change that edits a catalogue YAML, the tests the catalogue union selects are fronted in smart-test's run order (shown by a run record), prepr step 2 runs the front group and last run's failures (shown by a test of prepr and one real run's log), and the verdict says what step 2 ran."  # 2c59
+- op: discuss  # fbad
+  at: '2026-12-15T01:06:15Z'  # fbad
+  by: agent  # fbad
+  actor: jgstern_agent  # fbad
+  clock: 3  # fbad
+  nonce: fbad  # fbad
+  message: "Reworded (owner, 2026-12-15): keyed on smart-test's own front rules rather than on data files, after reading the run records; the catalogue union is the front-rule gap they show."  # fbad
+- op: update  # c563
+  at: '2026-12-15T01:21:56Z'  # c563
+  by: agent  # c563
+  actor: jgstern_agent  # c563
+  clock: 4  # c563
+  nonce: c563  # c563
+  set:  # c563
+    title: "Every smart-test selection rule fronts its tests, and prepr's quick and self-selected runs become one run ahead of the self-check and self-map"  # c563
+    description: "**Problem.** A pre-PR run (`scripts/prepr`) finds fast test failures late. On 2026-12-14 six runs over two catalogue PRs stopped in step 7 (the self-selected smart-test run), after the security self-check (5) and the typed self-map (6), 20-35 minutes each; each fix cost a full rerun of about an hour. Step 7 caused six of the day's seven stops; 5 and 6 caused one between them.\n\n**Evidence.**\n- Run records (~/hypergumbo_lab_notebook/run_records.jsonl, `order.failed_at`): smart-test orders a run failure-first by why it selected each test (changed test file, ran a changed block, cites a changed file, read a changed file), then by cost, and stops 15 s after the first failure. The day's catalogue failures were named by no front rule and sat at positions 617-1391 of 1042-1461 files; failures a rule fronted sat at 93-155. Those tests were selected by the catalogue grep union (`CATALOGUE_GATE_TESTS`, scripts/smart-test about lines 2450-2540), which is not a front rule; the \"read a changed file\" rule missed them (cause not found; unverified guess: the catalogue is cached once per worker process).\n- Nothing in steps 5 or 6 feeds step 7: the self-check writes a temp file it deletes, the self-map works under ~/.cache, smart-test selects from its own stored graphs; they share only the test lock. Steps 1, 3 and 4 only read. Step 2 (quick tests) feeds step 7 only as selection evidence (its read record) and pytest's last-failed record.\n- Step 2 is not a subset of step 7: besides the caller's test files it always runs the docs prose gates and, on a src change, the call-anchor gates and the allowlist-commands live tree. Whether step 7's selection picks those up is not checked. smart-test cannot add named files to a self-selected run (naming a file makes an explicit run).\n- The catalogue-gate files alone (262) ran in 2 min 4 s with 3 workers and no coverage (prepr_z4).\n\n**Change.**\n1. smart-test: every selection rule that names a test for its relation to the change fronts it (the catalogue, docs and playbook unions included), so a rule added later is fronted with no second edit; last run's failures in this checkout are a front rule; the docs prose gates (always) and the source gates (on a src change) become a selection rule, fronted.\n2. prepr: steps 2 and 7 become one self-selected run, after the seconds-long checks (1, 3, 4) and before the self-check and the typed self-map; the header's \"why this order\" says why, with the failure counts above.\n\nCLOSE WHEN: on a change that edits a catalogue YAML, a run record shows the catalogue union's tests fronted; a test of prepr and one real run's log show the single self-selected run running before the self-check and the self-map and including the docs and source gates."  # c563
+- op: discuss  # 5a7d
+  at: '2026-12-15T01:21:56Z'  # 5a7d
+  by: agent  # 5a7d
+  actor: jgstern_agent  # 5a7d
+  clock: 5  # 5a7d
+  nonce: 5a7d  # 5a7d
+  message: "Reworded (owner, 2026-12-15): steps 2 and 7 combined and moved ahead of 5 and 6, after checking that nothing in 5 or 6 feeds 7 and that 1, 3, 4 only read. Still deferred to later this week."  # 5a7d
+- op: discuss  # 75a0
+  at: '2026-12-15T04:16:52Z'  # 75a0
+  by: agent  # 75a0
+  actor: jgstern_agent  # 75a0
+  clock: 6  # 75a0
+  nonce: 75a0  # 75a0
+  message: "PR #2671 merged (dev 81120cd23). prepr runs one self-selected run (named files via SMART_TEST_ALSO, early docs/source gates) after the seconds-long checks and before self-claims and the typed self-map; smart-test fronts every relation rule (catalogue_reads, docs_reads, playbook_reads, fixture_reads, confidence_gate, early_gate, named) and failed_last. Evidence so far: tests/test_prepr.py (order, red test run stops before the analyses, quick files ride in the run) and prepr_zk2's real run, whose .ci/run-order-front.txt fronted named 1, early_gate 7, playbook_reads 1. Not yet shown (the close condition): a catalogue-editing run fronting catalogue_reads — the next WI-zihuh catalogue PR is that run; close then."  # 75a0
+- op: update  # 9e25
+  at: '2026-12-15T06:32:43Z'  # 9e25
+  by: agent  # 9e25
+  actor: jgstern_agent  # 9e25
+  clock: 7  # 9e25
+  nonce: '9e25'  # 9e25
+  set:  # 9e25
+    status: done  # 9e25
+- op: discuss  # bc4e
+  at: '2026-12-15T06:32:43Z'  # bc4e
+  by: agent  # bc4e
+  actor: jgstern_agent  # bc4e
+  clock: 8  # bc4e
+  nonce: bc4e  # bc4e
+  message: "Closed on its CLOSE WHEN, with behavioral evidence from real runs on the WI-zihuh catalogue PR (merged dev fff189c5e):\n(1) Catalogue edit -> catalogue union fronted: run_records.jsonl order.front on that branch reads catalogue_reads 262, early_gate 7, docs_reads 19, cites_changed 80, named 1; the first failing run's order.failed_at put test_dropin_and_storage_rows.py at position 357 of 1063 under catalogue_reads (it stopped at 4 min instead of after the hour of analyses).\n(2) A test of prepr: test_a_red_test_run_stops_the_run_before_the_long_analyses and the inverted order tests in tests/test_prepr.py (PR #2671). One real run's log (prepr_gr3/prepr.txt): \"self-selected run rc=0\" precedes \"check-self-claims rc=0\" and the typed self-map line; its manifest includes the source gate tests/test_check_allowlist_commands.py and the docs gates test_readme_prose, test_cli_docs_prose_gate, test_spec_* (four files).\nFollow-up in the same PR: the fixture rule no longer fronts (it fronted 586 files on a fixture edit, diluting the fronted group).\nNOT ASSERTED: that fronting shortens a red run on average; that the cost sort's divide-by-10 weight is right.\nRESIDUAL: none filed."  # bc4e

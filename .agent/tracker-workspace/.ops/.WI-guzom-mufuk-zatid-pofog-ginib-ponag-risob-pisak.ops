@@ -1,0 +1,38 @@
+- op: create  # de5d
+  at: '2026-12-13T08:41:34Z'  # de5d
+  by: agent  # de5d
+  actor: jgstern_agent  # de5d
+  clock: 1  # de5d
+  nonce: de5d  # de5d
+  data:  # de5d
+    kind: work_item  # de5d
+    title: "htrac setup's generated AGENTS.md block and the tracker's user-facing output name htrac, not scripts/tracker, and link no codeberg/iterabloom URL"  # de5d
+    status: todo_soft  # de5d
+    priority: 2  # de5d
+    parent:  # de5d
+    tags:  # de5d
+    - tracker  # de5d
+    - htrac_standalone  # de5d
+    - setup  # de5d
+    isbefore:  # de5d
+    - WI-rolil-riviv-zurib-situk-nidav-hasaz-sujod-mimit  # de5d
+    duplicate_of: []  # de5d
+    not_duplicate_of: []  # de5d
+    pr_ref:  # de5d
+    description: "GOAL: what htrac setup writes into an adopting repo, and what the tracker prints to its users, names the htrac command and links no Codeberg or iterabloom URL.\n\nPer ~/hypergumbo_lab_notebook/htrac_standalone_packaging_plan_12042026_2246.md §3 WP-6/WP-7, §5 Step 1.\n\nFACTS (dev 693c725c2, packages/hypergumbo-tracker/src/hypergumbo_tracker):\n- The managed AGENTS.md block (MANAGED_BLOCK_CONTENT, setup.py ~380-486) opens \"The project uses [htrac](https://codeberg.org/iterabloom/hypergumbo)\" (setup.py:383) and names scripts/tracker throughout.\n- \"scripts/tracker\" occurs 4 times in cli.py, 25 in setup.py (including the TRACKER_CONCEPTS suggestion strings, setup.py:262 on) and 3 in stop_hook.py.\n- Other Codeberg strings: sync.py:464 (a docstring example) and sync.py:1982 (the dormant Forgejo backend's default API base): decide whether either reaches a user.\n- Owned elsewhere: the wrong statuses in the same block are WI-mudov-sasuv-gopog-fimob-hosas-vobid-nadun-lufad; making the shims opt-in is its own item.\n\nOPEN POINT TO SETTLE IN THE PR: always print htrac, or print the shim's name when the repo has the wrapper shim (hypergumbo's AGENTS.md tells agents scripts/tracker). Hypergumbo's AGENTS.md has no managed block, so this changes no governance file here.\n\nTO DO: replace scripts/tracker with htrac (per the open point) in the block, the concept suggestions and user-facing output; point the link at the PyPI page or the GitHub repo.\n\nCLOSE WHEN: a test over setup's generated files and over the CLI's and stop hook's user-facing strings finds no codeberg or iterabloom, and no scripts/tracker except where the settled rule allows it."  # de5d
+    fields: {}  # de5d
+- op: update  # 1184
+  at: '2026-12-13T17:35:29Z'  # 1184
+  by: agent  # 1184
+  actor: jgstern_agent  # 1184
+  clock: 2  # 1184
+  nonce: '1184'  # 1184
+  set:  # 1184
+    status: done  # 1184
+- op: discuss  # 64df
+  at: '2026-12-13T17:35:29Z'  # 64df
+  by: agent  # 64df
+  actor: jgstern_agent  # 64df
+  clock: 3  # 64df
+  nonce: 64df  # 64df
+  message: "Merged in PR #2638 (dev 117fd5b08; tracker 0.13.0). Two independent reviews of the branch, every finding fixed. PREPR_FINAL=1 DONE (htrac_12132026/prepr_final), then PARTIAL after a test-only CI fix (prepr_rerun2). Hypergumbo's own checkout checked live on dev (htrac_12132026/hypergumbo_live_check.txt): sync target ('origin','dev'), journal root ~/hypergumbo_lab_notebook/tracker-ops-journal, a read-only command prints no banner.\n\nCLOSE WHEN met: tests/test_user_facing_command_name.py scans the CLI's, setup's and the stop hook's user-facing string literals (ast, non-docstring) and finds no codeberg, iterabloom or scripts/tracker outside the settled rule; test_standalone_integration.py checks setup's generated files and every command's output for the same words in a fresh repo, both modes (the tracker's own install path cut out, since CI checks out under github.com/iterabloom/)."  # 64df

@@ -1,0 +1,37 @@
+- op: create  # 0e3b
+  at: '2026-12-13T23:37:50Z'  # 0e3b
+  by: agent  # 0e3b
+  actor: jgstern_agent  # 0e3b
+  clock: 1  # 0e3b
+  nonce: 0e3b  # 0e3b
+  data:  # 0e3b
+    kind: work_item  # 0e3b
+    title: "A committed config.yaml.template cannot turn on the precedence gate (only config.yaml or the protected config can); the tracker says it ignored it"  # 0e3b
+    status: todo_hard  # 0e3b
+    priority: 2  # 0e3b
+    parent:  # 0e3b
+    tags:  # 0e3b
+    - tracker  # 0e3b
+    - htrac_standalone  # 0e3b
+    - security  # 0e3b
+    isbefore: []  # 0e3b
+    duplicate_of: []  # 0e3b
+    not_duplicate_of: []  # 0e3b
+    pr_ref:  # 0e3b
+    description: "OWNER RULING (2026-12-13, option B): a committed config.yaml.template cannot turn on the precedence gate. Only the clone's own config.yaml or the host-protected config (/etc/hypergumbo-tracker/...) can.\n\nWHY: the gate (stop_hook.precedence_gate.enabled) sends item titles and a message's [[tag]] to openrouter.ai. Sending data off the machine is the choice of whoever owns the machine and the key, not of whoever last edited a shared file. The template reaches every clone without a local config.yaml, any account with repository write (the agent included) and any merged pull request can change it, and an OPENROUTER_API_KEY present for other tools is not consent.\n\nBEHAVIOUR: when the config in force is the template and it sets the gate on, the tracker treats it as off and says so in one line (e.g. \"the committed template enables the precedence gate; this clone ignores that; set it in config.yaml to use it\"), in htrac setup and where guidance is generated; config.yaml and the protected config work as today. The model key may still come from the template (it sends nothing by itself).\n\nCLOSE WHEN: tests show (1) a template with the gate on, no config.yaml: the gate is off and the one-line notice is printed; (2) the same in config.yaml: on; (3) the same in the protected config: on; and README's config table states the rule."  # 0e3b
+    fields: {}  # 0e3b
+- op: update  # 8cd1
+  at: '2026-12-14T01:58:03Z'  # 8cd1
+  by: agent  # 8cd1
+  actor: jgstern_agent  # 8cd1
+  clock: 2  # 8cd1
+  nonce: 8cd1  # 8cd1
+  set:  # 8cd1
+    status: done  # 8cd1
+- op: discuss  # 3bd3
+  at: '2026-12-14T01:58:03Z'  # 3bd3
+  by: agent  # 3bd3
+  actor: jgstern_agent  # 3bd3
+  clock: 3  # 3bd3
+  nonce: 3bd3  # 3bd3
+  message: "Fixed in PR #2648 (owner ruling B). CLOSE WHEN, each part, by test (tests/test_precedence_gate_source.py, production paths: load_config, setup check 5, generate_guidance; protected root redirected to tmp):\n(1) template with the gate on, no config.yaml: gate off and the one-line notice printed -- test_a_template_that_turns_the_gate_on_leaves_it_off_and_says_so (load_config gives precedence_gate_enabled False and notices == (TEMPLATE_GATE_NOTICE,); _check_config_template returns warn with the notice; generate_guidance prints it on stderr once).\n(2) the same in config.yaml: on -- test_the_clones_own_config_turns_it_on (no notice).\n(3) the same in the protected config: on -- test_the_protected_config_turns_it_on.\nREADME's config table states the rule (stop_hook.precedence_gate.enabled row). Also: the template may still name the model (test_the_template_may_still_name_the_model). check-package-coverage tracker: 100%.\n\nNOT ASSERTED: a live run on this host (its protected root refuses a fresh repo's config, so the template path cannot be exercised live here); other template settings that send data off the machine (none known to me; not swept).\nRESIDUAL: none filed."  # 3bd3

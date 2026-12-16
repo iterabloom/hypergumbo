@@ -35,7 +35,7 @@ from hypergumbo_tracker.cli import (
     _changes_to_dict,
     _describe_changes,
     _short_id,
-    _warn_unread_human_messages,
+    _warn_unread_messages,
     main,
     textconv_main,
 )
@@ -140,7 +140,7 @@ class TestFormatting:
         assert "not_duplicate_of" in result
         assert "CROSS-TIER CONFLICT" in result
         assert "(1 entries)" in result
-        assert "a (agent): m" in result
+        assert "a (agent; for: not recorded): m" in result
 
     def test_item_to_dict(self) -> None:
         item = CompiledItem(
@@ -239,7 +239,7 @@ class TestInitCommand:
         with pytest.raises(SystemExit) as exc:
             main(["--tracker-root", str(root), "init"])
         assert exc.value.code == EXIT_USER_ERROR
-        assert "requires human authority" in capsys.readouterr().err
+        assert "requires a person" in capsys.readouterr().err
         assert not (root / "tracker" / ".ops").exists(), "refused init must not create dirs"
 
     def test_init_reads_agent_patterns_from_an_existing_config(
@@ -549,10 +549,10 @@ class TestReadCommands:
         assert "WI-a" in out
         # Should show unread message notice for WI-b
         assert "WI-b" in out
-        assert "unread human message" in out.lower()
+        assert "unread message(s) from a person" in out.lower()
         # Should show usage hint
-        assert "tracker show" in out
-        assert "tracker discuss" in out
+        assert "htrac show <ID>" in out
+        assert "htrac discuss <ID>" in out
 
     def test_ready_no_unread_notice_when_none(
         self, tmp_path: Path, capsys: pytest.CaptureFixture,
@@ -643,7 +643,31 @@ class TestReadCommands:
         self, tmp_path: Path, capsys: pytest.CaptureFixture,
         mock_agent_uid: None,
     ) -> None:
-        """Items where the agent already replied should not show as unread."""
+        """Items where this agent already replied are not unread to it."""
+        tracker_root = _setup_tracker(tmp_path)
+        ops_dir = tracker_root / "tracker" / ".ops"
+        _add_item_with_discussion(
+            ops_dir, "WI-c",
+            discussion_ops=[
+                {"at": "2026-01-02T00:00:00Z", "by": "human",
+                 "actor": "alice", "message": "question?"},
+                {"at": "2026-01-02T01:00:00Z", "by": "agent",
+                 "actor": "test_agent", "message": "answer."},
+            ],
+            status="done",
+        )
+        with pytest.raises(SystemExit) as exc:
+            main(["--tracker-root", str(tracker_root), "ready"])
+        assert exc.value.code == EXIT_SUCCESS
+        out = capsys.readouterr().out
+        assert "unread" not in out.lower()
+
+    def test_ready_another_agents_reply_does_not_answer_for_this_one(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture,
+        mock_agent_uid: None,
+    ) -> None:
+        """Read state is per reader (ADR-0067): bot's reply leaves the
+        question unread to test_agent."""
         tracker_root = _setup_tracker(tmp_path)
         ops_dir = tracker_root / "tracker" / ".ops"
         _add_item_with_discussion(
@@ -659,8 +683,7 @@ class TestReadCommands:
         with pytest.raises(SystemExit) as exc:
             main(["--tracker-root", str(tracker_root), "ready"])
         assert exc.value.code == EXIT_SUCCESS
-        out = capsys.readouterr().out
-        assert "unread" not in out.lower()
+        assert "WI-c" in capsys.readouterr().out
 
     def test_show(self, tmp_path: Path, capsys: pytest.CaptureFixture,
                   mock_agent_uid: None) -> None:
@@ -1321,9 +1344,47 @@ class TestWriteCommands:
             ])
         assert exc.value.code == EXIT_USER_ERROR
         out = capsys.readouterr().out
-        assert "unread message from the human" in out
+        assert "unread message from a person" in out
         assert "Please investigate this" in out
         assert "--ack-thread" in out
+
+    def test_a_person_posting_after_their_own_message_is_not_gated(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture,
+        mock_human_uid: None,
+    ) -> None:
+        """WI-lodap: a person's second message in a row was refused as
+        coming after an unread message from the human (their own)."""
+        tracker_root = _setup_tracker(tmp_path)
+        _add_item(tracker_root / "tracker-workspace" / ".ops", "WI-test")
+        for message in ("first message", "second message, same person"):
+            with pytest.raises(SystemExit) as exc:
+                main([
+                    "--tracker-root", str(tracker_root),
+                    "discuss", "WI-test", message,
+                ])
+            assert exc.value.code == EXIT_SUCCESS
+        out = capsys.readouterr().out
+        assert "unread message" not in out
+        assert "--ack-thread" not in out
+
+    def test_a_person_posting_after_another_persons_message_is_not_gated(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture,
+        mock_human_uid: None,
+    ) -> None:
+        """The gate is the agent's: it stops the agent replying to a person
+        it has not read. A person adding to the thread is not that."""
+        tracker_root = _setup_tracker(tmp_path)
+        _add_item_with_discussion(
+            tracker_root / "tracker-workspace" / ".ops", "WI-test", [
+                {"at": "2026-01-02T01:00:00Z", "by": "human",
+                 "actor": "alice", "message": "Please investigate this"},
+            ])
+        with pytest.raises(SystemExit) as exc:
+            main([
+                "--tracker-root", str(tracker_root),
+                "discuss", "WI-test", "Agreed",
+            ])
+        assert exc.value.code == EXIT_SUCCESS
 
     def test_discuss_proceeds_with_ack_thread(
         self, tmp_path: Path, capsys: pytest.CaptureFixture,
@@ -1409,7 +1470,7 @@ class TestWriteCommands:
             ])
         assert exc.value.code == EXIT_SUCCESS
         out = capsys.readouterr().out
-        assert "unread message from the human" not in out
+        assert "unread message from a person" not in out
 
     def test_discuss_no_warning_on_clear(
         self, tmp_path: Path, capsys: pytest.CaptureFixture,
@@ -1429,7 +1490,7 @@ class TestWriteCommands:
             ])
         assert exc.value.code == EXIT_SUCCESS
         out = capsys.readouterr().out
-        assert "unread message from the human" not in out
+        assert "unread message from a person" not in out
 
     def test_discuss_no_warning_on_summarize(
         self, tmp_path: Path, capsys: pytest.CaptureFixture,
@@ -1449,7 +1510,7 @@ class TestWriteCommands:
             ])
         assert exc.value.code == EXIT_SUCCESS
         out = capsys.readouterr().out
-        assert "unread message from the human" not in out
+        assert "unread message from a person" not in out
 
     def test_discuss_shows_prior_transcript(
         self, tmp_path: Path, capsys: pytest.CaptureFixture,
@@ -1560,17 +1621,17 @@ class TestWriteCommands:
             ])
         assert exc.value.code == EXIT_SUCCESS
         out = capsys.readouterr().out
-        assert "unread message from the human" in out
+        assert "unread message from a person" in out
         assert "Check this please" in out
 
     def test_warn_unread_silently_handles_missing_item(
         self, tmp_path: Path, mock_agent_uid: None,
     ) -> None:
-        """_warn_unread_human_messages returns silently for nonexistent items."""
+        """_warn_unread_messages returns silently for nonexistent items."""
         tracker_root = _setup_tracker(tmp_path)
         ts = TrackerSet(tracker_root)
         # Should not raise — the caller handles the error
-        _warn_unread_human_messages("WI-nonexistent", ts)
+        _warn_unread_messages("WI-nonexistent", ts)
 
 
 # ---------------------------------------------------------------------------
@@ -4019,8 +4080,8 @@ class TestFormatItemFullDiscussion:
         )
         result = _format_item_full(item)
         assert "(2 entries)" in result
-        assert "jgstern (human): Please investigate" in result
-        assert "test_agent (agent): On it" in result
+        assert "jgstern (person): Please investigate" in result
+        assert "test_agent (agent; for: not recorded): On it" in result
 
     def test_summary_entry_prefix(self) -> None:
         item = CompiledItem(
@@ -4472,7 +4533,7 @@ class TestCheckMessages:
         with pytest.raises(SystemExit) as exc:
             main(["--tracker-root", str(tracker_root), "check-messages"])
         assert exc.value.code == EXIT_SUCCESS
-        assert "(no unread human messages)" in capsys.readouterr().out
+        assert "(no unread messages from a person)" in capsys.readouterr().out
 
     def test_item_with_trailing_human_message(
         self, tmp_path: Path, capsys: pytest.CaptureFixture,
@@ -4883,13 +4944,13 @@ class TestAutoSync:
                     "hypergumbo_tracker.sync.preflight_check",
                 ) as mock_pre:
                     mock_pre.return_value = PreflightResult(
-                        ok=False, error="auto-pr in flight",
+                        ok=False, error="a pull request is in flight",
                     )
                     _maybe_auto_sync(tmp_path)
 
         captured = capsys.readouterr()
         assert "preflight failed" in captured.err
-        assert "auto-pr in flight" in captured.err
+        assert "a pull request is in flight" in captured.err
 
     def test_sync_failure_warns(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
@@ -5198,8 +5259,11 @@ class TestAutoSyncPrWaitGate:
                 mock_sync.assert_called_once()
 
         captured = capsys.readouterr()
-        assert "waiting for in-flight PR" in captured.err
-        assert "in-flight PR finished" in captured.err
+        assert (
+            "auto-sync: a pull request is in flight: waiting for .git/PR_PENDING, "
+            "the pull-request gate file"
+        ) in captured.err
+        assert "auto-sync: .git/PR_PENDING removed, proceeding with sync" in captured.err
 
     def test_pr_pending_wait_timeout(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
@@ -5235,7 +5299,9 @@ class TestAutoSyncPrWaitGate:
                 mock_pre.assert_not_called()
 
         captured = capsys.readouterr()
-        assert "timed out waiting for in-flight PR" in captured.err
+        assert (
+            "auto-sync: timed out waiting for .git/PR_PENDING to be removed"
+        ) in captured.err
 
     def test_no_pr_pending_skips_wait(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
@@ -5276,8 +5342,7 @@ class TestAutoSyncPrWaitGate:
                 mock_sync.assert_called_once()
 
         captured = capsys.readouterr()
-        # Should NOT contain "waiting for in-flight PR"
-        assert "waiting for in-flight PR" not in captured.err
+        assert "PR_PENDING" not in captured.err
 
 
 class TestAutoSyncEarlyGateCheck:

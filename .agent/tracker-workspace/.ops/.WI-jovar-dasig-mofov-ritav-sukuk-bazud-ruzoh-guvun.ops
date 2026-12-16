@@ -1,0 +1,37 @@
+- op: create  # 51fa
+  at: '2026-12-13T08:42:18Z'  # 51fa
+  by: agent  # 51fa
+  actor: jgstern_agent  # 51fa
+  clock: 1  # 51fa
+  nonce: 51fa  # 51fa
+  data:  # 51fa
+    kind: work_item  # 51fa
+    title: "A default_status config key: a fresh repo's new items default to todo_soft; a config without the key, hypergumbo's included, keeps today's default (ruling D5)"  # 51fa
+    status: todo_soft  # 51fa
+    priority: 3  # 51fa
+    parent:  # 51fa
+    tags:  # 51fa
+    - tracker  # 51fa
+    - htrac_standalone  # 51fa
+    - developer_experience  # 51fa
+    isbefore: []  # 51fa
+    duplicate_of: []  # 51fa
+    not_duplicate_of: []  # 51fa
+    pr_ref:  # 51fa
+    description: "GOAL: a new item in a freshly set-up repo defaults to todo_soft, through an explicit default_status config key; every existing config without the key, hypergumbo's included, keeps today's default.\n\nPer ~/hypergumbo_lab_notebook/htrac_standalone_packaging_plan_12042026_2246.md §4 gap 7, §5 Step 1, owner ruling D5 (2026-12-13, plan §8).\n\nFACTS (dev 693c725c2):\n- There is no default-status setting. store.py:1285-1299: with no --status, the default is the first entry of stop_hook.blocking_statuses that the kind allows (else allowed_statuses[0]; else \"todo_hard\").\n- todo_soft is not non-blocking: the built-in defaults block on both (blocking_statuses: [todo_hard, todo_soft], models.py:692) and _POLICY_TEMPLATE says todo_soft blocks stopping. The gain is the label (\"resolve normally\", not \"investigate deeply, assume structural\").\n- A fresh repo's config comes from the built-in defaults (_DEFAULT_CONFIG_RAW, models.py:667): setup generates config.yaml.template from it (setup.py:785-791) and load_config falls back to it (models.py:775).\n\nTO DO: add default_status (validated against the statuses; per kind if a kind's allowed statuses exclude it, as invariants do); _DEFAULT_CONFIG_RAW carries default_status: todo_soft; ABSENT key = today's rule (do not get todo_soft by reordering blocking_statuses: that hides a second meaning in the list's order). Hypergumbo keeps todo_hard by having no key, consistent with its \"when in doubt, use todo_hard\".\n\nCLOSE WHEN: tests show add with no --status gives todo_soft from the built-in defaults, today's default from a config without the key, the configured value when set, and an invariant still defaults to an invariant status."  # 51fa
+    fields: {}  # 51fa
+- op: update  # da09
+  at: '2026-12-13T17:35:30Z'  # da09
+  by: agent  # da09
+  actor: jgstern_agent  # da09
+  clock: 2  # da09
+  nonce: da09  # da09
+  set:  # da09
+    status: done  # da09
+- op: discuss  # 1826
+  at: '2026-12-13T17:35:31Z'  # 1826
+  by: agent  # 1826
+  actor: jgstern_agent  # 1826
+  clock: 3  # 1826
+  nonce: '1826'  # 1826
+  message: "Merged in PR #2638 (dev 117fd5b08; tracker 0.13.0). Two independent reviews of the branch, every finding fixed. PREPR_FINAL=1 DONE (htrac_12132026/prepr_final), then PARTIAL after a test-only CI fix (prepr_rerun2). Hypergumbo's own checkout checked live on dev (htrac_12132026/hypergumbo_live_check.txt): sync target ('origin','dev'), journal root ~/hypergumbo_lab_notebook/tracker-ops-journal, a read-only command prints no banner.\n\nCLOSE WHEN met (d497e7de8, default_status; 73706ed59 type validation; de8650a92 one models.default_status_for for add and the TUI dialog): tests show add without --status gives todo_soft from the built-in defaults, the old default from a config without the key, the configured value when set, and an invariant still an invariant status. A non-string default_status is a ConfigValidationError."  # 1826

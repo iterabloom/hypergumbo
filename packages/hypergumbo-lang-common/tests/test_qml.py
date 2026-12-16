@@ -328,3 +328,34 @@ class TestQmlCalls:
         assert {dst: meta.get("call_construct") for _, dst, _, meta in rows} == {
             "get": "method", "reset": "method", "c": "method", "f": None, "missing": None}
         assert all(mark is None for _, _, mark, _ in rows)
+
+
+class TestQmlShapeIds:
+    """A ``function`` symbol takes the shape of its ``function_declaration``
+    (WI-gifak decision D2): one skeleton, one shape; another body, another."""
+
+    def test_functions_are_shaped_from_their_declarations(self, tmp_path: Path) -> None:
+        (tmp_path / "Shapes.qml").write_text(
+            "Item {\n"
+            "    property int size: 0\n"
+            "    function alpha(x) { if (x > 1) { return 1; } return 2; }\n"
+            "    function beta(y) { if (y > 2) { return 3; } return 4; }\n"
+            "    function gamma(z) { while (z > 0) { z -= 1; } return z; }\n"
+            "    function outer(a) {\n"
+            "        function inner(b) { return b; }\n"
+            "        return inner(a);\n"
+            "    }\n"
+            "/*\n"
+            "    function commented(c) {\n"
+            "*/\n"
+            "}\n"
+        )
+        syms = {s.name: s for s in analyze_qml(tmp_path).symbols}
+        assert syms["alpha"].shape_id and syms["alpha"].shape_id == syms["beta"].shape_id
+        assert syms["gamma"].shape_id and syms["gamma"].shape_id != syms["alpha"].shape_id
+        assert syms["inner"].shape_id and syms["outer"].shape_id
+        # A line the pattern reads as a function inside a comment: no
+        # declaration in the tree, so no shape.
+        assert syms["commented"].kind == "function"
+        assert syms["commented"].shape_id is None
+        assert syms["size"].shape_id is None and syms["Item"].shape_id is None

@@ -1,0 +1,29 @@
+- op: create  # 2233
+  at: '2026-12-15T06:32:49Z'  # 2233
+  by: agent  # 2233
+  actor: jgstern_agent  # 2233
+  clock: 1  # 2233
+  nonce: '2233'  # 2233
+  data:  # 2233
+    kind: work_item  # 2233
+    title: "scip-python self map: seven C/C++ header slots from vendored grammar sources withhold the self-claims"  # 2233
+    status: todo_hard  # 2233
+    priority: 3  # 2233
+    parent:  # 2233
+    tags:  # 2233
+    - security  # 2233
+    - verify_claims  # 2233
+    - catalogue  # 2233
+    isbefore: []  # 2233
+    duplicate_of: []  # 2233
+    not_duplicate_of: []  # 2233
+    pr_ref:  # 2233
+    description: "**Mechanism.** On the scip-python self map (dev 81120cd23), cpp call edges from vendored tree-sitter grammar sources (tree-sitter-circom and tree-sitter-lean array.h: assert, memcpy, ts_malloc; tree-sitter-wolfram scanner.cc: iswspace, static_cast, Scanner) land on slots named for their #include headers: ./alloc, assert, stdio, stdlib, string, wctype, tree_sitter/parser. No c.yaml grant or row vouches for them, so they withhold every self-claim verdict alongside the io/typing generic declarers (WI-pajoj).\n**Extent.** Seven slots on one map. Not checked: why they do not withhold verdicts on the tree-sitter map (same cpp analyzer?); other vendored C sources.\n**Fix shapes.** c.yaml grants/rows for the libc headers (assert.h's abort writes stderr); ./alloc.h and tree_sitter/parser.h are in-repo files and should resolve first-party; static_cast is a C++ keyword mis-emitted as a call.\nCLOSE WHEN: on a scip-python self map none of the seven names is in _adjudicate_external_modules' unknown set, and no libc I/O function is cleared without a row."  # 2233
+    fields: {}  # 2233
+- op: discuss  # 72a4
+  at: '2026-12-15T08:02:38Z'  # 72a4
+  by: agent  # 72a4
+  actor: jgstern_agent  # 72a4
+  clock: 2  # 72a4
+  nonce: 72a4  # 72a4
+  message: "Correction 2026-12-15: these seven slots do NOT withhold the self-claims. They are in the adjudicator's unknown set on the tree-sitter map too (measured: the same 7, with all 23 verdicts confirmed_with_caveats), so they come from a walk whose result does not gate the verdict; the gate's own count on the scip map before WI-zihuh's PR was 87 modules, and my listing (94) was the union over both callers of _adjudicate_external_modules. The title's claim is wrong. What remains true: cpp call edges from vendored grammar sources carry header module sets no c.yaml grant covers, ./alloc.h and tree_sitter/parser.h are in-repo files treated as external, and static_cast is emitted as a call. Not on the path to switching the gate; whether to keep this item at all is the owner's."  # 72a4

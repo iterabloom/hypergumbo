@@ -11,7 +11,8 @@ This analyzer uses tree-sitter to parse Haskell files and extract:
   (``Yesod Foo``, ``Yesod (App a)``: :func:`_instance_head`)
 - Import statements, and the module's export list — parsed into a tri-state
   that drives ``is_exported`` (an explicit list, an open module, or absent),
-  with an instance following the visibility of its class
+  with an instance exported when the list names its class or its type, each
+  looked up as a word of the instance's name
 - Function call relationships (including external edges for I/O boundary
   matching). A resolved call's confidence interpolates in the ast_call band
   from the resolver grade times a short-name penalty (1-char x 0.15, 2-char
@@ -108,6 +109,13 @@ ADR-0035 producer stable_id through ``overload_arity.declared_arity_stable_id``
 the class).
 Classes keep their table-formula ids. (history: WI-tusad)
 
+Shapes (spec section 6 ``shape_id``): the grammar gives a function no node
+of its own, so its shape is hashed from the run of its type signature and
+every equation of its name, in source order (:func:`_hs_declaration_run`). A
+type class is shaped from its whole declaration only when it holds a default
+method (:func:`_hs_class_has_code`); a class of signatures alone, a data type
+and an instance get none.
+
 ``Symbol.qualified_name`` is ``<Module>.<name>`` for every named top-level
 declaration (function, data, class, instance), the module as the file's
 ``module X.Y where`` header writes it, ``Main`` for a file with no header
@@ -130,6 +138,7 @@ from typing import TYPE_CHECKING, ClassVar, Iterator, NamedTuple, Optional
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
     FileAnalysis,
+    ShapeSource,
     TreeSitterAnalyzer,
     find_child_by_type,
     iter_tree,
@@ -386,12 +395,46 @@ _HS_INSTANCE_DECLARATIONS = frozenset({"instance", "deriving_instance"})
 #: formula downstream).
 _HS_PRODUCER_KINDS = frozenset({"function", "data", "instance"})
 
+#: A function's definitions: equations with arguments, a binding without.
+_HS_EQUATIONS = frozenset({"function", "bind"})
+
+
+def _hs_declaration_run(
+    node: "tree_sitter.Node", name: str, source: bytes,
+) -> list["tree_sitter.Node"]:
+    """What a function's ``shape_id`` is hashed from: its type signature and
+    every equation, in source order (WI-gifak D8).
+
+    The grammar gives a function no node of its own: the ``signature`` and
+    each equation (``function`` / ``bind``) are siblings in the module's
+    ``declarations``, so the shape is the run of them that name ``name``. A
+    signature naming several functions (``f, g :: Int``) names none of them
+    here, as it gives none a ``signature``.
+    """
+    siblings = node.parent.children if node.parent is not None else [node]
+    return [
+        sibling for sibling in siblings
+        if (sibling.type in _HS_EQUATIONS or sibling.type == "signature")
+        and _get_function_name(sibling, source) == name
+    ]
+
+
+def _hs_class_has_code(node: "tree_sitter.Node") -> bool:
+    """Whether a type class holds code: a default method's equation.
+
+    A class of method signatures alone has no body to hash, so it gets no
+    ``shape_id`` (WI-gifak rule (i)).
+    """
+    body = find_child_by_type(node, "class_declarations")
+    return body is not None and any(c.type in _HS_EQUATIONS for c in body.children)
+
 
 def _extract_symbols_from_file(
     tree: "tree_sitter.Tree",
     source: bytes,
     file_path: str,
     run_id: str,
+    shapes: dict[str, ShapeSource],
 ) -> list[Symbol]:
     """Extract all symbols from a parsed Haskell file.
 
@@ -400,6 +443,11 @@ def _extract_symbols_from_file(
     - data_type: Data type definitions
     - class: Type class definitions
     - instance: Instance declarations
+
+    ``shapes`` receives, per symbol id, what its ``shape_id`` is hashed from
+    (``FileAnalysis.shape_from_for_symbol``): a function's signature and
+    equations (:func:`_hs_declaration_run`), and a class that holds a default
+    method.
     """
     symbols: list[Symbol] = []
     seen_names: set[str] = set()
@@ -451,11 +499,13 @@ def _extract_symbols_from_file(
         kind: str,
         signature: Optional[str] = None,
         instance_class: Optional[str] = None,
+        shape_from: Optional[ShapeSource] = None,
     ) -> None:
         """Add a symbol if not already seen.
 
         *instance_class* is an instance's class as written; it becomes the
-        symbol's ``base_classes``.
+        symbol's ``base_classes``. *shape_from* is what its ``shape_id`` is
+        hashed from, if it has one.
         """
         if not name or name in seen_names:
             return  # pragma: no cover - skip empty/duplicate names
@@ -474,11 +524,13 @@ def _extract_symbols_from_file(
             end_col=end_col,
         )
         sym_id = make_symbol_id("haskell", file_path, start_line, end_line, name, kind)
+        if shape_from is not None:
+            shapes[sym_id] = shape_from
         # WI-buvun: is_exported tri-state. No export list = all top-level
         # bindings are exported (Haskell default). With a list, only
         # names explicitly in it are exported. Instances aren't named in
-        # the export list the same way, so they follow the class they
-        # implement — if that's exported, they're externally reachable.
+        # the export list the same way, so one is exported when the list
+        # names its class or its type.
         if exported_names is None:
             is_exported = True
         elif kind == "instance":
@@ -543,7 +595,10 @@ def _extract_symbols_from_file(
             if name:
                 # Look up type signature
                 sig = type_signatures.get(name)
-                add_symbol(node, name, "function", signature=sig)
+                add_symbol(
+                    node, name, "function", signature=sig,
+                    shape_from=_hs_declaration_run(node, name, source),
+                )
 
         elif node.type == "bind":
             # Simple binding (like main = ...) — only module-level
@@ -552,7 +607,10 @@ def _extract_symbols_from_file(
             name = _get_function_name(node, source)
             if name:
                 sig = type_signatures.get(name)
-                add_symbol(node, name, "function", signature=sig)
+                add_symbol(
+                    node, name, "function", signature=sig,
+                    shape_from=_hs_declaration_run(node, name, source),
+                )
 
         elif node.type in _HS_DATA_DECLARATIONS:
             # Data type definition (``data``, or a ``newtype``: one
@@ -567,7 +625,10 @@ def _extract_symbols_from_file(
             name_node = find_child_by_type(node, "name")
             if name_node:
                 name = node_text(name_node, source)
-                add_symbol(node, name, "class")
+                add_symbol(
+                    node, name, "class",
+                    shape_from=node if _hs_class_has_code(node) else None,
+                )
 
         elif node.type in _HS_INSTANCE_DECLARATIONS:
             # Instance declaration
@@ -1409,6 +1470,7 @@ class HaskellAnalyzer(TreeSitterAnalyzer):
 
         file_symbols = _extract_symbols_from_file(
             tree, source, rel_path, run.execution_id,
+            analysis.shape_from_for_symbol,
         )
         analysis.symbols.extend(file_symbols)
 

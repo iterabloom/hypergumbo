@@ -1,0 +1,63 @@
+- op: create  # cd63
+  at: '2026-12-13T02:10:24Z'  # cd63
+  by: agent  # cd63
+  actor: jgstern_agent  # cd63
+  clock: 1  # cd63
+  nonce: cd63  # cd63
+  data:  # cd63
+    kind: work_item  # cd63
+    title: "Analysis reuses nothing across runs below the whole tree: cache each file's first-pass output (about 12% of the Python analyzer on this repo), with the incremental-equals-full test built first"  # cd63
+    status: todo_soft  # cd63
+    priority: 3  # cd63
+    parent:  # cd63
+    tags:  # cd63
+    - perf  # cd63
+    - cache  # cd63
+    isbefore: []  # cd63
+    duplicate_of: []  # cd63
+    not_duplicate_of: []  # cd63
+    pr_ref:  # cd63
+    description: "SUCCESSOR TO WI-madut-bokup-rupas-litap-tamim-sakit-jozoh-javoj, filed 2026-12-13 at the owner's suggestion so that the idea is stated once, against the code and measurements of dev 8e287bd13, with a history of its own. WI-madut (2026-07-23) rested on the premise that a file's analyzer output is a function of that file's bytes, and its notes price the prize at the whole analyzer phase; both are corrected below. The owner parked WI-madut on 2026-08-17 (\"I guess we've mined all the processing efficiency that's reasonable to mine at this point in the hypergumbo project.\"). Filing this item does not queue it: whether and when to build is the owner's decision.\n\nCONDITION. Analysis reuses nothing across runs below the whole tree, so a change to a few files pays a full cold run. Read in the code, not reproduced by a run: the results cache is keyed on <state_hash>/<analyzer_identity> (analyzer_identity.py), and the state hash is of the whole tree.\n\nIDEA. Keep each file's FIRST-PASS analyzer output in a cache keyed on the file's content (a git blob sha is a content hash) and on every other input, and reuse it for files that did not change.\n\nWHAT A PER-FILE CACHE CAN SOUNDLY STAND IN FOR: THE FIRST PASS ONLY.\nThe tree-sitter analyzers and the Python analyzer run two passes (the module docstring of analyze/base.py; analyze_python in py.py). Pass 1 reads one file and extracts its symbols and imports. Pass 2 resolves calls and imports against repo-wide registries merged from every file's pass-1 output (the global symbol registry, class field types, method return types). A file's pass-2 output therefore changes when ANOTHER file changes: it is not a function of the file's own bytes, and a content-keyed cache of it returns stale edges.\nMeasured 2026-12-13, analyze_python run alone on this repository (2,608 files, 542.8 s, one run): pass 1 (_extract_file_analysis) 65.5 s, 12%; pass 2 (_extract_edges) 315.2 s, 58%; the rest of analyze_python, not attributed further, 162.2 s, 30%. So the part this item can replace is about 12% of the Python analyzer here. Not measured: the same split for any tree-sitter analyzer, or on another repository.\nReusing pass-2 output is a different design (record, per file, what its resolution read from other files, and check that on reuse). It is not this item.\n\nTHE KEY. Pass 1 takes the file's path, the repository root and the source roots as well as its bytes: module names and stable ids are built from them (_extract_file_analysis(py_file, repo_root, source_roots)). Two files with the same content at different paths share a blob sha and have different output. The key is at least: blob sha, repo-relative path, source roots, analyzer identity, run configuration. analyzer_identity already covers the installed hypergumbo source, the tree-sitter library version and every grammar package's version for the whole-tree cache, and a per-file key reuses it. A missed input is a silent stale hit, the worst failure this item can have.\n\nPRECONDITIONS.\n- Determinism: MET. `survey --reproducible` exists (WI-sazap, done 2026-12-02, PR #2519).\n- A purity audit of each analyzer's pass 1 (does it read anything but the file, its path and the roots): NOT DONE. The analyzers that override analyze() with their own loop (go, java, js_ts, csharp, kotlin, php and ruby among them) have to be read one by one.\n- The proof, to be built BEFORE any caching code: a differential test that an incremental run after an arbitrary change-set equals a full run, compared as two --reproducible surveys byte for byte, over the bakeoff corpus. NOT BUILT. Until it is green this item is a generator of silent corruption.\n\nWHAT IT CANNOT TOUCH. Pass 2, the linkers and graph post-processing run over the whole repository whatever is cached.\n\nSIZE OF THE PROBLEM, cold runs of this repository, one each (scripts/measure-survey-phase-split.py):\n- 2026-08-17: 139.1 s on the path that declines side outputs; analyzer phase 65.7 s; 1,385 files analysed.\n- 2026-12-13: 934.5 s with side outputs on (they are 39.0 s, sketch 15.0 s); analyzers 634.1 s (67.9%), linkers 138.4 s (14.8%); 3,305 files analysed.\nThe analyzer phase is in both paths and is about ten times what it was, while the repository's Python grew 1.8 times in bytes (28.4 MB to 51.4 MB) and 2.3 times in files. Why is NOT ESTABLISHED, and it bears on this item: if the growth is in pass 2 or in the unattributed 30%, a per-file cache does not address it.\n\nTHE GATE WI-madut SAT BEHIND. WI-kazas's rule gave file-level reuse the band \"tens of minutes on a monorepo\"; this repository measured 15.6 minutes on 2026-12-13. The re-open trigger recorded on WI-madut (\"WI-rukaz reproducing a >60min run\") cannot fire: WI-rukaz is done (2026-10-03, PR #1399) and that run takes 650.6 s.\n\nCLOSE WHEN: (1) the differential test (incremental run equals full run, two --reproducible surveys byte for byte, over the bakeoff corpus) exists and is green; AND (2) survey reuses first-pass output for unchanged files; AND (3) a warm run after a change to a few files of this repository is timed against a cold run and the two figures are recorded here. OR the owner rules that the measured share (about 12% of the Python analyzer on this repository) does not justify building it.\n\nRELATED. WI-madut (the predecessor; its discussion holds the August measurements and the ruling), WI-zagij (package-scoped re-analysis: the same soundness question at a coarser key), WI-kazas (the latency baseline, parked), WI-zomuk, WI-situf and WI-vufad (survey diff, digest and committed survey, open). Measurement scripts: scripts/measure-survey-phase-split.py, scripts/measure-analyzer-scaling.py, scripts/measure-parse-redundancy.py."  # cd63
+    fields: {}  # cd63
+- op: update  # 6e11
+  at: '2026-12-13T02:10:49Z'  # 6e11
+  by: agent  # 6e11
+  actor: jgstern_agent  # 6e11
+  clock: 2  # 6e11
+  nonce: '6e11'  # 6e11
+  set: {}  # 6e11
+  add:  # 6e11
+    not_duplicate_of: [INV-bokim-zutaj-zuhun-mobok-nuvum-losaf-vajuj-ginaf]  # 6e11
+- op: update  # dcca
+  at: '2026-12-13T02:10:50Z'  # dcca
+  by: agent  # dcca
+  actor: jgstern_agent  # dcca
+  clock: 3  # dcca
+  nonce: dcca  # dcca
+  set: {}  # dcca
+  add:  # dcca
+    not_duplicate_of: [INV-juvul-risuf-dojud-logoj-supur-kuvun-fogos-dojod]  # dcca
+- op: update  # 56e1
+  at: '2026-12-13T02:10:50Z'  # 56e1
+  by: agent  # 56e1
+  actor: jgstern_agent  # 56e1
+  clock: 4  # 56e1
+  nonce: '56e1'  # 56e1
+  set: {}  # 56e1
+  add:  # 56e1
+    not_duplicate_of: [WI-rudin-lurok-niguj-jifin-bikoj-bulid-husub-simaj]  # 56e1
+- op: update  # b853
+  at: '2026-12-13T04:49:42Z'  # b853
+  by: agent  # b853
+  actor: jgstern_agent  # b853
+  clock: 5  # b853
+  nonce: b853  # b853
+  set:  # b853
+    title: "Analysis reuses nothing across runs below the whole tree: cache each file's first-pass output (about a third of the Python analyzer on this repo), with the incremental-equals-full test built first"  # b853
+- op: discuss  # 7c66
+  at: '2026-12-13T04:49:42Z'  # 7c66
+  by: agent  # 7c66
+  actor: jgstern_agent  # 7c66
+  clock: 6  # 7c66
+  nonce: 7c66  # 7c66
+  message: "CORRECTION, 2026-12-13. The description's split of the Python analyzer (pass 1 65.5 s, 12%; pass 2 315.2 s, 58%; the rest 162.2 s, 30%) was measured while the analyzer re-read the I/O catalogue on every library-module lookup (WI-hobov, fixed in PR #2628). That reload was 340.8 s of the run and sat in pass 2 and in \"the rest\". On the fixed code the same run is 208.3 s: pass 1 (`_extract_file_analysis`, the part a per-file cache can stand in for) 67.3 s, 32%; pass 2 84.1 s, 40%; the rest 56.8 s, 27% (~/hypergumbo_lab_notebook/hobov_12122026/fixed_runs.txt).\n\nWhat this changes in the description:\n- \"about 12% of the Python analyzer\" is now about a third. The title says so. The seconds for pass 1 are the same (65.5 s then, 67.3 s now).\n- The paragraph that says why the analyzer phase grew tenfold \"is NOT ESTABLISHED\" is superseded: the main cause is established and fixed (WI-hobov). A cold survey of this repository is 562.7 s where it was 934.5 s, its analyzer phase 276.6 s where it was 634.1 s.\n- The close condition and the design are not affected."  # 7c66

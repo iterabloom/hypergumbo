@@ -1,0 +1,20 @@
+- op: create  # 026b
+  at: '2026-12-13T11:09:21Z'  # 026b
+  by: agent  # 026b
+  actor: jgstern_agent  # 026b
+  clock: 1  # 026b
+  nonce: 026b  # 026b
+  data:  # 026b
+    kind: work_item  # 026b
+    title: "SCSS drops a file's symbols when its walk raises part-way"  # 026b
+    status: todo_hard  # 026b
+    priority: 3  # 026b
+    parent:  # 026b
+    tags:  # 026b
+    - found_by_gifak  # 026b
+    isbefore: []  # 026b
+    duplicate_of: []  # 026b
+    not_duplicate_of: []  # 026b
+    pr_ref:  # 026b
+    description: "SCSS: when the walk of a file raises part-way, every symbol of the file is dropped, not only the ones after the error. scss.py ~512 joins the per-file symbols inside the try, so an exception discards what was extracted before it. MATLAB and R had the same pattern and were fixed in the repeat-finder shapes PR (FileAnalysis made before the try, symbols joined after it), with a test that makes extraction raise on the second function.\nRepro: monkeypatch a helper the SCSS walk calls (e.g. its complexity or signature helper) to raise on the second mixin of a file with two mixins; the first mixin is absent from the result.\nSwept: matlab, r (fixed), scheme, racket (join after the try), starlark, cuda, glsl, fortran, julia, puppet (no try around extraction). Not checked: analyzers outside the WI-gifak stage-3 groups.\nCLOSE WHEN: a test that makes the SCSS walk raise part-way keeps the symbols extracted before the error, and the analyzers with a per-file try around extraction are listed as checked."  # 026b
+    fields: {}  # 026b

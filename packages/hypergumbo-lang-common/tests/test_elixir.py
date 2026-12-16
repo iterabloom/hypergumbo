@@ -2500,3 +2500,85 @@ class TestElixirDocstrings:
         func = next((s for s in result.symbols if "run" in s.name), None)
         assert func is not None
         assert func.docstring is None
+
+
+class TestElixirShapeId:
+    """A function's ``shape_id`` is hashed from the run of its clause calls,
+    head and body; a protocol head and a ``@callback`` have no body and take
+    none (spec §6 ``shape_id``, WI-gifak)."""
+
+    def test_clones_share_a_shape_and_another_body_does_not(self, tmp_path: Path) -> None:
+        from hypergumbo_lang_common.elixir import analyze_elixir
+
+        (tmp_path / "shapes.ex").write_text(
+            "defmodule Shapes do\n"
+            "  @callback run(integer) :: integer\n"
+            "  def alpha(x) do\n    if x > 10 do\n      1\n    else\n      2\n    end\n  end\n"
+            "  def beta(y) do\n    if y > 20 do\n      3\n    else\n      4\n    end\n  end\n"
+            "  def gamma(z) do\n    Enum.reduce(1..z, 0, fn n, acc -> acc + n end)\n  end\n"
+            "  def one(0), do: 1\n  def one(n), do: n\n"
+            "  def two(0), do: 1\n"
+            "  defmacro mk(x), do: x\n"
+            "end\n"
+            "defprotocol Size do\n  def size(x)\nend\n"
+        )
+        result = analyze_elixir(tmp_path)
+        by_name = {s.name: s for s in result.symbols if s.kind in ("function", "macro")}
+        for name in ("Shapes.alpha", "Shapes.beta", "Shapes.gamma", "Shapes.one",
+                     "Shapes.two", "Shapes.mk", "Shapes.run", "Size.size"):
+            assert name in by_name, name  # reach
+        assert by_name["Shapes.alpha"].shape_id is not None
+        assert by_name["Shapes.alpha"].shape_id == by_name["Shapes.beta"].shape_id
+        assert by_name["Shapes.gamma"].shape_id != by_name["Shapes.alpha"].shape_id
+        # Every clause is in the shape: a second clause makes another one.
+        assert by_name["Shapes.one"].shape_id is not None
+        assert by_name["Shapes.one"].shape_id != by_name["Shapes.two"].shape_id
+        assert by_name["Shapes.mk"].shape_id is not None
+        assert by_name["Shapes.run"].shape_id is None
+        assert by_name["Size.size"].shape_id is None
+
+
+def test_elixir_shape_keeps_its_control_macros(tmp_path: Path) -> None:
+    """An ``if`` and an ``unless`` of the same arguments, and an ``if`` and a
+    ``max`` call, are different shapes (``_ELIXIR_SHAPE_KEYWORDS``); ordinary
+    function names are not kept."""
+    from hypergumbo_lang_common.elixir import analyze_elixir
+
+    (tmp_path / "kw.ex").write_text(
+        "defmodule Kw do\n"
+        "  def a(x) do\n    if x > 10, do: 1, else: 2\n  end\n"
+        "  def b(y) do\n    if y > 20, do: 3, else: 4\n  end\n"
+        "  def c(x) do\n    unless x > 10, do: 1, else: 2\n  end\n"
+        "  def d(x) do\n    max x > 10, do: 1, else: 2\n  end\n"
+        "  def e(x) do\n    min x > 10, do: 1, else: 2\n  end\n"
+        "end\n"
+    )
+    by_name = {s.name: s.shape_id for s in analyze_elixir(tmp_path).symbols
+               if s.kind == "function"}
+    assert by_name["Kw.a"] is not None  # reach
+    assert by_name["Kw.a"] == by_name["Kw.b"]
+    assert by_name["Kw.c"] != by_name["Kw.a"]
+    assert by_name["Kw.d"] != by_name["Kw.a"]
+    assert by_name["Kw.d"] == by_name["Kw.e"]
+
+
+def test_elixir_shape_ignores_names_and_functions(tmp_path: Path) -> None:
+    """A control word counts only as the identifier a call calls
+    (``_ELIXIR_SHAPE_KEYWORD_HEADS``): a parameter named ``case`` is a name.
+    ``throw/1`` is a ``Kernel`` function, not a control macro: a ``throw``
+    and an ``exit`` call share a shape."""
+    from hypergumbo_lang_common.elixir import analyze_elixir
+
+    (tmp_path / "names.ex").write_text(
+        "defmodule Names do\n"
+        "  def p_case(case), do: case + 1\n"
+        "  def p_x(x), do: x + 1\n"
+        "  def t1(x), do: throw(x)\n"
+        "  def t2(x), do: exit(x)\n"
+        "end\n"
+    )
+    by_name = {s.name: s.shape_id for s in analyze_elixir(tmp_path).symbols
+               if s.kind == "function"}
+    assert by_name["Names.p_case"] is not None  # reach
+    assert by_name["Names.p_case"] == by_name["Names.p_x"]
+    assert by_name["Names.t1"] == by_name["Names.t2"]

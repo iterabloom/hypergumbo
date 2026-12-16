@@ -5,7 +5,7 @@ Merges three Store instances into a single read surface with tier-annotated
 CompiledItems, write routing to the correct tier, tier movement operations
 (promote/demote/stealth/unstealth), scope-aware count_todos, and cross-tier
 duplicate reconciliation (``reconcile()``, which no CLI or hook path calls; the
-``tracker reconcile-reset`` subcommand calls only ``reconcile_reset()``). Also provides human-authority
+``tracker reconcile-reset`` subcommand calls only ``reconcile_reset()``). Also provides person-authority
 message moderation / edit-mode windows (edit_mode_on/off/status, delete_msg,
 undelete_msg, edit_msg_text; WI-zonur), field freeze/drift and lock/unlock,
 the hash_todos circuit-breaker fingerprint, the ops_mtime_signature change
@@ -42,21 +42,24 @@ from pathlib import Path
 from typing import Any
 
 from hypergumbo_tracker.models import (
+    is_person,
     CompiledItem,
     Tier,
     TrackerConfig,
     load_config,
     resolve_actor,
 )
+from hypergumbo_tracker.signing import gate_for
 from hypergumbo_tracker.store import (
     AmbiguousPrefixError,
-    HumanAuthorityError,
+    PersonAuthorityError,
     ItemNotFoundError,
     Store,
     _make_nonce,
     _parse_ops_file,
     _serialize_op,
     compile_ops,
+    seal_op,
 )
 from hypergumbo_tracker.tag_catalog import _TAG_NAME_RE
 
@@ -139,10 +142,14 @@ class TrackerSet:
 
         self._config = config
 
+        # The signature gate (ADR-0066), one for all tiers; None when
+        # signing.mode is off, which costs nothing.
+        gate = gate_for(config, tracker_root)
+
         # Create Store instances
-        self._canonical = Store(canonical_ops, config=config)
-        self._workspace = Store(workspace_ops, config=config)
-        self._stealth = Store(stealth_ops, config=config)
+        self._canonical = Store(canonical_ops, config=config, gate=gate)
+        self._workspace = Store(workspace_ops, config=config, gate=gate)
+        self._stealth = Store(stealth_ops, config=config, gate=gate)
 
         # Tier → Store mapping
         self._tier_stores: dict[Tier, Store] = {
@@ -428,7 +435,7 @@ class TrackerSet:
         self._cache_upsert_item(t, store, full_id)
 
     def edit_mode_on(self, ttl_seconds: int = 1800, cap_max: int = 500) -> None:
-        """Enable edit-mode across all tiers (WI-zonur). Human-authority only.
+        """Enable edit-mode across all tiers (WI-zonur). Reserved to a person.
 
         Writes an edit-mode-on op to every tier's global log so subsequent
         delete-msg / undelete-msg / edit-msg-text ops are authorized regardless
@@ -438,7 +445,7 @@ class TrackerSet:
             store.edit_mode_on(ttl_seconds=ttl_seconds, cap_max=cap_max)
 
     def edit_mode_off(self) -> None:
-        """Close any open edit-mode window across all tiers. Human-authority only."""
+        """Close any open edit-mode window across all tiers. Reserved to a person."""
         for store in self._tier_stores.values():
             store.edit_mode_off()
 
@@ -645,15 +652,15 @@ class TrackerSet:
         self._cache_upsert_item(Tier.WORKSPACE, self._workspace, full_id)
 
     def stealth_item(self, item_id: str) -> None:
-        """Move item from workspace → stealth. Human-authority only.
+        """Move item from workspace → stealth. Reserved to a person.
 
         Raises:
-            HumanAuthorityError: If called by an agent.
+            PersonAuthorityError: If called by an agent.
             TierMovementError: If item is not in workspace.
         """
         by, actor = resolve_actor(self._config.agent_usernames)
-        if by == "agent":
-            raise HumanAuthorityError("stealth requires human authority")
+        if not is_person(by):
+            raise PersonAuthorityError("stealth requires a person")
 
         full_id, store, t = self._resolve_id(item_id)
         if t != Tier.WORKSPACE:
@@ -681,15 +688,15 @@ class TrackerSet:
         self._cache_upsert_item(Tier.STEALTH, self._stealth, full_id)
 
     def unstealth_item(self, item_id: str) -> None:
-        """Move item from stealth → workspace. Human-authority only.
+        """Move item from stealth → workspace. Reserved to a person.
 
         Raises:
-            HumanAuthorityError: If called by an agent.
+            PersonAuthorityError: If called by an agent.
             TierMovementError: If item is not in stealth.
         """
         by, actor = resolve_actor(self._config.agent_usernames)
-        if by == "agent":
-            raise HumanAuthorityError("unstealth requires human authority")
+        if not is_person(by):
+            raise PersonAuthorityError("unstealth requires a person")
 
         full_id, store, t = self._resolve_id(item_id)
         if t != Tier.STEALTH:
@@ -768,7 +775,7 @@ class TrackerSet:
                     store = self._tier_stores[t]
                     try:
                         ops = _parse_ops_file(store.item_path(item_id))
-                        item = compile_ops(ops, item_id)
+                        item = compile_ops(ops, item_id, gate=store.gate)
                         item.cross_tier_conflict = True
                     except Exception:  # noqa: S112  # nosec B112  # pragma: no cover — defensive
                         continue
@@ -806,17 +813,17 @@ class TrackerSet:
         return reconciled
 
     def reconcile_reset(self, item_id: str) -> None:
-        """Human-authority manual reset for persistent conflicts.
+        """Person-authority manual reset for persistent conflicts.
 
         Merges all ops into the canonical tier and removes other copies.
 
         Raises:
-            HumanAuthorityError: If called by an agent.
+            PersonAuthorityError: If called by an agent.
             ItemNotFoundError: If item not found.
         """
         by, actor = resolve_actor(self._config.agent_usernames)
-        if by == "agent":
-            raise HumanAuthorityError("reconcile_reset requires human authority")
+        if not is_person(by):
+            raise PersonAuthorityError("reconcile_reset requires a person")
 
         # Find all tiers containing this item
         present_in: list[Tier] = []
@@ -979,12 +986,14 @@ class TrackerSet:
             "from_tier": ",".join(t.value for t in present_in if t != winner_tier),
             "reason": reason or f"auto-reconciled to {winner_tier.value}",
         }
-        unique_ops.append(reconcile_op)
-
-        # Write merged ops to winner
+        # Write merged ops to winner; the copied ops keep their text's
+        # values (and any sig), the reconcile op is sealed as new.
         serialized_parts: list[str] = []
         for op in unique_ops:
             serialized_parts.append(_serialize_op(op))
+        serialized_parts.append(
+            seal_op(item_id, reconcile_op, winner_store),
+        )
         merged_content = "".join(serialized_parts)
 
         winner_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1042,7 +1051,7 @@ class TrackerSet:
         if path.exists():
             stat = path.stat()
             ops = _parse_ops_file(path)
-            item = compile_ops(ops, item_id)
+            item = compile_ops(ops, item_id, gate=store.gate)
             item.tier = tier
             cache.upsert(item_id, item, stat.st_mtime, stat.st_size)
 

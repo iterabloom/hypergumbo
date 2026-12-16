@@ -1,0 +1,21 @@
+- op: create  # 1707
+  at: '2026-12-16T00:18:19Z'  # 1707
+  by: agent  # 1707
+  actor: jgstern_agent  # 1707
+  clock: 1  # 1707
+  nonce: '1707'  # 1707
+  data:  # 1707
+    kind: work_item  # 1707
+    title: "htrac stop hook: _call_openrouter raises on a JSON reply that is not an object, where its docstring says it returns empty"  # 1707
+    status: todo_hard  # 1707
+    priority: 4  # 1707
+    parent:  # 1707
+    tags:  # 1707
+    - docstring_audit  # 1707
+    - tracker  # 1707
+    isbefore: []  # 1707
+    duplicate_of: []  # 1707
+    not_duplicate_of: []  # 1707
+    pr_ref:  # 1707
+    description: "Found by the 2026-12-15 docstring staleness audit (dev e71bcc2fd): a reviewer flagged it and a default-REJECT verifier re-reproduced it on a fixture of its own (reports under ~/hypergumbo_lab_notebook/staleness_audit_12152026/review and verify). Corpus impact not measured. MECHANISM: stop_hook.py ~471-472: `data.get(...)` raises AttributeError when the reply is not a dict or `choices[0]` is not a dict; that error is not in the except tuple, and neither is http.client.HTTPException. The docstring promises \"\" on any failure including malformed JSON. No visible effect today: `_precedence_gate` catches Exception (~517-520). CLOSE WHEN: a non-object JSON reply and an HTTPException each make `_call_openrouter` return \"\" (tested). r28, v05 (reproduced)."  # 1707
+    fields: {}  # 1707

@@ -1,0 +1,21 @@
+- op: create  # f7fe
+  at: '2026-12-13T10:12:16Z'  # f7fe
+  by: agent  # f7fe
+  actor: jgstern_agent  # f7fe
+  clock: 1  # f7fe
+  nonce: f7fe  # f7fe
+  data:  # f7fe
+    kind: work_item  # f7fe
+    title: "Haskell complexity counts only the first equation of a multi-equation function"  # f7fe
+    status: todo_hard  # f7fe
+    priority: 3  # f7fe
+    parent:  # f7fe
+    tags:  # f7fe
+    - haskell  # f7fe
+    - found_by_gifak  # f7fe
+    isbefore: []  # f7fe
+    duplicate_of: []  # f7fe
+    not_duplicate_of: []  # f7fe
+    pr_ref:  # f7fe
+    description: "REPRO (from the WI-gifak stage-3 group B worker, ~/hg_wt/GIFAK_S3_B.md): a Haskell function of several equations, `f 0 = 0` then `f x = if x > 1 then 1 else 2`, reports cyclomatic_complexity 1: the Haskell analyzer computes it from the FIRST equation only. PureScript sums all equations.\n\nMECHANISM: haskell.py reads the complexity of the first `function` node of a name, while the symbol spans every equation (its shape covers all of them since WI-gifak stage 3).\n\nEFFECT: repeat-finder's --min-complexity drops such functions' clusters as trivial; every consumer of the figure under-reads multi-equation functions.\n\nSWEPT: haskell vs purescript (the worker's comparison). NOT CHECKED: elm, ocaml (`function` match arms), erlang/elixir multi-clause functions, agda clauses, any other language where one symbol spans several sibling nodes.\n\nCLOSE WHEN: a multi-equation Haskell function's complexity counts every equation's decisions (a test with the repro above), and the languages listed under NOT CHECKED are checked and either fixed or filed."  # f7fe
+    fields: {}  # f7fe

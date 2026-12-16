@@ -82,6 +82,88 @@ codes and a configuration key differ from 10.x.
 
 ---
 
+## 11.1.0 — 2026-12-15
+
+> `repeat-finder --json` carries its own `schema_version`, 0.2.0 (it carried
+> the shared read-view version, 0.1.0). No `SCHEMA_VERSION`,
+> `confidence_model`, `stable_id_scheme` or other `--json` envelope version
+> changes.
+
+### At a glance
+
+- **`repeat-finder` finds clones in 75 languages instead of 42.** Newly
+  compared: Agda, CMake, Clojure, Common Lisp, CUDA, Circom, Dart, Elixir,
+  Elm, Erlang, F#, Fortran, GDScript, GLSL, Haskell, Julia, Jupyter
+  notebooks, Lean, LLVM IR, MATLAB, Nix, OCaml, Pony, PureScript, QML, R,
+  Racket, Scheme, SCSS, Starlark, VHDL, Wolfram and Zig, and Puppet classes.
+  Classes, constructors, getters, setters, subscripts, macros, subroutines,
+  mixins and SQL procedures are compared as well as functions and methods.
+- **What `repeat-finder` cannot compare is counted**, per language and kind
+  (`no_shape_groups`, `summary.not_compared_no_shape`), so a language it is
+  blind to reads as blind, not as clone-free.
+- **With the scip-python backend, I/O on standard-library and third-party
+  objects is classified.** On hypergumbo's own tree all 23 of its claims
+  about itself reach a verdict on the scip-python map; before, none did.
+
+### For `verify-claims` and `io-boundaries` users
+
+- **Some claims that passed on 11.0.0 now fail, correctly.** Re-reading 19
+  standard-library modules the catalogue had declared fully read found I/O
+  it had missed: `inspect.stack()` and its kin read source files;
+  `os.removedirs`, `renames`, `sync` and seven more write the filesystem;
+  `tarfile.TarFile.list` prints; `argparse` opens `@file` arguments; the `os`
+  identity setters. Each passed a "never does this" claim and is now a
+  finding.
+- **Converting to or from local time counts as reading host information**:
+  `time.localtime`, `mktime`, `strftime`, `datetime.fromtimestamp`,
+  `astimezone()` and a naive `timestamp()`. `gmtime` and UTC conversions do
+  not.
+- **`os.popen(...).close()` is no longer reported as reading from the
+  child.**
+- **A catalogue entry that declares a module fully read can cover its
+  classes too** (ADR-0016 §7), once it carries a `types_read:` date:
+  `io.TextIOWrapper.reconfigure` passes under `io`, Go's `os.File.Sync` under
+  `os`. It never covers a child module, and a verdict's `load_bearing_grants`
+  names the grant that passed.
+- **The argparse, cobra and memberlist linkers no longer read registrations
+  out of comments, docstrings and unclosed calls.**
+
+### For `repeat-finder` JSON consumers
+
+- `schema_version` is 0.2.0 (see the note above). `(if ...)` and `(max ...)`
+  in Lisps, Elixir and Wolfram are no longer clones.
+- **Unmeasured complexity no longer passes `--min-complexity`.** Pass
+  `--include-unknown-complexity` to see those clusters again.
+
+### Security
+
+- **The install commands no longer run a `pip.py` from the directory they
+  are typed in.** `install-embeddings`, `uninstall-embeddings`,
+  `build-grammars`, `add-extras` and `remove-extras` start pip in the
+  filesystem root. In a directory holding a `pip.py` (or a folder named
+  `hypergumbo_core` or `tree_sitter_lean`), 11.0.0 ran that file. No analysis
+  command was affected.
+- **`install-rust-analyzer` and `uninstall-rust-analyzer` act on your default
+  toolchain wherever you type them**, not on a toolchain the current
+  repository pins.
+
+### Performance
+
+- **The Python pass is fast again.** 11.0.0 re-read the I/O catalogue for
+  every module outside the repository; on hypergumbo's own tree the Python
+  pass takes 208 s where it took 547 s, and a cold run 563 s where it took
+  935 s.
+
+### Also released: hypergumbo-tracker 0.13.0
+
+Signed tracker ops (ADR-0066), the person and agent roles (ADR-0067), and
+defaults that let any repository adopt the tracker. It has breaking changes;
+read its [changelog](../packages/hypergumbo-tracker/CHANGELOG.md). Upgrade
+every clone that writes ops: 0.12.1 and earlier drop the new op field `for`
+when they rewrite an item's ops.
+
+---
+
 ## 11.0.0 — 2026-12-09
 
 > `SCHEMA_VERSION` 0.21.0 → 0.29.2, `stable_id_scheme` v15 → v21, the

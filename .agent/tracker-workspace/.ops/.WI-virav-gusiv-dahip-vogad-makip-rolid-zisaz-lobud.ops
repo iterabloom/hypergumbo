@@ -1,0 +1,39 @@
+- op: create  # 2090
+  at: '2026-12-13T08:41:20Z'  # 2090
+  by: agent  # 2090
+  actor: jgstern_agent  # 2090
+  clock: 1  # 2090
+  nonce: '2090'  # 2090
+  data:  # 2090
+    kind: work_item  # 2090
+    title: "htrac setup and the README state that no automatic journal-recovery hook is installed and that htrac reconcile is the recovery (ruling D4)"  # 2090
+    status: todo_soft  # 2090
+    priority: 3  # 2090
+    parent:  # 2090
+    tags:  # 2090
+    - tracker  # 2090
+    - htrac_standalone  # 2090
+    - setup  # 2090
+    - durability  # 2090
+    - documentation  # 2090
+    isbefore: []  # 2090
+    duplicate_of: []  # 2090
+    not_duplicate_of: []  # 2090
+    pr_ref:  # 2090
+    description: "GOAL: a standalone user is told, positively, that hypergumbo-tracker installs no automatic journal-recovery hooks and what to run instead.\n\nPer ~/hypergumbo_lab_notebook/htrac_standalone_packaging_plan_12042026_2246.md §4 gap 4, §5 Step 6, owner ruling D4 (2026-12-13, plan §8): DOCUMENT THE ABSENCE NOW; OPT-IN HOOKS LATER (separate item).\n\nFACTS (dev 693c725c2): pending ops are mirror-written to a journal (journal.py; default root ~/hypergumbo_lab_notebook/tracker-ops-journal/, journal.py:72; override HYPERGUMBO_TRACKER_JOURNAL_ROOT). Automatic restore runs only from the monorepo's .githooks/reference-transaction and .githooks/post-checkout, which the package does not ship. setup checks hooks (_check_stop_hook setup.py:2387, _check_precommit_hook 2450, _check_hooks_path 2503) but installs none, and its stop-hook check looks for monorepo conventions (.agent/hooks/*/stop.sh or .githooks/stop). htrac reconcile flushes, fast-forwards and restores from the journal.\n\nTO DO:\n1. setup prints a line of its own when no recovery hook is installed, e.g. \"automatic recovery: not installed; run htrac reconcile after git clean or git stash\". Silence must not read as \"fine\" (absent != empty).\n2. The README states the same and where the journal lives.\nWritten with or after the per-user-directory item (isbefore edge): until then the journal default is the hypergumbo notebook path, which the docs must not publish.\n\nCLOSE WHEN: setup's output in a repo without the hooks contains that line (test), and the README says it, naming the journal's default location as shipped."  # 2090
+    fields: {}  # 2090
+- op: update  # 75c4
+  at: '2026-12-13T17:35:33Z'  # 75c4
+  by: agent  # 75c4
+  actor: jgstern_agent  # 75c4
+  clock: 2  # 75c4
+  nonce: 75c4  # 75c4
+  set:  # 75c4
+    status: done  # 75c4
+- op: discuss  # a69f
+  at: '2026-12-13T17:35:33Z'  # a69f
+  by: agent  # a69f
+  actor: jgstern_agent  # a69f
+  clock: 3  # a69f
+  nonce: a69f  # a69f
+  message: "Merged in PR #2638 (dev 117fd5b08; tracker 0.13.0). Two independent reviews of the branch, every finding fixed. PREPR_FINAL=1 DONE (htrac_12132026/prepr_final), then PARTIAL after a test-only CI fix (prepr_rerun2). Hypergumbo's own checkout checked live on dev (htrac_12132026/hypergumbo_live_check.txt): sync target ('origin','dev'), journal root ~/hypergumbo_lab_notebook/tracker-ops-journal, a read-only command prints no banner.\n\nCLOSE WHEN met (fab07c55e; 68171957a reads hooks from git rev-parse --git-path hooks): test_recovery_hooks.py shows setup's line 'Automatic recovery: not installed; run htrac reconcile ...' in a repo without the hooks, 'installed' with hypergumbo's .githooks copied in, and core.hooksPath honoured; the README's 'Recovering pending ops' section names the journal's default location."  # a69f

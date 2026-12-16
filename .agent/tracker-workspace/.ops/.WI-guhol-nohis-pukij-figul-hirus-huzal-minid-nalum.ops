@@ -1,0 +1,22 @@
+- op: create  # c325
+  at: '2026-12-16T00:18:54Z'  # c325
+  by: agent  # c325
+  actor: jgstern_agent  # c325
+  clock: 1  # c325
+  nonce: c325  # c325
+  data:  # c325
+    kind: work_item  # c325
+    title: "htrac edit-mode help text says \"human only\"; the gate and docs say \"person\""  # c325
+    status: todo_hard  # c325
+    priority: 4  # c325
+    parent:  # c325
+    tags:  # c325
+    - docstring_audit  # c325
+    - tracker  # c325
+    - docs  # c325
+    isbefore: []  # c325
+    duplicate_of: []  # c325
+    not_duplicate_of: []  # c325
+    pr_ref:  # c325
+    description: "Found by the 2026-12-15 docstring staleness audit (dev e71bcc2fd): a reviewer flagged it and a default-REJECT verifier re-reproduced it on a fixture of its own (reports under ~/hypergumbo_lab_notebook/staleness_audit_12152026/review and verify). Corpus impact not measured. REPRO: `htrac --help` prints \"(human only for on/off; status is informational)\" (cli.py ~3660-3661); store.edit_mode_on raises PersonAuthorityError(\"edit-mode-on requires a person\"). Leftover from the human-to-person vocabulary change. CLOSE WHEN: the help text says person, and no other user-facing string of the tracker says \"human\" for the person role. r08, v03."  # c325
+    fields: {}  # c325

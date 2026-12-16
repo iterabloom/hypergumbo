@@ -1,0 +1,45 @@
+- op: create  # 523a
+  at: '2026-12-14T00:01:17Z'  # 523a
+  by: agent  # 523a
+  actor: jgstern_agent  # 523a
+  clock: 1  # 523a
+  nonce: 523a  # 523a
+  data:  # 523a
+    kind: work_item  # 523a
+    title: "An agent can move an item out of needs_human_review: no status is human-only to LEAVE, so governance approvals are unenforced"  # 523a
+    status: todo_hard  # 523a
+    priority: 1  # 523a
+    parent:  # 523a
+    tags:  # 523a
+    - tracker  # 523a
+    - security  # 523a
+    - governance  # 523a
+    - found_by_jadaz  # 523a
+    isbefore: []  # 523a
+    duplicate_of: []  # 523a
+    not_duplicate_of: []  # 523a
+    pr_ref:  # 523a
+    description: "OWNER RULING (2026-12-13): the acts the owner should have to do by hand, in their own account, are few, \"such as\" deleting an item, unfreezing an item, and moving an item out of needs_human_review. Everything else the agent does on the owner's behalf, without ceremony (options that would require the owner to sign more acts were judged less convenient than today).\n\nDEFECT: leaving needs_human_review is not human-only. human_only_statuses restricts SETTING a status; nothing restricts LEAVING one. hypergumbo's governance approval workflow (AGENTS.md: set the item to needs_human_review, wait for the owner) therefore has no enforcement: the agent can move the item on by itself.\n\nREPRO (2026-12-13, throwaway repo, ~/hg_wt_scratch/byrepro_nhr.py, protected root pointed away, agent_usernames [\"*_agent\"], run as jgstern_agent): add an item; `update --status needs_human_review` rc 0; `update --status todo_soft` rc 0 (final status todo_soft); `update --status deleted` rc 1 (human-only, enforced). Unfreeze is already refused to an agent (store.py unfreeze).\n\nCLOSE WHEN: a config key names statuses only a human may LEAVE (hypergumbo's protected config and template list needs_human_review), an agent's update away from such a status is refused with HumanAuthorityError and a test shows it (and a human's is accepted), and the README's config table states the rule. Whether the default config for new repositories lists needs_human_review is decided in the same change (it is in the built-in statuses)."  # 523a
+    fields: {}  # 523a
+- op: update  # d0bc
+  at: '2026-12-14T00:02:59Z'  # d0bc
+  by: agent  # d0bc
+  actor: jgstern_agent  # d0bc
+  clock: 2  # d0bc
+  nonce: d0bc  # d0bc
+  set:  # d0bc
+    status: wont_do  # d0bc
+- op: discuss  # cc6c
+  at: '2026-12-14T00:02:59Z'  # cc6c
+  by: agent  # cc6c
+  actor: jgstern_agent  # cc6c
+  clock: 3  # cc6c
+  nonce: cc6c  # cc6c
+  message: "Owner ruling (2026-12-13, in session): leaving needs_human_review unenforced (mechanically) is fine. The owner's list of acts they must do by hand is delete and unfreeze (both enforced: an agent's `update --status deleted` exits 1, unfreeze raises HumanAuthorityError); moving an item out of needs_human_review stays a convention (AGENTS.md approval workflow), not a mechanism.\nNOT ASSERTED: that an agent cannot leave needs_human_review; the repro in this item's description still shows it can (rc 0).\nRESIDUAL: none filed, by the ruling."  # cc6c
+- op: discuss  # 242d
+  at: '2026-12-14T00:03:53Z'  # 242d
+  by: agent  # 242d
+  actor: jgstern_agent  # 242d
+  clock: 4  # 242d
+  nonce: 242d  # 242d
+  message: "Owner, verbatim (2026-12-13): 'leaving needs_human_review unenforced (mechanically) is fine. ie it should be that way.' The absence of enforcement is the intended design, not a tolerated gap."  # 242d

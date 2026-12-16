@@ -161,6 +161,7 @@ from hypergumbo_core.symbol_resolution import NameResolver
 from hypergumbo_core.analyze.base import (
     claim_declaration_silence,
     record_partial_parse,
+    stamp_shape_ids,
     AnalysisResult,
     FileAnalysis,
     TreeSitterAnalyzer,
@@ -2249,13 +2250,8 @@ class CAnalyzer(TreeSitterAnalyzer):
                             **(_by_id[_sym_id].meta or {}),
                             "non_local_store_lines": _stores,
                         }
-            # Auto-compute shape_id for symbols with nodes (spec §6 shape_id)
-            if analysis.node_for_symbol:
-                sym_by_id: dict[str, Symbol] = {s.id: s for s in analysis.symbols}
-                for sym_id, ts_node in analysis.node_for_symbol.items():
-                    sym = sym_by_id.get(sym_id)
-                    if sym is not None and sym.shape_id is None:
-                        sym.shape_id = self.compute_shape_id(ts_node)
+            # This analyze() replaces the base loop: run its shape step here.
+            stamp_shape_ids(analysis)
             import_aliases = self.get_import_aliases(tree, source)
             file_analyses[source_file] = (analysis, import_aliases)
             files_analyzed += 1

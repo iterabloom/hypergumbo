@@ -1425,3 +1425,67 @@ void main() { var p = new Person('John'); }
         inst = [e for e in result.edges if e.edge_type == "instantiates"]
         assert len(inst) >= 1
 
+
+
+class TestDartShapeIds:
+    """Every Dart declaration with a parsed body carries a ``shape_id``
+    computed from its (head, body) run of siblings (WI-gifak decision D8);
+    a declaration with no body carries none (decision D5)."""
+
+    SOURCE = """
+class Mod {
+  int x = 0;
+  Mod();
+  Mod.full(int y) { if (y > 1) { x = y; } }
+  int get size => 0;
+  set size(int v) { x = v; }
+  int run(int a) { if (a > 1) { return 1; } return 2; }
+  int walk(int a) { if (a > 1) { return 1; } return 2; }
+  int other(int a, int b) { if (a > 1) { return 1; } return 2; }
+  int operator +(int o) => o;
+  void abs(int q);
+}
+external int bare();
+int helper(int a) { if (a > 0) { return 1; } return 2; }
+int noted(int a) /* a comment between the head and the body */ { if (a > 0) { return 1; } return 2; }
+mixin M {}
+extension E on Mod {}
+enum C { a, b }
+"""
+
+    def _symbols(self, tmp_path: Path) -> list:
+        from hypergumbo_lang_common.dart import analyze_dart
+
+        make_dart_file(tmp_path, "shapes.dart", self.SOURCE)
+        return [s for s in analyze_dart(tmp_path).symbols if s.kind != "file"]
+
+    def _by_name(self, tmp_path: Path) -> dict:
+        return {s.name: s for s in self._symbols(tmp_path)}
+
+    def test_callables_with_a_body_carry_a_shape(self, tmp_path: Path) -> None:
+        symbols = self._symbols(tmp_path)
+        syms = {s.name: s for s in symbols}
+        for name in ("Mod", "Mod.Mod.full", "Mod.run", "Mod.operator +",
+                     "helper", "M", "E", "C"):
+            assert syms[name].shape_id, name
+        # ``Mod.size`` is a getter and a setter: kinds read off the list.
+        kinds = {s.kind for s in symbols if s.shape_id}
+        assert {"class", "constructor", "getter", "setter", "method",
+                "function", "mixin", "extension", "enum"} <= kinds
+
+    def test_the_shape_covers_the_body_and_the_parameters(self, tmp_path: Path) -> None:
+        syms = self._by_name(tmp_path)
+        assert syms["Mod.run"].shape_id == syms["Mod.walk"].shape_id
+        # One more parameter, one body: the signature is in the run.
+        assert syms["Mod.other"].shape_id != syms["Mod.run"].shape_id
+        assert syms["helper"].shape_id != syms["Mod.run"].shape_id
+        # A comment between the head and its body: still its body.
+        assert syms["noted"].shape_id == syms["helper"].shape_id
+
+    def test_a_declaration_with_no_body_carries_no_shape(self, tmp_path: Path) -> None:
+        syms = self._by_name(tmp_path)
+        # ``Mod();``, an abstract method, and an external function whose next
+        # sibling is ANOTHER function's signature and body.
+        for name in ("Mod.Mod", "Mod.abs", "bare"):
+            assert syms[name].shape_id is None, name
+        assert syms["Mod.x"].shape_id is None

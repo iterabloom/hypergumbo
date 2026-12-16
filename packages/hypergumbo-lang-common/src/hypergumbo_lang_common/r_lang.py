@@ -79,6 +79,17 @@ definitions alike in scope, name and parameters are a same-scope tie the
 per-file occurrence pass orders. A ``source("x.R")`` symbol takes the same
 chain over the sourced path (``outer/x.R``), with no parameters.
 
+Function shape (WI-gifak)
+-------------------------
+A function's ``shape_id`` (spec §6, for ``repeat-finder``) is the skeleton of
+its ``function_definition``, the right side of the binding: its parameters and
+its body. The binding (``name <-``) is left out, so ``f <- function`` and
+``f = function`` share a shape. Each file's symbols join a ``FileAnalysis``
+through ``add_symbol`` (a second same-name declaration on one line gets its
+``@<column>``, ADR-0036 Ruling 1), and the shared shape step
+(``stamp_shape_ids``) runs once per file, since this ``analyze()`` replaces
+the base loop.
+
 Usage contexts
 --------------
 R's framework rows are ``usage:`` rows keyed on a call's name (``shinyApp``,
@@ -125,8 +136,8 @@ from typing import TYPE_CHECKING, Callable, ClassVar, Iterator, Optional
 
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
+    FileAnalysis,
     SymbolsAt,
-    distinguish_same_line_ids,
     TreeSitterAnalyzer,
     find_child_by_type,
     iter_tree,
@@ -135,6 +146,7 @@ from hypergumbo_core.analyze.base import (
     make_unresolved_edge,
     node_text,
     populate_docstrings_from_tree,
+    stamp_shape_ids,
     symbol_declared_by,
     symbols_at,
 )
@@ -422,7 +434,7 @@ def _extract_r_symbols(
     root_node: "tree_sitter.Node",
     source: bytes,
     rel_path: str,
-    symbols: list[Symbol],
+    analysis: FileAnalysis,
     edges: list[Edge],
     top_level: dict[str, list[tuple[int, Symbol]]],
     *,
@@ -434,7 +446,9 @@ def _extract_r_symbols(
         root_node: Root tree-sitter node to process
         source: Source file bytes
         rel_path: Relative path to file
-        symbols: List to append symbols to
+        analysis: The file's analysis; each symbol joins it through
+            ``add_symbol``, a function with its ``function_definition`` as
+            the source of its shape
         edges: List to append edges to (companion ``imports`` edges per
             ADR-0027 Cluster E sub-case (b) for ``library()`` / ``require()``)
         top_level: This file's functions defined at its top (outside every
@@ -478,7 +492,7 @@ def _extract_r_symbols(
                     cyclomatic_complexity=compute_cyclomatic_complexity(right_node, "r"),
                     line_span=end_line - start_line + 1,
                 )
-                symbols.append(sym)
+                analysis.add_symbol(sym, shape_from=right_node)
                 if not _inside_a_function(node):
                     top_level.setdefault(func_name, []).append((node.end_byte, sym))
 
@@ -573,7 +587,7 @@ def _extract_r_symbols(
                                                 ),
                                                 origin=PASS_ID,
                                             )
-                                            symbols.append(src_sym)
+                                            analysis.add_symbol(src_sym)
                                             break
                                     break
 
@@ -1121,6 +1135,7 @@ class RAnalyzer(TreeSitterAnalyzer):
 
         # Pass 1: Extract symbols from all files
         for r_path in r_files:
+            analysis = FileAnalysis()
             try:
                 rel_path = r_path.relative_to(repo_root).as_posix()
                 source = r_path.read_bytes()
@@ -1128,22 +1143,19 @@ class RAnalyzer(TreeSitterAnalyzer):
                 files_analyzed += 1
 
                 # Extract symbols
-                before = len(symbols)
                 _extract_r_symbols(
                     tree.root_node,
                     source,
                     rel_path,
-                    symbols,
+                    analysis,
                     edges,
                     top_level.setdefault(rel_path, {}),
 
                     run_id=run.execution_id,
                 )
-                # Two same-name declarations on one line are two symbols with one
-                # location id: the later takes its ``@<column>`` (ADR-0036 Ruling 1),
-                # before the edge pass reads an id off a symbol.
-                distinguish_same_line_ids(symbols[before:])
-                populate_docstrings_from_tree(tree.root_node, source, symbols[before:])
+                # This analyze() replaces the base loop: run its shape step here.
+                stamp_shape_ids(analysis)
+                populate_docstrings_from_tree(tree.root_node, source, analysis.symbols)
 
                 # Store for pass 2
                 parsed_files.append((
@@ -1152,10 +1164,14 @@ class RAnalyzer(TreeSitterAnalyzer):
                     _sourced_paths(tree.root_node, source),
                 ))
 
-            except Exception as e:  # pragma: no cover
-                files_skipped += 1  # pragma: no cover
-                warnings_list.append(f"Failed to parse {r_path}: {e}")  # pragma: no cover
-                failed_files_list.append({"path": str(r_path.relative_to(repo_root)), "reason": f"{type(e).__name__}: {e}"})  # pragma: no cover
+            except Exception as e:
+                files_skipped += 1
+                warnings_list.append(f"Failed to parse {r_path}: {e}")
+                failed_files_list.append({"path": str(r_path.relative_to(repo_root)), "reason": f"{type(e).__name__}: {e}"})
+            # Outside the ``try``: a file whose walk raised part-way keeps the
+            # symbols made before the error (its edges are kept as they are
+            # appended), and is counted as skipped.
+            symbols.extend(analysis.symbols)
 
         r_tree = _RTree(repo_root, [f[0] for f in parsed_files], top_level, parser)
         import_scopes: dict[str, ImportScope] = {}

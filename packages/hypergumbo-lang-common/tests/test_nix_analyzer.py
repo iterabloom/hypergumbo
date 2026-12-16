@@ -440,3 +440,21 @@ class TestNixCyclomaticComplexity:
         for s in result.symbols:
             if s.kind not in ('function',):
                 assert s.cyclomatic_complexity is None, (s.kind, s.name)
+
+
+def test_function_shape_is_its_lambda(tmp_path):
+    """A function's shape is hashed from its lambda, body included, not from
+    the binding's name (WI-gifak); a non-function binding gets none."""
+    (tmp_path / "default.nix").write_text("""{
+  a = x: if x > 1 then 1 else 2;
+  longerName = y: if y > 2 then 3 else 4;
+  c = x: x;
+  v = 1;
+}
+""")
+    (tmp_path / "top.nix").write_text("{ pkgs }:\n{ x = 1; }\n")
+    by_name = {s.name: s for s in analyze_nix_files(tmp_path).symbols}
+    assert by_name["a"].shape_id and by_name["a"].shape_id == by_name["longerName"].shape_id
+    assert by_name["c"].shape_id not in (None, by_name["a"].shape_id)
+    assert by_name["v"].shape_id is None
+    assert by_name["top"].kind == "function" and by_name["top"].shape_id

@@ -204,12 +204,17 @@ def floor_census(records: Iterable[Any]) -> Census:
     return census
 
 
-def census_breaches(live: Census, baseline: Census) -> list[str]:
+def census_breaches(
+    live: Census, baseline: Census,
+    cells: Sequence[str] = (FLOOR, NULL),
+    remedy: str = "A producer must compute the ADR-0035 formula for this kind.",
+) -> list[str]:
     """Every ``(language, kind, cell)`` whose live count differs from its baseline.
 
     Above the baseline (an unlisted cell has baseline 0) is a regression; below
     it is a stale baseline entry that must be ratcheted down in the same change.
-    Returns ``[]`` when they agree.
+    Returns ``[]`` when they agree. ``cells`` and ``remedy`` let another census
+    of the same corpus use the ratchet (the shape census, WI-gifak).
     """
     breaches: list[str] = []
     languages = sorted(set(live) | set(baseline))
@@ -218,13 +223,12 @@ def census_breaches(live: Census, baseline: Census) -> list[str]:
         for kind in kinds:
             have = live.get(language, {}).get(kind, {})
             want = baseline.get(language, {}).get(kind, {})
-            for cell in (FLOOR, NULL):
+            for cell in cells:
                 n, ceiling = have.get(cell, 0), want.get(cell, 0)
                 if n > ceiling:
                     what = "not in the baseline" if ceiling == 0 else f"baseline {ceiling}"
                     breaches.append(
-                        f"REGRESSION {language} {kind} {cell}: {n} ({what}). A "
-                        "producer must compute the ADR-0035 formula for this kind."
+                        f"REGRESSION {language} {kind} {cell}: {n} ({what}). {remedy}"
                     )
                 elif n < ceiling:
                     breaches.append(
@@ -985,7 +989,9 @@ CASES: dict[str, SiblingCase] = {
         "entity a is\nend entity a;\narchitecture rtl of a is\nbegin\nend architecture rtl;\n",
         "entity b is\nend entity b;\narchitecture rtl of b is\n"
         "  component sub is port (clk : in bit); end component;\nbegin\nend architecture rtl;\n"
-        "package pkg is\nend package pkg;\n"),
+        "package pkg is\nend package pkg;\n"
+        "package body pkg is\n  function f(x : integer) return integer is\n"
+        "  begin\n    return x;\n  end function f;\nend package body pkg;\n"),
     "vue": SiblingCase(
         "src/App.vue", "<template>\n  <div>\n",
         "    <p v-if=\"first\">a</p>\n",

@@ -1,0 +1,22 @@
+- op: create  # 4ef8
+  at: '2026-12-13T17:36:03Z'  # 4ef8
+  by: agent  # 4ef8
+  actor: jgstern_agent  # 4ef8
+  clock: 1  # 4ef8
+  nonce: 4ef8  # 4ef8
+  data:  # 4ef8
+    kind: work_item  # 4ef8
+    title: "The built-in lamport_branches default names dev, which a fresh repository may not have"  # 4ef8
+    status: todo_soft  # 4ef8
+    priority: 3  # 4ef8
+    parent:  # 4ef8
+    tags:  # 4ef8
+    - tracker  # 4ef8
+    - htrac_standalone  # 4ef8
+    - found_by_htrac  # 4ef8
+    isbefore: []  # 4ef8
+    duplicate_of: []  # 4ef8
+    not_duplicate_of: []  # 4ef8
+    pr_ref:  # 4ef8
+    description: "The built-in lamport_branches default is [dev, main]; in a repository with no dev branch `git branch --no-merged dev` fails. Proposal: a built-in default of [main], hypergumbo's config keeping [dev, main].\nCLOSE WHEN: a fresh repository with only main runs every tracker command without a git error from the lamport branch set (test), and hypergumbo's set is unchanged."  # 4ef8
+    fields: {}  # 4ef8

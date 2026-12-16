@@ -20,6 +20,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 import yaml
+from helpers import TRACKER_TEST_STATUSES, make_test_config, make_test_config_dict
 
 from hypergumbo_tracker.cli import EXIT_SUCCESS, EXIT_USER_ERROR, main
 from hypergumbo_tracker.setup import (
@@ -63,7 +64,6 @@ from hypergumbo_tracker.setup import (
     _human_install_lines,
     _HUMAN_VENV,
     _detect_shared_group,
-    _agent_patterns_from,
     authoritative_config,
     _ensure_safe_directory,
     config_lock,
@@ -588,6 +588,26 @@ class TestCheckConfigValidation:
         assert result.status == "error"
         assert "YAML parse error" in result.message
 
+    def test_former_key_name_is_reported_as_renamed(self, tmp_path: Path) -> None:
+        """A config that spells person_only_statuses by its former name is
+        valid (the key is read) and reported, so the file can be moved to
+        the current name (ADR-0067)."""
+        from helpers import make_test_config_dict
+
+        raw = make_test_config_dict()
+        raw["stop_hook"]["human_only_statuses"] = raw["stop_hook"].pop(
+            "person_only_statuses",
+        )
+        root = _make_full_agent_dir(tmp_path)
+        _write_config(root, raw)
+        result = _check_config_validation(root)
+        assert result.status == "warn"
+        assert result.message == (
+            "Config validation passed; renamed: "
+            "stop_hook.human_only_statuses is now stop_hook.person_only_statuses"
+        )
+        assert "htrac setup configure" in result.details[-1]
+
 
 # ---------------------------------------------------------------------------
 # Check #8: Config drift
@@ -832,6 +852,12 @@ class TestCheckConfigOwnership:
         fake_stat = MagicMock()
         fake_stat.st_uid = real_stat.st_uid + 1  # Different from current uid
         with (
+            # Path.stat is patched for every path below; the patterns do not
+            # matter once resolve_actor is patched, so keep their lookup off it.
+            patch(
+                "hypergumbo_tracker.setup.agent_patterns_for",
+                return_value=["*_agent"],
+            ),
             patch(
                 "hypergumbo_tracker.setup.resolve_actor",
                 return_value=("agent", "myproject_agent"),
@@ -848,6 +874,12 @@ class TestCheckConfigOwnership:
         fake_stat = MagicMock()
         fake_stat.st_uid = real_stat.st_uid + 1  # Different from current uid
         with (
+            # Path.stat is patched for every path below; the patterns do not
+            # matter once resolve_actor is patched, so keep their lookup off it.
+            patch(
+                "hypergumbo_tracker.setup.agent_patterns_for",
+                return_value=["*_agent"],
+            ),
             patch(
                 "hypergumbo_tracker.setup.resolve_actor",
                 return_value=("human", "jgstern"),
@@ -890,6 +922,12 @@ class TestCheckConfigOwnership:
             return st
 
         with (
+            # Path.stat is patched for every path below; the patterns do not
+            # matter once resolve_actor is patched, so keep their lookup off it.
+            patch(
+                "hypergumbo_tracker.setup.agent_patterns_for",
+                return_value=["*_agent"],
+            ),
             patch(
                 "hypergumbo_tracker.setup.resolve_actor",
                 return_value=("human", "jgstern"),
@@ -912,6 +950,12 @@ class TestCheckConfigOwnership:
         fake_stat = MagicMock()
         fake_stat.st_uid = real_stat.st_uid + 1
         with (
+            # Path.stat is patched for every path below; the patterns do not
+            # matter once resolve_actor is patched, so keep their lookup off it.
+            patch(
+                "hypergumbo_tracker.setup.agent_patterns_for",
+                return_value=["*_agent"],
+            ),
             patch(
                 "hypergumbo_tracker.setup.resolve_actor",
                 return_value=("human", "jgstern"),
@@ -942,6 +986,12 @@ class TestCheckConfigOwnership:
         fake_stat = MagicMock()
         fake_stat.st_uid = real_stat.st_uid + 1
         with (
+            # Path.stat is patched for every path below; the patterns do not
+            # matter once resolve_actor is patched, so keep their lookup off it.
+            patch(
+                "hypergumbo_tracker.setup.agent_patterns_for",
+                return_value=["*_agent"],
+            ),
             patch(
                 "hypergumbo_tracker.setup.resolve_actor",
                 return_value=("human", "jgstern"),
@@ -2769,7 +2819,11 @@ class TestCheckExistingData:
 
 
 class TestCheckTrackerWrapper:
-    """Tests for _check_tracker_wrapper (check #16): auto-install shims."""
+    """Tests for _check_tracker_wrapper (check #16): auto-install shims.
+
+    Run with a config that predates ``setup.create_wrapper_scripts`` (absent
+    key: install, as before); :class:`TestWrapperShimsOptIn` covers the key.
+    """
 
     def test_no_repo(self) -> None:
         result = _check_tracker_wrapper(None)
@@ -2783,7 +2837,7 @@ class TestCheckTrackerWrapper:
             wrapper = scripts / name
             wrapper.write_text("#!/bin/bash\nexec htrac \"$@\"")
             wrapper.chmod(0o755)
-        result = _check_tracker_wrapper(tmp_path)
+        result = _check_tracker_wrapper(tmp_path, _config_without_setup_keys())
         assert result.status == "ok"
         assert "found" in result.message
 
@@ -2795,7 +2849,7 @@ class TestCheckTrackerWrapper:
             wrapper = scripts / name
             wrapper.write_text("#!/bin/bash\nexec htrac \"$@\"")
             wrapper.chmod(0o644)
-        result = _check_tracker_wrapper(tmp_path)
+        result = _check_tracker_wrapper(tmp_path, _config_without_setup_keys())
         assert result.status == "fixed"
         assert "fixed permissions" in str(result.details)
         # Both should now be executable
@@ -2804,7 +2858,7 @@ class TestCheckTrackerWrapper:
 
     def test_wrapper_missing_auto_installed(self, tmp_path: Path) -> None:
         """Missing wrappers are auto-created with correct content."""
-        result = _check_tracker_wrapper(tmp_path)
+        result = _check_tracker_wrapper(tmp_path, _config_without_setup_keys())
         assert result.status == "fixed"
         assert "installed" in str(result.details)
         # Both shims should exist and be executable
@@ -2825,11 +2879,84 @@ class TestCheckTrackerWrapper:
         textconv = scripts / "tracker-textconv"
         textconv.write_text("#!/bin/bash\nexec htrac-tc \"$@\"")
         textconv.chmod(0o755)
-        result = _check_tracker_wrapper(tmp_path)
+        result = _check_tracker_wrapper(tmp_path, _config_without_setup_keys())
         assert result.status == "fixed"
         assert "scripts/tracker: installed" in str(result.details)
         # textconv should not be in actions
         assert "scripts/tracker-textconv" not in str(result.details)
+
+
+class TestWrapperShimsOptIn:
+    """The shims are installed only when the config asks for them."""
+
+    @staticmethod
+    def _config(**setup_keys: Any) -> Any:
+        from hypergumbo_tracker.models import _parse_config_dict
+
+        return _parse_config_dict(make_test_config_dict(setup=setup_keys))
+
+    def test_built_in_defaults_install_none(self, tmp_path: Path) -> None:
+        result = _check_tracker_wrapper(tmp_path)
+        assert result.status == "ok"
+        assert result.message == (
+            "Wrapper shims not installed (setup.create_wrapper_scripts is off): "
+            "use the htrac command"
+        )
+        assert not (tmp_path / "scripts").exists()
+
+    def test_key_on_installs_both(self, tmp_path: Path) -> None:
+        result = _check_tracker_wrapper(
+            tmp_path, self._config(create_wrapper_scripts=True),
+        )
+        assert result.status == "fixed"
+        assert os.access(tmp_path / "scripts" / "tracker", os.X_OK)
+        assert os.access(tmp_path / "scripts" / "tracker-textconv", os.X_OK)
+
+    def test_key_off_leaves_existing_shims_alone(self, tmp_path: Path) -> None:
+        shim = tmp_path / "scripts" / "tracker"
+        shim.parent.mkdir()
+        shim.write_text("#!/bin/sh\n")
+        shim.chmod(0o644)
+        result = _check_tracker_wrapper(
+            tmp_path, self._config(create_wrapper_scripts=False),
+        )
+        assert result.status == "ok"
+        assert "present, not managed" in result.message
+        assert not os.access(shim, os.X_OK)
+        assert not (tmp_path / "scripts" / "tracker-textconv").exists()
+
+    def test_fresh_repo_textconv_uses_the_console_script(self, tmp_path: Path) -> None:
+        """No shim, and git's driver is the package's own command."""
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)  # noqa: S607
+        with patch(
+            "hypergumbo_tracker.setup.resolve_actor", return_value=("human", "alice")
+        ):
+            results = run_setup(repo / ".agent", repo_root=repo)
+        assert not (repo / "scripts").exists()
+        driver = subprocess.run(
+            ["git", "-C", str(repo), "config", "diff.tracker.textconv"],  # noqa: S607
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        assert driver == "hypergumbo-tracker textconv"
+        wrapper = next(r for r in results if r.name == "tracker_wrapper")
+        assert "not installed" in wrapper.message
+
+    def test_protected_config_decides(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Under host protection the key is read from the /etc copy."""
+        repo = _git_repo_with_agent_dir(tmp_path)
+        _opt_in(
+            monkeypatch, tmp_path, repo,
+            make_test_config_dict(setup={"create_wrapper_scripts": True}),
+        )
+        with patch(
+            "hypergumbo_tracker.setup.resolve_actor", return_value=("human", "alice")
+        ):
+            run_setup(repo / ".agent", repo_root=repo)
+        assert (repo / "scripts" / "tracker").exists()
 
 
 # ---------------------------------------------------------------------------
@@ -2961,13 +3088,15 @@ class TestCheckAgentsMd:
         block = f"{MANAGED_BLOCK_BEGIN}\n{MANAGED_BLOCK_CONTENT}\n{MANAGED_BLOCK_END}"
         full = f"# Doc\n\n{block}\n"
         (tmp_path / "AGENTS.md").write_text(full)
-        result = _check_agents_md(tmp_path)
+        # A config without setup.check_engineering_rules: the rules are asked for.
+        config = _config_without_setup_keys()
+        result = _check_agents_md(tmp_path, config=config)
         # Block is current (no "fixed"), but governance concepts still missing
         assert result.status == "warn"
         assert "missing" in result.message.lower()
         # Run again — still warn, no file modifications
         content_before = (tmp_path / "AGENTS.md").read_text()
-        result2 = _check_agents_md(tmp_path)
+        result2 = _check_agents_md(tmp_path, config=config)
         content_after = (tmp_path / "AGENTS.md").read_text()
         assert content_before == content_after
         assert result2.status == "warn"
@@ -3031,7 +3160,7 @@ class TestCheckAgentsMd:
         """After injection, governance concepts still show as missing warnings."""
         block = f"{MANAGED_BLOCK_BEGIN}\n{MANAGED_BLOCK_CONTENT}\n{MANAGED_BLOCK_END}"
         (tmp_path / "AGENTS.md").write_text(f"# Doc\n\n{block}\n")
-        result = _check_agents_md(tmp_path)
+        result = _check_agents_md(tmp_path, config=_config_without_setup_keys())
         # 3 governance concepts are missing: structural_fix, tdd, coverage
         assert result.status == "warn"
         assert "3" in result.message
@@ -3048,6 +3177,221 @@ class TestCheckAgentsMd:
         assert "# Header" in content
         assert "Before." in content
         assert "After." in content
+
+
+#: Every status name a config in this package's tests uses, plus ``wontfix``,
+#: which the generated text once named although no config ever defined it.
+_STATUS_VOCABULARY = frozenset(TRACKER_TEST_STATUSES + ["wontfix"])
+
+
+def _named_statuses(text: str) -> set[str]:
+    """The statuses of :data:`_STATUS_VOCABULARY` that ``text`` names as one.
+
+    A status is named in code form (`` `done` ``) or as an argument
+    (``--status done``); the same word in prose ("the violated invariant") is
+    not a status.
+    """
+    import re
+
+    return {
+        s for s in _STATUS_VOCABULARY
+        if re.search(rf"(?:`|--status ){re.escape(s)}(?![\w-])", text)
+    }
+
+
+def _defaults_raw() -> dict[str, Any]:
+    """A deep copy of the built-in default config, to edit."""
+    import copy
+
+    from hypergumbo_tracker.models import _DEFAULT_CONFIG_RAW
+
+    return copy.deepcopy(_DEFAULT_CONFIG_RAW)
+
+
+def _config_without_setup_keys() -> Any:
+    """The built-in statuses in a config written before the ``setup:`` keys
+    existed (as hypergumbo's is): absent keys keep the old behaviour."""
+    from hypergumbo_tracker.models import _parse_config_dict
+
+    raw = _defaults_raw()
+    del raw["setup"]
+    return _parse_config_dict(raw)
+
+
+def _defaults_with_setup(**keys: Any) -> Any:
+    """The built-in defaults with ``setup:`` keys overridden."""
+    from hypergumbo_tracker.models import _parse_config_dict
+
+    raw = _defaults_raw()
+    raw["setup"].update(keys)
+    return _parse_config_dict(raw)
+
+
+_ENGINEERING_RULES = ("structural_fix_protocol", "tdd_protocol", "coverage_requirement")
+
+
+class TestEngineeringRuleConceptsOptIn:
+    """hypergumbo's engineering rules are asked for only on opt-in (ruling D2)."""
+
+    @staticmethod
+    def _block_only(tmp_path: Path) -> None:
+        block = f"{MANAGED_BLOCK_BEGIN}\n{MANAGED_BLOCK_CONTENT}\n{MANAGED_BLOCK_END}"
+        (tmp_path / "AGENTS.md").write_text(f"# Doc\n\n{block}\n")
+
+    def test_fresh_repo_is_not_asked_for_them(self, tmp_path: Path) -> None:
+        root = tmp_path / ".agent"
+        with patch(
+            "hypergumbo_tracker.setup.resolve_actor", return_value=("human", "alice")
+        ):
+            results = run_setup(root, repo_root=tmp_path)
+        agents = next(r for r in results if r.name == "agents_md")
+        text = "\n".join([agents.message, *agents.details])
+        for name in _ENGINEERING_RULES:
+            assert name not in text
+        assert "still missing" not in agents.message
+
+    def test_opted_in_repo_is_asked_as_before(self, tmp_path: Path) -> None:
+        self._block_only(tmp_path)
+        config = _defaults_with_setup(check_engineering_rules=True)
+        result = _check_agents_md(tmp_path, config=config)
+        assert result.status == "warn"
+        assert result.message == "AGENTS.md: 3 tracker concept(s) missing"
+        for name in _ENGINEERING_RULES:
+            assert f"Missing concept '{name}'" in "\n".join(result.details)
+
+    def test_absent_key_keeps_asking(self, tmp_path: Path) -> None:
+        self._block_only(tmp_path)
+        result = _check_agents_md(tmp_path, config=_config_without_setup_keys())
+        assert result.message == "AGENTS.md: 3 tracker concept(s) missing"
+
+    def test_opted_out_repo_reports_ok(self, tmp_path: Path) -> None:
+        self._block_only(tmp_path)
+        config = _defaults_with_setup(check_engineering_rules=False)
+        result = _check_agents_md(tmp_path, config=config)
+        assert result.status == "ok"
+
+    @pytest.mark.parametrize("opt_in", [True, False])
+    def test_usage_concepts_checked_either_way(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, opt_in: bool,
+    ) -> None:
+        from hypergumbo_tracker import setup as setup_mod
+
+        concepts = dict(setup_mod.TRACKER_CONCEPTS)
+        concepts["usage_probe"] = {
+            "description": "a tracker-usage concept no block states",
+            "patterns": [r"zz-usage-probe-zz"],
+            "suggestion": "Add the probe.",
+        }
+        monkeypatch.setattr(setup_mod, "TRACKER_CONCEPTS", concepts)
+        self._block_only(tmp_path)
+        config = _defaults_with_setup(check_engineering_rules=opt_in)
+        result = _check_agents_md(tmp_path, config=config)
+        assert "Missing concept 'usage_probe'" in "\n".join(result.details)
+
+
+def _custom_status_config_dict() -> dict[str, Any]:
+    """A config whose statuses share no name with the built-in ones."""
+    return {
+        "kinds": {"work_item": {"prefix": "WI"}},
+        "statuses": ["open", "parked", "closed", "scrapped"],
+        "stop_hook": {
+            "blocking_statuses": ["open"],
+            "resolved_statuses": ["closed", "scrapped"],
+            "person_only_statuses": ["scrapped"],
+        },
+    }
+
+
+class TestGeneratedTextNamesOnlyConfiguredStatuses:
+    """The managed block and the policy template name only configured statuses.
+
+    An agent obeying the generated AGENTS.md issues the statuses it names; a
+    status the config does not define is rejected by the tracker.
+    """
+
+    def test_default_config(self, tmp_path: Path) -> None:
+        from hypergumbo_tracker.models import _DEFAULT_CONFIG_RAW, _parse_config_dict
+
+        result = _check_agents_md(tmp_path, with_policy_template=True)
+        text = (tmp_path / "AGENTS.md").read_text()
+        defaults = _parse_config_dict(_DEFAULT_CONFIG_RAW)
+        assert _named_statuses(text) <= set(defaults.statuses)
+        assert _named_statuses("\n".join(result.details)) <= set(defaults.statuses)
+        for status in defaults.statuses:
+            blocks = "Yes" if status in defaults.blocking_statuses else "No"
+            assert f"| `{status}` | {blocks} |" in text
+        assert "(`done`, `wont_do`)" in text
+        assert "→ `todo_hard`" in text
+
+    def test_custom_config(self, tmp_path: Path) -> None:
+        from hypergumbo_tracker.models import _parse_config_dict
+
+        config = _parse_config_dict(_custom_status_config_dict())
+        result = _check_agents_md(
+            tmp_path, with_policy_template=True, config=config,
+        )
+        text = (tmp_path / "AGENTS.md").read_text()
+        assert _named_statuses(text) == set()
+        assert _named_statuses("\n".join(result.details)) == set()
+        assert "| `open` | Yes | Work on it before stopping |" in text
+        assert "| `parked` | No | Not blocking |" in text
+        assert "| `closed` | No | Resolved |" in text
+        assert "| `scrapped` | No | Resolved (person only) |" in text
+        # The human-only status is not offered to agents as a resolution.
+        assert "(`closed`)" in text
+        assert "--status closed" in text
+        assert "Decision tree" not in text
+
+    def test_no_resolved_status_drops_resolution_text(self, tmp_path: Path) -> None:
+        from hypergumbo_tracker.models import _parse_config_dict
+
+        raw = _custom_status_config_dict()
+        raw["stop_hook"]["resolved_statuses"] = ["scrapped"]
+        config = _parse_config_dict(raw)
+        _check_agents_md(tmp_path, config=config)
+        text = (tmp_path / "AGENTS.md").read_text()
+        assert "Resolution Rationale" not in text
+        assert "--status" not in text
+        assert _named_statuses(text) == set()
+
+    def test_deprecated_status_not_named(self, tmp_path: Path) -> None:
+        """A status a kind deprecates is not recommended (``holding``)."""
+        from hypergumbo_tracker.models import _parse_config_dict
+
+        config = _parse_config_dict(make_test_config_dict())
+        _check_agents_md(tmp_path, with_policy_template=True, config=config)
+        text = (tmp_path / "AGENTS.md").read_text()
+        assert "holding" not in _named_statuses(text)
+        assert _named_statuses(text) <= set(config.statuses)
+        assert "→ `violated` or `todo_hard`" in text
+        assert "| `satisfied` | No | Holds, with positive evidence |" in text
+
+    def test_run_setup_reads_the_repo_config(self, tmp_path: Path) -> None:
+        root = _make_full_agent_dir(tmp_path)
+        _write_config(root, _custom_status_config_dict())
+        with patch(
+            "hypergumbo_tracker.setup.resolve_actor", return_value=("human", "alice")
+        ):
+            run_setup(root, repo_root=tmp_path, with_policy_template=True)
+        text = (tmp_path / "AGENTS.md").read_text()
+        assert "| `parked` | No |" in text
+        assert _named_statuses(text) == set()
+
+    def test_run_setup_unloadable_config_uses_defaults(self, tmp_path: Path) -> None:
+        """A config the loader rejects: the block follows the built-in defaults,
+        and the config-validation check reports the error."""
+        from hypergumbo_tracker.models import _DEFAULT_CONFIG_RAW
+
+        root = _make_full_agent_dir(tmp_path)
+        _write_config(root, {"statuses": []})
+        with patch(
+            "hypergumbo_tracker.setup.resolve_actor", return_value=("human", "alice")
+        ):
+            results = run_setup(root, repo_root=tmp_path)
+        text = (tmp_path / "AGENTS.md").read_text()
+        assert _named_statuses(text) <= set(_DEFAULT_CONFIG_RAW["statuses"])
+        validation = next(r for r in results if r.name == "config_validation")
+        assert validation.status == "error"
 
 
 # ---------------------------------------------------------------------------
@@ -3363,11 +3707,15 @@ class TestCheckAutonomousMode:
 # ---------------------------------------------------------------------------
 
 
+#: A config without ``paths.state_dir``: the original ~/hypergumbo_lab_notebook layout.
+_ORIGINAL_LAYOUT = make_test_config()
+
+
 class TestCheckReflectionState:
-    """Tests for _check_reflection_state (check #21)."""
+    """Tests for _check_reflection_state (check #21), original layout."""
 
     def test_no_repo(self) -> None:
-        result = _check_reflection_state(None)
+        result = _check_reflection_state(None, _ORIGINAL_LAYOUT)
         assert result.status == "ok"
         assert "skipped" in result.message
 
@@ -3380,7 +3728,7 @@ class TestCheckReflectionState:
     def test_no_state_file(self, tmp_path: Path) -> None:
         (tmp_path / ".agent").mkdir()
         with patch("hypergumbo_tracker.setup.Path.home", return_value=tmp_path):
-            result = _check_reflection_state(tmp_path)
+            result = _check_reflection_state(tmp_path, _ORIGINAL_LAYOUT)
         assert result.status == "ok"
         assert "no reflection state" in result.message.lower()
 
@@ -3396,7 +3744,7 @@ class TestCheckReflectionState:
         }
         self._write_state(tmp_path, json.dumps(state))
         with patch("hypergumbo_tracker.setup.Path.home", return_value=tmp_path):
-            result = _check_reflection_state(tmp_path)
+            result = _check_reflection_state(tmp_path, _ORIGINAL_LAYOUT)
         assert result.status == "ok"
 
     def test_stale_state(self, tmp_path: Path) -> None:
@@ -3408,7 +3756,7 @@ class TestCheckReflectionState:
         }
         self._write_state(tmp_path, json.dumps(state))
         with patch("hypergumbo_tracker.setup.Path.home", return_value=tmp_path):
-            result = _check_reflection_state(tmp_path)
+            result = _check_reflection_state(tmp_path, _ORIGINAL_LAYOUT)
         assert result.status == "warn"
         assert "stale" in result.message.lower()
 
@@ -3416,7 +3764,7 @@ class TestCheckReflectionState:
         (tmp_path / ".agent").mkdir()
         self._write_state(tmp_path, "not json{{{")
         with patch("hypergumbo_tracker.setup.Path.home", return_value=tmp_path):
-            result = _check_reflection_state(tmp_path)
+            result = _check_reflection_state(tmp_path, _ORIGINAL_LAYOUT)
         assert result.status == "warn"
         assert "parse" in result.message.lower() or "invalid" in result.message.lower()
 
@@ -3425,7 +3773,7 @@ class TestCheckReflectionState:
         (tmp_path / ".agent").mkdir()
         self._write_state(tmp_path, "[1, 2, 3]")
         with patch("hypergumbo_tracker.setup.Path.home", return_value=tmp_path):
-            result = _check_reflection_state(tmp_path)
+            result = _check_reflection_state(tmp_path, _ORIGINAL_LAYOUT)
         assert result.status == "warn"
         assert "not a json object" in result.message.lower()
 
@@ -3434,7 +3782,7 @@ class TestCheckReflectionState:
         state = {"current_branch": "dev"}  # missing last_completed_utc
         self._write_state(tmp_path, json.dumps(state))
         with patch("hypergumbo_tracker.setup.Path.home", return_value=tmp_path):
-            result = _check_reflection_state(tmp_path)
+            result = _check_reflection_state(tmp_path, _ORIGINAL_LAYOUT)
         assert result.status == "warn"
         assert "last_completed_utc" in result.message
 
@@ -3447,7 +3795,7 @@ class TestCheckReflectionState:
         state = {"last_completed_utc": now}  # missing current_branch
         self._write_state(tmp_path, json.dumps(state))
         with patch("hypergumbo_tracker.setup.Path.home", return_value=tmp_path):
-            result = _check_reflection_state(tmp_path)
+            result = _check_reflection_state(tmp_path, _ORIGINAL_LAYOUT)
         assert result.status == "warn"
         assert "current_branch" in result.message
 
@@ -3457,7 +3805,7 @@ class TestCheckReflectionState:
         self._write_state(tmp_path, '{"current_branch": "dev"}')
         with patch("hypergumbo_tracker.setup.Path.home", return_value=tmp_path):
             with patch("pathlib.Path.read_text", side_effect=PermissionError("Permission denied")):
-                result = _check_reflection_state(tmp_path)
+                result = _check_reflection_state(tmp_path, _ORIGINAL_LAYOUT)
         assert result.status == "warn"
         assert "permission" in result.message.lower()
 
@@ -3469,7 +3817,7 @@ class TestCheckReflectionState:
         }
         self._write_state(tmp_path, json.dumps(state))
         with patch("hypergumbo_tracker.setup.Path.home", return_value=tmp_path):
-            result = _check_reflection_state(tmp_path)
+            result = _check_reflection_state(tmp_path, _ORIGINAL_LAYOUT)
         assert result.status == "warn"
         assert "timestamp" in result.message.lower() or "parse" in result.message.lower()
 
@@ -3488,10 +3836,10 @@ class TestRunSetup:
             "hypergumbo_tracker.setup.resolve_actor", return_value=("human", "alice")
         ):
             results = run_setup(root)
-        # Should have one result per check (27 total, including sync
-        # prerequisites, hooks_path, the host-protected-config check and the
-        # install-provenance check)
-        assert len(results) == 27
+        # Should have one result per check (28 total, including sync
+        # prerequisites, hooks_path, recovery_hooks, the host-protected-config
+        # check and the install-provenance check)
+        assert len(results) == 28
         # Directory structure should be fixed
         dir_result = next(r for r in results if r.name == "directory_structure")
         assert dir_result.status == "fixed"
@@ -3660,6 +4008,33 @@ class TestCmdSetup:
             main(["setup"])
         assert exc_info.value.code == EXIT_SUCCESS
 
+    @pytest.mark.parametrize("as_json", [False, True])
+    def test_setup_before_init_says_what_it_creates(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], as_json: bool,
+    ) -> None:
+        """No .agent/ anywhere above: setup creates one and says so, and does
+        not tell the user to run init first (which it then would not need)."""
+        repo = tmp_path / "fresh"
+        repo.mkdir()
+        argv = (["--json"] if as_json else []) + ["setup"]
+        with (
+            patch("hypergumbo_tracker.cli.Path.cwd", return_value=repo),
+            patch(
+                "hypergumbo_tracker.setup.resolve_actor",
+                return_value=("human", "alice"),
+            ),
+            pytest.raises(SystemExit) as exc_info,
+        ):
+            main(argv)
+        assert exc_info.value.code == EXIT_SUCCESS
+        captured = capsys.readouterr()
+        said = captured.err if as_json else captured.out
+        assert "Run 'init' first" not in captured.out + captured.err
+        assert f"creating the tracker in {repo / '.agent'}" in said
+        assert (repo / ".agent" / "tracker" / ".ops").is_dir()
+        if as_json:
+            json.loads(captured.out)
+
     def test_setup_with_errors_exit_code_1(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
@@ -3693,7 +4068,7 @@ class TestCmdSetup:
         (root / "tracker-workspace" / "stealth").mkdir(parents=True)
 
         with (
-            patch("hypergumbo_tracker.cli._find_tracker_root", return_value=root),
+            patch("hypergumbo_tracker.cli._locate_tracker_root", return_value=root),
             patch(
                 "hypergumbo_tracker.setup.resolve_actor",
                 return_value=("human", "alice"),
@@ -4336,24 +4711,6 @@ class TestAuthoritativeConfig:
         path, protected = authoritative_config(root, None)
         assert protected is False
         assert path == root / "tracker" / "config.yaml"
-
-
-class TestAgentPatternsFrom:
-    def test_reads_configured_patterns(self, tmp_path: Path) -> None:
-        f = tmp_path / "c.yaml"
-        f.write_text(yaml.dump({"actor_resolution": {"agent_usernames": ["bot*"]}}))
-        assert _agent_patterns_from(f) == ["bot*"]
-
-    def test_default_when_absent_or_unusable(self, tmp_path: Path) -> None:
-        assert _agent_patterns_from(tmp_path / "nope.yaml") == ["*_agent"]
-        bad = tmp_path / "bad.yaml"
-        bad.write_text("{[")
-        assert _agent_patterns_from(bad) == ["*_agent"]
-
-    def test_default_when_section_is_not_a_mapping(self, tmp_path: Path) -> None:
-        f = tmp_path / "c.yaml"
-        f.write_text(yaml.dump({"actor_resolution": "nonsense"}))
-        assert _agent_patterns_from(f) == ["*_agent"]
 
 
 class TestChecksFollowTheProtectedConfig:

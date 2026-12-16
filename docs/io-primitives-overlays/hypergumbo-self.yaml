@@ -35,9 +35,12 @@
 # actually audited. A grant DOES vouch for the TYPES the module defines
 # (`tree_sitter.Node` under `tree_sitter`; owner ruling 2026-11-04, ADR-0016
 # §7), so auditing a module means reading its classes' methods too, and a
-# type that performs I/O needs rows at the type key. The gate's type-aware
-# match ships with WI-zihuh; until then a type-qualified slot is still
-# matched exactly.
+# type that performs I/O needs rows at the type key. The grant passes a type
+# slot only when it carries `types_read: "<date>"`, the date its types were
+# read (ADR-0016 §7 "As built"); a grant without it vouches for its own name
+# alone. A typed backend labels a call by the module that DEFINES the type
+# or function (`textual.widgets._static.Static`, `uvicorn.main.run`), so a
+# grant or row on the public re-export does not reach it.
 
 language: python
 
@@ -105,6 +108,90 @@ fs_read:
   - module: watchfiles
     functions: [watch, awatch]
     notes: Walks and stats a directory tree continuously.
+  - module: watchfiles.main
+    functions: [watch, awatch]
+    notes: >-
+      WI-zihuh. The same two functions at the module that DEFINES them
+      (watchfiles 1.3.0, watchfiles/main.py:53 and :154), which is how the
+      scip-python backend labels serve.py's `awatch(...)` call. The
+      `watchfiles` row above is the tree-sitter arm's spelling; a row matches
+      its own module slot, so both are needed. No completeness entry: a
+      watcher plainly reads the file system.
+
+  # ---------------------------------------------------------------
+  # WI-zihuh, retrieved 2026-12-15: the TYPE rows the types_read grants
+  # below rest on. Each names a method of a type defined at a granted
+  # module that reaches I/O UNCONDITIONALLY or in a form this repository
+  # never calls, so a call to it is a finding rather than an examined
+  # negative.
+  # ---------------------------------------------------------------
+  - module: numpy
+    functions: [fromregex]
+    notes: >-
+      Read in numpy 2.4.4 (numpy/__init__.pyi:514-523). fromregex reads a
+      file named or passed by the caller and was missing from the row above,
+      which the numpy completeness entry rested on.
+  - module: numpy
+    functions: [memmap]
+    simultaneous: true
+    notes: >-
+      memmap(filename, mode) maps a file: it reads it, and under "r+" (the
+      default) or "w+" writes changes back -- the fs_write twin below.
+  - module: numpy._core.multiarray
+    functions: [fromfile]
+    notes: >-
+      Read in numpy 2.4.4 (numpy/_core/multiarray.pyi:888). fromfile is
+      DEFINED here; `numpy` re-exports it, and the `numpy` row above is the
+      tree-sitter arm's spelling of the same call.
+  - module: coverage.control.Coverage
+    methods: [load, analysis, analysis2, branch_stats]
+    notes: >-
+      Read in coverage 7.18.0 (coverage/control.py). load reads the .coverage
+      SQLite file; analysis / analysis2 / branch_stats read the measured
+      source file. The scip-python backend labels the coverage_census.py
+      calls (load, analysis2) at this defining class, not at the
+      `coverage.Coverage` re-export the rows above use.
+  - module: coverage.control.Coverage
+    methods: [combine, report, annotate, html_report, xml_report, json_report, lcov_report]
+    simultaneous: true
+    notes: >-
+      combine reads the parallel data files and deletes them (unless
+      keep=True); the report family reads every measured source file and
+      writes a report file or, for report() and outfile "-", stdout. Twins
+      under fs_write and logging.
+  - module: coverage.sqldata.CoverageData
+    methods: [read, lines, arcs, contexts_by_lineno, file_tracer, measured_contexts, set_query_context, set_query_contexts, dumps]
+    notes: >-
+      Read in coverage 7.18.0 (coverage/sqldata.py). CoverageData is a store
+      over a SQLite FILE: read() opens it, and each query method runs SQL
+      against it through _connect(). measured_files and has_arcs are NOT
+      rowed: they return state _read_db already read (the _file_map), so
+      coverage_census.py's measured_files() call is the in-memory half of
+      the load() above, as the coverage.Coverage get_data note says.
+  - module: ruamel.yaml.main.YAML
+    methods: [load, load_all, scan, parse, compose, compose_all]
+    notes: >-
+      Read in ruamel.yaml 0.19.1 (ruamel/yaml/main.py:340-480). Each takes a
+      stream OR a pathlib.Path, and given a Path it opens the file itself
+      (`stream.open('rb')`), so the open is the serializer's, not the
+      caller's. A stream-form call is double-counted with the caller's own
+      open: the safe direction. This repository's shipped tree calls none of
+      them (tests do).
+  - module: starlette.requests.Request
+    methods: [stream, body, json, form, is_disconnected]
+    notes: >-
+      Read in starlette 1.10.0 (starlette/requests.py:235-345). These await
+      the ASGI `receive` channel: the request body arrives off the network
+      when they are called, not before, the starlette.websockets.WebSocket
+      receive_json shape. serve.py's three `await request.json()` calls are
+      therefore network reads. The completeness entry for this class used to
+      say "accessors over an already-received request", which is true of
+      the HTTPConnection accessors and false of these five. form() also
+      spools uploaded parts to SpooledTemporaryFile (a temp file past 1 MiB).
+  - module: textual.app.App
+    methods: [deliver_text, deliver_binary]
+    simultaneous: true
+    notes: The read twin of the deliver_text / deliver_binary fs_write row.
 
 fs_write:
   - module: numpy
@@ -114,6 +201,82 @@ fs_write:
     notes: >-
       write_to= names an output PATH. Classified fs_write on the strength
       of that parameter, not on the rendering.
+  - module: numpy
+    functions: [memmap]
+    simultaneous: true
+    notes: >-
+      The write half of the memmap row under fs_read: mode "w+" creates or
+      truncates the file and "r+" (the default) writes changes back.
+  - module: numpy.memmap
+    methods: [flush]
+    notes: Writes the mapped pages back to the file.
+  - module: numpy._ArrayOrScalarCommon
+    methods: [tofile, dump]
+    notes: >-
+      Read in numpy 2.4.4 (numpy/__init__.pyi:1754-1757). tofile writes raw
+      data to a path or an open file; dump pickles to a path or a writable
+      object (the json.dump precedent rows a write into a caller's object).
+      Defined on this base class, which is where the scip-python backend
+      labels a call; the ndarray and generic rows below cover a resolver that
+      labels the subclass instead.
+  - module: numpy.ndarray
+    methods: [tofile, dump]
+  - module: numpy.generic
+    methods: [tofile, dump]
+  - module: coverage.control.Coverage
+    methods: [save, erase]
+    notes: >-
+      Read in coverage 7.18.0. save writes the data file; erase deletes it
+      (and its parallel siblings).
+  - module: coverage.control.Coverage
+    methods: [combine, annotate, html_report, xml_report, json_report, lcov_report]
+    simultaneous: true
+    notes: The write twins of the fs_read simultaneous row.
+  - module: coverage.sqldata.CoverageData
+    methods: [write, erase, add_lines, add_arcs, add_file_tracers, touch_file, touch_files, purge_files, set_context, update, loads]
+    notes: >-
+      Read in coverage 7.18.0. Each inserts into, renames, or deletes the
+      SQLite data file (write renames it to its hashed name; erase deletes
+      it and, with parallel=True, its siblings).
+  - module: ruamel.yaml.main.YAML
+    methods: [dump_all, emit, serialize, serialize_all]
+    notes: >-
+      Write INTO a caller-supplied stream, or open a pathlib.Path for
+      writing (YAMLContextManager, main.py:883-901): the json.dump precedent
+      in the shipped python catalogue, which rows that write. `dump` itself
+      is deliberately NOT rowed; see the ruamel.yaml.main completeness entry.
+  - module: ruamel.yaml.main.YAMLContextManager
+    methods: [dump, teardown_output]
+    notes: Opens a Path output for writing and writes the documents.
+  - module: tree_sitter.Tree
+    methods: [print_dot_graph]
+    notes: >-
+      Read in tree-sitter 0.25.2 (tree_sitter/__init__.pyi:199). Writes a
+      Graphviz rendering of the tree to the file descriptor the caller passes
+      -- a write into a caller's object, the json.dump precedent.
+  - module: tree_sitter.Parser
+    methods: [print_dot_graphs]
+    notes: >-
+      Directs the parser to write a dot graph to the given descriptor on
+      every later parse(). Never called in this repository; see the
+      tree_sitter completeness entry for what that makes of parse().
+  - module: textual.app.App
+    methods: [save_screenshot, deliver_screenshot, action_screenshot]
+    notes: >-
+      Read in textual 7.5.0 (textual/app.py:1790-1840). save_screenshot opens
+      an SVG path and writes it; deliver_screenshot hands the SVG to
+      deliver_text, which the local driver writes to the save directory
+      (default the user's Downloads folder) -- the web driver sends it to the
+      browser instead. TrackerApp.deliver_screenshot (tui.py) calls the
+      superclass method, so this row is a real host write of this
+      repository. action_screenshot calls deliver_screenshot.
+  - module: textual.app.App
+    methods: [deliver_text, deliver_binary]
+    simultaneous: true
+    notes: >-
+      Given a path, these open and READ it (app.py:4709, :4790) and the local
+      driver WRITES the bytes to the save path: both crossings in one call.
+      Given a file object, only the write.
 
 net_send:
   - module: starlette.websockets.WebSocket
@@ -125,11 +288,121 @@ net_send:
       Downloads model weights from the Hugging Face hub on a cache miss.
       This is the row that makes hypergumbo's own install-embeddings
       network claim checkable rather than asserted.
+  - module: sentence_transformers.sentence_transformer.model
+    functions: [SentenceTransformer]
+    notes: >-
+      WI-zihuh. The same constructor at its defining module, for a backend
+      that labels the construction there.
+  - module: sentence_transformers.sentence_transformer.model.SentenceTransformer
+    functions: [load]
+    notes: >-
+      Read in sentence-transformers 5.7.0 (sentence_transformer/model.py:1021).
+      `SentenceTransformer.load(path)` constructs from a local path or a hub
+      id, the constructor's download; keyed `functions:` because it is
+      reached through the class (the tokenizers.Tokenizer note) and net_send
+      only, as the constructor row above is.
+  - module: sentence_transformers.sentence_transformer.model.SentenceTransformer
+    methods: [__init__]
+    notes: >-
+      A subclass's super().__init__() runs the same download (BaseModel's
+      constructor, reached from model.py:188).
+  - module: starlette.requests.Request
+    methods: [send_push_promise, send_early_hints]
+    notes: >-
+      Read in starlette 1.10.0 (requests.py:346-357). Each sends an ASGI
+      message to the client through the `send` channel.
 
 logging:
   - module: rich.console
     methods: [print, log, print_exception, rule]
     notes: Terminal output; rich.console is where the writing happens.
+  - module: rich.style.Style
+    methods: [test]
+    notes: >-
+      WI-zihuh. Read in rich 14.3.4 (rich/style.py:720-730): Style.test()
+      writes the styled text straight to sys.stdout. The rest of rich.style
+      is style arithmetic.
+  - module: ruamel.yaml.comments
+    functions: [dump_comments]
+    notes: >-
+      WI-zihuh. Read in ruamel.yaml 0.19.1 (comments.py:1190): a debugging
+      helper that writes to sys.stdout by default (the pprint precedent: the
+      default stream is what makes the row). The ruamel.yaml.comments
+      completeness entry rested on this module without it.
+  - module: coverage.control.Coverage
+    methods: [report]
+    simultaneous: true
+    notes: The stdout twin of report() under fs_read.
+  - module: textual.app.App
+    methods: [run, run_async, suspend, copy_to_clipboard, bell, action_bell, panic]
+    notes: >-
+      WI-zihuh. Read in textual 7.5.0 (textual/app.py). run / run_async own
+      the terminal driver for the life of the app: every screen the app
+      renders is written to the terminal from inside them, which is why
+      push_screen, notify, refresh and the widget methods carry no row of
+      their own (the textual.widgets note: terminal I/O happens in the
+      driver). suspend switches the terminal out of application mode.
+      copy_to_clipboard writes the text to the terminal as an OSC 52
+      sequence (app.py:1687) -- the tracker TUI's yank puts item text there.
+      bell / action_bell write BEL; panic prints renderables on exit.
+  - module: textual.screen.Screen
+    methods: [action_copy_text]
+    notes: Calls App.copy_to_clipboard on the selected text (screen.py:979-984).
+  - module: textual.widgets._text_area.TextArea
+    methods: [action_copy, action_cut]
+    notes: Call App.copy_to_clipboard on the selection (_text_area.py:2508-2524).
+  - module: textual.widgets._footer.FooterKey
+    methods: [on_mouse_down]
+    notes: Rings App.bell when the key is disabled (_footer.py:132-136).
+
+host_info_read:
+  - module: proquint
+    functions: [get_my_ip]
+    notes: >-
+      WI-zihuh. Read in proquint 0.2.1: `from .utils import *` puts
+      get_my_ip at the package root, and it opens a UDP socket toward
+      8.8.8.8 to learn the host's outward IPv4 address (utils.py:5-14; a UDP
+      connect sends no packet). The proquint completeness entry rested on
+      the package without it.
+  - module: coverage.sqldata
+    functions: [filename_suffix]
+    notes: >-
+      Read in coverage 7.18.0 (sqldata.py:1285-1306): filename_suffix(True)
+      returns a suffix built from socket.gethostname() and os.getpid().
+  - module: coverage.control.Coverage
+    methods: [sys_info]
+    notes: >-
+      Returns platform, executable, pid, cwd, sys.path and the COVERAGE_* /
+      PYTHON* environment (control.py:1383-1450).
+
+env_write:
+  - module: coverage.control.Coverage
+    methods: [start, collect]
+    notes: >-
+      Read in coverage 7.18.0 (patch.py:114-118). With `patch = subprocess`
+      configured, start() sets COVERAGE_PROCESS_CONFIG in os.environ so child
+      processes measure themselves; collect() calls start(). Never called in
+      this repository's shipped tree.
+
+ipc_send:
+  - module: textual.app.App
+    methods: [action_suspend_process]
+    notes: >-
+      Sends SIGTSTP to the app's own process (app.py:4646), the os.kill row
+      in the shipped catalogue.
+  - module: sentence_transformers.sentence_transformer.model.SentenceTransformer
+    methods: [encode_multi_process]
+    notes: >-
+      Puts the input chunks on the worker pool's torch.multiprocessing
+      queues (model.py:809-907), the multiprocessing.Queue.put row.
+
+subprocess:
+  - module: textual.app.App
+    methods: [open_url]
+    notes: >-
+      The local driver calls webbrowser.open (driver.py:195-206), which
+      launches the user's browser; the web driver sends the URL to the
+      browser instead.
 
 net_recv:
   - module: starlette.websockets.WebSocket
@@ -159,6 +432,14 @@ net_recv:
       NO `module_completeness` ENTRY, deliberately: this row says what one
       call does, not that uvicorn has no other I/O. It is a server; it
       plainly has.
+  - module: uvicorn.main
+    functions: [run]
+    notes: >-
+      WI-zihuh. The same function at the module that DEFINES it (uvicorn
+      0.56.0, uvicorn/main.py:524), which is how the scip-python backend
+      labels serve.py's `uvicorn.run(...)`. A row matches its own module
+      slot, so the `uvicorn` row above does not reach it. No completeness
+      entry, for the reason that row gives.
 
 # -------------------------------------------------------------------
 # module_completeness — "and there is nothing else here".
@@ -175,7 +456,12 @@ module_completeness:
   - module: proquint
     completeness: complete
     retrieved: "2026-08-15"
-    notes: Pure int <-> pronounceable-identifier transcoding.
+    notes: >-
+      Pure int <-> pronounceable-identifier transcoding. Re-read 2026-12-15
+      (proquint 0.2.1): `from .utils import *` also puts get_my_ip at this
+      slot, which opens a UDP socket to learn the host's address; it now
+      carries a host_info_read row. The other utils names (ip2uint_str,
+      convert, hex2quint_str, ...) are string arithmetic. No types.
 
   - module: bcrypt
     completeness: complete
@@ -194,10 +480,21 @@ module_completeness:
   - module: tree_sitter
     completeness: complete
     retrieved: "2026-08-15"
+    types_read: "2026-12-15"
     notes: >-
       Parser/Language/Tree over source already in memory. The grammar
       .so is loaded by the tree_sitter_* binding packages, which are NOT
-      declared here for that reason.
+      declared here for that reason. TYPES read 2026-12-15 against
+      tree-sitter 0.25.2 (tree_sitter/__init__.pyi, the surface of the
+      _binding extension): Language (takes a pointer, not a path), Node,
+      Tree, TreeCursor, Parser, Query, QueryCursor, LookaheadIterator,
+      Point, Range, LogType are accessors and computation over parsed state.
+      The two writes are rowed: Tree.print_dot_graph(file) and
+      Parser.print_dot_graphs(file). After print_dot_graphs(fd), every later
+      Parser.parse() writes a graph to fd; parse() is NOT rowed for that,
+      because this repository never calls print_dot_graphs (grep of
+      packages/*/src, 2026-12-15) and its 57 shipped parse() calls are pure.
+      Parser's logger= is a caller callback, the caller's own code.
 
   - module: platformdirs
     completeness: complete
@@ -227,8 +524,16 @@ module_completeness:
   - module: ruamel.yaml.comments
     completeness: complete
     retrieved: "2026-08-16"
+    types_read: "2026-12-15"
     notes: >-
-      Comment-preserving data structures; pure.
+      Comment-preserving data structures; pure. TYPES read 2026-12-15
+      against ruamel.yaml 0.19.1: CommentedBase, CommentedSeq,
+      CommentedKeySeq, CommentedMap and its views, CommentedKeyMap,
+      CommentedOrderedMap, CommentedSet, TaggedScalar, Comment, Format,
+      LineCol, IDX hold data and formatting state in memory (store.py's
+      `seq.fa.set_flow_style()` sets a flag). The module function
+      dump_comments writes to sys.stdout by default and now carries a
+      logging row; it had none when this entry was first made.
   - module: ruamel.yaml.scalarstring
     completeness: complete
     retrieved: "2026-08-16"
@@ -237,8 +542,18 @@ module_completeness:
   - module: numpy
     completeness: complete
     retrieved: "2026-08-16"
+    types_read: "2026-12-15"
     notes: >-
       Array compute at this slot; the fs surface (load/save/fromfile/tofile) carries rows above.
+      Re-read 2026-12-15 against numpy 2.4.4 (numpy/__init__.pyi, where the
+      scip-python backend finds the types): fromregex had no row and now
+      has one. TYPES defined here: dtype, flatiter, _ArrayOrScalarCommon,
+      ndarray, generic and the scalar types, ufunc, broadcast,
+      busdaycalendar, nditer, poly1d are computation; the I/O among them is
+      rowed -- _ArrayOrScalarCommon.tofile / dump (and at ndarray and
+      generic, which inherit them) and memmap, whose constructor maps a file
+      and whose flush writes it back. This repository calls .T, .shape,
+      .astype and .reshape.
   - module: numpy.linalg
     completeness: complete
     retrieved: "2026-08-16"
@@ -272,8 +587,12 @@ module_completeness:
   - module: rich.style
     completeness: complete
     retrieved: "2026-08-16"
+    types_read: "2026-12-15"
     notes: >-
-      Style arithmetic; pure.
+      Style arithmetic; pure. TYPES read 2026-12-15 against rich 14.3.4:
+      Style and StyleStack compose styles in memory (Style.meta unpickles
+      the style's own in-memory meta bytes). Style.test() writes to
+      sys.stdout and carries a logging row.
   - module: rich.table
     completeness: complete
     retrieved: "2026-08-16"
@@ -323,6 +642,10 @@ module_completeness:
     completeness: complete
     retrieved: "2026-09-14"
     notes: >-
+      SEE the ruamel.yaml.main entry (2026-12-15) for what this note misses:
+      the stream argument may also be a pathlib.Path, which YAML opens
+      itself, and store.py's stream is a StringIO, not a file the caller
+      opened.
       dump() and load() take a STREAM the caller opened -- store.py:335 is
       `ry.dump([prepared], stream)` -- so the crossing belongs to the caller's
       open(), which this repository's own rows already carry. The same shape
@@ -413,7 +736,12 @@ module_completeness:
     completeness: complete
     retrieved: "2026-08-16"
     notes: >-
-      Accessors over an already-received request.
+      Accessors over an already-received request -- true of the
+      HTTPConnection accessors only. Corrected 2026-12-15: stream / body /
+      json / form / is_disconnected read the body off the network when
+      awaited and now carry net_recv rows, send_push_promise /
+      send_early_hints carry net_send rows. serve.py's `await
+      request.json()` is one of them.
   - module: starlette.responses
     completeness: complete
     retrieved: "2026-08-16"
@@ -635,3 +963,330 @@ module_completeness:
       it on Occurrences parsed from an index the backend wrapper already
       read, to recover the typed range fields 8 to 11 that the generated
       bindings predate.
+
+  # ---------------------------------------------------------------
+  # WI-zihuh, retrieved 2026-12-15: THE DEFINING MODULES. The scip-python
+  # backend labels a call by the module that DEFINES the function or the
+  # receiver's type -- `textual.widgets._static.Static`, not the
+  # `textual.widgets` re-export a grant above names -- and stamps that owner
+  # on the edge (`slot_type_owner`). ADR-0016 §7 lets a grant on the owner
+  # pass the type slot when the grant carries `types_read:`, so each entry
+  # below audits one defining module: its functions AND the methods of the
+  # types defined in its own source. Inherited methods are labelled at the
+  # class that defines them and are not covered by a subclass's module.
+  # Every I/O-performing name found is rowed above. Where a method's I/O
+  # depends on an argument or on state this repository's call sites do not
+  # supply, the method is left unrowed and the note names the condition and
+  # the call sites read: rowing it would turn those I/O-free calls into
+  # findings. That residual is stated per entry, not implied away.
+  # ---------------------------------------------------------------
+  - module: numpy._core.fromnumeric
+    completeness: complete
+    retrieved: "2026-12-15"
+    notes: >-
+      numpy 2.4.4. Its __all__ (all, amax, ..., mean, partition, sort, sum,
+      ..., var) is array reductions and reorderings over arrays in memory;
+      the module defines no class. This repository calls mean, partition,
+      sort and sum.
+  - module: numpy._core.multiarray
+    completeness: complete
+    retrieved: "2026-12-15"
+    types_read: "2026-12-15"
+    notes: >-
+      numpy 2.4.4 (multiarray.pyi). fromfile reads a file and is rowed
+      fs_read; frombuffer / fromstring / fromiter decode objects already in
+      memory; array, arange, dot, concatenate and the rest of __all__ are
+      computation. Types defined in this source: flagsobj (array flags),
+      plus typing protocols; ndarray, dtype, nditer and broadcast are
+      re-exports whose stub classes live at `numpy`. This repository calls
+      array, arange, concatenate, dot and frombuffer.
+  - module: numpy.linalg._linalg
+    completeness: complete
+    retrieved: "2026-12-15"
+    types_read: "2026-12-15"
+    notes: >-
+      numpy 2.4.4. Linear algebra over arrays in memory (norm, svd, solve,
+      ...); the types defined here are LinAlgError and the EigResult /
+      EighResult / QRResult / SlogdetResult / SVDResult named tuples. No
+      I/O. This repository calls norm.
+  - module: proquint.proquint
+    completeness: complete
+    retrieved: "2026-12-15"
+    notes: >-
+      proquint 0.2.1, proquint/proquint.py: uint2quint, quint2uint and two
+      table helpers; integer <-> identifier transcoding, no imports, no
+      class. (get_my_ip lives in proquint.utils, not here.)
+  - module: coverage.control
+    completeness: complete
+    retrieved: "2026-12-15"
+    types_read: "2026-12-15"
+    notes: >-
+      coverage 7.18.0, coverage/control.py. Coverage is the one public
+      type; its I/O is rowed at coverage.control.Coverage: load, analysis,
+      analysis2, branch_stats (fs_read); save, erase (fs_write); combine and
+      the report family (read and write); report (stdout); sys_info (host
+      information); start / collect (env write under patch=subprocess).
+      get_option, set_option, the exclude family, get_plugins, stop and
+      switch_context work on in-process tracing state.
+      CONDITIONAL, UNROWED: get_data() is an accessor over the data load()
+      read when no collector is running, which is how coverage_census.py
+      calls it (load() then get_data(), no start()); on a MEASURING instance
+      it first flushes the collector into the SQLite file and walks source
+      directories for unexecuted files (_post_save_work). The module
+      functions override_config and process_startup: the first sets options,
+      the second reads COVERAGE_PROCESS_START / COVERAGE_PROCESS_CONFIG and
+      starts measurement -- it is coverage's .pth hook, not called here.
+      Constructor reads of .coveragerc / pyproject carry the `coverage`
+      Coverage row.
+  - module: coverage.sqldata
+    completeness: complete
+    retrieved: "2026-12-15"
+    types_read: "2026-12-15"
+    notes: >-
+      coverage 7.18.0, coverage/sqldata.py. CoverageData is a store over a
+      SQLite FILE, so nearly every method is I/O and is rowed at
+      coverage.sqldata.CoverageData (reads: read, lines, arcs,
+      contexts_by_lineno, file_tracer, measured_contexts, the query-context
+      setters, dumps; writes: write, erase, the add_* / touch_* /
+      purge_files / set_context / update / loads family). Unrowed, with the
+      reason: measured_files and has_arcs return state _read_db already
+      read; base_filename / data_filename / __bool__ / close /
+      keep_db_open / sys_info are in memory (close releases connections).
+      The constructor opens nothing until first use. Module functions:
+      filename_suffix(True) reads the hostname and pid (rowed
+      host_info_read); filename_match / good_filename_match are regex.
+  - module: ruamel.yaml.main
+    completeness: complete
+    retrieved: "2026-12-15"
+    types_read: "2026-12-15"
+    notes: >-
+      ruamel.yaml 0.19.1, ruamel/yaml/main.py. YAML: load / load_all / scan /
+      parse / compose / compose_all accept a pathlib.Path and open it (rowed
+      fs_read); dump_all / emit / serialize / serialize_all write into the
+      caller's stream or a Path (rowed fs_write, the json.dump precedent);
+      YAMLContextManager.dump / teardown_output write (rowed). The
+      component properties, map / seq, register_class, the indent and
+      version setters are in memory. The module-level load / dump / safe_*
+      / round_trip_* functions only raise (error_deprecation); the add_*
+      registry functions mutate in-memory tables.
+      CONDITIONAL, UNROWED: YAML.dump(data, stream). It is dump_all over one
+      document, and its I/O is the stream's: given a Path it opens and
+      writes the file, given an in-memory stream it writes nothing. The one
+      shipped call, store.py `_serialize_op`, is `ry.dump([prepared],
+      StringIO())`, so a row would report a host write that does not
+      happen; a future dump to a Path would be the false examined negative
+      this entry leaves open. Also stated, not rowed: YAML() globs its own
+      install directory for */__plug_in__.py and imports what it finds --
+      the library loading itself, as the tree_sitter_language_pack entry
+      treats its wheel.
+  - module: yaml.constructor
+    completeness: complete
+    retrieved: "2026-12-15"
+    types_read: "2026-12-15"
+    notes: >-
+      PyYAML 6.0.4, yaml/constructor.py, pure Python. BaseConstructor,
+      SafeConstructor, FullConstructor, UnsafeConstructor and Constructor
+      build Python objects from nodes the composer already parsed; no path,
+      socket or process. Stated so it is not mistaken for absence:
+      FullConstructor and UnsafeConstructor __import__ modules a document's
+      !!python/* tags name, and UnsafeConstructor calls the callable a
+      !!python/object/apply tag names -- code the DOCUMENT chooses, the
+      unpickling trust question the pickle entry in the shipped catalogue
+      leaves to taint labels, not a boundary of these methods.
+      io_boundary.py's _StrictLoader is a SafeLoader, whose constructor maps
+      no python/* tag; its construct_object call is the one this repository
+      makes.
+  - module: starlette.requests
+    completeness: complete
+    retrieved: "2026-12-15"
+    types_read: "2026-12-15"
+    notes: >-
+      starlette 1.10.0, starlette/requests.py. HTTPConnection: accessors
+      over the ASGI scope (url, headers, query_params, path_params, cookies,
+      client, session, auth, user, state, url_for) -- serve.py reads
+      path_params. Request adds the body readers stream / body / json / form
+      / is_disconnected (rowed net_recv) and send_push_promise /
+      send_early_hints (rowed net_send); close() closes a parsed form's
+      upload files. empty_receive / empty_send only raise; cookie_parser is
+      string parsing.
+  - module: sentence_transformers.sentence_transformer.model
+    completeness: complete
+    retrieved: "2026-12-15"
+    types_read: "2026-12-15"
+    notes: >-
+      sentence-transformers 5.7.0, sentence_transformer/model.py. The one
+      type is SentenceTransformer; only the methods DEFINED in this file are
+      vouched for -- save, push_to_hub, start_multi_process_pool and the
+      rest of BaseModel live in sentence_transformers.base.model, fit in
+      sentence_transformer.fit_mixin, and a typed backend labels them there.
+      Rowed: the constructor and load (hub download), __init__,
+      encode_multi_process (queues to worker processes). similarity /
+      similarity_pairwise, get_*_dimension, truncate_* and
+      set_pooling_include_prompt are in memory.
+      CONDITIONAL, UNROWED: encode / encode_query / encode_document. Given
+      pool= or a LIST of devices, encode starts or feeds worker processes
+      (model.py:611-612); with show_progress_bar=None it draws a tqdm bar
+      on stderr when its logger is at INFO or DEBUG. The shipped calls --
+      sketch.py:1531, :1534, :1931 and sketch_embeddings.py:797, :1095 --
+      pass neither pool nor a device list, and sketch_embeddings' loader
+      sets the sentence_transformers logger to ERROR, so they compute in
+      process; a row would report a subprocess that does not happen.
+  # textual 7.5.0. Terminal output belongs to App.run / run_async, which own
+  # the driver (rowed logging); the methods of the other types change state
+  # the run loop renders. Debug channels an OPERATOR opts into through the
+  # environment are stated, not rowed: TEXTUAL_LOG (a log file) and
+  # TEXTUAL=devtools (a websocket to the devtools server), both opened by
+  # run, and the `log` property every DOMNode carries, which writes only to
+  # that devtools connection.
+  - module: textual.app
+    completeness: complete
+    retrieved: "2026-12-15"
+    types_read: "2026-12-15"
+    notes: >-
+      textual/app.py. App's I/O is rowed at textual.app.App: run, run_async,
+      suspend, copy_to_clipboard, bell, action_bell, panic (terminal);
+      save_screenshot, deliver_screenshot, action_screenshot, deliver_text,
+      deliver_binary (files); open_url (launches the browser);
+      action_suspend_process (SIGTSTP). This repository calls run,
+      copy_to_clipboard and deliver_screenshot among those, and notify,
+      push_screen, size, screen, screen_stack, get_key_display,
+      export_screenshot (renders into a StringIO console and returns SVG
+      text), action_quit (sets the exit flag) and __init__, which are not
+      I/O. __init__ reads TEXTUAL and the color variables from the
+      environment to set features and console options; no value reaches the
+      caller (the platformdirs line). run also reads the app's CSS_PATH
+      stylesheets and imports a TEXTUAL_DRIVER override. NOT ROWED,
+      dispatch by name: run_action, simulate_key and the key bindings
+      reach whichever action_* the string names, rowed ones included; a
+      call through them is a dynamic-dispatch gap of the analysis, not a
+      row this entry can supply. Other types here: the error classes,
+      SystemCommand, _NullFile, and _PrintCapture, which run installs over
+      sys.stdout to route print() into the app.
+  - module: textual.dom
+    completeness: complete
+    retrieved: "2026-12-15"
+    types_read: "2026-12-15"
+    notes: >-
+      textual/dom.py. DOMNode: queries (query, query_one), ids, classes,
+      styles, reactive watches, run_worker (runs the CALLER's function in a
+      task or thread; the work is the caller's code). No I/O of its own.
+      This repository calls query_one, id, display and screen.
+  - module: textual.events
+    completeness: complete
+    retrieved: "2026-12-15"
+    types_read: "2026-12-15"
+    notes: >-
+      textual/events.py. Event data classes (Key, MouseEvent and its
+      subclasses, Resize, Paste, Print, DeliveryComplete, ...) carrying
+      values the driver already read. This repository reads MouseEvent
+      screen_x, screen_y, y and style.
+  - module: textual.message
+    completeness: complete
+    retrieved: "2026-12-15"
+    types_read: "2026-12-15"
+    notes: >-
+      textual/message.py. Message: dispatch flags (stop, prevent_default)
+      and bubbling state.
+  - module: textual.message_pump
+    completeness: complete
+    retrieved: "2026-12-15"
+    types_read: "2026-12-15"
+    notes: >-
+      textual/message_pump.py. MessagePump: the in-process message queue,
+      timers (set_interval, set_timer), call_after_refresh / call_later /
+      call_next, post_message. No I/O.
+  - module: textual.screen
+    completeness: complete
+    retrieved: "2026-12-15"
+    types_read: "2026-12-15"
+    notes: >-
+      textual/screen.py. Screen, ModalScreen, SystemModalScreen: focus,
+      layout, dismiss / result callbacks, text selection. action_copy_text
+      calls App.copy_to_clipboard and is rowed. This repository calls
+      Screen.dismiss and ModalScreen.__init__.
+  - module: textual.widget
+    completeness: complete
+    retrieved: "2026-12-15"
+    types_read: "2026-12-15"
+    notes: >-
+      textual/widget.py. Widget: mount, layout, scrolling, focus, refresh,
+      recompose, post_message, notify (App.notify, an in-app toast).
+      begin_capture_print / end_capture_print register the widget with
+      App's print capture and move no data themselves. run_action is
+      dispatch by name (the textual.app note).
+  - module: textual._compositor
+    completeness: complete
+    retrieved: "2026-12-15"
+    types_read: "2026-12-15"
+    notes: >-
+      textual/_compositor.py. Compositor and its update classes build
+      render strips and segment lists in memory; the driver writes them.
+      tui.py calls render_strips to freeze the screen for annotation.
+  - module: textual.widgets._data_table
+    completeness: complete
+    retrieved: "2026-12-15"
+    types_read: "2026-12-15"
+    notes: >-
+      textual/widgets/_data_table.py. DataTable, its keys, Row / Column and
+      the error classes: in-memory table state and cursor movement.
+  - module: textual.widgets._footer
+    completeness: complete
+    retrieved: "2026-12-15"
+    types_read: "2026-12-15"
+    notes: >-
+      textual/widgets/_footer.py. Footer, FooterKey, FooterLabel, KeyGroup
+      lay out key hints. FooterKey.on_mouse_down rings App.bell (rowed) or
+      simulates the key (dispatch by name).
+  - module: textual.widgets._select
+    completeness: complete
+    retrieved: "2026-12-15"
+    types_read: "2026-12-15"
+    notes: >-
+      textual/widgets/_select.py. Select, SelectOverlay, SelectCurrent and
+      helpers: option state in memory.
+  - module: textual.widgets._static
+    completeness: complete
+    retrieved: "2026-12-15"
+    types_read: "2026-12-15"
+    notes: >-
+      textual/widgets/_static.py. Static holds a renderable; update()
+      replaces it.
+  - module: textual.widgets._text_area
+    completeness: complete
+    retrieved: "2026-12-15"
+    types_read: "2026-12-15"
+    notes: >-
+      textual/widgets/_text_area.py. TextArea: an in-memory document,
+      selection and edit history. action_copy / action_cut call
+      App.copy_to_clipboard (rowed); action_paste reads App.clipboard, an
+      in-memory string. Stated, not rowed: setting a language reads that
+      language's highlight query (.scm) from textual's own install
+      directory and loads the tree-sitter grammar binding -- the library
+      reading itself, as above. This repository reads text and
+      selected_text and calls clear.
+  - module: textual.widgets._tree
+    completeness: complete
+    retrieved: "2026-12-15"
+    types_read: "2026-12-15"
+    notes: >-
+      textual/widgets/_tree.py. Tree, TreeNode, TreeNodes: in-memory nodes
+      and cursor; no I/O.
+  - module: textual.scroll_view
+    completeness: complete
+    retrieved: "2026-12-15"
+    types_read: "2026-12-15"
+    notes: >-
+      textual/scroll_view.py (textual 7.5.0, read whole). ScrollView, the
+      base of DataTable and Tree: scroll offsets, scrollbar positions and
+      refresh regions in memory. scroll_to calls Widget._scroll_to;
+      refresh_line / refresh_lines mark a region dirty. No I/O. tui.py
+      calls scroll_to on its tables.
+  - module: textual.widgets._checkbox
+    completeness: complete
+    retrieved: "2026-12-15"
+    types_read: "2026-12-15"
+    notes: >-
+      textual/widgets/_checkbox.py (textual 7.5.0, read whole, 26 lines).
+      Checkbox and its Changed message: two properties that return the
+      widget the message came from. No I/O. tui.py reads Changed.checkbox
+      and Changed.value in its search pane's handler.

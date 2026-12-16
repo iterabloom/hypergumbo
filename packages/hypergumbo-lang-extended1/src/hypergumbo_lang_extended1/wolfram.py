@@ -85,6 +85,22 @@ read by its first argument group. ``a[[1]] = v`` (a Part assignment) and
 ``f[x_] /; c := ...`` (a conditioned left-hand side) are not definitions here.
 A definition inside another definition's right-hand side (a ``Module`` local)
 hashes the enclosing definitions' names too (INV-fabih).
+
+Shape (spec §6 ``shape_id``, WI-gifak)
+--------------------------------------
+A function (a definition or a delayed value) carries the shape of its whole
+assignment node, ``lhs := rhs``: the right-hand side is its body, a parse
+tree. It is computed by the shared shape step from the node handed to
+``FileAnalysis.add_symbol`` as ``shape_from``. Control flow is a call with a
+symbol head (``If[...]``, ``While[...]``), and the walker strips names, so the
+analysis names the control-flow heads as shape keywords
+(:data:`WOLFRAM_SHAPE_KEYWORDS`): their text stays in the skeleton where it
+is a call's head (:data:`WOLFRAM_SHAPE_KEYWORD_HEADS`), and ``If[c, 1, 2]``
+no longer shares a shape with ``Max[c, 1, 2]``; a parameter or local spelled
+``Return`` stays an ordinary name. Two limits
+remain: the ``ERROR`` nodes of an unparsed blank pattern are dropped, as the
+walker drops every ``ERROR`` node, and the infix operators are punctuation
+(``x > 1`` and ``x + 1`` are both ``infix``). Variables carry none.
 """
 from __future__ import annotations
 
@@ -106,7 +122,6 @@ from hypergumbo_core.analyze.base import (
     node_text,
     symbol_declared_by,
     symbols_at,
-    distinguish_same_line_ids,
 )
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.analyze.cyclomatic import compute_cyclomatic_complexity
@@ -255,12 +270,34 @@ def _definition_name(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
     return definition[0] if definition is not None else None
 
 
+#: The heads whose text a shape keeps (``FileAnalysis.shape_keywords``): the
+#: grammar spells control flow as a call with a symbol head, so without them
+#: ``If[c, 1, 2]`` and ``Max[c, 1, 2]`` share one skeleton. Control flow only:
+#: branches (If, Which, Switch), loops (While, Do, For), jumps (Return, Break,
+#: Continue, Goto, Label) and non-local exits (Throw, Catch). NOT the scoping
+#: constructs Module / Block / With (they bind names; no control passes), nor
+#: Table, Sum, Array, Map and the other functions that iterate to build a
+#: value, nor any ordinary function name.
+WOLFRAM_SHAPE_KEYWORDS: frozenset[str] = frozenset({
+    "If", "Which", "Switch",
+    "While", "Do", "For",
+    "Return", "Break", "Continue", "Goto", "Label",
+    "Throw", "Catch",
+})
+
+#: The node type whose first named child is a form's head: a ``call``
+#: (``If[c, a, b]`` parses as ``call (symbol, ...)``). A keyword's text counts
+#: only there (``FileAnalysis.shape_keyword_heads``), so a parameter or a local
+#: spelled ``Return`` is an ordinary name.
+WOLFRAM_SHAPE_KEYWORD_HEADS: frozenset[str] = frozenset({"call"})
+
+
 def _extract_symbols_from_file(
     tree: "tree_sitter.Tree",
     source: bytes,
     file_path: str,
     run_id: str,
-) -> list[Symbol]:
+) -> FileAnalysis:
     """Extract all symbols from a parsed Wolfram file.
 
     Detects:
@@ -268,8 +305,15 @@ def _extract_symbols_from_file(
     - variable: Set (=) with symbol on left side
 
     Uses iterative traversal to avoid RecursionError on deeply nested code.
+    Every symbol goes through ``FileAnalysis.add_symbol``, which gives the
+    later of two same-name declarations on one line its ``@<column>`` id
+    (ADR-0036 Ruling 1) as it is added; a function hands its whole
+    assignment over as ``shape_from`` (WI-gifak; see the module docstring).
     """
-    symbols: list[Symbol] = []
+    analysis = FileAnalysis(
+        shape_keywords=WOLFRAM_SHAPE_KEYWORDS,
+        shape_keyword_heads=WOLFRAM_SHAPE_KEYWORD_HEADS,
+    )
     seen_variables: set[str] = set()
 
     def add_symbol(
@@ -326,7 +370,7 @@ def _extract_symbols_from_file(
             line_span=(end_line - start_line + 1) if _is_callable else None,
             meta=meta or None,
         )
-        symbols.append(sym)
+        analysis.add_symbol(sym, shape_from=node if _is_callable else None)
 
     for node in iter_tree(tree.root_node):
         # A definition or assignment: ``lhs := rhs`` (SetDelayed) or
@@ -357,7 +401,7 @@ def _extract_symbols_from_file(
                 # ``f := ...``: a delayed value, called as ``f``.
                 add_symbol(node, name, "function", meta={PARAMETERS_KEY: []})
 
-    return symbols
+    return analysis
 
 
 def _assignment_operator(node: "tree_sitter.Node") -> "Optional[tree_sitter.Node]":
@@ -488,14 +532,11 @@ class WolframAnalyzer(TreeSitterAnalyzer):
         file_path: Path, rel_path: str, run: "AnalysisRun",
     ) -> FileAnalysis:
         """Extract function and variable symbols from a Wolfram file."""
-        analysis = FileAnalysis()
-        symbols = _extract_symbols_from_file(tree, source, rel_path, run.execution_id)
-        # Two same-name declarations on one line are two symbols with one
-        # location id: the later takes its ``@<column>`` (ADR-0036 Ruling 1),
-        # before the edge pass reads an id off a symbol.
-        distinguish_same_line_ids(symbols)
-        analysis.symbols = symbols
-        for sym in symbols:
+        # ``add_symbol`` gives the later of two same-name declarations on one
+        # line its ``@<column>`` (ADR-0036 Ruling 1), before the edge pass
+        # reads an id off a symbol.
+        analysis = _extract_symbols_from_file(tree, source, rel_path, run.execution_id)
+        for sym in analysis.symbols:
             analysis.symbol_by_name[sym.name] = sym
         return analysis
 

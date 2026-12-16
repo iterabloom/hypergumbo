@@ -157,5 +157,5 @@ def missing_config_error(
         f"  repository: {repo_root}\n"
         f"  expected:   {root / legible_repo_id(repo_root) / 'config.yaml'}\n"
         f"Refusing to fall back to the in-repo config, which the agent can "
-        f"replace. As the human user, run 'htrac setup' for the exact commands."
+        f"replace. From the person's account, run 'htrac setup' for the exact commands."
     )

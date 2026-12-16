@@ -42,6 +42,13 @@ under ``#ifdef FAST`` and under its ``#else`` no longer tie; an unguarded
 declaration hashes its bare name as before, and a whole-file include guard is
 not a branch.
 
+A function's ``shape_id`` (spec §6, for ``repeat-finder``) is the skeleton
+of its whole ``function_definition`` (return type, declarator, body), handed
+to the base loop's shape step as ``FileAnalysis.add_symbol``'s
+``shape_from``. A prototype (``float f(float x);``) is a ``declaration`` node, not a
+definition, and is not emitted as a function, so no function symbol is
+without a body to shape (WI-gifak, "no body, no shape").
+
 The base class handles grammar checking, parser creation, file discovery,
 and result assembly. This module provides only the GLSL-specific extraction
 logic.
@@ -73,7 +80,6 @@ from hypergumbo_core.analyze.base import (
     node_text,
     symbol_declared_by,
     symbols_at,
-    distinguish_same_line_ids,
 )
 from hypergumbo_core.analyze.c_family import (
     c_family_parameter_list, c_family_parameters, c_family_scope_chain,
@@ -196,8 +202,7 @@ def _extract_glsl_symbols(
     source: bytes,
     rel_path: str,
     run_id: str,
-    symbols: list[Symbol],
-    local_symbols: dict[str, Symbol],
+    analysis: FileAnalysis,
 ) -> None:
     """Extract symbols from GLSL AST tree (pass 1).
 
@@ -206,8 +211,10 @@ def _extract_glsl_symbols(
         source: Source file bytes
         rel_path: Relative path to file
         run_id: The execution ID for provenance
-        symbols: List to append symbols to
-        local_symbols: Dict to register local function symbols for caller lookup
+        analysis: The file's analysis. Each symbol joins it through
+            ``add_symbol`` (a same-line twin gets its ``@<column>``, ADR-0036
+            Ruling 1; a function its shape), and a function is registered
+            in its ``symbol_by_name`` for caller lookup.
     """
     for node in iter_tree(tree.root_node):
         if node.type == "function_definition":
@@ -254,8 +261,10 @@ def _extract_glsl_symbols(
                     cyclomatic_complexity=compute_cyclomatic_complexity(node, "glsl"),
                     line_span=end_line - start_line + 1,
                 )
-                symbols.append(sym)
-                local_symbols[func_name.lower()] = sym
+                # tree-sitter-glsl's function_definition always holds its
+                # compound_statement body: the shape covers it.
+                analysis.add_symbol(sym, shape_from=node)
+                analysis.symbol_by_name[func_name.lower()] = sym
 
         # Struct definitions
         elif node.type == "struct_specifier":
@@ -288,7 +297,7 @@ def _extract_glsl_symbols(
                     origin=PASS_ID,
                     origin_run_id=run_id,
                 )
-                symbols.append(sym)
+                analysis.add_symbol(sym)
 
         # Variable declarations (uniform, in, out)
         elif node.type == "declaration":
@@ -337,7 +346,7 @@ def _extract_glsl_symbols(
                         origin=PASS_ID,
                         origin_run_id=run_id,
                     )
-                    symbols.append(sym)
+                    analysis.add_symbol(sym)
 
 
 def _extract_glsl_edges(
@@ -414,14 +423,7 @@ class GlslAnalyzer(TreeSitterAnalyzer):
         """Extract functions, structs, uniforms, in/out from a GLSL file."""
         analysis = FileAnalysis()
 
-        _extract_glsl_symbols(
-            tree, source, rel_path, run.execution_id,
-            analysis.symbols, analysis.symbol_by_name,
-        )
-        # Two same-name declarations on one line are two symbols with one
-        # location id: the later takes its ``@<column>`` (ADR-0036 Ruling 1),
-        # before the edge pass reads an id off a symbol.
-        distinguish_same_line_ids(analysis.symbols)
+        _extract_glsl_symbols(tree, source, rel_path, run.execution_id, analysis)
 
         return analysis
 

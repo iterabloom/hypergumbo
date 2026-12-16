@@ -38,6 +38,17 @@ A file compiled once per platform has one table per build
 (``build_variants``): what the file's name means depends on the build, and
 each build's answer is a callee.
 
+A table also answers the question an importer asks of the file: which
+names the file passes on, and from where. An explicit re-export
+(``export { Y } from "X"``) is ``add_reexport``; passing on every name of
+a module (``export * from "X"``) is ``add_reexport_all``. ``exported``
+answers for one name, from a re-export or else from the file's own import
+binding of it; ``passed_on_modules`` lists the wholly passed-on modules,
+then the file's wildcard imports. Dart's imports that share a prefix make
+one namespace, the union of their modules (``add_namespace_group``): the
+alias is read with ``namespaces``, and ``namespace`` does not answer for
+it.
+
 No analyzer uses it to build ``Edge.dst_ref``, the purpose it was first
 written for: each one that sets ``dst_ref`` builds it inline from its
 own import bookkeeping (py.py still builds the two dicts described
@@ -57,7 +68,8 @@ uniform.
 ## Mapping to py.py's pre-existing ``_extract_imports``
 
 Python's ``_extract_imports`` (in ``hypergumbo_lang_mainstream/py.py``)
-builds two dicts of exactly the shape backing this class:
+builds two dicts of exactly the shape of this class's two binding
+tables (``_named`` and ``_modules``):
 
 - ``symbol_imports: dict[str, tuple[str, str]]`` — ``local_name ->
   (module, original_name)`` for ``from X import Y [as Z]``. Equivalent
@@ -114,7 +126,7 @@ class CanonicalName:
 class ImportScope:
     """Per-file scope of name bindings from import-like constructs.
 
-    Backing representation is two dicts mirroring py.py's existing
+    Two of the backing collections mirror py.py's existing
     ``(symbol_imports, module_imports)`` shape:
 
     - ``_named: dict[local_name, CanonicalName]`` — explicit name
@@ -124,7 +136,11 @@ class ImportScope:
       bindings (``import X``, ``import * as ns from "X"``,
       ``use X``).
 
-    Wildcard imports populate ``_named`` with each known export.
+    Wildcard imports with a known export list (``add_wildcard``)
+    populate ``_named`` with each export; an open wildcard
+    (``add_open_wildcard``) records only its module, in ``_wildcards``.
+    Re-exports and Dart namespace groups have collections of their own
+    (``_reexports``, ``_reexport_alls``, ``_namespace_groups``).
     Aliased-module bindings populate ``_modules`` with the alias.
 
     Resolution precedence in :py:meth:`resolve` is: explicit named

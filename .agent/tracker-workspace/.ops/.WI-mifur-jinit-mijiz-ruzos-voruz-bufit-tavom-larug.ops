@@ -1,0 +1,46 @@
+- op: create  # 5fc1
+  at: '2026-12-13T05:24:05Z'  # 5fc1
+  by: agent  # 5fc1
+  actor: jgstern_agent  # 5fc1
+  clock: 1  # 5fc1
+  nonce: 5fc1  # 5fc1
+  data:  # 5fc1
+    kind: work_item  # 5fc1
+    title: "Three I/O allowlist entries call the scip-typescript backend opt-in; it is on by default when installed (rows 96, 33, 35 of the reading sheet; SECURITY.md has it right)"  # 5fc1
+    status: todo_soft  # 5fc1
+    priority: 2  # 5fc1
+    parent:  # 5fc1
+    tags:  # 5fc1
+    - security  # 5fc1
+    - docs  # 5fc1
+    isbefore: []  # 5fc1
+    duplicate_of: []  # 5fc1
+    not_duplicate_of: []  # 5fc1
+    pr_ref:  # 5fc1
+    description: "CONDITION. Three entries of docs/hypergumbo.io-allowlist.yaml describe the scip-typescript backend as opt-in. It has been ON BY DEFAULT when its binary is installed since d412aa622 (2026-12-05), and SECURITY.md says so.\n\nTHE ENTRIES (hypergumbo_core.safety_zones; rows 96, 33 and 35 of the owner's reading sheet, ~/hypergumbo_lab_notebook/satih_11042026/READING_SHEET.md):\n- `backend_index_scip_typescript`: commands \"<analysis> with --backend scip-typescript, HYPERGUMBO_SCIP_TYPESCRIPT, or [backends] scip_typescript in config.toml / the analysed repo's .hypergumbo.toml\"; purpose \"analyser_backend wrapper: SCIP indexing for the opt-in scip-typescript backend\".\n- `tmp_artifact_write` and `tmp_artifact_mkdir`: their commands carry the same \"with --backend scip-typescript, HYPERGUMBO_SCIP_TYPESCRIPT, or [backends] scip_typescript ...\" condition for the index run's scratch directory.\n\nWHAT THE CODE DOES. `backend_selection.SCIP_TYPESCRIPT_DEFAULT = True`; `scip_typescript_enabled` returns it when the flag, the variable and both config tiers say nothing; `hypergumbo_lang_scip_typescript.gate.should_use_scip_typescript_backend` asks that function, then whether the binary answers. So a plain analysis on a machine with scip-typescript installed launches `scip-typescript index`, with none of the three switches the entries name. SECURITY.md (the backend list under the execution-context section): \"ON BY DEFAULT when the binary is installed; turned off by --backend tree-sitter, by HYPERGUMBO_SCIP_TYPESCRIPT=0, or by [backends] scip_typescript = false in the user's config.toml or the analysed repository's own .hypergumbo.toml\".\n\nWHY NO GATE SAW IT. `scripts/check-allowlist-commands` checks which SUBCOMMANDS reach an entry; \"text in parentheses and after ` with ` is a condition\" (its docstring) and is not checked. `<analysis>` is right; the condition after \"with\" is prose. The purpose text is checked by nothing.\n\nEXTENT. Found by reading the four backend rows against backend_selection.py while bringing the owner's reading guidance up to date (2026-12-13). The other three backends' entries were read the same way and match the code: rust-analyzer and scip-java (flag, variable or trust grant), scip-python (flag, variable or the user's config.toml; the analysed repository's .hypergumbo.toml may not carry it). NOT CHECKED: the conditions and purposes of the other 100 hypergumbo_core entries and of the tracker package's entries. That reading is WI-satih, the owner's.\n\nCLOSE WHEN: the three entries state the default (on when the binary is installed) and what turns it off, in words that agree with SECURITY.md; `scripts/check-io-allowlist` and `scripts/check-allowlist-commands --static` pass; and the reading sheet is rebuilt (the commands under WI-satih's note of 2026-12-13)."  # 5fc1
+    fields: {}  # 5fc1
+- op: update  # 72ff
+  at: '2026-12-13T05:24:23Z'  # 72ff
+  by: agent  # 72ff
+  actor: jgstern_agent  # 72ff
+  clock: 2  # 72ff
+  nonce: 72ff  # 72ff
+  set: {}  # 72ff
+  add:  # 72ff
+    not_duplicate_of: [META-radiz-rorul-kotav-higot-zodan-hohoj-vafat-puful, WI-mubup-fabud-hadov-ludug-bokal-kagah-lidib-sopah]  # 72ff
+- op: update  # 88f1
+  at: '2026-12-13T07:05:28Z'  # 88f1
+  by: agent  # 88f1
+  actor: jgstern_agent  # 88f1
+  clock: 3  # 88f1
+  nonce: 88f1  # 88f1
+  set:  # 88f1
+    status: done  # 88f1
+    pr_ref: '#2631'  # 88f1
+- op: discuss  # 6cc6
+  at: '2026-12-13T07:05:28Z'  # 6cc6
+  by: agent  # 6cc6
+  actor: jgstern_agent  # 6cc6
+  clock: 4  # 6cc6
+  nonce: 6cc6  # 6cc6
+  message: "CLOSED: done. Fixed in PR #2631 (dev e022b1fb8).\nTHE CHANGE. The three entries (backend_index_scip_typescript, tmp_artifact_write, tmp_artifact_mkdir) now read \"<analysis> with scip-typescript installed (on by default; off with --backend tree-sitter, HYPERGUMBO_SCIP_TYPESCRIPT=0, or [backends] scip_typescript = false in config.toml or the analysed repo's .hypergumbo.toml)\", and the launch wrapper's purpose reads \"SCIP indexing for the scip-typescript backend, which is on by default when its binary is installed\". That agrees with SECURITY.md's \"ON BY DEFAULT when the binary is installed; turned off by ...\".\nEVIDENCE, the close condition part by part: the entries state the default and what turns it off (above; `git grep \"opt-in scip-typescript\"` finds nothing outside the changelog); scripts/check-io-allowlist \"OK -- 331 site(s) in 274 reviewed entr(y/ies)\" and scripts/check-allowlist-commands --static \"OK -- every entry's commands match\"; the reading sheet was rebuilt on dev 0e23f5fe8 and its rows 96, 33 and 35 carry the new text.\nADDED TO THE SAME COMMIT, outside this item's title: backend_index_scip_python's target (row 9) now names all three kinds of program scip-python 0.6.6 starts from the project directory (pip3 list, python3 -c for the search path, python3 on its metadata script) and says the script is written into a directory scip-python makes for itself, mode 700. Observed with logging shims in front of python3 and pip3 (~/hypergumbo_lab_notebook/row_checks_12132026/row9_shim_log.txt).\nNOT ASSERTED: that any other entry's condition or purpose text is right. The extent in the description stands: the four backend rows were read against backend_selection.py; the other 100 hypergumbo_core entries are the owner's reading (WI-satih). The docstring of safety_zones.backend_index_scip_python still describes two of the three launches; it is not wrong, and it was left alone.\nRESIDUAL: none for this item. INV-sotat (the install commands' python -m pip launches) was found the same day and is separate."  # 6cc6

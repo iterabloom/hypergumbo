@@ -158,15 +158,22 @@ class TestBareKeysStayUnambiguous:
     """Default-deny on a leaf name two types both claim."""
 
     def test_no_bare_key_maps_to_two_types(self) -> None:
-        leaves = collections.Counter(
-            t.rsplit(".", 1)[1] for t in _catalogue_receiver_types()
-        )
-        collisions = {k: v for k, v in leaves.items() if v > 1}
-        for leaf in collisions:
-            assert leaf not in EXTERNAL_CONSTRUCTOR_TYPES, (
-                f"bare key {leaf!r} is claimed by {collisions[leaf]} distinct "
+        """A type and its own declaring twins (WI-zufis) are one class with
+        one set of rows, so their leaf goes to the public type; any other
+        collision is withheld."""
+        from hypergumbo_lang_mainstream.py import _the_type_its_twins_declare
+        claimants: dict[str, list[str]] = collections.defaultdict(list)
+        for t in sorted(_catalogue_receiver_types()):
+            claimants[t.rsplit(".", 1)[1]].append(t)
+        for leaf, types in claimants.items():
+            if len(types) < 2:
+                continue
+            public = _the_type_its_twins_declare(types)
+            assert EXTERNAL_CONSTRUCTOR_TYPES.get(leaf) == public, (
+                f"bare key {leaf!r} is claimed by {len(types)} distinct "
                 f"catalogue types; picking one silently mis-types the others, so "
-                f"the ambiguous leaf must be withheld"
+                f"the ambiguous leaf must be withheld (unless they are one type's "
+                f"declaring twins: then it names that type, {public!r})"
             )
 
 
@@ -478,3 +485,32 @@ class TestDottedConstructorsReachTheCatalogue:
             f"the chain-root form did not resolve onto the catalogued receiver; "
             f"method-call dsts were {sorted(dsts)}"
         )
+
+
+class TestADeclaringTwinDoesNotWithholdItsType:
+    """python.yaml rows a type again where typeshed declares it (WI-zufis):
+    ``_socket.socket`` beside ``socket.socket``, ``sqlite3.dbapi2.Connection``
+    beside ``sqlite3.Connection``. The twin shares the leaf; withholding the leaf
+    would leave a bare ``socket(...)`` untyped, so the leaf goes to the public
+    type. Two unrelated types sharing a leaf stay withheld."""
+
+    def test_the_bare_leaf_names_the_public_type(self) -> None:
+        from hypergumbo_lang_mainstream.py import EXTERNAL_CONSTRUCTOR_TYPES
+        assert EXTERNAL_CONSTRUCTOR_TYPES["socket"] == "socket.socket"
+        assert EXTERNAL_CONSTRUCTOR_TYPES["Connection"] == "sqlite3.Connection"
+        assert EXTERNAL_CONSTRUCTOR_TYPES["StreamReader"] == "asyncio.StreamReader"
+
+    def test_only_twins_resolve(self) -> None:
+        from hypergumbo_lang_mainstream.py import _the_type_its_twins_declare
+        assert _the_type_its_twins_declare(["_socket.socket", "socket.socket"]) == "socket.socket"
+        assert _the_type_its_twins_declare(
+            ["sqlite3.Connection", "sqlite3.dbapi2.Connection"]) == "sqlite3.Connection"
+        assert _the_type_its_twins_declare(["csv.DictWriter", "defusedcsv.csv.DictWriter"]) is None
+
+    def test_a_twin_binding_types_the_twin_and_a_decoy_stays_refused(self) -> None:
+        from hypergumbo_lang_mainstream.py import _external_constructor_type
+        call = ast.parse("socket(a)").body[0].value
+        assert isinstance(call, ast.Call)
+        assert _external_constructor_type(call, {"socket": ("_socket", "socket")}, {}) == "_socket.socket"
+        assert _external_constructor_type(call, {"socket": ("socket", "socket")}, {}) == "socket.socket"
+        assert _external_constructor_type(call, {"socket": ("decoy", "socket")}, {}) != "socket.socket"

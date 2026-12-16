@@ -1,0 +1,38 @@
+- op: create  # 1aea
+  at: '2026-12-13T08:41:56Z'  # 1aea
+  by: agent  # 1aea
+  actor: jgstern_agent  # 1aea
+  clock: 1  # 1aea
+  nonce: 1aea  # 1aea
+  data:  # 1aea
+    kind: work_item  # 1aea
+    title: "pip install hypergumbo-tracker installs no web-server dependency: a [serve] extra, and htrac serve without it prints the install command and exits non-zero"  # 1aea
+    status: todo_soft  # 1aea
+    priority: 2  # 1aea
+    parent:  # 1aea
+    tags:  # 1aea
+    - tracker  # 1aea
+    - htrac_standalone  # 1aea
+    - tracker_serve  # 1aea
+    isbefore:  # 1aea
+    - WI-pohom-pudom-zukon-nozor-dilid-zajih-hohug-zudut  # 1aea
+    duplicate_of: []  # 1aea
+    not_duplicate_of: []  # 1aea
+    pr_ref:  # 1aea
+    description: "GOAL: pip install hypergumbo-tracker installs no web-server dependency; htrac serve needs the [serve] extra and, without it, prints the install command and exits non-zero.\n\nPer ~/hypergumbo_lab_notebook/htrac_standalone_packaging_plan_12042026_2246.md §3 WP-1, §5 Step 3. The owner ruled (2026-12-04) the web server a nice-to-have, not part of the standalone goal.\n\nHISTORY: WI-lamiv-fobat-zuhad-sonip-gafir-nuruh-bukut-kivom (done, 2026-04) asked for exactly this extra but was closed by the opposite: the serve dependencies went into the base install \"so CI installs them automatically\" (PRs #96, #100/103). This item reverses that, so CI, scripts/dev-install and .ci/constraints.txt (scripts/refresh-ci-constraints) must install the extra.\n\nFACTS (dev 693c725c2, packages/hypergumbo-tracker/pyproject.toml): base dependencies include starlette>=1.3.1, uvicorn, httpx, watchfiles, bcrypt, webauthn. In src only serve.py (starlette at :65, and the others) and serve_password.py (bcrypt at :42) import them; cli.py imports hypergumbo_tracker.serve only inside functions (cli.py:2479, 3747); __init__.py does not. Nothing in src or tests imports httpx directly (starlette's TestClient needs it: test-only or [serve]). Also noticed: requests and idna are base dependencies with CVE comments, but nothing in src imports requests: check whether they are needed at all (separate question; do not fold silently).\n\nTO DO: a [serve] extra (starlette, uvicorn, watchfiles, bcrypt, webauthn; httpx where its user is); htrac serve without it prints \"pip install 'hypergumbo-tracker[serve]'\" and exits non-zero; CHANGELOG notes the install change.\n\nCLOSE WHEN: a test imports every non-serve module with the serve dependencies made unimportable, a test shows htrac serve's message and exit code without them, and CI and dev-install install the extra."  # 1aea
+    fields: {}  # 1aea
+- op: update  # 5a4d
+  at: '2026-12-13T17:35:32Z'  # 5a4d
+  by: agent  # 5a4d
+  actor: jgstern_agent  # 5a4d
+  clock: 2  # 5a4d
+  nonce: 5a4d  # 5a4d
+  set:  # 5a4d
+    status: done  # 5a4d
+- op: discuss  # 615e
+  at: '2026-12-13T17:35:32Z'  # 615e
+  by: agent  # 615e
+  actor: jgstern_agent  # 615e
+  clock: 3  # 615e
+  nonce: 615e  # 615e
+  message: "Merged in PR #2638 (dev 117fd5b08; tracker 0.13.0). Two independent reviews of the branch, every finding fixed. PREPR_FINAL=1 DONE (htrac_12132026/prepr_final), then PARTIAL after a test-only CI fix (prepr_rerun2). Hypergumbo's own checkout checked live on dev (htrac_12132026/hypergumbo_live_check.txt): sync target ('origin','dev'), journal root ~/hypergumbo_lab_notebook/tracker-ops-journal, a read-only command prints no banner.\n\nCLOSE WHEN met (363227165; 6d043567d release-check): test_serve_extra.py imports every non-serve module with the serve dependencies unimportable and pins htrac serve's message and exit code 1 without them; CI workflows, woodpecker, dev-install and release-check's audit install hypergumbo-tracker[serve]."  # 615e

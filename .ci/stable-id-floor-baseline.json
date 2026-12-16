@@ -1,5 +1,83 @@
 {
-  "_comment": "WI-tusad shrink-only ratchet over packages/hypergumbo-core/tests/test_stable_id_floor_gate.py's per-language fixture corpus (run with include_docs, so doc/config kinds count). floor_and_null: per language and kind (EVERY kind with a language), how many records ride the ADR-0035 backstop floor (id == make_declaration_stable_id(kind, language, path, name); a table kind has no floor key, so only its nulls count) and how many are null. sibling_deletion_moves: the languages where deleting an earlier same-name sibling moved, nulled or dropped another symbol's stable_id (any kind). The gate fails on any count above this baseline (or a language it does not list) AND on any count below it: when a producer migrates to the ADR-0035 formula, ratchet the entry down in the same change (the failure message prints the live values). Never raise an entry for an unchanged fixture; widening what the gate measures (WI-tusad B8a: every kind, 34 more fixtures) lists what the wider measurement finds. Target: both sections empty.",
+  "_comment": "WI-tusad shrink-only ratchet over packages/hypergumbo-core/tests/test_stable_id_floor_gate.py's per-language fixture corpus (run with include_docs, so doc/config kinds count). floor_and_null: per language and kind (EVERY kind with a language), how many records ride the ADR-0035 backstop floor (id == make_declaration_stable_id(kind, language, path, name); a table kind has no floor key, so only its nulls count) and how many are null. sibling_deletion_moves: the languages where deleting an earlier same-name sibling moved, nulled or dropped another symbol's stable_id (any kind). The gate fails on any count above this baseline (or a language it does not list) AND on any count below it: when a producer migrates to the ADR-0035 formula, ratchet the entry down in the same change (the failure message prints the live values). Never raise an entry for an unchanged fixture; widening what the gate measures (WI-tusad B8a: every kind, 34 more fixtures) lists what the wider measurement finds. Target: both sections empty. no_shape (WI-gifak, packages/hypergumbo-core/tests/test_shape_census_gate.py, same corpus and ratchet): per language and kind, how many of the nodes repeat-finder compares (classes, functions, methods and every node with a complexity figure) carry no shape_id; every cell carries none on purpose and is named, with its reason, in that test's NO_SHAPE_REASONS (the test fails on a cell without one).",
   "floor_and_null": {},
-  "sibling_deletion_moves": []
+  "sibling_deletion_moves": [],
+  "no_shape": {
+    "agda": {
+      "function": {
+        "no_shape": 4
+      }
+    },
+    "capnp": {
+      "method": {
+        "no_shape": 2
+      }
+    },
+    "cpp": {
+      "method": {
+        "no_shape": 2
+      }
+    },
+    "dart": {
+      "constructor": {
+        "no_shape": 2
+      }
+    },
+    "fsharp": {
+      "method": {
+        "no_shape": 1
+      }
+    },
+    "gnuplot": {
+      "function": {
+        "no_shape": 7
+      }
+    },
+    "haskell": {
+      "class": {
+        "no_shape": 1
+      }
+    },
+    "julia": {
+      "function": {
+        "no_shape": 1
+      }
+    },
+    "makefile": {
+      "function": {
+        "no_shape": 1
+      }
+    },
+    "mermaid": {
+      "class": {
+        "no_shape": 1
+      }
+    },
+    "proto": {
+      "method": {
+        "no_shape": 2
+      }
+    },
+    "purescript": {
+      "class": {
+        "no_shape": 4
+      },
+      "function": {
+        "no_shape": 4
+      }
+    },
+    "python": {
+      "class": {
+        "no_shape": 1
+      },
+      "function": {
+        "no_shape": 1
+      }
+    },
+    "thrift": {
+      "function": {
+        "no_shape": 4
+      }
+    }
+  }
 }

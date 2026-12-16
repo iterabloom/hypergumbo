@@ -19,3 +19,10 @@
     pr_ref:  # 98e3
     description: "Found by the 2026-10-31 docstring staleness audit (dev 5f6b2af921): a reviewer flagged it and a default-REJECT verifier re-reproduced it on a fixture of its own (reports under ~/hypergumbo_lab_notebook/staleness_audit_10312026/review and verify). Corpus impact not measured. Case 2a (py.py:9401-9402) never sets is_instantiation, while Case 2b (py.py:9408) does. Fixture class Outer: class Inner; def make(self): return self.Inner() gives calls Outer.make -> Inner ast_call. v02."  # 98e3
     fields: {}  # 98e3
+- op: discuss  # b5af
+  at: '2026-12-16T00:19:01Z'  # b5af
+  by: agent  # b5af
+  actor: jgstern_agent  # b5af
+  clock: 2  # b5af
+  nonce: b5af  # b5af
+  message: "2026-12-15 docstring audit (r02, v11) re-reproduced on dev e71bcc2fd: self.Nested() gives calls/ast_call call_construct=method; Outer.Nested() gives instantiates/ast_new (py.py case 2a ~12092-12094 never sets is_instantiation)."  # b5af

@@ -351,3 +351,57 @@ end
         for s in result.symbols:
             if s.kind not in ("function", "method"):
                 assert s.cyclomatic_complexity is None, (s.kind, s.name)
+
+
+def test_functions_methods_and_classes_take_the_shape_of_their_body(tmp_path: Path) -> None:
+    """WI-gifak: a function's, method's and class's shape covers its body: one
+    signature, two bodies, two shapes; a method declared without a body is a
+    ``function_signature`` and emits no symbol."""
+    (tmp_path / "Shape.m").write_text(
+        "classdef Shape < handle\n"
+        "    methods (Abstract)\n"
+        "        r = area(obj)\n"
+        "    end\n"
+        "    methods\n"
+        "        function r = up(obj, x)\n"
+        "            if x > 1\n                r = 1;\n            end\n"
+        "        end\n"
+        "        function r = down(obj, x)\n"
+        "            r = x;\n"
+        "        end\n"
+        "    end\n"
+        "end\n"
+    )
+    by_name = {s.name: s for s in analyze_matlab(tmp_path).symbols}
+    assert "area" not in by_name
+    assert by_name["Shape"].kind == "class" and by_name["Shape"].shape_id
+    assert by_name["up"].kind == "method"
+    assert by_name["up"].shape_id and by_name["down"].shape_id
+    assert by_name["up"].shape_id != by_name["down"].shape_id
+
+
+def test_a_file_whose_extraction_fails_part_way_keeps_what_was_extracted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A file whose symbol walk raises keeps the symbols made before the error
+    (WI-gifak review): they are not dropped with the rest of the file."""
+    from hypergumbo_lang_common import matlab as matlab_module
+
+    real = matlab_module.compute_cyclomatic_complexity
+    calls = []
+
+    def fails_on_the_second_function(node, lang):
+        calls.append(node)
+        if len(calls) > 1:
+            raise RuntimeError("extraction failed part-way")
+        return real(node, lang)
+
+    monkeypatch.setattr(matlab_module, "compute_cyclomatic_complexity",
+                        fails_on_the_second_function)
+    (tmp_path / "two.m").write_text(
+        "function r = first(x)\n    r = x;\nend\n"
+        "function r = second(y)\n    r = y;\nend\n"
+    )
+    names = {s.name for s in analyze_matlab(tmp_path).symbols}
+    assert "first" in names
+    assert "second" not in names

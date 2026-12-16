@@ -49,6 +49,18 @@
 # at large — Azure blob storage in general — is deliberately NOT listed.
 - productionresultssa*.blob.core.windows.net
 
+## Language-model APIs
+# OpenRouter, for the tracker stop hook's precedence gate
+# (hypergumbo_tracker.stop_hook._call_openrouter). Approved by the owner on
+# 2026-12-14 (WI-puban).
+# SCOPE, stated because it is an exception to the Rules above: one POST to
+# https://openrouter.ai/api/v1/chat/completions, carrying OPENROUTER_API_KEY
+# as a bearer token, and a prompt holding tracker item IDs, their titles and
+# the [[tag]] that opens a person's message. It runs only when the tracker
+# config sets stop_hook.precedence_gate.enabled and the key is set; the
+# built-in default and an absent key are off. No other path on the host.
+- openrouter.ai
+
 ## Papers / scholarly
 - arxiv.org
 - openreview.net
@@ -122,6 +134,18 @@
 - www.tcl-lang.org
 - www.freepascal.org
 - www.nasm.us
+# Chrome's developer documentation (the extension APIs: DevTools pages,
+# native messaging, manifest keys, content-script worlds). RATIONALE: a
+# design for an extension that runs in both Chrome and Firefox states what
+# each browser does; developer.mozilla.org, listed above, covers Firefox and
+# says little about Chrome's own limits, paths and versions, so those
+# statements stay unchecked without this host. Approved by the owner on
+# 2026-12-12. SCOPE LIMIT: documentation pages only, read-only GET, no
+# sign-in. The Chrome Web Store (chromewebstore.google.com) and Chrome's
+# download hosts are NOT added. The host name was written from memory before
+# it could be opened: a redirect to an unlisted host is not followed and goes
+# back to the owner.
+- developer.chrome.com
 
 ## Package registries (lookup + installs, depending on language)
 # Container artifacts

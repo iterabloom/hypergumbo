@@ -11,15 +11,17 @@ items. The layout adapts to terminal size using a tier system:
   and right detail panel. Cursor movement auto-updates the detail view.
   Tree toggle (t) switches between DataTable and Tree. Filter panel (f)
   toggles a side panel of status and tag checkboxes (digit keys 1-9 hide/show
-  each); it narrows by status and tag, not by free-text title or kind.
-- wide (> 120x38): Extra DataTable columns (created, updated, conflict),
-  longer proquint IDs, split right panel with activity log below detail.
+  each); it narrows by status and tag. Free text is the search pane's job (/).
+- wide (> 120x38): Extra DataTable columns (created, updated, and a
+  conflict column that also flags ops whose signature failed), longer
+  proquint IDs, split right panel with activity log below detail.
   Dynamic resize transitions between standard↔wide.
 
 Two separate DataTable instances exist for compact (#item-table) and standard
 (#std-table) to avoid reparenting complexity. Both use _populate_table() for
 shared population logic. _format_detail_lines() is shared between compact
-stacked detail and standard right-panel detail.
+stacked detail and standard right-panel detail. The detail view also counts
+an item's ops whose signature failed (ADR-0066).
 
 The tier computation, ID truncation, and shortest-unique-prefix computation
 are pure functions for easy unit testing. IDs are auto-shortened to the
@@ -44,6 +46,20 @@ via ``self.notify(str(e), severity="error")``. After each write, and after
 every in-place rebuild (Mark Read / Mark Unread, status and tag toggles, the
 full-ID toggle, reorder), ``_rebuild_in_place()`` refreshes the tables and
 keeps the scroll offset, the cursor's item, and the cursor in view.
+
+The search pane (open with ``/``, close with Esc) is a second filter on the
+item list, docked above it. While its query is not empty the list holds
+exactly the hits, best first: item-ID matches (exact, prefix, substring),
+then keyword matches ranked by TF-IDF (``search.py``). Its "within filters"
+checkbox chooses whether the status/tag filters apply to the hits; by default
+they do not, so an ID search finds any item. Enter moves focus to the hits.
+In tree view the table stands in for the tree while the pane is open. The
+keyword index is built in a worker thread when the pane opens and after each
+reload while it is open; ID matches need no index and appear at once.
+Closing the pane restores the ordinary list with the cursor's item still
+selected and scrolled to mid-view; if the status/tag filters hide that item
+it stays listed (appended) until the cursor leaves it. Reordering is refused
+while the list shows hits, since their order is the ranking.
 
 Status visibility is toggled via the filter panel (open with ``f``): digit
 keys ``1``-``9`` (or clicking an entry) hide/show items by status or tag.  A
@@ -73,9 +89,15 @@ members), chain members hidden by the status/tag filters are appended as
 italic ghost rows, and a chain summary bar gives the direct and transitive
 counts.
 
-An item is unread for the human (blue-dot title) when its last discussion
-entry is not by the human. A Mark Read / Mark Unread override holds until the
-discussion length changes, after which automatic detection applies again.
+An item is unread (blue-dot title) when it holds a discussion entry unread
+to the account running the TUI, by the rule the CLI uses
+(``read_state.Reader``): the entry comes after that account's own last
+message or stored acknowledgement, someone else wrote it, and it is not
+deleted. A Mark Read / Mark Unread override holds until the discussion length
+changes, after which automatic detection applies again. When a person runs
+the TUI, Mark Read also stores the acknowledgement ``htrac show`` stores
+(``read_state.json``), so the CLI agrees; an agent acknowledges only by
+posting.
 Unread items hidden by the status/tag filters are still appended to the end
 of the list.
 
@@ -113,6 +135,7 @@ from textual.strip import Strip
 from textual.widget import Widget
 from textual.widgets import (
     Button,
+    Checkbox,
     DataTable,
     Footer,
     Header,
@@ -129,20 +152,33 @@ from textual.widgets.tree import TreeNode
 
 from rich.text import Text as RichText
 
-from hypergumbo_tracker import journal
+from hypergumbo_tracker import journal, user_state
 from hypergumbo_tracker.hotspot_markup import render_hotspots
 from hypergumbo_tracker.id_matching import build_item_id_pattern
 from hypergumbo_tracker.item_nav_render import NavModalContent, build_nav_modal_content
-from hypergumbo_tracker.models import CompiledItem, FieldSchema, Tier
+from hypergumbo_tracker.read_state import (
+    Reader,
+    acknowledge,
+    current_reader,
+    read_state_path,
+)
+from hypergumbo_tracker.models import (
+    author_label,
+    status_label,
+    CompiledItem,
+    FieldSchema,
+    Tier,
+    default_status_for,
+)
 from hypergumbo_tracker.nav_history import NavigationHistory
+from hypergumbo_tracker.search import ItemSearchIndex, search as search_items
 from hypergumbo_tracker.store import (
     AmbiguousPrefixError,
     DiscussionRateLimitError,
     FrozenItemError,
-    HumanAuthorityError,
+    PersonAuthorityError,
     ItemNotFoundError,
     LockedFieldError,
-    _find_git_dir,
 )
 from hypergumbo_tracker.trackerset import TierMovementError, TrackerSet
 
@@ -281,6 +317,12 @@ def _truncate_id(full_id: str, max_width: int) -> str:
     return full_id[:max_width - 1] + "…"
 
 
+def _warning_mark(item: CompiledItem) -> str:
+    """The wide table's warning column: a cross-tier conflict, or ops whose
+    signature failed (ADR-0066 decision 8, the TUI's error indicator)."""
+    return "\u26a0" if item.cross_tier_conflict or item.rejected_ops else ""
+
+
 def _format_timestamp(iso_ts: str) -> str:
     """Convert ISO 8601 timestamp to compact display format.
 
@@ -301,37 +343,30 @@ def _format_timestamp(iso_ts: str) -> str:
 def _is_human_unread(
     item: CompiledItem,
     human_read_state: dict[str, dict[str, object]],
+    reader: Reader,
 ) -> bool:
-    """Determine if an item has unread discussion entries from the human's perspective.
+    """Whether *item* holds a message unread to *reader* (the account running
+    the TUI), by the rule the CLI uses (``read_state``): after the reader's
+    own last message or stored acknowledgement, and written by someone else.
 
-    Auto-toggle logic: last discussion entry by agent → unread, by human → read.
-    Empty discussion → read.
-
-    Manual overrides stored in *human_read_state* take precedence, but become
-    stale when the discussion length changes (new entries arrived since the
-    override was set), at which point auto-toggle fires again.
-
-    State dict format per item: ``{"read": bool, "discussion_len": int}``.
+    A Mark Read / Mark Unread override in *human_read_state* takes precedence
+    until the discussion length changes (new entries arrived since it was
+    set). State per item: ``{"read": bool, "discussion_len": int}``; the
+    preference key keeps its stored name.
     """
-    # Check manual override first (takes precedence over auto-detect)
     override = human_read_state.get(item.id)
     if override is not None:
         stored_len = override.get("discussion_len", 0)
         if stored_len == len(item.discussion):
-            # Override is current — use it
             return not override.get("read", True)
-        # Override is stale — fall through to auto-detect
-
-    if not item.discussion:
-        return False
-
-    # Auto-detect: last entry by agent → unread, by human → read
-    return item.discussion[-1].by != "human"
+        # Override is stale — fall through to the reader's rule
+    return reader.has_unread(item, from_persons=False)
 
 
 def _item_title_text(
     item: CompiledItem,
     human_read_state: dict[str, dict[str, object]],
+    reader: Reader,
 ) -> str:
     """Build the display title for an item with frozen/unread indicators.
 
@@ -341,7 +376,7 @@ def _item_title_text(
     prefix = ""
     if item.frozen:
         prefix = "\U0001f9ca "
-    if _is_human_unread(item, human_read_state):
+    if _is_human_unread(item, human_read_state, reader):
         prefix = "\U0001f535 " + prefix
     return prefix + item.title
 
@@ -390,7 +425,7 @@ def _format_activity_lines(item: CompiledItem, limit: int = 10) -> list[str]:
         # The `<ts> [by]:` prefix is rendered bold + underlined so the
         # message-boundary is easy to scan when the activity pane is dense.
         lines.append(
-            f"[bold underline]{ts} \\[{entry.by}]:[/] "
+            f"[bold underline]{ts} \\[{_escape_user(author_label(entry.by, entry.actor, entry.principal))}]:[/] "
             f"{_escape_user(entry.message)}",
         )
 
@@ -579,11 +614,8 @@ def tui_preferences_path(
     and per user because a single copy in the shared, group-writable checkout
     would let one account's save replace another's preferences.
     """
-    env = os.environ if environ is None else environ
-    state = env.get("XDG_STATE_HOME")
-    root = Path(state) if state else Path.home() / ".local" / "state"
-    git_dir = _find_git_dir(tracker_root.resolve())
-    toplevel = git_dir.parent if git_dir is not None else tracker_root.resolve()
+    root = user_state.xdg_state_home(environ)
+    toplevel = user_state.clone_toplevel(tracker_root)
     return root / "hypergumbo-tracker" / journal._repo_id(toplevel) / _PREFS_FILENAME
 
 
@@ -613,7 +645,8 @@ def _load_tui_preferences(path: Path) -> dict[str, Any]:
     """Load TUI preferences from disk. Returns defaults on missing/corrupt file.
 
     Supports version 1 (hidden_statuses, display_order only) and version 2
-    (adds hidden_tags, toggle_sessions, last_filters).  Missing v2 keys in a
+    (adds hidden_tags, toggle_sessions, last_filters, hide_tagged,
+    human_read_state and, when recorded, race_log_path).  Missing v2 keys in a
     v1 file are filled with defaults.  A legacy ``toggle_counts`` flat dict
     is migrated to a single-element ``toggle_sessions`` list.
 
@@ -669,12 +702,16 @@ def _save_tui_preferences(
     human_read_state: dict[str, dict[str, object]] | None = None,
     race_log_path: str | None = None,
 ) -> bool:
-    """Persist TUI preferences to disk (v2 schema).
+    """Persist TUI preferences to disk.
 
-    Writes a JSON file with ``version``, ``hidden_statuses``,
-    ``display_order``, ``hidden_tags``, ``toggle_sessions``,
-    ``last_filters``, and ``human_read_state`` keys.  Creates parent
-    directories as needed.
+    Writes a JSON file with ``version``, ``hidden_statuses`` and
+    ``display_order``. When any v2 keyword argument is passed (for
+    *hide_tagged*, when it is true) it writes
+    version 2 and adds ``hidden_tags``, ``toggle_sessions``,
+    ``last_filters``, ``hide_tagged``, ``human_read_state`` and, when
+    *race_log_path* is not ``None``, ``race_log_path``; otherwise it
+    writes version 1 with only the first three keys, dropping every v2
+    key from the file.  Creates parent directories as needed.
 
     ``toggle_sessions`` is capped to the most recent 9 entries.
 
@@ -920,7 +957,7 @@ def _format_detail_lines(
     lines.append(f"{_label('ID:')} {item.id}")
 
     lock_s = " [locked]" if "status" in item.locked_fields else ""
-    lines.append(f"{_label(f'Status{lock_s}:')} {item.status}")
+    lines.append(f"{_label(f'Status{lock_s}:')} {status_label(item.status)}")
 
     lock_p = " [locked]" if "priority" in item.locked_fields else ""
     lines.append(f"{_label(f'Priority{lock_p}:')} P{item.priority}")
@@ -935,6 +972,11 @@ def _format_detail_lines(
             lines.append(f"{_label('Updated:')} {_format_timestamp(item.updated_at)}")
         if item.cross_tier_conflict:
             lines.append(f"{_label('Cross-tier conflict:')} YES")
+    if item.rejected_ops:
+        lines.append(
+            f"{_label('Signature failures:')} {len(item.rejected_ops)} op(s) "
+            "(htrac validate lists them)"
+        )
 
     if item.tags:
         tags_text = ", ".join(_escape_user(t) for t in item.tags)
@@ -987,7 +1029,7 @@ def _format_detail_lines(
         lines.append(f"\n{_label(f'Discussion{lock_d} ({count} entries){badge}:')}")
         for entry in visible[-5:]:
             lines.append(
-                f"  \\[{entry.at}] {entry.by}: {_escape_user(entry.message)}"
+                f"  \\[{entry.at}] {_escape_user(author_label(entry.by, entry.actor, entry.principal))}: {_escape_user(entry.message)}"
             )
         if hidden > 0:
             lines.append(f"  (not shown: {hidden} deleted messages)")
@@ -1199,11 +1241,23 @@ class NewItemScreen(ModalScreen[dict[str, Any] | None]):
         kinds: list[str],
         statuses: list[str],
         kinds_config: dict[str, Any] | None = None,
+        default_status: Callable[[str], str] | None = None,
     ) -> None:
         super().__init__()
         self._kinds = kinds
         self._statuses = statuses
         self._kinds_config = kinds_config or {}
+        # kind -> the status ``add`` gives it (models.default_status_for);
+        # None preselects the first status listed.
+        self._default_status = default_status
+
+    def _preselected_status(self, kind: str, statuses: list[str]) -> str | None:
+        """The status the dialog shows first for ``kind``: what ``add`` would
+        choose when given none, if it is offered."""
+        if self._default_status is None or not kind:
+            return None
+        chosen = self._default_status(kind)
+        return chosen if chosen in statuses else None
 
     def _statuses_for_kind(self, kind: str) -> list[str]:
         """Return statuses allowed for the given kind, or all statuses."""
@@ -1217,7 +1271,9 @@ class NewItemScreen(ModalScreen[dict[str, Any] | None]):
         # Initial status options based on first kind
         initial_kind = self._kinds[0] if self._kinds else ""
         initial_statuses = self._statuses_for_kind(initial_kind)
-        status_options: list[tuple[str, str]] = [(s, s) for s in initial_statuses]
+        status_options: list[tuple[str, str]] = [
+            (status_label(s), s) for s in initial_statuses
+        ]
         tier_options: list[tuple[str, str]] = [
             ("workspace", "workspace"),
             ("canonical", "canonical"),
@@ -1230,8 +1286,10 @@ class NewItemScreen(ModalScreen[dict[str, Any] | None]):
             yield Static("Title:")
             yield Input(placeholder="Title", id="title-input")
             yield Static("Status:")
+            preselected = self._preselected_status(initial_kind, initial_statuses)
             yield Select[str](
                 status_options, id="status-select", allow_blank=False,
+                value=Select.BLANK if preselected is None else preselected,
             )
             yield Static("Priority:")
             yield Input(
@@ -1254,8 +1312,11 @@ class NewItemScreen(ModalScreen[dict[str, Any] | None]):
         kind = str(event.value)
         new_statuses = self._statuses_for_kind(kind)
         status_select = self.query_one("#status-select", Select)
-        new_options = [(s, s) for s in new_statuses]
+        new_options = [(status_label(s), s) for s in new_statuses]
         status_select.set_options(new_options)
+        preselected = self._preselected_status(kind, new_statuses)
+        if preselected is not None:
+            status_select.value = preselected
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "submit":
@@ -1338,10 +1399,10 @@ class EditItemScreen(ModalScreen[dict[str, Any] | None]):
         status_options: list[tuple[RichText | str, str]] = []
         for s in self._statuses:
             if s == self._deprecated_status:
-                label = RichText.from_markup(f"[dim]{s} (deprecated)[/dim]")
+                label = RichText.from_markup(f"[dim]{status_label(s)} (deprecated)[/dim]")
                 status_options.append((label, s))
             else:
-                status_options.append((s, s))
+                status_options.append((status_label(s), s))
 
         with Vertical(id="modal-dialog"):
             yield Static(f"Edit: {self._item.title}", id="modal-title")
@@ -2352,9 +2413,8 @@ class TrackerApp(App[None]):
       detail for the highlighted item. Filter panel (f) hides items by
       status or tag.
     - **wide** (>120x38): Standard layout enhanced with extra DataTable
-      columns (conflict, created, updated), longer proquint IDs, split
-      right panel with activity log below detail, and filter status
-      indicator.
+      columns (conflict, created, updated), longer proquint IDs, and
+      split right panel with activity log below detail.
     """
 
     DEFAULT_CSS = """
@@ -2395,16 +2455,24 @@ class TrackerApp(App[None]):
         height: 1fr;
     }
 
-    #filter-input {
+    #search-pane {
         display: none;
         dock: top;
-        height: 1;
+        height: 3;
     }
 
-    #filter-status {
-        display: none;
-        dock: top;
-        height: 1;
+    #search-input {
+        width: 1fr;
+    }
+
+    #search-scope {
+        width: auto;
+    }
+
+    #search-status {
+        width: auto;
+        min-width: 12;
+        padding: 1 1 0 1;
     }
 
     #right-panel {
@@ -2503,6 +2571,7 @@ class TrackerApp(App[None]):
         ("escape", "back", "Back"),
         ("t", "toggle_tree", "Tree"),
         ("f", "toggle_filter_panel", "Filters"),
+        ("slash", "open_search", "Search"),
         ("less_than_sign", "move_up", "Move Up"),
         ("greater_than_sign", "move_down", "Move Down"),
         ("d", "discuss", "Discuss"),
@@ -2556,8 +2625,20 @@ class TrackerApp(App[None]):
         # means the ordinary single-item view.
         self._multi_selected: set[str] = set()
         self._tree_mode: bool = False
-        self._filter_active: bool = False
-        self._filter_text: str = ""
+        # Search pane (/): open flag, query, and whether the status/tag
+        # filters apply to the hits. The keyword index is built in a worker
+        # thread; ``_items_generation`` counts item reloads so a build that
+        # finishes after a newer reload is known to be stale.
+        self._search_open: bool = False
+        self._search_query: str = ""
+        self._search_within_filters: bool = False
+        self._search_index: ItemSearchIndex | None = None
+        self._search_index_generation: int = -1
+        self._search_index_building: bool = False
+        self._items_generation: int = 0
+        # The item found by the last search, kept listed (appended) while it
+        # stays selected even if the status/tag filters hide it.
+        self._pinned_id: str | None = None
         self._show_full_ids: bool = False
         self._hidden_statuses: set[str] = set()
         self._hidden_tags: set[str] = set()
@@ -2578,6 +2659,8 @@ class TrackerApp(App[None]):
         self._unread_override_ids: set[str] = set()
         self._last_ops_signature: float = 0.0
         self._prefs_path = tui_preferences_path(tracker_set._tracker_root)
+        self._read_state_path = read_state_path(tracker_set._tracker_root)
+        self._reader = current_reader(tracker_set)
         self._legacy_prefs_path = (
             tracker_set._tracker_root / "tracker-workspace" / _PREFS_FILENAME
         )
@@ -2600,8 +2683,13 @@ class TrackerApp(App[None]):
         yield Header()
         yield Static("", id="edit-mode-banner")
         yield Static("Terminal too small", id="too-small-msg")
-        yield Input(placeholder="Filter...", id="filter-input")
-        yield Static("", id="filter-status")
+        with Horizontal(id="search-pane"):
+            yield Input(
+                placeholder="Search: item ID or keywords (Enter: go to results, Esc: close)",
+                id="search-input",
+            )
+            yield Checkbox("within filters", id="search-scope")
+            yield Static("", id="search-status")
         # Compact-only widgets
         yield DataTable(id="item-table", cursor_type="row")
         yield VerticalScroll(Static("", id="detail-content"), id="detail-view")
@@ -2665,19 +2753,10 @@ class TrackerApp(App[None]):
         # Record the forensic race-log path in prefs so the user can
         # always locate it. Persisted lazily — only when the path in
         # prefs disagrees with the live value.
-        expected_rlp = str(self._tracker_set.race_log_path)
-        if prefs.get("race_log_path", "") != expected_rlp:
-            _save_tui_preferences(
-                self._prefs_path,
-                self._hidden_statuses,
-                self._custom_order,
-                hidden_tags=self._hidden_tags,
-                toggle_sessions=self._toggle_sessions,
-                last_filters=self._last_filters,
-                hide_tagged=self._hide_tagged,
-                human_read_state=self._human_read_state,
-                race_log_path=expected_rlp,
-            )
+        if prefs.get("race_log_path", "") != str(
+            self._tracker_set.race_log_path,
+        ):
+            self._save_preferences()
         self._refresh_tier()
         self._load_items()
         self._update_status_filter_bar()
@@ -2722,6 +2801,13 @@ class TrackerApp(App[None]):
             self._layout_tier = new_tier
         self._apply_layout()
 
+    def _typing_search(self) -> bool:
+        """True when the open search pane's input has focus, which a layout
+        change must not take away."""
+        return self._search_open and isinstance(self.focused, Input) and (
+            self.focused.id == "search-input"
+        )
+
     def _apply_layout(self) -> None:
         """Show/hide widgets based on the current layout tier.
 
@@ -2733,7 +2819,7 @@ class TrackerApp(App[None]):
         detail = self.query_one("#detail-view")
         msg = self.query_one("#too-small-msg", Static)
         two_pane = self.query_one("#two-pane")
-        filter_input = self.query_one("#filter-input", Input)
+        search_pane = self.query_one("#search-pane")
         # Filter panel widgets
         activity_filter_row = self.query_one("#activity-filter-row")
         filter_panel_view = self.query_one("#filter-panel-view")
@@ -2747,7 +2833,7 @@ class TrackerApp(App[None]):
             table.display = False
             detail.display = False
             two_pane.display = False
-            filter_input.display = False
+            search_pane.display = False
             activity_filter_row.display = False
             std_filter_panel.display = False
             return
@@ -2759,7 +2845,7 @@ class TrackerApp(App[None]):
             table.display = False
             detail.display = False
             two_pane.display = True
-            filter_input.display = self._filter_active and self._layout_width >= 80
+            search_pane.display = self._search_open
 
             # Activity panel and filter panel in wide mode
             activity_view = self.query_one("#activity-view")
@@ -2792,23 +2878,24 @@ class TrackerApp(App[None]):
                 # Standard mode: filter panel below detail
                 std_filter_panel.display = self._filter_panel_visible
 
-            # Tree/table toggle within left panel
+            # Tree/table toggle within left panel. Search hits are a ranked
+            # flat list, so the table stands in for the tree while the
+            # search pane is open.
             std_table = self.query_one("#std-table", DataTable)
             tree = self.query_one("#item-tree", Tree)
-            if self._tree_mode:
+            if self._tree_mode and not self._search_open:
                 std_table.display = False
                 tree.display = True
-                if not self._filter_active:
-                    tree.focus()
+                tree.focus()
             else:
                 std_table.display = True
                 tree.display = False
-                if not self._filter_active:
+                if not self._typing_search():
                     std_table.focus()
         else:
             # Compact layout
             two_pane.display = False
-            filter_input.display = self._filter_active and self._layout_width >= 80
+            search_pane.display = self._search_open
             activity_filter_row.display = False
             std_filter_panel.display = False
             filter_panel_view.display = False
@@ -2819,7 +2906,7 @@ class TrackerApp(App[None]):
             else:
                 table.display = True
                 detail.display = False
-                if not self._filter_active:
+                if not self._typing_search():
                     table.focus()
 
     # ------------------------------------------------------------------
@@ -2830,66 +2917,89 @@ class TrackerApp(App[None]):
         """Load items from TrackerSet and populate the active table."""
         self._items = self._tracker_set.list_items()
         self._blockers_of, self._dependents_of = _build_dep_index(self._items)
+        self._items_generation += 1
+        if self._search_open:
+            self._ensure_search_index()
         if self._layout_tier in ("standard", "wide"):
             self._load_std_table()
             self._load_tree()
         else:
             self._populate_compact_table()
 
-    def _filtered_items(self) -> list[CompiledItem]:
-        """Return items matching the current filter text and status toggles.
-
-        Pipeline:
-        1. Exclude items whose status is in ``_hidden_statuses``
-        2. Apply text-based filter (title, status, tags, kind)
-        3. Apply custom display order (if any)
-        4. Append human-unread items that were filtered out (override)
-
-        Matches against title, status, tags, and kind (case-insensitive).
-        Empty filter returns all (non-hidden) items.
-
-        Items that are hidden by filters but have human-unread status are
-        appended at the end.  Their IDs are tracked in ``_unread_override_ids``
-        so the rendering code can style them differently (italic + blue dot).
-        """
-        # 1. Exclude hidden statuses
+    def _status_tag_visible(self) -> list[CompiledItem]:
+        """Items the status and tag filters show, in load order."""
         base = [i for i in self._items if i.status not in self._hidden_statuses]
-        # 1b. Exclude hidden tags (items with no tags are never hidden)
+        # Items with no tags are never hidden by a tag
         if self._hidden_tags:
             base = [
                 i for i in base
                 if not any(t in self._hidden_tags for t in i.tags)
             ]
-        # 1c. Exclude all tagged items if meta:tagged is active
+        # meta:tagged hides every tagged item
         if self._hide_tagged:
             base = [i for i in base if not i.tags]
-        # 2. Apply text filter
-        if self._filter_text:
-            needle = self._filter_text.lower()
-            result: list[CompiledItem] = []
-            for item in base:
-                if needle in item.title.lower():
-                    result.append(item)
-                elif needle in item.status.lower():
-                    result.append(item)
-                elif needle in item.kind.lower():
-                    result.append(item)
-                elif any(needle in tag.lower() for tag in item.tags):
-                    result.append(item)
-            base = result
-        # 3. Apply custom display order
+        return base
+
+    def _filtered_items(self) -> list[CompiledItem]:
+        """Return the ordinary list: items the status and tag toggles show.
+
+        Pipeline:
+        1. Keep items whose status and tags the filters show
+           (``_status_tag_visible``)
+        2. Apply custom display order (if any)
+        3. Append human-unread items that were filtered out (override)
+        4. Append the item the last search found (``_pinned_id``) while it
+           is still the selected item, if the filters hide it
+
+        Items that are hidden by filters but have human-unread status are
+        appended at the end.  Their IDs are tracked in ``_unread_override_ids``
+        so the rendering code can style them differently (italic + blue dot).
+
+        The pin lets the user close the search pane on an item the filters
+        hide and still see it where the cursor is; once the cursor leaves it,
+        the next rebuild drops it.
+        """
+        base = self._status_tag_visible()
         if self._custom_order:
             base = _apply_custom_order(base, self._custom_order)
-        # 4. Append human-unread items hidden by filters (override)
         visible_ids = {i.id for i in base}
         self._unread_override_ids = set()
         for item in self._items:
             if item.id not in visible_ids and _is_human_unread(
-                item, self._human_read_state,
+                item, self._human_read_state, self._reader,
             ):
                 base.append(item)
+                visible_ids.add(item.id)
                 self._unread_override_ids.add(item.id)
+        pinned = self._pinned_id
+        if pinned is not None and pinned == self._selected_item_id and pinned not in visible_ids:
+            base.extend(i for i in self._items if i.id == pinned)
         return base
+
+    def _search_engaged(self) -> bool:
+        """True when the list shows search hits: the pane is open with a query."""
+        return self._search_open and bool(self._search_query.strip())
+
+    def _search_hits(self) -> list[CompiledItem]:
+        """The items matching the search query, best first.
+
+        ID matches are computed against the current items; keyword matches
+        come from the newest finished index (``None`` until the first build
+        ends). With *within filters* checked, only items the status and tag
+        filters show are kept.
+        """
+        within = (
+            {i.id for i in self._status_tag_visible()}
+            if self._search_within_filters else None
+        )
+        by_id = {i.id: i for i in self._items}
+        ids = search_items(self._search_query, list(by_id), self._search_index, within)
+        return [by_id[i] for i in ids]
+
+    def _listed_items(self) -> list[CompiledItem]:
+        """What the item table lists: the search hits while a search is
+        engaged, else the ordinary filtered list."""
+        return self._search_hits() if self._search_engaged() else self._filtered_items()
 
     def _hidden_ids(self) -> set[str]:
         """Return IDs present in _items but excluded by current filters.
@@ -2908,7 +3018,7 @@ class TrackerApp(App[None]):
         Wide mode adds conflict, created, and updated columns after title,
         and widens the ID column.
         """
-        items = self._filtered_items()
+        items = self._listed_items()
         table.clear(columns=True)
         hidden = self._hidden_ids()
 
@@ -2977,13 +3087,13 @@ class TrackerApp(App[None]):
                     hidden_ids=hidden,
                 )
                 row.append(RichText.from_markup(pills) if pills else "")
-            row.append(_item_title_text(item, self._human_read_state))
+            row.append(_item_title_text(item, self._human_read_state, self._reader))
 
             if is_standard:
                 row.append(", ".join(item.tags) if item.tags else "")
 
             if is_wide:
-                row.append("\u26a0" if item.cross_tier_conflict else "")
+                row.append(_warning_mark(item))
                 row.append(_format_timestamp(item.created_at))
                 row.append(_format_timestamp(item.updated_at))
 
@@ -3023,7 +3133,7 @@ class TrackerApp(App[None]):
                 tier_char = (
                     _TIER_INDICATOR.get(child.tier, "?") if child.tier else "?"
                 )
-                label = f"[{tier_char}] {_item_title_text(child, self._human_read_state)}"
+                label = f"[{tier_char}] {_item_title_text(child, self._human_read_state, self._reader)}"
                 node = parent_node.add(label, data=child.id)
                 _add_children(node, child.id)
 
@@ -3031,7 +3141,8 @@ class TrackerApp(App[None]):
         tree.root.expand_all()
 
     def _reload_active_table(self) -> None:
-        """Repopulate whichever view is active, using _filtered_items()."""
+        """Repopulate the table (``_listed_items()``) and the tree
+        (``_filtered_items()``: the tree is hidden while a search is open)."""
         if self._layout_tier in ("standard", "wide"):
             self._load_std_table()
             self._load_tree()
@@ -3214,7 +3325,11 @@ class TrackerApp(App[None]):
         item's dependency chain, those items are surfaced as "ghost" rows
         at the bottom of the table.  Ghost rows are tracked in
         ``_ghost_row_ids`` so they can be removed when the cursor moves.
+        While a search is engaged the table lists exactly the hits, so no
+        ghost rows are added.
         """
+        if self._search_engaged():
+            return
         try:
             table = self.query_one("#std-table", DataTable)
         except NoMatches:  # pragma: no cover — race: compose not finished
@@ -3276,9 +3391,9 @@ class TrackerApp(App[None]):
                     hidden_ids=hidden,
                 )
                 row.append(RichText.from_markup(pills) if pills else "")
-            row.append(_item_title_text(item, self._human_read_state))
+            row.append(_item_title_text(item, self._human_read_state, self._reader))
             if is_wide:
-                row.append("\u26a0" if item.cross_tier_conflict else "")
+                row.append(_warning_mark(item))
                 row.append(_format_timestamp(item.created_at))
                 row.append(_format_timestamp(item.updated_at))
             table.add_row(*row, key=item.id)
@@ -3460,39 +3575,105 @@ class TrackerApp(App[None]):
         self._show_std_detail(str(event.node.data))
 
     def on_input_changed(self, event: Input.Changed) -> None:
-        """Update filter and reload table when filter input changes.
+        """Re-run the search as the query changes.
 
-        Also shows/hides the filter status indicator based on whether
-        there is active filter text.
+        A changed query is a new search: the list is rebuilt from the top
+        with the cursor on the best hit. Setting the value the query already
+        has (``_close_search`` clears the query before the input) is a no-op.
         """
-        if event.input.id != "filter-input":
+        if event.input.id != "search-input" or event.value == self._search_query:
             return
-        self._filter_text = event.value
+        self._search_query = event.value
+        self._show_search_results()
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        """Enter in the search input moves focus to the hits."""
+        if event.input.id != "search-input":
+            return
+        table = self._active_table()
+        if table is not None:
+            table.focus()
+
+    def on_checkbox_changed(self, event: Checkbox.Changed) -> None:
+        """Toggle whether the status/tag filters apply to the search hits."""
+        if event.checkbox.id != "search-scope":
+            return
+        self._search_within_filters = event.value
+        if self._search_engaged():
+            self._show_search_results()
+
+    def _show_search_results(self) -> None:
+        """Rebuild the list for the current query and update the hit count."""
         self._reload_active_table()
-        filter_status = self.query_one("#filter-status", Static)
-        if event.value:
-            filter_status.update(f"Filtering: {event.value}")
-            filter_status.display = True
-        else:
-            filter_status.display = False
+        table = self._active_table()
+        if table is not None and table.row_count:
+            # populate leaves the cursor on row 0; make the best hit the
+            # selected item even if the highlight event is coalesced away.
+            self._selected_item_id = str(next(iter(table.rows)).value)
+        self._update_search_status()
+
+    def _update_search_status(self) -> None:
+        """Show the hit count, and whether the keyword index is (re)building."""
+        status = self.query_one("#search-status", Static)
+        parts: list[str] = []
+        if self._search_engaged():
+            n = len(self._search_hits())
+            parts.append(f"{n} hit" + ("" if n == 1 else "s"))
+        if self._search_index_building or self._search_index is None:
+            parts.append("indexing\u2026")
+        status.update(" \u00b7 ".join(parts))
+
+    def _ensure_search_index(self) -> None:
+        """Start a keyword-index build in a worker thread unless one is
+        running or the index matches the current items."""
+        if self._search_index_building:
+            return
+        if self._search_index_generation == self._items_generation:
+            return
+        self._search_index_building = True
+        self.run_worker(
+            partial(self._build_search_index, self._items_generation, list(self._items)),
+            thread=True, group="search-index",
+        )
+
+    def _build_search_index(self, generation: int, items: list[CompiledItem]) -> None:
+        """Worker thread: build the index, then hand it to the UI thread."""
+        index = ItemSearchIndex(items)
+        self.call_from_thread(self._search_index_ready, generation, index)
+
+    def _search_index_ready(self, generation: int, index: ItemSearchIndex) -> None:
+        """UI thread: adopt a finished index and refresh the hits.
+
+        The index replaces the previous one even when the items were reloaded
+        during the build (it is still newer); in that case another build
+        starts for the newer items. A refresh of the hits keeps the cursor's
+        item, since the user may already be moving among them.
+        """
+        self._search_index_building = False
+        self._search_index = index
+        self._search_index_generation = generation
+        if self._search_open:
+            self._ensure_search_index()
+            if self._search_engaged():
+                self._rebuild_in_place()
+            self._update_search_status()
 
     # ------------------------------------------------------------------
     # Actions
     # ------------------------------------------------------------------
 
     def action_back(self) -> None:
-        """Clear a multi-selection, else dismiss the filter, else return from
-        the compact detail view to the list."""
+        """Clear a multi-selection, else return from the compact detail view
+        to the list, else close the search pane."""
         if self._multi_selected:
             self._clear_multi_selection()
             return
-        if self._filter_active:
-            self._dismiss_filter()
+        if self._in_detail:
+            self._in_detail = False
+            self._apply_layout()
             return
-        if not self._in_detail:
-            return
-        self._in_detail = False
-        self._apply_layout()
+        if self._search_open:
+            self._close_search()
 
     def action_toggle_tree(self) -> None:
         """Toggle between DataTable and Tree view (standard only)."""
@@ -3529,15 +3710,66 @@ class TrackerApp(App[None]):
         if self._filter_panel_visible:
             self._refresh_filter_panel()
 
-    def _dismiss_filter(self) -> None:
-        """Hide filter input, clear filter text, hide status, and reload."""
-        self._filter_active = False
-        self._filter_text = ""
-        filter_input = self.query_one("#filter-input", Input)
-        filter_input.value = ""
-        self.query_one("#filter-status", Static).display = False
+    def action_open_search(self) -> None:
+        """Open the search pane (or return focus to it) and start indexing."""
+        if self._layout_tier == "too-small":
+            return
+        search_input = self.query_one("#search-input", Input)
+        if self._search_open:
+            search_input.focus()
+            return
+        self._search_open = True
+        self._apply_layout()
+        self._ensure_search_index()
+        self._update_search_status()
+        search_input.focus()
+
+    def _close_search(self) -> None:
+        """Close the search pane and go back to the ordinary list, keeping
+        the item the cursor was on selected and on screen.
+
+        That item is pinned (``_pinned_id``) so it is listed even if the
+        status/tag filters hide it. The list's scroll offset from before the
+        search is meaningless now, so the cursor row is centred instead.
+        """
+        found = self._selected_item_id if self._search_engaged() else None
+        self._search_open = False
+        self._search_query = ""
+        self.query_one("#search-input", Input).value = ""
+        if found is not None:
+            self._pinned_id = found
         self._apply_layout()
         self._reload_active_table()
+        self._restore_selection()
+        # Both run after the refresh: the rebuilt tree has no line layout
+        # until then, so a cursor move made now lands on the root.
+        if self._tree_mode and self._layout_tier in ("standard", "wide"):
+            self.call_after_refresh(self._select_tree_node, self._selected_item_id)
+        else:
+            self.call_after_refresh(self._center_cursor)
+
+    def _center_cursor(self) -> None:
+        """Scroll the active table so its cursor row is mid-viewport."""
+        table = self._active_table()
+        if table is None:  # pragma: no cover — runs after a refresh, so mounted
+            return
+        header = table.header_height if table.show_header else 0
+        height = table.scrollable_content_region.height - header
+        table.scroll_to(
+            y=max(0, table.cursor_row - height // 2), animate=False, immediate=True,
+        )
+
+    def _select_tree_node(self, item_id: str | None) -> None:
+        """Move the tree cursor to *item_id*'s node and scroll it into view."""
+        tree = self.query_one("#item-tree", Tree)
+        stack = list(tree.root.children)
+        while stack:
+            node = stack.pop()
+            if node.data == item_id:
+                tree.move_cursor(node)
+                tree.scroll_to_node(node, animate=False)
+                return
+            stack.extend(node.children)
 
     def action_toggle_full_ids(self) -> None:
         """Toggle between shortest-unique-prefix and full ID display."""
@@ -3547,8 +3779,8 @@ class TrackerApp(App[None]):
     def action_toggle_edit_mode(self) -> None:
         """Ctrl-E toggles the per-message edit-mode window (WI-zonur).
 
-        Human-authority only (the underlying `edit_mode_on/off` Store methods
-        raise `HumanAuthorityError` when invoked by an agent uid). The TUI is
+        Person-authority only (the underlying `edit_mode_on/off` Store methods
+        raise `PersonAuthorityError` when invoked by an agent uid). The TUI is
         typically driven by the human, so this is the common case; on
         rejection we surface the error via a notify().
         """
@@ -3647,6 +3879,9 @@ class TrackerApp(App[None]):
         boundaries the move is a no-op.  After moving, the custom order
         is persisted immediately and the table is refreshed.
         """
+        if self._search_engaged():
+            self.notify("Reordering is off while the list shows search hits")
+            return
         item = self._get_selected_item()
         if not item:
             return
@@ -3666,19 +3901,7 @@ class TrackerApp(App[None]):
         self._custom_order[a_idx], self._custom_order[b_idx] = (
             self._custom_order[b_idx], self._custom_order[a_idx]
         )
-        # Pass ALL v2 fields. The v1-schema fallback (when no v2 kwargs
-        # are passed) drops human_read_state, hidden_tags, toggle_sessions,
-        # last_filters, hide_tagged, and race_log_path from the file. The
-        # next TUI session that loads the file would see those as
-        # defaults / empty, silently corrupting user state.
-        if not _save_tui_preferences(
-            self._prefs_path, self._hidden_statuses, self._custom_order,
-            hidden_tags=self._hidden_tags,
-            toggle_sessions=self._toggle_sessions,
-            last_filters=self._last_filters,
-            hide_tagged=self._hide_tagged,
-            human_read_state=self._human_read_state,
-        ):
+        if not self._save_preferences():
             self.notify("Could not save display order (permission denied)",
                         severity="warning")
         self._selected_item_id = item.id
@@ -3920,14 +4143,7 @@ class TrackerApp(App[None]):
         sessions = list(self._toggle_sessions)
         if self._current_session_counts:
             sessions.append(self._current_session_counts)
-        if not _save_tui_preferences(
-            self._prefs_path, self._hidden_statuses, self._custom_order,
-            hidden_tags=self._hidden_tags,
-            toggle_sessions=sessions,
-            last_filters=self._last_filters,
-            hide_tagged=self._hide_tagged,
-            human_read_state=self._human_read_state,
-        ):
+        if not self._save_preferences(toggle_sessions=sessions):
             self.notify("Could not save preferences (permission denied)",
                         severity="warning")
         await super().action_quit()
@@ -4338,8 +4554,8 @@ class TrackerApp(App[None]):
         preserves cursor position via ``_restore_selection`` and scroll
         offset via the capture/restore helpers) and follows up with
         ``_update_status_filter_bar`` so newly-introduced statuses
-        surface in the filter bar. Filter text, ``#chat-input`` text,
-        and focus are all untouched by ``_load_items``.
+        surface in the filter bar. ``#chat-input`` text and focus are
+        untouched by ``_load_items``.
         """
         if len(self.screen_stack) > 1:
             return
@@ -4493,18 +4709,43 @@ class TrackerApp(App[None]):
                 "read": read,
                 "discussion_len": len(item.discussion),
             }
+        if read and self._reader.is_person:
+            # The same acknowledgement `htrac show` stores, so the CLI agrees.
+            # An agent acknowledges only by posting (read_state).
+            try:
+                acknowledge(self._read_state_path, items)
+            except OSError:
+                pass  # the thread then stays unread to the CLI: the safe side
         self._save_human_read_state()
         self._rebuild_in_place()
 
     def _save_human_read_state(self) -> None:
         """Persist the human read state to the preferences file."""
-        _save_tui_preferences(
+        self._save_preferences()
+
+    def _save_preferences(
+        self, *, toggle_sessions: list[dict[str, int]] | None = None,
+    ) -> bool:
+        """Write every preference the app holds; False if the write failed.
+
+        The one place the app saves its preferences, so no save can leave a
+        key out: ``_save_tui_preferences`` writes a v2 key only when it is
+        passed, and a key left out is erased from the file. That includes
+        ``race_log_path``, the forensic race log's path, which the user must
+        always be able to find (history: WI-kufis). *toggle_sessions*
+        replaces the stored sessions (quit appends the current one).
+        """
+        return _save_tui_preferences(
             self._prefs_path, self._hidden_statuses, self._custom_order,
             hidden_tags=self._hidden_tags,
-            toggle_sessions=self._toggle_sessions,
+            toggle_sessions=(
+                self._toggle_sessions if toggle_sessions is None
+                else toggle_sessions
+            ),
             last_filters=self._last_filters,
             hide_tagged=self._hide_tagged,
             human_read_state=self._human_read_state,
+            race_log_path=str(self._tracker_set.race_log_path),
         )
 
     # ------------------------------------------------------------------
@@ -4594,7 +4835,7 @@ class TrackerApp(App[None]):
             self._tracker_set.discuss(item_id, "", clear=True)
             self.notify(f"Discussion cleared for {item_id}")
             self._reload_after_write(item_id)
-        except (HumanAuthorityError, ItemNotFoundError, PermissionError) as e:
+        except (PersonAuthorityError, ItemNotFoundError, PermissionError) as e:
             self.notify(str(e), severity="error")
 
     def action_tier_move(self) -> None:
@@ -4624,7 +4865,7 @@ class TrackerApp(App[None]):
             self.notify(f"Tier moved: {move} for {item_id}")
             self._reload_after_write(item_id)
         except (
-            TierMovementError, HumanAuthorityError, ItemNotFoundError,
+            TierMovementError, PersonAuthorityError, ItemNotFoundError,
             PermissionError,
         ) as e:
             self.notify(str(e), severity="error")
@@ -4635,7 +4876,10 @@ class TrackerApp(App[None]):
         kinds = list(config.kinds.keys())
         statuses = list(config.statuses)
         self.push_screen(
-            NewItemScreen(kinds, statuses, kinds_config=config.kinds),
+            NewItemScreen(
+                kinds, statuses, kinds_config=config.kinds,
+                default_status=lambda kind: default_status_for(config, kind),
+            ),
             callback=self._on_new_item,
         )
 
@@ -4865,7 +5109,7 @@ class TrackerApp(App[None]):
                 self._tracker_set.unlock(item_id, result["unlock"])
             self.notify(f"Lock state updated for {item_id}")
             self._reload_after_write(item_id)
-        except (HumanAuthorityError, ItemNotFoundError, PermissionError) as e:
+        except (PersonAuthorityError, ItemNotFoundError, PermissionError) as e:
             self.notify(str(e), severity="error")
 
     def action_toggle_freeze(self) -> None:
@@ -4883,7 +5127,7 @@ class TrackerApp(App[None]):
                 self.notify(f"Frozen: {item.id}")
             self._reload_after_write(item.id)
         except (
-            HumanAuthorityError, FrozenItemError, ValueError,
+            PersonAuthorityError, FrozenItemError, ValueError,
             PermissionError,
         ) as e:
             self.notify(str(e), severity="error")
@@ -4909,7 +5153,7 @@ class TrackerApp(App[None]):
                 self._tracker_set.repair_drift(item.id)
                 self.notify(f"Drift repaired: {item.id}")
                 self._reload_after_write(item.id)
-            except (HumanAuthorityError, ValueError, PermissionError) as e:
+            except (PersonAuthorityError, ValueError, PermissionError) as e:
                 self.notify(str(e), severity="error")
 
         self.push_screen(
