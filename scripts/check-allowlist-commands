@@ -97,7 +97,7 @@ EXCLUDED_PACKAGES = ("hypergumbo-tracker",)
 
 ANALYSIS = frozenset(
     "sketch survey slice search routes explain symbols test-coverage "
-    "dead-code-maybe repeat-finder io-boundaries verify-claims".split())
+    "dead-code-maybe repeat-finder io-boundaries verify-claims view".split())
 DISTINCT = 3
 ALWAYS_RESOLVE = frozenset({"analyze"})
 # A method name a builtin type has (``d.get``, ``s.add``, ``p.read_text``) says

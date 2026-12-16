@@ -32,7 +32,7 @@ modules:
     - sketch
     - survey
     - 'slice, search, routes, explain, symbols, test-coverage, dead-code-maybe, repeat-finder,
-      io-boundaries, verify-claims (the results-cache lookup imports the module, --minimal included)'
+      io-boundaries, verify-claims, view (the results-cache lookup imports the module, --minimal included)'
     - cache-status
     - cache-clear
     - install-embeddings
@@ -916,7 +916,7 @@ modules:
       - sketch
       - survey
       - 'on a results-cache miss without --minimal: slice, search, routes, explain, symbols,
-        test-coverage, dead-code-maybe, repeat-finder, io-boundaries, verify-claims'
+        test-coverage, dead-code-maybe, repeat-finder, io-boundaries, verify-claims, view'
       purpose: set HF_HUB_OFFLINE=1 before any runtime model load, so the loader can never download
         during analysis (INV-gujus); a value the user set is kept only if huggingface_hub reads it
         as offline (1/ON/YES/TRUE), and 0, false or no is replaced
@@ -929,7 +929,7 @@ modules:
       - sketch
       - survey
       - 'on a results-cache miss without --minimal: slice, search, routes, explain, symbols,
-        test-coverage, dead-code-maybe, repeat-finder, io-boundaries, verify-claims'
+        test-coverage, dead-code-maybe, repeat-finder, io-boundaries, verify-claims, view'
       purpose: 'the SentenceTransformer CLASS is handed to _load_st_model_offline_first, which
         loads from the local HF cache only (local_files_only=True, HF_HUB_OFFLINE=1) and degrades
         when the model is absent; it never downloads (INV-gujus)'
@@ -942,7 +942,7 @@ modules:
       - sketch
       - survey
       - 'on a results-cache miss without --minimal: slice, search, routes, explain, symbols,
-        test-coverage, dead-code-maybe, repeat-finder, io-boundaries, verify-claims'
+        test-coverage, dead-code-maybe, repeat-finder, io-boundaries, verify-claims, view'
       purpose: 'set HF_HUB_OFFLINE=1 for the cache-only load; on a miss, put the caller''s prior value
         back before raising (the second write); on success leave it set for the rest of the process,
         replacing any value the caller had (INV-dasig)'
@@ -955,7 +955,7 @@ modules:
       - sketch
       - survey
       - 'on a results-cache miss without --minimal: slice, search, routes, explain, symbols,
-        test-coverage, dead-code-maybe, repeat-finder, io-boundaries, verify-claims'
+        test-coverage, dead-code-maybe, repeat-finder, io-boundaries, verify-claims, view'
       purpose: 'on a miss with no prior value, remove HF_HUB_OFFLINE again: the other half of the
         restore'
     - function: _restore_no_proxy
@@ -967,7 +967,7 @@ modules:
       - sketch
       - survey
       - 'on a results-cache miss without --minimal: slice, search, routes, explain, symbols,
-        test-coverage, dead-code-maybe, repeat-finder, io-boundaries, verify-claims'
+        test-coverage, dead-code-maybe, repeat-finder, io-boundaries, verify-claims, view'
       purpose: restore NO_PROXY and no_proxy to the values _sanitize_no_proxy_for_httpx saved, deleting
         them where they were unset
     - function: _restore_no_proxy
@@ -979,7 +979,7 @@ modules:
       - sketch
       - survey
       - 'on a results-cache miss without --minimal: slice, search, routes, explain, symbols,
-        test-coverage, dead-code-maybe, repeat-finder, io-boundaries, verify-claims'
+        test-coverage, dead-code-maybe, repeat-finder, io-boundaries, verify-claims, view'
       purpose: restore NO_PROXY and no_proxy to the values _sanitize_no_proxy_for_httpx saved, deleting
         them where they were unset
     - function: _sanitize_no_proxy_for_httpx
@@ -991,7 +991,7 @@ modules:
       - sketch
       - survey
       - 'on a results-cache miss without --minimal: slice, search, routes, explain, symbols,
-        test-coverage, dead-code-maybe, repeat-finder, io-boundaries, verify-claims'
+        test-coverage, dead-code-maybe, repeat-finder, io-boundaries, verify-claims, view'
       purpose: drop IPv6 CIDR entries from NO_PROXY / no_proxy for the duration of a model load (httpx
         cannot parse them); the originals go to _restore_no_proxy
     - function: fetch_embedding_models

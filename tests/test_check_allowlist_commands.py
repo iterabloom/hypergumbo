@@ -189,9 +189,10 @@ def test_non_cli_forms_are_kept_aside():
     assert got == set() and len(non_cli) == 3
 
 
-def test_analysis_is_the_twelve_that_build_one():
+def test_analysis_is_the_thirteen_that_build_one():
     assert "compact" not in gate.ANALYSIS and "backend-agreement" not in gate.ANALYSIS
-    assert len(gate.ANALYSIS) == 12
+    assert "view" in gate.ANALYSIS, "view runs a survey when none is cached"
+    assert len(gate.ANALYSIS) == 13
 
 
 # --- the comparison -----------------------------------------------------------
