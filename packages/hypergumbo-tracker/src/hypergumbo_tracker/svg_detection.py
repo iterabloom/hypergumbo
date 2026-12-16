@@ -2,8 +2,13 @@
 """SVG path detection in discussion messages (ADR-0020).
 
 Scans discussion message text for file paths ending in ``.svg``,
-optionally checks existence on disk, and returns the paths for
-inline preview rendering.
+optionally checks existence on disk, and returns the paths. No
+production code calls this module; only its tests do. The TUI's
+discussion renderer uses ``preview.extract_svg_paths``, whose rules
+differ: it keeps only ``.agent/screenshots/`` and absolute paths, while
+this module also keeps relative paths such as ``docs/x.svg`` and
+dot-prefixed names. ADR-0020 lists the module as library code with no
+production caller.
 
 The detection uses a simple regex that matches path-like substrings
 ending in ``.svg``.  It does not attempt to resolve relative paths or
@@ -40,7 +45,7 @@ def extract_svg_paths(text: str) -> list[str]:
         List of SVG file path strings found in the text.
     """
     matches = _SVG_PATH_RE.findall(text)
-    # Filter: must contain '/' to be a real path (not just "file.svg")
+    # Filter: must contain '/' or start with '.' to be a path (not a bare "file.svg")
     return [m for m in matches if "/" in m or m.startswith(".")]
 
 

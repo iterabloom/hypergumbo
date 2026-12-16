@@ -57,7 +57,8 @@ evidence type would say the same thing a second time, so there is none.
 
 Each unresolved edge produces at most one resolved edge from the three
 Sites. A call by imported name in a file compiled once per build (a Clojure
-``.cljc`` file) gets one edge per build that binds it. Site 3 takes priority
+``.cljc`` file) gets one edge per declaration its builds bind; two builds
+that bind the same declaration give one edge. Site 3 takes priority
 when both ``enclosing_class`` and
 ``inherited_field_receiver`` are present; Site 3 finding nothing does
 NOT fall through to Site 1 (the call shape is structurally

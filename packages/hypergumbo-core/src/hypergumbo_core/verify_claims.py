@@ -4110,7 +4110,7 @@ def load_bearing_grants(
 
     WI-lavut. The ``vouched`` set of :func:`_adjudicate_external_modules`, the
     coverage gate's own walk -- one iteration, one predicate -- so it holds the
-    modules the gate let through at ``if disjuncts and not unenumerated``. A grant that no call reached is not
+    modules the gate let through at ``if slot.all_enumerated``. A grant that no call reached is not
     load-bearing and is not listed; a call a row classified was examined by the
     row and is not listed either.
     """
@@ -4193,7 +4193,7 @@ def _adjudicate_external_modules(
     first_party_packages: frozenset[str] = frozenset(),
     ecosystem_of: "Callable[[str], Optional[str]] | None" = None,
 ) -> _ExternalAdjudication:
-    """``(unknown, vouched, evaluations, untraced)`` over one walk of the external call sites.
+    """``(unknown, vouched, evaluations, untraced, unvouched_only)`` over one walk of the external call sites.
 
     ``unknown`` is the coverage gate: the external modules this analysis called
     into and cannot adjudicate. The paragraphs from THE PERMITTING CASE on

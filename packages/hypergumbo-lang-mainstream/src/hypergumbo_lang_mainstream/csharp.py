@@ -191,7 +191,9 @@ Why This Design
 Population of ``is_exported`` follows C#'s access-modifier rule: a type
 or member is considered exported only when its declaration carries the
 ``public`` keyword (internal / protected / private items are not). An
-enum member has no modifier of its own and inherits its enum's status.
+enum member has no modifier of its own and inherits its enum's status,
+and a property declared by a positional record's parameter is public by
+C#'s rule, so it is minted with ``public``.
 
 IMPORTED TYPE NAMES (stable-id scheme v17, WI-palus). Every type a typed
 stable id hashes is written through the file's ``using`` aliases

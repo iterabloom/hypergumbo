@@ -6,13 +6,16 @@ same edge shape, and the linker runs on every tree (its input is those edges;
 with none it returns at once).
 
 The Vue analyzer emits one `imports` edge per component reference, with
-the source file's id (`make_file_id`) as src and a synthetic component
-id as dst: `vue:{import_path}:0-0:{name}:component` when a companion
-import statement names the path, or a dangling
-`vue:component:{tag}:0-0:{tag}:component` when it does not. The raw path
+the source file's id (`make_file_id`) as src. When a companion import
+statement names a relative path (`./`, `../`) to a file in the tree, the
+analyzer ends the edge on that file's node itself (`file_reference_dst`).
+Any other named path (an `@/` alias, a bare path, a path naming no file in
+the tree) gets the synthetic dst `vue:{import_path}:0-0:{name}:component`,
+and a tag no import names gets a dangling
+`vue:component:{tag}:0-0:{tag}:component`. The raw path
 (e.g., './Header.vue', '@/components/Button.vue') rides in
-`meta['import_path']`. Neither dst form is a real Symbol id, so the edge
-dangles until this linker resolves the path to an actual file symbol,
+`meta['import_path']`. The synthetic dsts are not real Symbol ids, so those
+edges dangle until this linker resolves the path to an actual file symbol,
 creating proper edges that connect Vue component composition graphs.
 
 How It Works
@@ -20,23 +23,28 @@ How It Works
 1. Scan all existing edges for `imports` carrying `meta['import_path']`
    (edges with an empty path, the unresolved-tag form, are skipped)
 2. For each, resolve the import path (relative, subdirectory, @ alias)
-   to an actual .vue file on disk
+   to a file on disk that discovery keeps (the `.vue`, `.svelte` or
+   `.astro` file the path names; a `.vue` suffix is tried when the path
+   does not end in `.vue`)
 3. Take the `kind="file"` symbol the target's PATH already has, whatever
    language slot its producer gave it (INV-movor: one file node per path);
    only when the path has none, mint one (`make_file_id` shape, INV-bahov)
    in the target's own language, with `meta['component_framework']`
-4. Create a resolved `imports` edge from the original src (the source
-   file id) to the target file symbol; the producer's dangling edge is
-   left in place
+4. Unless the producer's edge already ends on that file symbol (the
+   analyzer resolved a relative import itself), create a resolved
+   `imports` edge from the original src (the source file id) to the
+   target file symbol; the producer's dangling edge is left in place
 
 Why This Matters
 ----------------
-Without this linker, every Vue component `imports` edge points at a
-synthetic dst that matches no Symbol, so the component composition graph
-cannot be traversed. Before the producer emitted file-sourced edges
-(when it still minted per-reference `component_ref` symbols), this gap
-left 100% of Chatwoot's 1093 Vue component nodes orphaned. With this
-linker, component composition graphs become traversable.
+Without this linker, every Vue component `imports` edge that the
+analyzer could not end on a file itself (an aliased or bare path) points
+at a synthetic dst that matches no Symbol, so that part of the component
+composition graph cannot be traversed. Before the producer emitted
+file-sourced edges (when it still minted per-reference `component_ref`
+symbols), this gap left 100% of Chatwoot's 1093 Vue component nodes
+orphaned. With this linker, component composition graphs become
+traversable.
 
 Import Path Resolution
 ----------------------

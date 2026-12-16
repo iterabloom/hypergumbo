@@ -334,7 +334,7 @@ LEGACY_VALUE_PARSERS: Final[tuple[LegacyValueParser, ...]] = (
             "packages/hypergumbo-lang-mainstream/src/"
             "hypergumbo_lang_mainstream/csharp.py"
         ),
-        line=977,
+        line=979,
         anchor="_extract_csharp_return_type_name(method.signature)",
         fact="return_type",
         note=(
@@ -355,7 +355,7 @@ LEGACY_VALUE_PARSERS: Final[tuple[LegacyValueParser, ...]] = (
     ),
     LegacyValueParser(
         path="packages/hypergumbo-lang-common/src/hypergumbo_lang_common/dart.py",
-        line=1785,
+        line=1789,
         anchor="resolved_sym.signature",
         fact="return_type",
         note="Chained-call receiver typing.",

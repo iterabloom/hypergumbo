@@ -22,10 +22,13 @@ Design rationale:
   circuit breaker does NOT use it: stop_logic.sh hashes file mtimes in the
   progress sentinel directories instead, so progress means changed work
   product rather than changed tracker state.
-- generate_guidance writes a markdown guidance file. With no unread human
-  messages it lists blocking items sorted by priority; when any unread
-  human message exists it instead writes the REPLY-FIRST CYCLE document
-  (_build_reply_first_guidance, WI-ripuz) that suppresses the TODO list.
+- generate_guidance writes a markdown guidance file. "Unread" is asked of
+  the account running the hook (``read_state.current_reader``) and counts
+  only messages from persons. When no such message is unread, the file
+  lists blocking items sorted by priority; when any message from a person
+  is unread to that account, it instead writes the REPLY-FIRST CYCLE
+  document (_build_reply_first_guidance, WI-ripuz) that suppresses the
+  TODO list.
   In that branch, items whose first unread message starts with a
   ``[[preface]]`` tag go through an LLM precedence gate (WI-mofaz) that
   makes an outbound OpenRouter call only when the tracker config turns it

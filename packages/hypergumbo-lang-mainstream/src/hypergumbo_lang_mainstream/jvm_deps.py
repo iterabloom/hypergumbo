@@ -16,9 +16,10 @@ few where groupId diverges from the package namespace (e.g., Guava's
 no entry and read as "undeclared"; the node is still an external tier-3
 boundary.
 
-WI-duhom: Gradle/Maven projects had near-zero external_dep boundary nodes
-because the file-path-based classifier can never see dependencies that
-aren't physically on disk. This module closes that gap.
+Why: the jars a Gradle/Maven project depends on are never in the
+repository, so nothing in the analyzed sources says which imports are
+declared dependencies. The build files are where that is written down, and
+reading them is what lets a Java/Kotlin boundary node be stamped "direct".
 """
 from __future__ import annotations
 

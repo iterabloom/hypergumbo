@@ -133,7 +133,8 @@ Why This Design
 Dart-Specific Considerations
 ----------------------------
 - Dart has classes, mixins, extensions, and enums
-- Methods are always inside class/mixin/extension bodies
+- Methods are always inside the body of a class, mixin, extension, enum or
+  extension type
 - Constructors can be named (User.guest) or unnamed (User)
 - Import/export statements have various forms:
   - import 'dart:io';
@@ -1156,8 +1157,10 @@ def _extract_parsed_symbols(
                     add(make_symbol(start_line, end_line, start_col, end_col, name, "setter", class_name, complexity=True, def_node=(body if body is not None else node)), _dart_body_run(node, body))
                 continue
 
-            # A constructor with a body: a factory (``factory C.f() => ...``);
-            # a generative one sits in a ``declaration`` (the branch below).
+            # A constructor with a body: a factory (``factory C.f() => ...``)
+            # or a generative one (``C(..) { ... }``, with or without an
+            # initializer list); a body-less one sits in a ``declaration``
+            # (the branch below).
             ctor_sig = next((c for c in node.children if c.type in _DART_CONSTRUCTOR_NODES), None)
             if ctor_sig is not None:
                 ctor_name = _dart_constructor_name(ctor_sig, source)
@@ -1200,8 +1203,9 @@ def _extract_parsed_symbols(
                 add(make_symbol(start_line, end_line, start_col, end_col, name, "function" if not class_name else "method", class_name, signature=sig, hashed_signature=_dart_hashed_signature(node, source), complexity=True, def_node=(body if body is not None else node), scope_node=node), _dart_body_run(node, body))
             continue
 
-        # A constructor in a ``declaration``: a generative one (its body
-        # follows it), a ``const`` one, a redirecting or ``external`` factory.
+        # A constructor in a ``declaration``, which has no body of its own: a
+        # generative one with no body (``K();``, or an initializer list
+        # alone), a ``const`` one, a redirecting or ``external`` one.
         if node.type in _DART_CONSTRUCTOR_NODES and (node.parent is None or node.parent.type != "method_signature"):
             class_name = _find_enclosing_class(node, source)
             ctor_name = _dart_constructor_name(node, source)

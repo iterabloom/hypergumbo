@@ -38,9 +38,11 @@ partial-install warning, the backend set and each backend's gate,
 ``verify-claims``' note of the backends that could have run, and the
 ``--backend`` flag's binary check (made after ``cli._main`` has declared the
 run's root, and handed that root). The callers WITHOUT a repository root analyse none:
-``install-gitleaks --check``, ``install-rust-analyzer --check`` and the
-``add-extras`` status table. There the probe still drops the relative
-``PATH`` entries and still runs from the root; an absolute ``PATH`` entry
+``install-rust-analyzer --check`` and the ``add-extras`` status table's
+rust-analyzer row. There the probe still drops the relative ``PATH``
+entries and still runs from the root (``install-gitleaks --check`` and
+the table's gitleaks row run nothing: ``gitleaks.get_gitleaks_path`` only
+looks the binary up, through ``tool_path.resolve_outside``); an absolute ``PATH`` entry
 cannot be "inside the repository" when no repository is named. A
 probe a run makes also keeps out of the repository the run declared
 (``tool_path.set_analysis_root``), whatever directory the caller hands it.

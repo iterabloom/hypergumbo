@@ -25,9 +25,13 @@ is ``signing.key`` in the user's settings (``user_signing_key``), never the
 repository's config (decision 4).
 
 Reading (decisions 5, 8 and 9): ``OpGate`` is what ``compile_ops`` consults.
-An op passes when its accepted signature verifies (remembered in
-``VerifiedCache``) or, having none, when a manifest a person signed lists
-its payload digest (``load_manifests``; ``htrac signing adopt`` writes one).
+An op passes when a manifest a person signed lists its payload digest
+(``load_manifests``; ``htrac signing adopt`` writes one), whatever its
+signature, which is how the ops of a revoked certificate are kept. Otherwise
+it passes when its signature of an accepted scheme verifies (remembered in
+``VerifiedCache``). With no usable trust root every op fails, with the reason.
+Under ``warn`` a failing op is still applied and reported. Under ``enforce``
+it is not applied.
 
 The ``sig`` field holds one or more ``<scheme>:<body>`` entries separated by
 spaces (decision 13). The scheme here is ``sshsig``: the body is the armored

@@ -217,10 +217,12 @@ name; a function's ``()`` argument counts as one parameter.
 
 Not emitted: a member of an object expression (``{ new IFoo with member
 ... }``; its calls stay with the enclosing function), a class-level ``let``
-value, enum, delegate, exception and abbreviation types. A ``let`` with an
-optional ``?x`` argument (F# allows one only on a member) is parsed as a value
-pattern and emitted as a ``variable``, not a ``function``. The
-bundled grammar does not parse ``.fsi`` signature members, nor the last
+value, enum, delegate, exception and abbreviation types, and the ``and``
+partner of ``let rec f x = ... and g y = ...``: only ``f`` is emitted, its
+span runs over ``g``, and a call in ``g``'s body is credited to ``f``. A
+``let`` with an optional ``?x`` argument (F# allows one only on a member) is
+parsed as a value pattern and emitted as a ``variable``, not a ``function``.
+The bundled grammar does not parse ``.fsi`` signature members, nor the last
 declaration of a file that ends without a newline; a type it rejects is an
 ERROR node and emits nothing.
 """
