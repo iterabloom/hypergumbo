@@ -326,8 +326,14 @@ _github_fetch_job_log() {
 	# the most useful answer; doing it without saying so is what manufactures
 	# a false green. Both selectors below now report HOW they chose, and both
 	# route the warning through _wp_warn_substituted.
+	#
+	# INV-libib: a MATRIX publishes one context per leg (`.../nightly/1` ..
+	# `/4`), so one name can match several gates. An exact context beats a
+	# trailing path match, which beats a substring; among equals the RED one
+	# wins (rule 2 again), and the others are named on stderr so that "which
+	# leg is this?" is never left to the reader to guess.
 	if api_get "$API_BASE/commits/$head_sha/status"; then
-		local _sel how ctx
+		local _sel how ctx others=""
 		_sel=$(echo "$API_RESPONSE" | WP_JOB="$job_name" python3 -c "
 import sys, json, os
 want = (os.environ.get('WP_JOB') or '').strip().lower()
@@ -337,22 +343,40 @@ try:
 except Exception:
     sys.exit(0)
 
-def emit(s, how):
-    print('\t'.join((s['target_url'], how, str(s.get('context', '')))))
+def emit(s, how, others=()):
+    print('\t'.join((s['target_url'], how, str(s.get('context', '')),
+                     ','.join(others))))
     sys.exit(0)
 
+def red(s):
+    return str(s.get('state', '')).lower() in ('failure', 'error')
+
+def rank(ctx):
+    if want == ctx:
+        return 0
+    if ctx.endswith('/' + want):
+        return 1
+    return 2 if want in ctx else None
+
 if want:
-    for s in statuses:
-        ctx = str(s.get('context', '')).lower()
-        if want == ctx or want in ctx or ctx.rsplit('/', 1)[-1] == want:
-            emit(s, 'matched')
+    ranked = [(rank(str(s.get('context', '')).lower()), s) for s in statuses]
+    ranked = [(r, s) for r, s in ranked if r is not None]
+    if ranked:
+        best = min(r for r, _ in ranked)
+        tied = [s for r, s in ranked if r == best]
+        pick = ([s for s in tied if red(s)] or tied)[0]
+        emit(pick, 'matched',
+             [str(s.get('context', '')) for s in tied if s is not pick])
 for s in statuses:
     if str(s.get('state', '')).lower() in ('failure', 'error'):
         emit(s, 'fallback-failed')
 if statuses:
     emit(statuses[0], 'fallback-first')
 " 2>/dev/null || echo "")
-		IFS=$'\t' read -r target_url how ctx <<<"$_sel"
+		IFS=$'\t' read -r target_url how ctx others <<<"$_sel"
+		if [[ -n "$others" ]]; then
+			echo "ℹ️  '$job_name' names $(( $(tr -cd ',' <<<"$others" | wc -c) + 2 )) gates; showing $ctx (a red one is preferred). Also: ${others//,/, }." >&2
+		fi
 	fi
 
 	# WI-ratam: a STEP name matches no context, so the selector above has
@@ -387,15 +411,20 @@ for s in failed + [s for s in statuses if s not in failed]:
 		while IFS=$'\t' read -r _cand_url _cand_ctx; do
 			[[ -n "$_cand_url" ]] || continue
 			_cand_coords=$(_wp_pipeline_coords "$_cand_url") || continue
-			read -r _cand_repo _cand_pipe _ <<<"$_cand_coords"
+			read -r _cand_repo _cand_pipe _cand_wf <<<"$_cand_coords"
 			_wp_pipeline_json "$_cand_repo" "$_cand_pipe" "$_cand_json" || continue
-			if WP_JOB="$job_name" python3 -c "
+			# Only the leg this status points at counts (INV-libib): every
+			# leg of a matrix carries the same step names.
+			if WP_JOB="$job_name" WP_WF="${_cand_wf:-}" python3 -c "
 import sys, json, os
 want = (os.environ.get('WP_JOB') or '').strip().lower()
+leg = os.environ.get('WP_WF') or ''
 try:
     workflows = json.load(sys.stdin).get('workflows') or []
 except Exception:
     sys.exit(1)
+if leg:
+    workflows = [wf for wf in workflows if str(wf.get('pid')) == leg]
 sys.exit(0 if any(str(s.get('name', '')).lower() == want
                   for wf in workflows for s in (wf.get('children') or []))
          else 1)
@@ -420,11 +449,17 @@ sys.exit(0 if any(str(s.get('name', '')).lower() == want
 	# the repo is public, so the CI host is configuration, not source. Only the
 	# pipeline COORDINATES are read off target_url, and only its path is
 	# matched, so a target_url can never reintroduce a hard-coded host.
-	local wp_host wp_repo wp_pipeline _wp_coords
+	#
+	# INV-libib: the trailing workflow index is also the only thing that tells
+	# one matrix leg from its siblings, so it is KEPT and the step is chosen
+	# inside that workflow. Flattening every workflow's steps handed back leg
+	# 1's step for every leg name -- a plausible log at rc 0 for the wrong
+	# Python. A pipeline with several workflows names the leg on stderr.
+	local wp_host wp_repo wp_pipeline wp_wf="" _wp_coords
 	wp_host="${WOODPECKER_SERVER:-}"
 	wp_host="${wp_host%/}"
 	if _wp_coords=$(_wp_pipeline_coords "$target_url"); then
-		read -r wp_repo wp_pipeline _ <<<"$_wp_coords"
+		read -r wp_repo wp_pipeline wp_wf <<<"$_wp_coords"
 	fi
 
 	if [[ -n "${wp_repo:-}" && -n "${wp_pipeline:-}" ]] && _wp_have_credentials; then
@@ -433,18 +468,30 @@ sys.exit(0 if any(str(s.get('name', '')).lower() == want
 		_wp_pipeline_json "$wp_repo" "$wp_pipeline" "$pipeline_json" || true
 		# Prefer a step whose name matches JOB_NAME; otherwise the FAILED step,
 		# so `ci-debug logs` with no job lands on the thing that actually broke.
-		local _step_sel step_how step_name
-		_step_sel=$(WP_JOB="$job_name" python3 -c "
+		local _step_sel step_how step_name step_leg
+		_step_sel=$(WP_JOB="$job_name" WP_WF="${wp_wf:-}" python3 -c "
 import sys, json, os
 want = (os.environ.get('WP_JOB') or '').strip().lower()
+leg = os.environ.get('WP_WF') or ''
 try:
-    steps = [s for wf in (json.load(sys.stdin).get('workflows') or [])
-             for s in (wf.get('children') or [])]
+    workflows = json.load(sys.stdin).get('workflows') or []
 except Exception:
     sys.exit(0)
+label = ''
+if leg:
+    mine = [wf for wf in workflows if str(wf.get('pid')) == leg]
+    if not mine:
+        print('\t'.join(('-', 'no-workflow', '-')))
+        sys.exit(0)
+    if len(workflows) > 1:
+        wf = mine[0]
+        env = ', '.join(f'{k}={v}' for k, v in sorted((wf.get('environ') or {}).items()))
+        label = f'leg #{leg} of {len(workflows)}, workflow {wf.get(\"name\", \"?\")}' + (f' ({env})' if env else '')
+    workflows = mine
+steps = [s for wf in workflows for s in (wf.get('children') or [])]
 
 def emit(s, how):
-    print('\t'.join((str(s.get('id')), how, str(s.get('name', '')))))
+    print('\t'.join((str(s.get('id')), how, str(s.get('name', '')), label)))
     sys.exit(0)
 
 if want:
@@ -458,7 +505,15 @@ if steps:
     emit(steps[-1], 'fallback-first')
 " <"$pipeline_json" 2>/dev/null || echo "")
 		rm -f "$pipeline_json"
-		IFS=$'\t' read -r step_id step_how step_name <<<"$_step_sel"
+		IFS=$'\t' read -r step_id step_how step_name step_leg <<<"$_step_sel"
+		if [[ "${step_how:-}" == "no-workflow" ]]; then
+			echo "Pipeline $wp_pipeline has no workflow #$wp_wf, the leg ${ctx:-the status} points at; no other leg's log is shown in its place." >&2
+			echo "  ${target_url}" >&2
+			return 1
+		fi
+		if [[ -n "${step_leg:-}" ]]; then
+			echo "── ${ctx:-pipeline $wp_pipeline}: $step_leg, step ${step_name:-?}" >&2
+		fi
 		# ONE name is tried as a gate and then as a step, so a fallback at
 		# either level alone is not a substitution:
 		#   gate matched  -> the name was a gate name; no step will carry it,
