@@ -13,18 +13,36 @@
 //     every registration instead of remembered;
 //   - keeps the last observations per tab, checked again on arrival;
 //   - answers the pane and the panel: the latest interaction for an event,
-//     and the timeline.
+//     and the timeline;
+//   - is the one place that talks to the local bridge (lib/bridge.js), and
+//     only once the user has granted the optional nativeMessaging
+//     permission: a map the bridge rebuilds is checked and stored like one
+//     loaded from a file.
 // Bundled into a classic script by scripts/build.mjs, so it uses no module
-// features at run time. It writes nothing but extension storage.
+// features at run time. It writes nothing but extension storage; the bridge
+// writes for it, on the user's click.
 
 import { originPattern, sanitizeObservation } from "./lib/observe_rules.js";
 import { buildInteractions } from "./lib/narrow.js";
+import { makeBridgeHandler } from "./lib/bridge.js";
+import { makeStore, validateMap } from "./lib/store.js";
 
 const api = globalThis.browser && globalThis.browser.runtime && globalThis.browser.runtime.getBrowserInfo
   ? globalThis.browser : globalThis.chrome;
 const MAX_OBS = 300;
 const SCRIPT_IDS = ["hg-observer-main", "hg-observer-relay"];
 const chains = new Map();
+const NATIVE = { permissions: ["nativeMessaging"] };
+const bridge = makeBridgeHandler({
+  permitted: async () => {
+    try { return Boolean(await api.permissions.contains(NATIVE)) && typeof api.runtime.connectNative === "function"; } catch (e) { return false; }
+  },
+  connectNative: (name) => api.runtime.connectNative(name),
+  lastError: () => (api.runtime.lastError ? api.runtime.lastError.message : null),
+  local: api.storage.local,
+  store: makeStore(api),
+  validateMap,
+});
 
 function key(tabId) {
   return `obs:${tabId}`;
@@ -103,6 +121,10 @@ api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
   if (msg.type === "clear-timeline") {
     api.storage.session.remove(key(msg.tabId)).then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));
+    return true;
+  }
+  if (msg.type === "bridge") {
+    bridge(msg).then(sendResponse, (e) => sendResponse({ ok: false, error: e && e.message ? e.message : String(e) }));
     return true;
   }
   if (msg.type === "observer-sync") {

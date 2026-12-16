@@ -51,6 +51,36 @@ node --test test/*.test.mjs
 `node scripts/check-map.mjs ui_map.json` checks, without a browser, that the
 pane's lookup lands every trigger the map resolved on its handler clauses.
 
+## The local bridge (optional)
+
+The bridge lets the extension rebuild a map from your checkout, say when the
+checkout has moved past the map's commit, open a handler clause in your
+editor, and file a report in the repository's tracker. It is a
+native-messaging host that comes with hypergumbo; the browser starts it only
+for this extension.
+
+1. Install it for your browser and checkouts:
+   - Firefox: `hypergumbo browser-bridge install --browser firefox --repo ~/src/myapp --editor code`
+   - Chrome or Chromium: the same with `--browser chrome` (or `chromium`,
+     `chrome-for-testing`) and `--extension-id <id>`, the id shown for this
+     extension on `chrome://extensions`. A Chrome unpacked build's id comes
+     from its folder, so loading it from another folder needs a new install.
+   - Any other editor: `--editor-command "nvim-qt +{line} {file}"`.
+   - `hypergumbo browser-bridge status` shows what is installed;
+     `uninstall` removes it.
+2. In the extension's settings, **Turn on the bridge**. The browser asks to let
+   the extension talk to programs on your computer. **Check it** lists the
+   checkouts the bridge serves, each with **Refresh map**.
+3. In the pane, each handler clause then has **Open in editor** and **Send to
+   tracker**. Sending shows the whole report first (the Copy-for-AI text,
+   without values), editable, and files it only when you click **Send this
+   report**. One tracker item per clause: a second report on the same clause
+   is added to the first as a discussion entry. The tracker runs with
+   `--no-auto-sync`, so nothing is pushed.
+
+A map loaded from a file is tied to the checkout with the same folder name;
+when two checkouts share a name, pick one in the map's **Checkout** column.
+
 ## What it reads and keeps
 
 - The sidebar reads the selected element and its ancestors' `phx-*`, `id`,
@@ -62,8 +92,12 @@ pane's lookup lands every trigger the map resolved on its handler clauses.
   the keys of each payload (not the values), a form's `_target`, and which
   events a reply or push carried. That stays in session storage for the tab
   (the last 300 entries) and is gone when the tab or browser closes.
-- Nothing leaves the browser. There is no network request and no telemetry;
-  Firefox's manifest declares `data_collection_permissions: none`.
+- Nothing leaves the browser except to the local bridge, and only once you
+  turn it on. There is no network request and no telemetry; Firefox's
+  manifest declares `data_collection_permissions: none`.
+- The bridge gets the checkout's key, a clause's file and line, and a report's
+  title and text. It answers with the checkout names it serves (not their
+  paths), a commit, or a map.
 - Page and map text is put on screen as text only, never as HTML.
 
 ## Design notes
@@ -79,8 +113,9 @@ pane's lookup lands every trigger the map resolved on its handler clauses.
 - The observer runs in the page's own world (`world: "MAIN"`) at
   `document_start`, so it sees sockets opened during page load. A relay in the
   isolated world checks each message's shape before passing it on.
-- The bridge to your machine (refresh the map, open a clause in your editor,
-  send to the tracker) is not in this build. Its buttons show, turned off.
+- Only the background script opens the native port, one port per request,
+  closed after the last reply; a rebuilt map comes in chunks under the 1 MB a
+  browser takes from a host, and is checked like a file before it is stored.
 
 ## Not yet checked in a browser
 
@@ -99,3 +134,12 @@ live_beats:
 - [ ] Firefox runs the MAIN-world content script registered at run time
       (Firefox 128 added `world` for `scripting.registerContentScripts`).
 - [ ] `storage.session` works from the devtools page in Firefox.
+- [ ] The bridge (the S3 exit check), on Linux and macOS, in Chrome and
+      Firefox: the settings page turns it on and lists the checkouts;
+      Refresh map loads a new map; Open in editor opens the file at the line;
+      Send to tracker files one item and a second report discusses it; and a
+      host manifest that lists another extension is refused.
+- [ ] Firefox grants `nativeMessaging` as an optional permission at run time
+      (the manifest lists it under `optional_permissions`).
+- [ ] The native-messaging folder names used for `chrome-for-testing` on Linux
+      and macOS (`hypergumbo browser-bridge status` prints them).

@@ -14,6 +14,13 @@
   <div id="maps"></div>
 </section>
 <section>
+  <h2>Local bridge</h2>
+  <p>The bridge is a small program on your computer, <code>hypergumbo browser-bridge</code>. With it the extension can rebuild a map from your checkout, say when the map is older than the checkout, open a handler in your editor and file a report in the repository's tracker. Install it first with <code>hypergumbo browser-bridge install --browser &lt;yours&gt; --repo &lt;checkout&gt;</code> (Chrome also needs <code>--extension-id</code>, the id shown on the extensions page). Turning it on asks the browser to let this extension talk to programs on your computer.</p>
+  <p><button id="bridge-on">Turn on the bridge</button> <button id="bridge-check">Check it</button> <button id="bridge-off">Turn it off</button></p>
+  <p id="bridge-status" class="muted"></p>
+  <div id="bridge-repos"></div>
+</section>
+<section>
   <h2>Sites</h2>
   <p>Each site can use its own map. A site marked as production shows a "production" badge in the pane. Watching frames needs your permission for that site; the extension then wraps the page's WebSocket to read event names and payload keys, never values, and changes nothing.</p>
   <p><input id="host" placeholder="example.com or localhost:4000" size="30"> <button id="add-site">Add site</button></p>

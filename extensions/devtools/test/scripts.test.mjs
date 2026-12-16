@@ -349,3 +349,39 @@ test("check-map: every resolved trigger of the fixture lands on its clauses", as
   const t = map.triggers.find((x) => x.kind === "server_event" && !x.target);
   assert.equal(factsFor(unrouted, t).root.main, false);
 });
+
+test("the bundled background talks to the bridge only with the permission, and stores the map it rebuilds", async () => {
+  const fake = fakeBrowser({ granted: false });
+  vm.runInNewContext(bundle(path.join(SRC, "background.js")), { setTimeout, clearTimeout, globalThis: { browser: fake.api } });
+  const off = await call(fake, { type: "bridge", op: "hello" });
+  assert.equal(off.ok, false);
+  assert.match(off.error, /bridge is off/);
+  const map = fixtureMap();
+  const ports = [];
+  fake.api.permissions.contains = async (p) => Boolean(p && p.permissions && p.permissions[0] === "nativeMessaging");
+  fake.api.runtime.connectNative = (name) => {
+    const on = { message: [], disconnect: [] };
+    const port = {
+      onMessage: { addListener: (f) => on.message.push(f) },
+      onDisconnect: { addListener: (f) => on.disconnect.push(f) },
+      disconnect() {},
+      postMessage(m) {
+        ports.push([name, m.type]);
+        const replies = m.type === "refresh"
+          ? [{ id: m.id, ok: true, type: "map-chunk", index: 0, count: 1, data: JSON.stringify(map) }, { id: m.id, ok: true, done: true }]
+          : [{ id: m.id, ok: true, version: "11.1.0", repos: [{ key: "k1", name: map.repo }], editor: null, tracker: false }];
+        setTimeout(() => replies.forEach((r) => on.message.forEach((f) => f(r))), 0);
+      },
+    };
+    return port;
+  };
+  assert.equal((await call(fake, { type: "bridge", op: "hello" })).version, "11.1.0");
+  eq(fake.local.bridgeHello.repos, [{ key: "k1", name: map.repo }]);
+  const fresh = await call(fake, { type: "bridge", op: "refresh", repo: "k1" });
+  assert.ok(fresh.ok);
+  assert.ok(fake.local.maps[fresh.key]);
+  assert.equal(fake.local.mapBridge[fresh.key], "k1");
+  eq(ports, [["io.hypergumbo.bridge", "hello"], ["io.hypergumbo.bridge", "refresh"]]);
+  fake.api.runtime.connectNative = () => { throw new Error("Specified native messaging host not found."); };
+  assert.match((await call(fake, { type: "bridge", op: "hello" })).error, /not installed for this browser/);
+});

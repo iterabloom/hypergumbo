@@ -14,6 +14,12 @@
 // When the runtime observer (S2) has seen a frame for the selected
 // element's event, the background script's narrowing is shown beside the
 // clause and branch it selects.
+//
+// When the local bridge (S3) is on and the map belongs to one of its
+// checkouts (lib/bridge.js repoFor), each clause gets "Open in editor" and
+// "Send to tracker", and the pane says when the checkout has moved past the
+// map's commit. Sending shows the whole report first, editable, and goes
+// only on the second click; the body is the Copy-for-AI text without values.
 
 import { api } from "./lib/browser_shim.js";
 import { el, clear, copyText } from "./lib/dom.js";
@@ -23,12 +29,80 @@ import { badge } from "./lib/badge.js";
 import { buildBundle } from "./lib/bundle.js";
 import { makeStore, productionHosts } from "./lib/store.js";
 import { narrow } from "./lib/narrow.js";
+import { repoFor, openTarget, clauseRef, reportTitle, driftText } from "./lib/bridge.js";
 
 const params = new URLSearchParams(location.search);
 const tabId = Number(params.get("tab"));
 const root = document.getElementById("root");
 const store = makeStore(api);
 let current = { facts: null, error: null };
+const stateByMap = new Map();
+
+async function bridgeContext(key, map) {
+  let on = false;
+  try { on = await api.permissions.contains({ permissions: ["nativeMessaging"] }); } catch (e) { on = false; }
+  if (!on) return null;
+  const got = await api.storage.local.get(["bridgeHello", "mapBridge"]);
+  if (!got.bridgeHello) return null;
+  const found = repoFor(got.bridgeHello, got.mapBridge || {}, key, map);
+  return { hello: got.bridgeHello, repo: found.key, why: found.why };
+}
+
+async function bridgeCall(op, fields) {
+  try {
+    return await api.runtime.sendMessage(Object.assign({ type: "bridge", op }, fields));
+  } catch (e) {
+    return { ok: false, error: e && e.message ? e.message : String(e) };
+  }
+}
+
+async function checkoutState(key, map, repo) {
+  if (!stateByMap.has(key)) stateByMap.set(key, bridgeCall("state", { repo, mapCommit: map.commit || null }));
+  return stateByMap.get(key);
+}
+
+function bridgeButtons(id, h, ctx) {
+  if (!ctx || !ctx.bridge) return null;
+  const { hello, repo, why } = ctx.bridge;
+  const status = el("span", { class: "muted" });
+  const box = el("div");
+  const target = openTarget(h);
+  const open = el("button", { disabled: !(repo && hello.editor && target),
+    title: !repo ? why : !hello.editor ? "No editor was named when the bridge was installed" : !target ? "The map has no file and line for this clause" : `${target.file}:${target.line}` }, "Open in editor");
+  open.addEventListener("click", async () => {
+    status.textContent = "Opening…";
+    const r = await bridgeCall("open", { repo, file: target.file, line: target.line });
+    status.textContent = r && r.ok ? `Opened ${r.opened}.` : (r && r.error) || "The bridge did not answer.";
+  });
+  const send = el("button", { disabled: !(repo && hello.tracker),
+    title: !repo ? why : !hello.tracker ? "hypergumbo-tracker isn't installed beside the bridge" : "Shows the report first" }, "Send to tracker");
+  send.addEventListener("click", () => {
+    clear(box);
+    const title = el("input", { size: 60, maxlength: 160 });
+    title.value = reportTitle(h, "");
+    const body = el("textarea", { class: "copy-fallback", rows: 12 });
+    body.value = ctx.reportBody();
+    const go = el("button", {}, "Send this report");
+    const cancel = el("button", {}, "Cancel");
+    cancel.addEventListener("click", () => clear(box));
+    go.addEventListener("click", async () => {
+      go.disabled = true;
+      status.textContent = "Sending…";
+      const r = await bridgeCall("track", Object.assign({ repo, title: title.value, body: body.value }, clauseRef(h)));
+      if (r && r.ok) {
+        clear(box);
+        status.textContent = r.action === "discussed"
+          ? `Added to ${r.item}, which already tracks this clause.` : `Filed as ${r.item}.`;
+      } else {
+        go.disabled = false;
+        status.textContent = (r && r.error) || "The bridge did not answer.";
+      }
+    });
+    box.append(el("p", { class: "muted" }, "This goes to the tracker of the checkout as written below. Values from the page are left out; edit anything before sending."),
+      el("p", {}, title), body, el("div", { class: "actions" }, go, cancel));
+  });
+  return [el("div", { class: "actions" }, open, send, status), box];
+}
 
 function short(module) {
   return String(module || "").split(".").pop();
@@ -62,7 +136,7 @@ function treeNode(n) {
     n.children.length ? el("ul", {}, n.children.map(treeNode)) : null);
 }
 
-function handlerCard(id, map, observed) {
+function handlerCard(id, map, observed, ctx) {
   const h = map.handlers[id];
   if (!h) return el("div", { class: "card" }, `The map has no entry ${id}.`);
   const s = summarize(id, h);
@@ -73,12 +147,13 @@ function handlerCard(id, map, observed) {
       ? el("p", {}, el("strong", {}, "Seen: "), `the last "${s.event}" frame's payload keys (${observed.keys.join(", ") || "none"}) match this clause.`)
       : el("p", { class: "muted" }, `Seen: the last "${s.event}" frame's payload matched another clause.`);
   }
-  card.append(
+  // Element.append writes null as the text "null", so absent parts are dropped first.
+  card.append(...[
     el("h3", {}, `${short(s.module)} · handle_event("${s.event}")`),
     el("p", { class: "mono muted" }, s.where, s.lifecycleHook ? " · attached to every LiveView with attach_hook" : ""),
     narrowing,
     el("p", {}, s.sentences.join(" ")),
-  );
+  ].filter(Boolean));
   if (s.paramsPattern) card.append(el("p", { class: "muted" }, "Clause head: ", el("code", {}, s.paramsPattern)));
   if (s.branches.length) {
     const seenBranch = observed && observed.branch && observed.branch.handler === id ? observed.branch.index : null;
@@ -157,6 +232,30 @@ async function render() {
     el("span", { class: "muted" }, `map ${key}${map.dirty ? " (made from uncommitted code)" : ""}`)));
   if (b.note) root.append(el("p", { class: "drift" }, b.note));
   for (const d of explanation.drift) root.append(el("p", { class: "drift" }, d));
+  const ctx = { bridge: await bridgeContext(key, map), reportBody: () => "" };
+  if (ctx.bridge && ctx.bridge.repo) {
+    const moved = driftText(await checkoutState(key, map, ctx.bridge.repo), map);
+    if (moved) {
+      const refresh = el("button", {}, "Refresh the map");
+      const line = el("span");
+      refresh.addEventListener("click", async () => {
+        refresh.disabled = true;
+        line.textContent = " Rebuilding…";
+        const r = await bridgeCall("refresh", { repo: ctx.bridge.repo });
+        if (r && r.ok) {
+          stateByMap.delete(r.key);
+          const { sites: all } = await store.all();
+          if (all[host] && all[host].map === key) await store.setSite(host, { map: r.key });
+          else await store.setDefault(r.key);
+          line.textContent = ` Loaded ${r.key}.`;
+        } else {
+          refresh.disabled = false;
+          line.textContent = ` ${(r && r.error) || "The bridge did not answer."}`;
+        }
+      });
+      root.append(el("p", { class: "drift" }, moved, " ", refresh, line));
+    }
+  }
 
   if (!explanation.items.length && !explanation.hooks.length) {
     root.append(el("p", {}, "This element has no LiveView event: nothing on it, on the element around it that takes clicks, or on its form sends anything to the server."));
@@ -185,10 +284,10 @@ async function render() {
         el("span", { class: `conf ${r.confidence}` }, r.confidence), " ", confidenceText(r.confidence)),
       el("ul", { class: "muted" }, r.how.map((x) => el("li", {}, x))));
     if (r.handlers.length > 1 && r.confidence === "low") root.append(el("p", {}, `The page can't tell which of these ${r.handlers.length} receives it; all are shown.`));
-    for (const id of r.handlers) root.append(handlerCard(id, map, observedByEvent[it.event]));
+    for (const id of r.handlers) root.append(handlerCard(id, map, observedByEvent[it.event], ctx));
     if (r.alsoSees.length) {
       root.append(el("p", { class: "muted" }, "Also sees this event first (attached to every LiveView):"));
-      for (const id of r.alsoSees) root.append(handlerCard(id, map, null));
+      for (const id of r.alsoSees) root.append(handlerCard(id, map, null, ctx));
     }
     if (it.sites.length) {
       root.append(el("p", { class: "muted" }, "Written at: ", it.sites.map((s) => `${s.file}:${s.line}`).join(", ")));
@@ -198,9 +297,11 @@ async function render() {
     root.append(el("h2", {}, `phx-hook ${h.name}`));
     if (!h.known) continue;
     root.append(el("p", {}, `Browser code at ${h.info.defined_at}. It sends ${listJoin((h.info.sends || []).map((x) => `"${x}"`)) || "nothing"} to the server and takes ${listJoin([...new Set(h.info.receives || [])].map((x) => `"${x}"`)) || "nothing"} back.`));
-    for (const id of h.handlers) root.append(handlerCard(id, map, null));
+    for (const id of h.handlers) root.append(handlerCard(id, map, null, ctx));
   }
 
+  ctx.reportBody = () => buildBundle({ map, facts, explanation,
+    observed: explanation.items.map((it) => it.event && observedByEvent[it.event]).find(Boolean) || null, includeValues: false });
   const includeValues = el("input", { type: "checkbox", id: "values" });
   const copy = el("button", {}, "Copy for my AI");
   const status = el("span", { class: "muted" });
@@ -211,9 +312,10 @@ async function render() {
     const how = await copyText(md, fallback);
     status.textContent = how === "copied" ? "Copied." : "Select the text below and copy it.";
   });
-  const editor = el("button", { disabled: true, title: "Needs the local bridge (hypergumbo browser-bridge install)" }, "Open in editor");
-  const tracker = el("button", { disabled: true, title: "Needs the local bridge (hypergumbo browser-bridge install)" }, "Send to tracker");
-  root.append(el("div", { class: "actions" }, copy, el("label", {}, includeValues, " include values"), editor, tracker, status), fallback);
+  const bridgeNote = ctx.bridge
+    ? (ctx.bridge.repo ? null : el("span", { class: "muted" }, `Bridge: ${ctx.bridge.why}.`))
+    : el("span", { class: "muted", title: "hypergumbo browser-bridge install, then turn it on in the settings" }, "Open in editor and Send to tracker need the local bridge.");
+  root.append(el("div", { class: "actions" }, copy, el("label", {}, includeValues, " include values"), status, bridgeNote), fallback);
   root.append(glossaryFor(explanation, map, ids));
 }
 
