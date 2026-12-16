@@ -23,9 +23,10 @@ Shared Components
   rewrite the bytes, length-preserving, for a grammar that lags its
   language; Pass 2 re-parses the stored bytes through it too), records a tree that needed error recovery in
   ``limits.failed_files`` (``record_partial_parse``), and fills any unset
-  ``shape_id`` (``stamp_shape_ids``) and ``docstring``
-  (``extract_doc_comment``) for symbols the analyzer mapped in
-  ``node_for_symbol``, with ``populate_docstrings_from_tree`` finding the
+  ``shape_id`` (``stamp_shape_ids``, from the symbol's ``shape_from``
+  source when the analyzer gave one, else its ``node_for_symbol`` node)
+  and ``docstring`` (``extract_doc_comment``, for symbols mapped in
+  ``node_for_symbol``), with ``populate_docstrings_from_tree`` finding the
   declaration node by position for the rest. Pass 2 runs ADR-0015 dataflow
   annotation (``annotate_dataflow``) over each file's edges whenever the
   language has a dataflow config.
@@ -155,6 +156,17 @@ Shared helpers
   floor key for every other kind (one definition, also read by
   ``spec_validator.compute_stable_id_stats``), and ``ancestor_labels``
   collects the enclosing scopes a producer hashes into its scope chain.
+- **Shape ids.** ``compute_shape_id`` is the one tree-sitter shape walker
+  (spec §6 shape_id): it hashes, through ``mint_shape_id``, the
+  ``cst_structure`` skeleton of one node or of a run of sibling nodes
+  (``ShapeSource``), a skeleton without ``SHAPE_SKIP_TYPES``, punctuation
+  or leaf text. ``stamp_shape_ids`` is the one per-file shape step:
+  the base loop calls it, and so does every analyzer that runs its own
+  loop over a ``FileAnalysis``; it never replaces a shape already set. An
+  analyzer whose grammar spells control flow as plain symbols (the Lisps,
+  Elixir, Wolfram) sets ``FileAnalysis.shape_keywords`` /
+  ``shape_keyword_heads`` / ``shape_keyword_casefold``, so a keyword in a
+  form's head position keeps its text in the skeleton.
 - **Smaller helpers.** ``make_module_import_dst`` and
   ``make_manifest_target_dst`` build well-formed dst ids for ``imports``
   edges and manifest ``defines_target`` edges; ``visibility_from_modifiers``

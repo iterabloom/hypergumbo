@@ -22,6 +22,12 @@ needs that rust-analyzer's does not:
    :func:`hypergumbo_core.ir.format_legacy_dst`), so the two arms are
    comparable at every call site and a consumer keying on the module —
    the I/O-boundary catalogue behind ``verify-claims`` — can read it.
+   When the descriptors show the slot is a module followed by a type
+   (``io/TextIOWrapper#``), the edge also carries
+   ``meta["slot_type_owner"]``, the module the type is defined at
+   (``_type_owner``), so a ``module_completeness`` grant on that module
+   (ADR-0016 §7) vouches for the call. Any other slot shape, and a call
+   declared at an interface (3), is not stamped.
 
 3. **State no module for a call declared at an interface (WI-pajoj).**
    ``os.environ.get`` arrives as ``typing.Mapping#get().`` and so does

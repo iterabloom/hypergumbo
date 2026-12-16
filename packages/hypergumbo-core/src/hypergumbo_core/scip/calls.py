@@ -147,6 +147,15 @@ half-resolved artefacts in the output. There is no raw pass-through: an
 edge whose src is a SCIP symbol string names no node (WI-tatop). The
 optional ``resolve_external_dst`` is consulted for a destination only, as in
 :mod:`.edges`.
+
+One rule goes beyond :mod:`.edges`. When the Document defines a symbol
+more than once, an endpoint naming it is told ``defined_at``, the position
+of the Definition it means, at the destination too. The source is the
+enclosing Definition. The destination is the Definition the reference
+sees by lexical scope (``visible_definition``): the innermost scope that
+contains the reference and holds one of the symbol's Definitions. Where
+two Definitions are visible in one scope, the destination is told nothing
+and stays ambiguous.
 """
 from __future__ import annotations
 

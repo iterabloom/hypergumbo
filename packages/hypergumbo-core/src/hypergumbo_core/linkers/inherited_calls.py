@@ -64,6 +64,11 @@ when both ``enclosing_class`` and
 NOT fall through to Site 1 (the call shape is structurally
 ``field.method``, not bare).
 
+A stub its analyzer marks ``call_construct="constructor"`` (Ruby's ``X.new``
+whose ``initialize`` an ancestor declares) passes the mark on: each ``calls``
+edge it is answered with carries it, unless that edge states a call construct
+of its own (``_carrying_the_construction_mark``).
+
 Priority + ordering
 -------------------
 Registered at ``priority=18``, between ``inheritance`` (15, produces the
