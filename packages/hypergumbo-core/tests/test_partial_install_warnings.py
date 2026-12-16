@@ -1132,6 +1132,12 @@ class TestRustAnalyzerDisclosureRespectsTheGate:
         )
         assert any("NOT enabled" in w.message for w in warnings)
 
+    @pytest.mark.parametrize("available", [True, False])
+    def test_a_no_for_this_run_is_not_answered_with_an_advert(self, monkeypatch, available):
+        """The question, ``--backend tree-sitter`` and the variable all say it this way."""
+        monkeypatch.setenv("HYPERGUMBO_RUST_ANALYZER", "0")
+        assert check_rust_analyzer_disclosure(self._profile(), available=available, enabled=False) == []
+
     def test_the_trust_caveat_survives_in_every_arm_that_speaks(self):
         """The build.rs / proc-macro caveat is the point of the disclosure.
 

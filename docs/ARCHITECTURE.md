@@ -15,16 +15,16 @@ for focused LLM context.
 
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
-- **447** Python modules: 153 in the language packages, of which 121 register an analyzer; 65 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 11); 171 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 43 tracker
-- **78393** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 18452, of which 10548 are functions, methods or classes
-- **318105** edges, test code included, by type:
-  - calls: 177465
-  - contains: 72957
-  - imports: 28686
-  - references: 18288
-  - instantiates: 15231
-  - module_attr_ref: 3215
-  - other: 2263
+- **453** Python modules: 153 in the language packages, of which 121 register an analyzer; 65 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 11); 177 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 43 tracker
+- **78613** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 18552, of which 10600 are functions, methods or classes
+- **319293** edges, test code included, by type:
+  - calls: 178083
+  - contains: 73150
+  - imports: 28844
+  - references: 18411
+  - instantiates: 15271
+  - module_attr_ref: 3255
+  - other: 2279
 
 ## Package Architecture
 
@@ -293,7 +293,7 @@ The project's own symbols with the highest `score = in_degree * (1 + ln(1 + out_
 | `make_symbol_id` | function | 717.7 | hypergumbo_core/analyze/base.py |
 | `FileAnalysis` | class | 710.0 | hypergumbo_core/analyze/base.py |
 | `AnalysisResult` | class | 613.3 | hypergumbo_core/analyze/base.py |
-| `find_files` | function | 597.3 | hypergumbo_core/discovery.py |
+| `find_files` | function | 605.5 | hypergumbo_core/discovery.py |
 | `register_analyzer` | function | 579.9 | hypergumbo_core/analyze/registry.py |
 | `find_child_by_type` | function | 546.0 | hypergumbo_core/analyze/base.py |
 | `compute_cyclomatic_complexity` | function | 499.5 | hypergumbo_core/analyze/cyclomatic.py |
@@ -495,6 +495,7 @@ The `scripts/` directory contains operational tooling. Descriptions are extracte
 | `check-fallback-coherence` | Pre-commit lint: INV-zuhub fallback-coherence at Edge.create call sites. |
 | `check-forge-text-egress` | Pre-commit / CI lint: every forge-egress site must DECLARE how its |
 | `check-id-construction` | Pre-commit / CI lint: a node or edge id is minted, never hand-spelled |
+| `check-installed-backends` | Do the four type-checker backends still install, and still answer? |
 | `check-io-allowlist` | CI gate: every risky I/O call site in ``packages/*/src`` is on a reviewed allowlist. |
 | `check-io-boundary-drift` | Pre-commit lint: ``*BOUNDAR*`` sets in the tree must be subsets of the |
 | `check-kept-work` | Fail on a function that writes module state or a lazy attribute and is |
@@ -644,6 +645,9 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.axis_drift`**: Field-agnostic AST drift detector for axis-bearing canonical regist...
 - **`hypergumbo_core.axis_meta_keys`**: Canonical registry of ``Symbol.meta`` and ``Edge.meta`` key names.
 - **`hypergumbo_core.backend_agreement`**: The backend-agreement instrument (ADR-0057 §5, §10; WI-dajif).
+- **`hypergumbo_core.backend_consent`**: Ask before a backend runs the analysed repository's code (ADR-0045 ...
+- **`hypergumbo_core.backend_install`**: ``hypergumbo install-backend``: everything one type-checker backend...
+- **`hypergumbo_core.backend_presence`**: Whether a type-checker backend is installed: the question, kept apa...
 - **`hypergumbo_core.backend_selection`**: Precedence resolution for per-backend opt-in decisions (ADR-0045 ru...
 - **`hypergumbo_core.backend_trust`**: Per-repository backend trust grants (ADR-0045 rulings 5-8).
 - **`hypergumbo_core.behavior_map_io`**: Deprecation shim: ``behavior_map_io`` was renamed to ``survey_io`` ...
@@ -651,6 +655,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.block_hash`**: AST-block hashing: the change unit for coverage-directed test selec...
 - **`hypergumbo_core.budget_report`**: The test budget, as a REPORT: what a cut could save and what it wou...
 - **`hypergumbo_core.build_grammars`**: Build tree-sitter grammars from source for languages not available ...
+- **`hypergumbo_core.c_compiler`**: Whether this machine has a C compiler, and how its user would insta...
 - **`hypergumbo_core.call_constructs`**: The declared vocabulary of ``Edge.meta["call_construct"]``, and wha...
 - **`hypergumbo_core.candidates`**: What an unresolved call was not decided among: ``meta["candidates"]``.
 - **`hypergumbo_core.catalog`**: Catalog of available analysis passes (registry-derived).
@@ -690,7 +695,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.import_closure`**: File-level import closure: which files load a given file.
 - **`hypergumbo_core.import_scope`**: Per-file import-binding bookkeeping for language analyzers (WI-tihu...
 - **`hypergumbo_core.in_repo_catalogues`**: In-repo catalogue data: the operator's opt-in, and what git says ab...
-- **`hypergumbo_core.install_steps`**: Copy-paste install steps for the opt-in backends' external binaries.
+- **`hypergumbo_core.install_steps`**: Copy-paste install steps for the backends' external binaries.
 - **`hypergumbo_core.installed_env`**: What is installed changes rarely: read it once per environment.
 - **`hypergumbo_core.interface_declarers`**: Which Python classes are INTERFACES: a call labelled by one names n...
 - **`hypergumbo_core.io_boundary`**: I/O boundary analysis — catalogue, matching, tagging and map (ADR-0...
@@ -704,6 +709,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.jank.report`**: Build the ``jank`` report: cells per package row and period, file t...
 - **`hypergumbo_core.jank.space`**: Replay the history to know every file's size and package at every c...
 - **`hypergumbo_core.js_package_entry`**: The file a bare npm specifier names inside an in-tree package: Node...
+- **`hypergumbo_core.jvm_proxy`**: The user's proxy, said the way a JVM takes it.
 - **`hypergumbo_core.kept_work`**: Work a function keeps for later calls, shown to the test recorder.
 - **`hypergumbo_core.kept_work_guard`**: The guard over work kept by hand: every function of the repository ...
 - **`hypergumbo_core.language_attributes`**: The attributes a language defines for itself, apart from those a pr...
@@ -719,6 +725,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.multi_value_field_axis`**: Multi-value field axis declaration linter (WI-busij).
 - **`hypergumbo_core.name_matcher`**: Name-form normalization at matcher boundaries (Level 2 of WI-zigah).
 - **`hypergumbo_core.new_def_reach`**: How unchanged code reaches a NEW def: the method it overrides, the ...
+- **`hypergumbo_core.node_memory`**: How much memory the Node.js indexers may use (scip-python, scip-typ...
 - **`hypergumbo_core.noise_filter`**: Default-view noise predicate for the survey pipeline (Phase D).
 - **`hypergumbo_core.overload_arity`**: Choose among same-named callables by the call's argument count.
 - **`hypergumbo_core.overview_rank`**: Order non-source files by how likely they are to explain the project.
@@ -960,7 +967,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_lang_rust_analyzer.invoke`**: Shell-out wrapper for ``rust-analyzer scip`` (WI-duzul Slice B-first).
 - **`hypergumbo_lang_rust_analyzer.translate`**: SCIP bytes → hypergumbo ``(Symbol, Edge)`` translation with rust.py...
 - **`hypergumbo_lang_scip_python.analyzer`**: Registered analyzer entry point for the scip-python backend (WI-nan...
-- **`hypergumbo_lang_scip_python.gate`**: Opt-in gate for the scip-python backend (WI-nanom).
+- **`hypergumbo_lang_scip_python.gate`**: Gate for the scip-python backend: on when its binary is installed.
 - **`hypergumbo_lang_scip_python.invoke`**: Shell-out wrapper for ``scip-python index`` (WI-nanom).
 - **`hypergumbo_lang_scip_python.translate`**: SCIP → hypergumbo IR for scip-python output (WI-nanom).
 - **`hypergumbo_lang_scip_typescript.analyzer`**: Registered analyzer entry point for the scip-typescript backend.
@@ -1097,8 +1104,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: 557751f91643
-  commit_count: 11508
+  commit: 8ec0ba9a0919
+  commit_count: 11512
   hypergumbo: 11.1.0
   python: 3.12.3
 -->

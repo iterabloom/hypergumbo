@@ -49,6 +49,9 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, List, Optional, Tuple
 
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+from plain_map import plain_map  # noqa: E402
+
 
 def _card_rows(runs: List[Any]) -> List[Tuple[str, float, int]]:
     """(pass_id, seconds, files_analyzed) for each AnalysisRun card.
@@ -72,6 +75,7 @@ def _card_rows(runs: List[Any]) -> List[Tuple[str, float, int]]:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
+    plain_map()
     ap = argparse.ArgumentParser(
         description="Decompose analyzer wall-clock into fixed and per-file cost.",
     )

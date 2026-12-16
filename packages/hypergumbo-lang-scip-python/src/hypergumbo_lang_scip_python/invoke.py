@@ -57,18 +57,35 @@ program itself is still found outside the repository. A virtual environment
 outside the repository was never dropped. A conda environment
 (``CONDA_PREFIX``) inside the repository is not kept by this rule: only
 ``VIRTUAL_ENV`` is read.
+
+THE REPOSITORY DOES NOT CHOOSE THE PYTHON (:func:`settle_python`). scip-python
+changes into the project before it starts pip and python, and a version
+manager's shim (asdf, mise, pyenv) looks there for a version file: the
+repository would name the program. So the question is settled before
+scip-python starts: the first python on the child's ``PATH`` is asked, from a
+neutral directory, which interpreter it is, and starters for exactly that one
+go in front of the ``PATH`` under the four names scip-python looks for. A shim
+then answers with the user's own default version. A python that does not answer
+is replaced by a starter that fails, never left for a shim to find.
 """
 from __future__ import annotations
 
 import os
+import shlex
+import shutil
 import subprocess  # nosec B404 — required for the scip-python invocation
 from pathlib import Path
 from typing import Any, Callable, Dict, Mapping, Optional
 
 from hypergumbo_core.node_memory import with_heap_limit
-from hypergumbo_core.safety_zones import backend_index_scip_python
+from hypergumbo_core.safety_zones import (
+    backend_index_scip_python,
+    repo_inspect_probe,
+    tmp_artifact_mkdir,
+    tmp_artifact_write,
+)
 from hypergumbo_core.scip_python_install import SCIP_PYTHON_BINARY
-from hypergumbo_core.tool_path import Which, outside_environment, resolve_outside
+from hypergumbo_core.tool_path import Which, neutral_directory, outside_environment, resolve_outside
 
 
 #: V8's fatal-error text when the heap limit is reached. The limit is set from
@@ -125,6 +142,44 @@ def index_environment(project: Path, environ: Mapping[str, str]) -> Dict[str, st
     return child
 
 
+#: Which interpreter a ``python3`` is, and whether it has pip.
+_WHICH_PYTHON = "import importlib.util as u, sys; print(sys.executable); print(u.find_spec('pip') is not None)"
+
+#: ``python -m pip`` with the working directory off the import path: the
+#: project may hold a ``pip.py``.
+_RUN_PIP = ("import sys; sys.path[:] = [p for p in sys.path if p]; from runpy import run_module; "
+            "run_module('pip', run_name='__main__', alter_sys=True)")
+
+
+def settle_python(child: Mapping[str, str], scratch: Path) -> Dict[str, str]:
+    """``child`` with starters for one settled python and its pip in front of its ``PATH``.
+
+    The module docstring says why. An interpreter without pip gets a ``pip``
+    that lists no packages: scip-python stops when it finds none at all.
+    """
+    found = shutil.which("python3", path=child["PATH"]) or shutil.which("python", path=child["PATH"])
+    answer: "list[str]" = []
+    if found is not None:
+        try:
+            asked = repo_inspect_probe(
+                [found, "-c", _WHICH_PYTHON], cwd=str(neutral_directory()), env=dict(child),
+                capture_output=True, text=True, timeout=60.0, check=False)
+            answer = asked.stdout.splitlines() if asked.returncode == 0 else []
+        except (OSError, subprocess.SubprocessError):
+            answer = []
+    python = pip = "exit 127"
+    if len(answer) == 2 and os.path.isabs(answer[0]):
+        python = f'exec {shlex.quote(answer[0])} "$@"'
+        pip = f'exec {shlex.quote(answer[0])} -c {shlex.quote(_RUN_PIP)} "$@"'
+    if python == "exit 127" or answer[1] != "True":
+        pip = "echo '[]'"
+    programs = scratch / "programs"
+    tmp_artifact_mkdir(programs, exist_ok=True)
+    for name, line in (("python3", python), ("python", python), ("pip3", pip), ("pip", pip)):
+        tmp_artifact_write(programs / name, f"#!/bin/sh\n{line}\n", executable=True)
+    return {**child, "PATH": os.pathsep.join([str(programs), child["PATH"]])}
+
+
 def run_scip_python_index(
     project: Path,
     *,
@@ -166,7 +221,7 @@ def run_scip_python_index(
     try:
         completed = run(  # nosec B603 — argv is built here from a resolved binary
             argv, cwd=str(cwd), capture_output=True, timeout=timeout_sec, check=False,
-            env=with_heap_limit(index_environment(project, env)),
+            env=with_heap_limit(settle_python(index_environment(project, env), cwd)),
         )
     except subprocess.TimeoutExpired as exc:
         stderr = exc.stderr if isinstance(exc.stderr, bytes) else b""

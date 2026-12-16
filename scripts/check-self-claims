@@ -54,6 +54,9 @@
 #   scripts/check-self-claims --map FILE --update
 set -euo pipefail
 
+# The map this reads is the one hypergumbo's own analyzers make (scripts/lib/plain_map.py).
+export HYPERGUMBO_SCIP_PYTHON="${HYPERGUMBO_SCIP_PYTHON:-0}" HYPERGUMBO_SCIP_JAVA="${HYPERGUMBO_SCIP_JAVA:-0}" HYPERGUMBO_RUST_ANALYZER="${HYPERGUMBO_RUST_ANALYZER:-0}"
+
 MAP=""
 UPDATE=""
 while [ $# -gt 0 ]; do

@@ -12,7 +12,34 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 ## [Unreleased]
 
+### Changed
+
+- **An installed type-checker backend is used without being asked for.** scip-python joins scip-typescript; `--backend tree-sitter` turns them off.
+- **hypergumbo asks before rust-analyzer or scip-java runs the repository's code:** this time, always for this repository, no, or never.
+  - **With no terminal (CI, cron, most agents) the run now stops with exit 2**, where it used to carry on with the built-in analyzer. `--backend tree-sitter` or `--backend rust-analyzer` answers in advance.
+- **`--backend` can be given more than once.**
+- **`add-extras` installs every backend too**, carries on past what the machine cannot have, and ends with a summary.
+- **Node's memory limit is set from the machine's memory** for scip-python and scip-typescript, unless you set one.
+
+### Added
+
+- **`hypergumbo install-backend NAME`** installs scip-python, scip-typescript, scip-java or rust-analyzer, with a private Node.js, JDK or Rust where you have none. Every program is pinned by hash.
+
+### Fixed
+
+- **`--backend` with a missing half says `hypergumbo install-backend NAME`**, not a pipx command that did nothing for a pip install.
+
+### Security
+
+- **scip-python no longer starts a `python` or `pip` the repository's version file picks** through asdf, mise or pyenv.
+- **The embedding model is one fixed revision, checked by hash** before it is loaded.
+- **scip-java says when it is running the repository's build.**
+
 ### Development tools and CI
+
+- **A weekly job installs all four backends from nothing** and checks an answer from each (`scripts/check-installed-backends`).
+- **Scripts that measure a map say which map they want**, so an installed backend changes none of them.
+- **`check-allowlist-commands` honours an exemption for what `main` does before some commands only.**
 
 - **`prepare-release` and `bump-version` find the previous release by version**, so the compare link needs no `PREV_TAG`.
 - **The background test-graph rebuild clears its own checkout when a killed run left it locked.**

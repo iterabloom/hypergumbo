@@ -91,7 +91,7 @@ import os
 import re
 import warnings
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, Sequence
+from typing import TYPE_CHECKING, Any, Sequence
 
 if TYPE_CHECKING:
     import numpy as np
@@ -1493,7 +1493,7 @@ def _check_model_files(snapshot: Path) -> None:
                 f"model was not used. Delete {snapshot.parent.parent} to fetch it again.")
 
 
-def fetch_embedding_models(download: "Callable[..., str] | None" = None) -> None:
+def fetch_embedding_models() -> None:
     """Download every model in :data:`EMBEDDING_MODELS` that is not cached, and check it.
 
     THE ONE PLACE A MODEL IS FETCHED (INV-gujus). Called only from the install
@@ -1508,16 +1508,12 @@ def fetch_embedding_models(download: "Callable[..., str] | None" = None) -> None
     """
     # Lifted BEFORE the import: huggingface_hub freezes the switch then.
     prior_offline = os.environ.pop("HF_HUB_OFFLINE", None)
-    fetch: Callable[..., str]
-    if download is not None:
-        fetch = download
-    else:  # pragma: no cover - the real library; tests inject it
-        from huggingface_hub import snapshot_download
-        fetch = snapshot_download
     try:
+        from huggingface_hub import snapshot_download
+
         for name in EMBEDDING_MODELS:
             if not _hf_model_is_cached(name):
-                _check_model_files(Path(fetch(
+                _check_model_files(Path(snapshot_download(
                     name, revision=EMBEDDING_MODEL_REVISION, allow_patterns=list(EMBEDDING_MODEL_SHA256))))
     finally:
         if prior_offline is not None:

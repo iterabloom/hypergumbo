@@ -21,6 +21,8 @@ import argparse
 import hashlib
 import os
 import subprocess
+import sys
+import types
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -84,6 +86,13 @@ def _a_model(folder: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return folder
 
 
+def _the_library(monkeypatch: pytest.MonkeyPatch, download: object) -> None:
+    """Stand in for ``huggingface_hub``, which the embeddings extra brings."""
+    library = types.ModuleType("huggingface_hub")
+    library.snapshot_download = download  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "huggingface_hub", library)
+
+
 def test_the_install_path_fetches_every_model_at_the_pinned_revision(
         monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("HF_HUB_OFFLINE", "1")
@@ -95,7 +104,8 @@ def test_the_install_path_fetches_every_model_at_the_pinned_revision(
         return str(snapshot)
 
     monkeypatch.setattr(sketch_embeddings, "_hf_model_is_cached", lambda name: False)
-    fetch_embedding_models(download=download)
+    _the_library(monkeypatch, download)
+    fetch_embedding_models()
     assert [s[0] for s in seen] == list(EMBEDDING_MODELS)
     assert all(s[1] == {"revision": EMBEDDING_MODEL_REVISION,
                         "allow_patterns": ["config.json", "pytorch_model.bin"]} and s[2] is None for s in seen)
@@ -107,8 +117,9 @@ def test_weights_that_are_not_the_pinned_ones_are_refused(
     snapshot = _a_model(tmp_path / "m" / "snapshots" / "r", monkeypatch)
     (snapshot / "pytorch_model.bin").write_bytes(b"other weights")
     monkeypatch.setattr(sketch_embeddings, "_hf_model_is_cached", lambda name: False)
+    _the_library(monkeypatch, lambda name, **kw: str(snapshot))
     with pytest.raises(RuntimeError, match="is not the file this version of hypergumbo expects"):
-        fetch_embedding_models(download=lambda name, **kw: str(snapshot))
+        fetch_embedding_models()
 
 
 def test_only_the_pinned_revision_whole_counts_as_cached(
@@ -127,7 +138,8 @@ def test_only_the_pinned_revision_whole_counts_as_cached(
 def test_a_cached_model_is_not_fetched_again(monkeypatch: pytest.MonkeyPatch) -> None:
     download = MagicMock()
     monkeypatch.setattr(sketch_embeddings, "_hf_model_is_cached", lambda name: True)
-    fetch_embedding_models(download=download)
+    _the_library(monkeypatch, download)
+    fetch_embedding_models()
     download.assert_not_called()
 
 

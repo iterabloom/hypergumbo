@@ -87,14 +87,14 @@ RUST_ANALYZER_OFF_FLAGS: FrozenSet[str] = frozenset(
     {"tree-sitter", "tree_sitter", "default"},
 )
 
-#: The scip-python backend (WI-nanom): the second opt-in backend, and the
+#: The scip-python backend (WI-nanom): the second SCIP backend, and the
 #: first that executes nothing — so ADR-0045 ruling 4's CONFIG tiers are
 #: consulted for it, below the environment (``[backends] scip_python``).
 SCIP_PYTHON_ENV_VAR = "HYPERGUMBO_SCIP_PYTHON"
 SCIP_PYTHON_ON_FLAGS: FrozenSet[str] = frozenset(
     {"scip-python", "scip_python", "pyright"},
 )
-#: ``--backend tree-sitter`` turns EVERY opt-in backend off: one flag, one
+#: ``--backend tree-sitter`` turns EVERY such backend off: one flag, one
 #: meaning. (``ast`` is the Python incumbent's backend name; accepted too.)
 SCIP_PYTHON_OFF_FLAGS: FrozenSet[str] = RUST_ANALYZER_OFF_FLAGS | frozenset({"ast"})
 
@@ -405,7 +405,7 @@ def resolved_backend_set(
     is_scip_typescript_available: Optional[Callable[[], bool]] = None,
     is_scip_java_available: Optional[Callable[[], bool]] = None,
 ) -> "tuple[str, ...]":
-    """The opt-in backends that WILL RUN for ``repo_root``, as registration names.
+    """The SCIP backends that WILL RUN for ``repo_root``, as registration names.
 
     WI-givib (WI-gojum sub-component 3): the results cache is keyed on
     ``<fingerprint>/results/<state>/<analyzer_identity>``, and

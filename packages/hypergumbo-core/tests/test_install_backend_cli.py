@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from hypergumbo_core import backend_consent, backend_install, c_compiler, cli
+from hypergumbo_core import backend_consent, backend_install, backend_presence, c_compiler, cli
 
 OTHERS = "grammars,gitleaks,embeddings"
 
@@ -18,7 +18,7 @@ class Installer:
         self.here: "set[str]" = set()
         self.asked: "list[str]" = []
         self.refuse: "dict[str, Exception]" = {}
-        monkeypatch.setattr(backend_install, "is_backend_installed", lambda name, repo_root=None: name in self.here)
+        monkeypatch.setattr(backend_presence, "is_backend_installed", lambda name, repo_root=None: name in self.here)
         monkeypatch.setattr(backend_install, "install_backend", self.install)
 
     def install(self, name: str, say) -> None:
@@ -137,7 +137,7 @@ def test_remove_extras_leaves_what_the_user_installed(installer: Installer, monk
 
 
 def test_a_copy_inside_the_repository_is_named_and_not_used(tmp_path: Path, monkeypatch, capsys) -> None:
-    monkeypatch.setattr(backend_install, "is_backend_installed", lambda name, repo_root=None: False)
+    monkeypatch.setattr(backend_presence, "is_backend_installed", lambda name, repo_root=None: False)
     monkeypatch.setattr("hypergumbo_core.tool_path.found_only_inside", lambda *a, **k: "'scip-python' is inside it")
     with pytest.raises(SystemExit) as stopped:
         cli._ensure_backend_or_exit("scip-python", tmp_path)

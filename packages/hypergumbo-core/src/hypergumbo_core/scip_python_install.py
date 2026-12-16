@@ -3,10 +3,11 @@
 
 scip-python (``@sourcegraph/scip-python``, an npm package bundling pyright)
 is the SCIP producer behind ``hypergumbo-lang-scip-python``, the second
-opt-in backend and the first that executes NOTHING from the analysed
+such backend and the first that executes NOTHING from the analysed
 repository: pyright performs static inference only. The Rust backend's
-trust-store gate therefore does not apply; its opt-in is an ordinary
-preference (ADR-0045 ruling 5, ``[backends] scip_python = true``).
+trust-store gate therefore does not apply: it is on once installed, and
+turning it off is an ordinary preference (ADR-0045 rulings 5 and 9,
+``[backends] scip_python = false``).
 
 Two probes, mirroring :mod:`rust_analyzer_install`:
 
