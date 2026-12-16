@@ -16,6 +16,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 - **`prepare-release` and `bump-version` find the previous release by version**, so the compare link needs no `PREV_TAG`.
 - **The background test-graph rebuild clears its own checkout when a killed run left it locked.**
+- **`ci-debug logs` fetches each matrix leg's own log** and names the leg and its Python version.
 
 ## [11.1.0] - 2026-12-15
 
