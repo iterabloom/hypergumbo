@@ -19,3 +19,25 @@
     pr_ref:  # 5aed
     description: "scripts/prepare-release finds the previous release tag with `git describe --tags --abbrev=0 --match 'v*'` run on dev (L289). Release tags from v7.0.0 on are made on main and are not reachable from dev, so it finds v6.1.0: a dry run of `prepare-release 11.1.0` on dev 2026-12-15 printed \"Would add [11.1.0] (v6.1.0...v11.1.0)\", where the changelog's link should compare v11.0.0...v11.1.0. The PREV_TAG environment override works around it (used for 11.1.0).\n\nREPRO: on dev, `git describe --tags --abbrev=0 --match 'v*'` prints v6.1.0 while `git tag --sort=-v:refname | head -1` prints v11.0.0; `./scripts/prepare-release 11.1.0 --dry-run` shows the v6.1.0 compare link.\n\nEXTENT: the one PREV_TAG line. Not checked: whether tag-release or the release workflow derive a previous tag the same way.\n\nCLOSE WHEN: prepare-release run on dev, without PREV_TAG, writes the compare link from the highest existing release tag below VERSION, pinned by a test."  # 5aed
     fields: {}  # 5aed
+- op: update  # dd27
+  at: '2026-12-16T04:23:05Z'  # dd27
+  by: agent  # dd27
+  actor: jgstern_agent  # dd27
+  clock: 2  # dd27
+  nonce: dd27  # dd27
+  set:  # dd27
+    status: wont_do  # dd27
+- op: discuss  # 2031
+  at: '2026-12-16T04:23:05Z'  # 2031
+  by: agent  # 2031
+  actor: jgstern_agent  # 2031
+  clock: 3  # 2031
+  nonce: '2031'  # 2031
+  message: "Duplicate of WI-muzos-tumad-jazag-vapaf-tibuv-japas-huzus-nafom (same mechanism, filed 2026-10-16; it also covers bump-version's LAST_TAG). I missed it because my duplicate check ran 'tracker list --all', which exits 2 (no such flag), and I did not check the exit code. The 11.1.0 recurrence is recorded on WI-muzos."  # 2031
+- op: discuss  # 1d65
+  at: '2026-12-16T04:23:12Z'  # 1d65
+  by: agent  # 1d65
+  actor: jgstern_agent  # 1d65
+  clock: 4  # 1d65
+  nonce: 1d65  # 1d65
+  message: "Correction to the note above: I ran no duplicate check before filing this item. The invalid 'list --all' was in an earlier search, which fell back to plain 'list' and covered every item."  # 1d65

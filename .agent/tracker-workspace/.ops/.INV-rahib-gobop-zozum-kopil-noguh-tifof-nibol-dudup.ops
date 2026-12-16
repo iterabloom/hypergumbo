@@ -381,3 +381,10 @@
   clock: 50  # 68ee
   nonce: 68ee  # 68ee
   message: "OWNER 2026-09-25 (P2 review follow-up): the decision surfaced in the review entry above is DEFERRED. No action until the owner revisits it."  # 68ee
+- op: discuss  # a455
+  at: '2026-12-16T06:49:44Z'  # a455
+  by: agent  # a455
+  actor: jgstern_agent  # a455
+  clock: 51  # a455
+  nonce: a455  # a455
+  message: "New instance, PR #2701 (12-16), commit 401cde657. Pipeline 7791 was queued 05:33Z behind the nightly cron (7790, 05:30-06:19). auto-pr's short-timeout retry led to pipeline 7792 on the same commit, created 06:21:23Z; Woodpecker then cancelled 7791 at 06:21:48Z. The cancelled run's \"error\" status for ci/woodpecker/pr/woodpecker was written AFTER 7792's pending, so the commit's one status per context read \"error\" while 7792 ran. The two-poll failure confirmation passed straight through it: the watcher ended ci_failed (exit 1), and `merge-pr 2701 --wait-for-ci` also returned 1 at once. Steps of 7791: pytest \"killed\", error \"Canceled\"; 7792 then passed and the PR merged by hand with `merge-pr 2701`.\nMechanism this adds: the stale status is not transient; it lasts until the live run finishes, so no fixed count of re-polls can confirm a failure. A cancelled/killed pipeline status (\"Canceled\") is not a failure verdict for the commit while another pipeline for that commit is running."  # a455
