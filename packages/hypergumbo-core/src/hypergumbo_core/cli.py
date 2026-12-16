@@ -9142,6 +9142,49 @@ def cmd_jank(args: argparse.Namespace) -> int:
 
 
 @_restores_declaration
+def cmd_split_suggest(args: argparse.Namespace) -> int:
+    """``hypergumbo split-suggest``: how one long file could be cut into modules.
+
+    ADR-0068. The work is in :mod:`hypergumbo_core.split_suggest`; this reads
+    the options, finds the survey (``--input``, or the one ``survey`` cached;
+    it never runs one, because the proposal needs the whole repository's
+    edges and a fresh run would be slow and silent about it), turns FILE into
+    the repository-relative path the survey writes, and prints the
+    ``split_suggest`` document. ``--out`` also writes it.
+    """
+    from .split_suggest import report as split_report
+    from .terminal_text import visible
+
+    repo_root = Path(args.path).resolve()
+    survey = Path(args.input) if args.input else _discover_input_file(repo_root)
+    if survey is None:
+        print("hypergumbo split-suggest: no survey found; run 'hypergumbo survey' "
+              "first or pass --input", file=sys.stderr)
+        return 2
+    behavior_map = _load_command_substrate(survey)
+    target = Path(args.file)
+    if target.is_absolute() or (Path.cwd() / target).exists():
+        try:
+            rel = (Path.cwd() / target).resolve().relative_to(repo_root).as_posix()
+        except ValueError:
+            rel = target.as_posix()
+    else:
+        rel = target.as_posix()
+    try:
+        payload = split_report.build(behavior_map, rel, min_part_lines=args.min_part_lines)
+    except split_report.SplitError as exc:
+        print(f"hypergumbo split-suggest: {visible(str(exc))}", file=sys.stderr)
+        return 2
+    document = add_schema_envelope(
+        payload, view=split_report.VIEW,
+        schema_version=split_report.SPLIT_SUGGEST_SCHEMA_VERSION)
+    if args.out:
+        user_out_write(Path(args.out), json.dumps(document, indent=2) + "\n")
+    print(json.dumps(document, indent=2))
+    return 0
+
+
+@_restores_declaration
 def cmd_test_coverage(args: argparse.Namespace) -> int:
     """Estimate test coverage by analyzing which functions are called by tests.
 
@@ -12704,6 +12747,32 @@ Auto-discovers cached results from 'hypergumbo survey', or specify --input.
                         help="Also write the jank.json document to FILE")
     p_jank.set_defaults(func=cmd_jank)
 
+    # hypergumbo split-suggest (ADR-0068)
+    p_split = sub.add_parser(
+        "split-suggest",
+        help="Propose how to split one long source file into modules (reader's objective)",
+        description=(
+            "Propose parts for one file from the survey's edges between the file's\n"
+            "own definitions: what calls, constructs or names what stays together.\n"
+            "Hubs go to a facade or a base module; definitions with no same-file\n"
+            "edge are placed by which outside files use them, and say so. Cycles\n"
+            "between parts are reported with what they cost in the file's\n"
+            "language, never merged. Moves nothing. Never runs a survey itself."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    p_split.add_argument("file", metavar="FILE",
+                         help="The file to split, relative to the repository root")
+    _add_path_argument(p_split)
+    _add_input_argument(p_split)
+    p_split.add_argument("--min-part-lines", type=int, default=200, metavar="N",
+                         help="Merge a part below N lines into its best neighbour (default: 200)")
+    p_split.add_argument("--format", choices=["json"], default="json",
+                         help="Output format (default: json)")
+    p_split.add_argument("--out", metavar="FILE", default=None,
+                         help="Also write the split_suggest document to FILE")
+    p_split.set_defaults(func=cmd_split_suggest)
+
     # hypergumbo dead-code-maybe
     p_dead_code = sub.add_parser(
         "dead-code-maybe",
@@ -13309,9 +13378,9 @@ what I could not check" -- and decide per repository whether that is acceptable.
     # Assign subcommands to groups for help formatting
     # Core analysis commands (group_order=0) - ordered by suborder
     core_cmds = ["sketch", "survey", "slice", "search", "routes", "explain",
-                 "catalog", "config", "test-coverage", "jank", "dead-code-maybe",
-                 "repeat-finder", "symbols", "compact", "io-boundaries",
-                 "verify-claims"]
+                 "catalog", "config", "test-coverage", "jank", "split-suggest",
+                 "dead-code-maybe", "repeat-finder", "symbols", "compact",
+                 "io-boundaries", "verify-claims"]
     for i, cmd in enumerate(core_cmds):
         _set_subparser_group(sub, cmd, "core", 0, suborder=i)
 

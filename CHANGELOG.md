@@ -12,6 +12,14 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 ## [Unreleased]
 
+### Added
+
+- **`hypergumbo split-suggest FILE` proposes how to split one long source file into parts, for its reader** ([ADR-0068](docs/adr/0068-split-suggest.md)). It reads a survey and moves nothing.
+  - **Parts** come from the resolved edges between the file's own definitions alone, through a Louvain written in the standard library that gives the same parts on every run of one survey. Hubs go to a `facade` (what stays at the file's path) and a `base`; parts under 200 lines (`--min-part-lines`) merge into their closest neighbour.
+  - **Definitions with no link inside the file** are placed by the other files they share, and say so; the rest are listed as `unconnected`.
+  - **Cycles between parts** are listed with the links that close them, what a cycle costs in the file's language, and the cheapest places to break it; they are never merged.
+  - JSON only for now (`view: "split_suggest"`, schema 0.1.0).
+
 ### Development tools and CI
 
 - **`prepare-release` and `bump-version` find the previous release by version**, so the compare link needs no `PREV_TAG`.

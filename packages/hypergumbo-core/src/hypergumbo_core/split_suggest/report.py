@@ -1,0 +1,105 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Build the ``split_suggest`` payload for one file of a survey.
+
+The payload is returned without its envelope; the CLI wraps it, because the
+envelope helper lives in the CLI module and this package must not import it
+(the shape ``jank`` uses).
+
+WHAT EVERY PAYLOAD SAYS, whatever it found:
+
+* ``objective``: ``cohesion``, the reader's objective (ADR-0068 ruling 1).
+* ``split_unit``: what one part is in the file's language (:mod:`.cycles`).
+* every unit once, in exactly one part, with ``placed_by``:
+  ``same_file_links``, ``fingerprint`` or ``none``;
+* ``cut_links``: every same-file link the split turns into an import;
+* ``acyclic`` and ``acyclic_over``: a cycle is reported, never merged, and
+  "acyclic" is a statement about the links that were seen;
+* ``opened_types``: types opened into their members (:mod:`.units`), so a
+  reader knows the proposal changes a type, not only a module.
+"""
+from __future__ import annotations
+
+from collections import defaultdict
+from typing import Any, Mapping, Sequence
+
+from . import cycles, graph, units
+from .partition import HUB_PARTS, MIN_PART_LINES, part_fingerprint_summary, propose
+
+SPLIT_SUGGEST_SCHEMA_VERSION = "0.1.0"
+VIEW = "split_suggest"
+OBJECTIVE = "cohesion"
+
+
+class SplitError(ValueError):
+    """The survey cannot answer for the file asked about."""
+
+
+def build(
+    behavior_map: Mapping[str, Any], path: str, min_part_lines: int = MIN_PART_LINES,
+) -> dict[str, Any]:
+    """The payload for ``path`` (repository-relative, as the survey writes it)."""
+    nodes: Sequence[Mapping[str, Any]] = behavior_map.get("nodes") or []
+    edges: Sequence[Mapping[str, Any]] = behavior_map.get("edges") or []
+    fu = units.file_units(nodes, path)
+    if not fu.units:
+        raise SplitError(
+            f"the survey holds no definitions with a line span in {path!r} "
+            "(check the path is relative to the repository root, as the survey writes it)"
+        )
+    fg = graph.build(nodes, edges, fu)
+    proposal = propose(fu, fg, min_part_lines=min_part_lines)
+    cut = cycles.cut_links(fg.links, proposal.part_of)
+    lines_of = {p.id: p.lines for p in proposal.parts}
+    found = cycles.find(cut, proposal.part_of, fu.language, lines_of)
+
+    imports_from: dict[str, set[str]] = defaultdict(set)
+    for link in cut:
+        imports_from[proposal.part_of[link.src_unit]].add(proposal.part_of[link.dst_unit])
+    imported_by: dict[str, set[str]] = defaultdict(set)
+    for src, dsts in imports_from.items():
+        for dst in dsts:
+            imported_by[dst].add(src)
+
+    parts = []
+    for part in proposal.parts:
+        parts.append({
+            "id": part.id, "role": part.role, "name_hint": part.name_hint,
+            "lines": part.lines, "unit_count": len(part.units),
+            **part_fingerprint_summary(part, fg),
+            "imports_from": sorted(imports_from.get(part.id, set())),
+            "imported_by": sorted(imported_by.get(part.id, set())),
+            "units": [{**u.as_dict(), "placed_by": proposal.placed_by[u.id]} for u in part.units],
+        })
+    placed: defaultdict[str, int] = defaultdict(int)
+    for how in proposal.placed_by.values():
+        placed[how] += 1
+    return {
+        "file": path,
+        "language": fu.language,
+        "objective": OBJECTIVE,
+        "split_unit": cycles.split_unit(fu.language),
+        "settings": {
+            "min_part_lines": min_part_lines, "hub_parts": HUB_PARTS,
+            "dominant_share": units.DOMINANT_SHARE,
+        },
+        "summary": {
+            "units": len(fu.units),
+            "unit_lines": sum(u.lines for u in fu.units),
+            "parts": len(proposal.parts),
+            "louvain_parts": proposal.louvain_parts,
+            "modularity": round(proposal.modularity, 4),
+            "same_file_links": len(fg.links),
+            "cut_links": len(cut),
+            "cycles": len(found),
+            "acyclic": not found,
+            "acyclic_over": "resolved_same_file_links",
+            "placed_by_same_file_links": placed["same_file_links"],
+            "placed_by_fingerprint": placed["fingerprint"],
+            "placed_by_none": placed["none"],
+            "nodes_without_span": fu.no_span,
+        },
+        "opened_types": fu.opened_types,
+        "parts": parts,
+        "cut_links": [link.as_dict() for link in cut],
+        "cycles": found,
+    }
