@@ -117,9 +117,13 @@ non-goal is narrowed to a resident daemon.
      analyzer identity, every span's fingerprint, and reads them back on a
      later run. On `hypergumbo-tracker` the post-pass took 0.2 to 0.3 s
      against 2.6 s, and the surveys were byte-identical to plain ones, on
-     the tree and over replayed commits. The linkers come next, one at a
-     time, each split into a per-file extraction kept by the file's bytes
-     and a match over the whole graph that runs every time.
+     the tree and over replayed commits. The linkers' shared masked source
+     text (`read_masked_source`) is kept the same way behind
+     `HYPERGUMBO_MASKED_TEXT_CACHE`, by the text, its language and the
+     masking options: on the same tree the linker phase took 2.3 to 2.6 s
+     against 3.5 s, with byte-identical surveys. The linkers come next, one
+     at a time, each split into a per-file extraction kept by the file's
+     text and a match over the whole graph that runs every time.
 
 3. **The cache key names every input.** The repository fingerprint covers
    every file that can change the output, not an allowlist of 18 source

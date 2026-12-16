@@ -47,11 +47,25 @@ that read files from reporting zero input and being stamped
 ``js_ts_language_from_path`` gives linkers that fabricate JS/TS stand-ins the
 JS/TS analyzer's own ``typescript`` / ``javascript`` tag (INV-tofun), unlike
 ``language_from_path``, which returns tree-sitter grammar names.
+
+Masked text is a function of the source text, its language and whether string
+literals are blanked too, so when ``HYPERGUMBO_MASKED_TEXT_CACHE`` names a
+directory, ``read_masked_source`` keeps each masked text there under those
+inputs and the analyzer identity (which names this code, the grammars and the
+interpreter), and a later run reads it back instead of parsing the file with
+tree-sitter and walking the tree (ADR-0068, plan step 11). An entry that
+cannot be read is masked again and replaced; a directory that cannot be
+written costs only the saving. A read-back text is exactly what masking
+stored for the same inputs, so linker output is unchanged. One thing moves:
+a kept text leaves no tree in the run's parse cache, so a later linker that
+wants the tree parses the file itself.
 """
 from __future__ import annotations
 
 import contextvars
+import hashlib
 import logging
+import os
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Optional
@@ -432,6 +446,53 @@ def mask_doc_regions(
     return buf.decode("utf-8", errors="replace")
 
 
+MASKED_TEXT_CACHE_ENV = "HYPERGUMBO_MASKED_TEXT_CACHE"
+
+
+def _kept_mask(
+    content: str,
+    language: Optional[str],
+    mask_string_literals_too: bool,
+    cache_key: Optional[tuple[str, str]],
+) -> str:
+    """``mask_doc_regions`` of ``content``, kept across runs when
+    ``HYPERGUMBO_MASKED_TEXT_CACHE`` names a directory (module docstring)."""
+    directory = os.environ.get(MASKED_TEXT_CACHE_ENV)
+    if not directory:
+        return mask_doc_regions(
+            content, language, cache_key=cache_key,
+            mask_string_literals_too=mask_string_literals_too,
+        )
+    from ..analyzer_identity import compute_analyzer_identity_hash
+
+    digest = hashlib.sha256()
+    for part in (
+        compute_analyzer_identity_hash(), language or "",
+        "strings" if mask_string_literals_too else "docs",
+    ):
+        digest.update(part.encode("utf-8"))
+        digest.update(b"\0")
+    digest.update(content.encode("utf-8", "surrogatepass"))
+    key = digest.hexdigest()
+    entry = Path(directory) / key[:2] / f"{key}.txt"
+    try:
+        return entry.read_bytes().decode("utf-8", "surrogatepass")
+    except (OSError, UnicodeDecodeError):
+        pass
+    masked = mask_doc_regions(
+        content, language, cache_key=cache_key,
+        mask_string_literals_too=mask_string_literals_too,
+    )
+    try:
+        entry.parent.mkdir(parents=True, exist_ok=True)
+        partial = entry.with_suffix(f".{os.getpid()}.part")
+        partial.write_bytes(masked.encode("utf-8", "surrogatepass"))
+        os.replace(partial, entry)
+    except OSError:
+        pass
+    return masked
+
+
 def read_masked_source(
     file_path: Path,
     *,
@@ -485,10 +546,7 @@ def read_masked_source(
         content = file_path.read_text(encoding=encoding, errors=errors)
         store_key = own_key
     cache_key = (path_str, language) if language else None
-    masked = mask_doc_regions(
-        content, language, cache_key=cache_key,
-        mask_string_literals_too=mask_string_literals_too,
-    )
+    masked = _kept_mask(content, language, mask_string_literals_too, cache_key)
     if masked_cache is not None:
         masked_cache[store_key] = masked
     return masked
