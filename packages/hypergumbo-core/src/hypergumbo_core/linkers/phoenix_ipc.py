@@ -1,35 +1,39 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Framework linker: Phoenix Channels IPC for detecting Elixir IPC patterns.
+"""Framework linker: Phoenix Channels and LiveView events, browser and server.
 
-This linker detects Phoenix Channel patterns in Elixir code and creates
-``event_publishes`` edges (tagged ``meta.channel_kind="ipc"``) for
-cross-process communication. Only publish-direction edges are emitted: the
-sender → receiver ``event_publishes`` edge captures the relationship, so no
-converse receive edge is minted (audit-findings 0001, 0002).
+This linker joins each place a Phoenix event is sent to each place that
+event is received, across the wire, and emits ``event_publishes`` edges
+(tagged ``meta.channel_kind="ipc"``) from the sender to the receiver. Only
+publish-direction edges are emitted: the sender → receiver edge captures
+the relationship, so no converse receive edge is minted (audit-findings
+0001, 0002).
 
 Detected Patterns
 -----------------
-Phoenix Channels:
-- broadcast!(socket, "event", payload) — send site
-- broadcast(socket, "event", payload) — send site
-- Endpoint.broadcast!("topic", "event", payload) — send site
-- push(socket, "event", payload) — send site
-- handle_in("event", payload, socket) — receive site
+The sites, their sides and the pairing rule live in
+:mod:`hypergumbo_core.liveview_sites`, which ``ui_map`` reads too:
 
-Phoenix LiveView:
-- handle_event("event", params, socket) — receive site
-- push_event(socket, "event", payload) — send site
+- Channels: server ``broadcast``/``push`` → JS ``channel.on``; JS
+  ``channel.push`` → server ``handle_in``.
+- LiveView: template bindings (``phx-click="e"``), ``JS.push("e")`` and JS
+  ``pushEvent`` → server ``handle_event`` (``def`` or ``defp``); server
+  ``push_event`` (also piped) → JS ``handleEvent`` and ``phx:e`` listeners.
+
+A message only travels from one side to the other, so a server
+``push_event("refresh")`` is never joined to a server
+``handle_event("refresh")``.
 
 How It Works
 ------------
-1. Find all non-test Elixir files (*.ex, *.exs) in the repository
-2. Scan each file for Phoenix patterns using regex
-3. Extract event names from send/receive patterns
-4. Mint a synthetic symbol for each send site, and for each receive site
-   whose event is sent somewhere, then emit ``event_publishes``
-   (channel_kind=ipc) from each sender to every receiver of the same event.
-   A symbol is an ADR-0031 Class B stand-in whose ``discovery_language``,
-   and id language slot (ADR-0034), is ``elixir``
+1. Find the non-test Elixir, template (``.heex``/``.eex``/``.leex``) and JS/TS
+   files in the repository
+2. Collect each file's sites with :func:`~hypergumbo_core.liveview_sites.detect_sites`
+3. Mint a synthetic symbol for each send site, and for each receive site
+   some send reaches, then emit ``event_publishes`` (channel_kind=ipc) for
+   every pair :func:`~hypergumbo_core.liveview_sites.crosses_the_wire`
+   accepts. A symbol is an ADR-0031 Class B stand-in whose
+   ``discovery_language``, and id language slot (ADR-0034), is the language
+   of the file the site is in
 
 Why This Design
 ---------------
@@ -39,7 +43,6 @@ Why This Design
 """
 from __future__ import annotations
 
-import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -48,6 +51,7 @@ from typing import Iterator
 from ..analyze.base import make_symbol_id
 from ..discovery import find_non_test_files
 from ..ir import AnalysisRun, Edge, NodeId, PASS_VERSION, Span, Symbol, make_pass_id
+from ..liveview_sites import SCANNED_GLOBS, SCANNED_LANGUAGES, Site, crosses_the_wire, detect_sites
 from ..pass_silence import silence_reason_for_candidates
 from ..taxonomy import get_language
 from ._text_filters import read_source_bytes
@@ -59,14 +63,20 @@ PASS_ID = make_pass_id("phoenix-ipc-linker")
 
 @dataclass
 class PhoenixPattern:
-    """Represents a detected Phoenix Channel pattern."""
+    """Represents a detected Phoenix Channel or LiveView site in one file."""
 
     type: str  # 'send' or 'receive'
     event: str  # Event name
     topic: str  # Channel topic (may be empty for socket-based broadcast)
     line: int  # Line number in source
     file_path: str  # Source file path
-    pattern_type: str  # 'broadcast', 'push', 'handle_in', 'handle_event', 'push_event'
+    pattern_type: str  # see liveview_sites: 'broadcast', 'push', 'handle_in', ...
+    side: str = "server"  # liveview_sites.SERVER or CLIENT
+    protocol: str = "channel"  # liveview_sites.CHANNEL or LIVEVIEW
+
+    def site(self) -> Site:
+        return Site(self.type, self.side, self.protocol, self.event, self.line,
+                    self.pattern_type, self.topic)
 
 
 @dataclass
@@ -78,146 +88,35 @@ class PhoenixLinkResult:
     run: AnalysisRun | None = None
 
 
-# Regex patterns for Phoenix Channel detection
-# broadcast!/broadcast with explicit topic: Endpoint.broadcast!("topic", "event", payload)
-ENDPOINT_BROADCAST_PATTERN = re.compile(
-    r"\.broadcast!?\s*\(\s*\"([^\"]+)\"\s*,\s*\"([^\"]+)\"",
-    re.MULTILINE,
-)
-
-# broadcast!/broadcast with socket: broadcast!(socket, "event", payload)
-SOCKET_BROADCAST_PATTERN = re.compile(
-    r"broadcast!?\s*\(\s*\w+\s*,\s*\"([^\"]+)\"",
-    re.MULTILINE,
-)
-
-# push(socket, "event", payload)
-PUSH_PATTERN = re.compile(
-    r"\bpush\s*\(\s*\w+\s*,\s*\"([^\"]+)\"",
-    re.MULTILINE,
-)
-
-# push_event(socket, "event", payload) - LiveView
-PUSH_EVENT_PATTERN = re.compile(
-    r"\bpush_event\s*\(\s*\w+\s*,\s*\"([^\"]+)\"",
-    re.MULTILINE,
-)
-
-# handle_in("event", payload, socket) - Channel handler
-HANDLE_IN_PATTERN = re.compile(
-    r"\bdef\s+handle_in\s*\(\s*\"([^\"]+)\"",
-    re.MULTILINE,
-)
-
-# handle_event("event", params, socket) - LiveView handler
-HANDLE_EVENT_PATTERN = re.compile(
-    r"\bdef\s+handle_event\s*\(\s*\"([^\"]+)\"",
-    re.MULTILINE,
-)
-
-
 def detect_phoenix_patterns(source: bytes, language: str) -> list[dict]:
-    """Detect Phoenix Channel patterns in source code.
+    """Detect Phoenix Channel and LiveView sites in one file's source.
 
     Args:
         source: Source code bytes
-        language: Programming language ('elixir')
+        language: The file's language (``elixir``, ``heex``, ``eex``,
+            ``leex``, ``javascript`` or ``typescript``; any other gives none)
 
     Returns:
-        List of detected patterns with type, event, topic, and line info.
+        List of detected patterns with type, event, topic, line,
+        pattern_type, side and protocol.
     """
-    # Only process Elixir
-    if language != "elixir":
-        return []
-
-    patterns: list[dict] = []
-    text = source.decode("utf-8", errors="replace")
-
-    # Detect Endpoint.broadcast!("topic", "event", ...)
-    for match in ENDPOINT_BROADCAST_PATTERN.finditer(text):
-        topic = match.group(1)
-        event = match.group(2)
-        line = text[:match.start()].count("\n") + 1
-        patterns.append({
-            "type": "send",
-            "event": event,
-            "topic": topic,
-            "line": line,
-            "pattern_type": "broadcast",
-        })
-
-    # Detect broadcast!(socket, "event", ...)
-    # We need to avoid double-matching endpoint broadcasts
-    for match in SOCKET_BROADCAST_PATTERN.finditer(text):
-        # Check if this is part of an endpoint broadcast (preceded by a dot)
-        start = match.start()
-        if start > 0 and text[start - 1] == ".":
-            continue  # Skip, this is Endpoint.broadcast!, not socket broadcast
-
-        event = match.group(1)
-        line = text[:match.start()].count("\n") + 1
-        patterns.append({
-            "type": "send",
-            "event": event,
-            "topic": "",  # Topic comes from socket, unknown statically
-            "line": line,
-            "pattern_type": "broadcast",
-        })
-
-    # Detect push(socket, "event", ...)
-    for match in PUSH_PATTERN.finditer(text):
-        event = match.group(1)
-        line = text[:match.start()].count("\n") + 1
-        patterns.append({
-            "type": "send",
-            "event": event,
-            "topic": "",
-            "line": line,
-            "pattern_type": "push",
-        })
-
-    # Detect push_event(socket, "event", ...) - LiveView
-    for match in PUSH_EVENT_PATTERN.finditer(text):
-        event = match.group(1)
-        line = text[:match.start()].count("\n") + 1
-        patterns.append({
-            "type": "send",
-            "event": event,
-            "topic": "",
-            "line": line,
-            "pattern_type": "push_event",
-        })
-
-    # Detect handle_in("event", ...)
-    for match in HANDLE_IN_PATTERN.finditer(text):
-        event = match.group(1)
-        line = text[:match.start()].count("\n") + 1
-        patterns.append({
-            "type": "receive",
-            "event": event,
-            "topic": "",
-            "line": line,
-            "pattern_type": "handle_in",
-        })
-
-    # Detect handle_event("event", ...) - LiveView
-    for match in HANDLE_EVENT_PATTERN.finditer(text):
-        event = match.group(1)
-        line = text[:match.start()].count("\n") + 1
-        patterns.append({
-            "type": "receive",
-            "event": event,
-            "topic": "",
-            "line": line,
-            "pattern_type": "handle_event",
-        })
-
-    return patterns
+    return [
+        {
+            "type": site.role,
+            "event": site.event,
+            "topic": site.topic,
+            "line": site.line,
+            "pattern_type": site.pattern_type,
+            "side": site.side,
+            "protocol": site.protocol,
+        }
+        for site in detect_sites(source, language)
+    ]
 
 
-def _find_elixir_files(repo_root: Path) -> Iterator[Path]:
-    """Find all Elixir files in the repository."""
-    yield from find_non_test_files(repo_root, ["*.ex", "*.exs"])
+def _find_phoenix_files(repo_root: Path) -> Iterator[Path]:
+    """Find the Elixir, template and JS/TS files in the repository."""
+    yield from find_non_test_files(repo_root, SCANNED_GLOBS)
 
 
 def _host_language(pattern: PhoenixPattern) -> str:
@@ -227,19 +126,20 @@ def _host_language(pattern: PhoenixPattern) -> str:
     The taxonomy's, not the tree-sitter grammar table's: that table has no
     ``.ex`` entry, so reading it would give every stand-in
     ``discovery_language=None`` (the cross_field Class B canary) and an id
-    slot reading ``phoenix``. The files are the ``*.ex`` / ``*.exs``
-    :func:`_find_elixir_files` finds, all ``elixir``.
+    slot reading ``phoenix``. The files are the ones
+    :func:`_find_phoenix_files` finds, each of a language the taxonomy knows.
     """
     language = get_language(Path(pattern.file_path))
-    assert language is not None  # *.ex / *.exs only
+    assert language is not None  # SCANNED_GLOBS only
     return language
 
 
 def link_phoenix_ipc(repo_root: Path) -> PhoenixLinkResult:
-    """Link Phoenix Channel patterns across files in a repository.
+    """Link Phoenix Channel and LiveView sites across files in a repository.
 
-    Scans Elixir files for Phoenix Channel patterns and creates
-    ``event_publishes`` edges for matching events.
+    Scans Elixir, template and JS/TS files for Phoenix sites and creates
+    ``event_publishes`` edges from each send to each receive of the same
+    event on the other side of the wire.
 
     Args:
         repo_root: Root directory of the repository
@@ -254,46 +154,37 @@ def link_phoenix_ipc(repo_root: Path) -> PhoenixLinkResult:
     files_analyzed = 0
     files_skipped = 0
 
-    # Scan all Elixir files for Phoenix patterns
-    for file_path in _find_elixir_files(repo_root):
+    for file_path in _find_phoenix_files(repo_root):
+        language = get_language(file_path)
+        if language not in SCANNED_LANGUAGES:  # pragma: no cover - globs match the languages
+            continue
         try:
             source = read_source_bytes(file_path)
-            patterns = detect_phoenix_patterns(source, "elixir")
-
-            for p in patterns:
-                all_patterns.append(PhoenixPattern(
-                    type=p["type"],
-                    event=p["event"],
-                    topic=p.get("topic", ""),
-                    line=p["line"],
-                    file_path=str(file_path),
-                    pattern_type=p["pattern_type"],
-                ))
-
-            files_analyzed += 1
         except (OSError, IOError) as e:
             files_skipped += 1
             run.record_failed_file(
                 str(file_path.relative_to(repo_root)),
                 f"{type(e).__name__}: {e}",
             )
+            continue
+        for site in detect_sites(source, language):
+            all_patterns.append(PhoenixPattern(
+                type=site.role,
+                event=site.event,
+                topic=site.topic,
+                line=site.line,
+                file_path=str(file_path),
+                pattern_type=site.pattern_type,
+                side=site.side,
+                protocol=site.protocol,
+            ))
+        files_analyzed += 1
 
-    # Group patterns by event
-    send_by_event: dict[str, list[PhoenixPattern]] = {}
+    senders = [pat for pat in all_patterns if pat.type == "send"]
     receive_by_event: dict[str, list[PhoenixPattern]] = {}
-
-    # NB: distinct loop variable from the ``for p in patterns`` (dict) loop
-    # above — reusing ``p`` makes mypy narrow this PhoenixPattern iteration to
-    # the earlier ``dict`` type (spurious attr-defined on .type/.event).
     for pat in all_patterns:
-        if pat.type == "send":
-            if pat.event not in send_by_event:
-                send_by_event[pat.event] = []
-            send_by_event[pat.event].append(pat)
-        else:
-            if pat.event not in receive_by_event:
-                receive_by_event[pat.event] = []
-            receive_by_event[pat.event].append(pat)
+        if pat.type == "receive":
+            receive_by_event.setdefault(pat.event, []).append(pat)
 
     # Create symbols and edges for matching events
     edges: list[Edge] = []
@@ -355,36 +246,36 @@ def link_phoenix_ipc(repo_root: Path) -> PhoenixLinkResult:
             created_symbol_ids.add(sym_id)
         return sym_id
 
-    for event, senders in send_by_event.items():
-        receivers = receive_by_event.get(event, [])
-        for sender in senders:
-            src_id = _ensure_symbol(sender, event)
-            for receiver in receivers:
-                dst_id = _ensure_symbol(receiver, event)
-                # A Phoenix Channels event match is publish-family, with
-                # "ipc" as the channel kind: canonical 'event_publishes' +
-                # meta['channel_kind']='ipc' (ADR-0023 §6; audit-findings
-                # 0002).
-                edge = Edge.create(
-                    src=src_id,
-                    dst=dst_id,
-                    edge_type="event_publishes",
-                    line=sender.line,
-                    confidence=0.85,
-                    origin=PASS_ID,
-                    origin_run_id=run.execution_id,
-                    evidence_type="naming_convention",
-                    # derived-from consumed-none: both ends are minted from a file scan and joined
-                    #   on the event name
-                    derived_from=[],
-                )
-                edge.meta = {
-                    "channel_kind": "ipc",
-                    "event": event,
-                    "topic": sender.topic,
-                    "detection_pattern": "phoenix_event",
-                }
-                edges.append(edge)
+    for sender in senders:
+        event = sender.event
+        src_id = _ensure_symbol(sender, event)
+        for receiver in receive_by_event.get(event, []):
+            if not crosses_the_wire(sender.site(), receiver.site()):
+                continue
+            dst_id = _ensure_symbol(receiver, event)
+            # A Phoenix event match is publish-family, with "ipc" as the
+            # channel kind: canonical 'event_publishes' +
+            # meta['channel_kind']='ipc' (ADR-0023 §6; audit-findings 0002).
+            edge = Edge.create(
+                src=src_id,
+                dst=dst_id,
+                edge_type="event_publishes",
+                line=sender.line,
+                confidence=0.85,
+                origin=PASS_ID,
+                origin_run_id=run.execution_id,
+                evidence_type="naming_convention",
+                # derived-from consumed-none: both ends are minted from a file scan and joined
+                #   on the event name
+                derived_from=[],
+            )
+            edge.meta = {
+                "channel_kind": "ipc",
+                "event": event,
+                "topic": sender.topic,
+                "detection_pattern": "phoenix_event",
+            }
+            edges.append(edge)
 
     # No converse receiver → sender edge: the forward event_publishes edges
     # already capture the relationship (audit-findings 0001, 0002).
@@ -408,7 +299,7 @@ def link_phoenix_ipc(repo_root: Path) -> PhoenixLinkResult:
 @register_linker(
     "phoenix-ipc-linker",
     priority=40,  # Run with other IPC linkers
-    description="Phoenix Channels IPC linking (Elixir channels, LiveView)",
+    description="Phoenix Channels and LiveView events, browser to server and back",
     activation=LinkerActivation(frameworks=["phoenix"]),
     # CNF: Phoenix is Elixir-only.
     depends_on=[["elixir"]],

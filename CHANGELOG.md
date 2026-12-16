@@ -12,6 +12,14 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 ## [Unreleased]
 
+### Fixed
+
+- **The Phoenix linker joins only events that cross the wire.** A server `push_event("refresh")` was joined to a server `handle_event("refresh")`, and `broadcast!` to `handle_in`; neither message ever travels that way. Now a browser send reaches a server receiver and a server send reaches a browser receiver.
+
+### Added
+
+- **The Phoenix linker reads the browser half of LiveView and Channels.** Template bindings (`phx-click="e"` and the other event bindings in `.heex`, `.eex`, `.leex` and `~H`), `JS.push("e")` and JS `pushEvent`/`pushEventTo` reach `handle_event`; `push_event` reaches JS `handleEvent` and `phx:` window listeners; JS `channel.push`/`channel.on` pair with `handle_in` and `push`/`broadcast`. Piped `socket |> push_event("e", …)` and `defp handle_event`, which `attach_hook` callbacks use, are now found.
+
 ### Development tools and CI
 
 - **`prepare-release` and `bump-version` find the previous release by version**, so the compare link needs no `PREV_TAG`.

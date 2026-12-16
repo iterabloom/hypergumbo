@@ -224,24 +224,11 @@ end
 class TestPhoenixLinker:
     """Tests for Phoenix Channels linker edge creation."""
 
-    def test_links_broadcast_to_handle_in(self, tmp_path: Path) -> None:
-        """Links broadcast! to handle_in on same event."""
+    def test_links_a_browser_channel_push_to_handle_in(self, tmp_path: Path) -> None:
+        """A JS ``channel.push("e")`` reaches the channel's ``handle_in("e")``."""
         from hypergumbo_core.linkers.phoenix_ipc import link_phoenix_ipc
 
-        # Controller that broadcasts
-        controller = tmp_path / "user_controller.ex"
-        controller.write_text("""
-defmodule MyApp.UserController do
-  def create(conn, params) do
-    MyApp.Endpoint.broadcast!("room:lobby", "user_joined", %{name: params["name"]})
-    json(conn, %{ok: true})
-  end
-end
-""")
-
-        # Channel that receives
-        channel = tmp_path / "room_channel.ex"
-        channel.write_text("""
+        (tmp_path / "room_channel.ex").write_text("""
 defmodule MyApp.RoomChannel do
   use Phoenix.Channel
 
@@ -250,13 +237,45 @@ defmodule MyApp.RoomChannel do
   end
 end
 """)
+        (tmp_path / "socket.js").write_text(
+            'let channel = socket.channel("room:lobby", {})\n'
+            'channel.push("user_joined", {name: "a"})\n'
+        )
 
         result = link_phoenix_ipc(tmp_path)
 
-        assert result.run is not None
-        # Should have edges linking broadcast to handler
-        send_edges = [e for e in result.edges if e.edge_type == "event_publishes"]
-        assert len(send_edges) >= 1
+        assert [(e.edge_type, e.meta["event"]) for e in result.edges] == [
+            ("event_publishes", "user_joined")]
+        edge = result.edges[0]
+        assert edge.src.startswith("javascript:") and edge.dst.startswith("elixir:")
+
+    def test_a_broadcast_never_reaches_handle_in(self, tmp_path: Path) -> None:
+        """``broadcast!`` goes to the topic's subscribed clients, never to a
+        channel's ``handle_in``: both are server sites, so no edge joins them."""
+        from hypergumbo_core.linkers.phoenix_ipc import link_phoenix_ipc
+
+        (tmp_path / "user_controller.ex").write_text("""
+defmodule MyApp.UserController do
+  def create(conn, params) do
+    MyApp.Endpoint.broadcast!("room:lobby", "user_joined", %{name: params["name"]})
+    json(conn, %{ok: true})
+  end
+end
+""")
+        (tmp_path / "room_channel.ex").write_text("""
+defmodule MyApp.RoomChannel do
+  def handle_in("user_joined", payload, socket), do: {:noreply, socket}
+end
+""")
+        (tmp_path / "socket.js").write_text('channel.on("user_joined", msg => render(msg))\n')
+
+        result = link_phoenix_ipc(tmp_path)
+
+        assert len(result.edges) == 1
+        edge = result.edges[0]
+        assert edge.src.startswith("elixir:") and "user_controller.ex" in edge.src
+        assert edge.dst.startswith("javascript:")
+        assert edge.meta["topic"] == "room:lobby"
 
     def test_links_push_to_client(self, tmp_path: Path) -> None:
         """Creates edges for push patterns."""
@@ -543,6 +562,8 @@ defmodule MyApp.RoomChannel do
   end
 end
 """)
+        (tmp_path / "socket.js").write_text(
+            'channel.push("ping", {})\nchannel.push("user:joined", {})\n')
         return link_phoenix_ipc(tmp_path)
 
     def test_the_fixture_reaches_both_roles(self, tmp_path: Path) -> None:
@@ -550,7 +571,8 @@ end
         got = sorted((s.meta["framework_role"], s.meta["event"]) for s in result.symbols)
         assert got == [
             ("ipc_receive", "ping"), ("ipc_receive", "user:joined"),
-            ("ipc_send", "ping"), ("ipc_send", "user:joined"),
+            ("ipc_send", "ping"), ("ipc_send", "ping"),
+            ("ipc_send", "user:joined"), ("ipc_send", "user:joined"),
         ], got
 
     def test_every_id_ends_in_its_symbols_kind(self, tmp_path: Path) -> None:

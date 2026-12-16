@@ -68,6 +68,9 @@ defmodule MyApp.RoomChannel do
 end
 ''')
 
+        # A browser client pushing "shout" is what reaches both clauses: a
+        # server broadcast never reaches a handle_in.
+        (tmp_path / "socket.js").write_text('channel.push("shout", {body: "hi"})\n')
         result = link_phoenix_ipc(tmp_path)
         assert result is not None
         # Multiple handle_in for "shout" should create symbols
