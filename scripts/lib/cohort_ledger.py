@@ -71,6 +71,8 @@ import sys
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, TextIO
 
+from plain_map import plain_map  # this directory is on the caller's sys.path
+
 #: Exit code for a run whose cohort is incomplete. Distinct from every code
 #: an instrument here already uses: 1 (an error), 2 and 3 (a failed positive
 #: control -- ``measure-ctor-root-typing-ab.py`` returns 3), and from
@@ -280,6 +282,7 @@ def run_cli_json(
         from hypergumbo_core.cli import main as cli_main
 
         main = cli_main
+    plain_map()
     saved = sys.argv
     sys.argv = list(argv)
     buf = io.StringIO()

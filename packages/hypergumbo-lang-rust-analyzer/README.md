@@ -5,29 +5,27 @@ SCIP-backed Rust analyzer for hypergumbo.
 
 This optional package integrates `rust-analyzer scip` output into hypergumbo,
 providing precise type-resolved symbols and call edges for Rust workspaces
-beyond what the tree-sitter `rust.py` analyzer can recover. It is designed
-as an opt-in alternative to `rust.py`, not a replacement.
+beyond what the tree-sitter `rust.py` analyzer can recover. It runs the
+workspace's `build.rs` and proc macros, so it never starts without a yes.
 
 ## Status
 
-Shipped end-to-end. Activate with the `--backend rust-analyzer` root flag
-(also settable via `HYPERGUMBO_RUST_ANALYZER=1`). Install with
-`pipx install 'hypergumbo[rust-analyzer]'`, or
-`pipx inject hypergumbo hypergumbo-lang-rust-analyzer` when `hypergumbo` is
-already installed.
+Shipped end-to-end. Install with `hypergumbo install-backend rust-analyzer`.
+On a repository with Rust in it hypergumbo then asks whether to use it; with no
+terminal it stops until `--backend rust-analyzer` (or `HYPERGUMBO_RUST_ANALYZER=1`)
+says yes or `--backend tree-sitter` says no.
 
 When `--backend rust-analyzer` is requested but the integration package or
 the `rust-analyzer` binary is missing/broken (the binary is smoke-tested
-with `rust-analyzer --version`), the CLI exits non-zero with a pointer to
-the install or to `rustup component add rust-analyzer`, rather than
-silently falling through to the tree-sitter `rust.py` analyzer.
+with `rust-analyzer --version`), the CLI exits non-zero and names the
+install command, rather than silently falling through to the tree-sitter `rust.py` analyzer.
 
 ## Why SCIP, not LSP
 
 Rust-analyzer emits SCIP with a single shot of `rust-analyzer scip` instead
 of requiring a long-lived LSP session. SCIP is slower than tree-sitter
-(~10× at every realistic size per WI-zakub), so this backend is opt-in and
-falls through to `rust.py` when unavailable or not requested.
+(~10× at every realistic size per WI-zakub), and `rust.py` reads the
+workspace when this backend is unavailable or not wanted.
 
 ## Stable-ID parity: a helper exists; parity does not hold in production
 

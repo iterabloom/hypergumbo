@@ -4,7 +4,7 @@
 This module provides diagnostic warnings when hypergumbo detects that:
 1. Files exist for a language but no analyzer is installed for it
 2. A linker has partial requirements met (e.g., Java native methods but no C JNI functions)
-3. The repo contains Rust, so the opt-in rust-analyzer (SCIP) backend is
+3. The repo contains Rust, so the rust-analyzer (SCIP) backend is
    relevant — a disclosure that indexing runs the project's build scripts
    and proc macros (``check_rust_analyzer_disclosure``, category
    ``rust_analyzer_optin``)
@@ -359,7 +359,8 @@ def check_rust_analyzer_disclosure(
     anyway. The first reading that it worked was Cargo caching the previous
     run's build-script output; on three fresh never-built crates it does not
     hold. There is no known way to index a Cargo project without running its
-    code, which is why the backend stays opt-in and why this text says so.
+    code, which is why the backend never runs without a yes
+    (``backend_consent``) and why this text says so.
 
     The opt-in gate's own docstring justifies itself on indexing cost (~10x
     slower than tree-sitter, WI-zakub §4). That reason is real but it is no
@@ -387,6 +388,12 @@ def check_rust_analyzer_disclosure(
     # on file: that message is not a nudge, it is a statement that build
     # scripts ARE RUNNING right now, and a standing grant does not make the
     # present tense less true.
+    if not enabled:
+        from .backend_selection import resolve_rust_analyzer_optin
+
+        # A no for this run: typed at the question, the flag or the variable.
+        if resolve_rust_analyzer_optin() is False:
+            return []
     if not enabled and repo_root is not None:
         from .backend_trust import read_decision
 

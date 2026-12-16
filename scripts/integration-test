@@ -18,6 +18,9 @@
 #
 set -euo pipefail
 
+# The map this reads is the one hypergumbo's own analyzers make (scripts/lib/plain_map.py).
+export HYPERGUMBO_SCIP_PYTHON="${HYPERGUMBO_SCIP_PYTHON:-0}" HYPERGUMBO_SCIP_JAVA="${HYPERGUMBO_SCIP_JAVA:-0}" HYPERGUMBO_RUST_ANALYZER="${HYPERGUMBO_RUST_ANALYZER:-0}"
+
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'

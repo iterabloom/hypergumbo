@@ -418,8 +418,24 @@ def test_verify_claims_on_the_traces_own_fixture_exits_with_a_counted_code(tmp_p
     claims = REPO_ROOT / "docs" / "example-claims" / "generic-taint-claims.yaml"
     env = {k: v for k, v in os.environ.items() if not k.startswith("HYPERGUMBO_")}
     env["XDG_CACHE_HOME"] = str(tmp_path / "cache")
+    env["HYPERGUMBO_RUST_ANALYZER"] = "0"  # as the trace: there is no terminal to ask
     done = subprocess.run(
         [sys.executable, "-m", "hypergumbo_core", "verify-claims", "--claims", str(claims), "."],
         cwd=fixture, env=env, capture_output=True, text=True)
     assert str(done.returncode) in gate.EXPECTED_RC["verify-claims"], (
         done.returncode, done.stdout[-2000:], done.stderr[-2000:])
+
+
+def test_a_command_a_cut_exempts_keeps_the_path_main_takes_for_it(tmp_path):
+    """Main asks before some commands only; those still reach what the asking does."""
+    root = _tree(tmp_path, {
+        "pkg/__init__.py": "",
+        "pkg/cli.py": "from .b import sink\ndef cmd_alpha(a):\n    pass\ndef cmd_beta(a):\n    pass\n"
+                      "def main():\n    if asks:\n        sink()\n",
+        "pkg/b.py": "def sink():\n    pass\n",
+    })
+    g = gate.build_graph(root)
+    cut = gate.Cut(scope=("<main>",), src="pkg.cli:main", dst="pkg.b:sink", reason="r", except_=("alpha",))
+    assert gate.compare_static([_entry(["alpha"])], g, _cmds(), cli_module="pkg.cli", cuts=[cut]).ok
+    report = gate.compare_static([_entry([])], g, _cmds(), cli_module="pkg.cli", cuts=[cut])
+    assert [(f.kind, f.command) for f in report.findings] == [("unlisted", "alpha")]

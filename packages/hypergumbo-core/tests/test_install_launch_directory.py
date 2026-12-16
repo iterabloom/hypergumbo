@@ -37,7 +37,7 @@ from typing import Any, Callable
 
 import pytest
 
-from hypergumbo_core import backend_install, build_grammars, cli
+from hypergumbo_core import backend_install, backend_presence, build_grammars, cli
 from hypergumbo_core.backend_install import BACKENDS
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -120,13 +120,9 @@ def _build_grammars(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _install_backend(monkeypatch: pytest.MonkeyPatch) -> None:
     """The program is here and its hypergumbo package is not: pip alone is started."""
-    real = backend_install._backend
-
-    def half(name: str) -> backend_install._Backend:
-        found = real(name)
-        return backend_install._Backend(lambda: False, lambda **_: True, found.install_program, found.private)
-
-    monkeypatch.setattr(backend_install, "_backend", half)
+    monkeypatch.setattr(backend_install, "has_package", lambda _name: False)
+    monkeypatch.setattr(backend_install, "has_program", lambda _name: True)
+    monkeypatch.setattr(backend_presence, "is_backend_installed", lambda _name: False)
     cli.main(["install-backend", "--quiet", "scip-python"])
 
 

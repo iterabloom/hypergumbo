@@ -8,17 +8,20 @@ command and leaves the files that program would leave.
 """
 from __future__ import annotations
 
+import importlib
 import hashlib
 import io
 import json
 import os
 import subprocess
+import sys
 import tarfile
 from pathlib import Path
 
 import pytest
 
 from hypergumbo_core import backend_install as bi
+from hypergumbo_core.backend_presence import is_backend_installed
 from hypergumbo_core.safety_zones import SafetyZoneViolation, backend_tools_extract, backend_tools_remove, backend_tools_write
 from hypergumbo_core.tool_path import backend_tools_root, outside_path, resolve_outside
 
@@ -99,14 +102,9 @@ class World:
 
     def halves(self, package: bool, program: "list[bool]") -> None:
         """Whether the package is here, and what successive looks for the program find."""
-        real = bi._backend
-
-        def backend(name):
-            found = real(name)
-            return bi._Backend(lambda: package, lambda **_: program.pop(0) if len(program) > 1 else program[0],
-                               found.install_program, found.private)
-
-        self.monkeypatch.setattr(bi, "_backend", backend)
+        self.monkeypatch.setattr(bi, "has_package", lambda _name: package)
+        self.monkeypatch.setattr(bi, "has_program",
+                                 lambda _name: program.pop(0) if len(program) > 1 else program[0])
 
 
 @pytest.fixture()
@@ -264,7 +262,6 @@ def test_what_is_here_already_is_left_alone(world: World) -> None:
     world.halves(True, [True])
     bi.install_backend("scip-java", world.said.append)
     assert world.commands == [] and world.said == []
-    assert bi.is_backend_installed("scip-java")
 
 
 def test_a_program_that_fails_is_quoted_and_one_that_does_not_answer_is_said(world: World) -> None:
@@ -302,10 +299,26 @@ def test_remove_takes_only_what_was_installed_here(world: World) -> None:
     assert not root.exists(), "the last one takes the folder with it"
 
 
-def test_every_backend_is_known_by_name(world: World) -> None:
-    for name in bi.BACKENDS:
-        backend = bi._backend(name)
-        assert isinstance(backend.has_package(), bool)
+@pytest.mark.parametrize("name", bi.BACKENDS)
+def test_installed_means_the_package_and_the_program(name: str, monkeypatch, tmp_path: Path) -> None:
+    stem = name.replace("-", "_")
+    module = importlib.import_module(f"hypergumbo_core.{stem}_install")
+    asked: "list[Path | None]" = []
+    for package, program in ((True, True), (True, False), (False, True)):
+        monkeypatch.setattr(module, f"is_{stem}_integration_installed", lambda package=package: package)
+        monkeypatch.setattr(module, f"is_{stem}_available",
+                            lambda repo_root=None, program=program: asked.append(repo_root) or program)
+        assert is_backend_installed(name, repo_root=tmp_path) is (package and program)
+    assert set(asked) == {tmp_path}, "a program inside the repository must not count"
+
+
+def test_asking_whether_a_backend_is_installed_cannot_install_one() -> None:
+    """Analysis asks; only an install command may download (see ``backend_presence``)."""
+    done = subprocess.run(
+        [sys.executable, "-c", "import sys; from hypergumbo_core.backend_presence import is_backend_installed as here\n"
+         "here('scip-python'); print('hypergumbo_core.backend_install' in sys.modules)"],
+        capture_output=True, text=True, check=True)
+    assert done.stdout.strip() == "False"
 
 
 def test_hypergumbos_own_programs_are_looked_for_last(tmp_path: Path, monkeypatch) -> None:

@@ -2246,6 +2246,9 @@ elif [[ -s "$CHANGED_FILE_LIST" ]]; then
     # ONE line on purpose, and within 4 lines of the `-s` check above: the
     # WI-tolil / WI-zufij guards scan smart-test line-by-line and by proximity.
     # Keep the line intact and this comment short rather than loosening them.
+    # The plain map (scripts/lib/plain_map.py), for this one command: an installed
+    # backend would slow it or stop it, and the tests must not inherit the answer.
+    HYPERGUMBO_SCIP_PYTHON=0 HYPERGUMBO_SCIP_JAVA=0 HYPERGUMBO_RUST_ANALYZER=0 \
     PYTHONPATH= $STABLE_HG slice --files "$CHANGED_FILE_LIST" ${SLICE_MINIMAL[@]+"${SLICE_MINIMAL[@]}"} --output "$SLICE_OUTPUT" 2>"$SLICE_STDERR" || SLICE_EXIT=$?
 else
     # WI-zufij: no sliceable source file changed (a test-only / docs-only PR, or

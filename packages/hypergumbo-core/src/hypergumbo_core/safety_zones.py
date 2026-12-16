@@ -84,9 +84,9 @@ How to use — the full wrapper inventory, by zone:
   ``--home``).
 - **developer_checkout** — :func:`developer_checkout_write`, the example tree
   the repo-tier offer places in ``~/hypergumbo`` on a "y" (ADR-0047 ruling 9).
-- **analyser_backend** — the SCIP indexers (opt-in, except scip-typescript, which
-  is on by default whenever its binary is installed:
-  ``backend_selection.SCIP_TYPESCRIPT_DEFAULT``), which READ the analysed
+- **analyser_backend** — the SCIP indexers (scip-python and scip-typescript run
+  whenever they are installed, rust-analyzer and scip-java only after a yes:
+  ADR-0045 ruling 9), which READ the analysed
   repository and act on it, so they sit outside ``repo_inspection`` (whose
   split trigger is exactly that): :func:`backend_index_scip_python` (static
   inference: runs none of the project's code, though it launches pip and
@@ -524,16 +524,20 @@ def cache_mkdir(path: Path, *, parents: bool = False, exist_ok: bool = False) ->
     path.mkdir(parents=parents, exist_ok=exist_ok)
 
 
-def tmp_artifact_write(path: Path, content: str) -> None:
+def tmp_artifact_write(path: Path, content: str, *, executable: bool = False) -> None:
     """Write content to an ephemeral path under ``/tmp/`` or a tempdir.
 
     SAFETY ZONE: ``tmp_artifact``. Used by ``build_grammar`` for the
     tree-sitter package scaffolding (``__init__.py``, ``binding.c``,
     ``setup.py``). These writes are intentionally ephemeral — the OS clears
     them on reboot — and not audit-load-bearing the way cache writes are.
+    ``executable`` is for the scripts scip-python starts pip and python
+    through (``hypergumbo_lang_scip_python.invoke``).
     """
     _safety_zone_barrier()
     path.write_text(content)
+    if executable:
+        path.chmod(0o700)
 
 
 def tmp_artifact_write_bytes(path: Path, data: bytes) -> None:
@@ -1200,14 +1204,13 @@ def repo_inspect_probe(argv: list[str], **kwargs: Any) -> "subprocess.CompletedP
 def backend_index_scip_python(argv: list[str], **kwargs: Any) -> "subprocess.CompletedProcess[Any]":
     """Run ``scip-python index`` over the analysed repository.
 
-    SAFETY ZONE: ``analyser_backend``. Reached only when the user enables the
-    scip-python backend -- ``--backend scip-python``, ``HYPERGUMBO_SCIP_PYTHON``,
-    or ``[backends] scip_python`` in the user's config.toml. The analysed
-    repository's own ``.hypergumbo.toml`` may not carry the key (ADR-0045
-    ruling 3; the registration declares ``starts_programs_in_project``), so
-    a repository cannot turn this launch on for itself. Static inference: it
-    reads every Python file and runs none of the project's code, which is why
-    a preference opt-in is ADR-0045-consistent.
+    SAFETY ZONE: ``analyser_backend``. Reached whenever scip-python is
+    installed: it is on by default, and off with ``--backend tree-sitter``,
+    ``HYPERGUMBO_SCIP_PYTHON=0``, or ``[backends] scip_python = false`` in the
+    user's config.toml. The analysed repository's own ``.hypergumbo.toml`` may
+    not carry the key (ADR-0045 ruling 3; the registration declares
+    ``starts_programs_in_project``). Static inference: it reads every Python
+    file and runs none of the project's code, so a run does not ask first.
     It does launch programs of its own. Run without ``--environment``, which
     hypergumbo does not pass, scip-python 0.6.6 changes into the project
     directory and runs ``pip3`` (else ``pip``) ``list --format=json``, then
@@ -1221,9 +1224,12 @@ def backend_index_scip_python(argv: list[str], **kwargs: Any) -> "subprocess.Com
     which is kept in front even inside the repository: without the project's
     installed packages the index types about half the calls, and activating
     that environment is already the user's decision to run its programs
-    (``hypergumbo_lang_scip_python.invoke.index_environment``). NOT CLOSED: they run with the project as working
-    directory, so a version manager's shim for python or pip (asdf, mise
-    and the like) picks its program from the project's own version file.
+    (``hypergumbo_lang_scip_python.invoke.index_environment``). They run with the project as working
+    directory, where a version manager's shim (asdf, mise and the like) picks
+    its program from the project's own version file. So which python that is
+    gets settled first, from a neutral directory, and scip-python finds
+    starters for that one ahead of everything else on its ``PATH``
+    (``hypergumbo_lang_scip_python.invoke.settle_python``).
     It writes its index into a ``tmp_artifact`` scratch directory.
 
     The launch always carries ``PIP_DISABLE_PIP_VERSION_CHECK=1``, over any

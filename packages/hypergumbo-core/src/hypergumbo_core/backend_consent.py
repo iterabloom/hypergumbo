@@ -43,6 +43,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, MutableMapping, Optional
 
+from .backend_presence import is_backend_installed
 from .backend_selection import (
     RUST_ANALYZER_ENV_VAR,
     SCIP_JAVA_ENV_VAR,
@@ -95,13 +96,7 @@ def _java_work(repo_root: Path) -> Optional[str]:
 
 def _installed(backend: str, repo_root: Path) -> bool:
     """Whether both halves of ``backend`` are here: the Python package and the program."""
-    if backend == "rust_analyzer":
-        from . import rust_analyzer_install as rust
-
-        return rust.is_rust_analyzer_integration_installed() and rust.is_rust_analyzer_available(repo_root=repo_root)
-    from . import scip_java_install as java
-
-    return java.is_scip_java_integration_installed() and java.is_scip_java_available(repo_root=repo_root)
+    return is_backend_installed(backend.replace("_", "-"), repo_root=repo_root)
 
 
 _BACKENDS = (

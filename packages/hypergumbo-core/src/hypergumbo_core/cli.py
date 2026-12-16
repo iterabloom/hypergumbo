@@ -3837,7 +3837,7 @@ def _ensure_backend_or_exit(backend: str, repo_root: "Path | None" = None) -> No
     (``tool_path.found_only_inside``): installing a program the user already
     has is not the remedy.
     """
-    from .backend_install import is_backend_installed
+    from .backend_presence import is_backend_installed
     from .tool_path import found_only_inside
 
     if is_backend_installed(backend, repo_root=repo_root):
@@ -4074,7 +4074,7 @@ def _rust_may_be_set_up(read: "Callable[[], str] | None" = None) -> Optional[boo
     (``c_compiler``) and never runs it.
     """
     from .backend_consent import _at_a_terminal
-    from .backend_install import is_backend_installed
+    from .backend_presence import is_backend_installed
     from .c_compiler import advice, has_c_compiler, install_command
 
     if has_c_compiler() or is_backend_installed("rust-analyzer"):
@@ -4107,8 +4107,9 @@ _RUST_NEEDS_AN_ANSWER = (
 def cmd_install_backend(args: argparse.Namespace) -> int:
     """Install one or more type-checker backends (``backend_install``)."""
     from .backend_install import (
-        SIZES_MB, CannotInstall, InstallFailed, install_backend, is_backend_installed,
+        SIZES_MB, CannotInstall, InstallFailed, install_backend,
     )
+    from .backend_presence import is_backend_installed
     from .install_steps import steps_by_hand
 
     names = list(dict.fromkeys(args.backends))
@@ -4207,7 +4208,7 @@ def _extras_components() -> list[tuple[str, Callable[..., Any], Callable[..., An
 
 def _backend_row(name: str) -> tuple[str, Callable[..., Any], Callable[..., Any], Callable[..., Any]]:
     """The extras row of one type-checker backend."""
-    from . import backend_install
+    from . import backend_install, backend_presence
 
     def install(quiet: bool = False) -> bool:
         try:
@@ -4225,7 +4226,7 @@ def _backend_row(name: str) -> tuple[str, Callable[..., Any], Callable[..., Any]
             print(f"{name} was not installed by hypergumbo, so it stays.")
         return True
 
-    return name, lambda: backend_install.is_backend_installed(name), install, uninstall
+    return name, lambda: backend_presence.is_backend_installed(name), install, uninstall
 
 
 def _pretty_extras_name(name: str) -> str:

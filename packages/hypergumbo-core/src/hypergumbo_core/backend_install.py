@@ -43,12 +43,12 @@ import shutil
 import subprocess  # nosec B404 - npm, rustup-init, coursier and pip, at the user's request
 import sys
 import urllib.request
-from dataclasses import dataclass
 from importlib.resources import files
 from pathlib import Path
 from typing import Callable, Mapping, Optional
 
 from . import __version__
+from .backend_presence import has_package, has_program
 from .safety_zones import (
     backend_tools_extract,
     backend_tools_mkdir,
@@ -329,38 +329,13 @@ def _install_rust_analyzer(say: Callable[[str], None]) -> None:
              RUSTUP_HOME=home / "rustup", CARGO_HOME=home / "cargo")
 
 
-@dataclass(frozen=True)
-class _Backend:
-    """How one backend is looked for and installed."""
-
-    has_package: Callable[[], bool]
-    has_program: Callable[..., bool]
-    install_program: Callable[[Callable[[str], None]], None]
-    private: "tuple[str, ...]"
-
-
-def _backend(name: str) -> _Backend:
-    from . import rust_analyzer_install, scip_java_install, scip_python_install, scip_typescript_install
-
-    if name == "scip-python":
-        return _Backend(scip_python_install.is_scip_python_integration_installed,
-                        scip_python_install.is_scip_python_available,
-                        lambda say: _install_npm_indexer(name, say), (name,))
-    if name == "scip-typescript":
-        return _Backend(scip_typescript_install.is_scip_typescript_integration_installed,
-                        scip_typescript_install.is_scip_typescript_available,
-                        lambda say: _install_npm_indexer(name, say), (name,))
+def _install_program(name: str, say: Callable[[str], None]) -> None:
     if name == "scip-java":
-        return _Backend(scip_java_install.is_scip_java_integration_installed,
-                        scip_java_install.is_scip_java_available, _install_scip_java, (name,))
-    return _Backend(rust_analyzer_install.is_rust_analyzer_integration_installed,
-                    rust_analyzer_install.is_rust_analyzer_available, _install_rust_analyzer, ("rust",))
-
-
-def is_backend_installed(name: str, *, repo_root: Optional[Path] = None) -> bool:
-    """Whether both halves are here, the program outside ``repo_root``."""
-    backend = _backend(name)
-    return backend.has_package() and backend.has_program(repo_root=repo_root)
+        _install_scip_java(say)
+    elif name == "rust-analyzer":
+        _install_rust_analyzer(say)
+    else:
+        _install_npm_indexer(name, say)
 
 
 def install_backend(name: str, say: Callable[[str], None]) -> None:
@@ -369,14 +344,13 @@ def install_backend(name: str, say: Callable[[str], None]) -> None:
     Raises :class:`CannotInstall` or :class:`InstallFailed`. The program comes
     first: where it cannot be installed, the package would be of no use.
     """
-    backend = _backend(name)
-    if not backend.has_program():
-        backend.install_program(say)
-        if not backend.has_program():
+    if not has_program(name):
+        _install_program(name, say)
+        if not has_program(name):
             raise InstallFailed(
                 f"{name} was installed, but {_look(name) or name} does not answer --version"
                 + ("; it comes first on your PATH, so remove or repair it" if _look_first(name) else ""))
-    if not backend.has_package():
+    if not has_package(name):
         say(f"Installing hypergumbo-lang-{name} {__version__}...")
         _checked([sys.executable, "-m", "pip", "install", f"hypergumbo-lang-{name}=={__version__}"],
                  "pip", env=os.environ, cwd=neutral_directory())
@@ -392,7 +366,7 @@ def remove_backend(name: str) -> bool:
     starter = root / "bin" / name
     if not starter.exists():
         return False
-    gone = [root / part for part in _backend(name).private]
+    gone = [root / ("rust" if name == "rust-analyzer" else name)]
     left = {other for other in BACKENDS if other != name and (root / "bin" / other).exists()}
     if not left & {"scip-python", "scip-typescript"}:
         gone.append(root / "node")
