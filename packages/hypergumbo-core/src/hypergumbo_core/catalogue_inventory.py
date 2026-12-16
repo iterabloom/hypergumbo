@@ -127,6 +127,11 @@ FAMILY_CONSEQUENCE: "dict[str, str]" = {
         "Names the files coding-agent tools load as instructions. Without "
         "them a sketch quotes AGENTS.md or CLAUDE.md like any other document, "
         "and hands their instructions to the model that reads it."
+    ),    "role_views": (
+        "Says what a `hypergumbo view` map shows for one reader's job. It "
+        "changes no analysis and no verdict: a spec that hides a tier or a "
+        "boundary changes only that map, and the map's caption says what it "
+        "counts and what it left off."
     ),
 }
 

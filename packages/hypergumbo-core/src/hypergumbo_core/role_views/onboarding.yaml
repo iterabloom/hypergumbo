@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# The hiker's map: where to start reading a codebase you have just met.
+name: onboarding
+title: "Onboarding: where to start reading"
+description: >-
+  For a newcomer finding their way: the entry points a program starts from or
+  a user calls, each package's front door (__init__.py, lib.rs, index.ts,
+  index.js) and the most central code, grouped by directory, with dashed
+  trails showing which of them lead to which.
+population: "Counts first-party and internal-dependency declarations outside tests."
+seed: none
+select:
+  tiers: [first_party, internal_dep]
+  symbol_kinds: [function, method, class, interface, struct, enum, trait, module,
+                 namespace, constructor, type, type_alias, record, mixin, extension,
+                 subroutine, procedure, object, actor, component, protocol, entity,
+                 handler, contract, file]
+  edge_types: [calls, dispatches_to, instantiates, extends, implements, imports]
+landmarks:
+  top_by_centrality: 30
+  entrypoint_roles: [program_start, command, hosted_application, request_ingress,
+                     scheduled, reflective, library_api]
+  always_include:
+    symbol_kinds: [file]
+    path_globs: ["**/__init__.py", "**/lib.rs", "**/index.ts", "**/index.js"]
+suppress:
+  hide_tests: true
+  max_nodes: 60
+connect: trails
+group_by: package
+node_label: name_and_kind
+edge_label: type

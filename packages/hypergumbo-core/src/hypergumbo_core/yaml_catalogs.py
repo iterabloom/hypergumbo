@@ -283,6 +283,20 @@ YAML_CATALOGS: tuple[CatalogSpec, ...] = (
         "load, a fact about those tools rather than about the user's code or "
         "libraries, and a row only ever holds text back: a missing row is a "
         "fix to ship to every user, not a local preference.",
+    ),    CatalogSpec(
+        directory="role_views",
+        purpose="Role-view specs: which places and roads a `hypergumbo view` "
+        "map shows for one reader's job, chosen from a closed vocabulary.",
+        loader="hypergumbo_core.role_view_spec",
+        adr=None,
+        # A view spec only chooses what a map shows: it describes the READER,
+        # and a reader with a job the starter pack lacks is exactly the case.
+        # Read by the command over the cached survey, never by the analysis.
+        # The in-repo tier is NOT read (see role_view_spec): an in-repo spec
+        # could hide I/O from the security view of a cloned repository.
+        user_channel="role_views.d",
+        no_channel_reason=None,
+        channel_stage=CHANNEL_STAGE_COMMAND,
     ),
 )
 

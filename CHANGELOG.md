@@ -12,6 +12,10 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 ## [Unreleased]
 
+### Added
+
+- **`hypergumbo view` draws a role view of the codebase as D2 source**, a map for one reader with one job. Four views ship: `onboarding`, `refactor-impact --entry SYMBOL`, `feature-trace --entry SYMBOL` and `security-audit`. Views are YAML specs in a vocabulary checked against hypergumbo's own registries; yours go in `$XDG_CONFIG_HOME/hypergumbo/role_views.d/`, and a file there replaces the built-in view of the same name. Every map says in its caption what it counts and what it left out. Render with `d2 map.d2 map.svg`.
+
 ### Development tools and CI
 
 - **`prepare-release` and `bump-version` find the previous release by version**, so the compare link needs no `PREV_TAG`.

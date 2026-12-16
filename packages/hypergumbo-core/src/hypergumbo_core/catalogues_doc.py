@@ -99,6 +99,15 @@ HOW_TO_ADD: dict[str, str] = {
         "    functions:\n"
         "      python:\n"
         "        - crm.redact       # rides the user-supplied-sanitizer caveat"
+    ),    "role_views": (
+        "# role_views.d/<any name>.yaml -- a spec whose name: matches a\n"
+        "# built-in view replaces it; any other name adds a view\n"
+        "name: http-surface\n"
+        "title: \"Every route and what it reaches\"\n"
+        "landmarks:\n"
+        "  entrypoint_roles: [request_ingress]\n"
+        "  io_boundaries: [all]\n"
+        "group_by: package"
     ),
 }
 

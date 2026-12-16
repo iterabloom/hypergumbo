@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# The birder's map: where one feature happens, from its first symbol onward.
+name: feature-trace
+title: "Feature trace: where it happens"
+description: >-
+  For someone following one feature: everything the starting symbol, or every
+  symbol whose name contains the starting word, reaches through calls,
+  dispatch, construction and events, up to four steps on, grouped by the
+  framework whose patterns matched each place.
+population: "Counts first-party and internal-dependency declarations outside tests reached from the starting point."
+seed: required
+select:
+  tiers: [first_party, internal_dep]
+  symbol_kinds: [function, method, class, interface, struct, enum, trait, module,
+                 namespace, constructor, type, type_alias, record, mixin, extension,
+                 subroutine, procedure, object, actor, component, protocol, entity,
+                 handler, contract]
+  edge_types: [calls, dispatches_to, instantiates, event_publishes, wraps]
+landmarks:
+  slice:
+    direction: forward
+    max_hops: 4
+suppress:
+  hide_tests: true
+  max_nodes: 80
+connect: direct
+group_by: framework
+node_label: name_and_kind
+edge_label: type

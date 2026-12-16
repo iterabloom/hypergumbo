@@ -9141,6 +9141,114 @@ def cmd_jank(args: argparse.Namespace) -> int:
     return 0
 
 
+def _view_io_hits(args: argparse.Namespace, behavior_map: Dict[str, Any],
+                  repo_root: Path) -> "tuple[list[Any], list[str]]":
+    """The I/O chains ``io-boundaries`` would list, as role-view landmarks.
+
+    Built exactly as :func:`cmd_io_boundaries` builds its map -- the same
+    rehydrated edges, the same catalogue resolver (with its stderr notices)
+    and the same first-party package names -- so the security view and
+    ``io-boundaries`` cannot disagree about which calls are I/O. Returns the
+    hits and one note per language the run has no catalogue for, since "no
+    I/O on the map" must not read as "no I/O" there (INV-javam).
+    """
+    from .io_boundary import compute_boundary_map
+    from .role_view_select import IoHit
+
+    edges = _rehydrate_io_boundary_edges(behavior_map.get("edges", []))
+    languages = {node.get("language") for node in behavior_map.get("nodes", [])} - {None, ""}
+    resolved = _resolve_io_catalogs(args, languages, repo_root=repo_root)
+    nodes_by_id: Dict[str, Any] = {n["id"]: n for n in behavior_map.get("nodes", [])}
+    bmap = compute_boundary_map(
+        edges, resolved.catalogs, nodes_by_id=nodes_by_id,
+        first_party_packages=collect_first_party_package_names(repo_root))
+    hits = [IoHit(src=c.io_edge_src, dst=c.io_edge_dst, boundary=c.boundary,
+                  primitive=c.primitive)
+            for entry in bmap.entries.values() for c in entry.chains]
+    notes = []
+    if resolved.unsupported:
+        notes.append("no I/O catalogue for " + ", ".join(sorted(resolved.unsupported))
+                     + ", so I/O in that code is not marked")
+    return hits, notes
+
+
+@_restores_declaration
+def cmd_view(args: argparse.Namespace) -> int:
+    """``hypergumbo view``: a role view of the survey, written as D2 source.
+
+    The spec (a built-in view, one from the user's ``role_views.d`` channel,
+    or a file named with ``--spec``) is validated by
+    :mod:`role_view_spec`, compiled over the survey by
+    :mod:`role_view_select` and written by :mod:`d2_emit`. Output is D2
+    text on stdout, or in ``--out``; rendering it is ``d2``'s job. A spec
+    refusal is exit 2 through ``main``'s catalogue chokepoint; a missing or
+    unmatched ``--entry`` is exit 2 here.
+    """
+    from .d2_emit import render_d2
+    from .role_view_select import ViewError, build_view
+    from .role_view_spec import discover_specs, load_spec_file
+    from .terminal_text import visible
+
+    if args.list:
+        for name, source in sorted(discover_specs().items()):
+            spec = load_spec_file(source.path)
+            needs = {"required": " (needs --entry)", "optional": " (takes --entry)"}
+            print(f"{name:<18} {source.tier:<9} {spec.title}{needs.get(spec.seed, '')}")
+        return 0
+    if args.spec:
+        # ``view --spec FILE REPO``: argparse fills the first positional
+        # (the view name) with REPO, and main has already defaulted the path
+        # to ".". With --spec there is no view name, so that word is the path.
+        if args.name and args.path == ".":
+            args.path, args.name = args.name, None
+        if args.name:
+            print("hypergumbo view: give a view name or --spec, not both", file=sys.stderr)
+            return 2
+        spec_path = Path(args.spec)
+        spec = load_spec_file(spec_path)
+        origin = f"--spec {spec_path.name}"
+    elif args.name:
+        specs = discover_specs()
+        if args.name not in specs:
+            print(f"hypergumbo view: no view named {visible(args.name)!r}; "
+                  f"views: {', '.join(sorted(specs))}", file=sys.stderr)
+            return 2
+        spec = load_spec_file(specs[args.name].path)
+        origin = f"{specs[args.name].tier} spec"
+    else:
+        print("hypergumbo view: name a view (see --list) or pass --spec FILE",
+              file=sys.stderr)
+        return 2
+
+    repo_root = Path(args.path or ".").resolve()
+    input_path, _, _ = _get_or_run_analysis(
+        repo_root, explicit_input=args.input, show_progress=True,
+        minimal=getattr(args, "minimal", False))
+    behavior_map = _load_command_substrate(input_path)
+    io_hits: list[Any] = []
+    io_notes: list[str] = []
+    if spec.landmarks.io_boundaries:
+        io_hits, io_notes = _view_io_hits(args, behavior_map, repo_root)
+    try:
+        view = build_view(behavior_map, spec, entry=args.entry, io_hits=io_hits)
+    except ViewError as exc:
+        print(f"hypergumbo view: {visible(str(exc))}", file=sys.stderr)
+        return 2
+    view.notes[:0] = io_notes
+    header = (f"hypergumbo view {spec.name} ({origin}), hypergumbo {__version__}\n"
+              f"Render it with: d2 <this file> {spec.name}.svg")
+    text = render_d2(view, header=header)
+    if not view.nodes:
+        print(f"hypergumbo view: the {spec.name} view matched nothing in this survey",
+              file=sys.stderr)
+    if args.out:
+        user_out_write(Path(args.out), text)
+        print(f"Wrote {args.out} ({view.population.shown} places)", file=sys.stderr)
+    else:
+        sys.stdout.write(text)
+    return 0
+
+
 @_restores_declaration
 def cmd_test_coverage(args: argparse.Namespace) -> int:
     """Estimate test coverage by analyzing which functions are called by tests.
@@ -12704,6 +12812,41 @@ Auto-discovers cached results from 'hypergumbo survey', or specify --input.
                         help="Also write the jank.json document to FILE")
     p_jank.set_defaults(func=cmd_jank)
 
+    # hypergumbo view
+    p_view = sub.add_parser(
+        "view",
+        help="Draw a role view of the codebase as D2 source (onboarding, "
+             "refactor-impact, feature-trace, security-audit)",
+        description=(
+            "A map of the codebase for one reader with one job, compiled from\n"
+            "the survey into D2 source. Render it with the d2 tool:\n"
+            "  hypergumbo view onboarding --out map.d2 && d2 map.d2 map.svg\n"
+            "Views are YAML specs: the built-in starter pack, files in\n"
+            "$XDG_CONFIG_HOME/hypergumbo/role_views.d/ (a file there replaces\n"
+            "the built-in view of the same name), or one named with --spec.\n"
+            "Specs inside the analysed repository are not read."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    p_view.add_argument("name", nargs="?", default=None,
+                        help="The view to draw (see --list)")
+    _add_path_argument(p_view)
+    _add_input_argument(p_view)
+    p_view.add_argument("--list", action="store_true",
+                        help="List the views that can be drawn, and where each comes from")
+    p_view.add_argument("--spec", metavar="FILE", default=None,
+                        help="Draw the view described by this YAML spec file")
+    p_view.add_argument("--entry", metavar="SYMBOL", default=None,
+                        help="Starting symbol for views that walk from one: a name, "
+                             "id, path, module:name, or a word the names contain")
+    p_view.add_argument("--out", metavar="FILE", default=None,
+                        help="Write the D2 source to FILE instead of stdout")
+    _add_minimal_argument(p_view)
+    # The security view classifies I/O, so it takes the same catalogue flags
+    # as io-boundaries (its notices name them).
+    _add_io_catalogue_flags(p_view)
+    p_view.set_defaults(func=cmd_view)
+
     # hypergumbo dead-code-maybe
     p_dead_code = sub.add_parser(
         "dead-code-maybe",
@@ -13309,7 +13452,8 @@ what I could not check" -- and decide per repository whether that is acceptable.
     # Assign subcommands to groups for help formatting
     # Core analysis commands (group_order=0) - ordered by suborder
     core_cmds = ["sketch", "survey", "slice", "search", "routes", "explain",
-                 "catalog", "config", "test-coverage", "jank", "dead-code-maybe",
+                 "catalog", "config", "test-coverage", "jank", "view",
+                 "dead-code-maybe",
                  "repeat-finder", "symbols", "compact", "io-boundaries",
                  "verify-claims"]
     for i, cmd in enumerate(core_cmds):

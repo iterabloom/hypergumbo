@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# The trail maintainer's map: what leans on the thing you are about to change.
+name: refactor-impact
+title: "Refactor impact: what depends on it"
+description: >-
+  For someone planning a change: everything that calls, extends or
+  instantiates the starting symbol, up to four steps back, grouped by file,
+  with each call's line, so the blast radius of the change is in one picture.
+  Places no test reaches through calls have a dashed outline.
+population: "Counts first-party and internal-dependency declarations outside tests that reach the starting point."
+seed: required
+select:
+  tiers: [first_party, internal_dep]
+  symbol_kinds: [function, method, class, interface, struct, enum, trait, module,
+                 namespace, constructor, type, type_alias, record, mixin, extension,
+                 subroutine, procedure, object, actor, component, protocol, entity,
+                 handler, contract]
+  edge_types: [calls, dispatches_to, instantiates, extends, implements, overrides]
+landmarks:
+  slice:
+    direction: reverse
+    max_hops: 4
+suppress:
+  hide_tests: true
+  max_nodes: 80
+connect: direct
+group_by: file
+node_label: name_and_kind
+edge_label: type_and_line

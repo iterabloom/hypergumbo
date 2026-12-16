@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# The rescuer's map: where data crosses in and out, and what reaches it.
+name: security-audit
+title: "Security audit: entry points and I/O boundaries"
+description: >-
+  For someone looking for the danger: every call onto an I/O primitive (files,
+  network, processes, environment, databases), with the primitive it calls,
+  and the entry points an outside party can reach, joined by dashed trails
+  where an entry point leads to I/O through code the map leaves out.
+population: "Counts code outside tests at every supply-chain tier the survey kept; a default survey drops derived code (--max-tier 4 keeps it)."
+seed: none
+select:
+  edge_types: [calls, dispatches_to, module_attr_ref, subprocess_calls, event_publishes]
+landmarks:
+  io_boundaries: [all]
+  entrypoint_roles: [program_start, command, hosted_application, request_ingress,
+                     scheduled]
+suppress:
+  hide_tests: true
+  max_nodes: 100
+connect: trails
+group_by: package
+node_label: name_and_io
+edge_label: type

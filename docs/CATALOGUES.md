@@ -60,6 +60,7 @@ line is how you vouch for it, and it is then yours.
 | `url_folding` | 2 | 0 | none | Folds a built URL back to a route pattern. Without them an interpolated URL never matches the route it calls. |
 | `library_signatures` | 6 | 3 | `library_signatures.d/` | Says what a LIBRARY function returns, which is the only way a receiver bound to a library call can be typed at all — nothing in your repository declares it. Without them such a receiver stays on the `external` sentinel and every method-kind row keyed by its type is unreachable however correct that row is. |
 | `agent_instructions` | 1 | 0 | none | Names the files coding-agent tools load as instructions. Without them a sketch quotes AGENTS.md or CLAUDE.md like any other document, and hands their instructions to the model that reads it. |
+| `role_views` | 4 | 0 | `role_views.d/` | Says what a `hypergumbo view` map shows for one reader's job. It changes no analysis and no verdict: a spec that hides a tier or a boundary changes only that map, and the map's caption says what it counts and what it left off. |
 
 Families with no channel say why in the registry: their rows describe grammar node types or hypergumbo's own engines (`cfg_nodes`, `url_folding`), or they have a home already (`io_primitives_overlays` rows are overridden from `io_primitives.d/`).
 
@@ -148,6 +149,19 @@ summaries:
 language: go
 signatures:
   inhouse.Open: inhouse.Handle
+```
+
+### `role_views.d/` (role_views)
+
+```yaml
+# role_views.d/<any name>.yaml -- a spec whose name: matches a
+# built-in view replaces it; any other name adds a view
+name: http-surface
+title: "Every route and what it reaches"
+landmarks:
+  entrypoint_roles: [request_ingress]
+  io_boundaries: [all]
+group_by: package
 ```
 
 ## Opting in to a repository's own catalogue data

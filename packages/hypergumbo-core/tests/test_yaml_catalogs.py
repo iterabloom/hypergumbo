@@ -187,7 +187,7 @@ def test_every_family_answers_the_extensibility_question():
 
 
 def test_ruling_10_table_is_the_shipped_registry():
-    """The twelve families carry exactly the ADR-0047 ruling-10 verdicts.
+    """The shipped families carry exactly the ADR-0047 ruling-10 verdicts.
 
     Pinned as a table rather than a count so a future edit that flips one
     family's channel has to change this test and say so, instead of drifting.
@@ -229,6 +229,11 @@ def test_ruling_10_table_is_the_shipped_registry():
         # TOOLS, neither the user's world nor the language's, and a row only
         # ever holds text back, so a missing row is shipped, not configured.
         "agent_instructions": (None, None, None),
+        # Role views are the reader's own maps: which places matter to
+        # their job is a fact about the USER'S world, so the family gets a
+        # channel, ungated and unscoped. Specs inside the analysed repo
+        # are not read (ADR-0061 ruling 2).
+        "role_views": ("role_views.d", None, None),
     }
 
 

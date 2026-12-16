@@ -106,7 +106,8 @@ def test_declared_extensible_is_not_reported_as_readable(inv) -> None:
     read_now = {f.directory for f in extensible if f.read_now}
     assert read_now == {"io_primitives", "frameworks", "dataflow_patterns",
                         "function_summaries", "library_signatures",
-                        "taint_sources", "taint_sinks", "taint_sanitizers"}, (
+                        "taint_sources", "taint_sinks", "taint_sanitizers",
+                        "role_views"}, (
         "a channel changed readability without the inventory being told — "
         "update _WIRED_CHANNELS so users are neither sent to an inert "
         "directory nor told a working one is dead"

@@ -111,6 +111,7 @@ WIRED_CHANNELS = frozenset({
     "taint_sources.d",       # WI-mimap, a user layer below the claims file
     "taint_sinks.d",         # WI-mimap
     "taint_sanitizers.d",    # WI-mimap, stamped user_supplied like the others
+    "role_views.d",          # read by ``hypergumbo view`` (role_view_spec)
 })
 
 

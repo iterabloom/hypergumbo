@@ -80,6 +80,9 @@ def test_every_example_loads_through_its_family(
     elif family == "library_signatures":
         from hypergumbo_core.library_signatures import _rows_from
         assert _rows_from(path)
+    elif family == "role_views":
+        from hypergumbo_core.role_view_spec import load_spec_file
+        assert load_spec_file(path).name
     else:
         from hypergumbo_core.taint import load_taint_catalog
         paths = {"taint_sources": ([path], [], []),
