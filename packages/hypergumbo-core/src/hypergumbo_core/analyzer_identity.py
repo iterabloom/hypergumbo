@@ -45,6 +45,15 @@ unobserved:
 - The installed tree-sitter library version + every tree-sitter grammar
   package's version (via ``schema._detect_tree_sitter_versions``), so a
   grammar upgrade invalidates the cache (failure mode 4 above).
+- The interpreter's implementation and version (ADR-0068). The Python
+  analyzer reads source with ``ast``, and both what parses and what
+  ``ast.unparse`` prints for a signature differ between interpreter
+  versions, so results kept by one Python must not be served to another.
+
+The package walk hashes ``.py`` files and the data files analyzers load
+at run time (``.yaml``, ``.yml``, ``.json``, ``.toml``, ``.scm``
+queries): a framework-pattern catalogue edited in place changes output
+as surely as a code edit (ADR-0068, "the cache key names every input").
 
 The discovery walks ``importlib.metadata.distributions()`` for any
 distribution whose ``Name`` starts with ``hypergumbo``, then imports
@@ -60,6 +69,7 @@ milliseconds, more than a quarter of it the tree-sitter version probe.
 from __future__ import annotations
 
 import hashlib
+import platform
 from importlib.metadata import distributions
 from pathlib import Path
 from types import ModuleType
@@ -68,6 +78,18 @@ from . import kept_work
 
 
 _CACHED_HASH: str | None = None
+
+# Suffixes of package files that feed analysis: code, plus the catalogues
+# and queries analyzers load at run time. Licences, C grammar sources and
+# docs are left out because nothing reads them while analysing.
+_ANALYZER_INPUT_SUFFIXES = frozenset(
+    {".py", ".yaml", ".yml", ".json", ".toml", ".scm"},
+)
+
+
+def _python_identity() -> str:
+    """The interpreter that parses Python source, as one line."""
+    return f"{platform.python_implementation()} {platform.python_version()}"
 
 
 def compute_analyzer_identity_hash() -> str:
@@ -130,7 +152,7 @@ def _identity_hash() -> str:
         package_hashes[module_name] = _hash_package_py_files(module)
 
     version = getattr(_hg_core, "__version__", "0.0.0")
-    parts = [f"__version__={version}"]
+    parts = [f"__version__={version}", f"python={_python_identity()}"]
     for name in sorted(package_hashes.keys()):
         parts.append(f"{name}={package_hashes[name]}")
     # INV-nofof: fold the tree-sitter library + grammar package versions into
@@ -165,9 +187,11 @@ def _try_import(module_name: str) -> ModuleType | None:
 
 
 def _hash_package_py_files(module: ModuleType) -> str:
-    """Hash every ``.py`` file in a package's ``__path__`` deterministically.
+    """Hash every analyzer input file in a package's ``__path__``.
 
-    Iterates each path in sorted order, then ``.py`` files in
+    The files are ``.py`` code and the catalogue and query files in
+    ``_ANALYZER_INPUT_SUFFIXES``. Iterates each path in sorted order, then
+    files in
     sorted relative-path order so the result is byte-stable across
     processes. Skips ``__pycache__`` and any unreadable file.
     """
@@ -178,7 +202,10 @@ def _hash_package_py_files(module: ModuleType) -> str:
         pkg_path = Path(pkg_path_str).resolve()
         if not pkg_path.exists():
             continue
-        py_files = sorted(pkg_path.rglob("*.py"))
+        py_files = sorted(
+            p for p in pkg_path.rglob("*")
+            if p.suffix in _ANALYZER_INPUT_SUFFIXES and p.is_file()
+        )
         for py_file in py_files:
             try:
                 rel = py_file.relative_to(pkg_path)

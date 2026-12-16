@@ -377,3 +377,41 @@ def test_hash_handles_absent_tree_sitter():
         h = compute_analyzer_identity_hash()
     assert len(h) == 16
     int(h, 16)  # raises if non-hex
+
+
+def test_hash_changes_when_the_python_version_changes():
+    """``ast.parse`` and ``ast.unparse`` (signature text, stable ids) depend
+    on the interpreter, so a cache filled by one Python must not serve
+    another (ADR-0068: the key names every input)."""
+    with patch.object(analyzer_identity, "_python_identity", return_value="CPython 3.12.1"):
+        reset_cache_for_testing()
+        h1 = compute_analyzer_identity_hash()
+    with patch.object(analyzer_identity, "_python_identity", return_value="CPython 3.13.0"):
+        reset_cache_for_testing()
+        h2 = compute_analyzer_identity_hash()
+    assert h1 != h2
+
+
+def test_the_python_identity_names_implementation_and_version():
+    import platform
+
+    assert analyzer_identity._python_identity() == (
+        f"{platform.python_implementation()} {platform.python_version()}")
+
+
+def test_hash_package_files_covers_shipped_catalogue_data(tmp_path: Path):
+    """A YAML or JSON catalogue shipped inside a package is analyzer input
+    (framework patterns, I/O catalogues), so editing one shifts the hash;
+    other files (a C grammar source, a licence) do not."""
+    pkg = tmp_path / "pkg"
+    (pkg / "catalogues").mkdir(parents=True)
+    (pkg / "a.py").write_text("x = 1\n")
+    data = pkg / "catalogues" / "flask.yaml"
+    data.write_text("patterns: []\n")
+    baseline = _hash_package_py_files(_fake_module(str(pkg)))
+    data.write_text("patterns: [route]\n")
+    assert _hash_package_py_files(_fake_module(str(pkg))) != baseline
+    (pkg / "catalogues" / "flask.yaml").write_text("patterns: []\n")
+    (pkg / "LICENSE").write_text("text\n")
+    (pkg / "parser.c").write_text("int x;\n")
+    assert _hash_package_py_files(_fake_module(str(pkg))) == baseline
