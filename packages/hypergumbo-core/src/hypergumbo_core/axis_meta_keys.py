@@ -1776,7 +1776,10 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 "``t = constraint_of(m); t.difference(..)`` -> "
                 "``constraint_of``). Absent when a value has another source "
                 "(a parameter, a loop target, an attribute) or calls of two "
-                "names produce it. The method-call-recovery linker keeps a "
+                "names produce it. Beside ``receiver_instance_of`` it names "
+                "the callable a rebinding inside the narrowed region calls: "
+                "the receiver is then an instance of a tested type or this "
+                "callable's result. The method-call-recovery linker keeps a "
                 "class hint only when this names the class, a member it "
                 "declares, or a callable whose declared ``return_type`` "
                 "names it (WI-sisam). PER CALL SITE.",
@@ -1786,6 +1789,26 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 discipline_note=(
                     "Sole writer: the python analyzer (py.py "
                     "_receiver_value_facts, through _call_stub's meta)."
+                )),
+    MetaKeySpec("receiver_instance_of", AXIS_EDGE_META,
+                "On an unresolved method-call edge whose receiver has no "
+                "inferred type: the sorted short names of the types an "
+                "``isinstance`` test the call sits under tests the receiver "
+                "for (``if isinstance(value, datetime): value.replace(..)`` "
+                "-> ``['datetime']``; ``np.generic`` -> ``generic``). Every "
+                "non-builtin value the receiver holds is an instance of one "
+                "of them, or, when ``receiver_produced_by`` stands beside "
+                "it, the result of that callable. Present only when every "
+                "type is written as a class name and the name is the "
+                "caller's own local. The method-call-recovery linker drops a "
+                "class hint that cannot pass the test (WI-sisam). PER CALL "
+                "SITE.",
+                applicable_edge_types=_CALL_FAMILY_EDGE_TYPES,
+                per_call_site=True,
+                write_discipline=DISCIPLINE_SINGLE_WRITER,
+                discipline_note=(
+                    "Sole writer: the python analyzer (py.py "
+                    "_instance_of_facts, through _call_stub's meta)."
                 )),
     MetaKeySpec("referring_paths", AXIS_EDGE_META,
                 "The list of source file paths that referred to a deduplicated "

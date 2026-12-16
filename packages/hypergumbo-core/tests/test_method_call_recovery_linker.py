@@ -1186,6 +1186,141 @@ class TestAReceiverTheProducerDescribedIsNotGuessed:
         assert recovered("Other", cycle=True) == []
 
 
+class TestAReceiverATypeTestNarrowedIsNotGuessed:
+    """WI-sisam. ``receiver_instance_of`` (python: an ``isinstance`` the call
+    sits under) names the types every non-builtin value the receiver holds is
+    an instance of. A class hint stays only when the hinted class can be such
+    an instance: it is one of the types, it extends one (an ``extends`` edge
+    or a base its declaration names), its own lineage leaves the repository
+    for a base whose ancestors no one here can read, or a type is one
+    ``isinstance`` answers by structure or registration (a stdlib ABC, a
+    repository ``ABC`` or ``Protocol``). Without this, polars ``lit`` binds
+    ``value.replace(tzinfo=..)`` under ``isinstance(value, datetime)`` and
+    ``value.item()`` under ``isinstance(value, np.generic)`` to
+    ``Series.replace`` / ``Series.item``.
+    """
+
+    _SERIES_MAX = "py:s.py:10-12:Series.max:method"
+
+    @staticmethod
+    def _fixture(
+        series_bases: list[str] | None = None, **facts: object,
+    ) -> tuple[list[Symbol], list[Edge]]:
+        symbols, edges = TestAReceiverTheProducerDescribedIsNotGuessed._fixture(
+            **facts,
+        )
+        if series_bases is not None:
+            symbols[1].meta = {"base_classes": series_bases}
+        return symbols, edges
+
+    def _recovered(
+        self, series_bases: list[str] | None = None,
+        extra: list[Symbol] | None = None, **facts: object,
+    ) -> list[str]:
+        symbols, edges = self._fixture(series_bases, **facts)
+        result = link_method_call_recovery(_ctx([*symbols, *(extra or [])], edges))
+        return [e.dst for e in result.edges]
+
+    def test_another_type_recovers_nothing(self) -> None:
+        assert self._recovered(receiver_instance_of=["datetime"]) == []
+
+    def test_the_hinted_class_among_the_types_is_recovered(self) -> None:
+        assert self._recovered(receiver_instance_of=["datetime", "Series"]) == [
+            self._SERIES_MAX,
+        ]
+
+    def test_a_base_the_class_extends_in_the_repository_is_recovered(self) -> None:
+        """Control: a cycle of ``extends`` edges ends the walk."""
+        symbols, edges = self._fixture(receiver_instance_of=["Frame"])
+        base = _sym("py:b.py:1-30:Frame:class", "Frame", "class",
+                    language="python", path="b.py", start=1, end=30)
+        edges += [
+            _edge(symbols[1].id, base.id, "extends", line=1),
+            _edge(base.id, symbols[1].id, "extends", line=1),
+        ]
+        result = link_method_call_recovery(_ctx([*symbols, base], edges))
+        assert [e.dst for e in result.edges] == [self._SERIES_MAX]
+
+    def test_a_base_outside_the_repository_is_recovered(self) -> None:
+        """``class Series(pd.DataFrame)``: what ``DataFrame`` extends is not
+        read here, so any type may be among its ancestors; a builtin base
+        (``dict``) is not followed either."""
+        assert self._recovered(
+            ["pd.DataFrame"], receiver_instance_of=["NDFrame"],
+        ) == [self._SERIES_MAX]
+        assert self._recovered(
+            ["builtins.dict"], receiver_instance_of=["datetime"],
+        ) == [self._SERIES_MAX]
+
+    def test_marker_bases_and_repository_bases_close_the_lineage(self) -> None:
+        """``object``, ``Generic[..]`` and ``ABC`` say nothing past
+        themselves, and a base that is an ancestor in the repository is read
+        through its own declaration. Every class is an ``object``, and one
+        that names ``ABC`` is an ``ABC``."""
+        def recovered(narrowed: str) -> list[str]:
+            symbols, edges = self._fixture(receiver_instance_of=[narrowed])
+            base = _sym("py:b.py:1-30:Frame:class", "Frame", "class",
+                        language="python", path="b.py", start=1, end=30)
+            base.meta = {"base_classes": ["object"]}
+            symbols[1].meta = {"base_classes": ["pkg.Frame", "Generic[T]", "ABC"]}
+            edges.append(_edge(symbols[1].id, base.id, "extends", line=1))
+            result = link_method_call_recovery(_ctx([*symbols, base], edges))
+            return [e.dst for e in result.edges]
+
+        assert recovered("datetime") == []
+        assert recovered("object") == [self._SERIES_MAX]
+        assert recovered("ABC") == [self._SERIES_MAX]
+
+    def test_a_structural_stdlib_type_is_recovered(self) -> None:
+        """``isinstance(v, Iterable)`` is true of any class with
+        ``__iter__``, declared base or not."""
+        assert self._recovered(
+            receiver_instance_of=["Iterable"],
+        ) == [self._SERIES_MAX]
+
+    def test_a_repository_abc_or_protocol_is_recovered(self) -> None:
+        """A repository ``ABC`` can ``register`` a class and a ``Protocol``
+        is matched by structure: neither shows on the class's lineage.
+        Control: a plain repository class of that name refuses."""
+        def recovered(bases: list[str]) -> list[str]:
+            other = _sym("py:p.py:1-30:Sized2:class", "Sized2", "class",
+                         language="python", path="p.py", start=1, end=30)
+            other.meta = {"base_classes": bases}
+            return self._recovered(extra=[other], receiver_instance_of=["Sized2"])
+
+        assert recovered(["typing.Protocol"]) == [self._SERIES_MAX]
+        assert recovered(["abc.ABC"]) == [self._SERIES_MAX]
+        assert recovered(["Base"]) == []
+
+    def test_a_type_test_beside_a_producer_keeps_what_either_allows(self) -> None:
+        """``if isinstance(v, datetime): .. v = v.astimezone(u) .. v.m()``:
+        the receiver is a ``datetime`` or what ``astimezone`` returns."""
+        assert self._recovered(
+            receiver_instance_of=["datetime"], receiver_produced_by="col",
+        ) == []
+        assert self._recovered(
+            receiver_instance_of=["datetime"], receiver_produced_by="from_list",
+        ) == [self._SERIES_MAX]
+
+    def test_sites_that_differ_state_no_type_test(self) -> None:
+        """One edge for two sites: a type test only one site made, or one
+        made where only one site names a producer, is no fact of the edge."""
+        assert self._recovered(
+            receiver_instance_of_values=[None, ["datetime"]],
+        ) == [self._SERIES_MAX]
+        assert self._recovered(
+            receiver_instance_of=["datetime"],
+            receiver_produced_by_values=[None, "astimezone"],
+        ) == [self._SERIES_MAX]
+
+    def test_a_malformed_type_test_states_nothing(self) -> None:
+        assert self._recovered(receiver_instance_of=[]) == [self._SERIES_MAX]
+        assert self._recovered(receiver_instance_of="datetime") == [self._SERIES_MAX]
+        assert self._recovered(receiver_instance_of=["datetime", 3]) == [
+            self._SERIES_MAX,
+        ]
+
+
 class TestASwiftCallIsBoundOnlyWhereItsLabelsBind:
     """The Alamofire ``validate(statusCode:)`` shape:
     ``Req().validate(status: 200)`` beside ``validate(_ range: Int)`` and

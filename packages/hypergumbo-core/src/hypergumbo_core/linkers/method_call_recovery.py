@@ -95,6 +95,18 @@ A single post-analysis pass, language-agnostic. For each caller N:
      (``meta["return_type"]``) names the class or a class it extends
      (``_hint_can_produce``; WI-sisam). Python is the one
      producer of both facts; a stub without them is unchanged.
+  3n. Drop any hint that cannot be an instance of a type the producer
+     named in ``meta.receiver_instance_of`` (python: an ``isinstance`` the
+     call sits under; ``if isinstance(value, datetime): value.replace(..)``):
+     the hint stays when a type is the hinted class, a class of its lineage
+     in the repository or a marker base it names (``object``, ``Generic``,
+     ``ABC``), when the lineage leaves the repository for a base whose
+     ancestors are not read here, or when ``isinstance`` answers the type by
+     structure or registration (``_STRUCTURAL_ISINSTANCE_TYPES``, a
+     repository ``ABC`` or ``Protocol``); ``_hint_can_be_instance``. Beside
+     ``receiver_produced_by`` the receiver is one or the other, so the hint
+     stays when either allows it. Sites that differ about either fact state
+     no type test (WI-sisam).
   3b. Drop any candidate member the repository declares as a builtin
      non-callable value (``int``, ``str``, ``list`` ...; see
      ``_declares_non_callable_value`` / ``_NON_CALLABLE_VALUE_TYPES``),
@@ -398,13 +410,10 @@ def _declared_returns_by_name(
     return returns
 
 
-def _ancestor_names(
-    class_id: str, bases: dict[str, list[str]], sym_by_id: "dict[str, Symbol]",
-) -> set[str]:
-    """Short names of every class ``class_id`` extends, transitively, through
-    the repository's ``extends`` edges (a base outside the repository ends
-    the walk)."""
-    names: set[str] = set()
+def _ancestor_ids(class_id: str, bases: dict[str, list[str]]) -> set[str]:
+    """Every class ``class_id`` extends, transitively, through the
+    repository's ``extends`` edges (a base outside the repository ends the
+    walk; a cycle ends it too)."""
     seen = {class_id}
     todo = list(bases.get(class_id, ()))
     while todo:
@@ -412,9 +421,18 @@ def _ancestor_names(
         if base_id in seen:
             continue
         seen.add(base_id)
-        names.add(member_short_name(sym_by_id[base_id].name))
         todo.extend(bases.get(base_id, ()))
-    return names
+    return seen - {class_id}
+
+
+def _ancestor_names(
+    class_id: str, bases: dict[str, list[str]], sym_by_id: "dict[str, Symbol]",
+) -> set[str]:
+    """Short names of every class ``class_id`` extends (:func:`_ancestor_ids`)."""
+    return {
+        member_short_name(sym_by_id[base_id].name)
+        for base_id in _ancestor_ids(class_id, bases)
+    }
 
 
 def _hint_can_produce(
@@ -442,6 +460,91 @@ def _hint_can_produce(
         producer == hint_name or producer in members
         or not declared_returns.isdisjoint(ancestors | {hint_name})
     )
+
+
+#: Types ``isinstance`` answers by structure or by registration rather than by
+#: a base the class declares: the ``collections.abc``, ``numbers``, ``io`` and
+#: ``contextlib`` ABCs and the runtime-checkable ``typing`` protocols. A class
+#: can be an instance of one without naming it, so a test of one rules no
+#: class out (step 3n).
+_STRUCTURAL_ISINSTANCE_TYPES = frozenset({
+    "AbstractAsyncContextManager", "AbstractContextManager", "AsyncGenerator",
+    "AsyncIterable", "AsyncIterator", "Awaitable", "Buffer", "BufferedIOBase",
+    "ByteString", "Callable", "Collection", "Complex", "Container", "Coroutine",
+    "Generator", "Hashable", "IOBase", "Integral", "ItemsView", "Iterable",
+    "Iterator", "KeysView", "Mapping", "MappingView", "MutableMapping",
+    "MutableSequence", "MutableSet", "Number", "PathLike", "Rational",
+    "RawIOBase", "Real", "Reversible", "Sequence", "Set", "Sized",
+    "SupportsAbs", "SupportsBytes", "SupportsComplex", "SupportsFloat",
+    "SupportsIndex", "SupportsInt", "SupportsRound", "TextIOBase", "ValuesView",
+})
+
+#: Bases that say nothing about which types a class is an instance of beyond
+#: themselves: a lineage that leaves the repository only through these is
+#: still read whole.
+_LINEAGE_MARKER_BASES = frozenset({"object", "Generic", "ABC"})
+
+#: Bases that make a class one ``isinstance`` may answer by registration
+#: (``ABC.register``) or by structure (a runtime-checkable ``Protocol``).
+_OPEN_ISINSTANCE_BASES = frozenset({"ABC", "Protocol"})
+
+
+def _stated_instance_of(edge: Edge) -> frozenset[str] | None:
+    """The short names of the types an ``isinstance`` the call sits under
+    tests for (``receiver_instance_of``), if stated for the whole edge.
+
+    ``None`` when the edge's sites differ about it, or about
+    ``receiver_produced_by`` beside it (a site whose rebinding named a
+    producer folded with one that named none), or when the value is not a
+    non-empty list of names.
+    """
+    meta = edge.meta or {}
+    if "receiver_instance_of_values" in meta or "receiver_produced_by_values" in meta:
+        return None
+    value = meta.get("receiver_instance_of")
+    if not isinstance(value, list) or not value:
+        return None
+    if not all(isinstance(name, str) and name for name in value):
+        return None
+    return frozenset(value)
+
+
+def _lineage(
+    class_id: str, bases: dict[str, list[str]], sym_by_id: "dict[str, Symbol]",
+) -> tuple[set[str], set[str]]:
+    """The short names of ``class_id`` and every class of the repository it
+    extends, and the heads of the bases their declarations name
+    (``meta["base_classes"]``: ``pkg.Frame`` -> ``Frame``, ``Generic[T]`` ->
+    ``Generic``)."""
+    ids = {class_id, *_ancestor_ids(class_id, bases)}
+    names = {member_short_name(sym_by_id[i].name) for i in ids}
+    heads: set[str] = set()
+    for i in ids:
+        for base in (sym_by_id[i].meta or {}).get("base_classes") or ():
+            heads |= _annotation_bases(str(base))
+    return names, heads
+
+
+def _hint_can_be_instance(
+    hint_id: str, types: frozenset[str], bases: dict[str, list[str]],
+    sym_by_id: "dict[str, Symbol]", open_types: set[str],
+) -> bool:
+    """Can an instance of the hinted class pass ``isinstance(v, types)``?
+
+    Yes when a type is the class, a class it extends in the repository,
+    ``object``, or a marker base its lineage names; when a base of the
+    lineage is neither in the repository nor a marker (``pd.DataFrame``,
+    ``dict``: its ancestors are not read here, so any type may be one); or
+    when a type is answered by structure or registration (*open_types*, the
+    repository's ``ABC`` / ``Protocol`` classes, and
+    :data:`_STRUCTURAL_ISINSTANCE_TYPES`).
+    """
+    if not types.isdisjoint(_STRUCTURAL_ISINSTANCE_TYPES | open_types):
+        return True
+    names, heads = _lineage(hint_id, bases, sym_by_id)
+    if heads - names - _LINEAGE_MARKER_BASES:
+        return True
+    return not types.isdisjoint(names | heads | {"object"})
 
 
 def _hint_agrees_with_declared(hint_class: "Symbol", declared: str) -> bool:
@@ -546,6 +649,21 @@ def link_method_call_recovery(ctx: LinkerContext) -> LinkerResult:
     for e in ctx.edges:
         if e.edge_type == "extends" and e.src in class_ids and e.dst in class_ids:
             bases[e.src].append(e.dst)
+
+    # The repository's classes ``isinstance`` may answer by registration or
+    # structure (step 3n), built at the first stub that states a type test.
+    open_isinstance_types: set[str] | None = None
+
+    def open_types() -> set[str]:
+        nonlocal open_isinstance_types
+        if open_isinstance_types is None:
+            open_isinstance_types = {
+                member_short_name(sym_by_id[cid].name) for cid in class_ids
+                if not _lineage(cid, bases, sym_by_id)[1].isdisjoint(
+                    _OPEN_ISINSTANCE_BASES,
+                )
+            }
+        return open_isinstance_types
 
     # The world the arguments a stub states are judged in
     # (``inherited_calls.ArgumentTypes``), built at the first that states any.
@@ -701,6 +819,7 @@ def link_method_call_recovery(ctx: LinkerContext) -> LinkerResult:
             # a receiver declared as a library type is not a project class.
             declared = _declared_receiver_type(ucall)
             producer = _stated_receiver_producer(ucall)
+            narrowed = _stated_instance_of(ucall)
             # Find candidate (class_hint_edge, method_symbol) pairs; a hint
             # whose overloads tie stands for them all (``tied``).
             candidates: list[tuple[Edge, Symbol]] = []
@@ -711,13 +830,21 @@ def link_method_call_recovery(ctx: LinkerContext) -> LinkerResult:
                 ):
                     continue
                 # A receiver the producer says is some call's result is the
-                # hinted class only if that call can make one (WI-sisam).
-                if producer is not None and not _hint_can_produce(
+                # hinted class only if that call can make one; one an
+                # ``isinstance`` narrowed, only if the class can pass the
+                # test; one said to be either, if either allows (WI-sisam).
+                produced_here = producer is not None and _hint_can_produce(
                     sym_by_id[hint.dst], class_methods.get(hint.dst, {}), producer,
                     declared_returns.get(
                         (call_language(ucall.dst.split(":", 1)[0]), producer), set(),
                     ),
                     _ancestor_names(hint.dst, bases, sym_by_id),
+                )
+                tested_here = narrowed is not None and _hint_can_be_instance(
+                    hint.dst, narrowed, bases, sym_by_id, open_types(),
+                )
+                if (producer is not None or narrowed is not None) and not (
+                    produced_here or tested_here
                 ):
                     continue
                 # Of several overloads, the ones that can take the arguments

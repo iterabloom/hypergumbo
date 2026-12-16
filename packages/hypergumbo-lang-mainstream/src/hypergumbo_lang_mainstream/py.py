@@ -146,8 +146,10 @@ Detected Patterns
   (``_receiver_value_facts``): ``receiver_builtin_value`` when every value
   it can hold is a builtin value (a literal, ``[]``, ``dict()``), or
   ``receiver_produced_by`` naming the one callee whose result it holds
-  (``F.col(c).max()`` -> ``col``), facts the method-call-recovery linker
-  may refuse a guess on; a bare call carries none (ADR-0064)
+  (``F.col(c).max()`` -> ``col``), or, under an ``isinstance`` test of the
+  receiver's name, ``receiver_instance_of`` naming the types tested for
+  (``_isinstance_narrowings``), facts the method-call-recovery linker may
+  refuse a guess on; a bare call carries none (ADR-0064)
 - External receiver typing: a receiver built by a catalogued or imported
   constructor (``f = open(p)``, ``s = socket.socket()``, ``Path(raw)``), an
   annotated parameter, or an allowlisted derivation of one (``d / "f"``) makes
@@ -8408,6 +8410,9 @@ def _extract_edges(
     _module_receiver_bindings = (
         _receiver_value_bindings(tree) if isinstance(tree, ast.Module) else None
     )
+    # WI-sisam: each function's :func:`_isinstance_narrowings`, by caller id,
+    # filled beside its bindings table.
+    _receiver_narrowings_by_caller: dict[str, dict[int, _Narrowing]] = {}
 
     def process_code_block(
         block_nodes: list[ast.AST],
@@ -8871,6 +8876,9 @@ def _extract_edges(
                         caller_symbol.id,
                     ),
                     module_receiver_bindings=_module_receiver_bindings,
+                    receiver_narrowings=_receiver_narrowings_by_caller.get(
+                        caller_symbol.id,
+                    ),
                 )
                 _stamp_io_mode(edges, _edges_before_call, node)
                 # WI-fasap: ``list(qs)`` and its peers evaluate the QuerySet.
@@ -9450,8 +9458,12 @@ def _extract_edges(
                 # that class's typed fields under the parameter's name.
                 for _pname, _pcls in _declared_params.items():
                     _bind_project_class_fields(_pname, _pcls, _ext_var_types)
-                _receiver_bindings_by_caller[caller_symbol.id] = (
-                    _receiver_value_bindings(node)
+                _own_bindings = _receiver_value_bindings(node)
+                _receiver_bindings_by_caller[caller_symbol.id] = _own_bindings
+                _receiver_narrowings_by_caller[caller_symbol.id] = (
+                    _isinstance_narrowings(
+                        node, _own_bindings, _module_receiver_bindings,
+                    )
                 )
                 process_code_block(
                     node.body, caller_symbol, param_types, stack=stack,
@@ -11793,6 +11805,191 @@ def _receiver_value_facts(
     return {"receiver_produced_by": callees.pop()}
 
 
+
+#: What an ``isinstance`` test states at one call on its receiver: the short
+#: names of the types it tests for, and every value the region the test holds
+#: over assigns the name (``None``: a binding of another shape, see
+#: :func:`_receiver_value_bindings`).
+_Narrowing = tuple[tuple[str, ...], "list[ast.expr] | None"]
+
+
+def _isinstance_types(
+    test: ast.expr, names_a_class: Callable[[str], bool],
+) -> tuple[str, tuple[str, ...]] | None:
+    """``isinstance(name, T)`` / ``isinstance(name, (T1, T2))``: the name and
+    the sorted short names of the types, else ``None``.
+
+    Each type must be written as a class name: a dotted name whose last part
+    is not in capitals (``NUMERIC_TYPES``, ``KINDS`` are constants by
+    convention, often tuples of types; an acronym class such as ``UUID`` is
+    given up with them, which leaves its call as it was) and, for a bare
+    name, one *names_a_class* accepts (not a parameter or a variable of the
+    function or the module). ``type(w)``, a subscript or any other
+    expression names no type here.
+    """
+    if not (
+        isinstance(test, ast.Call) and isinstance(test.func, ast.Name)
+        and test.func.id == "isinstance" and len(test.args) == 2
+        and not test.keywords and isinstance(test.args[0], ast.Name)
+    ):
+        return None
+    spec = test.args[1]
+    types: set[str] = set()
+    for node in spec.elts if isinstance(spec, ast.Tuple) else [spec]:
+        parts = _dotted_parts(node)
+        if parts is None or parts[-1].isupper() or (
+            len(parts) == 1 and not names_a_class(parts[0])
+        ):
+            return None
+        types.add(parts[-1])
+    return test.args[0].id, tuple(sorted(types))
+
+
+def _isinstance_narrowings(
+    scope: ast.FunctionDef | ast.AsyncFunctionDef,
+    own: Mapping[str, list[ast.expr] | None],
+    module: Mapping[str, list[ast.expr] | None] | None,
+) -> dict[int, _Narrowing]:
+    """The ``isinstance`` narrowing in force at each method call of *scope*'s
+    own body, by ``id`` of the call node: ``name.m()`` under a test of
+    ``name``.
+
+    *own* is the function's :func:`_receiver_value_bindings` table and
+    *module* the module's. A test holds over the body of an ``if`` / ``elif``
+    (or a conditional expression) whose test is ``isinstance(name, ..)`` or
+    an ``and`` with it as a conjunct, and over the later conjuncts of such an
+    ``and``; the innermost test of a name is the one stated. Never over an
+    ``else``, the code after the ``if``, an ``or``, or a nested ``def`` /
+    ``class`` / ``lambda`` (another scope, or code that runs later).
+
+    THE NAME MUST BE THE FUNCTION'S OWN LOCAL (a key of *own*), and not
+    declared ``global`` / ``nonlocal`` anywhere in the function, a nested
+    one included: a module global or a closure variable can be rebound by
+    other code while the body runs.
+
+    A REBINDING INSIDE THE REGION IS A VALUE THE RECEIVER MAY HOLD. The
+    region is the test and the body; every value it assigns the name
+    (flow-insensitive, as :func:`_receiver_value_bindings` reads a function)
+    is kept beside the types, so ``value = value.astimezone(UTC)`` on one
+    path before ``value.replace(..)`` leaves "a ``datetime``, or what
+    ``astimezone`` returns" (:func:`_instance_of_facts`).
+    """
+    args = scope.args
+    params = {
+        a.arg for a in (*args.posonlyargs, *args.args, *args.kwonlyargs,
+                        args.vararg, args.kwarg)
+        if a is not None
+    }
+    volatile: set[str] = set()
+    for node in ast.walk(scope):
+        if isinstance(node, (ast.Global, ast.Nonlocal)):
+            volatile.update(node.names)
+    imported: set[str] = set()
+    todo: list[ast.AST] = list(scope.body)
+    while todo:
+        node = todo.pop()
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            imported.update(
+                (alias.asname or alias.name).split(".")[0] for alias in node.names
+            )
+        elif not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef,
+                                   ast.ClassDef, ast.Lambda)):
+            todo.extend(ast.iter_child_nodes(node))
+
+    def names_a_class(name: str) -> bool:
+        if name in own:
+            return name in imported and name not in params
+        return module is None or not isinstance(module.get(name), list)
+
+    def narrowed_by(tests: Sequence[ast.expr]) -> dict[str, tuple[str, ...]]:
+        out: dict[str, tuple[str, ...]] = {}
+        for test in tests:
+            got = _isinstance_types(test, names_a_class)
+            if got is not None and got[0] in own and got[0] not in volatile:
+                out[got[0]] = got[1]
+        return out
+
+    def conjuncts(test: ast.expr) -> list[ast.expr]:
+        if isinstance(test, ast.BoolOp) and isinstance(test.op, ast.And):
+            return list(test.values)
+        return [test]
+
+    def entered(
+        active: dict[str, _Narrowing], narrowed: dict[str, tuple[str, ...]],
+        region: Sequence[ast.stmt | ast.expr],
+    ) -> dict[str, _Narrowing]:
+        if not narrowed:
+            return active
+        bound = _receiver_value_bindings(ast.Module(
+            body=[n if isinstance(n, ast.stmt) else ast.Expr(value=n) for n in region],
+            type_ignores=[],
+        ))
+        return {
+            **active,
+            **{name: (types, bound.get(name, [])) for name, types in narrowed.items()},
+        }
+
+    table: dict[int, _Narrowing] = {}
+
+    def visit(node: ast.AST, active: dict[str, _Narrowing]) -> None:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef,
+                             ast.ClassDef, ast.Lambda)):
+            return
+        if (
+            isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id in active
+        ):
+            table[id(node)] = active[node.func.value.id]
+        if isinstance(node, (ast.If, ast.IfExp)):
+            visit(node.test, active)
+            body = node.body if isinstance(node, ast.If) else [node.body]
+            orelse = node.orelse if isinstance(node, ast.If) else [node.orelse]
+            inner = entered(active, narrowed_by(conjuncts(node.test)), [node.test, *body])
+            for child in body:
+                visit(child, inner)
+            for child in orelse:
+                visit(child, active)
+            return
+        if isinstance(node, ast.BoolOp) and isinstance(node.op, ast.And):
+            for i, value in enumerate(node.values):
+                visit(value, entered(active, narrowed_by(node.values[:i]), node.values))
+            return
+        for sub in ast.iter_child_nodes(node):
+            visit(sub, active)
+
+    for stmt in scope.body:
+        visit(stmt, {})
+    return table
+
+
+def _instance_of_facts(
+    narrowing: _Narrowing | None, shadowed: Callable[[str], bool],
+) -> dict[str, object]:
+    """The stub facts of an ``isinstance`` narrowing (WI-sisam).
+
+    ``{"receiver_instance_of": [types]}``: every non-builtin value the
+    receiver holds is an instance of one of the types. A rebinding inside
+    the narrowed region adds its producer (``receiver_produced_by``: the
+    value is an instance of a type, or that callable's result); a builtin
+    rebinding adds nothing (a builtin value is no class's instance); any
+    other rebinding, or an ``isinstance`` *shadowed* says is not the
+    builtin, states nothing.
+    """
+    if narrowing is None or shadowed("isinstance"):
+        return {}
+    types, values = narrowing
+    if values is None:
+        return {}
+    facts: dict[str, object] = {"receiver_instance_of": list(types)}
+    if values:
+        rebound = _receiver_value_facts(values, shadowed)
+        if not rebound:
+            return {}
+        if "receiver_produced_by" in rebound:
+            facts["receiver_produced_by"] = rebound["receiver_produced_by"]
+    return facts
+
 def _call_stub(
     caller: Symbol,
     callee: str,
@@ -11864,6 +12061,7 @@ def _process_call(
     imports_by_path: dict[str, dict[str, tuple[str, str]]] | None = None,
     receiver_bindings: Mapping[str, list[ast.expr] | None] | None = None,
     module_receiver_bindings: Mapping[str, list[ast.expr] | None] | None = None,
+    receiver_narrowings: Mapping[int, _Narrowing] | None = None,
 ) -> None:
     """Process a single call expression and emit appropriate edges.
 
@@ -11895,6 +12093,10 @@ def _process_call(
     module's. An untyped
     ``name.m()`` reads them (:func:`_receiver_values`) to say where
     ``name``'s value comes from (:func:`_receiver_value_facts`).
+    ``receiver_narrowings`` is the caller function's
+    :func:`_isinstance_narrowings` table: an untyped ``name.m()`` under an
+    ``isinstance`` test of ``name`` says what the test states
+    (:func:`_instance_of_facts`), ahead of the bindings.
     """
     _edges_before_this_call = len(edges)
     if external_var_types is None:  # pragma: no cover - defensive default
@@ -12638,6 +12840,13 @@ def _process_call(
                 # pathway (spec §903 / MetaKeySpec), and here there was none.
                 if _site_facts:
                     unresolved_meta["resolution_quality"] = "type_inferred"
+                elif _narrowed := _instance_of_facts(
+                    (receiver_narrowings or {}).get(id(call_node)),
+                    _builtin_rebound,
+                ):
+                    # WI-sisam: ``if isinstance(value, datetime):
+                    # value.replace(..)`` -- the test says what it is.
+                    unresolved_meta.update(_narrowed)
                 elif _bound := _receiver_values(
                     receiver_name, receiver_bindings, module_receiver_bindings,
                     _caller_shadow,

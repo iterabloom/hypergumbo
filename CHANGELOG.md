@@ -12,6 +12,10 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 ## [Unreleased]
 
+### Fixed
+
+- **A Python method call under an `isinstance` test is no longer bound to a class the caller constructs that cannot pass the test.** In polars, `lit` calls `value.replace(tzinfo=UTC)` after `isinstance(value, datetime)` and `value.item()` after `isinstance(value, np.generic)`; both were bound to `Series` methods because `lit` constructs a `Series`. The call's stub now carries the tested types (`receiver_instance_of`, schema 0.29.3), and the recovery keeps such a guess only for a class that is, or may be, an instance of one of them.
+
 ### Development tools and CI
 
 - **`prepare-release` and `bump-version` find the previous release by version**, so the compare link needs no `PREV_TAG`.
