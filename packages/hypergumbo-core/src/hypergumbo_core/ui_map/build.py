@@ -219,6 +219,7 @@ class UiMapBuilder:
         self.clauses: dict[str, list[FunctionClause]] = {}
         self.handlers: list[Handler] = []
         self.info_clauses: list[tuple[Module, FunctionClause, SourceText]] = []
+        self._receiver_push_cache: dict[tuple[str, int], list[str]] = {}
         self.template_owner: dict[str, Module | None] = {}
         self.dom_ids: dict[str, tuple[str, str]] = {}  # id -> (module, how)
         self._hooks_cache: dict[str, dict[str, Any]] | None = None
@@ -877,9 +878,37 @@ class UiMapBuilder:
                             "module": mod.name, "module_kind": mod.kind,
                             "at": f"{src.rel_path}:{clause.start_line}",
                             "how_found": f"handle_info head matches {tag}",
+                            "pushes": self._receiver_pushes(clause, src),
                         })
                         break
             fx["receivers"] = receivers
+
+    def _receiver_pushes(self, clause: FunctionClause, src: SourceText) -> list[str]:
+        """The events a ``handle_info`` clause pushes to its browser.
+
+        A broadcast reaches the browser as the receivers' ``push_event``s, not
+        in the reply to the click, so these names are what lets the extension
+        tell which branch of a handler ran (play versus pause) from the events
+        that come back.
+        """
+        key = (src.rel_path, clause.start_line)
+        cached = self._receiver_push_cache.get(key)
+        if cached is not None:
+            return cached
+        events: set[str] = set()
+        fn = self.graph.function_at(src.rel_path, clause.start_line)
+        if fn is not None:
+            edges = [e for e in self.graph.out_calls.get(fn["id"], [])
+                     if clause.start_line <= int(e.get("line") or 0) <= clause.end_line]
+            _calls, _effects, replies = self._cascade(
+                src, edges, depth=1, stack=(fn["id"],), via=())
+            events.update(r["push_event"] for r in replies)
+        for site in detect_sites(src.span_text(clause.start_line, clause.end_line), "elixir"):
+            if site.role == "send" and site.side == SERVER and site.protocol == LIVEVIEW:
+                events.add(site.event)
+        result = sorted(events)
+        self._receiver_push_cache[key] = result
+        return result
 
     def js_receivers(self, event: str) -> list[str]:
         out = []
@@ -1010,6 +1039,8 @@ class UiMapBuilder:
             "lookup": {
                 "by_event": by_event,
                 "by_module_event": by_module_event,
+                # The design's name for the same table: the route gives the module.
+                "by_route_event": by_module_event,
                 "by_trigger_event": by_trigger_event,
                 "by_hook": {k: v["triggers"] for k, v in by_hook.items()},
                 "by_dom_id": {k: v[0] for k, v in sorted(self.dom_ids.items())},

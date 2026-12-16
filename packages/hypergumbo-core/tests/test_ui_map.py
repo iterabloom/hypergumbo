@@ -123,7 +123,7 @@ SONG_LIVE = '''defmodule AppWeb.SongLive do
 
   def handle_event("go", _, socket), do: {:noreply, socket}
 
-  def handle_info({:deleted, _id}, socket), do: {:noreply, socket}
+  def handle_info({:deleted, _id}, socket), do: {:noreply, push_event(socket, "removed", %{})}
 end
 '''
 
@@ -349,7 +349,9 @@ def _survey() -> dict[str, Any]:
     notify_line = _line(PARENT_LIVE, "defp notify")
     p_handle = _fn(parent, "AppWeb.ParentLive.handle_event", ping_line, ping_line)
     p_notify = _fn(parent, "AppWeb.ParentLive.notify", notify_line, notify_line)
-    nodes = [handle, delete, audit, bcast, module, p_handle, p_notify,
+    info_line = _line(SONG_LIVE, "def handle_info")
+    info = _fn(live, "AppWeb.SongLive.handle_info", info_line, info_line)
+    nodes = [handle, delete, audit, bcast, module, p_handle, p_notify, info,
              {"id": "javascript:assets/js/app.js:1-1:x:function", "kind": "function",
               "language": "javascript", "path": "assets/js/app.js", "name": "x",
               "span": {"start_line": 1, "end_line": 1}}]
@@ -372,6 +374,7 @@ def _survey() -> dict[str, Any]:
         {"type": "imports", "src": handle["id"], "dst": delete["id"], "line": 1},
         _call(p_handle, p_notify["id"], ping_line),
         _call(p_notify, _ext(None, "push_event"), notify_line, None, "push_event"),
+        _call(info, p_notify["id"], info_line),
     ]
     return {"nodes": nodes, "edges": edges}
 
@@ -606,6 +609,9 @@ class TestHandlers:
         bcast = next(fx for fx in h["effects"] if fx["kind"] == "broadcast")
         assert bcast["call"] == "PubSub.broadcast"
         assert bcast["receivers"][0]["module"] == "AppWeb.SongLive"
+        # What the receiver pushes to its browser: its own push_event, and one
+        # through a helper it calls.
+        assert bcast["receivers"][0]["pushes"] == ["pong", "removed"]
         assert ":deleted" in bcast["message_tags"]
         flash = next(fx for fx in h["effects"] if fx["kind"] == "flash")
         assert flash["branch"] == 0 and flash["irreversible"] is False
@@ -648,6 +654,7 @@ class TestTablesAndChecks:
         lk = ui_map["lookup"]
         assert len(lk["by_event"]["save"]) == 1
         assert "AppWeb.SongLive|delete" in lk["by_module_event"]
+        assert lk["by_route_event"] == lk["by_module_event"]
         assert lk["by_dom_id"]["song-form"] == "AppWeb.FormComponent"
         assert set(lk["by_hook"]) == {"Player", "Sortable", "Ping"}
         assert len(lk["by_trigger_event"]["save"]) == 2
@@ -859,6 +866,13 @@ class TestBuilderPieces:
         assert "assets/js/app.js" not in g.functions_by_path
         assert all(e["type"] == "calls" for es in g.out_calls.values() for e in es)
         assert g.function_at("lib/app/songs.ex", 99) is None
+
+    def test_receiver_pushes_are_read_once_per_clause(self, app: Path) -> None:
+        b = UiMapBuilder(app, _survey())
+        b.read()
+        _mod, clause, src = b.info_clauses[0]
+        first = b._receiver_pushes(clause, src)
+        assert b._receiver_pushes(clause, src) is first
 
     def test_module_kinds_without_a_survey(self, app: Path) -> None:
         b = UiMapBuilder(app, None)
