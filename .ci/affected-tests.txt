@@ -2,19 +2,18 @@
 # Written by hand, not by smart-test: the owner capped the tests for this change
 # at five files, locally and in CI.
 # Mode: targeted
-# Baseline: 4bf1ae73312572ca699de3945bc3b5fab8873f71
-# Changed source files: 5
+# Baseline: 125fa9d
+# Changed source files: 4
 # Selected tests: 5
 #
 # === CHANGED_SOURCE_FILES ===
-packages/hypergumbo-core/src/hypergumbo_core/analyze/all_analyzers.py
-packages/hypergumbo-core/src/hypergumbo_core/graph_rows.py
-packages/hypergumbo-core/src/hypergumbo_core/incremental_oracle.py
+packages/hypergumbo-core/src/hypergumbo_core/analyzer_identity.py
+packages/hypergumbo-core/src/hypergumbo_core/identity_schemes.py
 packages/hypergumbo-core/src/hypergumbo_core/linkers/registry.py
-packages/hypergumbo-core/src/hypergumbo_core/worker_count.py
+packages/hypergumbo-core/src/hypergumbo_core/repo_fingerprint.py
 # === SELECTED_TESTS ===
-packages/hypergumbo-core/tests/test_incremental_oracle.py
-packages/hypergumbo-core/tests/test_graph_rows.py
-packages/hypergumbo-core/tests/test_worker_count.py
-packages/hypergumbo-core/tests/test_linker_registry.py
-packages/hypergumbo-core/tests/test_coverage_select_graph_rows.py
+packages/hypergumbo-core/tests/test_linker_group_snapshot.py
+packages/hypergumbo-core/tests/test_repo_fingerprint.py
+packages/hypergumbo-core/tests/test_analyzer_identity.py
+packages/hypergumbo-core/tests/test_behavior_map_schema.py
+packages/hypergumbo-core/tests/test_run_behavior_map.py

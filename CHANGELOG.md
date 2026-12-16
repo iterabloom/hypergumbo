@@ -19,6 +19,12 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 ### Changed
 
 - **The linkers read and mask each source file once per run instead of once per linker.** The comment- and docstring-masked text is kept for the rest of the linker phase, whatever decode-error handling each linker asks for. On hypergumbo's own tree the linker phase takes about 97 s where it took 159 to 166 s (one 4-core machine, two runs each), with the same nodes, edges and pass cards.
+- **The results cache is invalidated by every file analysis reads** (`repo_fingerprint_scheme` `hypergumbo-repofp-v4`, values `hgrepofp4:`). The fingerprint used to hash 18 source-code suffixes, so editing `pyproject.toml`, a YAML catalogue, a schema or a template served results computed before the edit. It now hashes every file a language analyzer classifies, plus `go.mod`, `go.sum`, `.gitignore`, `Pipfile`, `requirements*.txt` and MSBuild project files, and leaves out hypergumbo's own maps, tier files and handler slices written into the tree.
+- **The results cache is kept per Python version, and per edit of a shipped catalogue.** The analyzer identity in the cache key adds the interpreter's implementation and version, whose `ast` decides what Python source parses to, and hashes the YAML, JSON, TOML and query files the analyzer packages load as well as their code.
+
+### Fixed
+
+- **Linkers in one parallel group no longer see a sibling's output depending on which finished first.** Results are gathered from every linker of the group before any is folded into the shared lists, so a slower sibling sees exactly what the earlier groups produced; before, a run could differ from the next by thread timing.
 
 ### Development tools and CI
 

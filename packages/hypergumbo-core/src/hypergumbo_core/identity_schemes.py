@@ -77,8 +77,8 @@ SHAPE_ID_SCHEME = "hypergumbo-shapeid-v4"
 # bare digest is used only as the colon-free cache-dir path segment
 # (compute_repo_fingerprint). A rendering change alters the emitted value, so
 # it bumps the scheme like an algorithm change (spec §6; v2 -> v3 was the
-# label).
-REPO_FINGERPRINT_SCHEME = "hypergumbo-repofp-v3"
+# label; v3 -> v4 widened the file set to every analyzer input, ADR-0068).
+REPO_FINGERPRINT_SCHEME = "hypergumbo-repofp-v4"
 # The rust-analyzer (SCIP) arm's stable_id: a digest of the defining
 # document's path and the SCIP moniker (scip/index.py ``scip_stable_id``), a
 # different algorithm from the tree-sitter factories, so it is a scheme of

@@ -94,7 +94,7 @@ class TestOutputShape:
 
 class TestFieldRendering:
     """The AnalysisRun ``repo_fingerprint`` FIELD carries the scheme's label
-    ``hgrepofp3:`` (a ``sha256:`` prefix from WI-bosog's v2 until the v3
+    ``hgrepofp4:`` (a ``sha256:`` prefix from WI-bosog's v2 until the v3
     relabel), while the bare digest is reserved for the colon-free cache-dir
     path segment."""
 
@@ -246,17 +246,94 @@ class TestNonGitBranch:
         assert fp1 == fp2
         assert len(fp1) == 64
 
-    def test_non_source_files_excluded(self, tmp_path: Path) -> None:
-        """Files whose suffix isn't in _SOURCE_EXTENSIONS (e.g. .txt,
-        .json, hypergumbo's own output) must not affect the fingerprint
-        — otherwise running hypergumbo into a sibling output directory
-        re-pollutes the cache key on every invocation."""
+    def test_files_no_analyzer_reads_are_excluded(self, tmp_path: Path) -> None:
+        """A file no analyzer or linker reads (notes, an editor backup, a
+        gzipped map) must not change the fingerprint."""
         (tmp_path / "src.py").write_text("print('src')\n")
         fp_before = compute_repo_fingerprint(tmp_path)
-        (tmp_path / "output.json").write_text('{"x": 1}\n')
         (tmp_path / "readme.txt").write_text("notes\n")
+        (tmp_path / "src.py~").write_text("old\n")
+        (tmp_path / "map.json.gz").write_bytes(b"\x1f\x8b")
         fp_after = compute_repo_fingerprint(tmp_path)
         assert fp_before == fp_after
+
+    def test_hypergumbo_output_is_excluded(self, tmp_path: Path) -> None:
+        """hypergumbo's own output written into the tree (``--out``) must not
+        change the fingerprint, or every run would re-pollute the cache key:
+        a behavior map or tier file (its first key is
+        ``analysis_incomplete``) and anything under a ``<stem>.slices/``
+        directory."""
+        (tmp_path / "src.py").write_text("print('src')\n")
+        fp_before = compute_repo_fingerprint(tmp_path)
+        (tmp_path / "survey.json").write_text('{\n  "analysis_incomplete": false,\n  "x": 1}\n')
+        (tmp_path / "out.4k.json").write_text('{"analysis_incomplete": true}')
+        slices = tmp_path / "survey.slices"
+        slices.mkdir()
+        (slices / "slice.handler.index.json").write_text('{"handlers": []}')
+        fp_after = compute_repo_fingerprint(tmp_path)
+        assert fp_before == fp_after
+
+
+class TestEveryAnalyzerInputCounts:
+    """repofp-v4 (ADR-0068): the fingerprint names every file an analyzer or
+    linker can read, not an allowlist of 18 source extensions. Editing a
+    manifest, a catalogue, a schema or a template changes the output, so it
+    must change the cache key."""
+
+    @pytest.mark.parametrize("name, content", [
+        ("pyproject.toml", "[project]\nname = 'x'\n"),
+        ("config.yaml", "a: 1\n"),
+        ("api/openapi.json", '{"openapi": "3.0.0"}'),
+        ("proto/svc.proto", "syntax = 'proto3';\n"),
+        ("setup.cfg", "[metadata]\n"),
+        ("go.mod", "module x\n"),
+        (".gitignore", "build/\n"),
+        ("App.csproj", "<Project/>\n"),
+        ("requirements-dev.txt", "pytest\n"),
+        ("templates/page.html", "<p>{{ x }}</p>\n"),
+        ("docs/guide.md", "# Guide\n"),
+    ])
+    def test_a_new_or_edited_input_changes_the_fingerprint(
+        self, tmp_path: Path, name: str, content: str,
+    ) -> None:
+        (tmp_path / "src.py").write_text("print('src')\n")
+        target = tmp_path / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        fp_without = compute_repo_fingerprint(tmp_path)
+        target.write_text(content)
+        fp_with = compute_repo_fingerprint(tmp_path)
+        target.write_text(content + "\n")
+        fp_edited = compute_repo_fingerprint(tmp_path)
+        assert len({fp_without, fp_with, fp_edited}) == 3
+
+    def test_a_large_json_that_is_not_hypergumbo_output_counts(self, tmp_path: Path) -> None:
+        (tmp_path / "data.json").write_text('{"analysis": "not ours"}')
+        before = compute_repo_fingerprint(tmp_path)
+        (tmp_path / "data.json").write_text('{"analysis": "still not ours"}')
+        assert compute_repo_fingerprint(tmp_path) != before
+
+    def test_an_unreadable_json_counts_as_an_input(self, tmp_path: Path) -> None:
+        """Fail open (WI-madal): a JSON file whose first bytes cannot be
+        read is not taken for hypergumbo output, so it stays in the set
+        and hashes as the unreadable sentinel."""
+        from unittest.mock import patch
+
+        from hypergumbo_core import repo_fingerprint as rf
+
+        target = tmp_path / "data.json"
+        target.write_text('{"a": 1}')
+        with patch.object(Path, "open", side_effect=PermissionError("denied")):
+            assert rf._looks_like_hypergumbo_output(target) is False
+        assert target in rf._iter_non_git_files(tmp_path)
+
+    def test_the_scheme_is_v4(self) -> None:
+        from hypergumbo_core.identity_schemes import (
+            REPO_FINGERPRINT_PREFIX,
+            REPO_FINGERPRINT_SCHEME,
+        )
+
+        assert REPO_FINGERPRINT_SCHEME == "hypergumbo-repofp-v4"
+        assert REPO_FINGERPRINT_PREFIX == "hgrepofp4:"
 
     def test_excluded_directories_skipped(self, tmp_path: Path) -> None:
         """Files inside excluded directories (.git, __pycache__,
@@ -435,7 +512,7 @@ class TestUnreadableFileToleration:
         test failure, because the other tests compare against the imported
         constant, not its value. Per spec line 392 a value-altering change to
         the fingerprint must bump ``repo_fingerprint_scheme``
-        (``hypergumbo-repofp-v3``); this literal pin forces that coupling to be
+        (``hypergumbo-repofp-v4``); this literal pin forces that coupling to be
         a conscious, reviewed edit rather than an accidental cache wipe.
         """
         from hypergumbo_core.repo_fingerprint import _UNREADABLE_CONTENT_SENTINEL

@@ -3,7 +3,7 @@
 
 Implements ``AnalysisRun.repo_fingerprint`` per the ``repo_fingerprint``
 entry under "Provenance field semantics" in ``docs/hypergumbo-spec.md``
-(whose git-branch text is stale; see Scheme below). The field's purpose is
+The field's purpose is
 **cache invalidation and provenance tracking** — every IR ``AnalysisRun`` carries
 a hash identifying the exact code snapshot it analyzed, so downstream
 consumers can answer "was this the same repo state?" without re-running.
@@ -38,27 +38,42 @@ Two branches, selected by the presence of ``repo_root/.git``:
       the filter driver, no hardening list closes it. The dirty set was
       only an optimization; hashing the tree is strictly more precise.
       Pinned by ``test_repo_fingerprint.TestNoCodeExecutionFromTargetRepo``.
-    * COST OF THAT CHANGE, measured rather than assumed: 0.12s on pretix,
-      1.7s on hypergumbo, against analyses that run for minutes. The
-      ``.gitignore`` filtering the old path got for free is replaced by the
-      ``_SOURCE_EXTENSIONS`` allowlist, so build products still cannot
-      pollute the hash — but a gitignored *source* file now counts where it
-      previously did not.
+    * Cost: the walk reads every analyzer input in the tree, priced at
+      0.12s on pretix and 1.7s on hypergumbo for the narrower v3 set,
+      against analyses that run for minutes.
 
 * **Non-git branch** — ``sha256(sorted([(path, sha256(content_bytes))
-  for f in tree]))``.
-    * The "tree" is every regular **source file** under ``repo_root`` —
-      where "source file" is a file whose suffix is in
-      ``_SOURCE_EXTENSIONS`` — excluding files inside ``.git``,
-      ``__pycache__``, ``node_modules``, ``.venv``, or ``venv``. The
-      spec's literal "all files" is interpreted as "files the analyzers
-      actually consume" because the field's documented purpose is
-      *cache invalidation* — output files, editor backups, and build
-      products are not analyzer inputs, so their changes must not
-      trigger re-analysis. (Both branches now share this allowlist; the
-      git branch used to get equivalent filtering from ``.gitignore`` via
-      ``git status --porcelain``, which was removed for the security
-      reason recorded above.)
+  for f in inputs]))``.
+
+## Which files count (repofp-v4)
+
+The field exists for cache invalidation, so it must change whenever any
+file an analyzer or linker reads changes, and must not change when
+nothing analysis reads changes. A file counts when:
+
+* ``taxonomy.get_language`` names a language for it. That covers source
+  code and also everything else hypergumbo analyses: ``pyproject.toml``,
+  ``setup.cfg``, YAML, JSON, ``.proto``, Dockerfiles, templates and
+  Markdown; or
+* it is one of the inputs the taxonomy names no language for: ``go.mod``,
+  ``go.sum``, ``.gitignore``, ``Pipfile``, ``requirements*.txt`` and the
+  MSBuild project files (``.csproj``, ``.fsproj``, ``.vbproj``, ``.sln``,
+  ``.props``, ``.targets``).
+
+Excluded: anything under ``.git``, ``__pycache__``, ``node_modules``,
+``.venv`` or ``venv``; hypergumbo's own output written into the tree by
+``--out``, recognised by content rather than by extension (a ``.json`` whose
+first bytes hold the ``"analysis_incomplete"`` key every map and tier file
+starts with, sorted keys being part of the output contract), and anything
+under a ``<stem>.slices/`` handler-slice directory. Recognising output by
+content is what lets ``.json`` count as an input at all: an extension rule
+would either drop every JSON schema and manifest or re-pollute the key on
+each run that writes its map into the repository.
+
+v3 counted only 18 source-code suffixes, so editing ``pyproject.toml``, a
+YAML catalogue or an Ansible playbook served stale cached results.
+Sketches written into the tree as ``.md`` still count, because Markdown is
+an analysed language and a sketch file has no content marker.
 
 In both branches the input list is sorted to make order irrelevant; the
 ``sha256`` of the joined input is returned as a 64-char hex digest. An
@@ -68,7 +83,7 @@ field without conditional logic.
 ## Scheme
 
 The top-level ``repo_fingerprint_scheme`` (``identity_schemes.REPO_FINGERPRINT_SCHEME``,
-currently ``hypergumbo-repofp-v3``) identifies this algorithm and its field
+currently ``hypergumbo-repofp-v4``) identifies this algorithm and its field
 rendering, and any algorithm change must bump the scheme version. v2 (WI-bosog)
 added the ``sha256:`` prefix to the AR-record FIELD
 (:func:`compute_repo_fingerprint_field`); v3 replaced it with the scheme's own
@@ -77,17 +92,20 @@ constant), with the digest unchanged (ADR-0035 §"Value labels"). The bare
 digest returned by :func:`compute_repo_fingerprint` (the colon-free cache-dir
 path segment) is unchanged.
 
-That rule is currently violated (INV-pamum): the git branch's switch from the
-``git status`` dirty-file set to hashing HEAD plus the whole source tree landed
-AFTER the v2 bump and did not bump the scheme, so two v2 fingerprints can come
-from different algorithms. The spec's git-branch definition still describes
-the dirty-file algorithm and is stale.
+v4 (ADR-0068) widened the file set to every analyzer input as described
+above and settles INV-pamum: v3 had already moved the git branch from the
+``git status`` dirty-file set to hashing HEAD plus the whole tree without a
+bump, so the v4 bump is the first scheme that names the algorithm in use.
+The bare digest's shape is unchanged; its value changes for any tree holding
+a file v3 skipped.
 
 ## Performance
 
-Both branches read every source file in the tree, which can be slow on
-large repos — measured at 0.12s (pretix, 1366 files) and 1.7s
-(hypergumbo, 1087 files), against analyses that run for minutes. The git
+Both branches read every analyzer input in the tree, which can be slow on
+large repos. The v4 set over hypergumbo itself is 3,466 files: 0.1 s to
+walk and 0.31 s to hash (2026-12-16, one run), against analyses that run
+for minutes; v3 was measured at 0.12s (pretix) and 1.7s (hypergumbo, 1087
+files) on another machine. The git
 branch was previously ~0.01s because it hashed only the dirty set; that
 optimization is gone deliberately (see the security note above) and the
 cost was priced before taking it. The function is intended to run once
@@ -98,14 +116,16 @@ per-file hot loops.
 from __future__ import annotations
 
 import hashlib
+import os
 from .ir import RepoFingerprint
 from .identity_schemes import REPO_FINGERPRINT_PREFIX
 from .safety_zones import repo_inspect_git
+from .taxonomy import get_language
 from pathlib import Path
 
-# Directory names excluded from the non-git branch's file walk. Mirrors
-# the analyzer file-discovery convention so the fingerprint reflects what
-# the analyzers actually consume.
+# Directory names never walked. Mirrors the analyzer file-discovery
+# convention: these hold tooling state and vendored installs, not the
+# repository's own inputs.
 _EXCLUDED_DIR_NAMES = frozenset({
     ".git",
     "__pycache__",
@@ -114,28 +134,51 @@ _EXCLUDED_DIR_NAMES = frozenset({
     "venv",
 })
 
-# Suffixes counted as "source files". Mirrors the set the legacy
-# ``sketch_embeddings._get_repo_state_hash`` used so the cache-invalidation
-# semantics carry over unchanged; see module docstring for the rationale.
-#
-# KNOWN DRIFT, filed separately rather than fixed here: this list names no
-# ``.yaml``, ``.toml``, ``.json``, ``.xml`` or ``Dockerfile``, all of which
-# hypergumbo has analyzers for, so editing a ``pyproject.toml`` or an
-# Ansible playbook does not invalidate the cache. Deriving the set from
-# ``taxonomy.get_language`` was tried and REVERTED: ``.json`` is both a
-# language hypergumbo analyses AND the extension of hypergumbo's own output
-# artifacts, so classifying by extension alone re-pollutes the cache key on
-# every run when a user writes ``--out`` into their repo — the exact defect
-# ``test_non_source_files_excluded`` exists to prevent. Fixing this properly
-# needs an artifact-name exclusion, not an extension rule, and that is a
-# cache-semantics change that has no business riding along with a security
-# fix.
-_SOURCE_EXTENSIONS = frozenset({
-    ".py", ".js", ".ts", ".jsx", ".tsx",
-    ".java", ".go", ".rs", ".rb",
-    ".c", ".cpp", ".h", ".hpp",
-    ".cs", ".php", ".swift", ".kt", ".scala",
+# Files an analyzer or linker reads that the language taxonomy names no
+# language for: dependency manifests and lock lists (Go modules, pip
+# requirements, Pipfile), MSBuild project files the .NET linkers read, and
+# ``.gitignore``, which decides which files analysis walks at all.
+_EXTRA_INPUT_NAMES = frozenset({"go.mod", "go.sum", ".gitignore", "Pipfile"})
+_EXTRA_INPUT_SUFFIXES = frozenset({
+    ".csproj", ".fsproj", ".vbproj", ".sln", ".props", ".targets",
 })
+
+# hypergumbo's own output, written into the tree by ``--out``: a behavior map
+# or tier file is a JSON object whose sorted keys start with
+# ``analysis_incomplete``, and handler slices go under ``<stem>.slices/``.
+# Counting them would change the key on every run (ADR-0068).
+_OUTPUT_SNIFF_BYTES = 256
+_OUTPUT_MARKER = b'"analysis_incomplete"'
+_SLICE_DIR_SUFFIX = ".slices"
+
+
+def _is_analyzer_input(path: Path) -> bool:
+    """True when some analyzer or linker can read ``path`` (repofp-v4).
+
+    Taxonomy-classified files (every language hypergumbo analyses, which
+    includes manifests, configs, schemas, templates and docs), plus the
+    extras above, minus hypergumbo's own output.
+    """
+    name = path.name
+    if name in _EXTRA_INPUT_NAMES or path.suffix in _EXTRA_INPUT_SUFFIXES:
+        return True
+    if name.startswith("requirements") and path.suffix == ".txt":
+        return True
+    if get_language(path) is None:
+        return False
+    if path.suffix == ".json" and _looks_like_hypergumbo_output(path):
+        return False
+    return True
+
+
+def _looks_like_hypergumbo_output(path: Path) -> bool:
+    """True when ``path`` opens like a hypergumbo behavior map or tier file."""
+    try:
+        with path.open("rb") as fh:
+            head = fh.read(_OUTPUT_SNIFF_BYTES)
+    except OSError:
+        return False
+    return _OUTPUT_MARKER in head
 
 
 def _run_git(args: list[str], cwd: Path) -> tuple[int, str]:
@@ -188,26 +231,24 @@ def _hash_file_content(path: Path) -> str:
 
 
 def _iter_non_git_files(repo_root: Path) -> list[Path]:
-    """Walk ``repo_root`` for the non-git branch.
+    """Walk ``repo_root`` for the analyzer inputs both branches hash.
 
-    Returns the sorted list of regular files under ``repo_root`` with
-    any ancestor directory whose name is in ``_EXCLUDED_DIR_NAMES``
-    pruned. Sorting happens at the caller's input-list level too, but
-    presorting here makes the result list directly usable.
+    Returns the sorted list of regular files under ``repo_root`` that
+    :func:`_is_analyzer_input` accepts, never descending into a directory
+    named in ``_EXCLUDED_DIR_NAMES`` or a ``<stem>.slices`` output directory.
     """
     out: list[Path] = []
-    for p in repo_root.rglob("*"):
-        if not p.is_file():
-            continue
-        if p.suffix not in _SOURCE_EXTENSIONS:
-            continue
-        try:
-            rel = p.relative_to(repo_root)
-        except ValueError:  # pragma: no cover — rglob always yields children
-            continue
-        if any(part in _EXCLUDED_DIR_NAMES for part in rel.parts):
-            continue
-        out.append(p)
+    for dirpath, dirnames, filenames in os.walk(repo_root):
+        dirnames[:] = [
+            d for d in dirnames
+            if d not in _EXCLUDED_DIR_NAMES
+            and not d.endswith(_SLICE_DIR_SUFFIX)
+        ]
+        base = Path(dirpath)
+        for name in filenames:
+            p = base / name
+            if p.is_file() and _is_analyzer_input(p):
+                out.append(p)
     out.sort()
     return out
 
@@ -277,8 +318,7 @@ def compute_repo_fingerprint(repo_root: Path) -> str:
     """Compute the spec-defined ``repo_fingerprint`` for ``repo_root``.
 
     See the module docstring for the algorithm and for how it relates to
-    the ``repo_fingerprint`` entry in ``docs/hypergumbo-spec.md``
-    (stale for the git branch, INV-pamum). Returns
+    the ``repo_fingerprint`` entry in ``docs/hypergumbo-spec.md``. Returns
     a 64-char hex ``sha256`` digest.
     """
     if (repo_root / ".git").exists():
