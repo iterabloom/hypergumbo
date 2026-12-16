@@ -250,6 +250,10 @@ Sizes and yields to plan a round by, each from one round on this repository (202
   774 blocks, 5 groups) changed 16, corrected 17 claims its reviewers found false about the code, and
   took the 0.5 count to 158. To find that text, compare each flagged block's text against the
   previous round's after-scan, file by file.
+- **When the new text is not history:** 7 days and about 300 commits after the fourth round, 6
+  flagged blocks (in 6 files) were new text, and all 6 were present-tense rules. A round over
+  those files (2026-12-15: 904 blocks, 4 groups) still changed all 6: 11 blocks of history the
+  score had not flagged, and 10 claims false about the code. The 0.5 count did not move (164).
 - **The scan** takes under 20 seconds on about 2,500 files.
 
 ## Appendix A. Helper listings
