@@ -156,23 +156,23 @@ class TestTheResolvedBackendSet:
             repo_root=tmp_path, environ=env, is_scip_typescript_available=lambda: False, **probes,
         ) == ("rust_analyzer", "scip_python")
 
-    def test_an_arm_not_asked_for_is_not_probed(self, tmp_path: Path) -> None:
+    def test_an_arm_that_is_off_is_not_probed(self, tmp_path: Path) -> None:
         def never() -> bool:
             raise AssertionError("probed a backend nobody enabled")
 
         assert resolved_backend_set(
-            repo_root=tmp_path, environ={ENV: "0"}, is_available=never,
+            repo_root=tmp_path, environ={ENV: "0", SCIP_PYTHON_ENV_VAR: "0"}, is_available=never,
             is_scip_python_available=never, is_scip_typescript_available=never,
         ) == ()
 
     def test_with_nothing_said_this_arm_is_on_when_installed(
         self, tmp_path: Path, a_registered_typescript_arm: None,
     ) -> None:
-        """The built-in default: on. The others stay off, and are not probed."""
+        """The built-in default: on. rust-analyzer waits for an answer and is not probed."""
         def never() -> bool:
             raise AssertionError("probed a backend nobody enabled")
 
-        env = {"XDG_CONFIG_HOME": str(tmp_path / "xdg")}
+        env = {"XDG_CONFIG_HOME": str(tmp_path / "xdg"), SCIP_PYTHON_ENV_VAR: "0"}
         repo = tmp_path / "repo"
         repo.mkdir()
         assert resolved_backend_set(
@@ -190,9 +190,11 @@ class TestTheResolvedBackendSet:
         import hypergumbo_core.scip_typescript_install as install
 
         monkeypatch.setattr(install, "is_scip_typescript_available", lambda **_: True)
-        assert resolved_backend_set(repo_root=tmp_path, environ={ENV: "1"}) == ("scip_typescript",)
+        assert resolved_backend_set(
+            repo_root=tmp_path, environ={ENV: "1", SCIP_PYTHON_ENV_VAR: "0"}) == ("scip_typescript",)
         monkeypatch.setattr(install, "is_scip_typescript_available", lambda **_: False)
-        assert resolved_backend_set(repo_root=tmp_path, environ={ENV: "1"}) == ()
+        assert resolved_backend_set(
+            repo_root=tmp_path, environ={ENV: "1", SCIP_PYTHON_ENV_VAR: "0"}) == ()
 
 
 class TestTheInstallSteps:

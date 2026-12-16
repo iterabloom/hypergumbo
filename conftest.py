@@ -85,15 +85,18 @@ def _hg_environment_restored_after_test() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
-def _hg_scip_typescript_backend_off(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Keep the scip-typescript backend out of every test that does not ask for it.
+def _hg_installed_backends_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep installed backends out of every test that does not ask for one.
 
-    The backend is on by default whenever its binary is installed, so a test
-    that surveys a TypeScript or JavaScript fixture would measure the merged
+    scip-python and scip-typescript are on by default whenever their binary is
+    installed, so a test that surveys a Python or TypeScript fixture would measure the merged
     map of both arms on a machine that has the binary and the syntax arm
     alone on one (CI) that does not: whether it passed would depend on what
-    is installed where it ran. Turned off here by its environment variable,
-    the backend's documented off-switch. A test about the backend sets the
+    is installed where it ran. Turned off here by their environment variables,
+    the documented off-switch. rust-analyzer and scip-java are asked about
+    instead, and a test has no terminal, so a Rust fixture would stop the
+    command wherever rust-analyzer is installed: here neither counts as
+    installed when the question is considered. A test about the backend sets the
     variable itself (``monkeypatch.setenv(..., "1")``, or ``delenv`` to
     test the default) or injects its gate; the recorded indexes stand in for
     the binary. Set up after ``_hg_environment_restored_after_test`` (defined
@@ -101,6 +104,8 @@ def _hg_scip_typescript_backend_off(monkeypatch: pytest.MonkeyPatch) -> None:
     ``monkeypatch`` has undone the write when it compares.
     """
     monkeypatch.setenv("HYPERGUMBO_SCIP_TYPESCRIPT", "0")
+    monkeypatch.setenv("HYPERGUMBO_SCIP_PYTHON", "0")
+    monkeypatch.setattr("hypergumbo_core.backend_consent._installed", lambda _backend, _root: False)
 
 
 def _find_venv_dir() -> Path | None:

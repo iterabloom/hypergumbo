@@ -65,16 +65,16 @@ import subprocess  # nosec B404 — required for the scip-python invocation
 from pathlib import Path
 from typing import Any, Callable, Dict, Mapping, Optional
 
+from hypergumbo_core.node_memory import with_heap_limit
 from hypergumbo_core.safety_zones import backend_index_scip_python
 from hypergumbo_core.scip_python_install import SCIP_PYTHON_BINARY
 from hypergumbo_core.tool_path import Which, outside_environment, resolve_outside
 
 
-#: V8's fatal-error text when the heap limit is reached. The default limit
-#: (~4 GB) is too small for a large project: a tree of a couple thousand
-#: Python files can need about twice that (``--max-old-space-size=9000``).
-#: The limit is the user's to set -- it is memory on their machine -- so the
-#: failure names the knob instead of raising it. (history: WI-nijod)
+#: V8's fatal-error text when the heap limit is reached. The limit is set from
+#: the machine's memory (:mod:`hypergumbo_core.node_memory`) unless the user set
+#: one, so this is met when the machine or the user's own limit is too small for
+#: the project; the failure names the knob.
 _NODE_HEAP_EXHAUSTED = b"JavaScript heap out of memory"
 
 
@@ -166,7 +166,7 @@ def run_scip_python_index(
     try:
         completed = run(  # nosec B603 — argv is built here from a resolved binary
             argv, cwd=str(cwd), capture_output=True, timeout=timeout_sec, check=False,
-            env=index_environment(project, env),
+            env=with_heap_limit(index_environment(project, env)),
         )
     except subprocess.TimeoutExpired as exc:
         stderr = exc.stderr if isinstance(exc.stderr, bytes) else b""

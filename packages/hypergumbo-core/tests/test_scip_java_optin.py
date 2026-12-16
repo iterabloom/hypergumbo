@@ -326,11 +326,11 @@ class TestTheTrustGrant:
 class TestTheResolvedBackendSet:
     def test_it_names_the_arm_when_it_will_run(self, tmp_path: Path) -> None:
         assert resolved_backend_set(
-            repo_root=tmp_path, environ={ENV: "1", **TS_OFF},
+            repo_root=tmp_path, environ={ENV: "1", **TS_OFF, "HYPERGUMBO_SCIP_PYTHON": "0"},
             is_scip_java_available=lambda: True,
         ) == ("scip_java",)
         assert resolved_backend_set(
-            repo_root=tmp_path, environ={ENV: "1", **TS_OFF},
+            repo_root=tmp_path, environ={ENV: "1", **TS_OFF, "HYPERGUMBO_SCIP_PYTHON": "0"},
             is_scip_java_available=lambda: False,
         ) == ()
 
@@ -341,9 +341,9 @@ class TestTheResolvedBackendSet:
 
         monkeypatch.setattr(install, "is_scip_java_available", lambda **_: True)
         assert resolved_backend_set(
-            repo_root=tmp_path, environ={ENV: "1", **TS_OFF}) == ("scip_java",)
+            repo_root=tmp_path, environ={ENV: "1", **TS_OFF, "HYPERGUMBO_SCIP_PYTHON": "0"}) == ("scip_java",)
         monkeypatch.setattr(install, "is_scip_java_available", lambda **_: False)
-        assert resolved_backend_set(repo_root=tmp_path, environ={ENV: "1", **TS_OFF}) == ()
+        assert resolved_backend_set(repo_root=tmp_path, environ={ENV: "1", **TS_OFF, "HYPERGUMBO_SCIP_PYTHON": "0"}) == ()
 
 
 class TestTheProbes:
