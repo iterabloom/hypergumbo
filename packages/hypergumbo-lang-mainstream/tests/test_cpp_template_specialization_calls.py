@@ -545,6 +545,65 @@ def test_another_namespaces_member_is_not_the_one_declared(tmp_path: Path) -> No
     )) == {"a": [None], "b": ["Tr<int>::W"]}
 
 
+def test_a_name_can_be_a_bases(tmp_path: Path) -> None:
+    """In a class a name is looked up in its bases before the namespaces
+    around it, and so is the function a call names. A template instance's
+    typedef of its own parameter is no type here, nor is any member of a
+    template with specializations."""
+    calls = _callers(tmp_path, (
+        "namespace io {\nstruct W;\n"
+        "template <class P> struct Tr { static void m() {} };\n"
+        "template <> struct Tr<int> { static void m() {} };\n"
+        "template <> struct Tr<bool> { static void m() {} };\n"
+        "template <class P> void Put(W* w, const P& p) { Tr<P>::m(); }\n"
+        "struct Hides { void Put(W* w, int x) {} }; struct Below : Hides {};\n"
+        "struct K : Below { void k1(W* w, int x) { Put(w, x); } };\n"
+        "}\nnamespace app {\nusing Id = int; using Other = int; using Third = int; using Item = int; using Plain = int;\n"
+        "struct Base { using Id = bool; struct Deep {}; }; struct Mid : Base {};\n"
+        "template <class T> struct Of { using Other = T; using Plain = bool; };\n"
+        "template <class T> struct Sp { using Third = bool; }; template <> struct Sp<int> {};\n"
+        "template <class T> struct Dep : Of<T> { void n1(io::W* w, Plain x) { io::Put(w, x); } };\n"
+        "struct L { using Item = bool; }; struct R { using Item = int; };\n"
+        "template <class T> struct D : Mid, Of<int>, Sp<bool>, L, R, Gone {\n"
+        "Id mId;\n"
+        "void d1(io::W* w) { io::Put(w, mId); }\nvoid d2(io::W* w, Id x) { io::Put(w, x); }\n"
+        "void d3(io::W* w, Other x) { io::Put(w, x); }\nvoid d4(io::W* w, Plain x) { io::Put(w, x); }\n"
+        "void d5(io::W* w, Third x) { io::Put(w, x); }\nvoid d6(io::W* w, Item x) { io::Put(w, x); }\n"
+        "void d7(io::W* w, Deep x) { io::Put(w, x); }\nvoid d8(io::W* w, app::Id x) { io::Put(w, x); }\n"
+        "};\nstruct Loop : Loop::In { struct In : Loop {}; void l1(io::W* w, Id x) { io::Put(w, x); } };\n"
+        "void free(io::W* w, Id x) { io::Put(w, x); }\n}\n"
+    ))
+    found = {c.rpartition("::")[2]: [x for x in r if x] for c, r in calls.items()}
+    assert {c: r for c, r in found.items() if c not in ("Put", "k1")} == {
+        "d1": ["Tr<bool>::m"], "d2": ["Tr<bool>::m"], "d3": [], "d4": ["Tr<bool>::m"], "d5": [],
+        "d6": [], "d7": ["Tr::m"], "d8": ["Tr<int>::m"], "l1": ["Tr<int>::m"], "n1": ["Tr<int>::m"],
+        "free": ["Tr<int>::m"],
+    }
+    assert found["k1"] in ([], ["Hides::Put"])
+
+
+def test_an_arguments_namespace_can_have_a_better_function(tmp_path: Path) -> None:
+    """A call looks in the namespaces of its arguments' types as well: their
+    own, their bases', their template arguments'. C++ prefers the plain
+    ``app::Put``."""
+    calls = _callers(tmp_path, (
+        "namespace io {\nstruct W; template <class T> struct Box {};\n"
+        "template <class P> struct Tr { static void m() {} };\n"
+        "template <> struct Tr<int> { static void m() {} };\n"
+        "template <class P> void Put(W* w, const P& p) { Tr<P>::m(); }\n}\n"
+        "namespace app {\nstruct Shape { struct Inner {}; };\nvoid Put(io::W* w, const Shape& s) {}\n}\n"
+        "namespace far { struct Round : app::Shape {}; struct Plain {}; }\n"
+        "namespace io {\n"
+        "void a(W* w, app::Shape x) { Put(w, x); }\nvoid b(W* w, app::Shape::Inner x) { Put(w, x); }\n"
+        "void c(W* w, far::Round x) { Put(w, x); }\nvoid d(W* w, Box<app::Shape> x) { Put(w, x); }\n"
+        "void e(W* w, far::Plain x) { Put(w, x); }\nvoid f(W* w, int x) { Put(w, x); }\n}\n"
+        "void g(io::W* w, app::Shape x) { io::Put(w, x); }\n"
+    ))
+    assert {c: [x for x in r if x] for c, r in calls.items() if c != "Put"} == {
+        "a": [], "b": [], "c": [], "d": [], "e": ["Tr::m"], "f": ["Tr<int>::m"], "g": ["Tr::m"],
+    }
+
+
 def test_a_value_is_its_number_not_its_spelling(tmp_path: Path) -> None:
     """``G<0x10>`` is ``G<16>``. A constant's value is not read: where the
     template has a specialization for one, a number may be it."""

@@ -630,6 +630,10 @@ class CppTemplates:
         self._meanings: dict[str, CppType] = {}
         self._reading: set[str] = set()
         self._classes: dict[str, list[ClassRecord]] = {}
+        #: Last names of the templates with a specialization, and each class's
+        #: direct bases by full name, once asked.
+        self._specialized: set[str] = set()
+        self._bases: dict[str, tuple[tuple[str, bool], ...]] = {}
         self._functions: dict[str, list[FunctionRecord]] = {}
         #: ``template <> void Tp<int>::f()``: the class and the member as
         #: written, the place and the position.
@@ -714,6 +718,7 @@ class CppTemplates:
             start = outside.rfind("<")
             template = name[:start]
             pattern = parse_type(f"X{name[start:]}").args
+            self._specialized.add(template.rpartition("::")[2])
         else:
             self._types.add(qualified)
             if variables:
@@ -857,18 +862,14 @@ class CppTemplates:
 
     def _find(self, name: str, place: Place) -> Optional[tuple[str, str]]:
         """What ``name`` is from ``place``: ``("type" | "alias" | "opaque",
-        full name)``, None when the tree does not say."""
-        def known(full: str) -> Optional[tuple[str, str]]:
-            if full in self._aliases:
-                return "alias", full
-            if full in self._alias_templates:
-                return "opaque", full
-            return ("type", full) if full in self._types or full in self._named else None
-
+        full name)``, None when the tree does not say. A class scope also has
+        the names its bases declare, after its own."""
+        known = self._known
         if name.startswith("::"):
             return known(name[2:])
         for end in range(len(place.scope), -1, -1):
-            found = known("::".join([*place.scope[:end], name]))
+            outer = "::".join(place.scope[:end])
+            found = known(f"{outer}::{name}" if outer else name) or self._inherited(outer, name)
             if found is not None:
                 return found
         head, separator, rest = name.partition("::")
@@ -882,6 +883,60 @@ class CppTemplates:
             if (found := known("::".join([*place.scope[:end], module, name]))) is not None
         }
         return supplied.pop() if len(supplied) == 1 else ("opaque", name) if supplied else None
+
+    def _known(self, full: str) -> Optional[tuple[str, str]]:
+        """What the tree declares under this full name."""
+        if full in self._aliases:
+            return "alias", full
+        if full in self._alias_templates:
+            return "opaque", full
+        return ("type", full) if full in self._types or full in self._named else None
+
+    def _inherited(self, owner: str, name: str) -> Optional[tuple[str, str]]:
+        """What ``name`` is as a member of a base of the class ``owner``: the
+        nearest base that declares it answers, two that declare it apart are
+        ``opaque``. So is a member of a template instance that depends on the
+        instance: an alias of its parameter, any member where the template
+        has specializations. A base the tree does not define says nothing."""
+        for bases in self._levels(owner):
+            hits = set()
+            for base, template in bases:
+                found = self._known(f"{base}::{name}")
+                if found is None:
+                    continue
+                if (template and base.rpartition("::")[2] in self._specialized) or (
+                    found[0] == "alias" and "$" in repr(self._aliased(found[1], 0))
+                ):
+                    found = "opaque", found[1]
+                hits.add(found)
+            if hits:
+                return hits.pop() if len(hits) == 1 else ("opaque", name)
+        return None
+
+    def _levels(self, owner: str) -> Iterator[list[tuple[str, bool]]]:
+        """The bases of the class ``owner``, nearest level first: full name,
+        and whether it is written as a template's instance. Each once, and
+        ``_VISITS`` at most."""
+        seen = {owner}
+        level = [owner]
+        while level and len(seen) <= _VISITS:
+            bases = dict.fromkeys(b for c in level for b in self._bases_of(c) if b[0] not in seen)
+            level = [name for name, _template in bases]
+            seen.update(level)
+            yield list(bases)
+
+    def _bases_of(self, owner: str) -> tuple[tuple[str, bool], ...]:
+        """The direct bases of the class ``owner`` a name in it is looked up
+        in: not one that depends on the class's own template parameters."""
+        if owner not in self._bases:
+            self._bases[owner] = ()  # while it is read: ``struct A : A::B``
+            self._bases[owner] = tuple(dict.fromkeys(
+                (base.name, base.args is not None)
+                for record in self._classes.get(owner, ()) for written in record.bases
+                if (base := self._canonical(written, record.place)) != OPAQUE
+                and "$" not in repr(base)
+            ))
+        return self._bases[owner]
 
     def _canonical(self, written: CppType, place: Place, depth: int = 0) -> CppType:
         """``written`` with every name full and every alias replaced; a
@@ -1245,23 +1300,47 @@ class CppTemplates:
         )
 
     def _functions_meant(self, name: str, place: Place, given: list[CppType]) -> list[FunctionRecord]:
-        """The overloads ``name`` means: the nearest enclosing scope that
-        declares it, the file's using-declarations and directives, then the
-        namespaces of the arguments' types (argument-dependent lookup)."""
+        """The overloads ``name`` means: those of the nearest enclosing scope
+        that declares it, else of the file's using-declarations and
+        directives; with them, for a name written alone, those of the
+        namespaces of the arguments' types (argument-dependent lookup). A
+        member of the caller's class, its own or inherited, hides them all."""
+        named: Optional[list[str]] = None
         for end in range(len(place.scope), -1, -1):
             outer = "::".join(place.scope[:end])
-            found = self._functions.get(f"{outer}::{name}" if outer else name)
-            if found is not None:
-                return found
-            if any(name in r.members for r in self._classes.get(outer, ())):
-                return []  # a member of the caller's class hides the function
-        if "::" not in name and name in self._usings.get(place.path, {}):
-            return self._functions.get(self._usings[place.path][name], [])
-        spaces = list(dict.fromkeys(self._wildcards.get(place.path, ())))
+            full = f"{outer}::{name}" if outer else name
+            if named is None and full in self._functions:
+                named = [full]
+            if outer in self._classes and any(
+                name in r.members for c in self._lineage(outer) for r in self._classes.get(c, ())
+            ):
+                return []
+        if named is None:
+            used = self._usings.get(place.path, {}).get(name)
+            named = [used] if used is not None else [
+                f"{s}::{name}" for s in self._wildcards.get(place.path, ())]
         if "::" not in name:
-            spaces += dict.fromkeys("::".join(split_outside_arguments(g.name, "::")[:-1]) for g in given)
-        supplied = [f for s in spaces for f in self._functions.get(f"{s}::{name}", ())]
-        return list(dict.fromkeys(supplied))
+            named += [f"{s}::{name}" if s else name for g in given for s in self._spaces_of(g)]
+        return list(dict.fromkeys(
+            f for full in dict.fromkeys(named) for f in self._functions.get(full, ())))
+
+    def _lineage(self, owner: str) -> Iterator[str]:
+        """The class ``owner`` and each of its bases."""
+        yield owner
+        for bases in self._levels(owner):
+            yield from (name for name, _template in bases)
+
+    def _spaces_of(self, of: CppType) -> set[str]:
+        """The namespaces argument-dependent lookup reads for an argument of
+        this type: its own, its bases', its template arguments'."""
+        found: set[str] = set()
+        for name in self._lineage(of.name):
+            segments = split_outside_arguments(name, "::")[:-1]
+            while segments and "::".join(segments) in self._types:
+                segments.pop()  # a class around it
+            if segments or name in self._types:
+                found.add("::".join(segments))
+        return found.union(*(self._spaces_of(a) for a in of.args or ()))
 
     def _deduce(
         self, function: FunctionRecord, explicit: Optional[tuple[str, ...]],
