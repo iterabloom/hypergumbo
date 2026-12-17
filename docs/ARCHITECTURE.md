@@ -15,16 +15,16 @@ for focused LLM context.
 
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
-- **454** Python modules: 153 in the language packages, of which 121 register an analyzer; 66 linkers (Protocol 11, Bridge 12, Framework 32, Infrastructure 11); 177 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 43 tracker
-- **78646** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 18578, of which 10614 are functions, methods or classes
-- **319462** edges, test code included, by type:
-  - calls: 178167
-  - contains: 73181
-  - imports: 28872
-  - references: 18427
-  - instantiates: 15276
-  - module_attr_ref: 3256
-  - other: 2283
+- **456** Python modules: 155 in the language packages, of which 121 register an analyzer; 66 linkers (Protocol 11, Bridge 12, Framework 32, Infrastructure 11); 177 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 43 tracker
+- **79118** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 18818, of which 10747 are functions, methods or classes
+- **321580** edges, test code included, by type:
+  - calls: 179344
+  - contains: 73615
+  - imports: 29071
+  - references: 18633
+  - instantiates: 15361
+  - module_attr_ref: 3262
+  - other: 2294
 
 ## Package Architecture
 
@@ -242,7 +242,7 @@ A relationship between two symbols (e.g., function calls).
 - `evidence_lang`: Language for confidence scoring
 - `is_resolved`: Whether `dst` is a real, in-repo (first-party) symbol node present in the graph (ADR-0037 ruling 1 — resolution names in-repo-ness, NOT target-identification). External/stdlib targets are materialized as `external_symbol` placeholder nodes and are always `is_resolved=False` even though the dst node exists (present-but-synthetic, not absent). The producer-time value (Edge.create default True) is ADVISORY; the finalize edge-resolution sub-step's verdict is what serializes.
 - `dst_ref`: Structured identity for the dst endpoint. Populated on every `is_resolved=False` edge after the finalize edge-resolution sub-step (`None` only for an unidentified dangling reference whose id cannot be parsed); `None` for in-repo (`is_resolved=True`) dsts. Canonical source of truth for external-target identity — the legacy `dst` string is built from the same `ExternalRef`. The fourth cell (`is_resolved=True` + populated `dst_ref`) is never produced (ADR-0037 ruling 1 table).
-- `derived_from`: Symbol (or Edge) IDs of the INPUT records the producer consumed to construct this Edge (INV-rukor) — the records whose presence decided it, e.g. the unresolved edge a linker resolved or the inheritance edges a dispatch walked. Ids the producer MINTED in the same run are not consumed and are left out, so a pass that builds both ends from a file scan records ``[]`` — a positive "consumed nothing", distinct from ``None``. A value naming only the endpoints is legal where the endpoints ARE the whole derivation, and every such linker site declares why in its source (``test_edge_derived_from.py``). Populated by linkers; None for analyzer-originated edges. A linker that resolves a stub to a target already reached by a resolved edge mints no edge to carry this, and states the consumption on the stub instead (``meta["consumed_by"]``, ADR-0057 §14.1). Axis note: this is PROVENANCE (PROV wasDerivedFrom, ADR-0030), not identity-*of-this-edge*; it carries ``# axis: identity`` because it holds identity *references* to other records (the same rationale as ``src``/``dst``), and it does NOT participate in ``edge_key``/dedup.
+- `derived_from`: Symbol (or Edge) IDs of the INPUT records the producer consumed to construct this Edge (INV-rukor) — the records whose presence decided it, e.g. the unresolved edge a linker resolved or the inheritance edges a dispatch walked. Ids the producer MINTED in the same run are not consumed and are left out, so a pass that builds both ends from a file scan records ``[]`` — a positive "consumed nothing", distinct from ``None``. A value naming only the endpoints is legal where the endpoints ARE the whole derivation, and every such linker site declares why in its source (``test_edge_derived_from.py``). Populated by linkers; None for an analyzer's edge, whose derivation is the syntax tree, unless another symbol decided it (a C++ call that reaches a template specialization through a function template names that function). A linker that resolves a stub to a target already reached by a resolved edge mints no edge to carry this, and states the consumption on the stub instead (``meta["consumed_by"]``, ADR-0057 §14.1). Axis note: this is PROVENANCE (PROV wasDerivedFrom, ADR-0030), not identity-*of-this-edge*; it carries ``# axis: identity`` because it holds identity *references* to other records (the same rationale as ``src``/``dst``), and it does NOT participate in ``edge_key``/dedup.
 - `confidence_source`: Provenance of the ``confidence`` value (ADR-0039 ruling 2), one of ``VALID_CONFIDENCE_SOURCES`` — ``evidence_derived`` / ``emitter_constant`` / ``corroborated``. See ``VALID_CONFIDENCE_SOURCES`` for the enumeration and re-evaluation trigger.
 - `attribution`: ADR-0057 §6 provenance slot, set only by the merge pass when two producers' edges for one ``(src, dst, edge_type)`` are folded: ``{field: [pass_id, ...]}`` for ``confidence`` / ``evidence_type`` — who holds the value the scalar carries. ``None`` (and omitted from the dict form) on every other edge.
 - `alternatives`: ADR-0057 §6 candidate set on a folded edge: ``{field: [{"value", "origin": [pass_id, ...]}]}`` for the values the scalar does not carry; under ``confidence_source="corroborated"`` both producers' original confidences are here.
@@ -282,12 +282,12 @@ The project's own symbols with the highest `score = in_degree * (1 + ln(1 + out_
 
 | Symbol | Kind | Score | Location |
 |--------|------|-------|----------|
-| `Symbol` | class | 2329.9 | hypergumbo_core/ir.py |
-| `node_text` | function | 1815.1 | hypergumbo_core/analyze/base.py |
-| `Span` | class | 1330.3 | hypergumbo_core/ir.py |
+| `Symbol` | class | 2334.7 | hypergumbo_core/ir.py |
+| `node_text` | function | 1842.1 | hypergumbo_core/analyze/base.py |
+| `Span` | class | 1333.4 | hypergumbo_core/ir.py |
 | `Edge.create` | method | 1143.8 | hypergumbo_core/ir.py |
 | `TreeSitterAnalyzer` | class | 1037.6 | hypergumbo_core/analyze/base.py |
-| `iter_tree` | function | 925.9 | hypergumbo_core/analyze/base.py |
+| `iter_tree` | function | 921.1 | hypergumbo_core/analyze/base.py |
 | `Edge` | class | 912.8 | hypergumbo_core/ir.py |
 | `AnalysisRun` | class | 863.5 | hypergumbo_core/ir.py |
 | `make_symbol_id` | function | 717.7 | hypergumbo_core/analyze/base.py |
@@ -830,6 +830,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_lang_mainstream.c_def_use`**: C def/use extractor for intraprocedural dataflow (ADR-0017 §1c, WI-...
 - **`hypergumbo_lang_mainstream.cmake`**: CMake analysis pass using tree-sitter-cmake.
 - **`hypergumbo_lang_mainstream.cpp`**: C++ analysis pass using tree-sitter-cpp.
+- **`hypergumbo_lang_mainstream.cpp_templates`**: Which class-template specialization a C++ call reaches, read from t...
+- **`hypergumbo_lang_mainstream.cpp_xpcom`**: What Gecko's XPCOM and cycle-collection macros declare in a C++ class.
 - **`hypergumbo_lang_mainstream.csharp`**: C# analysis pass using tree-sitter-c-sharp.
 - **`hypergumbo_lang_mainstream.css`**: CSS stylesheet analysis using tree-sitter-css.
 - **`hypergumbo_lang_mainstream.dockerfile`**: Dockerfile analysis pass using tree-sitter-dockerfile.
@@ -1105,8 +1107,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: b89b7a83a300
-  commit_count: 11528
+  commit: e9c9cd5691ec
+  commit_count: 11542
   hypergumbo: 11.1.0
   python: 3.12.3
 -->

@@ -1386,11 +1386,33 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 "dead-code walk steps from a constructed type onto each "
                 "member it ``contains`` that carries one of the four values "
                 "(``construction.runs_with_type_hops``); an absent key or "
-                "another value confers nothing.",
+                "another value confers nothing. The C++ analyzer also writes "
+                "'trait_impl' on the nsISupports and cycle-collection members "
+                "an XPCOM macro defines (``cpp_xpcom``), which smart pointers "
+                "and the collector call.",
                 write_discipline=DISCIPLINE_SINGLE_WRITER,
                 discipline_note="Writers partition by language: each "
                 "analyzer stamps only the method Symbols it emits for its own "
                 "language, once per Symbol, so one writer reaches a record."),
+    MetaKeySpec("expanded_from_macro", AXIS_SYMBOL_META,
+                "On a Symbol no declaration of the file spells, the macro "
+                "whose expansion defines it, by name ('NS_IMPL_ISUPPORTS' on "
+                "``Foo::QueryInterface``). The symbol sits at the macro "
+                "call's span. Written by the C++ analyzer from its XPCOM "
+                "macro table (``cpp_xpcom.XPCOM_MACROS``).",
+                write_discipline=DISCIPLINE_SINGLE_WRITER,
+                discipline_note="Sole writer: the C++ analyzer "
+                "(``cpp._emit_xpcom_members``)."),
+    MetaKeySpec("declares_interfaces", AXIS_SYMBOL_META,
+                "On a C++ class, the XPIDL interfaces whose methods an "
+                "``NS_DECL_NSIFOO`` macro in its body declares, each spelled "
+                "as the written base it matches without case ('nsIObserver' "
+                "for ``NS_DECL_NSIOBSERVER``). A macro no written base "
+                "spells is not recorded. Written by the C++ analyzer "
+                "(``cpp_xpcom``).",
+                write_discipline=DISCIPLINE_SINGLE_WRITER,
+                discipline_note="Sole writer: the C++ analyzer "
+                "(``cpp._emit_xpcom_members``)."),
     MetaKeySpec("abstract", AXIS_SYMBOL_META,
                 "True on abstract class / method Symbols. "
                 "Distinguishes interface-like classes from "

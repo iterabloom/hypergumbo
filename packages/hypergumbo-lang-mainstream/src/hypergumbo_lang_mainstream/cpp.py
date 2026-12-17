@@ -16,6 +16,13 @@ This analyzer uses tree-sitter to parse C++ files and extract:
   recovery (``class EXPORT X : B {``, ``class X FINAL : B {``, a member
   macro call with no ``;``) are blanked for the parse of a damaged file
   (``CppAnalyzer.parse_source``, ``_cpp_macro_respelling``; WI-divus)
+- Gecko's XPCOM and cycle-collection macros (``cpp_xpcom``, one table):
+  their calls are blanked for the parse of every file that makes one, the
+  members they DEFINE are ``method`` symbols at the macro
+  (``Foo::QueryInterface`` at ``NS_IMPL_ISUPPORTS``, with
+  ``meta.expanded_from_macro``), and those they only declare join the
+  class's ``virtual_members`` / ``override_members``
+  (``_emit_xpcom_members``)
 - Base classes: a class or struct with a base list records it in
   ``meta["base_classes"]`` (``_extract_base_classes_cpp``) for the
   inheritance linker, and ``meta["virtual_members"]`` /
@@ -335,6 +342,9 @@ from hypergumbo_lang_mainstream.c import c_family_is_not_a_call
 from hypergumbo_lang_mainstream.cpp_templates import (
     READ_NODES, CppTemplates, CppType, Place, Reached, call_arguments,
     explicit_arguments, parse_type, place_of_call, qualified_callee,
+)
+from hypergumbo_lang_mainstream.cpp_xpcom import (
+    foreign_definitions, xpcom_macro_calls, xpcom_members, xpcom_parse,
 )
 from hypergumbo_lang_mainstream.header_owner import headers_owned_by
 from hypergumbo_lang_mainstream.include_closure import IncludeClosure
@@ -4093,6 +4103,108 @@ def _cpp_macro_respelling(tree: "tree_sitter.Tree", source: bytes) -> bytes:
     return bytes(out)
 
 
+def _xpcom_qualified_name(
+    scope: "tree_sitter.Node", source: bytes, name: str, unit: Optional[str],
+) -> str:
+    """The full name of the member ``name`` an XPCOM macro at namespace scope
+    defines (``Foo::AddRef``, spelled with the macro's class argument): under
+    the enclosing namespaces, with the trailing ones the class argument
+    repeats dropped segment by segment (``NS_IMPL_ISUPPORTS(cache::ReadStream,
+    ..)`` in ``namespace mozilla::dom::cache`` is
+    ``mozilla::dom::cache::ReadStream``), and at the global namespace for a
+    ``::``-rooted argument."""
+    chain = [
+        part for label in _cpp_scope_chain(scope, source, anonymous=unit)
+        for part in label.split("::")
+    ]
+    written = name.split("::")
+    if not written[0]:
+        chain, written = [], written[1:]
+    for overlap in range(min(len(written), len(chain)), 0, -1):
+        if chain[-overlap:] == written[:overlap]:
+            chain = chain[:-overlap]
+            break
+    return "::".join([*chain, *written])
+
+
+def _emit_xpcom_members(
+    analysis: FileAnalysis,
+    tree: "tree_sitter.Tree",
+    source: bytes,
+    file_path: Path,
+    rel_path: str,
+    run: AnalysisRun,
+    foreign: frozenset[str],
+) -> None:
+    """The members Gecko's XPCOM macros declare or define in this file
+    (``cpp_xpcom``): a defined one is a ``method`` at the macro's span unless
+    the file defines that qualified name by hand; a declared one joins its
+    class's ``virtual_members`` / ``override_members``; ``NS_DECL_NSIFOO``
+    adds ``nsIFoo`` to the class's ``declares_interfaces``."""
+    calls = xpcom_macro_calls(tree, source, foreign)
+    if not calls:
+        return
+    classes = {
+        node.id: symbol for symbol in analysis.symbols
+        if symbol.kind in _CPP_TYPE_KINDS
+        and (node := analysis.node_for_symbol.get(symbol.id)) is not None
+    }
+    bases = {key: list((sym.meta or {}).get("base_classes") or ()) for key, sym in classes.items()}
+    taken = {s.qualified_name for s in analysis.symbols if s.kind == "method"}
+    unit = _cpp_unit(rel_path)
+    file_stable_id = _analyzer._file_anchor(rel_path)
+    for found in xpcom_members(tree, calls, bases):
+        cls = classes.get(found.owner.id) if found.owner is not None else None
+        if found.owner is not None and cls is None:
+            continue  # a class the analyzer did not mint (unnamed)
+        if not found.defined:
+            assert cls is not None  # a declaration sits in a class body
+            meta = cls.meta = cls.meta or {}
+            if found.interface is not None:
+                keys: tuple[str, ...] = ("declares_interfaces",)
+                value = found.interface
+            else:
+                keys, value = ("virtual_members", "override_members"), found.member
+            for key in keys:
+                meta[key] = sorted({*meta.get(key, ()), value})
+            continue
+        name = f"{cls.name if cls is not None else found.written}::{found.member}"
+        qualified = (
+            f"{cls.qualified_name or cls.name}::{found.member}" if cls is not None
+            else _xpcom_qualified_name(found.scope, source, name, unit)
+        )
+        name = name.removeprefix("::")
+        if qualified in taken:
+            continue
+        taken.add(qualified)
+        call = found.call
+        start_line = source.count(b"\n", 0, call.start) + 1
+        end_line = source.count(b"\n", 0, call.end) + 1
+        symbol = Symbol(
+            id=_make_symbol_id(str(file_path), start_line, end_line, name, "method"),
+            name=name,
+            qualified_name=qualified,
+            kind="method",
+            language="cpp",
+            path=str(file_path),
+            span=Span(
+                start_line=start_line, end_line=end_line,
+                start_col=call.start - (source.rfind(b"\n", 0, call.start) + 1),
+                end_col=call.end - (source.rfind(b"\n", 0, call.end) + 1),
+            ),
+            origin=PASS_ID,
+            origin_run_id=run.execution_id,
+            meta={"expanded_from_macro": call.name, "runs_with_type": "trait_impl"},
+            stable_id=_analyzer.compute_stable_id(
+                found.scope, kind="method", name=name,
+                qualified_name=_cpp_scope_slot(found.scope, source, name),
+                file_stable_id=file_stable_id,
+            ),
+        )
+        analysis.add_symbol(symbol)
+        analysis.symbol_by_name.setdefault(name, symbol)
+
+
 #: The kinds that define a type a forward declaration names.
 _CPP_TYPE_KINDS = frozenset({"class", "struct", "union"})
 
@@ -4165,10 +4277,15 @@ class CppAnalyzer(TreeSitterAnalyzer):
     ) -> "tuple[bytes, tree_sitter.Tree]":
         """The file's own bytes and, for a damaged file, the parse with its
         class macros blanked when that has less damage
-        (``_cpp_macro_respelling``, ``c_family_reparse``; WI-divus). The
+        (``_cpp_macro_respelling``, ``c_family_reparse``; WI-divus); for a
+        file that calls Gecko's XPCOM macros, those calls blanked first and
+        the class macros then whenever that adds no damage (``xpcom_parse``). The
         analyzer reads text from the bytes, which the respelling does not
         change; both passes reparse through here, so they read one tree."""
         tree = parser.parse(source)
+        calls = xpcom_macro_calls(tree, source, self._xpcom_foreign or frozenset())
+        if calls:
+            return source, xpcom_parse(parser, source, calls, _cpp_macro_respelling)
         if not tree.root_node.has_error:
             return source, tree
         return source, c_family_reparse(
@@ -4201,6 +4318,9 @@ class CppAnalyzer(TreeSitterAnalyzer):
     #: The class every forward declaration or elaborated specifier would
     #: mint; ``post_process`` keeps one per class the run never defines.
     _forward_classes: Optional[list[Symbol]] = None
+    #: The XPCOM table macros the run's tree ``#define``s with its own meaning
+    #: (``cpp_xpcom.foreign_definitions``), live only inside ``analyze()``.
+    _xpcom_foreign: Optional[frozenset[str]] = None
 
     def analyze(
         self, repo_root: Path, max_files: Optional[int] = None,
@@ -4214,6 +4334,9 @@ class CppAnalyzer(TreeSitterAnalyzer):
         self._include_closure = IncludeClosure(repo_root)
         self._table_symbols = []
         self._forward_classes = []
+        self._xpcom_foreign = foreign_definitions(
+            (str(path), path.read_bytes()) for path in find_cpp_files(repo_root)
+        )
         try:
             result = super().analyze(repo_root, max_files)
             result.import_scopes = dict(self._import_scopes)
@@ -4227,6 +4350,7 @@ class CppAnalyzer(TreeSitterAnalyzer):
             self._include_closure = None
             self._table_symbols = None
             self._forward_classes = None
+            self._xpcom_foreign = None
 
     def post_process(
         self,
@@ -4256,6 +4380,9 @@ class CppAnalyzer(TreeSitterAnalyzer):
         analysis = _extract_symbols_from_tree(
             tree, source, file_path, rel_path, run, prototypes=self._prototypes,
             forward_classes=self._forward_classes, templates=self._templates,
+        )
+        _emit_xpcom_members(
+            analysis, tree, source, file_path, rel_path, run, self._xpcom_foreign or frozenset(),
         )
         if self._templates is not None:
             self._templates.index(analysis.symbols)

@@ -1,0 +1,454 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""What Gecko's XPCOM and cycle-collection macros declare in a C++ class.
+
+hypergumbo runs no preprocessor, so ``NS_DECL_ISUPPORTS`` in a class body,
+``NS_IMPL_ISUPPORTS(Foo, nsIFoo)`` at namespace scope and the rest of
+XPCOM's boilerplate are names tree-sitter-cpp cannot expand. Two things go
+wrong without this module:
+
+- The parse. A class-body macro written without ``;`` (the usual way) glues
+  itself to the next member: ``NS_DECL_ISUPPORTS`` then ``explicit Foo(int);``
+  reads as an ``ERROR`` or as one declaration whose type is the macro, and
+  the member after it is lost or starts at the macro's line.
+- The methods. ``Foo::QueryInterface``, ``Foo::AddRef``, ``Foo::Release``
+  and the cycle collector's ``Foo::cycleCollection::TraverseNative`` /
+  ``Unlink`` exist in the program and in no symbol.
+
+How it works
+------------
+:data:`XPCOM_MACROS` is the ONE table of what each macro means: where it is
+written (a class body or namespace scope), which argument names the class,
+which members it only DECLARES in the class (``override``) and which it
+DEFINES. Families of entry and section macros that only fill a body the
+table already accounts for (``NS_INTERFACE_MAP_ENTRY*``,
+``NS_IMPL_CYCLE_COLLECTION_TRAVERSE(mField)``) are matched by prefix
+(:data:`XPCOM_BLANK_PREFIXES`), and ``NS_DECL_NSIFOO`` by its pattern.
+
+1. :func:`xpcom_macro_calls` finds every call of a table macro outside
+   comments, strings and ``#define`` bodies, with its arguments.
+2. :func:`xpcom_blanked` blanks those calls byte for byte (newlines kept), and
+   ``CppAnalyzer.parse_source`` parses that text (:func:`xpcom_parse`, which
+   also applies the analyzer's class-head macro respelling), so the members
+   after a macro parse as they are written. The analyzer still reads every
+   name from the file's own bytes.
+3. :func:`xpcom_members` says what each call yields, for the analyzer to emit:
+   a member DEFINED by the macro becomes a ``method`` symbol at the macro's
+   line (``meta.expanded_from_macro`` names the macro, ``runs_with_type`` is
+   ``trait_impl``: smart pointers and the cycle collector call it on values
+   of the class, with no call expression in the tree, so the dead-code walk
+   reaches it from the constructed class instead of listing it); a member
+   only DECLARED joins the class's ``virtual_members`` / ``override_members``,
+   the same facts an ``override`` written by hand gives; ``NS_DECL_NSIFOO``
+   names the interface in the class's ``declares_interfaces`` when a written
+   base spells it (``nsIFoo``, compared without case).
+
+Declarations get no symbol, as everywhere in the C++ analyzer: the symbol of
+``QueryInterface`` is at ``NS_IMPL_ISUPPORTS`` (or a hand-written
+``NS_IMETHODIMP Foo::QueryInterface``), never at ``NS_DECL_ISUPPORTS``. A
+member the file already defines by hand under the same qualified name is not
+emitted a second time.
+
+When a tree has its own macro of one of these names
+---------------------------------------------------
+The table applies unless the analyzed tree ``#define``s the macro in a file
+that is not one of XPCOM's own headers (:data:`XPCOM_HEADERS`);
+:func:`foreign_definitions` finds those names before the parse. Gecko's
+slice defines them in ``xpcom/base/nsISupportsImpl.h`` and
+``nsCycleCollectionParticipant.h``, which keeps them on; a project that
+defines ``NS_IMPL_ISUPPORTS`` in ``mylib/compat.h`` with its own meaning
+turns that one name off. ``NS_DECL_NSIFOO`` is generated from ``.idl`` into a
+header the tree does not hold, and is matched by the pattern ``NS_DECL_*``; a
+``NS_DECL_*`` the tree ``#define``s outside XPCOM's headers (Gecko's
+``NS_DECL_NSIMUTATIONOBSERVER_CHARACTERDATACHANGED``) is off like any other.
+
+NOT modelled
+------------
+- The data members the macros add (``mRefCnt``, ``_mOwningThread``), the
+  ``cycleCollection`` inner class itself (its methods are emitted under the
+  name ``Foo::cycleCollection::...`` with no class symbol), and the calls inside
+  the expansions (``Super::AddRef()`` in ``NS_IMPL_ADDREF_INHERITED``).
+- The interfaces ``NS_IMPL_ISUPPORTS(Foo, nsIA, nsIB)`` lists: they are not
+  turned into base facts, since a listed interface is often reached through a
+  base the tree does not hold, and a direct ``extends`` would be wrong.
+- ``NS_FORWARD_*`` (two uses in the Gecko slice): neither blanked nor read;
+  no forwarding calls.
+- Macros outside the table: ``NS_IMPL_CYCLE_COLLECTING_NATIVE_ADDREF``,
+  ``NS_IMPL_COMPONENT_FACTORY``, ``NS_IMPL_CLASSINFO`` and the rest are
+  parsed as before.
+- The methods ``NS_DECL_NSIFOO`` declares: their names come from
+  ``nsIFoo.idl``, which the C++ analyzer does not read.
+- Macros whose class argument is a template (``Foo<T>``) or an expression.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Callable, Iterable, Literal, NamedTuple, Optional
+
+from hypergumbo_core.analyze.base import iter_tree
+
+if TYPE_CHECKING:  # pragma: no cover
+    import tree_sitter
+
+
+@dataclass(frozen=True)
+class XpcomMacro:
+    """One macro of :data:`XPCOM_MACROS`.
+
+    ``scope``: ``class`` (written in a class body: the class is the one
+    around it) or ``file`` (namespace scope: argument ``class_arg`` names it).
+    ``declares``: members declared ``override`` in the class, defined
+    elsewhere. ``defines``: members the expansion defines, spelled under the
+    class (``cycleCollection::Unlink``).
+    """
+
+    scope: Literal["class", "file"]
+    declares: tuple[str, ...] = ()
+    defines: tuple[str, ...] = ()
+    class_arg: int = 0
+
+
+_ISUPPORTS = ("QueryInterface", "AddRef", "Release")
+_REFCOUNT = ("AddRef", "Release")
+_CC = ("cycleCollection::TraverseNative", "cycleCollection::Unlink")
+_CC_TRACE = (*_CC, "cycleCollection::Trace")
+
+#: The macros, by name. Counts of the Gecko slice decided which are here.
+XPCOM_MACROS: dict[str, XpcomMacro] = {
+    # Class body: nsISupports declared, defined by an NS_IMPL_* in the .cpp.
+    "NS_DECL_ISUPPORTS": XpcomMacro("class", declares=_ISUPPORTS),
+    "NS_DECL_THREADSAFE_ISUPPORTS": XpcomMacro("class", declares=_ISUPPORTS),
+    "NS_DECL_ISUPPORTS_INHERITED": XpcomMacro("class", declares=_ISUPPORTS),
+    "NS_DECL_CYCLE_COLLECTING_ISUPPORTS": XpcomMacro("class", declares=_ISUPPORTS),
+    "NS_DECL_CYCLE_COLLECTING_ISUPPORTS_FINAL": XpcomMacro("class", declares=_ISUPPORTS),
+    # Class body: refcounting defined inline.
+    "NS_INLINE_DECL_REFCOUNTING": XpcomMacro("class", defines=_REFCOUNT),
+    "NS_INLINE_DECL_THREADSAFE_REFCOUNTING": XpcomMacro("class", defines=_REFCOUNT),
+    "NS_INLINE_DECL_REFCOUNTING_WITH_DESTROY": XpcomMacro("class", defines=_REFCOUNT),
+    "NS_INLINE_DECL_THREADSAFE_REFCOUNTING_WITH_DESTROY": XpcomMacro("class", defines=_REFCOUNT),
+    "NS_INLINE_DECL_THREADSAFE_VIRTUAL_REFCOUNTING": XpcomMacro("class", defines=_REFCOUNT),
+    "NS_INLINE_DECL_VIRTUAL_REFCOUNTING_WITH_DESTROY": XpcomMacro("class", defines=_REFCOUNT),
+    "NS_INLINE_DECL_REFCOUNTING_INHERITED": XpcomMacro("class", defines=_REFCOUNT),
+    "NS_INLINE_DECL_CYCLE_COLLECTING_NATIVE_REFCOUNTING": XpcomMacro("class", defines=_REFCOUNT),
+    # Class body: the cycle-collection participant, declared (no members of
+    # the class itself; its methods are defined by NS_IMPL_CYCLE_COLLECTION*).
+    "NS_DECL_CYCLE_COLLECTION_CLASS": XpcomMacro("class"),
+    "NS_DECL_CYCLE_COLLECTION_CLASS_INHERITED": XpcomMacro("class"),
+    "NS_DECL_CYCLE_COLLECTION_SCRIPT_HOLDER_CLASS": XpcomMacro("class"),
+    "NS_DECL_CYCLE_COLLECTION_SCRIPT_HOLDER_CLASS_INHERITED": XpcomMacro("class"),
+    "NS_DECL_CYCLE_COLLECTION_WRAPPERCACHE_CLASS": XpcomMacro("class"),
+    "NS_DECL_CYCLE_COLLECTION_WRAPPERCACHE_CLASS_INHERITED": XpcomMacro("class"),
+    "NS_DECL_CYCLE_COLLECTION_NATIVE_CLASS": XpcomMacro("class"),
+    "NS_DECL_CYCLE_COLLECTION_NATIVE_WRAPPERCACHE_CLASS": XpcomMacro("class"),
+    "NS_DECL_CYCLE_COLLECTION_SKIPPABLE_CLASS": XpcomMacro("class"),
+    "NS_DECL_OWNINGTHREAD": XpcomMacro("class"),
+    "NS_INLINE_DECL_STATIC_IID": XpcomMacro("class"),
+    # Namespace scope: nsISupports defined.
+    "NS_IMPL_ISUPPORTS": XpcomMacro("file", defines=_ISUPPORTS),
+    "NS_IMPL_ISUPPORTS0": XpcomMacro("file", defines=_ISUPPORTS),
+    "NS_IMPL_ISUPPORTS_INHERITED": XpcomMacro("file", defines=_ISUPPORTS),
+    "NS_IMPL_ISUPPORTS_INHERITED0": XpcomMacro("file", defines=_ISUPPORTS),
+    "NS_IMPL_ADDREF": XpcomMacro("file", defines=("AddRef",)),
+    "NS_IMPL_RELEASE": XpcomMacro("file", defines=("Release",)),
+    "NS_IMPL_RELEASE_WITH_DESTROY": XpcomMacro("file", defines=("Release",)),
+    "NS_IMPL_ISUPPORTS_CI": XpcomMacro("file", defines=_ISUPPORTS),
+    "NS_IMPL_QUERY_INTERFACE_CI": XpcomMacro("file", defines=("QueryInterface",)),
+    "NS_IMPL_QUERY_INTERFACE_CYCLE_COLLECTION_INHERITED": XpcomMacro(
+        "file", defines=("QueryInterface",),
+    ),
+    "NS_IMPL_CYCLE_COLLECTING_RELEASE_WITH_LAST_RELEASE": XpcomMacro("file", defines=("Release",)),
+    "NS_IMPL_ADDREF_INHERITED": XpcomMacro("file", defines=("AddRef",)),
+    "NS_IMPL_RELEASE_INHERITED": XpcomMacro("file", defines=("Release",)),
+    "NS_IMPL_CYCLE_COLLECTING_ADDREF": XpcomMacro("file", defines=("AddRef",)),
+    "NS_IMPL_CYCLE_COLLECTING_RELEASE": XpcomMacro("file", defines=("Release",)),
+    "NS_IMPL_QUERY_INTERFACE": XpcomMacro("file", defines=("QueryInterface",)),
+    "NS_IMPL_QUERY_INTERFACE_INHERITED": XpcomMacro("file", defines=("QueryInterface",)),
+    "NS_INTERFACE_MAP_BEGIN": XpcomMacro("file", defines=("QueryInterface",)),
+    "NS_INTERFACE_MAP_BEGIN_CYCLE_COLLECTION": XpcomMacro("file", defines=("QueryInterface",)),
+    "NS_INTERFACE_TABLE_HEAD": XpcomMacro("file", defines=("QueryInterface",)),
+    "NS_INTERFACE_TABLE_HEAD_CYCLE_COLLECTION_INHERITED": XpcomMacro("file", defines=("QueryInterface",)),
+    # Namespace scope: the cycle-collection participant's methods.
+    "NS_IMPL_CYCLE_COLLECTION": XpcomMacro("file", defines=_CC),
+    "NS_IMPL_CYCLE_COLLECTION_INHERITED": XpcomMacro("file", defines=_CC),
+    "NS_IMPL_CYCLE_COLLECTION_WRAPPERCACHE": XpcomMacro("file", defines=_CC_TRACE),
+    "NS_IMPL_CYCLE_COLLECTION_WRAPPERCACHE_INHERITED": XpcomMacro("file", defines=_CC_TRACE),
+    "NS_IMPL_CYCLE_COLLECTION_TRAVERSE_BEGIN": XpcomMacro("file", defines=(_CC[0],)),
+    "NS_IMPL_CYCLE_COLLECTION_TRAVERSE_BEGIN_INHERITED": XpcomMacro("file", defines=(_CC[0],)),
+    "NS_IMPL_CYCLE_COLLECTION_UNLINK_BEGIN": XpcomMacro("file", defines=(_CC[1],)),
+    "NS_IMPL_CYCLE_COLLECTION_UNLINK_BEGIN_INHERITED": XpcomMacro("file", defines=(_CC[1],)),
+    "NS_IMPL_CYCLE_COLLECTION_TRACE_BEGIN": XpcomMacro("file", defines=(_CC_TRACE[2],)),
+    "NS_IMPL_CYCLE_COLLECTION_CLASS": XpcomMacro("file"),
+}
+
+#: Section and entry macros that only fill a body a table macro opens:
+#: blanked, nothing emitted.
+XPCOM_BLANK_PREFIXES: tuple[str, ...] = (
+    "NS_INTERFACE_MAP_",
+    "NS_INTERFACE_TABLE",
+    "NS_IMPL_CYCLE_COLLECTION_TRAVERSE",
+    "NS_IMPL_CYCLE_COLLECTION_UNLINK",
+    "NS_IMPL_CYCLE_COLLECTION_TRACE",
+    "NS_IMPL_QUERY_BODY",
+    "NS_WRAPPERCACHE_INTERFACE_",
+)
+
+#: ``NS_DECL_NSIFOO``: the methods of the XPIDL interface ``nsIFoo`` (also
+#: ``NS_DECL_MOZISTORAGECONNECTION`` for ``mozIStorageConnection``). Any other
+#: ``NS_DECL_*`` matches too: in a class body each expands to declarations.
+XPCOM_INTERFACE_DECL = re.compile(r"NS_DECL_([A-Z][A-Z0-9_]*)")
+
+#: XPCOM's own headers: a ``#define`` of a table macro here is XPCOM's.
+XPCOM_HEADERS: frozenset[str] = frozenset({
+    "nsISupportsImpl.h", "nsISupportsUtils.h", "nsISupportsBase.h",
+    "nsCycleCollectionParticipant.h", "nsWrapperCache.h", "nsIClassInfoImpl.h",
+})
+
+_MACRO_TOKEN = re.compile(rb"\bNS_[A-Z0-9_]+\b")
+_DEFINE = re.compile(rb"^[ \t]*#[ \t]*define[ \t]+(NS_[A-Z0-9_]+)", re.MULTILINE)
+_CLASS_ARG = re.compile(r"(?:::)?[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*")
+#: Where a call is text, not code.
+_NOT_CODE = frozenset({
+    "comment", "preproc_def", "preproc_function_def", "string_literal",
+    "raw_string_literal", "char_literal",
+})
+_CLASS_NODES = frozenset({"class_specifier", "struct_specifier"})
+_NAMESPACE_SCOPES = frozenset({"translation_unit", "declaration_list"})
+_PREPROC_BRANCHES = frozenset({
+    "preproc_if", "preproc_ifdef", "preproc_else", "preproc_elif", "preproc_elifdef",
+})
+
+
+class MacroCall(NamedTuple):
+    """One call of a table macro: its name, byte span and arguments."""
+
+    name: str
+    start: int
+    end: int
+    args: tuple[str, ...]
+
+
+class XpcomMember(NamedTuple):
+    """What a call yields for the analyzer to emit (:func:`xpcom_members`).
+
+    ``scope``: the node around the call in the blanked parse (a class body or
+    a namespace scope). ``owner``: the class node for a class-body call, else
+    None and ``written`` names the class as the call spells it.
+    ``member``: spelled under the class; ``defined`` False for a declaration.
+    ``interface``: for ``NS_DECL_NSIFOO``, the interface, and ``member`` empty.
+    """
+
+    call: MacroCall
+    scope: "tree_sitter.Node"
+    owner: Optional["tree_sitter.Node"]
+    written: Optional[str]
+    member: str
+    defined: bool
+    interface: Optional[str] = None
+
+
+def _known(name: str) -> bool:
+    return (
+        name in XPCOM_MACROS
+        or name.startswith(XPCOM_BLANK_PREFIXES)
+        or XPCOM_INTERFACE_DECL.fullmatch(name) is not None
+    )
+
+
+def foreign_definitions(files: Iterable[tuple[str, bytes]]) -> frozenset[str]:
+    """The table macros some file ``#define``s outside :data:`XPCOM_HEADERS`
+    (``(path, bytes)`` pairs): names the tree gives its own meaning."""
+    found: set[str] = set()
+    for path, data in files:
+        if b"#" not in data or path.rsplit("/", 1)[-1] in XPCOM_HEADERS:
+            continue
+        for match in _DEFINE.finditer(data):
+            name = match.group(1).decode()
+            if _known(name):
+                found.add(name)
+    return frozenset(found)
+
+
+def _closing_paren(source: bytes, start: int) -> int:
+    """The byte after the ``)`` matching ``source[start] == "("``; -1 if none."""
+    depth = 0
+    for i in range(start, len(source)):
+        char = source[i]
+        if char == 0x28:
+            depth += 1
+        elif char == 0x29:
+            depth -= 1
+            if depth == 0:
+                return i + 1
+    return -1
+
+
+def _split_args(text: str) -> tuple[str, ...]:
+    """Top-level comma-separated arguments of ``text`` (without the parens)."""
+    args: list[str] = []
+    depth = 0
+    current: list[str] = []
+    for char in text:
+        if char in "(<[":
+            depth += 1
+        elif char in ")>]":
+            depth -= 1
+        if char == "," and depth == 0:
+            args.append("".join(current).strip())
+            current = []
+        else:
+            current.append(char)
+    tail = "".join(current).strip()
+    if tail or args:
+        args.append(tail)
+    return tuple(args)
+
+
+def _is_code(tree: "tree_sitter.Tree", start: int, end: int) -> bool:
+    node: Optional["tree_sitter.Node"] = tree.root_node.descendant_for_byte_range(start, end)
+    while node is not None:
+        if node.type in _NOT_CODE:
+            return False
+        node = node.parent
+    return True
+
+
+def xpcom_macro_calls(
+    tree: "tree_sitter.Tree", source: bytes, foreign: frozenset[str] = frozenset(),
+) -> list[MacroCall]:
+    """Every call of a table macro in ``source`` that is code (not in a
+    comment, string or ``#define``), with ``foreign`` names left out."""
+    if b"NS_" not in source:
+        return []
+    calls: list[MacroCall] = []
+    position = 0
+    for match in _MACRO_TOKEN.finditer(source):
+        if match.start() < position:
+            continue  # inside the previous call's arguments
+        name = match.group().decode()
+        if not _known(name) or name in foreign:
+            continue
+        end = match.end()
+        after = end
+        while after < len(source) and source[after] in b" \t":
+            after += 1
+        args: tuple[str, ...] = ()
+        if after < len(source) and source[after] == 0x28:
+            closing = _closing_paren(source, after)
+            if closing < 0:
+                continue
+            args = _split_args(source[after + 1:closing - 1].decode("utf-8", "replace"))
+            end = closing
+        if not _is_code(tree, match.start(), match.end()):
+            continue
+        calls.append(MacroCall(name, match.start(), end, args))
+        position = end
+    return calls
+
+
+def xpcom_blanked(source: bytes, calls: list[MacroCall]) -> bytes:
+    """``source`` with each call replaced by spaces, its newlines kept."""
+    out = bytearray(source)
+    for call in calls:
+        for i in range(call.start, call.end):
+            if out[i] not in b"\r\n":
+                out[i] = 0x20
+    return bytes(out)
+
+
+def _damage(tree: "tree_sitter.Tree") -> int:
+    return sum(1 for n in iter_tree(tree.root_node) if n.type == "ERROR" or n.is_missing)
+
+
+def xpcom_parse(
+    parser: "tree_sitter.Parser",
+    source: bytes,
+    calls: list[MacroCall],
+    respell: Callable[["tree_sitter.Tree", bytes], bytes],
+) -> "tree_sitter.Tree":
+    """The parse of ``source`` with ``calls`` blanked, then respelled by
+    ``respell`` (the analyzer's class-macro respelling) when that adds no
+    damage. A file that calls XPCOM macros is Gecko code, whose class-head
+    macros (``struct MOZ_STACK_CLASS Closure {``) misparse without any
+    ``ERROR``: the respelling must not wait for damage to be tried."""
+    text = xpcom_blanked(source, calls)
+    tree = parser.parse(text)
+    respelled = respell(tree, text)
+    if respelled == text:
+        return tree
+    retry = parser.parse(respelled)
+    return retry if _damage(retry) <= _damage(tree) else tree
+
+
+def _scope_of(tree: "tree_sitter.Tree", call: MacroCall) -> "tree_sitter.Node":
+    """The node around ``call`` in the blanked parse: the smallest node over
+    the blanked bytes, through any ``#if`` / ``#ifdef`` / ``#else`` around it."""
+    node = tree.root_node.descendant_for_byte_range(call.start, call.end)
+    assert node is not None  # pragma: no cover - the root spans every byte
+    while node.type in _PREPROC_BRANCHES and node.parent is not None:
+        node = node.parent
+    return node
+
+
+def _class_around(scope: "tree_sitter.Node") -> Optional["tree_sitter.Node"]:
+    """The class whose body ``scope`` is, when it is a class body."""
+    if scope.type == "field_declaration_list" and scope.parent is not None \
+            and scope.parent.type in _CLASS_NODES:
+        return scope.parent
+    return None
+
+
+def _interface_of(
+    macro_suffix: str, bases: Iterable[str],
+) -> Optional[str]:
+    """The written base ``NS_DECL_<suffix>`` stands for, compared without case
+    (``NSIOBSERVER`` is ``nsIObserver``); None when no base spells it."""
+    for base in bases:
+        short = base.rsplit("::", 1)[-1]
+        if short.upper() == macro_suffix:
+            return short
+    return None
+
+
+def xpcom_members(
+    tree: "tree_sitter.Tree",
+    calls: list[MacroCall],
+    bases_of: "dict[int, list[str]]",
+) -> list[XpcomMember]:
+    """What each call yields (module docstring, step 3). ``tree`` is the
+    blanked parse; ``bases_of`` maps a class node's id to its written bases.
+    A call in the wrong place for its macro (a class-body macro outside a
+    class body, a namespace-scope one inside a class or function, a class
+    argument that is not a plain name) yields nothing."""
+    found: list[XpcomMember] = []
+    for call in calls:
+        scope = _scope_of(tree, call)
+        owner = _class_around(scope)
+        spec = XPCOM_MACROS.get(call.name)
+        interface = XPCOM_INTERFACE_DECL.fullmatch(call.name) if spec is None else None
+        if interface is not None:
+            if owner is not None:
+                name = _interface_of(interface.group(1), bases_of.get(owner.id, ()))
+                if name is not None:
+                    found.append(XpcomMember(call, scope, owner, None, "", False, name))
+            continue
+        if spec is None:
+            continue
+        if spec.scope == "class":
+            if owner is None:
+                continue
+            found.extend(
+                XpcomMember(call, scope, owner, None, member, False) for member in spec.declares
+            )
+            found.extend(
+                XpcomMember(call, scope, owner, None, member, True) for member in spec.defines
+            )
+            continue
+        if scope.type not in _NAMESPACE_SCOPES or spec.class_arg >= len(call.args):
+            continue
+        written = call.args[spec.class_arg]
+        if not _CLASS_ARG.fullmatch(written):
+            continue
+        found.extend(
+            XpcomMember(call, scope, None, written, member, True) for member in spec.defines
+        )
+    return found
