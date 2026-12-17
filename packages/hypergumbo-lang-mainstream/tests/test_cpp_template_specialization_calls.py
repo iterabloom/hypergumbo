@@ -575,12 +575,16 @@ def test_a_name_can_be_a_bases(tmp_path: Path) -> None:
         "void d5(io::W* w, Third x) { io::Put(w, x); }\nvoid d6(io::W* w, Item x) { io::Put(w, x); }\n"
         "void d7(io::W* w, Deep x) { io::Put(w, x); }\nvoid d8(io::W* w, app::Id x) { io::Put(w, x); }\n"
         "};\nstruct Loop : Loop::In { struct In : Loop {}; void l1(io::W* w, Id x) { io::Put(w, x); } };\n"
-        "void free(io::W* w, Id x) { io::Put(w, x); }\n}\n"
+        "void free(io::W* w, Id x) { io::Put(w, x); }\n"
+        "template <class T> struct Holds : Of<int> { Other mOther; Plain mPlain; };\n"
+        "void n2(io::W* w, Holds<bool> x) { io::Put(w, x.mOther); }\n"
+        "void n3(io::W* w, Holds<int> x) { io::Put(w, x.mPlain); }\n}\n"
     ))
     found = {c.rpartition("::")[2]: [x for x in r if x] for c, r in calls.items()}
     assert {c: r for c, r in found.items() if c not in ("Put", "k1")} == {
         "d1": ["Tr<bool>::m"], "d2": ["Tr<bool>::m"], "d3": [], "d4": ["Tr<bool>::m"], "d5": [],
         "d6": [], "d7": ["Tr::m"], "d8": ["Tr<int>::m"], "l1": ["Tr<int>::m"], "n1": ["Tr<int>::m"],
+        "n2": [], "n3": ["Tr<bool>::m"],
         "free": ["Tr<int>::m"],
     }
     assert found["k1"] in ([], ["Hides::Put"])
@@ -751,7 +755,7 @@ def test_a_walk_the_source_makes_endless_ends(tmp_path: Path) -> None:
     each alias (``e5``; a function's: ``e12``) or default argument (``e6``), arguments and
     expressions nested thousands deep (``e7`` .. ``e9``), a long ``#elif``
     chain in a class body (``e10``), 300 base classes (``e11``, ``e13``),
-    names each looked up in the bases of another class (``e14`` .. ``e16``): no answer, and at once. Within the
+    names each looked up in the bases of another class (``e14`` .. ``e18``): no answer, and at once. Within the
     bounds the same shapes are answered (``a1`` .. ``a3``)."""
     doubled = "typedef int A0;\n" + "".join(
         f"typedef P<A{n}, A{n}> A{n + 1};\n" for n in range(60))
@@ -802,7 +806,8 @@ def test_a_walk_the_source_makes_endless_ends(tmp_path: Path) -> None:
         "void e15(Id x) { put(x); }" + " };" * 120 + "\n"
         + "".join(f"struct {c}{n + 1} : {c}{n}::T {{ using T = {c}{n + 1}; }}; "
                   for c, count in (("X", 200), ("Y", 3)) for n in range(count)) +
-        "struct Xx : X200::T { void e16(Id x) { put(x); } };\n"
+        "struct Xx : X200::T { void e16(Id x) { put(x); } void e17() { Tr<Id>::m(); }"
+        " void e18(bool x) { put(x); } };\n"
         "struct Yy : Y3::T { void a8(Id x) { put(x); } };\n"
         "void q6(C301 x) { put(x); }\n"
         "struct U0 { struct Up { using Id = int; }; "
@@ -820,7 +825,7 @@ def test_a_walk_the_source_makes_endless_ends(tmp_path: Path) -> None:
     assert set(calls["Lx::e14"]) == {None} and "Tr::m" in calls["q6"]
     assert [r for c, r in calls.items() if c.endswith("::a7")] == [["Tr::m", None]]
     assert [r for c, r in calls.items() if c.endswith(("::e15", "::a8"))] == [["Tr<bool>::m", None]] * 2
-    assert set(calls["Xx::e16"]) == {None}
+    assert all(set(calls[f"Xx::e{n}"]) == {None} for n in (16, 17, 18))
     assert set(calls["C301::e13"]) == {None} and "Tr<bool>::m" in calls["C10a::a5"]
 
 
