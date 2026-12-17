@@ -1,0 +1,10 @@
+Original commit body from 442b762d6a68c7d2fe015380f38349bff570588c:
+
+The audits before release 11.2.0, and what they turned up.
+
+- Changelog: the Unreleased section rewritten for the reader, about 11 words a commit. It opens with what an upgrade changes: a run with no terminal stops with exit 2 when rust-analyzer or scip-java would run the repository's code.
+- Docstrings: 41 files read in full (the 24 changed since 11.1.0 and the 17 reviewed longest ago), 93 findings verified against the code and corrected. Docstrings and comments only.
+- `install-backend rust-analyzer` compared its own download of the Rust manifest with the pinned hash, but rustup fetches the manifest again and checks components against that copy. The copy rustup keeps is now compared with the pinned one before anything it installed is started. Tried with a real install on Linux, and with one character of the kept list changed (refused).
+- Two messages corrected: a flag that does not exist, and "opt-in" for backends that are on by default.
+
+Pre-PR checks: 22,197 tests passed, 25 self-claims unchanged, the I/O allowlist unchanged (376 sites).
