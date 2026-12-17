@@ -19,13 +19,16 @@ How it works
 :data:`XPCOM_MACROS` is the ONE table of what each macro means: where it is
 written (a class body or namespace scope), which argument names the class,
 which members it only DECLARES in the class (``override``) and which it
-DEFINES. Families of entry and section macros that only fill a body the
+DEFINES. It follows XPCOM's own headers, not counts of use in any tree:
+every macro they define that a class body or a file calls to declare or
+define members is in it (a test compares the table with those headers'
+macro names). Families of entry and section macros that only fill a body the
 table already accounts for (``NS_INTERFACE_MAP_ENTRY*``,
 ``NS_IMPL_CYCLE_COLLECTION_TRAVERSE(mField)``) are matched by prefix
 (:data:`XPCOM_BLANK_PREFIXES`), and ``NS_DECL_NSIFOO`` by its pattern.
 
 1. :func:`xpcom_macro_calls` finds every call of a table macro outside
-   comments, strings and ``#define`` bodies, with its arguments.
+   comments, strings and preprocessor directive lines, with its arguments.
 2. :func:`xpcom_blanked` blanks those calls byte for byte (newlines kept), and
    ``CppAnalyzer.parse_source`` parses that text (:func:`xpcom_parse`, which
    also applies the analyzer's class-head macro respelling), so the members
@@ -72,9 +75,13 @@ NOT modelled
   base the tree does not hold, and a direct ``extends`` would be wrong.
 - ``NS_FORWARD_*`` (two uses in the Gecko slice): neither blanked nor read;
   no forwarding calls.
-- Macros outside the table: ``NS_IMPL_CYCLE_COLLECTING_NATIVE_ADDREF``,
-  ``NS_IMPL_COMPONENT_FACTORY``, ``NS_IMPL_CLASSINFO`` and the rest are
-  parsed as before.
+- Macros outside the table: those of other headers
+  (``NS_IMPL_COMPONENT_FACTORY``, ``NS_FORWARD_*``), and the helpers the table's
+  macros expand to (``NS_IMPL_ADDREF_INHERITED_GUTS``,
+  ``NS_IMPL_CC_NATIVE_ADDREF_BODY``, ``NS_LOG_ADDREF``) are parsed as before.
+  The wrapper-cache family (``NS_IMPL_CYCLE_COLLECTION_WRAPPERCACHE*``) is
+  defined in nsWrapperCache.h, which the Gecko slice does not hold: its
+  entries are not checked against a header.
 - The methods ``NS_DECL_NSIFOO`` declares: their names come from
   ``nsIFoo.idl``, which the C++ analyzer does not read.
 - Macros whose class argument is a template (``Foo<T>``) or an expression.
@@ -113,71 +120,140 @@ _REFCOUNT = ("AddRef", "Release")
 _CC = ("cycleCollection::TraverseNative", "cycleCollection::Unlink")
 _CC_TRACE = (*_CC, "cycleCollection::Trace")
 
-#: The macros, by name. Counts of the Gecko slice decided which are here.
+_CC_SKIP = (
+    "cycleCollection::CanSkipReal", "cycleCollection::CanSkipInCCReal",
+    "cycleCollection::CanSkipThisReal",
+)
+
+
+def _family(
+    scope: Literal["class", "file"], names: Iterable[str],
+    declares: tuple[str, ...] = (), defines: tuple[str, ...] = (),
+) -> dict[str, XpcomMacro]:
+    """One :class:`XpcomMacro` for each of ``names``."""
+    return {name: XpcomMacro(scope, declares, defines) for name in names}
+
+
+#: The macros, by name: every macro XPCOM's own headers (:data:`XPCOM_HEADERS`;
+#: nsISupportsImpl.h, nsCycleCollectionParticipant.h, nsIClassInfoImpl.h,
+#: nsWeakReference.h, nsID.h, and nsWrapperCache.h's wrapper-cache
+#: collection) define that a class body or a file calls to declare or define
+#: members, whether a given tree uses it or not. The table follows those
+#: headers, not counts of use. Left out: the helpers those macros expand to
+#: (``*_GUTS``, ``*_BODY``, logging and refcount-value macros), which fill a
+#: body and declare nothing.
 XPCOM_MACROS: dict[str, XpcomMacro] = {
     # Class body: nsISupports declared, defined by an NS_IMPL_* in the .cpp.
-    "NS_DECL_ISUPPORTS": XpcomMacro("class", declares=_ISUPPORTS),
-    "NS_DECL_THREADSAFE_ISUPPORTS": XpcomMacro("class", declares=_ISUPPORTS),
-    "NS_DECL_ISUPPORTS_INHERITED": XpcomMacro("class", declares=_ISUPPORTS),
-    "NS_DECL_CYCLE_COLLECTING_ISUPPORTS": XpcomMacro("class", declares=_ISUPPORTS),
-    "NS_DECL_CYCLE_COLLECTING_ISUPPORTS_FINAL": XpcomMacro("class", declares=_ISUPPORTS),
+    **_family("class", (
+        "NS_DECL_ISUPPORTS", "NS_DECL_THREADSAFE_ISUPPORTS", "NS_DECL_ISUPPORTS_INHERITED",
+        "NS_DECL_ISUPPORTS_ONEVENTTARGET", "NS_DECL_CYCLE_COLLECTING_ISUPPORTS",
+        "NS_DECL_CYCLE_COLLECTING_ISUPPORTS_FINAL", "NS_DECL_CYCLE_COLLECTING_ISUPPORTS_META",
+    ), declares=_ISUPPORTS),
+    "NS_INLINE_DECL_PURE_VIRTUAL_REFCOUNTING": XpcomMacro("class", declares=_REFCOUNT),
     # Class body: refcounting defined inline.
-    "NS_INLINE_DECL_REFCOUNTING": XpcomMacro("class", defines=_REFCOUNT),
-    "NS_INLINE_DECL_THREADSAFE_REFCOUNTING": XpcomMacro("class", defines=_REFCOUNT),
-    "NS_INLINE_DECL_REFCOUNTING_WITH_DESTROY": XpcomMacro("class", defines=_REFCOUNT),
-    "NS_INLINE_DECL_THREADSAFE_REFCOUNTING_WITH_DESTROY": XpcomMacro("class", defines=_REFCOUNT),
-    "NS_INLINE_DECL_THREADSAFE_VIRTUAL_REFCOUNTING": XpcomMacro("class", defines=_REFCOUNT),
-    "NS_INLINE_DECL_VIRTUAL_REFCOUNTING_WITH_DESTROY": XpcomMacro("class", defines=_REFCOUNT),
-    "NS_INLINE_DECL_REFCOUNTING_INHERITED": XpcomMacro("class", defines=_REFCOUNT),
-    "NS_INLINE_DECL_CYCLE_COLLECTING_NATIVE_REFCOUNTING": XpcomMacro("class", defines=_REFCOUNT),
-    # Class body: the cycle-collection participant, declared (no members of
-    # the class itself; its methods are defined by NS_IMPL_CYCLE_COLLECTION*).
-    "NS_DECL_CYCLE_COLLECTION_CLASS": XpcomMacro("class"),
-    "NS_DECL_CYCLE_COLLECTION_CLASS_INHERITED": XpcomMacro("class"),
-    "NS_DECL_CYCLE_COLLECTION_SCRIPT_HOLDER_CLASS": XpcomMacro("class"),
-    "NS_DECL_CYCLE_COLLECTION_SCRIPT_HOLDER_CLASS_INHERITED": XpcomMacro("class"),
-    "NS_DECL_CYCLE_COLLECTION_WRAPPERCACHE_CLASS": XpcomMacro("class"),
-    "NS_DECL_CYCLE_COLLECTION_WRAPPERCACHE_CLASS_INHERITED": XpcomMacro("class"),
-    "NS_DECL_CYCLE_COLLECTION_NATIVE_CLASS": XpcomMacro("class"),
-    "NS_DECL_CYCLE_COLLECTION_NATIVE_WRAPPERCACHE_CLASS": XpcomMacro("class"),
-    "NS_DECL_CYCLE_COLLECTION_SKIPPABLE_CLASS": XpcomMacro("class"),
-    "NS_DECL_OWNINGTHREAD": XpcomMacro("class"),
-    "NS_INLINE_DECL_STATIC_IID": XpcomMacro("class"),
+    **_family("class", (
+        "NS_INLINE_DECL_REFCOUNTING", "NS_INLINE_DECL_REFCOUNTING_META",
+        "NS_INLINE_DECL_REFCOUNTING_ONEVENTTARGET", "NS_INLINE_DECL_REFCOUNTING_WITH_DESTROY",
+        "NS_INLINE_DECL_REFCOUNTING_INHERITED", "NS_INLINE_DECL_THREADSAFE_REFCOUNTING",
+        "NS_INLINE_DECL_THREADSAFE_REFCOUNTING_META",
+        "NS_INLINE_DECL_THREADSAFE_REFCOUNTING_WITH_DESTROY",
+        "NS_INLINE_DECL_THREADSAFE_REFCOUNTING_WITH_DELETE_ON_EVENT_TARGET",
+        "NS_INLINE_DECL_THREADSAFE_REFCOUNTING_WITH_DELETE_ON_MAIN_THREAD",
+        "NS_INLINE_DECL_THREADSAFE_VIRTUAL_REFCOUNTING",
+        "NS_INLINE_DECL_THREADSAFE_VIRTUAL_REFCOUNTING_WITH_DESTROY",
+        "NS_INLINE_DECL_VIRTUAL_REFCOUNTING_WITH_DESTROY",
+        "NS_INLINE_DECL_CYCLE_COLLECTING_NATIVE_REFCOUNTING",
+        "NS_INLINE_DECL_CYCLE_COLLECTING_NATIVE_REFCOUNTING_INHERITED",
+        "NS_INLINE_DECL_CYCLE_COLLECTING_NATIVE_REFCOUNTING_META",
+        "NS_INLINE_DECL_CYCLE_COLLECTING_NATIVE_REFCOUNTING_VIRTUAL",
+    ), defines=_REFCOUNT),
+    # Class body: the cycle-collection participant, a nested class declared
+    # (no members of the class itself; NS_IMPL_CYCLE_COLLECTION* defines its
+    # methods), and data members: blanked, nothing emitted.
+    **_family("class", (
+        "NS_DECL_CYCLE_COLLECTION_CLASS", "NS_DECL_CYCLE_COLLECTION_CLASS_AMBIGUOUS",
+        "NS_DECL_CYCLE_COLLECTION_CLASS_INHERITED",
+        "NS_DECL_CYCLE_COLLECTION_NATIVE_CLASS",
+        "NS_DECL_CYCLE_COLLECTION_SCRIPT_HOLDER_CLASS",
+        "NS_DECL_CYCLE_COLLECTION_SCRIPT_HOLDER_CLASS_AMBIGUOUS",
+        "NS_DECL_CYCLE_COLLECTION_SCRIPT_HOLDER_CLASS_INHERITED",
+        "NS_DECL_CYCLE_COLLECTION_SCRIPT_HOLDER_NATIVE_CLASS",
+        "NS_DECL_CYCLE_COLLECTION_SKIPPABLE_CLASS",
+        "NS_DECL_CYCLE_COLLECTION_SKIPPABLE_CLASS_AMBIGUOUS",
+        "NS_DECL_CYCLE_COLLECTION_SKIPPABLE_NATIVE_CLASS",
+        "NS_DECL_CYCLE_COLLECTION_SKIPPABLE_NATIVE_CLASS_WITH_CUSTOM_DELETE",
+        "NS_DECL_CYCLE_COLLECTION_SKIPPABLE_SCRIPT_HOLDER_CLASS",
+        "NS_DECL_CYCLE_COLLECTION_SKIPPABLE_SCRIPT_HOLDER_CLASS_AMBIGUOUS",
+        "NS_DECL_CYCLE_COLLECTION_SKIPPABLE_SCRIPT_HOLDER_CLASS_INHERITED",
+        "NS_DECL_CYCLE_COLLECTION_WRAPPERCACHE_CLASS",
+        "NS_DECL_CYCLE_COLLECTION_WRAPPERCACHE_CLASS_INHERITED",
+        "NS_DECL_CYCLE_COLLECTION_NATIVE_WRAPPERCACHE_CLASS",
+        "NS_DECL_OWNINGTHREAD", "NS_DECL_OWNINGEVENTTARGET", "NS_INLINE_DECL_STATIC_IID",
+    )),
     # Namespace scope: nsISupports defined.
-    "NS_IMPL_ISUPPORTS": XpcomMacro("file", defines=_ISUPPORTS),
-    "NS_IMPL_ISUPPORTS0": XpcomMacro("file", defines=_ISUPPORTS),
-    "NS_IMPL_ISUPPORTS_INHERITED": XpcomMacro("file", defines=_ISUPPORTS),
-    "NS_IMPL_ISUPPORTS_INHERITED0": XpcomMacro("file", defines=_ISUPPORTS),
-    "NS_IMPL_ADDREF": XpcomMacro("file", defines=("AddRef",)),
-    "NS_IMPL_RELEASE": XpcomMacro("file", defines=("Release",)),
-    "NS_IMPL_RELEASE_WITH_DESTROY": XpcomMacro("file", defines=("Release",)),
-    "NS_IMPL_ISUPPORTS_CI": XpcomMacro("file", defines=_ISUPPORTS),
-    "NS_IMPL_QUERY_INTERFACE_CI": XpcomMacro("file", defines=("QueryInterface",)),
-    "NS_IMPL_QUERY_INTERFACE_CYCLE_COLLECTION_INHERITED": XpcomMacro(
-        "file", defines=("QueryInterface",),
-    ),
-    "NS_IMPL_CYCLE_COLLECTING_RELEASE_WITH_LAST_RELEASE": XpcomMacro("file", defines=("Release",)),
-    "NS_IMPL_ADDREF_INHERITED": XpcomMacro("file", defines=("AddRef",)),
-    "NS_IMPL_RELEASE_INHERITED": XpcomMacro("file", defines=("Release",)),
-    "NS_IMPL_CYCLE_COLLECTING_ADDREF": XpcomMacro("file", defines=("AddRef",)),
-    "NS_IMPL_CYCLE_COLLECTING_RELEASE": XpcomMacro("file", defines=("Release",)),
-    "NS_IMPL_QUERY_INTERFACE": XpcomMacro("file", defines=("QueryInterface",)),
-    "NS_IMPL_QUERY_INTERFACE_INHERITED": XpcomMacro("file", defines=("QueryInterface",)),
-    "NS_INTERFACE_MAP_BEGIN": XpcomMacro("file", defines=("QueryInterface",)),
-    "NS_INTERFACE_MAP_BEGIN_CYCLE_COLLECTION": XpcomMacro("file", defines=("QueryInterface",)),
-    "NS_INTERFACE_TABLE_HEAD": XpcomMacro("file", defines=("QueryInterface",)),
-    "NS_INTERFACE_TABLE_HEAD_CYCLE_COLLECTION_INHERITED": XpcomMacro("file", defines=("QueryInterface",)),
+    **_family("file", (
+        "NS_IMPL_ISUPPORTS", "NS_IMPL_ISUPPORTS0", "NS_IMPL_ISUPPORTS_INHERITED",
+        "NS_IMPL_ISUPPORTS_INHERITED0", "NS_IMPL_ISUPPORTS_CI",
+        "NS_IMPL_ISUPPORTS_CYCLE_COLLECTION_INHERITED",
+        "NS_IMPL_ISUPPORTS_CYCLE_COLLECTION_INHERITED_0",
+    ), defines=_ISUPPORTS),
+    **_family("file", (
+        "NS_IMPL_ADDREF", "NS_IMPL_ADDREF_INHERITED", "NS_IMPL_ADDREF_USING_AGGREGATOR",
+        "NS_IMPL_NAMED_ADDREF", "NS_IMPL_NONLOGGING_ADDREF_INHERITED",
+        "NS_IMPL_CYCLE_COLLECTING_ADDREF", "NS_IMPL_CYCLE_COLLECTING_NATIVE_ADDREF",
+    ), defines=("AddRef",)),
+    **_family("file", (
+        "NS_IMPL_RELEASE", "NS_IMPL_RELEASE_INHERITED", "NS_IMPL_RELEASE_USING_AGGREGATOR",
+        "NS_IMPL_RELEASE_WITH_DESTROY", "NS_IMPL_NAMED_RELEASE",
+        "NS_IMPL_NAMED_RELEASE_WITH_DESTROY", "NS_IMPL_NONLOGGING_RELEASE_INHERITED",
+        "NS_IMPL_CYCLE_COLLECTING_RELEASE", "NS_IMPL_CYCLE_COLLECTING_RELEASE_WITH_DESTROY",
+        "NS_IMPL_CYCLE_COLLECTING_RELEASE_WITH_LAST_RELEASE",
+        "NS_IMPL_CYCLE_COLLECTING_RELEASE_WITH_LAST_RELEASE_AND_DESTROY",
+        "NS_IMPL_CYCLE_COLLECTING_RELEASE_WITH_INTERRUPTABLE_LAST_RELEASE",
+        "NS_IMPL_CYCLE_COLLECTING_NATIVE_RELEASE",
+        "NS_IMPL_CYCLE_COLLECTING_NATIVE_RELEASE_WITH_LAST_RELEASE",
+    ), defines=("Release",)),
+    **_family("file", (
+        "NS_IMPL_QUERY_INTERFACE", "NS_IMPL_QUERY_INTERFACE0", "NS_IMPL_QUERY_INTERFACE_INHERITED",
+        "NS_IMPL_QUERY_INTERFACE_CI", "NS_IMPL_QUERY_INTERFACE_CI_INHERITED",
+        "NS_IMPL_QUERY_INTERFACE_CI_INHERITED0",
+        "NS_IMPL_QUERY_INTERFACE_CYCLE_COLLECTION_INHERITED", "NS_IMPL_QUERY_HEAD",
+        "NS_INTERFACE_MAP_BEGIN", "NS_INTERFACE_MAP_BEGIN_CYCLE_COLLECTION",
+        "NS_INTERFACE_TABLE_HEAD", "NS_INTERFACE_TABLE_HEAD_CYCLE_COLLECTION_INHERITED",
+    ), defines=("QueryInterface",)),
     # Namespace scope: the cycle-collection participant's methods.
-    "NS_IMPL_CYCLE_COLLECTION": XpcomMacro("file", defines=_CC),
-    "NS_IMPL_CYCLE_COLLECTION_INHERITED": XpcomMacro("file", defines=_CC),
-    "NS_IMPL_CYCLE_COLLECTION_WRAPPERCACHE": XpcomMacro("file", defines=_CC_TRACE),
-    "NS_IMPL_CYCLE_COLLECTION_WRAPPERCACHE_INHERITED": XpcomMacro("file", defines=_CC_TRACE),
-    "NS_IMPL_CYCLE_COLLECTION_TRAVERSE_BEGIN": XpcomMacro("file", defines=(_CC[0],)),
-    "NS_IMPL_CYCLE_COLLECTION_TRAVERSE_BEGIN_INHERITED": XpcomMacro("file", defines=(_CC[0],)),
-    "NS_IMPL_CYCLE_COLLECTION_UNLINK_BEGIN": XpcomMacro("file", defines=(_CC[1],)),
-    "NS_IMPL_CYCLE_COLLECTION_UNLINK_BEGIN_INHERITED": XpcomMacro("file", defines=(_CC[1],)),
-    "NS_IMPL_CYCLE_COLLECTION_TRACE_BEGIN": XpcomMacro("file", defines=(_CC_TRACE[2],)),
-    "NS_IMPL_CYCLE_COLLECTION_CLASS": XpcomMacro("file"),
+    **_family("file", (
+        "NS_IMPL_CYCLE_COLLECTION", "NS_IMPL_CYCLE_COLLECTION_0",
+        "NS_IMPL_CYCLE_COLLECTION_INHERITED", "NS_IMPL_CYCLE_COLLECTION_WEAK",
+        "NS_IMPL_CYCLE_COLLECTION_WEAK_INHERITED",
+    ), defines=_CC),
+    **_family("file", (
+        "NS_IMPL_CYCLE_COLLECTION_WITH_JS_MEMBERS",
+        "NS_IMPL_CYCLE_COLLECTION_INHERITED_WITH_JS_MEMBERS",
+        "NS_IMPL_CYCLE_COLLECTION_WRAPPERCACHE", "NS_IMPL_CYCLE_COLLECTION_WRAPPERCACHE_0",
+        "NS_IMPL_CYCLE_COLLECTION_WRAPPERCACHE_INHERITED",
+        "NS_IMPL_CYCLE_COLLECTION_WRAPPERCACHE_WITH_JS_MEMBERS",
+    ), defines=_CC_TRACE),
+    **_family("file", (
+        "NS_IMPL_CYCLE_COLLECTION_TRAVERSE_BEGIN", "NS_IMPL_CYCLE_COLLECTION_TRAVERSE_BEGIN_INHERITED",
+    ), defines=(_CC[0],)),
+    **_family("file", (
+        "NS_IMPL_CYCLE_COLLECTION_UNLINK_BEGIN", "NS_IMPL_CYCLE_COLLECTION_UNLINK_BEGIN_INHERITED",
+        "NS_IMPL_CYCLE_COLLECTION_UNLINK_0",
+    ), defines=(_CC[1],)),
+    **_family("file", (
+        "NS_IMPL_CYCLE_COLLECTION_TRACE_BEGIN", "NS_IMPL_CYCLE_COLLECTION_TRACE_BEGIN_INHERITED",
+    ), defines=(_CC_TRACE[2],)),
+    "NS_IMPL_CYCLE_COLLECTION_CAN_SKIP_BEGIN": XpcomMacro("file", defines=(_CC_SKIP[0],)),
+    "NS_IMPL_CYCLE_COLLECTION_CAN_SKIP_IN_CC_BEGIN": XpcomMacro("file", defines=(_CC_SKIP[1],)),
+    "NS_IMPL_CYCLE_COLLECTION_CAN_SKIP_THIS_BEGIN": XpcomMacro("file", defines=(_CC_SKIP[2],)),
+    # Namespace scope: a participant object, the classinfo object and its
+    # interface getter, which are no members: blanked, nothing emitted.
+    **_family("file", (
+        "NS_IMPL_CYCLE_COLLECTION_CLASS", "NS_IMPL_CYCLE_COLLECTION_SINGLE_ZONE_SCRIPT_HOLDER_CLASS",
+        "NS_IMPL_CLASSINFO", "NS_DECL_CI_INTERFACE_GETTER", "NS_IMPL_CI_INTERFACE_GETTER",
+        "NS_IMPL_CI_INTERFACE_GETTER0",
+    )),
 }
 
 #: Section and entry macros that only fill a body a table macro opens:
@@ -188,7 +264,10 @@ XPCOM_BLANK_PREFIXES: tuple[str, ...] = (
     "NS_IMPL_CYCLE_COLLECTION_TRAVERSE",
     "NS_IMPL_CYCLE_COLLECTION_UNLINK",
     "NS_IMPL_CYCLE_COLLECTION_TRACE",
+    "NS_IMPL_CYCLE_COLLECTION_CAN_SKIP",
     "NS_IMPL_QUERY_BODY",
+    "NS_IMPL_QUERY_TAIL",
+    "NS_IMPL_QUERY_CLASSINFO",
     "NS_WRAPPERCACHE_INTERFACE_",
 )
 
