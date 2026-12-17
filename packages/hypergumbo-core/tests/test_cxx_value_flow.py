@@ -848,3 +848,86 @@ def test_a_route_through_another_language_is_kept(tmp_path: Path) -> None:
     kept = apply_value_flow(tmp_path, nodes, edges, [ROWS], [flow], [], frozenset(), [],
                             ValueFlowReport())
     assert [f.path for f in kept] == [[nodes[0]["id"], rust, back]]
+
+
+_KEEP = "Keep(Holder* h, uint32_t n) {\n  h->mN = n;\n}\n"
+
+
+@pytest.mark.parametrize(("lines", "zone", "kept"), [
+    # Aggregates: a field holds the read, the object goes into the call.
+    pytest.param(["Request req;", "if (!ReadParam(aReader, &req.cmd)) return false;", "Flush(&req);"],
+                 "network", True, id="a field, the object by address"),
+    pytest.param(["Request req;", "if (!ReadParam(aReader, &req.cmd)) return false;", "Flush(req);"],
+                 "network", True, id="a field, the object by value"),
+    pytest.param(["Request req;", "if (!ReadParam(aReader, &req.cmd)) return false;", "req.Flush();"],
+                 "network", True, id="a field, the object as receiver"),
+    pytest.param(["Request req;", READ, "req.n = len;", "Flush(&req);"], COPY, True,
+                 id="an integer stored in a field"),
+    pytest.param(["Request req;", "if (!ReadParam(aReader, &req.cmd)) return false;", "Request other;",
+                  "Flush(&other);"], "network", False, id="control: another object"),
+    # Containers and holders: a call that was not followed may keep it.
+    pytest.param([READ, "nsTArray<uint32_t> ids;", "ids.AppendElement(len);", "Flush(ids);"],
+                 "network", True, id="into a container, the container passed"),
+    pytest.param([READ, "if (len > 64) return false;", "Holder h;", "Remember(&h, len);", "Flush(h);"],
+                 "network", True, id="a checked value kept by a call"),
+    pytest.param([READ, "if (len > 64) return false;", "Holder h;", "Remember(&h, len);",
+                  "Flush(dst);"], COPY, False, id="control: a checked value kept, in a copy zone"),
+    pytest.param([READ, "char buf[4];", "memcpy(buf, &len, 4);", "Flush(buf);"],
+                 "network", True, id="copied into a buffer"),
+    # Pointers and references kept in an object.
+    pytest.param([READ, "uint32_t* p = &len;", "Holder h;", "h.mP = p;", "Flush(h);"],
+                 "network", True, id="a pointer to it in a field"),
+    pytest.param([READ, "uint32_t& r = len;", "Holder h{r};", "Flush(h);"],
+                 "network", True, id="a reference to it in an object"),
+    # A lambda's body runs at a time the walk does not know.
+    pytest.param([READ, "auto f = [=] {", "Flush(len);", "};", "Dispatch(f);"],
+                 "network", True, id="captured, used in the lambda"),
+    pytest.param([READ, "auto f = [&] {", "Flush(dst);", "};", "Dispatch(f);"],
+                 "network", True, id="captured by reference, any call in the lambda"),
+    # Not followed, so a sink called here is not settled by the walk.
+    pytest.param(["Request req;", "if (!ReadParam(aReader, &req.cmd)) return false;",
+                  "memcpy(dst, src, req.cmd);"], COPY, True, id="a field at a sink"),
+])
+def test_what_the_walk_does_not_follow_keeps_the_flow(
+    tmp_path: Path, lines: list[str], zone: str, kept: bool,
+) -> None:
+    """A removal needs proof that the value does not get there. A field, a
+    container, a call that keeps it, a lambda: none of these is followed, so
+    the call-graph flow stays (and the escape is recorded)."""
+    source = _body(*lines)
+    flush = _symbol("Flush", 1, 9, "flush.cpp")
+    nodes, _ = _analyze(tmp_path, source)
+    direct = "memcpy(dst, src, req.cmd)" in source  # the sink is called here
+    at = next(n for n, t in enumerate(source.splitlines(), 1)
+              if ("memcpy(dst" if direct else "Flush(") in t)
+    edges = [_call(nodes[0], flush, at),
+             {"src": flush["id"], "dst": _MEMCPY, "type": "calls", "line": 5}]
+    if direct:
+        edges = [{"src": nodes[0]["id"], "dst": _MEMCPY, "type": "calls", "line": at}]
+    result = analyze_value_flow(tmp_path, nodes, edges, ROWS)
+    before = _structural(nodes[0], nodes[0]["id"] if direct else flush["id"], _MEMCPY, zone)
+    assert len(arbitrate([before], result, edges, {nodes[0]["id"]: set()})) == kept
+
+
+def test_a_callee_that_keeps_the_value_keeps_the_flow(tmp_path: Path) -> None:
+    """``Keep(&h, len)`` is followed and stores the value: what is passed on later may hold it."""
+    source = "void " + _KEEP + _body(READ, "Holder h;", "Keep(&h, len);", "Flush(&h);")
+    nodes, _ = _analyze(tmp_path, source, ["Keep", "Read"])
+    flush = _symbol("Flush", 1, 9, "flush.cpp")
+    lines = source.splitlines()
+    keep_at = next(n for n, t in enumerate(lines, 1) if "  Keep(&h" in t)
+    flush_at = next(n for n, t in enumerate(lines, 1) if "Flush(" in t)
+    edges = [_call(nodes[1], nodes[0], keep_at), _call(nodes[1], flush, flush_at),
+             {"src": flush["id"], "dst": _MEMCPY, "type": "calls", "line": 5}]
+    result = analyze_value_flow(tmp_path, nodes, edges, ROWS)
+    flow = _structural(nodes[1], flush["id"], _MEMCPY, COPY)
+    assert len(arbitrate([flow], result, edges, {nodes[1]["id"]: set()})) == 1
+
+
+@pytest.mark.parametrize("lines", [
+    ["Request req;", "if (!ReadParam(aReader, &req.cmd)) return false;", "return req;"],
+    ["Request req;", READ, "req.n = len;", "*aOut = req;"],
+])
+def test_an_object_holding_it_that_leaves_is_an_escape(tmp_path: Path, lines: list[str]) -> None:
+    _, result = _analyze(tmp_path, _body(*lines, params="MessageReader* aReader, Request* aOut"))
+    assert "value_leaves_function" in [e.construct for e in value_escapes(result)]

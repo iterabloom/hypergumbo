@@ -58,7 +58,15 @@ returned and used by another function, a loop bounded by the value that indexes
 with its counter, an alias made through a reference, a signed value that is
 negative after ``v < max``, a narrow value made wide again by arithmetic it went
 through in another statement. A function with a parse error or a ``goto``, or past
-:data:`MAX_WORK`, is listed as not walked. Two sources
+:data:`MAX_WORK`, is listed as not walked.
+
+A REMOVAL NEEDS PROOF. The walk may remove a call-graph flow (:func:`arbitrate`)
+only where it saw that no value of the read gets to the call. What it does not
+follow counts as getting there: an object one of whose parts holds the read
+(``Run(&req)`` after ``ReadParam(r, &req.cmd)``), anything handed to a call that
+was not followed or that keeps it (a container, a holder: every later call may
+hand it on), any call inside a lambda, and a sink handed a value not declared
+an integer. Those flows stay, and the value's leaving is an escape. Two sources
 of a WRONG report are known: two branches on the same condition are joined in
 between, so a check under the first ``if (has)`` does not count under the
 second; and a check only one side of an ``#if`` makes does not count, whichever
@@ -181,6 +189,12 @@ class FunctionFacts:
     carries_data: set[int] = dataclasses.field(default_factory=set)
     #: Where the rows' read names occur in a body that was not walked.
     unread_lines: set[int] = dataclasses.field(default_factory=set)
+    #: Lines of calls inside a lambda: it runs at a time the walk does not
+    #: know, so what it may be handed then is not known either.
+    opaque_lines: set[int] = dataclasses.field(default_factory=set)
+    #: Lines of sink calls where a value of the read that is not declared an
+    #: integer sat in a sink position: not reported, and not settled either.
+    unjudged_lines: set[int] = dataclasses.field(default_factory=set)
     uses: set[Use] = dataclasses.field(default_factory=set)
     #: Reads whose value left the function by memory it does not own, by
     #: return or into a call that was not followed, with nothing bounding it.
@@ -322,6 +336,10 @@ class _Value(NamedTuple):
     #: Bounded on the way here. Nothing is reported of it, but it is still the
     #: read's data, which a claim about SENDING it somewhere asks about.
     checked: Origins = _NONE
+    #: Held, unchecked, by a PART of this object (``req.cmd`` for ``req``). Not
+    #: the value itself, so never reported at a sink position; but whoever is
+    #: handed the object is handed it, so it counts wherever the value goes.
+    inside: Origins = _NONE
 
     def any(self) -> Origins:
         """The origins a check of this value would bound."""
@@ -329,15 +347,19 @@ class _Value(NamedTuple):
 
     def data(self) -> Origins:
         """The origins whose data is in this value in any form."""
-        return self.held | self.derived | self.checked
+        return self.held | self.derived | self.checked | self.inside
+
+    def unchecked(self) -> Origins:
+        """What it carries with nothing bounding it, itself or in a part."""
+        return self.held | self.inside
 
     def result(self) -> "_Value":
         """What a computation on this value yields that is not the value."""
-        return _Value(_NONE, self.any(), self.checked)
+        return _Value(_NONE, self.any(), self.checked | self.inside)
 
     def __or__(self, other: Any) -> "_Value":
         return _Value(self.held | other.held, self.derived | other.derived,
-                      self.checked | other.checked)
+                      self.checked | other.checked, self.inside | other.inside)
 
 
 _CLEAN = _Value()
@@ -368,7 +390,7 @@ class _State:
             for p, v in self.paths.items():
                 if v.held & origins or v.derived & origins:
                     self.paths[p] = _Value(v.held - origins, v.derived - origins,
-                                           v.checked | (v.any() & origins))
+                                           v.checked | (v.any() & origins), v.inside)
             self.away -= origins
             self.bounded |= origins
 
@@ -380,11 +402,15 @@ class _State:
             self.paths[path] = value
 
     def load(self, path: str) -> _Value:
-        """What ``path`` holds, or the object it is a part of."""
+        """What ``path`` holds, or the object it is a part of; what its own
+        parts hold is :attr:`_Value.inside` (``req`` when ``req.cmd`` was read)."""
         out = self.paths.get(path, _CLEAN)
         for i, c in enumerate(path):
             if c in ".*" and path[:i] in self.paths:
                 out |= self.paths[path[:i]]
+        for part, v in self.paths.items():
+            if part != path and _under(part, path):
+                out |= _Value(checked=v.checked | v.derived, inside=v.held | v.inside)
         return out
 
 
@@ -622,6 +648,8 @@ class _Walk:
         self.follow = follow
         self.breaks: list[list[_State]] = []
         self.continues: list[list[_State]] = []
+        #: How many lambda bodies deep the walk is (:meth:`_carry`).
+        self.in_lambda = 0
 
     # -- statements ---------------------------------------------------------
 
@@ -669,7 +697,7 @@ class _Walk:
             for path, v in held.items() if name in before else ():
                 if _under(path, name):
                     st.paths[path] = _Value(v.held - st.bounded, v.derived - st.bounded,
-                                            v.checked | (v.any() & st.bounded))
+                                            v.checked | (v.any() & st.bounded), v.inside)
         self.locals = before
 
     _s_declaration_list = _s_compound_statement
@@ -1075,10 +1103,25 @@ class _Walk:
         return value.result()
 
     def _leave(self, value: _Value, st: _State) -> None:
-        held = value.held
+        held = value.unchecked()
         st.gone |= value.data()
         st.away |= held
         self.facts.leaves |= held
+
+    def _hand_over(self, entering: _Value, stayed: Origins, st: _State, sink: bool) -> None:
+        """What went into a call may be kept there (a container, a holder, a
+        buffer) and handed on by a later call. Only a callee that was followed
+        and seen to keep nothing (``stayed``) is proof that it was not.
+
+        A sink row's length is used, not kept; what its pointers point at is
+        copied, so the data is somewhere else now, but nothing unchecked is
+        stored by name.
+        """
+        st.gone |= entering.data() - stayed
+        if not sink:
+            kept = entering.unchecked() - stayed
+            st.away |= kept
+            self.facts.leaves |= entering.inside - stayed
 
     def _report(
         self, held: Origins, st: _State, zone: str, sink: str, module: str,
@@ -1091,6 +1134,8 @@ class _Walk:
         whose declared extent (``capacity``) it cannot pass.
         """
         most = self._most(used)
+        if any(not o.integral for o in held):
+            self.facts.unjudged_lines.add(node.start_point[0] + 1)
         held = frozenset(o for o in held if o.integral)
         if zone == self.rows.constructs["array_new"]:
             held = _NONE if most is not None else frozenset(
@@ -1119,6 +1164,7 @@ class _Walk:
         if path is not None:
             if node.type in ("field_expression", "pointer_expression"):
                 self.value(node.child_by_field_name("argument"), st)
+            self._spend(len(st.paths))
             return st.load(path)
         # No form of the value the walk knows, but made of its parts.
         return functools.reduce(
@@ -1172,7 +1218,9 @@ class _Walk:
         breaks, self.breaks = self.breaks, []
         continues, self.continues = self.continues, []
         exits, self.facts.exits = self.facts.exits, []
+        self.in_lambda += 1
         self.run(body, _State())
+        self.in_lambda -= 1
         self.locals, self.breaks, self.continues = saved, breaks, continues
         self.facts.exits = exits
         self.facts.unordered |= len(self.facts.read_lines) > seen
@@ -1365,8 +1413,8 @@ class _Walk:
             if a.type == "pointer_expression" and self._operator(a) == "&"
             and (path := self.path_of(a.child_by_field_name("argument"))) is not None
         ]
-        self._carry(line, functools.reduce(
-            _Value.__or__, map(st.load, targets), passed | base), st)
+        entering = functools.reduce(_Value.__or__, map(st.load, targets), passed | base)
+        self._carry(line, entering, st)
         sink = self._row(rows.sinks, name, qualified, receiver)
         if sink is not None:
             for index, role in sink.arguments:
@@ -1374,8 +1422,10 @@ class _Walk:
                     self._report(
                         values[index].held, st, sink.zone, qualified, sink.module, role,
                         node, args[index], self._room(sink, role, args))
+            self._hand_over(entering, _NONE, st, sink=True)
         else:
-            self._enter(node, name, args, values, st)
+            stayed = self._enter(node, name, args, values, st)
+            self._hand_over(entering, stayed, st, sink=False)
             if not rows.sizing.search(name) and rows.checking.search(name):
                 st.drop(passed.any())
             for path in targets:
@@ -1396,33 +1446,43 @@ class _Walk:
         return base.extent * base.stride * width
 
     def _carry(self, line: int, enters: _Value, st: _State) -> None:
+        if self.in_lambda:
+            self.facts.opaque_lines.add(line)
+            return
         self.facts.carries[line] = self.facts.carries.get(line, False) or bool(
-            enters.held or st.away)
+            enters.unchecked() or st.away)
         if enters.data() or st.gone:
             self.facts.carries_data.add(line)
 
     def _enter(
         self, node: Any, name: str, args: list[Any], values: list[_Value], st: _State,
-    ) -> None:
+    ) -> Origins:
         """Follow the arguments that hold a read into the callee's parameters.
 
         What the callee bounds on every way back is bounded in ``st``. A check
-        its result tells of is :meth:`branch`'s business.
+        its result tells of is :meth:`branch`'s business. Returns the reads the
+        callee was followed and seen not to keep.
         """
         line = node.start_point[0] + 1
         here = (self.facts.symbol_id, f"{self.facts.path}:{line}")
         bounded = _NONE
+        stayed = set()
+        left = set()
         for index, value in enumerate(values):
             for origin in value.held:
                 answer = self.follow(line, name, len(args), index, origin in st.sized)
                 if answer.leaves:
                     self.facts.leaves.add(origin)
+                    left.add(origin)
+                else:
+                    stayed.add(origin)
                 if answer.bounds:
                     bounded |= {origin}
                 self.facts.uses.update(
                     use._replace(origin=origin, via=(here, *use.via))
                     for use in answer.uses if self._matters(origin, use))
         st.drop(bounded)
+        return frozenset(stayed - left)
 
     def _matters(self, origin: Origin, use: Use) -> bool:
         """:meth:`_report`'s rule, for the caller's value in a callee's use."""
@@ -1864,9 +1924,16 @@ def arbitrate(
         enters = {
             dst for dst, lines in sites[f.source_symbol].items()
             if not lines or any(
-                facts.carries.get(n, True) if modelled
-                else n in facts.carries_data or n not in facts.carries
+                n in facts.opaque_lines or (
+                    facts.carries.get(n, True) if modelled
+                    else n in facts.carries_data or n not in facts.carries)
                 for n in lines)
+        }
+        # A sink this function calls with a value of the read the walk does
+        # not judge (not declared an integer): not settled, so not removed.
+        unjudged = {
+            dst for dst, lines in sites[f.source_symbol].items()
+            if any(n in facts.unjudged_lines for n in lines)
         }
         parent: dict[str, str] = dict.fromkeys(enters, f.source_symbol)
         queue = sorted(enters)
@@ -1879,7 +1946,8 @@ def arbitrate(
         left = tuple(
             (caller, callee) for caller, callee in f.sink_call_sites
             if caller in parent or (
-                caller == f.source_symbol and callee in enters and not modelled)
+                caller == f.source_symbol and callee in enters
+                and (not modelled or callee in unjudged))
         )
         if not left:
             continue
