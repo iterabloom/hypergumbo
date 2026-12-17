@@ -121,7 +121,10 @@ method index is first narrowed to the overloads that take that many
 arguments with the least help (a parameter per argument, before a default,
 before a variadic; ``_admitting`` via ``overload_arity.best_by_arity``), so
 a type whose overloads all refuse the count hands the walk on to its
-ancestors. Where the stub also states its arguments (``meta["arguments"]``,
+ancestors. The run's index is read by class (``_RunMethods``: a name's
+holders grouped once per run) and the narrowing is a view that narrows a
+class when the walk first asks of it (``_Narrowed``), so a call costs the
+classes it visits, not every class holding the name. Where the stub also states its arguments (``meta["arguments"]``,
 :mod:`hypergumbo_core.arguments`), a type's overloads still several are
 narrowed by them (``overload_arity.best_by_arguments`` judged by
 ``argument_fit`` in the world :class:`ArgumentTypes` gives it: each written
@@ -390,7 +393,7 @@ import time
 from collections import defaultdict, deque
 from dataclasses import dataclass, field, replace
 from functools import partial
-from typing import Any, Callable, Iterable, Mapping, Sequence, TypeVar
+from typing import Any, Callable, Iterable, Iterator, Mapping, Sequence, TypeVar
 
 from .. import resolved_by
 from ..analyze.base import make_unresolved_edge
@@ -605,10 +608,7 @@ def _walk_insertion_order(
     """
     visited: set[str] = {start_class_id}
     queue: deque[tuple[str, int]] = deque([(start_class_id, 0)])
-    candidates_by_short = method_index.methods_by_short_name.get(
-        callee_short_name, [],
-    )
-    methods_by_class: dict[str, Symbol] = dict(candidates_by_short)
+    methods_by_class = _by_class(method_index, callee_short_name)
 
     while queue:
         class_id, depth = queue.popleft()
@@ -655,10 +655,7 @@ def _walk_single_then_interfaces(
     """
     visited: set[str] = {start_class_id}
     queue: deque[tuple[str, int]] = deque([(start_class_id, 0)])
-    candidates_by_short = method_index.methods_by_short_name.get(
-        callee_short_name, [],
-    )
-    methods_by_class: dict[str, Symbol] = dict(candidates_by_short)
+    methods_by_class = _by_class(method_index, callee_short_name)
 
     while queue:
         class_id, depth = queue.popleft()
@@ -783,10 +780,7 @@ def _walk_c3(
     avoid over-suppressing the external-mixin-first idiom) remains a documented
     residual, shared with every intra-repo-only walker.
     """
-    candidates_by_short = method_index.methods_by_short_name.get(
-        callee_short_name, [],
-    )
-    methods_by_class: dict[str, Symbol] = dict(candidates_by_short)
+    methods_by_class = _by_class(method_index, callee_short_name)
     if not methods_by_class:
         return None
     linearization = _linearize_c3(start_class_id, inheritance_index, depth_cap)
@@ -820,9 +814,7 @@ def _walk_linearization(
     """
     visited: set[str] = {start_class_id}
     queue: deque[tuple[str, int]] = deque([(start_class_id, 0)])
-    methods_by_class: dict[str, Symbol] = dict(
-        method_index.methods_by_short_name.get(callee_short_name, []),
-    )
+    methods_by_class = _by_class(method_index, callee_short_name)
     while queue:
         class_id, depth = queue.popleft()
         candidate = methods_by_class.get(class_id)
@@ -858,9 +850,7 @@ def _walk_left_to_right(
     ``_walk_insertion_order`` (``_MRO_WALKERS``).
     """
     visited: set[str] = {start_class_id}
-    methods_by_class: dict[str, Symbol] = dict(
-        method_index.methods_by_short_name.get(callee_short_name, []),
-    )
+    methods_by_class = _by_class(method_index, callee_short_name)
     stack: list[tuple[str, int]] = [(start_class_id, 0)]
     while stack:
         class_id, depth = stack.pop()
@@ -898,9 +888,7 @@ def _walk_mixins_then_superclass(
     call in the mixin's own body reaches next. The index keeps the order the
     analyzer wrote a declaration's clauses in, which is source order.
     """
-    methods_by_class: dict[str, Symbol] = dict(
-        method_index.methods_by_short_name.get(callee_short_name, []),
-    )
+    methods_by_class = _by_class(method_index, callee_short_name)
     current: str | None = start_class_id
     visited: set[str] = set()
     for _ in range(depth_cap + 1):
@@ -1064,10 +1052,7 @@ def _python_stdlib_base_shadows(
     if not declared:
         return False
     # The class's own method is first in the MRO — never shadowed.
-    if any(
-        cid == start_class_id
-        for cid, _ in method_index.methods_by_short_name.get(callee_short, [])
-    ):
+    if start_class_id in _by_class(method_index, callee_short):
         return False
     # ``str(raw)`` coercion mirrors the sibling ``_reorder_python_bases_by_source``
     # defense (the producer is typed ``-> str``, so this is belt-and-suspenders).
@@ -1576,16 +1561,18 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
         names = declared_member_names(class_symbol)
         if names:
             declared_names[class_id] = names
-    method_index = build_method_index(
+    # Read by class (``_RunMethods``): a call costs the classes its walk
+    # visits, not every class of the run that holds the name.
+    method_index = _RunMethods(build_method_index(
         ctx.symbols, class_ids_by_name, class_symbols,
-    )
+    ))
     # Members that are not methods and can still be what a call invokes: a
     # field or property holding a delegate (``Clock.Sleep(t)`` where ``Sleep``
     # is a ``Func<...>`` field). Looked at only after the methods, and only
     # where the type's identity is settled.
-    member_index = build_method_index(
+    member_index = _RunMethods(build_method_index(
         ctx.symbols, class_ids_by_name, class_symbols, kinds=_INVOKED_MEMBER_KINDS,
-    )
+    ))
 
     # Pre-compute existing (src, dst) resolved-calls edges so we don't
     # emit a duplicate when the analyzer already covered the same target
@@ -3338,14 +3325,22 @@ def _try_resolve(
     if call_language(src_lang) == "rust" and (edge.meta or {}).get("call_construct") == "method":
         method_index = _taking_self(method_index, {callee_short, method_short})
     argument_count = (edge.meta or {}).get("argument_count")
-    ties: dict[str, list[str]] = {}
+    ties: _Ties | dict[str, list[str]] = {}
     if isinstance(argument_count, int):
-        method_index = _admitting(
+        tying = _ties_in(call_language(src_lang))
+        recorded: dict[str, list[str]] = {}
+        admitted = _admitting(
             method_index, {callee_short, method_short}, argument_count, edge.src, narrow,
-            ties if _ties_in(call_language(src_lang)) else None, call_language(src_lang),
+            recorded if tying else None, call_language(src_lang),
         )
+        method_index = admitted
+        if tying:
+            ties = _Ties(admitted, {callee_short, method_short}, recorded)
     answered = existing_call_pairs
-    if ties:
+    if isinstance(ties, _Ties):
+        # A pair answers nothing only for a member of a tie, which the
+        # wrapper asks of ``ties`` member by member: wrapping a call with no
+        # tie changes no answer.
         existing_call_pairs = _TiesAnswerNothing(existing_call_pairs, ties)
     emitted = _dispatched_to_a_site(
         edge=edge, callee_short=callee_short, method_short=method_short, src_lang=src_lang,
@@ -3390,12 +3385,11 @@ def _owner_of(index: _TypeHierarchyIndex, names: set[str], member_id: str) -> st
     """The type the index files ``member_id`` under, among the entries of
     ``names`` (the tie was found there); ``None`` when it files it under
     none of them."""
+    keyed = _keyed(index)
     return next(
         (
-            class_id
-            for name in sorted(names)
-            for class_id, method in index.methods_by_short_name.get(name, [])
-            if method.id == member_id
+            class_id for class_id in (keyed.owner(name, member_id) for name in sorted(names))
+            if class_id is not None
         ),
         None,
     )
@@ -3550,13 +3544,186 @@ class _TiesAnswerNothing(_AnsweredPairs):
     turns into the tie, instead of stating the stub consumed by a pick that
     is no answer."""
 
-    def __init__(self, pairs: _AnsweredPairs, tied: dict[str, list[str]]) -> None:
+    def __init__(self, pairs: _AnsweredPairs, tied: _Ties | dict[str, list[str]]) -> None:
         super().__init__()
         self._pairs = pairs
         self._tied = tied
 
     def answered(self, stub: Edge, target_id: str) -> bool:
         return target_id not in self._tied and self._pairs.answered(stub, target_id)
+
+
+class _Unlisted(dict[str, list[tuple[str, Symbol]]]):
+    """The ``methods_by_short_name`` of an index read by class only
+    (:class:`_ClassKeyed`): every reader asks a class's entries, so reading
+    a name's whole list is a reader left unconverted, and fails."""
+
+    def get(self, *_args: object, **_kwargs: object) -> Any:  # pragma: no cover - defensive
+        raise TypeError("an index narrowed for one call is read by class (_by_class)")
+
+    __getitem__ = get  # pragma: no cover - defensive
+
+
+class _ClassKeyed(_TypeHierarchyIndex):
+    """A method index read by class: ``entries(name, class_id)``, the
+    methods of the name the class holds, in the index's order;
+    ``classes(name)``, the classes that may hold some; ``owner(name,
+    member_id)``, the class that holds the member. A class holds a member
+    under one name only (its short name) and in one class only (the class
+    is resolved from the member's own name and path, which its id
+    carries)."""
+
+    def entries(self, name: str, class_id: str) -> list[Symbol]:
+        raise NotImplementedError  # pragma: no cover - abstract
+
+    def classes(self, name: str) -> Iterable[str]:
+        raise NotImplementedError  # pragma: no cover - abstract
+
+    def owner(self, name: str, member_id: str) -> str | None:
+        raise NotImplementedError  # pragma: no cover - abstract
+
+
+class _RunMethods(_ClassKeyed):
+    """The run's method index, also read by class. A name's holders are
+    grouped by class the first time the name is asked, once per run: a
+    call then costs the classes its walk visits, not every class of the
+    run holding the name (``dict(holders)`` in each walker, and the
+    narrowing of :func:`_admitting`, read all of them for every call).
+    Made for one run and dropped with it."""
+
+    def __init__(self, index: _TypeHierarchyIndex) -> None:
+        super().__init__(
+            symbol_by_id=index.symbol_by_id,
+            methods_by_short_name=index.methods_by_short_name,
+        )
+        self._grouped: dict[str, dict[str, list[Symbol]]] = {}
+        self._owners: dict[str, dict[str, str]] = {}
+
+    def _group(self, name: str) -> dict[str, list[Symbol]]:
+        grouped = self._grouped.get(name)
+        if grouped is None:
+            grouped = self._grouped[name] = {}
+            owners = self._owners[name] = {}
+            for class_id, method in self.methods_by_short_name.get(name, []):
+                grouped.setdefault(class_id, []).append(method)
+                owners.setdefault(method.id, class_id)
+        return grouped
+
+    def entries(self, name: str, class_id: str) -> list[Symbol]:
+        return self._group(name).get(class_id, [])
+
+    def classes(self, name: str) -> Iterable[str]:
+        return self._group(name).keys()
+
+    def owner(self, name: str, member_id: str) -> str | None:
+        self._group(name)
+        return self._owners[name].get(member_id)
+
+
+def _keyed(index: _TypeHierarchyIndex) -> _ClassKeyed:
+    """``index`` read by class: as it is when it already is, else grouped."""
+    return index if isinstance(index, _ClassKeyed) else _RunMethods(index)
+
+
+class _Narrowed(_ClassKeyed):
+    """The methods of ``names`` in ``parent`` that ``keep`` leaves, for ONE
+    call; every other name has none. ``keep(class_id, entries)`` narrows one
+    class's entries, when a reader first asks of the class, and only for a
+    class that has some; what it left is kept for the rest of the call."""
+
+    def __init__(
+        self, parent: _ClassKeyed, names: set[str],
+        keep: Callable[[str, list[Symbol]], list[Symbol]],
+    ) -> None:
+        super().__init__(symbol_by_id=parent.symbol_by_id, methods_by_short_name=_Unlisted())
+        self._parent = parent
+        self._names = names
+        self._keep = keep
+        self._kept: dict[tuple[str, str], list[Symbol]] = {}
+
+    def entries(self, name: str, class_id: str) -> list[Symbol]:
+        if name not in self._names:
+            return []
+        kept = self._kept.get((name, class_id))
+        if kept is None:
+            held = self._parent.entries(name, class_id)
+            kept = self._kept[(name, class_id)] = self._keep(class_id, list(held)) if held else []
+        return kept
+
+    def classes(self, name: str) -> Iterable[str]:
+        return self._parent.classes(name) if name in self._names else ()
+
+    def owner(self, name: str, member_id: str) -> str | None:
+        class_id = self._parent.owner(name, member_id) if name in self._names else None
+        if class_id is None or all(m.id != member_id for m in self.entries(name, class_id)):
+            return None
+        return class_id
+
+
+class _ByClass(Mapping[str, Symbol]):
+    """One name of an index as ``dict(index.methods_by_short_name[name])``
+    reads it: each class holding some, to the last it holds. A class is
+    narrowed (:class:`_Narrowed`) when it is looked up, so a walk costs the
+    classes it visits."""
+
+    def __init__(self, index: _ClassKeyed, name: str) -> None:
+        self._index = index
+        self._name = name
+
+    def __getitem__(self, class_id: str) -> Symbol:
+        held = self._index.entries(self._name, class_id)
+        if not held:
+            raise KeyError(class_id)
+        return held[-1]
+
+    def __iter__(self) -> Iterator[str]:
+        return (c for c in self._index.classes(self._name) if self._index.entries(self._name, c))
+
+    def __len__(self) -> int:
+        return sum(1 for _ in self)
+
+    def __bool__(self) -> bool:
+        return next(iter(self), None) is not None
+
+
+def _by_class(index: _TypeHierarchyIndex, name: str) -> Mapping[str, Symbol]:
+    """Each class's method of ``name`` in ``index``, the last it holds, read
+    by class (:class:`_ByClass`)."""
+    return _ByClass(_keyed(index), name)
+
+
+class _Ties:
+    """The ties :func:`_admitting` records for one call, asked member by
+    member. A class's tie is recorded when the class is narrowed, which is
+    when a reader first asks of it; asking of a member narrows the class
+    that holds it first, so a member is tied here exactly when narrowing
+    every class of the run at once would have recorded it."""
+
+    def __init__(
+        self, admitted: _ClassKeyed, names: set[str], recorded: dict[str, list[str]],
+    ) -> None:
+        self._admitted = admitted
+        self._names = sorted(names)
+        self._recorded = recorded
+
+    def _find(self, member_id: str) -> list[str] | None:
+        if member_id not in self._recorded:
+            for name in self._names:
+                self._admitted.owner(name, member_id)
+        return self._recorded.get(member_id)
+
+    def get(self, member_id: str, default: list[str]) -> list[str]:
+        found = self._find(member_id)
+        return default if found is None else found
+
+    def __contains__(self, member_id: object) -> bool:
+        return isinstance(member_id, str) and self._find(member_id) is not None
+
+    def __getitem__(self, member_id: str) -> list[str]:
+        found = self._find(member_id)
+        if found is None:  # pragma: no cover - asked after ``in``
+            raise KeyError(member_id)
+        return found
 
 
 def _taking_self(index: _TypeHierarchyIndex, names: set[str]) -> _TypeHierarchyIndex:
@@ -3569,13 +3736,9 @@ def _taking_self(index: _TypeHierarchyIndex, names: set[str]) -> _TypeHierarchyI
     declare both a method and an associated function of the name offers the
     method. A path call (``Type::f(..)``) does not come here.
     """
-    narrowed: dict[str, list[tuple[str, Symbol]]] = {}
-    for name in names:
-        narrowed[name] = [
-            (class_id, method) for class_id, method in index.methods_by_short_name.get(name, [])
-            if runs_on_a_value(method.language or "", method.meta)
-        ]
-    return _TypeHierarchyIndex(symbol_by_id=index.symbol_by_id, methods_by_short_name=narrowed)
+    return _Narrowed(_keyed(index), names, lambda _class_id, held: [
+        method for method in held if runs_on_a_value(method.language or "", method.meta)
+    ])
 
 
 @dataclass(frozen=True)
@@ -3640,7 +3803,7 @@ def _admitting(
     narrow: Callable[[list[Symbol]], list[Symbol]] | None = None,
     ties: dict[str, list[str]] | None = None,
     language: str = "",
-) -> _TypeHierarchyIndex:
+) -> _ClassKeyed:
     """The method index for ONE call: the methods of ``names`` that can take
     ``argument_count`` arguments (``overload_arity``: the parameters a method
     declares in ``meta["parameters"]``; one that declares none is of unknown
@@ -3661,26 +3824,26 @@ def _admitting(
     overloads (``_a_tie`` in ``language``) is recorded there with the ids of
     all of them, a tie the dispatcher refuses (:class:`_Tie`). Otherwise
     the walkers keep the one the index lists last.
+
+    The index returned is a view (:class:`_Narrowed`): a class is narrowed
+    when a reader first asks of it, so a call costs the classes its walk
+    visits rather than every class of the run holding the name, and a tie
+    is recorded as its class is narrowed (:class:`_Ties` narrows the class
+    of a member it is asked about first).
     """
-    narrowed: dict[str, list[tuple[str, Symbol]]] = {}
-    for name in names:
-        by_class: dict[str, list[Symbol]] = {}
-        for class_id, method in index.methods_by_short_name.get(name, []):
-            by_class.setdefault(class_id, []).append(method)
-        kept: list[tuple[str, Symbol]] = []
-        for class_id, methods in by_class.items():
-            if isinstance(narrow, _Narrowing):
-                methods = narrow.screen(methods, caller_id)
-                fitting = narrow.prefer(methods, argument_count, caller_id)
-            else:
-                fitting = best_by_arity(methods, argument_count, caller_id=caller_id)
-            if narrow is not None and len(fitting) > 1:
-                fitting = narrow(fitting)
-            if ties is not None and _a_tie(language, fitting):
-                ties.update((method.id, [m.id for m in fitting]) for method in fitting)
-            kept.extend((class_id, method) for method in fitting)
-        narrowed[name] = kept
-    return _TypeHierarchyIndex(symbol_by_id=index.symbol_by_id, methods_by_short_name=narrowed)
+    def keep(class_id: str, methods: list[Symbol]) -> list[Symbol]:
+        if isinstance(narrow, _Narrowing):
+            methods = narrow.screen(methods, caller_id)
+            fitting = narrow.prefer(methods, argument_count, caller_id)
+        else:
+            fitting = best_by_arity(methods, argument_count, caller_id=caller_id)
+        if narrow is not None and len(fitting) > 1:
+            fitting = narrow(fitting)
+        if ties is not None and _a_tie(language, fitting):
+            ties.update((method.id, [m.id for m in fitting]) for method in fitting)
+        return fitting
+
+    return _Narrowed(_keyed(index), names, keep)
 
 
 def _resolve_site1(
@@ -3750,13 +3913,9 @@ def _resolve_site1(
         unsettled = src_lang in _SITE1_STRICT_LANGS and len(start_class_ids) > 1
     if super_receiver:
         own = set(start_class_ids)
-        method_index = _TypeHierarchyIndex(
-            symbol_by_id=method_index.symbol_by_id,
-            methods_by_short_name={callee_short: [
-                (class_id, method)
-                for class_id, method in method_index.methods_by_short_name.get(callee_short, [])
-                if class_id not in own
-            ]},
+        method_index = _Narrowed(
+            _keyed(method_index), {callee_short},
+            lambda class_id, held: [] if class_id in own else held,
         )
     if unsettled:
         return _NameUnsettled.among(
@@ -3883,10 +4042,7 @@ def _resolve_site2(
         unsettled = src_lang not in _LEGACY_SITE2_LANGS and len(type_class_ids) > 1
 
     walker = _MRO_WALKERS.get(src_lang)
-    candidates_by_short = method_index.methods_by_short_name.get(
-        method_short, [],
-    )
-    methods_by_class: dict[str, Symbol] = dict(candidates_by_short)
+    methods_by_class = _by_class(method_index, method_short)
     if unsettled:
         return _NameUnsettled.among(
             _method_on_type(
@@ -3957,7 +4113,7 @@ def _resolve_site2(
     # declared on the type is what the call invokes: the delegate it holds.
     # A type found by name alone is not evidence enough for that.
     if settled_type_ids is not None and member_index is not None:
-        members = dict(member_index.methods_by_short_name.get(method_short, []))
+        members = _by_class(member_index, method_short)
         for type_class_id in type_class_ids:
             member = members.get(type_class_id)
             if member is not None and not existing_call_pairs.answered(edge, member.id):
@@ -4015,9 +4171,7 @@ def _resolve_site3(
     type names, and the method on each.
     """
     walker = _MRO_WALKERS.get(src_lang)
-    methods_by_class: dict[str, Symbol] = dict(
-        method_index.methods_by_short_name.get(method_short, []),
-    )
+    methods_by_class = _by_class(method_index, method_short)
 
     def field_type_class_ids(walked: tuple[str, str | None]) -> list[str]:
         """The classes the field's type means: the concrete field-TYPE id the
@@ -4130,7 +4284,7 @@ def _method_on_type(
     type_class_id: str,
     method_short: str,
     src_lang: str,
-    methods_by_class: dict[str, Symbol],
+    methods_by_class: Mapping[str, Symbol],
     walker: _Walker | None,
     inheritance_index: dict[str, list[tuple[str, str]]],
     class_symbols: dict[str, Symbol],
@@ -4175,7 +4329,7 @@ def _declared_before_defined(
     ``declared_member_names``, made once per run."""
     if src_lang != "cpp":
         return False
-    holders = {class_id for class_id, _m in method_index.methods_by_short_name.get(short_name, ())}
+    holders = _by_class(method_index, short_name)
     visited = {start_id}
     queue: deque[tuple[str, int]] = deque([(start_id, 0)])
     while queue:
