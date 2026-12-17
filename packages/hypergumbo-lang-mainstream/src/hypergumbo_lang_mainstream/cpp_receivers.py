@@ -54,7 +54,11 @@ from bisect import bisect_left
 from typing import TYPE_CHECKING, Callable, NamedTuple, Optional, Sequence
 
 from hypergumbo_core.analyze.base import iter_tree, node_text
-from hypergumbo_core.analyze.c_family import c_family_in_unnamed_namespace
+from hypergumbo_core.analyze.c_family import (
+    c_family_function_qualifiers,
+    c_family_in_unnamed_namespace,
+    c_family_parameters,
+)
 from hypergumbo_core.member_names import mask_type_arguments, split_outside_arguments
 
 from .cpp_templates import (
@@ -64,6 +68,7 @@ from .cpp_templates import (
     CppType,
     Place,
     _declared_type,
+    _Instance,
     _members_of,
     _pointing,
     _value,
@@ -118,12 +123,15 @@ _FACTORIES: dict[str, str] = {
 
 
 class Signature(NamedTuple):
-    """One declaration of a member or free function: the type it returns, and
-    the least and most arguments it takes (None: any number)."""
+    """One declaration of a member or free function: the type it returns, the
+    least and most arguments it takes (None: any number), and its ``form``,
+    the parameter types and the ``const`` of it as written: two declarations
+    of one form are one function, in the branches of an ``#if``."""
 
     returns: CppType
     least: int
     most: Optional[int]
+    form: tuple[str, ...] = ()
 
     def takes(self, arguments: Optional[int]) -> bool:
         """Whether a call with this many arguments (None: not said) can mean it."""
@@ -133,8 +141,8 @@ class Signature(NamedTuple):
 
 class Member(NamedTuple):
     """The member a receiver call names: ``method`` of the class
-    ``qualified``; ``overloads`` counts the declarations that take the call's
-    arguments (0: none was read, a macro's or an out-of-class definition);
+    ``qualified``; ``overloads`` counts the functions declared that take the
+    call's arguments (0: none was read, a macro's or an out-of-class definition);
     ``place`` is the class body, ``binding`` its template arguments."""
 
     qualified: str
@@ -196,8 +204,12 @@ def signature_of(
     listed = [c for c in listed if c.type != "comment" and node_text(c, source) != "void"]
     open_ended = any("variadic" in c.type or c.type == "..." for c in listed)
     least = sum(c.type == "parameter_declaration" for c in listed)
+    form = [
+        "".join(f"{e.get('type')} {e.get('declarator', '')}".split())
+        for e in (c_family_parameters(parameters, source) if parameters is not None else ())]
     return "".join(node_text(named, source).split()), Signature(
-        returns, least, None if open_ended else len(listed))
+        returns, least, None if open_ended else len(listed),
+        (*form, "", *c_family_function_qualifiers(declaration, source)))
 
 
 def _is_const_member(definition: "tree_sitter.Node", source: bytes) -> bool:
@@ -252,6 +264,8 @@ class CppReceivers(CppTemplates):
         super().__init__(scope_of, name_of)
         self._defined = defined
         self._signatures: dict[ClassRecord, dict[str, list[Signature]]] = {}
+        #: ``using Base::f;`` in a class body: ``f`` and the class it names.
+        self._brought: dict[ClassRecord, dict[str, CppType]] = {}
         #: The classes of an unnamed namespace of a source file, which no
         #: other file can name.
         self._internal: set[ClassRecord] = set()
@@ -282,7 +296,13 @@ class CppReceivers(CppTemplates):
         if body is None or name is None:
             return
         signatures: dict[str, list[Signature]] = {}
+        brought: dict[str, CppType] = {}
         for member in _members_of(body):
+            if member.type == "using_declaration":
+                for named in member.named_children:
+                    owner, _colons, of = node_text(named, source).rpartition("::")
+                    if owner:
+                        brought[of] = parse_type(owner) if of not in brought else OPAQUE
             while member.type == "template_declaration":
                 member = member.named_children[-1]
             for declarator in member.children_by_field_name("declarator"):
@@ -293,6 +313,7 @@ class CppReceivers(CppTemplates):
         self._by_last_name.setdefault(
             split_outside_arguments(name, "::")[-1], set()).add(record.qualified)
         self._signatures[record] = signatures
+        self._brought[record] = brought
         if not path.endswith(_HEADERS) and c_family_in_unnamed_namespace(node):
             self._internal.add(record)
 
@@ -417,21 +438,44 @@ class CppReceivers(CppTemplates):
 
     def _has(self, record: ClassRecord, name: str) -> bool:
         """Whether ``record`` itself has a member of this name, which hides
-        its bases'. ``using Base::f;`` is no member of its own."""
+        its bases'. ``using Base::f;`` is no member of its own
+        (``_holding``)."""
         return name in self._signatures[record] or name in record.fields or (
             self._defined(record.qualified, name))
+
+    def _holding(
+        self, owner: CppType, method: str, arguments: Optional[int],
+    ) -> list[_Instance]:
+        """The classes whose ``method`` a call on ``owner`` may run: the
+        nearest that has it, and, where ``using Base::f;`` in that class
+        brings in another's, that one's beside its own or, when none of its
+        own takes the arguments, instead."""
+        found: list[_Instance] = []
+        for _step in range(_ARROWS):
+            here = self._declaring(
+                owner, lambda r: self._has(r, method) or method in self._brought[r])
+            if here is None:
+                break
+            own = self._signatures[here.record].get(method)
+            brought = self._brought[here.record].get(method)
+            if brought is None or (own is None and self._has(here.record, method)):
+                return [*found, here]
+            if any(s.takes(arguments) for s in own or ()):
+                found.append(here)
+            owner = self._closed(self._canonical(brought, here.record.inside()), here.binding)
+        return found
 
     def _result(self, owner: CppType, method: str, arguments: int) -> Optional[CppType]:
         """What ``owner``'s ``method`` returns; None where no class of the
         tree says that ``owner`` has it, ``OPAQUE`` where its declarations
         disagree. ``get()`` and ``const T* get() const`` agree on ``T*``."""
-        found = self._declaring(owner, lambda r: self._has(r, method))
-        if found is None:
+        holding = self._holding(owner, method, arguments)
+        if not holding:
             return None
-        record, binding = found.record, found.binding
         results = {
-            self._closed(self._canonical(s.returns, record.inside()), binding)
-            for s in self._signatures[record].get(method, ()) if s.takes(arguments)
+            self._closed(self._canonical(s.returns, found.record.inside()), found.binding)
+            for found in holding
+            for s in self._signatures[found.record].get(method, ()) if s.takes(arguments)
         }
         if len(results) > 1:
             results = {r._replace(const=False) for r in results}
@@ -563,24 +607,36 @@ class CppReceivers(CppTemplates):
             ):
                 return Member(owner.name, method, 0, Place((), ""), {})
             return None
-        found = self._declaring(owner, lambda r: self._has(r, method))
-        if found is None:
+        holding = self._holding(owner, method, arguments)
+        if not holding:
             return None
-        record, binding = found.record, found.binding
+        record, binding = holding[0].record, holding[0].binding
         if method in record.fields:
             return None  # the function object a data member holds
         table = self._tables().get(record.template)
         if table is not None and method in table.members:
             return None  # specialized alone: ``CppTemplates.member_called`` says
-        return Member(record.qualified, method, sum(
-            s.takes(arguments) for s in self._signatures[record].get(method, ())),
-            record.inside(), binding)
+        return Member(record.qualified, method, len({
+            s.form for found in holding for s in self._signatures[found.record].get(method, ())
+            if s.takes(arguments)
+        }), record.inside(), binding)
 
     def own_member(self, place: Place, name: str, arguments: Optional[int]) -> Optional[Member]:
         """The member a bare ``name(..)`` or ``this->name(..)`` in ``place``
         names: of the caller's class or the nearest base that declares it."""
         own = self._own_class(place)
         return self.member_on(CppType(own), name, arguments) if own is not None else None
+
+    def brought_in(self, place: Place, name: str, arguments: Optional[int]) -> Optional[Member]:
+        """``own_member``, where ``using Base::name;`` in the nearest class
+        that has the name is what makes it the one a call there runs."""
+        own = self._own_class(place)
+        nearest = self._declaring(
+            CppType(own), lambda r: name in self._brought[r]) if own is not None else None
+        member = self.own_member(place, name, arguments) if nearest is not None else None
+        brought = member is not None and nearest is not None and (
+            member.qualified != nearest.record.qualified)
+        return member if brought else None
 
     def is_const(self, position: tuple[str, int, int]) -> bool:
         """Whether the function defined there is ``f(..) const``."""

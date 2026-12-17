@@ -2495,6 +2495,15 @@ class _CppTemplateMembers:
         known = member is not None and member.overloads and not self._definitions(member)
         return member.qualified if member is not None and known else ""
 
+    def brought_in(self, name: str, arguments: Optional[int], place: Place) -> Optional[Symbol]:
+        """The definition a bare ``name(..)`` in ``place`` runs by a
+        ``using Base::name;`` of its class, when one function alone takes the
+        arguments. The linkers see the class's own declarations of the name
+        and not the using-declaration."""
+        member = self.declared.brought_in(place, name, arguments)
+        ran = narrow_by_arity(self._definitions(member), arguments) if member is not None else []
+        return ran[0] if member is not None and member.overloads == 1 == len(ran) else None
+
     def _is_const(self, symbol: Symbol) -> bool:
         return symbol.span is not None and self.declared.is_const(
             (symbol.path, symbol.span.start_line, symbol.span.start_col))
@@ -3757,8 +3766,13 @@ def _extract_edges_from_tree(
             return
         mine = own_member(caller, node, short)
         if mine is None and templates is not None and caller.kind == "method":
-            hiding = templates.declared_only(
-                short, _cpp_call_arity(node), place_of(templates.declared, node, caller))
+            at = place_of(templates.declared, node, caller)
+            used = templates.brought_in(short, _cpp_call_arity(node), at)
+            if used is not None:
+                bound(caller, node, used, resolved_by.OWN_TYPE,
+                      "method" if receiver is not None else "function")
+                return
+            hiding = templates.declared_only(short, _cpp_call_arity(node), at)
             if hiding:
                 edges.append(make_unresolved_edge(
                     "cpp", caller.id, short, node.start_point[0] + 1, PASS_ID, run.execution_id,

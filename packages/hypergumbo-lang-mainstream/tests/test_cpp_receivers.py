@@ -562,3 +562,43 @@ def test_a_member_named_with_its_class_or_with_template_is_called(tmp_path: Path
     assert reached == {
         "Kid::Run": {"Base::Stop"}, "f": {"Base::Stop"}, "g": {"Base::Stop"}, "h": {"Kid::Pick"}}
     assert left == {("Lost", "")}
+
+
+def test_a_using_declaration_brings_in_the_members_of_a_base(tmp_path: Path) -> None:
+    """``using Base::Act;`` beside an ``Act(int)`` of the class: each call runs
+    the one that takes its arguments, two that do are a tie, and one the class
+    declares again is the class's."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "a.cpp").write_text(
+        "struct Item { void Use() {} };\n"
+        "struct Base { void Act() {} void Sort(double) {} void Same(int) {} Item* Get() { return 0; } };\n"
+        "struct Other { void Act() {} void Two() {} };\nstruct Third { void Two(int) {} };\n"
+        "struct Kid : Base, Other, Third { using Base::Act; using Base::Sort; using Base::Same;\n"
+        "  using Base::Get; using Gone::Lost; using Other::Two; using Third::Two;\n"
+        "  void Act(int); void Sort(int) {} void Same(int) {} Item* Get(int); void Lost(int);\n"
+        "  void In() { Act(); this->Act(); } void In2() { Act(1); } void In3() { Sort(1); } };\n"
+        "struct Low : Kid { void In4() { Act(); } };\n"
+        "void a(Kid* k) { k->Act(); }\nvoid b(Kid* k) { k->Act(1); }\n"
+        "void c(Kid* k) { k->Sort(1.5); }\nvoid d(Kid* k) { k->Same(1); }\n"
+        "void e(Kid* k) { k->Get()->Use(); }\nvoid f(Low* k) { k->Act(); }\n"
+        "void g(Kid* k) { k->Lost(); }\nvoid h(Kid* k) { k->Two(); }\n")
+    reached, _left = _drawn(repo)
+    assert reached == {
+        "Kid::In": {"Base::Act"}, "Low::In4": {"Base::Act"}, "Kid::In3": {"Kid::Sort"},
+        "a": {"Base::Act"}, "f": {"Base::Act"}, "d": {"Kid::Same"},
+        "e": {"Base::Get", "Item::Use"}, "h": {"Other::Two"},
+    }
+
+
+def test_one_member_declared_in_the_branches_of_an_if_is_one(tmp_path: Path) -> None:
+    """``Kind()`` declared once for each platform and defined once; ``Both``
+    and ``Both() const`` are two, of which the tree defines one."""
+    (tmp_path / "a.h").write_text(
+        "struct Addr {\n#ifdef WIN\n  unsigned short Kind(const char* a) const;\n#else\n"
+        "  int Kind(const char *b = 0) const;\n#endif\n  int* Both();\n  const int* Both() const;\n};\n")
+    (tmp_path / "a.cpp").write_text(
+        '#include "a.h"\nint Addr::Kind(const char* a) const { return 0; }\n'
+        "const int* Addr::Both() const { return 0; }\n"
+        "void f(Addr* a) { a->Kind(0); a->Both(); }\n")
+    assert _calls(tmp_path, "f") == ["Addr::Kind", "?Both"]
