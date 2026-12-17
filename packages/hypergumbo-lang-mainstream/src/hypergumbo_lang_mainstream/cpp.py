@@ -1417,6 +1417,33 @@ def _cpp_template_member_name(
     return text.decode("utf-8", errors="replace")
 
 
+#: A run of whitespace that holds a line break.
+_CPP_NAME_LINE_BREAK = re.compile(r"\s*\n\s*")
+
+
+def _cpp_one_line_name(name: str) -> str:
+    """A qualified name as if written on one line. Gecko breaks a long one
+    after its ``::`` (``LongClass::\\n    LongClass()``), and the raw text
+    kept the break and the indent in the name and the id. A run of
+    whitespace holding a line break goes; it leaves one space only between
+    two word characters (``operator\\n bool`` is ``operator bool``, and
+    ``A::\\n B``, ``D::~\\n D`` and ``operator\\n ()`` close up). A name with
+    no line break comes back unchanged, so the ids of names written on one
+    line stay."""
+    if "\n" not in name:
+        return name
+    return _CPP_NAME_LINE_BREAK.sub(
+        lambda m: " " if _cpp_word_on_both_sides(name, m.start(), m.end()) else "", name,
+    )
+
+
+def _cpp_word_on_both_sides(text: str, start: int, end: int) -> bool:
+    """Whether ``text[start:end]`` sits between two word characters."""
+    return 0 < start and end < len(text) and (text[start - 1].isalnum() or text[start - 1] == "_") and (
+        text[end].isalnum() or text[end] == "_"
+    )
+
+
 def _extract_function_name(node: "tree_sitter.Node", source: bytes) -> Optional[tuple[str, str]]:
     """Extract function name and kind from a ``function_definition``.
 
@@ -1464,8 +1491,8 @@ def _extract_function_name(node: "tree_sitter.Node", source: bytes) -> Optional[
         cast = next((n for n in iter_tree(leaf) if n.type == "operator_cast"), None)
         if cast is not None:
             prefix = source[leaf.start_byte:cast.start_byte].decode("utf-8", errors="replace")
-            return (prefix + _cpp_operator_cast_name(cast, source), "method")
-        return (_cpp_template_member_name(node, leaf, source), "method")
+            return (_cpp_one_line_name(prefix + _cpp_operator_cast_name(cast, source)), "method")
+        return (_cpp_one_line_name(_cpp_template_member_name(node, leaf, source)), "method")
     if leaf.type == "field_identifier":
         return (_node_text(leaf, source), "method")
     if leaf.type == "identifier":
