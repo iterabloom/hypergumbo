@@ -55,18 +55,18 @@ def _call(caller: str, dst: str, resolved: bool, headers: str = "") -> dict:
 
 
 @pytest.mark.parametrize("callee", [
-    "cpp:dom/cache/IPCUtils.h:20-30:ParamTraits<nsresult>..Read:method",
-    "cpp:ipc/glue/NodeChannel.cpp:29-34:ParamTraits..Read:method",
+    "cpp:x/Traits.h:20-30:ParamTraits<nsresult>..Read:method",
+    "cpp:x/Node.cpp:40-48:ParamTraits..Read:method",
 ])
 def test_both_spellings_of_a_specialisation_mint(callee: str) -> None:
-    caller = "cpp:ipc/glue/A.cpp:1-9:ReadResult:function"
+    caller = "cpp:x/A.cpp:1-9:ReadResult:function"
     minted = find_source_callers(
         [_call(caller, callee, True)], [_ROW], frozenset(), "cpp")
     assert [(c, row.name) for c, _, row in minted] == [(caller, "ParamTraits::Read")]
 
 
 def test_qualified_external_call_mints_through_its_include() -> None:
-    caller = "cpp:ipc/glue/B.cpp:1-9:ReadIt:function"
+    caller = "cpp:x/B.cpp:1-9:ReadIt:function"
     dst = "cpp:external:0-0:IPC..ReadParam:external_symbol"
     assert find_source_callers(
         [_call(caller, dst, False, "ipc_message_utils.h,string.h")],
