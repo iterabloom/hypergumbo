@@ -111,3 +111,28 @@ void g() {
 }
 """)
     assert _calls(analyze_cpp(tmp_path), "g") == {"Shape::Draw", "Handle::Own"}
+
+
+def test_one_function_name_in_every_file_is_read_once_per_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    files, calls = 12, 10
+    (tmp_path / "all.h").write_text(
+        "struct R { void Run() {} };\n" + "".join(f"R* Make(int a{i}, T{i} t);\n" for i in range(50)))
+    for i in range(files):
+        (tmp_path / f"f{i}.cpp").write_text(
+            f'#include "all.h"\nstruct R{i} {{ void Run{i}() {{}} }};\n'
+            f"static R{i}* Create() {{ return 0; }}\n"
+            f"void g{i}() {{ {f'Create()->Run{i}(); Make(1, 2)->Run();' * calls} }}\n")
+    asked: list[int] = []
+    takes = cpp_templates.FunctionRecord.takes
+
+    def counted(self: cpp_templates.FunctionRecord, arguments: int) -> bool:
+        asked.append(arguments)
+        return takes(self, arguments)
+
+    monkeypatch.setattr(cpp_templates.FunctionRecord, "takes", counted)
+    result = analyze_cpp(tmp_path)
+    for i in range(files):
+        assert _calls(result, f"g{i}") == {"Create", f"R{i}::Run{i}", "R::Run"}
+    assert len(asked) == files + 50

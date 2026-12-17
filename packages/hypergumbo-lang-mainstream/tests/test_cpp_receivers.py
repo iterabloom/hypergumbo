@@ -619,3 +619,35 @@ def test_a_function_body_is_read_once_for_its_receivers(tmp_path: Path) -> None:
     assert _cpp_body_declarations.cache_info().misses == 2
     assert {h for line, h in hints if line < 63} == {"Pen"}
     assert {h for line, h in hints if line > 63} == {"Ink"}
+
+
+@pytest.mark.parametrize("declared", [
+    "static R* GetThing() { return 0; }", "namespace { R* GetThing() { return 0; } }",
+])
+def test_a_function_of_internal_linkage_is_its_own_files(tmp_path: Path, declared: str) -> None:
+    """``GetThing`` of ``a.cpp`` is the library's: the one of ``b.cpp`` cannot
+    be named there. In a header it is every includer's."""
+    body = "{ GetThing()->Run(); auto p = GetThing(); p->Run(); }\n"
+    (tmp_path / "r.h").write_text("struct R { void Run() {} };\n")
+    (tmp_path / "a.cpp").write_text(f"#include <lib.h>\nvoid f() {body}")
+    (tmp_path / "b.cpp").write_text(f'#include "r.h"\n{declared}\nvoid g() {body}')
+    assert _calls(tmp_path, "f") == ["?Run", "?Run"]
+    assert _calls(tmp_path, "g") == ["R::Run", "R::Run"]
+    (tmp_path / "r.h").write_text(f"struct R {{ void Run() {{}} }};\n{declared}\n")
+    (tmp_path / "b.cpp").unlink()
+    assert _calls(tmp_path, "f") == ["R::Run", "R::Run"]
+
+
+def test_a_static_forwarding_template_is_its_own_files(tmp_path: Path) -> None:
+    (tmp_path / "t.h").write_text(
+        "template <class T> struct Tr { static void Put(T) {} };\n"
+        "template <> struct Tr<int> { static void Put(int) {} };\n")
+    (tmp_path / "a.cpp").write_text('#include "t.h"\nvoid f(int n) { Send(n); }\n')
+    (tmp_path / "b.cpp").write_text(
+        '#include "t.h"\ntemplate <class T> static void Send(T t) { Tr<T>::Put(t); }\n'
+        "void g(int n) { Send(n); }\n")
+    result = analyze_cpp(tmp_path)
+    names = {s.id: s.name for s in result.symbols}
+    reached = {(names.get(e.src), names.get(e.dst)) for e in result.edges if e.edge_type == "calls"}
+    assert ("g", "Tr<int>::Put") in reached
+    assert ("f", "Tr<int>::Put") not in reached

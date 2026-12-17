@@ -62,6 +62,7 @@ from hypergumbo_core.analyze.c_family import (
 from hypergumbo_core.member_names import mask_type_arguments, split_outside_arguments
 
 from .cpp_templates import (
+    HEADERS,
     OPAQUE,
     ClassRecord,
     CppTemplates,
@@ -82,7 +83,6 @@ if TYPE_CHECKING:
     import tree_sitter
 
 
-_HEADERS = (".h", ".hpp", ".hxx", ".hh")
 _ARROWS = 8
 _AUTOS = 24
 _BASES = 256
@@ -271,6 +271,8 @@ class CppReceivers(CppTemplates):
         self._internal: set[ClassRecord] = set()
         #: A free function's signature, by its name and position.
         self._results: dict[tuple[str, int, int], Signature] = {}
+        #: What the free functions of a name return, once asked.
+        self._returns: dict[tuple[str, str, int], frozenset[CppType]] = {}
         #: The variables each file declares at namespace scope, by name, with
         #: the place they are declared in.
         self._globals: dict[str, dict[str, set[tuple[CppType, Place]]]] = {}
@@ -314,7 +316,7 @@ class CppReceivers(CppTemplates):
             split_outside_arguments(name, "::")[-1], set()).add(record.qualified)
         self._signatures[record] = signatures
         self._brought[record] = brought
-        if not path.endswith(_HEADERS) and c_family_in_unnamed_namespace(node):
+        if not path.endswith(HEADERS) and c_family_in_unnamed_namespace(node):
             self._internal.add(record)
 
     def _read_function(
@@ -533,15 +535,26 @@ class CppReceivers(CppTemplates):
             if returned is not None:
                 return returned
         results = {
-            self._canonical(self._results[f.position].returns, f.place)
-            for full in self._functions_meant(name.removeprefix("::"), place, [])
-            for f in self._functions.get(full, ())
-            if not f.variables and f.takes(arguments) and f.position in self._results
+            result for full in self._functions_meant(name.removeprefix("::"), place, [])
+            for result in self._returned_by(full, place.path, arguments)
         }
         if not results and plain == made and arguments == 1:
             # No function of this name: ``RefPtr(p)`` constructs one.
             return self._constructed(CppType(made), call_arguments(call), place, source, depth)
         return results.pop() if len(results) == 1 else OPAQUE
+
+    def _returned_by(self, full: str, path: str, arguments: int) -> frozenset[CppType]:
+        """What the free functions of this full name that the file ``path``
+        can name and that take so many arguments return. Read once for a
+        name: each file of a tree may declare one."""
+        asked = full, self._file_of(full, path), arguments
+        if asked not in self._returns:
+            self._returns[asked] = frozenset(
+                self._canonical(self._results[f.position].returns, f.place)
+                for f in self._functions_seen(full, path)
+                if not f.variables and f.takes(arguments) and f.position in self._results
+            )
+        return self._returns[asked]
 
     @staticmethod
     def _accessed(owner: CppType, method: str) -> CppType:

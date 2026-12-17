@@ -80,6 +80,7 @@ from enum import IntEnum
 from typing import TYPE_CHECKING, Callable, Generic, Iterator, NamedTuple, Optional, TypeVar
 
 from hypergumbo_core.analyze.base import iter_tree, node_text
+from hypergumbo_core.analyze.c_family import c_family_in_unnamed_namespace, c_family_is_static
 from hypergumbo_core.member_names import mask_type_arguments, split_outside_arguments
 
 if TYPE_CHECKING:
@@ -146,6 +147,8 @@ _ELABORATED = _CLASSES | {"enum_specifier"}
 _DECLARING_PARENTS = _BLOCKS | {
     "translation_unit", "declaration_list", "field_declaration_list", "template_declaration",
 }
+#: A file other files include: what it declares is theirs too.
+HEADERS = (".h", ".hpp", ".hxx", ".hh")
 #: The node types ``CppTemplates.read`` reads.
 READ_NODES = _CLASSES | {
     "enum_specifier", "alias_declaration", "type_definition", "function_definition",
@@ -736,7 +739,7 @@ class CppTemplates:
         self._fields: dict[tuple[CppType, str], CppType] = {}
         self._listed: dict[tuple[str, str], list[str]] = {}
         self._hidden: dict[tuple[str, str], bool] = {}
-        self._overloads: dict[tuple[str, int, int], list[FunctionRecord]] = {}
+        self._overloads: dict[tuple[str, str, int, int], list[FunctionRecord]] = {}
         self._spaces: dict[CppType, set[str]] = {}
         self._owners: dict[tuple[str, int, int], list[tuple[CppType, _Forward]]] = {}
         #: The blocks read of the file whose source this is, by node id, and
@@ -752,6 +755,9 @@ class CppTemplates:
         self._outward = 0  # classes whose bases are being read, one for the next
         self._stopped = False  # a name of one was not, for the depth it took
         self._functions: dict[str, list[FunctionRecord]] = {}
+        #: Those of internal linkage in a source file (``static``, or in an
+        #: unnamed namespace), by that file too: no other file can name them.
+        self._file_functions: dict[tuple[str, str], list[FunctionRecord]] = {}
         #: ``template <> void Tp<int>::f()``: the class and the member as
         #: written, the place and the position.
         self._member_specializations: list[
@@ -917,12 +923,18 @@ class CppTemplates:
                 owner, method = qualified_callee(inner, source)
                 if owner is not None:
                     forwards.append(_Forward(parse_type(owner), method, _argument_count(inner)))
-        self._functions.setdefault("::".join([*scope, node_text(named, source)]), []).append(
-            FunctionRecord(
-                variables, parameters, tuple(dict.fromkeys(forwards)),
-                Place(tuple(scope), path, variables_around(node, source), tuple(reversed(aliases))),
-                position,
-            ))
+        record = FunctionRecord(
+            variables, parameters, tuple(dict.fromkeys(forwards)),
+            Place(tuple(scope), path, variables_around(node, source), tuple(reversed(aliases))),
+            position,
+        )
+        full = "::".join([*scope, node_text(named, source)])
+        if not path.endswith(HEADERS) and (
+            c_family_is_static(node, source) or c_family_in_unnamed_namespace(node)
+        ):
+            self._file_functions.setdefault((path, full), []).append(record)
+        else:
+            self._functions.setdefault(full, []).append(record)
 
     @staticmethod
     def _classes_around(node: "tree_sitter.Node") -> Iterator[bool]:
@@ -942,7 +954,9 @@ class CppTemplates:
         self._templates = tables
         records = [r for group in self._classes.values() for r in group]
         self._forwarders = frozenset(
-            name.rpartition("::")[2] for name, group in self._functions.items()
+            name.rpartition("::")[2] for name, group in (
+                *self._functions.items(),
+                *((full, group) for (_path, full), group in self._file_functions.items()))
             if any(f.forwards for f in group)
         )
         # A type the tree does not declare, named in full by some
@@ -1482,7 +1496,7 @@ class CppTemplates:
         given = [self.type_of(a, place, source) for a in arguments]
         taking = list(dict.fromkeys(
             f for full in self._functions_meant(name, place, [g[0] for g in given])
-            for f in self._taking(full, len(arguments), len(explicit or ()))))
+            for f in self._taking(full, place.path, len(arguments), len(explicit or ()))))
         if len(taking) != 1 or not taking[0].forwards:
             return None
         function = taking[0]
@@ -1514,14 +1528,25 @@ class CppTemplates:
                 (owner, f) for owner, f in owners if _mentions(owner, function.variables)]
         return self._owners[function.position]
 
-    def _taking(self, full: str, arguments: int, explicit: int) -> list[FunctionRecord]:
+    def _file_of(self, full: str, path: str) -> str:
+        """``path`` where that file has functions of its own of this full
+        name, else ``""``: what is asked of the name there is asked alike
+        from every other file."""
+        return path if (path, full) in self._file_functions else ""
+
+    def _functions_seen(self, full: str, path: str) -> Iterator[FunctionRecord]:
+        """The functions of this full name that the file ``path`` can name."""
+        yield from self._file_functions.get((path, full), ())
+        yield from self._functions.get(full, ())
+
+    def _taking(self, full: str, path: str, arguments: int, explicit: int) -> list[FunctionRecord]:
         """The functions of this full name that take so many arguments, so
         many template arguments written: two at most, as many as it takes to
         know that the call has no one answer here."""
-        asked = full, arguments, explicit
+        asked = full, self._file_of(full, path), arguments, explicit
         if asked not in self._overloads:
             self._overloads[asked] = [
-                f for f in self._functions.get(full, ())
+                f for f in self._functions_seen(full, path)
                 if f.takes(arguments) and explicit <= len(f.variables)][:2]
         return self._overloads[asked]
 
@@ -1535,7 +1560,7 @@ class CppTemplates:
         for end in range(len(place.scope), -1, -1):
             outer = "::".join(place.scope[:end])
             full = f"{outer}::{name}" if outer else name
-            if named is None and full in self._functions:
+            if named is None and (full in self._functions or self._file_of(full, place.path)):
                 named = [full]
             if outer in self._classes and self._hides(outer, name):
                 return []
