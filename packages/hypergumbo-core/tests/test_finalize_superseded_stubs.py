@@ -410,6 +410,8 @@ class TestADerivationStampSupersedesWhatItConsumed:
 
         granted = _passes_that_may_supersede()
         # 0020 (inherited-calls), 0024 (build-target), 0025 (js-module),
-        # 0032 (site-resolution).
+        # 0032 (site-resolution); ipdl-actor: the generated ``Send`` method a
+        # stub names has no definition but the IPDL message.
         assert granted == {"inherited-calls-linker", "build-target-linker",
-                           "js-module-linker", "site-resolution-linker"}
+                           "js-module-linker", "site-resolution-linker",
+                           "ipdl-actor-linker"}
