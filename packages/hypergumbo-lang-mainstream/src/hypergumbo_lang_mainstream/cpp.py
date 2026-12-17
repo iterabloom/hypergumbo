@@ -4120,10 +4120,13 @@ def _merge_prototype_defaults(
 #: A class head with two names before its base list or body: an export
 #: macro before the name (sherpa-onnx ``class SHERPA_ONNX_API X : ..``) or a
 #: macro after it (libzmq ``class pipe_t ZMQ_FINAL : ..``) (WI-divus). The
-#: first may take arguments (Gecko ``class MOZ_CAPABILITY("mutex") Mutex``,
-#: group 2) and the second be followed by ``final``.
+#: first may take arguments (Gecko ``class MOZ_CAPABILITY("mutex") Mutex``)
+#: and be followed by more macros in capitals, with arguments or not (``class
+#: MOZ_RAII MOZ_IS_SMARTPTR_TO_REFCOUNTED RootedCallback``), all in group 2;
+#: the last name may be followed by ``final``.
 _CPP_TWO_NAME_CLASS_HEAD = re.compile(
-    rb"\b(?:class|struct|union)[ \t]+([A-Za-z_]\w*)((?:[ \t]*\((?:[^()\n]|\([^()\n]*\))*\))?)"
+    rb"\b(?:class|struct|union)[ \t]+([A-Za-z_]\w*)((?:[ \t]*\((?:[^()\n]|\([^()\n]*\))*\))?"
+    rb"(?:[ \t\r\n]+[A-Z][A-Z0-9_]{2,}(?:[ \t]*\((?:[^()\n]|\([^()\n]*\))*\))?(?=[ \t\r\n]+\w))*)"
     rb"[ \t\r\n]+([A-Za-z_]\w*)(?=(?:[ \t\r\n]+final\b)?[ \t\r\n]*[:{])"
 )
 #: A macro's spelling: capitals, digits and underscores, three or more.
@@ -4209,11 +4212,21 @@ def _cpp_macro_respelling(tree: "tree_sitter.Tree", source: bytes) -> bytes:
       field ``trie_t::trie_t``. Outside a class body such a line is a definition's
       head (``TEST(A, B)`` then ``{``) and is left alone.
     """
-    out = bytearray(source)
+    out = bytearray(_cpp_blank_body_macro_lines(tree, source))
     for head in _CPP_TWO_NAME_CLASS_HEAD.finditer(source):
         start, end = _cpp_class_head_macro(tree, head)
         out[start:end] = b" " * (end - start)
-    for line in _CPP_MACRO_LINE.finditer(source):
+    return bytes(out)
+
+
+def _cpp_blank_body_macro_lines(
+    tree: "tree_sitter.Tree", source: bytes, start: int = 0, end: Optional[int] = None,
+) -> bytes:
+    """``source`` with each line between ``start`` and ``end`` (the whole file
+    by default) that holds one macro call and no ``;`` blanked where ``tree``
+    puts it in a class body (:func:`_cpp_macro_respelling`)."""
+    out = bytearray(source)
+    for line in _CPP_MACRO_LINE.finditer(source, start, len(source) if end is None else end):
         if _cpp_bytes_in_class_body(tree, line.start(), line.end()):
             out[line.start():line.end()] = b" " * (line.end() - line.start())
     return bytes(out)
@@ -4248,6 +4261,21 @@ _CPP_ATTRIBUTE_BEFORE_DECLARATOR = re.compile(
 _CPP_ATTRIBUTE_AFTER_NAME = re.compile(
     rb"\b([A-Za-z_]\w*)(?:[ \t]*[*&]+[ \t]*|[ \t]+)([A-Za-z_]\w*)[ \t]+("
     + _CPP_ATTRIBUTE_NAME + _CPP_ATTRIBUTE_ARGS + rb")(?=[ \t]*(?:=|;|\{|,))"
+)
+#: At the head of a declaration, before its type or a constructor
+#: (``MOZ_CAN_RUN_SCRIPT void F();``, ``MOZ_IMPLICIT nsCOMPtr(std::nullptr_t)
+#: : mRawPtr(nullptr) {}``, ``MOZ_IMPLICIT operator bool() const;``): group 1,
+#: and group 2 the word after it when that word alone could be the declared
+#: name (a constructor's, checked against the file's classes).
+_CPP_ATTRIBUTE_LEADING = re.compile(
+    rb"^[ \t]*(?:\[\[[^\]\n]*\]\][ \t]*)?(" + _CPP_ATTRIBUTE_NAME + _CPP_ATTRIBUTE_ARGS
+    + rb")[ \t]+(?:operator\b|(?:static|virtual|inline|constexpr|explicit|friend|const|unsigned"
+    + rb"|signed)\b|[A-Za-z_][\w:]*(?=[ \t]*[<*&]|[ \t]+[A-Za-z_~])|(~?[A-Za-z_]\w*)(?=[ \t]*\())",
+    re.MULTILINE,
+)
+#: A class or struct the file defines, through the macros in its head.
+_CPP_CLASS_NAME = re.compile(
+    rb"\b(?:class|struct)[ \t\r\n]+(?:[A-Z][A-Z0-9_]*(?:[ \t]*\([^()\n]*\))?[ \t\r\n]+)*([A-Za-z_]\w*)"
 )
 #: Words after which no declarator follows: a statement's, or a type's head.
 _CPP_STATEMENT_WORDS = frozenset({
@@ -4298,14 +4326,24 @@ def _cpp_parameters_owner(source: bytes, close: int) -> bool:
 
 def cpp_attribute_macro_spans(source: bytes) -> list[tuple[int, int]]:
     """Where ``source`` writes an attribute macro in capitals beside a
-    declarator, where the grammar expects nothing: after a function's
-    parameter list, between a type and the declared name, or after a field's
-    or variable's name, each with its arguments (module-level patterns).
+    declarator, where the grammar expects nothing: at the head of a
+    declaration before its type or a constructor of a class the file
+    defines, after a function's parameter list, between a type and the
+    declared name, or after a field's or variable's name, each with its
+    arguments (module-level patterns).
     tree-sitter-cpp reads such a macro as the declared name
     (``TraceLogMutex::MOZ_CAPABILITY_ACQUIRE``, ``StaticRefPtr::MOZ_OWNING_REF``).
     A shape only: :func:`_cpp_blank_attribute_macros` keeps a blanking only
     where the parse has less damage."""
     spans: set[tuple[int, int]] = set()
+    classes: Optional[set[bytes]] = None
+    for match in _CPP_ATTRIBUTE_LEADING.finditer(source):
+        if match.group(2) is not None:
+            if classes is None:
+                classes = {found.group(1) for found in _CPP_CLASS_NAME.finditer(source)}
+            if match.group(2).lstrip(b"~") not in classes:
+                continue  # ``NS_IMETHOD Run()``: a macro that is the type
+        spans.add(match.span(1))
     for match in _CPP_ATTRIBUTE_AFTER_PARAMETERS.finditer(source):
         if _cpp_parameters_owner(source, match.start(1)):
             spans.add(match.span(2))
@@ -4317,7 +4355,8 @@ def cpp_attribute_macro_spans(source: bytes) -> list[tuple[int, int]]:
     for match in _CPP_ATTRIBUTE_AFTER_NAME.finditer(source):
         type_word, name = match.group(1), match.group(2)
         if not (
-            type_word in _CPP_STATEMENT_WORDS or name in _CPP_NOT_BEFORE_DECLARATOR
+            (type_word in _CPP_NOT_BEFORE_DECLARATOR and type_word not in _CPP_BUILTIN_TYPE_WORDS)
+            or name in _CPP_NOT_BEFORE_DECLARATOR
             or name in _CPP_BUILTIN_TYPE_WORDS or re.fullmatch(_CPP_ATTRIBUTE_NAME, name)
         ):
             spans.add(match.span(3))
@@ -4391,14 +4430,27 @@ def _cpp_respell_heads(
     parser: "tree_sitter.Parser", best: "tree_sitter.Tree", text: bytes, source: bytes,
 ) -> "tree_sitter.Tree":
     """``best`` (the parse of ``text``, ``source`` partly blanked) improved by
-    blanking, one at a time, each class head it still misreads, each kept
-    only when the parse is better (:func:`_cpp_reparse`)."""
+    blanking, one at a time, each class head it still misreads, with the
+    macro lines its repaired class body then holds, each kept only when the
+    parse is better (:func:`_cpp_reparse`)."""
     for head in _CPP_TWO_NAME_CLASS_HEAD.finditer(source):
         start, end = _cpp_class_head_macro(best, head)
         trial = text[:start] + b" " * (end - start) + text[end:]
         if trial == text:
             continue
         retry = parser.parse(trial)
+        # The head read as a class puts its body's macro lines in a class
+        # body (``FORWARD_WRITE(Bool, bool)`` in ``class MOZ_STACK_CLASS
+        # MessageWriter final {``): blank those of this class too before
+        # judging, and no other class's.
+        keyword = retry.root_node.descendant_for_byte_range(head.start(), head.start() + 1)
+        body = keyword.parent.child_by_field_name("body") if keyword and keyword.parent else None
+        lines = (
+            _cpp_blank_body_macro_lines(retry, trial, body.start_byte, body.end_byte)
+            if body is not None else trial
+        )
+        if lines != trial:
+            trial, retry = lines, parser.parse(lines)
         if _cpp_better_parse(retry, best, source):
             best, text = retry, trial
     return best

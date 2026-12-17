@@ -39,6 +39,11 @@ class Latch {
   int mStatus GUARDED_BY(*mMutex) = STATUS_OK;
   unsigned mNextId GUARDED_BY(SendLock()) = 0;
   static const int MAX_COUNT = 4;
+  IMPLICIT_CTOR Latch(std::nullptr_t) : mRawPtr(nullptr) {}
+  IMPLICIT_CTOR ~Latch() {}
+  IMPLICIT_CTOR operator bool() const { return true; }
+  [[nodiscard]] CAN_RUN_SCRIPT static bool Probe(int aValue) { return true; }
+  CAN_RUN_SCRIPT void Poke();
   void AssertBoth(Latch& aOther)
       LOCK_REQUIRES(*this) LOCK_ASSERT(aOther) {}
   inline void MUST_RETURN_IF_ARG
@@ -70,7 +75,8 @@ def test_no_member_is_named_after_an_attribute_macro(tmp_path: Path) -> None:
         f"widget::Latch::{name}" for name in (
             "Lock", "Unlock", "TryLock", "AssertOwned", "Connect", "Spin", "Throw",
             "mRawPtr", "mPeer", "mMutex", "mStatus", "mNextId", "Count",
-            "AssertBoth", "ThrowLater", "mOwner",
+            "AssertBoth", "ThrowLater", "mOwner", "Latch", "~Latch", "operatorbool",
+            "Probe",
         )
     } | {"widget::Resolve"} <= set(symbols)
 
@@ -84,6 +90,7 @@ def test_a_typedef_and_a_constant_are_not_blanked() -> None:
     assert cpp_attribute_macro_spans(b"typedef unsigned long ULONG_T;\n") == []
     assert cpp_attribute_macro_spans(b"static const int MAX_COUNT = 4;\n") == []
     assert cpp_attribute_macro_spans(b"const ULONG_PTR handle = 0;\n") == []
+    assert cpp_attribute_macro_spans(b"static const Magic END_OF_LIST = GENERIC_MAGIC;\n") == []
 
 
 def test_operator_parameters_are_a_parameter_list() -> None:
@@ -121,3 +128,40 @@ def test_a_default_member_initializer_declares_no_member(tmp_path: Path) -> None
     assert sorted(name for name, kind in symbols.items() if kind == "field") == [
         "A::a", "A::b", "A::kNone", "A::mOther", "A::mStatus",
     ]
+
+
+def test_a_macro_that_is_the_type_is_not_blanked() -> None:
+    """``NS_IMETHOD Run()`` names no class of the file: the macro is the type."""
+    source = b"class Task {\n  NS_IMETHOD Run() override;\n  NS_IMETHOD_(bool) IsIdle();\n};\n"
+    assert cpp_attribute_macro_spans(source) == []
+
+
+def test_a_class_head_with_several_macros_is_read(tmp_path: Path) -> None:
+    symbols = _symbols(tmp_path, (
+        "template <typename T>\n"
+        "class SCOPED_ONLY SMARTPTR_LIKE Holder\n    : public Base<T> {\n"
+        " public:\n  int Get() { return 0; }\n};\n"
+        "class STATIC_ONLY LOCK_CAPABILITY(\"mutex\")\n    Gate {\n"
+        " public:\n  void Open() {}\n};\n"
+    ))
+    assert {"Holder", "Holder::Get", "Gate", "Gate::Open"} <= set(symbols)
+
+
+def test_a_repaired_class_body_loses_its_macro_lines(tmp_path: Path) -> None:
+    """Read as a class, the body's ``FORWARD(..)`` lines (no ``;``) are blanked
+    with the head: unblanked they would damage the class just repaired."""
+    forwards = "".join(f"  FORWARD({n}, {t})\n" for n, t in (
+        ("Bool", "bool"), ("Int", "int"), ("Long", "long"), ("ULong", "unsigned long"),
+    ))
+    symbols = _symbols(tmp_path, (
+        "namespace pipe {\n"
+        "class STACK_ONLY Writer final {\n public:\n"
+        "  explicit Writer(int aSize) : mSize(aSize) {}\n"
+        "#define FORWARD(name, type) \\\n  bool Write##name(const type& r) { return true; }\n"
+        + forwards + "#undef FORWARD\n  int Size() const { return mSize; }\n"
+        " private:\n  int mSize;\n};\n}  // namespace pipe\n"
+        # The whole respelling would also blank this member's head and read
+        # worse, so the head is tried on its own, with its body's lines.
+        "class Holder {\n  FOO_METHOD(x)\n  { return 1; }\n};\n"
+    ))
+    assert {"pipe::Writer", "pipe::Writer::Writer", "pipe::Writer::Size", "pipe::Writer::mSize"} <= set(symbols)
