@@ -1635,16 +1635,13 @@ def _cpp_declarator_info(
     ``function_declarator`` (a member-function declaration or a prototype, not a
     data member), and ``(name, False)`` for a real data declarator.
     """
-    t = node.type
-    if t in ("identifier", "field_identifier"):
-        return _node_text(node, source), False
-    if t == "function_declarator":
-        return None, True
-    if t in ("init_declarator", "pointer_declarator", "reference_declarator",
-             "array_declarator", "parenthesized_declarator"):
-        for child in node.children:
-            if child.type in _CPP_DECLARATOR_TYPES:
-                return _cpp_declarator_info(child, source)
+    inner: Optional["tree_sitter.Node"] = node
+    while inner is not None:
+        if inner.type in ("identifier", "field_identifier"):
+            return _node_text(inner, source), False
+        if inner.type == "function_declarator":
+            return None, True
+        inner = next((c for c in inner.children if c.type in _CPP_DECLARATOR_TYPES), None)
     return None, False  # pragma: no cover - defensive: a declarator group always wraps an inner declarator
 
 

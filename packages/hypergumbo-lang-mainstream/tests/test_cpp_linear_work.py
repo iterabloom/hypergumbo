@@ -190,3 +190,10 @@ def test_an_if_block_is_read_once_for_its_auto_variables(
     result = analyze_cpp(tmp_path)
     assert _calls(result, "g") == {"R::Run"}
     assert len(read) == len(set(read)) == count + 1
+
+
+def test_a_member_of_many_stars_is_read(tmp_path: Path) -> None:
+    (tmp_path / "a.cpp").write_text(
+        "struct S { int " + "*" * 3000 + "deep; int " + "*" * 3000 + "f(); };\n")
+    names = {s.name for s in analyze_cpp(tmp_path).symbols}
+    assert "S::deep" in names
