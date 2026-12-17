@@ -3467,6 +3467,8 @@ def _extract_edges_from_tree(
         and template instantiation variants of each:
           - process<int>(42)       -> template_function -> identifier
           - obj.get<int>()         -> field_expression -> template_method -> field_identifier
+          - obj.template get<T>()  -> the same, inside a dependent_name
+          - obj.Base::get()        -> field_expression -> qualified_identifier: Base::get
           - NS::make<T>()          -> qualified_identifier (contains template_function)
         """
         # Check for field_expression (obj.method() or obj.method<T>())
@@ -3477,11 +3479,15 @@ def _extract_edges_from_tree(
             if field_ident:
                 return _node_text(field_ident, source)
             # Template method: field_expression -> template_method -> field_identifier
-            tmpl_method = _find_child_by_type(field_expr, "template_method")
+            tmpl_method = _find_child_by_type(
+                _find_child_by_type(field_expr, "dependent_name") or field_expr, "template_method")
             if tmpl_method:
                 field_ident = _find_child_by_type(tmpl_method, "field_identifier")
                 if field_ident:
                     return _node_text(field_ident, source)
+            named_in = _find_child_by_type(field_expr, "qualified_identifier")
+            if named_in is not None and "~" not in _node_text(named_in, source):
+                return _node_text(named_in, source)
 
         # Check for qualified_identifier (Class::method() or NS::func<T>())
         qualified = _find_child_by_type(node, "qualified_identifier")
@@ -3659,6 +3665,7 @@ def _extract_edges_from_tree(
           (a local or parameter of the enclosing function, a field of the
           caller's class, a ``this->a->b`` chain of fields): the type as
           written (``receiver_type_hint``);
+        - ``x.Base::m()`` / ``p->Base::m()``: ``qualifier=Base``;
         - on any other receiver: the bare name, ``call_construct="method"``,
           and ``stdlib_member_name`` when the standard library defines a
           member of that name (``_CPP_STL_METHODS``);
@@ -3694,6 +3701,11 @@ def _extract_edges_from_tree(
             _cpp_segments(_cpp_owner_name(caller.qualified_name))[-1]
             if caller.kind == "method" and caller.qualified_name else None
         ) or _cpp_gtest_fixture(node, source)
+        if receiver is not None and "::" in written:
+            # ``p->Base::f()`` runs the ``f`` of ``Base``, whatever ``p`` is.
+            stub(
+                caller, node, written, short, method=True, qualifier=written.rpartition("::")[0])
+            return
         if receiver is not None and receiver.type != "this":
             reported, outside = report_receiver_call(node, caller, short)
             if reported:

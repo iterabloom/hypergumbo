@@ -543,3 +543,22 @@ def test_a_bare_call_stops_at_the_class_that_declares_the_member(tmp_path: Path)
     assert reached["Mid::Run"] == reached["Mid::Wait"] == reached["Leaf::Turn"] == {"Base::Rest"}
     assert reached["free"] == {"Stop", "Spin"}
     assert left == {(name, "app::Mid") for name in ("Stop", "Spin", "Count", "Log")}
+
+
+def test_a_member_named_with_its_class_or_with_template_is_called(tmp_path: Path) -> None:
+    """``k->Base::Stop()`` runs the ``Stop`` of ``Base`` and not the one of
+    ``k``'s class; ``k->template Pick<int>()`` is ``k->Pick<int>()``."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "a.cpp").write_text(
+        "struct Root { virtual void Stop() {} };\nstruct Base : Root { void Stop() {} void Lost(); };\n"
+        "struct Mid : Base {};\n"
+        "struct Kid : Mid { void Stop() {} template <class T> void Pick() {} ~Kid() {}\n"
+        "  void Run() { this->Base::Stop(); } void Lost() {} };\n"
+        "void f(Kid* k) { k->Base::Stop(); }\nvoid g(Kid& k) { k.Mid::Stop(); }\n"
+        "void h(Kid* k) { k->template Pick<int>(); }\nvoid i(Kid* k) { k->Base::Lost(); }\n"
+        "void j(Kid* k) { k->Kid::~Kid(); }\n")
+    reached, left = _drawn(repo)
+    assert reached == {
+        "Kid::Run": {"Base::Stop"}, "f": {"Base::Stop"}, "g": {"Base::Stop"}, "h": {"Kid::Pick"}}
+    assert left == {("Lost", "")}
