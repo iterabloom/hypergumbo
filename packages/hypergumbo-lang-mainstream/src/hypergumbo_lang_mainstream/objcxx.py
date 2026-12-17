@@ -15,7 +15,13 @@ grammar gets the file, and each analyzer emits what it owns:
   the file is compiled as C++, so a free function in it is a C++ function.
 - ObjC (``objc.py``) keeps the containers, their methods and properties, and
   every message send. A send written in a C++ function is drawn from that
-  function's C++ symbol (:func:`objc.objcxx_cpp_callers`).
+  function's C++ symbol (``objc._objcxx_cpp_callers``). Which C++ functions
+  a file has is read once per run: the analyzer that reads the file first
+  keeps them (:class:`CxxFunction`, :func:`shared_cxx_functions`) on the
+  run's FileIndex, and the other takes them from there, so the C++ front end
+  runs on the file once and both name the same ids. The C++ analyzer keeps
+  them only when it reads every file (no ``max_files`` cap), its XPCOM set
+  then being the run's.
 
 How the view is made. A small tokenizer skips comments, string and character
 literals and preprocessor lines (left intact, so ``#if`` / ``#endif`` stay
