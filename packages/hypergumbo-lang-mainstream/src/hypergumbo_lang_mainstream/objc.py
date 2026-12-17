@@ -671,12 +671,13 @@ def _extract_symbols_from_file(
     parser: "tree_sitter.Parser",
     run: AnalysisRun,
     repo_rel_path: str,
-    objcxx: bool = False,
+    objcxx_containers: list[tuple[int, int]] | None = None,
 ) -> FileAnalysis:
     """Extract symbols from a single Objective-C file.
 
-    ``objcxx``: the file is Objective-C++, and a function outside every ObjC
-    container is the C++ analyzer's (module docstring).
+    ``objcxx_containers``: the file is Objective-C++, with these ObjC
+    containers (``objcxx_scan``); a function outside every one of them is the
+    C++ analyzer's (module docstring).
 
     Uses iterative traversal to avoid RecursionError on deeply nested code.
 
@@ -700,7 +701,7 @@ def _extract_symbols_from_file(
     except (OSError, IOError):  # pragma: no cover
         return analysis
 
-    containers = objcxx_scan(source).containers if objcxx else None
+    containers = objcxx_containers
     source, tree, branch_tree = _objc_parse(parser, source)
     # The tree whose directives name the branches, when it is another one
     # (a member-branch reparse, WI-rivin part 2).
@@ -1855,7 +1856,9 @@ def _objcxx_cpp_call(
         key, scope = f"{cls}::{node_text(field_node, source)}", resolved_by.RECEIVER_TYPE
     elif function.type == "identifier":
         name = node_text(function, source)
-        qualifier = _OBJCXX_QUALIFIER.search(source[:function.start_byte])
+        # The chain ends at the name: a bounded look back, not the file.
+        head = source[max(function.start_byte - 256, 0):function.start_byte]
+        qualifier = _OBJCXX_QUALIFIER.search(head) if head.rstrip().endswith(b"::") else None
         if qualifier is not None:
             chain = re.sub(rb"\s", b"", qualifier.group(1)).decode("ascii")
             key, scope = (chain + name).lstrip(":"), resolved_by.QUALIFIED
@@ -1964,6 +1967,13 @@ class ObjCAnalyzer(TreeSitterAnalyzer):
         file_analyses: dict[Path, FileAnalysis] = {}
 
         merged_parts: dict[Path, list[tuple[Symbol, Symbol]]] = {}
+        # Objective-C++: each file's ObjC containers and C++ functions, read
+        # once: a function outside the containers is C++'s, a send in one is
+        # drawn from it, and a C++ call in an ObjC method can bind one.
+        _cxx_callers = {
+            objc_file: _objcxx_cpp_callers(objc_file, str(objc_file.relative_to(repo_root)), run)
+            for objc_file in all_files if _is_objcxx(objc_file)
+        }
         for objc_file in all_files:
             # Repo-relative path for the file-identity anchor (WI-bokab).
             # ``find_objc_files`` yields absolute paths, so we derive the
@@ -1972,7 +1982,9 @@ class ObjCAnalyzer(TreeSitterAnalyzer):
             # location-dependent.
             repo_rel_path = str(objc_file.relative_to(repo_root))
             analysis = _extract_symbols_from_file(
-                objc_file, parser, run, repo_rel_path, objcxx=_is_objcxx(objc_file),
+                objc_file, parser, run, repo_rel_path,
+                objcxx_containers=_cxx_callers[objc_file].containers
+                if objc_file in _cxx_callers else None,
             )
             # One class in one file is one symbol (WI-juzit, decision C3).
             merged_parts[objc_file] = _objc_merge_class_parts(analysis.symbols)
@@ -2029,12 +2041,6 @@ class ObjCAnalyzer(TreeSitterAnalyzer):
                 _property_types.setdefault(_key, _ptype)
             for _key, _ptype in analysis.ivar_types.items():
                 _ivar_types.setdefault(_key, _ptype)
-        # Objective-C++: each file's C++ functions, read once, so a send in
-        # one is drawn from it and a C++ call in an ObjC method can bind one.
-        _cxx_callers = {
-            objc_file: _objcxx_cpp_callers(objc_file, str(objc_file.relative_to(repo_root)), run)
-            for objc_file in file_analyses if _is_objcxx(objc_file)
-        }
         _cxx_index = _objcxx_index(_cxx_callers.values())
         for objc_file, analysis in file_analyses.items():
             edges = _extract_edges_from_file(

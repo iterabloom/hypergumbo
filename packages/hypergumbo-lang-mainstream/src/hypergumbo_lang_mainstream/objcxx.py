@@ -281,11 +281,12 @@ class ObjCRegions(NamedTuple):
 
 
 #: Text no C++ file holds outside a comment or a string: an ``@`` construct,
-#: an ``#import``, a send's head (``[w isVisible]``, ``[w setTitle:``) or a
-#: block (``^{``, ``(^``). A file without it is not scanned at all, so the C++
-#: analyzer pays nothing for the rule on C++ without ObjC.
+#: a send's head (``[w isVisible]``, ``[w setTitle:``) or a block (``^{``,
+#: ``(^``). A file without it is not scanned at all, so the C++ analyzer pays
+#: nothing for the rule on C++ without ObjC, and little on a view (which keeps
+#: its ``#import`` lines) when it parses one again.
 _OBJC_SIGN = re.compile(
-    rb"@[\"A-Za-z0-9\[{(]|^[ \t]*#[ \t]*import\b|\^[ \t]*\{|\([ \t]*\^"
+    rb"@[\"A-Za-z0-9\[{(]|\^[ \t]*\{|\([ \t]*\^"
     rb"|\[[ \t]*[A-Za-z_][\w.]*(?:->\w+)*[ \t]+[A-Za-z_]\w*[ \t]*[:\]]",
     re.MULTILINE,
 )
