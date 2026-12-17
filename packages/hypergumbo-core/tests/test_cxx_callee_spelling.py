@@ -82,3 +82,20 @@ def test_other_languages_are_not_respelled() -> None:
     row = TaintSource(taint_label="x", module="", name="A::b", kind="function")
     edge = _call("python:a.py:1-2:f:function", "python:a.py:5-6:A..b:function", True)
     assert not find_source_callers([edge], [row], frozenset(), "python")
+
+
+def test_a_catalogue_with_no_qualified_row_is_never_respelled(monkeypatch) -> None:
+    """Re-spelling can only hit a row whose key holds ``::``: with none, it is
+    not paid for on each missed edge."""
+    from hypergumbo_core import taint
+
+    spelled = []
+    real = taint._cxx_callee_spelling
+    monkeypatch.setattr(taint, "_cxx_callee_spelling",
+                        lambda name: spelled.append(name) or real(name))
+    bare = TaintSource(taint_label="ipc_message", module="", name="ReadParam", kind="function")
+    edges = [_call("cpp:x/A.cpp:1-9:F:function", "cpp:x/B.cpp:1-9:ns..Other<int>..Get:method", True)]
+    assert find_source_callers(edges, [bare], frozenset(), "cpp") == []
+    assert spelled == []
+    assert find_source_callers(edges, [_ROW], frozenset(), "cpp") == []
+    assert spelled == ["ns..Other<int>..Get"]  # a qualified row: asked, and missed

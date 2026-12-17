@@ -1298,6 +1298,25 @@ def _cxx_callee_spelling(callee_name: str) -> Optional[str]:
     return spelled
 
 
+class _CalleeIndex(defaultdict[str, list[TaintEntry]]):
+    """``name -> [entry]``, and whether any key is a qualified C++ name.
+
+    :func:`_cxx_callee_spelling` only ever yields a name with ``::``, so where
+    no key holds one (every shipped catalogue but an overlay's) the retry can
+    never hit, and :func:`_match_propagation_entry` skips it rather than pay
+    for it on every edge that misses.
+    """
+
+    def __init__(self, entries: Sequence[TaintEntry]) -> None:
+        super().__init__(list)
+        for entry in entries:
+            self[entry.name].append(entry)
+            self[entry.qualified_name].append(entry)
+            if "." in entry.name:
+                self[entry.name.rsplit(".", 1)[-1]].append(entry)
+        self.cxx_qualified = any("::" in key for key in self)
+
+
 def _build_callee_index(
     entries: Sequence[TaintEntry],
 ) -> dict[str, list[TaintEntry]]:
@@ -1309,13 +1328,7 @@ def _build_callee_index(
     :func:`_lookup_named_entry` can disambiguate by module / ambiguity when
     several catalog entries share a short name (WI-razol).
     """
-    idx: dict[str, list[TaintEntry]] = defaultdict(list)
-    for entry in entries:
-        idx[entry.name].append(entry)
-        idx[entry.qualified_name].append(entry)
-        if "." in entry.name:
-            idx[entry.name.rsplit(".", 1)[-1]].append(entry)
-    return idx
+    return _CalleeIndex(entries)
 
 
 def _target_kind_admits(entry: object, needed: Optional[str]) -> bool:
@@ -1439,7 +1452,7 @@ def _match_propagation_entry(
         bare = strip_redundant_module_qualifier(
             _extract_callee_module(edge_dst, dst_ref), callee_name,
         )
-        if bare is None and language == "cpp":
+        if bare is None and language == "cpp" and getattr(index, "cxx_qualified", True):
             # A qualified C++ callee as its row spells it (``IPC..ReadParam``
             # -> ``IPC::ReadParam``, ``ParamTraits<T>..Read`` ->
             # ``ParamTraits::Read``). On a miss only, so no edge that matches
