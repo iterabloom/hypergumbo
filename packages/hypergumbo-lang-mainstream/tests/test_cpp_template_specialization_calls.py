@@ -405,6 +405,28 @@ def test_aliases_that_do_not_settle_a_type(tmp_path: Path) -> None:
     assert calls == {("e", "CodecBase<bool>::Write"), ("<file>", "CodecApp<status_t>::Read")}
 
 
+def test_an_alias_that_names_itself_is_read_once(tmp_path: Path) -> None:
+    """``typedef struct Foo Foo;`` (C's idiom), declared in both branches of
+    an ``#if``, names the class; ``typedef Bar Bar;`` and two aliases of each
+    other name nothing. Each is read once: followed to its 24 levels, a name
+    with two declarations doubles the work at every level."""
+    (tmp_path / "a.cpp").write_text(
+        "#ifdef X\ntypedef struct Foo Foo;\n#else\ntypedef struct Foo Foo;\n#endif\n"
+        "#ifdef X\ntypedef Bar Bar;\n#else\ntypedef Bar *Bar;\n#endif\n"
+        "#ifdef X\ntypedef Two One;\n#else\ntypedef const Two One;\n#endif\ntypedef One Two;\n"
+        "template <class P> struct Tr;\n"
+        "template <> struct Tr<Foo*> { static void W() {} };\n"
+        "template <> struct Tr<int> { static void W() {} };\n"
+        "void a() { Tr<Foo*>::W(); }\nvoid b() { Tr<struct Foo*>::W(); }\n"
+        "void c() { Tr<Bar>::W(); }\nvoid d() { Tr<One>::W(); }\n"
+    )
+    result = analyze_cpp(tmp_path)
+    by_id = {s.id: s.name for s in result.symbols}
+    assert {by_id[e.src]: by_id.get(e.dst) for e in result.edges if e.edge_type == "calls"} == {
+        "a": "Tr<Foo*>::W", "b": "Tr<Foo*>::W", "c": None, "d": None,
+    }
+
+
 def test_names_come_from_the_files_using_declarations(tmp_path: Path) -> None:
     (tmp_path / "io.h").write_text(_HEADER)
     (tmp_path / "app.h").write_text(_APP % "")

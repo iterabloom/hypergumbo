@@ -99,6 +99,8 @@ _BLOCKS = frozenset({
     "preproc_if", "preproc_ifdef", "preproc_else", "preproc_elif", "preproc_elifdef",
 })
 _CLASSES = frozenset({"class_specifier", "struct_specifier", "union_specifier"})
+#: Type specifiers written with their keyword: ``struct X``, ``enum X``.
+_ELABORATED = _CLASSES | {"enum_specifier"}
 #: Where a type's name is declared by a bodiless ``class X;``.
 _DECLARING_PARENTS = _BLOCKS | {
     "translation_unit", "declaration_list", "field_declaration_list", "template_declaration",
@@ -469,9 +471,12 @@ def _aliases_of(node: "tree_sitter.Node", source: bytes) -> Iterator[tuple[str, 
                 constness = "const " if any(c.type == "type_qualifier" for c in node.children) else ""
                 body = any(c.type.endswith("_list") and c.type != "template_argument_list"
                            for c in target.children)
-                # ``typedef struct {..} X;`` names a class; an array or
-                # function alias is a type nothing here reads.
-                yield name_text, "?" if marks is None or body else (
+                named = target.child_by_field_name("name") if target.type in _ELABORATED else None
+                itself = named is not None and not marks and node_text(named, source) == name_text
+                # ``typedef struct {..} X;`` and C's ``typedef struct X X;``
+                # name a class; an array or function alias is a type nothing
+                # here reads.
+                yield name_text, "?" if marks is None or body or itself else (
                     f"{constness}{node_text(target, source)}{marks}")
 
 
@@ -493,6 +498,10 @@ class CppTemplates:
         self._named: set[str] = set()
         self._aliases: dict[str, list[tuple[str, Place]]] = {}
         self._alias_templates: set[str] = set()
+        #: What each alias names, once asked; and the aliases being read: one
+        #: met again while it is read names itself, which is no type.
+        self._meanings: dict[str, CppType] = {}
+        self._reading: set[str] = set()
         self._classes: dict[str, list[ClassRecord]] = {}
         self._functions: dict[str, list[FunctionRecord]] = {}
         self._wildcards: dict[str, list[str]] = {}
@@ -760,12 +769,25 @@ class CppTemplates:
         kind, full = found
         if kind == "type":
             return written._replace(name=full, args=args)
-        targets = {
-            self._canonical(parse_type(target), at, depth + 1)
-            for target, at in self._aliases.get(full, ())
-        } if kind == "alias" and args is None else set()
-        # Two declarations of one alias that disagree (``#if`` branches).
-        return _pointing(targets.pop(), written.marks, written.const) if len(targets) == 1 else OPAQUE
+        if kind != "alias" or args is not None:
+            return OPAQUE
+        return _pointing(self._aliased(full, depth), written.marks, written.const)
+
+    def _aliased(self, full: str, depth: int) -> CppType:
+        """The type the alias ``full`` names: each alias is read once.
+        ``OPAQUE`` where two declarations of it disagree (``#if`` branches),
+        and for one that names itself, directly or through another."""
+        if full not in self._meanings:
+            if full in self._reading:
+                return OPAQUE
+            self._reading.add(full)
+            targets = {
+                self._canonical(parse_type(target), at, depth + 1)
+                for target, at in dict.fromkeys(self._aliases[full])
+            }
+            self._reading.discard(full)
+            self._meanings[full] = targets.pop() if len(targets) == 1 else OPAQUE
+        return self._meanings[full]
 
     def _settled(self, of: CppType) -> bool:
         """Whether no type of ``of`` can be another name for a type the tree
