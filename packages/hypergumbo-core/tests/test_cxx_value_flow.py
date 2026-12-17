@@ -956,3 +956,29 @@ def test_one_search_per_reading_function_and_zone_kind(tmp_path: Path, monkeypat
     kept = arbitrate(flows, result, edges, {nodes[0]["id"]: set()})
     assert [f.path for f in kept] == [[nodes[0]["id"], *chain[:4]]] * 3
     assert searched == [(nodes[0]["id"], 4), (nodes[0]["id"], 4)]
+
+
+@pytest.mark.parametrize(("source", "names", "recognised"), [
+    pytest.param("using Rdr = IPC::MessageReader;\n" + _body(
+        "if (!aReader->ReadUInt32(&len)) return false;", "char t[16];", "t[len] = 0;",
+        params="Rdr* aReader"), ["Read"], True, id="a file-scope alias of the reader"),
+    pytest.param(_body("auto* r = aReader;", "if (!r->ReadUInt32(&len)) return false;",
+                       "char t[16];", "t[len] = 0;"), ["Read"], False, id="an auto receiver"),
+    pytest.param(_body("if (!mReader->ReadUInt32(&len)) return false;", "char t[16];",
+                       "t[len] = 0;"), ["Read"], False, id="a member receiver"),
+    pytest.param(_body("if (!ReadUInt32(&len)) return false;", "char t[16];", "t[len] = 0;"),
+                 ["Parser::Parse"], False, id="an implicit method of a class not known"),
+])
+def test_a_read_on_a_receiver_the_walk_cannot_type(
+    tmp_path: Path, source: str, names: list[str], recognised: bool,
+) -> None:
+    """Reported where the walk can tell the receiver is a reader; where it
+    cannot, the read is an escape and no flow of that function is removed."""
+    nodes, result = _analyze(tmp_path, source.replace("bool Read(", f"bool {names[0]}("), names)
+    escapes = [e.construct for e in value_escapes(result)]
+    if recognised:
+        assert _zones(result) == [INDEX] and "read_not_followed" not in escapes
+        return
+    assert _zones(result) == [] and escapes == ["read_not_followed"]
+    flow = _structural(nodes[0], "cpp:f.cpp:1-9:Flush:function", _MEMCPY, "network")
+    assert arbitrate([flow], result, [], {nodes[0]["id"]: set()}) == [flow]

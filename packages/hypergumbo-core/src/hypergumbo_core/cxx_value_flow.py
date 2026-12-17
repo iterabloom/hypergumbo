@@ -66,7 +66,10 @@ follow counts as getting there: an object one of whose parts holds the read
 (``Run(&req)`` after ``ReadParam(r, &req.cmd)``), anything handed to a call that
 was not followed or that keeps it (a container, a holder: every later call may
 hand it on), any call inside a lambda, and a sink handed a value not declared
-an integer. Those flows stay, and the value's leaving is an escape. Two sources
+an integer. Those flows stay, and the value's leaving is an escape. So does a
+call with a read's method name on a receiver whose type the walk cannot tell
+(a member, ``auto``; a ``typedef`` or ``using`` of the file or class is looked
+through): it may be a read, so it is listed as one not followed. Two sources
 of a WRONG report are known: two branches on the same condition are joined in
 between, so a check under the first ``if (has)`` does not count under the
 second; and a check only one side of an ``#if`` makes does not count, whichever
@@ -619,6 +622,8 @@ class _Scope(NamedTuple):
 
     names: Mapping[str, _Declared]
     constants: Mapping[str, int]
+    #: ``using Rdr = ns::Reader;`` / ``typedef ns::Reader Rdr;``: ``Rdr -> ns::Reader``.
+    aliases: Mapping[str, str] = {}
 
 
 class _Walk:
@@ -632,9 +637,14 @@ class _Walk:
     def __init__(
         self, rows: ValueFlowRows, source: bytes, facts: FunctionFacts,
         declared: Mapping[str, _Declared], outer: _Scope,
-        follow: Follow, owner: str = "",
+        follow: Follow, owner: str = "", aliases: Optional[Mapping[str, str]] = None,
     ) -> None:
         self.spent = 0
+        #: Type aliases in scope, for a reader's type behind another name.
+        self.aliases = aliases or {}
+        #: The method names of the reads that have a receiver type.
+        self.read_methods = frozenset(
+            n for r in rows.sources if r.receivers for n in r.names)
         #: What the last call evaluated was handed by value.
         self.passed = _NONE
         self.owner = owner
@@ -1354,13 +1364,18 @@ class _Walk:
                     continue
                 path = self.path_of(receiver)
                 decl = self.locals.get(path or "")
-                if decl is not None and _last(decl.type_text) in row.receivers:
+                if decl is not None and self._type_name(decl.type_text) in row.receivers:
                     return row
             elif receiver is None and any(
                 (qualified == n or qualified.endswith("::" + n)) for n in row.names
             ):
                 return row
         return None
+
+    def _type_name(self, type_text: str) -> str:
+        """The class a declared type names, through one alias in scope."""
+        name = _last(type_text)
+        return _last(self.aliases[name]) if name in self.aliases else name
 
     def _e_call_expression(self, node: Any, st: _State) -> _Value:
         value, self.passed = self._call(node, st)
@@ -1395,6 +1410,10 @@ class _Walk:
         row = self._row(rows.sources, name, qualified, receiver)
         if row is not None:
             return self._read(node, row, qualified, args, st), _NONE
+        if name in self.read_methods and (receiver is not None or self.owner):
+            # A read's name on a receiver the walk cannot type: maybe a read,
+            # whose value is then not followed. Said, never taken as no read.
+            self.facts.unread_lines.add(line)
         values = [self.value(a, st) for a in args]
         if receiver is not None and not args and name in rows.unwraps:
             # ``*elt`` spelled as a call, on what a read returned. A checked
@@ -1584,6 +1603,7 @@ def _file_scope(root: Any, source: bytes) -> _Scope:
     """The variables declared outside any function or class of one file."""
     names: dict[str, _Declared] = {}
     constants: dict[str, int] = {}
+    aliases: dict[str, str] = {}
     found = []
     stack = [root]
     while stack:
@@ -1591,6 +1611,8 @@ def _file_scope(root: Any, source: bytes) -> _Scope:
         if node.type == "declaration":
             found.append(node)
             constants.update(_constants(node, source))
+        elif node.type in ("alias_declaration", "type_definition"):
+            aliases.update(_aliases_of(node, source))
         elif node.type in (
             "translation_unit", "namespace_definition", "declaration_list",
             "linkage_specification", "preproc_if", "preproc_ifdef", "preproc_else",
@@ -1598,7 +1620,17 @@ def _file_scope(root: Any, source: bytes) -> _Scope:
             stack.extend(node.named_children)
     for node in found:  # an extent may be a constant declared further down
         names.update(_declarations(node, source, constants))
-    return _Scope(names, constants)
+    return _Scope(names, constants, aliases)
+
+
+def _aliases_of(node: Any, source: bytes) -> dict[str, str]:
+    """``{T: X}`` for one ``typedef X T;`` or ``using T = X;``."""
+    target = node.child_by_field_name("type")
+    name = node.child_by_field_name(
+        "declarator" if node.type == "type_definition" else "name")
+    if target is None or name is None:  # pragma: no cover - tree-sitter fills a MISSING node
+        return {}
+    return {_text(name, source): _text(target, source)}
 
 
 def _class_aliases(function: Any, source: bytes) -> dict[str, str]:
@@ -1608,16 +1640,9 @@ def _class_aliases(function: Any, source: bytes) -> dict[str, str]:
     while node is not None:
         if node.type == "field_declaration_list":
             for child in node.named_children:
-                if child.type == "type_definition":
-                    target = child.child_by_field_name("type")
-                    name = child.child_by_field_name("declarator")
-                elif child.type == "alias_declaration":
-                    target = child.child_by_field_name("type")
-                    name = child.child_by_field_name("name")
-                else:
-                    continue
-                if target is not None and name is not None:
-                    out.setdefault(_text(name, source), _text(target, source))
+                if child.type in ("type_definition", "alias_declaration"):
+                    for name, target in _aliases_of(child, source).items():
+                        out.setdefault(name, target)
         node = node.parent
     return out
 
@@ -1719,7 +1744,7 @@ class _Repo:
             return answer._replace(bounds=answer.bounds or changed)
 
         walk = _Walk(self.rows, fn.source, out, dict(params), fn.outer, follow,
-                     _owner(fn.symbol_id))
+                     _owner(fn.symbol_id), {**fn.outer.aliases, **fn.aliases})
         try:
             walk._exit(walk.run(body, state))
         except RecursionError:
@@ -1863,9 +1888,10 @@ def value_findings(result: ValueFlowResult) -> list["TaintFlowFinding"]:
 def value_escapes(result: ValueFlowResult) -> list["UnfollowedEscape"]:
     """The reads no clean verdict may rest on.
 
-    An unchecked value that leaves the function holding the read, and a
-    function holding a read that was not walked: in both the absence of a
-    finding says nothing.
+    An unchecked value that leaves the function holding the read, a function
+    holding a read that was not walked, and a call with a read's name whose
+    receiver the walk could not type: in each the absence of a finding says
+    nothing.
     """
     from .taint import UnfollowedEscape
 
@@ -1879,6 +1905,12 @@ def value_escapes(result: ValueFlowResult) -> list["UnfollowedEscape"]:
             out.append(UnfollowedEscape(
                 result.rows.label, symbol, f"not walked: {facts.uncovered}",
                 min(facts.unread_lines), "unwalked_function"))
+        else:
+            out.extend(
+                UnfollowedEscape(result.rows.label, symbol,
+                                 "a read's name on a receiver of unknown type", line,
+                                 "read_not_followed")
+                for line in sorted(facts.unread_lines))
     return out
 
 
@@ -1997,6 +2029,7 @@ def _decidable(
     facts = result.facts.get(f.source_symbol)
     return (
         facts is not None and not facts.uncovered and not facts.unordered
+        and not facts.unread_lines
         and f.analysis_method != CXX_VALUE_FLOW
         and f.taint_label == result.rows.label and not f.source_returned_by
         and source_lines.get(f.source_symbol, set()) <= facts.read_lines
