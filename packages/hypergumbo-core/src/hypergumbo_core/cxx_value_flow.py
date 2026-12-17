@@ -58,9 +58,11 @@ returned and used by another function, a loop bounded by the value that indexes
 with its counter, an alias made through a reference, a signed value that is
 negative after ``v < max``, a narrow value made wide again by arithmetic it went
 through in another statement. A function with a parse error or a ``goto``, or past
-:data:`MAX_WORK`, is listed as not walked. One source of a WRONG report is
-known: two branches on the same condition are joined in between, so a check
-under the first ``if (has)`` does not count under the second.
+:data:`MAX_WORK`, is listed as not walked. Two sources
+of a WRONG report are known: two branches on the same condition are joined in
+between, so a check under the first ``if (has)`` does not count under the
+second; and a check only one side of an ``#if`` makes does not count, whichever
+side a release builds.
 """
 from __future__ import annotations
 
@@ -183,10 +185,9 @@ class FunctionFacts:
     #: Reads whose value left the function by memory it does not own, by
     #: return or into a call that was not followed, with nothing bounding it.
     leaves: set[Origin] = dataclasses.field(default_factory=set)
-    #: What is bounded at each way out, and what the returned value was
-    #: computed from: the two ways a callee tells its caller of a check.
+    #: What is bounded at each way out: a check its caller may rely on is one
+    #: made on all of them.
     exits: list[Origins] = dataclasses.field(default_factory=list)
-    told: set[Origin] = dataclasses.field(default_factory=set)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -576,8 +577,6 @@ class Answer(NamedTuple):
     #: It is bounded on every way back to the caller, or may be changed there
     #: (the parameter is a reference that is not const).
     bounds: bool = False
-    #: It is bounded on some way back: the call's result may say which.
-    may_bound: bool = False
 
 
 #: ``(call line, callee name, argument count, argument index, was it handed to a
@@ -863,9 +862,7 @@ class _Walk:
 
     def _s_return_statement(self, node: Any, st: _State) -> _State:
         for child in node.named_children:
-            value = self.value(child, st)
-            self._leave(value, st)
-            self.facts.told |= value.derived
+            self._leave(self.value(child, st), st)
         self._exit(st)
         return _State(dead=True)
 
@@ -1371,7 +1368,6 @@ class _Walk:
         self._carry(line, functools.reduce(
             _Value.__or__, map(st.load, targets), passed | base), st)
         sink = self._row(rows.sinks, name, qualified, receiver)
-        told = _NONE
         if sink is not None:
             for index, role in sink.arguments:
                 if index < len(values):
@@ -1379,14 +1375,14 @@ class _Walk:
                         values[index].held, st, sink.zone, qualified, sink.module, role,
                         node, args[index], self._room(sink, role, args))
         else:
-            told = self._enter(node, name, args, values, st)
+            self._enter(node, name, args, values, st)
             if not rows.sizing.search(name) and rows.checking.search(name):
                 st.drop(passed.any())
             for path in targets:
                 st.store(path, _CLEAN)
         if rows.sizing.search(name):
             st.sized |= passed.any()
-            return _Value(_NONE, told), passed.any()
+            return _CLEAN, passed.any()
         return (passed | base).result(), passed.any()
 
     def _room(self, sink: CallRow, role: str, args: list[Any]) -> Optional[int]:
@@ -1407,15 +1403,15 @@ class _Walk:
 
     def _enter(
         self, node: Any, name: str, args: list[Any], values: list[_Value], st: _State,
-    ) -> Origins:
+    ) -> None:
         """Follow the arguments that hold a read into the callee's parameters.
 
-        Bounds in ``st`` what the callee bounds, and returns what it bounds on
-        some ways only, which its result tells of.
+        What the callee bounds on every way back is bounded in ``st``. A check
+        its result tells of is :meth:`branch`'s business.
         """
         line = node.start_point[0] + 1
         here = (self.facts.symbol_id, f"{self.facts.path}:{line}")
-        bounded = told = _NONE
+        bounded = _NONE
         for index, value in enumerate(values):
             for origin in value.held:
                 answer = self.follow(line, name, len(args), index, origin in st.sized)
@@ -1423,13 +1419,10 @@ class _Walk:
                     self.facts.leaves.add(origin)
                 if answer.bounds:
                     bounded |= {origin}
-                if answer.may_bound:
-                    told |= {origin}
                 self.facts.uses.update(
                     use._replace(origin=origin, via=(here, *use.via))
                     for use in answer.uses if self._matters(origin, use))
         st.drop(bounded)
-        return told - bounded
 
     def _matters(self, origin: Origin, use: Use) -> bool:
         """:meth:`_report`'s rule, for the caller's value in a callee's use."""
@@ -1692,15 +1685,13 @@ class _Repo:
         if key not in self._asked:
             # Nobody looked yet: the answer a recursive question gets, and the
             # one that stays when the body cannot be walked.
-            self._asked[key] = Answer(may_bound=True)
+            self._asked[key] = Answer()
             facts = self.facts(fn, depth, index, sized)
             if not facts.uncovered:
-                bounded = [any(o.byte < 0 for o in out) for out in facts.exits]
                 self._asked[key] = Answer(
                     uses=tuple(sorted(u for u in facts.uses if u.origin.byte < 0)),
                     leaves=any(o.byte < 0 for o in facts.leaves),
-                    bounds=all(bounded),
-                    may_bound=any(bounded) or any(o.byte < 0 for o in facts.told),
+                    bounds=all(any(o.byte < 0 for o in out) for out in facts.exits),
                 )
         return self._asked[key]
 

@@ -218,6 +218,9 @@ SAFE = {
     "an index built as a byte": [READ, "int table[256];", "return table[uint8_t(len)];"],
     "a narrow allocation": ["uint16_t n;", "if (!ReadParam(aReader, &n)) return false;",
                             "void* p = malloc(n); auto* q = new char[n * 4 + 1];"],
+    "a narrow allocation, through a variable": [
+        "uint16_t n;", "if (!ReadParam(aReader, &n)) return false;", "size_t m = n;",
+        "void* p = malloc(m);"],
     "a 16-bit length into a buffer that holds it": [
         "char out[65536]; uint16_t n;", "if (!ReadParam(aReader, &n)) return false;",
         "memcpy(out, src, n);"],
