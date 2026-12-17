@@ -43,8 +43,8 @@ import is looked for:
   and Zeitwerk autoload, Laravel's facade aliases, PHP and C# namespaces and
   C#'s global usings, Elixir's ``use``, C and C++ includes that travel
   through headers). There is no per-file import to require, and the declared
-  dependency with the language is the evidence: :meth:`ImportEvidence.reaches`
-  answers yes.
+  dependency with the language is the evidence: :func:`unit_of` gives no
+  unit, and no import is asked for.
 
 A pattern file whose framework works by convention in a file-scoped language
 (Next.js, Nuxt, Remix and SvelteKit files are routes by where they are and
@@ -64,7 +64,11 @@ package's ``__init__``, ``index``, ``mod`` or ``lib`` file stands for its
 directory). A name two files end with names neither, and ``django.urls`` does
 not name the project's ``app/urls.py``.
 The chain is followed from the importer to the imported only: a module
-imported BY a framework user does not use the framework.
+imported BY a framework user does not use the framework. It runs through
+files only. A Go or JVM file cannot re-export a name it imported (a Java
+class sees what it imports and its own package), so a package that imports
+another package of the repository, one that uses Guice, takes none of
+Guice's names from it: the package's own files must import the framework.
 
 COST. The import graph is read once per analysis; each framework's reach
 is one breadth-first pass over the files that import it, made the first
@@ -267,7 +271,9 @@ class ImportEvidence:
                 queue.append(unit)
         while queue:
             unit = queue.popleft()
-            if hops[unit] >= MAX_CHAIN_HOPS:
+            # A package (a unit ending in "/") passes on nothing: Go and the
+            # JVM languages cannot re-export an imported name.
+            if hops[unit] >= MAX_CHAIN_HOPS or unit.endswith("/"):
                 continue
             for importer in self._importers.get(unit, ()):
                 if importer not in hops:
