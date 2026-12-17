@@ -21,11 +21,13 @@ import sys
 from pathlib import Path
 
 import pytest
+from types import SimpleNamespace
 
 from hypergumbo_core.analyze.base import iter_tree
+from hypergumbo_core.ir import Span, Symbol
 from hypergumbo_lang_mainstream import objc
 from hypergumbo_lang_mainstream.cpp import analyze_cpp
-from hypergumbo_lang_mainstream.objc import _objcxx_in_container, analyze_objc
+from hypergumbo_lang_mainstream.objc import _ObjCxxCallers, _objcxx_in_container, analyze_objc
 from hypergumbo_lang_mainstream.objcxx import cpp_view, objcxx_scan
 
 _PANE = """\
@@ -215,6 +217,30 @@ def test_a_file_that_exhausts_the_recursion_limit_is_failed_alone(
     assert not any("b.mm:" in e.src for e in result.edges)
     assert [f["path"] for f in result.run.failed_files] == ["b.mm"]
     assert result.run.failed_files[0]["reason"].startswith("RecursionError")
+
+
+def _fn(name: str, start: tuple[int, int], end: tuple[int, int]) -> Symbol:
+    return Symbol(
+        id=f"cpp:a.mm:{start[0]}-{end[0]}:{name}:function", name=name, kind="function",
+        language="cpp", path="a.mm",
+        span=Span(start_line=start[0], end_line=end[0], start_col=start[1], end_col=end[1]),
+    )
+
+
+def test_the_caller_is_the_innermost_function_holding_the_send() -> None:
+    outer = _fn("Outer", (1, 0), (20, 1))
+    inner = _fn("Inner", (5, 2), (8, 3))
+    later = _fn("Later", (22, 0), (30, 1))
+    callers = _ObjCxxCallers([], [later, inner, outer])
+
+    def at(line: int, col: int):
+        return callers.caller_at(SimpleNamespace(start_point=(line - 1, col)))
+
+    assert at(6, 4) is inner
+    assert at(10, 0) is outer  # after Inner ended, still in Outer
+    assert at(25, 0) is later
+    assert at(21, 0) is None
+    assert at(31, 0) is None
 
 
 def test_a_send_on_an_unnamed_receiver_returns_no_class() -> None:

@@ -159,6 +159,9 @@ nullability qualifier the grammar misreads as a type (``nonnull``;
 
 from __future__ import annotations
 
+import bisect
+import itertools
+import math
 import re
 import warnings
 from dataclasses import dataclass, field
@@ -1777,8 +1780,10 @@ def _is_objcxx(path: Path) -> bool:
 
 
 def _objcxx_in_container(byte: int, containers: list[tuple[int, int]]) -> bool:
-    """Whether ``byte`` sits in an ObjC container (``objcxx_scan``)."""
-    return any(start <= byte < end for start, end in containers)
+    """Whether ``byte`` sits in an ObjC container (``objcxx_scan``). The
+    spans come in file order and do not overlap: a binary search."""
+    i = bisect.bisect_right(containers, (byte, math.inf)) - 1
+    return i >= 0 and byte < containers[i][1]
 
 
 @dataclass
@@ -1788,17 +1793,50 @@ class _ObjCxxCallers:
 
     containers: list[tuple[int, int]]
     functions: list[Symbol]
+    _by_start: list[Symbol] = field(init=False, repr=False)
+    _starts: list[tuple[int, int]] = field(init=False, repr=False)
+    _ends: list[tuple[int, int]] = field(init=False, repr=False)
+    _reach: list[tuple[int, int]] = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        """The functions by start, with each one's end and the furthest end
+        of it and every function before it (``caller_at``'s search)."""
+        order = sorted(
+            (i for i, f in enumerate(self.functions) if f.span is not None),
+            key=lambda i: (_span_start(self.functions[i]), -i),
+        )
+        self._by_start = [self.functions[i] for i in order]
+        self._starts = [_span_start(f) for f in self._by_start]
+        self._ends = [_span_end(f) for f in self._by_start]
+        self._reach = list(itertools.accumulate(self._ends, max))
+
     def caller_at(self, node: "tree_sitter.Node") -> Symbol | None:
-        """The innermost C++ function holding ``node``."""
+        """The innermost C++ function holding ``node``: of those starting at
+        or before it, the latest that has not ended, searched back from the
+        last such start while any earlier function reaches past it."""
         at = (node.start_point[0] + 1, node.start_point[1])
-        holding = [
-            f for f in self.functions
-            if f.span is not None
-            and (f.span.start_line, f.span.start_col) <= at < (f.span.end_line, f.span.end_col)
-        ]
-        return max(
-            holding, key=lambda f: (f.span.start_line, f.span.start_col) if f.span else (0, 0),
-        ) if holding else None
+        i = bisect.bisect_right(self._starts, at) - 1
+        while i >= 0 and self._reach[i] > at:
+            if self._ends[i] > at:
+                return self._by_start[i]
+            i -= 1
+        return None
+
+
+def _span_start(function: Symbol) -> tuple[int, int]:
+    """``function``'s first line and column."""
+    span = function.span
+    if span is None:  # pragma: no cover - filtered out by the caller
+        return (0, 0)
+    return (span.start_line, span.start_col)
+
+
+def _span_end(function: Symbol) -> tuple[int, int]:
+    """``function``'s last line and its end column."""
+    span = function.span
+    if span is None:  # pragma: no cover - filtered out by the caller
+        return (0, 0)
+    return (span.end_line, span.end_col)
 
 
 #: A qualifier chain ending right before a call's name: ``nsCocoaUtils::``,
