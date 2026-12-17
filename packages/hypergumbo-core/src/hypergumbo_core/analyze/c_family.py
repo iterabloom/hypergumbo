@@ -139,7 +139,8 @@ from __future__ import annotations
 
 import re
 import threading
-from typing import TYPE_CHECKING, Any, NamedTuple, Optional
+from functools import lru_cache
+from typing import TYPE_CHECKING, Any, Iterable, NamedTuple, Optional
 
 from .. import kept_work
 from ..overload_arity import declared_arity_of_entries, parameter_entry
@@ -182,6 +183,52 @@ _VALUE_PARENTS: dict[str, Optional[str]] = {
     "return_statement": None,
     "initializer_list": None,
 }
+
+
+class CFamilyAncestors:
+    """The nodes around a node of one syntax tree, the nearest first.
+
+    tree-sitter finds a node's ``parent`` by a walk down from the root, so a
+    climb by ``parent`` costs the square of the node's depth, and one from
+    each call of a chain of them (``a << b() << ..``, ``else if``) the cube of
+    the chain's length. This is the one walk down, kept for the last node
+    asked about: an analyzer asks several things of one call."""
+
+    def __init__(self, root: "tree_sitter.Node") -> None:
+        self._root = root
+        self._asked: Optional["tree_sitter.Node"] = None
+        self._found: list["tree_sitter.Node"] = []
+
+    def __call__(self, node: "tree_sitter.Node") -> list["tree_sitter.Node"]:
+        if node != self._asked:
+            found: list["tree_sitter.Node"] = []
+            around: Optional["tree_sitter.Node"] = self._root
+            while around is not None and around.id != node.id:
+                found.append(around)
+                around = around.child_with_descendant(node)
+            found.reverse()
+            self._asked, self._found = node, found
+        return self._found
+
+
+def c_family_root(node: "tree_sitter.Node") -> "tree_sitter.Node":
+    """The root of the tree ``node`` is in."""
+    while node.parent is not None:
+        node = node.parent
+    return node
+
+
+def c_family_around(
+    node: "tree_sitter.Node", ancestors: Optional[CFamilyAncestors] = None,
+) -> Iterable["tree_sitter.Node"]:
+    """The nodes around ``node``, the nearest first: from ``ancestors`` (of its
+    tree) when the caller has it, else by a climb."""
+    if ancestors is not None:
+        yield from ancestors(node)
+        return
+    while (parent := node.parent) is not None:
+        yield parent
+        node = parent
 
 
 def c_family_array_declarator(node: "tree_sitter.Node") -> Optional["tree_sitter.Node"]:
@@ -240,6 +287,7 @@ def c_family_declares_local(
     name: str,
     source: bytes,
     file_scope_vars: Optional[frozenset[str]] = None,
+    ancestors: Optional[CFamilyAncestors] = None,
 ) -> bool:
     """Whether ``name`` at ``node`` is a VARIABLE of this translation unit, not
     the function of that name elsewhere: a parameter, local or enumerator of
@@ -247,19 +295,22 @@ def c_family_declares_local(
     ``static const size_t ZSTD_frameHeaderSize = 4;`` in zstd_v01.c beside a
     ``ZSTD_frameHeaderSize()`` in zstd_decompress.c). ``file_scope_vars`` is
     :func:`c_family_file_scope_variables` of ``node``'s tree, when the caller
-    has it; otherwise it is computed here."""
+    has it; otherwise it is computed here; ``ancestors`` is of that tree."""
     if file_scope_vars is None:
-        root = node
-        while root.parent is not None:
-            root = root.parent
-        file_scope_vars = c_family_file_scope_variables(root, source)
+        file_scope_vars = c_family_file_scope_variables(c_family_root(node), source)
     if name in file_scope_vars:
         return True
-    function = node.parent
-    while function is not None and function.type != "function_definition":
-        function = function.parent
-    if function is None:
-        return False
+    function = next(
+        (a for a in c_family_around(node, ancestors) if a.type == "function_definition"), None)
+    return function is not None and name in _names_of_a_function(function, source)
+
+
+@lru_cache(maxsize=8)
+def _names_of_a_function(function: "tree_sitter.Node", source: bytes) -> frozenset[str]:
+    """The names a function definition declares, for
+    :func:`c_family_declares_local`: its parameters, locals and enumerators.
+    Read once for a function, whose every call asks."""
+    names: set[Optional[str]] = set()
     stack = [function]
     # A C++ template's parameters sit outside the definition it declares
     # (``template<int size> void f(...) { dst += size; }``, x265).
@@ -278,15 +329,12 @@ def c_family_declares_local(
             "for_range_loop",
         ):
             for declarator in current.children_by_field_name("declarator"):
-                if _declared_name(declarator, source) == name:
-                    return True
+                names.add(_declared_name(declarator, source))
         elif current.type == "enumerator":
             # ``enum { empty, full } state = empty;`` in the function (apt).
-            enum_name = current.child_by_field_name("name")
-            if enum_name is not None and enum_name.text == name.encode():
-                return True
+            names.add(_declared_name(current.child_by_field_name("name"), source))
         stack.extend(current.named_children)
-    return False
+    return frozenset(name for name in names if name is not None)
 
 
 def c_family_file_scope_variables(root: "tree_sitter.Node", source: bytes) -> frozenset[str]:

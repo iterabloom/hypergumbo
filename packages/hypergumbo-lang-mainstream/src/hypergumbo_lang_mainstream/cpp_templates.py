@@ -80,7 +80,9 @@ from enum import IntEnum
 from typing import TYPE_CHECKING, Callable, Generic, Iterator, NamedTuple, Optional, TypeVar
 
 from hypergumbo_core.analyze.base import iter_tree, node_text
-from hypergumbo_core.analyze.c_family import c_family_in_unnamed_namespace, c_family_is_static
+from hypergumbo_core.analyze.c_family import (
+    CFamilyAncestors, c_family_around, c_family_in_unnamed_namespace, c_family_is_static, c_family_root,
+)
 from hypergumbo_core.member_names import mask_type_arguments, split_outside_arguments
 
 if TYPE_CHECKING:
@@ -676,15 +678,13 @@ def _own_template(node: "tree_sitter.Node", source: bytes) -> tuple[tuple[_Varia
     return variables, constrained or any(v.kind == "other" for v in variables)
 
 
-def variables_around(node: "tree_sitter.Node", source: bytes) -> frozenset[str]:
+def variables_around(
+    node: "tree_sitter.Node", source: bytes, ancestors: Optional[CFamilyAncestors] = None,
+) -> frozenset[str]:
     """Every template parameter in scope at ``node``."""
-    found: set[str] = set()
-    parent = node.parent
-    while parent is not None:
-        if parent.type == "template_declaration":
-            found.update(v.name for v in _variables_of(parent, source))
-        parent = parent.parent
-    return frozenset(found)
+    around = c_family_around(node, ancestors)
+    return frozenset(
+        v.name for a in around if a.type == "template_declaration" for v in _variables_of(a, source))
 
 
 def _using_target(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
@@ -758,6 +758,7 @@ class CppTemplates:
         #: The blocks read of the file whose source this is, by node id, and
         #: the types written in its functions.
         self._source: Optional[bytes] = None
+        self._ancestors: Optional[CFamilyAncestors] = None
         self._blocks: dict[int, _Block] = {}
         self._local: dict[tuple[CppType, Place], CppType] = {}
         self._classes: dict[str, list[ClassRecord]] = {}
@@ -1764,18 +1765,24 @@ class CppTemplates:
         starts: what stands before ``node`` in a block is what starts before
         that child. Each is read once: a function can make thousands of
         calls."""
-        if source is not self._source:
-            self._source = source
-            self._blocks.clear()
-            self._local.clear()
-        child, parent = node, node.parent
-        while parent is not None:
+        child = node
+        for parent in self._around(node, source):
             if parent.id not in self._blocks:
                 self._blocks[parent.id] = _read_block(parent, source)
             yield self._blocks[parent.id], child.start_byte
             if parent.type == "function_definition":
                 return
-            child, parent = parent, parent.parent
+            child = parent
+
+    def _around(self, node: "tree_sitter.Node", source: bytes) -> list["tree_sitter.Node"]:
+        """The syntax nodes around ``node``, the nearest first. With the
+        first one of another file, what was read of the last goes."""
+        if source is not self._source or self._ancestors is None:
+            self._source = source
+            self._blocks.clear()
+            self._local.clear()
+            self._ancestors = CFamilyAncestors(c_family_root(node))
+        return self._ancestors(node)
 
     def place_of_call(
         self, call: "tree_sitter.Node", source: bytes, scope: tuple[str, ...], path: str,
@@ -1789,7 +1796,7 @@ class CppTemplates:
             aliases.extend(reversed(block.aliases[:bisect_left(block.starts, start)]))
         if outermost.type != "function_definition":
             aliases = []  # the file's own, which ``_find`` knows in full
-        return Place(scope, path, variables_around(call, source), tuple(aliases))
+        return Place(scope, path, variables_around(call, source, self._ancestors), tuple(aliases))
 
     def _own_class(self, place: Place) -> Optional[str]:
         """The class a member function's place is in. Parse recovery can drop

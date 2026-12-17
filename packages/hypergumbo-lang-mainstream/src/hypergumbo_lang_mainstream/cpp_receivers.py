@@ -219,13 +219,6 @@ def _is_const_member(definition: "tree_sitter.Node", source: bytes) -> bool:
         c.type == "type_qualifier" and node_text(c, source) == "const" for c in function.children)
 
 
-def _in_const_member(node: "tree_sitter.Node", source: bytes) -> bool:
-    parent = node.parent
-    while parent is not None and parent.type != "function_definition":
-        parent = parent.parent
-    return parent is not None and _is_const_member(parent, source)
-
-
 def _auto_value(
     declaration: "tree_sitter.Node", name: str, source: bytes,
 ) -> Optional["tree_sitter.Node"]:
@@ -400,7 +393,7 @@ class CppReceivers(CppTemplates):
             listed = node.child_by_field_name("value")
             return self._constructed(made, listed.named_children if listed is not None else [], place, source, depth), False
         held, lvalue = super().type_of(node, place, source, depth)
-        if node.type == "this" and held != OPAQUE and _in_const_member(node, source):
+        if node.type == "this" and held != OPAQUE and self._in_const_member(node, source):
             held = held._replace(const=True)
         return held, lvalue
 
@@ -409,7 +402,7 @@ class CppReceivers(CppTemplates):
         name = node_text(node, source)
         declaration = self._declared_before(node, name, source)
         if held != OPAQUE:
-            if declaration is None and not held.marks and _in_const_member(node, source):
+            if declaration is None and not held.marks and self._in_const_member(node, source):
                 return held._replace(const=True)  # a member, of a const object
             return held
         if declaration is not None:
@@ -430,6 +423,11 @@ class CppReceivers(CppTemplates):
             self._canonical(written, at) for written, at in self._globals.get(place.path, {}).get(name, ())
         }
         return supplied.pop() if len(supplied) == 1 else OPAQUE
+
+    def _in_const_member(self, node: "tree_sitter.Node", source: bytes) -> bool:
+        function = next(
+            (a for a in self._around(node, source) if a.type == "function_definition"), None)
+        return function is not None and _is_const_member(function, source)
 
     def _declared_before(
         self, node: "tree_sitter.Node", name: str, source: bytes,
