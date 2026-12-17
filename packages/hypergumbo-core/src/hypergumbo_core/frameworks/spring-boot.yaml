@@ -10,6 +10,10 @@ provenance: community
 retrieved: 2026-06-18
 id: spring-boot
 language: java
+# The modules whose import in a file is the evidence that the file uses
+# this framework (framework_evidence).
+imports:
+  - "org.springframework"
 
 patterns:
   # HTTP route annotations - @GetMapping, @PostMapping, etc.
