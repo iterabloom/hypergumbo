@@ -33,14 +33,20 @@ Large C++ code bases, Gecko (Firefox) first: calls now cross IPDL, WebIDL, XPIDL
 - **`dead-code-maybe` withholds what a runtime calls** (reference counting, `QueryInterface`, the cycle collector), with the reason.
 - **`explain` and `slice --entry` take a full qualified name** (`a::b::C::f`), and prefer a definition over a placeholder of the same name.
 - **A C++ call to an overloaded name that its argument count does not settle** is now unresolved instead of bound to one of them.
+- **An overloaded C++ virtual dispatches to the override with its own parameter types**, not to every override of the name.
 
 ### Fixed
 
 - **C++ templates:** a specialization keeps its arguments in its name, and a call reaches the one its types select, or none where a typedef outside the tree could change it.
 - **C++ macros:** a class whose head holds a macro is read, and a macro beside a name is not taken for the name.
-- **C++ parsing:** a name broken over lines, a declaration in a `for` condition and `if` after a bare macro no longer lose or misname symbols.
+- **C++ parsing:** a name broken over lines, a declaration in a `for` condition and a macro read as a nested function no longer lose or misname symbols.
+- **C++ members:** a call stops at the class that declares the member, `p->Base::f()` is a call, and a pure virtual returning a pointer or reference is a symbol.
 - **`#import` counts as an include.**
 - **`SIGUSR1` no longer ends a run that shows no progress.**
+
+### Development tools and CI
+
+- **`smart-test` runs selections of more than 2,100 files**; it used to end before pytest.
 
 ### Performance
 
