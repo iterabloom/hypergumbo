@@ -1185,8 +1185,12 @@ def _graph_rebuild(args: argparse.Namespace, work: Path, say) -> int:
         worktree whose directory is missing at that moment, and the
         repository's other worktrees are not this command's to judge.
         ``worktree remove`` drops this checkout's own registration whether
-        or not its directory is still there (git 2.43)."""
-        _git(root, "worktree", "remove", "--force", str(checkout))
+        or not its directory is still there (git 2.43). ``--force`` twice:
+        git locks a worktree ("initializing") while ``worktree add`` runs,
+        a rebuild killed in that window leaves the lock, and one ``--force``
+        refuses a locked worktree, so every later rebuild failed at its
+        checkout. The lock forced past is on this checkout only."""
+        _git(root, "worktree", "remove", "--force", "--force", str(checkout))
         shutil.rmtree(checkout, ignore_errors=True)
         shutil.rmtree(cache, ignore_errors=True)
 

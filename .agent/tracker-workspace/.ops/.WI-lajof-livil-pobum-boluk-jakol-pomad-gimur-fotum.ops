@@ -1,0 +1,35 @@
+- op: create  # 792a
+  at: '2026-12-16T05:20:37Z'  # 792a
+  by: agent  # 792a
+  actor: jgstern_agent  # 792a
+  clock: 1  # 792a
+  nonce: 792a  # 792a
+  data:  # 792a
+    kind: work_item  # 792a
+    title: "graph-rebuild never recovers from a worktree left locked by a killed checkout: one --force does not remove a locked worktree"  # 792a
+    status: todo_hard  # 792a
+    priority: 3  # 792a
+    parent:  # 792a
+    tags:  # 792a
+    - smart_test  # 792a
+    isbefore: []  # 792a
+    duplicate_of: []  # 792a
+    not_duplicate_of: []  # 792a
+    pr_ref:  # 792a
+    description: "REPRO (git 2.43.0, run 12-16 in a scratch repo):\n  git worktree add --detach ../w; git worktree lock --reason initializing ../w; rm -rf ../w\n  git worktree remove --force ../w     -> rc 128 \"cannot remove a locked working tree, lock reason: initializing\"\n  git worktree add --detach ../w HEAD  -> \"fatal: '../w' is a missing but locked worktree\"\n  git worktree remove --force --force ../w -> rc 0\n\nMECHANISM: `coverage-select graph-rebuild` clears its checkout with `clear()` (scripts/coverage-select, `worktree remove --force`), then `worktree add`. git holds an \"initializing\" lock while `worktree add` runs; a rebuild killed in that window (SIGTERM from a test run taking the machine, or a kill for low memory) leaves the lock behind. One `--force` does not remove a locked worktree, so every later rebuild fails at `worktree add` and the stored graph is never rebuilt again.\n\nOBSERVED: lock written 2026-12-14 05:25 local; ~/.cache/hypergumbo-graph-rebuild/rebuild.log shows 34 \"no checkout of <sha>: ... missing but locked worktree\" lines from 2026-12-14T10:38Z to 2026-12-16T05:15Z. Nothing outside that log reported it; it was found during a branch cleanup. Cleared by hand on 12-16 with `git worktree remove --force --force <that path>`, its own registration only (no prune).\n\nEXTENT: swept scripts/, packages/*/src, .githooks for `worktree add` / `worktree remove`: coverage-select is the only member. Not checked: tests that build worktrees, other repos' tooling.\n\nFIX DIRECTION: `remove --force --force` in clear() (its own checkout only, as now), with a test that pre-locks the checkout. Whether the rebuild's repeated failure should surface beyond its log is a separate question, not part of this item.\n\nCLOSE WHEN: a graph-rebuild run whose checkout path is registered, missing and locked with reason \"initializing\" checks out the commit and goes on (a test does exactly that), and the scratch-repo repro above is re-run."  # 792a
+    fields: {}  # 792a
+- op: update  # e825
+  at: '2026-12-16T06:49:44Z'  # e825
+  by: agent  # e825
+  actor: jgstern_agent  # e825
+  clock: 2  # e825
+  nonce: e825  # e825
+  set:  # e825
+    status: done  # e825
+- op: discuss  # d561
+  at: '2026-12-16T06:49:44Z'  # d561
+  by: agent  # d561
+  actor: jgstern_agent  # d561
+  clock: 3  # d561
+  nonce: d561  # d561
+  message: "Fixed in PR #2701 (617dd962e): clear() in scripts/coverage-select removes its own checkout with `worktree remove --force --force`.\n\nCLOSE WHEN, both parts:\n1. Test: test_its_own_checkout_left_locked_by_a_killed_add_does_not_stop_the_next[gone|present] registers the rebuild's checkout, locks it with reason \"initializing\" (directory removed / kept), runs graph-rebuild: rc 0, one graph stored, nothing left behind. Red before the fix with the exact production error (\"missing but locked worktree\"), green after; whole file 27 passed on dev 808ea2508. The existing test of another worktree now locks that worktree too and pins that it keeps its registration (the force is on the rebuild's own checkout only).\n2. Scratch-repo repro re-run (git 2.43.0): single --force rc 128 \"cannot remove a locked working tree, lock reason: initializing\"; --force --force rc 0; re-add rc 0.\n\nLive: after the stale registration was cleared by hand, ~/.cache/hypergumbo-graph-rebuild/rebuild.log records \"stored graph 257 of 3670c8018 ... in 927 s\" at 2026-12-16T05:48Z, the first stored graph since 12-14.\n\nNOT ASSERTED: that a rebuild's failures surface anywhere beyond its log (34 failures went unseen for 2 days); not part of this item."  # d561

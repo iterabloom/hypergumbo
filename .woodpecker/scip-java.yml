@@ -62,7 +62,9 @@ steps:
       - /tmp/venv/bin/pip install -e packages/hypergumbo-core -e packages/hypergumbo-lang-mainstream -e packages/hypergumbo-lang-scip-java
       # The launcher, never --standalone: a standalone scip-java cannot index
       # Kotlin (its Kotlin compiler plugin misses extensions/compiler-cli-root.xml).
-      - curl -fL -o /tmp/coursier https://github.com/coursier/launchers/raw/master/coursier
+      # The commit and hash are backend_install.COURSIER_URL's and COURSIER_SHA256.
+      - curl -fL -o /tmp/coursier https://raw.githubusercontent.com/coursier/launchers/0b517e90d84ca2397372f3968527ad0f41d33d1d/coursier
+      - echo "3ca246c74dd46225cc9c1e708a06a50529aa0b554cd5bff93324bf5e6fe065a6  /tmp/coursier" | sha256sum -c
       - chmod +x /tmp/coursier
       - mkdir -p /tmp/bin
       - /tmp/coursier bootstrap org.scip-code:scip-java:0.14.2 --main org.scip_code.scip_java.ScipJava -o /tmp/bin/scip-java

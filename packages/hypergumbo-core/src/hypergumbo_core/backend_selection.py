@@ -32,12 +32,12 @@ trust grant (``backend_trust.read_decision``): rust-analyzer runs the crate's
 ``build.rs`` and proc macros, scip-java runs the project's Maven or Gradle
 build.
 :func:`resolved_backend_set` combines them into the names of the backends
-that will actually run (opted in AND installed), the run configuration the
+that will actually run (on AND installed), the run configuration the
 results-cache key is built from. The built-in default, the tier below all of
-them, is off for rust_analyzer, scip_python and scip_java and ON for
-scip_typescript (``SCIP_TYPESCRIPT_DEFAULT``, read through
-:func:`scip_typescript_enabled`): with nothing said, every run probes for the
-scip-typescript binary.
+them, is off for rust_analyzer and scip_java and ON for scip_python and
+scip_typescript (``SCIP_PYTHON_DEFAULT``, ``SCIP_TYPESCRIPT_DEFAULT``, read
+through :func:`scip_python_enabled` and :func:`scip_typescript_enabled`): with
+nothing said, every run probes for both binaries.
 
 THE THREE-VALUED RETURN IS THE POINT. :func:`resolve_optin` returns
 ``True`` / ``False`` / ``None``, where ``None`` means *no tier consulted so far
@@ -64,7 +64,8 @@ decision into the environment variable, because the gate runs deep inside the
 analyzer registry and threading a parameter to it would touch every caller.
 That is sound *only* under a rule this module's callers must keep: **the CLI
 may write the variable only with a decision that came from a tier ABOVE it**
-— in practice, the flag. Writing a decision sourced from a config tier into
+— in practice, the flag, or the answer typed at ``backend_consent``'s
+question, which is asked only while the variable is unset. Writing a decision sourced from a config tier into
 the variable would make it shadow the environment it is supposed to lose to,
 which is the same class of bug as the one above, pointed the other way.
 """
@@ -87,14 +88,14 @@ RUST_ANALYZER_OFF_FLAGS: FrozenSet[str] = frozenset(
     {"tree-sitter", "tree_sitter", "default"},
 )
 
-#: The scip-python backend (WI-nanom): the second opt-in backend, and the
+#: The scip-python backend (WI-nanom): the second SCIP backend, and the
 #: first that executes nothing — so ADR-0045 ruling 4's CONFIG tiers are
 #: consulted for it, below the environment (``[backends] scip_python``).
 SCIP_PYTHON_ENV_VAR = "HYPERGUMBO_SCIP_PYTHON"
 SCIP_PYTHON_ON_FLAGS: FrozenSet[str] = frozenset(
     {"scip-python", "scip_python", "pyright"},
 )
-#: ``--backend tree-sitter`` turns EVERY opt-in backend off: one flag, one
+#: ``--backend tree-sitter`` turns EVERY such backend off: one flag, one
 #: meaning. (``ast`` is the Python incumbent's backend name; accepted too.)
 SCIP_PYTHON_OFF_FLAGS: FrozenSet[str] = RUST_ANALYZER_OFF_FLAGS | frozenset({"ast"})
 
@@ -274,12 +275,32 @@ def resolve_scip_typescript_optin(
 #: The scip-typescript backend's built-in default, the tier below all the
 #: others: ON. The TypeScript compiler executes nothing of the analysed
 #: repository, and its probe and launch find no program the repository
-#: supplies (``tool_path``), so with the binary installed a run uses it. The
-#: other backends' default stays off. Read through :func:`scip_typescript_enabled`;
+#: supplies (``tool_path``), so with the binary installed a run uses it.
+#: rust-analyzer and scip-java run the repository's code, so for them
+#: installed means asked about (``backend_consent``). Read through :func:`scip_typescript_enabled`;
 #: :func:`resolve_scip_typescript_optin` keeps answering ``None`` for "no tier
 #: said", which the CLI's flag transport needs (``--backend rust-analyzer``
 #: says nothing about this backend and must not require its binary).
 SCIP_TYPESCRIPT_DEFAULT = True
+
+#: The scip-python backend's: ON too, for the same reason. It starts ``pip``
+#: and ``python`` with the repository as working directory, found outside it,
+#: and runs none of the project's code, so the repository may not choose the
+#: setting (ADR-0045 ruling 5's amendment) but a run need not ask.
+SCIP_PYTHON_DEFAULT = True
+
+
+def scip_python_enabled(
+    *,
+    flag_choice: Optional[str] = None,
+    environ: Optional[Mapping[str, str]] = None,
+    repo_root: Optional["Path"] = None,
+) -> bool:
+    """Whether the scip-python backend is on: the chain's answer, else the default."""
+    decision = resolve_scip_python_optin(
+        flag_choice=flag_choice, environ=environ, repo_root=repo_root,
+    )
+    return SCIP_PYTHON_DEFAULT if decision is None else decision
 
 
 def scip_typescript_enabled(
@@ -385,7 +406,7 @@ def resolved_backend_set(
     is_scip_typescript_available: Optional[Callable[[], bool]] = None,
     is_scip_java_available: Optional[Callable[[], bool]] = None,
 ) -> "tuple[str, ...]":
-    """The opt-in backends that WILL RUN for ``repo_root``, as registration names.
+    """The SCIP backends that WILL RUN for ``repo_root``, as registration names.
 
     WI-givib (WI-gojum sub-component 3): the results cache is keyed on
     ``<fingerprint>/results/<state>/<analyzer_identity>``, and
@@ -396,20 +417,19 @@ def resolved_backend_set(
     enabled set is run configuration, like ``max_files``, and this is the one
     place it is resolved for the cache key.
 
-    It names what will run, not what was asked for: the opt-in is the output
-    of the ADR-0045 ruling-4 chain (:func:`resolve_rust_analyzer_optin` —
-    flag > environment > per-repository trust grant), and it counts only when
-    the binary is actually installed (:func:`rust_analyzer_install
-    .is_rust_analyzer_available`, the same probe the backend's gate makes),
-    because an opt-in with no binary falls through to the tree-sitter arm
-    (WI-luvud) and must be keyed as tree-sitter-only. A run that starts and
+    It names what will run, not what was asked for: each backend's answer
+    comes from its own ADR-0045 ruling-4 chain (flag > environment > trust
+    grant for rust_analyzer and scip_java; flag > environment > config > the
+    ON default for scip_python and scip_typescript), and it counts only when
+    that backend's binary answers the probe its gate makes, because a backend
+    on with no binary falls through to the tree-sitter arm (WI-luvud) and must
+    be keyed as tree-sitter-only. A run that starts and
     produces nothing (a wasmtime-class OOM) cannot be known before it runs
     and is accepted as the residual.
 
     The vocabulary is owned here for the reason the module docstring gives —
     the CLI must resolve the same choice and cannot import the optional
-    backend package. Each further opt-in backend adds its own clause beside
-    this one.
+    backend package. Each further backend adds its own clause beside these.
     """
     names: "list[str]" = []
     if resolve_rust_analyzer_optin(
@@ -424,9 +444,9 @@ def resolved_backend_set(
             ra_available = is_available()
         if ra_available:
             names.append("rust_analyzer")
-    if resolve_scip_python_optin(
+    if scip_python_enabled(
         flag_choice=flag_choice, environ=environ, repo_root=repo_root,
-    ) is True:
+    ):
         if is_scip_python_available is None:
             from .scip_python_install import is_scip_python_available as _probe
 

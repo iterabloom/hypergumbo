@@ -102,7 +102,7 @@ class TestFailuresKeepTheirCode:
             index=_raising(ScipJavaNotInstalled("gone")))
         assert result.skipped is True and result.skip_reason_code == DEPENDENCY_UNAVAILABLE
         assert len(logged) == 1
-        assert "did not run" in logged[0] and "scip-java --version" in logged[0]
+        assert "did not run" in logged[0] and "hypergumbo install-backend scip-java" in logged[0]
 
     def test_a_refused_launcher_says_why_and_carries_no_install_steps(self, tmp_path: Path) -> None:
         """Installing does not help when the answer is the repository's own."""
@@ -114,7 +114,7 @@ class TestFailuresKeepTheirCode:
             index=_raising(ScipJavaRefused("'scip-java' resolves inside the analysed repository")))
         assert result.skipped is True and result.skip_reason_code == DEPENDENCY_UNAVAILABLE
         assert len(logged) == 1 and "inside the analysed repository" in logged[0]
-        assert "scip-java --version" not in logged[0]
+        assert "install-backend" not in logged[0]
 
     def test_no_build_is_unavailable_without_install_steps(self, tmp_path: Path) -> None:
         logged: List[str] = []
@@ -123,6 +123,18 @@ class TestFailuresKeepTheirCode:
             index=_raising(ScipJavaNoBuild("no pom.xml")))
         assert result.skipped is True and result.skip_reason_code == DEPENDENCY_UNAVAILABLE
         assert len(logged) == 1 and "no pom.xml" in logged[0] and "--version" not in logged[0]
+
+    def test_it_says_the_build_is_running_before_it_runs(self, tmp_path: Path, capsys) -> None:
+        said: list = []
+
+        def index(repo_root: Path, *, scratch: Path, log: Any) -> bytes:
+            said.append(capsys.readouterr().err)
+            raise ScipJavaNoBuild("stop here")
+
+        analyze_jvm_with_scip_impl(tmp_path, gate=lambda **_: True, index=index, log=lambda _m: None)
+        assert said[0].startswith(f"scip-java is running the build of {tmp_path} as you")
+        analyze_jvm_with_scip_impl(tmp_path, gate=lambda **_: False, index=index)
+        assert capsys.readouterr().err == "", "nothing runs, nothing is said"
 
     @pytest.mark.parametrize("exc", [
         ScipJavaInvocationFailed("exited 1", b"BUILD FAILURE", returncode=1),

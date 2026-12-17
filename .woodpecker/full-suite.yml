@@ -185,6 +185,8 @@ steps:
       - status: [success, failure]
     environment:
       HYPERGUMBO_SCIP_PYTHON: "1"
+      HYPERGUMBO_SCIP_JAVA: "0"
+      HYPERGUMBO_RUST_ANALYZER: "0"
       NODE_OPTIONS: "--max-old-space-size=11000"
     commands:
       - apt-get update && apt-get install -y --no-install-recommends nodejs npm

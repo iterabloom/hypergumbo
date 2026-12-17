@@ -1,0 +1,20 @@
+- op: create  # 46f1
+  at: '2026-12-16T16:54:45Z'  # 46f1
+  by: agent  # 46f1
+  actor: jgstern_agent  # 46f1
+  clock: 1  # 46f1
+  nonce: 46f1  # 46f1
+  data:  # 46f1
+    kind: work_item  # 46f1
+    title: "Tracker tests that depend on list order among items created in the same second are order-flaky: created_at has one-second resolution"  # 46f1
+    status: todo_hard  # 46f1
+    priority: 4  # 46f1
+    parent:  # 46f1
+    tags:  # 46f1
+    - test_infra  # 46f1
+    isbefore: []  # 46f1
+    duplicate_of: []  # 46f1
+    not_duplicate_of: []  # 46f1
+    pr_ref:  # 46f1
+    description: "MECHANISM: TrackerSet.list_items sorts by (priority, created_at), and created_at has one-second resolution (store.py strftime \"%Y-%m-%dT%H:%M:%SZ\"). Items a test fixture creates within one second tie, and the tie is broken by the store's listing order, not creation order; which items share the last second depends on timing. So \"the last item created\" is usually NOT last in the list, and occasionally is.\n\nINSTANCE (fixed, PR #2705): test_tui_search.py's tree-mode test searched for the last-created ROOT item; in 2 of 300 local fixture builds it was alone in the last second, sorted last, was the first node the tree walk took, and tui.py:3772 (the walk's descent) went uncovered. That made scheduled run 7802 (6918438d9) red at 99% coverage. A deterministic test on a child item now pins the descent.\n\nEXTENT: NOT SWEPT. Other tests that create several items at one priority and then assume or depend on list position (row index, \"last row\", cursor after a rebuild, which node a walk takes first) are candidates; none were looked for. Production readers sorting by created_at get the same arbitrary order inside one second (not checked whether any depends on it).\n\nCLOSE WHEN: the tests under packages/hypergumbo-tracker/tests that depend on list order among items created within one second are enumerated, and each either pins its order (distinct priorities or explicit created_at) or is shown not to depend on it."  # 46f1
+    fields: {}  # 46f1

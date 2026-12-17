@@ -355,6 +355,36 @@ class TestClosing:
             assert tree.cursor_node is not None
             assert tree.cursor_node.data == target
 
+    async def test_closing_on_a_child_item_finds_it_below_its_parent(
+        self, tmp_path: Path,
+    ) -> None:
+        """The tree search descends: the item found is a CHILD, so the first
+        node the walk takes cannot be it. The test above cannot pin that: its
+        target is a root item, and when it is the only one created in the
+        fixture's last second it sorts last and is the first node taken
+        (2 builds in 300 here; it left a scheduled run at 99% coverage)."""
+        ts, ids = _make_tracker_set(tmp_path)
+        child = ts.add(kind="work_item", title="Patch the dirigible envelope",
+                       status="todo_hard", priority=2, parent=ids[0])
+        app = TrackerApp(tracker_set=ts)
+        async with app.run_test(size=STANDARD) as pilot:
+            await _settle(pilot, app)
+            await pilot.press("t")
+            await pilot.pause()
+            tree = app.query_one("#item-tree", Tree)
+            first_taken = tree.root.children[-1]
+            assert first_taken.data != child and child not in [
+                n.data for n in tree.root.children], "the child is not a root node"
+            await pilot.press("slash")
+            await _type(pilot, app, "dirigible")
+            await pilot.press("escape")
+            await pilot.pause()
+            await pilot.pause()
+            assert tree.cursor_node is not None
+            assert tree.cursor_node.data == child
+            assert tree.cursor_node.parent is not None
+            assert tree.cursor_node.parent.data == ids[0]
+
 
 class TestCompact:
     async def test_search_and_close_in_the_compact_tier(self, tracker: Any) -> None:

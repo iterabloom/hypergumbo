@@ -120,7 +120,8 @@ class Cut:
     """A judged over-reach of the graph: drop edge ``src -> dst`` for ``scope``.
 
     ``scope`` is a tuple of subcommands, ``("<main>",)`` for the pre-dispatch
-    root, or ``("*",)``; ``except_`` exempts commands from a ``*`` scope.
+    root, or ``("*",)``; ``except_`` exempts commands, whether the edge is on
+    their own path or on main's.
     """
 
     scope: tuple[str, ...]
@@ -136,11 +137,9 @@ class Cut:
 
 
 _EXTRAS_INSTALL = ("hypergumbo_core.cli:_install_grammars", "hypergumbo_core.gitleaks:install_gitleaks",
-                   "hypergumbo_core.cli:_install_embeddings_impl",
-                   "hypergumbo_core.cli:_install_rust_analyzer_with_bug06_gate")
+                   "hypergumbo_core.cli:_install_embeddings_impl")
 _EXTRAS_UNINSTALL = ("hypergumbo_core.cli:_uninstall_grammars", "hypergumbo_core.gitleaks:uninstall_gitleaks",
-                     "hypergumbo_core.cli:_uninstall_embeddings_impl",
-                     "hypergumbo_core.rust_analyzer_install:uninstall_rust_analyzer")
+                     "hypergumbo_core.cli:_uninstall_embeddings_impl")
 
 #: Judged over-reaches. Each was contradicted by a traced run (the cron re-checks
 #: that) and is a runtime condition the graph cannot read.
@@ -151,6 +150,15 @@ CUTS: tuple[Cut, ...] = (
     *(Cut(("add-extras",), "hypergumbo_core.cli:_extras_components", dst,
           "add-extras calls each table row's INSTALL column, never its uninstall")
       for dst in _EXTRAS_UNINSTALL),
+    Cut(("remove-extras",), "hypergumbo_core.cli:_backend_row", "hypergumbo_core.backend_install:install_backend",
+        "remove-extras calls each table row's UNINSTALL column, never its install"),
+    *(Cut(("add-extras",), "hypergumbo_core.cli:_backend_row", dst,
+          "add-extras calls each table row's INSTALL column, never its uninstall")
+      for dst in ("hypergumbo_core.backend_install:remove_backend",
+                  "hypergumbo_core.rust_analyzer_install:uninstall_rust_analyzer")),
+    Cut(("<main>",), "hypergumbo_core.cli:_dispatch", "hypergumbo_core.backend_consent:settle_code_running_backends",
+        "asked only before a command in _commands_that_analyse(); test_backend_consent_cli derives that set",
+        except_=tuple(sorted(ANALYSIS))),
     Cut(("<main>",), "hypergumbo_core.backend_selection:_resolve_preference_optin",
         "hypergumbo_core.backend_selection:_config_tier",
         "the config tiers are read only with a repo_root, and main's --backend pre-scan passes none"),
@@ -652,8 +660,8 @@ def compare_static(entries, graph: Graph, commands: dict[str, str], *, cli_modul
                    cuts) -> Report:
     used: set[Cut] = set()
 
-    def cutter(root):
-        active = [c for c in cuts if c.applies(root)]
+    def cutter(root, command=None):
+        active = [c for c in cuts if c.applies(root) and command not in c.except_]
         def cut(src, dst):
             for c in active:
                 if c.src == src and c.dst == dst:
@@ -665,9 +673,16 @@ def compare_static(entries, graph: Graph, commands: dict[str, str], *, cli_modul
     def is_cmd(v):
         return v.startswith(f"{cli_module}:cmd_")
 
-    main_cut = cutter("<main>")
-    main_reach = reach(graph.edges, [f"{cli_module}:main", f"{cli_module}:<module>"],
-                       cut=lambda u, v: is_cmd(v) or main_cut(u, v))
+    def reach_from_main(command=None):
+        main_cut = cutter("<main>", command)
+        return reach(graph.edges, [f"{cli_module}:main", f"{cli_module}:<module>"],
+                     cut=lambda u, v: is_cmd(v) or main_cut(u, v))
+
+    # What main does around a command is the same for every command, but for
+    # the ones a cut exempts: main does it for them, so they keep the edge.
+    for_all = reach_from_main()
+    exempt = {name for c in cuts if c.applies("<main>") for name in c.except_}
+    main_reaches = {c: reach_from_main(c) if c in exempt else for_all for c in commands}
     per_cmd = {c: reach(graph.edges, [f"{cli_module}:{fn}"], cut=cutter(c))
                for c, fn in commands.items()}
     report = Report()
@@ -677,8 +692,8 @@ def compare_static(entries, graph: Graph, commands: dict[str, str], *, cli_modul
         for c, r in per_cmd.items():
             if e.unit in r:
                 reached[c] = _path(r, e.unit)
-            elif e.unit in main_reach:
-                reached[c] = _path(main_reach, e.unit)
+            elif e.unit in main_reaches[c]:
+                reached[c] = _path(main_reaches[c], e.unit)
         for c in sorted(set(reached) - listed):
             report.findings.append(Finding("unlisted", e.unit, c, f"reached: {_short(reached[c])}"))
         for c in sorted(listed - set(reached)):
@@ -845,6 +860,7 @@ def _sites_map(root: Path) -> tuple[dict, dict]:
 #: checked -- so it is not one of them.
 EXPECTED_RC = {"verify-claims": ("0", "1", "4")}
 CHECK_RC = ("0", "1")
+BACKENDS = ("scip-python", "scip-typescript", "scip-java", "rust-analyzer")
 
 
 def _variants(scratch: str) -> list[tuple]:
@@ -852,9 +868,9 @@ def _variants(scratch: str) -> list[tuple]:
     claims = str(REPO_ROOT / "docs" / "example-claims" / "generic-taint-claims.yaml")
     tiny = {"HYPERGUMBO_CACHE_MAX_GB": "0.0000001", "HYPERGUMBO_SOFT_DELETE_SURVEYS_GB": "0.0000001",
             "HYPERGUMBO_SOFT_DELETE_SKETCHES_GB": "0.0000001"}
+    no_backend = "hypergumbo_core.backend_presence:is_backend_installed=False"
     not_ready = ("hypergumbo_core.cli:_is_grammars_available=False;hypergumbo_core.cli:_embeddings_ready=False;"
-                 "hypergumbo_core.cli:is_gitleaks_available=False;"
-                 "hypergumbo_core.cli:_is_rust_analyzer_fully_available=False")
+                 "hypergumbo_core.cli:is_gitleaks_available=False;" + no_backend)
     ready = not_ready.replace("=False", "=True")
     v = [
         ("sketch", ["sketch", "."], "cold", {}, ""),
@@ -898,6 +914,8 @@ def _variants(scratch: str) -> list[tuple]:
          "hypergumbo_core.cli:is_rust_analyzer_available=False"),
         ("install-rust-analyzer-check", ["install-rust-analyzer", "--check"], "mutate", {}, ""),
         ("uninstall-rust-analyzer", ["uninstall-rust-analyzer"], "mutate", {}, ""),
+        ("install-backend", ["install-backend", *BACKENDS], "mutate", {}, no_backend),
+        ("install-backend-check", ["install-backend", "--check", *BACKENDS], "mutate", {}, ""),
         ("install-embeddings", ["install-embeddings"], "mutate", {},
          "hypergumbo_core.cli:_is_embeddings_available=False;hypergumbo_core.cli:_embedding_models_cached=False"),
         ("install-embeddings-check", ["install-embeddings", "--check"], "mutate", {}, ""),
@@ -981,6 +999,9 @@ def run_trace(root: Path, jobs: int = 4, *, force_stand_ins: bool = False,
         for k in ("HYPERGUMBO_RUST_ANALYZER", "HYPERGUMBO_SCIP_PYTHON", "HYPERGUMBO_SCIP_TYPESCRIPT",
                   "HYPERGUMBO_SCIP_JAVA"):
             base.pop(k, None)
+        # No terminal here: a run on a machine with rust-analyzer would stop to be
+        # told whether it may run the fixture's code. The --backend variants say yes.
+        base["HYPERGUMBO_RUST_ANALYZER"] = base["HYPERGUMBO_SCIP_JAVA"] = "0"
 
         def xdg(dirpath: Path) -> dict:
             for d in ("cache", "state", "config"):

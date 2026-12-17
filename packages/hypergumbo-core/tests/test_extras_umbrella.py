@@ -34,6 +34,12 @@ from unittest.mock import patch
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def _a_c_compiler_is_here(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The question about a missing one is ``test_install_backend_cli``'s."""
+    monkeypatch.setattr("hypergumbo_core.cli._rust_may_be_set_up", lambda: True)
+
+
 @dataclass
 class _Completed:
     returncode: int = 0
@@ -159,7 +165,7 @@ class TestAddExtrasInstall:
             rc = cmd_add_extras(args)
         assert rc == 0
         assert called == []
-        assert "already installed. Skipping." in capsys.readouterr().out
+        assert "already here  gitleaks" in capsys.readouterr().out
 
     def test_runs_all_missing_installers(self) -> None:
         from hypergumbo_core.cli import cmd_add_extras
@@ -234,7 +240,7 @@ class TestAddExtrasInstall:
         assert "=== Grammars ===" in out
         assert "=== Rust analyzer ===" in out
         assert "=== Summary ===" in out
-        assert "All extras installed" in out
+        assert "already here  rust-analyzer" in out
 
     def test_quiet_suppresses_section_headers(
         self, capsys: pytest.CaptureFixture[str],
@@ -374,12 +380,13 @@ class TestRemoveExtras:
 
 
 class TestExtrasComponentsTable:
-    def test_returns_four_rows_with_expected_names(self) -> None:
+    def test_returns_a_row_per_component_with_expected_names(self) -> None:
         from hypergumbo_core.cli import _extras_components
 
         rows = _extras_components()
         names = [row[0] for row in rows]
-        assert names == ["grammars", "gitleaks", "embeddings", "rust-analyzer"]
+        assert names == ["grammars", "gitleaks", "embeddings",
+                         "scip-python", "scip-typescript", "scip-java", "rust-analyzer"]
         for name, is_available, install, uninstall in rows:
             assert callable(is_available), name
             assert callable(install), name
@@ -446,6 +453,18 @@ class TestGrammarsHelpers:
         assert "Failed to build grammars" in err
         assert "lean" in err
 
+    def test_without_a_c_compiler_they_are_skipped_not_failed(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        from hypergumbo_core.cli import _install_grammars, cmd_add_extras
+
+        monkeypatch.setattr("hypergumbo_core.c_compiler.has_c_compiler", lambda: False)
+        monkeypatch.setattr("hypergumbo_core.cli.build_all_grammars", lambda quiet: {"lean": False})
+        monkeypatch.setattr("hypergumbo_core.cli._extras_components",
+                            lambda: [("grammars", lambda: False, _install_grammars, None)])
+        assert cmd_add_extras(Namespace(check=False, skip=None, quiet=False)) == 0
+        assert "skipped       grammars         no C compiler" in capsys.readouterr().out
+
     def test_uninstall_grammars_success(self) -> None:
         from hypergumbo_core.cli import _uninstall_grammars
 
@@ -487,131 +506,6 @@ class TestGrammarsHelpers:
         with patch("subprocess.run", side_effect=_raise):
             assert _uninstall_grammars(quiet=True) is False
         assert "Error uninstalling grammars" in capsys.readouterr().err
-
-
-# ---------------------------------------------------------------------------
-# Holistic rust-analyzer availability (binary AND integration package)
-# ---------------------------------------------------------------------------
-
-
-class TestRustAnalyzerFullyAvailable:
-    """``_is_rust_analyzer_fully_available`` is the rust-analyzer row's
-    ``is_available`` predicate. It must report False whenever ``--backend
-    rust-analyzer`` would hit the BUG-06 runtime gate, so ``add-extras
-    --check`` does not show a misleadingly green ``✓ installed`` for a
-    binary-present-integration-missing edge case (e.g. system-package
-    manager rustup install, or post-extra-uninstall residual binary)."""
-
-    def test_true_when_both_present(self) -> None:
-        from hypergumbo_core.cli import _is_rust_analyzer_fully_available
-        with patch("hypergumbo_core.cli.is_rust_analyzer_available", return_value=True):
-            with patch(
-                "hypergumbo_core.cli.is_rust_analyzer_integration_installed",
-                return_value=True,
-            ):
-                assert _is_rust_analyzer_fully_available() is True
-
-    def test_false_when_binary_missing(self) -> None:
-        from hypergumbo_core.cli import _is_rust_analyzer_fully_available
-        with patch("hypergumbo_core.cli.is_rust_analyzer_available", return_value=False):
-            with patch(
-                "hypergumbo_core.cli.is_rust_analyzer_integration_installed",
-                return_value=True,
-            ):
-                assert _is_rust_analyzer_fully_available() is False
-
-    def test_false_when_integration_missing(self) -> None:
-        """The narrowed asymmetry the holistic check closes: rustup binary
-        present (e.g. system package manager) but integration package
-        missing — the user-facing scenario where ``--backend rust-analyzer``
-        would hit the BUG-06 runtime gate."""
-        from hypergumbo_core.cli import _is_rust_analyzer_fully_available
-        with patch("hypergumbo_core.cli.is_rust_analyzer_available", return_value=True):
-            with patch(
-                "hypergumbo_core.cli.is_rust_analyzer_integration_installed",
-                return_value=False,
-            ):
-                assert _is_rust_analyzer_fully_available() is False
-
-    def test_false_when_both_missing(self) -> None:
-        from hypergumbo_core.cli import _is_rust_analyzer_fully_available
-        with patch("hypergumbo_core.cli.is_rust_analyzer_available", return_value=False):
-            with patch(
-                "hypergumbo_core.cli.is_rust_analyzer_integration_installed",
-                return_value=False,
-            ):
-                assert _is_rust_analyzer_fully_available() is False
-
-
-# ---------------------------------------------------------------------------
-# BUG-06-gated rust-analyzer install
-# ---------------------------------------------------------------------------
-
-
-class TestRustAnalyzerInstallGate:
-    def test_calls_install_when_integration_present(self) -> None:
-        from hypergumbo_core.cli import _install_rust_analyzer_with_bug06_gate
-        with patch(
-            "hypergumbo_core.cli.is_rust_analyzer_integration_installed",
-            return_value=True,
-        ):
-            with patch(
-                "hypergumbo_core.cli.install_rust_analyzer", return_value=True,
-            ) as mock_install:
-                assert _install_rust_analyzer_with_bug06_gate(quiet=True) is True
-        mock_install.assert_called_once_with(quiet=True)
-
-    def test_skips_install_when_integration_missing(
-        self, capsys: pytest.CaptureFixture[str],
-    ) -> None:
-        from hypergumbo_core.cli import _install_rust_analyzer_with_bug06_gate
-        with patch(
-            "hypergumbo_core.cli.is_rust_analyzer_integration_installed",
-            return_value=False,
-        ):
-            with patch(
-                "hypergumbo_core.cli.install_rust_analyzer",
-            ) as mock_install:
-                # Returns True so the umbrella treats it as a soft-skip,
-                # not an install failure.
-                assert _install_rust_analyzer_with_bug06_gate(quiet=False) is True
-        mock_install.assert_not_called()
-        out = capsys.readouterr().out
-        assert "hypergumbo[rust-analyzer]" in out
-        # The skip message must include `--force` so the user can
-        # actually unblock themselves on an existing pipx install
-        # (without --force, pipx silently no-ops "already installed",
-        # and the install pointer becomes a dead end).
-        assert "--force" in out
-        # And it should mention `pipx inject` as an alternative for
-        # users who want to keep their current install pinned.
-        assert "pipx inject" in out
-
-    def test_skip_message_suppressed_in_quiet_mode(
-        self, capsys: pytest.CaptureFixture[str],
-    ) -> None:
-        from hypergumbo_core.cli import _install_rust_analyzer_with_bug06_gate
-        with patch(
-            "hypergumbo_core.cli.is_rust_analyzer_integration_installed",
-            return_value=False,
-        ):
-            with patch(
-                "hypergumbo_core.cli.install_rust_analyzer",
-            ) as mock_install:
-                assert _install_rust_analyzer_with_bug06_gate(quiet=True) is True
-        mock_install.assert_not_called()
-        assert capsys.readouterr().out == ""
-
-    def test_propagates_install_failure(self) -> None:
-        from hypergumbo_core.cli import _install_rust_analyzer_with_bug06_gate
-        with patch(
-            "hypergumbo_core.cli.is_rust_analyzer_integration_installed",
-            return_value=True,
-        ):
-            with patch(
-                "hypergumbo_core.cli.install_rust_analyzer", return_value=False,
-            ):
-                assert _install_rust_analyzer_with_bug06_gate(quiet=True) is False
 
 
 # ---------------------------------------------------------------------------

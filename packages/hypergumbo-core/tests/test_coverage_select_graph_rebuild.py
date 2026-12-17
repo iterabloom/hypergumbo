@@ -310,6 +310,26 @@ def test_what_a_dead_rebuild_left_is_cleared_before_the_next(bench: Bench) -> No
     assert bench.left_behind() == []
 
 
+@pytest.mark.parametrize("directory", ["gone", "present"])
+def test_its_own_checkout_left_locked_by_a_killed_add_does_not_stop_the_next(
+        bench: Bench, directory: str) -> None:
+    """git locks a worktree with the reason "initializing" while ``worktree
+    add`` runs, and a rebuild killed in that window leaves the lock. One
+    ``--force`` does not remove a locked worktree, so every later rebuild
+    failed at its checkout and the stored graph was never made again."""
+    bench.work.mkdir()
+    tree = bench.work / "tree"
+    _git(bench.repo, "worktree", "add", "--detach", "--quiet", str(tree), "HEAD")
+    _git(bench.repo, "worktree", "lock", "--reason", "initializing", str(tree))
+    if directory == "gone":
+        tree.rename(bench.tmp / "gone")
+    assert "locked" in _git(bench.repo, "worktree", "list", "--porcelain")
+    done = bench.rebuild()
+    assert done.returncode == 0, done.stderr
+    assert len(bench.graphs()) == 1
+    assert bench.left_behind() == []
+
+
 def test_another_worktree_whose_directory_is_missing_keeps_its_registration(bench: Bench) -> None:
     """The repository has worktrees that are not the rebuild's. One whose
     directory is away for the moment (a disk not mounted) must still be
@@ -317,6 +337,8 @@ def test_another_worktree_whose_directory_is_missing_keeps_its_registration(benc
     registered by a dead run whose directory is gone, does not stop it."""
     theirs = bench.tmp / "someone-elses-worktree"
     _git(bench.repo, "worktree", "add", "--detach", "--quiet", str(theirs), "HEAD")
+    # Locked as well: the rebuild forces past a lock on its OWN checkout only.
+    _git(bench.repo, "worktree", "lock", "--reason", "initializing", str(theirs))
     theirs.rename(bench.tmp / "away")
     bench.work.mkdir()
     _git(bench.repo, "worktree", "add", "--detach", "--quiet", str(bench.work / "tree"), "HEAD")
