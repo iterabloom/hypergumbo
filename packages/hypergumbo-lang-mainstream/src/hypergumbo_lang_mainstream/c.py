@@ -2266,6 +2266,7 @@ class CAnalyzer(TreeSitterAnalyzer):
                 # This analyze() replaces the base loop: run its shape step here.
                 stamp_shape_ids(analysis)
                 import_aliases = self.get_import_aliases(tree, source)
+                analysis.release_tree_nodes()
                 function_facts.update(file_facts)
                 internal_linkage.update(file_statics)
                 file_analyses[source_file] = (analysis, import_aliases)

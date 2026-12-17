@@ -27,7 +27,10 @@ Shared Components
   source when the analyzer gave one, else its ``node_for_symbol`` node)
   and ``docstring`` (``extract_doc_comment``, for symbols mapped in
   ``node_for_symbol``), with ``populate_docstrings_from_tree`` finding the
-  declaration node by position for the rest. Pass 2 runs ADR-0015 dataflow
+  declaration node by position for the rest. It then drops those nodes
+  (``FileAnalysis.release_tree_nodes``): a node keeps its whole tree alive,
+  and the analysis is kept until Pass 2, which parses the file again.
+  Pass 2 runs ADR-0015 dataflow
   annotation (``annotate_dataflow``) over each file's edges whenever the
   language has a dataflow config.
   Between the passes ``analyze()`` merges per-file Pass 1 registries into
@@ -484,6 +487,18 @@ class FileAnalysis:
         ):
             self.shape_from_for_symbol[symbol.id] = shape_from
         return symbol
+
+    def release_tree_nodes(self) -> None:
+        """Drop the tree-sitter nodes Pass 1 kept for the shape and docstring steps.
+
+        A ``Node`` keeps its whole ``Tree`` alive, and a tree takes about 23
+        times its file's bytes (C++, measured), so an analysis kept for Pass 2
+        with these maps filled holds every file's tree until the analyzer
+        ends. Pass 2 parses each file again and reads neither map, so the
+        analyze loops call this once Pass 1 is done with the file.
+        """
+        self.node_for_symbol = {}
+        self.shape_from_for_symbol = {}
 
 
 @dataclass(frozen=True)
@@ -7040,6 +7055,7 @@ class TreeSitterAnalyzer:
 
         # Extract import aliases for Pass 2
         import_aliases = self.get_import_aliases(tree, source)
+        analysis.release_tree_nodes()
         return analysis, import_aliases, source
 
     # -- Registration helper -----------------------------------------------

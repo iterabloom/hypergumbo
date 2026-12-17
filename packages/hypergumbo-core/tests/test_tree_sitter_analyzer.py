@@ -1014,6 +1014,38 @@ class TestShapeIdAutoComputation:
         # Should keep the preset value, not overwrite
         assert sym.shape_id == f"{SHAPE_ID_PREFIX}preset_value_abc"
 
+    def test_pass_two_holds_no_pass_one_nodes(self, tmp_path: Path) -> None:
+        """Pass 1's nodes are dropped once used: a node keeps its whole tree
+        alive, so holding them until Pass 2 held every file's tree at once."""
+        (tmp_path / "a.stub").write_text("content")
+        (tmp_path / "b.stub").write_text("content")
+        mock_node = MockNode(type="identifier")
+        kept: list[FileAnalysis] = []
+        seen_in_pass_two: list[tuple[int, int]] = []
+
+        class NodeKeepingAnalyzer(StubAnalyzer):
+            def extract_symbols_from_file(self, tree, source, file_path, rel_path, run):
+                analysis = super().extract_symbols_from_file(
+                    tree, source, file_path, rel_path, run)
+                sym = analysis.symbols[0]
+                analysis.node_for_symbol[sym.id] = mock_node
+                analysis.shape_from_for_symbol[sym.id] = mock_node
+                kept.append(analysis)
+                return analysis
+
+            def extract_edges_from_file(self, tree, source, file_path, rel_path,
+                                        local_symbols, global_symbols, run,
+                                        import_aliases, resolver):
+                seen_in_pass_two.extend(
+                    (len(a.node_for_symbol), len(a.shape_from_for_symbol))
+                    for a in kept)
+                return []
+
+        result = NodeKeepingAnalyzer().analyze(tmp_path)
+
+        assert all(s.shape_id for s in result.symbols)  # Pass 1 still used them
+        assert seen_in_pass_two and set(seen_in_pass_two) == {(0, 0)}
+
     def test_no_node_for_symbol_no_shape_id(self, tmp_path: Path) -> None:
         """Symbols without entries in node_for_symbol keep shape_id=None."""
         (tmp_path / "test.stub").write_text("content")
