@@ -12,6 +12,38 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 ## [Unreleased]
 
+### Summary
+
+Large C++ code bases, Gecko (Firefox) first: calls now cross IPDL, WebIDL, XPIDL, Rust and Objective-C++, and JavaScript trees are analyzed about six times faster.
+
+### Added
+
+- **IPDL, WebIDL and XPIDL are read**, and each message, member and interface is linked to the C++ that implements it.
+  - A WebIDL member keeps who may call it (`[ChromeOnly]`, `[Exposed]`, `[Pref]`, ...); `explain` shows it.
+- **C and C++ calls to Rust functions exported with C linkage** are linked to the Rust function.
+- **Objective-C++**: `.mm` files and mixed headers get C++ analysis too, with calls linked in both directions.
+- **XPCOM macros** (`NS_IMPL_ISUPPORTS`, cycle collection, ...) give the members they define.
+- **`verify-claims --taint-overlay gecko_ipc`** (off by default) follows a value read from an IPC message to an allocation size, a raw copy or an index, inside C++ functions.
+- **Progress counts files, bytes and speed for each pass**; `kill -USR1 <pid>` prints the files being read.
+
+### Changed
+
+- **`dead-code-maybe` withholds what a runtime calls** (reference counting, `QueryInterface`, the cycle collector), with the reason.
+- **`explain` and `slice --entry` prefer a definition** over a placeholder of the same name.
+- **A C++ call to an overloaded name that its argument count does not settle** is now unresolved instead of bound to one of them.
+
+### Fixed
+
+- **C++ templates:** a specialization keeps its arguments in its name, and a call reaches the one its types select.
+- **C++ macros:** a class whose head holds a macro is read, and a macro beside a name is not taken for the name.
+- **C++ parsing:** a name broken over lines, a declaration in a `for` condition and `if` after a bare macro no longer lose or misname symbols.
+- **`#import` counts as an include.**
+- **`SIGUSR1` no longer ends a run that shows no progress.**
+
+### Performance
+
+- **JavaScript and TypeScript:** one walk per file serves several passes, and fingerprinting hashes each line range once. A tree of 5,000 files went from 44 to 7 minutes.
+
 ## [11.2.0] - 2026-12-17
 
 ### Summary
