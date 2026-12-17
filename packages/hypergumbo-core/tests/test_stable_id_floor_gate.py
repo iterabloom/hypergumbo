@@ -565,6 +565,11 @@ CASES: dict[str, SiblingCase] = {
         "interface A {\n  run @0 (x :Int32) -> (y :Int32);\n}\n",
         "interface B {\n  run @0 (x :Int32, z :Int32) -> (y :Int32);\n}\n"
         "struct Box {\n  size @0 :Int32;\n}\n"),
+    "ipdl": SiblingCase(
+        "src/PDemo.ipdl", "namespace demo {\n",
+        "struct A { int x; };\nprotocol PA {\nparent:\n  async Run(int x);\n};\n",
+        "struct B { int x; };\nunion U { int; A; };\n"
+        "protocol PB {\nchild:\n  async Run(int x, bool y);\n};\n} // namespace demo\n"),
     "circom": SiblingCase(
         "src/demo.circom", "pragma circom 2.0.0;\n", "function run(x) {\n    return x;\n}\n",
         "template Helper() {\n    signal input a;\n    signal output b;\n    b <== a;\n}\n"
@@ -1492,6 +1497,9 @@ PARENT_CASES: dict[str, SiblingCase] = {
         "src/Two.svelte", "<script>\n  let x = 1;\n</script>\n", "<div>\n", "<section>\n",
         "  {#if x}<slot />{/if}\n  <button on:click={go}>go</button>\n",
         "</div>\n", "</section>\n"),
+    "ipdl-parents": _two(
+        "src/PTwo.ipdl", "", "protocol PA {\nparent:\n", "protocol PB {\nparent:\n",
+        "  async Run(int x);\n", "};\n"),
     "thrift-parents": _two(
         "api/two.thrift", "", "service A {\n", "service B {\n", "  i32 run(1: i32 x)\n",
         "}\n", "}\n"),

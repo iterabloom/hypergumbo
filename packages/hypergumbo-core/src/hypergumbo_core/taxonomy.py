@@ -303,6 +303,11 @@ LANGUAGES: dict[str, LanguageSpec] = {
         extensions=["*.thrift"],
         roles=FileRole.ANALYZABLE,
     ),
+    "ipdl": LanguageSpec(
+        name="ipdl",
+        extensions=["*.ipdl", "*.ipdlh"],
+        roles=FileRole.ANALYZABLE,
+    ),
     "vue": LanguageSpec(
         name="vue",
         extensions=["*.vue"],

@@ -320,6 +320,7 @@ import hypergumbo_core.linkers.go_memberlist as _go_memberlist_linker  # noqa: F
 import hypergumbo_core.linkers.grpc as _grpc_linker  # noqa: F401
 import hypergumbo_core.linkers.http as _http_linker  # noqa: F401
 import hypergumbo_core.linkers.ipc as _ipc_linker  # noqa: F401
+import hypergumbo_core.linkers.ipdl_actor as _ipdl_actor_linker  # noqa: F401
 import hypergumbo_core.linkers.jni as _jni_linker  # noqa: F401
 import hypergumbo_core.linkers.lua_ffi as _lua_ffi_linker  # noqa: F401
 import hypergumbo_core.linkers.message_queue as _message_queue_linker  # noqa: F401

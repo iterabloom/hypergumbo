@@ -81,11 +81,16 @@ NO_SHAPE_REASONS: dict[tuple[str, str], str] = {
         "would put every unary rpc of a repository in one cluster (D5)"),
     ("thrift", "function"): (
         f"{BODYLESS}: a service function holds a name and type names (D5)"),
+    ("ipdl", "method"): (
+        f"{BODYLESS}: an IPDL message holds a name and type names (D5)"),
     ("capnp", "method"): (
         f"{BODYLESS}: an interface method holds a name and type names (D5)"),
     ("agda", "function"): (
         f"{BODYLESS}: a data constructor, postulate or primitive is a type "
         "signature with no clauses (D8)"),
+    ("cpp", "class"): (
+        f"{NO_TREE}: the class an interface definition generates (PFooParent "
+        "from PFoo.ipdl), minted from the definition; a written class is shaped"),
     ("cpp", "method"): (
         f"{BODYLESS}: a pure virtual declaration (virtual ... = 0;)"),
     ("dart", "constructor"): (

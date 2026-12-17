@@ -45,6 +45,7 @@ Prioritisation of linker investment ranks by expected false-positive reduction o
 | inheritance | Infrastructure | `base_classes` analyzer metadata → `extends` / `implements` edges. Shared across all languages. |
 | inherited_calls | Infrastructure | Inheritance-aware call resolution: unresolved `field.method()` / `super().method()` / inherited-method call sites → the ancestor-defined target by walking the class's base chain (Java sites + Ruby `include`/`extend` mixins). |
 | ipc | Protocol | Electron `ipcRenderer` / `ipcMain`, Web Workers, `postMessage` patterns. Publisher → handler by channel name. |
+| ipdl_actor | Framework | Gecko IPDL: each message of an `.ipdl` protocol → the `Recv` (and, for a constructor, `Alloc`) method of the C++ class implementing the receiving side, via `dispatches_to`; `SendFoo(...)` call sites on the sending side → the message; a message → the `ParamTraits<T>::Read` / `Write` of each parameter type. |
 | jackson_dispatch | Framework | Jackson / JavaBean serialization dispatch: classes the Jackson / JAX-B / Spring-binding runtime reflects over → their bean-convention accessors (`getX` / `setX` / `isX`) via `dispatches_to` edges (Java, Kotlin, Scala). |
 | jni | Bridge | Java `native` method declarations ↔ C / C++ / Rust JNI function implementations (`Java_ClassName_methodName` naming convention). |
 | js_module | Infrastructure | JS / TS `import` path → resolved file. Creates `module_file` symbols and cross-file edge chains. |
@@ -85,7 +86,7 @@ Prioritisation of linker investment ranks by expected false-positive reduction o
 | websocket | Protocol | Socket.io, native WebSocket, Django Channels, FastAPI WebSocket — senders ↔ receivers by event name. |
 | yjs_crdt | Framework | Yjs shared-type reactive data flow — writers → observers via `crdt_publishes` edges. |
 
-**Count:** 65 linkers — Protocol 11, Bridge 11, Framework 32, Infrastructure 11. One row is keyed by module rather than linker name: `_third_party_bases` registers `django-third-party-dispatch-linker`.
+**Count:** 66 linkers — Protocol 11, Bridge 11, Framework 33, Infrastructure 11. One row is keyed by module rather than linker name: `_third_party_bases` registers `django-third-party-dispatch-linker`.
 
 Subcategory assignments above are the initial baseline per ADR-3bbb Appendix B; borderline cases (e.g., `grpc` is framework-specific in protocol but cross-language in use) are documented in that ADR's appendix and will be refined as the subcategory vocabulary matures.
 

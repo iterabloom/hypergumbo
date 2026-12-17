@@ -1011,6 +1011,22 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 "(e.g. 'event_publisher', 'route', 'graphql_resolver'). "
                 "Fold residue per audit-findings 0013 / WI-habut "
                 "Wave 5."),
+    MetaKeySpec("generated_from", AXIS_SYMBOL_META,
+                "The qualified name of the interface definition whose code "
+                "generator writes this class. The class is C++ no file of "
+                "the tree holds (``PCacheParent``, from ``protocol PCache``); "
+                "the symbol sits at the definition's line, so that a class "
+                "deriving from it has a base to end on. Written by the ipdl "
+                "analyzer; read by the inheritance linker, which lets it "
+                "stand for a forward declaration of the same name."),
+    MetaKeySpec("idl", AXIS_SYMBOL_META,
+                "What an interface definition says of a declaration that no "
+                "language-neutral key holds, as a mapping. On an ipdl "
+                "``protocol``: ``managers``, ``manages``, ``parent_impl``, "
+                "``child_impl``. On an ipdl message: ``received_by`` (the "
+                "sides whose Recv method runs), ``sync``, ``returns``, "
+                "``cpp_types``, ``constructs``. Read by the ipdl-actor "
+                "linker."),
     MetaKeySpec("concepts", AXIS_SYMBOL_META,
                 "Framework/language concepts attached to a symbol, as a list "
                 "of ``{concept, framework, ...}`` dicts. (A literal example "

@@ -107,7 +107,7 @@ ABSTRACT_KIND_LANGUAGES: Final[dict[str, frozenset[str]]] = {
         "php", "dart",
     }),
     "trait": frozenset({"rust", "scala", "groovy", "php"}),
-    "protocol": frozenset({"swift", "solidity"}),
+    "protocol": frozenset({"ipdl", "swift", "solidity"}),
 }
 
 AXIS_LANGUAGE_CONSTRUCT: Final[str] = "language_construct"

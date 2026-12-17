@@ -43,6 +43,7 @@ ANALYZER_MODULES = [
     "hypergumbo_lang_common.graphql",
     "hypergumbo_lang_common.proto",
     "hypergumbo_lang_common.thrift",
+    "hypergumbo_lang_common.ipdl",
 
     # Templating
     "hypergumbo_lang_common.handlebars",
