@@ -183,6 +183,7 @@ from hypergumbo_lang_mainstream.objcxx import (
 from hypergumbo_lang_mainstream import cpp as _cpp
 from hypergumbo_core.analyze.base import (
     record_partial_parse,
+    skipping_failed_file,
     AnalysisResult,
     TreeSitterAnalyzer,
     enclosing_declared_symbol,
@@ -2077,10 +2078,9 @@ class ObjCAnalyzer(TreeSitterAnalyzer):
             if not _is_objcxx(objc_file):
                 continue
             rel = str(objc_file.relative_to(repo_root))
-            try:
+            with skipping_failed_file(run, rel, "objective-c++ scan"):
                 _cxx_callers[objc_file] = _objcxx_cpp_callers(objc_file, rel, run, run_foreign)
-            except Exception as exc:
-                run.record_failed_file(rel, f"{type(exc).__name__}: {exc}")
+            if objc_file not in _cxx_callers:
                 failed.add(objc_file)
         for objc_file in all_files:
             if objc_file in failed:
@@ -2091,19 +2091,19 @@ class ObjCAnalyzer(TreeSitterAnalyzer):
             # thread it down — folding an absolute path would make stable_ids
             # location-dependent.
             repo_rel_path = str(objc_file.relative_to(repo_root))
-            try:
+            # One file that raises (a nesting too deep for a recursive
+            # reading, a shape no reader expected) is that file's failure,
+            # not the end of every file's ObjC.
+            with skipping_failed_file(run, repo_rel_path, "symbols"):
                 analysis = _extract_symbols_from_file(
                     objc_file, parser, run, repo_rel_path,
                     objcxx_containers=_cxx_callers[objc_file].containers
                     if objc_file in _cxx_callers else None,
                 )
-            except RecursionError as exc:
-                run.record_failed_file(repo_rel_path, f"RecursionError: {exc}")
-                continue
-            # One class in one file is one symbol (WI-juzit, decision C3).
-            merged_parts[objc_file] = _objc_merge_class_parts(analysis.symbols)
-            file_analyses[objc_file] = analysis
-            all_symbols.extend(analysis.symbols)
+                # One class in one file is one symbol (WI-juzit, decision C3).
+                merged_parts[objc_file] = _objc_merge_class_parts(analysis.symbols)
+                file_analyses[objc_file] = analysis
+                all_symbols.extend(analysis.symbols)
 
         # Pass 1.5: Propagate parent_base_classes to methods
         # Class @interface (in .h) declares base_classes; methods in
@@ -2157,9 +2157,8 @@ class ObjCAnalyzer(TreeSitterAnalyzer):
                 _ivar_types.setdefault(_key, _ptype)
         _cxx_index = _objcxx_index(_cxx_callers.values())
         for objc_file, analysis in file_analyses.items():
-            # One file too deeply nested for a recursive reading is that
-            # file's failure, not the end of every file's ObjC.
-            try:
+            # The same for its edges: its symbols stay, its edges go.
+            with skipping_failed_file(run, str(objc_file.relative_to(repo_root)), "edges"):
                 edges = _extract_edges_from_file(
                     objc_file, parser, analysis, run,
                     project_classes=_project_classes,
@@ -2170,13 +2169,10 @@ class ObjCAnalyzer(TreeSitterAnalyzer):
                     objcxx_callers=_cxx_callers.get(objc_file),
                     objcxx_index=_cxx_index,
                 )
-            except RecursionError as exc:
-                run.record_failed_file(str(objc_file.relative_to(repo_root)), f"RecursionError: {exc}")
-                continue
-            all_edges.extend(edges)
-            all_edges.extend(_objc_merged_part_contains(
-                analysis.symbols, merged_parts[objc_file], run,
-            ))
+                edges.extend(_objc_merged_part_contains(
+                    analysis.symbols, merged_parts[objc_file], run,
+                ))
+                all_edges.extend(edges)
 
         return AnalysisResult(
             symbols=all_symbols,

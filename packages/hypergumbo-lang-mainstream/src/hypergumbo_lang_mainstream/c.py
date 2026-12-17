@@ -161,6 +161,7 @@ from hypergumbo_core.symbol_resolution import NameResolver
 from hypergumbo_core.analyze.base import (
     claim_declaration_silence,
     record_partial_parse,
+    skipping_failed_file,
     stamp_shape_ids,
     AnalysisResult,
     FileAnalysis,
@@ -2237,31 +2238,40 @@ class CAnalyzer(TreeSitterAnalyzer):
                 )
                 continue
 
-            tree = parser.parse(source)
             rel_path = str(source_file.relative_to(repo_root))
-            record_partial_parse(run, rel_path, tree)  # WI-bulaz
-            analysis = self.extract_symbols_from_file(
-                tree, source, source_file, rel_path, run,
-            )
-            populate_docstrings_from_tree(tree.root_node, source, analysis.symbols)
-            # INV-nohob: what the call sites into each function need (pass 2),
-            # and the lines where each one stores into memory it does not own.
-            _by_id: dict[str, Symbol] = {s.id: s for s in analysis.symbols}
-            for _sym_id, _node in analysis.node_for_symbol.items():
-                if _node.type == "function_definition":
-                    function_facts[_sym_id] = _c_function_facts(_node, source)
-                    if c_family_is_static(_node, source):
-                        internal_linkage.add(_sym_id)
-                    _stores = _c_non_local_store_lines(_node, source)
-                    if _stores and _sym_id in _by_id:
-                        _by_id[_sym_id].meta = {
-                            **(_by_id[_sym_id].meta or {}),
-                            "non_local_store_lines": _stores,
-                        }
-            # This analyze() replaces the base loop: run its shape step here.
-            stamp_shape_ids(analysis)
-            import_aliases = self.get_import_aliases(tree, source)
-            file_analyses[source_file] = (analysis, import_aliases)
+            # A file that raises adds nothing (its facts are merged last).
+            with skipping_failed_file(run, rel_path, "symbols") as failure:
+                tree = parser.parse(source)
+                record_partial_parse(run, rel_path, tree)  # WI-bulaz
+                analysis = self.extract_symbols_from_file(
+                    tree, source, source_file, rel_path, run,
+                )
+                populate_docstrings_from_tree(tree.root_node, source, analysis.symbols)
+                # INV-nohob: what the call sites into each function need (pass 2),
+                # and the lines where each one stores into memory it does not own.
+                _by_id: dict[str, Symbol] = {s.id: s for s in analysis.symbols}
+                file_facts: dict[str, tuple[bool, Optional[int]]] = {}
+                file_statics: set[str] = set()
+                for _sym_id, _node in analysis.node_for_symbol.items():
+                    if _node.type == "function_definition":
+                        file_facts[_sym_id] = _c_function_facts(_node, source)
+                        if c_family_is_static(_node, source):
+                            file_statics.add(_sym_id)
+                        _stores = _c_non_local_store_lines(_node, source)
+                        if _stores and _sym_id in _by_id:
+                            _by_id[_sym_id].meta = {
+                                **(_by_id[_sym_id].meta or {}),
+                                "non_local_store_lines": _stores,
+                            }
+                # This analyze() replaces the base loop: run its shape step here.
+                stamp_shape_ids(analysis)
+                import_aliases = self.get_import_aliases(tree, source)
+                function_facts.update(file_facts)
+                internal_linkage.update(file_statics)
+                file_analyses[source_file] = (analysis, import_aliases)
+            if failure.failed:
+                files_skipped += 1
+                continue
             files_analyzed += 1
 
         # Build global symbol registry
@@ -2282,39 +2292,42 @@ class CAnalyzer(TreeSitterAnalyzer):
 
         for source_file, (analysis, import_aliases) in file_analyses.items():
             all_symbols.extend(analysis.symbols)
-            source = source_file.read_bytes()
-            tree = parser.parse(source)
             rel_path = str(source_file.relative_to(repo_root))
-            # As the base ``analyze`` does (INV-midag): without it
-            # ``file_symbols()`` falls back to ``symbol_by_name``, which keeps
-            # ONE of an #ifdef/#else pair, so the other's calls would be
-            # anchored to it or, found by position, dropped.
-            self._current_file_symbols = analysis.symbols
-            self._table_symbols = []
-            reached = self._include_closure.reached(source_file, source)
-            import_scopes[rel_path] = _c_file_table(reached, repo_root)
-            # A definition its library declares with an export macro is
-            # public API (``include_closure``, EXPORTED FUNCTIONS). ``static``
-            # is internal linkage, whatever a header says of the name.
-            exported = self._include_closure.exported_functions(source_file, source, reached)
-            for symbol in analysis.symbols if exported else ():
-                if (
-                    symbol.kind == "function"
-                    and symbol.name in exported
-                    and "declaration" not in symbol.modifiers
-                    and symbol.id not in internal_linkage
-                ):
-                    symbol.is_exported = True
-            edges = self.extract_edges_from_file(
-                tree, source, source_file, rel_path,
-                analysis.symbol_by_name, global_symbols, run,
-                import_aliases, resolver,
-            )
-            # ADR-0015 Tier 1: automatic dataflow annotation from AST context
-            if _df_config is not None:
-                annotate_dataflow(edges, tree, source, _df_config)
-            all_edges.extend(edges)
-            all_symbols.extend(self._table_symbols)
+            # A file whose edges raise keeps its symbols and adds no edge.
+            with skipping_failed_file(run, rel_path, "edges"):
+                source = source_file.read_bytes()
+                tree = parser.parse(source)
+                # As the base ``analyze`` does (INV-midag): without it
+                # ``file_symbols()`` falls back to ``symbol_by_name``, which keeps
+                # ONE of an #ifdef/#else pair, so the other's calls would be
+                # anchored to it or, found by position, dropped.
+                self._current_file_symbols = analysis.symbols
+                self._table_symbols = []
+                reached = self._include_closure.reached(source_file, source)
+                file_scope = _c_file_table(reached, repo_root)
+                # A definition its library declares with an export macro is
+                # public API (``include_closure``, EXPORTED FUNCTIONS). ``static``
+                # is internal linkage, whatever a header says of the name.
+                exported = self._include_closure.exported_functions(source_file, source, reached)
+                for symbol in analysis.symbols if exported else ():
+                    if (
+                        symbol.kind == "function"
+                        and symbol.name in exported
+                        and "declaration" not in symbol.modifiers
+                        and symbol.id not in internal_linkage
+                    ):
+                        symbol.is_exported = True
+                edges = self.extract_edges_from_file(
+                    tree, source, source_file, rel_path,
+                    analysis.symbol_by_name, global_symbols, run,
+                    import_aliases, resolver,
+                )
+                # ADR-0015 Tier 1: automatic dataflow annotation from AST context
+                if _df_config is not None:
+                    annotate_dataflow(edges, tree, source, _df_config)
+                import_scopes[rel_path] = file_scope
+                all_edges.extend(edges)
+                all_symbols.extend(self._table_symbols)
         self._current_file_symbols = None
         self._table_symbols = None
         self._include_closure = None
