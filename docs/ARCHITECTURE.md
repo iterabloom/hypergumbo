@@ -15,16 +15,16 @@ for focused LLM context.
 
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
-- **465** Python modules: 160 in the language packages, of which 124 register an analyzer; 69 linkers (Protocol 11, Bridge 12, Framework 35, Infrastructure 11); 178 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 43 tracker
-- **79837** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 19327, of which 11022 are functions, methods or classes
-- **324725** edges, test code included, by type:
-  - calls: 181040
-  - contains: 74296
-  - imports: 29427
-  - references: 18873
-  - instantiates: 15476
-  - module_attr_ref: 3288
-  - other: 2325
+- **466** Python modules: 161 in the language packages, of which 124 register an analyzer; 69 linkers (Protocol 11, Bridge 12, Framework 35, Infrastructure 11); 178 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 43 tracker
+- **80353** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 19604, of which 11173 are functions, methods or classes
+- **326781** edges, test code included, by type:
+  - calls: 182207
+  - contains: 74770
+  - imports: 29566
+  - references: 19063
+  - instantiates: 15528
+  - module_attr_ref: 3296
+  - other: 2351
 
 ## Package Architecture
 
@@ -283,19 +283,19 @@ The project's own symbols with the highest `score = in_degree * (1 + ln(1 + out_
 | Symbol | Kind | Score | Location |
 |--------|------|-------|----------|
 | `Symbol` | class | 2387.3 | hypergumbo_core/ir.py |
-| `node_text` | function | 1843.8 | hypergumbo_core/analyze/base.py |
+| `node_text` | function | 1862.5 | hypergumbo_core/analyze/base.py |
 | `Span` | class | 1351.9 | hypergumbo_core/ir.py |
 | `Edge.create` | method | 1190.5 | hypergumbo_core/ir.py |
 | `TreeSitterAnalyzer` | class | 1037.6 | hypergumbo_core/analyze/base.py |
 | `Edge` | class | 939.0 | hypergumbo_core/ir.py |
 | `iter_tree` | function | 921.1 | hypergumbo_core/analyze/base.py |
-| `AnalysisRun` | class | 889.2 | hypergumbo_core/ir.py |
+| `AnalysisRun` | class | 893.5 | hypergumbo_core/ir.py |
 | `FileAnalysis` | class | 733.7 | hypergumbo_core/analyze/base.py |
 | `make_symbol_id` | function | 730.3 | hypergumbo_core/analyze/base.py |
 | `find_files` | function | 638.2 | hypergumbo_core/discovery.py |
 | `AnalysisResult` | class | 634.3 | hypergumbo_core/analyze/base.py |
 | `register_analyzer` | function | 594.2 | hypergumbo_core/analyze/registry.py |
-| `find_child_by_type` | function | 546.0 | hypergumbo_core/analyze/base.py |
+| `find_child_by_type` | function | 548.0 | hypergumbo_core/analyze/base.py |
 | `compute_cyclomatic_complexity` | function | 499.5 | hypergumbo_core/analyze/cyclomatic.py |
 
 ## Pattern System
@@ -833,6 +833,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_lang_mainstream.cmake`**: CMake analysis pass using tree-sitter-cmake.
 - **`hypergumbo_lang_mainstream.cpp`**: C++ analysis pass using tree-sitter-cpp.
 - **`hypergumbo_lang_mainstream.cpp_for_condition`**: A declaration as a ``for`` statement's condition, respelled for the...
+- **`hypergumbo_lang_mainstream.cpp_receivers`**: Which class's member a C++ call on a receiver reaches: ``p->f()``, ...
 - **`hypergumbo_lang_mainstream.cpp_templates`**: Which class-template specialization a C++ call reaches, read from t...
 - **`hypergumbo_lang_mainstream.cpp_xpcom`**: What Gecko's XPCOM and cycle-collection macros declare in a C++ class.
 - **`hypergumbo_lang_mainstream.csharp`**: C# analysis pass using tree-sitter-c-sharp.
@@ -971,7 +972,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_lang_extended1.zig`**: Zig language analyzer using tree-sitter.
 - **`hypergumbo_lang_rust_analyzer.analyzer`**: Registered analyzer entry point for the SCIP-backed Rust backend.
 - **`hypergumbo_lang_rust_analyzer.crate_units`**: Which crate target each Document of a rust-analyzer index belongs t...
-- **`hypergumbo_lang_rust_analyzer.gate`**: Opt-in gate for the SCIP-backed Rust analyzer.
+- **`hypergumbo_lang_rust_analyzer.gate`**: Gate for the SCIP-backed Rust analyzer.
 - **`hypergumbo_lang_rust_analyzer.graceful_degrade`**: Graceful-degrade orchestrator for the SCIP-backed Rust analyzer (WI...
 - **`hypergumbo_lang_rust_analyzer.invoke`**: Shell-out wrapper for ``rust-analyzer scip`` (WI-duzul Slice B-first).
 - **`hypergumbo_lang_rust_analyzer.translate`**: SCIP bytes → hypergumbo ``(Symbol, Edge)`` translation with rust.py...
@@ -1117,8 +1118,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: 5f9a793eb197
-  commit_count: 11563
-  hypergumbo: 11.1.0
+  commit: 38b6e80ab279
+  commit_count: 11614
+  hypergumbo: 11.2.0
   python: 3.12.3
 -->
