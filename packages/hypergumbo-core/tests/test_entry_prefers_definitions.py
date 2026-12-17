@@ -107,3 +107,27 @@ def test_explain_placeholder_only_still_found(tmp_path: Path, capsys: Any) -> No
     out, err = capsys.readouterr()
     assert rc == 0, err
     assert "neqo_close" in out
+
+
+def test_explain_first_converts_no_match(tmp_path: Path, capsys: Any, monkeypatch) -> None:
+    """``--first`` keeps the top match: a broad spec may match a large share
+    of a map of millions, so the matches stay the map's dicts."""
+    def refuse(cls, data):
+        raise AssertionError("a match was converted to a Symbol")
+
+    monkeypatch.setattr(Symbol, "from_dict", classmethod(refuse))
+    (tmp_path / "hypergumbo.results.json").write_text(json.dumps({
+        "schema_version": SCHEMA_VERSION, "edges": [],
+        "nodes": [_node(i) for i in (CPP_STUB, RUST_DEF, OTHER_DEF)]}))
+    args = _Args()
+    args.symbol, args.path, args.input, args.first = (  # type: ignore[attr-defined]
+        "neqo_close", str(tmp_path), None, True)
+    rc = cmd_explain(args)
+    out, err = capsys.readouterr()
+    assert rc == 0, err
+    assert "glue/src/lib.rs:10" in out and "<external>" not in out
+
+
+def test_prefer_definitions_on_map_dicts() -> None:
+    nodes = [_node(CPP_STUB), _node(RUST_DEF)]
+    assert prefer_definitions(nodes, kind=lambda n: n["kind"]) == [nodes[1]]

@@ -3183,8 +3183,7 @@ def cmd_explain(args: argparse.Namespace) -> int:
     # both can act on, and it is always printed.
     # A boundary placeholder (``external_symbol``) yields to a real
     # definition of the name, as in ``slice --entry`` (prefer_definitions).
-    kept_ids = {s.id for s in prefer_definitions([Symbol.from_dict(n) for n in matches])}
-    matches = [n for n in matches if n.get("id") in kept_ids]
+    matches = prefer_definitions(matches, kind=lambda n: str(n.get("kind", "")))
     if first_only:
         matches = matches[:1]
     else:

@@ -138,7 +138,7 @@ import re
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
-from typing import Dict, List, Set
+from typing import Any, Callable, Dict, List, Set, TypeVar
 
 from .edge_types import (
     IMPORT_EDGE_TYPES,
@@ -226,7 +226,16 @@ class AmbiguousEntryError(Exception):
         super().__init__("\n".join(lines))
 
 
-def prefer_definitions(candidates: List[Symbol]) -> List[Symbol]:
+_Candidate = TypeVar("_Candidate")
+
+
+def _symbol_kind(sym: Any) -> str:
+    return str(sym.kind)
+
+
+def prefer_definitions(
+    candidates: List[_Candidate], kind: Callable[[_Candidate], str] = _symbol_kind,
+) -> List[_Candidate]:
     """Drop ``external_symbol`` placeholders when a real node also matched.
 
     A name the repository defines AND calls unresolved from elsewhere (a Rust
@@ -237,9 +246,12 @@ def prefer_definitions(candidates: List[Symbol]) -> List[Symbol]:
     ambiguous. Two real definitions in two files are still ambiguous
     (:func:`raise_if_ambiguous`), and a name that matches only placeholders
     keeps them, so an external call target can still be looked up. Shared by
-    ``slice --entry`` (:func:`slice_graph`) and ``explain``.
+    ``slice --entry`` (:func:`slice_graph`) and ``explain``. ``kind`` reads a
+    candidate's kind, so ``explain`` filters the map's dicts as they are:
+    converting every match of a broad name to a Symbol cost about 1.4 KB and
+    8 us a match.
     """
-    real = [sym for sym in candidates if sym.kind != "external_symbol"]
+    real = [sym for sym in candidates if kind(sym) != "external_symbol"]
     return real if real else candidates
 
 
