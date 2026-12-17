@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Installer + availability helpers for the ``rust-analyzer`` binary (WI-dotud).
 
-The rust-analyzer backend (WI-duzul) depends on the ``rust-analyzer``
-executable being resolvable on the user's ``PATH``. This module mirrors
+The rust-analyzer backend (WI-duzul) depends on a ``rust-analyzer``
+executable found outside the analysed repository: on the user's ``PATH``,
+else in hypergumbo's own ``bin`` (``tool_path.backend_tools_root``). This module mirrors
 the ``gitleaks`` / ``embeddings`` installer pattern already in this
 package so ``hypergumbo install-rust-analyzer`` slots cleanly next to
 ``hypergumbo install-gitleaks`` and ``hypergumbo install-embeddings``.
@@ -23,11 +24,10 @@ Install strategy
    ``rust-lang/rust-analyzer``. This is the fallback when ``rustup`` is
    not present on ``PATH`` (some CI environments, some containers).
 
-This first cut only implements path 1 because ``rustup`` is ubiquitous
-on the kinds of machines that would benefit from the SCIP backend
-(development boxes with a full Rust toolchain). Path 2 (GitHub-release
-binary download, extraction, XDG cache install, PATH wiring) is tracked
-as a follow-up WI if the rustup-only path proves insufficient.
+This module implements path 1 only. Path 2 is not implemented: where
+``rustup`` is absent, ``hypergumbo install-backend rust-analyzer``
+(:mod:`backend_install`) installs a private Rust toolchain with
+rust-analyzer instead.
 
 Uninstall is symmetric: when we installed via rustup, we remove via
 ``rustup component remove rust-analyzer``.
@@ -49,9 +49,9 @@ alone — we never clobber user-managed installs.
 Availability check
 ------------------
 Two probes, both needed for the SCIP backend to activate:
-:func:`is_rust_analyzer_available` checks that the ``rust-analyzer`` binary on
-PATH, outside the analysed repository, answers ``--version`` from a scratch
-directory (:mod:`hypergumbo_core.tool_probe`), and :func:`is_rust_analyzer_integration_installed`
+:func:`is_rust_analyzer_available` checks that the ``rust-analyzer`` binary
+found outside the analysed repository answers ``--version`` from the
+filesystem root (:mod:`hypergumbo_core.tool_probe`), and :func:`is_rust_analyzer_integration_installed`
 checks that the ``hypergumbo-lang-rust-analyzer`` Python package is importable
 (WI-jinoh). ``--backend rust-analyzer`` exits at parse time unless both pass;
 ``install-rust-analyzer --check`` prints each, and the ``add-extras --check``

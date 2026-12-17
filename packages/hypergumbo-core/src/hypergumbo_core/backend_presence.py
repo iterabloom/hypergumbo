@@ -4,7 +4,7 @@
 A backend has two halves, a hypergumbo package and a program, and is installed
 when both are here: the package imports, the program answers ``--version``.
 Every analysis command asks this, and analysis never downloads anything. So
-nothing in this module, or in what it imports, can install: the installer is
+nothing in this module calls an installer: the installer is
 ``backend_install``, which asks here and is reached from the install commands
 alone. Kept in one table with the installers, the question would make every
 command a caller of a download, to a reader and to the checks that read the

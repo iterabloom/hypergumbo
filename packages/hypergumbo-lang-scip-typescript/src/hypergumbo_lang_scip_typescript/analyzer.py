@@ -169,8 +169,8 @@ def analyze_typescript_with_scip_impl(
             sites=sites,
         )
     except (ScipTypescriptNotInstalled, DecodeError) as exc:
-        # A backend switched on by config never meets the CLI's exit-2 gate,
-        # so this warning is where that user learns how to install it.
+        # The gate found the binary; when it is gone now, the warning says
+        # how to set it up again.
         missing = isinstance(exc, ScipTypescriptNotInstalled)
         refused = isinstance(exc, ScipTypescriptRefused)
         steps = "\n\nTo set it up:  hypergumbo install-backend scip-typescript" if missing and not refused else ""

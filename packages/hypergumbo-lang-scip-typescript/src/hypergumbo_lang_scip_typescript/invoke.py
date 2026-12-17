@@ -35,9 +35,10 @@ found over the ``PATH`` entries that are absolute and outside the repository
 (:mod:`hypergumbo_core.tool_path`); the child gets that ``PATH`` too. One
 that resolves inside the repository is refused (:class:`ScipTypescriptRefused`)
 and the backend is skipped with the reason; so is a binary that cannot be
-launched at all. ``NODE_OPTIONS`` and ``NODE_PATH`` pass through: they are
-the user's settings, and a ``--require`` in ``NODE_OPTIONS`` runs what the
-user put there.
+launched at all. ``NODE_OPTIONS`` and ``NODE_PATH`` pass through, with a
+heap limit added when the user set none (``node_memory``): they are the
+user's settings, and a ``--require`` in ``NODE_OPTIONS`` runs what the user
+put there.
 
 PROJECTS MUST BE ABSOLUTE. scip-typescript 0.4.0 reads a relative project
 against its process directory, not against ``--cwd``, and reports "missing

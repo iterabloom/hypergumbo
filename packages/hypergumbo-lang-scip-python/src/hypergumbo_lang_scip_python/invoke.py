@@ -6,7 +6,7 @@
 modules and whatever is importable from the invoking interpreter's
 environment (so a project analysed inside its own virtualenv gets its
 dependencies typed too). It runs none of the project's code — static
-inference only — which is why this backend's opt-in is a preference and
+inference only — which is why this backend's switch is a preference and
 not a trust grant. It does launch pip and python from ``PATH`` to list the
 installed packages; ``hypergumbo_core.safety_zones.backend_index_scip_python``
 says which, and from where.
@@ -48,8 +48,8 @@ an existing directory, and that ``bin`` directory is itself on the caller's
 ``PATH`` -- the marks of an environment the user's own shell activated. A
 ``.venv`` the repository merely ships is not kept, and no other entry inside
 the repository comes back. Why this is the user's decision and not the
-repository's: the backend is ``starts_programs_in_project`` and only the user
-can turn it on, and activating a repository's virtual environment is already
+repository's: the backend is ``starts_programs_in_project``, so only the
+user, never the repository, can switch it, and activating a repository's virtual environment is already
 the decision to run its programs (every program the index run starts by
 name -- pip, python, and the ``node`` of scip-python's own ``#!/usr/bin/env
 node`` line -- may then come from that directory). The ``scip-python``
