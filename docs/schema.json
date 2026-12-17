@@ -1242,7 +1242,7 @@
               "description": "True if the method overrides a superclass / interface method. Set by analyzers that parse ``override`` / ``@Override`` keywords."
             },
             "override_members": {
-              "description": "cpp class / struct Symbols: sorted names of member functions declared ``override`` / ``final`` in this class, which proves the base member is virtual (WI-digaj)."
+              "description": "cpp class / struct Symbols: sorted names of member functions declared ``override`` / ``final`` in this class, which proves the base member is virtual (WI-digaj); with the methods an ``NS_DECL_NSIFOO`` declares, added by the xpidl-interface linker when ``nsIFoo.idl`` is in the run."
             },
             "package_ecosystem": {
               "description": "Package-manager ecosystem on package-shaped Symbols (e.g. 'npm', 'composer'). Fold residue for the ``npm_package`` / ``composer_package`` \u2192 ``package`` migration per audit-findings 0005."
@@ -1305,7 +1305,7 @@
               "description": "True on virtual / abstract method Symbols. Distinct from ``override`` (a virtual method may or may not also override)."
             },
             "virtual_members": {
-              "description": "cpp class / struct Symbols: sorted names of member functions virtual IN this class (declared ``virtual``, ``override`` or ``final``), read from the in-class declarations because an out-of-line definition repeats no keyword. type_hierarchy reads it per method (WI-digaj)."
+              "description": "cpp class / struct Symbols: sorted names of member functions virtual IN this class (declared ``virtual``, ``override`` or ``final``), read from the in-class declarations because an out-of-line definition repeats no keyword. type_hierarchy reads it per method (WI-digaj). The xpidl-interface linker adds the methods an ``NS_DECL_NSIFOO`` in the class declares when ``nsIFoo.idl`` is in the run."
             },
             "visibility_signal": {
               "description": "Which signal determined the canonical ``Symbol.visibility`` level (INV-jusot) \u2014 one of 'language_modifier' (an explicit ``modifiers`` term or the legacy Apex/Clojure ``meta['visibility']``), 'name_convention' (Python leading-underscore), or 'default' (public). Provenance for the computed visibility field; set by the finalize visibility pass. Replaces the retired ``meta['visibility']`` key, whose language-syntactic value is now folded into the typed ``Symbol.visibility`` field (the meta key collided with the field under the cross-axis hygiene test)."

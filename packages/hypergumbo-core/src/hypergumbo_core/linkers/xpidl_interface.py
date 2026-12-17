@@ -26,6 +26,16 @@ For the ``NS_DECL_NSIFOO`` macros
 :func:`declared_methods` is the interface's C++ method list, the methods
 ``NS_DECL_NSIFOO`` declares in a class body. An interface's own members only,
 as in the macro: a base interface has a macro of its own.
+
+The C++ analyzer records the macro on the class as ``declares_interfaces``
+(``cpp_xpcom``) but cannot name the methods: they come from the ``.idl``,
+which another analyzer reads. Before linking, :func:`declare_interface_members`
+gives each such class, for an interface whose ``.idl`` is in the run, the
+facts the expansion's ``NS_IMETHOD Name(..) override;`` lines would give if
+written by hand: each method name joins the class's ``virtual_members`` and
+``override_members``, which ``type_hierarchy`` (priority 60, after this pass)
+reads to let a call on the class dispatch to a subclass's override. An
+interface with no ``.idl`` in the run, or one two files declare, adds nothing.
 """
 from __future__ import annotations
 
@@ -71,6 +81,31 @@ def declared_methods(
     return {name: methods for name, methods in found.items() if len(declared[name]) == 1}
 
 
+def declare_interface_members(
+    symbols: Iterable["Symbol"],
+    interfaces: dict[str, list[tuple["Symbol", str, int]]],
+) -> int:
+    """Give each C++ class whose ``declares_interfaces`` names one of
+    ``interfaces`` (:func:`declared_methods`) that interface's method names as
+    ``virtual_members`` and ``override_members`` (module docstring); the
+    number of names added."""
+    added = 0
+    for symbol in symbols:
+        meta = symbol.meta
+        if symbol.language != "cpp" or not meta or not meta.get("declares_interfaces"):
+            continue
+        names = {
+            native for interface in meta["declares_interfaces"]
+            for _member, native, _count in interfaces.get(interface, ())
+        }
+        for key in ("virtual_members", "override_members"):
+            before = set(meta.get(key) or ())
+            if names - before:
+                added += len(names - before)
+                meta[key] = sorted(before | names)
+    return added
+
+
 @register_linker(
     "xpidl-interface-linker",
     # After inheritance (15), whose edges say which class derives from what.
@@ -88,6 +123,7 @@ def link_xpidl_interfaces(ctx: LinkerContext) -> LinkerResult:
     interfaces = declared_methods(ctx.symbols)
     edges: dict[tuple[str, str], Edge] = {}
     if interfaces:
+        declare_interface_members(ctx.symbols, interfaces)
         classes = CppClasses(ctx)
 
         def interface_named(written: str, _cls: "Symbol") -> Optional[str]:

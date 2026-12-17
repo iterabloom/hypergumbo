@@ -1301,11 +1301,15 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 "virtual IN this class (declared ``virtual``, ``override`` or "
                 "``final``), read from the in-class declarations because an "
                 "out-of-line definition repeats no keyword. type_hierarchy "
-                "reads it per method (WI-digaj)."),
+                "reads it per method (WI-digaj). The xpidl-interface linker "
+                "adds the methods an ``NS_DECL_NSIFOO`` in the class declares "
+                "when ``nsIFoo.idl`` is in the run."),
     MetaKeySpec("override_members", AXIS_SYMBOL_META,
                 "cpp class / struct Symbols: sorted names of member functions "
                 "declared ``override`` / ``final`` in this class, which proves "
-                "the base member is virtual (WI-digaj)."),
+                "the base member is virtual (WI-digaj); with the methods an "
+                "``NS_DECL_NSIFOO`` declares, added by the xpidl-interface "
+                "linker when ``nsIFoo.idl`` is in the run."),
     MetaKeySpec("static_members", AXIS_SYMBOL_META,
                 "cpp class / struct Symbols: sorted names of member functions "
                 "declared ``static`` in this class; a static member never "

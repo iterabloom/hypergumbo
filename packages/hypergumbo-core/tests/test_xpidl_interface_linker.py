@@ -9,8 +9,10 @@ import hypergumbo_core.cli  # linkers register by import side effect
 from hypergumbo_core.ir import Symbol
 from hypergumbo_core.linkers.inheritance import link_inheritance
 from hypergumbo_core.linkers.registry import LinkerContext, LinkerResult
-from hypergumbo_core.linkers.type_hierarchy import build_method_index
-from hypergumbo_core.linkers.xpidl_interface import declared_methods, link_xpidl_interfaces
+from hypergumbo_core.linkers.type_hierarchy import build_method_index, link_type_hierarchy
+from hypergumbo_core.linkers.xpidl_interface import (
+    declare_interface_members, declared_methods, link_xpidl_interfaces,
+)
 from hypergumbo_core.paths import to_relative_path
 from hypergumbo_lang_common.xpidl import analyze_xpidl
 from hypergumbo_lang_mainstream.cpp import analyze_cpp
@@ -132,3 +134,55 @@ def test_a_run_that_links_nothing_says_why(tmp_path: Path) -> None:
     assert empty.edges == [] and empty.run.silence_reason == "no_candidate_construct"
     _by_id, _ctx, result = _link(tmp_path, {"a.idl": IDL})
     assert result.run.silence_reason == "candidates_unresolved"
+
+
+def test_a_class_that_declares_an_interface_gets_its_methods_as_overrides(tmp_path: Path) -> None:
+    """``NS_DECL_NSIVAULT`` in a class body declares the interface's methods
+    ``override``; with the ``.idl`` in the run the class carries those names
+    as a hand-written declaration would."""
+    cpp = """\
+class Box : public nsIVault {
+ public:
+  NS_DECL_ISUPPORTS
+  NS_DECL_NSIVAULT
+  NS_DECL_NSIUNKNOWN
+  int Size() { return 0; }
+};
+class Plain : public nsIVault {
+  int Size() { return 0; }
+};
+"""
+    by_id, _ctx, _result = _link(tmp_path, {"nsIVault.idl": IDL, "box.cpp": cpp})
+    box = next(s for s in by_id.values() if s.name == "Box")
+    expected = {"AddRef", "GetLabel", "Open", "QueryInterface", "Release", "SetLabel"}
+    assert set(box.meta["override_members"]) == expected
+    assert set(box.meta["virtual_members"]) >= expected - {"AddRef", "QueryInterface", "Release"}
+    plain = next(s for s in by_id.values() if s.name == "Plain")
+    assert "override_members" not in (plain.meta or {})
+
+
+def test_declaring_members_twice_adds_nothing(tmp_path: Path) -> None:
+    by_id, ctx, _result = _link(tmp_path, {
+        "nsIVault.idl": IDL, "box.cpp": "class Box : public nsIVault {\n  NS_DECL_NSIVAULT\n};\n",
+    })
+    assert declare_interface_members(ctx.symbols, declared_methods(ctx.symbols)) == 0
+
+
+def test_the_facts_let_a_call_on_the_class_reach_an_unmarked_override(tmp_path: Path) -> None:
+    """``BigBox::Open`` overrides ``Box::Open`` without the keyword; only the
+    macro says ``Box::Open`` is virtual, so only the facts give the dispatch."""
+    by_id, ctx, result = _link(tmp_path, {
+        "nsIVault.idl": IDL,
+        "box.cpp": (
+            "class Box : public nsIVault {\n public:\n  NS_DECL_NSIVAULT\n};\n"
+            "class BigBox : public Box {\n public:\n"
+            "  nsresult Open(int32_t aId) { return 0; }\n};\n"
+            "NS_IMETHODIMP Box::Open(int32_t aId) { return 0; }\n"
+        ),
+    })
+    ctx.edges.extend(result.edges)
+    dispatch = {
+        (by_id[e.src].name, by_id[e.dst].name)
+        for e in link_type_hierarchy(ctx).edges if e.edge_type == "dispatches_to"
+    }
+    assert ("Box::Open", "BigBox::Open") in dispatch
