@@ -664,6 +664,7 @@ _VARIABLE_DECLARATORS = frozenset({"variable_declarator"})
 _VARIABLE_DECLARATIONS = frozenset({"variable_declarator", "lexical_declaration"})
 _CALL_EXPRESSIONS = frozenset({"call_expression"})
 _EXPORT_STATEMENTS = frozenset({"export_statement"})
+_PRELOAD_NODES = frozenset({"call_expression", "pair"})
 
 
 class _NodeIndex:
@@ -720,7 +721,7 @@ def _nodes_of(
 
 # The groups the usage-context pass reads; pass 1's are listed where its
 # index is built, since one of them is defined further down.
-_USAGE_CONTEXT_GROUPS = (_CALL_EXPRESSIONS, _EXPORT_STATEMENTS)
+_USAGE_CONTEXT_GROUPS = (_CALL_EXPRESSIONS, _EXPORT_STATEMENTS, _PRELOAD_NODES)
 
 
 def _make_symbol_id(
@@ -4237,6 +4238,7 @@ def _extract_electron_preload_contexts(
     module_symbol: Symbol,
     global_symbols: dict[str, Symbol],
     line_offset: int = 0,
+    nodes: "_NodeIndex | None" = None,
 ) -> list[UsageContext]:
     """UsageContexts that name an Electron preload script (WI-jilik).
 
@@ -4275,7 +4277,7 @@ def _extract_electron_preload_contexts(
             end_col=node.end_point[1],
         )
 
-    for node in iter_tree(tree.root_node):
+    for node in _nodes_of(tree.root_node, _PRELOAD_NODES, nodes):
         if node.type == "call_expression":
             callee = node.child_by_field_name("function")
             if callee is None or callee.type != "member_expression":
@@ -4300,7 +4302,7 @@ def _extract_electron_preload_contexts(
                 symbol_ref=module_symbol.id,
                 metadata={"bridge_function": name},
             ))
-        elif node.type == "pair":
+        else:  # a pair
             key = node.child_by_field_name("key")
             value = node.child_by_field_name("value")
             if key is None or value is None:
@@ -10171,7 +10173,7 @@ def _analyze_javascript_impl(
             # (electron.yaml api_bridge / preload_script; WI-jilik).
             all_usage_contexts.extend(_extract_electron_preload_contexts(
                 pf.tree, pf.source, pf.path, pf_name, file_mod_sym,
-                global_symbols, pf.line_offset,
+                global_symbols, pf.line_offset, nodes,
             ))
     # The registration contexts recorded in Pass 2 go after the framework
     # extractors' own (route, bootstrap, preload) contexts of the same calls.

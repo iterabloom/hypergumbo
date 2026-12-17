@@ -29,6 +29,7 @@ from hypergumbo_lang_mainstream.js_ts import (
     _CALL_EXPRESSIONS,
     _EXPORT_STATEMENTS,
     _IMPORT_STATEMENTS,
+    _PRELOAD_NODES,
     _TS_TYPE_DECLARATION_NODES,
     _VARIABLE_DECLARATIONS,
     _VARIABLE_DECLARATORS,
@@ -57,6 +58,8 @@ app.get('/users', listUsers);
 server.route({ method: 'GET', path: '/h', handler: hapiHandler });
 createRoot(document.getElementById('root')).render(app);
 http.createServer(app);
+contextBridge.exposeInMainWorld('api', { ping: () => 1 });
+new BrowserWindow({ webPreferences: { preload: path.join(__dirname, 'b.ts') } });
 export function listUsers(req, res) { return fs.readFileSync(ns.x); }
 export default outer;
 export { a as alpha };
@@ -81,7 +84,7 @@ export class Impl extends Abs implements Shape {
 
 _GROUPS = (
     _IMPORT_STATEMENTS, _VARIABLE_DECLARATORS, _VARIABLE_DECLARATIONS,
-    _TS_TYPE_DECLARATION_NODES, _CALL_EXPRESSIONS, _EXPORT_STATEMENTS,
+    _TS_TYPE_DECLARATION_NODES, _CALL_EXPRESSIONS, _EXPORT_STATEMENTS, _PRELOAD_NODES,
 )
 
 
@@ -117,6 +120,7 @@ def test_each_group_is_the_filtered_walk_in_order(
     if name == "a.js":
         assert len(index.get(_CALL_EXPRESSIONS) or []) > 8
         assert len(index.get(_VARIABLE_DECLARATIONS) or []) > 10
+        assert len(index.get(_PRELOAD_NODES) or []) > len(index.get(_CALL_EXPRESSIONS) or [])
     else:
         assert len(index.get(_TS_TYPE_DECLARATION_NODES) or []) >= 6
 
@@ -182,12 +186,16 @@ def test_the_analyzer_walks_less_and_emits_the_same(
     walked = _canonical(analyze_javascript(tmp_path))
     without_index = len(walks)
     assert indexed == walked
-    # Reach: the fixture yields symbols, edges and usage contexts.
+    # Reach: the fixture yields symbols, edges and usage contexts, the two
+    # preload contexts among them.
     assert indexed[0] and indexed[1] and indexed[2]
+    assert sum("contextBridge.exposeInMainWorld" in u for u in indexed[2]) == 1
+    assert sum("webPreferences.preload" in u for u in indexed[2]) == 1
     # Per file, the index spares pass 1 eleven walks (the ten filtered walks
     # of the import, require, type-declaration and React.lazy passes, and the
     # one that reads the ``require`` bindings kept for ``_import_scopes``)
-    # and the usage-context pass four (express, hapi, bootstrap and http run
-    # on every file; nextjs and library only on route and index files). The
-    # control still builds both indexes, so the difference is exactly that.
-    assert without_index - with_index == 2 * (11 + 4)
+    # and the usage-context pass five (express, hapi, bootstrap, http and
+    # electron preload run on every file; nextjs and library only on route
+    # and index files). The control still builds both indexes, so the
+    # difference is exactly that.
+    assert without_index - with_index == 2 * (11 + 5)
