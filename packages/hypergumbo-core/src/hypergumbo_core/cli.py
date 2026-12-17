@@ -15128,18 +15128,24 @@ def main(argv: Optional[List[str]] = None) -> int:
     /dev/null (``_silence_broken_std_streams``); a healthy one keeps the
     command's answer, and a ``SystemExit`` propagates unchanged.
     """
+    # SIGUSR1 reports progress for the whole command instead of killing it
+    # (run_status.install_sigusr1); the caller's handler is back on return.
+    sigusr1 = run_status.install_sigusr1()
     try:
-        result = _main(argv)
-    except BrokenPipeError:
-        _silence_broken_std_streams()
-        return EXIT_BROKEN_PIPE
-    except SystemExit:
+        try:
+            result = _main(argv)
+        except BrokenPipeError:
+            _silence_broken_std_streams()
+            return EXIT_BROKEN_PIPE
+        except SystemExit:
+            if _silence_broken_std_streams():
+                return EXIT_BROKEN_PIPE
+            raise
         if _silence_broken_std_streams():
             return EXIT_BROKEN_PIPE
-        raise
-    if _silence_broken_std_streams():
-        return EXIT_BROKEN_PIPE
-    return result
+        return result
+    finally:
+        run_status.restore_sigusr1(sigusr1)
 
 
 def _main(argv: Optional[List[str]]) -> int:

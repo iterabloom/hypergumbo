@@ -562,7 +562,7 @@ _SIGUSR1 = getattr(__import__("signal"), "SIGUSR1", None)
 
 
 @pytest.mark.skipif(_SIGUSR1 is None, reason="the platform has no SIGUSR1")
-def test_sigusr1_prints_current_files_and_end_restores_the_handler(
+def test_sigusr1_prints_current_files_while_a_run_counts_and_survives_outside_it(
     monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str],
 ) -> None:
     import os
@@ -571,59 +571,105 @@ def test_sigusr1_prints_current_files_and_end_restores_the_handler(
     seen: list[int] = []
     previous = signal.signal(signal.SIGUSR1, lambda signum, frame: seen.append(signum))
     try:
-        out = io.StringIO()
-        status = _active(monkeypatch, out)
-        assert signal.getsignal(signal.SIGUSR1) == status._on_signal
+        token = run_status.install_sigusr1()
+        assert token[0] and signal.getsignal(signal.SIGUSR1) is run_status._on_sigusr1
+        monkeypatch.setenv("HG_HEARTBEAT", "0")
+        status = RunStatus(io.StringIO())
+        monkeypatch.setattr(run_status, "STATUS", status)
+        # No run (progress off): the process lives and says how to get counts.
+        os.kill(os.getpid(), signal.SIGUSR1)
+        err = capfd.readouterr().err
+        assert "no file counts are kept now" in err and "HG_HEARTBEAT" in err
+        status.begin(True)
+        status.phase("Running analyzers")
         run_status.stage_begin("pass 2/2 edges", total=2)
         run_status.count_step("dom/cache/Cache.cpp", 10)
         os.kill(os.getpid(), signal.SIGUSR1)
-        err = capfd.readouterr().err  # written to descriptor 2, not the status stream
+        err = capfd.readouterr().err  # descriptor 2, not the status stream
         assert "Current files (SIGUSR1)" in err and "dom/cache/Cache.cpp" in err
         status.end(True)
+        os.kill(os.getpid(), signal.SIGUSR1)  # after the run: still ours, still alive
+        assert "no file counts are kept now" in capfd.readouterr().err
+        assert seen == []
+        run_status.restore_sigusr1(token)
         os.kill(os.getpid(), signal.SIGUSR1)  # the caller's handler is back
         assert _wait_for(lambda: seen == [signal.SIGUSR1])
-        # A handler installed from C reads as None: put back the default.
-        monkeypatch.setattr(signal, "signal", lambda *a: None)
-        status.begin(True)
-        status.phase("Indexing files")
-        restored: list[Any] = []
-        monkeypatch.setattr(signal, "signal", lambda sig, h: restored.append(h))
-        status.end(True)
-        assert restored == [signal.SIG_DFL]
     finally:
         signal.signal(signal.SIGUSR1, previous)
 
 
-def test_sigusr1_not_taken_off_the_main_thread_or_without_the_signal(
+def test_idle_report_names_the_threads_with_hypergumbo_frames(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    main = threading.main_thread().ident
+    frames = {
+        2: _stack(("hypergumbo_core.sketch", "embed", 5), ("hypergumbo_core.sketch", "encode", 6)),
+        main: _stack(("hypergumbo_core.cli", "_main", 3), ("hypergumbo_core.cache", "evict", 9)),
+        3: _stack(("threading", "wait", 1)),
+    }
+    monkeypatch.setattr(sys, "_current_frames", lambda: frames)
+    lines = RunStatus(io.StringIO()).idle_report().split("\n")
+    assert lines[0].startswith("hypergumbo (SIGUSR1): no file counts are kept now.")
+    assert lines[1:] == [
+        "           main  cli._main > cache.evict:9",
+        "           sketch  sketch.encode:6",
+    ]
+
+
+@pytest.mark.skipif(_SIGUSR1 is None, reason="the platform has no SIGUSR1")
+def test_cli_main_keeps_sigusr1_from_killing_the_command_and_restores_the_caller(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str],
+) -> None:
+    import os
+    import signal
+
+    from hypergumbo_core import cli
+
+    def command(argv: Any) -> int:
+        os.kill(os.getpid(), signal.SIGUSR1)  # the default action would end the process
+        return 0
+
+    seen: list[int] = []
+    previous = signal.signal(signal.SIGUSR1, lambda signum, frame: seen.append(signum))
+    try:
+        monkeypatch.setattr(cli, "_main", command)
+        assert cli.main([]) == 0
+        assert "no file counts are kept now" in capfd.readouterr().err
+        assert seen == []  # the caller's handler was not the one answering
+        os.kill(os.getpid(), signal.SIGUSR1)
+        assert _wait_for(lambda: seen == [signal.SIGUSR1])  # and it is back
+    finally:
+        signal.signal(signal.SIGUSR1, previous)
+
+
+def test_sigusr1_not_taken_off_the_main_thread_without_the_signal_or_by_a_run(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import signal
 
     taken: list[Any] = []
     monkeypatch.setattr(signal, "signal", lambda *a: taken.append(a))
-    status = _active(monkeypatch)
+    status = _active(monkeypatch)  # library use: a status run takes no signal
     status.end(True)
-    assert len(taken) == 2  # installed and restored on the main thread
+    assert taken == []
 
-    taken.clear()
-    off_main: list[bool] = []
-
-    def library_call() -> None:
-        token = status.begin(True)
-        status.phase("Indexing files")
-        off_main.append(status._signal_installed)
-        status.end(token)
-
-    worker = threading.Thread(target=library_call)
+    off_main: list[Any] = []
+    worker = threading.Thread(target=lambda: off_main.append(run_status.install_sigusr1()))
     worker.start()
     worker.join()
-    assert off_main == [False] and taken == []
+    assert off_main == [(False, None)] and taken == []
+    run_status.restore_sigusr1(off_main[0])
+    assert taken == []
 
+    # A handler installed from C reads as None: the default goes back.
+    monkeypatch.setattr(signal, "signal", lambda *a: taken.append(a) or None)
+    token = run_status.install_sigusr1()
+    run_status.restore_sigusr1(token)
+    assert taken[-1] == (signal.SIGUSR1, signal.SIG_DFL)
+
+    taken.clear()
     monkeypatch.delattr(signal, "SIGUSR1", raising=False)
-    token = status.begin(True)
-    status.phase("Indexing files")
-    assert status._signal_installed is False and taken == []
-    status.end(token)
+    assert run_status.install_sigusr1() == (False, None) and taken == []
 
 
 def test_a_run_that_ends_before_its_first_phase_keeps_its_own_exception(
@@ -677,6 +723,7 @@ def test_sigusr1_inside_a_stderr_write_raises_nothing_into_it(
         raw = _SignallingRaw()
         stream = io.TextIOWrapper(io.BufferedWriter(raw), write_through=True)
         monkeypatch.setattr(sys, "stderr", stream)
+        run_status.install_sigusr1()
         status = _active(monkeypatch)
         run_status.stage_begin("pass 1/2 symbols", total=1)
         run_status.count_step("ipc/glue/MessageChannel.cpp", 5)
@@ -698,6 +745,7 @@ def test_sigusr1_does_not_wait_on_the_lock_the_heartbeat_holds(
 
     previous = signal.getsignal(signal.SIGUSR1)
     try:
+        run_status.install_sigusr1()
         status = _active(monkeypatch)
         run_status.stage_begin("pass 2/2 edges", total=1)
         run_status.count_step("xpcom/base/nsCOMPtr.cpp", 5)

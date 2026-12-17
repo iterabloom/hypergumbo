@@ -57,12 +57,13 @@ One process-global ``RunStatus`` that both pipelines report into:
   ones (``item``), symbols fingerprinted out of all symbols.
   Counting costs one dict lookup per item when no run is active, and two
   integer additions when one is.
-* **Current files on request.** While a run is active on the main thread of
-  a POSIX process, ``SIGUSR1`` prints the file each counted thread is on
-  (``kill -USR1 <pid>``). The handler is installed by the outermost
-  ``begin`` only on the main thread (``signal.signal`` cannot be called
-  elsewhere, and a library caller's thread has no business taking over the
-  process's signals) and the previous handler is put back by ``end``. The
+* **Current files on request.** ``SIGUSR1`` (``kill -USR1 <pid>``) prints
+  the file each counted thread is on while a run counts, and otherwise says
+  why nothing is counted and where each thread is. ``cli.main`` takes the
+  signal for the whole command (``install_sigusr1``), on the main thread of
+  a process that has it, and puts the previous handler back on return: the
+  default action of ``SIGUSR1`` is to terminate, and a command spends time
+  outside any status run. Library use never installs it. The
   handler writes to file descriptor 2 with ``os.write`` and takes no lock,
   so it cannot raise into a write it interrupts or wait on the heartbeat.
 * **Summary.** When the outermost run ends: ``Complete in 28m22s``, and for
@@ -364,8 +365,6 @@ class RunStatus:
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._counts: dict[int, _Count] = {}
-        self._signal_installed = False
-        self._previous_handler: Any = None
 
     # -- lifecycle ---------------------------------------------------------
 
@@ -397,7 +396,6 @@ class RunStatus:
             self._detail = ""
             self._drawn = 0
             self._counts = {}
-            self._install_signal()
             if live and stream is sys.stderr:
                 sys.stderr = _LineClearingStream(self, stream)
             if interval > 0:
@@ -421,7 +419,6 @@ class RunStatus:
             self._stop.set()
         if thread is not None:
             thread.join(timeout=5)
-        self._restore_signal()
         with self._lock:
             self._counts = {}
             if isinstance(sys.stderr, _LineClearingStream):
@@ -515,36 +512,40 @@ class RunStatus:
         is dropped: a status report is not worth a crashed run.
         """
         try:
+            report = (
+                self.current_files_report() if self._depth > 0
+                else self.idle_report()
+            )
             lead = "\n" if self._drawn else ""
-            _write_fd(2, f"{lead}{self.current_files_report()}\n")
+            _write_fd(2, f"{lead}{report}\n")
         except Exception:
             pass
 
-    def _install_signal(self) -> None:
-        """Take ``SIGUSR1`` for this run, on the main thread of a POSIX process only."""
-        sig = getattr(signal, "SIGUSR1", None)
-        if sig is None or threading.current_thread() is not threading.main_thread():
-            return
-        try:
-            self._previous_handler = signal.signal(sig, self._on_signal)
-        except (ValueError, OSError):  # pragma: no cover - embedded interpreter
-            return
-        self._signal_installed = True
+    def idle_report(self) -> str:
+        """What ``SIGUSR1`` prints when no run is counting: why, and where
+        each thread is.
 
-    def _restore_signal(self) -> None:
-        """Put back the handler ``_install_signal`` replaced."""
-        if not self._signal_installed:
-            return
-        self._signal_installed = False
-        previous = self._previous_handler
-        self._previous_handler = None
-        try:
-            signal.signal(
-                signal.SIGUSR1,
-                previous if previous is not None else signal.SIG_DFL,
-            )
-        except (ValueError, OSError):  # pragma: no cover - end() off the main thread
-            pass
+        No counts are kept outside a run: keeping them would cost a ``stat``
+        per file at each stage's start on every run, for a report nobody
+        asked for. The stacks cost nothing until the signal arrives.
+        """
+        lines = [
+            "hypergumbo (SIGUSR1): no file counts are kept now. They are kept "
+            "while an analysis runs with progress on: stderr a terminal, or "
+            "HG_HEARTBEAT=<seconds> set."
+        ]
+        main = threading.main_thread().ident
+        workers: list[str] = []
+        for ident, frame in sys._current_frames().items():
+            if ident == main:
+                stack = abridged_stack(frame, _MAIN_FRAMES)
+                if stack:
+                    lines.append(f"{_WORKER_INDENT}main  {stack}")
+            else:
+                stack = abridged_stack(frame, 1, elide=False)
+                if stack:
+                    workers.append(f"{_WORKER_INDENT}{_thread_name(ident, frame)}  {stack}")
+        return "\n".join(lines + sorted(workers))
 
     # -- rendering ---------------------------------------------------------
 
@@ -748,6 +749,42 @@ def count_parsed(path: Any, nbytes: int) -> None:
     count.done += 1
     count.bytes_done += nbytes
     count.path = path
+
+
+def _on_sigusr1(signum: int, frame: Any) -> None:
+    """The process's ``SIGUSR1`` handler: the process-wide status answers."""
+    STATUS._on_signal(signum, frame)
+
+
+def install_sigusr1() -> tuple[bool, Any]:
+    """Take ``SIGUSR1`` for the life of a CLI command; returns the token for
+    ``restore_sigusr1``.
+
+    Called by ``cli.main`` only, so a library caller's signals are never
+    touched, and only on the main thread of a process that has the signal
+    (``signal.signal`` raises elsewhere; Windows has no ``SIGUSR1``). Taken
+    for the whole command rather than for a status run: the default action
+    of ``SIGUSR1`` terminates the process, and a command spends time outside
+    any run (progress off, or after the run, writing artifacts), where a
+    signal the README tells people to send must not kill it.
+    """
+    sig = getattr(signal, "SIGUSR1", None)
+    if sig is None or threading.current_thread() is not threading.main_thread():
+        return False, None
+    try:
+        previous = signal.signal(sig, _on_sigusr1)
+    except (ValueError, OSError):  # pragma: no cover - embedded interpreter
+        return False, None
+    return True, previous
+
+
+def restore_sigusr1(token: tuple[bool, Any]) -> None:
+    """Put back the handler ``install_sigusr1`` replaced (the default when
+    the previous one was installed from C and reads as None)."""
+    installed, previous = token
+    if not installed:
+        return
+    signal.signal(signal.SIGUSR1, previous if previous is not None else signal.SIG_DFL)
 
 
 def reports_run(fn: _F) -> _F:
