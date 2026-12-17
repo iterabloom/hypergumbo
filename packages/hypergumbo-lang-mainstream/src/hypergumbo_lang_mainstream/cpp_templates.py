@@ -346,7 +346,8 @@ class _Variable(NamedTuple):
 class Place:
     """Where a name is written: the enclosing namespaces and classes, the
     file, the template parameters in scope, and the type aliases the
-    enclosing function declares before it."""
+    enclosing function declares before it, the nearest first: an alias sees
+    the ones after it here."""
 
     scope: tuple[str, ...]
     path: str
@@ -919,7 +920,7 @@ class CppTemplates:
         self._functions.setdefault("::".join([*scope, node_text(named, source)]), []).append(
             FunctionRecord(
                 variables, parameters, tuple(dict.fromkeys(forwards)),
-                Place(tuple(scope), path, variables_around(node, source), tuple(aliases)),
+                Place(tuple(scope), path, variables_around(node, source), tuple(reversed(aliases))),
                 position,
             ))
 
@@ -1114,12 +1115,12 @@ class CppTemplates:
         if args is not None:
             args = tuple(self._canonical(a, place, depth + 1) for a in args)
         elif not name.startswith("::"):
-            local = next((target for alias, target in place.aliases if alias == name), None)
-            if local is not None:
-                outside = Place(place.scope, place.path, place.variables, tuple(
-                    a for a in place.aliases if a[0] != name))
+            at = next((i for i, (alias, _target) in enumerate(place.aliases) if alias == name), None)
+            if at is not None:
+                # So few places are asked from, and each answer is kept.
+                before = Place(place.scope, place.path, place.variables, place.aliases[at + 1:])
                 return _pointing(
-                    self._canonical(parse_type(local), outside, depth + 1),
+                    self._canonical(parse_type(place.aliases[at][1]), before, depth + 1),
                     written.marks, written.const,
                 )
         if name.split(" ", 1)[0] in _FUNDAMENTAL_WORDS or name[0].isdigit():

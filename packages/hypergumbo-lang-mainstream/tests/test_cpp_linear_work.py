@@ -72,3 +72,42 @@ def test_a_method_chain_is_not_read_again_at_each_link(
     result = analyze_cpp(tmp_path)
     assert "B::Put" in _calls(result, "g")
     assert max(read, default=0) < 100
+
+
+def test_aliases_that_name_each_other_are_each_read_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Forty aliases, each of a template's instance with every earlier one,
+    have 2 ** 38 paths through them."""
+    count = 40
+    aliases = "".join(
+        f"  using A{i} = P<{', '.join(f'A{j}' for j in range(i))}>;\n" for i in range(count))
+    (tmp_path / "a.cpp").write_text(
+        "template <class... A> struct P { void Go() {} };\n"
+        f"void g() {{\n{aliases}  A3 x; x.Go(); A{count - 1} y; y.Go();\n}}\n"
+        f"template <class T> void h(T t) {{\n{aliases}  A{count - 1}::Go(); P<T, A3>::Go();\n}}\n")
+    read: list[str] = []
+    spelled_out = cpp_templates.CppTemplates._spelled_out
+
+    def counted(self, written, place, depth):  # type: ignore[no-untyped-def]
+        read.append(written.name)
+        return spelled_out(self, written, place, depth)
+
+    monkeypatch.setattr(cpp_templates.CppTemplates, "_spelled_out", counted)
+    assert _calls(analyze_cpp(tmp_path), "g") == {"P::Go"}
+    assert len(read) < 4 * count ** 2
+
+
+def test_an_alias_names_what_is_declared_before_it(tmp_path: Path) -> None:
+    (tmp_path / "a.cpp").write_text("""\
+template <class T> struct Handle { T* operator->(); void Own() {} };
+struct Shape { void Draw() {} };
+void g() {
+  using R = Shape;
+  {
+    using R = Handle<R>;
+    R held; held->Draw(); held.Own();
+  }
+}
+""")
+    assert _calls(analyze_cpp(tmp_path), "g") == {"Shape::Draw", "Handle::Own"}
