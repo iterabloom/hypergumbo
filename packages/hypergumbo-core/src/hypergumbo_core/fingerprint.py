@@ -90,6 +90,7 @@ from __future__ import annotations
 import ast
 import bisect
 import hashlib
+import sys
 import textwrap
 from itertools import accumulate
 from pathlib import Path
@@ -192,25 +193,33 @@ def _python_snippet_fingerprint(snippet: bytes) -> str | None:
     return _hash(parts)
 
 
-def _walk_python_ast(node: ast.AST, parts: list[str]) -> None:
-    """Pre-order walk of a Python AST contributing structural tokens."""
-    parts.append(type(node).__name__)
-    # Salient leaf text — names and literals change fingerprints; type
-    # comments / line numbers / col offsets don't.
-    if isinstance(node, ast.Name):
-        parts.append(f"id:{node.id}")
-    elif isinstance(node, ast.Attribute):
-        parts.append(f"attr:{node.attr}")
-    elif isinstance(node, ast.FunctionDef) or isinstance(node, ast.AsyncFunctionDef):
-        parts.append(f"def:{node.name}")
-    elif isinstance(node, ast.ClassDef):
-        parts.append(f"cls:{node.name}")
-    elif isinstance(node, ast.arg):
-        parts.append(f"arg:{node.arg}")
-    elif isinstance(node, ast.Constant):
-        parts.append(f"const:{type(node.value).__name__}:{node.value!r}")
-    for child in ast.iter_child_nodes(node):
-        _walk_python_ast(child, parts)
+def _walk_python_ast(root: ast.AST, parts: list[str]) -> None:
+    """Pre-order walk of a Python AST contributing structural tokens.
+
+    The walk keeps its own stack (children pushed in reverse, so they are
+    visited in order): a recursive walk exhausted Python's stack on a deep
+    expression (``x + x + ...`` a few thousand terms long), and the
+    exception ended the whole fingerprint pass.
+    """
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        parts.append(type(node).__name__)
+        # Salient leaf text — names and literals change fingerprints; type
+        # comments / line numbers / col offsets don't.
+        if isinstance(node, ast.Name):
+            parts.append(f"id:{node.id}")
+        elif isinstance(node, ast.Attribute):
+            parts.append(f"attr:{node.attr}")
+        elif isinstance(node, ast.FunctionDef) or isinstance(node, ast.AsyncFunctionDef):
+            parts.append(f"def:{node.name}")
+        elif isinstance(node, ast.ClassDef):
+            parts.append(f"cls:{node.name}")
+        elif isinstance(node, ast.arg):
+            parts.append(f"arg:{node.arg}")
+        elif isinstance(node, ast.Constant):
+            parts.append(f"const:{type(node.value).__name__}:{node.value!r}")
+        stack.extend(reversed(list(ast.iter_child_nodes(node))))
 
 
 def _py_effective_lines(node: ast.AST) -> tuple[int, int] | None:
@@ -757,12 +766,22 @@ def stamp_symbol_fingerprints(
         except (OSError, ValueError):
             continue
         tree_cache: dict[Any, Any] = {}
-        for sym, span in file_symbols:
-            fp = _compute_fingerprint(
-                sym.language, span, source, tree_cache, abs_path,
+        try:
+            for sym, span in file_symbols:
+                fp = _compute_fingerprint(
+                    sym.language, span, source, tree_cache, abs_path,
+                )
+                if fp is not None:
+                    sym.fingerprint = fp
+        except MemoryError:  # the machine, not the file
+            raise
+        except Exception as exc:  # one file must not end the pass
+            # The file's symbols not yet stamped keep no fingerprint (an
+            # honest None), and the other files are stamped.
+            sys.stderr.write(
+                f"[fingerprints] skipped {abs_path}: {type(exc).__name__}: "
+                f"{str(exc)[:200]}\n"
             )
-            if fp is not None:
-                sym.fingerprint = fp
     stage_end()
 
 

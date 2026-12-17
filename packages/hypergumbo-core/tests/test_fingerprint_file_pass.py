@@ -225,3 +225,54 @@ def test_a_files_tree_is_freed_before_the_next_file_is_parsed(
     assert len(refs) == 3
     assert alive_at_parse == [[], [False], [False, False]]
     assert all(s.fingerprint is not None for s in syms)
+
+
+def test_a_deep_python_expression_is_fingerprinted_without_recursing(tmp_path: Path) -> None:
+    """``x + x + ...`` a few thousand terms long nests that many ``BinOp``
+    nodes; the token walk keeps its own stack, so it is fingerprinted, and
+    the walk's tokens are the pre-order ones a short expression gives."""
+    import ast
+    import sys
+
+    depth = sys.getrecursionlimit() * 3
+    (tmp_path / "deep.py").write_text(
+        "def g():\n    return " + " + ".join(["x"] * depth) + "\n",
+    )
+    syms = _symbols("deep.py", "python", [(1, 2)])
+    stamp_symbol_fingerprints(syms, tmp_path)
+    assert syms[0].fingerprint is not None
+    parts: list[str] = []
+    fp_mod._walk_python_ast(ast.parse("a.b(1)"), parts)
+    assert parts == [
+        "Module", "Expr", "Call", "Attribute", "attr:b", "Name", "id:a", "Load",
+        "Load", "Constant", "const:int:1",
+    ]
+
+
+def test_one_file_whose_fingerprint_raises_leaves_the_others_stamped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """An exception while one file is fingerprinted leaves that file's
+    symbols without a fingerprint, says so on stderr, and the pass goes on."""
+    for name in ("bad", "ok"):
+        (tmp_path / f"{name}.py").write_text("def f():\n    return 1\n")
+    real = fp_mod._compute_fingerprint
+
+    def raising(language: str, span: Span, source: bytes, cache: Any, path: Path) -> Any:
+        if path.stem == "bad":
+            raise RecursionError("maximum recursion depth exceeded")
+        return real(language, span, source, cache, path)
+
+    monkeypatch.setattr(fp_mod, "_compute_fingerprint", raising)
+    bad, ok = _symbols("bad.py", "python", [(1, 2)]), _symbols("ok.py", "python", [(1, 2)])
+    stamp_symbol_fingerprints([*bad, *ok], tmp_path)
+    assert bad[0].fingerprint is None
+    assert ok[0].fingerprint is not None
+    assert "[fingerprints] skipped" in capsys.readouterr().err
+
+    def out_of_memory(*_args: Any) -> Any:
+        raise MemoryError
+
+    monkeypatch.setattr(fp_mod, "_compute_fingerprint", out_of_memory)
+    with pytest.raises(MemoryError):
+        stamp_symbol_fingerprints(_symbols("ok.py", "python", [(1, 2)]), tmp_path)
