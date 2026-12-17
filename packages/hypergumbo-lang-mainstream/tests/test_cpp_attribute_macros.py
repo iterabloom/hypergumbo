@@ -11,6 +11,7 @@ better without them.
 """
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import pytest
@@ -18,7 +19,12 @@ import tree_sitter
 import tree_sitter_cpp
 
 from hypergumbo_lang_mainstream import cpp
-from hypergumbo_lang_mainstream.cpp import analyze_cpp, cpp_attribute_macro_spans
+from hypergumbo_lang_mainstream.cpp import (
+    _CPP_PARAMETERS_REACH,
+    _cpp_parameters_owner,
+    analyze_cpp,
+    cpp_attribute_macro_spans,
+)
 
 _PARSER = tree_sitter.Parser(tree_sitter.Language(tree_sitter_cpp.language()))
 
@@ -165,3 +171,36 @@ def test_a_repaired_class_body_loses_its_macro_lines(tmp_path: Path) -> None:
         "class Holder {\n  FOO_METHOD(x)\n  { return 1; }\n};\n"
     ))
     assert {"pipe::Writer", "pipe::Writer::Writer", "pipe::Writer::Size", "pipe::Writer::mSize"} <= set(symbols)
+
+
+def test_a_long_error_table_is_scanned_in_linear_time() -> None:
+    """From each ``)`` of ``ERROR_ENTRY(..)`` lines the after-parameters shape
+    took in every line after it (8,000 lines: 79 s). The repeat is bounded:
+    nine macros at most, and the lines cost about the same each."""
+    def seconds(lines: int) -> float:
+        source = ("struct Broken {\n" + "".join(
+            f'ERROR_ENTRY(NS_ERROR_{i}, 0x{i:08x}, "message {i}")\n' for i in range(lines)
+        ) + "int x = ;\n").encode()
+        began = time.perf_counter()
+        assert cpp_attribute_macro_spans(source) == []
+        return time.perf_counter() - began
+
+    assert seconds(8000) < 5.0
+
+
+def test_nine_macros_after_a_parameter_list_are_found_and_ten_are_not() -> None:
+    def spans(count: int) -> int:
+        macros = " ".join(f"LOCK_{chr(65 + i)}(m)" for i in range(count))
+        return len(cpp_attribute_macro_spans(f"void Lock() {macros} {{}}\n".encode()))
+
+    assert spans(9) == 1
+    assert spans(10) == 0
+
+
+def test_a_parameter_list_is_looked_for_within_reach() -> None:
+    """An unmatched ``)`` sends the search for its ``(`` no further back than
+    ``_CPP_PARAMETERS_REACH`` bytes: past it, no parameter list."""
+    near = b"void Lock(int a" + b" " * 100 + b") LOCK_A(m) {}\n"
+    far = b"void Lock(int a" + b" " * (_CPP_PARAMETERS_REACH + 10) + b") LOCK_A(m) {}\n"
+    assert _cpp_parameters_owner(near, near.index(b")"))
+    assert not _cpp_parameters_owner(far, far.index(b")"))

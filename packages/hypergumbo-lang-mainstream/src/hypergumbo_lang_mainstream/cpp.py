@@ -4505,11 +4505,13 @@ _CPP_ATTRIBUTE_ARGS = rb"(?:[ \t]*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))?"
 #: After a parameter list and its qualifiers, one macro or several:
 #: ``void Lock() MOZ_CAPABILITY_ACQUIRE() {``, ``bool Connect(L* l)
 #: MOZ_EXCLUDES(M()) = 0;``, ``void F() MOZ_REQUIRES(*this) MOZ_ASSERT_CAPABILITY(a) {``.
-#: Group 1 is the ``)``.
+#: Group 1 is the ``)``. At most nine macros: the repeat crosses lines, and
+#: unbounded, from each ``)`` of ``E(A, 1)`` lines (an error table, damaged
+#: elsewhere) it took in every line after it, time quadratic in the lines.
 _CPP_ATTRIBUTE_AFTER_PARAMETERS = re.compile(
     rb"(\))(?:[ \t]*(?:const\b|volatile\b|override\b|final\b|noexcept\b|&&|&))*\s*("
     + _CPP_ATTRIBUTE_NAME + _CPP_ATTRIBUTE_ARGS
-    + rb"(?:\s+" + _CPP_ATTRIBUTE_NAME + _CPP_ATTRIBUTE_ARGS + rb")*"
+    + rb"(?:\s+" + _CPP_ATTRIBUTE_NAME + _CPP_ATTRIBUTE_ARGS + rb"){0,8}"
     + rb")(?=\s*(?:\{|;|=|:|->|override\b|final\b|const\b|noexcept\b))"
 )
 #: Between a type and the declarator: ``T* MOZ_OWNING_REF mRawPtr;``,
@@ -4564,23 +4566,27 @@ _CPP_BUILTIN_TYPE_WORDS = frozenset({
 })
 
 
+#: How far back :func:`_cpp_parameters_owner` looks for a ``)``'s ``(``.
+_CPP_PARAMETERS_REACH = 4096
+_CPP_PAREN = re.compile(rb"[()]")
+
+
 def _cpp_parameters_owner(source: bytes, close: int) -> bool:
     """Whether the ``)`` at ``close`` ends a function's parameter list: the
     word before its ``(`` names a function (not a macro in capitals, not
     ``if`` / ``while`` and the other words after which ``(`` is no parameter
-    list), or ``operator`` precedes it."""
-    depth, i = 0, close
-    while i >= 0:
-        byte = source[i]
-        if byte == 0x29:
-            depth += 1
-        elif byte == 0x28:
-            depth -= 1
-            if depth == 0:
-                break
-        i -= 1
+    list), or ``operator`` precedes it. The ``(`` is looked for within
+    ``_CPP_PARAMETERS_REACH`` bytes: an unmatched ``)`` would otherwise send
+    each search back to the file's start."""
+    depth, stop = 0, max(0, close - _CPP_PARAMETERS_REACH)
+    i = stop - 1
+    for paren in reversed([found.start() for found in _CPP_PAREN.finditer(source, stop, close + 1)]):
+        depth += 1 if source[paren] == 0x29 else -1
+        if depth == 0:
+            i = paren
+            break
     head = re.search(rb"(\b[A-Za-z_~]\w*|operator\s*\S{1,3})\s*$", source[max(0, i - 200):max(i, 0)])
-    if i < 0 or head is None:
+    if i < stop or head is None:
         return False
     word = head.group(1)
     return word.startswith(b"operator") or (
