@@ -368,7 +368,8 @@ class _Match(IntEnum):
 
 
 class _Instance(NamedTuple):
-    """The class a type names. ``binding`` is what its parameters stand for.
+    """The class a type names. ``binding`` is what its parameters stand for,
+    ``args`` the type's arguments, defaults included.
     ``sure``: a specialization that names the type, or its template, chose
     it (True); it is the primary template by default, and a type nothing
     declares could be another that has a specialization (False); the
@@ -377,6 +378,7 @@ class _Instance(NamedTuple):
     record: ClassRecord
     binding: dict[str, CppType]
     sure: Optional[bool]
+    args: tuple[CppType, ...] = ()
 
 
 class _Parameter(NamedTuple):
@@ -411,23 +413,37 @@ class FunctionRecord:
         )
 
 
+class _Member(NamedTuple):
+    """The class whose member a type has, and the positions of that member's
+    own specialization for the type."""
+
+    qualified: str
+    at: tuple[tuple[str, int, int], ...]
+
+
 class Reached(NamedTuple):
     """The member a call reaches: ``method`` of the class ``qualified``,
     called with one of ``arguments`` arguments; ``rvalue`` when the value
     forwarded is a temporary or moved from (None: not asked); ``through`` the
-    position of the function template that forwards."""
+    position of the function template that forwards. ``at``: where the member
+    specializations of that type (``template <> void Tp<int>::f() {}``) are
+    declared, when the member is one."""
 
     qualified: str
     method: str
     arguments: frozenset[int]
     rvalue: Optional[bool] = None
     through: Optional[tuple[str, int, int]] = None
+    at: tuple[tuple[str, int, int], ...] = ()
 
 
 @dataclass
 class _Template:
     primaries: list[ClassRecord] = field(default_factory=list)
     specializations: list[tuple[tuple[CppType, ...], ClassRecord]] = field(default_factory=list)
+    #: The arguments and the position of each specialization of one member.
+    members: dict[str, list[tuple[tuple[CppType, ...], tuple[str, int, int]]]] = field(
+        default_factory=dict)
     variables: tuple[_Variable, ...] = ()
     variables_place: Optional[Place] = None
 
@@ -615,6 +631,10 @@ class CppTemplates:
         self._reading: set[str] = set()
         self._classes: dict[str, list[ClassRecord]] = {}
         self._functions: dict[str, list[FunctionRecord]] = {}
+        #: ``template <> void Tp<int>::f()``: the class and the member as
+        #: written, the place and the position.
+        self._member_specializations: list[
+            tuple[CppType, str, Place, tuple[str, int, int]]] = []
         self._wildcards: dict[str, list[str]] = {}
         self._usings: dict[str, dict[str, str]] = {}
         #: A template's parameters, from a declaration without a body too: a
@@ -743,6 +763,14 @@ class CppTemplates:
                 (c for c in declarator.named_children if c.type.endswith("declarator")), None)
         named = declarator.child_by_field_name("declarator") if declarator is not None else None
         variables, _constrained = _own_template(node, source)
+        position = (path, node.start_point[0] + 1, node.start_point[1])
+        if named is not None and not variables and node.parent is not None and (
+            node.parent.type == "template_declaration"
+        ):
+            owner, member = _template_member(named, source)
+            if owner is not None:
+                self._member_specializations.append(
+                    (parse_type(owner), member, Place(tuple(scope), path), position))
         if declarator is None or named is None or named.type != "identifier" or (
             node.type == "declaration" and variables
         ):
@@ -771,7 +799,7 @@ class CppTemplates:
             FunctionRecord(
                 variables, parameters, tuple(forwards),
                 Place(tuple(scope), path, variables_around(node, source), tuple(aliases)),
-                (path, node.start_point[0] + 1, node.start_point[1]),
+                position,
             ))
 
     @staticmethod
@@ -816,6 +844,11 @@ class CppTemplates:
             tables.setdefault(record.template, _Template()).specializations.append((
                 tuple(self._canonical(t, record.place) for t in record.pattern), record,
             ))
+        for owner, member, place, position in self._member_specializations:
+            of = self._canonical(owner, place)
+            table = tables.get(of.name)
+            if table is not None and of.args is not None:
+                table.members.setdefault(member, []).append((of.args, position))
         for name, declared in self._parameters.items():
             if name in tables:
                 tables[name].variables, tables[name].variables_place = max(
@@ -1067,21 +1100,21 @@ class CppTemplates:
         if explicit or unknown:
             # An explicit specialization is the answer whatever partial ones
             # match; two of one type are the branches of an ``#if``.
-            return _Instance(explicit[0][1], {}, True) if len(explicit) == 1 else None
+            return _Instance(explicit[0][1], {}, True, args) if len(explicit) == 1 else None
         if matched:
             most = [m for m in matched if all(m is o or self._narrower(m[0], o) for o in matched)]
             if len(most) != 1:
                 return None
             pattern, record, binding = most[0]
             named = any(not p.name.startswith("$") for p in pattern)  # not ``Tr<T*>``
-            return _Instance(record, binding, named or not unlike)
+            return _Instance(record, binding, named or not unlike, args)
         if len(table.primaries) != 1:
             return None
         primary = table.primaries[0]
         doubted = unlike or (bool(table.specializations) and not self._settled(of))
         return _Instance(
             primary, dict(zip((v.name for v in primary.variables), args, strict=False)),
-            False if doubted else None)
+            False if doubted else None, args)
 
     def _narrower(
         self, pattern: tuple[CppType, ...],
@@ -1130,18 +1163,27 @@ class CppTemplates:
                     pending.append(made if made.sure is not None else made._replace(sure=here.sure))
         return found[0] if len(found) == 1 and found[0].sure else None
 
-    def _member(self, owner: CppType, method: str) -> Optional[str]:
-        """The qualified name of the class whose ``method`` ``owner`` has."""
+    def _member(self, owner: CppType, method: str) -> Optional[_Member]:
+        """The class whose ``method`` ``owner`` has."""
         found = self._declaring(owner, lambda r: method in r.members)
-        return found.record.qualified if found is not None else None
+        if found is None:
+            return None
+        table = self._tables().get(found.record.template, _Template())
+        alone = table.members.get(method, [])
+        at = tuple(position for args, position in alone if args == found.args)
+        if not at and any(
+            self._unify_all(args, found.args, {}, frozenset()) is not _Match.NO for args, _at in alone
+        ):
+            return None
+        return _Member(found.record.qualified, at)
 
     # -- questions -------------------------------------------------------
 
     def specialized(self, owner: CppType, place: Place) -> bool:
         """Whether the class template ``owner`` writes has a specialization
-        in the tree."""
+        in the tree, of itself or of a member."""
         table = self._tables().get(self._canonical(owner, place).name)
-        return table is not None and bool(table.specializations)
+        return table is not None and bool(table.specializations or table.members)
 
     def possible(self, owner: CppType, method: str, place: Place) -> list[str]:
         """The qualified names of the classes ``owner::method`` can mean: the
@@ -1154,8 +1196,10 @@ class CppTemplates:
         """What ``owner::method(..)``, ``owner`` written with arguments,
         reaches."""
         of = self._closed(self._canonical(parse_type(owner), place), {})
-        qualified = self._member(of, method)
-        return Reached(qualified, method, frozenset({arguments})) if qualified is not None else None
+        member = self._member(of, method)
+        if member is None:
+            return None
+        return Reached(member.qualified, method, frozenset({arguments}), at=member.at)
 
     def forwards(self, name: str) -> bool:
         """Whether some function template of this last name forwards."""
@@ -1177,7 +1221,7 @@ class CppTemplates:
             return None
         function = taking[0]
         binding = self._deduce(function, explicit, given, place)
-        reached: set[tuple[Optional[str], str]] = set()
+        reached: set[tuple[Optional[_Member], str]] = set()
         counts: set[int] = set()
         for forward in function.forwards:
             owner = self._canonical(forward.owner, function.place)
@@ -1188,12 +1232,12 @@ class CppTemplates:
             counts.add(forward.arguments)
         if len(reached) != 1:
             return None
-        qualified, method = reached.pop()
-        if qualified is None:
+        member, method = reached.pop()
+        if member is None:
             return None
         return Reached(
-            qualified, method, frozenset(counts),
-            not given[-1][1] if given else None, function.position,
+            member.qualified, method, frozenset(counts),
+            not given[-1][1] if given else None, function.position, member.at,
         )
 
     def _functions_meant(self, name: str, place: Place, given: list[CppType]) -> list[FunctionRecord]:
@@ -1436,15 +1480,20 @@ def qualified_callee(call: "tree_sitter.Node", source: bytes) -> tuple[Optional[
     qualified by a template written with arguments; ``(None, "")`` for any
     other call."""
     function = call.child_by_field_name("function")
-    last = function
+    return _template_member(function, source) if function is not None else (None, "")
+
+
+def _template_member(name: "tree_sitter.Node", source: bytes) -> tuple[Optional[str], str]:
+    """``("IPC::Tp<X>", "f")`` for the name ``IPC::Tp<X>::f``."""
+    last: Optional["tree_sitter.Node"] = name
     owned = False
     while last is not None and last.type == "qualified_identifier":
         scope = last.child_by_field_name("scope")
         owned = scope is not None and scope.type == "template_type"
         last = last.child_by_field_name("name")
-    if not owned or function is None or last is None:
+    if not owned or last is None:
         return None, ""
-    owner = source[function.start_byte:last.start_byte].decode("utf-8", errors="replace").rstrip()
+    owner = source[name.start_byte:last.start_byte].decode("utf-8", errors="replace").rstrip()
     named = last.child_by_field_name("name") if last.type == "template_function" else last
     return owner.removesuffix("::").rstrip(), node_text(named if named is not None else last, source)
 

@@ -2390,10 +2390,10 @@ class _CppTemplateMembers:
     def index(self, symbols: list[Symbol]) -> None:
         """Take in one file's functions and methods."""
         for symbol in symbols:
-            if symbol.kind == "function" and symbol.span is not None:
+            if symbol.kind in ("function", "method") and symbol.span is not None:
                 position = (symbol.path, symbol.span.start_line, symbol.span.start_col)
                 self._functions[position] = symbol
-            elif symbol.kind == "method" and symbol.qualified_name:
+            if symbol.kind == "method" and symbol.qualified_name:
                 owner = [
                     s for s in _cpp_segments(_cpp_owner_name(symbol.qualified_name))
                     if not s.startswith(_CPP_UNIT_PREFIX)
@@ -2417,6 +2417,8 @@ class _CppTemplateMembers:
             if f"::{owner}".endswith(f"::{reached.qualified}")
             or f"::{reached.qualified}".endswith(f"::{owner}")
         ]
+        if reached.at:
+            found = [self._functions[p] for p in reached.at if p in self._functions]
         found = [s for s in found if any(narrow_by_arity([s], n) for n in reached.arguments)]
         if len(found) > 1 and reached.rvalue is not None:
             def takes_rvalue(symbol: Symbol) -> bool:

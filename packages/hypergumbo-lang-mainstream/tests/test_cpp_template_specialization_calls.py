@@ -506,6 +506,34 @@ def test_two_names_can_be_one_type(tmp_path: Path) -> None:
     }
 
 
+def test_one_member_can_be_specialized_alone(tmp_path: Path) -> None:
+    """``template <> void Tp<int>::f() {}`` is ``f`` for ``int``, whatever
+    class declares it; the other members stay the primary template's. One
+    whose definition is not in the tree is not the primary's either."""
+    calls = _callers(tmp_path, (
+        "namespace n {\n"
+        "template <class T> struct Tp { static void f() {} void g() {} static void h(); static void k() {} };\n"
+        "template <> struct Tp<char> { static void f() {} };\n"
+        "template <> void Tp<int>::f() {}\ntemplate <> void Tp<int>::g() {}\n"
+        "template <> void Tp<int>::h();\ntemplate <> void Tp<int>::h() {}\n"
+        "template <> void Tp<int>::k();\ntemplate <> void Tp<Word>::g() {}\n"
+        "template <class T> struct Two : Tp<T> {};\n"
+        "template <class T> struct Only { static void f() {} };\n}\n"
+        "template <> void n::Only<int>::f() {}\ntemplate <> void None<int>::f() {}\n"
+        "void a() { n::Tp<int>::f(); }\nvoid b() { n::Tp<int> t; t.g(); }\n"
+        "void c() { n::Tp<int>::h(); }\nvoid d() { n::Tp<int>::k(); }\n"
+        "void e() { n::Tp<bool>::f(); }\nvoid f() { n::Tp<long> t; t.g(); }\n"
+        "void g() { n::Two<int>::f(); }\nvoid h() { n::Only<int>::f(); }\n"
+        "void i() { n::Only<bool>::f(); }\n"
+    ))
+    assert calls == {
+        "a": ["Tp<int>::f"], "b": ["Tp<int>::g"], "c": ["Tp<int>::h"], "d": [None],
+        "e": ["Tp::f"], "f": [None],  # ``Word`` may be ``long``
+        "g": [None],  # left to the linkers: ``Two`` has no specialization
+        "h": ["n::Only<int>::f"], "i": ["Only::f"],
+    }
+
+
 def test_a_value_is_its_number_not_its_spelling(tmp_path: Path) -> None:
     """``G<0x10>`` is ``G<16>``. A constant's value is not read: where the
     template has a specialization for one, a number may be it."""
@@ -534,7 +562,7 @@ def test_a_walk_the_source_makes_endless_ends(tmp_path: Path) -> None:
     """Base classes that never end (``e1`` .. ``e4``), types that double at
     each alias (``e5``) or default argument (``e6``), arguments and
     expressions nested thousands deep (``e7`` .. ``e9``), a long ``#elif``
-    chain in a class body (``e10``): no answer, and at once. Within the
+    chain in a class body (``e10``), 300 base classes (``e11``): no answer, and at once. Within the
     bounds the same shapes are answered (``a1`` .. ``a3``)."""
     doubled = "typedef int A0;\n" + "".join(
         f"typedef P<A{n}, A{n}> A{n + 1};\n" for n in range(60))
@@ -570,13 +598,19 @@ def test_a_walk_the_source_makes_endless_ends(tmp_path: Path) -> None:
         f"void e8(bool x) {{ put({inner}); }}\n"
         f"void e9(bool x) {{ put({'std::move(' * 200}x{')' * 200}); }}\n"
         "void e10() { Tr<char>::m(); }\n"
+        "struct C0 { static void m() {} };\n"
+        + "".join(f"struct C{n + 1} : C{n} {{}};\n" for n in range(300)) +
+        "template <class T> struct Last : C300 {}; template <> struct Last<void> {};\n"
+        "template <class T> struct Near : C9 {}; template <> struct Near<void> {};\n"
+        "void e11() { Last<int>::m(); }\nvoid a4() { Near<int>::m(); }\n"
         "void a1() { Far<int>::m(); }\nvoid a2(bool x) { put(((x))); }\n"
         "void a3() { Diamond<int>::m(); }\n"
     ))
     assert {c: r for c, r in calls.items() if c[0] == "a"} == {
-        "a1": ["Far<int***>::m"], "a2": ["Tr<bool>::m", None], "a3": ["Top::m"]}
+        "a1": ["Far<int***>::m"], "a2": ["Tr<bool>::m", None], "a3": ["Top::m"],
+        "a4": ["C0::m"]}
     assert calls["e10"] == ["Tr<char>::m"]
-    assert all(set(calls[f"e{n}"]) == {None} for n in range(1, 10))
+    assert all(set(calls[f"e{n}"]) == {None} for n in (*range(1, 10), 11))
 
 
 def test_names_come_from_the_files_using_declarations(tmp_path: Path) -> None:
