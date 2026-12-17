@@ -75,3 +75,30 @@ def test_a_conversion_operator_behind_a_macro_is_named_as_one(tmp_path: Path) ->
     assert "Result::operator bool" in _members(tmp_path, "explicit")
     # Control: another word pushed out of the parse names no operator.
     assert _members(tmp_path, "EXPORT_IMPLICIT", "return") == set()
+
+
+def test_a_statement_macro_read_as_a_nested_definition_is_no_function(tmp_path: Path) -> None:
+    """``if CHECK_FAILED (rv) {`` and ``TRY_INSPECT(const int& x, Get(), ret) {``
+    read as definitions inside the method: C++ has no nested functions, and a
+    name in capitals there is the macro. No symbol; the calls are the method's."""
+    names, calls = _run(tmp_path, "if CHECK_FAILED (rv) { Refill(); }")
+    assert "CHECK_FAILED" not in names
+    assert ("Pump::Drain", "Refill") in calls
+    names, calls = _run(tmp_path, "TRY_INSPECT(const int& level, GetLevel()) { Refill(); }")
+    assert "TRY_INSPECT" not in names
+    assert ("Pump::Drain", "Refill") in calls
+
+
+def test_a_real_definition_that_damage_nests_keeps_its_name(tmp_path: Path) -> None:
+    """An unclosed body puts the definitions after it in a ``compound_statement``:
+    they are real, named as written, and so are a lambda and a local class's method."""
+    (tmp_path / "a.cpp").write_text(
+        "void Run() {\n  auto f = [](int a) { return a; };\n"
+        "  struct Local { int Get() { return 1; } };\n}\n"
+        # ``Open`` is never closed: ``Pump::Close`` and ``Size`` parse inside it.
+        "void Open() {\n  if (ready) {\n    Start();\n  }\n"
+        "bool Pump::Close(int aCode) { return Stop(); }\n"
+        "int Size() const { return 1; }\n"
+    )
+    names = {s.name for s in analyze_cpp(tmp_path).symbols if s.kind in ("function", "method")}
+    assert {"Open", "Pump::Close", "Size", "Run", "Local::Get"} <= names

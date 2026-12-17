@@ -1512,9 +1512,26 @@ def _extract_function_name(node: "tree_sitter.Node", source: bytes) -> Optional[
 
     A name that is a C++ keyword is ``_cpp_unkeyworded``'s: ``operator bool``
     when the parse lost the ``operator``, else no name at all.
+
+    A definition directly in a function's body (its parent a
+    ``compound_statement``) whose name is spelled as a macro in capitals has
+    no name either: C++ has no nested functions, so it is a statement the
+    parse misread, ``if NS_FAILED (rv) {`` read as a definition of
+    ``NS_FAILED``, ``QM_TRY_INSPECT(const auto& x, F());`` of
+    ``QM_TRY_INSPECT``. Its calls are drawn from the enclosing function, as
+    for a keyword. Any other definition there is kept: damage before it
+    (an unclosed body) puts real functions and members in a
+    ``compound_statement`` too (Gecko's ``IToplevelProtocol::Open``), and
+    those are named as written. A lambda's body and a local class's methods
+    are not this shape (a ``lambda_expression``, a ``field_declaration_list``).
     """
     named = _extract_spelled_function_name(node, source)
     if named is None:
+        return None
+    if (
+        node.parent is not None and node.parent.type == "compound_statement"
+        and re.fullmatch(_CPP_ATTRIBUTE_NAME, named[0].rpartition("::")[2].encode())
+    ):
         return None
     declarator = c_family_declarator(node).function_declarator
     name = _cpp_unkeyworded(named[0], declarator) if declarator is not None else named[0]
