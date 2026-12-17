@@ -349,6 +349,7 @@ from hypergumbo_lang_mainstream.cpp_xpcom import (
 )
 from hypergumbo_lang_mainstream.header_owner import headers_owned_by, objcxx_headers
 from hypergumbo_lang_mainstream.objcxx import cpp_view
+from hypergumbo_lang_mainstream.cpp_for_condition import for_condition_respelling
 from hypergumbo_lang_mainstream.include_closure import IncludeClosure
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
@@ -4419,16 +4420,25 @@ class CppAnalyzer(TreeSitterAnalyzer):
         change; both passes reparse through here, so they read one tree.
         An Objective-C++ file is first replaced by its C++ view
         (``objcxx.cpp_view``: same length; the same bytes for C++ with no
-        ObjC, and for the view itself)."""
+        ObjC, and for the view itself). A damaged parse is first retried with
+        each declaration in a ``for`` condition respelled
+        (``for_condition_respelling``), kept when it has less damage, and the
+        later steps parse those bytes."""
         source = cpp_view(source)
         tree = parser.parse(source)
-        calls = xpcom_macro_calls(tree, source, self._xpcom_foreign or frozenset())
+        parsed = source
+        respelled = for_condition_respelling(source) if tree.root_node.has_error else source
+        if respelled != source:
+            retry = parser.parse(respelled)
+            if c_family_parse_damage(retry) < c_family_parse_damage(tree):
+                tree, parsed = retry, respelled
+        calls = xpcom_macro_calls(tree, parsed, self._xpcom_foreign or frozenset())
         if calls:
-            text, tree = xpcom_parse(parser, source, calls, _cpp_macro_respelling)
-            return source, _cpp_respell_heads(parser, tree, text, source)
-        if not tree.root_node.has_error and not cpp_misread_class_heads(tree, source):
+            text, tree = xpcom_parse(parser, parsed, calls, _cpp_macro_respelling)
+            return source, _cpp_respell_heads(parser, tree, text, parsed)
+        if not tree.root_node.has_error and not cpp_misread_class_heads(tree, parsed):
             return source, tree
-        return source, _cpp_reparse(parser, tree, source)
+        return source, _cpp_reparse(parser, tree, parsed)
 
     #: WI-hilum, live only inside ``analyze()``. Every prototype's parameters
     #: by qualified name (Pass 1), merged into the matching definitions'

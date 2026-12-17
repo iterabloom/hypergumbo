@@ -15,16 +15,16 @@ for focused LLM context.
 
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
-- **456** Python modules: 155 in the language packages, of which 121 register an analyzer; 66 linkers (Protocol 11, Bridge 12, Framework 32, Infrastructure 11); 177 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 43 tracker
-- **79118** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 18818, of which 10747 are functions, methods or classes
-- **321580** edges, test code included, by type:
-  - calls: 179344
-  - contains: 73615
-  - imports: 29071
-  - references: 18633
-  - instantiates: 15361
-  - module_attr_ref: 3262
-  - other: 2294
+- **465** Python modules: 160 in the language packages, of which 124 register an analyzer; 69 linkers (Protocol 11, Bridge 12, Framework 35, Infrastructure 11); 178 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 43 tracker
+- **79837** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 19327, of which 11022 are functions, methods or classes
+- **324725** edges, test code included, by type:
+  - calls: 181040
+  - contains: 74296
+  - imports: 29427
+  - references: 18873
+  - instantiates: 15476
+  - module_attr_ref: 3288
+  - other: 2325
 
 ## Package Architecture
 
@@ -38,7 +38,7 @@ other hypergumbo package.
 hypergumbo (meta-package: `pip install hypergumbo`)
  ├── hypergumbo-core
  ├── hypergumbo-lang-mainstream    38 analyzers   -> core
- ├── hypergumbo-lang-common        38 analyzers   -> core
+ ├── hypergumbo-lang-common        41 analyzers   -> core
  └── hypergumbo-lang-extended1     41 analyzers   -> core
 
 extras: `pip install 'hypergumbo[rust-analyzer]'` / `'hypergumbo[scip-python]'` / `'hypergumbo[scip-typescript]'` / `'hypergumbo[scip-java]'`
@@ -53,9 +53,9 @@ separate install:
 
 | Package | Role |
 |---------|------|
-| **hypergumbo-core** | IR types (`Symbol`, `Edge`, `Span`), CLI, analysis base classes, 66 linkers (Protocol / Bridge / Framework / Infrastructure — ADR-3bbb), 117 YAML pattern files, sketch/slice output, supply chain classification, symbol resolution, ranking |
+| **hypergumbo-core** | IR types (`Symbol`, `Edge`, `Span`), CLI, analysis base classes, 69 linkers (Protocol / Bridge / Framework / Infrastructure — ADR-3bbb), 117 YAML pattern files, sketch/slice output, supply chain classification, symbol resolution, ranking |
 | **hypergumbo-lang-mainstream** | 38 analyzers for widely-used languages (Python, JS/TS, Java, Go, Rust, C/C++, Ruby, PHP, C#, Kotlin, Swift, Scala, etc.) |
-| **hypergumbo-lang-common** | 38 analyzers for domain-specific and functional languages (Haskell, Elixir, OCaml, Dart, Julia, CUDA, GraphQL, HCL, etc.) |
+| **hypergumbo-lang-common** | 41 analyzers for domain-specific and functional languages (Haskell, Elixir, OCaml, Dart, Julia, CUDA, GraphQL, HCL, etc.) |
 | **hypergumbo-lang-extended1** | 41 analyzers for specialized languages (Zig, Odin, Solidity, Verilog, VHDL, Agda, Lean, Wolfram, etc.) |
 | **hypergumbo-lang-rust-analyzer** | SCIP-backed Rust analyzer (alternative to the tree-sitter Rust analyzer in `lang-mainstream`; activates with `--backend rust-analyzer`) |
 | **hypergumbo-lang-scip-python** | SCIP-backed Python analyzer (pyright via scip-python, beside the ast Python analyzer in `lang-mainstream`; executes nothing; activates with `--backend scip-python` or `[backends] scip_python = true`) |
@@ -83,7 +83,7 @@ Source files
   4. ENRICH    YAML patterns add meta.concepts (ADR-3aaa):
   │            12 files always loaded, 105 more when their framework
   │            is detected; route symbols materialized
-  5. LINK      66 linkers (P11 / B12 / F32 / I11) recover cross-file and
+  5. LINK      69 linkers (P11 / B12 / F35 / I11) recover cross-file and
   │            cross-language edges; synthetic identities reconciled;
   │            edges deduplicated
   6. CLASSIFY  fingerprints stamped; supply chain tier assigned per file;
@@ -282,19 +282,19 @@ The project's own symbols with the highest `score = in_degree * (1 + ln(1 + out_
 
 | Symbol | Kind | Score | Location |
 |--------|------|-------|----------|
-| `Symbol` | class | 2334.7 | hypergumbo_core/ir.py |
-| `node_text` | function | 1842.1 | hypergumbo_core/analyze/base.py |
-| `Span` | class | 1333.4 | hypergumbo_core/ir.py |
-| `Edge.create` | method | 1143.8 | hypergumbo_core/ir.py |
+| `Symbol` | class | 2387.3 | hypergumbo_core/ir.py |
+| `node_text` | function | 1843.8 | hypergumbo_core/analyze/base.py |
+| `Span` | class | 1351.9 | hypergumbo_core/ir.py |
+| `Edge.create` | method | 1190.5 | hypergumbo_core/ir.py |
 | `TreeSitterAnalyzer` | class | 1037.6 | hypergumbo_core/analyze/base.py |
+| `Edge` | class | 939.0 | hypergumbo_core/ir.py |
 | `iter_tree` | function | 921.1 | hypergumbo_core/analyze/base.py |
-| `Edge` | class | 912.8 | hypergumbo_core/ir.py |
-| `AnalysisRun` | class | 863.5 | hypergumbo_core/ir.py |
-| `make_symbol_id` | function | 717.7 | hypergumbo_core/analyze/base.py |
-| `FileAnalysis` | class | 710.0 | hypergumbo_core/analyze/base.py |
-| `AnalysisResult` | class | 613.3 | hypergumbo_core/analyze/base.py |
-| `find_files` | function | 605.5 | hypergumbo_core/discovery.py |
-| `register_analyzer` | function | 579.9 | hypergumbo_core/analyze/registry.py |
+| `AnalysisRun` | class | 889.2 | hypergumbo_core/ir.py |
+| `FileAnalysis` | class | 733.7 | hypergumbo_core/analyze/base.py |
+| `make_symbol_id` | function | 730.3 | hypergumbo_core/analyze/base.py |
+| `find_files` | function | 638.2 | hypergumbo_core/discovery.py |
+| `AnalysisResult` | class | 634.3 | hypergumbo_core/analyze/base.py |
+| `register_analyzer` | function | 594.2 | hypergumbo_core/analyze/registry.py |
 | `find_child_by_type` | function | 546.0 | hypergumbo_core/analyze/base.py |
 | `compute_cyclomatic_complexity` | function | 499.5 | hypergumbo_core/analyze/cyclomatic.py |
 
@@ -365,7 +365,7 @@ patterns:
 
 ## YAML Catalogs (auto)
 
-The `hypergumbo-core` package ships 197 YAML catalog files across 12 directories. Each directory holds a category of analysis data consumed by a specific loader; the registry at `hypergumbo_core.yaml_catalogs` is the canonical index. Run `scripts/yaml-catalog-index` for the same view at the CLI, or `scripts/yaml-catalog-index --check` to verify the registry matches the filesystem.
+The `hypergumbo-core` package ships 198 YAML catalog files across 13 directories. Each directory holds a category of analysis data consumed by a specific loader; the registry at `hypergumbo_core.yaml_catalogs` is the canonical index. Run `scripts/yaml-catalog-index` for the same view at the CLI, or `scripts/yaml-catalog-index --check` to verify the registry matches the filesystem.
 
 | Directory | Files | User channel | ADR | Loader | Purpose |
 |---|---:|---|---|---|---|
@@ -377,6 +377,7 @@ The `hypergumbo-core` package ships 197 YAML catalog files across 12 directories
 | `taint_sources/` | 4 | `taint_sources.d` | ADR-0017 | `hypergumbo_core.taint` | Trust-zone source declarations for taint-flow analysis. |
 | `taint_sanitizers/` | 2 | `taint_sanitizers.d` | ADR-0017 | `hypergumbo_core.taint` | Sanitizer declarations for taint-flow analysis. |
 | `taint_sinks/` | 2 | `taint_sinks.d` | ADR-0060 | `hypergumbo_core.taint` | Built-in taint sinks with NO I/O-boundary counterpart (code_execution, dom_injection); every I/O sink is derived from io_primitives instead. |
+| `taint_value_flow/` | 1 | internal | — | `hypergumbo_core.cxx_value_flow` | C++ value-flow rows of the opt-in taint overlays: the argument a read fills, the argument positions and non-call uses that are sinks, and the names that check a value. |
 | `function_summaries/` | 7 | `function_summaries.d` (gated) | ADR-0017 | `hypergumbo_core.function_summaries` | Per-language function summaries (return-type and side-effect annotations consumed by language-config). |
 | `url_folding/` | 2 | internal | — | `hypergumbo_core.url_folding` | Per-idiom URL-folding declarations (string interpolation, array join, ...) wiring active route-detector languages to engine functions in hypergumbo_core.url_folding. |
 | `library_signatures/` | 9 | `library_signatures.d` | ADR-0006 | `hypergumbo_core.library_signatures` | Per-language library signatures: the type a producing function returns, so a receiver bound to a LIBRARY call can be typed at all. |
@@ -671,6 +672,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.confidence_sites`**: Static audit of explicit ``Edge.create(confidence=...)`` sites (WI-...
 - **`hypergumbo_core.construction`**: What a construction runs: its initializer, and the members the lang...
 - **`hypergumbo_core.coverage_census`**: Per-test coverage census and test-trajectory search.
+- **`hypergumbo_core.cxx_value_flow`**: Value flow inside C++ functions: a read's OUT-ARGUMENT to a dangero...
 - **`hypergumbo_core.cycle_log`**: The cycle log: how long a change takes to reach dev, kept append-only.
 - **`hypergumbo_core.cycle_mentions`**: Item rows of the cycle log: when a tracker item was mentioned after...
 - **`hypergumbo_core.dataflow`**: YAML-driven dataflow classification for edges (ADR-0015).
@@ -830,6 +832,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_lang_mainstream.c_def_use`**: C def/use extractor for intraprocedural dataflow (ADR-0017 §1c, WI-...
 - **`hypergumbo_lang_mainstream.cmake`**: CMake analysis pass using tree-sitter-cmake.
 - **`hypergumbo_lang_mainstream.cpp`**: C++ analysis pass using tree-sitter-cpp.
+- **`hypergumbo_lang_mainstream.cpp_for_condition`**: A declaration as a ``for`` statement's condition, respelled for the...
 - **`hypergumbo_lang_mainstream.cpp_templates`**: Which class-template specialization a C++ call reaches, read from t...
 - **`hypergumbo_lang_mainstream.cpp_xpcom`**: What Gecko's XPCOM and cycle-collection macros declare in a C++ class.
 - **`hypergumbo_lang_mainstream.csharp`**: C# analysis pass using tree-sitter-c-sharp.
@@ -859,6 +862,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_lang_mainstream.markdown`**: Markdown documentation analyzer using tree-sitter.
 - **`hypergumbo_lang_mainstream.npm_deps`**: npm dependency manifest parsing (``package.json`` + lockfiles).
 - **`hypergumbo_lang_mainstream.objc`**: Objective-C analyzer using tree-sitter.
+- **`hypergumbo_lang_mainstream.objcxx`**: The C++ view of an Objective-C++ file: its ObjC syntax respelled away.
 - **`hypergumbo_lang_mainstream.perl`**: Perl analysis pass using tree-sitter.
 - **`hypergumbo_lang_mainstream.php`**: PHP analysis pass using tree-sitter-php.
 - **`hypergumbo_lang_mainstream.play_routes`**: Play Framework routes file parser.
@@ -897,6 +901,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_lang_common.haskell`**: Haskell analysis pass using tree-sitter-haskell.
 - **`hypergumbo_lang_common.hcl`**: HCL/Terraform analyzer using tree-sitter.
 - **`hypergumbo_lang_common.hlsl`**: HLSL (DirectX shader) analysis pass using tree-sitter.
+- **`hypergumbo_lang_common.ipdl`**: IPDL (Gecko inter-process protocol) analyzer: a hand-written parser.
 - **`hypergumbo_lang_common.julia`**: Julia analysis pass using tree-sitter-julia.
 - **`hypergumbo_lang_common.just`**: Just (justfile) analyzer using regex patterns.
 - **`hypergumbo_lang_common.latex`**: LaTeX analyzer using tree-sitter.
@@ -919,7 +924,9 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_lang_common.svelte`**: Svelte component analyzer using tree-sitter.
 - **`hypergumbo_lang_common.thrift`**: Apache Thrift analysis pass using tree-sitter.
 - **`hypergumbo_lang_common.vue`**: Vue.js component analyzer using tree-sitter.
+- **`hypergumbo_lang_common.webidl`**: WebIDL analyzer: a hand-written parser, and the C++ names Gecko bin...
 - **`hypergumbo_lang_common.wgsl`**: WGSL (WebGPU Shading Language) analysis pass using tree-sitter.
+- **`hypergumbo_lang_common.xpidl`**: XPIDL (XPCOM interface) analyzer: a hand-written parser.
 - **`hypergumbo_lang_extended1.ada`**: Ada analysis pass using tree-sitter.
 - **`hypergumbo_lang_extended1.agda`**: Agda analysis pass on the language pack's tree-sitter-agda grammar.
 - **`hypergumbo_lang_extended1.apex`**: Apex language analyzer.
@@ -1010,6 +1017,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.linkers.inheritance`**: Infrastructure linker: inheritance for creating extends/implements/...
 - **`hypergumbo_core.linkers.inherited_calls`**: Infrastructure linker: inherited-call resolution via ancestor walking.
 - **`hypergumbo_core.linkers.ipc`**: Protocol linker: IPC for detecting inter-process communication patt...
+- **`hypergumbo_core.linkers.ipdl_actor`**: Framework linker: IPDL messages to the C++ actors that send and rec...
 - **`hypergumbo_core.linkers.jackson_dispatch`**: Framework linker: Jackson / JavaBean serialization dispatch (WI-gup...
 - **`hypergumbo_core.linkers.jni`**: Bridge linker: JNI for connecting Java native methods to C/C++/Rust...
 - **`hypergumbo_core.linkers.js_module`**: Infrastructure linker: JS/TS module resolution for cross-file impor...
@@ -1047,7 +1055,9 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.linkers.vue_component`**: Infrastructure linker: Vue component for resolving cross-file compo...
 - **`hypergumbo_core.linkers.vue_template_method`**: Framework linker: Vue template-method for connecting event handlers...
 - **`hypergumbo_core.linkers.wasm_bindgen`**: Bridge linker: wasm_bindgen for connecting JS/TS imports to Rust #[...
+- **`hypergumbo_core.linkers.webidl_binding`**: Framework linker: WebIDL members to the C++ methods Gecko's binding...
 - **`hypergumbo_core.linkers.websocket`**: Protocol linker: WebSocket for detecting WebSocket communication pa...
+- **`hypergumbo_core.linkers.xpidl_interface`**: Framework linker: XPCOM interface members to the C++ methods implem...
 - **`hypergumbo_core.linkers.yjs_crdt`**: Framework linker: Yjs/CRDT reactive for detecting pub/sub patterns ...
 
 ### CLI & I/O
@@ -1107,8 +1117,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: e9c9cd5691ec
-  commit_count: 11542
+  commit: 5f9a793eb197
+  commit_count: 11563
   hypergumbo: 11.1.0
   python: 3.12.3
 -->
