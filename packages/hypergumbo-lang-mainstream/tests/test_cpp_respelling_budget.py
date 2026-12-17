@@ -132,3 +132,14 @@ def test_a_class_head_read_right_copies_nothing() -> None:
     assert len(cpp._CPP_TWO_NAME_CLASS_HEAD.findall(source)) == 50
     text, best = cpp._cpp_respell_heads(parser, tree, source, source)  # type: ignore[arg-type]
     assert (text, best) == (source, tree) and _Text.slices == 0
+
+
+def test_a_head_blanked_already_is_not_tried_again() -> None:
+    """``class Held :;`` is misread with its macro blanked as with it."""
+    source = b"class SOME_ATTR Held :;\n"
+    text = source.replace(b"SOME_ATTR", b" " * 9)
+    parser = _CountingParser()
+    tree = parser.parse(text)
+    assert cpp.cpp_misread_class_heads(tree, source) == 1
+    assert cpp._cpp_respell_heads(parser, tree, text, source) == (text, tree)  # type: ignore[arg-type]
+    assert parser.parses == 1
