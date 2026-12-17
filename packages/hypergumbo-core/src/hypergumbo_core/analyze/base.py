@@ -51,6 +51,15 @@ Shared Components
   go, json_config, kotlin, latex, proto, ruby, vue) call the same helper.
   When the grammar is unavailable the run is returned skipped with
   ``skip_reason_code=DEPENDENCY_UNAVAILABLE``.
+  Each file of each pass runs inside ``skipping_failed_file``: an exception
+  while one file is read (``RecursionError`` included; memory exhaustion and
+  a broken catalogue excluded) skips that file instead of ending the pass. It
+  is recorded in ``limits.failed_files`` with an ``analysis_error`` reason
+  naming the step, the exception and the innermost frame, and a line goes to
+  stderr. A file whose Pass 1 raised adds no symbol and is counted skipped;
+  one whose Pass 2 raised keeps its symbols and adds no edge or usage
+  context. Every analyzer with its own loop over files uses the same guard,
+  and ``failed_file_summary`` is the end-of-run stderr line naming them.
 - **AnalysisResult**: Universal result type returned by all analyzers
 - **FileAnalysis**: Intermediate per-file analysis result
 - **Tree-sitter helpers**: node_text (slices the source bytes),
@@ -192,7 +201,9 @@ import hashlib
 import importlib.util
 import os
 import re as _re
+import sys
 import time
+import traceback
 import warnings
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -934,6 +945,116 @@ def record_partial_parse(run: AnalysisRun, path: str, tree: Any) -> int:
         f"region may be missing",
     )
     return count
+
+
+#: The ``limits.failed_files`` reason prefix for a file whose analysis RAISED
+#: and was skipped (:func:`skipping_failed_file`). A stable token, so a
+#: consumer can select these without parsing prose, and tell them from the
+#: :data:`PARTIAL_PARSE_REASON` records of files that were analysed.
+FILE_ERROR_REASON = "analysis_error"
+
+#: How much of an exception's message a reason keeps: a message can hold a
+#: whole repr (``argument_entry`` puts the refused dict in it).
+_FILE_ERROR_MESSAGE_CAP = 300
+
+
+class FileFailure:
+    """What :func:`skipping_failed_file` saw: ``failed`` is ``True`` once the
+    body raised and the file was skipped."""
+
+    __slots__ = ("failed",)
+
+    def __init__(self) -> None:
+        self.failed = False
+
+
+def _never_contained() -> tuple[type[BaseException], ...]:
+    """The exceptions a per-file guard lets through: memory exhaustion
+    (``MemoryError``, :class:`MemoryPressureError` among them), which the
+    next file would meet too, and a broken catalogue file
+    (``CatalogueError``), which ``all_analyzers`` reports as a failed run
+    rather than a crashed pass. ``KeyboardInterrupt`` and ``SystemExit`` are
+    no ``Exception`` and pass anyway."""
+    from ..yaml_catalogs import CatalogueError
+    return (MemoryError, CatalogueError)
+
+
+def record_file_error(run: AnalysisRun, path: str, step: str, exc: BaseException) -> str:
+    """Record that ``path`` was skipped because ``step`` raised ``exc``.
+
+    One ``limits.failed_files`` record (``run.record_failed_file``) whose
+    reason is ``"analysis_error: <step>: <Type>: <message> at
+    <module>:<line> <function>"``, the place being the innermost frame of the
+    traceback (for a ``RecursionError``, the function that recursed), and
+    the same line on stderr, at the moment it happens. Returns the reason.
+    """
+    message = str(exc)
+    if len(message) > _FILE_ERROR_MESSAGE_CAP:
+        message = message[:_FILE_ERROR_MESSAGE_CAP] + "..."
+    frames = traceback.extract_tb(exc.__traceback__)
+    where = (
+        f" at {os.path.basename(frames[-1].filename)}:{frames[-1].lineno} {frames[-1].name}"
+        if frames else ""
+    )
+    reason = f"{FILE_ERROR_REASON}: {step}: {type(exc).__name__}: {message}{where}"
+    run.record_failed_file(path, reason)
+    sys.stderr.write(f"[{run.pass_id}] skipped {path}: {reason}\n")
+    return reason
+
+
+@contextmanager
+def skipping_failed_file(run: AnalysisRun, path: str, step: str) -> Iterator[FileFailure]:
+    """Run the body for one file; if it raises, skip the file instead of the pass.
+
+    The rule every loop over files follows: an exception while reading ONE
+    file (a ``RecursionError`` on a pathological nesting, a ``ValueError`` a
+    contract raised on a shape error recovery produced) costs that file, not
+    every other file of the language. The exception is recorded
+    (:func:`record_file_error`) and swallowed, and the yielded
+    :class:`FileFailure` says so, so the loop can count the file as skipped
+    and ``continue``. ``Exception`` is caught, ``RecursionError`` included;
+    memory exhaustion and a broken catalogue are not (:func:`_never_contained`).
+
+    The body must add the file's results to the pass's collections as its
+    LAST statements, so that a file that raised adds nothing of the step:
+    what it computed before raising is dropped with it.
+    """
+    outcome = FileFailure()
+    try:
+        yield outcome
+    except _never_contained():
+        raise
+    except Exception as exc:
+        outcome.failed = True
+        record_file_error(run, path, step, exc)
+
+
+#: How many skipped files the stderr summary names before it counts the rest.
+_FAILED_FILE_SUMMARY_NAMED = 5
+
+
+def failed_file_summary(failed_files: Iterable[Mapping[str, Any]]) -> Optional[str]:
+    """The one stderr line naming the files skipped because their analysis
+    raised (:data:`FILE_ERROR_REASON` records of ``limits.failed_files``),
+    or ``None`` when there are none.
+
+    The per-file line :func:`record_file_error` writes scrolls past with the
+    progress of a large run; this line comes at the end, beside the pass
+    summaries, so a file that was skipped is not read as a file that was
+    analysed and declares nothing."""
+    failed = [f for f in failed_files if str(f.get("reason", "")).startswith(FILE_ERROR_REASON)]
+    if not failed:
+        return None
+    named = []
+    for record in failed[:_FAILED_FILE_SUMMARY_NAMED]:
+        kind = str(record["reason"]).split(": ", 3)[2:3]
+        named.append(f"{record.get('path')} ({record.get('analyzer', '?')}: {''.join(kind)})")
+    more = len(failed) - len(named)
+    return (
+        f"[files] {len(failed)} file(s) skipped, in whole or in part, because "
+        f"their analysis raised (limits.failed_files, reason {FILE_ERROR_REASON}): "
+        + ", ".join(named) + (f", and {more} more" if more else "")
+    )
 
 
 def file_anchor_symbol(lang: str, path: str, pass_id: str, run_id: str) -> Symbol:
@@ -6639,54 +6760,14 @@ class TreeSitterAnalyzer:
                 )
                 continue
             count_step(source_file, len(source))
-
-            source, tree = self.parse_source(parser, source)
             rel_path = str(source_file.relative_to(repo_root))
-            record_partial_parse(run, rel_path, tree)
-
-            analysis = self.extract_symbols_from_file(
-                tree, source, source_file, rel_path, run
-            )
-
-            # Optional: create file-level symbol
-            if self.create_file_symbols:
-                file_sym = Symbol(
-                    id=make_file_id(self.lang, rel_path),
-                    name=rel_path,
-                    kind="file",
-                    language=self.lang,
-                    path=rel_path,
-                    # Full-file span (WI-sijug): mirror bash.py / js_ts.py so the file
-                    # node fingerprints its real structure, not just line 1 (a shebang or
-                    # comment there filters to empty → a needless null). ``tree`` is parsed
-                    # above; end_point[0] is 0-indexed, so +1 gives the last 1-based line.
-                    span=Span(
-                        start_line=1, start_col=0,
-                        end_line=tree.root_node.end_point[0] + 1, end_col=0,
-                    ),
-                    origin=effective_pass_id,
-                    origin_run_id=run.execution_id,
+            with skipping_failed_file(run, rel_path, "symbols") as failure:
+                file_analyses[source_file] = self._file_symbols_pass(
+                    parser, source, source_file, rel_path, run, effective_pass_id,
                 )
-                analysis.symbols.insert(0, file_sym)
-
-            # shape_id (spec §6 shape_id) and docstring for symbols with nodes
-            stamp_shape_ids(analysis)
-            if analysis.node_for_symbol:
-                sym_by_id: dict[str, Symbol] = {s.id: s for s in analysis.symbols}
-                for sym_id, ts_node in analysis.node_for_symbol.items():
-                    sym = sym_by_id.get(sym_id)
-                    if sym is not None and sym.docstring is None:
-                        sym.docstring = extract_doc_comment(
-                            ts_node, source, name=sym.name)
-
-            # Fallback: populate docstrings for symbols without node_for_symbol
-            # by finding their tree-sitter nodes via position matching.
-            populate_docstrings_from_tree(tree.root_node, source, analysis.symbols)
-
-            # Extract import aliases for Pass 2
-            import_aliases = self.get_import_aliases(tree, source)
-
-            file_analyses[source_file] = (analysis, import_aliases, source)
+            if failure.failed:
+                files_skipped += 1
+                continue
             files_analyzed += 1
         stage_end()
 
@@ -6748,30 +6829,33 @@ class TreeSitterAnalyzer:
             count_step(source_file, len(source))
             all_symbols.extend(analysis.symbols)
 
-            _, tree = self.parse_source(parser, source)
             rel_path = str(source_file.relative_to(repo_root))
+            # A file whose Pass 2 raises keeps its symbols (Pass 1 finished
+            # them) and loses its edges and usage contexts, both appended
+            # only once both are computed.
+            with skipping_failed_file(run, rel_path, "edges"):
+                _, tree = self.parse_source(parser, source)
+                self._current_file_symbols = analysis.symbols
+                if isinstance(resolver, NameResolver):
+                    # The own-file step of the shared lookup (WI-gizon): every
+                    # form a symbol's path takes while analyzers run.
+                    resolver.current_file = (str(source_file), rel_path)
+                edges = self.extract_edges_from_file(
+                    tree, source, source_file, rel_path,
+                    analysis.symbol_by_name, global_symbols, run,
+                    import_aliases, resolver,
+                )
+                # ADR-0015 Tier 1: automatic dataflow annotation from AST context
+                df_config = get_dataflow_config(self.lang)
+                if df_config is not None:
+                    edges = annotate_dataflow(edges, tree, source, df_config)
 
-            self._current_file_symbols = analysis.symbols
-            if isinstance(resolver, NameResolver):
-                # The own-file step of the shared lookup (WI-gizon): every
-                # form a symbol's path takes while analyzers run.
-                resolver.current_file = (str(source_file), rel_path)
-            edges = self.extract_edges_from_file(
-                tree, source, source_file, rel_path,
-                analysis.symbol_by_name, global_symbols, run,
-                import_aliases, resolver,
-            )
-            # ADR-0015 Tier 1: automatic dataflow annotation from AST context
-            df_config = get_dataflow_config(self.lang)
-            if df_config is not None:
-                edges = annotate_dataflow(edges, tree, source, df_config)
-            all_edges.extend(edges)
-
-            # 6. Usage contexts
-            contexts = self.extract_usage_contexts_from_file(
-                tree, source, source_file, analysis.symbol_by_name,
-            )
-            all_contexts.extend(contexts)
+                # 6. Usage contexts
+                contexts = self.extract_usage_contexts_from_file(
+                    tree, source, source_file, analysis.symbol_by_name,
+                )
+                all_edges.extend(edges)
+                all_contexts.extend(contexts)
         stage_end()
 
         # Clear field + method-return-type registries to avoid stale
@@ -6798,6 +6882,65 @@ class TreeSitterAnalyzer:
             usage_contexts=all_contexts,
             run=run,
         )
+
+    def _file_symbols_pass(
+        self,
+        parser: "tree_sitter.Parser",
+        source: bytes,
+        source_file: Path,
+        rel_path: str,
+        run: AnalysisRun,
+        effective_pass_id: str,
+    ) -> tuple[FileAnalysis, dict[str, str], bytes]:
+        """Pass 1 of one file: parse, extract its symbols, stamp their shape
+        ids and docstrings, read its import aliases. Returns what Pass 2
+        reads back (``_analyze_body`` keeps it only when this returns, so a
+        file that raises adds no symbol)."""
+        source, tree = self.parse_source(parser, source)
+        record_partial_parse(run, rel_path, tree)
+
+        analysis = self.extract_symbols_from_file(
+            tree, source, source_file, rel_path, run
+        )
+
+        # Optional: create file-level symbol
+        if self.create_file_symbols:
+            file_sym = Symbol(
+                id=make_file_id(self.lang, rel_path),
+                name=rel_path,
+                kind="file",
+                language=self.lang,
+                path=rel_path,
+                # Full-file span (WI-sijug): mirror bash.py / js_ts.py so the file
+                # node fingerprints its real structure, not just line 1 (a shebang or
+                # comment there filters to empty → a needless null). ``tree`` is parsed
+                # above; end_point[0] is 0-indexed, so +1 gives the last 1-based line.
+                span=Span(
+                    start_line=1, start_col=0,
+                    end_line=tree.root_node.end_point[0] + 1, end_col=0,
+                ),
+                origin=effective_pass_id,
+                origin_run_id=run.execution_id,
+            )
+            analysis.symbols.insert(0, file_sym)
+
+        # shape_id (spec §6 shape_id) and docstring for symbols with nodes
+        stamp_shape_ids(analysis)
+        if analysis.node_for_symbol:
+            sym_by_id: dict[str, Symbol] = {s.id: s for s in analysis.symbols}
+            for sym_id, ts_node in analysis.node_for_symbol.items():
+                sym = sym_by_id.get(sym_id)
+                if sym is not None and sym.docstring is None:
+                    sym.docstring = extract_doc_comment(
+                        ts_node, source, name=sym.name)
+
+        # Fallback: populate docstrings for symbols without node_for_symbol
+        # by finding their tree-sitter nodes via position matching.
+        populate_docstrings_from_tree(tree.root_node, source, analysis.symbols)
+
+        # Extract import aliases for Pass 2
+        import_aliases = self.get_import_aliases(tree, source)
+        return analysis, import_aliases, source
 
     # -- Registration helper -----------------------------------------------
 

@@ -15028,6 +15028,15 @@ def run_survey(
         ran=len(behavior_map.get("analysis_runs", [])),
     )
 
+    # The files no pass could finish (an exception while reading one file
+    # skips that file, not the pass): the same honesty, one level down.
+    from .analyze.base import failed_file_summary
+    _failed_line = failed_file_summary(
+        (behavior_map.get("limits") or {}).get("failed_files", []),
+    )
+    if _failed_line is not None:
+        sys.stderr.write(_failed_line + "\n")
+
     # The THIRD outcome (WI-mamiv, WI-didag). The two lines above report two
     # populations; the WI-didil contract says every registered analyzer lands
     # in one of them. It can land in neither — a producer that emits output
