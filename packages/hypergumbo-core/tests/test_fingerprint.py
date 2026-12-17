@@ -643,11 +643,11 @@ def test_node_has_error_true_for_error_typed_node() -> None:
     assert _node_has_error(_ErrorNode()) is True
 
 
-def test_stamping_counts_every_symbol_for_the_run_status(
+def test_stamping_counts_files_for_the_run_status(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The fingerprint stage counts each symbol it visits, skipped ones too, so
-    its count reaches the total the orchestrator gave (item 9)."""
+    """The stage counts the files it reads, one that cannot be read too, and
+    is over when the last one is done."""
     import io
 
     from hypergumbo_core import run_status
@@ -658,15 +658,18 @@ def test_stamping_counts_every_symbol_for_the_run_status(
         Symbol(id="python:a.py:1-2:f:function", name="f", kind="function",
                language="python", path="a.py", span=span),
         Symbol(id="python:a.py:1-2:g:function", name="g", kind="function",
-               language="python", path="", span=span),  # no path: skipped, counted
+               language="python", path="", span=span),  # no path: belongs to no file
+        Symbol(id="python:gone.py:1-2:h:function", name="h", kind="function",
+               language="python", path="gone.py", span=span),
     ]
     monkeypatch.setenv("HG_HEARTBEAT", "0")
     status = run_status.RunStatus(io.StringIO())
     monkeypatch.setattr(run_status, "STATUS", status)
     status.begin(True)
     status.phase("Stamping fingerprints")
-    run_status.stage_begin("fingerprints", total=len(symbols), unit="symbols")
     stamp_symbol_fingerprints(symbols, tmp_path)
     (count,) = status._counts.values()
-    assert (count.done, count.total, count.path) == (2, 2, "")
+    size = (tmp_path / "a.py").stat().st_size
+    assert (count.done, count.total, count.ended) == (2, 2, True)
+    assert (count.bytes_done, count.bytes_total) == (size, size)
     status.end(True)

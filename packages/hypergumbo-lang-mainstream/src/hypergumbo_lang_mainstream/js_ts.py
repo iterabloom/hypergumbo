@@ -441,6 +441,7 @@ from hypergumbo_lang_mainstream.symbol_introspection import (
 )
 from hypergumbo_core.overload_arity import scoped_table_stable_id
 from hypergumbo_core.pass_silence import DEPENDENCY_UNAVAILABLE
+from hypergumbo_core.run_status import count_step, stage_begin, stage_end
 
 if TYPE_CHECKING:
     import tree_sitter
@@ -9928,7 +9929,10 @@ def _analyze_javascript_impl(
     files_skipped = 0
 
     # Analyze JS/TS files
-    for file_path in find_js_ts_files(repo_root, max_files=max_files):
+    js_ts_files = list(find_js_ts_files(repo_root, max_files=max_files))
+    stage_begin("pass 1/3 parse", js_ts_files)
+    for file_path in js_ts_files:
+        count_step(file_path, -1)
         parser = _get_parser_for_file(file_path)
         if parser is None:
             files_skipped += 1
@@ -10020,6 +10024,7 @@ def _analyze_javascript_impl(
     # Pass 2: Extract edges using global symbol registry
     resolver = NameResolver(global_symbols)
     class_resolver = NameResolver(global_classes)
+    stage_end()  # what lies between the passes is not counted, and its line says so
     import_scopes, files_by_rel = _import_scopes(
         parsed_files, repo_root, _declared_callables(all_symbols, repo_root),
     )
@@ -10028,7 +10033,10 @@ def _analyze_javascript_impl(
     # Registration usage contexts, recorded while the edges are resolved
     # (the handler is found the way its references edge is; WI-movur).
     registration_contexts: list[UsageContext] = []
+    source_bytes = sum(len(pf.source) for pf in parsed_files)
+    stage_begin("pass 2/3 edges", total=len(parsed_files), bytes_total=source_bytes)
     for pf in parsed_files:
+        count_step(pf.path, len(pf.source))
         # Look up the file pseudo-node by its canonical name (the
         # repo-relative path the Pass 1 emitter stamped; INV-kokaj). Fall
         # back to absolute path for repo_root-less callers.
@@ -10119,7 +10127,9 @@ def _analyze_javascript_impl(
 
     # Pass 3: Extract usage contexts for call-based frameworks
     all_usage_contexts: list[UsageContext] = []
+    stage_begin("pass 3/3 usages", total=len(parsed_files), bytes_total=source_bytes)
     for pf in parsed_files:
+        count_step(pf.path, len(pf.source))
         # One walk serves every extractor of this file (``_NodeIndex``).
         nodes = _NodeIndex(pf.tree.root_node, _USAGE_CONTEXT_GROUPS)
         # Express-style route calls (app.get, router.post, etc.)
@@ -10175,6 +10185,7 @@ def _analyze_javascript_impl(
                 pf.tree, pf.source, pf.path, pf_name, file_mod_sym,
                 global_symbols, pf.line_offset, nodes,
             ))
+    stage_end()
     # The registration contexts recorded in Pass 2 go after the framework
     # extractors' own (route, bootstrap, preload) contexts of the same calls.
     all_usage_contexts.extend(registration_contexts)

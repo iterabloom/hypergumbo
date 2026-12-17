@@ -95,7 +95,7 @@ from itertools import accumulate
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Iterable
 
-from .run_status import count_step
+from .run_status import count_step, stage_begin, stage_end
 
 if TYPE_CHECKING:
     import tree_sitter
@@ -712,7 +712,6 @@ def stamp_symbol_fingerprints(
     by_file: dict[Path, list[tuple[Symbol, Span]]] = {}
     resolved: dict[str, Path] = {}
     for sym in symbols:
-        count_step(sym.path)  # the run status's count of this stage
         if sym.fingerprint is not None:
             # Preserve an existing fingerprint ONLY if it is already canonical
             # (``hgfp2:``) OR it is an identity-derived synthetic fingerprint
@@ -749,7 +748,10 @@ def stamp_symbol_fingerprints(
                 abs_path = (repo_root / sym.path).resolve()
             resolved[sym.path] = abs_path
         by_file.setdefault(abs_path, []).append((sym, span))
+    # Counted here and not in the grouping loop above, which is over in a moment.
+    stage_begin("fingerprints", list(by_file))
     for abs_path, file_symbols in by_file.items():
+        count_step(abs_path, -1)
         try:
             source = abs_path.read_bytes()
         except (OSError, ValueError):
@@ -761,6 +763,7 @@ def stamp_symbol_fingerprints(
             )
             if fp is not None:
                 sym.fingerprint = fp
+    stage_end()
 
 
 def compute_symbol_fingerprint(
