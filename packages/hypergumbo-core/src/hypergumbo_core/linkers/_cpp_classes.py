@@ -99,6 +99,17 @@ def body_declares(cls: "Symbol", name: str) -> bool:
     )
 
 
+def declared_member_names(cls: "Symbol") -> frozenset[str]:
+    """Every name :func:`body_declares` answers yes for, as one set: a caller
+    that asks of one class for many names makes it once and asks the set."""
+    meta = cls.meta or {}
+    return frozenset(
+        name
+        for key in ("virtual_members", "static_members", "declared_members")
+        for name in meta.get(key) or ()
+    )
+
+
 def names_fit(declared: str, written: str) -> bool:
     """Can ``written`` name the class declared as ``declared``? One of the two
     ends with the other on a ``::`` boundary."""

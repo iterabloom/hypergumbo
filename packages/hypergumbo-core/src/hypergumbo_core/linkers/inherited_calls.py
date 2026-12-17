@@ -168,7 +168,7 @@ value of the type or the type itself, a class before or after its
 companion singleton (``_definitions_first``).
 
 In C++ a walk, from the enclosing type or from a receiver's, ends at a class
-that DECLARES the name (``_cpp_classes.body_declares``) and has no method of it
+that DECLARES the name (``_cpp_classes.declared_member_names``) and has no method of it
 in the run: the name hides every base's, and the call stays unresolved, with no
 function of the name outside the class taken for it either (:class:`_Hidden`).
 
@@ -428,7 +428,7 @@ from ..type_visibility import (
     stub_call_language, visible_declarations,
     visible_types, without_type_arguments, written_arity,
 )
-from ._cpp_classes import body_declares
+from ._cpp_classes import declared_member_names
 from .method_call_recovery import short_name, stub_callee_name
 from .registry import (
     LinkerActivation,
@@ -1569,6 +1569,13 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
     # inheritance-linker). Restore each Python class's source base order from
     # meta['base_classes'] before the C3 walker consumes the index (WI-hiziz).
     _reorder_python_bases_by_source(inheritance_index, class_symbols)
+    # What each class's body declares (``_declared_before_defined``), made
+    # once here rather than read from the member lists at every call.
+    declared_names: dict[str, frozenset[str]] = {}
+    for class_id, class_symbol in class_symbols.items():
+        names = declared_member_names(class_symbol)
+        if names:
+            declared_names[class_id] = names
     method_index = build_method_index(
         ctx.symbols, class_ids_by_name, class_symbols,
     )
@@ -2101,6 +2108,7 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             member_index=member_index,
             narrow=narrowing(edge, caller) if caller is not None else None,
             standing=requirement_standing if supplies_defaults_in_extensions(src_lang) else None,
+            declared_names=declared_names,
         )
         if isinstance(emitted, _Tie):
             ledger.refused.append((edge.id, emitted.ids))
@@ -2416,6 +2424,7 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             member_index=member_index,
             narrow=narrowing(edge, src_sym),
             standing=requirement_standing if supplies_defaults_in_extensions(src_lang) else None,
+            declared_names=declared_names,
         )
         if isinstance(emitted, _Tie):
             # The enclosing or receiving type's own overloads tie: the call
@@ -3294,6 +3303,7 @@ def _try_resolve(
     member_index: _TypeHierarchyIndex | None = None,
     narrow: Callable[[list[Symbol]], list[Symbol]] | None = None,
     standing: _Standing | None = None,
+    declared_names: Mapping[str, frozenset[str]],
 ) -> Edge | _Hidden | _Tie | _NameUnsettled | None:
     """Dispatch an unresolved edge to the right Site resolver.
 
@@ -3346,7 +3356,7 @@ def _try_resolve(
         method_index=method_index, inheritance_index=inheritance_index,
         existing_call_pairs=existing_call_pairs, run=run, scoped_by=scoped_by,
         settled_type_ids=settled_type_ids, super_receiver=super_receiver,
-        member_index=member_index,
+        member_index=member_index, declared_names=declared_names,
     )
     if isinstance(emitted, _NameUnsettled):
         return _NameUnsettled(sorted({
@@ -3432,6 +3442,7 @@ def _dispatched_to_a_site(
     settled_type_ids: list[str] | None,
     super_receiver: bool,
     member_index: _TypeHierarchyIndex | None,
+    declared_names: Mapping[str, frozenset[str]],
 ) -> Edge | _Hidden | _NameUnsettled | None:
     """The Site the stub's hints choose, over the index :func:`_try_resolve`
     narrowed for the call."""
@@ -3450,6 +3461,7 @@ def _dispatched_to_a_site(
             inheritance_index=inheritance_index,
             existing_call_pairs=existing_call_pairs,
             run=run,
+            declared_names=declared_names,
         )
         if emitted is not None:
             return emitted
@@ -3473,6 +3485,7 @@ def _dispatched_to_a_site(
             scoped_by=scoped_by,
             settled_type_ids=settled_type_ids,
             member_index=member_index,
+            declared_names=declared_names,
         )
 
     # Site 1: bare/this call.
@@ -3490,6 +3503,7 @@ def _dispatched_to_a_site(
             run=run,
             settled_type_ids=settled_type_ids,
             super_receiver=super_receiver,
+            declared_names=declared_names,
         )
     return None  # pragma: no cover  # unreachable: caller gated on any-hint
 
@@ -3684,6 +3698,7 @@ def _resolve_site1(
     run: AnalysisRun,
     settled_type_ids: list[str] | None = None,
     super_receiver: bool = False,
+    declared_names: Mapping[str, frozenset[str]],
 ) -> Edge | _Hidden | _NameUnsettled | None:
     """Site 1: bare / ``this`` call → walk enclosing class's MRO.
 
@@ -3755,7 +3770,7 @@ def _resolve_site1(
     resolved_start_id: str = ""
     for start_id in _definitions_first(start_class_ids, class_symbols):
         if _declared_before_defined(
-            start_id, callee_short, src_lang, inheritance_index, method_index, class_symbols,
+            start_id, callee_short, src_lang, inheritance_index, method_index, declared_names,
         ):
             return _Hidden()
         candidate = walker(
@@ -3807,6 +3822,7 @@ def _resolve_site2(
     scoped_by: str = resolved_by.RECEIVER_TYPE,
     settled_type_ids: list[str] | None = None,
     member_index: _TypeHierarchyIndex | None = None,
+    declared_names: Mapping[str, frozenset[str]],
 ) -> Edge | _NameUnsettled | None:
     """Site 2: ``var.method()`` typed receiver, or ``Type.method()`` where the
     call site names the type (``scoped_by`` is then ``qualified``).
@@ -3875,7 +3891,7 @@ def _resolve_site2(
         return _NameUnsettled.among(
             _method_on_type(
                 type_class_id, method_short, src_lang, methods_by_class, walker,
-                inheritance_index, class_symbols, method_index,
+                inheritance_index, class_symbols, method_index, declared_names,
             )
             for type_class_id in type_class_ids
         )
@@ -3909,7 +3925,7 @@ def _resolve_site2(
         for type_class_id in type_class_ids:
             if _declared_before_defined(
                 type_class_id, method_short, src_lang, inheritance_index, method_index,
-                class_symbols,
+                declared_names,
             ):
                 return None
             via_mro = walker(
@@ -3984,6 +4000,7 @@ def _resolve_site3(
     inheritance_index: dict[str, list[tuple[str, str]]],
     existing_call_pairs: _AnsweredPairs,
     run: AnalysisRun,
+    declared_names: Mapping[str, frozenset[str]],
 ) -> Edge | _NameUnsettled | None:
     """Site 3: ``field.method()`` where ``field`` is declared on an
     ancestor of ``enclosing_class``.
@@ -4021,7 +4038,7 @@ def _resolve_site3(
     def on_type(type_class_id: str) -> Symbol | None:
         return _method_on_type(
             type_class_id, method_short, src_lang, methods_by_class, walker,
-            inheritance_index, class_symbols, method_index,
+            inheritance_index, class_symbols, method_index, declared_names,
         )
 
     def field_of(encl_id: str) -> tuple[str, str | None] | None:
@@ -4118,6 +4135,7 @@ def _method_on_type(
     inheritance_index: dict[str, list[tuple[str, str]]],
     class_symbols: dict[str, Symbol],
     method_index: _TypeHierarchyIndex,
+    declared_names: Mapping[str, frozenset[str]],
 ) -> Symbol | None:
     """The method a call on a value of ``type_class_id`` runs, as Site 2 and
     Site 3 find it: the type's own (``methods_by_class``, the narrowed index
@@ -4128,7 +4146,7 @@ def _method_on_type(
     if direct is not None:
         return direct
     if walker is None or _declared_before_defined(
-        type_class_id, method_short, src_lang, inheritance_index, method_index, class_symbols,
+        type_class_id, method_short, src_lang, inheritance_index, method_index, declared_names,
     ):
         return None
     via = walker(
@@ -4147,13 +4165,14 @@ def _declared_before_defined(
     src_lang: str,
     inheritance_index: dict[str, list[tuple[str, str]]],
     method_index: _TypeHierarchyIndex,
-    class_symbols: dict[str, Symbol],
+    declared_names: Mapping[str, frozenset[str]],
 ) -> bool:
     """Whether the walk from ``start_id`` (``_walk_insertion_order``) comes to
     a C++ class whose body declares ``short_name`` and that has no method of
     the name, before one that has: C++ looks no further than that class, so
     what a base has is hidden and is not what the call runs. Other languages
-    write a member where they declare it."""
+    write a member where they declare it. ``declared_names``: each class's
+    ``declared_member_names``, made once per run."""
     if src_lang != "cpp":
         return False
     holders = {class_id for class_id, _m in method_index.methods_by_short_name.get(short_name, ())}
@@ -4163,7 +4182,7 @@ def _declared_before_defined(
         class_id, depth = queue.popleft()
         if class_id in holders:
             return False
-        if class_id in class_symbols and body_declares(class_symbols[class_id], short_name):
+        if short_name in declared_names.get(class_id, ()):
             return True
         for parent_id, _edge_type in inheritance_index.get(class_id, ()):
             if parent_id not in visited and depth < _DEFAULT_DEPTH_CAP:
