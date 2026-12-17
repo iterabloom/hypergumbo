@@ -359,6 +359,7 @@ import hypergumbo_core.linkers.tauri_ipc as _tauri_ipc_linker  # noqa: F401
 import hypergumbo_core.linkers.solidity_abi as _solidity_abi_linker  # noqa: F401
 import hypergumbo_core.linkers.wasm_bindgen as _wasm_bindgen_linker  # noqa: F401
 import hypergumbo_core.linkers.webidl_binding as _webidl_binding_linker  # noqa: F401
+import hypergumbo_core.linkers.xpidl_interface as _xpidl_interface_linker  # noqa: F401
 import hypergumbo_core.linkers.yjs_crdt as _yjs_crdt_linker  # noqa: F401
 import hypergumbo_core.linkers.annotation_convention as _annotation_convention_linker  # noqa: F401
 import hypergumbo_core.linkers.crypto_flow as _crypto_flow_linker  # noqa: F401

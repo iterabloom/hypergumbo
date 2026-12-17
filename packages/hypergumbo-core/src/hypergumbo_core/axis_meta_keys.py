@@ -1017,7 +1017,7 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 "the tree holds (``PCacheParent``, from ``protocol PCache``); "
                 "the symbol sits at the definition's line, so that a class "
                 "deriving from it has a base to end on. Written by the ipdl "
-                "analyzer; read by the inheritance linker, which lets it "
+                "and xpidl analyzers; read by the inheritance linker, which lets it "
                 "stand for a forward declaration of the same name."),
     MetaKeySpec("idl", AXIS_SYMBOL_META,
                 "What an interface definition says of a declaration that no "
@@ -1028,8 +1028,10 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 "``cpp_types``, ``constructs``. On a webidl container: "
                 "``native_types`` (the C++ classes its members run on), "
                 "``partial``; on a webidl member: ``calls`` (the names of "
-                "each C++ call it makes), ``arg_types``, ``static``. Read by "
-                "the ipdl-actor and webidl-binding linkers."),
+                "each C++ call it makes), ``arg_types``, ``static``. On an "
+                "xpidl member: ``calls`` and ``argument_counts`` (the "
+                "parameter count of each call). Read by the ipdl-actor, "
+                "webidl-binding and xpidl-interface linkers."),
     MetaKeySpec("concepts", AXIS_SYMBOL_META,
                 "Framework/language concepts attached to a symbol, as a list "
                 "of ``{concept, framework, ...}`` dicts. (A literal example "

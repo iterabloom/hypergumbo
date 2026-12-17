@@ -85,9 +85,10 @@ Prioritisation of linker investment ranks by expected false-positive reduction o
 | wasm_bindgen | Bridge | JavaScript / TypeScript imports from a wasm-pack `pkg/` directory ↔ Rust functions annotated with `#[wasm_bindgen]`. |
 | webidl_binding | Framework | Gecko WebIDL: each operation, attribute and constructor → the C++ method the generated binding calls (`CacheStorage.open` → `CacheStorage::Open`), on the class `Bindings.conf` names or `mozilla::dom::<Interface>`, via `dispatches_to`. |
 | websocket | Protocol | Socket.io, native WebSocket, Django Channels, FastAPI WebSocket — senders ↔ receivers by event name. |
+| xpidl_interface | Framework | Gecko XPCOM: each method and attribute of an `.idl` interface → the C++ methods (`GetFoo` / `SetFoo` for an attribute) of every class deriving from it, via `dispatches_to`. |
 | yjs_crdt | Framework | Yjs shared-type reactive data flow — writers → observers via `crdt_publishes` edges. |
 
-**Count:** 67 linkers — Protocol 11, Bridge 11, Framework 34, Infrastructure 11. One row is keyed by module rather than linker name: `_third_party_bases` registers `django-third-party-dispatch-linker`.
+**Count:** 68 linkers — Protocol 11, Bridge 11, Framework 35, Infrastructure 11. One row is keyed by module rather than linker name: `_third_party_bases` registers `django-third-party-dispatch-linker`.
 
 Subcategory assignments above are the initial baseline per ADR-3bbb Appendix B; borderline cases (e.g., `grpc` is framework-specific in protocol but cross-language in use) are documented in that ADR's appendix and will be refined as the subcategory vocabulary matures.
 

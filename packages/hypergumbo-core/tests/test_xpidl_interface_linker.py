@@ -1,0 +1,134 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# covers: packages/hypergumbo-core/src/hypergumbo_core/linkers/xpidl_interface.py
+"""An XPCOM interface member reaches the C++ methods that implement it."""
+from __future__ import annotations
+
+from pathlib import Path
+
+import hypergumbo_core.cli  # linkers register by import side effect
+from hypergumbo_core.ir import Symbol
+from hypergumbo_core.linkers.inheritance import link_inheritance
+from hypergumbo_core.linkers.registry import LinkerContext, LinkerResult
+from hypergumbo_core.linkers.type_hierarchy import build_method_index
+from hypergumbo_core.linkers.xpidl_interface import declared_methods, link_xpidl_interfaces
+from hypergumbo_core.paths import to_relative_path
+from hypergumbo_lang_common.xpidl import analyze_xpidl
+from hypergumbo_lang_mainstream.cpp import analyze_cpp
+
+IDL = """\
+[scriptable, uuid(1)]
+interface nsISupports { };
+[scriptable, uuid(2)]
+interface nsIVault : nsISupports {
+  attribute AString label;
+  void open(in long aId);
+};
+[scriptable, uuid(3)]
+interface nsIDeepVault : nsIVault {
+  void dig();
+};
+"""
+CPP = """\
+class nsIVault;
+class nsVault : public nsIVault {
+ public:
+  nsresult GetLabel(nsAString& aLabel) { return NS_OK; }
+  const nsString& GetLabel() { return mLabel; }
+  nsresult SetLabel(const nsAString& aLabel) { return NS_OK; }
+  nsresult Open(int32_t aId) { return NS_OK; }
+  nsresult Dig() { return NS_OK; }
+};
+class Deep final : public nsIDeepVault {
+ public:
+  nsresult Open() { return NS_OK; }
+  nsresult Dig() { return NS_OK; }
+};
+class Stranger {
+ public:
+  nsresult Open(int32_t aId) { return NS_OK; }
+};
+"""
+
+
+def _link(root: Path, files: dict[str, str]) -> tuple[dict[str, Symbol], LinkerContext, LinkerResult]:
+    for rel, text in files.items():
+        (root / rel).write_text(text, encoding="utf-8")
+    idl, cpp = analyze_xpidl(root), analyze_cpp(root)
+    for symbol in cpp.symbols:  # the orchestrator's normalization
+        symbol.path = to_relative_path(Path(symbol.path), root)
+    ctx = LinkerContext(
+        repo_root=root, symbols=[*idl.symbols, *cpp.symbols], edges=[*idl.edges, *cpp.edges],
+    )
+    ctx.edges.extend(link_inheritance(ctx).edges)
+    return {s.id: s for s in ctx.symbols}, ctx, link_xpidl_interfaces(ctx)
+
+
+def test_members_reach_every_implementation_with_the_generated_parameters(tmp_path: Path) -> None:
+    by_id, ctx, result = _link(tmp_path, {"nsIVault.idl": IDL, "nsVault.cpp": CPP})
+    assert {
+        (by_id[e.src].name, by_id[e.dst].name, by_id[e.dst].span.start_line)
+        for e in result.edges
+    } == {
+        # Not line 5, the convenience getter that takes no out parameter.
+        ("nsIVault.label", "nsVault::GetLabel", 4),
+        ("nsIVault.label", "nsVault::SetLabel", 6),
+        ("nsIVault.open", "nsVault::Open", 7),
+        # Deep::Open takes nothing, so it is not nsIVault's; nsVault::Dig is
+        # on a class that is no nsIDeepVault.
+        ("nsIDeepVault.dig", "Deep::Dig", 13),
+    }
+    edge = result.edges[0]
+    assert edge.meta["framework_dispatch"] == "xpidl" and edge.edge_type == "dispatches_to"
+    # The base chain is whole: class, generated class, generated base.
+    bases = {
+        (by_id[e.src].name, by_id[e.dst].name, by_id[e.dst].path)
+        for e in ctx.edges if e.edge_type == "extends" and by_id[e.src].language == "cpp"
+    }
+    assert bases == {
+        ("nsVault", "nsIVault", "nsIVault.idl"), ("Deep", "nsIDeepVault", "nsIVault.idl"),
+        ("nsIDeepVault", "nsIVault", "nsIVault.idl"), ("nsIVault", "nsISupports", "nsIVault.idl"),
+    }
+
+
+def test_a_method_the_interface_defines_itself_is_filed_under_the_generated_class(
+    tmp_path: Path,
+) -> None:
+    # %{C++ ... %} gives nsIVault a method defined out of line, and a header
+    # forward-declares the class: both nodes are called nsIVault.
+    _by_id, ctx, _result = _link(tmp_path, {
+        "nsIVault.idl": IDL,
+        "nsVault.cpp": "class nsIVault;\nnsresult nsIVault::Peek(int32_t aId) { return NS_OK; }\n"
+                       "class nsVault : public nsIVault { public: int x; };\n",
+    })
+    # The XPIDL interface shares the name too, and its body is no C++ one.
+    classes = {s.id: s for s in ctx.symbols if s.kind in ("class", "interface")}
+    named = [i for i, s in classes.items() if s.name == "nsIVault"]
+    generated = next(i for i in named if "generated_from" in (classes[i].meta or {}))
+    assert len(named) == 3
+    for order in (named, named[::-1]):
+        index = build_method_index(ctx.symbols, {"nsIVault": order}, classes)
+        assert [owner for owner, _method in index.methods_by_short_name["Peek"]] == [generated]
+
+
+def test_declared_methods_is_the_macros_list(tmp_path: Path) -> None:
+    _by_id, ctx, _result = _link(tmp_path, {"nsIVault.idl": IDL, "nsVault.cpp": CPP})
+    assert {
+        name: [(method, count) for _member, method, count in methods]
+        for name, methods in declared_methods(ctx.symbols).items()
+    } == {
+        "nsIVault": [("GetLabel", 1), ("SetLabel", 1), ("Open", 1)], "nsIDeepVault": [("Dig", 0)],
+    }
+
+
+def test_an_interface_two_files_declare_links_nothing(tmp_path: Path) -> None:
+    _by_id, _ctx, result = _link(
+        tmp_path, {"a.idl": IDL, "b.idl": IDL, "nsVault.cpp": CPP},
+    )
+    assert result.edges == []
+
+
+def test_a_run_that_links_nothing_says_why(tmp_path: Path) -> None:
+    empty = link_xpidl_interfaces(LinkerContext(repo_root=tmp_path, symbols=[], edges=[]))
+    assert empty.edges == [] and empty.run.silence_reason == "no_candidate_construct"
+    _by_id, _ctx, result = _link(tmp_path, {"a.idl": IDL})
+    assert result.run.silence_reason == "candidates_unresolved"

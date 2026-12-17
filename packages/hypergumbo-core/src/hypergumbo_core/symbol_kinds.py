@@ -104,7 +104,7 @@ TYPE_FAMILY_CONCRETE: Final[str] = "concrete_type"
 ABSTRACT_KIND_LANGUAGES: Final[dict[str, frozenset[str]]] = {
     "interface": frozenset({
         "java", "csharp", "go", "typescript", "javascript", "kotlin",
-        "php", "dart", "webidl",
+        "php", "dart", "webidl", "xpidl",
     }),
     "trait": frozenset({"rust", "scala", "groovy", "php"}),
     "protocol": frozenset({"ipdl", "swift", "solidity"}),

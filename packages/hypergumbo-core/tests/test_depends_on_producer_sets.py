@@ -343,6 +343,7 @@ class TestInheritanceDeclaresItsMetadataProducers:
             "javascript", "kotlin", "lua", "objc", "php", "python", "ruby",
             "scala",
             "swift",
+            "xpidl",
         ]
 
     def test_rust_dart_and_elixir_are_no_longer_declared(self) -> None:

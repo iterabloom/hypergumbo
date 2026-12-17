@@ -15,7 +15,7 @@
     },
     "cpp": {
       "class": {
-        "no_shape": 8
+        "no_shape": 12
       },
       "method": {
         "no_shape": 2
@@ -90,6 +90,11 @@
     "webidl": {
       "method": {
         "no_shape": 7
+      }
+    },
+    "xpidl": {
+      "method": {
+        "no_shape": 4
       }
     }
   }

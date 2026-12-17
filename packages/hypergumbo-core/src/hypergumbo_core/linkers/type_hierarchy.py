@@ -83,6 +83,7 @@ from ..protocol_defaults import default_implementations, is_protocol, is_require
 from ..member_names import member_owner, member_short_name
 from ..symbol_kinds import is_abstract_type, type_like_kind_names
 from ..type_visibility import dotted, module_keys
+from ._generated_classes import generated_class_first
 from .registry import (
     LinkerActivation,
     LinkerContext,
@@ -518,6 +519,13 @@ def _resolve_method_class_id(
     if enclosing:
         # The TIGHTEST encloser: a nested namesake owns its own members.
         return min(enclosing, key=lambda pair: pair[1].end_line - pair[1].start_line)[0]
+    # Written inside no class of that name: a class an interface definition
+    # generates stands for its forward declarations, one in this file included.
+    candidate_ids = [c.id for c in generated_class_first(
+        [class_symbols[cid] for cid in candidate_ids if cid in class_symbols],
+        method_sym.path,
+    )] or candidate_ids
+    same_file = [cid for cid in same_file if cid in candidate_ids]
     if same_file:
         return same_file[0]
     # A method written outside its type's file (Go: any file of the package;

@@ -59,7 +59,8 @@ from .. import resolved_by
 from ..ir import PASS_VERSION, AnalysisRun, Edge, make_pass_id
 from ..member_names import split_member_name
 from ..pass_silence import silence_reason_for_candidates
-from ._cpp_classes import CppClasses, names_fit, path_affinity, pointed_class
+from ._cpp_classes import CppClasses, names_fit, pointed_class
+from ._generated_classes import path_affinity
 from .registry import LinkerActivation, LinkerContext, LinkerResult, register_linker
 
 if TYPE_CHECKING:

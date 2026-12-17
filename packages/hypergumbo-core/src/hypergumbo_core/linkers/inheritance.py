@@ -58,7 +58,7 @@ How It Works
    are split on ``\\``.
    A class an interface definition generates (``meta["generated_from"]``:
    ``PCacheParent`` from ``PCache.ipdl``) stands for the forward declaration
-   of the same qualified name (``_generated_base_first``).
+   of the same qualified name (``generated_class_first``).
 5. Also emits ``includes`` edges (evidence_type=ast_includes) from
    ``included_modules`` metadata for Ruby mixins (WI-hatip), resolving module
    names via a dedicated module-name map
@@ -81,7 +81,7 @@ from typing import TYPE_CHECKING
 from ..type_visibility import dotted as _dotted
 from ..ir import PASS_VERSION, AnalysisRun, Edge, ExternalRef, Symbol, make_pass_id
 from ..symbol_kinds import abstract_type_kind_names, type_like_kind_names
-from ._cpp_classes import INTERFACE_DEFINITION_LANGUAGES, path_affinity
+from ._generated_classes import INTERFACE_DEFINITION_LANGUAGES, generated_class_first
 from .registry import LinkerContext, LinkerResult, register_linker, always_on_unreviewed
 
 if TYPE_CHECKING:
@@ -204,38 +204,6 @@ def resolve_target_symbol(
     #    INV-zuhub flags this branch so the caller can downgrade the edge.
     candidates_sorted = sorted(candidates, key=lambda c: c.id)
     return candidates_sorted[0], True
-
-
-def _generated_base_first(candidates: list[Symbol], child: Symbol) -> list[Symbol]:
-    """``candidates`` with each class an interface definition generates standing
-    for its C++ forward declaration.
-
-    ``class PCacheParent;`` in a header and the class the build writes from
-    ``PCache.ipdl`` (``meta["generated_from"]``) are one class, and the ``.ipdl``
-    says what it is. A class the tree DEFINES under that qualified name (a
-    checked-in generated header: a body over several lines) wins over both. A
-    definition kept once per platform (``widget/cocoa/PCompositorWidget.ipdl``,
-    ``widget/gtk/...``) generates several classes of one name: the one nearest
-    the child's file.
-    """
-    generated = [c for c in candidates if "generated_from" in (c.meta or {})]
-    if not generated:
-        return candidates
-    written = [c for c in candidates if "generated_from" not in (c.meta or {})]
-    defined = {
-        c.qualified_name for c in written
-        if c.span is not None and c.span.end_line > c.span.start_line
-    }
-    kept = [
-        nearest
-        for name in dict.fromkeys(g.qualified_name for g in generated)
-        if name not in defined
-        for nearest in path_affinity(
-            [g for g in generated if g.qualified_name == name], child.path,
-        )
-    ]
-    names = {g.qualified_name for g in kept}
-    return [*kept, *(c for c in written if c.qualified_name not in names)]
 
 
 # Alias for callers that import the private name; ``resolve_target_symbol``
@@ -818,8 +786,8 @@ def _create_inheritance_edges(
                     continue
                 resolved = resolve_target_symbol(
                     lookup_name, sym, {
-                        lookup_name: _generated_base_first(
-                            class_lookup.get(lookup_name, []), sym,
+                        lookup_name: generated_class_first(
+                            class_lookup.get(lookup_name, []), sym.path or "",
                         ),
                     },
                 )
@@ -898,7 +866,7 @@ def _create_inheritance_edges(
             "apex", "cpp", "csharp", "go", "groovy", "haskell", "java",
             "javascript", "kotlin", "lua", "objc", "php", "python", "ruby",
             "scala",
-            "swift",
+            "swift", "xpidl",
         ],
     ],
     activation=always_on_unreviewed(),

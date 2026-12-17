@@ -14,16 +14,12 @@ Every answer is the strict one, because an edge built on a guess is worse than
 none: a name two unrelated classes answer to names neither, an inheritance edge
 the inheritance linker itself marked a guess (``disambiguation_fallback``) is
 not walked, and a method is a class's own only when its qualified name agrees.
-
-``path_affinity`` is the rule for a declaration that exists once per platform
-(``widget/cocoa/PCompositorWidget.ipdl`` beside ``widget/gtk/PCompositorWidget.ipdl``):
-the one sharing the most leading directories with the C++ file.
 """
 from __future__ import annotations
 
 import re
 from collections import defaultdict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Optional
 
 from ..member_names import member_short_name
@@ -37,9 +33,6 @@ from .type_hierarchy import build_method_index
 if TYPE_CHECKING:
     from ..ir import Symbol
     from .registry import LinkerContext
-
-#: The languages whose declarations a build turns into C++.
-INTERFACE_DEFINITION_LANGUAGES = frozenset({"ipdl", "webidl", "xpidl"})
 
 #: Templates that hold or point at ONE object of their argument's type: a call
 #: through one runs that type's method. Mozilla's and the standard library's.
@@ -75,23 +68,6 @@ def names_fit(declared: str, written: str) -> bool:
     """Can ``written`` name the class declared as ``declared``? One of the two
     ends with the other on a ``::`` boundary."""
     return f"::{declared}".endswith(f"::{written}") or f"::{written}".endswith(f"::{declared}")
-
-
-def path_affinity(candidates: Iterable["Symbol"], path: str) -> list["Symbol"]:
-    """Of ``candidates``, those sharing the most leading directories with ``path``."""
-    here = path.split("/")[:-1]
-
-    def shared(symbol: "Symbol") -> int:
-        count = 0
-        for ours, theirs in zip(here, symbol.path.split("/")[:-1], strict=False):
-            if ours != theirs:
-                break
-            count += 1
-        return count
-
-    ranked = [(shared(symbol), symbol) for symbol in candidates]
-    best = max((count for count, _symbol in ranked), default=0)
-    return [symbol for count, symbol in ranked if count == best]
 
 
 class CppClasses:

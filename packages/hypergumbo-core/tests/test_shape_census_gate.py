@@ -85,6 +85,8 @@ NO_SHAPE_REASONS: dict[tuple[str, str], str] = {
         f"{BODYLESS}: an IPDL message holds a name and type names (D5)"),
     ("webidl", "method"): (
         f"{BODYLESS}: an operation holds a name and type names (D5)"),
+    ("xpidl", "method"): (
+        f"{BODYLESS}: an interface method holds a name and type names (D5)"),
     ("capnp", "method"): (
         f"{BODYLESS}: an interface method holds a name and type names (D5)"),
     ("agda", "function"): (
@@ -92,7 +94,7 @@ NO_SHAPE_REASONS: dict[tuple[str, str], str] = {
         "signature with no clauses (D8)"),
     ("cpp", "class"): (
         f"{NO_TREE}: the class an interface definition generates (PFooParent "
-        "from PFoo.ipdl), minted from the definition; a written class is shaped"),
+        "from PFoo.ipdl, nsIFoo from nsIFoo.idl), minted from the definition; a written class is shaped"),
     ("cpp", "method"): (
         f"{BODYLESS}: a pure virtual declaration (virtual ... = 0;)"),
     ("dart", "constructor"): (

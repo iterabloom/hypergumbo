@@ -474,6 +474,12 @@ _PASS_METADATA: Dict[str, Dict[str, Any]] = {
         "languages": ["webidl"],
         "backend": "pattern",
     },
+    "xpidl": {
+        "description": "XPIDL interfaces (Gecko XPCOM)",
+        "availability": "core",
+        "languages": ["xpidl"],
+        "backend": "pattern",
+    },
     "handlebars": {
         "description": "Handlebars partials and block helpers",
         "availability": "core",

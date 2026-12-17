@@ -26,6 +26,7 @@ construct costs one declaration, not the file.
 """
 from __future__ import annotations
 
+import posixpath
 import re
 from typing import NamedTuple, Optional
 
@@ -98,6 +99,21 @@ def split_at_commas(tokens: list[Token]) -> list[list[Token]]:
         else:
             parts[-1].append(token)
     return [part for part in parts if part]
+
+
+def included_file(
+    rel_path: str, target: str, by_name: dict[str, list[str]],
+) -> Optional[str]:
+    """The path of the file ``rel_path`` includes by the base name ``target``.
+
+    The include path is the build's. The file beside the including one, else
+    the only file of that name (``by_name``: base name to paths), else ``None``.
+    """
+    paths = by_name.get(target, [])
+    beside = posixpath.join(posixpath.dirname(rel_path), target)
+    if beside in paths:
+        return beside
+    return paths[0] if len(paths) == 1 else None
 
 
 class TokenReader:

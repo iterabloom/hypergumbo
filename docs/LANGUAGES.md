@@ -15,7 +15,7 @@ Hypergumbo includes language analyzers for dozens of languages and file formats.
 | **Smart Contracts** | Solidity, Circom*, Apex |
 | **Hardware/GPU** | Verilog/SystemVerilog, VHDL, GLSL, HLSL, WGSL |
 | **Infrastructure** | Terraform/HCL, Dockerfile, CMake, Make, Just, Meson, Nix, Starlark, Bash, PowerShell, Fish, Puppet, Bitbake, YAML/Ansible |
-| **Data/Schema** | SQL, SPARQL, GraphQL, Protocol Buffers, Thrift, Cap'n Proto, IPDL, WebIDL, Smithy, Prisma, JSON, TOML, XML, INI, Properties, KDL, JSONNet |
+| **Data/Schema** | SQL, SPARQL, GraphQL, Protocol Buffers, Thrift, Cap'n Proto, IPDL, WebIDL, XPIDL, Smithy, Prisma, JSON, TOML, XML, INI, Properties, KDL, JSONNet |
 | **Game Dev** | GDScript, Haxe, Luau |
 | **Proof/Formal** | Agda, Lean*, TLA+, Wolfram* |
 | **Notebooks** | Jupyter Notebook (.ipynb) |

@@ -1179,13 +1179,13 @@
               "description": "Framework-specific role of a symbol whose canonical ``Symbol.kind`` is a generic language construct (e.g. 'event_publisher', 'route', 'graphql_resolver'). Fold residue per audit-findings 0013 / WI-habut Wave 5."
             },
             "generated_from": {
-              "description": "The qualified name of the interface definition whose code generator writes this class. The class is C++ no file of the tree holds (``PCacheParent``, from ``protocol PCache``); the symbol sits at the definition's line, so that a class deriving from it has a base to end on. Written by the ipdl analyzer; read by the inheritance linker, which lets it stand for a forward declaration of the same name."
+              "description": "The qualified name of the interface definition whose code generator writes this class. The class is C++ no file of the tree holds (``PCacheParent``, from ``protocol PCache``); the symbol sits at the definition's line, so that a class deriving from it has a base to end on. Written by the ipdl and xpidl analyzers; read by the inheritance linker, which lets it stand for a forward declaration of the same name."
             },
             "http_method": {
               "description": "HTTP method a route marker handles (e.g. 'GET', 'POST', 'ANY'). Older producers also smuggle transport sentinels ('WS', 'LIVE', 'RPC') into this key \u2014 a mechanism-vs-category leak ``routes.route_of`` lifts 'WS' out into ``route_protocol`` and INV-tibap folds LIVE/RPC out of."
             },
             "idl": {
-              "description": "What an interface definition says of a declaration that no language-neutral key holds, as a mapping. On an ipdl ``protocol``: ``managers``, ``manages``, ``parent_impl``, ``child_impl``. On an ipdl message: ``received_by`` (the sides whose Recv method runs), ``sync``, ``returns``, ``cpp_types``, ``constructs``. On a webidl container: ``native_types`` (the C++ classes its members run on), ``partial``; on a webidl member: ``calls`` (the names of each C++ call it makes), ``arg_types``, ``static``. Read by the ipdl-actor and webidl-binding linkers."
+              "description": "What an interface definition says of a declaration that no language-neutral key holds, as a mapping. On an ipdl ``protocol``: ``managers``, ``manages``, ``parent_impl``, ``child_impl``. On an ipdl message: ``received_by`` (the sides whose Recv method runs), ``sync``, ``returns``, ``cpp_types``, ``constructs``. On a webidl container: ``native_types`` (the C++ classes its members run on), ``partial``; on a webidl member: ``calls`` (the names of each C++ call it makes), ``arg_types``, ``static``. On an xpidl member: ``calls`` and ``argument_counts`` (the parameter count of each call). Read by the ipdl-actor, webidl-binding and xpidl-interface linkers."
             },
             "inferred_return_type": {
               "description": "Inferred return type for Symbols whose declared type is missing. Set by the limited type-inference passes (Python ``typing.get_type_hints``, etc.)."

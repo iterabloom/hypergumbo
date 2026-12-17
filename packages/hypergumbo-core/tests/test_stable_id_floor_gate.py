@@ -571,6 +571,10 @@ CASES: dict[str, SiblingCase] = {
         "  undefined run(long x, boolean y);\n  attribute long size;\n};\n"
         "dictionary Box { long size; };\nenum Mode { \"on\" };\n"
         "interface mixin Mix { undefined go(); };\nnamespace Tools { undefined go(); };\n"),
+    "xpidl": SiblingCase(
+        "src/nsIDemo.idl", "", "[uuid(1)]\ninterface nsIA {\n  void run(in long x);\n};\n",
+        "[uuid(2)]\ninterface nsIB : nsIA {\n  void run(in long x, in boolean y);\n"
+        "  attribute long size;\n};\n"),
     "ipdl": SiblingCase(
         "src/PDemo.ipdl", "namespace demo {\n",
         "struct A { int x; };\nprotocol PA {\nparent:\n  async Run(int x);\n};\n",
@@ -1506,6 +1510,10 @@ PARENT_CASES: dict[str, SiblingCase] = {
     "webidl-parents": _two(
         "src/Two.webidl", "", "interface A {\n", "interface B {\n",
         "  undefined run(long x);\n  attribute long size;\n", "};\n"),
+    "xpidl-parents": _two(
+        "src/nsITwo.idl", "", "[uuid(1)]\ninterface nsIA : nsISupports {\n",
+        "[uuid(2)]\ninterface nsIB : nsISupports {\n",
+        "  void run(in long x);\n  attribute long size;\n", "};\n"),
     "ipdl-parents": _two(
         "src/PTwo.ipdl", "", "protocol PA {\nparent:\n", "protocol PB {\nparent:\n",
         "  async Run(int x);\n", "};\n"),

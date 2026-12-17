@@ -42,8 +42,8 @@ newer keyword costs one message, not the file. Both branches of a ``#if`` are
 read (:mod:`._idl_text`).
 
 An ``include`` names a file by base name alone; the search path is the
-build's. It binds to the file beside the including one, else to the only file
-of that name in the tree, else to the stand-in for the name as written.
+build's. It binds by :func:`._idl_text.included_file`, else to the stand-in for
+the name as written.
 """
 from __future__ import annotations
 
@@ -82,7 +82,14 @@ from hypergumbo_core.overload_arity import (
 )
 from hypergumbo_core.paths import to_relative_path
 
-from ._idl_text import Token, TokenReader, joined, split_at_commas, tokenize
+from ._idl_text import (
+    Token,
+    TokenReader,
+    included_file,
+    joined,
+    split_at_commas,
+    tokenize,
+)
 
 PASS_ID = make_pass_id("ipdl")
 
@@ -438,9 +445,7 @@ class _FileEmitter:
 
     def include(self, include: IpdlInclude, by_name: dict[str, list[str]]) -> None:
         """The ``imports`` edge of one include (module docstring)."""
-        beside = posixpath.join(posixpath.dirname(self.rel_path), include.target)
-        paths = by_name.get(include.target, [])
-        found = beside if beside in paths else paths[0] if len(paths) == 1 else None
+        found = included_file(self.rel_path, include.target, by_name)
         self.edges.append(Edge.create(
             src=make_file_id("ipdl", self.rel_path),
             dst=make_file_id("ipdl", found) if found
