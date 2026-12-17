@@ -1,0 +1,21 @@
+- op: create  # 4635
+  at: '2026-12-17T06:47:58Z'  # 4635
+  by: agent  # 4635
+  actor: jgstern_agent  # 4635
+  clock: 1  # 4635
+  nonce: '4635'  # 4635
+  data:  # 4635
+    kind: invariant  # 4635
+    title: "HCL references are matched on two dotted parts: data.TYPE.NAME references get no depends_on edge"  # 4635
+    status: violated  # 4635
+    priority: 3  # 4635
+    parent:  # 4635
+    tags: []  # 4635
+    isbefore: []  # 4635
+    duplicate_of: []  # 4635
+    not_duplicate_of: []  # 4635
+    pr_ref:  # 4635
+    description: "REPRO: a resource with ami = data.aws_ami.a.id beside data \"aws_ami\" \"a\", run through analyze_hcl, gets no depends_on edge; local.l in the same block gets one.\nMECHANISM: packages/hypergumbo-lang-common/src/hypergumbo_lang_common/hcl.py:341 reads a reference by its first two dotted parts; a data source needs three (data.TYPE.NAME).\nEXTENT: every data-source reference in HCL. Other three-part references not checked.\nFound by the docstring audit before 11.2.0.\nCLOSE WHEN: the repro gives a depends_on edge to the data source and a two-part reference still resolves as before."  # 4635
+    fields:  # 4635
+      statement: "A reference to a data source declared in the same module gets a depends_on edge to it."  # 4635
+      root_cause: "hcl.py:341 takes the first two dotted parts of a reference; data.TYPE.NAME needs three."  # 4635
