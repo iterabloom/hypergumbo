@@ -3360,6 +3360,10 @@ def _argument_entries(
         if argument.type != "argument":
             continue
         label = argument.child_by_field_name("name")
+        # Error recovery can invent a zero-width name (``N( : is )``): the
+        # source writes no label there, so the entry states none.
+        if label is not None and label.start_byte == label.end_byte:
+            label = None
         # The value is the argument's last child: after a label's ``:`` and
         # a ``ref`` / ``out`` / ``in``. ``this`` is an anonymous node.
         value = argument.children[-1] if argument.children else None
