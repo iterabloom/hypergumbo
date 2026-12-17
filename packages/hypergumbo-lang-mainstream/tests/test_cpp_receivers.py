@@ -684,3 +684,33 @@ def test_what_a_source_file_declares_types_no_other_files_receiver(
     assert _calls(tmp_path, "Outer::Go") == ["Inner::Run"]
     (tmp_path / "all.cpp").write_text('#include "src/b.cpp"\n#include MACRO\n')
     assert _calls(tmp_path, "f") == [ran]
+
+
+def test_a_using_declaration_in_a_function_names_its_type(tmp_path: Path) -> None:
+    """``using n::R;`` in a block is the ``R`` of what follows it there, a
+    template's name too, and not the one around the function."""
+    (tmp_path / "a.cpp").write_text("""\
+struct R { void Run() {} };
+template <class T> struct Box { void Run() {} T* operator->(); };
+namespace n {
+struct R { void Run() {} };
+template <class T> struct Box { void Run() {} T* operator->(); };
+}
+void f() {
+  R before; before.Run();
+  { using n::R; using ::n::Box; using std::swap; using namespace n;
+    R inside; inside.Run();
+    Box<R> box; box.Run(); box->Run(); }
+  R after; after.Run();
+  Box<R> box; box.Run();
+}
+void h() { using Box = n::R*; Box<int> odd; odd.Run(); }
+""")
+    result = analyze_cpp(tmp_path)
+    names = {s.id: s.qualified_name for s in result.symbols}
+    ran = [
+        (e.line, names[e.dst]) for e in result.edges
+        if e.edge_type == "calls" and e.resolved_by == "receiver_type"]
+    assert sorted(ran) == [
+        (8, "R::Run"), (10, "n::R::Run"), (11, "n::Box::Run"), (11, "n::R::Run"),
+        (12, "R::Run"), (13, "Box::Run")]

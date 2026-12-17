@@ -687,8 +687,17 @@ def variables_around(node: "tree_sitter.Node", source: bytes) -> frozenset[str]:
     return frozenset(found)
 
 
+def _using_target(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
+    """The qualified name a using-declaration or a using-directive writes,
+    spaces dropped."""
+    target = next(
+        (c for c in node.children if c.type in ("identifier", "qualified_identifier")), None)
+    return "".join(node_text(target, source).split()) if target is not None else None
+
+
 def _aliases_of(node: "tree_sitter.Node", source: bytes) -> Iterator[tuple[str, str]]:
-    """``(name, type text)`` of each alias one declaration declares."""
+    """``(name, type text)`` of each alias one declaration declares; a
+    using-declaration in a function (``using ns::X;``) is one of ``ns::X``."""
     if node.type == "alias_declaration":
         name, target = node.child_by_field_name("name"), node.child_by_field_name("type")
         if name is not None and target is not None:
@@ -708,6 +717,10 @@ def _aliases_of(node: "tree_sitter.Node", source: bytes) -> Iterator[tuple[str, 
                 # here reads.
                 yield name_text, "?" if marks is None or body or itself else (
                     f"{constness}{node_text(target, source)}{marks}")
+    elif node.type == "using_declaration" and all(c.type != "namespace" for c in node.children):
+        brought = _using_target(node, source)
+        if brought is not None and "::" in brought:
+            yield brought.rpartition("::")[2], brought
 
 
 class CppTemplates:
@@ -801,13 +814,12 @@ class CppTemplates:
             self._read_function(node, source, path, scope)
 
     def _read_using(self, node: "tree_sitter.Node", source: bytes, path: str) -> None:
-        target = next(
-            (c for c in node.children if c.type in ("identifier", "qualified_identifier")), None)
+        target = _using_target(node, source)
         if target is None or (
             node.parent is not None and node.parent.type == "field_declaration_list"
         ):
             return
-        written = "".join(node_text(target, source).split()).removeprefix("::")
+        written = target.removeprefix("::")
         if any(c.type == "namespace" for c in node.children):
             self._wildcards.setdefault(path, []).append(written)
         else:
@@ -1128,15 +1140,16 @@ class CppTemplates:
         args = written.args
         if args is not None:
             args = tuple(self._canonical(a, place, depth + 1) for a in args)
-        elif not name.startswith("::"):
-            at = next((i for i, (alias, _target) in enumerate(place.aliases) if alias == name), None)
-            if at is not None:
-                # So few places are asked from, and each answer is kept.
-                before = Place(place.scope, place.path, place.variables, place.aliases[at + 1:])
-                return _pointing(
-                    self._canonical(parse_type(place.aliases[at][1]), before, depth + 1),
-                    written.marks, written.const,
-                )
+        at = next((i for i, (alias, _target) in enumerate(place.aliases) if alias == name), None)
+        if at is not None:
+            # So few places are asked from, and each answer is kept.
+            before = Place(place.scope, place.path, place.variables, place.aliases[at + 1:])
+            meant = self._canonical(parse_type(place.aliases[at][1]), before, depth + 1)
+            if args is None:
+                return _pointing(meant, written.marks, written.const)
+            # ``using ns::Tp;`` and then ``Tp<X>``
+            return _bounded(written._replace(name=meant.name, args=args)) if (
+                meant == CppType(meant.name) != OPAQUE) else OPAQUE
         if name.split(" ", 1)[0] in _FUNDAMENTAL_WORDS or name[0].isdigit():
             return written
         found = self._find(name, place)
