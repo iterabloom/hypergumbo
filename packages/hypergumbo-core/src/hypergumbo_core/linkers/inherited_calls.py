@@ -410,7 +410,7 @@ from ..ir import (
 from ..member_names import member_owner, specialized_template
 from ..overload_arity import (
     PARAMETERS_KEY, Judge, best_by_arguments, best_by_arity, best_by_arity_shown,
-    by_type_arguments, screened, written_type_arguments,
+    by_type_arguments, parameter_types, screened, written_type_arguments,
 )
 from ..paths import is_header_file
 from ..protocol_defaults import (
@@ -3603,19 +3603,7 @@ def _a_tie(language: str, members: list[Symbol]) -> bool:
         return True
     if language not in _PARAMETER_TIE_LANGUAGES:
         return False
-    return len({_parameter_types(m) for m in members}) > 1
-
-
-def _parameter_types(symbol: Symbol) -> tuple[str, ...] | None:
-    """The parameter types ``symbol`` declares, each written type and
-    declarator with spacing dropped; ``None`` when it records none."""
-    parameters = (symbol.meta or {}).get("parameters")
-    if not isinstance(parameters, list):
-        return None
-    return tuple(
-        "".join(f"{p.get('type', '')}{p.get('declarator', '')}".split())
-        for p in parameters if isinstance(p, dict)
-    )
+    return len({parameter_types(m) for m in members}) > 1
 
 
 def _admitting(

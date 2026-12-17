@@ -61,8 +61,13 @@ Limitations
   `static` method never dispatches in C#, Java, C++, Swift, Dart or WebIDL
   (`STATIC_BOUND_LANGUAGES`, plus the C++ class's `static_members`). A C++
   destructor pairs `~Base` with `~Derived`, the one override whose name
-  differs, when a destructor is virtual in the parent or an ancestor. Not
-  checked: overloads of one name with different signatures, which still pair
+  differs, when a destructor is virtual in the parent or an ancestor. Where
+  a C++ name is overloaded in the parent or the child, a parent overload pairs
+  with the child's overload of the same parameter types (spelling normalized:
+  qualifiers, top-level const), else with the one of the same count that no
+  other parent overload claims, else with none (`_overloads_matched`). Not
+  checked in Java, C#, Kotlin, Swift or Scala: overloads of one name with
+  different signatures, which still pair
 """
 
 from __future__ import annotations
@@ -70,7 +75,7 @@ from __future__ import annotations
 import math
 from collections import defaultdict
 from dataclasses import dataclass
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from typing import TYPE_CHECKING, Collection
 
 from ..edge_types import (
@@ -79,10 +84,11 @@ from ..edge_types import (
     is_inheritance_edge_record,
 )
 from ..construction import world_of
-from ..ir import PASS_VERSION, AnalysisRun, Edge, Symbol, make_pass_id
+from ..ir import PASS_VERSION, AnalysisRun, Edge, NodeId, Symbol, make_pass_id
 from ..paths import is_test_node
 from ..protocol_defaults import default_implementations, is_protocol, is_requirement
 from ..member_names import member_owner, member_short_name
+from ..overload_arity import parameter_types
 from ..symbol_kinds import is_abstract_type, type_like_kind_names
 from ..type_visibility import dotted, module_keys
 from ._generated_classes import generated_class_first
@@ -141,6 +147,12 @@ NO_VIRTUAL_EXTENDS_LANGUAGES: frozenset[str] = frozenset({
 # ancestors, or the child declares it ``override`` / ``final``; never when it
 # is static on either side.
 DECLARED_VIRTUAL_LANGUAGES: frozenset[str] = frozenset({"cpp"})
+
+#: Languages whose override of an OVERLOADED name is the one with the
+#: parent's parameter types (:func:`_overloads_matched`), not every method of
+#: the name. Java, C#, Kotlin, Swift and Scala overload too and record
+#: parameter types, but are not in it.
+OVERLOAD_MATCHED_LANGUAGES: frozenset[str] = frozenset({"cpp"})
 
 # WI-digaj: languages whose analyzer records ``override`` on every overriding
 # method. Through a CLASS parent (not an interface / trait / protocol, whose
@@ -221,6 +233,63 @@ def _method_pair_dispatches(
     ):
         return "override" in (override.modifiers or ())
     return True
+
+
+def _overloads_matched(
+    parent_method: Symbol,
+    parent_methods: list[Symbol],
+    overrides: list[Symbol],
+    class_of_method: Mapping[NodeId, str],
+    methods_by_class: dict[str, list[Symbol]],
+) -> list[Symbol]:
+    """The ``overrides`` of ``parent_method`` that override THIS overload.
+
+    Where the parent class and an override's class each have one parameter
+    list for the name, the pair stands as found. Where either has more (an
+    overloaded virtual, ``Trace(JS::Heap<JSObject*>*)`` beside
+    ``Trace(JS::Heap<JS::Value>*)``), an override in a class is the one whose
+    parameter types are the parent's (``parameter_types``, normalized); with
+    none, the one method of that class with the parent's parameter count that
+    no overload of the parent claims by type, when the parent has no other
+    unclaimed overload of that count; else none of them.
+    """
+    name = _get_method_short_name(parent_method.name)
+    parent_lists = {
+        parameter_types(m, normalized=True) for m in parent_methods
+        if _get_method_short_name(m.name) == name
+    }
+    wanted = parameter_types(parent_method, normalized=True)
+    by_class: dict[str, list[Symbol]] = defaultdict(list)
+    for override in overrides:
+        by_class[class_of_method.get(override.id, "")].append(override)
+    kept: set[str] = set()
+    for class_id, found in by_class.items():
+        siblings = [
+            m for m in methods_by_class.get(class_id, found)
+            if _get_method_short_name(m.name) == name
+        ] or found
+        typed = {m.id: parameter_types(m, normalized=True) for m in siblings}
+        if len(parent_lists) <= 1 and len(set(typed.values())) <= 1:
+            kept.update(o.id for o in found)
+            continue
+        if wanted is None:
+            continue
+        same = [o.id for o in found if typed.get(o.id) == wanted]
+        if not same:
+            # Unclaimed by type on both sides, one of the count each.
+            claimed = set(typed.values())
+            counted = [
+                m.id for m in siblings
+                if typed[m.id] is not None and len(typed[m.id] or ()) == len(wanted)
+                and typed[m.id] not in parent_lists
+            ]
+            rivals = [
+                t for t in parent_lists
+                if t is not None and len(t) == len(wanted) and t not in claimed
+            ]
+            same = counted if len(counted) == 1 and len(rivals) == 1 else []
+        kept.update(same)
+    return [o for o in overrides if o.id in kept]
 
 
 def _extends_admits_dispatch(
@@ -899,6 +968,10 @@ def link_type_hierarchy(ctx: LinkerContext) -> LinkerResult:
                     for m in methods_by_class.get(child, ())
                     if _is_destructor_of(m, class_symbols[child])
                 ] if _is_destructor_of(parent_method, parent_class) else []
+            elif parent_class.language in OVERLOAD_MATCHED_LANGUAGES:
+                overrides = _overloads_matched(
+                    parent_method, parent_methods, overrides, class_of_method, methods_by_class,
+                )
 
             # ADR-0039 ruling 3 (WI-botif): the 1/sqrt(N) fan-out dampener
             # (WI-kabom) is a RANKING adjustment, not detection reliability —
